@@ -903,7 +903,9 @@ fn parse_rmatrix_limited_range(
     }
     let pair_values = parse_list_values(ctx.lines, ctx.pos, npl)?;
     let pairs = pair_values
-        .chunks_exact(12)
+        .as_chunks::<12>()
+        .0
+        .iter()
         .enumerate()
         .map(|(i, values)| parse_particle_pair(i + 1, values))
         .collect::<Result<Vec<_>, _>>()?;
@@ -1121,7 +1123,7 @@ fn parse_rml_spin_group(
 
     let channel_values = parse_list_values(ctx.lines, ctx.pos, npl)?;
     let mut channels = Vec::with_capacity(nch);
-    for (c, v) in channel_values.chunks_exact(6).enumerate() {
+    for (c, v) in channel_values.as_chunks::<6>().0.iter().enumerate() {
         let channel_location = format!("{location} channel {}", c + 1);
         let ppi = rml_integer(v[0], "PPI", &channel_location)?;
         if ppi < 1 || ppi as usize > pairs.len() {
