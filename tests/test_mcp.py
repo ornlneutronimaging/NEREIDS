@@ -6,7 +6,9 @@ The functions are plain Python under the @mcp.tool() decorator, so
 direct invocation validates all business logic.
 """
 
+import io
 import json
+import zipfile
 from types import SimpleNamespace
 
 import numpy as np
@@ -278,6 +280,15 @@ class TestInputValidation:
 # ---------------------------------------------------------------------------
 # Manifest-driven workflow tools
 # ---------------------------------------------------------------------------
+
+
+def _save_npz_any_keys(path, arrays):
+    """Write an NPZ whose keys are never valid kwargs for np.savez."""
+    with zipfile.ZipFile(path, "w") as zf:
+        for key, array in arrays.items():
+            buffer = io.BytesIO()
+            np.save(buffer, np.asarray(array), allow_pickle=False)
+            zf.writestr(f"{key}.npy", buffer.getvalue())
 
 
 def _write_json_frontmatter_manifest(tmp_path, analysis):
@@ -877,6 +888,57 @@ class TestCountsManifest:
         assert second["results"]["density_fits"][0]["density_atoms_per_barn"] == pytest.approx(
             first_density, rel=1e-12
         )
+
+    def test_density_map_allows_sample_key_pixels(self, tmp_path, monkeypatch):
+        bins, height, width = 4, 2, 2
+        cube = np.full((bins, height, width), 80.0)
+        np.savez(
+            tmp_path / "cube.npz",
+            time_edges_us=np.linspace(200.0, 400.0, bins + 1),
+            open_beam_counts=cube,
+            pixels=cube,
+        )
+        analysis = self._analysis(mode="density_map")
+        analysis["data"] = {
+            "kind": "counts_npz",
+            "path": "cube.npz",
+            "sample_key": "pixels",
+            "binning": 1,
+        }
+        manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
+        assert validate_resonance_dataset(str(manifest))["valid"] is True
+        captured = {}
+
+        def fake_fit_map(measurement, calibration):
+            captured["measurement"] = measurement
+            raise RuntimeError("measurement captured")
+
+        monkeypatch.setattr(nereids, "fit_map", fake_fit_map)
+        process_resonance_dataset(str(manifest))
+        assert "measurement" in captured
+
+    def test_reserved_writer_names_are_refused(self, tmp_path, monkeypatch):
+        for writer_key in ("file", "allow_pickle"):
+            bins = 6
+            _save_npz_any_keys(
+                tmp_path / "counts.npz",
+                {
+                    "time_edges_us": np.linspace(200.0, 400.0, bins + 1),
+                    "sample_counts": np.full(bins, 80.0),
+                    "open_beam_counts": np.full(bins, 100.0),
+                    writer_key: np.full(bins, 0.9),
+                },
+            )
+            analysis = self._analysis()
+            analysis["data"]["sample_live_key"] = writer_key
+            manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
+            captured = self._capture_region_fit(monkeypatch)
+            report = validate_resonance_dataset(str(manifest))
+            assert report["valid"] is False, (writer_key, report)
+            assert any(writer_key in e for e in report["errors"]), report["errors"]
+            result = process_resonance_dataset(str(manifest))
+            assert result["success"] is False, (writer_key, result)
+            assert "region" not in captured
 
     def test_output_key_collisions_are_refused(self, tmp_path, monkeypatch):
         for collision in (

@@ -791,7 +791,22 @@ def _exposure_keys(data_config: dict[str, Any]) -> set[str]:
     }
 
 
-_FIT_OUTPUT_KEYS = {"fitted_densities", "isotope_names", "pc_ratio", "pixels"}
+_FIT_OUTPUT_KEYS = {
+    "fitted_densities",
+    "isotope_names",
+    "pc_ratio",
+    "pixels",
+    "file",
+    "allow_pickle",
+}
+
+
+def _collision_message(collisions: list[str]) -> str:
+    reserved = ", ".join(sorted(_FIT_OUTPUT_KEYS))
+    return (
+        "array key names must be distinct and must not reuse writer/output "
+        f"names ({reserved}): " + ", ".join(collisions)
+    )
 
 
 def _fit_output_key_collisions(data_config: dict[str, Any]) -> list[str]:
@@ -884,11 +899,7 @@ def _process_single_spectrum(
     fit_config = _get_fit_config(config)
     key_collisions = _fit_output_key_collisions(data_config)
     if key_collisions:
-        raise ValueError(
-            "array key names must be distinct and must not reuse fit-output "
-            "keys (fitted_densities, isotope_names, pc_ratio, pixels): "
-            + ", ".join(key_collisions)
-        )
+        raise ValueError(_collision_message(key_collisions))
     kind = _normalise_kind(data_config.get("kind"), "counts_npz")
     live: list[list[float] | None] = [None, None]
     if kind == "tpx1_fits":
@@ -1272,13 +1283,10 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
     if unsupported_fit:
         errors.append(f"unsupported fit settings: {', '.join(unsupported_fit)}")
 
-    key_collisions = _fit_output_key_collisions(data_config)
-    if key_collisions:
-        errors.append(
-            "array key names must be distinct and must not reuse fit-output "
-            "keys (fitted_densities, isotope_names, pc_ratio, pixels): "
-            + ", ".join(key_collisions)
-        )
+    if mode in {"single_spectrum", "fit_spectrum", "spectrum"}:
+        key_collisions = _fit_output_key_collisions(data_config)
+        if key_collisions:
+            errors.append(_collision_message(key_collisions))
 
     try:
         _time_background_values(fit_config.get("time_background"))

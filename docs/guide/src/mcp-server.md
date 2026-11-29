@@ -293,8 +293,10 @@ effective configured keys — `data.time_edges_key`, `data.sample_key`,
 with the historical names (`time_edges_us`, `sample_counts`,
 `open_beam_counts`, `sample_live`, `open_live`) when no override is
 supplied. The configured key names must be distinct and must not reuse the
-fit-output keys (`fitted_densities`, `isotope_names`, `pc_ratio`,
-`pixels`); a collision is refused during validation before the fit runs.
+export writer's output keys (`fitted_densities`, `isotope_names`,
+`pc_ratio`, `pixels`, `file` or `allow_pickle`); a collision is refused
+during validation before the fit runs.
+
 Changing only `data.path` to that file re-fits the same spectrum: the
 manifest's `pixels` and `pc_ratio` win if supplied, else the stored
 values win, else the defaults apply.
