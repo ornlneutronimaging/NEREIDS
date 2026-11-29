@@ -163,7 +163,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: "1.96.1" # keep in sync with rust-toolchain.toml
+          toolchain: "1.99.1" # keep in sync with rust-toolchain.toml
 
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
 
@@ -272,7 +272,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: "1.96.1" # keep in sync with rust-toolchain.toml
+          toolchain: "1.99.1" # keep in sync with rust-toolchain.toml
 
       - name: Publish crates (dependency order)
         env:
