@@ -885,9 +885,11 @@ def _process_single_spectrum(
         sample = _validate_array("sample_counts", arrays[sample_key])
         open_beam = _validate_array("open_beam_counts", arrays[open_beam_key])
         _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))
-    pixels = float(data_config.get("pixels", 1.0))
+    default_pixels = (
+        float(sample.shape[1] * sample.shape[2]) if sample.ndim == 3 else 1.0
+    )
+    pixels = float(data_config.get("pixels", arrays.get("pixels", default_pixels)))
     if sample.ndim == 3:
-        pixels = float(data_config.get("pixels", sample.shape[1] * sample.shape[2]))
         sample = np.ascontiguousarray(sample.sum(axis=(1, 2)))
         open_beam = np.ascontiguousarray(open_beam.sum(axis=(1, 2)))
     if sample.ndim != 1 or open_beam.ndim != 1:
@@ -929,14 +931,24 @@ def _process_single_spectrum(
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_spectrum_fit.npz"
     fitted = result.regions[0].densities if result.regions else []
-    np.savez_compressed(
-        result_npz,
-        time_edges_us=edges,
-        sample_counts=sample,
-        open_beam_counts=open_beam,
-        fitted_densities=np.asarray(fitted, dtype=float),
-        isotope_names=np.asarray(names),
-    )
+    # Persist the exact inputs the fit used so the exported file can be
+    # reloaded by the same manifest (data.path only) and reproduce the fit.
+    fit_arrays = {
+        "time_edges_us": edges,
+        "sample_counts": sample,
+        "open_beam_counts": open_beam,
+        "fitted_densities": np.asarray(fitted, dtype=float),
+        "isotope_names": np.asarray(names),
+        "pc_ratio": np.asarray(charge_ratio, dtype=float),
+        "pixels": np.asarray(pixels, dtype=float),
+    }
+    for config_key, default_key, arr in (
+        ("sample_live_key", "sample_live", live[0]),
+        ("open_live_key", "open_live", live[1]),
+    ):
+        if arr is not None:
+            fit_arrays[str(data_config.get(config_key, default_key))] = arr
+    np.savez_compressed(result_npz, **fit_arrays)
     summary = _fit_result_summary(result, names)
     summary.update(
         {

@@ -284,6 +284,14 @@ For `single_spectrum`, it writes:
 - `nereids_spectrum_fit.npz`
 - `nereids_mcp_result.json`
 
+`nereids_spectrum_fit.npz` stores the effective inputs the fit used: the
+time edges, the counts (summed over pixels for a 3D input), the live arrays
+under the effective sample/open live keys (omitted when absent), the
+effective `pc_ratio` and `pixels`, and the fitted densities and isotope
+names. Changing only `data.path` to that file re-fits the same spectrum:
+the manifest's `pixels` and `pc_ratio` win if supplied, else the stored
+values win, else the defaults apply.
+
 For `density_map` or `spatial_map`, it writes:
 
 - `nereids_density_map.npz`

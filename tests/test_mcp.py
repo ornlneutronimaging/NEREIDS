@@ -787,6 +787,97 @@ class TestCountsManifest:
                 direct.regions[0].densities[0], rel=1e-12
             )
 
+    def test_single_spectrum_output_npz_refits_identically(self, tmp_path):
+        from pathlib import Path
+
+        data = Path(__file__).resolve().parents[1] / "tests" / "data" / "sammy-ta181"
+        table = np.loadtxt(data / "s2_rpi_alpha2.txt")
+        rows = table[(table[:, 0] >= 9.95) & (table[:, 0] <= 10.75)]
+        first_center = 25.0e6 * np.sqrt(
+            1.67492749804e-27 / (2 * rows[0, 0] * 1.602176634e-19)
+        )
+        first_bin = round((first_center - 1.20) / 0.16)
+        edges = (112 + 16 * np.arange(first_bin, first_bin + len(rows) + 1)) / 100
+        triggers = 100_000_000
+        rate = 0.001
+
+        def live_fractions(transmission):
+            counts = []
+            for trans in transmission:
+                available = triggers - sum(counts)
+                counts.append(round(available * -np.expm1(-rate * trans)))
+            counts = np.asarray(counts, dtype=float)
+            live = nereids.live_fractions(
+                counts[:, None, None], list(edges), [(edges[0], edges[-1], triggers)]
+            )
+            return counts, live[:, 0, 0]
+
+        sample, sample_live = live_fractions(rows[:, 2])
+        open_beam, open_live = live_fractions(np.ones(len(rows)))
+        assert not np.allclose(sample_live, open_live)
+        n_bins = len(sample)
+
+        endf = data / "Ta-181-mf2.endf"
+        root = tmp_path / "round_trip"
+        root.mkdir()
+        np.savez(
+            root / "counts.npz",
+            sample_counts=np.broadcast_to(
+                sample[:, None, None], (n_bins, 2, 2)
+            ).copy(),
+            open_beam_counts=np.broadcast_to(
+                open_beam[:, None, None], (n_bins, 2, 2)
+            ).copy(),
+            time_edges_us=edges,
+            pc_ratio=0.85,
+            sample_live=sample_live,
+            open_live=open_live,
+        )
+        manifest = dict(
+            mode="single_spectrum",
+            data=dict(path="counts.npz", kind="counts_npz"),
+            isotopes=[dict(isotope="Ta-181", endf_file=str(endf), density=7.04e-4)],
+            fit=dict(temperature_k=330, fit_temperature=True),
+            calibration=dict(
+                t0_us=0,
+                flight_path_m=25,
+                pulse=dict(alpha1=2, beta1=1, energy_span_ev=[1, 1000]),
+            ),
+        )
+        (root / "analysis.json").write_text(json.dumps(manifest))
+        assert validate_resonance_dataset(str(root))["valid"] is True
+
+        out = root / "output"
+        first = process_resonance_dataset(str(root), output_dir=str(out))
+        assert first["success"], first
+        assert first["results"]["converged"] is True
+        output_npz = Path(first["results"]["output_npz"])
+
+        saved = np.load(output_npz)
+        np.testing.assert_allclose(saved["sample_live"], sample_live, rtol=1e-12)
+        np.testing.assert_allclose(saved["open_live"], open_live, rtol=1e-12)
+        assert saved["pc_ratio"] == pytest.approx(0.85)
+        assert saved["pixels"] == pytest.approx(4.0)
+        np.testing.assert_allclose(saved["sample_counts"], sample * 4.0)
+        np.testing.assert_allclose(saved["open_beam_counts"], open_beam * 4.0)
+
+        first_temperature = first["results"]["temperature_k"]
+        first_density = first["results"]["density_fits"][0]["density_atoms_per_barn"]
+
+        # Change only data.path to the output the first fit wrote.
+        manifest["data"]["path"] = str(output_npz)
+        (root / "analysis.json").write_text(json.dumps(manifest))
+        assert validate_resonance_dataset(str(root))["valid"] is True
+        second = process_resonance_dataset(str(root), output_dir=str(out))
+        assert second["success"], second
+        assert second["results"]["converged"] is True
+        assert second["results"]["temperature_k"] == pytest.approx(
+            first_temperature, abs=1e-6
+        )
+        assert second["results"]["density_fits"][0]["density_atoms_per_barn"] == pytest.approx(
+            first_density, rel=1e-12
+        )
+
     def test_single_spectrum_preserves_time_background(self, tmp_path, monkeypatch):
         self._counts_npz(tmp_path)
         manifest = _write_json_frontmatter_manifest(
