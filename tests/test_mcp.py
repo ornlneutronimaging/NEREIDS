@@ -649,6 +649,29 @@ class TestCountsManifest:
         report, _ = self._require_refusal(manifest, monkeypatch)
         assert any("non-finite" in e for e in report["errors"])
 
+    def test_npz_live_fractions_reject_beam_shape_mismatch(self, tmp_path, monkeypatch):
+        edges = np.linspace(200.0, 400.0, 7)
+        np.savez(
+            tmp_path / "counts.npz",
+            time_edges_us=edges,
+            sample_counts=np.full(6, 80.0),
+            open_beam_counts=np.full(5, 100.0),
+        )
+        manifest = _write_json_frontmatter_manifest(tmp_path, self._analysis())
+        report, _ = self._require_refusal(manifest, monkeypatch)
+        assert any("open_beam_counts" in e for e in report["errors"])
+
+    def test_npz_live_fractions_reject_edge_count_mismatch(self, tmp_path, monkeypatch):
+        np.savez(
+            tmp_path / "counts.npz",
+            time_edges_us=np.linspace(200.0, 400.0, 6),
+            sample_counts=np.full(6, 80.0),
+            open_beam_counts=np.full(6, 100.0),
+        )
+        manifest = _write_json_frontmatter_manifest(tmp_path, self._analysis())
+        report, _ = self._require_refusal(manifest, monkeypatch)
+        assert any("time_edges_us" in e for e in report["errors"])
+
     def test_npz_live_fractions_reject_2d_arrays(self, tmp_path, monkeypatch):
         self._npz_with_live(
             tmp_path, np.full((6, 2), 0.9), np.full((6, 1), 0.95), bins=6
@@ -658,7 +681,15 @@ class TestCountsManifest:
         assert any("one value per time bin" in e for e in report["errors"])
 
     def test_npz_live_fractions_reject_unsupported_exposure_keys(self, tmp_path, monkeypatch):
-        for key in ("shutters", "sample_live_fractions", "exposure"):
+        for key in (
+            "shutters",
+            "sample_shutters",
+            "open_shutters",
+            "live_fractions",
+            "exposures",
+            "sample_live_fractions",
+            "exposure",
+        ):
             np.savez(
                 tmp_path / "counts.npz",
                 time_edges_us=np.linspace(200.0, 400.0, 7),

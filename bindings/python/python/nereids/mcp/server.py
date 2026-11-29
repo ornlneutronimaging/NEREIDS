@@ -757,18 +757,26 @@ def _tpx1_live(
 
 
 
-# Keys that describe per-bin live time. Any other key shaped like one is an
-# exposure representation the workflow cannot apply, so it is refused rather
-# than silently ignored (which would fit raw counts at full exposure).
-_LIVE_KEY_SUFFIXES = (
-    "_live",
-    "_live_fraction",
-    "_live_fractions",
-    "_exposure",
-    "_exposures",
-    "_live_time",
-)
-_LIVE_KEY_NAMES = {"shutters", "shutter", "exposure"}
+# Keys that describe per-bin live time, bare or run-prefixed. Any other key
+# shaped like one is an exposure representation the workflow cannot apply,
+# so it is refused rather than silently ignored (which would fit raw counts
+# at full exposure).
+_EXPOSURE_STEM_TOKENS = {
+    "live",
+    "live_fraction",
+    "live_fractions",
+    "live_time",
+    "exposure",
+    "exposures",
+    "shutter",
+    "shutters",
+}
+
+
+def _has_exposure_stem(key):
+    """Whether key names a live-time or exposure representation."""
+    tokens = [token for token in key.lower().split("_") if token]
+    return any(token in _EXPOSURE_STEM_TOKENS for token in tokens)
 
 
 def _exposure_keys(data_config: dict[str, Any]) -> set[str]:
@@ -800,8 +808,7 @@ def _npz_live_fractions(
     for key in arrays:
         if key in supported:
             continue
-        lowered = key.lower()
-        if lowered in _LIVE_KEY_NAMES or lowered.endswith(_LIVE_KEY_SUFFIXES):
+        if _has_exposure_stem(key):
             raise ValueError(
                 f"{context}: unsupported exposure representation {key!r}; the workflow "
                 "supports 1D per-bin live fractions in data.sample_live_key and "
@@ -1262,12 +1269,17 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
                 _require_npz_keys(
                     arrays, [sample_key, open_beam_key], context="counts data"
                 )
-                sample = np.asarray(arrays[sample_key])
+                sample = _validate_array("sample_counts", arrays[sample_key])
+                open_beam = _validate_array("open_beam_counts", arrays[open_beam_key])
+                _require_same_shape(
+                    "sample_counts", sample, ("open_beam_counts", open_beam)
+                )
                 if sample.ndim not in (1, 3):
                     raise ValueError(
                         f"sample_counts must be 1D or 3D, got shape {sample.shape}"
                     )
                 n_bins = int(sample.shape[0])
+                _load_time_edges(base, data_config, arrays, n_bins)
                 _npz_live_fractions(arrays, data_config, n_bins, context="counts data")
             except Exception as exc:
                 errors.append(str(exc))
