@@ -878,6 +878,107 @@ class TestCountsManifest:
             first_density, rel=1e-12
         )
 
+    def test_output_key_collisions_are_refused(self, tmp_path, monkeypatch):
+        for collision in (
+            {"sample_live_key": "fitted_densities"},
+            {"open_live_key": "pixels"},
+            {"sample_live_key": "pc_ratio"},
+            {"sample_live_key": "sample_counts"},
+            {"time_edges_key": "sample_counts"},
+            {"sample_key": "shared_counts", "open_beam_key": "shared_counts"},
+            {"sample_live_key": "shared_live", "open_live_key": "shared_live"},
+        ):
+            analysis = self._analysis()
+            analysis["data"].update(collision)
+            data_config = analysis["data"]
+            bins = 6
+            edges = np.linspace(200.0, 400.0, bins + 1)
+            npz_arrays = {
+                str(data_config.get("time_edges_key", "time_edges_us")): edges,
+                str(data_config.get("sample_key", "sample_counts")): np.full(bins, 80.0),
+                str(data_config.get("open_beam_key", "open_beam_counts")): np.full(
+                    bins, 100.0
+                ),
+                str(data_config.get("sample_live_key", "sample_live")): np.full(bins, 0.9),
+                str(data_config.get("open_live_key", "open_live")): np.full(bins, 0.95),
+            }
+            np.savez(tmp_path / "counts.npz", **npz_arrays)
+            manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
+            captured = self._capture_region_fit(monkeypatch)
+            report = validate_resonance_dataset(str(manifest))
+            assert report["valid"] is False, (collision, report)
+            assert any("distinct" in e for e in report["errors"]), report["errors"]
+            result = process_resonance_dataset(str(manifest))
+            assert result["success"] is False, (collision, result)
+            assert any(
+                "distinct" in e for e in result["validation"]["errors"]
+            ), result
+            assert "region" not in captured
+
+    def test_single_spectrum_output_npz_uses_effective_keys(self, tmp_path, monkeypatch):
+        bins = 6
+        edges = np.linspace(200.0, 400.0, bins + 1)
+        sample = np.full((bins, 2, 2), 80.0)
+        open_beam = np.full((bins, 2, 2), 100.0)
+        sample_live = np.linspace(0.9, 0.7, bins)
+        open_live = np.linspace(0.95, 0.8, bins)
+        np.savez(
+            tmp_path / "counts.npz",
+            my_edges=edges,
+            my_sample=sample,
+            my_open=open_beam,
+            my_sample_live=sample_live,
+            my_open_live=open_live,
+            pc_ratio=0.85,
+        )
+        analysis = self._analysis()
+        analysis["data"].update(
+            {
+                "time_edges_key": "my_edges",
+                "sample_key": "my_sample",
+                "open_beam_key": "my_open",
+                "sample_live_key": "my_sample_live",
+                "open_live_key": "my_open_live",
+            }
+        )
+        manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
+        captured = self._capture_region_fit(monkeypatch)
+        assert validate_resonance_dataset(str(manifest))["valid"] is True
+        result = process_resonance_dataset(str(manifest), output_dir=str(tmp_path / "out"))
+        assert result["success"], result
+
+        saved = np.load(result["results"]["output_npz"])
+        for key in (
+            "my_edges",
+            "my_sample",
+            "my_open",
+            "my_sample_live",
+            "my_open_live",
+            "fitted_densities",
+            "isotope_names",
+            "pc_ratio",
+            "pixels",
+        ):
+            assert key in saved, (key, saved.files)
+        assert "sample_counts" not in saved
+        assert "time_edges_us" not in saved
+        np.testing.assert_allclose(saved["my_sample_live"], sample_live)
+        np.testing.assert_allclose(saved["my_open_live"], open_live)
+        assert saved["pc_ratio"] == pytest.approx(0.85)
+        assert saved["pixels"] == pytest.approx(4.0)
+
+        analysis["data"]["path"] = result["results"]["output_npz"]
+        reloaded_manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
+        assert validate_resonance_dataset(str(reloaded_manifest))["valid"] is True
+        reloaded = process_resonance_dataset(
+            str(reloaded_manifest), output_dir=str(tmp_path / "out2")
+        )
+        assert reloaded["success"], reloaded
+        np.testing.assert_allclose(
+            reloaded["results"]["density_fits"][0]["density_atoms_per_barn"],
+            result["results"]["density_fits"][0]["density_atoms_per_barn"],
+        )
+
     def test_single_spectrum_preserves_time_background(self, tmp_path, monkeypatch):
         self._counts_npz(tmp_path)
         manifest = _write_json_frontmatter_manifest(

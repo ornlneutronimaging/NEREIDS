@@ -791,6 +791,34 @@ def _exposure_keys(data_config: dict[str, Any]) -> set[str]:
     }
 
 
+_FIT_OUTPUT_KEYS = {"fitted_densities", "isotope_names", "pc_ratio", "pixels"}
+
+
+def _fit_output_key_collisions(data_config: dict[str, Any]) -> list[str]:
+    """Effective array keys that are not distinct or reuse a fit-output key.
+
+    The single-spectrum export writes the time edges, counts and live arrays
+    under the effective configured keys (with the historical names when no
+    override is supplied). The arrays cannot be re-saved distinctly — or
+    reloaded — if two effective keys collide, or a key would overwrite the
+    fit-output keys (fitted_densities, isotope_names, pc_ratio, pixels).
+    """
+    effective = [
+        str(data_config.get("time_edges_key", "time_edges_us")),
+        str(data_config.get("sample_key", "sample_counts")),
+        str(data_config.get("open_beam_key", "open_beam_counts")),
+        str(data_config.get("sample_live_key", "sample_live")),
+        str(data_config.get("open_live_key", "open_live")),
+    ]
+    collisions = set()
+    for i, key in enumerate(effective):
+        if effective.count(key) > 1:
+            collisions.add(key)
+        if key in _FIT_OUTPUT_KEYS:
+            collisions.add(key)
+    return sorted(collisions)
+
+
 def _npz_live_fractions(
     arrays: dict[str, np.ndarray],
     data_config: dict[str, Any],
@@ -854,6 +882,13 @@ def _process_single_spectrum(
     config = _workflow_config(manifest)
     data_config = _get_data_config(config)
     fit_config = _get_fit_config(config)
+    key_collisions = _fit_output_key_collisions(data_config)
+    if key_collisions:
+        raise ValueError(
+            "array key names must be distinct and must not reuse fit-output "
+            "keys (fitted_densities, isotope_names, pc_ratio, pixels): "
+            + ", ".join(key_collisions)
+        )
     kind = _normalise_kind(data_config.get("kind"), "counts_npz")
     live: list[list[float] | None] = [None, None]
     if kind == "tpx1_fits":
@@ -934,9 +969,9 @@ def _process_single_spectrum(
     # Persist the exact inputs the fit used so the exported file can be
     # reloaded by the same manifest (data.path only) and reproduce the fit.
     fit_arrays = {
-        "time_edges_us": edges,
-        "sample_counts": sample,
-        "open_beam_counts": open_beam,
+        str(data_config.get("time_edges_key", "time_edges_us")): edges,
+        str(data_config.get("sample_key", "sample_counts")): sample,
+        str(data_config.get("open_beam_key", "open_beam_counts")): open_beam,
         "fitted_densities": np.asarray(fitted, dtype=float),
         "isotope_names": np.asarray(names),
         "pc_ratio": np.asarray(charge_ratio, dtype=float),
@@ -1236,6 +1271,14 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
     unsupported_fit = sorted(set(fit_config) - supported_fit)
     if unsupported_fit:
         errors.append(f"unsupported fit settings: {', '.join(unsupported_fit)}")
+
+    key_collisions = _fit_output_key_collisions(data_config)
+    if key_collisions:
+        errors.append(
+            "array key names must be distinct and must not reuse fit-output "
+            "keys (fitted_densities, isotope_names, pc_ratio, pixels): "
+            + ", ".join(key_collisions)
+        )
 
     try:
         _time_background_values(fit_config.get("time_background"))
