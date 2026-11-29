@@ -179,6 +179,12 @@ single_spectrum fits one region. It supports:
   open_beam_counts, plus the original time-bin edges in microseconds. The
   edges come from time_edges_us (or time_edges_key) and must increase in
   the counts' order. Energy centers cannot reconstruct detector bin edges.
+  Per-bin detector live fractions are optional: a `sample_live` and/or
+  `open_live` key (or the keys named by `data.sample_live_key` and
+  `data.open_live_key`), each a 1D array with one value per time bin in
+  `(0, 1]`. Without a supplied array the workflow fits at full exposure.
+  A supplied exposure representation it cannot apply, or one with the wrong
+  shape, length or values, is refused before the fit.
 
 For a single spectrum, `fit.time_background` supplies `[C, A, tau]` or
 `[C, A, tau, D]`, each a number or Value specification, D the rise over the

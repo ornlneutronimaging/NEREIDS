@@ -756,6 +756,88 @@ def _tpx1_live(
 
 
 
+
+# Keys that describe per-bin live time. Any other key shaped like one is an
+# exposure representation the workflow cannot apply, so it is refused rather
+# than silently ignored (which would fit raw counts at full exposure).
+_LIVE_KEY_SUFFIXES = (
+    "_live",
+    "_live_fraction",
+    "_live_fractions",
+    "_exposure",
+    "_exposures",
+    "_live_time",
+)
+_LIVE_KEY_NAMES = {"shutters", "shutter", "exposure"}
+
+
+def _exposure_keys(data_config: dict[str, Any]) -> set[str]:
+    """Keys the counts workflow reads for exposure, given the effective keys."""
+    return {
+        str(data_config.get("sample_live_key", "sample_live")),
+        str(data_config.get("open_live_key", "open_live")),
+        str(data_config.get("sample_key", "sample_counts")),
+        str(data_config.get("open_beam_key", "open_beam_counts")),
+        str(data_config.get("time_edges_key", "time_edges_us")),
+        "pc_ratio",
+    }
+
+
+def _npz_live_fractions(
+    arrays: dict[str, np.ndarray],
+    data_config: dict[str, Any],
+    n_bins: int,
+    context: str,
+) -> list[np.ndarray | None]:
+    """Per-run live fractions from an NPZ, or [None, None] when absent.
+
+    Returns [sample_live, open_live], each ``None`` (full exposure) or a 1D
+    array with one value per time bin. Raises ValueError for an unsupported
+    exposure representation, or for a live array with the wrong shape, length,
+    or values.
+    """
+    supported = _exposure_keys(data_config)
+    for key in arrays:
+        if key in supported:
+            continue
+        lowered = key.lower()
+        if lowered in _LIVE_KEY_NAMES or lowered.endswith(_LIVE_KEY_SUFFIXES):
+            raise ValueError(
+                f"{context}: unsupported exposure representation {key!r}; the workflow "
+                "supports 1D per-bin live fractions in data.sample_live_key and "
+                "data.open_live_key (defaults: sample_live, open_live)"
+            )
+    live = [None, None]
+    for slot, (config_key, default_key) in enumerate(
+        [("sample_live_key", "sample_live"), ("open_live_key", "open_live")]
+    ):
+        explicit = data_config.get(config_key)
+        key = str(data_config.get(config_key, default_key))
+        if key not in arrays:
+            if explicit is not None:
+                raise ValueError(
+                    f"{context}: data.{config_key} is {key!r}, which is missing from "
+                    "the counts file"
+                )
+            continue
+        arr = np.asarray(arrays[key], dtype=np.float64)
+        if arr.ndim != 1 or arr.size != n_bins:
+            raise ValueError(
+                f"{context}: {key} must be 1D with one value per time bin "
+                f"({n_bins} values), got shape {arr.shape}"
+            )
+        if not np.all(np.isfinite(arr)):
+            raise ValueError(f"{context}: {key} contains non-finite values")
+        out_of_range = (arr <= 0.0) | (arr > 1.0)
+        if np.any(out_of_range):
+            bin_index = int(np.nonzero(out_of_range)[0][0])
+            raise ValueError(
+                f"{context}: {key} values must be in (0, 1], got {arr[bin_index]} in bin {bin_index}"
+            )
+        live[slot] = np.ascontiguousarray(arr)
+    return live
+
+
 def _process_single_spectrum(
     base: Path,
     manifest: dict[str, Any],
@@ -803,6 +885,10 @@ def _process_single_spectrum(
         open_beam = np.ascontiguousarray(open_beam.sum(axis=(1, 2)))
     if sample.ndim != 1 or open_beam.ndim != 1:
         raise ValueError("single_spectrum counts arrays must be 1D or 3D")
+    if kind != "tpx1_fits":
+        live = _npz_live_fractions(
+            arrays, data_config, sample.size, context="single_spectrum counts data"
+        )
     calibration = _calibration(config, data_config)
     edges = (
         tpx1_edges
@@ -1164,6 +1250,27 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
         resolved = _resolve_path(base, data_config.get("path"))
         if resolved is not None and resolved.suffix != ".npz":
             errors.append("counts_npz data.path must be a .npz file")
+        elif resolved is not None and resolved.exists() and mode in {
+            "single_spectrum",
+            "fit_spectrum",
+            "spectrum",
+        }:
+            try:
+                arrays = _npz_arrays(resolved)
+                sample_key = str(data_config.get("sample_key", "sample_counts"))
+                open_beam_key = str(data_config.get("open_beam_key", "open_beam_counts"))
+                _require_npz_keys(
+                    arrays, [sample_key, open_beam_key], context="counts data"
+                )
+                sample = np.asarray(arrays[sample_key])
+                if sample.ndim not in (1, 3):
+                    raise ValueError(
+                        f"sample_counts must be 1D or 3D, got shape {sample.shape}"
+                    )
+                n_bins = int(sample.shape[0])
+                _npz_live_fractions(arrays, data_config, n_bins, context="counts data")
+            except Exception as exc:
+                errors.append(str(exc))
 
     return {
         "valid": not errors,
