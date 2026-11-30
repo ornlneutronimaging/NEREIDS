@@ -56,7 +56,10 @@ P1A_K = ("299", "299.5", "300", "300.5", "301", "1099", "1099.5", "1100", "1100.
 P1A_CHECKED_K = P1A_K
 
 # GENERATE PLOT FILE writes SAMMY.LST, whose values carry more digits than SAMMY.LPT.
+# Explicit IPQ avoids overflowing automatic workspace estimates on dense grids.
+# These forward-only, diagonal-data cases do not need packed data covariance.
 COMMANDS = ("INPUT IS ENDF/B FILE", "TWENTY", "DO NOT SOLVE BAYES EQUATIONS",
+            "USE (I+Q) INVERSION SCHEME",
             "PRINT THEORETICAL VALUES", "GENERATE PLOT FILE AUTOMATICALLY")
 
 
@@ -142,6 +145,8 @@ def check_lpt(case: Path, spec: dict, nbins: int) -> str:
     """Stop unless the SAMMY.LPT echo of the case is the reference input; return the build."""
     lpt = (case / "SAMMY.LPT").read_text()
     log = (case / "sammy.out").read_text()
+    if "*** SAMMY-IPQ" not in log:
+        raise SystemExit(f"{case}: the requested forward-case I+Q bookkeeping did not run")
     version = lpt_groups(lpt, r"SAMMY Version (\S+)", case)[0]
     if version != SAMMY_BUILD:
         raise SystemExit(f"{case}: SAMMY {version}, not {SAMMY_BUILD}")
