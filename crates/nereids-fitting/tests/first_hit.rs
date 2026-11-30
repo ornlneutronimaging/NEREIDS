@@ -4,7 +4,7 @@ use nereids_fitting::{
     likelihood::CountObservation,
     lm::{FitModel, FlatMatrix},
     parameters::{FitParameter, ParameterSet},
-    poisson::{PoissonConfig, Prior, fit_counts, poisson_fit},
+    poisson::{PoissonConfig, Prior, Stop, fit_counts, poisson_fit},
 };
 
 #[test]
@@ -114,6 +114,91 @@ fn unrepresentable_fisher_residual_is_not_reported_as_a_minimum() {
     .unwrap();
     assert!(!fit.converged);
     assert!(fit.covariance.is_none());
+}
+
+#[test]
+fn unusable_fisher_trial_is_retried_before_acceptance() {
+    struct Exponential;
+    impl FitModel for Exponential {
+        fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
+            Ok(vec![p[0].exp(); 2])
+        }
+        fn analytical_jacobian(&self, p: &[f64], free: &[usize], _: &[f64]) -> Option<FlatMatrix> {
+            Some(FlatMatrix {
+                nrows: 2,
+                ncols: free.len(),
+                data: vec![p[0].exp(); 2 * free.len()],
+            })
+        }
+    }
+    // Independent pixels with different retained histories. The exact minimum
+    // is lambda = ln(N+1), with Fisher variance N/((N+1)*lambda^2) for ln(mu).
+    // From this start the first full step lowers deviance but overflows a
+    // Fisher residual. A shorter step reaches the finite minimum.
+    let n = 1_000_000_u64;
+    let observations = [
+        CountObservation::first_hit(n as f64, n, n).unwrap(),
+        CountObservation::first_hit(0.0, n, 1).unwrap(),
+    ];
+    let mut parameters = ParameterSet::new(vec![FitParameter::unbounded(
+        "log arrivals",
+        (0.095 * n as f64).ln(),
+    )]);
+    let fit = fit_counts(
+        &Exponential,
+        &observations,
+        &[],
+        &mut parameters,
+        &PoissonConfig::default(),
+    )
+    .unwrap();
+    assert!(fit.converged, "{fit:?}");
+    let lambda = (n as f64 + 1.0).ln();
+    assert!((fit.params[0].exp() / (n as f64 * lambda) - 1.0).abs() < 1e-5);
+    let variance = n as f64 / ((n as f64 + 1.0) * lambda.powi(2));
+    assert!((fit.covariance.unwrap().get(0, 0) / variance - 1.0).abs() < 1e-3);
+}
+
+#[test]
+fn unusable_lower_trial_prevents_a_rounding_based_minimum() {
+    struct UnavailableSlopes;
+    impl FitModel for UnavailableSlopes {
+        fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
+            // A lower objective exists outside the flat neighbourhood, but
+            // the model cannot supply usable slopes there.
+            Ok(p.iter()
+                .map(|&v| 100.012 + if v < -0.001 { v } else { 0.0 })
+                .collect())
+        }
+        fn analytical_jacobian(&self, p: &[f64], free: &[usize], _: &[f64]) -> Option<FlatMatrix> {
+            let mut matrix = FlatMatrix {
+                nrows: 2,
+                ncols: free.len(),
+                data: vec![0.0; 2 * free.len()],
+            };
+            for (column, &parameter) in free.iter().enumerate() {
+                *matrix.get_mut(parameter, column) =
+                    if p[parameter] < -0.001 { f64::NAN } else { 1.0 };
+            }
+            Some(matrix)
+        }
+    }
+    let mut parameters = ParameterSet::new(vec![
+        FitParameter::unbounded("first", 0.0),
+        FitParameter::unbounded("second", 0.0),
+    ]);
+    let fit = poisson_fit(
+        &UnavailableSlopes,
+        &[100.0; 2],
+        &[],
+        &mut parameters,
+        &PoissonConfig::default(),
+    )
+    .unwrap();
+    assert_eq!(fit.stop, Stop::NoStep, "{fit:?}");
+    assert!(!fit.converged);
+    assert!(fit.covariance.is_none());
+    assert_eq!(fit.params, [0.0, 0.0]);
 }
 
 #[test]

@@ -288,14 +288,15 @@ pub struct PoissonResult {
 /// The trial steps [`poisson_fit`] rejected, counted by the reason.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Rejected {
-    /// Trials the model refused, or predicted with another number of counts.
+    /// Trials whose model or weighted linearization could not be used,
+    /// including predictions with another number of counts.
     pub refused: usize,
     /// Trials whose objective was not finite, as for a count predicted
     /// negative, or zero where something was counted.
     pub impossible: usize,
     /// Trials whose objective was finite and not lower.
     pub not_lower: usize,
-    /// The model's reason for the last trial it refused.
+    /// The reason the last refused trial could not be used.
     pub reason: Option<String>,
     /// The decrease predicted for the last trial that tested the fit, as
     /// taken, and the rise it gave; `None` where the trials are no test.
@@ -434,6 +435,16 @@ struct Linearization {
 }
 
 impl Linearization {
+    fn is_finite(&self) -> bool {
+        self.weighted
+            .data
+            .iter()
+            .chain(&self.zero_slope)
+            .chain(&self.residual)
+            .chain(&self.gradient)
+            .all(|v| v.is_finite())
+    }
+
     /// The decrease the expected information predicts for lowering the free
     /// parameters by `step`.
     fn predicted(&self, step: &[f64]) -> f64 {
@@ -905,7 +916,9 @@ fn held_by_bound(param: &FitParameter, gradient: f64) -> bool {
 /// The model must provide an analytical Jacobian at every point the fit
 /// visits.  A trial predicting a negative count, or zero where something was
 /// counted, is rejected; a bin predicted zero with no counts adds its slope
-/// to the gradient and nothing to the information.  Each step is the
+/// to the gradient and nothing to the information. A decreasing trial with a
+/// non-finite weighted linearization is also rejected and retried at a smaller
+/// radius. The initial weighted linearization must be finite. Each step is the
 /// Levenberg–Marquardt step `(F + λI)⁻¹g` in coordinates scaled to unit
 /// Fisher information, projected onto the box, with `λ` 1e-3 at first and
 /// then that which keeps the step within a trust radius (J. J. Moré, Lect.
@@ -931,7 +944,8 @@ fn held_by_bound(param: &FitParameter, gradient: f64) -> bool {
 /// counts, `ε·(n·|objective| + Σ|yᵢ − μᵢ|)` over `n` counts: the last
 /// rejected one predicted to lower the objective beyond that rounding was
 /// evaluated and, as taken after rounding and the bounds, still predicted so,
-/// and none rejected after it was refused or impossible.  Along
+/// and none rejected after it was refused or impossible. No decreasing trial
+/// in that iteration may have had an unusable weighted linearization. Along
 /// a weakly determined direction a slope error, or a curvature the expected
 /// information leaves out, can keep `½ gᵀF⁺g` large where no decrease is
 /// left.
@@ -1046,17 +1060,13 @@ pub fn fit_counts(
     let mut last = None;
     // The objective where `rejected.tested` was recorded.
     let mut tested_at = value;
+    let mut cached_linear = None;
     while value.is_finite() {
-        let linear = linearize(model, params, &free, priors, observations, &y_model)?;
-        if !linear
-            .weighted
-            .data
-            .iter()
-            .chain(&linear.zero_slope)
-            .chain(&linear.residual)
-            .chain(&linear.gradient)
-            .all(|v| v.is_finite())
-        {
+        let linear = match cached_linear.take() {
+            Some(linear) => linear,
+            None => linearize(model, params, &free, priors, observations, &y_model)?,
+        };
+        if !linear.is_finite() {
             stop = Stop::Slope;
             break;
         }
@@ -1091,6 +1101,7 @@ pub fn fit_counts(
             .sum();
         let resolved = f64::EPSILON * (y_obs.len() as f64 * value.abs() + misfit);
         let mut accepted = None;
+        let mut unusable_decrease = false;
         for _ in 0..MAX_REJECTIONS {
             let damping = radius.map_or(INITIAL_DAMPING, |radius| {
                 decomposition.damping_within(&linear, radius)
@@ -1107,25 +1118,50 @@ pub fn fit_counts(
                 Ok(trial_model) if trial_model.len() == y_obs.len() => {
                     let trial_value = objective(observations, &trial_model, priors, params);
                     if trial_value < value {
-                        let gain = (value - trial_value) / linear.predicted(&taken);
-                        radius = Some(if gain > 0.75 {
-                            radius.map_or(2.0 * length, |radius| radius.max(2.0 * length))
-                        } else if gain >= 0.25 {
-                            radius.unwrap_or(length)
-                        } else {
-                            length / 4.0
-                        });
-                        if tested_at - trial_value > resolved {
-                            (rejected.tested, last) = (None, None);
+                        let trial_linear = match linearize(
+                            model,
+                            params,
+                            &free,
+                            priors,
+                            observations,
+                            &trial_model,
+                        ) {
+                            Ok(linear) => linear,
+                            Err(error) => {
+                                params.set_free_values(&start);
+                                return Err(error);
+                            }
+                        };
+                        if trial_linear.is_finite() {
+                            let gain = (value - trial_value) / linear.predicted(&taken);
+                            radius = Some(if gain > 0.75 {
+                                radius.map_or(2.0 * length, |radius| radius.max(2.0 * length))
+                            } else if gain >= 0.25 {
+                                radius.unwrap_or(length)
+                            } else {
+                                length / 4.0
+                            });
+                            if tested_at - trial_value > resolved {
+                                (rejected.tested, last) = (None, None);
+                            }
+                            accepted = Some((trial_model, trial_value, trial_linear));
+                            break;
                         }
-                        accepted = Some((trial_model, trial_value));
-                        break;
+                        // A finite decrease is not usable if the next Fisher
+                        // step cannot be formed. It also disproves the fallback
+                        // claim that all tested steps failed to lower the fit.
+                        unusable_decrease = true;
+                        rejected.refused += 1;
+                        rejected.reason =
+                            Some("the trial's weighted linearization is not finite".into());
+                        None
+                    } else {
+                        match trial_value.is_finite() {
+                            true => rejected.not_lower += 1,
+                            false => rejected.impossible += 1,
+                        }
+                        trial_value.is_finite().then_some(trial_value - value)
                     }
-                    match trial_value.is_finite() {
-                        true => rejected.not_lower += 1,
-                        false => rejected.impossible += 1,
-                    }
-                    trial_value.is_finite().then_some(trial_value - value)
                 }
                 Ok(_) => {
                     rejected.refused += 1;
@@ -1148,9 +1184,9 @@ pub fn fit_counts(
             params.set_free_values(&start);
             radius = Some(length / 4.0);
         }
-        let Some((trial_model, trial_value)) = accepted else {
+        let Some((trial_model, trial_value, trial_linear)) = accepted else {
             let alone = alone.map_or(0.0, |(_, left)| left);
-            if rejected.tested.is_some() && alone < NEWTON_DECREMENT_TOL {
+            if !unusable_decrease && rejected.tested.is_some() && alone < NEWTON_DECREMENT_TOL {
                 at_minimum = Some(linear);
                 stop = Stop::Minimum;
             } else {
@@ -1217,6 +1253,7 @@ pub fn fit_counts(
         };
         y_model = trial_model;
         value = trial_value;
+        cached_linear = Some(trial_linear);
         iterations += 1;
     }
 
