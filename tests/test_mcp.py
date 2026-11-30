@@ -6,7 +6,9 @@ The functions are plain Python under the @mcp.tool() decorator, so
 direct invocation validates all business logic.
 """
 
+import io
 import json
+import zipfile
 from types import SimpleNamespace
 
 import numpy as np
@@ -280,6 +282,15 @@ class TestInputValidation:
 # ---------------------------------------------------------------------------
 
 
+def _save_npz_any_keys(path, arrays):
+    """Write an NPZ whose keys are never valid kwargs for np.savez."""
+    with zipfile.ZipFile(path, "w") as zf:
+        for key, array in arrays.items():
+            buffer = io.BytesIO()
+            np.save(buffer, np.asarray(array), allow_pickle=False)
+            zf.writestr(f"{key}.npy", buffer.getvalue())
+
+
 def _write_json_frontmatter_manifest(tmp_path, analysis):
     frontmatter = {
         "name": "synthetic-u238-mcp-demo",
@@ -514,6 +525,521 @@ class TestCountsManifest:
             captured["open_live"], nereids.live_fractions(counts, list(edges), shutters)
         )
         assert captured["excluded"][0, 0]
+
+    # -- single-spectrum NPZ live fractions ----------------------------
+
+    def _npz_with_live(self, tmp_path, sample_live, open_live, bins=6, three_d=False):
+        edges = np.linspace(200.0, 400.0, bins + 1)
+        if three_d:
+            counts = np.full((bins, 2, 4), 80.0)
+            open_counts = np.full((bins, 2, 4), 100.0)
+        else:
+            counts = np.full(bins, 80.0)
+            open_counts = np.full(bins, 100.0)
+        np.savez(
+            tmp_path / "counts.npz",
+            time_edges_us=edges,
+            sample_counts=counts,
+            open_beam_counts=open_counts,
+            sample_live=sample_live,
+            open_live=open_live,
+        )
+
+    def _capture_region_fit(self, monkeypatch):
+        captured = {}
+
+        def fit(measurement, calibration):
+            captured["region"] = measurement.regions[0]
+            return self._fake_fit()
+
+        monkeypatch.setattr(nereids, "fit_counts", fit)
+        return captured
+
+    def _require_refusal(self, manifest, monkeypatch):
+        captured = {}
+
+        def fit(measurement, calibration):
+            captured["region"] = measurement.regions[0]
+            return self._fake_fit()
+
+        monkeypatch.setattr(nereids, "fit_counts", fit)
+        report = validate_resonance_dataset(str(manifest))
+        assert report["valid"] is False, report
+        result = process_resonance_dataset(str(manifest))
+        assert result["success"] is False, result
+        assert "region" not in captured
+        return report, result
+
+    def test_npz_live_fractions_reach_the_region(self, tmp_path, monkeypatch):
+        bins = 6
+        sample_live = np.linspace(0.9, 0.7, bins)
+        open_live = np.linspace(0.95, 0.8, bins)
+        self._npz_with_live(tmp_path, sample_live, open_live, bins=bins)
+        manifest = _write_json_frontmatter_manifest(tmp_path, self._analysis())
+        assert validate_resonance_dataset(str(manifest))["valid"] is True
+        captured = self._capture_region_fit(monkeypatch)
+        result = process_resonance_dataset(str(manifest))
+        assert result["success"], result
+        np.testing.assert_allclose(captured["region"].sample_live, sample_live)
+        np.testing.assert_allclose(captured["region"].open_live, open_live)
+
+    def test_npz_live_fractions_aggregated_3D_counts(self, tmp_path, monkeypatch):
+        bins = 6
+        sample_live = np.linspace(0.9, 0.7, bins)
+        open_live = np.linspace(0.95, 0.8, bins)
+        self._npz_with_live(tmp_path, sample_live, open_live, bins=bins, three_d=True)
+        manifest = _write_json_frontmatter_manifest(tmp_path, self._analysis())
+        captured = self._capture_region_fit(monkeypatch)
+        result = process_resonance_dataset(str(manifest))
+        assert result["success"], result
+        region = captured["region"]
+        assert region.pixels == 8.0
+        np.testing.assert_allclose(region.sample_counts, np.full(bins, 80.0 * 8))
+        np.testing.assert_allclose(region.open_counts, np.full(bins, 100.0 * 8))
+        np.testing.assert_allclose(region.sample_live, sample_live)
+        np.testing.assert_allclose(region.open_live, open_live)
+
+    def test_npz_live_fractions_configurable_keys(self, tmp_path, monkeypatch):
+        bins = 6
+        sample_live = np.full(bins, 0.9)
+        open_live = np.full(bins, 0.95)
+        edges = np.linspace(200.0, 400.0, bins + 1)
+        np.savez(
+            tmp_path / "counts.npz",
+            time_edges_us=edges,
+            sample_counts=np.full(bins, 80.0),
+            open_beam_counts=np.full(bins, 100.0),
+            my_sample_live=sample_live,
+            my_open_live=open_live,
+        )
+        analysis = self._analysis()
+        analysis["data"]["sample_live_key"] = "my_sample_live"
+        analysis["data"]["open_live_key"] = "my_open_live"
+        manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
+        captured = self._capture_region_fit(monkeypatch)
+        result = process_resonance_dataset(str(manifest))
+        assert result["success"], result
+        np.testing.assert_allclose(captured["region"].sample_live, sample_live)
+        np.testing.assert_allclose(captured["region"].open_live, open_live)
+
+    def test_npz_live_fractions_missing_configured_key_is_refused(self, tmp_path, monkeypatch):
+        self._counts_npz(tmp_path)
+        analysis = self._analysis()
+        analysis["data"]["sample_live_key"] = "no_such_live_key"
+        manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
+        report, _ = self._require_refusal(manifest, monkeypatch)
+        assert any("no_such_live_key" in e for e in report["errors"])
+
+    def test_npz_live_fractions_reject_wrong_length(self, tmp_path, monkeypatch):
+        self._npz_with_live(tmp_path, np.full(4, 0.9), np.full(6, 0.95), bins=6)
+        manifest = _write_json_frontmatter_manifest(tmp_path, self._analysis())
+        report, _ = self._require_refusal(manifest, monkeypatch)
+        assert any("one value per time bin" in e for e in report["errors"])
+
+    def test_npz_live_fractions_reject_out_of_range(self, tmp_path, monkeypatch):
+        sample_live = np.full(6, 0.9)
+        sample_live[3] = 1.5
+        self._npz_with_live(tmp_path, sample_live, np.full(6, 0.95), bins=6)
+        manifest = _write_json_frontmatter_manifest(tmp_path, self._analysis())
+        report, _ = self._require_refusal(manifest, monkeypatch)
+        assert any("(0, 1]" in e for e in report["errors"])
+
+    def test_npz_live_fractions_reject_zero(self, tmp_path, monkeypatch):
+        sample_live = np.full(6, 0.9)
+        sample_live[1] = 0.0
+        self._npz_with_live(tmp_path, sample_live, np.full(6, 0.95), bins=6)
+        manifest = _write_json_frontmatter_manifest(tmp_path, self._analysis())
+        report, _ = self._require_refusal(manifest, monkeypatch)
+        assert any("(0, 1]" in e for e in report["errors"])
+
+    def test_npz_live_fractions_reject_non_finite(self, tmp_path, monkeypatch):
+        sample_live = np.full(6, 0.9)
+        sample_live[2] = np.nan
+        self._npz_with_live(tmp_path, sample_live, np.full(6, 0.95), bins=6)
+        manifest = _write_json_frontmatter_manifest(tmp_path, self._analysis())
+        report, _ = self._require_refusal(manifest, monkeypatch)
+        assert any("non-finite" in e for e in report["errors"])
+
+    def test_npz_live_fractions_reject_beam_shape_mismatch(self, tmp_path, monkeypatch):
+        edges = np.linspace(200.0, 400.0, 7)
+        np.savez(
+            tmp_path / "counts.npz",
+            time_edges_us=edges,
+            sample_counts=np.full(6, 80.0),
+            open_beam_counts=np.full(5, 100.0),
+        )
+        manifest = _write_json_frontmatter_manifest(tmp_path, self._analysis())
+        report, _ = self._require_refusal(manifest, monkeypatch)
+        assert any("open_beam_counts" in e for e in report["errors"])
+
+    def test_npz_live_fractions_reject_edge_count_mismatch(self, tmp_path, monkeypatch):
+        np.savez(
+            tmp_path / "counts.npz",
+            time_edges_us=np.linspace(200.0, 400.0, 6),
+            sample_counts=np.full(6, 80.0),
+            open_beam_counts=np.full(6, 100.0),
+        )
+        manifest = _write_json_frontmatter_manifest(tmp_path, self._analysis())
+        report, _ = self._require_refusal(manifest, monkeypatch)
+        assert any("time_edges_us" in e for e in report["errors"])
+
+    def test_npz_live_fractions_reject_2d_arrays(self, tmp_path, monkeypatch):
+        self._npz_with_live(
+            tmp_path, np.full((6, 2), 0.9), np.full((6, 1), 0.95), bins=6
+        )
+        manifest = _write_json_frontmatter_manifest(tmp_path, self._analysis())
+        report, _ = self._require_refusal(manifest, monkeypatch)
+        assert any("one value per time bin" in e for e in report["errors"])
+
+    def test_npz_live_fractions_reject_unsupported_exposure_keys(self, tmp_path, monkeypatch):
+        for key in (
+            "shutters",
+            "sample_shutters",
+            "open_shutters",
+            "live_fractions",
+            "exposures",
+            "sample_live_fractions",
+            "exposure",
+        ):
+            np.savez(
+                tmp_path / "counts.npz",
+                time_edges_us=np.linspace(200.0, 400.0, 7),
+                sample_counts=np.full(6, 80.0),
+                open_beam_counts=np.full(6, 100.0),
+                **{key: np.zeros((2, 3))},
+            )
+            manifest = _write_json_frontmatter_manifest(tmp_path, self._analysis())
+            report, _ = self._require_refusal(manifest, monkeypatch)
+            assert any(
+                "unsupported exposure representation" in e for e in report["errors"]
+            ), (key, report["errors"])
+
+    def test_npz_live_fractions_match_the_direct_binding_on_sammy_ta181(
+        self, tmp_path
+    ):
+        from pathlib import Path
+
+        data = Path(__file__).resolve().parents[1] / "tests" / "data" / "sammy-ta181"
+        table = np.loadtxt(data / "s2_rpi_alpha2.txt")
+        rows = table[(table[:, 0] >= 9.95) & (table[:, 0] <= 10.75)]
+        first_center = 25.0e6 * np.sqrt(
+            1.67492749804e-27 / (2 * rows[0, 0] * 1.602176634e-19)
+        )
+        first_bin = round((first_center - 1.20) / 0.16)
+        edges = (112 + 16 * np.arange(first_bin, first_bin + len(rows) + 1)) / 100
+        triggers = 100_000_000
+        rate = 0.001
+
+        def live_fractions(transmission):
+            counts = []
+            for trans in transmission:
+                available = triggers - sum(counts)
+                counts.append(round(available * -np.expm1(-rate * trans)))
+            counts = np.asarray(counts, dtype=float)
+            live = nereids.live_fractions(
+                counts[:, None, None], list(edges), [(edges[0], edges[-1], triggers)]
+            )
+            return counts, live[:, 0, 0]
+
+        known = nereids.Value.known
+        fitted = nereids.Value.fitted
+        for hot, start in ((False, 330), (True, 1210)):
+            sample, sample_live = live_fractions(rows[:, 5 if hot else 2])
+            open_beam, open_live = live_fractions(np.ones(len(rows)))
+            endf = data / "Ta-181-mf2.endf"
+            material = nereids.Material(
+                [(nereids.load_endf_file(str(endf)), fitted(7.04e-4))], fitted(start)
+            )
+            pulse = nereids.Pulse(
+                known(0), known(2), known(0), known(1), known(0), known(0), (1, 1000)
+            )
+            calibration = nereids.Calibration(known(0), known(25), pulse)
+            region = nereids.Region(
+                open_beam, sample, 1, [known(0)] * 5, known(1), material, open_live, sample_live
+            )
+            direct = nereids.fit_counts(
+                nereids.Measurement(edges, 1, known(1), [region]), calibration
+            )
+            assert direct.converged
+
+            root = tmp_path / ("hot" if hot else "cold")
+            root.mkdir()
+            np.savez(
+                root / "counts.npz",
+                sample_counts=sample,
+                open_beam_counts=open_beam,
+                time_edges_us=edges,
+                pc_ratio=1.0,
+                sample_live=sample_live,
+                open_live=open_live,
+            )
+            manifest_dir = root
+            manifest = dict(
+                mode="single_spectrum",
+                data=dict(path="counts.npz", kind="counts_npz"),
+                isotopes=[dict(isotope="Ta-181", endf_file=str(endf), density=7.04e-4)],
+                fit=dict(temperature_k=start, fit_temperature=True),
+                calibration=dict(
+                    t0_us=0,
+                    flight_path_m=25,
+                    pulse=dict(alpha1=2, beta1=1, energy_span_ev=[1, 1000]),
+                ),
+            )
+            (manifest_dir / "analysis.json").write_text(json.dumps(manifest))
+            assert validate_resonance_dataset(str(manifest_dir))["valid"] is True
+            result = process_resonance_dataset(str(manifest_dir))
+            assert result["success"], result
+            fitted_temperature = result["results"]["temperature_k"]
+            fitted_density = result["results"]["density_fits"][0]["density_atoms_per_barn"]
+            assert fitted_temperature == pytest.approx(
+                direct.regions[0].temperature_k, abs=1e-6
+            )
+            assert fitted_density == pytest.approx(
+                direct.regions[0].densities[0], rel=1e-12
+            )
+
+    def test_single_spectrum_output_npz_refits_identically(self, tmp_path):
+        from pathlib import Path
+
+        data = Path(__file__).resolve().parents[1] / "tests" / "data" / "sammy-ta181"
+        table = np.loadtxt(data / "s2_rpi_alpha2.txt")
+        rows = table[(table[:, 0] >= 9.95) & (table[:, 0] <= 10.75)]
+        first_center = 25.0e6 * np.sqrt(
+            1.67492749804e-27 / (2 * rows[0, 0] * 1.602176634e-19)
+        )
+        first_bin = round((first_center - 1.20) / 0.16)
+        edges = (112 + 16 * np.arange(first_bin, first_bin + len(rows) + 1)) / 100
+        triggers = 100_000_000
+        rate = 0.001
+
+        def live_fractions(transmission):
+            counts = []
+            for trans in transmission:
+                available = triggers - sum(counts)
+                counts.append(round(available * -np.expm1(-rate * trans)))
+            counts = np.asarray(counts, dtype=float)
+            live = nereids.live_fractions(
+                counts[:, None, None], list(edges), [(edges[0], edges[-1], triggers)]
+            )
+            return counts, live[:, 0, 0]
+
+        sample, sample_live = live_fractions(rows[:, 2])
+        open_beam, open_live = live_fractions(np.ones(len(rows)))
+        assert not np.allclose(sample_live, open_live)
+        n_bins = len(sample)
+
+        endf = data / "Ta-181-mf2.endf"
+        root = tmp_path / "round_trip"
+        root.mkdir()
+        np.savez(
+            root / "counts.npz",
+            sample_counts=np.broadcast_to(
+                sample[:, None, None], (n_bins, 2, 2)
+            ).copy(),
+            open_beam_counts=np.broadcast_to(
+                open_beam[:, None, None], (n_bins, 2, 2)
+            ).copy(),
+            time_edges_us=edges,
+            pc_ratio=0.85,
+            sample_live=sample_live,
+            open_live=open_live,
+        )
+        manifest = dict(
+            mode="single_spectrum",
+            data=dict(path="counts.npz", kind="counts_npz"),
+            isotopes=[dict(isotope="Ta-181", endf_file=str(endf), density=7.04e-4)],
+            fit=dict(temperature_k=330, fit_temperature=True),
+            calibration=dict(
+                t0_us=0,
+                flight_path_m=25,
+                pulse=dict(alpha1=2, beta1=1, energy_span_ev=[1, 1000]),
+            ),
+        )
+        (root / "analysis.json").write_text(json.dumps(manifest))
+        assert validate_resonance_dataset(str(root))["valid"] is True
+
+        out = root / "output"
+        first = process_resonance_dataset(str(root), output_dir=str(out))
+        assert first["success"], first
+        assert first["results"]["converged"] is True
+        output_npz = Path(first["results"]["output_npz"])
+
+        saved = np.load(output_npz)
+        np.testing.assert_allclose(saved["sample_live"], sample_live, rtol=1e-12)
+        np.testing.assert_allclose(saved["open_live"], open_live, rtol=1e-12)
+        assert saved["pc_ratio"] == pytest.approx(0.85)
+        assert saved["pixels"] == pytest.approx(4.0)
+        np.testing.assert_allclose(saved["sample_counts"], sample * 4.0)
+        np.testing.assert_allclose(saved["open_beam_counts"], open_beam * 4.0)
+
+        first_temperature = first["results"]["temperature_k"]
+        first_density = first["results"]["density_fits"][0]["density_atoms_per_barn"]
+
+        # Change only data.path to the output the first fit wrote.
+        manifest["data"]["path"] = str(output_npz)
+        (root / "analysis.json").write_text(json.dumps(manifest))
+        assert validate_resonance_dataset(str(root))["valid"] is True
+        second = process_resonance_dataset(str(root), output_dir=str(out))
+        assert second["success"], second
+        assert second["results"]["converged"] is True
+        assert second["results"]["temperature_k"] == pytest.approx(
+            first_temperature, abs=1e-6
+        )
+        assert second["results"]["density_fits"][0]["density_atoms_per_barn"] == pytest.approx(
+            first_density, rel=1e-12
+        )
+
+    def test_density_map_allows_sample_key_pixels(self, tmp_path, monkeypatch):
+        bins, height, width = 4, 2, 2
+        cube = np.full((bins, height, width), 80.0)
+        np.savez(
+            tmp_path / "cube.npz",
+            time_edges_us=np.linspace(200.0, 400.0, bins + 1),
+            open_beam_counts=cube,
+            pixels=cube,
+        )
+        analysis = self._analysis(mode="density_map")
+        analysis["data"] = {
+            "kind": "counts_npz",
+            "path": "cube.npz",
+            "sample_key": "pixels",
+            "binning": 1,
+        }
+        manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
+        assert validate_resonance_dataset(str(manifest))["valid"] is True
+        captured = {}
+
+        def fake_fit_map(measurement, calibration):
+            captured["measurement"] = measurement
+            raise RuntimeError("measurement captured")
+
+        monkeypatch.setattr(nereids, "fit_map", fake_fit_map)
+        process_resonance_dataset(str(manifest))
+        assert "measurement" in captured
+
+    def test_reserved_writer_names_are_refused(self, tmp_path, monkeypatch):
+        for writer_key in ("file", "allow_pickle"):
+            bins = 6
+            _save_npz_any_keys(
+                tmp_path / "counts.npz",
+                {
+                    "time_edges_us": np.linspace(200.0, 400.0, bins + 1),
+                    "sample_counts": np.full(bins, 80.0),
+                    "open_beam_counts": np.full(bins, 100.0),
+                    writer_key: np.full(bins, 0.9),
+                },
+            )
+            analysis = self._analysis()
+            analysis["data"]["sample_live_key"] = writer_key
+            manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
+            captured = self._capture_region_fit(monkeypatch)
+            report = validate_resonance_dataset(str(manifest))
+            assert report["valid"] is False, (writer_key, report)
+            assert any(writer_key in e for e in report["errors"]), report["errors"]
+            result = process_resonance_dataset(str(manifest))
+            assert result["success"] is False, (writer_key, result)
+            assert "region" not in captured
+
+    def test_output_key_collisions_are_refused(self, tmp_path, monkeypatch):
+        for collision in (
+            {"sample_live_key": "fitted_densities"},
+            {"open_live_key": "pixels"},
+            {"sample_live_key": "pc_ratio"},
+            {"sample_live_key": "sample_counts"},
+            {"time_edges_key": "sample_counts"},
+            {"sample_key": "shared_counts", "open_beam_key": "shared_counts"},
+            {"sample_live_key": "shared_live", "open_live_key": "shared_live"},
+        ):
+            analysis = self._analysis()
+            analysis["data"].update(collision)
+            data_config = analysis["data"]
+            bins = 6
+            edges = np.linspace(200.0, 400.0, bins + 1)
+            npz_arrays = {
+                str(data_config.get("time_edges_key", "time_edges_us")): edges,
+                str(data_config.get("sample_key", "sample_counts")): np.full(bins, 80.0),
+                str(data_config.get("open_beam_key", "open_beam_counts")): np.full(
+                    bins, 100.0
+                ),
+                str(data_config.get("sample_live_key", "sample_live")): np.full(bins, 0.9),
+                str(data_config.get("open_live_key", "open_live")): np.full(bins, 0.95),
+            }
+            np.savez(tmp_path / "counts.npz", **npz_arrays)
+            manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
+            captured = self._capture_region_fit(monkeypatch)
+            report = validate_resonance_dataset(str(manifest))
+            assert report["valid"] is False, (collision, report)
+            assert any("distinct" in e for e in report["errors"]), report["errors"]
+            result = process_resonance_dataset(str(manifest))
+            assert result["success"] is False, (collision, result)
+            assert any(
+                "distinct" in e for e in result["validation"]["errors"]
+            ), result
+            assert "region" not in captured
+
+    def test_single_spectrum_output_npz_uses_effective_keys(self, tmp_path, monkeypatch):
+        bins = 6
+        edges = np.linspace(200.0, 400.0, bins + 1)
+        sample = np.full((bins, 2, 2), 80.0)
+        open_beam = np.full((bins, 2, 2), 100.0)
+        sample_live = np.linspace(0.9, 0.7, bins)
+        open_live = np.linspace(0.95, 0.8, bins)
+        np.savez(
+            tmp_path / "counts.npz",
+            my_edges=edges,
+            my_sample=sample,
+            my_open=open_beam,
+            my_sample_live=sample_live,
+            my_open_live=open_live,
+            pc_ratio=0.85,
+        )
+        analysis = self._analysis()
+        analysis["data"].update(
+            {
+                "time_edges_key": "my_edges",
+                "sample_key": "my_sample",
+                "open_beam_key": "my_open",
+                "sample_live_key": "my_sample_live",
+                "open_live_key": "my_open_live",
+            }
+        )
+        manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
+        captured = self._capture_region_fit(monkeypatch)
+        assert validate_resonance_dataset(str(manifest))["valid"] is True
+        result = process_resonance_dataset(str(manifest), output_dir=str(tmp_path / "out"))
+        assert result["success"], result
+
+        saved = np.load(result["results"]["output_npz"])
+        for key in (
+            "my_edges",
+            "my_sample",
+            "my_open",
+            "my_sample_live",
+            "my_open_live",
+            "fitted_densities",
+            "isotope_names",
+            "pc_ratio",
+            "pixels",
+        ):
+            assert key in saved, (key, saved.files)
+        assert "sample_counts" not in saved
+        assert "time_edges_us" not in saved
+        np.testing.assert_allclose(saved["my_sample_live"], sample_live)
+        np.testing.assert_allclose(saved["my_open_live"], open_live)
+        assert saved["pc_ratio"] == pytest.approx(0.85)
+        assert saved["pixels"] == pytest.approx(4.0)
+
+        analysis["data"]["path"] = result["results"]["output_npz"]
+        reloaded_manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
+        assert validate_resonance_dataset(str(reloaded_manifest))["valid"] is True
+        reloaded = process_resonance_dataset(
+            str(reloaded_manifest), output_dir=str(tmp_path / "out2")
+        )
+        assert reloaded["success"], reloaded
+        np.testing.assert_allclose(
+            reloaded["results"]["density_fits"][0]["density_atoms_per_barn"],
+            result["results"]["density_fits"][0]["density_atoms_per_barn"],
+        )
 
     def test_single_spectrum_preserves_time_background(self, tmp_path, monkeypatch):
         self._counts_npz(tmp_path)

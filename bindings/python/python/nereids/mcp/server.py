@@ -756,6 +756,138 @@ def _tpx1_live(
 
 
 
+
+# Keys that describe per-bin live time, bare or run-prefixed. Any other key
+# shaped like one is an exposure representation the workflow cannot apply,
+# so it is refused rather than silently ignored (which would fit raw counts
+# at full exposure).
+_EXPOSURE_STEM_TOKENS = {
+    "live",
+    "live_fraction",
+    "live_fractions",
+    "live_time",
+    "exposure",
+    "exposures",
+    "shutter",
+    "shutters",
+}
+
+
+def _has_exposure_stem(key):
+    """Whether key names a live-time or exposure representation."""
+    tokens = [token for token in key.lower().split("_") if token]
+    return any(token in _EXPOSURE_STEM_TOKENS for token in tokens)
+
+
+def _exposure_keys(data_config: dict[str, Any]) -> set[str]:
+    """Keys the counts workflow reads for exposure, given the effective keys."""
+    return {
+        str(data_config.get("sample_live_key", "sample_live")),
+        str(data_config.get("open_live_key", "open_live")),
+        str(data_config.get("sample_key", "sample_counts")),
+        str(data_config.get("open_beam_key", "open_beam_counts")),
+        str(data_config.get("time_edges_key", "time_edges_us")),
+        "pc_ratio",
+    }
+
+
+_FIT_OUTPUT_KEYS = {
+    "fitted_densities",
+    "isotope_names",
+    "pc_ratio",
+    "pixels",
+    "file",
+    "allow_pickle",
+}
+
+
+def _collision_message(collisions: list[str]) -> str:
+    reserved = ", ".join(sorted(_FIT_OUTPUT_KEYS))
+    return (
+        "array key names must be distinct and must not reuse writer/output "
+        f"names ({reserved}): " + ", ".join(collisions)
+    )
+
+
+def _fit_output_key_collisions(data_config: dict[str, Any]) -> list[str]:
+    """Effective array keys that are not distinct or reuse a fit-output key.
+
+    The single-spectrum export writes the time edges, counts and live arrays
+    under the effective configured keys (with the historical names when no
+    override is supplied). The arrays cannot be re-saved distinctly — or
+    reloaded — if two effective keys collide, or a key would overwrite the
+    fit-output keys (fitted_densities, isotope_names, pc_ratio, pixels).
+    """
+    effective = [
+        str(data_config.get("time_edges_key", "time_edges_us")),
+        str(data_config.get("sample_key", "sample_counts")),
+        str(data_config.get("open_beam_key", "open_beam_counts")),
+        str(data_config.get("sample_live_key", "sample_live")),
+        str(data_config.get("open_live_key", "open_live")),
+    ]
+    collisions = set()
+    for i, key in enumerate(effective):
+        if effective.count(key) > 1:
+            collisions.add(key)
+        if key in _FIT_OUTPUT_KEYS:
+            collisions.add(key)
+    return sorted(collisions)
+
+
+def _npz_live_fractions(
+    arrays: dict[str, np.ndarray],
+    data_config: dict[str, Any],
+    n_bins: int,
+    context: str,
+) -> list[np.ndarray | None]:
+    """Per-run live fractions from an NPZ, or [None, None] when absent.
+
+    Returns [sample_live, open_live], each ``None`` (full exposure) or a 1D
+    array with one value per time bin. Raises ValueError for an unsupported
+    exposure representation, or for a live array with the wrong shape, length,
+    or values.
+    """
+    supported = _exposure_keys(data_config)
+    for key in arrays:
+        if key in supported:
+            continue
+        if _has_exposure_stem(key):
+            raise ValueError(
+                f"{context}: unsupported exposure representation {key!r}; the workflow "
+                "supports 1D per-bin live fractions in data.sample_live_key and "
+                "data.open_live_key (defaults: sample_live, open_live)"
+            )
+    live = [None, None]
+    for slot, (config_key, default_key) in enumerate(
+        [("sample_live_key", "sample_live"), ("open_live_key", "open_live")]
+    ):
+        explicit = data_config.get(config_key)
+        key = str(data_config.get(config_key, default_key))
+        if key not in arrays:
+            if explicit is not None:
+                raise ValueError(
+                    f"{context}: data.{config_key} is {key!r}, which is missing from "
+                    "the counts file"
+                )
+            continue
+        arr = np.asarray(arrays[key], dtype=np.float64)
+        if arr.ndim != 1 or arr.size != n_bins:
+            raise ValueError(
+                f"{context}: {key} must be 1D with one value per time bin "
+                f"({n_bins} values), got shape {arr.shape}"
+            )
+        if not np.all(np.isfinite(arr)):
+            raise ValueError(f"{context}: {key} contains non-finite values")
+        out_of_range = (arr <= 0.0) | (arr > 1.0)
+        if np.any(out_of_range):
+            bin_index = int(np.nonzero(out_of_range)[0][0])
+            raise ValueError(
+                f"{context}: {key} values must be in (0, 1], got {arr[bin_index]} in bin {bin_index}"
+            )
+        live[slot] = np.ascontiguousarray(arr)
+    return live
+
+
 def _process_single_spectrum(
     base: Path,
     manifest: dict[str, Any],
@@ -765,6 +897,9 @@ def _process_single_spectrum(
     config = _workflow_config(manifest)
     data_config = _get_data_config(config)
     fit_config = _get_fit_config(config)
+    key_collisions = _fit_output_key_collisions(data_config)
+    if key_collisions:
+        raise ValueError(_collision_message(key_collisions))
     kind = _normalise_kind(data_config.get("kind"), "counts_npz")
     live: list[list[float] | None] = [None, None]
     if kind == "tpx1_fits":
@@ -796,13 +931,19 @@ def _process_single_spectrum(
         sample = _validate_array("sample_counts", arrays[sample_key])
         open_beam = _validate_array("open_beam_counts", arrays[open_beam_key])
         _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))
-    pixels = float(data_config.get("pixels", 1.0))
+    default_pixels = (
+        float(sample.shape[1] * sample.shape[2]) if sample.ndim == 3 else 1.0
+    )
+    pixels = float(data_config.get("pixels", arrays.get("pixels", default_pixels)))
     if sample.ndim == 3:
-        pixels = float(data_config.get("pixels", sample.shape[1] * sample.shape[2]))
         sample = np.ascontiguousarray(sample.sum(axis=(1, 2)))
         open_beam = np.ascontiguousarray(open_beam.sum(axis=(1, 2)))
     if sample.ndim != 1 or open_beam.ndim != 1:
         raise ValueError("single_spectrum counts arrays must be 1D or 3D")
+    if kind != "tpx1_fits":
+        live = _npz_live_fractions(
+            arrays, data_config, sample.size, context="single_spectrum counts data"
+        )
     calibration = _calibration(config, data_config)
     edges = (
         tpx1_edges
@@ -836,14 +977,24 @@ def _process_single_spectrum(
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_spectrum_fit.npz"
     fitted = result.regions[0].densities if result.regions else []
-    np.savez_compressed(
-        result_npz,
-        time_edges_us=edges,
-        sample_counts=sample,
-        open_beam_counts=open_beam,
-        fitted_densities=np.asarray(fitted, dtype=float),
-        isotope_names=np.asarray(names),
-    )
+    # Persist the exact inputs the fit used so the exported file can be
+    # reloaded by the same manifest (data.path only) and reproduce the fit.
+    fit_arrays = {
+        str(data_config.get("time_edges_key", "time_edges_us")): edges,
+        str(data_config.get("sample_key", "sample_counts")): sample,
+        str(data_config.get("open_beam_key", "open_beam_counts")): open_beam,
+        "fitted_densities": np.asarray(fitted, dtype=float),
+        "isotope_names": np.asarray(names),
+        "pc_ratio": np.asarray(charge_ratio, dtype=float),
+        "pixels": np.asarray(pixels, dtype=float),
+    }
+    for config_key, default_key, arr in (
+        ("sample_live_key", "sample_live", live[0]),
+        ("open_live_key", "open_live", live[1]),
+    ):
+        if arr is not None:
+            fit_arrays[str(data_config.get(config_key, default_key))] = arr
+    np.savez_compressed(result_npz, **fit_arrays)
     summary = _fit_result_summary(result, names)
     summary.update(
         {
@@ -1132,6 +1283,11 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
     if unsupported_fit:
         errors.append(f"unsupported fit settings: {', '.join(unsupported_fit)}")
 
+    if mode in {"single_spectrum", "fit_spectrum", "spectrum"}:
+        key_collisions = _fit_output_key_collisions(data_config)
+        if key_collisions:
+            errors.append(_collision_message(key_collisions))
+
     try:
         _time_background_values(fit_config.get("time_background"))
     except (KeyError, TypeError, ValueError) as exc:
@@ -1164,6 +1320,32 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
         resolved = _resolve_path(base, data_config.get("path"))
         if resolved is not None and resolved.suffix != ".npz":
             errors.append("counts_npz data.path must be a .npz file")
+        elif resolved is not None and resolved.exists() and mode in {
+            "single_spectrum",
+            "fit_spectrum",
+            "spectrum",
+        }:
+            try:
+                arrays = _npz_arrays(resolved)
+                sample_key = str(data_config.get("sample_key", "sample_counts"))
+                open_beam_key = str(data_config.get("open_beam_key", "open_beam_counts"))
+                _require_npz_keys(
+                    arrays, [sample_key, open_beam_key], context="counts data"
+                )
+                sample = _validate_array("sample_counts", arrays[sample_key])
+                open_beam = _validate_array("open_beam_counts", arrays[open_beam_key])
+                _require_same_shape(
+                    "sample_counts", sample, ("open_beam_counts", open_beam)
+                )
+                if sample.ndim not in (1, 3):
+                    raise ValueError(
+                        f"sample_counts must be 1D or 3D, got shape {sample.shape}"
+                    )
+                n_bins = int(sample.shape[0])
+                _load_time_edges(base, data_config, arrays, n_bins)
+                _npz_live_fractions(arrays, data_config, n_bins, context="counts data")
+            except Exception as exc:
+                errors.append(str(exc))
 
     return {
         "valid": not errors,
