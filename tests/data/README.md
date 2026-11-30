@@ -116,6 +116,45 @@ in NEREIDS. Check 3 can also leave individual criteria unjudged when the measure
 reference error is too large. Read criterion coverage as well as the test exit
 status.
 
+### Calibrated lattice temperature chain
+
+`crates/nereids-pipeline/tests/lattice_thermometry.rs` uses
+`sammy-ta181/lattice_chain_reference.json` for a 301.79 K calibration and a
+1093 K reading. Both use Ta-181 with the controlled Debye spectrum θ_D = 240 K,
+recoil E/A, density 7.04e-4 atoms/barn, and exact 25 m clock geometry. The pulse
+has α = 2/µs, β = 0.5/µs, and storage fraction R = 0.2. The detector records all
+arrivals in 0.5 µs bins from 800 to 950 µs. There is no background or first-hit
+loss. The beam is constant at 1e7 counts/µs.
+
+`lattice_chain_reference.py` combines the independent lattice calculation with
+an analytic Ikeda–Carpenter CDF and Simpson integration over flight time. It
+stores two numerical levels. It also checks the kernel's mass, mean, and
+variance against the analytic spectrum moments. The input unbroadened cross
+section is shared with NEREIDS. Thus this test cannot independently validate
+that component or the recoil convention. The G(t) table and its quadrature
+are unchanged on refinement. The refinement change is a precision estimate,
+not a rigorous bound on every numerical error.
+
+The test rounds expected counts to integers; it does not draw Poisson noise.
+It uses controlled calibration uncertainties of 0.1 K and 0.1% in density.
+The calibration foil and heated specimen are separate synthetic specimens with
+equal nominal density. Acquisitions and density measurements are independent;
+no shared realization or shared error is modeled.
+It checks the recovered pulse against its generating truth with joint squared
+distance dᵀC⁻¹d ≤ 1. It fits α and R jointly, preserves their correlated prior through calibration
+JSON, and fits the heated temperature from 0.8 and 1.2 times its truth. The
+reading uses the exact geometry specified by this fixture. It checks temperature
+bias below 0.5 K, start dependence below 0.05 K, and the change from reference
+refinement below 0.05 K. Fixed-pulse and free-pulse controls check that calibration
+retains both uncertainty and information. This is not a noise-coverage test or
+an empirical accuracy claim for SNS data.
+
+```sh
+cargo run --release -p nereids-physics --example unbroadened_total -- tests/data/sammy-ta181/Ta-181-mf2.endf 0.05 1e-5 20495001 <sigma file>
+python3 tests/data/sammy-ta181/lattice_chain_reference.py <sigma file> <output JSON> --narrowest-width-ev 5.05e-2 --sigma-source-commit <commit used for unbroadened_total>
+cargo test -p nereids-pipeline --test lattice_thermometry -- --nocapture
+```
+
 ## sammy-clm
 
 `crates/nereids-physics/tests/lattice_doppler.rs` compares NEREIDS with these
