@@ -1,6 +1,10 @@
-//! Poisson-likelihood fitting of counts.
+//! Shared count-likelihood fitting in the Fisher metric.
 //!
-//! Minimizes half the Poisson deviance plus a Gaussian prior on each block
+//! [`poisson_fit`] supplies Poisson observations to [`fit_counts`]. The latter
+//! also accepts the conditional first-hit law in [`CountObservation`]. Both
+//! use this optimizer, including its priors, bounds and covariance.
+//!
+//! For Poisson observations, minimize half the deviance plus a Gaussian prior on each block
 //! `θₚ` of measured parameters,
 //!
 //! ```text
@@ -18,10 +22,11 @@ use faer::linalg::svd::{ComputeSvdVectors, svd, svd_scratch};
 use faer::{Mat, Par, Side};
 
 use crate::error::FittingError;
+use crate::likelihood::CountObservation;
 use crate::lm::{FitModel, FlatMatrix};
 use crate::parameters::{FitParameter, ParameterSet};
 
-/// Configuration for the Poisson solvers.
+/// Configuration for the shared count solver and its Poisson adapter.
 #[derive(Debug, Clone)]
 pub struct PoissonConfig {
     /// Maximum number of steps.
@@ -401,23 +406,20 @@ pub fn half_deviance(obs: f64, mean: f64) -> f64 {
     }
 }
 
-fn share(obs: f64, mean: f64) -> f64 {
-    if mean > 0.0 || (mean == 0.0 && obs == 0.0) {
-        half_deviance(obs, mean)
-    } else {
-        f64::INFINITY
-    }
-}
-
-fn deviance(y_obs: &[f64], y_model: &[f64]) -> f64 {
-    (y_obs.iter().zip(y_model))
-        .map(|(&obs, &mean)| share(obs, mean))
+fn deviance(observations: &[CountObservation], y_model: &[f64]) -> f64 {
+    (observations.iter().zip(y_model))
+        .map(|(&obs, &mean)| obs.half_deviance(mean))
         .sum()
 }
 
-fn objective(y_obs: &[f64], y_model: &[f64], priors: &[Prior], params: &ParameterSet) -> f64 {
+fn objective(
+    observations: &[CountObservation],
+    y_model: &[f64],
+    priors: &[Prior],
+    params: &ParameterSet,
+) -> f64 {
     let values = params.all_values();
-    deviance(y_obs, y_model)
+    deviance(observations, y_model)
         + priors
             .iter()
             .map(|p| 0.5 * p.residual(&values).iter().map(|w| w.powi(2)).sum::<f64>())
@@ -453,7 +455,7 @@ fn linearize(
     params: &ParameterSet,
     free: &[usize],
     priors: &[Prior],
-    y_obs: &[f64],
+    observations: &[CountObservation],
     y_model: &[f64],
 ) -> Result<Linearization, FittingError> {
     let mut weighted = model
@@ -464,8 +466,19 @@ fn linearize(
             )
         })?;
     for (expected, actual, field) in [
-        (y_obs.len(), weighted.nrows, "analytical Jacobian rows"),
+        (
+            observations.len(),
+            weighted.nrows,
+            "analytical Jacobian rows",
+        ),
         (free.len(), weighted.ncols, "analytical Jacobian columns"),
+        (
+            observations.len().checked_mul(free.len()).ok_or_else(|| {
+                FittingError::InvalidConfig("analytical Jacobian size overflows".into())
+            })?,
+            weighted.data.len(),
+            "analytical Jacobian entries",
+        ),
     ] {
         if expected != actual {
             return Err(FittingError::LengthMismatch {
@@ -475,25 +488,24 @@ fn linearize(
             });
         }
     }
-    let root: Vec<f64> = y_model.iter().map(|mean| mean.sqrt()).collect();
+    let rows: Vec<_> = observations
+        .iter()
+        .zip(y_model)
+        .map(|(observation, &mean)| observation.linearization(mean))
+        .collect();
     let mut zero_slope = vec![0.0; weighted.ncols];
-    for (i, &r) in root.iter().enumerate() {
+    for (i, &(r, _, zero_score)) in rows.iter().enumerate() {
         for (j, z) in zero_slope.iter_mut().enumerate() {
             let slope = weighted.get(i, j);
             if r > 0.0 {
                 *weighted.get_mut(i, j) = slope / r;
             } else {
-                *z += slope;
+                *z += slope * zero_score;
                 *weighted.get_mut(i, j) = 0.0;
             }
         }
     }
-    let mut residual: Vec<f64> = y_obs
-        .iter()
-        .zip(y_model)
-        .zip(&root)
-        .map(|((&obs, &mean), &r)| if r > 0.0 { (mean - obs) / r } else { 0.0 })
-        .collect();
+    let mut residual: Vec<f64> = rows.iter().map(|row| row.1).collect();
     let mut row = weighted.nrows;
     weighted.nrows += priors.iter().map(|p| p.parameters.len()).sum::<usize>();
     weighted.data.resize(weighted.nrows * weighted.ncols, 0.0);
@@ -956,18 +968,35 @@ pub fn poisson_fit(
     params: &mut ParameterSet,
     config: &PoissonConfig,
 ) -> Result<PoissonResult, FittingError> {
-    if let Some((bin, &obs)) = y_obs
+    let observations = y_obs
         .iter()
-        .enumerate()
-        .find(|(_, obs)| !(obs.is_finite() && **obs >= 0.0))
-    {
-        return Err(FittingError::InvalidConfig(format!(
-            "observed counts must be finite and non-negative, got {obs} in bin {bin}"
-        )));
-    }
-    if y_obs.is_empty() {
+        .map(|&count| CountObservation::poisson(count))
+        .collect::<Result<Vec<_>, _>>()?;
+    fit_counts(model, &observations, priors, params, config)
+}
+
+/// Fit count observations with their declared likelihoods in the shared optimizer.
+/// The model returns expected arrivals. Each observation supplies the exact
+/// objective, score and Fisher metric, including conditional first-hit history.
+/// Priors, bounds, convergence rules and covariance use the same solver as
+/// [`poisson_fit`], which is its Poisson-only adapter.
+///
+/// # Errors
+/// As for [`poisson_fit`], including empty observations and invalid model shapes.
+pub fn fit_counts(
+    model: &dyn FitModel,
+    observations: &[CountObservation],
+    priors: &[Prior],
+    params: &mut ParameterSet,
+    config: &PoissonConfig,
+) -> Result<PoissonResult, FittingError> {
+    if observations.is_empty() {
         return Err(FittingError::EmptyData);
     }
+    let y_obs: Vec<f64> = observations
+        .iter()
+        .map(|observation| observation.count())
+        .collect();
     if let Some(p) = params.params.iter().find(|p| {
         !p.value.is_finite()
             || (!p.fixed
@@ -1005,7 +1034,7 @@ pub fn poisson_fit(
         });
     }
     let free = params.free_indices();
-    let mut value = objective(y_obs, &y_model, priors, params);
+    let mut value = objective(observations, &y_model, priors, params);
     let mut iterations = 0;
     let mut at_minimum = None;
     let mut stop = Stop::Start;
@@ -1018,12 +1047,14 @@ pub fn poisson_fit(
     // The objective where `rejected.tested` was recorded.
     let mut tested_at = value;
     while value.is_finite() {
-        let linear = linearize(model, params, &free, priors, y_obs, &y_model)?;
+        let linear = linearize(model, params, &free, priors, observations, &y_model)?;
         if !linear
             .weighted
             .data
             .iter()
             .chain(&linear.zero_slope)
+            .chain(&linear.residual)
+            .chain(&linear.gradient)
             .all(|v| v.is_finite())
         {
             stop = Stop::Slope;
@@ -1051,7 +1082,13 @@ pub fn poisson_fit(
             break;
         }
         let start = params.free_values();
-        let misfit: f64 = y_obs.iter().zip(&y_model).map(|(y, m)| (y - m).abs()).sum();
+        let misfit: f64 = observations
+            .iter()
+            .zip(&y_model)
+            .map(|(observation, &mean)| {
+                (observation.count() - observation.recorded_mean(mean)).abs()
+            })
+            .sum();
         let resolved = f64::EPSILON * (y_obs.len() as f64 * value.abs() + misfit);
         let mut accepted = None;
         for _ in 0..MAX_REJECTIONS {
@@ -1068,7 +1105,7 @@ pub fn poisson_fit(
                 .collect();
             let rise = match model.evaluate(&params.all_values()) {
                 Ok(trial_model) if trial_model.len() == y_obs.len() => {
-                    let trial_value = objective(y_obs, &trial_model, priors, params);
+                    let trial_value = objective(observations, &trial_model, priors, params);
                     if trial_value < value {
                         let gain = (value - trial_value) / linear.predicted(&taken);
                         radius = Some(if gain > 0.75 {
@@ -1127,8 +1164,13 @@ pub fn poisson_fit(
                         moved[j] -= step;
                         params.set_free_values(&moved);
                         let counts = model.evaluate(&params.all_values()).ok()?;
-                        (counts.len() == y_obs.len())
-                            .then(|| (j, -step, objective(y_obs, &counts, priors, params) - value))
+                        (counts.len() == y_obs.len()).then(|| {
+                            (
+                                j,
+                                -step,
+                                objective(observations, &counts, priors, params) - value,
+                            )
+                        })
                     });
                 rejected.alone = alone.max_by(|a, b| a.2.total_cmp(&b.2));
                 if let Some((j, by, _)) = rejected.alone {
@@ -1140,8 +1182,12 @@ pub fn poisson_fit(
                             return None;
                         }
                         let counts = model.evaluate(&params.all_values()).ok()?;
-                        (counts.len() == y_obs.len())
-                            .then(|| (objective(y_obs, &counts, priors, params) - value, counts))
+                        (counts.len() == y_obs.len()).then(|| {
+                            (
+                                objective(observations, &counts, priors, params) - value,
+                                counts,
+                            )
+                        })
                     };
                     rejected.around = (moved_by(0.5 * by).zip(moved_by(-by)))
                         .map(|(half, opposite)| [half.0, opposite.0]);
@@ -1152,7 +1198,9 @@ pub fn poisson_fit(
                             })
                             .count();
                         let change = |k: usize| {
-                            (share(y_obs[k], counts[k]) - share(y_obs[k], y_model[k])).abs()
+                            (observations[k].half_deviance(counts[k])
+                                - observations[k].half_deviance(y_model[k]))
+                            .abs()
                         };
                         (0..counts.len())
                             .max_by(|&a, &b| change(a).total_cmp(&change(b)))
@@ -1163,7 +1211,7 @@ pub fn poisson_fit(
                 let again = model.evaluate(&params.all_values()).ok();
                 rejected.again = again
                     .filter(|counts| counts.len() == y_obs.len())
-                    .map(|counts| objective(y_obs, &counts, priors, params) - value);
+                    .map(|counts| objective(observations, &counts, priors, params) - value);
             }
             break;
         };
@@ -1193,7 +1241,7 @@ pub fn poisson_fit(
         _ => (None, None, None, None),
     };
     Ok(PoissonResult {
-        deviance: deviance(y_obs, &y_model),
+        deviance: deviance(observations, &y_model),
         iterations,
         converged: at_minimum.is_some(),
         stop,
@@ -2882,7 +2930,11 @@ mod tests {
         // Bin 1 leaves a decrease along the weak direction only; bin 3 sets the objective's rounding.
         let observed = [1e8, 1e8 + 316.0, 1e8, 1.1e4];
         let at = |ulps: u64| vec![1e8, 1e8, 1e8, f64::from_bits(1e4_f64.to_bits() + ulps)];
-        let value = |ulps: u64| objective(&observed, &at(ulps), &[], &two_free());
+        let observations: Vec<_> = observed
+            .iter()
+            .map(|&count| CountObservation::poisson(count).unwrap())
+            .collect();
+        let value = |ulps: u64| objective(&observations, &at(ulps), &[], &two_free());
         let resolved = f64::EPSILON * (4.0 * value(0) + 1e3 + 316.0);
         // Fifteen steps, each lowering the fit by under 0.9 of its rounding.
         let mut steps = vec![0];
