@@ -505,18 +505,24 @@ fn linearize(
         .map(|(observation, &mean)| observation.linearization(mean))
         .collect();
     let mut zero_slope = vec![0.0; weighted.ncols];
-    for (i, &(r, _, zero_score)) in rows.iter().enumerate() {
+    for (i, &(r, multiplier, _, zero_score)) in rows.iter().enumerate() {
         for (j, z) in zero_slope.iter_mut().enumerate() {
             let slope = weighted.get(i, j);
             if r > 0.0 {
-                *weighted.get_mut(i, j) = slope / r;
+                // Dividing first is safe for r >= 1. For r < 1, keep the
+                // original divisor to avoid overflowing an intermediate slope.
+                *weighted.get_mut(i, j) = if r >= 1.0 {
+                    (slope / r) * multiplier
+                } else {
+                    slope / (r / multiplier)
+                };
             } else {
                 *z += slope * zero_score;
                 *weighted.get_mut(i, j) = 0.0;
             }
         }
     }
-    let mut residual: Vec<f64> = rows.iter().map(|row| row.1).collect();
+    let mut residual: Vec<f64> = rows.iter().map(|row| row.2).collect();
     let mut row = weighted.nrows;
     weighted.nrows += priors.iter().map(|p| p.parameters.len()).sum::<usize>();
     weighted.data.resize(weighted.nrows * weighted.ncols, 0.0);
@@ -569,6 +575,8 @@ struct Decomposition {
     rows: usize,
     singular: Vec<f64>,
     left: Mat<f64>,
+    residual_left: Mat<f64>,
+    row_scores: Vec<Vec<(usize, f64)>>,
     right: Vec<Vec<f64>>,
 }
 
@@ -608,6 +616,34 @@ impl Decomposition {
             params,
         )
         .ok()?;
+        let mut residual_left = left.clone();
+        let mut row_scores = vec![Vec::new(); k];
+        // A tiny left-vector entry can be lost by the SVD while its product
+        // with a large Fisher residual is finite. Check A*v against s*u.
+        // Keep u when cancellation makes A*v unresolved: right-vector
+        // rounding would otherwise contaminate weak singular directions.
+        let dimension = rows.max(k) as f64;
+        let rounding = (dimension * f64::EPSILON) / (1.0 - dimension * f64::EPSILON);
+        for direction in 0..rows.min(k) {
+            let singular = values[(direction, direction)];
+            if singular == 0.0 {
+                continue;
+            }
+            for row in 0..rows {
+                let (mut dot, mut magnitude) = (0.0_f64, 0.0_f64);
+                for col in 0..k {
+                    let term = scaled[(row, col)] * v[(col, direction)];
+                    dot += term;
+                    magnitude += term.abs();
+                }
+                let error = rounding * magnitude + (2 * k + 1) as f64 * f64::from_bits(1);
+                let reconstructed = singular * left[(row, direction)];
+                if dot.abs() > error && (dot - reconstructed).abs() > error {
+                    residual_left[(row, direction)] = 0.0;
+                    row_scores[direction].push((row, dot));
+                }
+            }
+        }
         Some(Self {
             columns: kept,
             largest,
@@ -617,6 +653,8 @@ impl Decomposition {
                 .map(|j| if j < rows { values[(j, j)] } else { 0.0 })
                 .collect(),
             left,
+            residual_left,
+            row_scores,
             right: (0..k)
                 .map(|j| (0..k).map(|i| v[(i, j)]).collect())
                 .collect(),
@@ -641,9 +679,13 @@ impl Decomposition {
             .map(|(i, &col)| self.right[k][i] * self.unscale(i, linear.zero_slope[col]))
             .sum();
         let residual_part: f64 = (0..self.rows)
-            .map(|row| self.left[(row, k)] * linear.residual[row])
+            .map(|row| self.residual_left[(row, k)] * linear.residual[row])
             .sum();
-        residual_part + zero_part / self.singular[k]
+        let row_score: f64 = self.row_scores[k]
+            .iter()
+            .map(|&(row, dot)| dot * linear.residual[row])
+            .sum();
+        residual_part + (zero_part + row_score) / self.singular[k]
     }
 
     fn newton_decrement(&self, linear: &Linearization) -> f64 {
@@ -1319,6 +1361,42 @@ fn unbounded(linear: &Linearization, fitted: &[f64], bounded: &[bool]) -> Option
 mod tests {
     use super::*;
 
+    #[test]
+    fn first_hit_weighting_keeps_a_representable_large_slope() {
+        struct Steep;
+        impl FitModel for Steep {
+            fn evaluate(&self, params: &[f64]) -> Result<Vec<f64>, FittingError> {
+                Ok(vec![std::f64::consts::LN_2 + 1.7e308 * params[0]])
+            }
+            fn analytical_jacobian(
+                &self,
+                _: &[f64],
+                free: &[usize],
+                _: &[f64],
+            ) -> Option<FlatMatrix> {
+                Some(FlatMatrix {
+                    nrows: 1,
+                    ncols: free.len(),
+                    data: vec![1.7e308; free.len()],
+                })
+            }
+        }
+        let params = ParameterSet::new(vec![FitParameter::unbounded("theta", 0.0)]);
+        let linear = linearize(
+            &Steep,
+            &params,
+            &[0],
+            &[],
+            &[CountObservation::first_hit(0.0, 1, 1).unwrap()],
+            &[std::f64::consts::LN_2],
+        )
+        .unwrap();
+        // At p=q=1/2 and N=R=1, the Fisher information in arrivals is 1.
+        assert!(linear.is_finite());
+        assert!((linear.weighted.get(0, 0) / 1.7e308 - 1.0).abs() < 4.0 * f64::EPSILON);
+        assert!((linear.gradient[0] / 1.7e308 - 1.0).abs() < 4.0 * f64::EPSILON);
+    }
+
     /// Simple model: y = a * exp(-b * x)
     /// This mimics transmission: counts = flux * exp(-density * sigma)
     struct ExponentialModel {
@@ -1513,8 +1591,28 @@ mod tests {
 
         // Every step toward b = 0 lowers a, which the last bin forbids.
         let walled = fit(1e-4, 0.0, 2, [level + 1.0, -1.0], Some(level + 1.0));
-        // No step can show the decrease left along a direction of so little information.
+        // The stable projection can reach a minimum even along this weak direction.
         let unseen = fit(1e-12, 0.0, 1, [1.3, 0.4], None);
+        assert_eq!(unseen.stop, Stop::Minimum, "{}", report(&unseen));
+        // Independent two-column Fisher calculation in coordinates
+        // [J_a, (J_b-J_a)/tilt]. The subtraction is exact for these nearby
+        // floating-point slopes; the determinant no longer cancels at 1e-24.
+        let (mut f00, mut f01, mut f11, mut g0, mut g1) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for &x in &x {
+            let observed = 2e6 * (1.0 + 0.01 * x);
+            let predicted = 1e6 * (unseen.params[0] + unseen.params[1] * (1.0 + 1e-12 * x));
+            let j0 = 1e6;
+            let j1 = (1e6 * (1.0 + 1e-12 * x) - j0) / 1e-12;
+            let score = 1.0 - observed / predicted;
+            g0 += j0 * score;
+            g1 += j1 * score;
+            f00 += j0 * j0 / predicted;
+            f01 += j0 * j1 / predicted;
+            f11 += j1 * j1 / predicted;
+        }
+        let exact_decrement =
+            0.5 * (f11 * g0 * g0 - 2.0 * f01 * g0 * g1 + f00 * g1 * g1) / (f00 * f11 - f01 * f01);
+        assert!((0.0..NEWTON_DECREMENT_TOL).contains(&exact_decrement));
         // One bin's misfit puts every predicted decrease within the objective's rounding.
         let model = Affine {
             offset: vec![1e8, 1e8, 1.0],
@@ -1544,7 +1642,7 @@ mod tests {
         };
         far.set_free_values(&[1e16; 2]);
         let coarse = poisson_fit(&model, &[1.004e6, 9.96e5], &[], &mut far, &config).unwrap();
-        for untested in [walled, unseen, hidden, lost, coarse] {
+        for untested in [walled, hidden, lost, coarse] {
             assert_eq!(untested.stop, Stop::NoStep, "{}", report(&untested));
             assert!(
                 untested.own.unwrap().1 < NEWTON_DECREMENT_TOL

@@ -117,6 +117,65 @@ fn unrepresentable_fisher_residual_is_not_reported_as_a_minimum() {
 }
 
 #[test]
+fn finite_first_hit_score_survives_inverse_fisher_overflow() {
+    struct Mixed {
+        triggers: f64,
+        lambda: f64,
+    }
+    impl FitModel for Mixed {
+        fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
+            Ok(vec![self.triggers * (self.lambda + p[0]), 10.0 + p[0]])
+        }
+        fn analytical_jacobian(&self, _: &[f64], free: &[usize], _: &[f64]) -> Option<FlatMatrix> {
+            Some(FlatMatrix {
+                nrows: 2,
+                ncols: free.len(),
+                data: vec![self.triggers, 1.0],
+            })
+        }
+    }
+    // The first-hit row contributes theta plus a constant to half deviance.
+    // Adding the Poisson row gives score 2 - 10/(10+theta): theta=-5, variance=5.
+    // In the second case, the omitted score term is bounded by
+    // 2^53*exp(-1450)/(1-exp(-1450)), below 2e-614 throughout [-5,0].
+    // Its square-root information underflows if formed before the raw slope.
+    for (n, r, c, lambda) in [
+        (500_000_000_u64, 1_u64, 0.0, 100.0),
+        (500_000_000_u64, 1_u64, 0.0, 1400.0),
+        (1_u64 << 53, 1_u64 << 53, ((1_u64 << 53) - 1) as f64, 1455.0),
+    ] {
+        let mut parameters = ParameterSet::new(vec![FitParameter {
+            lower: -9.0,
+            ..FitParameter::unbounded("theta", 0.0)
+        }]);
+        let observations = [
+            CountObservation::first_hit(c, n, r).unwrap(),
+            CountObservation::poisson(10.0).unwrap(),
+        ];
+        let fit = fit_counts(
+            &Mixed {
+                triggers: n as f64,
+                lambda,
+            },
+            &observations,
+            &[],
+            &mut parameters,
+            &PoissonConfig::default(),
+        )
+        .unwrap();
+        assert!(fit.converged, "{fit:?}");
+        // Compare the independent objective gap with the solver's documented
+        // 1e-6 stopping budget. Covariance is the Fisher inverse at the returned
+        // parameter, which need not be the exact optimum under that budget.
+        let theta = fit.params[0];
+        let gap = 2.0 * (theta + 5.0) - 10.0 * ((10.0 + theta) / 5.0).ln();
+        assert!(gap <= 1e-6 && (theta + 5.0).abs() < 1.0, "{fit:?}");
+        let expected_variance = 10.0 + theta;
+        assert!((fit.covariance.unwrap().get(0, 0) / expected_variance - 1.0).abs() < 1e-12);
+    }
+}
+
+#[test]
 fn unusable_fisher_trial_is_retried_before_acceptance() {
     struct Exponential;
     impl FitModel for Exponential {

@@ -204,14 +204,15 @@ impl CountObservation {
             }
     }
 
-    /// Jacobian divisor, Fisher residual and score when the divisor is zero.
-    /// Computing square roots directly avoids first underflowing the information.
-    pub(crate) fn linearization(self, arrivals: f64) -> (f64, f64, f64) {
+    /// Jacobian divisor and multiplier, Fisher residual, and score when the divisor is zero.
+    /// Keep the survival square root separate: its reciprocal can overflow
+    /// while both the weighted Jacobian and the residual remain finite.
+    pub(crate) fn linearization(self, arrivals: f64) -> (f64, f64, f64, f64) {
         if self.weight == 0.0 || matches!(self.law, Law::FirstHit { at_risk: 0, .. }) {
-            return (0.0, 0.0, 0.0);
+            return (0.0, 1.0, 0.0, 0.0);
         }
         if arrivals == 0.0 {
-            return (0.0, 0.0, self.score(arrivals));
+            return (0.0, 1.0, 0.0, self.score(arrivals));
         }
         let root_weight = self.weight.sqrt();
         match self.law {
@@ -219,6 +220,7 @@ impl CountObservation {
                 let root = arrivals.sqrt();
                 (
                     root / root_weight,
+                    1.0,
                     (arrivals - self.count) / root * root_weight,
                     0.0,
                 )
@@ -239,7 +241,8 @@ impl CountObservation {
                     difference / r.sqrt() / p.sqrt() / root_q
                 };
                 (
-                    n / r.sqrt() * p.sqrt() / root_q / root_weight,
+                    n / r.sqrt() * p.sqrt() / root_weight,
+                    root_q,
                     residual * root_weight,
                     0.0,
                 )
