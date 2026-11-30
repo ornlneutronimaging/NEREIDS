@@ -5435,6 +5435,7 @@ mod counts_check {
     use nereids_physics::ikeda_carpenter::{DEFAULT_N_TAU, DetectorPulse};
 
     use super::*;
+    use crate::reference::accuracy::{Judgeable, criterion};
 
     /// `value` is above `bound`, or either is NaN.
     fn exceeds(value: f64, bound: f64) -> bool {
@@ -5655,31 +5656,24 @@ mod counts_check {
         };
         let mut judged = Vec::new();
         for &(kelvin, cols, limit) in &TEMPERATURES {
-            let e5 = around(kelvin).unwrap_or([0.0; 5]);
+            let e5 = around(kelvin);
             let mut per_window = Vec::new();
             for (resonance, k) in &windows {
                 let d: Vec<f64> = k
                     .iter()
                     .map(|&i| 0.5 * (reference[i][cols[4]] - reference[i][cols[0]]))
                     .collect();
-                // For a cubic in T the ±1 K difference's step error is 4/3 of its change from ±½ K.
-                // The reference's error enters both differences.
-                let reference_error = 0.5 * (e5[0] + e5[4]) + e5[1] + e5[3];
-                let step = 4.0 / 3.0
-                    * (k.iter()
-                        .zip(&d)
-                        .map(|(&i, d)| (d - (reference[i][cols[3]] - reference[i][cols[1]])).abs())
-                        .fold(0.0_f64, f64::max)
-                        + reference_error);
-                let max_d = d.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-                let rms = (d.iter().map(|x| x * x).sum::<f64>() / d.len() as f64).sqrt();
-                let marks = [
-                    rms > 0.0 && e5[2] / rms <= 0.1 * limit,
-                    max_d > 0.0 && e5[2] <= 0.01 * max_d,
-                    max_d > 0.0 && 0.5 * (e5[0] + e5[4]) + step <= 0.001 * max_d,
-                ];
+                let half: Vec<f64> = k
+                    .iter()
+                    .map(|&i| reference[i][cols[3]] - reference[i][cols[1]])
+                    .collect();
+                let qualification = Judgeable::new(&d, &half, e5, limit);
+                let marks = qualification.marks();
                 if marks.contains(&false) {
-                    let note = format!("check 2, {resonance} eV at {kelvin} K: marks {marks:?}");
+                    let note = format!(
+                        "check 2, {resonance} eV at {kelvin} K: marks {marks:?}; {}",
+                        qualification.reasons.join("; ")
+                    );
                     if *resonance == LINE_4_28_EV {
                         failures.push(format!("{note}: the 4.280412 eV window must be judged"));
                     } else {
@@ -5780,6 +5774,15 @@ mod counts_check {
             "check 2: open max|O_N − O_ref| = {open_diff:.3e}, limit {:.3e}",
             1e-6 * peak
         );
+        eprintln!(
+            "ORACLE {}",
+            serde_json::json!({
+                "case": "check 2, open counts", "reference_error_measured": true,
+                "diagnostic_grid_budget_share": share,
+                "counts": criterion(open_diff, 1e-6 * peak, eps["open"] <= 1e-7 * peak,
+                    Some((open_eps, 1e-7 * peak)), false)
+            })
+        );
         if exceeds(open_diff, 1e-6 * peak) {
             failures.push(format!("check 2: open counts differ by {open_diff:.3e}"));
         }
@@ -5869,17 +5872,17 @@ mod counts_check {
                 let max_slope_change = k.iter().fold(0.0_f64, |m, &i| m.max(slope_change[i]));
                 let change_bias = change.iter().zip(&d).map(|(a, b)| a * b.abs()).sum::<f64>()
                     / d.iter().map(|x| x * x).sum::<f64>();
-                if marks[0] && exceeds(change_bias, share * limit) {
+                if (marks[0] || !measured) && exceeds(change_bias, share * limit) {
                     failures.push(format!(
                         "{label}: NEREIDS's grid moves b by {change_bias:.3e} K"
                     ));
                 }
-                if marks[1] && exceeds(max_change, share * 0.1 * max_d) {
+                if (marks[1] || !measured) && exceeds(max_change, share * 0.1 * max_d) {
                     failures.push(format!(
                         "{label}: NEREIDS's grid moves S by {max_change:.3e}"
                     ));
                 }
-                if marks[2] && exceeds(max_slope_change, share * 0.01 * max_d) {
+                if (marks[2] || !measured) && exceeds(max_slope_change, share * 0.01 * max_d) {
                     failures.push(format!(
                         "{label}: NEREIDS's grid moves dS/dT by {max_slope_change:.3e}"
                     ));
@@ -5890,21 +5893,35 @@ mod counts_check {
                     0.1 * max_d + e_t,
                     0.01 * max_d
                 );
-                if marks[0] && exceeds(bias.abs(), limit) {
+                eprintln!(
+                    "ORACLE {}",
+                    serde_json::json!({
+                        "case": label, "temperature_k": kelvin,
+                        "reference_error_measured": measured,
+                        "diagnostic_grid_budget_share": share,
+                        "required_grid_budget_share": 0.1,
+                        "model_error_method": "grid refinement",
+                        "model_values_finite": k.iter().all(|&i| sample[i].is_finite() && slope[i].is_finite()),
+                        "bias_k": criterion(bias.abs(), limit, marks[0], Some((change_bias, 0.1 * limit)), false),
+                        "residual": criterion(max_r, 0.1 * max_d + e_t, marks[1], Some((max_change, 0.01 * max_d)), false),
+                        "slope": criterion(max_slope, 0.01 * max_d, marks[2], Some((max_slope_change, 0.001 * max_d)), false)
+                    })
+                );
+                if (marks[0] || !measured) && exceeds(bias.abs(), limit) {
                     verdict(
                         format!("{label}: (i) |b| = {:.4} K", bias.abs()),
                         &mut failures,
                         &mut undecided,
                     );
                 }
-                if marks[1] && exceeds(max_r, 0.1 * max_d + e_t) {
+                if (marks[1] || !measured) && exceeds(max_r, 0.1 * max_d + e_t) {
                     verdict(
                         format!("{label}: (ii) max|r| = {max_r:.3e}"),
                         &mut failures,
                         &mut undecided,
                     );
                 }
-                if marks[2] && exceeds(max_slope, 0.01 * max_d) {
+                if (marks[2] || !measured) && exceeds(max_slope, 0.01 * max_d) {
                     verdict(
                         format!("{label}: (iii) max|D_N − D| = {max_slope:.3e}"),
                         &mut failures,
@@ -5952,19 +5969,26 @@ mod counts_check {
                     eprintln!(
                         "check 2, ∂{run}/∂p{column} at {kelvin} K: max diff {worst:.3e} of {largest:.3e}"
                     );
+                    // The fixture has no recorded refinement bounds for these
+                    // derivative columns. Keep the comparisons as diagnostics.
+                    eprintln!(
+                        "ORACLE {}",
+                        serde_json::json!({
+                            "case": format!("check 2, d{run}/dp{column} at {kelvin} K"),
+                            "temperature_k": kelvin, "reference_error_measured": false,
+                            "diagnostic_grid_budget_share": share,
+                            "derivative": criterion(worst, 0.01 * largest, false,
+                                Some((moved, 0.001 * largest)), false)
+                        })
+                    );
                     if exceeds(worst, 0.01 * largest) {
                         let note = format!(
                             "check 2, ∂{run}/∂p{column} at {kelvin} K: {worst:.3e} exceeds 1% of {largest:.3e}"
                         );
-                        // The reference checks only the open derivatives on its halved grid.
-                        if run == "open" {
-                            failures.push(note);
-                        } else {
-                            undecided.push(format!(
-                                "{note} (the reference's grid error is not measured for sample \
-                                 derivatives; measure it before attributing this to NEREIDS)"
-                            ));
-                        }
+                        undecided.push(format!(
+                            "{note} (the fixture has no recorded refinement bounds for this \
+                             derivative; measure them before attributing this to NEREIDS)"
+                        ));
                     }
                 }
             }

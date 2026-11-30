@@ -95,6 +95,27 @@ commit `c974c02c` in SAMMY's own build environment. Another build of that commit
 another MD5: set `SAMMY_MD5` in `generate_phase1.py` to it and regenerate every SAMMY
 reference, checks 1 and 2 together.
 
+With `--nocapture`, the checks emit `ORACLE ` followed by one JSON object per
+comparison. Each criterion has a `pass`, `fail`, or `unjudged` status. A pass
+requires measured reference precision and sufficient model numerical precision.
+The object records the discrepancy, limit, and model error estimate. Numerical
+precision has its own status: a failed precision check leaves accuracy unjudged
+and can fail the test. Check 3 estimates model error from its disagreement plus
+reference error, rather than from grid refinement. Check 2
+also reports when its grid cap changes the diagnostic error budget from one
+tenth to the full mark. That change does not qualify the stricter accuracy mark.
+
+The current check 2 fixture records an error estimate only for the open counts.
+Its sample counts and derivative columns lack recorded refinement bounds. The
+generator checks the open derivatives on two grids, but does not store those
+column-wise estimates in the fixture.
+Their comparisons remain diagnostic. The required 4.280412 eV qualification
+gate fails until those sample reference bounds are measured. This failure
+identifies missing validation evidence; it does not establish a temperature bias
+in NEREIDS. Check 3 can also leave individual criteria unjudged when the measured
+reference error is too large. Read criterion coverage as well as the test exit
+status.
+
 ## sammy-clm
 
 `crates/nereids-physics/tests/lattice_doppler.rs` compares NEREIDS with these
