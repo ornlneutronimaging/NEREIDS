@@ -167,3 +167,23 @@ def test_derivative_steps_resolve_a_weak_signal_above_evaluation_roundoff(refere
     grid = (np.array([1.0]), np.array([1.0]), np.array([0.5]))
     result = reference.jacobian([grid, grid], np.array([0.0, 1.0]))
     np.testing.assert_allclose(result.values, slope, rtol=1e-3, atol=0.0)
+
+
+def test_sammy_output_requires_finite_matching_energies(reference, monkeypatch, tmp_path):
+    import types
+    import generate_phase1 as g
+
+    exe = tmp_path / 'binary'
+    exe.write_bytes(b'test identity; never executed')
+
+    def run(*args, **kwargs):
+        row = ['0.0'] * (g.TRANSMISSION_COLUMN+1)
+        row[0] = 'nan'
+        row[g.TRANSMISSION_COLUMN] = '0.5'
+        (kwargs['cwd'] / 'SAMMY.LST').write_text(' '.join(row)+'\n')
+        return types.SimpleNamespace(returncode=0, stdout='Normal finish to SAMMY', stderr='')
+
+    monkeypatch.setattr(g.subprocess, 'run', run)
+    monkeypatch.setattr(g, 'check_lpt', lambda *args: g.SAMMY_BUILD)
+    with pytest.raises((ValueError, SystemExit), match='energy'):
+        g.run_case(exe, tmp_path / 'work', 'nan-energy', {'energies': ['4.0'], 'inp': 'test'}, False)

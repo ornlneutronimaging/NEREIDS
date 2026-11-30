@@ -220,7 +220,8 @@ def run_case(exe: Path, work: Path, name: str, spec: dict,
     if len(rows) != len(energies):
         raise SystemExit(f"{case}: SAMMY.LST has {len(rows)} rows for {len(energies)} bins")
     for e, row in zip(ascending, rows):
-        if abs(float(row[0]) - float(e)) > 1e-9:
+        energy = float(row[0])
+        if not math.isfinite(energy) or abs(energy - float(e)) > 1e-9:
             raise SystemExit(f"{case}: SAMMY.LST energy {row[0]} does not match {e}")
     if any(len(row) <= TRANSMISSION_COLUMN or not math.isfinite(float(row[TRANSMISSION_COLUMN]))
            or not 0.0 <= float(row[TRANSMISSION_COLUMN]) <= 1.0 for row in rows):
