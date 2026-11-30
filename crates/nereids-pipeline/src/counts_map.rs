@@ -1017,7 +1017,7 @@ fn fit_map_from<'a>(
         .collect();
     let fit_region = |r: usize,
                       values: &[f64],
-                      previous: Option<&RegionFit>,
+                      previous: Option<&Restart>,
                       shared_leverage: Option<f64>|
      -> Swept {
         let held = held_at(values);
@@ -1029,13 +1029,14 @@ fn fit_map_from<'a>(
                 rate: Value::Known(values[room]),
                 ..room_background
             }),
-            vec![restarted(&regions[r], previous)],
+            vec![restarted(&regions[r], previous.map(|p| &p.fit))],
         );
         let beam = match previous {
-            Some(fit) => BeamStart {
-                beam: fit.beam.clone(),
-                overdispersion: fit.overdispersion[0],
-                at_limit: fit.beam_at_limit,
+            Some(previous) => BeamStart {
+                beam: previous.fit.beam.clone(),
+                log_level: previous.log_level,
+                overdispersion: previous.fit.overdispersion[0],
+                at_limit: previous.fit.beam_at_limit,
             },
             None => {
                 let known: Vec<f64> = open_per_pixel
@@ -1058,6 +1059,7 @@ fn fit_map_from<'a>(
                 .into()
             }
         };
+        let log_level = beam.log_level;
         let starts = Starts {
             beams: vec![beam],
             origin_us,
@@ -1089,13 +1091,14 @@ fn fit_map_from<'a>(
             terms.unbounded = None;
         }
         Ok(Inner {
+            log_level,
             fit: region_fit,
             deviance: fit.deviance,
             terms,
         })
     };
     let sweep = |values: &[f64],
-                 previous: &[Option<RegionFit>],
+                 previous: &[Option<Restart>],
                  leverage: &[Option<f64>],
                  failures: &[Option<String>],
                  failed: bool|
@@ -1138,7 +1141,7 @@ fn fit_map_from<'a>(
 
     let mut failures: Vec<Option<String>> = vec![None; regions.len()];
     let mut leverage: Vec<Option<f64>> = vec![None; regions.len()];
-    let mut previous: Vec<Option<RegionFit>> = vec![None; regions.len()];
+    let mut previous: Vec<Option<Restart>> = vec![None; regions.len()];
     let mut inner: Vec<Option<Inner>> = Vec::with_capacity(regions.len());
     let mut first_failure = None;
     for (r, swept) in sweep(&values, &previous, &leverage, &failures, false)
@@ -1203,7 +1206,10 @@ fn fit_map_from<'a>(
     let information = loop {
         for (kept, inner) in previous.iter_mut().zip(&inner) {
             if let Some(inner) = inner {
-                *kept = Some(inner.fit.clone());
+                *kept = Some(Restart {
+                    fit: inner.fit.clone(),
+                    log_level: inner.log_level,
+                });
             }
         }
         let (_, prior_slope) = penalty(&values);
@@ -1648,7 +1654,14 @@ fn fit_map_from<'a>(
 
 type Swept = Result<Inner, PipelineError>;
 
+#[derive(Clone)]
+struct Restart {
+    fit: RegionFit,
+    log_level: f64,
+}
+
 struct Inner {
+    log_level: f64,
     fit: RegionFit,
     deviance: f64,
     terms: RegionTerms,

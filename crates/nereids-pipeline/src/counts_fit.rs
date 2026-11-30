@@ -37,9 +37,9 @@ use serde::{Deserialize, Serialize};
 use crate::beam::BeamSpline;
 use crate::error::PipelineError;
 use crate::open_beam::{
-    Acquisition, BOUND, COUNTS_TO_MEASURE_NOISE, Calibration, OpenBeamFit, PULSE_NUMBERS, Pulse,
-    Recorded, combined, counted, fit_on_halved_grids, laws, open_beam_with_intervals,
-    overdispersion, validate_counts, validate_live, weights_of,
+    Acquisition, BOUND, COUNTS_TO_MEASURE_NOISE, Calibration, GridStart, OpenBeamStart,
+    PULSE_NUMBERS, Pulse, Recorded, combined, counted, fit_on_halved_grids, laws,
+    open_beam_with_intervals, overdispersion, validate_counts, validate_live, weights_of,
 };
 
 /// A count in a bin predicted fewer counts than this has a chance below it
@@ -1022,16 +1022,18 @@ pub(crate) struct Starts {
 #[derive(Debug, Clone)]
 pub(crate) struct BeamStart {
     pub(crate) beam: BeamSpline,
+    pub(crate) log_level: f64,
     pub(crate) overdispersion: Option<f64>,
     pub(crate) at_limit: bool,
 }
 
-impl From<OpenBeamFit> for BeamStart {
-    fn from(open: OpenBeamFit) -> Self {
+impl From<OpenBeamStart> for BeamStart {
+    fn from(open: OpenBeamStart) -> Self {
         Self {
-            beam: open.beam,
-            overdispersion: open.overdispersion,
-            at_limit: open.at_limit,
+            beam: open.fit.beam,
+            log_level: open.log_level,
+            overdispersion: open.fit.overdispersion,
+            at_limit: open.fit.at_limit,
         }
     }
 }
@@ -2069,6 +2071,12 @@ pub(crate) fn fit_counts_answer(
             })
         })
         .collect();
+    let fallback: Vec<(usize, f64)> = layout
+        .regions
+        .iter()
+        .zip(&opens)
+        .flat_map(|(place, open)| place.beam.clone().map(move |i| (i, open.log_level)))
+        .collect();
     let mut sample_measured = vec![false; regions.len()];
     let mut noise_bins: Option<Vec<Vec<usize>>> = None;
     let mut passes = 0;
@@ -2077,7 +2085,10 @@ pub(crate) fn fit_counts_answer(
         let dispersion = dispersion_of(&excluded, &weights);
         let fit = fit_on_halved_grids(
             &first.0,
-            &mut parameters,
+            GridStart {
+                parameters: &mut parameters,
+                fallback: &fallback,
+            },
             &observations,
             &dispersion,
             &priors,
@@ -5092,6 +5103,7 @@ mod tests {
             excluded: vec![joined.excluded_bins.clone()],
             beams: vec![BeamStart {
                 beam: joined.beam.clone(),
+                log_level: beams[0].coefficients()[0],
                 overdispersion: joined.overdispersion[0],
                 at_limit: joined.beam_at_limit,
             }],
@@ -5167,6 +5179,15 @@ mod tests {
 
     #[test]
     fn a_map_under_a_pulse_calibration_is_the_joint_fit() {
+        map_under_pulse_calibration(false);
+    }
+
+    #[test]
+    fn a_first_hit_map_restarts_under_a_shared_pulse_calibration() {
+        map_under_pulse_calibration(true);
+    }
+
+    fn map_under_pulse_calibration(first_hit: bool) {
         let grid = Arc::new(grid(None).halved().expect("grid").halved().expect("grid"));
         let (_, u_hi) = grid.range_us();
         let beam = BeamSpline::constant(347.0, u_hi, 1.0e4).refined();
@@ -5208,7 +5229,7 @@ mod tests {
                 Role::Pulse(n) => [0.35, 0.05, 0.0, 0.25, 0.15, 0.0, 0.0, 0.0, 1.0, 0.5, 0.5][n],
             })
             .collect();
-        let counts: Vec<f64> =
+        let mut counts: Vec<f64> =
             RegionsModel::new(&grid, &beams, &isotopes, (1.2, [0.0; 2]), T0_US, &layout)
                 .evaluate(&truth)
                 .expect("counts")
@@ -5216,6 +5237,28 @@ mod tests {
                 .map(|c| c.round())
                 .collect();
         let bins = counts.len() / 4;
+        let acquisition = first_hit.then(|| crate::counts_map::MapFirstHit {
+            shutters: (0..bins)
+                .step_by(20)
+                .map(|bin| crate::first_hit::Shutter {
+                    start_us: f64::from(*EDGES_US.start()) + bin as f64,
+                    end_us: f64::from(*EDGES_US.start()) + (bin + 20) as f64,
+                    triggers: 100_000,
+                })
+                .collect(),
+            preceding_counts: None,
+        });
+        if first_hit {
+            // Deterministic conditional binomial means, rounded to valid counts.
+            // Each pixel/run/shutter has its own surviving trigger population.
+            for shutter in counts.chunks_mut(20) {
+                let mut risk = 100_000.0;
+                for mean in shutter {
+                    *mean = (risk * -(-*mean / 100_000.0).exp_m1()).round();
+                    risk -= *mean;
+                }
+            }
+        }
         let run =
             |r: usize, run: usize| counts[(2 * r + run) * bins..(2 * r + run + 1) * bins].to_vec();
         let cube = |which: usize| {
@@ -5249,7 +5292,7 @@ mod tests {
             room_background: None,
             open_counts: open.view(),
             sample_counts: sample.view(),
-            first_hit: [None, None],
+            first_hit: [acquisition.as_ref(), acquisition.as_ref()],
             open_live: None,
             sample_live: None,
             excluded: none.view(),
@@ -5292,11 +5335,22 @@ mod tests {
             },
         };
         let result = crate::counts_map::fit_map(&map, &calibration).expect("map");
-        assert!(result.converged);
+        assert!(result.converged, "{:?}", result.unconverged);
+        if first_hit {
+            assert!(
+                result.steps > 1,
+                "shared quantities must require map restarts"
+            );
+        }
         let region = |r: usize, material: Option<Material>, background| Region {
             open_counts: run(r, 0),
             sample_counts: run(r, 1),
-            first_hit: [None, None],
+            first_hit: std::array::from_fn(|_| {
+                acquisition.as_ref().map(|a| FirstHit {
+                    shutters: a.shutters.clone(),
+                    preceding_counts: None,
+                })
+            }),
             open_live: None,
             sample_live: None,
             background,

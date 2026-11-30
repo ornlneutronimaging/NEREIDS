@@ -308,6 +308,12 @@ pub fn fit_open_beam(
         None,
         None,
     )
+    .map(|start| start.fit)
+}
+
+pub(crate) struct OpenBeamStart {
+    pub(crate) fit: OpenBeamFit,
+    pub(crate) log_level: f64,
 }
 
 pub(crate) enum Acquisition<'a> {
@@ -325,7 +331,7 @@ pub(crate) fn open_beam_with_intervals(
     known: Option<&[f64]>,
     intervals: Option<usize>,
     filter: Option<(&Filter, f64)>,
-) -> Result<OpenBeamFit, PipelineError> {
+) -> Result<OpenBeamStart, PipelineError> {
     let (open_live, first_hit) = match acquisition {
         Acquisition::Poisson(live) => (live, None),
         Acquisition::FirstHit(first_hit) => (None, Some(first_hit)),
@@ -468,23 +474,26 @@ pub(crate) fn open_beam_with_intervals(
     };
     let at_limit = chosen + 1 == ladder.len();
     let Candidate { beam, fit } = ladder.swap_remove(chosen);
-    Ok(OpenBeamFit {
-        beam,
-        deviance: fit.result.deviance,
-        converged: fit.converged,
-        covariance: fit
-            .result
-            .covariance
-            .filter(|_| fit.converged)
-            .map(|mut covariance| {
-                covariance.data.iter_mut().for_each(|v| *v *= scale);
-                covariance
-            }),
-        overdispersion,
-        at_limit,
-        step_us: fit.step_us,
-        points: fit.points,
-        halvings: fit.halvings,
+    Ok(OpenBeamStart {
+        log_level,
+        fit: OpenBeamFit {
+            beam,
+            deviance: fit.result.deviance,
+            converged: fit.converged,
+            covariance: fit
+                .result
+                .covariance
+                .filter(|_| fit.converged)
+                .map(|mut covariance| {
+                    covariance.data.iter_mut().for_each(|v| *v *= scale);
+                    covariance
+                }),
+            overdispersion,
+            at_limit,
+            step_us: fit.step_us,
+            points: fit.points,
+            halvings: fit.halvings,
+        },
     })
 }
 
@@ -664,7 +673,10 @@ fn fit_beam(
     let dispersion = vec![1.0; observations.len()];
     let fit = fit_on_halved_grids(
         first_grid,
-        &mut parameters,
+        GridStart {
+            parameters: &mut parameters,
+            fallback: &[],
+        },
         observations,
         &dispersion,
         &[],
@@ -694,9 +706,56 @@ pub(crate) struct GridFit {
     pub(crate) halvings: usize,
 }
 
+/// Beam coefficients can be unusable in the joint model after an open-only fit.
+/// The fallback changes only these free coefficients, with the same knots and law.
+pub(crate) struct GridStart<'a> {
+    pub(crate) parameters: &'a mut ParameterSet,
+    pub(crate) fallback: &'a [(usize, f64)],
+}
+
+impl GridStart<'_> {
+    fn fit<M: FitModel>(
+        &mut self,
+        model: &M,
+        observations: &[CountObservation],
+        priors: &[Prior],
+        config: &PoissonConfig,
+    ) -> Result<PoissonResult, FittingError> {
+        let original = self.parameters.clone();
+        let result = (|| {
+            let first = fit_counts(model, observations, priors, self.parameters, config)?;
+            if first.iterations != 0
+                || !matches!(first.stop, Stop::Start | Stop::Slope | Stop::Decomposition)
+            {
+                return Ok(first);
+            }
+            let mut changed = false;
+            for &(index, level) in self.fallback {
+                let parameter = &mut self.parameters.params[index];
+                if !parameter.fixed {
+                    let level = level.clamp(parameter.lower, parameter.upper);
+                    changed |= parameter.value != level;
+                    parameter.value = level;
+                }
+            }
+            if changed {
+                // This retry uses the complete joint objective and its usual checks.
+                // An unusable endpoint remains a failure; no further retry is made.
+                fit_counts(model, observations, priors, self.parameters, config)
+            } else {
+                Ok(first)
+            }
+        })();
+        if result.is_err() {
+            *self.parameters = original;
+        }
+        result
+    }
+}
+
 pub(crate) fn fit_on_halved_grids<M: FitModel>(
     first_grid: &Arc<FlightTimeGrid>,
-    parameters: &mut ParameterSet,
+    mut start: GridStart<'_>,
     observations: &[CountObservation],
     dispersion: &[f64],
     priors: &[Prior],
@@ -719,13 +778,8 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
     loop {
         let finer = Arc::new(grid.halved()?);
         let fine = model_on(&finer)?;
-        let result = fit_counts(
-            &fine,
-            &weighted,
-            priors,
-            parameters,
-            &PoissonConfig::default(),
-        )?;
+        let result = start.fit(&fine, &weighted, priors, &PoissonConfig::default())?;
+        let parameters = &start.parameters;
         let unconverged = match result.stop {
             Stop::Minimum if result.params.iter().all(|p| p.is_finite()) => None,
             Stop::Minimum => Some("a fitted number is not finite".to_string()),
@@ -1147,7 +1201,8 @@ pub(crate) mod tests {
             None,
             None,
         )
-        .unwrap();
+        .unwrap()
+        .fit;
         assert!(fit.converged, "{fit:?}");
         assert!(fit.beam.coefficients().iter().all(|c| c.is_finite()));
         // Early bins have many surviving triggers and determine the level.
@@ -1229,7 +1284,10 @@ pub(crate) mod tests {
         let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 50.0)]);
         let fit = fit_on_halved_grids(
             &grid(None),
-            &mut level,
+            GridStart {
+                parameters: &mut level,
+                fallback: &[(0, 100.0)],
+            },
             &[CountObservation::poisson(100.0).unwrap(); 4],
             &[1.0; 4],
             &[],
@@ -1293,6 +1351,160 @@ pub(crate) mod tests {
                     }
                 }
             }
+        }
+    }
+    struct ArrivalLevel;
+    impl FitModel for ArrivalLevel {
+        fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
+            Ok(vec![p[0], p[1]])
+        }
+        fn analytical_jacobian(&self, _: &[f64], free: &[usize], _: &[f64]) -> Option<FlatMatrix> {
+            let mut j = FlatMatrix::zeros(2, free.len());
+            for (col, &index) in free.iter().enumerate() {
+                if index < 2 {
+                    *j.get_mut(index, col) = 1.0;
+                }
+            }
+            Some(j)
+        }
+    }
+    fn arrival_start(level: f64) -> ParameterSet {
+        ParameterSet::new(vec![
+            FitParameter {
+                lower: 0.0,
+                ..FitParameter::unbounded("beam", level)
+            },
+            FitParameter {
+                lower: 0.0,
+                ..FitParameter::unbounded("other", 2.0)
+            },
+            FitParameter::fixed("fixed", 7.0),
+        ])
+    }
+    fn arrival_observations() -> [CountObservation; 2] {
+        [
+            CountObservation::first_hit(50.0, 100, 100).unwrap(),
+            CountObservation::poisson(4.0).unwrap(),
+        ]
+    }
+
+    #[test]
+    fn unusable_joint_seed_retries_the_same_likelihood_from_the_beam_level() {
+        let observed = arrival_observations();
+        let config = PoissonConfig::default();
+        let mut direct_parameters = arrival_start(100.0);
+        let direct = fit_counts(
+            &ArrivalLevel,
+            &observed,
+            &[],
+            &mut direct_parameters,
+            &config,
+        )
+        .unwrap();
+        let mut parameters = arrival_start(1e6);
+        let fit = GridStart {
+            parameters: &mut parameters,
+            fallback: &[(0, 100.0), (2, 999.0)],
+        }
+        .fit(&ArrivalLevel, &observed, &[], &config)
+        .unwrap();
+        assert!(fit.converged, "{fit:?}");
+        // Independent binomial optimum: p=C/R=1/2, mu=-N log(1-p).
+        let expected = 100.0 * std::f64::consts::LN_2;
+        assert!((fit.params[0] / expected - 1.0).abs() < 1e-5);
+        assert!((fit.params[1] - 4.0).abs() < 1e-5);
+        assert_eq!(fit.params[2], 7.0);
+        assert_eq!(format!("{fit:?}"), format!("{direct:?}"));
+        assert_eq!(parameters.all_values(), fit.params);
+    }
+
+    #[test]
+    fn usable_joint_starts_and_step_limits_do_not_retry() {
+        for max_iter in [0, 1, 200] {
+            let config = PoissonConfig {
+                max_iter,
+                ..PoissonConfig::default()
+            };
+            let mut expected_parameters = arrival_start(100.0);
+            let expected = fit_counts(
+                &ArrivalLevel,
+                &arrival_observations(),
+                &[],
+                &mut expected_parameters,
+                &config,
+            )
+            .unwrap();
+            let mut parameters = arrival_start(100.0);
+            let actual = GridStart {
+                parameters: &mut parameters,
+                fallback: &[(0, 1e6)],
+            }
+            .fit(&ArrivalLevel, &arrival_observations(), &[], &config)
+            .unwrap();
+            assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+            assert_eq!(parameters.all_values(), expected_parameters.all_values());
+            if max_iter == 1 {
+                assert_eq!(actual.iterations, 1);
+                assert_eq!(actual.stop, Stop::StepLimit);
+            }
+        }
+    }
+
+    #[test]
+    fn unusable_and_identical_endpoints_remain_failures() {
+        for endpoint in [1e6, 2e6] {
+            let mut parameters = arrival_start(1e6);
+            let actual = GridStart {
+                parameters: &mut parameters,
+                fallback: &[(0, endpoint)],
+            }
+            .fit(
+                &ArrivalLevel,
+                &arrival_observations(),
+                &[],
+                &PoissonConfig::default(),
+            )
+            .unwrap();
+            assert!(!actual.converged);
+            assert_eq!(actual.stop, Stop::Slope);
+            assert_eq!(actual.iterations, 0);
+            assert!(actual.covariance.is_none());
+            assert_eq!(actual.params[0], endpoint);
+            assert_eq!(actual.params, parameters.all_values());
+        }
+    }
+
+    struct EndpointError;
+    impl FitModel for EndpointError {
+        fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
+            if p[0] < 1e6 {
+                return Err(FittingError::EvaluationFailed("endpoint error".into()));
+            }
+            ArrivalLevel.evaluate(p)
+        }
+        fn analytical_jacobian(&self, p: &[f64], free: &[usize], y: &[f64]) -> Option<FlatMatrix> {
+            ArrivalLevel.analytical_jacobian(p, free, y)
+        }
+    }
+
+    #[test]
+    fn initial_and_endpoint_errors_restore_parameters() {
+        for start in [100.0, 1e6] {
+            let mut parameters = arrival_start(start);
+            let before = parameters.all_values();
+            let error = GridStart {
+                parameters: &mut parameters,
+                fallback: &[(0, 100.0)],
+            }
+            .fit(
+                &EndpointError,
+                &arrival_observations(),
+                &[],
+                &PoissonConfig::default(),
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("endpoint error"));
+            assert_eq!(parameters.all_values(), before);
         }
     }
 }
