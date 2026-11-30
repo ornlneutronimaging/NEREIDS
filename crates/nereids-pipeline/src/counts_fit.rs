@@ -9,15 +9,15 @@ use std::cell::RefCell;
 use std::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 
+use crate::first_hit::{self, FirstHit};
 use faer::{Mat, Side};
 use nereids_endf::resonance::{ResonanceCovariance, ResonanceData, RmlRange};
 use nereids_endf::retrieval::EndfLibrary;
 use nereids_fitting::error::FittingError;
+use nereids_fitting::likelihood::CountObservation;
 use nereids_fitting::lm::{FitModel, FlatMatrix};
 use nereids_fitting::parameters::{FitParameter, ParameterSet};
-use nereids_fitting::poisson::{
-    NEWTON_DECREMENT_TOL, Prior, Unbounded, half_deviance, information_inverse,
-};
+use nereids_fitting::poisson::{NEWTON_DECREMENT_TOL, Prior, Unbounded, information_inverse};
 use nereids_fitting::statistics::{Consistency, consistency};
 use nereids_physics::continuous_doppler::{
     Channel, QuadratureBudget, SUPPORT_X, TierOneBroadening, broaden_with_budget,
@@ -37,9 +37,9 @@ use serde::{Deserialize, Serialize};
 use crate::beam::BeamSpline;
 use crate::error::PipelineError;
 use crate::open_beam::{
-    BOUND, COUNTS_TO_MEASURE_NOISE, Calibration, OpenBeamFit, PULSE_NUMBERS, Pulse, Recorded,
-    combined, counted, fit_on_halved_grids, laws, open_beam_with_intervals, overdispersion,
-    validate_counts, validate_live, weights_of,
+    Acquisition, BOUND, COUNTS_TO_MEASURE_NOISE, Calibration, OpenBeamFit, PULSE_NUMBERS, Pulse,
+    Recorded, combined, counted, fit_on_halved_grids, laws, open_beam_with_intervals,
+    overdispersion, validate_counts, validate_live, weights_of,
 };
 
 /// A count in a bin predicted fewer counts than this has a chance below it
@@ -317,6 +317,9 @@ pub enum ScatterSource {
 /// material the beam crosses there.
 #[derive(Debug, Clone)]
 pub struct Region {
+    /// Explicit first-hit acquisition for open-beam and sample runs. Each requires
+    /// one pixel and no live array. None selects the ordinary Poisson law.
+    pub first_hit: [Option<FirstHit>; 2],
     /// Raw counts of the open-beam run, one per bin.
     pub open_counts: Vec<f64>,
     /// Raw counts of the sample run, one per bin.
@@ -498,7 +501,7 @@ pub struct CountsFit {
     /// Whether each fitted quantity, in the covariance's order, ended on one
     /// of its bounds.
     pub on_bound: Vec<bool>,
-    /// Each run's half Poisson deviance over the overdispersion it was
+    /// Each run's half count deviance over the dispersion it was
     /// weighted with, summed over both runs of every region at the fit, outside
     /// the sample runs' [`RegionFit::excluded_bins`].
     pub deviance: f64,
@@ -550,6 +553,13 @@ pub struct CountsFit {
 /// One region's fitted quantities and counts.
 #[derive(Debug, Clone)]
 pub struct RegionFit {
+    /// Objective weights of the open-beam and sample runs, before bin exclusions.
+    /// One for the exact first-hit law; inverse dispersion for Poisson counts.
+    pub likelihood_weights: [f64; 2],
+    /// Expected counts before the first-hit response (after any Poisson live efficiency).
+    pub arrivals: [Vec<f64>; 2],
+    /// Validated count laws, without dispersion or exclusion weights.
+    pub observations: [Vec<CountObservation>; 2],
     /// Areal density of each isotope of the region's material in atoms/barn,
     /// in the order given: the known one, or the fitted one; empty without a
     /// material.
@@ -579,7 +589,8 @@ pub struct RegionFit {
     /// [`OpenBeamFit::at_limit`](crate::open_beam::OpenBeamFit::at_limit).
     pub beam_at_limit: bool,
     /// The open-beam and sample counts the fit predicts in each bin at its
-    /// answer, live fractions included, on the grid it accepted: the counts
+    /// answer, with its recording efficiency or conditional first-hit response,
+    /// on the grid it accepted: the counts
     /// [`CountsFit::deviance`] compares with the measured ones.
     pub predicted: [Vec<f64>; 2],
     /// Variance of the counts of the open-beam run, then of the sample run,
@@ -689,7 +700,11 @@ pub struct RegionFit {
 /// temperature a region's counts barely determine can run to 1 K and refuse
 /// the fit that way.
 ///
-/// The fit minimizes each run's half Poisson deviance over its
+/// Explicit first-hit runs use the conditional binomial law in [`FirstHit`],
+/// with weight one and no fitted dispersion. Their counts must remain per
+/// pixel. The objective, score, covariance and numerical checks use that law.
+///
+/// For ordinary Poisson runs, the fit minimizes each run's half deviance over its
 /// overdispersion, plus `½((x − value)/sd)²` for each [`Value::Measured`]
 /// quantity `x`, and `½(θ − m)ᵀC⁻¹(θ − m)` over the pulse numbers `θ` a
 /// calibration's [`Pulse::prior`](crate::open_beam::Pulse::prior) covers,
@@ -850,7 +865,7 @@ fn better(measurement: &Measurement, fit: &CountsFit, other: &CountsFit) -> bool
         < counts_deviance(measurement, other, fit)
 }
 
-/// The half Poisson deviance of every run's counts at `fit`, outside the
+/// The half count deviance of every run's counts at `fit`, outside the
 /// sample bins `fit` or `other` leaves out.
 fn counts_deviance(measurement: &Measurement, fit: &CountsFit, other: &CountsFit) -> f64 {
     let runs = measurement
@@ -858,22 +873,18 @@ fn counts_deviance(measurement: &Measurement, fit: &CountsFit, other: &CountsFit
         .iter()
         .zip(&fit.regions)
         .zip(&other.regions);
-    runs.map(|((region, at), beside)| {
+    runs.map(|((_region, at), beside)| {
         let kept = |k: &usize| {
             at.excluded_bins.binary_search(k).is_err()
                 && beside.excluded_bins.binary_search(k).is_err()
         };
-        let open: f64 = (region.open_counts.iter().zip(&at.predicted[0]))
-            .map(|(&y, &mu)| half_deviance(y, mu))
+        let open: f64 = (at.observations[0].iter().zip(&at.arrivals[0]))
+            .map(|(&o, &mu)| o.half_deviance(mu))
             .sum();
-        let sample: f64 = (region
-            .sample_counts
-            .iter()
-            .zip(&at.predicted[1])
-            .enumerate())
-        .filter(|(k, _)| kept(k))
-        .map(|(_, (&y, &mu))| half_deviance(y, mu))
-        .sum();
+        let sample: f64 = (at.observations[1].iter().zip(&at.arrivals[1]).enumerate())
+            .filter(|(k, _)| kept(k))
+            .map(|(_, (&o, &mu))| o.half_deviance(mu))
+            .sum();
         open + sample
     })
     .sum()
@@ -908,13 +919,14 @@ fn fit_settled(
         for (q, (r, region)) in fit.regions.iter().zip(&measurement.regions).enumerate() {
             let used = open.open_counts_per_pixel(&bins, offsets[q], frames);
             let now = fitted.open_counts_per_pixel(&bins, fitted_offsets[q], frames);
-            for (k, &mu) in r.predicted[0]
+            for (k, &mu) in r.arrivals[0]
                 .iter()
                 .enumerate()
                 .filter(|(_, mu)| **mu > 0.0)
             {
                 let live = region.open_live.as_ref().map_or(1.0, |live| live[k]);
-                spread += (live * region.pixels * (now[k] - used[k])).powi(2) / mu;
+                spread += (live * region.pixels * (now[k] - used[k])).powi(2)
+                    * r.observations[0][k].information(mu);
             }
         }
         if !fit.converged || spread <= BOUND || passes == most_passes {
@@ -1441,7 +1453,7 @@ type Slopes = (Vec<Vec<f64>>, FlatMatrix);
 fn nuclear_slopes(
     regions: &[Region],
     model: &Recorded<'_, RegionsModel>,
-    dispersion: &[f64],
+    observations: &[CountObservation],
     parameters: &ParameterSet,
 ) -> Result<Option<Slopes>, PipelineError> {
     let (params, free) = (parameters.all_values(), parameters.free_indices());
@@ -1478,7 +1490,10 @@ fn nuclear_slopes(
                             .enumerate()
                             .filter(|(k, _)| mu[*k] > 0.0)
                             .map(|(k, c)| {
-                                jacobian.get(k, j) * c * model.live[k] / (mu[k] * dispersion[k])
+                                jacobian.get(k, j)
+                                    * c
+                                    * model.live[k]
+                                    * observations[k].information(mu[k])
                             })
                             .sum()
                     })
@@ -1851,6 +1866,7 @@ pub(crate) fn fit_counts_answer(
         dispersion
     };
     let mut excluded = starts.map_or_else(|| excluded_at(&start, &offsets), |s| s.excluded.clone());
+    let mut observations = Vec::with_capacity(2 * regions.len() * bins);
     let mut live = Vec::with_capacity(2 * regions.len() * bins);
     for (r, region) in regions.iter().enumerate() {
         let checked = || -> Result<[Vec<f64>; 2], PipelineError> {
@@ -1862,6 +1878,27 @@ pub(crate) fn fit_counts_answer(
             ])
         };
         live.extend(checked().map_err(|e| in_region(r, e))?.concat());
+        for (run, (counts, efficiency)) in [
+            (&region.open_counts, &region.open_live),
+            (&region.sample_counts, &region.sample_live),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if region.first_hit[run].is_some() && (region.pixels != 1.0 || efficiency.is_some()) {
+                return Err(in_region(
+                    r,
+                    PipelineError::InvalidParameter(
+                        "first-hit data require one pixel per region and no live efficiency array"
+                            .into(),
+                    ),
+                ));
+            }
+            observations.extend(
+                first_hit::observations(region.first_hit[run].as_ref(), time_edges_us, counts)
+                    .map_err(|e| in_region(r, e))?,
+            );
+        }
     }
 
     let filter_start = starting(measurement, Role::Filter)?;
@@ -1882,7 +1919,10 @@ pub(crate) fn fit_counts_answer(
                     time_edges_us,
                     &region.open_counts,
                     calibration,
-                    Some(&live[2 * r * bins..(2 * r + 1) * bins]),
+                    region.first_hit[0].as_ref().map_or(
+                        Acquisition::Poisson(region.open_live.as_deref()),
+                        Acquisition::FirstHit,
+                    ),
                     Some(&known),
                     intervals.as_ref().map(|chosen| chosen[r]),
                     filter,
@@ -2018,7 +2058,16 @@ pub(crate) fn fit_counts_answer(
     let mut first = first_grid(&base, &resonances_in_span, &starting)?;
     let mut weights: Vec<f64> = opens
         .iter()
-        .flat_map(|open| [open.overdispersion.unwrap_or(1.0); 2])
+        .zip(regions)
+        .flat_map(|(open, region)| {
+            std::array::from_fn::<_, 2, _>(|run| {
+                if region.first_hit[run].is_some() {
+                    1.0
+                } else {
+                    open.overdispersion.unwrap_or(1.0)
+                }
+            })
+        })
         .collect();
     let mut sample_measured = vec![false; regions.len()];
     let mut noise_bins: Option<Vec<Vec<usize>>> = None;
@@ -2029,7 +2078,7 @@ pub(crate) fn fit_counts_answer(
         let fit = fit_on_halved_grids(
             &first.0,
             &mut parameters,
-            &observed,
+            &observations,
             &dispersion,
             &priors,
             |grid| {
@@ -2064,6 +2113,9 @@ pub(crate) fn fit_counts_answer(
             .iter()
             .enumerate()
             .map(|(r, counted)| {
+                if regions[r].first_hit[1].is_some() {
+                    return None;
+                }
                 let weighted: Vec<usize> = counted
                     .iter()
                     .copied()
@@ -2082,7 +2134,13 @@ pub(crate) fn fit_counts_answer(
         let next: Vec<f64> = samples
             .iter()
             .enumerate()
-            .map(|(r, sample)| sample.unwrap_or(weights[2 * r]))
+            .map(|(r, sample)| {
+                if regions[r].first_hit[1].is_some() {
+                    1.0
+                } else {
+                    sample.unwrap_or(weights[2 * r])
+                }
+            })
             .collect();
         let each_settled: Vec<bool> = next
             .iter()
@@ -2166,6 +2224,16 @@ pub(crate) fn fit_counts_answer(
         excluded = at_fit;
     };
     let dispersion = dispersion_of(&excluded, &weights);
+    let weighted = observations
+        .iter()
+        .zip(&dispersion)
+        .map(|(&o, &d)| o.with_weight(1.0 / d))
+        .collect::<Result<Vec<_>, _>>()?;
+    let recorded: Vec<_> = observations
+        .iter()
+        .zip(&fit.predicted)
+        .map(|(&o, &m)| if m < 0.0 { m } else { o.recorded_mean(m) })
+        .collect();
     let unconverged = fit
         .unconverged
         .clone()
@@ -2184,7 +2252,7 @@ pub(crate) fn fit_counts_answer(
     if let Some((k, (&counts, &predicted))) =
         observed
             .iter()
-            .zip(&fit.predicted)
+            .zip(&recorded)
             .enumerate()
             .find(|(k, (y, mu))| {
                 !mu.is_finite()
@@ -2221,7 +2289,7 @@ pub(crate) fn fit_counts_answer(
             .filtered(measurement.filter.as_ref())?,
             live: &live,
         };
-        nuclear_slopes(regions, &model, &dispersion, &parameters)?
+        nuclear_slopes(regions, &model, &weighted, &parameters)?
     } else {
         None
     };
@@ -2323,6 +2391,7 @@ pub(crate) fn fit_counts_answer(
         .zip(overdispersions)
         .enumerate()
         .map(|(r, ((place, open), overdispersion))| RegionFit {
+            likelihood_weights: [1.0 / weights[2 * r], 1.0 / weights[2 * r + 1]],
             densities: params[place.densities.clone()].to_vec(),
             temperature_k: place.temperature.map(|t| params[t]),
             thickness_variance: place.thickness.map(|v| params[v]),
@@ -2333,7 +2402,13 @@ pub(crate) fn fit_counts_answer(
             timing_offset_us: params[place.offset],
             beam: open.beam.with_coefficients(&params[place.beam.clone()]),
             beam_at_limit: open.at_limit,
-            predicted: [
+            observations: std::array::from_fn(|run| {
+                observations[(2 * r + run) * bins..(2 * r + run + 1) * bins].to_vec()
+            }),
+            predicted: std::array::from_fn(|run| {
+                recorded[(2 * r + run) * bins..(2 * r + run + 1) * bins].to_vec()
+            }),
+            arrivals: [
                 fit.predicted[2 * r * bins..(2 * r + 1) * bins].to_vec(),
                 fit.predicted[(2 * r + 1) * bins..(2 * r + 2) * bins].to_vec(),
             ],
@@ -2349,7 +2424,7 @@ pub(crate) fn fit_counts_answer(
     }
     let answer = Answer {
         grid: Arc::clone(&fit.fine),
-        dispersion,
+        observations: weighted,
         params: params.clone(),
         fitted,
         at_bound,
@@ -2362,7 +2437,6 @@ pub(crate) fn fit_counts_answer(
         beam_origin_us,
         layout: Arc::clone(&layout),
         live,
-        observed,
     };
     let fit = CountsFit {
         regions: region_fits,
@@ -2410,8 +2484,7 @@ pub(crate) struct Answer {
     beam_origin_us: f64,
     layout: Arc<Layout>,
     live: Vec<f64>,
-    observed: Vec<f64>,
-    dispersion: Vec<f64>,
+    observations: Vec<CountObservation>,
     params: Vec<f64>,
     fitted: Vec<bool>,
     at_bound: Vec<bool>,
@@ -2483,28 +2556,27 @@ impl Answer {
         let n = columns.len();
         let mut full = Mat::<f64>::zeros(n, n);
         let mut gradient = vec![0.0; n];
-        let bins = self.observed.len() / (2 * self.layout.regions.len());
+        let bins = self.observations.len() / (2 * self.layout.regions.len());
         let rows = 2 * region * bins..2 * (region + 1) * bins;
         let mut weights = vec![0.0; rows.len()];
-        for ((((k, &mu), &dispersion), &observed), weight) in rows
+        for (((k, &mu), &observation), weight) in rows
             .clone()
             .zip(&predicted[rows.clone()])
-            .zip(&self.dispersion[rows.clone()])
-            .zip(&self.observed[rows.clone()])
+            .zip(&self.observations[rows.clone()])
             .zip(weights.iter_mut())
         {
             if mu > 0.0 {
-                *weight = 1.0 / (mu * dispersion);
+                *weight = observation.information(mu);
                 for a in 0..n {
                     let slope = jacobian.get(k, a);
-                    gradient[a] += *weight * slope * (mu - observed);
+                    gradient[a] += slope * observation.score(mu);
                     for b in 0..n {
                         full[(a, b)] += *weight * slope * jacobian.get(k, b);
                     }
                 }
             } else {
                 for (a, g) in gradient.iter_mut().enumerate() {
-                    *g += jacobian.get(k, a) / dispersion;
+                    *g += jacobian.get(k, a) * observation.score(mu);
                 }
             }
         }
@@ -2591,7 +2663,7 @@ impl Answer {
         let mut counted_information = FlatMatrix::zeros(s, s);
         let sample = rows.start + counted / 2..rows.end;
         for (k, &weight) in sample.clone().zip(&weights[counted / 2..]) {
-            if predicted[k] < COUNTS_TO_MEASURE_NOISE {
+            if self.observations[k].recorded_mean(predicted[k]) < COUNTS_TO_MEASURE_NOISE {
                 continue;
             }
             let slope: Vec<f64> = (0..s)
@@ -4367,6 +4439,7 @@ mod tests {
         let region = |temperature_k| Region {
             open_counts: Vec::new(),
             sample_counts: Vec::new(),
+            first_hit: [None, None],
             open_live: None,
             sample_live: None,
             background: [Value::Known(0.0); 5],
@@ -4884,6 +4957,7 @@ mod tests {
                 .map(|(r, material)| Region {
                     open_counts: counts[2 * r * bins..(2 * r + 1) * bins].to_vec(),
                     sample_counts: counts[(2 * r + 1) * bins..(2 * r + 2) * bins].to_vec(),
+                    first_hit: [None, None],
                     open_live: Some(live[2 * r * bins..(2 * r + 1) * bins].to_vec()),
                     sample_live: Some(live[(2 * r + 1) * bins..(2 * r + 2) * bins].to_vec()),
                     background: match material {
@@ -5175,6 +5249,7 @@ mod tests {
             room_background: None,
             open_counts: open.view(),
             sample_counts: sample.view(),
+            first_hit: [None, None],
             open_live: None,
             sample_live: None,
             excluded: none.view(),
@@ -5221,6 +5296,7 @@ mod tests {
         let region = |r: usize, material: Option<Material>, background| Region {
             open_counts: run(r, 0),
             sample_counts: run(r, 1),
+            first_hit: [None, None],
             open_live: None,
             sample_live: None,
             background,

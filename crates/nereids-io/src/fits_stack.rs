@@ -38,23 +38,66 @@ pub struct FitsRun {
 }
 
 impl FitsRun {
-    /// Limits each shutter's triggers to the pulses that carried beam.
+    /// Sets each shutter's exposure to a known count of beam-carrying pulses.
     ///
     /// The camera triggers on every pulse, with or without protons, so a run
     /// paused with the beam off has more triggers than neutron pulses.
     ///
     /// # Errors
-    /// [`IoError::InvalidParameter`] unless `pulses` is a whole number above 0.
+    /// [`IoError::InvalidParameter`] unless `pulses` is a whole number above 0
+    /// and does not exceed any shutter's camera trigger count.
     pub fn limit_to_beam_pulses(&mut self, pulses: f64) -> Result<(), IoError> {
         if !(pulses > 0.0 && pulses.is_finite() && pulses.fract() == 0.0) {
             return Err(IoError::InvalidParameter(format!(
                 "beam pulses must be a whole number above 0, got {pulses}"
             )));
         }
+        if self.shutters.is_empty()
+            || self
+                .shutters
+                .iter()
+                .any(|s| !s.triggers.is_finite() || s.triggers < pulses)
+        {
+            return Err(IoError::InvalidParameter(
+                "beam pulses exceed the selected acquisition's camera triggers".into(),
+            ));
+        }
         for shutter in &mut self.shutters {
-            shutter.triggers = shutter.triggers.min(pulses);
+            shutter.triggers = pulses;
         }
         Ok(())
+    }
+
+    /// Set exposure from a complete proton-charge log for this acquisition.
+    /// Every camera trigger must have one finite, nonnegative charge entry.
+    /// Positive entries count beam-carrying triggers; return their total charge.
+    /// Count equality checks scope consistency, not the identity of input files
+    /// or the assumption of constant arrival rates across beam triggers.
+    pub fn apply_beam_charge(&mut self, charge: &[f64]) -> Result<f64, IoError> {
+        let invalid = |message: &str| IoError::InvalidParameter(message.into());
+        if charge.is_empty() || charge.iter().any(|q| !q.is_finite() || *q < 0.0) {
+            return Err(invalid(
+                "a beam log must contain finite nonnegative charge for every camera trigger",
+            ));
+        }
+        if self.shutters.is_empty()
+            || self
+                .shutters
+                .iter()
+                .any(|s| s.triggers != charge.len() as f64)
+        {
+            return Err(invalid(
+                "beam-log entry count must equal the selected acquisition's camera triggers; partial exposure is unsupported",
+            ));
+        }
+        let total: f64 = charge.iter().sum();
+        if !total.is_finite() || total <= 0.0 {
+            return Err(invalid(
+                "a beam log must have a positive finite total charge",
+            ));
+        }
+        self.limit_to_beam_pulses(charge.iter().filter(|q| **q > 0.0).count() as f64)?;
+        Ok(total)
     }
 }
 
@@ -507,6 +550,26 @@ mod tests {
         paused.limit_to_beam_pulses(95.0).unwrap();
         assert_eq!(paused.shutters[0].triggers, 95.0);
         assert!(paused.limit_to_beam_pulses(0.5).is_err());
+        assert!(run.clone().limit_to_beam_pulses(101.0).is_err());
+        let mut logged = run.clone();
+        let mut charge = vec![1.0; 100];
+        charge[..5].fill(0.0);
+        assert_eq!(logged.apply_beam_charge(&charge).unwrap(), 95.0);
+        assert_eq!(logged.shutters[0].triggers, 95.0);
+        for charge in [
+            vec![],
+            vec![0.0; 100],
+            vec![1.0; 99],
+            vec![1.0; 101],
+            vec![f64::NAN; 100],
+            vec![f64::INFINITY; 100],
+            vec![-1.0; 100],
+            vec![f64::MAX; 100],
+        ] {
+            let mut copy = run.clone();
+            assert!(copy.apply_beam_charge(&charge).is_err());
+            assert_eq!(copy.shutters[0].triggers, 100.0);
+        }
     }
 
     #[test]

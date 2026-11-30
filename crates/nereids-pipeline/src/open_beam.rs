@@ -4,10 +4,12 @@
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
+use crate::first_hit::{self, FirstHit};
 use nereids_fitting::error::FittingError;
+use nereids_fitting::likelihood::CountObservation;
 use nereids_fitting::lm::{FitModel, FlatMatrix};
 use nereids_fitting::parameters::{FitParameter, ParameterSet};
-use nereids_fitting::poisson::{PoissonConfig, PoissonResult, Prior, Rejected, Stop, poisson_fit};
+use nereids_fitting::poisson::{PoissonConfig, PoissonResult, Prior, Rejected, Stop, fit_counts};
 use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError};
 use nereids_physics::ikeda_carpenter::{
     DETECTOR_TAIL_DECAY_US, DetectorPulse, DetectorTail, EnergyLaw, IkedaCarpenterParams,
@@ -205,7 +207,7 @@ pub struct OpenBeamFit {
     /// knots span the flight times of the first and last edges.
     /// `covariance` shows how well the counts determine it.
     pub beam: BeamSpline,
-    /// Half the Poisson deviance at the fit.
+    /// Half the selected count deviance at the fit.
     pub deviance: f64,
     /// Whether the fitter converged.  It certifies the minimisation, not that
     /// the counts determine every coefficient; `covariance` shows that.
@@ -301,11 +303,16 @@ pub fn fit_open_beam(
         time_edges_us,
         open_counts,
         calibration,
-        open_live,
+        Acquisition::Poisson(open_live),
         known,
         None,
         None,
     )
+}
+
+pub(crate) enum Acquisition<'a> {
+    Poisson(Option<&'a [f64]>),
+    FirstHit(&'a FirstHit),
 }
 
 /// The open-beam fit with `intervals` chosen, or by the ladder for `None`,
@@ -314,11 +321,15 @@ pub(crate) fn open_beam_with_intervals(
     time_edges_us: &[f64],
     open_counts: &[f64],
     calibration: &Calibration,
-    open_live: Option<&[f64]>,
+    acquisition: Acquisition<'_>,
     known: Option<&[f64]>,
     intervals: Option<usize>,
     filter: Option<(&Filter, f64)>,
 ) -> Result<OpenBeamFit, PipelineError> {
+    let (open_live, first_hit) = match acquisition {
+        Acquisition::Poisson(live) => (live, None),
+        Acquisition::FirstHit(first_hit) => (None, Some(first_hit)),
+    };
     let start: Vec<f64> = calibration
         .instrument()?
         .iter()
@@ -334,6 +345,7 @@ pub(crate) fn open_beam_with_intervals(
     validate_counts("open-beam", open_counts, time_edges_us.len() - 1)?;
     let live = validate_live("open-beam", open_live, time_edges_us.len() - 1)?;
     let known = validate_known(known, time_edges_us.len() - 1)?;
+    let observations = first_hit::observations(first_hit, time_edges_us, open_counts)?;
 
     let coefficients = |intervals: usize| intervals + 3;
     let admits = |intervals: usize| {
@@ -360,7 +372,8 @@ pub(crate) fn open_beam_with_intervals(
     // A weaker beam records fewer than NEGLIGIBLE_PREDICTION counts in the open-beam run.
     let negligible = (NEGLIGIBLE_PREDICTION / recorded).ln();
     let ladder_start = BeamSpline::constant(u_first, u_last, per_us).above(negligible);
-    let fit_beam = |start: &BeamSpline| fit_beam(&grid, start, open_counts, &live, &known, filter);
+    let fit_beam =
+        |start: &BeamSpline| fit_beam(&grid, start, &observations, &live, &known, filter);
     let mut ladder = vec![fit_beam(&ladder_start)?];
     while let Some(start) = ladder
         .last()
@@ -378,12 +391,16 @@ pub(crate) fn open_beam_with_intervals(
     }
 
     let richest = &ladder[ladder.len() - 1].fit;
-    let overdispersion = overdispersion(
-        open_counts,
-        richest,
-        &counted(richest, 0..open_counts.len()),
-        0.0,
-    );
+    let overdispersion = if first_hit.is_some() {
+        None
+    } else {
+        overdispersion(
+            open_counts,
+            richest,
+            &counted(richest, 0..open_counts.len()),
+            0.0,
+        )
+    };
     let scale = overdispersion.unwrap_or(1.0);
     let criterion = |candidate: &Candidate| {
         2.0 * candidate.fit.result.deviance / scale
@@ -560,7 +577,7 @@ struct Candidate {
 fn fit_beam(
     first_grid: &Arc<FlightTimeGrid>,
     start: &BeamSpline,
-    open_counts: &[f64],
+    observations: &[CountObservation],
     live: &[f64],
     known: &[f64],
     filter: Option<(&Filter, f64)>,
@@ -576,11 +593,11 @@ fn fit_beam(
             })
             .collect(),
     );
-    let dispersion = vec![1.0; open_counts.len()];
+    let dispersion = vec![1.0; observations.len()];
     let fit = fit_on_halved_grids(
         first_grid,
         &mut parameters,
-        open_counts,
+        observations,
         &dispersion,
         &[],
         |grid| {
@@ -612,29 +629,31 @@ pub(crate) struct GridFit {
 pub(crate) fn fit_on_halved_grids<M: FitModel>(
     first_grid: &Arc<FlightTimeGrid>,
     parameters: &mut ParameterSet,
-    observed: &[f64],
+    observations: &[CountObservation],
     dispersion: &[f64],
     priors: &[Prior],
     model_on: impl Fn(&Arc<FlightTimeGrid>) -> Result<M, PipelineError>,
     done: impl Fn(f64, &FlightTimeGrid, &[f64]) -> Result<bool, PipelineError>,
 ) -> Result<GridFit, PipelineError> {
-    let dispersed: Vec<f64> = observed
+    if observations.len() != dispersion.len() {
+        return Err(PipelineError::ShapeMismatch(
+            "one dispersion per count observation is required".into(),
+        ));
+    }
+    let weighted = observations
         .iter()
         .zip(dispersion)
-        .map(|(y, d)| y / d)
-        .collect();
+        .map(|(&o, &d)| o.with_weight(1.0 / d))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut grid = Arc::clone(first_grid);
     let mut coarse = model_on(&grid)?;
     let mut halvings = 0;
     loop {
         let finer = Arc::new(grid.halved()?);
         let fine = model_on(&finer)?;
-        let result = poisson_fit(
-            &Dispersed {
-                model: &fine,
-                dispersion,
-            },
-            &dispersed,
+        let result = fit_counts(
+            &fine,
+            &weighted,
             priors,
             parameters,
             &PoissonConfig::default(),
@@ -690,9 +709,7 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
                     let edges = grid.time_edges_us();
                     let (block, bin) = (k / (edges.len() - 1), k % (edges.len() - 1));
                     let run = ["open-beam", "sample"][block % 2];
-                    let scale = Some(dispersion[k]).filter(|d| d.is_finite()).unwrap_or(1.0);
-                    // A negative prediction is passed to the fitter undivided.
-                    let raw = |count: f64| if count < 0.0 { count } else { scale * count };
+                    let raw = |count: f64| observations[k].recorded_mean(count);
                     rule += &format!(
                         "; it changed {changed} predicted counts by more than 1e-6 of themselves, \
                          most the {run} count of region {} from {:.3} to {:.3} µs, from {:.6e} to \
@@ -727,8 +744,11 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
         let spread: f64 = predicted
             .iter()
             .zip(coarse.evaluate(&result.params)?)
-            .filter(|(fine, _)| **fine > 0.0)
-            .map(|(fine, coarse)| (fine - coarse).powi(2) / fine)
+            .zip(observations)
+            .filter(|((fine, _), _)| **fine > 0.0)
+            .map(|((fine, coarse), observation)| {
+                (fine - coarse).powi(2) * observation.information(*fine)
+            })
             .sum();
         let coarse_grid = std::mem::replace(&mut grid, finer);
         coarse = fine;
@@ -746,39 +766,6 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
                 halvings,
             });
         }
-    }
-}
-
-struct Dispersed<'a, M> {
-    model: &'a M,
-    dispersion: &'a [f64],
-}
-
-impl<M: FitModel> FitModel for Dispersed<'_, M> {
-    fn evaluate(&self, params: &[f64]) -> Result<Vec<f64>, FittingError> {
-        let counts = self.model.evaluate(params)?;
-        Ok(counts
-            .iter()
-            .zip(self.dispersion)
-            .map(|(&c, d)| if c < 0.0 { c } else { c / d })
-            .collect())
-    }
-
-    fn analytical_jacobian(
-        &self,
-        params: &[f64],
-        free_param_indices: &[usize],
-        y_current: &[f64],
-    ) -> Option<FlatMatrix> {
-        let mut jacobian = self
-            .model
-            .analytical_jacobian(params, free_param_indices, y_current)?;
-        for (row, d) in self.dispersion.iter().enumerate() {
-            for col in 0..free_param_indices.len() {
-                *jacobian.get_mut(row, col) /= d;
-            }
-        }
-        Some(jacobian)
     }
 }
 
@@ -998,7 +985,7 @@ pub(crate) mod tests {
         let fit = fit_on_halved_grids(
             &grid(None),
             &mut level,
-            &[100.0; 4],
+            &[CountObservation::poisson(100.0).unwrap(); 4],
             &[1.0; 4],
             &[],
             |_| Ok(Backwards),

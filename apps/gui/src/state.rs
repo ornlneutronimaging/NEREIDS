@@ -286,26 +286,28 @@ pub enum InputMode {
     Tpx1Raw,
 }
 
-/// Each pixel's live fractions of both raw Timepix-1 runs, in (time bin, row, column).
+/// First-hit acquisition metadata bound to the loaded raw Timepix-1 counts.
 #[derive(Debug, Clone)]
-pub struct Tpx1Live {
-    /// The sample counts the fractions belong to.
+pub struct Tpx1Acquisition {
+    /// Both loaded runs passed the complete beam-log exposure checks.
+    pub beam_logs_verified: bool,
+    /// The sample counts this metadata belongs to.
     pub sample_counts: Arc<Array3<f64>>,
-    /// The open-beam counts the fractions belong to.
+    /// The open-beam counts this metadata belongs to.
     pub open_counts: Arc<Array3<f64>>,
-    /// The sample run's live fractions.
-    pub sample: Arc<Array3<f64>>,
-    /// The open-beam run's live fractions.
-    pub open: Arc<Array3<f64>>,
+    /// The sample run's first-hit metadata.
+    pub sample: Arc<nereids_pipeline::counts_map::MapFirstHit>,
+    /// The open-beam run's first-hit metadata.
+    pub open: Arc<nereids_pipeline::counts_map::MapFirstHit>,
 }
 
-impl Tpx1Live {
-    /// The `[sample, open]` fractions, if `sample` and `open` are the counts these belong to.
+impl Tpx1Acquisition {
+    /// The `[sample, open]` acquisition metadata, if `sample` and `open` are the counts these belong to.
     pub fn of(
         &self,
         sample: &Arc<Array3<f64>>,
         open: &Arc<Array3<f64>>,
-    ) -> Option<[Arc<Array3<f64>>; 2]> {
+    ) -> Option<[Arc<nereids_pipeline::counts_map::MapFirstHit>; 2]> {
         (Arc::ptr_eq(&self.sample_counts, sample) && Arc::ptr_eq(&self.open_counts, open))
             .then(|| [Arc::clone(&self.sample), Arc::clone(&self.open)])
     }
@@ -414,8 +416,8 @@ pub struct AppState {
     pub open_beam_path: Option<PathBuf>,
     pub sample_data: Option<Arc<Array3<f64>>>,
     pub open_beam_data: Option<Arc<Array3<f64>>>,
-    /// Live fractions of raw Timepix-1 runs, with the counts they belong to.
-    pub tpx1_live: Option<Tpx1Live>,
+    /// First-hit metadata of raw Timepix-1 runs, bound to their counts.
+    pub tpx1_acquisition: Option<Tpx1Acquisition>,
     /// Effective pixel mask applied by the analysis:
     /// `file_dead_pixels ∪ latest detection`.  Recomputed FROM SCRATCH on
     /// every normalization via [`AppState::set_detected_dead_pixels`] —
@@ -959,16 +961,16 @@ impl AppState {
             self.invalidate_results();
             self.sample_data = None;
             self.open_beam_data = None;
-            self.tpx1_live = None;
+            self.tpx1_acquisition = None;
             self.pixel_fit = None;
             self.map_fit = None;
         }
     }
 
-    /// The `[sample, open]` live fractions of the loaded counts, if they have them.
-    pub fn loaded_live(&self) -> Option<[Arc<Array3<f64>>; 2]> {
+    /// The `[sample, open]` first-hit metadata of the loaded counts, if present.
+    pub fn loaded_first_hit(&self) -> Option<[Arc<nereids_pipeline::counts_map::MapFirstHit>; 2]> {
         let (sample, open) = (self.sample_data.as_ref()?, self.open_beam_data.as_ref()?);
-        self.tpx1_live.as_ref()?.of(sample, open)
+        self.tpx1_acquisition.as_ref()?.of(sample, open)
     }
 
     /// Compute the bounding box of all ROIs, or `None` if no ROIs exist.
@@ -1065,7 +1067,7 @@ impl Default for AppState {
             open_beam_path: None,
             sample_data: None,
             open_beam_data: None,
-            tpx1_live: None,
+            tpx1_acquisition: None,
             dead_pixels: None,
             file_dead_pixels: None,
             detected_dead_pixels: None,

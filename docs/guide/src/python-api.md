@@ -130,7 +130,8 @@ material=None, open_live=None, sample_live=None, capture_gammas=None,
 in_scatter=None, timing_offset_us=None) holds one region. background
 is b(E) = b0 + b1/sqrt(E) + b2*sqrt(E) + d*exp(-f/sqrt(E)) as five Values
 [b0, b1, b2, d, f], f 0 or more; three Values [b0, b1, b2] hold d and f at 0.
-The optional live fractions are per bin in (0, 1]. capture_gammas is the share
+The optional Poisson recording efficiencies are per bin in (0, 1]. See
+[Raw Timepix-1 Runs](#raw-timepix-1-runs) for the explicit first-hit law. capture_gammas is the share
 epsilon of the sample's captures whose gammas the region records, known 0 by
 default; the sample run gains c_q*a*epsilon*phi*(1 - T)*sum(n*sigma_gamma)/D.
 in_scatter is the share Omega of the neutrons scattered once in the sample and
@@ -252,7 +253,7 @@ None without one), time_background and
 room_background are the shared fitted values; covariance is the fitted-quantity covariance (None when
 the fit did not converge), unbounded_mean and unbounded_covariance the same
 Gaussian without the bounds, on_bound the bounds flags, deviance the half
-Poisson deviance over the overdispersion, converged the fit status, and
+count deviance with the run likelihood weights, converged the fit status, and
 unconverged the rule that ended a fit that did not converge, with the
 quantities the fitter was still moving, the decrease still predicted and the
 impossible or refused trial steps at its step limit or with no step (None
@@ -478,23 +479,76 @@ atoms/barn; density_sd holds the matching standard deviations. Patches of kind
 
 ## Raw Timepix-1 Runs
 
-A Timepix-1 pixel records one count per shutter, so the counts fit needs each
-run's live fractions. `load_fits_run(folder, chunk=None, beam_pulses=None)`
-reads one chunk of a single-shutter run: its raw FITS counts, time-bin edges
-in µs and shutter, without a last frame that ends at the shutter's close.
-`live_fractions(counts, edges_us, shutters)` gives each pixel's live fraction
-in each bin (Watanabe et al. 2017, Eqs. 1–3), for `MapMeasurement`'s
-`open_live` and `sample_live`. `region_live(counts, live, cells)` gives a
-region's, for `Region`. Pass the pulses that carried beam, as the NeXus
-`proton_charge` log shows, so that a run paused with the beam off is not
-undercorrected; a run-wide count fits a chunk that covers the whole run.
+A Timepix-1 pixel records at most one hit per trigger and shutter. Use
+`FirstHit(shutters, preceding_counts=None)` for one pixel in a `Region`.
+Use `MapFirstHit(shutters, preceding_counts=None)` for a `MapMeasurement`.
+Each shutter is `(start_us, end_us, triggers)`. Triggers must be known integers
+from 1 through 2^53. They count beam-carrying triggers, not proton charge.
+Pass these objects as `open_first_hit` and `sample_first_hit`. Each run can
+select its own law. Do not also pass a live array for a first-hit run.
+
+For raw counts C in a bin, N triggers and R triggers with no earlier hit,
+the fit uses
+
+    R = N - sum(earlier counts in this shutter)
+    p = 1 - exp(-mu / N)
+    C | earlier counts ~ Binomial(R, p)
+
+Here mu is the total expected arrivals after physical folding and backgrounds.
+The conditional recorded mean is R*p and its variance is R*p*(1-p). Independent
+Poisson arrivals per trigger and a constant rate across triggers are required.
+All physical sources that consume a hit enter mu before this detector response.
+The fit uses this law for its objective, score, Fisher information, numerical
+refinement and residuals. It supports density and temperature through the same
+`fit_counts` and `fit_map` paths. It does not fit an extra dispersion for this law.
+
+Counts stay integer and each bin must lie inside one shutter. Counts before
+excluded fit bins still consume hits. If the first bin starts after its shutter
+opens, supply `preceding_counts`, including an explicit zero when appropriate.
+For a map, this is a uint64 image with the same spatial shape as the counts.
+A zero risk set with zero counts contributes no information. Counts greater
+than the risk set are refused.
+
+First-hit regions must contain one pixel. First-hit maps require `binning=1`
+and at most one empty pixel. Pixel pooling, uncertain triggers and missing
+history are unsupported. A sum of different pixel probabilities is not a
+binomial with an average live fraction. Bins can be merged within a shutter
+if their integer counts and earlier history are retained.
+
+`load_fits_run(folder, chunk=None, beam_pulses=None, beam_charge=None)` returns raw FITS counts,
+time-bin edges in µs and shutter metadata. The GUI and MCP raw Timepix fit paths require complete NeXus proton-charge
+logs for both selected acquisitions. Each log must contain one finite,
+nonnegative entry per camera trigger and a positive finite total charge.
+Positive entries give the beam-carrying trigger count. Mismatched counts,
+dropped log records and fractional triggers are refused. The GUI can load
+camera-only data for inspection, but cannot fit them.
+
+The `beam_charge` argument applies the same checks to a loaded run. The
+alternative `beam_pulses` argument is a caller-supplied known count; it must not
+exceed the camera triggers. Neither option clips an inconsistent exposure.
+Count equality does not prove that the files belong to the same acquisition
+or that per-trigger arrival rates are constant. The caller must establish
+those model assumptions.
+For manual Python use, check that loaded trigger values are integers before
+conversion:
 
 ```python
-pulses = float((nereids.read_run_log("VENUS_19383.nxs.h5", "proton_charge").values > 0).sum())
-counts, edges_us, shutters = nereids.load_fits_run(raw_folder, beam_pulses=pulses)
-live = nereids.live_fractions(counts, list(edges_us), shutters)
-open_live = nereids.region_live(counts, live, [(y, x) for y in range(10) for x in range(10)])
+counts, edges_us, shutters = nereids.load_fits_run(raw_folder)
+assert all(1 <= n <= 2**53 and n == int(n) for _, _, n in shutters)
+acquisition = nereids.FirstHit([(a, b, int(n)) for a, b, n in shutters])
+# Pass acquisition as the corresponding Region open_first_hit or sample_first_hit.
 ```
+
+Without explicit first-hit metadata, a run keeps the ordinary Poisson law.
+Its `open_live` or `sample_live` array represents a known recording efficiency.
+`live_fractions` and `region_live` remain available for inspection and legacy
+calculations; survival scaling alone is not the finite-bin first-hit likelihood.
+
+`RegionFit.predicted_open` and `predicted_sample` contain recorded conditional
+means. `likelihood_weights` gives each run's objective weight. It is one for
+first-hit runs and inverse dispersion for Poisson runs. First-hit
+`overdispersion` is `None`. Pulse calibration files record non-Poisson
+`count_laws`; older version-6 files without that field retain Poisson provenance.
 
 ## Pixel Masks
 

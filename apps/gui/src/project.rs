@@ -353,9 +353,9 @@ pub fn save_modal(ctx: &egui::Context, state: &mut AppState) {
         return;
     }
 
-    // Raw Timepix-1 live fractions are not stored; such a project reloads its runs.
+    // Raw Timepix-1 first-hit metadata are not stored; such a project reloads its runs.
     let can_embed = state.sample_data.is_some()
-        && state.loaded_live().is_none()
+        && state.loaded_first_hit().is_none()
         && state.input_mode != InputMode::Tpx1Raw;
     let (raw_bytes, compressed_bytes) = if can_embed {
         nereids_io::project::estimate_embedded_size(
@@ -527,10 +527,11 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
 
     // Fall back to linked if embedded requested but sample data not available
     let mode = if mode == SaveDataMode::Embedded
-        && (state.loaded_live().is_some() || state.input_mode == InputMode::Tpx1Raw)
+        && (state.loaded_first_hit().is_some() || state.input_mode == InputMode::Tpx1Raw)
     {
         state.status_message =
-            "Raw Timepix-1 runs reload with their live fractions — saving in linked mode.".into();
+            "Raw Timepix-1 runs reload with their first-hit metadata — saving in linked mode."
+                .into();
         SaveDataMode::Linked
     } else if mode == SaveDataMode::Embedded && state.sample_data.is_none() {
         state.status_message = "Sample data required for embed — saving in linked mode.".into();
@@ -701,7 +702,7 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
     state.preview_image = None;
     state.sample_data = None;
     state.open_beam_data = None;
-    state.tpx1_live = None;
+    state.tpx1_acquisition = None;
     state.spectrum_values = None;
     state.dead_pixels = None;
     state.file_dead_pixels = None;
@@ -1373,7 +1374,10 @@ mod tests {
     fn a_raw_timepix1_project_keeps_its_mode_and_run_paths_and_holds_no_stacks() {
         let dir = tempfile::tempdir().unwrap();
         let counts = Arc::new(Array3::from_elem((2, 1, 1), 3.0));
-        let live = Arc::new(Array3::from_elem((2, 1, 1), 0.9));
+        let live = Arc::new(nereids_pipeline::counts_map::MapFirstHit {
+            shutters: vec![],
+            preceding_counts: None,
+        });
         let mut state = AppState {
             input_mode: InputMode::Tpx1Raw,
             sample_path: Some(dir.path().join("sample")),
@@ -1382,7 +1386,8 @@ mod tests {
             hdf5_ob_path: Some(dir.path().join("VENUS_2.nxs.h5")),
             sample_data: Some(Arc::clone(&counts)),
             open_beam_data: Some(Arc::clone(&counts)),
-            tpx1_live: Some(crate::state::Tpx1Live {
+            tpx1_acquisition: Some(crate::state::Tpx1Acquisition {
+                beam_logs_verified: false,
                 sample_counts: Arc::clone(&counts),
                 open_counts: Arc::clone(&counts),
                 sample: Arc::clone(&live),

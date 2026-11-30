@@ -704,12 +704,14 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
 
 
 
-def _beam_pulses(nexus_path: Path | None) -> float | None:
-    """Pulses with proton charge in a run; right for a chunk that covers the whole run."""
+def _beam_charge(nexus_path: Path | None):
+    """The shared IO layer checks charge values and acquisition scope."""
     if nexus_path is None:
-        return None
-    charge = nereids.read_run_log(str(nexus_path), "proton_charge").values
-    return float(np.count_nonzero(charge > 0))
+        raise ValueError("raw Timepix-1 fitting requires a complete NeXus beam log for each acquisition")
+    log = nereids.read_run_log(str(nexus_path), "proton_charge")
+    if log.n_dropped_corrupt:
+        raise ValueError("a first-hit exposure needs a complete beam log with no dropped records")
+    return log.values.tolist()
 
 
 def _load_tpx1_pair(
@@ -730,9 +732,9 @@ def _load_tpx1_pair(
                 f"{run} chunks record different triggers, so the run's beam pulses "
                 "cannot be split between them"
             )
-        pulses = _beam_pulses(nexus)
+        charge = _beam_charge(nexus)
         runs.append(
-            nereids.load_fits_run(str(folder), data_config.get(f"{run}_chunk"), pulses)
+            nereids.load_fits_run(str(folder), data_config.get(f"{run}_chunk"), beam_charge=charge)
         )
     (sample, edges, _), (open_beam, open_edges, _) = runs
     _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))
@@ -743,18 +745,40 @@ def _load_tpx1_pair(
     return runs
 
 
-def _tpx1_live(
-    counts: np.ndarray,
-    edges: np.ndarray,
-    shutters: list[tuple[float, float, float]],
-    excluded: np.ndarray | None = None,
-) -> np.ndarray:
-    """Live fractions of the kept pixels; an unused pixel's counts do not enter."""
-    if excluded is not None:
-        counts = np.where(excluded[np.newaxis], 0.0, counts)
-    return nereids.live_fractions(np.ascontiguousarray(counts), list(edges), shutters)
+def _first_hit_shutters(shutters):
+    """Preserve known trigger integers; never round an estimated exposure."""
+    result = []
+    for start, end, triggers in shutters:
+        if not np.isfinite(triggers) or triggers < 1 or triggers > 2**53 or int(triggers) != triggers:
+            raise ValueError("first-hit fits require known integer beam-carrying triggers")
+        result.append((float(start), float(end), int(triggers)))
+    return result
 
 
+def _npz_first_hit(arrays, *, spatial=False):
+    """Explicit JSON metadata; absence retains the ordinary Poisson law."""
+    result = []
+    for key in ("sample_first_hit", "open_first_hit"):
+        if key not in arrays:
+            result.append(None)
+            continue
+        value = np.asarray(arrays[key])
+        if value.ndim != 0 or value.dtype.kind not in "US":
+            raise ValueError(f"{key} must be a scalar JSON string")
+        text = value.item()
+        metadata = json.loads(text.decode("utf-8") if isinstance(text, bytes) else text)
+        if not isinstance(metadata, dict) or set(metadata) - {"shutters", "preceding_counts"} or "shutters" not in metadata:
+            raise ValueError(f"{key} needs shutters and optional preceding_counts")
+        shutters = _first_hit_shutters(metadata["shutters"])
+        preceding = metadata.get("preceding_counts")
+        if spatial and preceding is not None:
+            values = np.asarray(preceding)
+            if values.ndim != 2 or not np.all(np.isfinite(values)) or np.any(values < 0) or np.any(values > 2**53) or np.any(values != np.floor(values)):
+                raise ValueError(f"{key} preceding_counts must be a 2D nonnegative integer image")
+            preceding = np.ascontiguousarray(values, dtype=np.uint64)
+        constructor = nereids.MapFirstHit if spatial else nereids.FirstHit
+        result.append(constructor(shutters, preceding))
+    return result
 
 
 # Keys that describe per-bin live time, bare or run-prefixed. Any other key
@@ -798,6 +822,8 @@ _FIT_OUTPUT_KEYS = {
     "pixels",
     "file",
     "allow_pickle",
+    "sample_first_hit",
+    "open_first_hit",
 }
 
 
@@ -902,15 +928,14 @@ def _process_single_spectrum(
         raise ValueError(_collision_message(key_collisions))
     kind = _normalise_kind(data_config.get("kind"), "counts_npz")
     live: list[list[float] | None] = [None, None]
+    first_hit = [None, None]
     if kind == "tpx1_fits":
         roi = data_config.get("roi") or config.get("roi")
         runs = _load_tpx1_pair(base, data_config)
         cubes = [np.ascontiguousarray(_apply_roi(counts, roi)) for counts, _, _ in runs]
-        cells = [(y, x) for y in range(cubes[0].shape[1]) for x in range(cubes[0].shape[2])]
-        live = [
-            nereids.region_live(cube, _tpx1_live(cube, edges, shutters), cells)
-            for cube, (_, edges, shutters) in zip(cubes, runs)
-        ]
+        if cubes[0].shape[1:] != (1, 1):
+            raise ValueError("first-hit spectra require a one-pixel ROI; use a density map with binning one for multiple pixels")
+        first_hit = [nereids.FirstHit(_first_hit_shutters(run[2])) for run in runs]
         cube, open_cube = cubes
         tpx1_edges = np.ascontiguousarray(runs[0][1])
         data_path = _resolve_path(base, data_config.get("sample_path"))
@@ -931,6 +956,14 @@ def _process_single_spectrum(
         sample = _validate_array("sample_counts", arrays[sample_key])
         open_beam = _validate_array("open_beam_counts", arrays[open_beam_key])
         _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))
+    if kind != "tpx1_fits":
+        first_hit = _npz_first_hit(arrays)
+        if sample.ndim == 3:
+            roi = data_config.get("roi") or config.get("roi")
+            sample = _apply_roi(sample, roi)
+            open_beam = _apply_roi(open_beam, roi)
+    if any(a is not None for a in first_hit) and sample.ndim == 3 and sample.shape[1:] != (1, 1):
+        raise ValueError("first-hit spectra require a one-pixel ROI; pixel pooling is unsupported")
     default_pixels = (
         float(sample.shape[1] * sample.shape[2]) if sample.ndim == 3 else 1.0
     )
@@ -953,6 +986,8 @@ def _process_single_spectrum(
     material, names, _ = _material(config, frontmatter, base, fit_config)
     charge_ratio = float(data_config.get("pc_ratio", arrays.get("pc_ratio", 1.0)))
     region = nereids.Region(
+        open_first_hit=first_hit[1],
+        sample_first_hit=first_hit[0],
         open_counts=open_beam,
         sample_counts=sample,
         open_live=live[1],
@@ -994,6 +1029,9 @@ def _process_single_spectrum(
     ):
         if arr is not None:
             fit_arrays[str(data_config.get(config_key, default_key))] = arr
+    for key, acquisition in zip(("sample_first_hit", "open_first_hit"), first_hit):
+        if acquisition is not None:
+            fit_arrays[key] = np.asarray(json.dumps({"shutters": acquisition.shutters, "preceding_counts": acquisition.preceding_counts}))
     np.savez_compressed(result_npz, **fit_arrays)
     summary = _fit_result_summary(result, names)
     summary.update(
@@ -1108,12 +1146,18 @@ def _process_density_map(
     excluded = mask(excluded_key, np.zeros((height, width), dtype=bool))
     empty = mask(empty_key, np.zeros((height, width), dtype=bool))
     behind = mask(sample_mask_key, ~empty)
+    first_hit = [None, None]
     if kind == "tpx1_fits":
-        unused = excluded | ~(behind | empty)
-        sample_live, open_live = (
-            _tpx1_live(counts, run_edges, shutters, unused)
-            for counts, (_, run_edges, shutters) in zip((sample, open_beam), tpx1_runs)
-        )
+        first_hit = [nereids.MapFirstHit(_first_hit_shutters(run[2])) for run in tpx1_runs]
+    elif arrays is not None:
+        first_hit = _npz_first_hit(arrays, spatial=True)
+        for run, acquisition in enumerate(first_hit):
+            if acquisition is not None and acquisition.preceding_counts is not None:
+                history = acquisition.preceding_counts
+                if history.shape != full_shape:
+                    raise ValueError("first-hit crop history must match the original counts spatial shape")
+                selected = _apply_roi(history[np.newaxis], roi)[0]
+                first_hit[run] = nereids.MapFirstHit(acquisition.shutters, np.ascontiguousarray(selected[:height, :width]))
 
     charge_ratio = float(
         data_config.get("pc_ratio", arrays.get("pc_ratio", 1.0) if arrays is not None else 1.0)
@@ -1121,6 +1165,8 @@ def _process_density_map(
     material, names, _ = _material(config, frontmatter, base, fit_config)
     calibration = _calibration(config, data_config)
     map_measurement = nereids.MapMeasurement(
+        open_first_hit=first_hit[1],
+        sample_first_hit=first_hit[0],
         time_edges_us=edges,
         open_counts=open_beam,
         sample_counts=sample,
@@ -1344,6 +1390,7 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
                 n_bins = int(sample.shape[0])
                 _load_time_edges(base, data_config, arrays, n_bins)
                 _npz_live_fractions(arrays, data_config, n_bins, context="counts data")
+                _npz_first_hit(arrays)
             except Exception as exc:
                 errors.append(str(exc))
 

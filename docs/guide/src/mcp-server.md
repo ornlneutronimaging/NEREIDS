@@ -186,6 +186,24 @@ single_spectrum fits one region. It supports:
   A supplied exposure representation it cannot apply, or one with the wrong
   shape, length or values, is refused before the fit.
 
+For `tpx1_fits`, both raw runs retain their shutter metadata and use the exact
+conditional first-hit law. Supply `sample_nexus` and `open_beam_nexus` with
+complete proton-charge logs for those acquisitions. Each log must have one
+finite nonnegative entry per camera trigger; positive entries count beam
+triggers. Inconsistent or incomplete exposures are refused, not clipped.
+A single spectrum requires a one-pixel ROI. A map
+requires binning one and at most one empty pixel. Counts from different pixels
+are not pooled. Trigger counts must be known integers; missing shutter history
+is refused by the pipeline.
+
+A counts NPZ can declare `sample_first_hit` and `open_first_hit` as scalar JSON
+strings. Each object has `shutters`, a list of `[start_us, end_us, triggers]`,
+and optional `preceding_counts`. The latter is an integer for a spectrum and
+an integer image for a map cropped in time. The single-spectrum export retains
+these fields so a reload keeps the observation law. Without them, NPZ runs
+remain Poisson. A first-hit run cannot also supply a live array. See the
+[Python contract](python-api.md#raw-timepix-1-runs) for assumptions and limits.
+
 For a single spectrum, `fit.time_background` supplies `[C, A, tau]` or
 `[C, A, tau, D]`, each a number or Value specification, D the rise over the
 time edges' span; a fitted D needs tau known or within an upper bound of half

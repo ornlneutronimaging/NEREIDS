@@ -1320,6 +1320,7 @@ fn foil_alone(
         regions: vec![Region {
             open_counts: counts[0].to_vec(),
             sample_counts: counts[1].to_vec(),
+            first_hit: [None, None],
             open_live: None,
             sample_live: None,
             background: [Value::Known(0.0); 5],

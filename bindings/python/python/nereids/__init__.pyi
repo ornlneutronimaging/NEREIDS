@@ -631,12 +631,16 @@ def load_fits_run(
     folder: str,
     chunk: str | None = None,
     beam_pulses: float | None = None,
+    beam_charge: list[float] | None = None,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], list[tuple[float, float, float]]]:
     """Load one chunk of a single-shutter raw Timepix-1 frame-mode run folder.
 
     Returns raw counts in (time bin, row, column), time-bin edges in µs, and
-    ``(start_us, end_us, triggers)`` of each shutter. ``beam_pulses`` limits
-    each shutter's triggers to the pulses that carried beam. A last frame
+    ``(start_us, end_us, triggers)`` of each shutter. ``beam_pulses`` is a known
+    beam-trigger count that must not exceed camera triggers. Alternatively,
+    ``beam_charge`` supplies one finite nonnegative charge per camera trigger;
+    its positive entries set exposure. Supply only one of these options.
+    A last frame
     ending at the shutter's close is left out; runs of several shutters raise
     ``ValueError``.
     """
@@ -1178,6 +1182,26 @@ class Material:
     @property
     def covariances(self) -> list[tuple[int, ResonanceCovariance]]: ...
 
+class FirstHit:
+    """One pixel's first-hit shutters: (start_us, end_us, integer triggers).
+
+    Cropped windows require preceding_counts from the same shutter.
+    The pipeline validates counts and metadata together at fitting.
+    """
+    def __init__(self, shutters: list[tuple[float, float, int]], preceding_counts: int | None = None) -> None: ...
+    @property
+    def shutters(self) -> list[tuple[float, float, int]]: ...
+    @property
+    def preceding_counts(self) -> int | None: ...
+
+class MapFirstHit:
+    """First-hit shutters and optional uint64 crop history in (row, column)."""
+    def __init__(self, shutters: list[tuple[float, float, int]], preceding_counts: NDArray[np.uint64] | None = None) -> None: ...
+    @property
+    def shutters(self) -> list[tuple[float, float, int]]: ...
+    @property
+    def preceding_counts(self) -> NDArray[np.uint64] | None: ...
+
 class Region:
     """The counts of a set of pixels in both runs, its background and the
     material the beam crosses there.
@@ -1204,6 +1228,8 @@ class Region:
         capture_gammas: Value | None = None,
         in_scatter: Value | None = None,
         timing_offset_us: Value | None = None,
+        open_first_hit: FirstHit | None = None,
+        sample_first_hit: FirstHit | None = None,
     ) -> None: ...
     @property
     def capture_gammas(self) -> Value: ...
@@ -1211,6 +1237,10 @@ class Region:
     def in_scatter(self) -> Value: ...
     @property
     def timing_offset_us(self) -> Value: ...
+    @property
+    def open_first_hit(self) -> FirstHit | None: ...
+    @property
+    def sample_first_hit(self) -> FirstHit | None: ...
     @property
     def open_counts(self) -> NDArray[np.float64]: ...
     @property
@@ -1417,6 +1447,9 @@ class RegionFit:
     """One region fitted quantities and counts."""
 
     @property
+    def likelihood_weights(self) -> list[float]: ...
+
+    @property
     def densities(self) -> list[float]:
         """Areal density of each isotope in atoms/barn."""
         ...
@@ -1490,7 +1523,7 @@ class CountsFit:
     def on_bound(self) -> list[bool]: ...
     @property
     def deviance(self) -> float:
-        """Each run half Poisson deviance over its overdispersion."""
+        """Sum of half deviances with each run's observation law and weight."""
         ...
     @property
     def converged(self) -> bool: ...
@@ -1544,6 +1577,8 @@ class MapMeasurement:
         room_background: RoomBackground | None = None,
         capture_gammas: Value | None = None,
         in_scatter: Value | None = None,
+        open_first_hit: MapFirstHit | None = None,
+        sample_first_hit: MapFirstHit | None = None,
     ) -> None: ...
     def patches(self) -> list[list[Patch]]:
         """Each patch kind, in (patch row, patch column)."""

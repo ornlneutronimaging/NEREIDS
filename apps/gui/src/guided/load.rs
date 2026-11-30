@@ -94,21 +94,21 @@ fn has_required_data(state: &AppState) -> bool {
     }
 }
 
-/// Both raw Timepix-1 runs, their edges and their live fractions are loaded.
+/// Both raw Timepix-1 runs, their edges and their first-hit metadata are loaded.
 pub(crate) fn tpx1_loaded(state: &AppState) -> bool {
-    state.spectrum_values.is_some() && state.loaded_live().is_some()
+    state.spectrum_values.is_some() && state.loaded_first_hit().is_some()
 }
 
 // ── Timepix-1 raw tab ──────────────────────────────────────────
 
-/// Raw Timepix-1 tab: the two run folders and, optionally, each run's NeXus file.
+/// Raw Timepix-1 tab. Both NeXus beam logs are required for fitting.
 fn tpx1_raw_tab(ui: &mut egui::Ui, state: &mut AppState) {
     design::card(ui, |ui| {
         ui.label(
             egui::RichText::new(
                 "Load the raw FITS folders of a single-shutter sample run and open-beam run. \
-                 A run's NeXus file gives the pulses that carried beam, so a run paused with \
-                 the beam off is corrected right.",
+                 Both runs need complete NeXus beam logs for fitting. \
+                 You can load and inspect counts without these logs.",
             )
             .size(10.0)
             .color(ThemeColors::from_ctx(ui.ctx()).fg3),
@@ -127,12 +127,12 @@ fn tpx1_raw_tab(ui: &mut egui::Ui, state: &mut AppState) {
             ),
             (
                 DialogIntent::Tpx1SampleNexus,
-                "Sample NeXus (optional)",
+                "Sample NeXus (required for fitting)",
                 &state.hdf5_path,
             ),
             (
                 DialogIntent::Tpx1OpenNexus,
-                "Open-beam NeXus (optional)",
+                "Open-beam NeXus (required for fitting)",
                 &state.hdf5_ob_path,
             ),
         ] {
@@ -180,32 +180,15 @@ fn tpx1_raw_tab(ui: &mut egui::Ui, state: &mut AppState) {
     show_loaded_info(ui, state);
 }
 
-/// Pulses with proton charge, and their total charge.
-fn beam_pulses(path: &std::path::Path) -> Result<(f64, f64), String> {
-    let log = nereids_io::runlog::read_run_log(path, "proton_charge").map_err(|e| e.to_string())?;
-    if let Some(q) = log.values.iter().find(|q| !q.is_finite()) {
-        return Err(format!(
-            "{}: proton charge {q} is not finite",
-            path.display()
-        ));
-    }
-    let charged: Vec<f64> = log.values.iter().copied().filter(|&q| q > 0.0).collect();
-    let total: f64 = charged.iter().sum();
-    if !total.is_finite() {
-        return Err(format!("{}: the proton charges overflow", path.display()));
-    }
-    Ok((charged.len() as f64, total))
-}
-
-/// One raw run: its counts, edges and live fractions, and its total proton charge.
+/// One raw run: its counts, edges and first-hit metadata, and its total proton charge.
 struct RawRun {
     counts: ndarray::Array3<f64>,
     edges: Vec<f64>,
-    live: ndarray::Array3<f64>,
+    first_hit: nereids_pipeline::counts_map::MapFirstHit,
     charge: Option<f64>,
 }
 
-/// One run, its triggers limited to the beam pulses of its NeXus file, and its total charge.
+/// One run with validated beam-carrying triggers and charge when a log is supplied.
 fn tpx1_run(
     folder: &std::path::Path,
     nexus: Option<&std::path::Path>,
@@ -213,49 +196,47 @@ fn tpx1_run(
     let mut run = nereids_io::fits_stack::load_fits_run(folder, None).map_err(|e| e.to_string())?;
     let charge = match nexus {
         Some(path) => {
-            let (pulses, charge) = beam_pulses(path)?;
-            run.limit_to_beam_pulses(pulses)
+            let log = nereids_io::runlog::read_run_log(path, "proton_charge")
                 .map_err(|e| e.to_string())?;
-            Some(charge)
+            if log.n_dropped_corrupt != 0 {
+                return Err(
+                    "a first-hit exposure needs a complete beam log with no dropped records".into(),
+                );
+            }
+            Some(
+                run.apply_beam_charge(&log.values)
+                    .map_err(|e| e.to_string())?,
+            )
         }
         None => None,
     };
     Ok((run, charge))
 }
 
-/// Live fractions of a run whose excluded pixels' counts do not enter; the counts are kept.
-fn live_without(
-    run: &mut nereids_io::fits_stack::FitsRun,
-    excluded: &ndarray::Array2<bool>,
-) -> Result<ndarray::Array3<f64>, String> {
-    let pixels: Vec<(usize, usize)> = excluded
-        .indexed_iter()
-        .filter(|(_, e)| **e)
-        .map(|(p, _)| p)
-        .collect();
-    let kept: Vec<ndarray::Array1<f64>> = pixels
-        .iter()
-        .map(|&(y, x)| {
-            let spectrum = run.counts.slice(ndarray::s![.., y, x]).to_owned();
-            run.counts.slice_mut(ndarray::s![.., y, x]).fill(0.0);
-            spectrum
-        })
-        .collect();
-    let live = nereids_io::live::live_fractions(run.counts.view(), &run.edges_us, &run.shutters);
-    for (&(y, x), spectrum) in pixels.iter().zip(&kept) {
-        run.counts.slice_mut(ndarray::s![.., y, x]).assign(spectrum);
-    }
-    live.map_err(|e| e.to_string())
+/// Retain the known integer triggers. The pipeline validates counts and history.
+fn acquisition(
+    run: &nereids_io::fits_stack::FitsRun,
+) -> Result<nereids_pipeline::counts_map::MapFirstHit, String> {
+    let shutters = run.shutters.iter().map(|s| {
+        if !s.triggers.is_finite() || s.triggers < 1.0 || s.triggers > (1_u64 << 53) as f64 || s.triggers.fract() != 0.0 {
+            return Err("first-hit fits require known integer beam-carrying triggers; fractional or estimated exposure is unsupported".into());
+        }
+        Ok(nereids_pipeline::first_hit::Shutter { start_us: s.start_us, end_us: s.end_us, triggers: s.triggers as u64 })
+    }).collect::<Result<_, String>>()?;
+    Ok(nereids_pipeline::counts_map::MapFirstHit {
+        shutters,
+        preceding_counts: None,
+    })
 }
 
-/// Both runs, with live fractions that leave out the pixels the Normalize step excludes.
+/// Both raw runs with their shutter metadata.
 fn tpx1_pair(
     sample: &std::path::Path,
     open: &std::path::Path,
     nexus: [Option<&std::path::Path>; 2],
 ) -> Result<[RawRun; 2], String> {
-    let (mut s, sample_charge) = tpx1_run(sample, nexus[0])?;
-    let (mut o, open_charge) = tpx1_run(open, nexus[1])?;
+    let (s, sample_charge) = tpx1_run(sample, nexus[0])?;
+    let (o, open_charge) = tpx1_run(open, nexus[1])?;
     let width = s
         .edges_us
         .windows(2)
@@ -269,33 +250,25 @@ fn tpx1_pair(
     if !same || s.counts.dim() != o.counts.dim() {
         return Err("the sample and open-beam runs have different bins or images".into());
     }
-    let excluded = nereids_io::pixels::detect_bad_pixels(
-        &s.counts,
-        Some(&o.counts),
-        Some(nereids_io::pixels::HOT_PIXEL_K_MAD),
-    )
-    .map_err(|e| e.to_string())?;
-    let (sample_live, open_live) = (
-        live_without(&mut s, &excluded)?,
-        live_without(&mut o, &excluded)?,
-    );
+    let sample_first_hit = acquisition(&s)?;
+    let open_first_hit = acquisition(&o)?;
     Ok([
         RawRun {
             counts: s.counts,
             edges: s.edges_us,
-            live: sample_live,
+            first_hit: sample_first_hit,
             charge: sample_charge,
         },
         RawRun {
             counts: o.counts,
             edges: o.edges_us,
-            live: open_live,
+            first_hit: open_first_hit,
             charge: open_charge,
         },
     ])
 }
 
-/// Load both raw Timepix-1 runs and compute their live fractions.
+/// Load both raw Timepix-1 runs and compute their first-hit metadata.
 fn load_tpx1_runs(state: &mut AppState) {
     state.invalidate_results();
     let (Some(sample_path), Some(open_path)) =
@@ -305,7 +278,7 @@ fn load_tpx1_runs(state: &mut AppState) {
     };
     state.sample_data = None;
     state.open_beam_data = None;
-    state.tpx1_live = None;
+    state.tpx1_acquisition = None;
     state.pixel_fit = None;
     state.map_fit = None;
     let loaded = tpx1_pair(
@@ -319,12 +292,12 @@ fn load_tpx1_runs(state: &mut AppState) {
                 RawRun {
                     counts: sample,
                     edges,
-                    live: sample_live,
+                    first_hit: sample_first_hit,
                     charge: sample_charge,
                 },
                 RawRun {
                     counts: open,
-                    live: open_live,
+                    first_hit: open_first_hit,
                     charge: open_charge,
                     ..
                 },
@@ -351,7 +324,7 @@ fn load_tpx1_runs(state: &mut AppState) {
                     state.proton_charge_ob = o;
                     state.kl_c_ratio = s / o;
                     format!(
-                        "Raw runs and live fractions loaded; charge ratio {:.4}",
+                        "Raw runs and first-hit metadata loaded; charge ratio {:.4}",
                         s / o
                     )
                 }
@@ -359,7 +332,7 @@ fn load_tpx1_runs(state: &mut AppState) {
                 _ => {
                     state.proton_charge_sample = 0.0;
                     state.proton_charge_ob = 0.0;
-                    "Raw runs and live fractions loaded; the charge ratio is the one in Analyze"
+                    "Raw runs and first-hit metadata loaded; the charge ratio is the one in Analyze"
                         .into()
                 }
             };
@@ -367,11 +340,12 @@ fn load_tpx1_runs(state: &mut AppState) {
             state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
             state.spectrum_values = Some(Arc::new(edges));
             let (sample, open) = (Arc::new(sample), Arc::new(open));
-            state.tpx1_live = Some(crate::state::Tpx1Live {
+            state.tpx1_acquisition = Some(crate::state::Tpx1Acquisition {
+                beam_logs_verified: sample_charge.is_some() && open_charge.is_some(),
                 sample_counts: Arc::clone(&sample),
                 open_counts: Arc::clone(&open),
-                sample: Arc::new(sample_live),
-                open: Arc::new(open_live),
+                sample: Arc::new(sample_first_hit),
+                open: Arc::new(open_first_hit),
             });
             state.sample_data = Some(sample);
             state.open_beam_data = Some(open);
@@ -399,7 +373,7 @@ pub(crate) fn on_tpx1_nexus_picked(state: &mut AppState, path: std::path::PathBu
     state.map_fit = None;
     state.sample_data = None;
     state.open_beam_data = None;
-    state.tpx1_live = None;
+    state.tpx1_acquisition = None;
     state.energies = None;
     state.load_error = false;
 }
@@ -569,7 +543,7 @@ fn show_loaded_info(ui: &mut egui::Ui, state: &mut AppState) {
     if ui.small_button("\u{21bb} Reload").clicked() {
         state.sample_data = None;
         state.open_beam_data = None;
-        state.tpx1_live = None;
+        state.tpx1_acquisition = None;
         state.load_error = false;
         state.nexus_probe_error = None;
         state.invalidate_results();
@@ -822,7 +796,7 @@ fn load_status_ui(ui: &mut egui::Ui, state: &mut AppState) {
                 state.load_error = false;
                 state.sample_data = None;
                 state.open_beam_data = None;
-                state.tpx1_live = None;
+                state.tpx1_acquisition = None;
                 state.spectrum_values = None;
             }
         });
@@ -1170,7 +1144,7 @@ pub(crate) fn on_tiff_sample_picked(state: &mut AppState, path: std::path::PathB
     state.map_fit = None;
     state.sample_path = Some(path);
     state.sample_data = None;
-    state.tpx1_live = None;
+    state.tpx1_acquisition = None;
     state.dead_pixels = None;
     state.file_dead_pixels = None;
     state.detected_dead_pixels = None;
@@ -1188,7 +1162,7 @@ pub(crate) fn on_tiff_open_beam_picked(state: &mut AppState, path: std::path::Pa
     state.map_fit = None;
     state.open_beam_path = Some(path);
     state.open_beam_data = None;
-    state.tpx1_live = None;
+    state.tpx1_acquisition = None;
     state.dead_pixels = None;
     state.file_dead_pixels = None;
     state.detected_dead_pixels = None;
@@ -1396,7 +1370,7 @@ mod tests {
     }
 
     #[test]
-    fn raw_runs_load_with_their_live_fractions_and_refuse_rebinning() {
+    fn raw_runs_keep_first_hit_metadata_and_refuse_unsupported_rebinning() {
         let (sample, open) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         write_run(sample.path(), &[[2, 1], [3, 0], [1, 1], [0, 2]], 20);
         write_run(open.path(), &[[4, 2], [6, 0], [2, 2], [0, 4]], 50);
@@ -1408,11 +1382,14 @@ mod tests {
         };
         load_tpx1_runs(&mut state);
         assert!(tpx1_loaded(&state), "{}", state.status_message);
-        let tpx1 = state.tpx1_live.as_ref().unwrap();
-        let live = &tpx1.sample;
-        assert_eq!(live.shape(), &[4, 1, 2]);
-        assert_eq!(live[[2, 0, 0]], 1.0 - 5.0 / 20.0);
-        assert_eq!(tpx1.open[[2, 0, 0]], 1.0 - 10.0 / 50.0);
+        let tpx1 = state.tpx1_acquisition.as_ref().unwrap();
+        assert_eq!(tpx1.sample.shutters[0].triggers, 20);
+        assert_eq!(tpx1.open.shutters[0].triggers, 50);
+        assert!(tpx1.sample.preceding_counts.is_none());
+        assert!(
+            !tpx1.beam_logs_verified,
+            "camera metadata alone is inspection-only"
+        );
 
         state.rebin_factor = 2;
         crate::guided::rebin::apply_rebin(&mut state);

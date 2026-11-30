@@ -131,6 +131,9 @@ def test_writer_retains_complete_precision_and_binds_output_hashes(reference, mo
     import generate_phase1 as g
 
     monkeypatch.setattr(g, 'verified_build', lambda *args: {'source_commit': g.SAMMY_SOURCE_COMMIT, 'executable_sha256': 'test-double'})
+    # This schema test replaces the numerical kernels; their optional runtime
+    # packages need not be installed in the bindings test environment.
+    monkeypatch.setattr(importlib.metadata, 'version', lambda name: f'test-{name}')
     monkeypatch.setattr(reference, 'nodes', lambda level: (['4.0', '3.0'], np.array([0.5, 0.5])))
     monkeypatch.setattr(reference, 'bin_edges', lambda: (np.array([1., 2., 3.]), np.array([4., 3.])))
     monkeypatch.setattr(reference, 'sammy_transmission', lambda *args: {
@@ -145,6 +148,7 @@ def test_writer_retains_complete_precision_and_binds_output_hashes(reference, mo
     reference.write(tmp_path / 'binary', tmp_path / 'work', 1, False, output)
     document = json.loads((output / 'p1b_precision.json').read_text())
     reference.validate_precision(document)
+    assert document['software'] == {name: f'test-{name}' for name in ('numpy', 'scipy', 'numba')}
     assert document['counts']['300']['grid'] > 0
     assert document['counts']['300']['sammy'] > 0
     assert document['counts']['open']['sammy'] == 0

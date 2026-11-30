@@ -58,6 +58,7 @@ impl Fixture {
                     .iter()
                     .map(|x| x.round())
                     .collect(),
+                first_hit: [None, None],
                 open_live: None,
                 sample_live: None,
                 background: [Value::Known(0.0); 5],
@@ -285,4 +286,137 @@ fn an_independent_lattice_calibration_reads_a_heated_sample() {
         "reference refinement moves the calibrated temperature by {} K",
         estimates[0] - estimates[1]
     );
+}
+
+#[derive(Deserialize)]
+struct FirstHitFixture {
+    source_sha256: String,
+    generator_sha256: String,
+    triggers: u64,
+    shutter_bins: usize,
+    density_measurement: f64,
+    open: Vec<f64>,
+    sample: Vec<f64>,
+}
+
+#[test]
+fn exact_first_hit_likelihood_recovers_temperature_across_bin_widths() {
+    use nereids_pipeline::first_hit::{FirstHit, Shutter};
+    let source = include_str!("../../../tests/data/sammy-ta181/lattice_chain_reference.json");
+    let fixture: Fixture = serde_json::from_str(source).unwrap();
+    let raw: FirstHitFixture = serde_json::from_str(include_str!(
+        "../../../tests/data/sammy-ta181/first_hit_reference.json"
+    ))
+    .unwrap();
+    let digest = |text: &str| -> String {
+        Sha256::digest(text.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    assert_eq!(raw.source_sha256, digest(source));
+    assert_eq!(
+        raw.generator_sha256,
+        digest(include_str!(
+            "../../../tests/data/sammy-ta181/first_hit_reference.py"
+        ))
+    );
+    let truth = fixture.runs[1].temperature_k;
+    let mut calibration = fixture.calibration_start();
+    calibration.pulse.alpha[1] = Value::Known(fixture.alpha_per_us);
+    calibration.pulse.r = Value::Known(fixture.storage);
+    let shutters: Vec<_> = (0..raw.open.len())
+        .step_by(raw.shutter_bins)
+        .map(|lo| Shutter {
+            start_us: fixture.edges_us[lo],
+            end_us: fixture.edges_us[lo + raw.shutter_bins],
+            triggers: raw.triggers,
+        })
+        .collect();
+    for merge in [1, 2, 4] {
+        let mut estimates = Vec::new();
+        for exact in [false, true] {
+            for start in [0.8, 1.2] {
+                let mut m = fixture.measurement(1, 1, Value::Fitted(start * truth));
+                m.time_edges_us = fixture.edges_us.iter().step_by(merge).copied().collect();
+                let region = &mut m.regions[0];
+                region.material.as_mut().unwrap().isotopes[0].1 = Value::Measured {
+                    value: raw.density_measurement,
+                    sd: 0.001 * fixture.density_per_barn,
+                };
+                region.open_counts = raw
+                    .open
+                    .chunks_exact(merge)
+                    .map(|c| c.iter().sum())
+                    .collect();
+                region.sample_counts = raw
+                    .sample
+                    .chunks_exact(merge)
+                    .map(|c| c.iter().sum())
+                    .collect();
+                if exact {
+                    region.first_hit = std::array::from_fn(|_| {
+                        Some(FirstHit {
+                            shutters: shutters.clone(),
+                            preceding_counts: None,
+                        })
+                    });
+                } else {
+                    // The pre-fix observation law: Poisson with measured survival
+                    // only. It loses the within-bin first-arrival probability.
+                    let live = |counts: &[f64]| {
+                        counts
+                            .chunks_exact(raw.shutter_bins / merge)
+                            .flat_map(|shutter| {
+                                let mut risk = raw.triggers as f64;
+                                shutter.iter().map(move |c| {
+                                    let live = risk / raw.triggers as f64;
+                                    risk -= c;
+                                    live
+                                })
+                            })
+                            .collect()
+                    };
+                    region.open_live = Some(live(&region.open_counts));
+                    region.sample_live = Some(live(&region.sample_counts));
+                }
+                let fit = fit_counts(&m, &calibration).unwrap();
+                let estimate = temperature(&fit);
+                eprintln!(
+                    "merge={merge}, exact={exact}, start={start}, error={} K",
+                    estimate - truth
+                );
+                if exact {
+                    assert!((estimate - truth).abs() < 0.5, "{} K", estimate - truth);
+                    assert_eq!(fit.regions[0].overdispersion, [None, None]);
+                    let r = &fit.regions[0];
+                    let deviance: f64 = (0..2)
+                        .map(|run| {
+                            r.observations[run]
+                                .iter()
+                                .zip(&r.arrivals[run])
+                                .map(|(o, &mu)| o.half_deviance(mu))
+                                .sum::<f64>()
+                        })
+                        .sum();
+                    assert!((deviance - fit.deviance).abs() < 1e-8);
+                    assert!(
+                        fit.covariance
+                            .as_ref()
+                            .unwrap()
+                            .data
+                            .iter()
+                            .all(|x| x.is_finite())
+                    );
+                    estimates.push(estimate);
+                } else {
+                    assert!(
+                        estimate - truth < -1.0,
+                        "the old law must reproduce the temperature failure"
+                    );
+                }
+            }
+        }
+        assert!((estimates[0] - estimates[1]).abs() < 0.05);
+    }
 }

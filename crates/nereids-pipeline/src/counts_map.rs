@@ -9,7 +9,7 @@ use ndarray::{Array2, ArrayView2, ArrayView3, s};
 use nereids_fitting::error::FittingError;
 use nereids_fitting::lm::FlatMatrix;
 use nereids_fitting::poisson::{
-    InformationInverse, NEWTON_DECREMENT_TOL, Prior, half_deviance, information_inverse,
+    InformationInverse, NEWTON_DECREMENT_TOL, Prior, information_inverse,
 };
 use nereids_fitting::statistics::{Consistency, consistency};
 use rayon::prelude::*;
@@ -22,7 +22,10 @@ use crate::counts_fit::{
     starts_and_widths_us,
 };
 use crate::error::PipelineError;
-use crate::open_beam::{BOUND, Calibration, PULSE_NUMBERS, Pulse, open_beam_with_intervals, whole};
+use crate::first_hit::{FirstHit, Shutter};
+use crate::open_beam::{
+    Acquisition, BOUND, Calibration, PULSE_NUMBERS, Pulse, open_beam_with_intervals, whole,
+};
 
 const MOST_STEPS: usize = 20;
 
@@ -33,6 +36,9 @@ const MOST_HALVINGS: i32 = 10;
 /// sample.
 #[derive(Debug, Clone)]
 pub struct MapMeasurement<'a> {
+    /// Explicit first-hit metadata for open-beam and sample runs. Requires
+    /// binning one, at most one empty pixel and no live array for that run.
+    pub first_hit: [Option<&'a MapFirstHit>; 2],
     /// Time-bin edges in µs.
     pub time_edges_us: Vec<f64>,
     /// `c_q`, the sample run's proton charge over the open-beam run's.
@@ -90,7 +96,41 @@ pub struct MapMeasurement<'a> {
     pub empty_background: [Value; 5],
 }
 
+/// First-hit shutters with retained per-pixel history for a cropped map.
+#[derive(Debug, Clone)]
+pub struct MapFirstHit {
+    pub shutters: Vec<Shutter>,
+    /// Earlier counts in each pixel of the first shutter, in (row, column).
+    /// Required for a cropped first shutter; omit at the shutter start.
+    pub preceding_counts: Option<Array2<u64>>,
+}
+
 impl MapMeasurement<'_> {
+    fn region_first_hit(
+        &self,
+        pixels: &[(usize, usize)],
+    ) -> Result<[Option<FirstHit>; 2], PipelineError> {
+        let one = |acquisition: Option<&MapFirstHit>| -> Result<Option<FirstHit>, PipelineError> {
+            let Some(acquisition) = acquisition else {
+                return Ok(None);
+            };
+            let [pixel] = pixels else {
+                return Err(PipelineError::InvalidParameter(
+                    "first-hit regions must retain individual pixels; pooling is unsupported"
+                        .into(),
+                ));
+            };
+            Ok(Some(FirstHit {
+                shutters: acquisition.shutters.clone(),
+                preceding_counts: acquisition
+                    .preceding_counts
+                    .as_ref()
+                    .map(|counts| counts[*pixel]),
+            }))
+        };
+        Ok([one(self.first_hit[0])?, one(self.first_hit[1])?])
+    }
+
     /// Each patch's kind, in (patch row, patch column); patch `(i, j)` holds
     /// the pixels from `(i·binning, j·binning)` up to the next patch or the
     /// image's edge.
@@ -130,6 +170,33 @@ impl MapMeasurement<'_> {
                     "the {name} mask has shape {:?} for {height}×{width} pixels",
                     mask.dim()
                 )));
+            }
+        }
+        for (run, acquisition) in self.first_hit.iter().enumerate() {
+            if let Some(acquisition) = acquisition {
+                if self.binning != 1 || [self.open_live, self.sample_live][run].is_some() {
+                    return Err(PipelineError::InvalidParameter(
+                        "first-hit maps require binning one and no live array for that run".into(),
+                    ));
+                }
+                if acquisition
+                    .preceding_counts
+                    .as_ref()
+                    .is_some_and(|counts| counts.dim() != (height, width))
+                {
+                    return Err(PipelineError::ShapeMismatch(
+                        "first-hit crop history must match the detector image".into(),
+                    ));
+                }
+                if self
+                    .empty
+                    .indexed_iter()
+                    .filter(|&(pixel, &empty)| empty && !self.excluded[pixel])
+                    .count()
+                    > 1
+                {
+                    return Err(PipelineError::InvalidParameter("first-hit maps support at most one empty pixel; empty-region pooling is unsupported".into()));
+                }
             }
         }
         let b = self.binning;
@@ -387,7 +454,8 @@ impl CountsMap<'_> {
     /// run, the signed deviance residual `sign(y − μ)·√(2(y·ln(y/μ) + μ − y))`
     /// of each patch's counts `y` in the measurement the map was fitted to and
     /// its fit's predicted counts `μ` in each bin, in (time bin, patch
-    /// column): `−√(2μ)` where `y` is 0, NaN where the patch has no fit.
+    /// column) for Poisson data. First-hit data use the conditional binomial
+    /// deviance with the same sign. NaN marks a patch with no fit.
     /// Their squares over twice the overdispersion each run was weighted
     /// with, summed outside the sample runs' [`RegionFit::excluded_bins`] over
     /// every patch row with the empty pixels' alike, are [`Self::deviance`].
@@ -408,7 +476,10 @@ impl CountsMap<'_> {
                     summed(map, &map.pixels((i, j))).expect("the fit summed this patch's counts");
                 for (run, residuals) in row.iter_mut().enumerate() {
                     for (k, (&y, &mu)) in counts[run].iter().zip(&fit.predicted[run]).enumerate() {
-                        residuals[[k, j]] = (2.0 * half_deviance(y, mu)).sqrt().copysign(y - mu);
+                        residuals[[k, j]] = (2.0
+                            * fit.observations[run][k].half_deviance(fit.arrivals[run][k]))
+                        .sqrt()
+                        .copysign(y - mu);
                     }
                 }
             }
@@ -620,13 +691,14 @@ pub fn fit_map<'a>(
         let mut spread = 0.0;
         for (fit, pixels) in regions() {
             let [live, _] = map.region_lives(&pixels)?;
-            for (k, &mu) in fit.predicted[0]
+            for (k, &mu) in fit.arrivals[0]
                 .iter()
                 .enumerate()
                 .filter(|(_, mu)| **mu > 0.0)
             {
                 let live = live.as_ref().map_or(1.0, |live| live[k]);
-                spread += (live * pixels.len() as f64 * (now[k] - used[k])).powi(2) / mu;
+                spread += (live * pixels.len() as f64 * (now[k] - used[k])).powi(2)
+                    * fit.observations[0][k].information(mu);
             }
         }
         if !result.converged || spread <= BOUND {
@@ -725,6 +797,7 @@ fn fit_map_from<'a>(
             let [open_counts, sample_counts] = summed(map, pixels)?;
             let [open_live, sample_live] = map.region_lives(pixels)?;
             Ok::<_, PipelineError>(Region {
+                first_hit: map.region_first_hit(pixels)?,
                 open_counts,
                 sample_counts,
                 open_live,
@@ -780,6 +853,7 @@ fn fit_map_from<'a>(
     let template = |background, gamma_transmission, material: Option<Material>| Region {
         open_counts: Vec::new(),
         sample_counts: Vec::new(),
+        first_hit: [None, None],
         open_live: None,
         sample_live: None,
         background,
@@ -972,7 +1046,10 @@ fn fit_map_from<'a>(
                     &map.time_edges_us,
                     &regions[r].open_counts,
                     &starting,
-                    regions[r].open_live.as_deref(),
+                    regions[r].first_hit[0].as_ref().map_or(
+                        Acquisition::Poisson(regions[r].open_live.as_deref()),
+                        Acquisition::FirstHit,
+                    ),
                     Some(&known),
                     intervals.and_then(|chosen| chosen[r]),
                     None,
@@ -1039,10 +1116,10 @@ fn fit_map_from<'a>(
             .filter_map(|((inner, weights), region)| {
                 Some((inner.as_ref()?, weights.as_ref()?, region))
             })
-            .map(|(inner, weights, region)| {
-                [&region.open_counts, &region.sample_counts]
+            .map(|(inner, weights, _region)| {
+                [&inner.fit.observations[0], &inner.fit.observations[1]]
                     .into_iter()
-                    .zip(&inner.fit.predicted)
+                    .zip(&inner.fit.arrivals)
                     .enumerate()
                     .map(|(run, (counts, predicted))| {
                         counts
@@ -1050,7 +1127,7 @@ fn fit_map_from<'a>(
                             .zip(predicted)
                             .enumerate()
                             .filter(|(k, _)| run == 0 || !inner.fit.excluded_bins.contains(k))
-                            .map(|(_, (&y, &mu))| half_deviance(y, mu))
+                            .map(|(_, (&o, &mu))| o.half_deviance(mu))
                             .sum::<f64>()
                             / weight(&weights.fit, run)
                     })
@@ -1628,9 +1705,7 @@ fn named(label: &str, error: PipelineError) -> PipelineError {
 }
 
 fn weight(fit: &RegionFit, run: usize) -> f64 {
-    fit.overdispersion[run]
-        .or(fit.overdispersion[0])
-        .unwrap_or(1.0)
+    1.0 / fit.likelihood_weights[run]
 }
 
 fn restarted(region: &Region, previous: Option<&RegionFit>) -> Region {

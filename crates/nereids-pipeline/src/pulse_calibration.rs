@@ -48,6 +48,12 @@ impl Pulse {
     }
 }
 
+use crate::first_hit::CountLaw;
+
+fn poisson_laws(laws: &[CountLaw; 2]) -> bool {
+    *laws == [CountLaw::Poisson; 2]
+}
+
 const FORMAT_VERSION: u32 = 6;
 
 const PULSE_MODEL: &str = "Ikeda–Carpenter pulse with α = α₀·E^p_α + α₁ and β = β₀·E^p_β + β₁ in \
@@ -175,6 +181,7 @@ pub struct PulseCalibration {
     foil: Foil,
     provenance: Provenance,
     sample_overdispersion: Option<f64>,
+    count_laws: [CountLaw; 2],
     transfer: Option<TransferRecord>,
 }
 
@@ -357,6 +364,13 @@ impl PulseCalibration {
             foil,
             provenance,
             sample_overdispersion: fit.regions[0].overdispersion[1],
+            count_laws: std::array::from_fn(|run| {
+                if measurement.regions[0].first_hit[run].is_some() {
+                    CountLaw::FirstHitConditionalBinomial
+                } else {
+                    CountLaw::Poisson
+                }
+            }),
             transfer: None,
         })
     }
@@ -409,6 +423,7 @@ impl PulseCalibration {
                 foil: other.foil.clone(),
                 provenance: FileProvenance::from(&other.provenance),
                 sample_overdispersion: other.sample_overdispersion,
+                count_laws: other.count_laws,
                 d2: result.q,
                 dof: result.dof,
                 p: result.p,
@@ -514,6 +529,7 @@ impl PulseCalibration {
             foil: self.foil.clone(),
             provenance: FileProvenance::from(&self.provenance),
             sample_overdispersion: self.sample_overdispersion,
+            count_laws: self.count_laws,
             transfer: self
                 .transfer
                 .clone()
@@ -619,15 +635,7 @@ impl PulseCalibration {
         }
         let provenance = Provenance::from(file.provenance);
         check_provenance(&provenance)?;
-        if file
-            .sample_overdispersion
-            .is_some_and(|phi| !(phi.is_finite() && phi >= 1.0))
-        {
-            return invalid(format!(
-                "the overdispersion is 1 or more; got {:?}",
-                file.sample_overdispersion
-            ));
-        }
+        check_dispersion(file.count_laws[1], file.sample_overdispersion)?;
         check_foil(&file.foil)?;
         let prior = if fitted {
             let mut covariance = FlatMatrix::zeros(k, k);
@@ -664,6 +672,7 @@ impl PulseCalibration {
             foil: file.foil,
             provenance,
             sample_overdispersion: file.sample_overdispersion,
+            count_laws: file.count_laws,
             transfer,
         };
         let experiment = pulse.calibration();
@@ -717,6 +726,9 @@ struct TransferRecord {
     provenance: FileProvenance,
     #[serde(deserialize_with = "Option::deserialize")]
     sample_overdispersion: Option<f64>,
+    // Version-6 files without this field were fitted with the Poisson law.
+    #[serde(default, skip_serializing_if = "poisson_laws")]
+    count_laws: [CountLaw; 2],
     d2: f64,
     dof: usize,
     p: f64,
@@ -747,6 +759,9 @@ struct File {
     provenance: FileProvenance,
     #[serde(deserialize_with = "Option::deserialize")]
     sample_overdispersion: Option<f64>,
+    // Version-6 files without this field were fitted with the Poisson law.
+    #[serde(default, skip_serializing_if = "poisson_laws")]
+    count_laws: [CountLaw; 2],
     transfer: FileTransfer,
 }
 
@@ -787,6 +802,17 @@ impl From<FileProvenance> for Provenance {
     }
 }
 
+fn check_dispersion(law: CountLaw, dispersion: Option<f64>) -> Result<(), PipelineError> {
+    if dispersion.is_some_and(|phi| !(phi.is_finite() && phi >= 1.0))
+        || (law == CountLaw::FirstHitConditionalBinomial && dispersion.is_some())
+    {
+        return Err(PipelineError::InvalidParameter(format!(
+            "Poisson dispersion must be at least one; first-hit data have no fitted dispersion, got {law:?}, {dispersion:?}"
+        )));
+    }
+    Ok(())
+}
+
 fn check_record(
     record: &TransferRecord,
     provenance: &Provenance,
@@ -795,16 +821,12 @@ fn check_record(
     let other = Provenance::from(record.provenance.clone());
     check_provenance(&other)?;
     check_foil(&record.foil)?;
+    check_dispersion(record.count_laws[1], record.sample_overdispersion)?;
     let statistic = record.dof == rank
         && Consistency::new(record.d2, record.dof)
             .is_ok_and(|test| (record.p / test.p - 1.0).abs() <= 1e-12)
         && record.p > TRANSFER_P;
-    if !separate(provenance, &other)
-        || record
-            .sample_overdispersion
-            .is_some_and(|phi| !(phi.is_finite() && phi >= 1.0))
-        || !statistic
-    {
+    if !separate(provenance, &other) || !statistic {
         return Err(PipelineError::InvalidParameter(format!(
             "a recorded transfer is to another foil sharing no run but the open-beam run, on as \
              many degrees of freedom as numbers fitted, with d² of 0 or more and p its χ² \
@@ -986,6 +1008,7 @@ mod tests {
             regions: vec![Region {
                 open_counts: vec![100.0; bins],
                 sample_counts: vec![100.0; bins],
+                first_hit: [None, None],
                 open_live: None,
                 sample_live: None,
                 background: [Value::Known(0.0); 5],
@@ -1070,6 +1093,7 @@ mod tests {
         };
         CountsFit {
             regions: vec![RegionFit {
+                likelihood_weights: [1.0; 2],
                 excluded_bins: Vec::new(),
                 densities: vec![2e-3],
                 temperature_k: Some(300.0),
@@ -1081,6 +1105,8 @@ mod tests {
                 timing_offset_us: 0.0,
                 beam: BeamSpline::constant(200.0, 600.0, 1.0),
                 beam_at_limit: false,
+                arrivals: [Vec::new(), Vec::new()],
+                observations: [Vec::new(), Vec::new()],
                 predicted: [Vec::new(), Vec::new()],
                 overdispersion: [None; 2],
             }],
@@ -1697,6 +1723,46 @@ mod tests {
             Some([Value::Fitted(0.12), Value::Known(2.0)])
         );
         assert_eq!(pulse.prior.expect("prior").numbers, [1, 2, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn a_first_hit_calibration_retains_its_observation_law() {
+        let mut calibration = original();
+        calibration.count_laws = [CountLaw::Poisson, CountLaw::FirstHitConditionalBinomial];
+        calibration.sample_overdispersion = None;
+        let text = calibration.to_json();
+        assert!(text.contains("first_hit_conditional_binomial"));
+        let read = PulseCalibration::from_json(&text).unwrap();
+        assert_eq!(read.count_laws, calibration.count_laws);
+        assert_eq!(read.to_json(), text);
+        assert!(
+            PulseCalibration::from_json(
+                &text.replace("first_hit_conditional_binomial", "unknown_law")
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn first_hit_provenance_cannot_carry_an_estimated_sample_dispersion() {
+        let mut calibration = original();
+        calibration.count_laws[1] = CountLaw::FirstHitConditionalBinomial;
+        assert!(calibration.sample_overdispersion.is_some());
+        assert!(PulseCalibration::from_json(&calibration.to_json()).is_err());
+        let original = original();
+        let mut record = TransferRecord {
+            foil: original.foil.clone(),
+            provenance: FileProvenance::from(&other_provenance()),
+            sample_overdispersion: Some(1.5),
+            count_laws: [CountLaw::Poisson, CountLaw::FirstHitConditionalBinomial],
+            d2: 0.0,
+            dof: original.prior.as_ref().unwrap().numbers.len(),
+            p: 1.0,
+        };
+        let rank = record.dof;
+        assert!(check_record(&record, &original.provenance, rank).is_err());
+        record.sample_overdispersion = None;
+        assert!(check_record(&record, &original.provenance, rank).is_ok());
     }
 
     #[test]
