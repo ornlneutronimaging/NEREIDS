@@ -5436,6 +5436,9 @@ mod counts_check {
 
     use super::*;
     use crate::reference::accuracy::{Judgeable, criterion};
+    use crate::reference::counts_precision::{
+        CountsPrecision as Precision, PARAMETERS, TEMPERATURE_CENTRES_K,
+    };
 
     /// `value` is above `bound`, or either is NaN.
     fn exceeds(value: f64, bound: f64) -> bool {
@@ -5460,8 +5463,8 @@ mod counts_check {
     const LINE_4_28_EV: f64 = 4.280_412;
     /// Columns of the reference sample counts: T, then T − 1, T − ½, T, T + ½, T + 1 K.
     const TEMPERATURES: [(f64, [usize; 5], f64); 2] = [
-        (300.0, [2, 3, 4, 5, 6], 0.05),
-        (1100.0, [7, 8, 9, 10, 11], 0.2),
+        (TEMPERATURE_CENTRES_K[0], [2, 3, 4, 5, 6], 0.05),
+        (TEMPERATURE_CENTRES_K[1], [7, 8, 9, 10, 11], 0.2),
     ];
 
     fn read(name: &str) -> String {
@@ -5496,6 +5499,34 @@ mod counts_check {
                 (key, it.next().expect("value").parse().expect("number"))
             })
             .collect()
+    }
+
+    fn precision() -> Option<Precision> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(DATA)
+            .join("p1b_precision.json");
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => panic!("{}: {e}", path.display()),
+        };
+        let sources = [
+            "counts_reference.py",
+            "counts_kernel.py",
+            "generate_phase1.py",
+            "generate.py",
+            "Ta-181-mf2.endf",
+            "p1b_counts.txt",
+            "p1b_counts_eps.txt",
+            "p1b_jacobian.txt",
+        ]
+        .map(|name| (name.to_owned(), read(name)))
+        .into_iter()
+        .collect();
+        Some(
+            Precision::parse(&text, &sources)
+                .expect("a complete precision record bound to these references"),
+        )
     }
 
     /// The scored bins' edges in µs and centre energies in eV, in time order.
@@ -5632,6 +5663,7 @@ mod counts_check {
             );
         }
         let eps = eps();
+        let precision = precision();
         let windows = windows(&ta, &centres);
         assert_eq!(windows.iter().map(|(_, k)| k.len()).sum::<usize>(), bins);
         assert!(
@@ -5647,8 +5679,9 @@ mod counts_check {
 
         // Decided from the reference alone, before NEREIDS runs.
         let around = |kelvin: f64| -> Option<[f64; 5]> {
-            let found =
-                [-1.0, -0.5, 0.0, 0.5, 1.0].map(|d| eps.get(&format!("{}", kelvin + d)).copied());
+            let precision = precision.as_ref()?;
+            let found = [-1.0, -0.5, 0.0, 0.5, 1.0]
+                .map(|d| precision.counts.get(&format!("{}", kelvin + d)).copied());
             match found {
                 [Some(a), Some(b), Some(c), Some(d), Some(e)] => Some([a, b, c, d, e]),
                 _ => None,
@@ -5930,7 +5963,7 @@ mod counts_check {
                 }
             }
             // Derivatives with respect to the 11 pulse numbers, t0 and L.
-            for column in 0..13 {
+            for (column, parameter) in PARAMETERS.iter().enumerate() {
                 for (run, offset, ref_col) in [
                     ("open", 0, 1 + column),
                     ("sample", bins, 14 + 13 * t + column),
@@ -5969,15 +6002,27 @@ mod counts_check {
                     eprintln!(
                         "check 2, ∂{run}/∂p{column} at {kelvin} K: max diff {worst:.3e} of {largest:.3e}"
                     );
-                    // The fixture has no recorded refinement bounds for these
-                    // derivative columns. Keep the comparisons as diagnostics.
+                    let key = format!(
+                        "{}_{parameter}",
+                        if run == "open" {
+                            "open".to_owned()
+                        } else {
+                            format!("{kelvin}")
+                        }
+                    );
+                    let reference_error = precision
+                        .as_ref()
+                        .and_then(|p| p.derivatives.get(&key))
+                        .copied();
+                    let qualified = reference_error.is_some_and(|error| error <= 0.001 * largest);
                     eprintln!(
                         "ORACLE {}",
                         serde_json::json!({
                             "case": format!("check 2, d{run}/dp{column} at {kelvin} K"),
-                            "temperature_k": kelvin, "reference_error_measured": false,
+                            "temperature_k": kelvin, "reference_error_measured": reference_error.is_some(),
+                            "reference_error": reference_error,
                             "diagnostic_grid_budget_share": share,
-                            "derivative": criterion(worst, 0.01 * largest, false,
+                            "derivative": criterion(worst, 0.01 * largest, qualified,
                                 Some((moved, 0.001 * largest)), false)
                         })
                     );
@@ -5985,10 +6030,13 @@ mod counts_check {
                         let note = format!(
                             "check 2, ∂{run}/∂p{column} at {kelvin} K: {worst:.3e} exceeds 1% of {largest:.3e}"
                         );
-                        undecided.push(format!(
-                            "{note} (the fixture has no recorded refinement bounds for this \
-                             derivative; measure them before attributing this to NEREIDS)"
-                        ));
+                        if qualified {
+                            failures.push(note);
+                        } else {
+                            undecided.push(format!(
+                                "{note} (reference precision is missing or insufficient)"
+                            ));
+                        }
                     }
                 }
             }

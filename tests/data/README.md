@@ -82,18 +82,31 @@ commit `c974c02c`; each SAMMY file records the executable's MD5.
 
 ```sh
 python3 tests/data/sammy-ta181/generate_phase1.py <sammy executable> <work directory> --jobs 16
-python3 tests/data/sammy-ta181/counts_reference.py write <sammy executable> <work directory> --jobs 16
+python3 tests/data/sammy-ta181/counts_reference.py write <sammy executable> <work directory> --output <new result directory> --jobs 16
 cargo run --release -p nereids-physics --example unbroadened_total -- tests/data/sammy-ta181/Ta-181-mf2.endf 0.05 1e-5 20495001 <sigma file>
 python3 tests/data/sammy-ta181/lattice_reference.py check 5.05e-2
 python3 tests/data/sammy-ta181/lattice_reference.py write <sigma file> 5.05e-2 --jobs 20
 ```
 
 Run them on an analysis server: the SAMMY runs take hours, and the scripts need
-numpy (check 2 also scipy and numba). Both SAMMY writers accept only the executable
-with MD5 `091b34fa0229a5793918956006e23f68`, SAMMY 8.2-beta4 built from RNSD/SAMMY
-commit `c974c02c` in SAMMY's own build environment. Another build of that commit has
-another MD5: set `SAMMY_MD5` in `generate_phase1.py` to it and regenerate every SAMMY
-reference, checks 1 and 2 together.
+numpy (check 2 also scipy and numba). By default, the SAMMY writers accept only
+the historical executable with MD5 `091b34fa0229a5793918956006e23f68`, SAMMY
+8.2-beta4 built from RNSD/SAMMY commit `c974c02c`.
+
+The count writer also accepts `--build-manifest <JSON file>` for an audited
+rebuild. The manifest must contain `source_commit`
+`c974c02c5ccf4ae81f1114ce92d95d9b490236d1`, `version` `8.2.b4`, and the executable's
+`executable_md5` and `executable_sha256`. Check the source and build logs before
+using this manifest: matching hashes alone do not prove its source claim.
+The check-1 writer still requires the historical executable.
+
+The count writer preserves previous run directories and writes to a new output
+directory. It evaluates SAMMY separately on each integration grid and measures
+grid, NXTRA, finite-difference step, and pulse-tail changes. Its
+`p1b_precision.json` stores these estimates, parameter units, build identity,
+software versions, generation arguments, and source/output hashes. Absolute
+changes are summed; they are not independent random errors or rigorous bounds.
+Check an additional refinement level before accepting numerical convergence.
 
 With `--nocapture`, the checks emit `ORACLE ` followed by one JSON object per
 comparison. Each criterion has a `pass`, `fail`, or `unjudged` status. A pass
@@ -106,10 +119,10 @@ also reports when its grid cap changes the diagnostic error budget from one
 tenth to the full mark. That change does not qualify the stricter accuracy mark.
 
 The current check 2 fixture records an error estimate only for the open counts.
-Its sample counts and derivative columns lack recorded refinement bounds. The
-generator checks the open derivatives on two grids, but does not store those
-column-wise estimates in the fixture.
-Their comparisons remain diagnostic. The required 4.280412 eV qualification
+Its sample counts and derivative columns lack recorded refinement estimates.
+The updated writer can record them, but has not yet regenerated the committed
+fixture. Check 2 requires a complete, matching precision manifest to qualify
+sample counts and derivatives. Their comparisons remain diagnostic. The required 4.280412 eV qualification
 gate fails until those sample reference bounds are measured. This failure
 identifies missing validation evidence; it does not establish a temperature bias
 in NEREIDS. Check 3 can also leave individual criteria unjudged when the measured

@@ -621,6 +621,10 @@
   "runs": [
     {
       "temperature_k": 301.79,
+      "kernel_moment_relative_errors": [
+        4.2632786190210936e-11,
+        5.332267960511672e-11
+      ],
       "levels": [
         {
           "refinement": 1,
@@ -1237,14 +1241,14 @@
           ]
         }
       ],
-      "max_count_change": 40.656999591039494,
-      "kernel_moment_relative_errors": [
-        4.2632786190210936e-11,
-        5.332267960511672e-11
-      ]
+      "max_count_change": 40.656999591039494
     },
     {
       "temperature_k": 1093.0,
+      "kernel_moment_relative_errors": [
+        5.314793050104072e-11,
+        1.4604928377792703e-10
+      ],
       "levels": [
         {
           "refinement": 1,
@@ -1861,17 +1865,13 @@
           ]
         }
       ],
-      "max_count_change": 34.57349923159927,
-      "kernel_moment_relative_errors": [
-        5.314793050104072e-11,
-        1.4604928377792703e-10
-      ]
+      "max_count_change": 34.57349923159927
     }
   ],
   "generators_sha256": {
     "lattice_chain_reference.py": "81c4ad442fcd2c77804ca462c106668e02b29b31390c6fd18cab3f34658ef819",
     "lattice_reference.py": "82755a5a89c3bb28f3a6e18e7dea9d0cd9dad2eb776ef4b84e2fc3ade6106ab6",
-    "counts_reference.py": "01b847fa9f6981505b44864a99248b96b35e5557861852d7666d03d8a2f876e6",
+    "counts_reference.py": "199f9eae9702d943cbbd37be0fd789b5d784a89ffb30b9ccfda838a3590e6fce",
     "generate.py": "f81d7ad39ce36ed2124ed88da35b0e14ab2f0bc866d2a5cb8594ad0ac0750fd7"
   },
   "awr": 179.3936,
