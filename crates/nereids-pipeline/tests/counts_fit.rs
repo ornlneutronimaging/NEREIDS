@@ -2894,7 +2894,7 @@ fn the_fit_is_on_the_finer_grid_of_the_first_pair_both_runs_leave_unchanged() {
     )
     .expect("fit");
     let fitted = [(isotope, fit.regions[0].densities[0])];
-    let beam = |u: f64| fit.regions[0].beam.per_us(u);
+    let beam = |u: f64| fit.regions[0].beam.per_us(setup.t0_us + u);
     let grids = chain(&setup);
     let accepted = first_accepted(&grids, |grid| predicted(grid, &beam, &fitted));
     assert_eq!(fit.halvings, accepted);
@@ -3323,9 +3323,13 @@ fn covariance_against_information(temperature: Value, noisy: bool) {
                 return 0.0;
             }
             let slope: f64 = index.map_or(0.0, |i| {
-                beam.basis(u).iter().filter(|p| p.0 == i).map(|p| p.1).sum()
+                beam.basis(setup.t0_us + u)
+                    .iter()
+                    .filter(|p| p.0 == i)
+                    .map(|p| p.1)
+                    .sum()
             });
-            beam.per_us(u) * (step * slope).exp()
+            beam.per_us(setup.t0_us + u) * (step * slope).exp()
         }
     };
     let mut terms = [fit.normalization; 4];
@@ -4090,7 +4094,7 @@ fn only_a_temperature_on_the_box_edge_withholds_the_whole_covariance() {
     let (low, high) = chain(&setup)[0].range_us();
     let fitted_beam = |u: f64| {
         if (low..=high).contains(&u) {
-            cold.regions[0].beam.per_us(u)
+            cold.regions[0].beam.per_us(setup.t0_us + u)
         } else {
             0.0
         }
@@ -4099,7 +4103,7 @@ fn only_a_temperature_on_the_box_edge_withholds_the_whole_covariance() {
     let reference: Vec<f64> = reference.0.into_iter().chain(reference.1).collect();
     let on_grid = predicted_at(
         &chain(&setup)[cold.halvings],
-        &|u| cold.regions[0].beam.per_us(u),
+        &|u| cold.regions[0].beam.per_us(setup.t0_us + u),
         &fitted,
         cold.temperature(),
     );
@@ -4745,10 +4749,7 @@ fn density_temperature_timing_offset_and_flight_path_are_recovered_from_starts_o
             .zip(&fit.regions)
             .flat_map(|(&level, region)| {
                 setup.edges.iter().map(move |&t| {
-                    (region.beam.per_us(t - (setup.t0_us + sign * t0_offset))
-                        / beam(level)(t - setup.t0_us)
-                        - 1.0)
-                        .abs()
+                    (region.beam.per_us(t) / beam(level)(t - setup.t0_us) - 1.0).abs()
                 })
             })
             .fold(0.0, f64::max);
@@ -5266,7 +5267,7 @@ mod pulse_calibration {
             assert!(pull.abs() <= BOUND.sqrt(), "{i}: {pull}");
         }
 
-        let beam_origin_us = T0_US - 0.05;
+        let beam_origin_us = 0.0;
         let counts_at = |quantities: &[f64], coefficient: Option<(usize, f64)>| -> Vec<f64> {
             let [
                 density,
@@ -5494,7 +5495,7 @@ mod pulse_calibration {
             numbers[2],
             numbers[3],
         ];
-        let beam_origin_us = ONE_FOIL.1.t0_us;
+        let beam_origin_us = 0.0;
         let counts_at = |quantities: &[f64], coefficient: Option<(usize, f64)>| -> Vec<f64> {
             let [
                 density,

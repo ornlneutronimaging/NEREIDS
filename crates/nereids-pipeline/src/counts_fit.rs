@@ -34,7 +34,7 @@ use nereids_physics::transmission::resonance_center_energies;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::beam::BeamSpline;
+use crate::beam::{BEAM_ORIGIN_US, BeamSpline};
 use crate::error::PipelineError;
 use crate::open_beam::{
     BOUND, COUNTS_TO_MEASURE_NOISE, Calibration, OpenBeamFit, PULSE_NUMBERS, Pulse, Recorded,
@@ -64,9 +64,6 @@ const SECOND_START_K: f64 = TEMPERATURE_BOUNDS_K.1 / 2.0;
 const REJECTING_SDS: f64 = 3.0;
 
 /// A quantity the fit holds at a known value, fits from a starting value
-/// over the quantity's range, fits from `start` within `lower..=upper` inside
-/// that range, or fits over the range from a `value` measured elsewhere with
-/// standard deviation `sd`, a Gaussian prior on it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Value {
     Known(f64),
@@ -509,8 +506,6 @@ pub struct CountsFit {
     /// those are the ones the fit left out.
     pub converged: bool,
     /// The rule that ended the fit unconverged, with the quantities the fitter
-    /// was still moving, the decrease still predicted and the impossible or
-    /// refused trial steps at its step limit or with no step; `None` when it converged.
     pub unconverged: Option<String>,
     /// For each measured quantity, in the covariance's order, its value
     /// without the fit's bounds ([`Self::unbounded`]) less its measurement
@@ -542,8 +537,6 @@ pub struct CountsFit {
     pub points: usize,
     /// How many times the grid of
     /// [`FlightTimeGrid::new`](nereids_physics::flight_time_grid::FlightTimeGrid::new)
-    /// was halved to reach it; that grid is built at the starting `t0`,
-    /// flight path and pulse, or at fitted ones when the fit rebuilt it.
     pub halvings: usize,
 }
 
@@ -571,8 +564,8 @@ pub struct RegionFit {
     pub in_scatter: f64,
     /// The timing offset `δt` in µs: the known one, or the fitted one.
     pub timing_offset_us: f64,
-    /// The region's beam per µs, as a function of the arrival time its pixels
-    /// record less the starting `t0`, fitted to both runs, with the intervals
+    /// The region's beam per µs, as a function of a neutron's arrival time on
+    /// the edges' clock without the pulse's delay, fitted to both runs, with the intervals
     /// the region's open-beam fit chose.
     pub beam: BeamSpline,
     /// Whether the region's open-beam fit chose its richest beam; see
@@ -664,7 +657,7 @@ pub struct RegionFit {
 /// The grid is built at a `t0₀` and `L₀`, at first the starting ones.  Grid
 /// point `i` keeps its energy and arrives at `t0 + (L/L₀)·u_i`, with `u_i`
 /// its flight time at `t0₀` and `L₀`, standing for `(L/L₀)·w` of flight time;
-/// the beams are functions of the arrival time less the starting `t0`.  This
+/// the beams are functions of the arrival time on the edges' clock.  This
 /// is SAMMY's energy scale: its `Tzero` is `t0`, and its `Elzero` times its
 /// flight path is `L` (`dat/mdat0.f90`, `Mtzero`).
 ///
@@ -1750,8 +1743,6 @@ impl Furnace {
     }
 }
 
-/// The fit of `measurement` from `beam_starts`, with the spread's shares
-/// `mixing` from [`spread_shares`].
 pub(crate) fn fit_counts_answer(
     measurement: &Measurement,
     calibration: &Calibration,
@@ -1781,7 +1772,7 @@ pub(crate) fn fit_counts_answer(
     let scattered = Furnace::new(measurement);
     let pulse = &calibration.pulse;
     let start: Vec<f64> = instrument.iter().map(|parameter| parameter.value).collect();
-    let beam_origin_us = starts.map_or(start[0], |starts| starts.origin_us);
+    let beam_origin_us = starts.map_or(BEAM_ORIGIN_US, |starts| starts.origin_us);
     let frames = measurement
         .room_background
         .map_or([0.0; 2], |room| room.frames);
@@ -5713,7 +5704,6 @@ mod counts_check {
         let mut counts = evaluate(&grid);
         let mut open_eps = f64::NAN;
         let mut previous = Arc::clone(&grid);
-        // At the point cap NEREIDS's own error is held to the full mark instead of a tenth.
         let mut share = 0.1;
         for halving in 1..=6 {
             let finer = match grid.halved() {
@@ -5806,7 +5796,6 @@ mod counts_check {
         let (y_coarse_all, jac_coarse) = solve(&previous);
         assert_eq!(y_all.len(), 2 * TEMPERATURES.len() * bins);
         for (t, &(kelvin, cols, limit)) in TEMPERATURES.iter().enumerate() {
-            // This temperature's region: open rows from `base`, sample rows after them.
             let base = 2 * t * bins;
             let y = &y_all[base..base + 2 * bins];
             let y_coarse = &y_coarse_all[base..base + 2 * bins];

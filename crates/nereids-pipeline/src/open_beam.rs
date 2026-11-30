@@ -13,7 +13,7 @@ use nereids_physics::ikeda_carpenter::{
     DETECTOR_TAIL_DECAY_US, DetectorPulse, DetectorTail, EnergyLaw, IkedaCarpenterParams,
 };
 
-use crate::beam::BeamSpline;
+use crate::beam::{BEAM_ORIGIN_US, BeamSpline};
 use crate::counts_fit::{Filter, NEGLIGIBLE_PREDICTION, Value};
 use crate::error::PipelineError;
 use crate::pulse_calibration::PulsePrior;
@@ -36,10 +36,6 @@ const FRACTION: (RangeInclusive<f64>, &str) = (0.0..=1.0, "within 0–1");
 const CONSTANT: Value = Value::Known(0.0);
 
 /// A neutron of flight time `u` over the flight path `flight_path_m` (m)
-/// arrives at `t0_us + u` (µs) plus a delay drawn from `pulse`.
-/// [`fit_counts`](crate::counts_fit::fit_counts) fits `t0_us`,
-/// `flight_path_m` and the pulse's numbers unless they are known;
-/// [`fit_open_beam`] uses their starting values.
 #[derive(Debug, Clone)]
 pub struct Calibration {
     pub t0_us: Value,
@@ -83,10 +79,6 @@ impl Calibration {
 
 /// The Ikeda–Carpenter pulse with `α = α₀·E^p_α + α₁` and `β = β₀·E^p_β + β₁`
 /// in 1/µs, `E` in eV, a storage fraction `R` over `energy_span_ev`, or linear in
-/// `√E` from `R` at its low end to `R_high` at its high end, the proton
-/// pulse's triangle of FWHM `h` in µs, given by `h²`, in which the counts are
-/// smooth down to `h = 0`, and an optional detector tail.  `α` and `β` must be
-/// at least 1e-9 µs⁻¹ across the span, `β` even where the storage fraction is
 /// 0.
 #[derive(Debug, Clone)]
 pub struct Pulse {
@@ -102,7 +94,6 @@ pub struct Pulse {
     /// `h²` in µs², 0 or more.
     pub fwhm_squared_us2: Value,
     /// `R_high`, within 0–1: the storage fraction at the high end of
-    /// `energy_span_ev`, linear in `√E` from `R`.  `None` holds it at `R`.
     pub r_high: Option<Value>,
     /// `[f, τ_D]`: the detector records a fraction `f` (0–1) of the counts
     /// late by an exponential delay of mean `τ_D` µs (from 1e-9 to 1e9),
@@ -169,7 +160,6 @@ impl Pulse {
 }
 
 /// The laws of pulse numbers `numbers`, the storage fraction linear in `√E`
-/// from `R` to `R_high` over `storage_span`, or `R` without it.
 pub(crate) fn laws(numbers: &[f64], storage_span: Option<(f64, f64)>) -> IkedaCarpenterParams {
     IkedaCarpenterParams {
         alpha: EnergyLaw::PowerE {
@@ -201,8 +191,8 @@ pub(crate) fn laws(numbers: &[f64], storage_span: Option<(f64, f64)>) -> IkedaCa
 /// The fitted open beam.
 #[derive(Debug, Clone)]
 pub struct OpenBeamFit {
-    /// The beam per µs of flight time over the flight-time grid's range; its
-    /// knots span the flight times of the first and last edges.
+    /// The beam per µs over the flight-time grid's range, read at arrival times
+    /// on the edges' clock; its knots span the first and last edges' times.
     /// `covariance` shows how well the counts determine it.
     pub beam: BeamSpline,
     /// Half the Poisson deviance at the fit.
@@ -245,7 +235,7 @@ pub struct OpenBeamFit {
 /// per bin, the counts that arrive without the beam, before the live fraction,
 /// or none when that is `None`.  `ln φ`, the
 /// logarithm of the beam, is a cubic spline in `ln u` with knots from the
-/// first edge's flight time to the last edge's; outside them the beam is the
+/// first edge's time to the last edge's on the edges' clock; outside them the beam is the
 /// spline's continuation, which reaches the bins only through the pulse's
 /// delay or, for a folded pulse, its early tail.  Neutrons faster than the
 /// grid's range, each reaching the bins with less than
@@ -285,8 +275,9 @@ pub struct OpenBeamFit {
 /// calibration is not finite and in its quantity's range, a measured one's sd
 /// is not finite and positive, bounds are not `lower < upper` in that range
 /// with the start between them, the pulse's energy span is not `0 < low <
-/// high`, its `n_tau` is below 8, or its starting `α` or `β` is below 1e-9
-/// µs⁻¹ at an end of the span;
+/// high`, its `n_tau` is below 8, its starting `α` or `β` is below 1e-9
+/// µs⁻¹ at an end of the span, the first edge is not after 0 µs, or the grid's
+/// earliest point at the starting `t0` is not after 0 µs;
 /// [`PipelineError::FlightTimeGrid`] for the grid's refusals, including the
 /// first candidate's halving past the point cap; [`PipelineError::Fitting`] if
 /// the fitter refuses.
@@ -325,12 +316,27 @@ pub(crate) fn open_beam_with_intervals(
         .map(|parameter| parameter.value)
         .collect();
     let t0_us = start[0];
+    if let Some(&first) = time_edges_us.first()
+        && first <= BEAM_ORIGIN_US
+    {
+        return Err(PipelineError::InvalidParameter(format!(
+            "the open-beam fit needs the first time edge after {BEAM_ORIGIN_US} µs, the beam's \
+             origin; got {first} µs"
+        )));
+    }
     let grid = Arc::new(FlightTimeGrid::new(
         time_edges_us,
         t0_us,
         start[1],
         &calibration.pulse.at(&start[2..])?,
     )?);
+    let earliest = t0_us + grid.range_us().0 - BEAM_ORIGIN_US;
+    if earliest <= 0.0 {
+        return Err(PipelineError::InvalidParameter(format!(
+            "the open-beam fit reads the beam at {earliest} µs from its origin, at or before it; \
+             the starting t0 is too early for these edges and this pulse"
+        )));
+    }
     validate_counts("open-beam", open_counts, time_edges_us.len() - 1)?;
     let live = validate_live("open-beam", open_live, time_edges_us.len() - 1)?;
     let known = validate_known(known, time_edges_us.len() - 1)?;
@@ -338,7 +344,7 @@ pub(crate) fn open_beam_with_intervals(
     let coefficients = |intervals: usize| intervals + 3;
     let admits = |intervals: usize| {
         2 * coefficients(intervals) <= open_counts.len()
-            && spans_two_bins(time_edges_us, t0_us, intervals)
+            && spans_two_bins(time_edges_us, BEAM_ORIGIN_US, intervals)
     };
     if !admits(1) {
         return Err(PipelineError::InvalidParameter(format!(
@@ -350,8 +356,8 @@ pub(crate) fn open_beam_with_intervals(
         )));
     }
 
-    let u_first = time_edges_us[0] - t0_us;
-    let u_last = time_edges_us[time_edges_us.len() - 1] - t0_us;
+    let u_first = time_edges_us[0] - BEAM_ORIGIN_US;
+    let u_last = time_edges_us[time_edges_us.len() - 1] - BEAM_ORIGIN_US;
     let constant = BeamSpline::constant(u_first, u_last, 1.0);
     let unit = OpenBeamModel::new(&grid, &constant, &[]).filtered(filter)?;
     let per_unit_beam = grid.predict(&unit.beam(constant.coefficients()))?;
@@ -434,14 +440,17 @@ pub(crate) fn open_beam_with_intervals(
 }
 
 /// Whether each of `intervals` equal steps of `ln u` across the bins spans two bins or more.
-fn spans_two_bins(time_edges_us: &[f64], t0_us: f64, intervals: usize) -> bool {
+fn spans_two_bins(time_edges_us: &[f64], origin_us: f64, intervals: usize) -> bool {
     let last = time_edges_us.len() - 1;
-    let (low, high) = (time_edges_us[0] - t0_us, time_edges_us[last] - t0_us);
+    let (low, high) = (
+        time_edges_us[0] - origin_us,
+        time_edges_us[last] - origin_us,
+    );
     let bins_before = |knot: usize| {
         if knot == intervals {
             return last as f64;
         }
-        let t = t0_us + low * (high / low).powf(knot as f64 / intervals as f64);
+        let t = origin_us + low * (high / low).powf(knot as f64 / intervals as f64);
         let bin = time_edges_us
             .partition_point(|edge| *edge <= t)
             .clamp(1, last)
@@ -845,7 +854,7 @@ impl OpenBeamModel {
             basis: grid
                 .flight_times_us()
                 .iter()
-                .map(|&u| beam.basis(u))
+                .map(|&u| beam.basis(grid.t0_us() - BEAM_ORIGIN_US + u))
                 .collect(),
             known: known.to_vec(),
             transmission: None,

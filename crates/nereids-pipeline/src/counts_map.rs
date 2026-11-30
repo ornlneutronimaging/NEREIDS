@@ -14,6 +14,7 @@ use nereids_fitting::poisson::{
 use nereids_fitting::statistics::{Consistency, consistency};
 use rayon::prelude::*;
 
+use crate::beam::BEAM_ORIGIN_US;
 use crate::counts_fit::TEMPERATURE_BOUNDS_K;
 use crate::counts_fit::{
     BACKGROUND_TERMS, BeamStart, BeamStarts, Bypass, MOST_PASSES, Material, Measurement, Region,
@@ -92,7 +93,6 @@ pub struct MapMeasurement<'a> {
 
 impl MapMeasurement<'_> {
     /// Each patch's kind, in (patch row, patch column); patch `(i, j)` holds
-    /// the pixels from `(i·binning, j·binning)` up to the next patch or the
     /// image's edge.
     ///
     /// # Errors
@@ -883,7 +883,7 @@ fn fit_map_from<'a>(
     };
 
     let mut values: Vec<f64> = parameters.iter().map(|(_, p)| p.value).collect();
-    let origin_us = values[t0];
+    let origin_us = BEAM_ORIGIN_US;
     let open_per_pixel = open.open_counts_per_pixel(
         &starts_and_widths_us(&map.time_edges_us),
         0.0,

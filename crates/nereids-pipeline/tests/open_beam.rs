@@ -75,7 +75,7 @@ fn pulses() -> Vec<(&'static str, Arc<IkedaCarpenter>)> {
 
 fn true_beam(counts_per_us: f64) -> impl Fn(f64) -> f64 {
     move |u: f64| {
-        let x = (u / 400.0).ln();
+        let x = ((T0_US + u) / 400.0).ln();
         counts_per_us * (0.5 * x - 2.0 * x * x).exp()
     }
 }
@@ -155,7 +155,7 @@ fn grid_range(pulse: &Arc<IkedaCarpenter>) -> (f64, f64) {
 
 fn distance_from(pulse: &Arc<IkedaCarpenter>, beam: &BeamSpline, expected: &[f64]) -> f64 {
     let (low, high) = grid_range(pulse);
-    let fitted = counts_between(pulse, &|u| beam.per_us(u), low, high);
+    let fitted = counts_between(pulse, &|u| beam.per_us(T0_US + u), low, high);
     distance(&fitted, expected, expected)
 }
 
@@ -252,7 +252,7 @@ fn the_fitted_beam_is_the_beam_before_the_blur() {
         assert_eq!(fit.beam.intervals(), 1, "{name}");
         assert_eq!(fit.overdispersion, Some(1.0), "{name}");
         for u in bin_centres() {
-            let error = fit.beam.per_us(u) / beam(u) - 1.0;
+            let error = fit.beam.per_us(T0_US + u) / beam(u) - 1.0;
             assert!(error.abs() <= 1e-6, "{name} at {u} µs: {error}");
         }
     }
@@ -265,7 +265,7 @@ fn the_fit_is_on_the_finer_grid_of_the_first_pair_halving_leaves_unchanged() {
     for level in [1.0e6, 1.0e8] {
         let counts = open_counts(pulse, &true_beam(level));
         let fit = fit_open_beam(&edges(), &counts, &calibration(pulse)).expect("fit");
-        let beam = |u: f64| fit.beam.per_us(u);
+        let beam = |u: f64| fit.beam.per_us(T0_US + u);
         let chain: Vec<FlightTimeGrid> = std::iter::successors(
             Some(
                 FlightTimeGrid::new(&edges(), T0_US, FLIGHT_PATH_M, &pulse.detector_pulse())
@@ -299,7 +299,7 @@ fn the_fit_is_on_the_finer_grid_of_the_first_pair_halving_leaves_unchanged() {
             .sum();
         assert!(distance <= BOUND, "{level:e}: {distance}");
         let (knot_low, knot_high) = fit.beam.knot_span_us();
-        let (u_low, u_high) = (edges()[0] - T0_US, edges()[edges().len() - 1] - T0_US);
+        let (u_low, u_high) = (edges()[0], edges()[edges().len() - 1]);
         assert!(
             (knot_low / u_low - 1.0).abs() <= 1e-12 && (knot_high / u_high - 1.0).abs() <= 1e-12,
             "{level:e}"
@@ -494,7 +494,7 @@ fn a_dip_the_candidates_can_follow_is_followed() {
         let truth = dipped(centre_us, fwhm_us);
         let covariance = noiseless.covariance.as_ref().expect("covariance");
         for u in bin_centres() {
-            let pairs = noiseless.beam.basis(u);
+            let pairs = noiseless.beam.basis(T0_US + u);
             let variance: f64 = pairs
                 .iter()
                 .flat_map(|&(i, a)| {
@@ -503,7 +503,7 @@ fn a_dip_the_candidates_can_follow_is_followed() {
                         .map(move |&(j, b)| a * b * covariance.get(i, j))
                 })
                 .sum();
-            let z = (noiseless.beam.per_us(u) / truth(u)).ln() / variance.sqrt();
+            let z = (noiseless.beam.per_us(T0_US + u) / truth(u)).ln() / variance.sqrt();
             assert!(z.abs() <= 4.0, "{centre_us} at {u} µs: {z}");
         }
     }
