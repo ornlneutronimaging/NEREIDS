@@ -371,7 +371,45 @@ pub(crate) fn open_beam_with_intervals(
     let per_us = open_counts.iter().sum::<f64>() / recorded;
     // A weaker beam records fewer than NEGLIGIBLE_PREDICTION counts in the open-beam run.
     let negligible = (NEGLIGIBLE_PREDICTION / recorded).ln();
-    let ladder_start = BeamSpline::constant(u_first, u_last, per_us).above(negligible);
+    let level_model = Recorded {
+        model: BeamLevel {
+            unit: &per_unit_beam,
+            known: &known,
+        },
+        live: &live,
+    };
+    let mut level = ParameterSet::new(vec![FitParameter {
+        lower: negligible,
+        ..FitParameter::unbounded("beam level", per_us.ln())
+    }]);
+    let level_fit = fit_counts(
+        &level_model,
+        &observations,
+        &[],
+        &mut level,
+        &PoissonConfig {
+            compute_covariance: false,
+            ..PoissonConfig::default()
+        },
+    )?;
+    let log_level = level_fit.params[0];
+    // The constant fit supplies a start only. A usable iterate can seed the
+    // richer spline even if the constant fit did not converge.
+    if !log_level.is_finite()
+        || !level_fit.deviance.is_finite()
+        || level_model
+            .evaluate(&[log_level])?
+            .iter()
+            .any(|mu| !mu.is_finite() || *mu < 0.0)
+    {
+        return Err(FittingError::EvaluationFailed(
+            "the constant open-beam level fit did not produce a usable starting point".into(),
+        )
+        .into());
+    }
+    let ladder_start = constant
+        .with_coefficients(&vec![log_level; constant.coefficients().len()])
+        .above(negligible);
     let fit_beam =
         |start: &BeamSpline| fit_beam(&grid, start, &observations, &live, &known, filter);
     let mut ladder = vec![fit_beam(&ladder_start)?];
@@ -572,6 +610,36 @@ pub(crate) fn overdispersion(
 struct Candidate {
     beam: BeamSpline,
     fit: GridFit,
+}
+
+/// A constant incident beam of `exp(theta)` neutrons/us. Pulse folding and a
+/// filter are linear in that level: mu_k = unit_k*exp(theta) + known_k.
+/// `Recorded` applies any known live efficiency after these physical arrivals.
+struct BeamLevel<'a> {
+    unit: &'a [f64],
+    known: &'a [f64],
+}
+
+impl FitModel for BeamLevel<'_> {
+    fn evaluate(&self, params: &[f64]) -> Result<Vec<f64>, FittingError> {
+        let level = params[0].exp();
+        Ok(self
+            .unit
+            .iter()
+            .zip(self.known)
+            .map(|(u, b)| u * level + b)
+            .collect())
+    }
+
+    fn analytical_jacobian(&self, params: &[f64], free: &[usize], _: &[f64]) -> Option<FlatMatrix> {
+        let mut jacobian = FlatMatrix::zeros(self.unit.len(), free.len());
+        for (row, &unit) in self.unit.iter().enumerate() {
+            for col in 0..free.len() {
+                *jacobian.get_mut(row, col) = unit * params[0].exp();
+            }
+        }
+        Some(jacobian)
+    }
 }
 
 fn fit_beam(
@@ -911,6 +979,183 @@ pub(crate) mod tests {
     use nereids_physics::ikeda_carpenter::{IkedaCarpenter, SynthesisGrid};
 
     use super::*;
+
+    #[test]
+    fn a_constant_level_keeps_background_and_live_in_their_physical_order() {
+        let unit = [1.0, 2.0, 3.0, 4.0];
+        let known = [0.0, 10.0, 40.0, 20.0];
+        let live = [1.0, 0.5, 0.25, 1.0];
+        let observed = [100.0, 105.0, 85.0, 420.0];
+        let model = Recorded {
+            model: BeamLevel {
+                unit: &unit,
+                known: &known,
+            },
+            live: &live,
+        };
+        let observations: Vec<_> = observed
+            .into_iter()
+            .map(|c| CountObservation::poisson(c).unwrap())
+            .collect();
+        let mut level =
+            ParameterSet::new(vec![FitParameter::unbounded("log level", 50.0_f64.ln())]);
+        let fit = fit_counts(
+            &model,
+            &observations,
+            &[],
+            &mut level,
+            &PoissonConfig::default(),
+        )
+        .unwrap();
+        // These independent integer counts are exactly (100*unit + known)*live.
+        // Their saturated optimum has zero deviance at a level of 100.
+        assert!(fit.converged && fit.deviance <= 1e-6, "{fit:?}");
+        assert!((fit.params[0].exp() / 100.0 - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_constant_first_hit_level_matches_its_analytic_minimum() {
+        let unit = [1.0; 3];
+        let known = [0.0; 3];
+        let model = BeamLevel {
+            unit: &unit,
+            known: &known,
+        };
+        let observations: Vec<_> = [(1000, 200.0), (800, 160.0), (640, 128.0)]
+            .into_iter()
+            .map(|(risk, count)| CountObservation::first_hit(count, 1000, risk).unwrap())
+            .collect();
+        let mut level = ParameterSet::new(vec![FitParameter::unbounded(
+            "log level",
+            (488.0_f64 / 3.0).ln(),
+        )]);
+        let fit = fit_counts(
+            &model,
+            &observations,
+            &[],
+            &mut level,
+            &PoissonConfig::default(),
+        )
+        .unwrap();
+        // Sum C=488, sum R=2440. Thus p=0.2 and mu=-1000*ln(0.8).
+        let lambda = fit.params[0].exp() / 1000.0;
+        let p = -(-lambda).exp_m1();
+        let gap = 488.0 * (0.2 / p).ln() + 1952.0 * (0.8_f64.ln() + lambda);
+        assert!(fit.converged && gap <= 1e-6, "{fit:?}");
+        assert!((p - 0.2).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_constant_level_matches_the_folded_spline_and_its_tied_slope() {
+        let grid = grid(Some(0.4));
+        let edges = grid.time_edges_us();
+        let constant = BeamSpline::constant(edges[0] - T0_US, edges[edges.len() - 1] - T0_US, 1.0);
+        let bins = edges.len() - 1;
+        let known: Vec<_> = (0..bins).map(|i| 5.0 + i as f64).collect();
+        let live: Vec<_> = (0..bins)
+            .map(|i| 0.3 + 0.6 * i as f64 / bins as f64)
+            .collect();
+        // A specified nonconstant attenuation tests the linear filter placement.
+        let transmission: Vec<_> = grid
+            .flight_times_us()
+            .iter()
+            .map(|u| (-(u / 400.0).powi(2)).exp())
+            .collect();
+        let mut unit_model = OpenBeamModel::new(&grid, &constant, &[]);
+        unit_model.transmission = Some(transmission.clone());
+        let unit = unit_model
+            .counts(&unit_model.beam(constant.coefficients()))
+            .unwrap();
+        let scalar = Recorded {
+            model: BeamLevel {
+                unit: &unit,
+                known: &known,
+            },
+            live: &live,
+        };
+        let mut full = OpenBeamModel::new(&grid, &constant, &known);
+        full.transmission = Some(transmission);
+        let full = Recorded {
+            model: full,
+            live: &live,
+        };
+        for level in [0.1_f64, 1e6] {
+            let theta = level.ln();
+            let actual = scalar.evaluate(&[theta]).unwrap();
+            let expected = full.evaluate(&[theta; 4]).unwrap();
+            let slope = scalar.analytical_jacobian(&[theta], &[0], &actual).unwrap();
+            let columns = full
+                .analytical_jacobian(&[theta; 4], &[0, 1, 2, 3], &expected)
+                .unwrap();
+            for row in 0..bins {
+                let tied: f64 = (0..4).map(|col| columns.get(row, col)).sum();
+                assert!((actual[row] / expected[row] - 1.0).abs() < 1e-12);
+                assert!((slope.get(row, 0) / tied - 1.0).abs() < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn an_exhausted_first_hit_open_beam_can_start_its_spline_fit() {
+        let edges: Vec<f64> = (0..=300).map(|i| 800.0 + 0.5 * f64::from(i)).collect();
+        let triggers = 500_000_000_u64;
+        let mut remaining = triggers;
+        // Integer conditional counts near a constant 0.1 arrival/trigger/bin.
+        // Five final survivors are observed in bin 199; later bins have no risk.
+        let counts: Vec<f64> = (0..300)
+            .map(|bin| {
+                let count = if bin == 199 {
+                    remaining
+                } else {
+                    (remaining as f64 * -(-0.1_f64).exp_m1()).round() as u64
+                };
+                remaining -= count;
+                count as f64
+            })
+            .collect();
+        let acquisition = FirstHit {
+            shutters: vec![crate::first_hit::Shutter {
+                start_us: 800.0,
+                end_us: 950.0,
+                triggers,
+            }],
+            preceding_counts: None,
+        };
+        let calibration = Calibration {
+            t0_us: Value::Known(0.0),
+            flight_path_m: Value::Known(25.0),
+            pulse: Pulse {
+                alpha: [Value::Known(0.0), Value::Known(2.0)],
+                beta: [Value::Known(0.0), Value::Known(0.5)],
+                exponents: [Value::Known(0.5); 2],
+                r: Value::Known(0.2),
+                fwhm_squared_us2: Value::Known(0.0),
+                r_high: None,
+                detector_tail: None,
+                energy_span_ev: (0.3, 1000.0),
+                n_tau: 600,
+                line_span_ev: None,
+                prior: None,
+            },
+        };
+        let fit = open_beam_with_intervals(
+            &edges,
+            &counts,
+            &calibration,
+            Acquisition::FirstHit(&acquisition),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(fit.converged, "{fit:?}");
+        assert!(fit.beam.coefficients().iter().all(|c| c.is_finite()));
+        // Early bins have many surviving triggers and determine the level.
+        assert!(
+            (fit.beam.per_us(825.0) / 1e8 - 1.0).abs() < 0.001,
+            "{fit:?}"
+        );
+    }
 
     pub(crate) const FLIGHT_PATH_M: f64 = 25.0;
     pub(crate) const T0_US: f64 = 3.0;
