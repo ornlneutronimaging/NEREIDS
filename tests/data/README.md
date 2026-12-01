@@ -74,7 +74,7 @@ commit `c974c02c`; each SAMMY file records the executable's MD5.
 | File | Content |
 |---|---|
 | `p1a_rpi_alpha2.txt`, `p1a_rpi_alpha2_eps.txt` | Check 1: SAMMY free-gas transmission with the RPI prompt term over the 4.280412 eV window, at 299–301 and 1099–1101 K in ½ K steps, and its change from NXTRA 29 to 99. |
-| `p1b_counts.txt`, `p1b_counts_eps.txt`, `p1b_jacobian.txt` | Check 2: expected open and sample counts per bin, the open counts' change on the halved integration grid, and the counts' derivatives with respect to the pulse numbers, t0 and L. |
+| `p1b_counts.txt`, `p1b_counts_eps.txt`, `p1b_jacobian.txt` | Check 2: expected open and sample counts per bin, their numerical-change estimates, and the counts' derivatives with respect to the pulse numbers, t0 and L. |
 | `p1c_lattice_reference.txt`, `p1c_lattice_reference_eps.txt` | Check 3: lattice transmission without instrument, Debye θ_D = 240 K, recoil E/A, at 300.79–302.79 and 1092–1094 K in ½ K steps, and its change on a refined run (Fourier step halved and period doubled, one-phonon panels doubled, σ every 1e-5 instead of 2e-5 eV). |
 | `generate_phase1.py` | Writes the check 1 files with SAMMY. |
 | `counts_reference.py`, `counts_kernel.py` | Write the check 2 files from SAMMY's transmission without instrument, with no NEREIDS code. |
@@ -82,7 +82,7 @@ commit `c974c02c`; each SAMMY file records the executable's MD5.
 
 ```sh
 python3 tests/data/sammy-ta181/generate_phase1.py <sammy executable> <work directory> --jobs 16
-python3 tests/data/sammy-ta181/counts_reference.py write <sammy executable> <work directory> --output <new result directory> --jobs 16
+python3 tests/data/sammy-ta181/counts_reference.py write <sammy executable> <work directory> --output <new result directory> --h5dump <h5dump executable> --jobs 16
 cargo run --release -p nereids-physics --example unbroadened_total -- tests/data/sammy-ta181/Ta-181-mf2.endf 0.05 1e-5 20495001 <sigma file>
 python3 tests/data/sammy-ta181/lattice_reference.py check 5.05e-2
 python3 tests/data/sammy-ta181/lattice_reference.py write <sigma file> 5.05e-2 --jobs 20
@@ -99,6 +99,18 @@ rebuild. The manifest must contain `source_commit`
 `executable_md5` and `executable_sha256`. Check the source and build logs before
 using this manifest: matching hashes alone do not prove its source claim.
 The check-1 writer still requires the historical executable.
+
+The count writer requires HDF5 `h5dump`. Give its path with `--h5dump`, or put it
+on `PATH`. It reads binary transmission from the initial calculation in each
+`SAMMY.H5`. It checks the dataset type and shape, physical metadata, exact
+requested energies, and agreement with every transmission printed in
+`SAMMY.LST`. Missing or incompatible binary output is an error. The writer
+records the reader identity and case-file hashes with the reference.
+
+The integration weights use the energy values serialized for SAMMY. Thus the
+quadrature and transmission evaluation use the same nodes. This supports the
+count-reference checks for temperature and coupled density; it does not change
+the production fitting law.
 
 The count writer preserves previous run directories and writes to a new output
 directory. It evaluates SAMMY separately on each integration grid and measures
@@ -167,6 +179,14 @@ cargo run --release -p nereids-physics --example unbroadened_total -- tests/data
 python3 tests/data/sammy-ta181/lattice_chain_reference.py <sigma file> <output JSON> --narrowest-width-ev 5.05e-2 --sigma-source-commit <commit used for unbroadened_total>
 cargo test -p nereids-pipeline --test lattice_thermometry -- --nocapture
 ```
+
+
+The lattice fixture records hashes of its generator sources. If a source
+changes, regenerate the fixture with the recorded cross section and scalar
+inputs. Then regenerate `first_hit_reference.json` from that lattice fixture
+with `first_hit_reference.py` and NumPy 2.5.5. The first-hit generator fixes its
+seed, trigger count and shutters. Retain and compare the old counts; do not
+update only a hash to bypass the provenance checks.
 
 ## sammy-clm
 

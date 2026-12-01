@@ -24,6 +24,8 @@ def test_sample_transmission_is_evaluated_on_each_refined_grid(reference, monkey
         return ['0.5'] * len(spec['energies']), g.SAMMY_BUILD
 
     monkeypatch.setattr(g, 'run_case', run)
+    monkeypatch.setattr(reference, 'hdf5_reader_identity', lambda *args: {})
+    monkeypatch.setattr(reference, 'read_binary_transmission', lambda case, energies, values, kelvin, reader: (np.array(values, dtype=float), {}))
     reference.sammy_transmission(tmp_path / 'unused', tmp_path, jobs=1, keep=False)
     for kelvin in reference.TEMPERATURES:
         for grid in grids.values():
@@ -136,7 +138,7 @@ def test_writer_retains_complete_precision_and_binds_output_hashes(reference, mo
     monkeypatch.setattr(importlib.metadata, 'version', lambda name: f'test-{name}')
     monkeypatch.setattr(reference, 'nodes', lambda level: (['4.0', '3.0'], np.array([0.5, 0.5])))
     monkeypatch.setattr(reference, 'bin_edges', lambda: (np.array([1., 2., 3.]), np.array([4., 3.])))
-    monkeypatch.setattr(reference, 'sammy_transmission', lambda *args: {
+    monkeypatch.setattr(reference, 'sammy_transmission', lambda *args, **kwargs: {
         (level, nxtra, k): np.array([0.5, 0.6]) + level*1e-8 + (nxtra-3)*1e-9
         for level, nxtra in [(0, 3), (1, 3), (0, 7)] for k in reference.TEMPERATURES})
 
@@ -191,3 +193,187 @@ def test_sammy_output_requires_finite_matching_energies(reference, monkeypatch, 
     monkeypatch.setattr(g, 'check_lpt', lambda *args: g.SAMMY_BUILD)
     with pytest.raises((ValueError, SystemExit), match='energy'):
         g.run_case(exe, tmp_path / 'work', 'nan-energy', {'energies': ['4.0'], 'inp': 'test'}, False)
+
+
+@pytest.fixture
+def binary_case(reference, monkeypatch, tmp_path):
+    import hashlib
+    import types
+    import generate_phase1 as g
+
+    case = tmp_path / 'case'
+    case.mkdir()
+    for name in ('SAMMY.H5', 'SAMMY.LST', 'SAMMY.LPT', 'sammy.out', 'case.inp',
+                 'data.dat', 'sammy.md5', g.ENDF_FILE):
+        (case / name).write_bytes(b'test fixture')
+    tool = tmp_path / 'h5dump'
+    tool.write_bytes(b'test reader')
+    reader = {'path': str(tool), 'sha256': hashlib.sha256(tool.read_bytes()).hexdigest()}
+    state = {'theory': np.array([0.6543210987654, 0.1234567890123]),
+             'experimental_data': np.array([1., 4., 1., 1.]),
+             'experimental_condition_double_data': np.array([g.RADIUS_FM, 300., g.THICKNESS_PER_B]),
+             'attribute': {}, 'dtype': 'H5T_IEEE_F64LE', 'bad_shape': False,
+             'truncate': False, 'mutate': None}
+
+    def run(command, **kwargs):
+        assert kwargs['check'] is True and kwargs['timeout'] <= 60
+        if '-a' in command:
+            name = command[command.index('-a') + 1].rsplit('/', 1)[-1]
+            expected = {'reaction_description': 'TRANSMISSION', 'data_column': 1,
+                        'num_points_per_energy': 1, 'num_data_points': 2}
+            value = state['attribute'].get(name, expected[name])
+            if isinstance(value, str):
+                dtype, data = 'H5T_STRING { STRSIZE 81; }', f'"{value}   "'
+            else:
+                dtype, data = 'H5T_STD_I32LE', str(value)
+            stdout = f'ATTRIBUTE "{name}" {{ DATATYPE {dtype}\n DATASPACE SCALAR DATA {{ (0): {data} }} }}'
+        else:
+            name = command[command.index('-d') + 1].rsplit('/', 1)[-1]
+            values = state[name]
+            raw = values.astype('<f8').tobytes()
+            Path(command[command.index('-o') + 1]).write_bytes(raw[:-1] if state['truncate'] else raw)
+            n = len(values) + int(state['bad_shape'])
+            stdout = f'DATATYPE {state["dtype"]}\n DATASPACE SIMPLE {{ ( {n} ) / ( {n} ) }}'
+        if state['mutate']:
+            (case / state['mutate']).write_bytes(b'changed during extraction')
+        return types.SimpleNamespace(stdout=stdout, returncode=0)
+
+    monkeypatch.setattr(reference.subprocess, 'run', run)
+    return case, reader, state
+
+
+def read_binary_case(reference, binary_case):
+    case, reader, _ = binary_case
+    return reference.read_binary_transmission(case, [4., 1.], [0.1234567890, 0.6543210988], 300., reader)
+
+
+def test_binary_reader_preserves_values_below_lst_precision(reference, binary_case):
+    values, record = read_binary_case(reference, binary_case)
+    np.testing.assert_array_equal(values, binary_case[2]['theory'][::-1])
+    assert values[0] != 0.1234567890
+    assert set(record['files_sha256']) >= {'SAMMY.H5', 'SAMMY.LST', 'case.inp', 'sammy.md5'}
+
+
+@pytest.mark.parametrize('kind', ['energy', 'data', 'temperature', 'radius', 'thickness',
+                                   'nan', 'bound', 'lst', 'dtype', 'shape', 'size',
+                                   'reaction', 'column', 'points', 'length', 'changed'])
+def test_binary_reader_rejects_incompatible_or_changed_case(reference, binary_case, kind):
+    _, _, state = binary_case
+    if kind == 'energy':
+        state['experimental_data'][0] = 1.001
+    elif kind == 'data':
+        state['experimental_data'][2] = 0.9
+    elif kind in ('temperature', 'radius', 'thickness'):
+        index = {'radius': 0, 'temperature': 1, 'thickness': 2}[kind]
+        state['experimental_condition_double_data'][index] *= 1.01
+    elif kind in ('nan', 'bound', 'lst'):
+        state['theory'][0] = {'nan': float('nan'), 'bound': 1.01, 'lst': 0.5}[kind]
+    elif kind == 'dtype':
+        state['dtype'] = 'H5T_IEEE_F32LE'
+    elif kind == 'shape':
+        state['bad_shape'] = True
+    elif kind == 'size':
+        state['truncate'] = True
+    elif kind == 'changed':
+        state['mutate'] = 'SAMMY.H5'
+    else:
+        name, value = {'reaction': ('reaction_description', 'TOTAL'),
+                       'column': ('data_column', 2), 'points': ('num_points_per_energy', 2),
+                       'length': ('num_data_points', 3)}[kind]
+        state['attribute'][name] = value
+    with pytest.raises(ValueError):
+        read_binary_case(reference, binary_case)
+
+
+def test_binary_reader_requires_hdf5_and_unchanged_tool(reference, binary_case):
+    case, reader, _ = binary_case
+    (case / 'SAMMY.H5').unlink()
+    with pytest.raises(FileNotFoundError):
+        read_binary_case(reference, binary_case)
+    Path(reader['path']).write_bytes(b'changed tool')
+    with pytest.raises(ValueError, match='identity'):
+        read_binary_case(reference, binary_case)
+
+
+@pytest.mark.parametrize('energy,lst,temperature', [([], [], 300.), ([1., 4.], [.5, .5], 300.),
+    ([4., 1.], [.5], 300.), ([[4., 1.]], [[.5, .5]], 300.), ([4., float('nan')], [.5, .5], 300.),
+    ([4., 0.], [.5, .5], 300.), ([4., 1.], [.5, float('inf')], 300.), ([4., 1.], [.5, .5], float('nan'))])
+def test_binary_reader_validates_public_inputs(reference, binary_case, energy, lst, temperature):
+    case, reader, _ = binary_case
+    with pytest.raises(ValueError, match='inputs'):
+        reference.read_binary_transmission(case, energy, lst, temperature, reader)
+
+
+def test_missing_binary_reader_stops_before_sammy(reference, monkeypatch, tmp_path):
+    import generate_phase1 as g
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('SAMMY must not start without a binary reader')
+
+    monkeypatch.setattr(reference.shutil, 'which', lambda name: None)
+    monkeypatch.setattr(g, 'run_case', unexpected)
+    with pytest.raises(ValueError, match='h5dump is required'):
+        reference.sammy_transmission(tmp_path / 'sammy', tmp_path, 1, False)
+
+
+def _integrated_lagrange_weights(reference, energies):
+    """Independent high-precision integration of the three Lagrange bases."""
+    from decimal import Decimal as D, localcontext
+
+    with localcontext() as context:
+        context.prec = 80
+        mass, ev = D(reference.NEUTRON_MASS_KG), D(reference.EV_TO_JOULES)
+        path = D(reference.FLIGHT_PATH_M)
+        cap, coefficient = D(reference.STEP_CAP_US), D(reference.STEP_COEFF_PER_US)
+        u = [path / (2 * D(float(e)) * ev / mass).sqrt() / D('0.000001') for e in energies]
+        w = [-1 / (coefficient * t) + t / cap for t in u]
+        jacobian = [1 / (1 / (coefficient * t * t) + 1 / cap) for t in u]
+        result = []
+        for i in range(3):
+            j, k = [n for n in range(3) if n != i]
+
+            def primitive(x):
+                return x**3 / 3 - (w[j] + w[k]) * x*x / 2 + w[j] * w[k] * x
+
+            integral = (primitive(w[2]) - primitive(w[0])) / ((w[i] - w[j]) * (w[i] - w[k]))
+            result.append(float(integral * jacobian[i]))
+        return np.array(result)
+
+
+def test_serialized_incident_nodes_use_their_own_weights(reference):
+    energies, weights = reference.nodes(0)
+    expected = _integrated_lagrange_weights(reference, np.asarray(energies[:3], dtype=float))
+    # The first node belongs to one panel. The oracle integrates the actual
+    # serialized coordinates; pre-rounding Simpson weights fail this check.
+    assert abs(weights[0] / expected[0] - 1) <= 32 * np.finfo(float).eps
+
+
+@pytest.mark.parametrize('transformed_nodes', [(1., 2.5, 5.), (1., 3., 5.), (50., 51.25, 53.)])
+def test_actual_node_weights_integrate_unequal_lagrange_panels(reference, transformed_nodes):
+    u = reference.grid_u(np.asarray(transformed_nodes))
+    energies = reference.energy_ev(u, reference.FLIGHT_PATH_M)
+    expected = _integrated_lagrange_weights(reference, energies)
+    actual = reference._actual_node_weights(energies)
+    np.testing.assert_allclose(actual, expected, rtol=32*np.finfo(float).eps, atol=0.)
+
+
+@pytest.mark.parametrize('energies', [[], [1.], [2., 1.], [[3., 2., 1.]],
+                                    [3., 2., 2.], [3., float('nan'), 1.],
+                                    [3., float('inf'), 1.], [3., 0., -1.],
+                                    [1., 2., 3.], [1000., 999.9999, .4]])
+def test_actual_node_weights_reject_invalid_grids(reference, energies):
+    with pytest.raises(ValueError):
+        reference._actual_node_weights(energies)
+
+
+def test_transmission_api_preserves_binary_digits(reference, monkeypatch, tmp_path):
+    import generate_phase1 as g
+    exact=np.array([0.1234567890123,0.6543210987654])
+    rendered=[f'{value:.10f}' for value in exact]
+    monkeypatch.setattr(reference,'nodes',lambda level: (['4.0','1.0'],np.ones(2)))
+    monkeypatch.setattr(g,'run_case',lambda *args: (rendered,g.SAMMY_BUILD))
+    monkeypatch.setattr(reference,'hdf5_reader_identity',lambda *args: {},raising=False)
+    monkeypatch.setattr(reference,'read_binary_transmission',lambda *args: (exact.copy(),{}),raising=False)
+    result=reference.sammy_transmission(tmp_path/'unused',tmp_path,1,False,temperatures=('300',))
+    for values in result.values():
+        np.testing.assert_array_equal(values,exact)
