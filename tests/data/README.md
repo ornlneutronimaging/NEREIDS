@@ -75,6 +75,7 @@ commit `c974c02c`; each SAMMY file records the executable's MD5.
 |---|---|
 | `p1a_rpi_alpha2.txt`, `p1a_rpi_alpha2_eps.txt` | Check 1: SAMMY free-gas transmission with the RPI prompt term over the 4.280412 eV window, at 299–301 and 1099–1101 K in ½ K steps, and its change from NXTRA 29 to 99. |
 | `p1b_counts.txt`, `p1b_counts_eps.txt`, `p1b_jacobian.txt` | Check 2: expected open and sample counts per bin, their numerical-change estimates, and the counts' derivatives with respect to the pulse numbers, t0 and L. |
+| `p1b_precision.json` | Check 2: measured count and derivative error estimates, units, generation levels, build identities, and source/input/output hashes. |
 | `p1c_lattice_reference.txt`, `p1c_lattice_reference_eps.txt` | Check 3: lattice transmission without instrument, Debye θ_D = 240 K, recoil E/A, at 300.79–302.79 and 1092–1094 K in ½ K steps, and its change on a refined run (Fourier step halved and period doubled, one-phonon panels doubled, σ every 1e-5 instead of 2e-5 eV). |
 | `generate_phase1.py` | Writes the check 1 files with SAMMY. |
 | `counts_reference.py`, `counts_kernel.py` | Write the check 2 files from SAMMY's transmission without instrument, with no NEREIDS code. |
@@ -133,16 +134,40 @@ reference error, rather than from grid refinement. Check 2
 also reports when its grid cap changes the diagnostic error budget from one
 tenth to the full mark. That change does not qualify the stricter accuracy mark.
 
-The current check 2 fixture records an error estimate only for the open counts.
-Its sample counts and derivative columns lack recorded refinement estimates.
-The updated writer can record them, but has not yet regenerated the committed
-fixture. Check 2 requires a complete, matching precision manifest to qualify
-sample counts and derivatives. Their comparisons remain diagnostic. The required 4.280412 eV qualification
-gate fails until those sample reference bounds are measured. This failure
-identifies missing validation evidence; it does not establish a temperature bias
-in NEREIDS. Check 3 can also leave individual criteria unjudged when the measured
-reference error is too large. Read criterion coverage as well as the test exit
-status.
+The check 2 fixture includes measured precision for all ten sample temperatures,
+the open counts, and the 39 reference derivative columns. The required
+4.280412 eV window qualifies at 300 K and 1100 K under the original reference
+and model numerical-precision criteria. Additional integration-grid and SAMMY
+resolution levels were checked over all 11,799 bins of this window, with the
+full incident-energy support and pulse tails retained. The level differences
+are error estimates; they do not establish rigorous remainder bounds.
+
+The validation run reports 143 comparison records and 323 criteria: 307 pass
+and 16 remain unjudged. All open-count, temperature-slope and nuisance-derivative
+criteria pass. The unjudged criteria below exceed the model's required numerical
+error budget at its grid-point cap, although their observed discrepancies are
+below the accuracy limits. Their accuracy remains unqualified.
+
+| Resonance (eV) | Unjudged criteria at 300 K | Unjudged criteria at 1100 K |
+|---|---|---|
+| 144.3484 | Temperature-equivalent bias | Count residual |
+| 157.2021 | Temperature-equivalent bias, count residual | Temperature-equivalent bias, count residual |
+| 159.8176 | Temperature-equivalent bias | Temperature-equivalent bias, count residual |
+| 178.5673 | Temperature-equivalent bias, count residual | Count residual |
+| 182.6311 | Temperature-equivalent bias | Temperature-equivalent bias, count residual |
+| 185.5322 | None | Count residual |
+
+The nominal and refined spectra use audited builds of the pinned SAMMY source.
+The refined build extends the `Pointr` index capacity in
+`sammy/src/dat/mdat4.f90`: `K(20)` becomes `K(bit_size(0))`, and `DO I=2,20`
+becomes `DO I=2,size(K)`. The manifest records both build identities, the patch,
+dependency revisions and IPQ execution. This validation applies to the retained
+forward cases and does not qualify every SAMMY mode.
+
+These are forward-model comparisons with a controlled Ta-181 reference.
+They do not establish experimental temperature accuracy or identify an SNS
+measurement error. Check 3 can also leave criteria unjudged when its reference
+error is too large. Read criterion coverage as well as the test exit status.
 
 ### Calibrated lattice temperature chain
 
