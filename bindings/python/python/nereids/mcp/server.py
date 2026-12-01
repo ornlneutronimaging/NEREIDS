@@ -740,10 +740,8 @@ def _load_tpx1_pair(
         )
     (sample, edges, _), (open_beam, open_edges, _) = runs
     _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))
-    if edges.shape != open_edges.shape or not np.allclose(
-        edges, open_edges, rtol=0.0, atol=1e-3 * float(np.diff(edges).min())
-    ):
-        raise ValueError("tpx1_fits sample and open_beam time-bin edges must match")
+    if not np.array_equal(edges, open_edges):
+        raise ValueError("tpx1_fits sample and open_beam time-bin edges must match exactly")
     return runs
 
 
@@ -1127,10 +1125,8 @@ def _process_density_map(
         open_edges = _validate_array(
             "open_beam_tof_edges_us", open_data.tof_edges_us, ndim=1
         )
-        if sample_edges.shape != open_edges.shape or not np.allclose(
-            sample_edges, open_edges
-        ):
-            raise ValueError("nexus sample and open_beam TOF bin edges must match")
+        if not np.array_equal(sample_edges, open_edges):
+            raise ValueError("nexus sample and open_beam TOF bin edges must match exactly")
         roi = data_config.get("roi") or config.get("roi")
         sample = _apply_roi(sample, roi)
         open_beam = _apply_roi(open_beam, roi)

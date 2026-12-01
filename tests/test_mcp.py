@@ -541,6 +541,51 @@ class TestCountsManifest:
         with pytest.raises(ValueError, match="cannot be split"):
             _load_tpx1_pair(tmp_path, {**data, "sample_nexus": "missing.nxs.h5"})
 
+    def test_raw_pair_refuses_small_interior_edge_mismatch(self, tmp_path, monkeypatch):
+        data = self._tpx1_runs(tmp_path)
+        original = nereids.load_fits_run
+
+        def shifted(path, *args, **kwargs):
+            counts, edges, shutters = original(path, *args, **kwargs)
+            if str(path).endswith("open"):
+                edges = edges.copy()
+                edges[1] += 1e-6
+            return counts, edges, shutters
+
+        monkeypatch.setattr(nereids, "load_fits_run", shifted)
+        with pytest.raises(ValueError, match="edges must match exactly"):
+            _load_tpx1_pair(tmp_path, data)
+
+    def test_nexus_pair_refuses_small_interior_edge_mismatch(self, tmp_path, monkeypatch):
+        analysis = self._analysis(mode="density_map")
+        analysis["data"] = {
+            "kind": "nexus_histogram",
+            "sample_path": "sample.h5",
+            "open_beam_path": "open.h5",
+        }
+        for name in ("sample.h5", "open.h5"):
+            (tmp_path / name).touch()
+
+        def load(path):
+            edges = np.arange(1., 5.)
+            if str(path).endswith("open.h5"):
+                edges[1] += 1e-6
+            return SimpleNamespace(counts=np.ones((3, 1, 1)), tof_edges_us=edges)
+
+        monkeypatch.setattr(nereids, "load_nexus_histogram", load)
+        called = []
+
+        def measurement(**kwargs):
+            called.append(kwargs)
+            raise RuntimeError("unexpected fit construction")
+
+        monkeypatch.setattr(nereids, "MapMeasurement", measurement)
+        result = process_resonance_dataset(
+            str(_write_json_frontmatter_manifest(tmp_path, analysis))
+        )
+        assert not called
+        assert not result["success"] and "edges must match exactly" in str(result), result
+
     def test_tpx1_density_map_retains_shutters_and_pixel_counts(self, tmp_path, monkeypatch):
         analysis = self._analysis(mode="density_map")
         analysis["data"] = self._tpx1_runs(tmp_path)

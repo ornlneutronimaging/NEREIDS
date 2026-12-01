@@ -237,18 +237,11 @@ fn tpx1_pair(
 ) -> Result<[RawRun; 2], String> {
     let (s, sample_charge) = tpx1_run(sample, nexus[0])?;
     let (o, open_charge) = tpx1_run(open, nexus[1])?;
-    let width = s
-        .edges_us
-        .windows(2)
-        .map(|w| w[1] - w[0])
-        .fold(f64::INFINITY, f64::min);
-    let same = s.edges_us.len() == o.edges_us.len()
-        && s.edges_us
-            .iter()
-            .zip(&o.edges_us)
-            .all(|(a, b)| (a - b).abs() <= 1e-3 * width);
-    if !same || s.counts.dim() != o.counts.dim() {
-        return Err("the sample and open-beam runs have different bins or images".into());
+    if s.edges_us != o.edges_us {
+        return Err("sample and open-beam time-bin edges must match exactly".into());
+    }
+    if s.counts.dim() != o.counts.dim() {
+        return Err("the sample and open-beam runs have different image shapes".into());
     }
     let sample_first_hit = acquisition(&s)?;
     let open_first_hit = acquisition(&o)?;
@@ -1251,6 +1244,13 @@ pub(crate) fn on_hdf5_ob_picked(
         )
         .map(|d| (d.counts, d.tof_edges_us, d.n_rotation_angles))
     };
+    install_hdf5_open_beam(state, ob_result);
+}
+
+fn install_hdf5_open_beam(
+    state: &mut AppState,
+    ob_result: Result<(ndarray::Array3<f64>, Vec<f64>, usize), nereids_io::error::IoError>,
+) {
     match ob_result {
         Ok((ob_counts, ob_tof_edges, n_rotation_angles)) => {
             // Validate that the shape matches the sample
@@ -1280,18 +1280,10 @@ pub(crate) fn on_hdf5_ob_picked(
                     state.open_beam_data = None;
                     return;
                 }
-                let max_edge_diff: f64 = ob_tof_edges
-                    .iter()
-                    .zip(sv.iter())
-                    .map(|(a, b)| (a - b).abs())
-                    .fold(0.0f64, f64::max);
-                let edge_scale = sv.last().copied().unwrap_or(1.0).max(1.0);
-                if max_edge_diff > 1e-6 * edge_scale {
-                    state.status_message = format!(
-                        "OB rejected: TOF edges differ (max delta = {:.3} µs) — \
-                         sample and OB must use the same TOF grid",
-                        max_edge_diff
-                    );
+                if ob_tof_edges.as_slice() != sv.as_slice() {
+                    state.status_message = "OB rejected: TOF edges differ — \
+                         sample and OB edges must match exactly"
+                        .into();
                     state.hdf5_ob_path = None;
                     state.open_beam_data = None;
                     return;
@@ -1331,6 +1323,41 @@ pub(crate) fn on_hdf5_ob_picked(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_pair_rejects_a_small_interior_edge_shift() {
+        let (sample, open) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        write_run(sample.path(), &[[1, 2]; 4], 20);
+        write_run(open.path(), &[[2, 3]; 4], 50);
+        let pair = tpx1_pair(sample.path(), open.path(), [None, None]).unwrap();
+        assert_eq!(pair[0].first_hit.shutters[0].triggers, 20);
+        assert_eq!(pair[1].first_hit.shutters[0].triggers, 50);
+        std::fs::write(
+            open.path().join("run_0_114_Spectra.txt"),
+            "1e-06\t0\n2.000001e-06\t0\n3e-06\t0\n4e-06\t0\n",
+        )
+        .unwrap();
+        assert!(tpx1_pair(sample.path(), open.path(), [None, None]).is_err());
+    }
+
+    #[test]
+    fn histogram_pair_rejects_a_small_interior_edge_shift() {
+        let counts = ndarray::Array3::ones((3, 1, 1));
+        let edges = vec![1.0, 2.0, 3.0, 4.0];
+        let mut state = AppState {
+            sample_data: Some(Arc::new(counts.clone())),
+            spectrum_values: Some(Arc::new(edges.clone())),
+            ..Default::default()
+        };
+        let mut shifted = edges.clone();
+        shifted[1] += 1e-6;
+        install_hdf5_open_beam(&mut state, Ok((counts.clone(), shifted, 1)));
+        assert!(state.open_beam_data.is_none());
+        assert!(state.status_message.contains("edges differ"));
+        assert_eq!(state.spectrum_values.as_deref().unwrap(), &edges);
+        install_hdf5_open_beam(&mut state, Ok((counts.clone(), edges, 1)));
+        assert_eq!(state.open_beam_data.as_deref().unwrap(), &counts);
+    }
 
     /// A one-shutter raw run of 16-bit FITS frames with its sidecars.
     fn write_run(dir: &std::path::Path, frames: &[[i16; 2]], triggers: u32) {
@@ -1402,7 +1429,7 @@ mod tests {
         std::fs::remove_file(open.path().join("run_0_114_00003.fits")).unwrap();
         state.sample_data = None;
         load_tpx1_runs(&mut state);
-        assert!(state.load_error && state.status_message.contains("different bins"));
+        assert!(state.load_error && state.status_message.contains("edges must match exactly"));
 
         write_run(open.path(), &[[4, 2], [6, 0], [2, 2], [0, 4]], 50);
         load_tpx1_runs(&mut state);

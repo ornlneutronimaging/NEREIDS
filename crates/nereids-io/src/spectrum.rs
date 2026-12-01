@@ -111,6 +111,14 @@ pub fn parse_tof_sidecar_text(text: &str, n_frames: Option<usize>) -> Result<Vec
     let last_width = last - edges[edges.len() - 2];
     edges.push(last + last_width);
 
+    // Conversion and the closing edge can overflow or collapse finite starts.
+    if edges.iter().any(|edge| !edge.is_finite()) {
+        return Err(IoError::InvalidParameter(
+            "TOF sidecar edges must be finite after conversion to microseconds".into(),
+        ));
+    }
+    validate_monotonic(&edges)?;
+
     if let Some(frames) = n_frames {
         validate_spectrum_frame_count(edges.len(), frames, SpectrumValueKind::BinEdges)?;
     }
@@ -452,6 +460,13 @@ TOF_us, intensity
     fn test_sidecar_nan_rejected() {
         let text = "0.5,100\nNaN,200\n1.5,300\n";
         assert!(parse_tof_sidecar_text(text, None).is_err());
+    }
+
+    #[test]
+    fn sidecar_rejects_invalid_edges_after_unit_conversion_and_extension() {
+        for text in ["1e302\n2e302\n", "1e302\n1.5e302\n"] {
+            assert!(parse_tof_sidecar_text(text, None).is_err(), "{text}");
+        }
     }
 
     /// T28: a single row cannot define a bin width — rejected.
