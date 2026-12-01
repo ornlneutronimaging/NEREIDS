@@ -20,13 +20,15 @@ use nereids_physics::ikeda_carpenter::{
 use nereids_physics::lattice_doppler::{PhononSpectrum, broaden_in_lattice};
 use nereids_physics::resolution::{ResolutionFunction, TOF_FACTOR};
 use nereids_physics::transmission::broadened_cross_sections;
+use nereids_pipeline::beam::BeamSpline;
 use nereids_pipeline::counts_fit::{
     CountsFit, EnvironmentScatter, ExcludedRange, Filter, Material, Measurement,
     NEGLIGIBLE_PREDICTION, NO_TIME_BACKGROUND, Region, RegionFit, RoomBackground, ScatterSource,
-    Spread, Value, fit_counts,
+    Spread, Value, expected_counts, fit_counts,
 };
 use nereids_pipeline::counts_map::{CountsMap, MapMeasurement, Patch, fit_map, region_live};
 use nereids_pipeline::error::PipelineError;
+use nereids_pipeline::first_hit::{FirstHit, Shutter};
 use nereids_pipeline::open_beam::{BOUND, Calibration, Pulse, fit_open_beam};
 use nereids_pipeline::pulse_calibration::{Provenance, PulseCalibration};
 use nereids_pipeline::reference::Instrument;
@@ -6834,4 +6836,223 @@ fn tungsten_lrf7_densities_are_recovered() {
         matches!(&refused, PipelineError::InvalidParameter(message) if message.contains("not finite")),
         "{refused}"
     );
+}
+
+/// The largest `|a − b| / b` between two sets of counts.
+fn largest_relative_difference(a: &[f64], b: &[f64]) -> f64 {
+    assert_eq!(a.len(), b.len());
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| ((a - b) / b).abs())
+        .fold(0.0, f64::max)
+}
+
+/// A fit of `measurement` with every quantity but the beam known, and the
+/// expected counts at its beam on its grid.
+fn fitted_and_expected(measurement: &Measurement, calibration: &Calibration) -> (CountsFit, f64) {
+    let fit = fit_counts(measurement, calibration).expect("fit");
+    assert!(fit.converged, "{:?}", fit.unconverged);
+    let beams = [fit.regions[0].beam.clone()];
+    let expected =
+        expected_counts(measurement, calibration, &beams, Some(fit.halvings)).expect("expected");
+    assert_eq!(
+        (expected.step_us, expected.points, expected.halvings),
+        (fit.step_us, fit.points, fit.halvings)
+    );
+    let difference = (0..2)
+        .map(|run| {
+            largest_relative_difference(&expected.regions[0][run], &fit.regions[0].predicted[run])
+        })
+        .fold(0.0, f64::max);
+    (fit, difference)
+}
+
+#[test]
+fn expected_counts_are_the_all_known_fit_s_predicted_counts() {
+    let setup = standard();
+    let sample = [(hafnium_like(20.0), THIN)];
+    let counts = expected(&setup, &beam(1.0e5), &sample);
+    let mut m = measurement(&setup, (rounded(&counts.0), rounded(&counts.1)), &sample);
+    m.material_mut().isotopes[0].1 = Value::Known(THIN);
+    let (_, difference) = fitted_and_expected(&m, &calibration(&setup));
+    assert!(difference <= 1e-13, "{difference}");
+}
+
+#[test]
+fn expected_counts_follow_a_lattice_a_background_and_live_fractions() {
+    let setup = standard();
+    let (isotope, density) = (hafnium_like(20.0), 5.0e-3);
+    let spectrum = PhononSpectrum::debye(240.0, 400).expect("Debye");
+    let [a, b0, b1, _] = TERMS;
+    let open = run(&setup, 1.0, &beam(1.0e5), &[], TEMPERATURE_K);
+    let sample = run_through(
+        &setup,
+        a * CHARGE_RATIO,
+        &beam(1.0e5),
+        &|energies: &[f64]| {
+            let sigma =
+                broaden_in_lattice(energies, &isotope, TEMPERATURE_K, &spectrum, Channel::Total)
+                    .expect("broadened");
+            (sigma.values.iter().zip(energies))
+                .map(|(s, e)| ((-density * s).exp() + b0 + b1 / e.sqrt()).min(1.0))
+                .collect()
+        },
+    );
+    let mut m = recorded(&setup, (open, sample), &[(isotope.clone(), density)]);
+    m.normalization = Value::Known(a);
+    m.regions[0].background = padded([Value::Known(b0), Value::Known(b1), Value::Known(0.0)]);
+    m.material_mut().isotopes[0].1 = Value::Known(density);
+    m.material_mut().lattice = Some(spectrum);
+    let calibration = calibration(&setup);
+    let (fit, difference) = fitted_and_expected(&m, &calibration);
+    assert!(difference <= 1e-13, "{difference}");
+
+    let beams = [fit.regions[0].beam.clone()];
+    let mut unread = m.clone();
+    unread.regions[0].open_counts.clear();
+    unread.regions[0].sample_counts.clear();
+    let without = expected_counts(&unread, &calibration, &beams, Some(fit.halvings))
+        .expect("the counts are not read");
+    assert_eq!(without.regions[0], fit.regions[0].predicted);
+
+    let rebuilt =
+        BeamSpline::new(beams[0].knot_span_us(), beams[0].coefficients().to_vec()).expect("a beam");
+    let again = expected_counts(&m, &calibration, &[rebuilt], Some(fit.halvings)).expect("again");
+    let moved = (0..2)
+        .map(|run| largest_relative_difference(&again.regions[0][run], &without.regions[0][run]))
+        .fold(0.0, f64::max);
+    assert!(moved <= 1e-12, "{moved}");
+}
+
+#[test]
+fn expected_counts_choose_a_grid_that_halving_changes_within_the_bound() {
+    let setup = standard();
+    let sample = [(hafnium_like(20.0), THIN)];
+    let counts = expected(&setup, &beam(1.0e5), &sample);
+    let mut m = measurement(&setup, (rounded(&counts.0), rounded(&counts.1)), &sample);
+    m.material_mut().isotopes[0].1 = Value::Known(THIN);
+    let calibration = calibration(&setup);
+    let fit = fit_counts(&m, &calibration).expect("fit");
+    let beams = [fit.regions[0].beam.clone()];
+    let chosen = expected_counts(&m, &calibration, &beams, None).expect("chosen");
+    assert!(chosen.halvings >= 1);
+    let coarser =
+        expected_counts(&m, &calibration, &beams, Some(chosen.halvings - 1)).expect("coarser");
+    assert_eq!(coarser.points, chosen.points / 2 + 1);
+    let change: f64 = (0..2)
+        .flat_map(|run| chosen.regions[0][run].iter().zip(&coarser.regions[0][run]))
+        .map(|(fine, coarse)| (fine - coarse).powi(2) / fine)
+        .sum();
+    assert!(change <= BOUND, "{change}");
+
+    let refused = expected_counts(&m, &calibration, &[], None).expect_err("no beam");
+    assert!(
+        matches!(refused, PipelineError::ShapeMismatch(_)),
+        "{refused}"
+    );
+}
+
+#[test]
+fn expected_counts_keep_each_region_s_beam_and_counts() {
+    let setup = standard();
+    let (thin, thick) = (hafnium_like(20.0), hafnium_like(30.0));
+    let first = expected(&setup, &beam(1.0e5), &[(thin.clone(), THIN)]);
+    let second = expected(&setup, &beam(3.0e4), &[(thick.clone(), 5.0e-3)]);
+    let mut m = measurement(
+        &setup,
+        (rounded(&first.0), rounded(&first.1)),
+        &[(thin, THIN)],
+    );
+    m.material_mut().isotopes[0].1 = Value::Known(THIN);
+    let mut other = m.regions[0].clone();
+    other.open_counts = rounded(&second.0);
+    other.sample_counts = rounded(&second.1);
+    other.pixels = 2.0;
+    other.material.as_mut().expect("a material").isotopes = vec![(thick, Value::Known(5.0e-3))];
+    m.regions.push(other);
+    let calibration = calibration(&setup);
+    let fit = fit_counts(&m, &calibration).expect("fit");
+    let beams: Vec<BeamSpline> = fit.regions.iter().map(|r| r.beam.clone()).collect();
+    let expected = expected_counts(&m, &calibration, &beams, Some(fit.halvings)).expect("expected");
+    for (region, at) in expected.regions.iter().zip(&fit.regions) {
+        assert_eq!(region, &at.predicted);
+    }
+    let swapped: Vec<BeamSpline> = beams.iter().rev().cloned().collect();
+    let moved = expected_counts(&m, &calibration, &swapped, Some(fit.halvings)).expect("moved");
+    assert!(largest_relative_difference(&moved.regions[0][0], &expected.regions[0][0]) > 0.5);
+}
+
+#[test]
+fn expected_counts_of_a_first_hit_run_are_its_arrivals_before_the_response() {
+    let setup = standard();
+    let sample = [(hafnium_like(20.0), THIN)];
+    let arrivals = expected(&setup, &beam(1.0e5), &sample);
+    let triggers = (4.0 * arrivals.0.iter().sum::<f64>()).ceil();
+    let recorded = |arrivals: &[f64]| -> Vec<f64> {
+        let mut risk = triggers;
+        (arrivals.iter())
+            .map(|mean| {
+                let count = (risk * -(-mean / triggers).exp_m1()).round();
+                risk -= count;
+                count
+            })
+            .collect()
+    };
+    let mut m = measurement(
+        &setup,
+        (recorded(&arrivals.0), recorded(&arrivals.1)),
+        &sample,
+    );
+    m.material_mut().isotopes[0].1 = Value::Known(THIN);
+    let acquisition = FirstHit {
+        shutters: vec![Shutter {
+            start_us: setup.edges[0],
+            end_us: setup.edges[setup.edges.len() - 1],
+            triggers: triggers as u64,
+        }],
+        preceding_counts: None,
+    };
+    m.regions[0].first_hit = [Some(acquisition.clone()), Some(acquisition)];
+    let calibration = calibration(&setup);
+    let fit = fit_counts(&m, &calibration).expect("fit");
+    assert!(fit.converged, "{:?}", fit.unconverged);
+    let beams = [fit.regions[0].beam.clone()];
+    let expected = expected_counts(&m, &calibration, &beams, Some(fit.halvings)).expect("expected");
+    assert_eq!(expected.regions[0], fit.regions[0].arrivals);
+    let lost = largest_relative_difference(&expected.regions[0][1], &fit.regions[0].predicted[1]);
+    assert!(lost > 0.01, "{lost}");
+
+    let mut refused = Vec::new();
+    let mut live = m.clone();
+    live.regions[0].sample_live = Some(vec![1.0; setup.edges.len() - 1]);
+    refused.push(expected_counts(&live, &calibration, &beams, None).expect_err("live"));
+    m.regions[0].pixels = 2.0;
+    refused.push(expected_counts(&m, &calibration, &beams, None).expect_err("two pixels"));
+    for refused in refused {
+        assert!(
+            matches!(refused, PipelineError::InvalidParameter(_)),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn expected_counts_refuse_a_count_that_is_not_finite_on_either_grid_choice() {
+    let setup = standard();
+    let sample = [(hafnium_like(20.0), THIN)];
+    let counts = expected(&setup, &beam(1.0e5), &sample);
+    let mut m = measurement(&setup, (rounded(&counts.0), rounded(&counts.1)), &sample);
+    m.material_mut().isotopes[0].1 = Value::Known(THIN);
+    let overflowing = BeamSpline::new((300.0, 500.0), vec![800.0; 4]).expect("a beam");
+    for halvings in [None, Some(0)] {
+        let beams = std::slice::from_ref(&overflowing);
+        let refused = expected_counts(&m, &calibration(&setup), beams, halvings)
+            .expect_err("exp(800) is not a count");
+        assert!(
+            matches!(&refused, PipelineError::InvalidParameter(message) if message.contains("open-beam count of region 0")),
+            "{refused}"
+        );
+    }
+    let close = (1000.0_f64, 1000.0_f64.next_up());
+    assert!(BeamSpline::new(close, vec![0.0; 4]).is_err());
 }

@@ -15,6 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   history. Spectra require a one-pixel ROI; maps require binning one. The caller
   must establish the constant-rate and independent-arrival assumptions.
 
+- `counts_fit::expected_counts(measurement, calibration, beams, halvings)`
+  returns the counts the count model of `fit_counts` expects in both runs of
+  every region, live fractions included, without a fit: each `Value` takes its
+  known, starting or measured value, and the regions' counts are not read.
+  `beams` holds each region's `BeamSpline`, and `BeamSpline::new` builds one
+  from its coefficients. With the measurement and calibration of a fit that
+  held every quantity known, that fit's beams and its halvings, it returns
+  that fit's predicted counts; a first-hit run gets its arrivals, before the
+  first-hit response. Python: `expected_counts(measurement, calibration, beams)`, the
+  `Beam` class, `RegionFit.beam`, and `fit_open_beam(time_edges_us,
+  open_counts, calibration)` for the beam of an open-beam run.
 - `Filter` on `Measurement::filter` puts a filter, such as a cadmium sheet,
   in the beam ahead of every region: both runs arrive multiplied by
   `exp(−N·Σ x·σ)`, `σ` each isotope's total cross section broadened by the

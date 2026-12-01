@@ -43,6 +43,10 @@ use crate::open_beam::{
     open_beam_with_intervals, overdispersion, validate_counts, validate_live,
 };
 
+mod expected;
+
+pub use expected::{ExpectedCounts, expected_counts};
+
 /// A count in a bin predicted fewer counts than this has a chance below it
 /// under the model.
 pub const NEGLIGIBLE_PREDICTION: f64 = 1e-10;

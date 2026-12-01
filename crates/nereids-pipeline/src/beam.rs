@@ -1,5 +1,7 @@
 //! The beam before the sample: neutrons per µs of flight time.
 
+use crate::error::PipelineError;
+
 /// `ln φ(u)`, the logarithm of the beam per µs at flight time `u`, as a
 /// uniform cubic B-spline in `x = ln u` over
 /// [`knot_span_us`](Self::knot_span_us).  Faster than that span, `ln φ`
@@ -31,7 +33,7 @@ impl BeamSpline {
         Self { floor, ..self }
     }
 
-    /// The lowest value a fit lets a coefficient take.
+    /// The lowest value a fit allows a coefficient.
     pub(crate) fn floor(&self) -> f64 {
         self.floor
     }
@@ -59,6 +61,33 @@ impl BeamSpline {
             coefficients,
             ..self.clone()
         }
+    }
+
+    /// The spline with `coefficients` of `ln φ` and knots over `knot_span_us`.
+    ///
+    /// # Errors
+    /// [`PipelineError::InvalidParameter`] unless the span, in µs, is finite
+    /// with `0 < low < high`, its ends differ in `ln u`, and there are four or
+    /// more finite coefficients.
+    pub fn new(knot_span_us: (f64, f64), coefficients: Vec<f64>) -> Result<Self, PipelineError> {
+        let (low, high) = knot_span_us;
+        let (x_low, x_high) = (low.ln(), high.ln());
+        if !(low > 0.0 && x_low < x_high && high.is_finite())
+            || coefficients.len() < 4
+            || !coefficients.iter().all(|c| c.is_finite())
+        {
+            return Err(PipelineError::InvalidParameter(format!(
+                "a beam needs knots over 0 < low < high µs and four or more finite coefficients, \
+                 got {knot_span_us:?} and {} coefficients",
+                coefficients.len()
+            )));
+        }
+        Ok(Self {
+            x_low,
+            x_high,
+            coefficients,
+            floor: f64::NEG_INFINITY,
+        })
     }
 
     /// Number of spline intervals; there are three more coefficients.

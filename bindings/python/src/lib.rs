@@ -24,8 +24,9 @@ use nereids_physics::resolution::{
     self, ResolutionFunction, ResolutionParams, TabulatedResolution,
 };
 use nereids_physics::transmission::{self, InstrumentParams, SampleParams};
+use nereids_pipeline::beam::BeamSpline;
 use nereids_pipeline::counts_fit::{
-    CountsFit, EnvironmentScatter, ExcludedRange, Filter, Material, Measurement,
+    CountsFit, EnvironmentScatter, ExcludedRange, ExpectedCounts, Filter, Material, Measurement,
     NO_TIME_BACKGROUND, Region, RegionFit, RoomBackground, ScatterSource, Spread, Value,
 };
 use nereids_pipeline::counts_map::{
@@ -33,13 +34,13 @@ use nereids_pipeline::counts_map::{
 };
 use nereids_pipeline::error::PipelineError;
 use nereids_pipeline::first_hit::{FirstHit, Shutter};
-use nereids_pipeline::open_beam::{Calibration, Pulse};
+use nereids_pipeline::open_beam::{Calibration, OpenBeamFit, Pulse};
 use nereids_pipeline::pulse_calibration::{Provenance, PulseCalibration};
 
 /// Python wrapper for ENDF resonance data.
 ///
 /// Uses `Arc` internally so that `.clone()` in `py.detach()` closures is O(1)
-/// (refcount bump) instead of deep-copying the entire resonance dataset.
+/// (refcount bump), with no deep copy of the resonance dataset.
 #[pyclass(name = "ResonanceData", from_py_object)]
 #[derive(Clone)]
 struct PyResonanceData {
@@ -622,7 +623,7 @@ impl PyEnergyLaw {
 ///
 /// Synthesizes a dense tabulated kernel at construction; pass
 /// [`IkedaCarpenter.as_tabulated`] anywhere a loaded resolution file is
-/// accepted (`forward_model`). Note that
+/// accepted (`forward_model`).
 /// `precompute_cross_sections` does NOT take a resolution — broadening is applied
 /// after Beer–Lambert, not on the cross-sections. The synthesized kernel rides
 /// the *same* broadening path as a Monte-Carlo file, so the IC-vs-tabulated
@@ -800,12 +801,8 @@ fn cross_sections<'py>(
     energies: PyReadonlyArray1<f64>,
     data: &PyResonanceData,
 ) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
-    // Validate the full grid up front so invalid input surfaces as ValueError
-    // rather than a release-mode `PanicException` from the per-point
-    // `assert!(energy_ev.is_finite() && energy_ev > 0.0)` guards added to
-    // the SLBW / Reich-Moore leaf paths.  Sibling PyO3 entries
-    // (`doppler_broaden`, `resolution_broaden`, `forward_model`, etc.)
-    // already validate via this same helper; this entry was the lone gap.
+    // Validate the grid first: a bad energy then raises ValueError, not the
+    // PanicException of the per-point asserts in the SLBW and Reich-Moore leaves.
     let e_slice = energies.as_slice()?;
     validate_energy_grid(e_slice)?;
     let e_owned = e_slice.to_vec();
@@ -813,7 +810,7 @@ fn cross_sections<'py>(
 
     // Release the GIL for the cross-section computation.
     // Use cross_sections_on_grid() which precomputes J-group data once,
-    // rather than recomputing per energy point via cross_sections_at_energy().
+    // not once per energy point like cross_sections_at_energy().
     let (total, elastic, capture, fission, reaction) = py.detach(move || {
         let results = nereids_physics::reich_moore::cross_sections_on_grid(&res_data, &e_owned);
         let mut total = Vec::with_capacity(results.len());
@@ -860,7 +857,7 @@ fn cross_sections<'py>(
 ///     delta_e_us: Exponential tail parameter in SAMMY Deltae units (optional,
 ///         default None/0.0). When non-zero, adds an exponential tail to the
 ///         resolution kernel (SAMMY Iesopr=3).
-///     resolution: TabulatedResolution from ``load_resolution()`` (optional).
+///     resolution: TabulatedResolution that ``load_resolution()`` returns (optional).
 ///     groups: List of (IsotopeGroup, group_density) tuples (mutually exclusive with isotopes).
 ///
 /// Returns:
@@ -892,12 +889,8 @@ fn forward_model<'py>(
         ));
     }
 
-    // Validate the energy grid up front so invalid input surfaces as
-    // ValueError rather than a release-mode `PanicException` from the
-    // per-point `assert!(energy_ev.is_finite() && energy_ev > 0.0)` guards
-    // added to the SLBW / Reich-Moore leaf paths.  Empty grids are accepted
-    // (the downstream `transmission::forward_model` returns an empty vector
-    // for an empty grid).
+    // Validate the grid first: a bad energy then raises ValueError, not the
+    // PanicException of the per-point asserts. An empty grid gives an empty result.
     let e_slice = energies.as_slice()?;
     validate_energy_grid(e_slice)?;
     let e_owned = e_slice.to_vec();
@@ -951,7 +944,7 @@ fn forward_model<'py>(
 ///     ValueError: If ``tof_us`` or ``flight_path_m`` is non-positive or
 ///         non-finite. The underlying conversion returns NaN for such input;
 ///         the binding rejects it explicitly so a bad TOF axis surfaces as an
-///         error here rather than silently poisoning a downstream energy grid.
+///         error here and does not silently poison a downstream energy grid.
 #[pyfunction]
 fn tof_to_energy(tof_us: f64, flight_path_m: f64) -> PyResult<f64> {
     if !tof_us.is_finite() || tof_us <= 0.0 {
@@ -1333,7 +1326,7 @@ fn build_resolution(
 /// Apply Free Gas Model (FGM) Doppler broadening to a cross-section array.
 ///
 /// Convolves the input cross-sections with a Gaussian kernel whose width
-/// depends on the sample temperature and atomic weight ratio. This is the
+/// depends on the sample temperature and atomic weight ratio. It is the
 /// same broadening applied internally by `forward_model()`, but exposed here
 /// so users can broaden individual components (capture, elastic, fission)
 /// independently.
@@ -1402,8 +1395,8 @@ fn doppler_broaden<'py>(
 
 /// Apply Gaussian resolution broadening to a cross-section or spectrum array.
 ///
-/// Convolves the input with an energy-dependent Gaussian kernel derived from
-/// the instrument's timing and flight-path widths. This is the same broadening
+/// Convolves the input with an energy-dependent Gaussian kernel set by
+/// the instrument's timing and flight-path widths. It is the same broadening
 /// applied internally by `forward_model()`, but exposed here for independent
 /// use on arbitrary arrays.
 ///
@@ -1488,7 +1481,7 @@ fn width_from_sigma(sigma: f64) -> f64 {
 
 /// Convert a full width at half maximum to the W-parameter this API expects.
 ///
-/// Applies ``W = FWHM / (2*sqrt(ln 2))``. This is the measure SAMMY's
+/// Applies ``W = FWHM / (2*sqrt(ln 2))``. It is the measure SAMMY's
 /// ``Deltag`` uses, so a timing width taken from a SAMMY ``.inp`` can be passed
 /// through this function directly.
 ///
@@ -1540,7 +1533,7 @@ fn load_resolution(path: &str, flight_path_m: f64) -> PyResult<PyTabulatedResolu
 /// Args:
 ///     energies: Energy grid in eV (1D numpy array, sorted ascending).
 ///     spectrum: Values to broaden (1D numpy array, same length).
-///     resolution: TabulatedResolution from ``load_resolution()``.
+///     resolution: TabulatedResolution that ``load_resolution()`` returns.
 ///
 /// Returns:
 ///     1D numpy array of resolution-broadened values.
@@ -1580,7 +1573,7 @@ fn py_apply_resolution<'py>(
 ///
 /// Accepted values: ``"reject"`` (default — negative or non-finite pixels
 /// are an error), ``"clip"`` (clamp negatives to 0.0; NaN still errors),
-/// ``"allow"`` (verbatim pass-through for pre-normalized transmission).
+/// ``"allow"`` (unchanged pass-through for pre-normalized transmission).
 fn parse_pixel_policy(policy: &str) -> PyResult<nereids_io::tiff_stack::PixelValuePolicy> {
     use nereids_io::tiff_stack::PixelValuePolicy;
     match policy {
@@ -1659,12 +1652,8 @@ fn emit_tiff_load_warnings(
         ));
     }
     if info.chunk_inconsistent {
-        // Chunk-patterned files that are internally inconsistent (ragged
-        // frame counts/sets or a duplicate (chunk, frame) pair).  With
-        // sum_chunks=True this is a ValueError; the caller passed
-        // sum_chunks=False, so the files were concatenated lexicographically
-        // verbatim instead of raising — surface that so a ragged folder that
-        // would otherwise error is not silently accepted.
+        // sum_chunks=False concatenated inconsistent chunks (ragged frame sets or a
+        // duplicate (chunk, frame) pair) where sum_chunks=True raises: warn about it.
         messages.push(
             "DAQ chunks are internally inconsistent (ragged frame counts/sets \
              or duplicate (chunk, frame) pairs); loaded as the lexicographic \
@@ -1682,7 +1671,7 @@ fn emit_tiff_load_warnings(
     let category = py.get_type::<pyo3::exceptions::PyUserWarning>();
     for msg in messages {
         // The messages above are built from numeric fields and contain no
-        // NUL bytes, but map the error instead of unwrapping on principle.
+        // NUL bytes; the error is mapped all the same, with no unwrap.
         let c_msg = std::ffi::CString::new(msg).map_err(|e| {
             pyo3::exceptions::PyValueError::new_err(format!(
                 "internal TIFF-load warning message contained a NUL byte: {e}"
@@ -1705,7 +1694,7 @@ fn emit_tiff_load_warnings(
 ///         construction, so a violation signals corruption (mask corrupt
 ///         readout pixels per acquisition with ``detect_bad_pixels()``
 ///         instead).  ``"clip"`` clamps negatives to 0.0 (NaN still
-///         errors).  ``"allow"`` passes all values through verbatim —
+///         errors).  ``"allow"`` passes all values through unchanged —
 ///         use for pre-normalized transmission stacks.
 ///
 /// Returns:
@@ -1791,7 +1780,7 @@ fn load_tiff_stack<'py>(
 ///                 ``chunk_inconsistent`` (a ``UserWarning`` is emitted).
 ///     pixel_policy: ``"reject"`` (default) errors on negative or
 ///         non-finite pixels; ``"clip"`` clamps negatives to 0.0 (NaN
-///         still errors); ``"allow"`` passes values through verbatim (for
+///         still errors); ``"allow"`` passes values through unchanged (for
 ///         pre-normalized transmission stacks).
 ///     return_info: Keyword-only.  When ``True``, return ``(array, info)``
 ///         where ``info`` is a dict with keys ``n_files``, ``n_chunks``,
@@ -1800,7 +1789,7 @@ fn load_tiff_stack<'py>(
 ///         mixed folder; 0 otherwise), ``unrecognized_examples`` (up to
 ///         three of their names), and ``chunk_inconsistent`` (``True`` when
 ///         inconsistent chunks were concatenated under ``sum_chunks=False``
-///         instead of raising) (default ``False`` — return just the array).
+///         where ``sum_chunks=True`` raises) (default ``False`` — return just the array).
 ///
 /// Returns:
 ///     3D numpy array with shape (n_frames, height, width), dtype float64;
@@ -1812,7 +1801,7 @@ fn load_tiff_stack<'py>(
 ///         escape hatch), when a mixed folder disabled chunk detection
 ///         (the message counts the non-conforming files and names up to
 ///         three), when inconsistent chunks were concatenated under
-///         ``sum_chunks=False`` instead of raising, and when
+///         ``sum_chunks=False`` where ``sum_chunks=True`` raises, and when
 ///         ``pixel_policy="clip"`` clamped one or more negative pixels (the
 ///         message reports the count).
 ///
@@ -2101,7 +2090,7 @@ fn read_tof_sidecar<'py>(
 /// Convert TOF bin edges to energy bin centers.
 ///
 /// Returns the geometric mean of adjacent energy bin edges (ascending order).
-/// This is the standard energy grid for neutron resonance analysis.
+/// It is the standard energy grid for neutron resonance analysis.
 ///
 /// Args:
 ///     tof_edges: 1D numpy array of TOF bin edges in microseconds (ascending).
@@ -2206,7 +2195,7 @@ fn py_natural_isotopes(z: u32) -> Vec<((u32, u32), f64)> {
 
 /// Precompute Doppler- and resolution-broadened total cross-sections.
 ///
-/// Returns one broadened total cross-section array per isotope.  This is the
+/// Returns one broadened total cross-section array per isotope.  It is the
 /// expensive physics step (Doppler FGM + resolution convolution); calling it
 /// once and caching the result avoids redundant computation when the same
 /// isotopes and energy grid are reused across many fits or forward-model
@@ -2223,7 +2212,7 @@ fn py_natural_isotopes(z: u32) -> Vec<((u32, u32), f64)> {
 ///     flight_path_m: Flight path in meters for Gaussian resolution (optional).
 ///     delta_t_us: Timing width in microseconds, W-parameter (optional).
 ///     delta_l_m: Path length width in meters, W-parameter (optional).
-///     resolution: TabulatedResolution from ``load_resolution()`` (optional).
+///     resolution: TabulatedResolution that ``load_resolution()`` returns (optional).
 ///
 /// Returns:
 ///     List of 1D numpy arrays (one per isotope), each containing the broadened
@@ -2255,10 +2244,8 @@ fn precompute_cross_sections<'py>(
         ));
     }
 
-    // resolution-broadened cross-sections are not physically
-    // meaningful for transmission fitting.  Resolution broadening must be
-    // applied after Beer-Lambert on the total transmission, which depends
-    // on per-pixel densities and cannot be precomputed as broadened σ.
+    // Resolution broadening applies after Beer-Lambert on the total transmission, which
+    // depends on per-pixel densities, so a resolution-broadened σ cannot be precomputed.
     let res_fn = build_resolution(flight_path_m, delta_t_us, delta_l_m, resolution, delta_e_us)?;
     if res_fn.is_some() {
         return Err(pyo3::exceptions::PyValueError::new_err(
@@ -2344,7 +2331,7 @@ fn detect_dead_pixels<'py>(
 /// corner to normal-scene neighbors (erosion must seed somewhere): an
 /// EDGE-TO-EDGE railed band >= 2 px wide, spanning the full detector
 /// width or height with both ends off-detector, has no seed and is NOT
-/// caught — deliberately, because a slit-aperture open beam produces a
+/// caught, because a slit-aperture open beam produces a
 /// genuine full-width bright scene band pixel-for-pixel
 /// indistinguishable from it, and a full-span screen would mask that
 /// scene (the bimodal failure).  Declare such full-span detector
@@ -2443,7 +2430,7 @@ fn detect_dead_pixels_chunked<'py>(
 /// Detect all pipeline-corrupting pixels: dead + hot over sample and
 /// (optionally) open beam.
 ///
-/// This is the validating entry point.  Deadness/hotness is
+/// The validating entry point.  Deadness/hotness is
 /// per-acquisition — a pixel dead only in the open-beam run still corrupts
 /// every transmission ratio computed from it — so the masks of both stacks
 /// are unioned: ``dead(sample) | hot(sample) [| dead(ob) | hot(ob)]``.
@@ -2833,7 +2820,7 @@ fn load_nexus_events(
     Ok(nexus_data_to_py(py, data))
 }
 
-/// A slow-control PV read from `/entry/DASlogs/<pv>` as a transition log.
+/// A slow-control PV read at `/entry/DASlogs/<pv>` as a transition log.
 #[pyclass(name = "RunLog")]
 struct PyRunLog {
     times: Py<PyArray1<f64>>,
@@ -4315,6 +4302,184 @@ impl PyCalibration {
     }
 }
 
+/// The beam per microsecond of flight time: ln(beam) is a uniform cubic
+/// B-spline in ln(flight time) over the knot span.
+#[pyclass(name = "Beam", from_py_object)]
+#[derive(Clone)]
+struct PyBeam {
+    inner: BeamSpline,
+}
+
+#[pymethods]
+impl PyBeam {
+    /// knot_span_us is (low, high) in microseconds with 0 < low < high;
+    /// coefficients are four or more finite coefficients of ln(beam).
+    #[new]
+    fn new(knot_span_us: (f64, f64), coefficients: Vec<f64>) -> PyResult<Self> {
+        BeamSpline::new(knot_span_us, coefficients)
+            .map(|inner| Self { inner })
+            .map_err(counts_error)
+    }
+
+    /// Number of spline intervals; there are three more coefficients.
+    #[getter]
+    fn intervals(&self) -> usize {
+        self.inner.intervals()
+    }
+
+    /// The spline's coefficients of ln(beam).
+    #[getter]
+    fn coefficients<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_vec(py, self.inner.coefficients().to_vec())
+    }
+
+    /// The flight times, in microseconds, the knots span.
+    #[getter]
+    fn knot_span_us(&self) -> (f64, f64) {
+        self.inner.knot_span_us()
+    }
+
+    /// The beam per microsecond at flight time u_us, positive.
+    fn per_us(&self, u_us: f64) -> PyResult<f64> {
+        if !(u_us.is_finite() && u_us > 0.0) {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "the flight time must be finite and positive, got {u_us}"
+            )));
+        }
+        Ok(self.inner.per_us(u_us))
+    }
+
+    fn __repr__(&self) -> String {
+        let (low, high) = self.inner.knot_span_us();
+        format!(
+            "Beam(intervals={}, knot_span_us=({low}, {high}))",
+            self.inner.intervals()
+        )
+    }
+}
+
+/// The beam fitted to an open-beam run's counts.
+#[pyclass(name = "OpenBeamFit", from_py_object)]
+#[derive(Clone)]
+struct PyOpenBeamFit {
+    inner: OpenBeamFit,
+}
+
+#[pymethods]
+impl PyOpenBeamFit {
+    /// The fitted beam, a function of the arrival time less the
+    /// calibration's t0.
+    #[getter]
+    fn beam(&self) -> PyBeam {
+        PyBeam {
+            inner: self.inner.beam.clone(),
+        }
+    }
+
+    /// Half the Poisson deviance at the fit.
+    #[getter]
+    fn deviance(&self) -> f64 {
+        self.inner.deviance
+    }
+
+    /// Whether the fitter converged.
+    #[getter]
+    fn converged(&self) -> bool {
+        self.inner.converged
+    }
+
+    /// Variance of the counts over their Poisson variance, or None when the
+    /// counts do not measure it.
+    #[getter]
+    fn overdispersion(&self) -> Option<f64> {
+        self.inner.overdispersion
+    }
+
+    /// Whether the chosen beam is the richest fitted.
+    #[getter]
+    fn at_limit(&self) -> bool {
+        self.inner.at_limit
+    }
+
+    /// Step, in microseconds, of the fit's grid.
+    #[getter]
+    fn step_us(&self) -> f64 {
+        self.inner.step_us
+    }
+
+    /// Number of points of that grid.
+    #[getter]
+    fn points(&self) -> usize {
+        self.inner.points
+    }
+
+    /// How many times the first grid was halved to reach it.
+    #[getter]
+    fn halvings(&self) -> usize {
+        self.inner.halvings
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "OpenBeamFit(intervals={}, converged={})",
+            self.inner.beam.intervals(),
+            self.inner.converged
+        )
+    }
+}
+
+/// The counts the count model expects in each region, and their grid.
+#[pyclass(name = "ExpectedCounts", from_py_object)]
+#[derive(Clone)]
+struct PyExpectedCounts {
+    inner: ExpectedCounts,
+}
+
+#[pymethods]
+impl PyExpectedCounts {
+    /// Each region's expected open-beam counts, one per bin.
+    #[getter]
+    fn open<'py>(&self, py: Python<'py>) -> Vec<Bound<'py, PyArray1<f64>>> {
+        (self.inner.regions.iter())
+            .map(|region| PyArray1::from_vec(py, region[0].clone()))
+            .collect()
+    }
+
+    /// Each region's expected sample counts, one per bin.
+    #[getter]
+    fn sample<'py>(&self, py: Python<'py>) -> Vec<Bound<'py, PyArray1<f64>>> {
+        (self.inner.regions.iter())
+            .map(|region| PyArray1::from_vec(py, region[1].clone()))
+            .collect()
+    }
+
+    /// Step, in microseconds, of the grid.
+    #[getter]
+    fn step_us(&self) -> f64 {
+        self.inner.step_us
+    }
+
+    /// Number of points of the grid.
+    #[getter]
+    fn points(&self) -> usize {
+        self.inner.points
+    }
+
+    /// Halvings of the grid at the calibration's t0, flight path and pulse.
+    #[getter]
+    fn halvings(&self) -> usize {
+        self.inner.halvings
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ExpectedCounts(regions={}, points={})",
+            self.inner.regions.len(),
+            self.inner.points
+        )
+    }
+}
+
 /// One region's fitted quantities and counts.
 #[pyclass(name = "RegionFit", from_py_object)]
 #[derive(Clone)]
@@ -4328,6 +4493,7 @@ struct PyRegionFit {
     capture_gammas: f64,
     in_scatter: f64,
     timing_offset_us: f64,
+    beam: BeamSpline,
     beam_at_limit: bool,
     predicted_open: Vec<f64>,
     predicted_sample: Vec<f64>,
@@ -4347,6 +4513,7 @@ impl PyRegionFit {
             capture_gammas: region.capture_gammas,
             in_scatter: region.in_scatter,
             timing_offset_us: region.timing_offset_us,
+            beam: region.beam.clone(),
             beam_at_limit: region.beam_at_limit,
             predicted_open: region.predicted[0].clone(),
             predicted_sample: region.predicted[1].clone(),
@@ -4410,6 +4577,15 @@ impl PyRegionFit {
     #[getter]
     fn timing_offset_us(&self) -> f64 {
         self.timing_offset_us
+    }
+
+    /// The region's fitted beam, a function of the arrival time less the
+    /// starting t0.
+    #[getter]
+    fn beam(&self) -> PyBeam {
+        PyBeam {
+            inner: self.beam.clone(),
+        }
     }
 
     /// Whether the region's open-beam fit chose its richest beam.
@@ -5249,6 +5425,69 @@ fn fit_counts(
     Ok(PyCountsFit { inner: fit })
 }
 
+/// The counts fit_counts's count model expects in both runs of every region,
+/// live fractions included, without a fit.
+///
+/// Each quantity takes its known, starting or measured value; the regions'
+/// counts are not read, so a first-hit run's counts are its arrivals, before
+/// the first-hit response. beams holds one Beam per region. halvings halves
+/// the grid as CountsFit.halvings counts; None halves it until the counts settle.
+#[pyfunction]
+#[pyo3(signature = (measurement, calibration, beams, halvings=None))]
+fn expected_counts(
+    py: Python<'_>,
+    measurement: PyRef<'_, PyMeasurement>,
+    calibration: PyRef<'_, PyCalibration>,
+    beams: Vec<PyBeam>,
+    halvings: Option<usize>,
+) -> PyResult<PyExpectedCounts> {
+    let measurement = measurement.inner.clone();
+    let calibration = calibration.inner.clone();
+    let beams: Vec<BeamSpline> = beams.into_iter().map(|beam| beam.inner).collect();
+    let inner = py
+        .detach(move || {
+            nereids_pipeline::counts_fit::expected_counts(
+                &measurement,
+                &calibration,
+                &beams,
+                halvings,
+            )
+        })
+        .map_err(counts_error)?;
+    Ok(PyExpectedCounts { inner })
+}
+
+/// Fit the beam to the raw counts of an open-beam run, taken as Poisson,
+/// through the calibration's pulse at its starting values.
+///
+/// open_live is the fraction of the counts arriving in each bin that the
+/// detector records, in (0, 1]; known is the counts per bin that arrive
+/// without the beam, before the live fraction.
+#[pyfunction]
+#[pyo3(signature = (time_edges_us, open_counts, calibration, open_live=None, known=None))]
+fn fit_open_beam(
+    py: Python<'_>,
+    time_edges_us: Vec<f64>,
+    open_counts: Vec<f64>,
+    calibration: PyRef<'_, PyCalibration>,
+    open_live: Option<Vec<f64>>,
+    known: Option<Vec<f64>>,
+) -> PyResult<PyOpenBeamFit> {
+    let calibration = calibration.inner.clone();
+    let inner = py
+        .detach(move || {
+            nereids_pipeline::open_beam::fit_open_beam(
+                &time_edges_us,
+                &open_counts,
+                &calibration,
+                open_live.as_deref(),
+                known.as_deref(),
+            )
+        })
+        .map_err(counts_error)?;
+    Ok(PyOpenBeamFit { inner })
+}
+
 /// Fit a material over patches of the map's pixels to the raw counts of both
 /// runs.
 #[pyfunction]
@@ -5364,6 +5603,9 @@ fn nereids(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyMeasurement>()?;
     m.add_class::<PyPulse>()?;
     m.add_class::<PyCalibration>()?;
+    m.add_class::<PyBeam>()?;
+    m.add_class::<PyOpenBeamFit>()?;
+    m.add_class::<PyExpectedCounts>()?;
     m.add_class::<PyRegionFit>()?;
     m.add_class::<PyCountsFit>()?;
     m.add_class::<PyPatch>()?;
@@ -5415,6 +5657,8 @@ fn nereids(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(detect_dead_pixels_chunked, m)?)?;
     m.add_function(wrap_pyfunction!(detect_bad_pixels, m)?)?;
     m.add_function(wrap_pyfunction!(fit_counts, m)?)?;
+    m.add_function(wrap_pyfunction!(expected_counts, m)?)?;
+    m.add_function(wrap_pyfunction!(fit_open_beam, m)?)?;
     m.add_function(wrap_pyfunction!(fit_map, m)?)?;
     m.add_function(wrap_pyfunction!(calibrate_pulse, m)?)?;
     m.add_function(wrap_pyfunction!(record_pulse_transfer, m)?)?;

@@ -1443,6 +1443,61 @@ class Calibration:
     @property
     def pulse(self) -> Pulse: ...
 
+class Beam:
+    """The beam per microsecond of flight time.
+
+    ln(beam) is a uniform cubic B-spline in ln(flight time) over the knot span.
+    """
+
+    def __init__(
+        self,
+        knot_span_us: tuple[float, float],
+        coefficients: list[float] | NDArray[np.float64],
+    ) -> None: ...
+    @property
+    def intervals(self) -> int: ...
+    @property
+    def coefficients(self) -> NDArray[np.float64]: ...
+    @property
+    def knot_span_us(self) -> tuple[float, float]: ...
+    def per_us(self, u_us: float) -> float:
+        """Return the beam per microsecond at a positive flight time."""
+        ...
+
+class OpenBeamFit:
+    """The beam fitted to an open-beam run's counts."""
+
+    @property
+    def beam(self) -> Beam: ...
+    @property
+    def deviance(self) -> float: ...
+    @property
+    def converged(self) -> bool: ...
+    @property
+    def overdispersion(self) -> float | None: ...
+    @property
+    def at_limit(self) -> bool: ...
+    @property
+    def step_us(self) -> float: ...
+    @property
+    def points(self) -> int: ...
+    @property
+    def halvings(self) -> int: ...
+
+class ExpectedCounts:
+    """The counts the count model expects in each region, and their grid."""
+
+    @property
+    def open(self) -> list[NDArray[np.float64]]: ...
+    @property
+    def sample(self) -> list[NDArray[np.float64]]: ...
+    @property
+    def step_us(self) -> float: ...
+    @property
+    def points(self) -> int: ...
+    @property
+    def halvings(self) -> int: ...
+
 class RegionFit:
     """One region fitted quantities and counts."""
 
@@ -1467,6 +1522,8 @@ class RegionFit:
     def background(self) -> list[float]: ...
     @property
     def gamma_transmission(self) -> float: ...
+    @property
+    def beam(self) -> Beam: ...
     @property
     def beam_at_limit(self) -> bool: ...
     @property
@@ -1697,6 +1754,88 @@ def fit_counts(measurement: Measurement, calibration: Calibration) -> CountsFit:
     """Fit the regions densities and temperatures to the raw counts of both
     runs, together with the normalization, time background, timing offset,
     flight path and pulse numbers that are not known."""
+    ...
+
+def expected_counts(
+    measurement: Measurement,
+    calibration: Calibration,
+    beams: list[Beam],
+    halvings: int | None = None,
+) -> ExpectedCounts:
+    """Return the counts the count model of fit_counts expects, without a fit.
+
+    Each quantity takes its known, starting or measured value. The counts of
+    the regions are not read, so the counts of a first-hit run are its
+    arrivals, before the first-hit response.
+
+    Parameters
+    ----------
+    measurement : Measurement
+        The regions, their live fractions and the count terms.
+    calibration : Calibration
+        The timing offset, flight path and pulse.
+    beams : list of Beam
+        One beam per region, a function of the arrival time less the t0 value
+        of the calibration.
+    halvings : int, optional
+        Halvings of the grid at the t0, flight path and pulse of the
+        calibration. None halves the grid until the counts settle.
+
+    Returns
+    -------
+    ExpectedCounts
+        The open-beam and sample counts of each region, live fractions
+        included, and the grid. With the measurement and calibration of a fit
+        that held every quantity known, the beams of that fit and its
+        halvings, the counts of a run without a first-hit acquisition equal
+        the predicted counts of that fit.
+
+    Raises
+    ------
+    ValueError
+        If there is not one beam per region, an expected count is negative or
+        not finite, a first-hit run has several pixels or live fractions, or
+        fit_counts refuses a value, a material, the pulse or the geometry. The
+        counts and the shutters of a first-hit run are not checked.
+    """
+    ...
+
+def fit_open_beam(
+    time_edges_us: list[float] | NDArray[np.float64],
+    open_counts: list[float] | NDArray[np.float64],
+    calibration: Calibration,
+    open_live: list[float] | NDArray[np.float64] | None = None,
+    known: list[float] | NDArray[np.float64] | None = None,
+) -> OpenBeamFit:
+    """Fit the beam to the raw counts of an open-beam run, taken as Poisson.
+
+    Parameters
+    ----------
+    time_edges_us : list of float
+        Time-bin edges in microseconds.
+    open_counts : list of float
+        Raw counts, one per bin.
+    calibration : Calibration
+        The timing offset, flight path and pulse, used at their starting
+        values.
+    open_live : list of float, optional
+        The fraction of the counts arriving in each bin that the detector
+        records, in (0, 1].
+    known : list of float, optional
+        The counts per bin that arrive without the beam, before the live
+        fraction.
+
+    Returns
+    -------
+    OpenBeamFit
+        The fitted beam and its overdispersion.
+
+    Raises
+    ------
+    ValueError
+        If the counts, live fractions or calibration are invalid, or the fit
+        fails.
+    """
     ...
 
 def fit_map(map: MapMeasurement, calibration: Calibration) -> CountsMap:

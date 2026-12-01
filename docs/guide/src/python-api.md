@@ -448,6 +448,45 @@ independently. The material's excluded_ranges give the sample bins left out
 of the likelihood. A tabulated instrument resolution is not part of this
 engine: the pulse is the moderator model.
 
+### Expected counts without a fit
+
+expected_counts(measurement, calibration, beams) returns the counts the count
+model of fit_counts expects in both runs of every region, live fractions
+included. Each Value takes its known, starting or measured value, and the
+counts of the regions are not read. It returns an `ExpectedCounts` with the open
+and sample counts of each region and the grid.
+
+Each region needs a Beam, a function of the arrival time less the t0 value of
+the calibration. A fit gives one as RegionFit.beam. fit_open_beam(time_edges_us,
+open_counts, calibration) fits one to an open-beam run and returns an
+`OpenBeamFit`. Beam(knot_span_us, coefficients) builds one from the coefficients
+of ln(beam).
+
+```python
+# An open run without a filter; pass open_live and known when it has them.
+open_fit = nereids.fit_open_beam(edges, open_counts, calibration, open_live=live)
+expected = nereids.expected_counts(measurement, calibration, [open_fit.beam])
+ratio = expected.sample[0] / expected.open[0]
+```
+
+fit_open_beam does not apply the filter of a Measurement, so a beam fitted to
+a filtered open run already holds the filter, and it takes the counts as
+Poisson. For a measurement with a filter or a FirstHit open run, use
+RegionFit.beam.
+
+With halvings=None the grid is halved until halving changes the counts by at
+most 0.01 in sum((fine - coarse)**2 / fine). With the measurement and
+calibration of a fit that held every quantity known, the beams of that fit
+and halvings=fit.halvings, the result equals the predicted counts of that
+fit for every run without a FirstHit acquisition. A fit that fitted a quantity
+predicts at its fitted value, and its beam is a function of the arrival time
+less its starting t0.
+
+The counts of a run with a FirstHit acquisition are its arrivals: the Poisson
+mean of everything that can record a hit, neutrons, photons and background,
+before the first-hit response. The predicted counts of a fit of such a run
+include that response, which depends on the counts recorded in earlier bins.
+
 ## Counts Mapping
 
 fit_map(map, calibration) fits one material across patches of pixels as one
