@@ -27,3 +27,6 @@ tests/data/synthetic/**/*.endf text eol=lf
 # that SAMMY read; the SAMMY reference tables are LF.
 tests/data/sammy-ta181/*.endf -text
 tests/data/sammy-ta181/*.txt text eol=lf
+# Reference manifests bind the exact bytes of generators and JSON inputs.
+tests/data/sammy-ta181/*.py text eol=lf
+tests/data/sammy-ta181/*.json text eol=lf
