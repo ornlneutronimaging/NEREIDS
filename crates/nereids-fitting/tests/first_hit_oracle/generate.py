@@ -46,3 +46,24 @@ with localcontext() as ctx:
         if prior_sd is not None: information+=1/Decimal(prior_sd)**2
         mixed.append({'prior_sd':prior_sd,'arrivals':format(mu,'.40g'),'variance':format(1/information,'.40g')})
 Path(__file__).with_name('mixed.json').write_text(json.dumps(mixed,indent=2)+'\n')
+
+# Independent changes in the conditional likelihood, in arrivals per trigger.
+import math
+changes=[]
+with localcontext() as ctx:
+    ctx.prec=450
+    specs=[(100000000,99999999,27.,28.),(100000000,99999999,28.,29.),
+           (2**53,2**53,746.,747.),(2**53,2**53-1,746.,747.),
+           (2**53,2**53,709.,709.5),(100,1,1e-320,1.),
+           (100,0,0.,1.),(100,10,.1,.100000001),
+           (100,50,math.log(2),math.log(2)+1e-7),
+           (2**53,2**52,math.log(2),math.log(2)+1e-7),
+           (100,30,.2,.5),(100,30,.2,.2000000001),(100,99,4.,5.),
+           (100,1,1e-320,2e-320),(100,100,1e-320,2e-320),
+           (100,1,1.,1.),(0,0,0.,1.)]
+    for r,c,a,b in specs:
+        A,B=Decimal(a),Decimal(b)
+        delta=Decimal(r-c)*(B-A)
+        if c: delta-=Decimal(c)*(((1-(-B).exp())/(1-(-A).exp())).ln())
+        changes.append(dict(r=r,c=c,a=a,b=b,nll_change=format(delta,'.40g')))
+Path(__file__).with_name('changes.json').write_text(json.dumps(changes,indent=2)+'\n')

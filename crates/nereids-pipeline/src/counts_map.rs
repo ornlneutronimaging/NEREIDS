@@ -575,7 +575,7 @@ impl PatchCovariances {
 /// open-beam run, takes the time and room backgrounds' starting numbers as
 /// known; the map is fitted again with them at its fitted numbers, up to twenty times,
 /// until those change the counts the open-beam fits took as known by
-/// `Σ_r Σ_k (ΔO_rk)²/O_rk` at most [`BOUND`] over every region's open-beam
+/// the selected count-law change metric at most [`BOUND`] over every region's open-beam
 /// bins, as [`fit_counts`](crate::counts_fit::fit_counts) does; from the
 /// third time on each region keeps the beam intervals its second open-beam
 /// fit chose.  A map that has not settled after twenty is unconverged.
@@ -691,15 +691,14 @@ pub fn fit_map<'a>(
         let mut spread = 0.0;
         for (fit, pixels) in regions() {
             let [live, _] = map.region_lives(&pixels)?;
-            for (k, &mu) in fit.arrivals[0]
-                .iter()
-                .enumerate()
-                .filter(|(_, mu)| **mu > 0.0)
-            {
-                let live = live.as_ref().map_or(1.0, |live| live[k]);
-                spread += (live * pixels.len() as f64 * (now[k] - used[k])).powi(2)
-                    * fit.observations[0][k].information(mu);
-            }
+            spread += background_change_spread(
+                &fit.arrivals,
+                &fit.observations,
+                live.as_deref(),
+                &pixels,
+                &used,
+                &now,
+            );
         }
         if !result.converged || spread <= BOUND {
             return Ok(result);
@@ -1863,4 +1862,59 @@ mod tests {
         assert!(!moves_along(|s| [2.0, 1.0][s], &null));
         assert!(!moves_along(|_| 0.0, &null));
     }
+}
+
+fn background_change_spread(
+    arrivals: &[Vec<f64>; 2],
+    observations: &[Vec<nereids_fitting::likelihood::CountObservation>; 2],
+    live: Option<&[f64]>,
+    pixels: &[(usize, usize)],
+    used: &[f64],
+    now: &[f64],
+) -> f64 {
+    arrivals[0]
+        .iter()
+        .enumerate()
+        .map(|(k, &mu)| {
+            let exposure = live.map_or(1.0, |v| v[k]) * pixels.len() as f64;
+            observations[0][k].change_metric(mu, exposure * (now[k] - used[k]))
+        })
+        .sum()
+}
+
+#[test]
+fn map_background_change_resolves_observed_first_hit_likelihood() {
+    use nereids_fitting::likelihood::CountObservation as O;
+    let o = O::first_hit(99_999_999.0, 100_000_000, 100_000_000).unwrap();
+    // The sample run is deliberately unrelated; settling uses open counts.
+    let rows = [vec![o], vec![O::poisson(0.0).unwrap()]];
+    let arrivals = [vec![28e8], vec![0.0]];
+    let forward = background_change_spread(&arrivals, &rows, None, &[(0, 0)], &[0.0], &[1e8]);
+    assert!(forward > BOUND);
+    assert!((forward - 0.9998811911206035).abs() < 1e-14);
+    let reverse = background_change_spread(&arrivals, &rows, None, &[(0, 0)], &[1e8], &[0.0]);
+    assert!((reverse - 0.9999562926558414).abs() < 1e-14);
+    assert!(
+        background_change_spread(
+            &[vec![0.0], vec![0.0]],
+            &rows,
+            None,
+            &[(0, 0)],
+            &[1.0],
+            &[0.0]
+        )
+        .is_infinite()
+    );
+    let p = [vec![O::poisson(1.0).unwrap()], vec![]];
+    assert_eq!(
+        background_change_spread(
+            &[vec![4.0], vec![]],
+            &p,
+            Some(&[0.25]),
+            &[(0, 0), (0, 1), (0, 2)],
+            &[19.0],
+            &[20.0]
+        ),
+        0.140625
+    );
 }

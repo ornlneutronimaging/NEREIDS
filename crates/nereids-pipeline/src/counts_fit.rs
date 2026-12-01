@@ -686,7 +686,7 @@ pub struct RegionFit {
 /// open-beam runs use the starting pulse and, at first, the time background's
 /// starting numbers; the fit is repeated with them at its fitted numbers, up
 /// to twenty times, until the fitted numbers change the counts they took as
-/// known by `Σ_r Σ_k (ΔO_rk)²/O_rk` at most [`BOUND`] over every region's
+/// known by the selected count-law change metric at most [`BOUND`] over every region's
 /// open-beam bins, and from the third time on each region keeps the beam
 /// intervals its second open-beam fit chose.
 ///
@@ -919,15 +919,14 @@ fn fit_settled(
         for (q, (r, region)) in fit.regions.iter().zip(&measurement.regions).enumerate() {
             let used = open.open_counts_per_pixel(&bins, offsets[q], frames);
             let now = fitted.open_counts_per_pixel(&bins, fitted_offsets[q], frames);
-            for (k, &mu) in r.arrivals[0]
-                .iter()
-                .enumerate()
-                .filter(|(_, mu)| **mu > 0.0)
-            {
-                let live = region.open_live.as_ref().map_or(1.0, |live| live[k]);
-                spread += (live * region.pixels * (now[k] - used[k])).powi(2)
-                    * r.observations[0][k].information(mu);
-            }
+            spread += background_change_spread(
+                &r.arrivals,
+                &r.observations,
+                region.open_live.as_deref(),
+                region.pixels,
+                &used,
+                &now,
+            );
         }
         if !fit.converged || spread <= BOUND || passes == most_passes {
             if spread > BOUND {
@@ -6180,4 +6179,52 @@ mod counts_check {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
         assert!(undecided.is_empty(), "{}", undecided.join("\n"));
     }
+}
+
+fn background_change_spread(
+    arrivals: &[Vec<f64>; 2],
+    observations: &[Vec<nereids_fitting::likelihood::CountObservation>; 2],
+    live: Option<&[f64]>,
+    pixels: f64,
+    used: &[f64],
+    now: &[f64],
+) -> f64 {
+    arrivals[0]
+        .iter()
+        .enumerate()
+        .map(|(k, &mu)| {
+            let exposure = live.map_or(1.0, |v| v[k]) * pixels;
+            observations[0][k].change_metric(mu, exposure * (now[k] - used[k]))
+        })
+        .sum()
+}
+
+#[test]
+fn fit_background_change_resolves_observed_first_hit_likelihood() {
+    use nereids_fitting::likelihood::CountObservation as O;
+    let o = O::first_hit(99_999_999.0, 100_000_000, 100_000_000).unwrap();
+    // The sample run is deliberately unrelated; settling uses open counts.
+    let rows = [vec![o], vec![O::poisson(0.0).unwrap()]];
+    let arrivals = [vec![28e8], vec![0.0]];
+    let forward = background_change_spread(&arrivals, &rows, None, 1.0, &[0.0], &[1e8]);
+    assert!(forward > BOUND);
+    assert!((forward - 0.9998811911206035).abs() < 1e-14);
+    let reverse = background_change_spread(&arrivals, &rows, None, 1.0, &[1e8], &[0.0]);
+    assert!((reverse - 0.9999562926558414).abs() < 1e-14);
+    assert!(
+        background_change_spread(&[vec![0.0], vec![0.0]], &rows, None, 1.0, &[1.0], &[0.0])
+            .is_infinite()
+    );
+    let p = [vec![O::poisson(1.0).unwrap()], vec![]];
+    assert_eq!(
+        background_change_spread(
+            &[vec![4.0], vec![]],
+            &p,
+            Some(&[0.2]),
+            2.5,
+            &[19.0],
+            &[20.0]
+        ),
+        0.0625
+    );
 }

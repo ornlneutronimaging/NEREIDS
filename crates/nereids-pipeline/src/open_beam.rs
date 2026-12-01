@@ -20,9 +20,10 @@ use crate::counts_fit::{Filter, NEGLIGIBLE_PREDICTION, Value};
 use crate::error::PipelineError;
 use crate::pulse_calibration::PulsePrior;
 
-/// Largest `Σ_k (μ_fine − μ_coarse)² / μ_fine`, over bins predicted non-empty,
-/// by which halving the grid may change the predicted counts for the finer
-/// grid to be accepted.
+/// Largest summed prediction-change metric for accepting a finer grid.
+/// Poisson uses `(μ_fine − μ_coarse)² / μ_fine` over non-empty predictions.
+/// First-hit uses the per-bin maximum of Fisher distance and absolute observed
+/// likelihood change, so both sums must fit this budget without cancellation.
 pub const BOUND: f64 = 0.01;
 
 pub(crate) const PULSE_NUMBERS: [&str; 11] = [
@@ -869,15 +870,8 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
         };
         let converged = unconverged.is_none();
         let predicted = fine.evaluate(&result.params)?;
-        let spread: f64 = predicted
-            .iter()
-            .zip(coarse.evaluate(&result.params)?)
-            .zip(observations)
-            .filter(|((fine, _), _)| **fine > 0.0)
-            .map(|((fine, coarse), observation)| {
-                (fine - coarse).powi(2) * observation.information(*fine)
-            })
-            .sum();
+        let spread =
+            grid_change_spread(observations, &predicted, &coarse.evaluate(&result.params)?);
         let coarse_grid = std::mem::replace(&mut grid, finer);
         coarse = fine;
         halvings += 1;
@@ -1513,4 +1507,35 @@ pub(crate) mod tests {
             assert_eq!(parameters.all_values(), before);
         }
     }
+}
+
+fn grid_change_spread(
+    observations: &[nereids_fitting::likelihood::CountObservation],
+    fine: &[f64],
+    coarse: &[f64],
+) -> f64 {
+    observations
+        .iter()
+        .zip(fine)
+        .zip(coarse)
+        .map(|((&o, &new), &old)| o.change_between(new, old))
+        .sum()
+}
+
+#[test]
+fn grid_change_resolves_observed_first_hit_likelihood() {
+    use nereids_fitting::likelihood::CountObservation as O;
+    let o = O::first_hit(99_999_999.0, 100_000_000, 100_000_000).unwrap();
+    let spread = grid_change_spread(&[o], &[28e8], &[27e8]);
+    assert!(spread > BOUND);
+    assert!((spread - 0.9998811911206035).abs() < 1e-14);
+    let excluded = o.with_weight(0.0).unwrap();
+    let exhausted = O::first_hit(0.0, 100_000_000, 0).unwrap();
+    assert_eq!(
+        grid_change_spread(&[excluded, exhausted], &[0.0, 0.0], &[1.0, 1.0]),
+        0.0
+    );
+    assert!(grid_change_spread(&[o], &[0.0], &[1.0]).is_infinite());
+    let p = O::poisson(1.0).unwrap();
+    assert_eq!(grid_change_spread(&[p], &[20.0], &[19.0]), 1.0 / 20.0);
 }
