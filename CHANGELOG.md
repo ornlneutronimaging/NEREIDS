@@ -221,6 +221,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A count fit built every halved flight-time grid again at each use, and its
+  Jacobian passed over the grid once per beam coefficient, so a thick sample
+  with many counts took hours. `FlightTimeGrid::halved_shared` keeps a grid's
+  halved grid, evaluating the pulse only at the points between, and the
+  beam columns take one pass. The fit's numbers are unchanged.
 - A fit that none of its trial steps lowers has converged when no fitted
   quantity, the others held, has 1e-6 of decrease left and those steps tested
   that: the last rejected one predicted to lower the objective beyond its
@@ -554,7 +559,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `pixel_policy="allow"` (pre-normalized transmission, used by the MCP
   server and the GUI transmission tab) as explicit escape hatches.
 - **Three real-VENUS defects from post-merge validation** (#676): fixes
-  surfaced validating the merged build against IPTS-37432 data. (#648,
+  surfaced validating the merged build against measured VENUS data. (#648,
   fitting) the multiplicative-baseline `E_ref` was placed over the full
   cross-section grid instead of the active `fit_energy_range`, so on a VENUS
   Ta grid (4.5 eV–2.3 MeV) with an 8–45 eV fit window `E_ref` landed at

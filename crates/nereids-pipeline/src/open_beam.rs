@@ -10,7 +10,7 @@ use nereids_fitting::likelihood::CountObservation;
 use nereids_fitting::lm::{FitModel, FlatMatrix};
 use nereids_fitting::parameters::{FitParameter, ParameterSet};
 use nereids_fitting::poisson::{PoissonConfig, PoissonResult, Prior, Rejected, Stop, fit_counts};
-use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError};
+use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError, Rows};
 use nereids_physics::ikeda_carpenter::{
     DETECTOR_TAIL_DECAY_US, DetectorPulse, DetectorTail, EnergyLaw, IkedaCarpenterParams,
 };
@@ -39,7 +39,7 @@ const FRACTION: (RangeInclusive<f64>, &str) = (0.0..=1.0, "within 0–1");
 const CONSTANT: Value = Value::Known(0.0);
 
 /// A neutron of flight time `u` over the flight path `flight_path_m` (m)
-/// arrives at `t0_us + u` (µs) plus a delay drawn from `pulse`.
+/// arrives at `t0_us + u` (µs) plus a delay distributed as `pulse`.
 /// [`fit_counts`](crate::counts_fit::fit_counts) fits `t0_us`,
 /// `flight_path_m` and the pulse's numbers unless they are known;
 /// [`fit_open_beam`] uses their starting values.
@@ -86,7 +86,7 @@ impl Calibration {
 
 /// The Ikeda–Carpenter pulse with `α = α₀·E^p_α + α₁` and `β = β₀·E^p_β + β₁`
 /// in 1/µs, `E` in eV, a storage fraction `R` over `energy_span_ev`, or linear in
-/// `√E` from `R` at its low end to `R_high` at its high end, the proton
+/// `√E` between `R` at its low end and `R_high` at its high end, the proton
 /// pulse's triangle of FWHM `h` in µs, given by `h²`, in which the counts are
 /// smooth down to `h = 0`, and an optional detector tail.  `α` and `β` must be
 /// at least 1e-9 µs⁻¹ across the span, `β` even where the storage fraction is
@@ -105,7 +105,7 @@ pub struct Pulse {
     /// `h²` in µs², 0 or more.
     pub fwhm_squared_us2: Value,
     /// `R_high`, within 0–1: the storage fraction at the high end of
-    /// `energy_span_ev`, linear in `√E` from `R`.  `None` holds it at `R`.
+    /// `energy_span_ev`, linear in `√E` starting at `R`.  `None` holds it at `R`.
     pub r_high: Option<Value>,
     /// `[f, τ_D]`: the detector records a fraction `f` (0–1) of the counts
     /// late by an exponential delay of mean `τ_D` µs (from 1e-9 to 1e9),
@@ -172,7 +172,7 @@ impl Pulse {
 }
 
 /// The laws of pulse numbers `numbers`, the storage fraction linear in `√E`
-/// from `R` to `R_high` over `storage_span`, or `R` without it.
+/// between `R` and `R_high` over `storage_span`, or `R` without it.
 pub(crate) fn laws(numbers: &[f64], storage_span: Option<(f64, f64)>) -> IkedaCarpenterParams {
     IkedaCarpenterParams {
         alpha: EnergyLaw::PowerE {
@@ -777,7 +777,7 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
     let mut coarse = model_on(&grid)?;
     let mut halvings = 0;
     loop {
-        let finer = Arc::new(grid.halved()?);
+        let finer = grid.halved_shared()?;
         let fine = model_on(&finer)?;
         let result = start.fit(&fine, &weighted, priors, &PoissonConfig::default())?;
         let parameters = &start.parameters;
@@ -927,6 +927,37 @@ pub(crate) fn combined(basis: &[[(usize, f64); 5]], coefficients: &[f64]) -> Vec
         .collect()
 }
 
+/// The Jacobian columns of the beam's `coefficients`, from one pass over the
+/// grid's points.
+///
+/// For each of `values`, one set of bins per coefficient `c`: the counts
+/// `rows` predict for `values · ∂ ln φ/∂c`.
+pub(crate) fn beam_columns(
+    rows: &Rows,
+    basis: &[[(usize, f64); 5]],
+    coefficients: usize,
+    values: &[&[f64]],
+) -> Vec<Vec<Vec<f64>>> {
+    let mut columns = vec![vec![vec![0.0; rows.bins()]; coefficients]; values.len()];
+    for (point, pairs) in basis.iter().enumerate() {
+        for (at, &(index, _)) in pairs.iter().enumerate() {
+            if pairs[..at].iter().any(|&(earlier, _)| earlier == index) {
+                continue;
+            }
+            let slope: f64 = pairs
+                .iter()
+                .filter(|&&(i, _)| i == index)
+                .map(|&(_, w)| w)
+                .sum();
+            for (run, values) in values.iter().enumerate() {
+                rows.add_point(point, slope * values[point], &mut columns[run][index]);
+            }
+        }
+    }
+    columns
+}
+
+#[cfg(test)]
 pub(crate) fn weights_of(basis: &[[(usize, f64); 5]], index: usize) -> Vec<f64> {
     basis
         .iter()
@@ -985,10 +1016,6 @@ impl OpenBeamModel {
         }
     }
 
-    pub(crate) fn log_slope(&self, index: usize) -> Vec<f64> {
-        weights_of(&self.basis, index)
-    }
-
     pub(crate) fn counts(&self, values: &[f64]) -> Result<Vec<f64>, FittingError> {
         self.grid
             .predict(values)
@@ -1012,15 +1039,16 @@ impl FitModel for OpenBeamModel {
         y_current: &[f64],
     ) -> Option<FlatMatrix> {
         let beam = self.beam(params);
+        let [columns] = <[_; 1]>::try_from(beam_columns(
+            self.grid.rows(),
+            &self.basis,
+            params.len(),
+            &[&beam],
+        ))
+        .ok()?;
         let mut jacobian = FlatMatrix::zeros(y_current.len(), free_param_indices.len());
         for (col, &index) in free_param_indices.iter().enumerate() {
-            let values: Vec<f64> = self
-                .log_slope(index)
-                .iter()
-                .zip(&beam)
-                .map(|(slope, phi)| slope * phi)
-                .collect();
-            for (row, value) in self.counts(&values).ok()?.into_iter().enumerate() {
+            for (row, &value) in columns[index].iter().enumerate() {
                 *jacobian.get_mut(row, col) = value;
             }
         }
@@ -1505,6 +1533,88 @@ pub(crate) mod tests {
             .unwrap_err();
             assert!(error.to_string().contains("endpoint error"));
             assert_eq!(parameters.all_values(), before);
+        }
+    }
+
+    #[test]
+    fn the_beam_s_jacobian_is_each_coefficient_s_predicted_slope_to_the_bit() {
+        let grid = grid(Some(0.35));
+        let (u_lo, u_hi) = grid.range_us();
+        let wide = BeamSpline::constant(u_lo.max(1.0), u_hi, 3.0e4)
+            .refined()
+            .refined()
+            .refined();
+        let coefficients: Vec<f64> = wide
+            .coefficients()
+            .iter()
+            .enumerate()
+            .map(|(i, c)| c + 0.3 * (1.7 * i as f64).sin())
+            .collect();
+        let beam = wide.with_coefficients(&coefficients);
+        let model = OpenBeamModel::new(&grid, &beam, &[]);
+        let free: Vec<usize> = (0..coefficients.len()).collect();
+        let bins = grid.time_edges_us().len() - 1;
+        let jacobian = model
+            .analytical_jacobian(&coefficients, &free, &vec![0.0; bins])
+            .expect("a Jacobian");
+        let phi = model.beam(&coefficients);
+        let twice = model
+            .analytical_jacobian(&coefficients, &[2, 2], &vec![0.0; bins])
+            .expect("a Jacobian");
+        for row in 0..bins {
+            assert_eq!(twice.get(row, 0).to_bits(), jacobian.get(row, 2).to_bits());
+            assert_eq!(twice.get(row, 1).to_bits(), jacobian.get(row, 2).to_bits());
+        }
+        let halved: Vec<f64> = phi.iter().map(|phi| 0.5 * phi).collect();
+        let both = beam_columns(
+            grid.rows(),
+            &model.basis,
+            coefficients.len(),
+            &[&phi, &halved],
+        );
+        for &index in &free {
+            let slope = weights_of(&model.basis, index);
+            for (run, values) in [&phi, &halved].into_iter().enumerate() {
+                let values: Vec<f64> = slope.iter().zip(values).map(|(s, v)| s * v).collect();
+                assert_eq!(both[run][index], grid.predict(&values).expect("predicted"));
+            }
+        }
+        for &index in &free {
+            let values: Vec<f64> = weights_of(&model.basis, index)
+                .iter()
+                .zip(&phi)
+                .map(|(slope, phi)| slope * phi)
+                .collect();
+            let column = grid.predict(&values).expect("predicted");
+            for (row, value) in column.iter().enumerate() {
+                assert_eq!(jacobian.get(row, index).to_bits(), value.to_bits());
+            }
+        }
+    }
+
+    #[test]
+    fn beams_fitted_on_one_grid_share_its_halved_grids() {
+        let grid = grid(None);
+        let (u_lo, u_hi) = grid.range_us();
+        let start = BeamSpline::constant(u_lo.max(1.0), u_hi, 2.0e3);
+        let bins = grid.time_edges_us().len() - 1;
+        let unit = OpenBeamModel::new(&grid, &start, &[]);
+        let counts: Vec<f64> = (unit.evaluate(start.coefficients()).expect("counts"))
+            .iter()
+            .map(|c| c.round())
+            .collect();
+        let observed: Vec<CountObservation> = counts
+            .iter()
+            .map(|&count| CountObservation::poisson(count).expect("a count"))
+            .collect();
+        let (live, known) = (vec![1.0; bins], vec![0.0; bins]);
+        for start in [start.clone(), start.refined()] {
+            let rung = fit_beam(&grid, &start, &observed, &live, &known, None).expect("a fit");
+            let mut shared = Arc::clone(&grid);
+            for _ in 0..rung.fit.halvings {
+                shared = shared.halved_shared().expect("halved");
+            }
+            assert!(Arc::ptr_eq(&shared, &rung.fit.fine));
         }
     }
 }

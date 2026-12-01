@@ -39,8 +39,8 @@ use crate::beam::BeamSpline;
 use crate::error::PipelineError;
 use crate::open_beam::{
     Acquisition, BOUND, COUNTS_TO_MEASURE_NOISE, Calibration, GridStart, OpenBeamStart,
-    PULSE_NUMBERS, Pulse, Recorded, combined, counted, fit_on_halved_grids, laws,
-    open_beam_with_intervals, overdispersion, validate_counts, validate_live, weights_of,
+    PULSE_NUMBERS, Pulse, Recorded, beam_columns, combined, counted, fit_on_halved_grids, laws,
+    open_beam_with_intervals, overdispersion, validate_counts, validate_live,
 };
 
 /// A count in a bin predicted fewer counts than this has a chance below it
@@ -65,7 +65,7 @@ const SECOND_START_K: f64 = TEMPERATURE_BOUNDS_K.1 / 2.0;
 const REJECTING_SDS: f64 = 3.0;
 
 /// A quantity the fit holds at a known value, fits from a starting value
-/// over the quantity's range, fits from `start` within `lower..=upper` inside
+/// over the quantity's range, fits starting at `start` within `lower..=upper` inside
 /// that range, or fits over the range from a `value` measured elsewhere with
 /// standard deviation `sd`, a Gaussian prior on it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -512,8 +512,8 @@ pub struct CountsFit {
     /// cover the fitted `t0`, flight path and pulse, and the bins left out at
     /// those are the ones the fit left out.
     pub converged: bool,
-    /// The rule that ended the fit unconverged, with the quantities the fitter
-    /// was still moving, the decrease still predicted and the impossible or
+    /// The rule that ended the fit unconverged, with the quantities the
+    /// fitter was still moving, the decrease still predicted and the impossible or
     /// refused trial steps at its step limit or with no step; `None` when it converged.
     pub unconverged: Option<String>,
     /// For each measured quantity, in the covariance's order, its value
@@ -546,7 +546,7 @@ pub struct CountsFit {
     pub points: usize,
     /// How many times the grid of
     /// [`FlightTimeGrid::new`](nereids_physics::flight_time_grid::FlightTimeGrid::new)
-    /// was halved to reach it; that grid is built at the starting `t0`,
+    /// is halved to reach it; that grid is built at the starting `t0`,
     /// flight path and pulse, or at fitted ones when the fit rebuilt it.
     pub halvings: usize,
 }
@@ -1767,7 +1767,77 @@ impl Furnace {
     }
 }
 
-/// The fit of `measurement` from `beam_starts`, with the spread's shares
+/// The narrowest Doppler full width at half maximum, in µs of flight time on
+/// `grid`'s flight path.
+///
+/// Taken among the regions' resonances in the span at the temperatures in
+/// `params` and the filter's resonances on the grid.
+fn narrowest_width_us(
+    lines: &[Lines<'_>],
+    layout: &Layout,
+    filter: Option<&Filter>,
+    grid: &FlightTimeGrid,
+    resonances_in_span: &[Vec<Vec<f64>>],
+    params: &[f64],
+) -> Result<f64, PipelineError> {
+    let half_maximum = 2.0 * std::f64::consts::LN_2.sqrt();
+    let clock = TOF_FACTOR * grid.flight_path_m();
+    let mut narrowest = f64::INFINITY;
+    for (lines, energies) in lines.iter().zip(resonances_in_span) {
+        let temperature_k = params[layout.regions[lines.region]
+            .temperature
+            .expect("a material has a temperature")];
+        for ((isotope, _), energies) in lines.isotopes.iter().zip(energies) {
+            let effective_k = lines
+                .lattice
+                .map_or(temperature_k, |s| s.effective_temperature_k(temperature_k));
+            let doppler = DopplerParams::new(effective_k, isotope.awr)
+                .map_err(|e| PipelineError::InvalidParameter(e.to_string()))?;
+            for &energy in energies {
+                let width_ev = half_maximum * doppler.doppler_width(energy);
+                narrowest = narrowest.min(clock / energy.sqrt() * width_ev / (2.0 * energy));
+            }
+        }
+    }
+    if let Some(filter) = filter {
+        let energies = grid.energies_ev();
+        let span_ev = energies[energies.len() - 1]..=energies[0];
+        for (isotope, _) in &filter.isotopes {
+            let doppler = DopplerParams::new(filter.temperature_k, isotope.awr)
+                .map_err(|e| PipelineError::InvalidParameter(e.to_string()))?;
+            for energy in resonance_center_energies(&[isotope]) {
+                if span_ev.contains(&energy) {
+                    let width_ev = half_maximum * doppler.doppler_width(energy);
+                    narrowest = narrowest.min(clock / energy.sqrt() * width_ev / (2.0 * energy));
+                }
+            }
+        }
+    }
+    Ok(narrowest)
+}
+
+/// `grid` halved until its step is at most half [`narrowest_width_us`], and
+/// the number of halvings.
+fn rule_grid(
+    lines: &[Lines<'_>],
+    layout: &Layout,
+    filter: Option<&Filter>,
+    grid: &FlightTimeGrid,
+    resonances_in_span: &[Vec<Vec<f64>>],
+    params: &[f64],
+) -> Result<(Arc<FlightTimeGrid>, usize), PipelineError> {
+    let rule_us =
+        0.5 * narrowest_width_us(lines, layout, filter, grid, resonances_in_span, params)?;
+    let mut first: Option<Arc<FlightTimeGrid>> = None;
+    let mut halvings = 0;
+    while first.as_deref().unwrap_or(grid).step_us() > rule_us {
+        first = Some(first.as_deref().unwrap_or(grid).halved_shared()?);
+        halvings += 1;
+    }
+    Ok((first.unwrap_or_else(|| Arc::new(grid.clone())), halvings))
+}
+
+/// The fit of `measurement` starting at `beam_starts`, with the spread's shares
 /// `mixing` from [`spread_shares`].
 pub(crate) fn fit_counts_answer(
     measurement: &Measurement,
@@ -1997,58 +2067,19 @@ pub(crate) fn fit_counts_answer(
         .map(|&(offset, mean, sd)| Prior::measured(layout.quantities + offset, mean, sd))
         .chain(pulse_prior.clone())
         .collect();
-    let half_maximum = 2.0 * std::f64::consts::LN_2.sqrt();
     let narrowest_us = |grid: &FlightTimeGrid,
                         resonances_in_span: &[Vec<Vec<f64>>],
                         params: &[f64]|
      -> Result<f64, PipelineError> {
-        let clock = TOF_FACTOR * grid.flight_path_m();
-        let mut narrowest = f64::INFINITY;
-        for (lines, energies) in lines.iter().zip(resonances_in_span) {
-            let temperature_k = params[layout.regions[lines.region]
-                .temperature
-                .expect("a material has a temperature")];
-            for ((isotope, _), energies) in lines.isotopes.iter().zip(energies) {
-                let effective_k = lines
-                    .lattice
-                    .map_or(temperature_k, |s| s.effective_temperature_k(temperature_k));
-                let doppler = DopplerParams::new(effective_k, isotope.awr)
-                    .map_err(|e| PipelineError::InvalidParameter(e.to_string()))?;
-                for &energy in energies {
-                    let width_ev = half_maximum * doppler.doppler_width(energy);
-                    narrowest = narrowest.min(clock / energy.sqrt() * width_ev / (2.0 * energy));
-                }
-            }
-        }
-        if let Some(filter) = &measurement.filter {
-            let energies = grid.energies_ev();
-            let span_ev = energies[energies.len() - 1]..=energies[0];
-            for (isotope, _) in &filter.isotopes {
-                let doppler = DopplerParams::new(filter.temperature_k, isotope.awr)
-                    .map_err(|e| PipelineError::InvalidParameter(e.to_string()))?;
-                for energy in resonance_center_energies(&[isotope]) {
-                    if span_ev.contains(&energy) {
-                        let width_ev = half_maximum * doppler.doppler_width(energy);
-                        narrowest =
-                            narrowest.min(clock / energy.sqrt() * width_ev / (2.0 * energy));
-                    }
-                }
-            }
-        }
-        Ok(narrowest)
+        let filter = measurement.filter.as_ref();
+        narrowest_width_us(&lines, &layout, filter, grid, resonances_in_span, params)
     };
     let first_grid = |grid: &FlightTimeGrid,
                       resonances_in_span: &[Vec<Vec<f64>>],
                       params: &[f64]|
      -> Result<(Arc<FlightTimeGrid>, usize), PipelineError> {
-        let rule_us = 0.5 * narrowest_us(grid, resonances_in_span, params)?;
-        let mut first = grid.clone();
-        let mut halvings = 0;
-        while first.step_us() > rule_us {
-            first = first.halved()?;
-            halvings += 1;
-        }
-        Ok((Arc::new(first), halvings))
+        let filter = measurement.filter.as_ref();
+        rule_grid(&lines, &layout, filter, grid, resonances_in_span, params)
     };
     let covering = |grid: &FlightTimeGrid, params: &[f64]| -> Result<bool, PipelineError> {
         let pulse = laws(&params[layout.pulse..], layout.storage_span);
@@ -4233,17 +4264,25 @@ impl RegionsModel {
             values.iter().map(|v| factor * v).collect()
         };
         let mut jacobian = FlatMatrix::zeros(y_current.len(), free_param_indices.len());
+        let mut beam_slopes: Vec<Option<Vec<Vec<Vec<f64>>>>> = vec![None; regions];
         for (col, &index) in free_param_indices.iter().enumerate() {
             let blocks: Vec<(usize, Vec<f64>)> = match layout.roles[index] {
                 Role::Beam {
                     region,
                     coefficient,
                 } => {
-                    let slope = weights_of(&clocks.basis[region], coefficient);
                     let Beams { open, sample, .. } = &beams[region];
+                    let both = beam_slopes[region].get_or_insert_with(|| {
+                        beam_columns(
+                            &clocks.of(region).rows,
+                            &clocks.basis[region],
+                            layout.regions[region].beam.len(),
+                            &[open, sample],
+                        )
+                    });
                     vec![
-                        (open_rows(region), counts(region, &times(open, &slope))?),
-                        (sample_rows(region), counts(region, &times(sample, &slope))?),
+                        (open_rows(region), both[0][coefficient].clone()),
+                        (sample_rows(region), both[1][coefficient].clone()),
                     ]
                 }
                 Role::Density { region, isotope } => {
@@ -5963,7 +6002,7 @@ mod counts_check {
         let mut counts = evaluate(&grid);
         let mut open_eps = f64::NAN;
         let mut previous = Arc::clone(&grid);
-        // At the point cap NEREIDS's own error is held to the full mark instead of a tenth.
+        // At the point cap NEREIDS's own error is held to the full mark, not a tenth.
         let mut share = 0.1;
         for halving in 1..=6 {
             eprintln!("check 2: build halving {halving} from {:?}", grid.rows());
@@ -6067,7 +6106,7 @@ mod counts_check {
         let (y_coarse_all, jac_coarse) = solve(&previous);
         assert_eq!(y_all.len(), 2 * TEMPERATURES.len() * bins);
         for (t, &(kelvin, cols, limit)) in TEMPERATURES.iter().enumerate() {
-            // This temperature's region: open rows from `base`, sample rows after them.
+            // This temperature's region: open rows start at `base`, sample rows follow them.
             let base = 2 * t * bins;
             let y = &y_all[base..base + 2 * bins];
             let y_coarse = &y_coarse_all[base..base + 2 * bins];
@@ -6299,7 +6338,7 @@ fn background_change_spread(
 fn fit_background_change_resolves_observed_first_hit_likelihood() {
     use nereids_fitting::likelihood::CountObservation as O;
     let o = O::first_hit(99_999_999.0, 100_000_000, 100_000_000).unwrap();
-    // The sample run is deliberately unrelated; settling uses open counts.
+    // The sample run is unrelated; settling uses open counts.
     let rows = [vec![o], vec![O::poisson(0.0).unwrap()]];
     let arrivals = [vec![28e8], vec![0.0]];
     let forward = background_change_spread(&arrivals, &rows, None, 1.0, &[0.0], &[1e8]);

@@ -11,7 +11,8 @@
 //! of flight time `u_j` at the grid's own `t0` and `L`, then arrives at
 //! `t0' + (L'/L)·u_j` and stands for `(L'/L)` times the step.
 
-use std::{fmt, sync::Arc};
+use std::fmt;
+use std::sync::{Arc, OnceLock};
 
 use rayon::prelude::*;
 
@@ -101,6 +102,8 @@ pub struct Rows {
 
 struct RowData {
     points: usize,
+    // The first point of each block.
+    starts: Vec<usize>,
     blocks: Vec<RowBlock>,
 }
 
@@ -142,12 +145,38 @@ impl RowBlock {
             values,
         }
     }
+
+    /// Each row of `kept`, followed by its row of `between` while those last.
+    fn interleaved<'a>(
+        kept: impl Iterator<Item = (&'a [usize], &'a [f64])>,
+        between: &[Vec<(usize, f64)>],
+    ) -> Self {
+        let mut row_offsets = vec![0];
+        let mut columns = Vec::new();
+        let mut values = Vec::new();
+        for (m, (kept_columns, kept_values)) in kept.enumerate() {
+            columns.extend_from_slice(kept_columns);
+            values.extend_from_slice(kept_values);
+            row_offsets.push(values.len());
+            if let Some(odd) = between.get(m) {
+                columns.extend(odd.iter().map(|&(k, _)| k));
+                values.extend(odd.iter().map(|&(_, v)| v));
+                row_offsets.push(values.len());
+            }
+        }
+        Self {
+            row_offsets,
+            columns,
+            values,
+        }
+    }
 }
 
 impl fmt::Debug for Rows {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // Retained buffer capacities, not allocator overhead or process RSS.
         let bytes = self.data.blocks.capacity() * std::mem::size_of::<RowBlock>()
+            + self.data.starts.capacity() * std::mem::size_of::<usize>()
             + self
                 .data
                 .blocks
@@ -181,12 +210,55 @@ impl Rows {
     }
 
     fn from_blocks(step_us: f64, bins: usize, blocks: Vec<RowBlock>) -> Self {
-        let points = blocks.iter().map(|b| b.row_offsets.len() - 1).sum();
+        let mut points = 0;
+        let mut starts = Vec::with_capacity(blocks.len());
+        for block in &blocks {
+            starts.push(points);
+            points += block.row_offsets.len() - 1;
+        }
         Self {
             step_us,
             bins,
-            data: Arc::new(RowData { points, blocks }),
+            data: Arc::new(RowData {
+                points,
+                starts,
+                blocks,
+            }),
         }
+    }
+
+    /// Each point's bins and values, in point order.
+    fn point_rows(&self) -> impl Iterator<Item = (&[usize], &[f64])> {
+        self.data.blocks.iter().flat_map(|b| {
+            b.row_offsets
+                .windows(2)
+                .map(move |row| (&b.columns[row[0]..row[1]], &b.values[row[0]..row[1]]))
+        })
+    }
+
+    /// Adds `step · value · R_k(point)` to `counts[k]` for each bin `k` that
+    /// grid point `point` reaches: that point's term of [`Self::predict`].
+    ///
+    /// # Panics
+    /// If `point` is not a grid point, or `counts` does not reach a bin of
+    /// that point's row.
+    pub fn add_point(&self, point: usize, value: f64, counts: &mut [f64]) {
+        let at = self.data.starts.partition_point(|&start| start <= point) - 1;
+        let block = &self.data.blocks[at];
+        let row = point - self.data.starts[at];
+        let (start, end) = (block.row_offsets[row], block.row_offsets[row + 1]);
+        for (&k, &p) in block.columns[start..end]
+            .iter()
+            .zip(&block.values[start..end])
+        {
+            counts[k] += self.step_us * value * p;
+        }
+    }
+
+    /// Number of bins.
+    #[must_use]
+    pub fn bins(&self) -> usize {
+        self.bins
     }
 
     /// `step · Σ_j v_j R_k(j)` for each bin `k`, with `values[j]` the value
@@ -225,6 +297,8 @@ pub struct FlightTimeGrid {
     step_us: f64,
     flight_times_us: Vec<f64>,
     rows: Rows,
+    // Shared by clones, which are the same grid.
+    halved: Arc<OnceLock<Arc<FlightTimeGrid>>>,
 }
 
 impl FlightTimeGrid {
@@ -248,7 +322,7 @@ impl FlightTimeGrid {
         Self::spanning(time_edges_us, (t0_us, t0_us), flight_path_m, pulse)
     }
 
-    /// The grid of [`Self::new`] for every timing offset from `t0_us` to
+    /// The grid of [`Self::new`] for every timing offset between `t0_us` and
     /// `last_t0_us`: its flight times are those whose neutrons can reach the
     /// bins at either, and [`Self::rows`] are at `t0_us`.
     ///
@@ -396,6 +470,7 @@ impl FlightTimeGrid {
             step_us,
             flight_times_us,
             rows: Rows::new(step_us, 0, std::iter::empty()),
+            halved: Arc::default(),
         };
         grid.rows = grid.rows_at(t0_us, flight_path_m, pulse.params())?;
         Ok(grid)
@@ -406,13 +481,101 @@ impl FlightTimeGrid {
     /// # Errors
     /// As [`Self::new`], when the halved grid exceeds [`MAX_POINTS`].
     pub fn halved(&self) -> Result<Self, FlightTimeGridError> {
-        Self::build(
-            &self.time_edges_us,
-            (self.t0_us, self.flight_path_m),
-            &self.pulse,
-            self.range_us,
-            2 * (self.flight_times_us.len() - 1),
-        )
+        let params = self.pulse.params();
+        self.halved_with(self.block_points::<1>(), |energy, arrival| {
+            params.bin_probabilities_at(energy, arrival, &self.time_edges_us)
+        })
+    }
+
+    /// [`Self::halved`], kept and shared by this grid and its clones.
+    ///
+    /// Callers that find none kept at the same moment each build one; all
+    /// return the one that is kept.
+    ///
+    /// # Errors
+    /// As [`Self::halved`].
+    pub fn halved_shared(&self) -> Result<Arc<Self>, FlightTimeGridError> {
+        self.halved_shared_with(|| self.halved())
+    }
+
+    fn halved_shared_with(
+        &self,
+        build: impl FnOnce() -> Result<Self, FlightTimeGridError>,
+    ) -> Result<Arc<Self>, FlightTimeGridError> {
+        if let Some(halved) = self.halved.get() {
+            return Ok(Arc::clone(halved));
+        }
+        // Built before the cell is taken: a pool thread waiting on its build
+        // can run another caller's job, which would wait on that same cell.
+        let built = Arc::new(build()?);
+        Ok(Arc::clone(self.halved.get_or_init(|| built)))
+    }
+
+    /// The halved grid, with `row(energy, arrival)` evaluated only between
+    /// this grid's points.
+    ///
+    /// This grid's own rows are kept; a block holds about `block_points` points.
+    fn halved_with(
+        &self,
+        block_points: usize,
+        row: impl Fn(f64, f64) -> Result<Vec<f64>, ResolutionParseError> + Sync,
+    ) -> Result<Self, FlightTimeGridError> {
+        let (u_lo, u_hi) = self.range_us;
+        let intervals = 2 * (self.flight_times_us.len() - 1);
+        let step_us = (u_hi - u_lo) / intervals as f64;
+        if intervals >= MAX_POINTS {
+            return Err(FlightTimeGridError::TooManyPoints { step_us });
+        }
+        // A step that does not halve exactly moves the points, so no row is kept.
+        if 2.0 * step_us != self.step_us || 2.0 * step_us != self.rows.step_us {
+            return Self::build(
+                &self.time_edges_us,
+                (self.t0_us, self.flight_path_m),
+                &self.pulse,
+                self.range_us,
+                intervals,
+            );
+        }
+        let flight_times_us: Vec<f64> =
+            (0..=intervals).map(|j| u_lo + step_us * j as f64).collect();
+        let clock = TOF_FACTOR * self.flight_path_m;
+        let between_us: Vec<f64> = flight_times_us.iter().skip(1).step_by(2).copied().collect();
+        let kept_points = self.flight_times_us.len();
+        let kept_per_block = (block_points / 2).max(1);
+        let mut kept = self.rows.point_rows();
+        let mut blocks = Vec::with_capacity(kept_points.div_ceil(kept_per_block));
+        for first in (0..kept_points).step_by(kept_per_block) {
+            let last = (first + kept_per_block).min(kept_points);
+            let between: Vec<Vec<(usize, f64)>> = between_us
+                [first.min(between_us.len())..last.min(between_us.len())]
+                .par_iter()
+                .map(|&u| {
+                    let energy = (clock / u).powi(2);
+                    let values = row(energy, self.t0_us + clock / energy.sqrt())?;
+                    Ok(values
+                        .into_iter()
+                        .enumerate()
+                        .filter(|&(_, v)| v != 0.0)
+                        .collect())
+                })
+                .collect::<Result<_, ResolutionParseError>>()?;
+            blocks.push(RowBlock::interleaved(
+                kept.by_ref().take(last - first),
+                &between,
+            ));
+        }
+        drop(kept);
+        Ok(Self {
+            time_edges_us: self.time_edges_us.clone(),
+            t0_us: self.t0_us,
+            flight_path_m: self.flight_path_m,
+            pulse: self.pulse.clone(),
+            range_us: self.range_us,
+            step_us,
+            flight_times_us,
+            rows: Rows::from_blocks(step_us, self.rows.bins, blocks),
+            halved: Arc::default(),
+        })
     }
 
     /// The probability that each grid point's neutrons are counted in each
@@ -1018,5 +1181,194 @@ mod storage_tests {
             rows.predict(&[3.0, 2.0, 1.0]).unwrap(),
             cloned.predict(&[3.0, 2.0, 1.0]).unwrap()
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+    use crate::ikeda_carpenter::{IkedaCarpenter, SynthesisGrid};
+
+    fn grid() -> FlightTimeGrid {
+        let pulse = IkedaCarpenter::new(
+            IkedaCarpenterParams {
+                alpha: EnergyLaw::SqrtE { a0: 0.35, a1: 0.05 },
+                beta: EnergyLaw::Const(0.25),
+                r: EnergyLaw::Const(0.15),
+                burst_sigma_us: None,
+                channel_fwhm_us: Some(0.35),
+                detector_tail: None,
+            },
+            25.0,
+            &SynthesisGrid {
+                e_min_ev: 1.0,
+                e_max_ev: 200.0,
+                n_energies: 32,
+                n_tau: 256,
+            },
+        )
+        .expect("a pulse");
+        let edges: Vec<f64> = (350..=470).map(f64::from).collect();
+        FlightTimeGrid::new(&edges, 3.0, 25.0, &pulse.detector_pulse()).expect("a grid")
+    }
+
+    fn built(grid: &FlightTimeGrid, intervals: usize) -> FlightTimeGrid {
+        FlightTimeGrid::build(
+            &grid.time_edges_us,
+            (grid.t0_us, grid.flight_path_m),
+            &grid.pulse,
+            grid.range_us,
+            intervals,
+        )
+        .expect("built")
+    }
+
+    fn entries(rows: &Rows) -> Vec<Vec<(usize, u64)>> {
+        rows.point_rows()
+            .map(|(columns, values)| {
+                columns
+                    .iter()
+                    .zip(values)
+                    .map(|(&k, v)| (k, v.to_bits()))
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn assert_same(halved: &FlightTimeGrid, built: &FlightTimeGrid) {
+        assert_eq!(halved.step_us.to_bits(), built.step_us.to_bits());
+        assert_eq!(halved.flight_times_us, built.flight_times_us);
+        assert_eq!(halved.rows.step_us.to_bits(), built.rows.step_us.to_bits());
+        assert_eq!(halved.rows.data.points, built.rows.data.points);
+        assert_eq!(entries(&halved.rows), entries(&built.rows));
+    }
+
+    #[test]
+    fn a_halved_grid_is_the_grid_built_at_half_the_step() {
+        let grid = grid();
+        let intervals = grid.flight_times_us.len() - 1;
+        for parent in [grid.clone(), built(&grid, intervals + 1)] {
+            let intervals = parent.flight_times_us.len() - 1;
+            let whole = built(&parent, 2 * intervals);
+            assert_same(&parent.halved().expect("halved"), &whole);
+            let params = parent.pulse.params();
+            for block_points in [1, 2, 7, 64] {
+                let halved = parent
+                    .halved_with(block_points, |energy, arrival| {
+                        params.bin_probabilities_at(energy, arrival, &parent.time_edges_us)
+                    })
+                    .expect("halved");
+                assert!(halved.rows.data.blocks.len() > 1);
+                assert_same(&halved, &whole);
+                let values: Vec<f64> = (0..halved.flight_times_us.len())
+                    .map(|j| 1.0 + (j as f64).sin())
+                    .collect();
+                let predicted = whole.predict(&values).expect("predicted");
+                assert_eq!(halved.predict(&values).expect("predicted"), predicted);
+                let mut counts = vec![0.0; halved.rows.bins()];
+                for (point, &value) in values.iter().enumerate() {
+                    halved.rows.add_point(point, value, &mut counts);
+                }
+                assert_eq!(counts, predicted);
+            }
+        }
+    }
+
+    #[test]
+    fn a_step_that_does_not_halve_exactly_is_built_anew() {
+        let mut grid = grid();
+        let intervals = grid.flight_times_us.len() - 1;
+        grid.step_us = grid.step_us.next_up();
+        assert_same(
+            &grid.halved().expect("halved"),
+            &built(&grid, 2 * intervals),
+        );
+        let kept = AtomicUsize::new(0);
+        let params = grid.pulse.params();
+        grid.halved_with(64, |energy, arrival| {
+            kept.fetch_add(1, Ordering::Relaxed);
+            params.bin_probabilities_at(energy, arrival, &grid.time_edges_us)
+        })
+        .expect("halved");
+        assert_eq!(kept.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn halving_evaluates_the_pulse_only_between_the_grid_s_points() {
+        let grid = grid();
+        let evaluated = AtomicUsize::new(0);
+        let params = grid.pulse.params();
+        grid.halved_with(grid.block_points::<1>(), |energy, arrival| {
+            evaluated.fetch_add(1, Ordering::Relaxed);
+            params.bin_probabilities_at(energy, arrival, &grid.time_edges_us)
+        })
+        .expect("halved");
+        assert_eq!(
+            evaluated.load(Ordering::Relaxed),
+            grid.flight_times_us.len() - 1
+        );
+    }
+
+    #[test]
+    fn a_grid_and_its_clones_share_one_halved_grid() {
+        let grid = grid();
+        let cold = grid.clone();
+        let first = grid.halved_shared().expect("halved");
+        for other in [&grid, &cold, &grid.clone()] {
+            assert!(Arc::ptr_eq(&first, &other.halved_shared().expect("halved")));
+        }
+        assert_eq!(
+            entries(&first.rows),
+            entries(&grid.halved().expect("halved").rows)
+        );
+        let racing: Vec<Arc<FlightTimeGrid>> = (0..8)
+            .into_par_iter()
+            .map(|_| first.halved_shared().expect("halved"))
+            .collect();
+        assert!(racing.iter().all(|grid| Arc::ptr_eq(grid, &racing[0])));
+    }
+
+    #[test]
+    fn a_build_that_asks_for_the_shared_halved_grid_gets_it() {
+        let grid = grid();
+        let (sent, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut inner = None;
+            let outer = grid.halved_shared_with(|| {
+                inner = Some(grid.halved_shared()?);
+                grid.halved()
+            });
+            sent.send((inner, outer.ok())).ok();
+        });
+        let (inner, outer) = received
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .expect("neither call waits on the other");
+        assert!(Arc::ptr_eq(
+            &inner.expect("the build's own call"),
+            &outer.expect("the outer call")
+        ));
+    }
+
+    #[test]
+    fn a_point_s_term_is_its_share_of_the_predicted_counts() {
+        let grid = grid();
+        let values: Vec<f64> = (0..grid.flight_times_us.len())
+            .map(|j| 1.0 + (j as f64).sin())
+            .collect();
+        let rows = &grid.rows;
+        let mut direct = vec![0.0; rows.bins()];
+        for ((columns, row_values), &value) in rows.point_rows().zip(&values) {
+            for (&k, &p) in columns.iter().zip(row_values) {
+                direct[k] += rows.step_us * value * p;
+            }
+        }
+        let mut counts = vec![0.0; rows.bins()];
+        for (point, &value) in values.iter().enumerate() {
+            rows.add_point(point, value, &mut counts);
+        }
+        assert_eq!(counts, direct);
+        assert_eq!(counts, grid.predict(&values).expect("predicted"));
     }
 }
