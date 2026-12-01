@@ -142,6 +142,21 @@ resolution levels were checked over all 11,799 bins of this window, with the
 full incident-energy support and pulse tails retained. The level differences
 are error estimates; they do not establish rigorous remainder bounds.
 
+The mandatory window also requires the manifest's `third_level_counts` record.
+It binds the three tables and exact selected row indices to the measured
+grid 0/1/2 and NXTRA 3/7/15 changes at both central temperatures. Each next
+change must fit its existing count-error component. Missing, mismatched, or
+failing evidence prevents qualification. This record supplements the
+temperature-stencil and derivative checks; it does not replace them.
+
+The mixed-build reference records binary input equality at the two same-grid
+central temperatures. The original and capacity-patched SAMMY theory, energy,
+and condition arrays agree bit for bit. Their deterministic count-operator
+change is therefore zero. The record binds both HDF5 files, datasets, inputs,
+executables, and reader. Rounded text equality alone is insufficient. These
+acceptance records attach retained measurements; the original table bytes and
+generator identities remain unchanged.
+
 The validation run reports 143 comparison records and 323 criteria: 307 pass
 and 16 remain unjudged. All open-count, temperature-slope and nuisance-derivative
 criteria pass. The unjudged criteria below exceed the model's required numerical

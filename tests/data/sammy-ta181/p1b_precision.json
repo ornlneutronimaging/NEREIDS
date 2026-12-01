@@ -5144,7 +5144,100 @@
         }
       }
     ],
-    "coarse_equivalence": "Central 300/1100 K reruns with patched binary and explicit IPQ have byte-identical LST spectra to original automatic-IPQ nominal cases; see .research/sammy-npv-crash/dense/",
+    "coarse_equivalence": {
+      "method": "bitwise_binary64_identity",
+      "byte_order": "little_endian",
+      "reader": {
+        "path": "/Users/chenzhang/github.com/ornlneutronimaging/NEREIDS/.research/sammy-build/source/.pixi/envs/default/bin/h5dump",
+        "sha256": "bd42272bff5240f05cad3c4d923dff74232a1b3ee4122f5dd53ffa563fe37f2e",
+        "version": "h5dump: Version 1.12.2"
+      },
+      "audit_sha256": "8e35ecd7413c55c9b47a924f5b9ba3c8af1e82684a761812952998815f40702d",
+      "cases": {
+        "300": {
+          "original": {
+            "case": ".research/reference-precision/sammy-runs/p1b_T300_g0_n3",
+            "files_sha256": {
+              "SAMMY.H5": "75dc4b96f2f76d4689478a4b686dfae2b59ae2b30dc9b994e0a0ea05fa5503ee",
+              "SAMMY.LST": "23ce3e3826d406d668d6d3160e00b3f745b9f9883c26a4e2a51cf3f347770367",
+              "case.inp": "27e55b0a1b2994a21e7392a387f8131a5e6b5619edfbc40544b0bb54c2abf16a",
+              "data.dat": "ea0bd9ff13536001d76dc51cd653bf8227c236d196194515cb7bd1d84112bb88",
+              "Ta-181-mf2.endf": "e601b8b2284ef37655b36c5a494ec8bceb62f07322257f4790c7d741169d2eb3"
+            },
+            "dataset_sha256": {
+              "/experimental_data_set_0/initial_calculation/theory": "878fd9ac3fed28f0277b8b18be3fa2872b1a6e1a6ec6e104dbea3bf9db875e83",
+              "/experimental_data_set_0/initial_calculation/experimental_data": "fde18d72225e06bd57ba4d4a0a1cea97ed1357689286efa4cc890137b96483bb",
+              "/experimental_data_set_0/initial_calculation/adjustable_objects/experimental_condition_double_data": "4d4abecfa9eacce4bcbcdc8197bc3a591547ec863792706d778a550ca77f3a58"
+            },
+            "energy_grid_sha256": "295455d945ce479f97ee500594966fd3c8f207e2d611cc2b3592293cbc7ae136",
+            "executable_sha256": "cd306aa7c31bf930020eacde53fa4878eddd02e6088d7e6ead29f2113329a964"
+          },
+          "patched": {
+            "case": ".research/sammy-npv-crash/dense/p1b_T300_g0_n3_ipq",
+            "files_sha256": {
+              "SAMMY.H5": "1cca4135cd1553c443497d42f869a0396091c29395f40942094f5cb4a7d161c5",
+              "SAMMY.LST": "23ce3e3826d406d668d6d3160e00b3f745b9f9883c26a4e2a51cf3f347770367",
+              "case.inp": "d890208dd85a06f454ff50916471db5e2f90b9cad6939f406d5ddfdbc16c4fab",
+              "data.dat": "ea0bd9ff13536001d76dc51cd653bf8227c236d196194515cb7bd1d84112bb88",
+              "Ta-181-mf2.endf": "e601b8b2284ef37655b36c5a494ec8bceb62f07322257f4790c7d741169d2eb3"
+            },
+            "dataset_sha256": {
+              "/experimental_data_set_0/initial_calculation/theory": "878fd9ac3fed28f0277b8b18be3fa2872b1a6e1a6ec6e104dbea3bf9db875e83",
+              "/experimental_data_set_0/initial_calculation/experimental_data": "fde18d72225e06bd57ba4d4a0a1cea97ed1357689286efa4cc890137b96483bb",
+              "/experimental_data_set_0/initial_calculation/adjustable_objects/experimental_condition_double_data": "4d4abecfa9eacce4bcbcdc8197bc3a591547ec863792706d778a550ca77f3a58"
+            },
+            "energy_grid_sha256": "295455d945ce479f97ee500594966fd3c8f207e2d611cc2b3592293cbc7ae136",
+            "executable_sha256": "d1294290de762ec398769a863130ff83821938b631d4b5b4464ecd4ba608d6c0"
+          },
+          "points": 336253,
+          "all_vectors_bitwise_equal": true,
+          "max_abs_transmission_difference_dimensionless": 0.0,
+          "count_difference_counts_per_bin": 0.0,
+          "count_difference_basis": "Exact identical binary64 transmission, energy and condition arrays; any identical deterministic count-operator inputs produce identical output. No fold was rerun."
+        },
+        "1100": {
+          "original": {
+            "case": ".research/reference-precision/sammy-runs/p1b_T1100_g0_n3",
+            "files_sha256": {
+              "SAMMY.H5": "ec8eaf7c28e288d7e0877885d4f3847788ae6e5bf648cc902367e5c0cc7b74de",
+              "SAMMY.LST": "d2f27b1babcc36039c590d2b61f06cc5dba63cc45b9cb538d2480a1d560652cd",
+              "case.inp": "a26483305ccfa1a9b8564f77ab9ce0bfc0766b3564cbcf8da97ff55a85542e3d",
+              "data.dat": "ea0bd9ff13536001d76dc51cd653bf8227c236d196194515cb7bd1d84112bb88",
+              "Ta-181-mf2.endf": "e601b8b2284ef37655b36c5a494ec8bceb62f07322257f4790c7d741169d2eb3"
+            },
+            "dataset_sha256": {
+              "/experimental_data_set_0/initial_calculation/theory": "3966840ce7e87a4c0b10abd683540440e515f697fa8779a8d9ad52da2be4de49",
+              "/experimental_data_set_0/initial_calculation/experimental_data": "fde18d72225e06bd57ba4d4a0a1cea97ed1357689286efa4cc890137b96483bb",
+              "/experimental_data_set_0/initial_calculation/adjustable_objects/experimental_condition_double_data": "23dca90f6dcc5730e924e8ecb4fef53fe5daae87015fe87b9d56078f97bac9d2"
+            },
+            "energy_grid_sha256": "295455d945ce479f97ee500594966fd3c8f207e2d611cc2b3592293cbc7ae136",
+            "executable_sha256": "cd306aa7c31bf930020eacde53fa4878eddd02e6088d7e6ead29f2113329a964"
+          },
+          "patched": {
+            "case": ".research/sammy-npv-crash/dense/p1b_T1100_g0_n3_ipq",
+            "files_sha256": {
+              "SAMMY.H5": "be35a5d51b89bae2521aa3ea9e2b2018d64fbe1d6595f5c80df6a7d1ec86f736",
+              "SAMMY.LST": "d2f27b1babcc36039c590d2b61f06cc5dba63cc45b9cb538d2480a1d560652cd",
+              "case.inp": "678fc34e3db01a6e6c476b08f5b716a5ead5bde847e5fbcf6f75583297076efe",
+              "data.dat": "ea0bd9ff13536001d76dc51cd653bf8227c236d196194515cb7bd1d84112bb88",
+              "Ta-181-mf2.endf": "e601b8b2284ef37655b36c5a494ec8bceb62f07322257f4790c7d741169d2eb3"
+            },
+            "dataset_sha256": {
+              "/experimental_data_set_0/initial_calculation/theory": "3966840ce7e87a4c0b10abd683540440e515f697fa8779a8d9ad52da2be4de49",
+              "/experimental_data_set_0/initial_calculation/experimental_data": "fde18d72225e06bd57ba4d4a0a1cea97ed1357689286efa4cc890137b96483bb",
+              "/experimental_data_set_0/initial_calculation/adjustable_objects/experimental_condition_double_data": "23dca90f6dcc5730e924e8ecb4fef53fe5daae87015fe87b9d56078f97bac9d2"
+            },
+            "energy_grid_sha256": "295455d945ce479f97ee500594966fd3c8f207e2d611cc2b3592293cbc7ae136",
+            "executable_sha256": "d1294290de762ec398769a863130ff83821938b631d4b5b4464ecd4ba608d6c0"
+          },
+          "points": 336253,
+          "all_vectors_bitwise_equal": true,
+          "max_abs_transmission_difference_dimensionless": 0.0,
+          "count_difference_counts_per_bin": 0.0,
+          "count_difference_basis": "Exact identical binary64 transmission, energy and condition arrays; any identical deterministic count-operator inputs produce identical output. No fold was rerun."
+        }
+      }
+    },
     "additional_refinement": "Separate third-level central-count checks are required before qualification"
   },
   "exact_count_reuse": {
@@ -7323,5 +7416,92 @@
     ],
     "staging_directory": ".research/reference-precision/refinement-budget/candidate-staging",
     "published_directory": ".research/reference-precision/refinement-budget/candidate"
+  },
+  "third_level_counts": {
+    "schema_version": 1,
+    "quantity": "sample_counts",
+    "units": "counts_per_bin",
+    "outputs_sha256": {
+      "p1b_counts.txt": "c5750c40c520e54b70e763c99c4c85400a3a8a2a4613016f34bb3719f893bded",
+      "p1b_counts_eps.txt": "e850bb2f023838317bbebd67a8dbca1740c99b710779ad07618d3e9c525c3e18",
+      "p1b_jacobian.txt": "893651d6e684510252d826e08c5e1a48be5e588bbda4d511201e2d3b7a19d717"
+    },
+    "window": {
+      "resonance_ev": 4.280412,
+      "energy_bounds_ev": [
+        0.5,
+        7.313616
+      ],
+      "closed": true,
+      "bin_count": 11799,
+      "bin_indices_sha256": "9bf0ea6bf3f529bf728983d630e39c74ea0be3f7f89e04327ece04eb5e635692"
+    },
+    "incident_support_ev": [
+      0.4,
+      1000.0
+    ],
+    "tail_lengths": 36.0,
+    "temperatures": {
+      "300": {
+        "grid": {
+          "levels": [
+            0,
+            1,
+            2
+          ],
+          "fixed_nxtra": 3,
+          "first_change": 4.567937139654532e-10,
+          "next_change": 5.4285465012071654e-11
+        },
+        "sammy": {
+          "levels": [
+            3,
+            7,
+            15
+          ],
+          "fixed_grid": 0,
+          "first_change": 8.895995051716454e-12,
+          "next_change": 4.632738637155853e-12
+        }
+      },
+      "1100": {
+        "grid": {
+          "levels": [
+            0,
+            1,
+            2
+          ],
+          "fixed_nxtra": 3,
+          "first_change": 4.567937139654532e-10,
+          "next_change": 5.206857167650014e-11
+        },
+        "sammy": {
+          "levels": [
+            3,
+            7,
+            15
+          ],
+          "fixed_grid": 0,
+          "first_change": 5.8548721426632255e-12,
+          "next_change": 3.055333763768431e-12
+        }
+      }
+    },
+    "evidence_sha256": {
+      ".research/reference-precision/refinement-budget/sample-third-level-check/summary.json": "46ff5fd358b2ef7afb0c5c6f70af86dd75e78ec0030b2e75c7793820f1b141f9",
+      ".research/reference-precision/refinement-budget/sample-third-level-check/T300.npz": "964ac3fbeae9efe7a9d3d7641df45ef2c22bb81d12e41efb32fd8bf904e2fd70",
+      ".research/reference-precision/refinement-budget/sample-third-level-check/T1100.npz": "becd704e8e0cdc934e51fe2b6effde139113ebdc3a8d2f7ef8dd0efc3d55299f",
+      ".research/reference-precision/refinement-budget/sample-third-level-check/scored-window.npz": "ae5886439967d8cf7c0cf7e455c8f47900ac72e4a9db9763da5e76551ff1f948",
+      ".research/reference-precision/refinement-budget/sample-stability-verification.json": "933e4248eb884aa99efa38da80662d5e057a369924e5d7622647cb11cc13bfa3",
+      ".research/reference-precision/refinement-budget/third-level-review-acceptance.json": "b2104be85fea7c3add26468c028f9fb47ed56d2a6c45df239004e1e2b32b6355",
+      ".research/reference-precision/refinement-budget/temperature-review-acceptance.json": "80b9e957d463e040c51080359414ad30b814426e3f704a9d00b1187f5220409c",
+      ".research/reference-precision/refinement-budget/temperature-stability-verification.json": "f5425236dc1e0f55475cef3426d92c51983371abc9fc5fb1f7154b4e7215da66",
+      ".research/reference-precision/refinement-budget/check2-review-acceptance.json": "4d61ac1a109d2656f2d7507caa2b1fd4735d4509f161e0ef59bb9fa2d4fbf211",
+      ".research/reference-precision/refinement-budget/check2-result/manifest.json": "815b549242fc07dbc2da178b77911261b8bf1830c4ec936c61851a01c46d757b",
+      ".research/reference-precision/refinement-budget/canonical-installation-review-acceptance.json": "63f1d4b5bab671a627ed5c33148cabf099c7400b329795ad5ca78710a959e0ba"
+    },
+    "method": "Measured third-level changes must fit the retained component estimates. These are empirical estimates, not rigorous remainder bounds.",
+    "audit_sha256": "8e35ecd7413c55c9b47a924f5b9ba3c8af1e82684a761812952998815f40702d",
+    "attachment_source_sha256": "43ceb2b8ea8a785ddd029ba016ad39d9d7a8c6082761bffd3db8af49f7f1588b"
   }
 }

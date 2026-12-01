@@ -5829,7 +5829,11 @@ mod counts_check {
                     .iter()
                     .map(|&i| reference[i][cols[3]] - reference[i][cols[1]])
                     .collect();
-                let qualification = Judgeable::new(&d, &half, e5, limit);
+                let accepted = *resonance != LINE_4_28_EV
+                    || precision
+                        .as_ref()
+                        .is_some_and(|p| p.qualifies_required_window(k));
+                let qualification = Judgeable::new(&d, &half, e5.filter(|_| accepted), limit);
                 let marks = qualification.marks();
                 if marks.contains(&false) {
                     let note = format!(
