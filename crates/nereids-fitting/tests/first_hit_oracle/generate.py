@@ -10,6 +10,9 @@ with localcontext() as ctx:
                     for mu in ('0.000000000001','0.01','69.31471805599453','100','5000','70000','100000')]
     specifications += [(100,20,10,'69.31471805599453'),(100,0,0,'100'),
                        (2**53,2**53,50,'50'),(100,100,0,'0')]
+    specifications += [(n,n,c,str(Decimal.from_float(float(Decimal(lam)*n))))
+                       for n in (100,2**53) for c in (n,n-1,n//2)
+                       for lam in ('700','708','709','745','745.1','746')]
     for n,r,c,text in specifications:
         mu=Decimal(text);N,R,C=map(Decimal,(n,r,c))
         lam=mu/N;q=(-lam).exp();p=1-q
@@ -18,8 +21,12 @@ with localcontext() as ctx:
         if R-C: dev += (R-C)*(((R-C)/R).ln()+lam)
         score=(R-C-C*q/p)/N if C else R/N
         information=R*q/(N*N*p) if R and p else (Decimal('Infinity') if R else Decimal(0))
+        root_information=information.sqrt()
+        residual=score/root_information if root_information and root_information.is_finite() else Decimal(0)
         cases.append({'triggers':n,'risk':r,'count':c,'arrivals':text,
-                      'half_deviance':format(dev,'.40g'),'score':format(score,'.40g'),'information':format(information,'.40g')})
+                      'half_deviance':format(dev,'.40g'),'score':format(score,'.40g'),'information':format(information,'.40g'),
+                      'variance':format(R*p*q,'.40g'), 'root_information':format(root_information,'.40g'),
+                      'residual':format(residual,'.40g')})
 Path(__file__).with_name('cases.json').write_text(json.dumps(cases,indent=2)+'\n')
 
 mixed=[]

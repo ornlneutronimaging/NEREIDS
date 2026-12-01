@@ -25,6 +25,23 @@ fn first_hit_deviance_score_and_information_match_decimal() {
             (observation.half_deviance(mu) - dev).abs() <= 64.0 * f64::EPSILON * dev.abs() + floor,
             "deviance {case}"
         );
+        // The near-mean floor must not hide lost rare-event mass.
+        if c == r as f64 && dev > 0.0 && dev < f64::MIN_POSITIVE {
+            assert!(observation.half_deviance(mu) > 0.0, "lost tail {case}");
+            assert!(
+                (observation.half_deviance(mu) - dev).abs() <= 64.0 * f64::from_bits(1),
+                "tail {case}"
+            );
+        }
+        let variance = number("variance");
+        assert!(
+            (observation.variance(mu) - variance).abs()
+                <= 64.0 * f64::EPSILON * variance + 64.0 * f64::from_bits(1),
+            "variance {case}"
+        );
+        if variance > 0.0 {
+            assert!(observation.variance(mu) > 0.0, "lost variance {case}");
+        }
         let score = number("score");
         assert!(
             (observation.score(mu) - score).abs() <= 64.0 * f64::EPSILON * score.abs().max(1.0),

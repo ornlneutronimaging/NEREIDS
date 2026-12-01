@@ -11,10 +11,68 @@
 
 use crate::{error::FittingError, poisson::half_deviance};
 
+/// Keep a representable scaled survival when exp(-lambda) is subnormal.
+/// Splitting the exponent also avoids subtracting ln(scale) from lambda.
+fn scaled_survival(scale: f64, lambda: f64) -> f64 {
+    let q = (-lambda).exp();
+    if q >= f64::MIN_POSITIVE {
+        scale * q
+    } else {
+        let root_q = (-0.5 * lambda).exp();
+        (scale * root_q) * root_q
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Law {
     Poisson,
     FirstHit { triggers: u64, at_risk: u64 },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_hit_linearization_matches_decimal() {
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/first_hit_oracle/cases.json")).unwrap();
+        for case in cases.as_array().unwrap() {
+            let number = |key: &str| case[key].as_str().unwrap().parse::<f64>().unwrap();
+            let mu = number("arrivals");
+            // The changed arithmetic concerns the rare-survival tail. Near
+            // a stationary point, input rounding can dominate the residual.
+            if mu / (case["triggers"].as_u64().unwrap() as f64) < 700.0 {
+                continue;
+            }
+            let observation = CountObservation::first_hit(
+                case["count"].as_f64().unwrap(),
+                case["triggers"].as_u64().unwrap(),
+                case["risk"].as_u64().unwrap(),
+            )
+            .unwrap();
+            let (divisor, multiplier, residual, _) = observation.linearization(mu);
+            let jacobian = if divisor == 0.0 {
+                0.0
+            } else {
+                multiplier / divisor
+            };
+            for (actual, expected) in [
+                (jacobian, number("root_information")),
+                (residual, number("residual")),
+                (jacobian * residual, number("score")),
+            ] {
+                assert!(
+                    (actual - expected).abs()
+                        <= 64.0 * f64::EPSILON * expected.abs() + 64.0 * f64::from_bits(1),
+                    "{case}: {actual} != {expected}"
+                );
+                if expected != 0.0 {
+                    assert_ne!(actual, 0.0, "lost tail {case}");
+                }
+            }
+        }
+    }
 }
 
 /// One count with its observation law and an explicit likelihood weight.
@@ -114,8 +172,9 @@ impl CountObservation {
         }
         match self.law {
             Law::Poisson => arrivals,
-            Law::FirstHit { triggers, .. } => {
-                self.recorded_mean(arrivals) * (-arrivals / triggers as f64).exp()
+            Law::FirstHit { triggers, at_risk } => {
+                let lambda = arrivals / triggers as f64;
+                -(-lambda).exp_m1() * scaled_survival(at_risk as f64, lambda)
             }
         }
     }
@@ -140,14 +199,20 @@ impl CountObservation {
                     r * lambda
                 } else if self.count == r {
                     // log1p retains the small tail when p rounds to one.
-                    -r * if q < 0.5 { (-q).ln_1p() } else { p.ln() }
+                    if q < f64::MIN_POSITIVE {
+                        // -log(1-q)/q = 1 + O(q). In this range its
+                        // correction is far below binary64 rounding.
+                        scaled_survival(r, lambda)
+                    } else {
+                        -r * if q < 0.5 { (-q).ln_1p() } else { p.ln() }
+                    }
                 } else {
                     let missed = r - self.count;
-                    let failure = if q > 0.0 {
+                    let failure = if q >= f64::MIN_POSITIVE {
                         half_deviance(missed, r * q)
                     } else {
-                        // log(q) = -lambda remains finite after q underflows.
-                        missed * ((missed / r).ln() + lambda) - missed
+                        // Use log(q) = -lambda before q loses precision.
+                        missed * ((missed / r).ln() + lambda) - missed + scaled_survival(r, lambda)
                     };
                     half_deviance(self.count, r * p) + failure
                 }
@@ -179,12 +244,11 @@ impl CountObservation {
                     if self.count == 0.0 {
                         return self.weight * r / n;
                     }
-                    let q = (-arrivals / n).exp();
                     let p = -(-arrivals / n).exp_m1();
                     let difference = if p <= 0.5 {
                         r * p - self.count
                     } else {
-                        (r - self.count) - r * q
+                        (r - self.count) - scaled_survival(r, arrivals / n)
                     };
                     difference / n / p
                 }
@@ -209,7 +273,7 @@ impl CountObservation {
                     }
                     let n = triggers as f64;
                     let p = -(-arrivals / n).exp_m1();
-                    at_risk as f64 / n / n * (-arrivals / n).exp() / p
+                    scaled_survival(at_risk as f64 / n / n, arrivals / n) / p
                 }
             }
     }
@@ -239,11 +303,10 @@ impl CountObservation {
                 let (n, r) = (triggers as f64, at_risk as f64);
                 let p = -(-arrivals / n).exp_m1();
                 let root_q = (-0.5 * (arrivals / n)).exp();
-                let q = (-arrivals / n).exp();
                 let difference = if p <= 0.5 {
                     r * p - self.count
                 } else {
-                    (r - self.count) - r * q
+                    (r - self.count) - scaled_survival(r, arrivals / n)
                 };
                 let residual = if self.count == r {
                     -r.sqrt() * root_q / p.sqrt()
