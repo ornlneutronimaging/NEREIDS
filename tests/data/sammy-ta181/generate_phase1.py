@@ -10,6 +10,8 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import hashlib
+import json
+import math
 import shutil
 import subprocess
 from pathlib import Path
@@ -36,6 +38,7 @@ from generate import (
 # SAMMY.LPT names the build; the commit is that of the RNSD/SAMMY source it was built from.
 SAMMY_BUILD = "8.2.b4"
 SAMMY_COMMIT = "c974c02c"
+SAMMY_SOURCE_COMMIT = "c974c02c5ccf4ae81f1114ce92d95d9b490236d1"
 # MD5 of the executable built from that commit; another executable is refused.
 SAMMY_MD5 = "091b34fa0229a5793918956006e23f68"
 
@@ -53,8 +56,33 @@ P1A_K = ("299", "299.5", "300", "300.5", "301", "1099", "1099.5", "1100", "1100.
 P1A_CHECKED_K = P1A_K
 
 # GENERATE PLOT FILE writes SAMMY.LST, whose values carry more digits than SAMMY.LPT.
+# Explicit IPQ avoids overflowing automatic workspace estimates on dense grids.
+# These forward-only, diagonal-data cases do not need packed data covariance.
 COMMANDS = ("INPUT IS ENDF/B FILE", "TWENTY", "DO NOT SOLVE BAYES EQUATIONS",
+            "USE (I+Q) INVERSION SCHEME",
             "PRINT THEORETICAL VALUES", "GENERATE PLOT FILE AUTOMATICALLY")
+
+
+def verified_build(exe: Path, manifest: Path | None = None) -> dict:
+    """Verify the historical binary or an explicit rebuild of the pinned source.
+
+    The manifest records provenance; its source claim must be checked against
+    the build checkout/log separately. Hashes bind that claim to this executable.
+    """
+    binary = exe.read_bytes()
+    identity = {"source_commit": SAMMY_SOURCE_COMMIT, "version": SAMMY_BUILD,
+                "executable_md5": hashlib.md5(binary).hexdigest(),
+                "executable_sha256": hashlib.sha256(binary).hexdigest()}
+    if manifest is None:
+        if identity["executable_md5"] != SAMMY_MD5:
+            raise ValueError("executable differs from the historical binary; supply a verified build manifest")
+    else:
+        supplied = json.loads(manifest.read_text())
+        for key, expected in identity.items():
+            if supplied.get(key) != expected:
+                raise ValueError(f"build manifest {key} does not match the pinned source/executable")
+        identity["manifest_sha256"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    return identity
 
 
 def bin_energies(high_ev: float) -> list[str]:
@@ -117,6 +145,8 @@ def check_lpt(case: Path, spec: dict, nbins: int) -> str:
     """Stop unless the SAMMY.LPT echo of the case is the reference input; return the build."""
     lpt = (case / "SAMMY.LPT").read_text()
     log = (case / "sammy.out").read_text()
+    if "*** SAMMY-IPQ" not in log:
+        raise SystemExit(f"{case}: the requested forward-case I+Q bookkeeping did not run")
     version = lpt_groups(lpt, r"SAMMY Version (\S+)", case)[0]
     if version != SAMMY_BUILD:
         raise SystemExit(f"{case}: SAMMY {version}, not {SAMMY_BUILD}")
@@ -174,7 +204,11 @@ def run_case(exe: Path, work: Path, name: str, spec: dict,
                     for f, text in inputs.items()))
     if not kept:
         if case.exists():
-            shutil.rmtree(case)
+            # Preserve incomplete or incompatible runs as audit evidence.
+            attempt = 1
+            while case.with_name(f"{case.name}.attempt-{attempt}").exists():
+                attempt += 1
+            case.rename(case.with_name(f"{case.name}.attempt-{attempt}"))
         case.mkdir(parents=True)
         shutil.copyfile(HERE / ENDF_FILE, case / ENDF_FILE)
         for f, text in inputs.items():
@@ -182,6 +216,8 @@ def run_case(exe: Path, work: Path, name: str, spec: dict,
         result = subprocess.run([str(exe)], input=files + "\n", text=True, cwd=case,
                                 capture_output=True, check=False)
         log.write_text(result.stdout + result.stderr)
+        if result.returncode != 0:
+            raise SystemExit(f"SAMMY exit {result.returncode} in {case}; see sammy.out")
     if "Normal finish to SAMMY" not in (case / "sammy.out").read_text():
         raise SystemExit(f"SAMMY did not finish in {case}; see sammy.out")
     rows = [line.split() for line in (case / "SAMMY.LST").read_text().splitlines()
@@ -189,8 +225,12 @@ def run_case(exe: Path, work: Path, name: str, spec: dict,
     if len(rows) != len(energies):
         raise SystemExit(f"{case}: SAMMY.LST has {len(rows)} rows for {len(energies)} bins")
     for e, row in zip(ascending, rows):
-        if abs(float(row[0]) - float(e)) > 1e-9:
+        energy = float(row[0])
+        if not math.isfinite(energy) or abs(energy - float(e)) > 1e-9:
             raise SystemExit(f"{case}: SAMMY.LST energy {row[0]} does not match {e}")
+    if any(len(row) <= TRANSMISSION_COLUMN or not math.isfinite(float(row[TRANSMISSION_COLUMN]))
+           or not 0.0 <= float(row[TRANSMISSION_COLUMN]) <= 1.0 for row in rows):
+        raise ValueError(f"{case}: invalid transmission values")
     build = check_lpt(case, spec, len(energies))
     print(f"{name}: ok{' (kept)' if kept else ''}", flush=True)
     return [row[TRANSMISSION_COLUMN] for row in reversed(rows)], build
@@ -198,9 +238,12 @@ def run_case(exe: Path, work: Path, name: str, spec: dict,
 
 def largest(a: list[str], b: list[str]) -> float:
     """Return max|a − b| over two runs on the same bins."""
-    if len(a) != len(b):
-        raise SystemExit("compared runs hold different bins")
-    return max(abs(float(x) - float(y)) for x, y in zip(a, b))
+    if len(a) != len(b) or not len(a):
+        raise ValueError("compared runs must have matching nonempty bins")
+    pairs = [(float(x), float(y)) for x, y in zip(a, b)]
+    if not all(math.isfinite(x) and math.isfinite(y) for x, y in pairs):
+        raise ValueError("compared runs must be finite")
+    return max(abs(x - y) for x, y in pairs)
 
 
 def write_set(prefix: str, temperatures: tuple[str, ...], run: dict, energies: list[str],

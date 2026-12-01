@@ -28,8 +28,11 @@ use nereids_pipeline::counts_fit::{
     CountsFit, EnvironmentScatter, ExcludedRange, Filter, Material, Measurement,
     NO_TIME_BACKGROUND, Region, RegionFit, RoomBackground, ScatterSource, Spread, Value,
 };
-use nereids_pipeline::counts_map::{CountsMap, MapMeasurement, Patch, PatchCovariances};
+use nereids_pipeline::counts_map::{
+    CountsMap, MapFirstHit, MapMeasurement, Patch, PatchCovariances,
+};
 use nereids_pipeline::error::PipelineError;
+use nereids_pipeline::first_hit::{FirstHit, Shutter};
 use nereids_pipeline::open_beam::{Calibration, Pulse};
 use nereids_pipeline::pulse_calibration::{Provenance, PulseCalibration};
 
@@ -1907,10 +1910,14 @@ fn fits_error(e: nereids_io::error::IoError) -> PyErr {
 ///         their ``_Spectra.txt``, ``_ShutterTimes.txt`` and
 ///         ``_ShutterCount.txt`` sidecars.
 ///     chunk: The chunk to load; None when the folder holds one chunk.
-///     beam_pulses: The pulses that carried beam while the chunk was
-///         acquired; each shutter's triggers are limited to it. A run-wide
-///         count fits a chunk that covers the whole run. None keeps the
-///         triggers.
+///     beam_pulses: Known count of beam-carrying triggers for this chunk.
+///         Must not exceed any shutter's camera trigger count. None keeps
+///         the camera trigger counts unless beam_charge is supplied.
+///     beam_charge: Complete per-trigger charge log for this chunk. Entries
+///         must be finite and nonnegative, with positive total charge. Its
+///         length must equal each shutter's camera trigger count. Triggers
+///         are set to the number of positive entries. Do not also supply
+///         beam_pulses. The caller must associate the log with this chunk.
 ///
 /// Returns:
 ///     ``(counts, edges_us, shutters)``: raw counts in (time bin, row,
@@ -1921,16 +1928,17 @@ fn fits_error(e: nereids_io::error::IoError) -> PyErr {
 ///     FileNotFoundError: If the folder or its frames do not exist.
 ///     ValueError: For a folder of several chunks with no chunk named, a run
 ///         of several shutters, a malformed frame or sidecar, or an invalid
-///         ``beam_pulses``.
+///         ``beam_pulses`` or ``beam_charge``.
 ///     IOError: For other I/O failures.
 #[pyfunction]
-#[pyo3(signature = (folder, chunk=None, beam_pulses=None))]
+#[pyo3(signature = (folder, chunk=None, beam_pulses=None, beam_charge=None))]
 #[allow(clippy::type_complexity)]
 fn load_fits_run<'py>(
     py: Python<'py>,
     folder: &str,
     chunk: Option<&str>,
     beam_pulses: Option<f64>,
+    beam_charge: Option<Vec<f64>>,
 ) -> PyResult<(
     Bound<'py, PyArray3<f64>>,
     Bound<'py, PyArray1<f64>>,
@@ -1939,8 +1947,16 @@ fn load_fits_run<'py>(
     let mut run = py
         .detach(|| nereids_io::fits_stack::load_fits_run(std::path::Path::new(folder), chunk))
         .map_err(fits_error)?;
+    if beam_pulses.is_some() && beam_charge.is_some() {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "supply beam_pulses or beam_charge, not both",
+        ));
+    }
     if let Some(pulses) = beam_pulses {
         run.limit_to_beam_pulses(pulses).map_err(fits_error)?;
+    }
+    if let Some(charge) = beam_charge {
+        run.apply_beam_charge(&charge).map_err(fits_error)?;
     }
     let shutters = run
         .shutters
@@ -3541,6 +3557,94 @@ impl PyMaterial {
     }
 }
 
+/// One pixel's first-hit metadata. Shutters are (start_us, end_us, integer triggers).
+/// Cropped windows require the integer count before the first supplied bin.
+/// The pipeline validates shutter coverage and raw counts together at fitting.
+#[pyclass(name = "FirstHit", from_py_object)]
+#[derive(Clone)]
+struct PyFirstHit {
+    inner: FirstHit,
+}
+
+#[pymethods]
+impl PyFirstHit {
+    #[new]
+    #[pyo3(signature = (shutters, preceding_counts=None))]
+    fn new(shutters: Vec<(f64, f64, u64)>, preceding_counts: Option<u64>) -> Self {
+        Self {
+            inner: FirstHit {
+                shutters: shutters
+                    .into_iter()
+                    .map(|(start_us, end_us, triggers)| Shutter {
+                        start_us,
+                        end_us,
+                        triggers,
+                    })
+                    .collect(),
+                preceding_counts,
+            },
+        }
+    }
+    #[getter]
+    fn shutters(&self) -> Vec<(f64, f64, u64)> {
+        self.inner
+            .shutters
+            .iter()
+            .map(|s| (s.start_us, s.end_us, s.triggers))
+            .collect()
+    }
+    #[getter]
+    fn preceding_counts(&self) -> Option<u64> {
+        self.inner.preceding_counts
+    }
+}
+
+/// First-hit map metadata. Crop history is a uint64 array in (row, column).
+#[pyclass(name = "MapFirstHit", from_py_object)]
+#[derive(Clone)]
+struct PyMapFirstHit {
+    inner: MapFirstHit,
+}
+
+#[pymethods]
+impl PyMapFirstHit {
+    #[new]
+    #[pyo3(signature = (shutters, preceding_counts=None))]
+    fn new(
+        shutters: Vec<(f64, f64, u64)>,
+        preceding_counts: Option<PyReadonlyArray2<u64>>,
+    ) -> Self {
+        Self {
+            inner: MapFirstHit {
+                shutters: shutters
+                    .into_iter()
+                    .map(|(start_us, end_us, triggers)| Shutter {
+                        start_us,
+                        end_us,
+                        triggers,
+                    })
+                    .collect(),
+                preceding_counts: preceding_counts.map(|c| c.as_array().to_owned()),
+            },
+        }
+    }
+    #[getter]
+    fn shutters(&self) -> Vec<(f64, f64, u64)> {
+        self.inner
+            .shutters
+            .iter()
+            .map(|s| (s.start_us, s.end_us, s.triggers))
+            .collect()
+    }
+    #[getter]
+    fn preceding_counts<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<u64>>> {
+        self.inner
+            .preceding_counts
+            .as_ref()
+            .map(|c| PyArray2::from_owned_array(py, c.clone()))
+    }
+}
+
 /// The counts of a set of pixels in the open-beam and sample runs, its
 /// background, and the material the beam crosses there.
 #[pyclass(name = "Region", from_py_object)]
@@ -3556,7 +3660,7 @@ impl PyRegion {
     /// region's area in pixels, finite and positive; timing_offset_us is how
     /// much later than t0's clock the region's pixels record every count.
     #[new]
-    #[pyo3(signature = (open_counts, sample_counts, pixels, background, gamma_transmission, material=None, open_live=None, sample_live=None, capture_gammas=None, in_scatter=None, timing_offset_us=None))]
+    #[pyo3(signature = (open_counts, sample_counts, pixels, background, gamma_transmission, material=None, open_live=None, sample_live=None, capture_gammas=None, in_scatter=None, timing_offset_us=None, open_first_hit=None, sample_first_hit=None))]
     fn new(
         open_counts: Vec<f64>,
         sample_counts: Vec<f64>,
@@ -3569,11 +3673,17 @@ impl PyRegion {
         capture_gammas: Option<PyValue>,
         in_scatter: Option<PyValue>,
         timing_offset_us: Option<PyValue>,
+        open_first_hit: Option<PyFirstHit>,
+        sample_first_hit: Option<PyFirstHit>,
     ) -> PyResult<Self> {
         Ok(Self {
             inner: Region {
                 open_counts,
                 sample_counts,
+                first_hit: [
+                    open_first_hit.map(|a| a.inner),
+                    sample_first_hit.map(|a| a.inner),
+                ],
                 open_live,
                 sample_live,
                 background: background_values(background)?,
@@ -3609,6 +3719,19 @@ impl PyRegion {
     #[getter]
     fn sample_live(&self) -> Option<Vec<f64>> {
         self.inner.sample_live.clone()
+    }
+
+    #[getter]
+    fn open_first_hit(&self) -> Option<PyFirstHit> {
+        self.inner.first_hit[0]
+            .clone()
+            .map(|inner| PyFirstHit { inner })
+    }
+    #[getter]
+    fn sample_first_hit(&self) -> Option<PyFirstHit> {
+        self.inner.first_hit[1]
+            .clone()
+            .map(|inner| PyFirstHit { inner })
     }
 
     /// The region's background terms [b0, b1, b2, d, f].
@@ -4196,6 +4319,7 @@ impl PyCalibration {
 #[pyclass(name = "RegionFit", from_py_object)]
 #[derive(Clone)]
 struct PyRegionFit {
+    likelihood_weights: [f64; 2],
     densities: Vec<f64>,
     temperature_k: Option<f64>,
     thickness_variance: Option<f64>,
@@ -4214,6 +4338,7 @@ struct PyRegionFit {
 impl PyRegionFit {
     fn wrap(region: &RegionFit) -> Self {
         Self {
+            likelihood_weights: region.likelihood_weights,
             densities: region.densities.clone(),
             temperature_k: region.temperature_k,
             thickness_variance: region.thickness_variance,
@@ -4233,6 +4358,12 @@ impl PyRegionFit {
 
 #[pymethods]
 impl PyRegionFit {
+    /// Weights of the open-beam and sample objectives, before bin exclusions.
+    #[getter]
+    fn likelihood_weights(&self) -> Vec<f64> {
+        self.likelihood_weights.to_vec()
+    }
+
     /// Areal density of each isotope of the region's material in atoms/barn.
     #[getter]
     fn densities(&self) -> Vec<f64> {
@@ -4461,8 +4592,8 @@ impl PyCountsFit {
         self.inner.on_bound.clone()
     }
 
-    /// Each run's half Poisson deviance over its overdispersion, summed over
-    /// both runs of every region.
+    /// Sum of half deviances with each run's observation law and weight,
+    /// over both runs of every region.
     #[getter]
     fn deviance(&self) -> f64 {
         self.inner.deviance
@@ -4552,6 +4683,7 @@ impl PyPatch {
 
 #[derive(Clone)]
 struct MapData {
+    first_hit: [Option<MapFirstHit>; 2],
     time_edges_us: Vec<f64>,
     charge_ratio: f64,
     normalization: Value,
@@ -4583,6 +4715,7 @@ impl MapData {
             room_background: self.room_background,
             open_counts: self.open_counts.view(),
             sample_counts: self.sample_counts.view(),
+            first_hit: [self.first_hit[0].as_ref(), self.first_hit[1].as_ref()],
             open_live: self.open_live.as_ref().map(|live| live.view()),
             sample_live: self.sample_live.as_ref().map(|live| live.view()),
             excluded: self.excluded.view(),
@@ -4612,7 +4745,7 @@ impl PyMapMeasurement {
     /// open_counts, sample_counts, open_live and sample_live have shape (time
     /// bin, row, column); excluded, sample and empty have shape (row, column).
     #[new]
-    #[pyo3(signature = (time_edges_us, open_counts, sample_counts, excluded, sample, empty, material, charge_ratio, normalization, background, binning=1, empty_background=None, open_live=None, sample_live=None, time_background=None, gamma_transmission=None, room_background=None, capture_gammas=None, in_scatter=None))]
+    #[pyo3(signature = (time_edges_us, open_counts, sample_counts, excluded, sample, empty, material, charge_ratio, normalization, background, binning=1, empty_background=None, open_live=None, sample_live=None, time_background=None, gamma_transmission=None, room_background=None, capture_gammas=None, in_scatter=None, open_first_hit=None, sample_first_hit=None))]
     fn new(
         time_edges_us: Vec<f64>,
         open_counts: PyReadonlyArray3<f64>,
@@ -4633,6 +4766,8 @@ impl PyMapMeasurement {
         room_background: Option<PyRoomBackground>,
         capture_gammas: Option<PyValue>,
         in_scatter: Option<PyValue>,
+        open_first_hit: Option<PyMapFirstHit>,
+        sample_first_hit: Option<PyMapFirstHit>,
     ) -> PyResult<Self> {
         let empty_background = match empty_background {
             Some(values) => background_values(values)?,
@@ -4644,6 +4779,10 @@ impl PyMapMeasurement {
         };
         Ok(Self {
             inner: MapData {
+                first_hit: [
+                    open_first_hit.map(|a| a.inner),
+                    sample_first_hit.map(|a| a.inner),
+                ],
                 time_edges_us,
                 charge_ratio,
                 normalization: normalization.inner,
@@ -5011,7 +5150,7 @@ impl PyCountsMap {
         self.pulse_consistency
     }
 
-    /// Each fit's half Poisson deviance over its overdispersion.
+    /// Sum of half deviances with each run's observation law and weight.
     #[getter]
     fn deviance(&self) -> f64 {
         self.deviance
@@ -5216,6 +5355,8 @@ fn nereids(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyPhononSpectrum>()?;
     m.add_class::<PyMaterial>()?;
     m.add_class::<PyRegion>()?;
+    m.add_class::<PyFirstHit>()?;
+    m.add_class::<PyMapFirstHit>()?;
     m.add_class::<PyRoomBackground>()?;
     m.add_class::<PySpread>()?;
     m.add_class::<PyEnvironmentScatter>()?;

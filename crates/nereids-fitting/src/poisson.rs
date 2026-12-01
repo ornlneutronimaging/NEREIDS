@@ -1,6 +1,10 @@
-//! Poisson-likelihood fitting of counts.
+//! Shared count-likelihood fitting in the Fisher metric.
 //!
-//! Minimizes half the Poisson deviance plus a Gaussian prior on each block
+//! [`poisson_fit`] supplies Poisson observations to [`fit_counts`]. The latter
+//! also accepts the conditional first-hit law in [`CountObservation`]. Both
+//! use this optimizer, including its priors, bounds and covariance.
+//!
+//! For Poisson observations, minimize half the deviance plus a Gaussian prior on each block
 //! `θₚ` of measured parameters,
 //!
 //! ```text
@@ -18,10 +22,11 @@ use faer::linalg::svd::{ComputeSvdVectors, svd, svd_scratch};
 use faer::{Mat, Par, Side};
 
 use crate::error::FittingError;
+use crate::likelihood::CountObservation;
 use crate::lm::{FitModel, FlatMatrix};
 use crate::parameters::{FitParameter, ParameterSet};
 
-/// Configuration for the Poisson solvers.
+/// Configuration for the shared count solver and its Poisson adapter.
 #[derive(Debug, Clone)]
 pub struct PoissonConfig {
     /// Maximum number of steps.
@@ -228,7 +233,7 @@ pub(crate) fn symmetric(k: usize, entry: impl Fn(usize, usize) -> f64) -> bool {
 /// Result of [`poisson_fit`].
 #[derive(Debug, Clone)]
 pub struct PoissonResult {
-    /// Half the Poisson deviance of the counts at `params`, without the
+    /// Half the selected count-law deviance at `params`, without the
     /// priors.
     pub deviance: f64,
     /// Number of steps taken.
@@ -283,14 +288,15 @@ pub struct PoissonResult {
 /// The trial steps [`poisson_fit`] rejected, counted by the reason.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Rejected {
-    /// Trials the model refused, or predicted with another number of counts.
+    /// Trials whose model or weighted linearization could not be used,
+    /// including predictions with another number of counts.
     pub refused: usize,
     /// Trials whose objective was not finite, as for a count predicted
     /// negative, or zero where something was counted.
     pub impossible: usize,
     /// Trials whose objective was finite and not lower.
     pub not_lower: usize,
-    /// The model's reason for the last trial it refused.
+    /// The reason the last refused trial could not be used.
     pub reason: Option<String>,
     /// The decrease predicted for the last trial that tested the fit, as
     /// taken, and the rise it gave; `None` where the trials are no test.
@@ -401,23 +407,20 @@ pub fn half_deviance(obs: f64, mean: f64) -> f64 {
     }
 }
 
-fn share(obs: f64, mean: f64) -> f64 {
-    if mean > 0.0 || (mean == 0.0 && obs == 0.0) {
-        half_deviance(obs, mean)
-    } else {
-        f64::INFINITY
-    }
-}
-
-fn deviance(y_obs: &[f64], y_model: &[f64]) -> f64 {
-    (y_obs.iter().zip(y_model))
-        .map(|(&obs, &mean)| share(obs, mean))
+fn deviance(observations: &[CountObservation], y_model: &[f64]) -> f64 {
+    (observations.iter().zip(y_model))
+        .map(|(&obs, &mean)| obs.half_deviance(mean))
         .sum()
 }
 
-fn objective(y_obs: &[f64], y_model: &[f64], priors: &[Prior], params: &ParameterSet) -> f64 {
+fn objective(
+    observations: &[CountObservation],
+    y_model: &[f64],
+    priors: &[Prior],
+    params: &ParameterSet,
+) -> f64 {
     let values = params.all_values();
-    deviance(y_obs, y_model)
+    deviance(observations, y_model)
         + priors
             .iter()
             .map(|p| 0.5 * p.residual(&values).iter().map(|w| w.powi(2)).sum::<f64>())
@@ -432,6 +435,16 @@ struct Linearization {
 }
 
 impl Linearization {
+    fn is_finite(&self) -> bool {
+        self.weighted
+            .data
+            .iter()
+            .chain(&self.zero_slope)
+            .chain(&self.residual)
+            .chain(&self.gradient)
+            .all(|v| v.is_finite())
+    }
+
     /// The decrease the expected information predicts for lowering the free
     /// parameters by `step`.
     fn predicted(&self, step: &[f64]) -> f64 {
@@ -453,7 +466,7 @@ fn linearize(
     params: &ParameterSet,
     free: &[usize],
     priors: &[Prior],
-    y_obs: &[f64],
+    observations: &[CountObservation],
     y_model: &[f64],
 ) -> Result<Linearization, FittingError> {
     let mut weighted = model
@@ -464,8 +477,19 @@ fn linearize(
             )
         })?;
     for (expected, actual, field) in [
-        (y_obs.len(), weighted.nrows, "analytical Jacobian rows"),
+        (
+            observations.len(),
+            weighted.nrows,
+            "analytical Jacobian rows",
+        ),
         (free.len(), weighted.ncols, "analytical Jacobian columns"),
+        (
+            observations.len().checked_mul(free.len()).ok_or_else(|| {
+                FittingError::InvalidConfig("analytical Jacobian size overflows".into())
+            })?,
+            weighted.data.len(),
+            "analytical Jacobian entries",
+        ),
     ] {
         if expected != actual {
             return Err(FittingError::LengthMismatch {
@@ -475,25 +499,32 @@ fn linearize(
             });
         }
     }
-    let root: Vec<f64> = y_model.iter().map(|mean| mean.sqrt()).collect();
+    let rows: Vec<_> = observations
+        .iter()
+        .zip(y_model)
+        .map(|(observation, &mean)| observation.linearization(mean))
+        .collect();
     let mut zero_slope = vec![0.0; weighted.ncols];
-    for (i, &r) in root.iter().enumerate() {
+    for (i, &(r, multiplier, _, zero_score)) in rows.iter().enumerate() {
         for (j, z) in zero_slope.iter_mut().enumerate() {
             let slope = weighted.get(i, j);
             if r > 0.0 {
-                *weighted.get_mut(i, j) = slope / r;
+                // Dividing first is safe for r >= 1. For r < 1, keep the
+                // original divisor to avoid overflowing an intermediate slope.
+                *weighted.get_mut(i, j) = if r >= 1.0 {
+                    (slope / r) * multiplier
+                } else {
+                    slope / (r / multiplier)
+                };
             } else {
-                *z += slope;
+                if zero_score != 0.0 {
+                    *z += slope * zero_score;
+                }
                 *weighted.get_mut(i, j) = 0.0;
             }
         }
     }
-    let mut residual: Vec<f64> = y_obs
-        .iter()
-        .zip(y_model)
-        .zip(&root)
-        .map(|((&obs, &mean), &r)| if r > 0.0 { (mean - obs) / r } else { 0.0 })
-        .collect();
+    let mut residual: Vec<f64> = rows.iter().map(|row| row.2).collect();
     let mut row = weighted.nrows;
     weighted.nrows += priors.iter().map(|p| p.parameters.len()).sum::<usize>();
     weighted.data.resize(weighted.nrows * weighted.ncols, 0.0);
@@ -546,6 +577,8 @@ struct Decomposition {
     rows: usize,
     singular: Vec<f64>,
     left: Mat<f64>,
+    residual_left: Mat<f64>,
+    row_scores: Vec<Vec<(usize, f64)>>,
     right: Vec<Vec<f64>>,
 }
 
@@ -585,6 +618,34 @@ impl Decomposition {
             params,
         )
         .ok()?;
+        let mut residual_left = left.clone();
+        let mut row_scores = vec![Vec::new(); k];
+        // A tiny left-vector entry can be lost by the SVD while its product
+        // with a large Fisher residual is finite. Check A*v against s*u.
+        // Keep u when cancellation makes A*v unresolved: right-vector
+        // rounding would otherwise contaminate weak singular directions.
+        let dimension = rows.max(k) as f64;
+        let rounding = (dimension * f64::EPSILON) / (1.0 - dimension * f64::EPSILON);
+        for direction in 0..rows.min(k) {
+            let singular = values[(direction, direction)];
+            if singular == 0.0 {
+                continue;
+            }
+            for row in 0..rows {
+                let (mut dot, mut magnitude) = (0.0_f64, 0.0_f64);
+                for col in 0..k {
+                    let term = scaled[(row, col)] * v[(col, direction)];
+                    dot += term;
+                    magnitude += term.abs();
+                }
+                let error = rounding * magnitude + (2 * k + 1) as f64 * f64::from_bits(1);
+                let reconstructed = singular * left[(row, direction)];
+                if dot.abs() > error && (dot - reconstructed).abs() > error {
+                    residual_left[(row, direction)] = 0.0;
+                    row_scores[direction].push((row, dot));
+                }
+            }
+        }
         Some(Self {
             columns: kept,
             largest,
@@ -594,6 +655,8 @@ impl Decomposition {
                 .map(|j| if j < rows { values[(j, j)] } else { 0.0 })
                 .collect(),
             left,
+            residual_left,
+            row_scores,
             right: (0..k)
                 .map(|j| (0..k).map(|i| v[(i, j)]).collect())
                 .collect(),
@@ -618,9 +681,13 @@ impl Decomposition {
             .map(|(i, &col)| self.right[k][i] * self.unscale(i, linear.zero_slope[col]))
             .sum();
         let residual_part: f64 = (0..self.rows)
-            .map(|row| self.left[(row, k)] * linear.residual[row])
+            .map(|row| self.residual_left[(row, k)] * linear.residual[row])
             .sum();
-        residual_part + zero_part / self.singular[k]
+        let row_score: f64 = self.row_scores[k]
+            .iter()
+            .map(|&(row, dot)| dot * linear.residual[row])
+            .sum();
+        residual_part + (zero_part + row_score) / self.singular[k]
     }
 
     fn newton_decrement(&self, linear: &Linearization) -> f64 {
@@ -893,7 +960,9 @@ fn held_by_bound(param: &FitParameter, gradient: f64) -> bool {
 /// The model must provide an analytical Jacobian at every point the fit
 /// visits.  A trial predicting a negative count, or zero where something was
 /// counted, is rejected; a bin predicted zero with no counts adds its slope
-/// to the gradient and nothing to the information.  Each step is the
+/// to the gradient and nothing to the information. A decreasing trial with a
+/// non-finite weighted linearization is also rejected and retried at a smaller
+/// radius. The initial weighted linearization must be finite. Each step is the
 /// Levenberg–Marquardt step `(F + λI)⁻¹g` in coordinates scaled to unit
 /// Fisher information, projected onto the box, with `λ` 1e-3 at first and
 /// then that which keeps the step within a trust radius (J. J. Moré, Lect.
@@ -919,7 +988,8 @@ fn held_by_bound(param: &FitParameter, gradient: f64) -> bool {
 /// counts, `ε·(n·|objective| + Σ|yᵢ − μᵢ|)` over `n` counts: the last
 /// rejected one predicted to lower the objective beyond that rounding was
 /// evaluated and, as taken after rounding and the bounds, still predicted so,
-/// and none rejected after it was refused or impossible.  Along
+/// and none rejected after it was refused or impossible. No decreasing trial
+/// in that iteration may have had an unusable weighted linearization. Along
 /// a weakly determined direction a slope error, or a curvature the expected
 /// information leaves out, can keep `½ gᵀF⁺g` large where no decrease is
 /// left.
@@ -956,18 +1026,35 @@ pub fn poisson_fit(
     params: &mut ParameterSet,
     config: &PoissonConfig,
 ) -> Result<PoissonResult, FittingError> {
-    if let Some((bin, &obs)) = y_obs
+    let observations = y_obs
         .iter()
-        .enumerate()
-        .find(|(_, obs)| !(obs.is_finite() && **obs >= 0.0))
-    {
-        return Err(FittingError::InvalidConfig(format!(
-            "observed counts must be finite and non-negative, got {obs} in bin {bin}"
-        )));
-    }
-    if y_obs.is_empty() {
+        .map(|&count| CountObservation::poisson(count))
+        .collect::<Result<Vec<_>, _>>()?;
+    fit_counts(model, &observations, priors, params, config)
+}
+
+/// Fit count observations with their declared likelihoods in the shared optimizer.
+/// The model returns expected arrivals. Each observation supplies the exact
+/// objective, score and Fisher metric, including conditional first-hit history.
+/// Priors, bounds, convergence rules and covariance use the same solver as
+/// [`poisson_fit`], which is its Poisson-only adapter.
+///
+/// # Errors
+/// As for [`poisson_fit`], including empty observations and invalid model shapes.
+pub fn fit_counts(
+    model: &dyn FitModel,
+    observations: &[CountObservation],
+    priors: &[Prior],
+    params: &mut ParameterSet,
+    config: &PoissonConfig,
+) -> Result<PoissonResult, FittingError> {
+    if observations.is_empty() {
         return Err(FittingError::EmptyData);
     }
+    let y_obs: Vec<f64> = observations
+        .iter()
+        .map(|observation| observation.count())
+        .collect();
     if let Some(p) = params.params.iter().find(|p| {
         !p.value.is_finite()
             || (!p.fixed
@@ -1005,7 +1092,7 @@ pub fn poisson_fit(
         });
     }
     let free = params.free_indices();
-    let mut value = objective(y_obs, &y_model, priors, params);
+    let mut value = objective(observations, &y_model, priors, params);
     let mut iterations = 0;
     let mut at_minimum = None;
     let mut stop = Stop::Start;
@@ -1017,15 +1104,13 @@ pub fn poisson_fit(
     let mut last = None;
     // The objective where `rejected.tested` was recorded.
     let mut tested_at = value;
+    let mut cached_linear = None;
     while value.is_finite() {
-        let linear = linearize(model, params, &free, priors, y_obs, &y_model)?;
-        if !linear
-            .weighted
-            .data
-            .iter()
-            .chain(&linear.zero_slope)
-            .all(|v| v.is_finite())
-        {
+        let linear = match cached_linear.take() {
+            Some(linear) => linear,
+            None => linearize(model, params, &free, priors, observations, &y_model)?,
+        };
+        if !linear.is_finite() {
             stop = Stop::Slope;
             break;
         }
@@ -1051,9 +1136,14 @@ pub fn poisson_fit(
             break;
         }
         let start = params.free_values();
-        let misfit: f64 = y_obs.iter().zip(&y_model).map(|(y, m)| (y - m).abs()).sum();
+        let misfit: f64 = observations
+            .iter()
+            .zip(&y_model)
+            .map(|(observation, &mean)| observation.misfit(mean))
+            .sum();
         let resolved = f64::EPSILON * (y_obs.len() as f64 * value.abs() + misfit);
         let mut accepted = None;
+        let mut unusable_decrease = false;
         for _ in 0..MAX_REJECTIONS {
             let damping = radius.map_or(INITIAL_DAMPING, |radius| {
                 decomposition.damping_within(&linear, radius)
@@ -1066,33 +1156,67 @@ pub fn poisson_fit(
             let taken: Vec<f64> = (start.iter().zip(params.free_values()))
                 .map(|(x, trial)| x - trial)
                 .collect();
-            let rise = match model.evaluate(&params.all_values()) {
-                Ok(trial_model) if trial_model.len() == y_obs.len() => {
-                    let trial_value = objective(y_obs, &trial_model, priors, params);
+            let trial = model
+                .evaluate(&params.all_values())
+                .and_then(|predictions| {
+                    if predictions.len() == y_obs.len() {
+                        Ok(predictions)
+                    } else {
+                        Err(FittingError::LengthMismatch {
+                            expected: y_obs.len(),
+                            actual: predictions.len(),
+                            field: "model predictions",
+                        })
+                    }
+                });
+            let rise = match trial {
+                Ok(trial_model) => {
+                    let trial_value = objective(observations, &trial_model, priors, params);
                     if trial_value < value {
-                        let gain = (value - trial_value) / linear.predicted(&taken);
-                        radius = Some(if gain > 0.75 {
-                            radius.map_or(2.0 * length, |radius| radius.max(2.0 * length))
-                        } else if gain >= 0.25 {
-                            radius.unwrap_or(length)
-                        } else {
-                            length / 4.0
-                        });
-                        if tested_at - trial_value > resolved {
-                            (rejected.tested, last) = (None, None);
+                        let trial_linear = match linearize(
+                            model,
+                            params,
+                            &free,
+                            priors,
+                            observations,
+                            &trial_model,
+                        ) {
+                            Ok(linear) => linear,
+                            Err(error) => {
+                                params.set_free_values(&start);
+                                return Err(error);
+                            }
+                        };
+                        if trial_linear.is_finite() {
+                            let gain = (value - trial_value) / linear.predicted(&taken);
+                            radius = Some(if gain > 0.75 {
+                                radius.map_or(2.0 * length, |radius| radius.max(2.0 * length))
+                            } else if gain >= 0.25 {
+                                radius.unwrap_or(length)
+                            } else {
+                                length / 4.0
+                            });
+                            if tested_at - trial_value > resolved {
+                                (rejected.tested, last) = (None, None);
+                            }
+                            accepted = Some((trial_model, trial_value, trial_linear));
+                            break;
                         }
-                        accepted = Some((trial_model, trial_value));
-                        break;
+                        // A finite decrease is not usable if the next Fisher
+                        // step cannot be formed. It also disproves the fallback
+                        // claim that all tested steps failed to lower the fit.
+                        unusable_decrease = true;
+                        rejected.refused += 1;
+                        rejected.reason =
+                            Some("the trial's weighted linearization is not finite".into());
+                        None
+                    } else {
+                        match trial_value.is_finite() {
+                            true => rejected.not_lower += 1,
+                            false => rejected.impossible += 1,
+                        }
+                        trial_value.is_finite().then_some(trial_value - value)
                     }
-                    match trial_value.is_finite() {
-                        true => rejected.not_lower += 1,
-                        false => rejected.impossible += 1,
-                    }
-                    trial_value.is_finite().then_some(trial_value - value)
-                }
-                Ok(_) => {
-                    rejected.refused += 1;
-                    None
                 }
                 Err(reason) => {
                     rejected.refused += 1;
@@ -1111,9 +1235,9 @@ pub fn poisson_fit(
             params.set_free_values(&start);
             radius = Some(length / 4.0);
         }
-        let Some((trial_model, trial_value)) = accepted else {
+        let Some((trial_model, trial_value, trial_linear)) = accepted else {
             let alone = alone.map_or(0.0, |(_, left)| left);
-            if rejected.tested.is_some() && alone < NEWTON_DECREMENT_TOL {
+            if !unusable_decrease && rejected.tested.is_some() && alone < NEWTON_DECREMENT_TOL {
                 at_minimum = Some(linear);
                 stop = Stop::Minimum;
             } else {
@@ -1127,8 +1251,13 @@ pub fn poisson_fit(
                         moved[j] -= step;
                         params.set_free_values(&moved);
                         let counts = model.evaluate(&params.all_values()).ok()?;
-                        (counts.len() == y_obs.len())
-                            .then(|| (j, -step, objective(y_obs, &counts, priors, params) - value))
+                        (counts.len() == y_obs.len()).then(|| {
+                            (
+                                j,
+                                -step,
+                                objective(observations, &counts, priors, params) - value,
+                            )
+                        })
                     });
                 rejected.alone = alone.max_by(|a, b| a.2.total_cmp(&b.2));
                 if let Some((j, by, _)) = rejected.alone {
@@ -1140,8 +1269,12 @@ pub fn poisson_fit(
                             return None;
                         }
                         let counts = model.evaluate(&params.all_values()).ok()?;
-                        (counts.len() == y_obs.len())
-                            .then(|| (objective(y_obs, &counts, priors, params) - value, counts))
+                        (counts.len() == y_obs.len()).then(|| {
+                            (
+                                objective(observations, &counts, priors, params) - value,
+                                counts,
+                            )
+                        })
                     };
                     rejected.around = (moved_by(0.5 * by).zip(moved_by(-by)))
                         .map(|(half, opposite)| [half.0, opposite.0]);
@@ -1152,7 +1285,9 @@ pub fn poisson_fit(
                             })
                             .count();
                         let change = |k: usize| {
-                            (share(y_obs[k], counts[k]) - share(y_obs[k], y_model[k])).abs()
+                            (observations[k].half_deviance(counts[k])
+                                - observations[k].half_deviance(y_model[k]))
+                            .abs()
                         };
                         (0..counts.len())
                             .max_by(|&a, &b| change(a).total_cmp(&change(b)))
@@ -1163,12 +1298,13 @@ pub fn poisson_fit(
                 let again = model.evaluate(&params.all_values()).ok();
                 rejected.again = again
                     .filter(|counts| counts.len() == y_obs.len())
-                    .map(|counts| objective(y_obs, &counts, priors, params) - value);
+                    .map(|counts| objective(observations, &counts, priors, params) - value);
             }
             break;
         };
         y_model = trial_model;
         value = trial_value;
+        cached_linear = Some(trial_linear);
         iterations += 1;
     }
 
@@ -1193,7 +1329,7 @@ pub fn poisson_fit(
         _ => (None, None, None, None),
     };
     Ok(PoissonResult {
-        deviance: deviance(y_obs, &y_model),
+        deviance: deviance(observations, &y_model),
         iterations,
         converged: at_minimum.is_some(),
         stop,
@@ -1233,6 +1369,42 @@ fn unbounded(linear: &Linearization, fitted: &[f64], bounded: &[bool]) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_hit_weighting_keeps_a_representable_large_slope() {
+        struct Steep;
+        impl FitModel for Steep {
+            fn evaluate(&self, params: &[f64]) -> Result<Vec<f64>, FittingError> {
+                Ok(vec![std::f64::consts::LN_2 + 1.7e308 * params[0]])
+            }
+            fn analytical_jacobian(
+                &self,
+                _: &[f64],
+                free: &[usize],
+                _: &[f64],
+            ) -> Option<FlatMatrix> {
+                Some(FlatMatrix {
+                    nrows: 1,
+                    ncols: free.len(),
+                    data: vec![1.7e308; free.len()],
+                })
+            }
+        }
+        let params = ParameterSet::new(vec![FitParameter::unbounded("theta", 0.0)]);
+        let linear = linearize(
+            &Steep,
+            &params,
+            &[0],
+            &[],
+            &[CountObservation::first_hit(0.0, 1, 1).unwrap()],
+            &[std::f64::consts::LN_2],
+        )
+        .unwrap();
+        // At p=q=1/2 and N=R=1, the Fisher information in arrivals is 1.
+        assert!(linear.is_finite());
+        assert!((linear.weighted.get(0, 0) / 1.7e308 - 1.0).abs() < 4.0 * f64::EPSILON);
+        assert!((linear.gradient[0] / 1.7e308 - 1.0).abs() < 4.0 * f64::EPSILON);
+    }
 
     /// Simple model: y = a * exp(-b * x)
     /// This mimics transmission: counts = flux * exp(-density * sigma)
@@ -1428,8 +1600,28 @@ mod tests {
 
         // Every step toward b = 0 lowers a, which the last bin forbids.
         let walled = fit(1e-4, 0.0, 2, [level + 1.0, -1.0], Some(level + 1.0));
-        // No step can show the decrease left along a direction of so little information.
+        // The stable projection can reach a minimum even along this weak direction.
         let unseen = fit(1e-12, 0.0, 1, [1.3, 0.4], None);
+        assert_eq!(unseen.stop, Stop::Minimum, "{}", report(&unseen));
+        // Independent two-column Fisher calculation in coordinates
+        // [J_a, (J_b-J_a)/tilt]. The subtraction is exact for these nearby
+        // floating-point slopes; the determinant no longer cancels at 1e-24.
+        let (mut f00, mut f01, mut f11, mut g0, mut g1) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for &x in &x {
+            let observed = 2e6 * (1.0 + 0.01 * x);
+            let predicted = 1e6 * (unseen.params[0] + unseen.params[1] * (1.0 + 1e-12 * x));
+            let j0 = 1e6;
+            let j1 = (1e6 * (1.0 + 1e-12 * x) - j0) / 1e-12;
+            let score = 1.0 - observed / predicted;
+            g0 += j0 * score;
+            g1 += j1 * score;
+            f00 += j0 * j0 / predicted;
+            f01 += j0 * j1 / predicted;
+            f11 += j1 * j1 / predicted;
+        }
+        let exact_decrement =
+            0.5 * (f11 * g0 * g0 - 2.0 * f01 * g0 * g1 + f00 * g1 * g1) / (f00 * f11 - f01 * f01);
+        assert!((0.0..NEWTON_DECREMENT_TOL).contains(&exact_decrement));
         // One bin's misfit puts every predicted decrease within the objective's rounding.
         let model = Affine {
             offset: vec![1e8, 1e8, 1.0],
@@ -1459,7 +1651,7 @@ mod tests {
         };
         far.set_free_values(&[1e16; 2]);
         let coarse = poisson_fit(&model, &[1.004e6, 9.96e5], &[], &mut far, &config).unwrap();
-        for untested in [walled, unseen, hidden, lost, coarse] {
+        for untested in [walled, hidden, lost, coarse] {
             assert_eq!(untested.stop, Stop::NoStep, "{}", report(&untested));
             assert!(
                 untested.own.unwrap().1 < NEWTON_DECREMENT_TOL
@@ -2284,6 +2476,111 @@ mod tests {
 
     struct WrongShape;
 
+    #[test]
+    fn excluded_rows_do_not_use_non_finite_slopes() {
+        let model = Affine {
+            offset: vec![1.0; 2],
+            jacobian: vec![vec![1.0, 0.0], vec![f64::NAN, f64::INFINITY]],
+        };
+        for excluded in [
+            CountObservation::poisson(9.0)
+                .unwrap()
+                .with_weight(0.0)
+                .unwrap(),
+            CountObservation::first_hit(0.0, 10, 0).unwrap(),
+        ] {
+            let rows = [CountObservation::poisson(1.0).unwrap(), excluded];
+            let linear = linearize(&model, &two_free(), &[0, 1], &[], &rows, &[1.0; 2]).unwrap();
+            assert!(linear.is_finite());
+            assert_eq!(linear.weighted.data, [1.0, 0.0, 0.0, 0.0]);
+        }
+    }
+
+    #[test]
+    fn malformed_trial_predictions_record_the_refusal_reason() {
+        struct TrialShape;
+        impl FitModel for TrialShape {
+            fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
+                Ok(if p[0] == 50.0 { vec![50.0] } else { vec![] })
+            }
+            fn analytical_jacobian(&self, _: &[f64], _: &[usize], _: &[f64]) -> Option<FlatMatrix> {
+                Some(FlatMatrix {
+                    nrows: 1,
+                    ncols: 1,
+                    data: vec![1.0],
+                })
+            }
+        }
+        let mut p = ParameterSet::new(vec![FitParameter::unbounded("level", 50.0)]);
+        let result = poisson_fit(
+            &TrialShape,
+            &[100.0],
+            &[],
+            &mut p,
+            &PoissonConfig::default(),
+        )
+        .unwrap();
+        assert!(!result.converged);
+        assert!(result.rejected.refused > 0);
+        assert_eq!(
+            result.rejected.reason,
+            Some(
+                FittingError::LengthMismatch {
+                    expected: 1,
+                    actual: 0,
+                    field: "model predictions"
+                }
+                .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn excluded_counts_do_not_change_the_rounding_bound() {
+        struct ExcludedTail;
+        impl FitModel for ExcludedTail {
+            fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
+                let mut values = Reversed {
+                    slope: 0.4,
+                    floor: 45.0,
+                }
+                .evaluate(p)?;
+                values.push(1.0);
+                Ok(values)
+            }
+            fn analytical_jacobian(&self, _: &[f64], _: &[usize], _: &[f64]) -> Option<FlatMatrix> {
+                Some(FlatMatrix {
+                    nrows: 5,
+                    ncols: 1,
+                    data: vec![-0.4, -0.4, -0.4, -0.4, 0.0],
+                })
+            }
+        }
+        let fit = |excluded| {
+            let mut observations = vec![CountObservation::poisson(100.0).unwrap(); 4];
+            observations.push(
+                CountObservation::poisson(excluded)
+                    .unwrap()
+                    .with_weight(0.0)
+                    .unwrap(),
+            );
+            let mut p = ParameterSet::new(vec![FitParameter::unbounded("level", 50.0)]);
+            fit_counts(
+                &ExcludedTail,
+                &observations,
+                &[],
+                &mut p,
+                &PoissonConfig::default(),
+            )
+            .unwrap()
+        };
+        let baseline = fit(1.0);
+        let large = fit(1e30);
+        assert_eq!(baseline.rejected, large.rejected);
+        assert_eq!(baseline.stop, large.stop);
+        assert_eq!(baseline.params, large.params);
+    }
+
     impl FitModel for WrongShape {
         fn evaluate(&self, params: &[f64]) -> Result<Vec<f64>, FittingError> {
             Ok(vec![params[0]; 3])
@@ -2882,7 +3179,11 @@ mod tests {
         // Bin 1 leaves a decrease along the weak direction only; bin 3 sets the objective's rounding.
         let observed = [1e8, 1e8 + 316.0, 1e8, 1.1e4];
         let at = |ulps: u64| vec![1e8, 1e8, 1e8, f64::from_bits(1e4_f64.to_bits() + ulps)];
-        let value = |ulps: u64| objective(&observed, &at(ulps), &[], &two_free());
+        let observations: Vec<_> = observed
+            .iter()
+            .map(|&count| CountObservation::poisson(count).unwrap())
+            .collect();
+        let value = |ulps: u64| objective(&observations, &at(ulps), &[], &two_free());
         let resolved = f64::EPSILON * (4.0 * value(0) + 1e3 + 316.0);
         // Fifteen steps, each lowering the fit by under 0.9 of its rounding.
         let mut steps = vec![0];

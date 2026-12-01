@@ -704,12 +704,14 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
 
 
 
-def _beam_pulses(nexus_path: Path | None) -> float | None:
-    """Pulses with proton charge in a run; right for a chunk that covers the whole run."""
+def _beam_charge(nexus_path: Path | None):
+    """The shared IO layer checks charge values and acquisition scope."""
     if nexus_path is None:
-        return None
-    charge = nereids.read_run_log(str(nexus_path), "proton_charge").values
-    return float(np.count_nonzero(charge > 0))
+        raise ValueError("raw Timepix-1 fitting requires a complete NeXus beam log for each acquisition")
+    log = nereids.read_run_log(str(nexus_path), "proton_charge")
+    if log.n_dropped_corrupt:
+        raise ValueError("a first-hit exposure needs a complete beam log with no dropped records")
+    return log.values.tolist()
 
 
 def _load_tpx1_pair(
@@ -722,39 +724,71 @@ def _load_tpx1_pair(
         if folder is None:
             raise ValueError("tpx1_fits data requires sample_path and open_beam_path")
         nexus = _resolve_path(base, data_config.get(f"{run}_nexus"))
+        if nexus is None:
+            raise ValueError(f"data.{run}_nexus requires a complete NeXus beam log for this acquisition")
         triggers = {
             p.read_text().split()[1] for p in folder.glob("*_ShutterCount.txt")
         }
-        if nexus is not None and len(triggers) > 1:
+        if len(triggers) > 1:
             raise ValueError(
                 f"{run} chunks record different triggers, so the run's beam pulses "
                 "cannot be split between them"
             )
-        pulses = _beam_pulses(nexus)
+        charge = _beam_charge(nexus)
         runs.append(
-            nereids.load_fits_run(str(folder), data_config.get(f"{run}_chunk"), pulses)
+            nereids.load_fits_run(str(folder), data_config.get(f"{run}_chunk"), beam_charge=charge)
         )
     (sample, edges, _), (open_beam, open_edges, _) = runs
     _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))
-    if edges.shape != open_edges.shape or not np.allclose(
-        edges, open_edges, rtol=0.0, atol=1e-3 * float(np.diff(edges).min())
-    ):
-        raise ValueError("tpx1_fits sample and open_beam time-bin edges must match")
+    if not np.array_equal(edges, open_edges):
+        raise ValueError("tpx1_fits sample and open_beam time-bin edges must match exactly")
     return runs
 
 
-def _tpx1_live(
-    counts: np.ndarray,
-    edges: np.ndarray,
-    shutters: list[tuple[float, float, float]],
-    excluded: np.ndarray | None = None,
-) -> np.ndarray:
-    """Live fractions of the kept pixels; an unused pixel's counts do not enter."""
-    if excluded is not None:
-        counts = np.where(excluded[np.newaxis], 0.0, counts)
-    return nereids.live_fractions(np.ascontiguousarray(counts), list(edges), shutters)
+def _exact_count(value, *, minimum=0):
+    """Check the original numeric type before conversion can lose an integer."""
+    if (isinstance(value, (bool, np.bool_))
+            or not isinstance(value, (int, float, np.integer, np.floating))
+            or not minimum <= value <= 2**53
+            or int(value) != value):
+        raise ValueError(f"first-hit counts require known integers in [{minimum}, 2^53]")
+    return int(value)
 
 
+def _first_hit_shutters(shutters):
+    """Preserve known trigger integers; never round an estimated exposure."""
+    result = []
+    for start, end, triggers in shutters:
+        result.append((float(start), float(end), _exact_count(triggers, minimum=1)))
+    return result
+
+
+def _npz_first_hit(arrays, *, spatial=False):
+    """Explicit JSON metadata; absence retains the ordinary Poisson law."""
+    result = []
+    for key in ("sample_first_hit", "open_first_hit"):
+        if key not in arrays:
+            result.append(None)
+            continue
+        value = np.asarray(arrays[key])
+        if value.ndim != 0 or value.dtype.kind not in "US":
+            raise ValueError(f"{key} must be a scalar JSON string")
+        text = value.item()
+        metadata = json.loads(text.decode("utf-8") if isinstance(text, bytes) else text)
+        if not isinstance(metadata, dict) or set(metadata) - {"shutters", "preceding_counts"} or "shutters" not in metadata:
+            raise ValueError(f"{key} needs shutters and optional preceding_counts")
+        shutters = _first_hit_shutters(metadata["shutters"])
+        preceding = metadata.get("preceding_counts")
+        if preceding is not None:
+            values = np.asarray(preceding, dtype=object)
+            if values.ndim != (2 if spatial else 0) or values.size == 0:
+                raise ValueError(f"{key} preceding_counts must be {'a 2D image of' if spatial else 'a scalar'} nonnegative integer counts")
+            integers = [_exact_count(value) for value in values.flat]
+            preceding = (np.asarray(integers, dtype=np.uint64).reshape(values.shape)
+                         if spatial else integers[0])
+        constructor = nereids.MapFirstHit if spatial else nereids.FirstHit
+        result.append(constructor(shutters, preceding))
+    return result
 
 
 # Keys that describe per-bin live time, bare or run-prefixed. Any other key
@@ -798,6 +832,8 @@ _FIT_OUTPUT_KEYS = {
     "pixels",
     "file",
     "allow_pickle",
+    "sample_first_hit",
+    "open_first_hit",
 }
 
 
@@ -834,6 +870,19 @@ def _fit_output_key_collisions(data_config: dict[str, Any]) -> list[str]:
     return sorted(collisions)
 
 
+def _check_npz_exposure(arrays, data_config, *, context, allow_live):
+    """Refuse exposure arrays that this route cannot apply to the counts."""
+    supported = _exposure_keys(data_config)
+    if not allow_live:
+        for config_key, default in (("sample_live_key", "sample_live"), ("open_live_key", "open_live")):
+            key = str(data_config.get(config_key, default))
+            if key in arrays or config_key in data_config:
+                raise ValueError(f"{context}: unsupported exposure array {key!r}; map live arrays are not supported")
+    for key in arrays:
+        if key not in supported and _has_exposure_stem(key):
+            raise ValueError(f"{context}: unsupported exposure representation {key!r}")
+
+
 def _npz_live_fractions(
     arrays: dict[str, np.ndarray],
     data_config: dict[str, Any],
@@ -847,16 +896,7 @@ def _npz_live_fractions(
     exposure representation, or for a live array with the wrong shape, length,
     or values.
     """
-    supported = _exposure_keys(data_config)
-    for key in arrays:
-        if key in supported:
-            continue
-        if _has_exposure_stem(key):
-            raise ValueError(
-                f"{context}: unsupported exposure representation {key!r}; the workflow "
-                "supports 1D per-bin live fractions in data.sample_live_key and "
-                "data.open_live_key (defaults: sample_live, open_live)"
-            )
+    _check_npz_exposure(arrays, data_config, context=context, allow_live=True)
     live = [None, None]
     for slot, (config_key, default_key) in enumerate(
         [("sample_live_key", "sample_live"), ("open_live_key", "open_live")]
@@ -902,15 +942,14 @@ def _process_single_spectrum(
         raise ValueError(_collision_message(key_collisions))
     kind = _normalise_kind(data_config.get("kind"), "counts_npz")
     live: list[list[float] | None] = [None, None]
+    first_hit = [None, None]
     if kind == "tpx1_fits":
         roi = data_config.get("roi") or config.get("roi")
         runs = _load_tpx1_pair(base, data_config)
         cubes = [np.ascontiguousarray(_apply_roi(counts, roi)) for counts, _, _ in runs]
-        cells = [(y, x) for y in range(cubes[0].shape[1]) for x in range(cubes[0].shape[2])]
-        live = [
-            nereids.region_live(cube, _tpx1_live(cube, edges, shutters), cells)
-            for cube, (_, edges, shutters) in zip(cubes, runs)
-        ]
+        if cubes[0].shape[1:] != (1, 1):
+            raise ValueError("first-hit spectra require a one-pixel ROI; use a density map with binning one for multiple pixels")
+        first_hit = [nereids.FirstHit(_first_hit_shutters(run[2])) for run in runs]
         cube, open_cube = cubes
         tpx1_edges = np.ascontiguousarray(runs[0][1])
         data_path = _resolve_path(base, data_config.get("sample_path"))
@@ -931,6 +970,14 @@ def _process_single_spectrum(
         sample = _validate_array("sample_counts", arrays[sample_key])
         open_beam = _validate_array("open_beam_counts", arrays[open_beam_key])
         _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))
+    if kind != "tpx1_fits":
+        first_hit = _npz_first_hit(arrays)
+        if sample.ndim == 3 and any(a is not None for a in first_hit):
+            roi = data_config.get("roi") or config.get("roi")
+            sample = _apply_roi(sample, roi)
+            open_beam = _apply_roi(open_beam, roi)
+    if any(a is not None for a in first_hit) and sample.ndim == 3 and sample.shape[1:] != (1, 1):
+        raise ValueError("first-hit spectra require a one-pixel ROI; pixel pooling is unsupported")
     default_pixels = (
         float(sample.shape[1] * sample.shape[2]) if sample.ndim == 3 else 1.0
     )
@@ -953,6 +1000,8 @@ def _process_single_spectrum(
     material, names, _ = _material(config, frontmatter, base, fit_config)
     charge_ratio = float(data_config.get("pc_ratio", arrays.get("pc_ratio", 1.0)))
     region = nereids.Region(
+        open_first_hit=first_hit[1],
+        sample_first_hit=first_hit[0],
         open_counts=open_beam,
         sample_counts=sample,
         open_live=live[1],
@@ -994,6 +1043,9 @@ def _process_single_spectrum(
     ):
         if arr is not None:
             fit_arrays[str(data_config.get(config_key, default_key))] = arr
+    for key, acquisition in zip(("sample_first_hit", "open_first_hit"), first_hit):
+        if acquisition is not None:
+            fit_arrays[key] = np.asarray(json.dumps({"shutters": acquisition.shutters, "preceding_counts": acquisition.preceding_counts}))
     np.savez_compressed(result_npz, **fit_arrays)
     summary = _fit_result_summary(result, names)
     summary.update(
@@ -1040,6 +1092,7 @@ def _process_density_map(
     elif kind in {"counts_npz", "counts"}:
         if arrays is None:
             raise ValueError("counts_npz data requires a .npz data.path")
+        _check_npz_exposure(arrays, data_config, context="density_map counts data", allow_live=False)
         sample_key = data_config.get("sample_key", "sample_counts")
         open_beam_key = data_config.get("open_beam_key", "open_beam_counts")
         _require_npz_keys(
@@ -1072,10 +1125,8 @@ def _process_density_map(
         open_edges = _validate_array(
             "open_beam_tof_edges_us", open_data.tof_edges_us, ndim=1
         )
-        if sample_edges.shape != open_edges.shape or not np.allclose(
-            sample_edges, open_edges
-        ):
-            raise ValueError("nexus sample and open_beam TOF bin edges must match")
+        if not np.array_equal(sample_edges, open_edges):
+            raise ValueError("nexus sample and open_beam TOF bin edges must match exactly")
         roi = data_config.get("roi") or config.get("roi")
         sample = _apply_roi(sample, roi)
         open_beam = _apply_roi(open_beam, roi)
@@ -1108,12 +1159,18 @@ def _process_density_map(
     excluded = mask(excluded_key, np.zeros((height, width), dtype=bool))
     empty = mask(empty_key, np.zeros((height, width), dtype=bool))
     behind = mask(sample_mask_key, ~empty)
+    first_hit = [None, None]
     if kind == "tpx1_fits":
-        unused = excluded | ~(behind | empty)
-        sample_live, open_live = (
-            _tpx1_live(counts, run_edges, shutters, unused)
-            for counts, (_, run_edges, shutters) in zip((sample, open_beam), tpx1_runs)
-        )
+        first_hit = [nereids.MapFirstHit(_first_hit_shutters(run[2])) for run in tpx1_runs]
+    elif arrays is not None:
+        first_hit = _npz_first_hit(arrays, spatial=True)
+        for run, acquisition in enumerate(first_hit):
+            if acquisition is not None and acquisition.preceding_counts is not None:
+                history = acquisition.preceding_counts
+                if history.shape != full_shape:
+                    raise ValueError("first-hit crop history must match the original counts spatial shape")
+                selected = _apply_roi(history[np.newaxis], roi)[0]
+                first_hit[run] = nereids.MapFirstHit(acquisition.shutters, np.ascontiguousarray(selected[:height, :width]))
 
     charge_ratio = float(
         data_config.get("pc_ratio", arrays.get("pc_ratio", 1.0) if arrays is not None else 1.0)
@@ -1121,6 +1178,8 @@ def _process_density_map(
     material, names, _ = _material(config, frontmatter, base, fit_config)
     calibration = _calibration(config, data_config)
     map_measurement = nereids.MapMeasurement(
+        open_first_hit=first_hit[1],
+        sample_first_hit=first_hit[0],
         time_edges_us=edges,
         open_counts=open_beam,
         sample_counts=sample,
@@ -1230,6 +1289,9 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
     if effective_kind == "tpx1_fits":
         if not has_sample_path or not has_open_beam_path:
             errors.append("tpx1_fits workflow requires sample_path and open_beam_path")
+        for key in ("sample_nexus", "open_beam_nexus"):
+            if data_config.get(key) in (None, ""):
+                errors.append(f"tpx1_fits workflow requires data.{key} with a complete beam log")
     elif mode in {"single_spectrum", "fit_spectrum", "spectrum"} and not has_path:
         errors.append("single_spectrum workflow requires data.path")
     elif mode in {"density_map", "spatial_map"}:
@@ -1344,6 +1406,7 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
                 n_bins = int(sample.shape[0])
                 _load_time_edges(base, data_config, arrays, n_bins)
                 _npz_live_fractions(arrays, data_config, n_bins, context="counts data")
+                _npz_first_hit(arrays)
             except Exception as exc:
                 errors.append(str(exc))
 

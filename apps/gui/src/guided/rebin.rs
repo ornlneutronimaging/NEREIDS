@@ -106,7 +106,7 @@ pub fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                 && state.sample_data.is_some()
                 && has_edges
                 && state.input_mode != InputMode::Tpx1Raw
-                && state.loaded_live().is_none();
+                && state.loaded_first_hit().is_none();
             ui.add_enabled_ui(can_apply, |ui| {
                 if ui.button("Apply Rebinning").clicked() {
                     apply_rebin(state);
@@ -148,9 +148,9 @@ pub(crate) fn apply_rebin(state: &mut AppState) {
         state.status_message = "Rebinning needs a spectrum of bin edges".to_string();
         return;
     }
-    if state.input_mode == InputMode::Tpx1Raw || state.loaded_live().is_some() {
+    if state.input_mode == InputMode::Tpx1Raw || state.loaded_first_hit().is_some() {
         state.status_message =
-            "Raw Timepix-1 live fractions belong to the native bins; they are not rebinned"
+            "The GUI does not support rebinning raw Timepix-1 counts and shutter history"
                 .to_string();
         return;
     }

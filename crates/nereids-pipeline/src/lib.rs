@@ -15,6 +15,7 @@ pub mod beam;
 pub mod counts_fit;
 pub mod counts_map;
 pub mod error;
+pub mod first_hit;
 pub mod open_beam;
 pub mod pulse_calibration;
 /// Expected detector counts from the counts measurement equation, for tests.

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Explicit first-hit acquisitions support temperature and coupled-density fits
+  with a conditional-binomial likelihood. Raw Timepix-1 GUI and MCP fits now
+  require complete per-run NeXus beam logs, known trigger counts, and shutter
+  history. Spectra require a one-pixel ROI; maps require binning one. The caller
+  must establish the constant-rate and independent-arrival assumptions.
+
 - `Filter` on `Measurement::filter` puts a filter, such as a cadmium sheet,
   in the beam ahead of every region: both runs arrive multiplied by
   `exp(−N·Σ x·σ)`, `σ` each isotope's total cross section broadened by the

@@ -1,5 +1,15 @@
-# SAMMY 8.2.b4 (commit c974c02c), executable MD5 091b34fa0229a5793918956006e23f68; free gas
-# without instrument at the integration grid's energies, NXTRA 3. Written by counts_reference.py write.
-# The largest change of the open counts when the integration grid is halved.
-# Columns: run (open or temperature in K), eps.
-open 1.027728e-07
+# SAMMY 8.2.b4, commit c974c02c5ccf4ae81f1114ce92d95d9b490236d1, executable SHA256 cd306aa7c31bf930020eacde53fa4878eddd02e6088d7e6ead29f2113329a964;
+# free gas without instrument, NXTRA 3. Written by counts_reference.py write.
+# Sum of separate absolute grid, SAMMY-resolution and tail changes; not a random error.
+# Columns: run (open or temperature K), estimate (counts/bin).
+open 1.048192643793300e-09
+299 2.583692548796535e-08
+299.5 2.572710400272626e-08
+300 2.561813516877010e-08
+300.5 2.550495992181823e-08
+301 2.540076593504637e-08
+1099 2.057731762761250e-09
+1099.5 2.056935954897199e-09
+1100 2.055458026006818e-09
+1100.5 2.055003278655931e-09
+1101 2.054605374723906e-09

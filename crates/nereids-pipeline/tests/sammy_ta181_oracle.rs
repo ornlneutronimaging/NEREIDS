@@ -23,6 +23,7 @@ use nereids_pipeline::counts_fit::{
 };
 use nereids_pipeline::open_beam::{Calibration, Pulse};
 use nereids_pipeline::pulse_calibration::{Provenance, PulseCalibration};
+use nereids_pipeline::reference::accuracy::{Judgeable, criterion};
 
 /// The reference folder, relative to this crate.
 const DATA: &str = "../../tests/data/sammy-ta181";
@@ -173,17 +174,6 @@ fn members(window: &Window, centres_ev: &[f64], lowest: bool) -> Vec<usize> {
         .collect()
 }
 
-/// Which pass marks the reference can judge in one window, from the reference alone.
-struct Judgeable {
-    bias: bool,
-    residual: bool,
-    slope: bool,
-    /// Whether the reference's numerical error was measured; a failure without it is undecided.
-    measured: bool,
-    /// Why a mark cannot be judged.
-    reasons: Vec<String>,
-}
-
 /// The reference's change per K, `D = [Q(T + 1) − Q(T − 1)]/2 K`, at the bins `k`.
 fn sensitivity(rows: &[Vec<f64>], columns: [usize; 5], k: &[usize]) -> Vec<f64> {
     k.iter()
@@ -195,55 +185,52 @@ fn sensitivity(rows: &[Vec<f64>], columns: [usize; 5], k: &[usize]) -> Vec<f64> 
 /// error must be at most a tenth of the mark it enters. `eps` holds the reference
 /// error bounds at T − 1, T − ½, T, T + ½ and T + 1 K, or `None` where not measured.
 fn judgeable(rows: &[Vec<f64>], scored: &Scored, k: &[usize], eps: Option<[f64; 5]>) -> Judgeable {
-    let measured = eps.is_some();
-    let eps = eps.unwrap_or([0.0; 5]);
     let d = sensitivity(rows, scored.columns, k);
-    // For a cubic in T the ±1 K difference's step error is 4/3 of its change from ±½ K.
     let half: Vec<f64> = k
         .iter()
         .map(|&i| rows[i][scored.columns[3]] - rows[i][scored.columns[1]])
         .collect();
-    // The reference's error enters both differences.
-    let reference_error = 0.5 * (eps[0] + eps[4]) + eps[1] + eps[3];
-    let step_error = 4.0 / 3.0
-        * (d.iter()
-            .zip(&half)
-            .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()))
-            + reference_error);
-    let largest_d = d.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-    let rms_d = (d.iter().map(|x| x * x).sum::<f64>() / d.len().max(1) as f64).sqrt();
-    let mut reasons = Vec::new();
-    let bias = rms_d > 0.0 && eps[2] / rms_d <= 0.1 * scored.bias_limit_k;
-    if !bias {
-        reasons.push(format!(
-            "(i) eps/RMS(D) = {:.2e} K exceeds {:.2e} K",
-            eps[2] / rms_d,
-            0.1 * scored.bias_limit_k
-        ));
-    }
-    let residual = largest_d > 0.0 && eps[2] <= 0.1 * 0.1 * largest_d;
-    if !residual {
-        reasons.push(format!(
-            "(ii) eps = {:.2e} exceeds {:.2e}",
-            eps[2],
-            0.01 * largest_d
-        ));
-    }
-    let slope_error = 0.5 * (eps[0] + eps[4]) + step_error;
-    let slope = largest_d > 0.0 && slope_error <= 0.1 * 0.01 * largest_d;
-    if !slope {
-        reasons.push(format!(
-            "(iii) slope error {slope_error:.2e} exceeds {:.2e}",
-            0.001 * largest_d
-        ));
-    }
-    Judgeable {
-        bias,
-        residual,
-        slope,
-        measured,
-        reasons,
-    }
+    Judgeable::new(&d, &half, eps, scored.bias_limit_k)
+}
+
+#[test]
+fn an_unmeasured_reference_does_not_certify_temperature_accuracy() {
+    let rows = vec![vec![4.28, 0.498, 0.499, 0.500, 0.501, 0.502]];
+    let scored = Scored {
+        kelvin: 300.0,
+        columns: [1, 2, 3, 4, 5],
+        bias_limit_k: 0.05,
+    };
+    let judge = judgeable(&rows, &scored, &[0], None);
+    assert!(
+        !judge.bias && !judge.residual && !judge.slope,
+        "an unmeasured error cannot certify bias, residual or slope"
+    );
+    let fold = Folded {
+        transmission: vec![0.6],
+        slope: vec![0.01],
+        change: Some((vec![0.0], vec![0.0])),
+        error_estimate_method: "synthetic exact values",
+    };
+    let (failures, inconclusive) = score_window(
+        "missing precision",
+        &scored,
+        &judge,
+        &[0],
+        &fold,
+        &rows,
+        None,
+        None,
+    );
+    assert!(
+        failures.is_empty(),
+        "unknown reference error prevents attribution"
+    );
+    assert_eq!(
+        inconclusive.len(),
+        3,
+        "all discrepancies must remain visible"
+    );
 }
 
 /// Bounds per bin the effect of SAMMY's RPI tail cut at 16/α and of its 1 ns FWHM burst.
@@ -343,23 +330,29 @@ fn score_window(
     if !finite {
         failures.push(format!("{label}: a NEREIDS value is not finite"));
     }
+    let mut numerical = [None; 3];
     // NEREIDS's own error: at most a tenth of each mark.
     if let Some((value_change, slope_change)) = &fold.change {
         let moved: Vec<f64> = k.iter().map(|&i| value_change[i]).collect();
         let moved_bias = moved.iter().zip(&d).map(|(a, b)| a * b.abs()).sum::<f64>() / dot(&d, &d);
         let moved_value = moved.iter().fold(0.0_f64, |m, x| m.max(*x));
         let moved_slope = k.iter().fold(0.0_f64, |m, &i| m.max(slope_change[i]));
-        if judge.bias && !within(moved_bias, 0.1 * scored.bias_limit_k) {
+        numerical = [
+            Some((moved_bias, 0.1 * scored.bias_limit_k)),
+            Some((moved_value, 0.01 * largest_d)),
+            Some((moved_slope, 0.001 * largest_d)),
+        ];
+        if (judge.bias || !judge.measured) && !within(moved_bias, 0.1 * scored.bias_limit_k) {
             failures.push(format!(
                 "{label}: NEREIDS's grid moves b by {moved_bias:.3e} K"
             ));
         }
-        if judge.residual && !within(moved_value, 0.01 * largest_d) {
+        if (judge.residual || !judge.measured) && !within(moved_value, 0.01 * largest_d) {
             failures.push(format!(
                 "{label}: NEREIDS's grid moves a value by {moved_value:.3e}"
             ));
         }
-        if judge.slope && !within(moved_slope, 0.001 * largest_d) {
+        if (judge.slope || !judge.measured) && !within(moved_slope, 0.001 * largest_d) {
             failures.push(format!(
                 "{label}: NEREIDS's grid moves a slope by {moved_slope:.3e}"
             ));
@@ -389,7 +382,7 @@ fn score_window(
         .sum::<f64>()
         / dot(&d, &d);
     verdict(
-        judge.bias && !within(bias_k.abs(), scored.bias_limit_k),
+        (judge.bias || !judge.measured) && !within(bias_k.abs(), scored.bias_limit_k),
         model.is_some() && within(bias_k.abs(), scored.bias_limit_k + bias_bound),
         format!("{label}: (i) |b| = {:.4} K", bias_k.abs()),
     );
@@ -398,7 +391,7 @@ fn score_window(
         .zip(&r)
         .all(|(&i, r)| within(r.abs(), residual_bound + bound_of(&|m| &m.value, i)));
     verdict(
-        judge.residual && !within(largest_r, residual_bound),
+        (judge.residual || !judge.measured) && !within(largest_r, residual_bound),
         model.is_some() && residual_explained,
         format!("{label}: (ii) max|r| = {largest_r:.3e}"),
     );
@@ -407,9 +400,23 @@ fn score_window(
         .zip(&slope_error)
         .all(|(&i, e)| within(e.abs(), slope_bound + bound_of(&|m| &m.slope, i)));
     verdict(
-        judge.slope && !within(largest_slope, slope_bound),
+        (judge.slope || !judge.measured) && !within(largest_slope, slope_bound),
         model.is_some() && slope_explained,
         format!("{label}: (iii) max|D_N - D| = {largest_slope:.3e} /K"),
+    );
+    eprintln!(
+        "ORACLE {}",
+        serde_json::json!({
+            "case": label, "temperature_k": scored.kelvin,
+            "reference_error_measured": judge.measured, "reference_limits": judge.reasons,
+        "model_values_finite": finite, "model_error_method": fold.error_estimate_method,
+            "bias_k": criterion(bias_k.abs(), scored.bias_limit_k, judge.bias, numerical[0],
+                model.is_some() && within(bias_k.abs(), scored.bias_limit_k + bias_bound)),
+            "residual": criterion(largest_r, residual_bound, judge.residual, numerical[1],
+                model.is_some() && residual_explained),
+            "slope": criterion(largest_slope, slope_bound, judge.slope, numerical[2],
+                model.is_some() && slope_explained)
+        })
     );
     (failures, inconclusive)
 }
@@ -651,9 +658,9 @@ fn resolved(
 struct Folded {
     transmission: Vec<f64>,
     slope: Vec<f64>,
-    /// Each bin's change of transmission and of slope on the last halving; `None`
-    /// where the calculation has no grid to halve.
+    /// Per-bin error estimates for transmission and slope; `None` if not measured.
     change: Option<(Vec<f64>, Vec<f64>)>,
+    error_estimate_method: &'static str,
 }
 
 /// [`resolved`]; with `slopes_too` each grid is also halved until no slope per K
@@ -722,6 +729,7 @@ fn folded(
         transmission,
         slope,
         change: Some((transmission_change, slope_change)),
+        error_estimate_method: "grid refinement",
     }
 }
 
@@ -996,6 +1004,7 @@ fn check3_error_estimate_counts_the_reference_error() {
     let transmission: Vec<f64> = rows.iter().map(|r| r[3] + 5e-6).collect();
     let slope = vec![1e-3; 3];
     let fold = Folded {
+        error_estimate_method: "disagreement plus reference error",
         change: Some(lattice_error_estimate(
             &rows,
             scored.columns,
@@ -1102,6 +1111,7 @@ fn check3_lattice_matches_the_independent_reference() {
             transmission,
             slope,
             change: Some(disagreement),
+            error_estimate_method: "disagreement plus reference error",
         };
         for ((w, k), judge) in groups.iter().zip(&judged) {
             let label = format!("check 3 at {} K, {} eV window", s.kelvin, w.resonance_ev);
@@ -1310,6 +1320,7 @@ fn foil_alone(
         regions: vec![Region {
             open_counts: counts[0].to_vec(),
             sample_counts: counts[1].to_vec(),
+            first_hit: [None, None],
             open_live: None,
             sample_live: None,
             background: [Value::Known(0.0); 5],

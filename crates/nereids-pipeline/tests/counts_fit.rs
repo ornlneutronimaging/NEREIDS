@@ -271,6 +271,7 @@ fn measurement(
         regions: vec![Region {
             open_counts: open,
             sample_counts: sample,
+            first_hit: [None, None],
             open_live: None,
             sample_live: None,
             background: [Value::Known(0.0); 5],
@@ -393,6 +394,7 @@ fn the_time_background_is_in_both_runs_of_every_region_by_its_pixels_and_gamma_t
             .map(|r| Region {
                 open_counts: rounded(&runs[r][0].0),
                 sample_counts: rounded(&runs[r][1].0),
+                first_hit: [None, None],
                 open_live: Some(runs[r][0].1.clone()),
                 sample_live: Some(runs[r][1].1.clone()),
                 background: padded([
@@ -717,6 +719,7 @@ fn an_empty_area_with_a_known_background_adds_its_counts_information_on_the_norm
         Region {
             open_counts: rounded(&counts[2].0),
             sample_counts: rounded(&counts[2].1),
+            first_hit: [None, None],
             open_live: None,
             sample_live: None,
             background: [Value::Known(0.0); 5],
@@ -863,6 +866,7 @@ fn a_map_recovers_each_patch_and_its_covariance_between_patches_is_the_shared_qu
         room_background: None,
         open_counts: counts[0].view(),
         sample_counts: counts[1].view(),
+        first_hit: [None, None],
         open_live: Some(live.view()),
         sample_live: Some(live.view()),
         excluded: excluded.view(),
@@ -1043,6 +1047,7 @@ fn a_map_recovers_each_patch_and_its_covariance_between_patches_is_the_shared_qu
         Region {
             open_counts: summed(0, pixels),
             sample_counts: summed(1, pixels),
+            first_hit: [None, None],
             open_live: live_of(0),
             sample_live: live_of(1),
             background,
@@ -1148,6 +1153,7 @@ fn a_map_recovers_each_patch_and_its_covariance_between_patches_is_the_shared_qu
             regions: vec![Region {
                 open_counts,
                 sample_counts,
+                first_hit: [None, None],
                 open_live: Some(area_live[0].clone()),
                 sample_live: Some(area_live[1].clone()),
                 background: map.background,
@@ -1257,6 +1263,7 @@ fn a_map_fits_the_time_background_its_patches_share_as_the_joint_fit_does() {
         room_background: None,
         open_counts: counts[0].view(),
         sample_counts: counts[1].view(),
+        first_hit: [None, None],
         open_live: None,
         sample_live: None,
         excluded: none.view(),
@@ -1309,6 +1316,7 @@ fn a_map_fits_the_time_background_its_patches_share_as_the_joint_fit_does() {
     let region = |rows: Range<usize>, xs: Range<usize>, material: Option<Material>| Region {
         open_counts: summed(0, rows.clone(), xs.clone()),
         sample_counts: summed(1, rows, xs),
+        first_hit: [None, None],
         open_live: None,
         sample_live: None,
         background: [Value::Known(0.0); 5],
@@ -1463,6 +1471,7 @@ fn the_room_background_follows_each_run_s_frames_apart_from_the_time_background(
         room_background,
         open_counts: counts[0].view(),
         sample_counts: counts[1].view(),
+        first_hit: [None, None],
         open_live: None,
         sample_live: None,
         excluded: none.view(),
@@ -1487,6 +1496,7 @@ fn the_room_background_follows_each_run_s_frames_apart_from_the_time_background(
     let region = |rows: Range<usize>, xs: Range<usize>, material: Option<Material>| Region {
         open_counts: summed(0, rows.clone(), xs.clone()),
         sample_counts: summed(1, rows, xs),
+        first_hit: [None, None],
         open_live: None,
         sample_live: None,
         background: [Value::Known(0.0); 5],
@@ -1967,6 +1977,7 @@ fn the_detector_spread_between_regions_is_recovered_with_the_density_and_tempera
             .map(|r| Region {
                 open_counts: rounded(&recorded[r][0]),
                 sample_counts: rounded(&recorded[r][1]),
+                first_hit: [None, None],
                 open_live: None,
                 sample_live: None,
                 background: [Value::Known(0.0); 5],
@@ -2717,6 +2728,7 @@ fn maps_the_fit_does_not_describe_are_refused() {
         room_background: None,
         open_counts: counts.view(),
         sample_counts: counts.view(),
+        first_hit: [None, None],
         open_live: None,
         sample_live: None,
         excluded: none.view(),
@@ -4708,6 +4720,7 @@ fn density_temperature_timing_offset_and_flight_path_are_recovered_from_starts_o
         m.regions.push(Region {
             open_counts: rounded(&empty.0),
             sample_counts: rounded(&empty.1),
+            first_hit: [None, None],
             open_live: None,
             sample_live: None,
             background: [Value::Known(0.0); 5],
@@ -6336,6 +6349,7 @@ mod maps {
                 room_background: None,
                 open_counts: self.counts[0].view(),
                 sample_counts: self.counts[1].view(),
+                first_hit: [None, None],
                 open_live: None,
                 sample_live: None,
                 excluded: self.excluded.view(),
@@ -6393,6 +6407,7 @@ mod maps {
             Region {
                 open_counts: self.summed(0, ys.clone(), xs.clone()),
                 sample_counts: self.summed(1, ys, xs),
+                first_hit: [None, None],
                 open_live: None,
                 sample_live: None,
                 background: map.background,
@@ -6413,6 +6428,7 @@ mod maps {
                 .chain(map.empty.iter().any(|&e| e).then(|| Region {
                     open_counts: self.summed(0, height - 1..height, 0..width),
                     sample_counts: self.summed(1, height - 1..height, 0..width),
+                    first_hit: [None, None],
                     open_live: None,
                     sample_live: None,
                     background: map.empty_background,

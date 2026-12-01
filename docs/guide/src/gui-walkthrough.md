@@ -46,12 +46,15 @@ stacks, TIFF folders, and NeXus/HDF5 event data. The GUI auto-detects the
 file format and loads data when all fields are filled.
 
 The Timepix-1 Raw tab takes the raw FITS folders of a single-shutter sample
-run and open-beam run, and optionally each run's NeXus file, whose
-`proton_charge` log gives the pulses that carried beam. Load runs computes
-each pixel's live fractions, which both fits use; pixels the bad-pixel screen
-excludes do not enter them. These runs are not rebinned,
-and a project holding them is saved linked; after reopening it, press Load
-runs.
+run and open-beam run. Each run requires its NeXus file with a complete
+`proton_charge` log. The fits retain each pixel's raw counts, known trigger
+counts, and shutter history. The conditional first-hit law requires independent
+Poisson arrivals with a constant rate across triggers. The charge-log check
+does not establish these assumptions; establish them for the acquisition.
+Single-spectrum fits require a one-pixel ROI. Maps require binning one.
+The GUI does not support rebinning these acquisitions. A project holding them
+is saved linked; after reopening it, press Load runs. See the
+[raw Timepix-1 contract](python-api.md#raw-timepix-1-runs).
 
 ![Load step](images/load-step.png)
 

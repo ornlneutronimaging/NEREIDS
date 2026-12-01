@@ -1,6 +1,11 @@
 use nereids_physics::resolution::{ResolutionFunction, TOF_FACTOR};
 use rayon::prelude::*;
 
+/// Precision and coverage of independent temperature references.
+pub mod accuracy;
+#[cfg(test)]
+pub(crate) mod counts_precision;
+
 /// The detector's time bins and the arrival time of a neutron of known
 /// energy: `t0_us + TOF_FACTOR · flight_path_m / √E` plus an offset drawn
 /// from `resolution`, whose zero follows that resolution's anchor (see

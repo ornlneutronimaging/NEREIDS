@@ -41,3 +41,5 @@ rand_distr = { workspace = true }
 # unstable across rand versions and would silently change a recorded bias on
 # an upgrade.
 rand_chacha = { workspace = true }
+# Bind independent numerical fixtures to their source files.
+sha2 = "0.11"

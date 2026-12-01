@@ -603,10 +603,19 @@ fn build_request(state: &AppState) -> Result<FitRequest, String> {
             RegionRequest::Pixel { y, x }
         }
     };
-    let (sample_live, open_live) = match state.loaded_live() {
-        Some([s, o]) => (Some(s), Some(o)),
+    let (sample_first_hit, open_first_hit) = match state.loaded_first_hit() {
+        Some([s, o]) => {
+            if !state
+                .tpx1_acquisition
+                .as_ref()
+                .is_some_and(|a| a.beam_logs_verified)
+            {
+                return Err("raw Timepix-1 fitting requires complete NeXus beam logs for both loaded acquisitions; camera triggers alone are insufficient".into());
+            }
+            (Some(s), Some(o))
+        }
         None if state.input_mode == InputMode::Tpx1Raw => {
-            return Err("load the raw Timepix-1 runs again for their live fractions".into());
+            return Err("load the raw Timepix-1 runs again for their first-hit metadata".into());
         }
         None => (None, None),
     };
@@ -631,8 +640,8 @@ fn build_request(state: &AppState) -> Result<FitRequest, String> {
         energy_span_ev: (e_min, e_max),
         sample_counts: Arc::clone(sample),
         open_counts: Arc::clone(open),
-        sample_live,
-        open_live,
+        sample_first_hit,
+        open_first_hit,
         excluded: Arc::new(excluded),
         region,
         binning: state.map_binning.max(1),

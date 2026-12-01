@@ -459,16 +459,25 @@ class TestCountsManifest:
         frames = np.arange(48, dtype=float).reshape(6, 2, 4) % 5
         _write_tpx1_run(tmp_path / "sample", frames, triggers=40)
         _write_tpx1_run(tmp_path / "open", 2 * frames, triggers=60)
+        import h5py
+        for run, count in (("sample", 40), ("open", 60)):
+            with h5py.File(tmp_path / f"{run}.nxs.h5", "w") as handle:
+                handle["entry/duration"] = float(count)
+                handle["entry/DASlogs/proton_charge/time"] = np.arange(count, dtype=float)
+                handle["entry/DASlogs/proton_charge/value"] = np.ones(count)
         return {
             "kind": "tpx1_fits",
             "sample_path": "sample",
             "open_beam_path": "open",
+            "sample_nexus": "sample.nxs.h5",
+            "open_beam_nexus": "open.nxs.h5",
             "binning": 1,
         }
 
-    def test_tpx1_single_spectrum_carries_each_runs_region_live(self, tmp_path, monkeypatch):
+    def test_tpx1_single_spectrum_retains_each_runs_first_hit_metadata(self, tmp_path, monkeypatch):
         analysis = self._analysis()
         analysis["data"] = self._tpx1_runs(tmp_path)
+        analysis["data"]["roi"] = {"x0": 1, "y0": 0, "width": 1, "height": 1}
         manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
         assert validate_resonance_dataset(str(manifest))["valid"] is True
         captured = {}
@@ -480,14 +489,51 @@ class TestCountsManifest:
         monkeypatch.setattr(nereids, "fit_counts", fit)
         result = process_resonance_dataset(str(manifest))
         assert result["success"], result
-        cells = [(y, x) for y in range(2) for x in range(4)]
         for run, folder in (("sample", "sample"), ("open", "open")):
             counts, edges, shutters = nereids.load_fits_run(str(tmp_path / folder))
-            live = nereids.live_fractions(counts, list(edges), shutters)
-            expected = nereids.region_live(counts, live, cells)
-            got = getattr(captured["region"], f"{run}_live")
-            np.testing.assert_allclose(got, expected)
-            assert min(got) < 1.0
+            got = getattr(captured["region"], f"{run}_first_hit")
+            assert got.shutters == [(a, b, int(n)) for a, b, n in shutters]
+            assert getattr(captured["region"], f"{run}_live") is None
+        saved = np.load(result["results"]["output_npz"], allow_pickle=False)
+        assert json.loads(str(saved["sample_first_hit"]))["shutters"] == [list(s) for s in captured["region"].sample_first_hit.shutters]
+        # An exported spectrum keeps its law when it is read as counts_npz.
+        analysis["data"] = {"kind": "counts_npz", "path": result["results"]["output_npz"]}
+        replay = process_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)))
+        assert replay["success"], replay
+        assert [list(s) for s in captured["region"].sample_first_hit.shutters] == json.loads(str(saved["sample_first_hit"]))["shutters"]
+
+    def test_tpx1_single_spectrum_rejects_pixel_pooling(self, tmp_path):
+        analysis = self._analysis()
+        analysis["data"] = self._tpx1_runs(tmp_path)
+        result = process_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)))
+        assert not result["success"]
+        assert "one-pixel ROI" in str(result)
+
+    def test_raw_first_hit_requires_a_complete_valid_beam_log(self, tmp_path):
+        import h5py
+        data = self._tpx1_runs(tmp_path)
+        with pytest.raises(ValueError, match="data.sample_nexus.*complete NeXus"):
+            _load_tpx1_pair(tmp_path, {**data, "sample_nexus": None})
+        for key in ("sample_nexus", "open_beam_nexus"):
+            analysis = self._analysis()
+            analysis["data"] = {**data, key: None}
+            report = validate_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)))
+            assert not report["valid"]
+            assert any(f"data.{key}" in error for error in report["errors"])
+        for values in (np.zeros(40), np.ones(39), np.ones(41),
+                       np.full(40, np.nan), np.full(40, np.inf), np.full(40, -1.)):
+            with h5py.File(tmp_path / "sample.nxs.h5", "w") as handle:
+                handle["entry/duration"] = float(len(values))
+                handle["entry/DASlogs/proton_charge/time"] = np.arange(len(values), dtype=float)
+                handle["entry/DASlogs/proton_charge/value"] = values
+            with pytest.raises(ValueError):
+                _load_tpx1_pair(tmp_path, data)
+        with h5py.File(tmp_path / "sample.nxs.h5", "w") as handle:
+            handle["entry/duration"] = 40.
+            handle["entry/DASlogs/proton_charge/time"] = np.arange(40, dtype=float)
+            handle["entry/DASlogs/proton_charge/value"] = np.r_[np.zeros(5), np.ones(35)]
+        sample, _ = _load_tpx1_pair(tmp_path, data)
+        assert sample[2][0][2] == 35
 
     def test_tpx1_run_pulses_are_refused_for_chunks_of_part_of_a_run(self, tmp_path):
         data = self._tpx1_runs(tmp_path)
@@ -495,7 +541,52 @@ class TestCountsManifest:
         with pytest.raises(ValueError, match="cannot be split"):
             _load_tpx1_pair(tmp_path, {**data, "sample_nexus": "missing.nxs.h5"})
 
-    def test_tpx1_density_map_carries_each_kept_pixels_live(self, tmp_path, monkeypatch):
+    def test_raw_pair_refuses_small_interior_edge_mismatch(self, tmp_path, monkeypatch):
+        data = self._tpx1_runs(tmp_path)
+        original = nereids.load_fits_run
+
+        def shifted(path, *args, **kwargs):
+            counts, edges, shutters = original(path, *args, **kwargs)
+            if str(path).endswith("open"):
+                edges = edges.copy()
+                edges[1] += 1e-6
+            return counts, edges, shutters
+
+        monkeypatch.setattr(nereids, "load_fits_run", shifted)
+        with pytest.raises(ValueError, match="edges must match exactly"):
+            _load_tpx1_pair(tmp_path, data)
+
+    def test_nexus_pair_refuses_small_interior_edge_mismatch(self, tmp_path, monkeypatch):
+        analysis = self._analysis(mode="density_map")
+        analysis["data"] = {
+            "kind": "nexus_histogram",
+            "sample_path": "sample.h5",
+            "open_beam_path": "open.h5",
+        }
+        for name in ("sample.h5", "open.h5"):
+            (tmp_path / name).touch()
+
+        def load(path):
+            edges = np.arange(1., 5.)
+            if str(path).endswith("open.h5"):
+                edges[1] += 1e-6
+            return SimpleNamespace(counts=np.ones((3, 1, 1)), tof_edges_us=edges)
+
+        monkeypatch.setattr(nereids, "load_nexus_histogram", load)
+        called = []
+
+        def measurement(**kwargs):
+            called.append(kwargs)
+            raise RuntimeError("unexpected fit construction")
+
+        monkeypatch.setattr(nereids, "MapMeasurement", measurement)
+        result = process_resonance_dataset(
+            str(_write_json_frontmatter_manifest(tmp_path, analysis))
+        )
+        assert not called
+        assert not result["success"] and "edges must match exactly" in str(result), result
+
+    def test_tpx1_density_map_retains_shutters_and_pixel_counts(self, tmp_path, monkeypatch):
         analysis = self._analysis(mode="density_map")
         analysis["data"] = self._tpx1_runs(tmp_path)
         hot = np.arange(48, dtype=float).reshape(6, 2, 4) % 5
@@ -514,17 +605,122 @@ class TestCountsManifest:
 
         monkeypatch.setattr(nereids, "MapMeasurement", build)
         process_resonance_dataset(str(manifest))
-        counts, edges, shutters = nereids.load_fits_run(str(tmp_path / "sample"))
-        counts[:, 0, 0] = 0.0
-        np.testing.assert_allclose(
-            captured["sample_live"], nereids.live_fractions(counts, list(edges), shutters)
-        )
-        counts, edges, shutters = nereids.load_fits_run(str(tmp_path / "open"))
-        counts[:, 0, 0] = 0.0
-        np.testing.assert_allclose(
-            captured["open_live"], nereids.live_fractions(counts, list(edges), shutters)
-        )
+        for name, folder in (("sample", "sample"), ("open", "open")):
+            counts, edges, shutters = nereids.load_fits_run(str(tmp_path / folder))
+            assert captured[f"{name}_first_hit"].shutters == [(a, b, int(n)) for a, b, n in shutters]
+            assert captured[f"{name}_live"] is None
+        np.testing.assert_array_equal(captured["sample_counts"], hot)
         assert captured["excluded"][0, 0]
+
+    def test_poisson_npz_spectrum_preserves_full_image_selection(self, tmp_path, monkeypatch):
+        analysis = self._analysis()
+        counts = np.arange(32, dtype=float).reshape(8, 2, 2) + 1
+        np.savez(tmp_path / "ordinary.npz", sample_counts=counts, open_beam_counts=2*counts,
+                 time_edges_us=np.arange(650., 659.), sample_live=np.full(8, 0.8))
+        analysis["data"] = {"kind": "counts_npz", "path": "ordinary.npz",
+                            "roi": {"x0": 1, "width": 1, "height": 1}}
+        captured = []
+        def fit(measurement, calibration):
+            captured.append(measurement.regions[0])
+            return self._fake_fit()
+        monkeypatch.setattr(nereids, "fit_counts", fit)
+        result = process_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)))
+        assert result["success"], result
+        np.testing.assert_array_equal(captured[0].sample_counts, counts.sum(axis=(1, 2)))
+        np.testing.assert_array_equal(captured[0].open_counts, 2*counts.sum(axis=(1, 2)))
+        np.testing.assert_array_equal(captured[0].sample_live, np.full(8, 0.8))
+        assert captured[0].pixels == 4
+
+    @pytest.mark.parametrize("run", ["sample", "open"])
+    @pytest.mark.parametrize("key", ["default", "s_eff", "unclaimed_exposure"])
+    @pytest.mark.parametrize("first_hit", [False, True])
+    def test_npz_map_rejects_unforwarded_exposure(self, tmp_path, monkeypatch, run, key, first_hit):
+        analysis = self._analysis(mode="density_map")
+        counts = np.ones((8, 1, 1))
+        arrays = dict(sample_counts=counts, open_beam_counts=counts,
+                      time_edges_us=np.arange(650., 659.))
+        analysis["data"] = {"kind": "counts_npz", "path": "map.npz"}
+        name = f"{run}_live" if key == "default" else key
+        arrays[name] = np.full_like(counts, 0.5)
+        if key == "s_eff":
+            analysis["data"][f"{run}_live_key"] = key
+        if first_hit:
+            arrays["sample_first_hit"] = json.dumps({"shutters": [[650., 658., 1000]]})
+        np.savez(tmp_path / "map.npz", **arrays)
+        called = []
+        def build(**kwargs):
+            called.append(kwargs)
+            raise RuntimeError("unexpected fit construction")
+        monkeypatch.setattr(nereids, "MapMeasurement", build)
+        result = process_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)))
+        assert not called
+        assert not result["success"] and "exposure" in str(result), result
+
+    @pytest.mark.parametrize("value", [True, "4", -1, 0.5, 2**53+1, None])
+    @pytest.mark.parametrize("spatial", [False, True])
+    def test_first_hit_metadata_rejects_invalid_exact_integers(self, value, spatial):
+        from nereids.mcp.server import _npz_first_hit
+        # A mixed image must be checked before numpy can coerce booleans or
+        # round the integer above 2^53 into an admissible float.
+        preceding = [[0.0, value]] if spatial else value
+        if value is None and not spatial:
+            preceding = {"invalid": 1}
+        metadata = json.dumps({"shutters": [[650., 658., 1000]], "preceding_counts": preceding})
+        with pytest.raises(ValueError, match="integer"):
+            _npz_first_hit({"sample_first_hit": np.asarray(metadata)}, spatial=spatial)
+        metadata = json.dumps({"shutters": [[650., 658., value]]})
+        with pytest.raises(ValueError, match="integer"):
+            _npz_first_hit({"sample_first_hit": np.asarray(metadata)}, spatial=spatial)
+
+    def test_first_hit_npz_cannot_hide_pixel_pooling_with_pixels_one(self, tmp_path, monkeypatch):
+        analysis = self._analysis()
+        counts = np.arange(16, dtype=float).reshape(8, 1, 2)+1
+        metadata = json.dumps({"shutters": [[650., 658., 1000]]})
+        np.savez(tmp_path / "first-hit.npz", sample_counts=counts, open_beam_counts=counts,
+                 time_edges_us=np.arange(650., 659.), pixels=1., sample_first_hit=metadata)
+        analysis["data"] = {"kind": "counts_npz", "path": "first-hit.npz", "pixels": 1}
+        called = []
+        def fit(measurement, calibration):
+            called.append(measurement.regions[0])
+            return self._fake_fit()
+        monkeypatch.setattr(nereids, "fit_counts", fit)
+        result = process_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)))
+        assert not result["success"] and "one-pixel" in str(result)
+        assert not called
+        analysis["data"]["roi"] = {"x0": 1, "width": 1, "height": 1}
+        result = process_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)))
+        assert result["success"], result
+        np.testing.assert_array_equal(called[0].sample_counts, counts[:, 0, 1])
+
+    def test_first_hit_map_selects_crop_history_with_roi_and_pixel_limit(self, tmp_path, monkeypatch):
+        analysis = self._analysis(mode="density_map")
+        counts = np.arange(48, dtype=float).reshape(8, 2, 3)
+        history = np.array([[11, 12, 13], [21, 22, 23]], dtype=np.uint64)
+        metadata = json.dumps({"shutters": [[649., 658., 1000]], "preceding_counts": history.tolist()})
+        np.savez(tmp_path / "first-hit.npz", sample_counts=counts, open_beam_counts=counts,
+                 time_edges_us=np.arange(650., 659.), sample_first_hit=metadata)
+        analysis["data"] = {"kind": "counts_npz", "path": "first-hit.npz", "binning": 1,
+                            "roi": {"x0": 1, "width": 2, "height": 2}}
+        captured = {}
+        def build(**kwargs):
+            captured.update(kwargs)
+            raise RuntimeError("captured")
+        monkeypatch.setattr(nereids, "MapMeasurement", build)
+        process_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)), max_pixels=2)
+        h, w = captured["sample_counts"].shape[1:]
+        np.testing.assert_array_equal(captured["sample_first_hit"].preceding_counts, history[:h, 1:1+w])
+
+    def test_first_hit_metadata_accepts_byte_or_unicode_json(self):
+        from nereids.mcp.server import _npz_first_hit
+        text = json.dumps({"shutters": [[650., 658., 1000]], "preceding_counts": 4})
+        for encoded in (text, text.encode("utf-8")):
+            acquisition, other = _npz_first_hit({"sample_first_hit": np.asarray(encoded)})
+            assert acquisition.shutters == [(650., 658., 1000)]
+            assert acquisition.preceding_counts == 4
+            assert other is None
+        for encoded in ("not JSON", json.dumps({"shutters": [], "unknown": 1}), "{}"):
+            with pytest.raises(ValueError):
+                _npz_first_hit({"sample_first_hit": np.asarray(encoded)})
 
     # -- single-spectrum NPZ live fractions ----------------------------
 

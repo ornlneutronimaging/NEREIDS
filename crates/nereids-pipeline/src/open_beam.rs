@@ -4,10 +4,12 @@
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
+use crate::first_hit::{self, FirstHit};
 use nereids_fitting::error::FittingError;
+use nereids_fitting::likelihood::CountObservation;
 use nereids_fitting::lm::{FitModel, FlatMatrix};
 use nereids_fitting::parameters::{FitParameter, ParameterSet};
-use nereids_fitting::poisson::{PoissonConfig, PoissonResult, Prior, Rejected, Stop, poisson_fit};
+use nereids_fitting::poisson::{PoissonConfig, PoissonResult, Prior, Rejected, Stop, fit_counts};
 use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError};
 use nereids_physics::ikeda_carpenter::{
     DETECTOR_TAIL_DECAY_US, DetectorPulse, DetectorTail, EnergyLaw, IkedaCarpenterParams,
@@ -18,9 +20,10 @@ use crate::counts_fit::{Filter, NEGLIGIBLE_PREDICTION, Value};
 use crate::error::PipelineError;
 use crate::pulse_calibration::PulsePrior;
 
-/// Largest `Σ_k (μ_fine − μ_coarse)² / μ_fine`, over bins predicted non-empty,
-/// by which halving the grid may change the predicted counts for the finer
-/// grid to be accepted.
+/// Largest summed prediction-change metric for accepting a finer grid.
+/// Poisson uses `(μ_fine − μ_coarse)² / μ_fine` over non-empty predictions.
+/// First-hit uses the per-bin maximum of Fisher distance and absolute observed
+/// likelihood change, so both sums must fit this budget without cancellation.
 pub const BOUND: f64 = 0.01;
 
 pub(crate) const PULSE_NUMBERS: [&str; 11] = [
@@ -205,7 +208,7 @@ pub struct OpenBeamFit {
     /// knots span the flight times of the first and last edges.
     /// `covariance` shows how well the counts determine it.
     pub beam: BeamSpline,
-    /// Half the Poisson deviance at the fit.
+    /// Half the selected count deviance at the fit.
     pub deviance: f64,
     /// Whether the fitter converged.  It certifies the minimisation, not that
     /// the counts determine every coefficient; `covariance` shows that.
@@ -301,11 +304,22 @@ pub fn fit_open_beam(
         time_edges_us,
         open_counts,
         calibration,
-        open_live,
+        Acquisition::Poisson(open_live),
         known,
         None,
         None,
     )
+    .map(|start| start.fit)
+}
+
+pub(crate) struct OpenBeamStart {
+    pub(crate) fit: OpenBeamFit,
+    pub(crate) log_level: f64,
+}
+
+pub(crate) enum Acquisition<'a> {
+    Poisson(Option<&'a [f64]>),
+    FirstHit(&'a FirstHit),
 }
 
 /// The open-beam fit with `intervals` chosen, or by the ladder for `None`,
@@ -314,11 +328,15 @@ pub(crate) fn open_beam_with_intervals(
     time_edges_us: &[f64],
     open_counts: &[f64],
     calibration: &Calibration,
-    open_live: Option<&[f64]>,
+    acquisition: Acquisition<'_>,
     known: Option<&[f64]>,
     intervals: Option<usize>,
     filter: Option<(&Filter, f64)>,
-) -> Result<OpenBeamFit, PipelineError> {
+) -> Result<OpenBeamStart, PipelineError> {
+    let (open_live, first_hit) = match acquisition {
+        Acquisition::Poisson(live) => (live, None),
+        Acquisition::FirstHit(first_hit) => (None, Some(first_hit)),
+    };
     let start: Vec<f64> = calibration
         .instrument()?
         .iter()
@@ -334,6 +352,7 @@ pub(crate) fn open_beam_with_intervals(
     validate_counts("open-beam", open_counts, time_edges_us.len() - 1)?;
     let live = validate_live("open-beam", open_live, time_edges_us.len() - 1)?;
     let known = validate_known(known, time_edges_us.len() - 1)?;
+    let observations = first_hit::observations(first_hit, time_edges_us, open_counts)?;
 
     let coefficients = |intervals: usize| intervals + 3;
     let admits = |intervals: usize| {
@@ -359,8 +378,47 @@ pub(crate) fn open_beam_with_intervals(
     let per_us = open_counts.iter().sum::<f64>() / recorded;
     // A weaker beam records fewer than NEGLIGIBLE_PREDICTION counts in the open-beam run.
     let negligible = (NEGLIGIBLE_PREDICTION / recorded).ln();
-    let ladder_start = BeamSpline::constant(u_first, u_last, per_us).above(negligible);
-    let fit_beam = |start: &BeamSpline| fit_beam(&grid, start, open_counts, &live, &known, filter);
+    let level_model = Recorded {
+        model: BeamLevel {
+            unit: &per_unit_beam,
+            known: &known,
+        },
+        live: &live,
+    };
+    let mut level = ParameterSet::new(vec![FitParameter {
+        lower: negligible,
+        ..FitParameter::unbounded("beam level", per_us.ln())
+    }]);
+    let level_fit = fit_counts(
+        &level_model,
+        &observations,
+        &[],
+        &mut level,
+        &PoissonConfig {
+            compute_covariance: false,
+            ..PoissonConfig::default()
+        },
+    )?;
+    let log_level = level_fit.params[0];
+    // The constant fit supplies a start only. A usable iterate can seed the
+    // richer spline even if the constant fit did not converge.
+    if !log_level.is_finite()
+        || !level_fit.deviance.is_finite()
+        || level_model
+            .evaluate(&[log_level])?
+            .iter()
+            .any(|mu| !mu.is_finite() || *mu < 0.0)
+    {
+        return Err(FittingError::EvaluationFailed(
+            "the constant open-beam level fit did not produce a usable starting point".into(),
+        )
+        .into());
+    }
+    let ladder_start = constant
+        .with_coefficients(&vec![log_level; constant.coefficients().len()])
+        .above(negligible);
+    let fit_beam =
+        |start: &BeamSpline| fit_beam(&grid, start, &observations, &live, &known, filter);
     let mut ladder = vec![fit_beam(&ladder_start)?];
     while let Some(start) = ladder
         .last()
@@ -378,12 +436,16 @@ pub(crate) fn open_beam_with_intervals(
     }
 
     let richest = &ladder[ladder.len() - 1].fit;
-    let overdispersion = overdispersion(
-        open_counts,
-        richest,
-        &counted(richest, 0..open_counts.len()),
-        0.0,
-    );
+    let overdispersion = if first_hit.is_some() {
+        None
+    } else {
+        overdispersion(
+            open_counts,
+            richest,
+            &counted(richest, 0..open_counts.len()),
+            0.0,
+        )
+    };
     let scale = overdispersion.unwrap_or(1.0);
     let criterion = |candidate: &Candidate| {
         2.0 * candidate.fit.result.deviance / scale
@@ -413,23 +475,26 @@ pub(crate) fn open_beam_with_intervals(
     };
     let at_limit = chosen + 1 == ladder.len();
     let Candidate { beam, fit } = ladder.swap_remove(chosen);
-    Ok(OpenBeamFit {
-        beam,
-        deviance: fit.result.deviance,
-        converged: fit.converged,
-        covariance: fit
-            .result
-            .covariance
-            .filter(|_| fit.converged)
-            .map(|mut covariance| {
-                covariance.data.iter_mut().for_each(|v| *v *= scale);
-                covariance
-            }),
-        overdispersion,
-        at_limit,
-        step_us: fit.step_us,
-        points: fit.points,
-        halvings: fit.halvings,
+    Ok(OpenBeamStart {
+        log_level,
+        fit: OpenBeamFit {
+            beam,
+            deviance: fit.result.deviance,
+            converged: fit.converged,
+            covariance: fit
+                .result
+                .covariance
+                .filter(|_| fit.converged)
+                .map(|mut covariance| {
+                    covariance.data.iter_mut().for_each(|v| *v *= scale);
+                    covariance
+                }),
+            overdispersion,
+            at_limit,
+            step_us: fit.step_us,
+            points: fit.points,
+            halvings: fit.halvings,
+        },
     })
 }
 
@@ -557,10 +622,40 @@ struct Candidate {
     fit: GridFit,
 }
 
+/// A constant incident beam of `exp(theta)` neutrons/us. Pulse folding and a
+/// filter are linear in that level: mu_k = unit_k*exp(theta) + known_k.
+/// `Recorded` applies any known live efficiency after these physical arrivals.
+struct BeamLevel<'a> {
+    unit: &'a [f64],
+    known: &'a [f64],
+}
+
+impl FitModel for BeamLevel<'_> {
+    fn evaluate(&self, params: &[f64]) -> Result<Vec<f64>, FittingError> {
+        let level = params[0].exp();
+        Ok(self
+            .unit
+            .iter()
+            .zip(self.known)
+            .map(|(u, b)| u * level + b)
+            .collect())
+    }
+
+    fn analytical_jacobian(&self, params: &[f64], free: &[usize], _: &[f64]) -> Option<FlatMatrix> {
+        let mut jacobian = FlatMatrix::zeros(self.unit.len(), free.len());
+        for (row, &unit) in self.unit.iter().enumerate() {
+            for col in 0..free.len() {
+                *jacobian.get_mut(row, col) = unit * params[0].exp();
+            }
+        }
+        Some(jacobian)
+    }
+}
+
 fn fit_beam(
     first_grid: &Arc<FlightTimeGrid>,
     start: &BeamSpline,
-    open_counts: &[f64],
+    observations: &[CountObservation],
     live: &[f64],
     known: &[f64],
     filter: Option<(&Filter, f64)>,
@@ -576,11 +671,14 @@ fn fit_beam(
             })
             .collect(),
     );
-    let dispersion = vec![1.0; open_counts.len()];
+    let dispersion = vec![1.0; observations.len()];
     let fit = fit_on_halved_grids(
         first_grid,
-        &mut parameters,
-        open_counts,
+        GridStart {
+            parameters: &mut parameters,
+            fallback: &[],
+        },
+        observations,
         &dispersion,
         &[],
         |grid| {
@@ -609,36 +707,80 @@ pub(crate) struct GridFit {
     pub(crate) halvings: usize,
 }
 
+/// Beam coefficients can be unusable in the joint model after an open-only fit.
+/// The fallback changes only these free coefficients, with the same knots and law.
+pub(crate) struct GridStart<'a> {
+    pub(crate) parameters: &'a mut ParameterSet,
+    pub(crate) fallback: &'a [(usize, f64)],
+}
+
+impl GridStart<'_> {
+    fn fit<M: FitModel>(
+        &mut self,
+        model: &M,
+        observations: &[CountObservation],
+        priors: &[Prior],
+        config: &PoissonConfig,
+    ) -> Result<PoissonResult, FittingError> {
+        let original = self.parameters.clone();
+        let result = (|| {
+            let first = fit_counts(model, observations, priors, self.parameters, config)?;
+            if first.iterations != 0
+                || !matches!(first.stop, Stop::Start | Stop::Slope | Stop::Decomposition)
+            {
+                return Ok(first);
+            }
+            let mut changed = false;
+            for &(index, level) in self.fallback {
+                let parameter = &mut self.parameters.params[index];
+                if !parameter.fixed {
+                    let level = level.clamp(parameter.lower, parameter.upper);
+                    changed |= parameter.value != level;
+                    parameter.value = level;
+                }
+            }
+            if changed {
+                // This retry uses the complete joint objective and its usual checks.
+                // An unusable endpoint remains a failure; no further retry is made.
+                fit_counts(model, observations, priors, self.parameters, config)
+            } else {
+                Ok(first)
+            }
+        })();
+        if result.is_err() {
+            *self.parameters = original;
+        }
+        result
+    }
+}
+
 pub(crate) fn fit_on_halved_grids<M: FitModel>(
     first_grid: &Arc<FlightTimeGrid>,
-    parameters: &mut ParameterSet,
-    observed: &[f64],
+    mut start: GridStart<'_>,
+    observations: &[CountObservation],
     dispersion: &[f64],
     priors: &[Prior],
     model_on: impl Fn(&Arc<FlightTimeGrid>) -> Result<M, PipelineError>,
     done: impl Fn(f64, &FlightTimeGrid, &[f64]) -> Result<bool, PipelineError>,
 ) -> Result<GridFit, PipelineError> {
-    let dispersed: Vec<f64> = observed
+    if observations.len() != dispersion.len() {
+        return Err(PipelineError::ShapeMismatch(
+            "one dispersion per count observation is required".into(),
+        ));
+    }
+    let weighted = observations
         .iter()
         .zip(dispersion)
-        .map(|(y, d)| y / d)
-        .collect();
+        .map(|(&o, &d)| o.with_weight(1.0 / d))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut grid = Arc::clone(first_grid);
     let mut coarse = model_on(&grid)?;
     let mut halvings = 0;
     loop {
         let finer = Arc::new(grid.halved()?);
         let fine = model_on(&finer)?;
-        let result = poisson_fit(
-            &Dispersed {
-                model: &fine,
-                dispersion,
-            },
-            &dispersed,
-            priors,
-            parameters,
-            &PoissonConfig::default(),
-        )?;
+        let result = start.fit(&fine, &weighted, priors, &PoissonConfig::default())?;
+        let parameters = &start.parameters;
         let unconverged = match result.stop {
             Stop::Minimum if result.params.iter().all(|p| p.is_finite()) => None,
             Stop::Minimum => Some("a fitted number is not finite".to_string()),
@@ -690,13 +832,17 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
                     let edges = grid.time_edges_us();
                     let (block, bin) = (k / (edges.len() - 1), k % (edges.len() - 1));
                     let run = ["open-beam", "sample"][block % 2];
-                    let scale = Some(dispersion[k]).filter(|d| d.is_finite()).unwrap_or(1.0);
-                    // A negative prediction is passed to the fitter undivided.
-                    let raw = |count: f64| if count < 0.0 { count } else { scale * count };
+                    let raw = |count: f64| {
+                        if count < 0.0 || !count.is_finite() {
+                            format!("{count:.6e} (invalid expected arrivals)")
+                        } else {
+                            format!("{:.6e}", observations[k].recorded_mean(count))
+                        }
+                    };
                     rule += &format!(
                         "; it changed {changed} predicted counts by more than 1e-6 of themselves, \
-                         most the {run} count of region {} from {:.3} to {:.3} µs, from {:.6e} to \
-                         {:.6e}",
+                         most the {run} count of region {} from {:.3} to {:.3} µs, from {} to \
+                         {}",
                         block / 2,
                         edges[bin],
                         edges[bin + 1],
@@ -724,12 +870,8 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
         };
         let converged = unconverged.is_none();
         let predicted = fine.evaluate(&result.params)?;
-        let spread: f64 = predicted
-            .iter()
-            .zip(coarse.evaluate(&result.params)?)
-            .filter(|(fine, _)| **fine > 0.0)
-            .map(|(fine, coarse)| (fine - coarse).powi(2) / fine)
-            .sum();
+        let spread =
+            grid_change_spread(observations, &predicted, &coarse.evaluate(&result.params)?);
         let coarse_grid = std::mem::replace(&mut grid, finer);
         coarse = fine;
         halvings += 1;
@@ -746,39 +888,6 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
                 halvings,
             });
         }
-    }
-}
-
-struct Dispersed<'a, M> {
-    model: &'a M,
-    dispersion: &'a [f64],
-}
-
-impl<M: FitModel> FitModel for Dispersed<'_, M> {
-    fn evaluate(&self, params: &[f64]) -> Result<Vec<f64>, FittingError> {
-        let counts = self.model.evaluate(params)?;
-        Ok(counts
-            .iter()
-            .zip(self.dispersion)
-            .map(|(&c, d)| if c < 0.0 { c } else { c / d })
-            .collect())
-    }
-
-    fn analytical_jacobian(
-        &self,
-        params: &[f64],
-        free_param_indices: &[usize],
-        y_current: &[f64],
-    ) -> Option<FlatMatrix> {
-        let mut jacobian = self
-            .model
-            .analytical_jacobian(params, free_param_indices, y_current)?;
-        for (row, d) in self.dispersion.iter().enumerate() {
-            for col in 0..free_param_indices.len() {
-                *jacobian.get_mut(row, col) /= d;
-            }
-        }
-        Some(jacobian)
     }
 }
 
@@ -925,6 +1034,184 @@ pub(crate) mod tests {
 
     use super::*;
 
+    #[test]
+    fn a_constant_level_keeps_background_and_live_in_their_physical_order() {
+        let unit = [1.0, 2.0, 3.0, 4.0];
+        let known = [0.0, 10.0, 40.0, 20.0];
+        let live = [1.0, 0.5, 0.25, 1.0];
+        let observed = [100.0, 105.0, 85.0, 420.0];
+        let model = Recorded {
+            model: BeamLevel {
+                unit: &unit,
+                known: &known,
+            },
+            live: &live,
+        };
+        let observations: Vec<_> = observed
+            .into_iter()
+            .map(|c| CountObservation::poisson(c).unwrap())
+            .collect();
+        let mut level =
+            ParameterSet::new(vec![FitParameter::unbounded("log level", 50.0_f64.ln())]);
+        let fit = fit_counts(
+            &model,
+            &observations,
+            &[],
+            &mut level,
+            &PoissonConfig::default(),
+        )
+        .unwrap();
+        // These independent integer counts are exactly (100*unit + known)*live.
+        // Their saturated optimum has zero deviance at a level of 100.
+        assert!(fit.converged && fit.deviance <= 1e-6, "{fit:?}");
+        assert!((fit.params[0].exp() / 100.0 - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_constant_first_hit_level_matches_its_analytic_minimum() {
+        let unit = [1.0; 3];
+        let known = [0.0; 3];
+        let model = BeamLevel {
+            unit: &unit,
+            known: &known,
+        };
+        let observations: Vec<_> = [(1000, 200.0), (800, 160.0), (640, 128.0)]
+            .into_iter()
+            .map(|(risk, count)| CountObservation::first_hit(count, 1000, risk).unwrap())
+            .collect();
+        let mut level = ParameterSet::new(vec![FitParameter::unbounded(
+            "log level",
+            (488.0_f64 / 3.0).ln(),
+        )]);
+        let fit = fit_counts(
+            &model,
+            &observations,
+            &[],
+            &mut level,
+            &PoissonConfig::default(),
+        )
+        .unwrap();
+        // Sum C=488, sum R=2440. Thus p=0.2 and mu=-1000*ln(0.8).
+        let lambda = fit.params[0].exp() / 1000.0;
+        let p = -(-lambda).exp_m1();
+        let gap = 488.0 * (0.2 / p).ln() + 1952.0 * (0.8_f64.ln() + lambda);
+        assert!(fit.converged && gap <= 1e-6, "{fit:?}");
+        assert!((p - 0.2).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_constant_level_matches_the_folded_spline_and_its_tied_slope() {
+        let grid = grid(Some(0.4));
+        let edges = grid.time_edges_us();
+        let constant = BeamSpline::constant(edges[0] - T0_US, edges[edges.len() - 1] - T0_US, 1.0);
+        let bins = edges.len() - 1;
+        let known: Vec<_> = (0..bins).map(|i| 5.0 + i as f64).collect();
+        let live: Vec<_> = (0..bins)
+            .map(|i| 0.3 + 0.6 * i as f64 / bins as f64)
+            .collect();
+        // A specified nonconstant attenuation tests the linear filter placement.
+        let transmission: Vec<_> = grid
+            .flight_times_us()
+            .iter()
+            .map(|u| (-(u / 400.0).powi(2)).exp())
+            .collect();
+        let mut unit_model = OpenBeamModel::new(&grid, &constant, &[]);
+        unit_model.transmission = Some(transmission.clone());
+        let unit = unit_model
+            .counts(&unit_model.beam(constant.coefficients()))
+            .unwrap();
+        let scalar = Recorded {
+            model: BeamLevel {
+                unit: &unit,
+                known: &known,
+            },
+            live: &live,
+        };
+        let mut full = OpenBeamModel::new(&grid, &constant, &known);
+        full.transmission = Some(transmission);
+        let full = Recorded {
+            model: full,
+            live: &live,
+        };
+        for level in [0.1_f64, 1e6] {
+            let theta = level.ln();
+            let actual = scalar.evaluate(&[theta]).unwrap();
+            let expected = full.evaluate(&[theta; 4]).unwrap();
+            let slope = scalar.analytical_jacobian(&[theta], &[0], &actual).unwrap();
+            let columns = full
+                .analytical_jacobian(&[theta; 4], &[0, 1, 2, 3], &expected)
+                .unwrap();
+            for row in 0..bins {
+                let tied: f64 = (0..4).map(|col| columns.get(row, col)).sum();
+                assert!((actual[row] / expected[row] - 1.0).abs() < 1e-12);
+                assert!((slope.get(row, 0) / tied - 1.0).abs() < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn an_exhausted_first_hit_open_beam_can_start_its_spline_fit() {
+        let edges: Vec<f64> = (0..=300).map(|i| 800.0 + 0.5 * f64::from(i)).collect();
+        let triggers = 500_000_000_u64;
+        let mut remaining = triggers;
+        // Integer conditional counts near a constant 0.1 arrival/trigger/bin.
+        // Five final survivors are observed in bin 199; later bins have no risk.
+        let counts: Vec<f64> = (0..300)
+            .map(|bin| {
+                let count = if bin == 199 {
+                    remaining
+                } else {
+                    (remaining as f64 * -(-0.1_f64).exp_m1()).round() as u64
+                };
+                remaining -= count;
+                count as f64
+            })
+            .collect();
+        let acquisition = FirstHit {
+            shutters: vec![crate::first_hit::Shutter {
+                start_us: 800.0,
+                end_us: 950.0,
+                triggers,
+            }],
+            preceding_counts: None,
+        };
+        let calibration = Calibration {
+            t0_us: Value::Known(0.0),
+            flight_path_m: Value::Known(25.0),
+            pulse: Pulse {
+                alpha: [Value::Known(0.0), Value::Known(2.0)],
+                beta: [Value::Known(0.0), Value::Known(0.5)],
+                exponents: [Value::Known(0.5); 2],
+                r: Value::Known(0.2),
+                fwhm_squared_us2: Value::Known(0.0),
+                r_high: None,
+                detector_tail: None,
+                energy_span_ev: (0.3, 1000.0),
+                n_tau: 600,
+                line_span_ev: None,
+                prior: None,
+            },
+        };
+        let fit = open_beam_with_intervals(
+            &edges,
+            &counts,
+            &calibration,
+            Acquisition::FirstHit(&acquisition),
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+        .fit;
+        assert!(fit.converged, "{fit:?}");
+        assert!(fit.beam.coefficients().iter().all(|c| c.is_finite()));
+        // Early bins have many surviving triggers and determine the level.
+        assert!(
+            (fit.beam.per_us(825.0) / 1e8 - 1.0).abs() < 0.001,
+            "{fit:?}"
+        );
+    }
+
     pub(crate) const FLIGHT_PATH_M: f64 = 25.0;
     pub(crate) const T0_US: f64 = 3.0;
     pub(crate) const EDGES_US: std::ops::RangeInclusive<u32> = 350..=470;
@@ -997,8 +1284,11 @@ pub(crate) mod tests {
         let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 50.0)]);
         let fit = fit_on_halved_grids(
             &grid(None),
-            &mut level,
-            &[100.0; 4],
+            GridStart {
+                parameters: &mut level,
+                fallback: &[(0, 100.0)],
+            },
+            &[CountObservation::poisson(100.0).unwrap(); 4],
             &[1.0; 4],
             &[],
             |_| Ok(Backwards),
@@ -1063,4 +1353,189 @@ pub(crate) mod tests {
             }
         }
     }
+    struct ArrivalLevel;
+    impl FitModel for ArrivalLevel {
+        fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
+            Ok(vec![p[0], p[1]])
+        }
+        fn analytical_jacobian(&self, _: &[f64], free: &[usize], _: &[f64]) -> Option<FlatMatrix> {
+            let mut j = FlatMatrix::zeros(2, free.len());
+            for (col, &index) in free.iter().enumerate() {
+                if index < 2 {
+                    *j.get_mut(index, col) = 1.0;
+                }
+            }
+            Some(j)
+        }
+    }
+    fn arrival_start(level: f64) -> ParameterSet {
+        ParameterSet::new(vec![
+            FitParameter {
+                lower: 0.0,
+                ..FitParameter::unbounded("beam", level)
+            },
+            FitParameter {
+                lower: 0.0,
+                ..FitParameter::unbounded("other", 2.0)
+            },
+            FitParameter::fixed("fixed", 7.0),
+        ])
+    }
+    fn arrival_observations() -> [CountObservation; 2] {
+        [
+            CountObservation::first_hit(50.0, 100, 100).unwrap(),
+            CountObservation::poisson(4.0).unwrap(),
+        ]
+    }
+
+    #[test]
+    fn unusable_joint_seed_retries_the_same_likelihood_from_the_beam_level() {
+        let observed = arrival_observations();
+        let config = PoissonConfig::default();
+        let mut direct_parameters = arrival_start(100.0);
+        let direct = fit_counts(
+            &ArrivalLevel,
+            &observed,
+            &[],
+            &mut direct_parameters,
+            &config,
+        )
+        .unwrap();
+        let mut parameters = arrival_start(1e6);
+        let fit = GridStart {
+            parameters: &mut parameters,
+            fallback: &[(0, 100.0), (2, 999.0)],
+        }
+        .fit(&ArrivalLevel, &observed, &[], &config)
+        .unwrap();
+        assert!(fit.converged, "{fit:?}");
+        // Independent binomial optimum: p=C/R=1/2, mu=-N log(1-p).
+        let expected = 100.0 * std::f64::consts::LN_2;
+        assert!((fit.params[0] / expected - 1.0).abs() < 1e-5);
+        assert!((fit.params[1] - 4.0).abs() < 1e-5);
+        assert_eq!(fit.params[2], 7.0);
+        assert_eq!(format!("{fit:?}"), format!("{direct:?}"));
+        assert_eq!(parameters.all_values(), fit.params);
+    }
+
+    #[test]
+    fn usable_joint_starts_and_step_limits_do_not_retry() {
+        for max_iter in [0, 1, 200] {
+            let config = PoissonConfig {
+                max_iter,
+                ..PoissonConfig::default()
+            };
+            let mut expected_parameters = arrival_start(100.0);
+            let expected = fit_counts(
+                &ArrivalLevel,
+                &arrival_observations(),
+                &[],
+                &mut expected_parameters,
+                &config,
+            )
+            .unwrap();
+            let mut parameters = arrival_start(100.0);
+            let actual = GridStart {
+                parameters: &mut parameters,
+                fallback: &[(0, 1e6)],
+            }
+            .fit(&ArrivalLevel, &arrival_observations(), &[], &config)
+            .unwrap();
+            assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+            assert_eq!(parameters.all_values(), expected_parameters.all_values());
+            if max_iter == 1 {
+                assert_eq!(actual.iterations, 1);
+                assert_eq!(actual.stop, Stop::StepLimit);
+            }
+        }
+    }
+
+    #[test]
+    fn unusable_and_identical_endpoints_remain_failures() {
+        for endpoint in [1e6, 2e6] {
+            let mut parameters = arrival_start(1e6);
+            let actual = GridStart {
+                parameters: &mut parameters,
+                fallback: &[(0, endpoint)],
+            }
+            .fit(
+                &ArrivalLevel,
+                &arrival_observations(),
+                &[],
+                &PoissonConfig::default(),
+            )
+            .unwrap();
+            assert!(!actual.converged);
+            assert_eq!(actual.stop, Stop::Slope);
+            assert_eq!(actual.iterations, 0);
+            assert!(actual.covariance.is_none());
+            assert_eq!(actual.params[0], endpoint);
+            assert_eq!(actual.params, parameters.all_values());
+        }
+    }
+
+    struct EndpointError;
+    impl FitModel for EndpointError {
+        fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
+            if p[0] < 1e6 {
+                return Err(FittingError::EvaluationFailed("endpoint error".into()));
+            }
+            ArrivalLevel.evaluate(p)
+        }
+        fn analytical_jacobian(&self, p: &[f64], free: &[usize], y: &[f64]) -> Option<FlatMatrix> {
+            ArrivalLevel.analytical_jacobian(p, free, y)
+        }
+    }
+
+    #[test]
+    fn initial_and_endpoint_errors_restore_parameters() {
+        for start in [100.0, 1e6] {
+            let mut parameters = arrival_start(start);
+            let before = parameters.all_values();
+            let error = GridStart {
+                parameters: &mut parameters,
+                fallback: &[(0, 100.0)],
+            }
+            .fit(
+                &EndpointError,
+                &arrival_observations(),
+                &[],
+                &PoissonConfig::default(),
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("endpoint error"));
+            assert_eq!(parameters.all_values(), before);
+        }
+    }
+}
+
+fn grid_change_spread(
+    observations: &[nereids_fitting::likelihood::CountObservation],
+    fine: &[f64],
+    coarse: &[f64],
+) -> f64 {
+    observations
+        .iter()
+        .zip(fine)
+        .zip(coarse)
+        .map(|((&o, &new), &old)| o.change_between(new, old))
+        .sum()
+}
+
+#[test]
+fn grid_change_resolves_observed_first_hit_likelihood() {
+    use nereids_fitting::likelihood::CountObservation as O;
+    let o = O::first_hit(99_999_999.0, 100_000_000, 100_000_000).unwrap();
+    let spread = grid_change_spread(&[o], &[28e8], &[27e8]);
+    assert!(spread > BOUND);
+    assert!((spread - 0.9998811911206035).abs() < 1e-14);
+    let excluded = o.with_weight(0.0).unwrap();
+    let exhausted = O::first_hit(0.0, 100_000_000, 0).unwrap();
+    assert_eq!(
+        grid_change_spread(&[excluded, exhausted], &[0.0, 0.0], &[1.0, 1.0]),
+        0.0
+    );
+    assert!(grid_change_spread(&[o], &[0.0], &[1.0]).is_infinite());
+    let p = O::poisson(1.0).unwrap();
+    assert_eq!(grid_change_spread(&[p], &[20.0], &[19.0]), 1.0 / 20.0);
 }
