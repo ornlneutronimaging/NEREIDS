@@ -183,6 +183,8 @@ def test_writer_retains_complete_precision_and_binds_output_hashes(reference, mo
     assert document['counts']['300']['grid'] > 0
     assert document['counts']['300']['sammy'] > 0
     assert document['counts']['open']['sammy'] == 0
+    assert set(document['outputs_sha256']) == {'p1b_counts.txt', 'p1b_counts_eps.txt', 'p1b_jacobian.txt'}
+    assert set(document['sources_sha256']) == {'counts_reference.py', 'counts_kernel.py', 'generate_phase1.py', 'generate.py', 'Ta-181-mf2.endf'}
     for name, expected in document['outputs_sha256'].items():
         assert hashlib.sha256((output / name).read_bytes()).hexdigest() == expected
     with pytest.raises(ValueError, match='already exists'):
@@ -397,12 +399,15 @@ def test_actual_node_weights_reject_invalid_grids(reference, energies):
 
 def test_transmission_api_preserves_binary_digits(reference, monkeypatch, tmp_path):
     import generate_phase1 as g
-    exact=np.array([0.1234567890123,0.6543210987654])
-    rendered=[f'{value:.10f}' for value in exact]
+    exact = {(0, reference.NXTRA_P1B, '300'): np.array([0.1234567890123, 0.6543210987654]),
+             (1, reference.NXTRA_P1B, '300'): np.array([0.2234567890123, 0.7543210987654]),
+             (0, reference.NXTRA_REFINED, '300'): np.array([0.3234567890123, 0.8543210987654])}
+    by_name = {f'p1b_T{k}_g{level}_n{nxtra}': values for (level, nxtra, k), values in exact.items()}
     monkeypatch.setattr(reference,'nodes',lambda level: (['4.0','1.0'],np.ones(2)))
-    monkeypatch.setattr(g,'run_case',lambda *args: (rendered,g.SAMMY_BUILD))
+    monkeypatch.setattr(g,'run_case',lambda exe,work,name,spec,keep: ([f'{value:.10f}' for value in by_name[name]],g.SAMMY_BUILD))
     monkeypatch.setattr(reference,'hdf5_reader_identity',lambda *args: {},raising=False)
-    monkeypatch.setattr(reference,'read_binary_transmission',lambda *args: (exact.copy(),{}),raising=False)
+    monkeypatch.setattr(reference,'read_binary_transmission',lambda case,*args: (by_name[case.name].copy(),{}),raising=False)
     result=reference.sammy_transmission(tmp_path/'unused',tmp_path,1,False,temperatures=('300',))
-    for values in result.values():
-        np.testing.assert_array_equal(values,exact)
+    assert set(result) == set(exact)
+    for key, values in result.items():
+        np.testing.assert_array_equal(values,exact[key])
