@@ -58,6 +58,35 @@ def test_missing_derivative_refinement_is_not_zero_error(reference, monkeypatch)
     assert result.grid_error is None
 
 
+def test_derivative_refinement_resolves_a_narrow_smooth_response(reference, monkeypatch):
+    width = 0.002
+    monkeypatch.setattr(reference, 'NAMES', ('shape',))
+    monkeypatch.setattr(reference, 'NOMINAL', np.array([1.0]))
+    monkeypatch.setattr(reference, 'counts', lambda e, w, t, edges, p:
+                        np.array([2 + np.arctan((p[0] - 1) / width)]))
+    grid = (np.ones(1), np.ones(1), np.ones(1))
+    result = reference.jacobian([grid, grid], np.array([0.0, 1.0]))
+    step = result.steps[0]
+    # The first passing three-step comparison needs thirteen halvings.
+    assert step == 0.2 / 2**13
+    exact = 1 / width
+    error = abs(result.values[0, 0] - exact)
+    # atan(x)/x differs from 1 by at most x**2/3 for positive x.
+    assert error <= step**2 / (3 * width**3)
+    assert error <= result.step_error[0, 0] <= 1e-3 * abs(result.values[0, 0])
+    np.testing.assert_array_equal(result.grid_error, np.zeros((1, 1)))
+
+
+def test_derivative_refinement_rejects_an_unresolved_smooth_response(reference, monkeypatch):
+    monkeypatch.setattr(reference, 'NAMES', ('shape',))
+    monkeypatch.setattr(reference, 'NOMINAL', np.array([1.0]))
+    monkeypatch.setattr(reference, 'counts', lambda e, w, t, edges, p:
+                        np.array([2 + np.arctan((p[0] - 1) / 1e-12)]))
+    grid = (np.ones(1), np.ones(1), np.ones(1))
+    with pytest.raises(SystemExit, match='shape: the central difference did not converge'):
+        reference.jacobian([grid, grid], np.array([0.0, 1.0]))
+
+
 @pytest.mark.parametrize('left,right', [([], []), ([float('nan')], [0.0]), ([0.0], [float('inf')]), ([1.0], [])])
 def test_invalid_refinement_cannot_supply_a_precision_estimate(reference, left, right):
     import generate_phase1 as g

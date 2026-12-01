@@ -493,7 +493,7 @@ def jacobian(grids, edges, sammy_grid=None) -> DerivativeReference:
         coarse = difference(step)
         refined_coarse = difference(step, grids[1]) if grids[1] is not None else None
         previous_error = None
-        for _ in range(12):
+        for _ in range(14):
             step /= 2.0
             fine = difference(step)
             if not np.all(np.isfinite(fine)) or not np.all(np.isfinite(coarse)):

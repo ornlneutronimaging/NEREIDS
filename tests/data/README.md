@@ -119,6 +119,9 @@ grid, NXTRA, finite-difference step, and pulse-tail changes. Its
 software versions, generation arguments, and source/output hashes. Absolute
 changes are summed; they are not independent random errors or rigorous bounds.
 Check an additional refinement level before accepting numerical convergence.
+The nuisance derivatives allow up to 14 step halvings. They require agreement
+at three successive steps within `1e-3` of the largest derivative. An unresolved
+derivative is an error; the refinement limit does not relax this criterion.
 
 With `--nocapture`, the checks emit `ORACLE ` followed by one JSON object per
 comparison. Each criterion has a `pass`, `fail`, or `unjudged` status. A pass
