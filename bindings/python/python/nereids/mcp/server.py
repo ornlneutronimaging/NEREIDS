@@ -724,10 +724,12 @@ def _load_tpx1_pair(
         if folder is None:
             raise ValueError("tpx1_fits data requires sample_path and open_beam_path")
         nexus = _resolve_path(base, data_config.get(f"{run}_nexus"))
+        if nexus is None:
+            raise ValueError(f"data.{run}_nexus requires a complete NeXus beam log for this acquisition")
         triggers = {
             p.read_text().split()[1] for p in folder.glob("*_ShutterCount.txt")
         }
-        if nexus is not None and len(triggers) > 1:
+        if len(triggers) > 1:
             raise ValueError(
                 f"{run} chunks record different triggers, so the run's beam pulses "
                 "cannot be split between them"
@@ -1291,6 +1293,9 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
     if effective_kind == "tpx1_fits":
         if not has_sample_path or not has_open_beam_path:
             errors.append("tpx1_fits workflow requires sample_path and open_beam_path")
+        for key in ("sample_nexus", "open_beam_nexus"):
+            if data_config.get(key) in (None, ""):
+                errors.append(f"tpx1_fits workflow requires data.{key} with a complete beam log")
     elif mode in {"single_spectrum", "fit_spectrum", "spectrum"} and not has_path:
         errors.append("single_spectrum workflow requires data.path")
     elif mode in {"density_map", "spatial_map"}:

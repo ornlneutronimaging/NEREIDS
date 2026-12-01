@@ -730,7 +730,7 @@ pub struct RegionFit {
 /// `√(2/ν)` over the run's `ν` bins outside those left out, the fit is made
 /// again with each fitted temperature started at 2,500 K, or at the bound
 /// nearest it.  The second fit is returned when it converged and the first
-/// did not, or when both or neither converged and its half Poisson deviance
+/// did not, or when both or neither converged and its half count deviance
 /// of every run's counts, outside the sample bins either fit leaves out, is
 /// lower by more than [`NEWTON_DECREMENT_TOL`]; a second fit that fails is
 /// set aside.  Where a black resonance

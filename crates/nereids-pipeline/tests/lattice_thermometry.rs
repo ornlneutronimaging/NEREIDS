@@ -387,6 +387,8 @@ fn exact_first_hit_likelihood_recovers_temperature_across_bin_widths() {
                     estimate - truth
                 );
                 if exact {
+                    // Fixed ceilings detect changes in this frozen synthetic case; they
+                    // are not experimental accuracy claims or covariance-based limits.
                     assert!((estimate - truth).abs() < 0.5, "{} K", estimate - truth);
                     assert_eq!(fit.regions[0].overdispersion, [None, None]);
                     let r = &fit.regions[0];

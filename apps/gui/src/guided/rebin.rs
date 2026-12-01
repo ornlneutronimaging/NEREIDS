@@ -150,7 +150,7 @@ pub(crate) fn apply_rebin(state: &mut AppState) {
     }
     if state.input_mode == InputMode::Tpx1Raw || state.loaded_first_hit().is_some() {
         state.status_message =
-            "Raw Timepix-1 live fractions belong to the native bins; they are not rebinned"
+            "The GUI does not support rebinning raw Timepix-1 counts and shutter history"
                 .to_string();
         return;
     }

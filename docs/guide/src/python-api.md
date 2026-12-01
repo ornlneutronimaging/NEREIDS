@@ -549,6 +549,9 @@ means. `likelihood_weights` gives each run's objective weight. It is one for
 first-hit runs and inverse dispersion for Poisson runs. First-hit
 `overdispersion` is `None`. Pulse calibration files record non-Poisson
 `count_laws`; older version-6 files without that field retain Poisson provenance.
+Files with `count_laws`, including a transfer record, require a reader with
+first-hit support (NEREIDS PR #940 or later). Earlier version-6 readers reject
+these files. Omission retains compatibility only for Poisson provenance.
 
 ## Pixel Masks
 

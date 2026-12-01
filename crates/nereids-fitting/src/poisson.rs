@@ -233,7 +233,7 @@ pub(crate) fn symmetric(k: usize, entry: impl Fn(usize, usize) -> f64) -> bool {
 /// Result of [`poisson_fit`].
 #[derive(Debug, Clone)]
 pub struct PoissonResult {
-    /// Half the Poisson deviance of the counts at `params`, without the
+    /// Half the selected count-law deviance at `params`, without the
     /// priors.
     pub deviance: f64,
     /// Number of steps taken.

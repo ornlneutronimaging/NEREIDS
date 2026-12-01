@@ -433,8 +433,8 @@ pub struct CountsMap<'a> {
     /// Each patch's covariance of [`Self::quantities`] and their joint
     /// covariance across patches.
     pub covariances: PatchCovariances,
-    /// Each fit's half Poisson deviance over the overdispersion it weighted
-    /// each run with, summed over the patches with a fit and the empty pixels,
+    /// Each fit's half count deviance with its selected observation laws and
+    /// likelihood weights, summed over the patches with a fit and the empty pixels,
     /// outside the sample runs' [`RegionFit::excluded_bins`].
     pub deviance: f64,
     /// Whether the Newton decrement of the shared quantities fell below

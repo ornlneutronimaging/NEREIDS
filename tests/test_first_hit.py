@@ -37,6 +37,8 @@ def test_cropped_first_hit_counts_keep_history_and_recover_temperature():
                             normalization=known(1), regions=[region]), calibration)
     result = fit()
     assert result.converged, result.unconverged
+    # Fixed ceiling for this frozen synthetic case, independent of fitted
+    # covariance. This is not an experimental accuracy claim.
     assert abs(result.regions[0].temperature_k-truth['runs'][1]['temperature_k']) < .5
     for changes in [dict(pixels=2), dict(open_live=[1.]*296),
                     dict(open_first_hit=n.FirstHit(shutters)),

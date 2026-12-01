@@ -512,8 +512,14 @@ class TestCountsManifest:
     def test_raw_first_hit_requires_a_complete_valid_beam_log(self, tmp_path):
         import h5py
         data = self._tpx1_runs(tmp_path)
-        with pytest.raises(ValueError, match="complete NeXus"):
+        with pytest.raises(ValueError, match="data.sample_nexus.*complete NeXus"):
             _load_tpx1_pair(tmp_path, {**data, "sample_nexus": None})
+        for key in ("sample_nexus", "open_beam_nexus"):
+            analysis = self._analysis()
+            analysis["data"] = {**data, key: None}
+            report = validate_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)))
+            assert not report["valid"]
+            assert any(f"data.{key}" in error for error in report["errors"])
         for values in (np.zeros(40), np.ones(39), np.ones(41),
                        np.full(40, np.nan), np.full(40, np.inf), np.full(40, -1.)):
             with h5py.File(tmp_path / "sample.nxs.h5", "w") as handle:

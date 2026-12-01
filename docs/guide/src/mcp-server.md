@@ -186,8 +186,11 @@ single_spectrum fits one region. It supports:
   A supplied exposure representation it cannot apply, or one with the wrong
   shape, length or values, is refused before the fit.
 
-For `tpx1_fits`, both raw runs retain their shutter metadata and use the exact
-conditional first-hit law. Supply `sample_nexus` and `open_beam_nexus` with
+For `tpx1_fits`, both raw runs retain their shutter metadata. The conditional
+first-hit law is exact under independent Poisson arrivals and a constant rate
+across triggers. The caller must establish these assumptions. Charge-log
+validation checks trigger-count consistency; it does not establish the arrival
+law. See the [raw Timepix-1 contract](python-api.md#raw-timepix-1-runs). Supply `sample_nexus` and `open_beam_nexus` with
 complete proton-charge logs for those acquisitions. Each log must have one
 finite nonnegative entry per camera trigger; positive entries count beam
 triggers. Inconsistent or incomplete exposures are refused, not clipped.
@@ -201,7 +204,11 @@ strings. Each object has `shutters`, a list of `[start_us, end_us, triggers]`,
 and optional `preceding_counts`. The latter is an integer for a spectrum and
 an integer image for a map cropped in time. The single-spectrum export retains
 these fields so a reload keeps the observation law. Without them, NPZ runs
-remain Poisson. A first-hit run cannot also supply a live array. See the
+remain Poisson. Ordinary Poisson NPZ spectra sum the full image; the ROI setting
+does not crop them. For explicit first-hit NPZ spectra, `data.roi` (or top-level
+`roi`) selects the required single pixel. Map ROIs apply to counts and masks.
+The NPZ map route rejects live arrays because it cannot apply them.
+A first-hit run cannot also supply a live array. See the
 [Python contract](python-api.md#raw-timepix-1-runs) for assumptions and limits.
 
 For a single spectrum, `fit.time_background` supplies `[C, A, tau]` or
