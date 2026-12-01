@@ -82,6 +82,16 @@ impl CountObservation {
         self.count
     }
 
+    /// Absolute count residual with the same weight as the objective.
+    /// Excluded rows make no contribution to its rounding budget.
+    pub fn misfit(self, arrivals: f64) -> f64 {
+        if self.weight == 0.0 {
+            0.0
+        } else {
+            self.weight * (self.count - self.recorded_mean(arrivals)).abs()
+        }
+    }
+
     /// Expected recorded count, conditional on history for first-hit data.
     /// Returns NaN for a negative or non-finite arrival prediction.
     pub fn recorded_mean(self, arrivals: f64) -> f64 {

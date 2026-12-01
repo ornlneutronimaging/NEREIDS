@@ -517,7 +517,9 @@ fn linearize(
                     slope / (r / multiplier)
                 };
             } else {
-                *z += slope * zero_score;
+                if zero_score != 0.0 {
+                    *z += slope * zero_score;
+                }
                 *weighted.get_mut(i, j) = 0.0;
             }
         }
@@ -1137,9 +1139,7 @@ pub fn fit_counts(
         let misfit: f64 = observations
             .iter()
             .zip(&y_model)
-            .map(|(observation, &mean)| {
-                (observation.count() - observation.recorded_mean(mean)).abs()
-            })
+            .map(|(observation, &mean)| observation.misfit(mean))
             .sum();
         let resolved = f64::EPSILON * (y_obs.len() as f64 * value.abs() + misfit);
         let mut accepted = None;
@@ -1156,8 +1156,21 @@ pub fn fit_counts(
             let taken: Vec<f64> = (start.iter().zip(params.free_values()))
                 .map(|(x, trial)| x - trial)
                 .collect();
-            let rise = match model.evaluate(&params.all_values()) {
-                Ok(trial_model) if trial_model.len() == y_obs.len() => {
+            let trial = model
+                .evaluate(&params.all_values())
+                .and_then(|predictions| {
+                    if predictions.len() == y_obs.len() {
+                        Ok(predictions)
+                    } else {
+                        Err(FittingError::LengthMismatch {
+                            expected: y_obs.len(),
+                            actual: predictions.len(),
+                            field: "model predictions",
+                        })
+                    }
+                });
+            let rise = match trial {
+                Ok(trial_model) => {
                     let trial_value = objective(observations, &trial_model, priors, params);
                     if trial_value < value {
                         let trial_linear = match linearize(
@@ -1204,10 +1217,6 @@ pub fn fit_counts(
                         }
                         trial_value.is_finite().then_some(trial_value - value)
                     }
-                }
-                Ok(_) => {
-                    rejected.refused += 1;
-                    None
                 }
                 Err(reason) => {
                     rejected.refused += 1;
@@ -2466,6 +2475,111 @@ mod tests {
     }
 
     struct WrongShape;
+
+    #[test]
+    fn excluded_rows_do_not_use_non_finite_slopes() {
+        let model = Affine {
+            offset: vec![1.0; 2],
+            jacobian: vec![vec![1.0, 0.0], vec![f64::NAN, f64::INFINITY]],
+        };
+        for excluded in [
+            CountObservation::poisson(9.0)
+                .unwrap()
+                .with_weight(0.0)
+                .unwrap(),
+            CountObservation::first_hit(0.0, 10, 0).unwrap(),
+        ] {
+            let rows = [CountObservation::poisson(1.0).unwrap(), excluded];
+            let linear = linearize(&model, &two_free(), &[0, 1], &[], &rows, &[1.0; 2]).unwrap();
+            assert!(linear.is_finite());
+            assert_eq!(linear.weighted.data, [1.0, 0.0, 0.0, 0.0]);
+        }
+    }
+
+    #[test]
+    fn malformed_trial_predictions_record_the_refusal_reason() {
+        struct TrialShape;
+        impl FitModel for TrialShape {
+            fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
+                Ok(if p[0] == 50.0 { vec![50.0] } else { vec![] })
+            }
+            fn analytical_jacobian(&self, _: &[f64], _: &[usize], _: &[f64]) -> Option<FlatMatrix> {
+                Some(FlatMatrix {
+                    nrows: 1,
+                    ncols: 1,
+                    data: vec![1.0],
+                })
+            }
+        }
+        let mut p = ParameterSet::new(vec![FitParameter::unbounded("level", 50.0)]);
+        let result = poisson_fit(
+            &TrialShape,
+            &[100.0],
+            &[],
+            &mut p,
+            &PoissonConfig::default(),
+        )
+        .unwrap();
+        assert!(!result.converged);
+        assert!(result.rejected.refused > 0);
+        assert_eq!(
+            result.rejected.reason,
+            Some(
+                FittingError::LengthMismatch {
+                    expected: 1,
+                    actual: 0,
+                    field: "model predictions"
+                }
+                .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn excluded_counts_do_not_change_the_rounding_bound() {
+        struct ExcludedTail;
+        impl FitModel for ExcludedTail {
+            fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
+                let mut values = Reversed {
+                    slope: 0.4,
+                    floor: 45.0,
+                }
+                .evaluate(p)?;
+                values.push(1.0);
+                Ok(values)
+            }
+            fn analytical_jacobian(&self, _: &[f64], _: &[usize], _: &[f64]) -> Option<FlatMatrix> {
+                Some(FlatMatrix {
+                    nrows: 5,
+                    ncols: 1,
+                    data: vec![-0.4, -0.4, -0.4, -0.4, 0.0],
+                })
+            }
+        }
+        let fit = |excluded| {
+            let mut observations = vec![CountObservation::poisson(100.0).unwrap(); 4];
+            observations.push(
+                CountObservation::poisson(excluded)
+                    .unwrap()
+                    .with_weight(0.0)
+                    .unwrap(),
+            );
+            let mut p = ParameterSet::new(vec![FitParameter::unbounded("level", 50.0)]);
+            fit_counts(
+                &ExcludedTail,
+                &observations,
+                &[],
+                &mut p,
+                &PoissonConfig::default(),
+            )
+            .unwrap()
+        };
+        let baseline = fit(1.0);
+        let large = fit(1e30);
+        assert_eq!(baseline.rejected, large.rejected);
+        assert_eq!(baseline.stop, large.stop);
+        assert_eq!(baseline.params, large.params);
+    }
 
     impl FitModel for WrongShape {
         fn evaluate(&self, params: &[f64]) -> Result<Vec<f64>, FittingError> {

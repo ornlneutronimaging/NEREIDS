@@ -831,11 +831,17 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
                     let edges = grid.time_edges_us();
                     let (block, bin) = (k / (edges.len() - 1), k % (edges.len() - 1));
                     let run = ["open-beam", "sample"][block % 2];
-                    let raw = |count: f64| observations[k].recorded_mean(count);
+                    let raw = |count: f64| {
+                        if count < 0.0 || !count.is_finite() {
+                            format!("{count:.6e} (invalid expected arrivals)")
+                        } else {
+                            format!("{:.6e}", observations[k].recorded_mean(count))
+                        }
+                    };
                     rule += &format!(
                         "; it changed {changed} predicted counts by more than 1e-6 of themselves, \
-                         most the {run} count of region {} from {:.3} to {:.3} µs, from {:.6e} to \
-                         {:.6e}",
+                         most the {run} count of region {} from {:.3} to {:.3} µs, from {} to \
+                         {}",
                         block / 2,
                         edges[bin],
                         edges[bin + 1],
