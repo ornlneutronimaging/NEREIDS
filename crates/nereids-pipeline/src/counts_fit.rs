@@ -5866,6 +5866,7 @@ mod counts_check {
         // Halve NEREIDS's grid until no count moves by 1e-7 of the open peak.
         // Open then sample counts, per temperature.
         let evaluate = |grid: &Arc<FlightTimeGrid>| -> Vec<Vec<f64>> {
+            eprintln!("check 2: evaluate counts with {:?}", grid.rows());
             let (model, _, params) = model_at(grid, &ta);
             let y = model.evaluate(&params).expect("counts");
             y.chunks(2 * bins).map(<[f64]>::to_vec).collect()
@@ -5876,6 +5877,7 @@ mod counts_check {
         // At the point cap NEREIDS's own error is held to the full mark instead of a tenth.
         let mut share = 0.1;
         for halving in 1..=6 {
+            eprintln!("check 2: build halving {halving} from {:?}", grid.rows());
             let finer = match grid.halved() {
                 Ok(finer) => Arc::new(finer),
                 Err(
@@ -5956,6 +5958,7 @@ mod counts_check {
         // The counts and derivatives on the accepted grid and on the grid before it.
         // Columns: the 11 pulse numbers, t0, L, then each region's temperature.
         let solve = |grid: &Arc<FlightTimeGrid>| {
+            eprintln!("check 2: evaluate derivatives with {:?}", grid.rows());
             let (model, layout, params) = model_at(grid, &ta);
             let mut free: Vec<usize> = (0..11).map(|n| layout.pulse + n).collect();
             free.extend([layout.t0, layout.flight_path]);
