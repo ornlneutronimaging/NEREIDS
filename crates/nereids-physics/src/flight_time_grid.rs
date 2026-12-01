@@ -111,6 +111,17 @@ struct RowBlock {
 }
 
 impl RowBlock {
+    fn accumulate(&self, step_us: f64, values: &[f64], counts: &mut [f64]) {
+        for (&v, row) in values.iter().zip(self.row_offsets.windows(2)) {
+            for (&k, &p) in self.columns[row[0]..row[1]]
+                .iter()
+                .zip(&self.values[row[0]..row[1]])
+            {
+                counts[k] += step_us * v * p;
+            }
+        }
+    }
+
     fn new<'a>(rows: impl Iterator<Item = &'a [(usize, f64)]>) -> Self {
         let rows: Vec<_> = rows.collect();
         let entries = rows.iter().map(|row| row.len()).sum();
@@ -195,17 +206,7 @@ impl Rows {
         let mut offset = 0;
         for block in &self.data.blocks {
             let points = block.row_offsets.len() - 1;
-            for (&v, row) in values[offset..offset + points]
-                .iter()
-                .zip(block.row_offsets.windows(2))
-            {
-                for (&k, &p) in block.columns[row[0]..row[1]]
-                    .iter()
-                    .zip(&block.values[row[0]..row[1]])
-                {
-                    counts[k] += self.step_us * v * p;
-                }
-            }
+            block.accumulate(self.step_us, &values[offset..offset + points], &mut counts);
             offset += points;
         }
         Ok(counts)
@@ -491,20 +492,140 @@ impl FlightTimeGrid {
         })
     }
 
-    fn rows_with<const N: usize>(
+    /// Project arrival-time derivatives onto incident spectra without retaining
+    /// the derivative matrix. Each input has one value per flight-time point;
+    /// each output has one value per detector bin, in input order.
+    ///
+    /// The sum and handling of non-finite incident values are those of
+    /// [`Rows::predict`]. Empty requests return an empty result.
+    ///
+    /// # Errors
+    /// As [`Self::arrival_slopes_at`], or [`FlightTimeGridError::ValuesLength`]
+    /// when an input does not have one value per point.
+    pub fn project_arrival_slopes_at(
         &self,
         t0_us: f64,
         flight_path_m: f64,
-        row: impl Fn(f64, f64) -> Result<[Vec<f64>; N], ResolutionParseError> + Sync,
-    ) -> Result<[Rows; N], FlightTimeGridError> {
+        params: &IkedaCarpenterParams,
+        inputs: &[&[f64]],
+    ) -> Result<Vec<Vec<f64>>, FlightTimeGridError> {
+        let [output] = self.project_with(t0_us, flight_path_m, [inputs], |energy, arrival| {
+            Ok([params.bin_arrival_slopes_at(energy, arrival, &self.time_edges_us)?])
+        })?;
+        Ok(output)
+    }
+
+    /// Project the four channels of [`Self::pulse_slopes_at`] onto incident
+    /// spectra. Each channel returns one detector-bin vector per input, in
+    /// input order. No full derivative matrix is retained.
+    ///
+    /// The sum and handling of non-finite incident values are those of
+    /// [`Rows::predict`]. Channels can have no requested inputs.
+    ///
+    /// # Errors
+    /// As [`Self::pulse_slopes_at`], or [`FlightTimeGridError::ValuesLength`]
+    /// when an input does not have one value per flight-time point.
+    pub fn project_pulse_slopes_at(
+        &self,
+        t0_us: f64,
+        flight_path_m: f64,
+        params: &IkedaCarpenterParams,
+        inputs: [&[&[f64]]; 4],
+    ) -> Result<[Vec<Vec<f64>>; 4], FlightTimeGridError> {
+        self.project_with(t0_us, flight_path_m, inputs, |energy, arrival| {
+            params.bin_pulse_slopes_at(energy, arrival, &self.time_edges_us)
+        })
+    }
+
+    /// Project the two channels of [`Self::tail_slopes_at`] onto incident
+    /// spectra. Input and output ordering and accumulation match
+    /// [`Self::project_pulse_slopes_at`].
+    ///
+    /// # Errors
+    /// As [`Self::tail_slopes_at`] for a nonempty request, or
+    /// [`FlightTimeGridError::ValuesLength`] for an incorrect input length.
+    pub fn project_tail_slopes_at(
+        &self,
+        t0_us: f64,
+        flight_path_m: f64,
+        params: &IkedaCarpenterParams,
+        inputs: [&[&[f64]]; 2],
+    ) -> Result<[Vec<Vec<f64>>; 2], FlightTimeGridError> {
+        self.project_with(t0_us, flight_path_m, inputs, |energy, arrival| {
+            params.bin_tail_slopes_at(energy, arrival, &self.time_edges_us)
+        })
+    }
+
+    fn block_points<const N: usize>(&self) -> usize {
         // A nominal 16 MiB target for dense values plus sparse point pairs.
         // Allocator capacity and simultaneous worker buffers can add overhead.
         let bytes_per_point = N
             .saturating_mul(self.time_edges_us.len() - 1)
             .saturating_mul(24)
             .max(1);
-        let block_points = ((16 * 1024 * 1024) / bytes_per_point).max(1);
-        self.rows_with_block_size(block_points, t0_us, flight_path_m, row)
+        ((16 * 1024 * 1024) / bytes_per_point).max(1)
+    }
+
+    fn project_with<const N: usize>(
+        &self,
+        t0_us: f64,
+        flight_path_m: f64,
+        inputs: [&[&[f64]]; N],
+        row: impl Fn(f64, f64) -> Result<[Vec<f64>; N], ResolutionParseError> + Sync,
+    ) -> Result<[Vec<Vec<f64>>; N], FlightTimeGridError> {
+        self.project_with_block_size(self.block_points::<N>(), t0_us, flight_path_m, inputs, row)
+    }
+
+    fn project_with_block_size<const N: usize>(
+        &self,
+        block_points: usize,
+        t0_us: f64,
+        flight_path_m: f64,
+        inputs: [&[&[f64]]; N],
+        row: impl Fn(f64, f64) -> Result<[Vec<f64>; N], ResolutionParseError> + Sync,
+    ) -> Result<[Vec<Vec<f64>>; N], FlightTimeGridError> {
+        let scale = self.checked_scale(t0_us, flight_path_m)?;
+        for input in inputs.iter().flat_map(|channel| channel.iter()) {
+            if input.len() != self.flight_times_us.len() {
+                return Err(FlightTimeGridError::ValuesLength {
+                    expected: self.flight_times_us.len(),
+                    found: input.len(),
+                });
+            }
+        }
+        let mut outputs =
+            inputs.map(|channel| vec![vec![0.0; self.time_edges_us.len() - 1]; channel.len()]);
+        if inputs.iter().all(|channel| channel.is_empty()) {
+            return Ok(outputs);
+        }
+        self.visit_row_blocks(block_points, t0_us, flight_path_m, row, |offset, blocks| {
+            for ((block, channel), outputs) in blocks.iter().zip(inputs).zip(&mut outputs) {
+                let end = offset + block.row_offsets.len() - 1;
+                for (input, output) in channel.iter().zip(outputs) {
+                    block.accumulate(self.step_us * scale, &input[offset..end], output);
+                }
+            }
+        })?;
+        Ok(outputs)
+    }
+
+    fn checked_scale(&self, t0_us: f64, flight_path_m: f64) -> Result<f64, FlightTimeGridError> {
+        if !t0_us.is_finite() {
+            return Err(FlightTimeGridError::InvalidTimingOffset(t0_us));
+        }
+        if !(flight_path_m.is_finite() && flight_path_m > 0.0) {
+            return Err(FlightTimeGridError::InvalidFlightPath(flight_path_m));
+        }
+        Ok(flight_path_m / self.flight_path_m)
+    }
+
+    fn rows_with<const N: usize>(
+        &self,
+        t0_us: f64,
+        flight_path_m: f64,
+        row: impl Fn(f64, f64) -> Result<[Vec<f64>; N], ResolutionParseError> + Sync,
+    ) -> Result<[Rows; N], FlightTimeGridError> {
+        self.rows_with_block_size(self.block_points::<N>(), t0_us, flight_path_m, row)
     }
 
     fn rows_with_block_size<const N: usize>(
@@ -514,15 +635,28 @@ impl FlightTimeGrid {
         flight_path_m: f64,
         row: impl Fn(f64, f64) -> Result<[Vec<f64>; N], ResolutionParseError> + Sync,
     ) -> Result<[Rows; N], FlightTimeGridError> {
-        if !t0_us.is_finite() {
-            return Err(FlightTimeGridError::InvalidTimingOffset(t0_us));
-        }
-        if !(flight_path_m.is_finite() && flight_path_m > 0.0) {
-            return Err(FlightTimeGridError::InvalidFlightPath(flight_path_m));
-        }
-        let scale = flight_path_m / self.flight_path_m;
-        let clock = TOF_FACTOR * self.flight_path_m;
+        let scale = self.checked_scale(t0_us, flight_path_m)?;
         let mut blocks: [Vec<RowBlock>; N] = std::array::from_fn(|_| Vec::new());
+        self.visit_row_blocks(block_points, t0_us, flight_path_m, row, |_, next| {
+            for (output, block) in blocks.iter_mut().zip(next) {
+                output.push(block);
+            }
+        })?;
+        let bins = self.time_edges_us.len() - 1;
+        Ok(blocks.map(|blocks| Rows::from_blocks(self.step_us * scale, bins, blocks)))
+    }
+
+    fn visit_row_blocks<const N: usize>(
+        &self,
+        block_points: usize,
+        t0_us: f64,
+        flight_path_m: f64,
+        row: impl Fn(f64, f64) -> Result<[Vec<f64>; N], ResolutionParseError> + Sync,
+        mut visit: impl FnMut(usize, [RowBlock; N]),
+    ) -> Result<(), FlightTimeGridError> {
+        let scale = self.checked_scale(t0_us, flight_path_m)?;
+        let clock = TOF_FACTOR * self.flight_path_m;
+        let mut offset = 0;
         for energies in self.energies_ev().chunks(block_points) {
             let points: Vec<[Vec<(usize, f64)>; N]> = energies
                 .par_iter()
@@ -538,14 +672,14 @@ impl FlightTimeGrid {
                     )
                 })
                 .collect::<Result<_, ResolutionParseError>>()?;
-            for (n, output) in blocks.iter_mut().enumerate() {
-                output.push(RowBlock::new(
-                    points.iter().map(|point| point[n].as_slice()),
-                ));
-            }
+            let blocks = std::array::from_fn(|n| {
+                RowBlock::new(points.iter().map(|point| point[n].as_slice()))
+            });
+            drop(points);
+            visit(offset, blocks);
+            offset += energies.len();
         }
-        let bins = self.time_edges_us.len() - 1;
-        Ok(blocks.map(|blocks| Rows::from_blocks(self.step_us * scale, bins, blocks)))
+        Ok(())
     }
 
     /// The probabilities at the grid's own timing offset, flight path and
@@ -690,10 +824,21 @@ mod storage_tests {
                 points.iter().map(|p| p[n].as_slice()),
             )
         });
-        let new = grid.rows_with_block_size(3, t0, path, row).unwrap();
+        let new = grid.rows_with_block_size(3, t0, path, &row).unwrap();
         let input: Vec<_> = (0..points.len())
             .map(|i| [1e16, 1.0, -1e16][i % 3])
             .collect();
+        let zero = vec![0.0; points.len()];
+        let inputs: &[&[f64]] = &[&input, &zero];
+        let projected = grid
+            .project_with_block_size(3, t0, path, [inputs; N], &row)
+            .unwrap();
+        for (rows, outputs) in old.iter().zip(projected) {
+            for (input, output) in inputs.iter().zip(outputs) {
+                let bits = |v: Vec<f64>| v.into_iter().map(f64::to_bits).collect::<Vec<_>>();
+                assert_eq!(bits(rows.predict(input).unwrap()), bits(output));
+            }
+        }
         let entries = |rows: &Rows| {
             rows.data
                 .blocks
@@ -779,6 +924,85 @@ mod storage_tests {
             )),
             Err(FlightTimeGridError::Pulse(_))
         ));
+    }
+
+    #[test]
+    fn projected_derivatives_match_materialized_channels_and_validate_inputs() {
+        let grid = grid();
+        let params = grid.pulse.params();
+        let (t0, path) = (2.0, 25.1);
+        let input: Vec<_> = (0..grid.flight_times_us.len())
+            .map(|i| 1.0 + (i as f64).sin())
+            .collect();
+        let zero = vec![0.0; input.len()];
+        let inputs: &[&[f64]] = &[&input, &zero];
+        let same = |rows: &Rows, output: &[Vec<f64>]| {
+            for (input, output) in inputs.iter().zip(output) {
+                assert_eq!(
+                    rows.predict(input)
+                        .unwrap()
+                        .iter()
+                        .map(|v| v.to_bits())
+                        .collect::<Vec<_>>(),
+                    output.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+                );
+            }
+        };
+        let materialized = grid.pulse_slopes_at(t0, path, params).unwrap();
+        let output = grid
+            .project_pulse_slopes_at(t0, path, params, [inputs; 4])
+            .unwrap();
+        for (rows, output) in materialized.iter().zip(&output) {
+            same(rows, output);
+        }
+        let sparse = grid
+            .project_pulse_slopes_at(t0, path, params, [inputs, &[], &[], inputs])
+            .unwrap();
+        assert_eq!(sparse[0], output[0]);
+        assert_eq!(sparse[3], output[3]);
+        assert!(sparse[1].is_empty() && sparse[2].is_empty());
+        let materialized = grid.tail_slopes_at(t0, path, params).unwrap();
+        let output = grid
+            .project_tail_slopes_at(t0, path, params, [inputs; 2])
+            .unwrap();
+        for (rows, output) in materialized.iter().zip(&output) {
+            same(rows, output);
+        }
+        same(
+            &grid.arrival_slopes_at(t0, path, params).unwrap(),
+            &grid
+                .project_arrival_slopes_at(t0, path, params, inputs)
+                .unwrap(),
+        );
+        assert!(
+            grid.project_arrival_slopes_at(t0, path, params, &[])
+                .unwrap()
+                .is_empty()
+        );
+        assert!(matches!(
+            grid.project_pulse_slopes_at(t0, path, params, [&[], &[&[]], &[], &[]]),
+            Err(FlightTimeGridError::ValuesLength { found: 0, .. })
+        ));
+        assert!(matches!(
+            grid.project_arrival_slopes_at(f64::NAN, path, params, &[]),
+            Err(FlightTimeGridError::InvalidTimingOffset(_))
+        ));
+        assert!(matches!(
+            grid.project_arrival_slopes_at(t0, 0.0, params, &[]),
+            Err(FlightTimeGridError::InvalidFlightPath(_))
+        ));
+        let mut no_tail = params.clone();
+        no_tail.detector_tail = None;
+        assert!(matches!(
+            grid.project_tail_slopes_at(t0, path, &no_tail, [inputs, &[]]),
+            Err(FlightTimeGridError::Pulse(_))
+        ));
+        assert!(
+            grid.project_tail_slopes_at(t0, path, &no_tail, [&[], &[]])
+                .unwrap()
+                .iter()
+                .all(Vec::is_empty)
+        );
     }
 
     #[test]

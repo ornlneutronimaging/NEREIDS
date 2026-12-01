@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 
@@ -24,7 +25,7 @@ use nereids_physics::continuous_doppler::{
 };
 use nereids_physics::detector_spread::region_shares;
 use nereids_physics::doppler::DopplerParams;
-use nereids_physics::flight_time_grid::{FlightTimeGrid, Rows};
+use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError, Rows};
 use nereids_physics::forward_scatter::{ForwardYield, forward_yield, lowest_exit_ratio};
 use nereids_physics::ikeda_carpenter::{EnergyLaw, IkedaCarpenterParams};
 use nereids_physics::lattice_doppler::{PhononSpectrum, broaden_in_lattice};
@@ -4071,10 +4072,6 @@ impl RegionsModel {
         let times = |beam: &[f64], slope: &[f64]| -> Vec<f64> {
             beam.iter().zip(slope).map(|(b, s)| b * s).collect()
         };
-        let groups = clocks.scales.len();
-        let mut arrival: Vec<Option<Rows>> = (0..groups).map(|_| None).collect();
-        let mut pulse_slopes: Vec<Option<[Rows; 4]>> = (0..groups).map(|_| None).collect();
-        let mut tail_slopes: Vec<Option<[Rows; 2]>> = (0..groups).map(|_| None).collect();
         let ones = vec![1.0; self.energies.len()];
         let root_energy = &self.shapes[2];
         let constant = || [ones.clone(), vec![0.0; ones.len()]];
@@ -4117,6 +4114,118 @@ impl RegionsModel {
             (0, &alpha_exponent),
             (1, &beta_exponent),
         ];
+        // Project each requested derivative while its point block is resident.
+        // Store bin vectors by original free-column position and detector row.
+        struct SlopeInput {
+            column: usize,
+            row: usize,
+            values: Vec<f64>,
+        }
+        fn project<const N: usize>(
+            requests: [Vec<SlopeInput>; N],
+            evaluate: impl FnOnce([&[&[f64]]; N]) -> Result<[Vec<Vec<f64>>; N], FlightTimeGridError>,
+            columns: &mut [BTreeMap<usize, Vec<f64>>],
+        ) -> Option<()> {
+            if requests.iter().all(Vec::is_empty) {
+                return Some(());
+            }
+            let inputs = requests.each_ref().map(|channel| {
+                channel
+                    .iter()
+                    .map(|r| r.values.as_slice())
+                    .collect::<Vec<_>>()
+            });
+            let outputs = evaluate(inputs.each_ref().map(Vec::as_slice)).ok()?;
+            for (channel, outputs) in requests.into_iter().zip(outputs) {
+                for (request, values) in channel.into_iter().zip(outputs) {
+                    columns[request.column].insert(request.row, values);
+                }
+            }
+            Some(())
+        }
+        let mut projected: Vec<BTreeMap<usize, Vec<f64>>> = (0..free_param_indices.len())
+            .map(|_| BTreeMap::new())
+            .collect();
+        let path_reach: Vec<_> = self
+            .grid
+            .flight_times_us()
+            .iter()
+            .map(|u| u / self.grid.flight_path_m())
+            .collect();
+        for (group, scale) in clocks.scales.iter().enumerate() {
+            let mut pulse: [Vec<SlopeInput>; 4] = std::array::from_fn(|_| Vec::new());
+            let mut tail: [Vec<SlopeInput>; 2] = std::array::from_fn(|_| Vec::new());
+            let mut arrival = [Vec::new()];
+            for (column, &index) in free_param_indices.iter().enumerate() {
+                let role = &layout.roles[index];
+                let (channel, weight) = match *role {
+                    Role::Pulse(number) => {
+                        let (law, weight) = pulse_columns[number];
+                        (
+                            if law < 4 {
+                                &mut pulse[law]
+                            } else {
+                                &mut tail[law - 4]
+                            },
+                            weight,
+                        )
+                    }
+                    Role::FlightPath => (&mut arrival[0], path_reach.as_slice()),
+                    Role::T0 | Role::TimingOffset { .. } => (&mut arrival[0], ones.as_slice()),
+                    _ => continue,
+                };
+                for (r, region) in beams.iter().enumerate() {
+                    if clocks.of_region[r] != group
+                        || matches!(*role, Role::TimingOffset { region } if region != r)
+                    {
+                        continue;
+                    }
+                    for (row, beam) in [
+                        (open_rows(r), &region.open),
+                        (sample_rows(r), &region.sample),
+                    ] {
+                        channel.push(SlopeInput {
+                            column,
+                            row,
+                            values: times(beam, weight),
+                        });
+                    }
+                }
+            }
+            project(
+                pulse,
+                |inputs| {
+                    self.grid.project_pulse_slopes_at(
+                        scale.t0_us,
+                        flight_path_m,
+                        &scale.pulse,
+                        inputs,
+                    )
+                },
+                &mut projected,
+            )?;
+            project(
+                tail,
+                |inputs| {
+                    self.grid.project_tail_slopes_at(
+                        scale.t0_us,
+                        flight_path_m,
+                        &scale.pulse,
+                        inputs,
+                    )
+                },
+                &mut projected,
+            )?;
+            project(
+                arrival,
+                |[inputs]| {
+                    self.grid
+                        .project_arrival_slopes_at(scale.t0_us, flight_path_m, &scale.pulse, inputs)
+                        .map(|output| [output])
+                },
+                &mut projected,
+            )?;
+        }
         let backgrounds: Vec<(Vec<f64>, [Vec<f64>; 4])> = (0..regions)
             .map(|r| self.time_background(params, r))
             .collect();
@@ -4323,39 +4432,10 @@ impl RegionsModel {
                         })
                         .collect()
                 }
-                Role::Pulse(number) => {
-                    let (law, weight) = pulse_columns[number];
-                    let mut blocks = Vec::with_capacity(2 * regions);
-                    for (r, region) in beams.iter().enumerate() {
-                        let (group, scale) = (clocks.of_region[r], clocks.of(r));
-                        let rows = if law < 4 {
-                            if pulse_slopes[group].is_none() {
-                                pulse_slopes[group] = Some(
-                                    self.grid
-                                        .pulse_slopes_at(scale.t0_us, flight_path_m, &scale.pulse)
-                                        .ok()?,
-                                );
-                            }
-                            &pulse_slopes[group].as_ref()?[law]
-                        } else {
-                            if tail_slopes[group].is_none() {
-                                tail_slopes[group] = Some(
-                                    self.grid
-                                        .tail_slopes_at(scale.t0_us, flight_path_m, &scale.pulse)
-                                        .ok()?,
-                                );
-                            }
-                            &tail_slopes[group].as_ref()?[law - 4]
-                        };
-                        for (row, beam) in [
-                            (open_rows(r), &region.open),
-                            (sample_rows(r), &region.sample),
-                        ] {
-                            blocks.push((row, predicted(rows, &times(beam, weight)).ok()?));
-                        }
-                    }
-                    blocks
-                }
+                Role::Pulse(_) => (0..regions)
+                    .flat_map(|r| [open_rows(r), sample_rows(r)])
+                    .map(|row| Some((row, projected[col].remove(&row)?)))
+                    .collect::<Option<_>>()?,
                 Role::T0 | Role::FlightPath | Role::TimingOffset { .. } => {
                     let only = match layout.roles[index] {
                         Role::TimingOffset { region } => Some(region),
@@ -4377,15 +4457,6 @@ impl RegionsModel {
                     let per_drift = params[at + 3] / span_us(&self.bins);
                     let mut blocks = Vec::with_capacity(2 * regions);
                     for r in (0..regions).filter(|&r| only.is_none_or(|region| region == r)) {
-                        let (group, scale) = (clocks.of_region[r], clocks.of(r));
-                        if arrival[group].is_none() {
-                            arrival[group] = Some(
-                                self.grid
-                                    .arrival_slopes_at(scale.t0_us, flight_path_m, &scale.pulse)
-                                    .ok()?,
-                            );
-                        }
-                        let arrival = arrival[group].as_ref()?;
                         let log_beam_slope = combined(
                             &clocks.basis_slope[r],
                             &params[layout.regions[r].beam.clone()],
@@ -4400,7 +4471,7 @@ impl RegionsModel {
                         ] {
                             let reached = times(beam, &reach);
                             let beam_part = counts(r, &times(&reached, &log_beam_slope))?;
-                            let pulse_part = predicted(arrival, &reached).ok()?;
+                            let pulse_part = projected[col].remove(&row)?;
                             let mut column: Vec<f64> = beam_part
                                 .iter()
                                 .zip(&pulse_part)
@@ -4858,6 +4929,24 @@ mod tests {
         let jacobian = model
             .analytical_jacobian(&params, &indices, &counts)
             .expect("jacobian");
+        // Requested columns may repeat and need not follow parameter order.
+        let selected: Vec<_> = indices
+            .iter()
+            .rev()
+            .chain(indices.iter().step_by(3))
+            .copied()
+            .collect();
+        let selected_jacobian = model
+            .analytical_jacobian(&params, &selected, &counts)
+            .unwrap();
+        for (column, &index) in selected.iter().enumerate() {
+            for row in 0..counts.len() {
+                assert_eq!(
+                    selected_jacobian.get(row, column).to_bits(),
+                    jacobian.get(row, index).to_bits()
+                );
+            }
+        }
         let middle_us = grid.flight_times_us()[grid.flight_times_us().len() / 2];
         for index in indices {
             let h = if index == layout.flight_path {
