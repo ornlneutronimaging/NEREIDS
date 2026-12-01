@@ -745,13 +745,21 @@ def _load_tpx1_pair(
     return runs
 
 
+def _exact_count(value, *, minimum=0):
+    """Check the original numeric type before conversion can lose an integer."""
+    if (isinstance(value, (bool, np.bool_))
+            or not isinstance(value, (int, float, np.integer, np.floating))
+            or not minimum <= value <= 2**53
+            or int(value) != value):
+        raise ValueError(f"first-hit counts require known integers in [{minimum}, 2^53]")
+    return int(value)
+
+
 def _first_hit_shutters(shutters):
     """Preserve known trigger integers; never round an estimated exposure."""
     result = []
     for start, end, triggers in shutters:
-        if not np.isfinite(triggers) or triggers < 1 or triggers > 2**53 or int(triggers) != triggers:
-            raise ValueError("first-hit fits require known integer beam-carrying triggers")
-        result.append((float(start), float(end), int(triggers)))
+        result.append((float(start), float(end), _exact_count(triggers, minimum=1)))
     return result
 
 
@@ -771,11 +779,13 @@ def _npz_first_hit(arrays, *, spatial=False):
             raise ValueError(f"{key} needs shutters and optional preceding_counts")
         shutters = _first_hit_shutters(metadata["shutters"])
         preceding = metadata.get("preceding_counts")
-        if spatial and preceding is not None:
-            values = np.asarray(preceding)
-            if values.ndim != 2 or not np.all(np.isfinite(values)) or np.any(values < 0) or np.any(values > 2**53) or np.any(values != np.floor(values)):
-                raise ValueError(f"{key} preceding_counts must be a 2D nonnegative integer image")
-            preceding = np.ascontiguousarray(values, dtype=np.uint64)
+        if preceding is not None:
+            values = np.asarray(preceding, dtype=object)
+            if values.ndim != (2 if spatial else 0) or values.size == 0:
+                raise ValueError(f"{key} preceding_counts must be {'a 2D image of' if spatial else 'a scalar'} nonnegative integer counts")
+            integers = [_exact_count(value) for value in values.flat]
+            preceding = (np.asarray(integers, dtype=np.uint64).reshape(values.shape)
+                         if spatial else integers[0])
         constructor = nereids.MapFirstHit if spatial else nereids.FirstHit
         result.append(constructor(shutters, preceding))
     return result
@@ -860,6 +870,19 @@ def _fit_output_key_collisions(data_config: dict[str, Any]) -> list[str]:
     return sorted(collisions)
 
 
+def _check_npz_exposure(arrays, data_config, *, context, allow_live):
+    """Refuse exposure arrays that this route cannot apply to the counts."""
+    supported = _exposure_keys(data_config)
+    if not allow_live:
+        for config_key, default in (("sample_live_key", "sample_live"), ("open_live_key", "open_live")):
+            key = str(data_config.get(config_key, default))
+            if key in arrays or config_key in data_config:
+                raise ValueError(f"{context}: unsupported exposure array {key!r}; map live arrays are not supported")
+    for key in arrays:
+        if key not in supported and _has_exposure_stem(key):
+            raise ValueError(f"{context}: unsupported exposure representation {key!r}")
+
+
 def _npz_live_fractions(
     arrays: dict[str, np.ndarray],
     data_config: dict[str, Any],
@@ -873,16 +896,7 @@ def _npz_live_fractions(
     exposure representation, or for a live array with the wrong shape, length,
     or values.
     """
-    supported = _exposure_keys(data_config)
-    for key in arrays:
-        if key in supported:
-            continue
-        if _has_exposure_stem(key):
-            raise ValueError(
-                f"{context}: unsupported exposure representation {key!r}; the workflow "
-                "supports 1D per-bin live fractions in data.sample_live_key and "
-                "data.open_live_key (defaults: sample_live, open_live)"
-            )
+    _check_npz_exposure(arrays, data_config, context=context, allow_live=True)
     live = [None, None]
     for slot, (config_key, default_key) in enumerate(
         [("sample_live_key", "sample_live"), ("open_live_key", "open_live")]
@@ -958,7 +972,7 @@ def _process_single_spectrum(
         _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))
     if kind != "tpx1_fits":
         first_hit = _npz_first_hit(arrays)
-        if sample.ndim == 3:
+        if sample.ndim == 3 and any(a is not None for a in first_hit):
             roi = data_config.get("roi") or config.get("roi")
             sample = _apply_roi(sample, roi)
             open_beam = _apply_roi(open_beam, roi)
@@ -1078,6 +1092,7 @@ def _process_density_map(
     elif kind in {"counts_npz", "counts"}:
         if arrays is None:
             raise ValueError("counts_npz data requires a .npz data.path")
+        _check_npz_exposure(arrays, data_config, context="density_map counts data", allow_live=False)
         sample_key = data_config.get("sample_key", "sample_counts")
         open_beam_key = data_config.get("open_beam_key", "open_beam_counts")
         _require_npz_keys(

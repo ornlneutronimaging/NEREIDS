@@ -561,6 +561,66 @@ class TestCountsManifest:
         np.testing.assert_array_equal(captured["sample_counts"], hot)
         assert captured["excluded"][0, 0]
 
+    def test_poisson_npz_spectrum_preserves_full_image_selection(self, tmp_path, monkeypatch):
+        analysis = self._analysis()
+        counts = np.arange(32, dtype=float).reshape(8, 2, 2) + 1
+        np.savez(tmp_path / "ordinary.npz", sample_counts=counts, open_beam_counts=2*counts,
+                 time_edges_us=np.arange(650., 659.), sample_live=np.full(8, 0.8))
+        analysis["data"] = {"kind": "counts_npz", "path": "ordinary.npz",
+                            "roi": {"x0": 1, "width": 1, "height": 1}}
+        captured = []
+        def fit(measurement, calibration):
+            captured.append(measurement.regions[0])
+            return self._fake_fit()
+        monkeypatch.setattr(nereids, "fit_counts", fit)
+        result = process_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)))
+        assert result["success"], result
+        np.testing.assert_array_equal(captured[0].sample_counts, counts.sum(axis=(1, 2)))
+        np.testing.assert_array_equal(captured[0].open_counts, 2*counts.sum(axis=(1, 2)))
+        np.testing.assert_array_equal(captured[0].sample_live, np.full(8, 0.8))
+        assert captured[0].pixels == 4
+
+    @pytest.mark.parametrize("run", ["sample", "open"])
+    @pytest.mark.parametrize("key", ["default", "s_eff", "unclaimed_exposure"])
+    @pytest.mark.parametrize("first_hit", [False, True])
+    def test_npz_map_rejects_unforwarded_exposure(self, tmp_path, monkeypatch, run, key, first_hit):
+        analysis = self._analysis(mode="density_map")
+        counts = np.ones((8, 1, 1))
+        arrays = dict(sample_counts=counts, open_beam_counts=counts,
+                      time_edges_us=np.arange(650., 659.))
+        analysis["data"] = {"kind": "counts_npz", "path": "map.npz"}
+        name = f"{run}_live" if key == "default" else key
+        arrays[name] = np.full_like(counts, 0.5)
+        if key == "s_eff":
+            analysis["data"][f"{run}_live_key"] = key
+        if first_hit:
+            arrays["sample_first_hit"] = json.dumps({"shutters": [[650., 658., 1000]]})
+        np.savez(tmp_path / "map.npz", **arrays)
+        called = []
+        def build(**kwargs):
+            called.append(kwargs)
+            raise RuntimeError("unexpected fit construction")
+        monkeypatch.setattr(nereids, "MapMeasurement", build)
+        result = process_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)))
+        assert not called
+        assert not result["success"] and "exposure" in str(result), result
+
+    @pytest.mark.parametrize("value", [True, "4", -1, 0.5, 2**53+1, None])
+    @pytest.mark.parametrize("spatial", [False, True])
+    def test_first_hit_metadata_rejects_invalid_exact_integers(self, value, spatial):
+        from nereids.mcp.server import _npz_first_hit
+        # A mixed image must be checked before numpy can coerce booleans or
+        # round the integer above 2^53 into an admissible float.
+        preceding = [[0.0, value]] if spatial else value
+        if value is None and not spatial:
+            preceding = {"invalid": 1}
+        metadata = json.dumps({"shutters": [[650., 658., 1000]], "preceding_counts": preceding})
+        with pytest.raises(ValueError, match="integer"):
+            _npz_first_hit({"sample_first_hit": np.asarray(metadata)}, spatial=spatial)
+        metadata = json.dumps({"shutters": [[650., 658., value]]})
+        with pytest.raises(ValueError, match="integer"):
+            _npz_first_hit({"sample_first_hit": np.asarray(metadata)}, spatial=spatial)
+
     def test_first_hit_npz_cannot_hide_pixel_pooling_with_pixels_one(self, tmp_path, monkeypatch):
         analysis = self._analysis()
         counts = np.arange(16, dtype=float).reshape(8, 1, 2)+1
