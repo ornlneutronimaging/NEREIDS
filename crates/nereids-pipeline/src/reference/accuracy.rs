@@ -39,7 +39,6 @@ impl Judgeable {
                 + eps[1]
                 + eps[3]);
         let largest_d = d.iter().map(|x| x.abs()).fold(0.0, f64::max);
-        let rms_d = (d.iter().map(|x| x * x).sum::<f64>() / d.len() as f64).sqrt();
         if largest_d == 0.0 {
             return Self {
                 bias: false,
@@ -49,15 +48,20 @@ impl Judgeable {
                 reasons: vec!["reference has zero temperature sensitivity".into()],
             };
         }
-        let bias = rms_d > 0.0 && eps[2] / rms_d <= 0.1 * bias_limit_k;
-        let residual = largest_d > 0.0 && eps[2] <= 0.01 * largest_d;
+        // Form the ratio in scaled units: squaring D can overflow, while
+        // reconstructing its RMS can underflow for sparse subnormal D.
+        let scaled_rms =
+            (d.iter().map(|x| (x / largest_d).powi(2)).sum::<f64>() / d.len() as f64).sqrt();
+        let bias_error = (eps[2] / largest_d) / scaled_rms;
+        let bias = bias_error <= 0.1 * bias_limit_k;
+        let residual = eps[2] <= 0.01 * largest_d;
         let slope_error = 0.5 * (eps[0] + eps[4]) + step_error;
-        let slope = largest_d > 0.0 && slope_error <= 0.001 * largest_d;
+        let slope = slope_error <= 0.001 * largest_d;
         let mut reasons = Vec::new();
         if !bias {
             reasons.push(format!(
                 "(i) eps/RMS(D) = {:.2e} K exceeds {:.2e} K",
-                eps[2] / rms_d,
+                bias_error,
                 0.1 * bias_limit_k
             ));
         }
@@ -138,6 +142,17 @@ pub fn criterion(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sensitivity_scaling_cannot_falsely_qualify_or_erase_bias_precision() {
+        // True eps/RMS(D) is 0.1 K, above the unchanged 0.005 K budget.
+        let large = Judgeable::new(&[1e155], &[1e155], Some([0.0, 0.0, 1e154, 0.0, 0.0]), 0.05);
+        assert!(!large.bias);
+        // The sensitivity is nonzero, and zero reference error resolves it.
+        // Reconstructing the tiny RMS before division would underflow.
+        let d = [f64::from_bits(1), 0.0, 0.0, 0.0, 0.0];
+        assert!(Judgeable::new(&d, &d, Some([0.0; 5]), 0.05).bias);
+    }
 
     #[test]
     fn a_measured_reference_must_resolve_the_temperature_criteria() {
