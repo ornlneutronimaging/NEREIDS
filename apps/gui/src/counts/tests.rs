@@ -71,7 +71,7 @@ fn gui_temperature_recovery() {
         if !fit.temperature_k.is_finite() || (fit.temperature_k - truth).abs() >= 0.1 {
             errors.push(format!("{}: temperature error >= 0.1 K", case["label"]));
         }
-        if truth == 300.0 {
+        if truth == 100.0 {
             request.fit_temperature = false;
             let fixed = run_pixel_fit(&request).unwrap();
             assert_eq!(fixed.temperature_k, 300.0);
