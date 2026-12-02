@@ -288,6 +288,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   again from 2,500 K and keeps the fit that describes the counts better. A
   thin sample hotter than about 1,500 K, fitted from room temperature, ended
   in a false minimum near the start.
+- After each decomposition a count fit checks `A·v` against `s·u` 32 rows at
+  a time and passes over zero entries when every right-vector weight is
+  finite. It summed one product at a time across the columns of a
+  column-major matrix. Each sum keeps its column order, so the kept left
+  vectors and row products are the same to the last bit.
 
 ### Limitations
 
@@ -554,7 +559,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `pixel_policy="allow"` (pre-normalized transmission, used by the MCP
   server and the GUI transmission tab) as explicit escape hatches.
 - **Three real-VENUS defects from post-merge validation** (#676): fixes
-  surfaced validating the merged build against IPTS-37432 data. (#648,
+  surfaced validating the merged build against measured VENUS data. (#648,
   fitting) the multiplicative-baseline `E_ref` was placed over the full
   cross-section grid instead of the active `fit_energy_range`, so on a VENUS
   Ta grid (4.5 eV–2.3 MeV) with an 8–45 eV fit window `E_ref` landed at

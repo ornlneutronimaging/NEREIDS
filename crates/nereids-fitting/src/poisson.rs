@@ -598,6 +598,9 @@ fn thin_svd(scaled: &Mat<f64>) -> Option<(Vec<f64>, Mat<f64>, Mat<f64>)> {
     Some((singular, left, v))
 }
 
+/// Rows [`finite_scores`] sums together, reusing one column's weights.
+const SCORE_ROWS: usize = 32;
+
 /// `left` with an entry zeroed wherever `scaled·v` resolves a product that
 /// `singular·left` lost, and those products by direction as `(row, product)`.
 fn finite_scores(
@@ -606,29 +609,56 @@ fn finite_scores(
     singular: &[f64],
     left: &Mat<f64>,
 ) -> (Mat<f64>, Vec<Vec<(usize, f64)>>) {
-    let (rows, k) = (scaled.nrows(), scaled.ncols());
+    let (rows, k, directions) = (scaled.nrows(), scaled.ncols(), singular.len());
     let mut residual_left = left.clone();
     let mut row_scores = vec![Vec::new(); k];
     // The SVD can lose a tiny entry of u whose product with a large residual is finite, so A·v
     // is checked against s·u. Unresolved A·v keeps u: rounding in v would taint weak directions.
     let dimension = rows.max(k) as f64;
     let rounding = (dimension * f64::EPSILON) / (1.0 - dimension * f64::EPSILON);
-    for (direction, &singular) in singular.iter().enumerate() {
-        if singular == 0.0 {
-            continue;
+    let floor = (2 * k + 1) as f64 * f64::from_bits(1);
+    // `weights[col * directions + direction]` is `v[(col, direction)]`.
+    let mut weights = vec![0.0_f64; k * directions];
+    for direction in 0..directions {
+        for (col, &weight) in v.col_as_slice(direction).iter().enumerate() {
+            weights[col * directions + direction] = weight;
         }
-        for row in 0..rows {
-            let (mut dot, mut magnitude) = (0.0_f64, 0.0_f64);
-            for col in 0..k {
-                let term = scaled[(row, col)] * v[(col, direction)];
-                dot += term;
-                magnitude += term.abs();
+    }
+    // A zero entry times a finite weight is a zero term, which changes no sum.
+    let skip_zeros = weights.iter().all(|weight| weight.is_finite());
+    let mut dot = vec![0.0_f64; SCORE_ROWS * directions];
+    let mut magnitude = vec![0.0_f64; SCORE_ROWS * directions];
+    for first in (0..rows).step_by(SCORE_ROWS) {
+        let count = SCORE_ROWS.min(rows - first);
+        dot.fill(0.0);
+        magnitude.fill(0.0);
+        // Every sum adds its terms in the columns' order, so it is the
+        // sum of one product at a time to the last bit.
+        for (col, weights) in weights.chunks_exact(directions.max(1)).enumerate().take(k) {
+            let entries = &scaled.col_as_slice(col)[first..first + count];
+            let sums = dot.chunks_exact_mut(directions.max(1));
+            let sizes = magnitude.chunks_exact_mut(directions.max(1));
+            for ((&entry, sums), sizes) in entries.iter().zip(sums).zip(sizes) {
+                if skip_zeros && entry == 0.0 {
+                    continue;
+                }
+                for ((sum, size), &weight) in sums.iter_mut().zip(sizes).zip(weights) {
+                    let term = entry * weight;
+                    *sum += term;
+                    *size += term.abs();
+                }
             }
-            let error = rounding * magnitude + (2 * k + 1) as f64 * f64::from_bits(1);
-            let reconstructed = singular * left[(row, direction)];
-            if dot.abs() > error && (dot - reconstructed).abs() > error {
-                residual_left[(row, direction)] = 0.0;
-                row_scores[direction].push((row, dot));
+        }
+        for offset in 0..count {
+            let row = first + offset;
+            for direction in (0..directions).filter(|&direction| singular[direction] != 0.0) {
+                let dot = dot[offset * directions + direction];
+                let error = rounding * magnitude[offset * directions + direction] + floor;
+                let reconstructed = singular[direction] * left[(row, direction)];
+                if dot.abs() > error && (dot - reconstructed).abs() > error {
+                    residual_left[(row, direction)] = 0.0;
+                    row_scores[direction].push((row, dot));
+                }
             }
         }
     }
