@@ -11,7 +11,7 @@ use super::{
     Checked, Furnace, Layout, Measurement, RegionsModel, Value, checked, roles, rule_grid,
     spread_shares,
 };
-use crate::beam::BeamSpline;
+use crate::beam::{BEAM_ORIGIN_US, BeamSpline};
 use crate::error::PipelineError;
 use crate::open_beam::{BOUND, Calibration, Recorded, validate_live};
 
@@ -127,7 +127,7 @@ pub fn expected_counts(
     let mut layout = Layout::new(roles(&sizes, &shape), &pixels, &switches);
     layout.storage_span = calibration.pulse.storage_span();
     let layout = Arc::new(layout);
-    let beam_origin_us = instrument[0].value;
+    let beam_origin_us = BEAM_ORIGIN_US;
     let params: Vec<f64> = beams
         .iter()
         .flat_map(|beam| beam.coefficients().iter().copied())

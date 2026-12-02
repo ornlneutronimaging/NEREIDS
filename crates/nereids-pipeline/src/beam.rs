@@ -2,13 +2,17 @@
 
 use crate::error::PipelineError;
 
-/// `ln φ(u)`, the logarithm of the beam per µs at flight time `u`, as a
+/// Time on the edges' clock, in µs, that every beam's knots are placed from.
+pub(crate) const BEAM_ORIGIN_US: f64 = 0.0;
+
+/// `ln φ(u)`, the logarithm of the beam per µs at `u`, the time on the time
+/// edges' clock at which a neutron arrives without the pulse's delay, as a
 /// uniform cubic B-spline in `x = ln u` over
 /// [`knot_span_us`](Self::knot_span_us).  Faster than that span, `ln φ`
 /// continues from the spline's value and slope at the first knot with the
 /// spline's mean curvature over the span, so a beam whose curvature changes
 /// across the span is continued with its mean; slower, the last interval's
-/// cubic continues.  The curve is the beam only over the flight times a fit
+/// cubic continues.  The curve is the beam only over the times a fit
 /// integrates.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BeamSpline {
@@ -102,7 +106,7 @@ impl BeamSpline {
         &self.coefficients
     }
 
-    /// The flight times, in µs, the knots span.
+    /// The times on the edges' clock, in µs, the knots span.
     #[must_use]
     pub fn knot_span_us(&self) -> (f64, f64) {
         (self.x_low.exp(), self.x_high.exp())
@@ -168,7 +172,7 @@ impl BeamSpline {
         ]
     }
 
-    /// The beam per µs at flight time `u_us > 0`.
+    /// The beam per µs at time `u_us > 0` on the edges' clock.
     #[must_use]
     pub fn per_us(&self, u_us: f64) -> f64 {
         self.basis(u_us)

@@ -15,7 +15,7 @@ use nereids_physics::ikeda_carpenter::{
     DETECTOR_TAIL_DECAY_US, DetectorPulse, DetectorTail, EnergyLaw, IkedaCarpenterParams,
 };
 
-use crate::beam::BeamSpline;
+use crate::beam::{BEAM_ORIGIN_US, BeamSpline};
 use crate::counts_fit::{Filter, NEGLIGIBLE_PREDICTION, Value};
 use crate::error::PipelineError;
 use crate::pulse_calibration::PulsePrior;
@@ -201,11 +201,48 @@ pub(crate) fn laws(numbers: &[f64], storage_span: Option<(f64, f64)>) -> IkedaCa
     }
 }
 
+/// Why an open-beam fit fitted no beam richer than its richest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LadderEnd {
+    /// The next beam is not admitted: its coefficients would number over half
+    /// the bins, or one of its intervals would span under two bins.
+    Admission,
+    /// The fit of the beam of `intervals` intervals did not converge, by `rule`.
+    Unconverged { intervals: usize, rule: String },
+    /// The grid of the beam of `intervals` intervals needs more points than allowed.
+    PointCap { intervals: usize },
+}
+
+impl LadderEnd {
+    /// Whether an admitted beam could not be fitted.
+    #[must_use]
+    pub fn is_early(&self) -> bool {
+        !matches!(self, Self::Admission)
+    }
+}
+
+impl std::fmt::Display for LadderEnd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Admission => f.write_str("the bins admit no richer beam"),
+            Self::Unconverged { intervals, rule } => write!(
+                f,
+                "the open-beam fit with {intervals} intervals did not converge: {rule}"
+            ),
+            Self::PointCap { intervals } => write!(
+                f,
+                "the open-beam fit with {intervals} intervals needs more grid points than allowed"
+            ),
+        }
+    }
+}
+
 /// The fitted open beam.
 #[derive(Debug, Clone)]
 pub struct OpenBeamFit {
-    /// The beam per µs of flight time over the flight-time grid's range; its
-    /// knots span the flight times of the first and last edges.
+    /// The beam per µs of flight time over the flight-time grid's range, as a
+    /// function of the arrival time on the edges' clock without the pulse's
+    /// delay; its knots span the first and last edges.
     /// `covariance` shows how well the counts determine it.
     pub beam: BeamSpline,
     /// Half the selected count deviance at the fit.
@@ -231,8 +268,10 @@ pub struct OpenBeamFit {
     pub overdispersion: Option<f64>,
     /// Whether the chosen beam is the richest fitted; the counts may then hold
     /// structure finer than its intervals, whose misfit `overdispersion`
-    /// includes.
+    /// includes.  [`Self::ladder_end`] says why none richer was fitted.
     pub at_limit: bool,
+    /// Why the fit fitted no beam richer than its richest.
+    pub ladder_end: LadderEnd,
     /// Step, in µs, of the returned fit's grid, which meets [`BOUND`] when the
     /// fit converged.
     pub step_us: f64,
@@ -247,8 +286,9 @@ pub struct OpenBeamFit {
 /// counts arriving in it, or every one when that is `None`.  `known` gives,
 /// per bin, the counts that arrive without the beam, before the live fraction,
 /// or none when that is `None`.  `ln φ`, the
-/// logarithm of the beam, is a cubic spline in `ln u` with knots from the
-/// first edge's flight time to the last edge's; outside them the beam is the
+/// logarithm of the beam, is a cubic spline in `ln u`, `u` the arrival time
+/// on the edges' clock without the pulse's delay, with knots from the first
+/// edge to the last, so they do not move with the starting `t0`; outside them the beam is the
 /// spline's continuation, which reaches the bins only through the pulse's
 /// delay or, for a folded pulse, its early tail.  Neutrons faster than the
 /// grid's range, each reaching the bins with less than
@@ -261,7 +301,8 @@ pub struct OpenBeamFit {
 /// and the beam refitted on each finer grid, until the refitted beam's
 /// predicted counts differ from the coarser grid's by at most [`BOUND`].  A
 /// candidate that does not converge, or needs more grid points than allowed,
-/// ends the ladder.  The candidate with the lowest `D / overdispersion + 2k` is
+/// ends the ladder, and [`OpenBeamFit::ladder_end`] says which.  The candidate
+/// with the lowest `D / overdispersion + 2k` is
 /// returned, `D` twice its deviance and `k` its coefficients.
 ///
 /// Counts too sparse to determine the beam are not supported: the fit may not
@@ -288,8 +329,9 @@ pub struct OpenBeamFit {
 /// calibration is not finite and in its quantity's range, a measured one's sd
 /// is not finite and positive, bounds are not `lower < upper` in that range
 /// with the start between them, the pulse's energy span is not `0 < low <
-/// high`, its `n_tau` is below 8, or its starting `α` or `β` is below 1e-9
-/// µs⁻¹ at an end of the span;
+/// high`, its `n_tau` is below 8, its starting `α` or `β` is below 1e-9
+/// µs⁻¹ at an end of the span, or the first edge, or the grid's earliest
+/// arrival at the starting `t0`, is not after 0 µs on the edges' clock;
 /// [`PipelineError::FlightTimeGrid`] for the grid's refusals, including the
 /// first candidate's halving past the point cap; [`PipelineError::Fitting`] if
 /// the fitter refuses.
@@ -349,6 +391,14 @@ pub(crate) fn open_beam_with_intervals(
         start[1],
         &calibration.pulse.at(&start[2..])?,
     )?);
+    // The spline is in the logarithm of the time from the origin.
+    let earliest_us = time_edges_us[0].min(t0_us + grid.range_us().0);
+    if earliest_us <= BEAM_ORIGIN_US {
+        return Err(PipelineError::InvalidParameter(format!(
+            "the open-beam fit needs the first time edge, and the grid's earliest arrival at the \
+             starting t0, after {BEAM_ORIGIN_US} µs on the edges' clock; got {earliest_us} µs"
+        )));
+    }
     validate_counts("open-beam", open_counts, time_edges_us.len() - 1)?;
     let live = validate_live("open-beam", open_live, time_edges_us.len() - 1)?;
     let known = validate_known(known, time_edges_us.len() - 1)?;
@@ -357,7 +407,7 @@ pub(crate) fn open_beam_with_intervals(
     let coefficients = |intervals: usize| intervals + 3;
     let admits = |intervals: usize| {
         2 * coefficients(intervals) <= open_counts.len()
-            && spans_two_bins(time_edges_us, t0_us, intervals)
+            && spans_two_bins(time_edges_us, BEAM_ORIGIN_US, intervals)
     };
     if !admits(1) {
         return Err(PipelineError::InvalidParameter(format!(
@@ -369,8 +419,8 @@ pub(crate) fn open_beam_with_intervals(
         )));
     }
 
-    let u_first = time_edges_us[0] - t0_us;
-    let u_last = time_edges_us[time_edges_us.len() - 1] - t0_us;
+    let u_first = time_edges_us[0] - BEAM_ORIGIN_US;
+    let u_last = time_edges_us[time_edges_us.len() - 1] - BEAM_ORIGIN_US;
     let constant = BeamSpline::constant(u_first, u_last, 1.0);
     let unit = OpenBeamModel::new(&grid, &constant, &[]).filtered(filter)?;
     let per_unit_beam = grid.predict(&unit.beam(constant.coefficients()))?;
@@ -420,20 +470,28 @@ pub(crate) fn open_beam_with_intervals(
     let fit_beam =
         |start: &BeamSpline| fit_beam(&grid, start, &observations, &live, &known, filter);
     let mut ladder = vec![fit_beam(&ladder_start)?];
-    while let Some(start) = ladder
-        .last()
-        .filter(|candidate| candidate.fit.converged && admits(2 * candidate.beam.intervals()))
-        .map(|candidate| candidate.beam.refined())
-    {
-        match fit_beam(&start) {
+    let unconverged = |candidate: &Candidate| LadderEnd::Unconverged {
+        intervals: candidate.beam.intervals(),
+        rule: candidate.fit.unconverged.clone().unwrap_or_default(),
+    };
+    let ladder_end = loop {
+        let last = &ladder[ladder.len() - 1];
+        if !last.fit.converged {
+            break unconverged(last);
+        }
+        let intervals = 2 * last.beam.intervals();
+        if !admits(intervals) {
+            break LadderEnd::Admission;
+        }
+        match fit_beam(&last.beam.refined()) {
             Ok(candidate) if candidate.fit.converged => ladder.push(candidate),
-            Ok(_)
-            | Err(PipelineError::FlightTimeGrid(FlightTimeGridError::TooManyPoints { .. })) => {
-                break;
+            Ok(candidate) => break unconverged(&candidate),
+            Err(PipelineError::FlightTimeGrid(FlightTimeGridError::TooManyPoints { .. })) => {
+                break LadderEnd::PointCap { intervals };
             }
             Err(error) => return Err(error),
         }
-    }
+    };
 
     let richest = &ladder[ladder.len() - 1].fit;
     let overdispersion = if first_hit.is_some() {
@@ -491,6 +549,7 @@ pub(crate) fn open_beam_with_intervals(
                 }),
             overdispersion,
             at_limit,
+            ladder_end,
             step_us: fit.step_us,
             points: fit.points,
             halvings: fit.halvings,
@@ -498,15 +557,19 @@ pub(crate) fn open_beam_with_intervals(
     })
 }
 
-/// Whether each of `intervals` equal steps of `ln u` across the bins spans two bins or more.
-fn spans_two_bins(time_edges_us: &[f64], t0_us: f64, intervals: usize) -> bool {
+/// Whether each of `intervals` equal steps of `ln u` across the bins spans two
+/// bins or more, `u` the time after `origin_us`.
+fn spans_two_bins(time_edges_us: &[f64], origin_us: f64, intervals: usize) -> bool {
     let last = time_edges_us.len() - 1;
-    let (low, high) = (time_edges_us[0] - t0_us, time_edges_us[last] - t0_us);
+    let (low, high) = (
+        time_edges_us[0] - origin_us,
+        time_edges_us[last] - origin_us,
+    );
     let bins_before = |knot: usize| {
         if knot == intervals {
             return last as f64;
         }
-        let t = t0_us + low * (high / low).powf(knot as f64 / intervals as f64);
+        let t = origin_us + low * (high / low).powf(knot as f64 / intervals as f64);
         let bin = time_edges_us
             .partition_point(|edge| *edge <= t)
             .clamp(1, last)
@@ -980,12 +1043,13 @@ pub(crate) struct OpenBeamModel {
 
 impl OpenBeamModel {
     pub(crate) fn new(grid: &Arc<FlightTimeGrid>, beam: &BeamSpline, known: &[f64]) -> Self {
+        let shift = grid.t0_us() - BEAM_ORIGIN_US;
         Self {
             grid: Arc::clone(grid),
             basis: grid
                 .flight_times_us()
                 .iter()
-                .map(|&u| beam.basis(u))
+                .map(|&u| beam.basis(shift + u))
                 .collect(),
             known: known.to_vec(),
             transmission: None,

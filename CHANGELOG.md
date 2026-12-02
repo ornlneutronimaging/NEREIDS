@@ -215,6 +215,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed (breaking)
 
+- The open beam's spline is a function of the arrival time on the time
+  edges' clock, with its knots between the first and last edges. They counted
+  from the starting `t0`, so `fit_counts`, `calibrate_pulse` and `fit_map`
+  depended on that start through them. `BeamSpline::per_us` takes the arrival
+  time on that clock. The fits refuse a first time edge, or a grid whose
+  earliest arrival at the starting `t0` is, at or before 0 µs, and a trial
+  `t0`, timing offset or flight path that reads a beam there is a refused
+  step.
+- `OpenBeamFit::ladder_end` and `RegionFit::beam_ladder_end` hold a
+  `LadderEnd`, the reason the open-beam fit fitted no richer beam: the bins
+  admit none, the next one's fit did not converge, with the fitter's rule, or
+  its grid needs more points than allowed. `fit_counts` reports a fit
+  unconverged, with that reason, when a region's beam is the richest fitted
+  for one of the last two reasons: that beam is not shown to describe the
+  open-beam run. `fit_map` reports the reason and does not apply the rule.
 - The time background is `[C, A, τ, D]`, `C + D·(t − t₁)/W + A·exp(−(t − t₁)/τ)`
   with `D` its rise over the edges' span `W`: earlier pulses' slow neutrons
   change by about 10% across a VENUS window when the choppers are stopped, as
@@ -267,6 +282,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   with many counts took hours. `FlightTimeGrid::halved_shared` keeps a grid's
   halved grid, evaluating the pulse only at the points between, and the
   beam columns take one pass. The fit's numbers are unchanged.
+- `fit_counts` repeats a fit that ends with a quantity on one of its bounds
+  beside a fitted quantity with no variance and no prior whose start gives the
+  same counts, as a storage fraction `R` at 0 leaves `β₀`, with the second back
+  at its start. The slope that holds the first on its bound depends on the
+  second, and the fit took the bound at whatever value the second had reached.
+  On the Ta reference pair with ENDF/B-VIII.1 such an end had a half deviance
+  of 39,006; the fit ends at 28,638 with `R` at 0.22 and nothing on a bound.
+  After twenty fits it is reported unconverged. `fit_map` does not repeat.
 - A fit that none of its trial steps lowers has converged when no fitted
   quantity, the others held, has 1e-6 of decrease left and those steps tested
   that: the last rejected one predicted to lower the objective beyond its

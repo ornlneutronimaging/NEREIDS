@@ -35,10 +35,10 @@ use nereids_physics::transmission::resonance_center_energies;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::beam::BeamSpline;
+use crate::beam::{BEAM_ORIGIN_US, BeamSpline};
 use crate::error::PipelineError;
 use crate::open_beam::{
-    Acquisition, BOUND, COUNTS_TO_MEASURE_NOISE, Calibration, GridStart, OpenBeamStart,
+    Acquisition, BOUND, COUNTS_TO_MEASURE_NOISE, Calibration, GridStart, LadderEnd, OpenBeamStart,
     PULSE_NUMBERS, Pulse, Recorded, beam_columns, combined, counted, fit_on_halved_grids, laws,
     open_beam_with_intervals, overdispersion, validate_counts, validate_live,
 };
@@ -52,6 +52,8 @@ pub use expected::{ExpectedCounts, expected_counts};
 pub const NEGLIGIBLE_PREDICTION: f64 = 1e-10;
 
 const SETTLED_OVERDISPERSION: f64 = 0.01;
+/// Two predictions of a count are the same when they differ by at most this share of it.
+const SAME_COUNT: f64 = 1e-12;
 /// The most cells a spread's grid holds.
 const MOST_SPREAD_CELLS: usize = 1 << 20;
 
@@ -513,8 +515,10 @@ pub struct CountsFit {
     /// Whether the fitter converged, the open-beam fits' time background
     /// settled at the fitted one, every sample run's overdispersion settled,
     /// the grid met its rule at the fitted temperatures, its flight times
-    /// cover the fitted `t0`, flight path and pulse, and the bins left out at
-    /// those are the ones the fit left out.
+    /// cover the fitted `t0`, flight path and pulse, the bins left out at
+    /// those are the ones the fit left out, no quantity was still to be put
+    /// back at its start, and no region's open-beam ladder ended early at the
+    /// beam kept ([`RegionFit::beam_ladder_end`]).
     pub converged: bool,
     /// The rule that ended the fit unconverged, with the quantities the
     /// fitter was still moving, the decrease still predicted and the impossible or
@@ -586,13 +590,16 @@ pub struct RegionFit {
     pub in_scatter: f64,
     /// The timing offset `δt` in µs: the known one, or the fitted one.
     pub timing_offset_us: f64,
-    /// The region's beam per µs, as a function of the arrival time its pixels
-    /// record less the starting `t0`, fitted to both runs, with the intervals
-    /// the region's open-beam fit chose.
+    /// The region's beam per µs, as a function of the arrival time on the
+    /// edges' clock without the pulse's delay, fitted to both runs, with the
+    /// intervals the region's open-beam fit chose.
     pub beam: BeamSpline,
     /// Whether the region's open-beam fit chose its richest beam; see
     /// [`OpenBeamFit::at_limit`](crate::open_beam::OpenBeamFit::at_limit).
     pub beam_at_limit: bool,
+    /// Why the region's open-beam fit fitted no richer beam; see
+    /// [`OpenBeamFit::ladder_end`](crate::open_beam::OpenBeamFit::ladder_end).
+    pub beam_ladder_end: LadderEnd,
     /// The open-beam and sample counts the fit predicts in each bin at its
     /// answer, with its recording efficiency or conditional first-hit response,
     /// on the grid it accepted: the counts
@@ -680,7 +687,10 @@ pub struct RegionFit {
 /// The grid is built at a `t0₀` and `L₀`, at first the starting ones.  Grid
 /// point `i` keeps its energy and arrives at `t0 + (L/L₀)·u_i`, with `u_i`
 /// its flight time at `t0₀` and `L₀`, standing for `(L/L₀)·w` of flight time;
-/// the beams are functions of the arrival time less the starting `t0`.  This
+/// the beams are functions of the arrival time on the edges' clock, with
+/// knots that do not move with the starting `t0`.  A trial `t0`, timing
+/// offset and `L` that put a region's earliest grid point at or before 0 µs
+/// on that clock are outside the model and rejected.  This
 /// is SAMMY's energy scale: its `Tzero` is `t0`, and its `Elzero` times its
 /// flight path is `L` (`dat/mdat0.f90`, `Mtzero`).
 ///
@@ -721,13 +731,19 @@ pub struct RegionFit {
 /// fit predicts at least one count, changes by more than 1%, the coarser grid
 /// of the accepted pair is
 /// wider than the rule at the fitted temperatures, its flight times miss
-/// some that the fitted `t0`, `L` and pulse need, or the bins left out at
+/// some that the fitted `t0`, `L` and pulse need, the bins left out at
 /// those differ from the ones it left out, which for the first fit are those
-/// at the starting ones.  The next first grid is the
+/// at the starting ones, or a quantity ends on a bound beside a fitted one
+/// with no variance and no prior whose start gives the same counts, as `β₀`
+/// at `R = 0`: the next fit has it at its start.  The next first grid is the
 /// finer of that pair's coarser grid and the rule's grid at the fitted
 /// temperatures, or, when the flight times miss, the rule's grid of a grid
 /// built at the fitted `t0`, `L` and pulse.  After twenty fits it is reported
 /// unconverged; [`CountsFit::unconverged`] names the rule that ended a fit.
+/// The fit [`fit_counts`] returns is also reported unconverged when a
+/// region's beam is the last its open-beam fit fitted and that fit ended
+/// early ([`LadderEnd::is_early`]): the beam is not shown to describe the
+/// open-beam run.
 ///
 /// The fitter finds a local minimum.  Where a temperature is fitted and the
 /// counts reject the fit, some region's sample-run overdispersion exceeding 1
@@ -819,12 +835,42 @@ pub fn fit_counts(
         .then(|| started_hot(measurement))
         .flatten()
     else {
-        return Ok(first);
+        return Ok(with_fitted_beams(first));
     };
-    Ok(match fit_settled(&started_hot, calibration, MOST_PASSES) {
-        Ok(second) if better(measurement, &second, &first) => second,
-        _ => first,
-    })
+    Ok(with_fitted_beams(
+        match fit_settled(&started_hot, calibration, MOST_PASSES) {
+            Ok(second) if better(measurement, &second, &first) => second,
+            _ => first,
+        },
+    ))
+}
+
+/// `fit`, reported unconverged when it converged with a region's beam the
+/// richest fitted only because a richer one was not.
+fn with_fitted_beams(mut fit: CountsFit) -> CountsFit {
+    let kept = |region: &&RegionFit| region.beam_at_limit && region.beam_ladder_end.is_early();
+    let unfitted = (fit.regions.iter().enumerate()).find(|(_, region)| kept(region));
+    if let (true, Some((r, region))) = (fit.converged, unfitted) {
+        let rule = format!(
+            "the beam of region {r} has {} intervals because {}; it may not describe the \
+             open-beam run",
+            region.beam.intervals(),
+            region.beam_ladder_end
+        );
+        report_unconverged(&mut fit, rule);
+    }
+    fit
+}
+
+/// Reports `fit` unconverged by `rule` unless it names a rule, without the
+/// results only a converged fit has.
+fn report_unconverged(fit: &mut CountsFit, rule: String) {
+    fit.converged = false;
+    fit.unconverged.get_or_insert(rule);
+    fit.covariance = None;
+    fit.unbounded = None;
+    fit.measured_pulls = None;
+    fit.pulse_consistency = None;
 }
 
 /// Whether some region's sample-run overdispersion at `fit` exceeds 1 by more
@@ -935,17 +981,11 @@ fn fit_settled(
         }
         if !fit.converged || spread <= BOUND || passes == most_passes {
             if spread > BOUND {
-                fit.converged = false;
-                fit.unconverged.get_or_insert_with(|| {
-                    format!(
-                        "the open-beam fits' time and room backgrounds did not settle in \
-                         {most_passes} fits"
-                    )
-                });
-                fit.covariance = None;
-                fit.unbounded = None;
-                fit.measured_pulls = None;
-                fit.pulse_consistency = None;
+                let rule = format!(
+                    "the open-beam fits' time and room backgrounds did not settle in \
+                     {most_passes} fits"
+                );
+                report_unconverged(&mut fit, rule);
             }
             return Ok(fit);
         }
@@ -1029,6 +1069,7 @@ pub(crate) struct BeamStart {
     pub(crate) log_level: f64,
     pub(crate) overdispersion: Option<f64>,
     pub(crate) at_limit: bool,
+    pub(crate) ladder_end: LadderEnd,
 }
 
 impl From<OpenBeamStart> for BeamStart {
@@ -1038,6 +1079,7 @@ impl From<OpenBeamStart> for BeamStart {
             log_level: open.log_level,
             overdispersion: open.fit.overdispersion,
             at_limit: open.fit.at_limit,
+            ladder_end: open.fit.ladder_end,
         }
     }
 }
@@ -1872,7 +1914,7 @@ pub(crate) fn fit_counts_answer(
     let scattered = Furnace::new(measurement);
     let pulse = &calibration.pulse;
     let start: Vec<f64> = instrument.iter().map(|parameter| parameter.value).collect();
-    let beam_origin_us = starts.map_or(start[0], |starts| starts.origin_us);
+    let beam_origin_us = starts.map_or(BEAM_ORIGIN_US, |starts| starts.origin_us);
     let frames = measurement
         .room_background
         .map_or([0.0; 2], |room| room.frames);
@@ -2115,6 +2157,27 @@ pub(crate) fn fit_counts_answer(
     let mut sample_measured = vec![false; regions.len()];
     let mut noise_bins: Option<Vec<Vec<usize>>> = None;
     let mut passes = 0;
+    let with_prior: Vec<usize> = (measured.iter())
+        .map(|&(offset, _, _)| layout.quantities + offset)
+        .chain(calibrated_parameters.iter().copied())
+        .collect();
+    let recorded_on = |grid: &Arc<FlightTimeGrid>| -> Result<_, PipelineError> {
+        Ok(Recorded {
+            model: RegionsModel::new(
+                grid,
+                &beams,
+                &resonances,
+                (*charge_ratio, frames),
+                beam_origin_us,
+                &layout,
+            )
+            .lattices(&lattices)
+            .spread(mixing.clone())
+            .environment(scattered.clone())
+            .filtered(measurement.filter.as_ref())?,
+            live: &live,
+        })
+    };
     let (fit, rule_halvings, overdispersions, unsettled) = loop {
         passes += 1;
         let dispersion = dispersion_of(&excluded, &weights);
@@ -2127,23 +2190,7 @@ pub(crate) fn fit_counts_answer(
             &observations,
             &dispersion,
             &priors,
-            |grid| {
-                Ok(Recorded {
-                    model: RegionsModel::new(
-                        grid,
-                        &beams,
-                        &resonances,
-                        (*charge_ratio, frames),
-                        beam_origin_us,
-                        &layout,
-                    )
-                    .lattices(&lattices)
-                    .spread(mixing.clone())
-                    .environment(scattered.clone())
-                    .filtered(measurement.filter.as_ref())?,
-                    live: &live,
-                })
-            },
+            recorded_on,
             |spread, grid, params| {
                 Ok(spread <= starts.map_or(BOUND, |starts| starts.bound)
                     || !covering(grid, params)?)
@@ -2212,6 +2259,52 @@ pub(crate) fn fit_counts_answer(
         let resolved = 2.0 * fit.step_us
             <= 0.5 * narrowest_us(&base, &resonances_in_span, &fit.result.params)?;
         let covered = fit.converged && covering(&fit.coarse, &fit.result.params)?;
+        // The next pass resumes on this fit's grids, where the counts below are evaluated.
+        let resumes = each_settled.iter().all(|&s| s) && at_fit == excluded && resolved && covered;
+        // The slope that holds a quantity on its bound can depend on one the counts leave free.
+        let displaced: Vec<usize> = (fit.result.covariance.as_ref())
+            .filter(|_| starts.is_none() && fit.converged && resumes)
+            .map_or_else(Vec::new, |covariance| {
+                let free = parameters.free_indices();
+                let quantities = || (0..free.len()).filter(|&p| free[p] >= layout.quantities);
+                // Whether the counts stay the same with these quantities at their starts,
+                // on both grids, which still meet their rule and cover the flight times there.
+                let same_counts = |indices: &[usize]| {
+                    let mut values = fit.result.params.clone();
+                    for &index in indices {
+                        values[index] = starting[index];
+                    }
+                    let same_on = |grid: &Arc<FlightTimeGrid>| {
+                        let model = recorded_on(grid).ok();
+                        let at = |values: &[f64]| model.as_ref()?.evaluate(values).ok();
+                        at(&fit.result.params)
+                            .zip(at(&values))
+                            .is_some_and(|(fitted, put_back)| {
+                                (put_back.iter().zip(&fitted))
+                                    .all(|(a, b)| (a - b).abs() <= SAME_COUNT * b.abs())
+                            })
+                    };
+                    same_on(&fit.fine)
+                        && same_on(&fit.coarse)
+                        && covering(&fit.coarse, &values).is_ok_and(|covers| covers)
+                        && narrowest_us(&base, &resonances_in_span, &values)
+                            .is_ok_and(|narrowest_us| 2.0 * fit.step_us <= 0.5 * narrowest_us)
+                };
+                if !quantities().any(|p| fit.result.on_bound[p]) {
+                    return Vec::new();
+                }
+                let flat: Vec<usize> = quantities()
+                    .filter(|&p| !fit.result.on_bound[p] && covariance.get(p, p).is_nan())
+                    .map(|p| free[p])
+                    .filter(|index| !with_prior.contains(index))
+                    .filter(|&index| fit.result.params[index] != starting[index])
+                    .filter(|&index| same_counts(&[index]))
+                    .collect();
+                if flat.len() > 1 && !same_counts(&flat) {
+                    return Vec::new();
+                }
+                flat
+            });
         let unsettled = [
             (
                 each_settled.iter().all(|&s| s),
@@ -2228,6 +2321,10 @@ pub(crate) fn fit_counts_answer(
             (
                 covered,
                 "the grid's flight times miss some that the fitted t0, flight path and pulse need",
+            ),
+            (
+                displaced.is_empty(),
+                "a quantity ends on a bound beside one whose start gives the same counts",
             ),
         ]
         .into_iter()
@@ -2268,6 +2365,9 @@ pub(crate) fn fit_counts_answer(
             sample_measured[r] = sample.is_some();
         }
         excluded = at_fit;
+        for index in displaced {
+            parameters.params[index].value = starting[index];
+        }
     };
     let dispersion = dispersion_of(&excluded, &weights);
     let weighted = observations
@@ -2448,6 +2548,7 @@ pub(crate) fn fit_counts_answer(
             timing_offset_us: params[place.offset],
             beam: open.beam.with_coefficients(&params[place.beam.clone()]),
             beam_at_limit: open.at_limit,
+            beam_ladder_end: open.ladder_end.clone(),
             observations: std::array::from_fn(|run| {
                 observations[(2 * r + run) * bins..(2 * r + run + 1) * bins].to_vec()
             }),
@@ -3592,6 +3693,17 @@ impl RegionsModel {
     fn clocks(&self, params: &[f64]) -> Result<std::cell::Ref<'_, Clocks>, FittingError> {
         let starts = self.layout.starts(params);
         let flight_path_m = params[self.layout.flight_path];
+        // A beam is a spline in the logarithm of the time after its origin.
+        let earliest_us = flight_path_m / self.grid.flight_path_m() * self.grid.range_us().0;
+        if let Some(start) = (starts.iter()).find(|&&s| s + earliest_us <= self.beam_origin_us) {
+            return Err(FittingError::EvaluationFailed(format!(
+                "with t0 and a region's timing offset {start} µs and the flight path \
+                 {flight_path_m} m, the beam is read at {} µs on the edges' clock, at or before \
+                 its origin {} µs",
+                start + earliest_us,
+                self.beam_origin_us
+            )));
+        }
         let pulse = laws(&params[self.layout.pulse..], self.layout.storage_span);
         let at = |scale: &Scale, t0_us: f64| {
             (scale.t0_us.to_bits(), scale.flight_path_m.to_bits())
@@ -5017,6 +5129,10 @@ mod tests {
                 );
             }
         }
+        // The beam's spline has no value at or before its origin.
+        let mut before_the_origin = params.clone();
+        before_the_origin[layout.t0] = T0_US - 2.0 * grid.range_us().0;
+        assert!(model.evaluate(&before_the_origin).is_err());
     }
 
     #[test]
@@ -5237,6 +5353,7 @@ mod tests {
                 log_level: beams[0].coefficients()[0],
                 overdispersion: joined.overdispersion[0],
                 at_limit: joined.beam_at_limit,
+                ladder_end: joined.beam_ladder_end.clone(),
             }],
             origin_us: answer.beam_origin_us,
             bound: BOUND,

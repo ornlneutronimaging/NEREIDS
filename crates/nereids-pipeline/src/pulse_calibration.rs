@@ -577,8 +577,8 @@ impl PulseCalibration {
     /// other than `R_high` or both of the tail's or absent with a value
     /// other than 0, the mean, the
     /// covariance or the rank not over the fitted numbers, the line span
-    /// missing while a pulse number
-    /// is fitted, present when none is, or not `low ≤ high` within the
+    /// missing while a pulse number was fitted,
+    /// present when none was, or not `low ≤ high` within the
     /// energy span, a provenance [`Self::new`] refuses, the overdispersion
     /// below 1, the foil without isotopes, with one listed twice, with a
     /// phonon spectrum [`PhononSpectrum::new`] refuses, or not as
@@ -1010,6 +1010,7 @@ mod tests {
     use super::*;
     use crate::beam::BeamSpline;
     use crate::counts_fit::{NO_TIME_BACKGROUND, RegionFit};
+    use crate::open_beam::LadderEnd;
 
     type Edit = (&'static str, fn(&mut serde_json::Value));
 
@@ -1141,6 +1142,7 @@ mod tests {
                 beam_at_limit: false,
                 arrivals: [Vec::new(), Vec::new()],
                 observations: [Vec::new(), Vec::new()],
+                beam_ladder_end: LadderEnd::Admission,
                 predicted: [Vec::new(), Vec::new()],
                 overdispersion: [None; 2],
             }],

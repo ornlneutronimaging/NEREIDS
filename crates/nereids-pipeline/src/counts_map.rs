@@ -14,6 +14,7 @@ use nereids_fitting::poisson::{
 use nereids_fitting::statistics::{Consistency, consistency};
 use rayon::prelude::*;
 
+use crate::beam::BEAM_ORIGIN_US;
 use crate::counts_fit::TEMPERATURE_BOUNDS_K;
 use crate::counts_fit::{
     BACKGROUND_TERMS, BeamStart, BeamStarts, Bypass, MOST_PASSES, Material, Measurement, Region,
@@ -132,7 +133,7 @@ impl MapMeasurement<'_> {
     }
 
     /// Each patch's kind, in (patch row, patch column); patch `(i, j)` holds
-    /// the pixels from `(i·binning, j·binning)` up to the next patch or the
+    /// the pixels starting at `(i·binning, j·binning)` up to the next patch or the
     /// image's edge.
     ///
     /// # Errors
@@ -956,7 +957,7 @@ fn fit_map_from<'a>(
     };
 
     let mut values: Vec<f64> = parameters.iter().map(|(_, p)| p.value).collect();
-    let origin_us = values[t0];
+    let origin_us = BEAM_ORIGIN_US;
     let open_per_pixel = open.open_counts_per_pixel(
         &starts_and_widths_us(&map.time_edges_us),
         0.0,
@@ -1036,6 +1037,7 @@ fn fit_map_from<'a>(
                 log_level: previous.log_level,
                 overdispersion: previous.fit.overdispersion[0],
                 at_limit: previous.fit.beam_at_limit,
+                ladder_end: previous.fit.beam_ladder_end.clone(),
             },
             None => {
                 let known: Vec<f64> = open_per_pixel
@@ -1886,7 +1888,7 @@ fn background_change_spread(
 fn map_background_change_resolves_observed_first_hit_likelihood() {
     use nereids_fitting::likelihood::CountObservation as O;
     let o = O::first_hit(99_999_999.0, 100_000_000, 100_000_000).unwrap();
-    // The sample run is deliberately unrelated; settling uses open counts.
+    // The sample run is unrelated; settling uses open counts.
     let rows = [vec![o], vec![O::poisson(0.0).unwrap()]];
     let arrivals = [vec![28e8], vec![0.0]];
     let forward = background_change_spread(&arrivals, &rows, None, &[(0, 0)], &[0.0], &[1e8]);

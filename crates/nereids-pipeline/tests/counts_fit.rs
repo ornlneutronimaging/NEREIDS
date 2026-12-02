@@ -29,7 +29,7 @@ use nereids_pipeline::counts_fit::{
 use nereids_pipeline::counts_map::{CountsMap, MapMeasurement, Patch, fit_map, region_live};
 use nereids_pipeline::error::PipelineError;
 use nereids_pipeline::first_hit::{FirstHit, Shutter};
-use nereids_pipeline::open_beam::{BOUND, Calibration, Pulse, fit_open_beam};
+use nereids_pipeline::open_beam::{BOUND, Calibration, LadderEnd, Pulse, fit_open_beam};
 use nereids_pipeline::pulse_calibration::{Provenance, PulseCalibration};
 use nereids_pipeline::reference::Instrument;
 use rand::SeedableRng;
@@ -2908,7 +2908,7 @@ fn the_fit_is_on_the_finer_grid_of_the_first_pair_both_runs_leave_unchanged() {
     )
     .expect("fit");
     let fitted = [(isotope, fit.regions[0].densities[0])];
-    let beam = |u: f64| fit.regions[0].beam.per_us(u);
+    let beam = |u: f64| fit.regions[0].beam.per_us(setup.t0_us + u);
     let grids = chain(&setup);
     let accepted = first_accepted(&grids, |grid| predicted(grid, &beam, &fitted));
     assert_eq!(fit.halvings, accepted);
@@ -3337,9 +3337,13 @@ fn covariance_against_information(temperature: Value, noisy: bool) {
                 return 0.0;
             }
             let slope: f64 = index.map_or(0.0, |i| {
-                beam.basis(u).iter().filter(|p| p.0 == i).map(|p| p.1).sum()
+                beam.basis(setup.t0_us + u)
+                    .iter()
+                    .filter(|p| p.0 == i)
+                    .map(|p| p.1)
+                    .sum()
             });
-            beam.per_us(u) * (step * slope).exp()
+            beam.per_us(setup.t0_us + u) * (step * slope).exp()
         }
     };
     let mut terms = [fit.normalization; 4];
@@ -4104,7 +4108,7 @@ fn only_a_temperature_on_the_box_edge_withholds_the_whole_covariance() {
     let (low, high) = chain(&setup)[0].range_us();
     let fitted_beam = |u: f64| {
         if (low..=high).contains(&u) {
-            cold.regions[0].beam.per_us(u)
+            cold.regions[0].beam.per_us(setup.t0_us + u)
         } else {
             0.0
         }
@@ -4113,7 +4117,7 @@ fn only_a_temperature_on_the_box_edge_withholds_the_whole_covariance() {
     let reference: Vec<f64> = reference.0.into_iter().chain(reference.1).collect();
     let on_grid = predicted_at(
         &chain(&setup)[cold.halvings],
-        &|u| cold.regions[0].beam.per_us(u),
+        &|u| cold.regions[0].beam.per_us(setup.t0_us + u),
         &fitted,
         cold.temperature(),
     );
@@ -4711,6 +4715,7 @@ fn density_temperature_timing_offset_and_flight_path_are_recovered_from_starts_o
     let empty = expected(&setup, &beam(2.0e6), &[]);
     let precision = 1.0 / open.iter().copied().fold(f64::INFINITY, f64::min).sqrt();
     let (t0_offset, path_offset) = (1.5, 0.08);
+    let mut knot_spans = Vec::new();
     for (sign, density, start_k) in [(1.0, 2.0 * THIN, 1000.0), (-1.0, 0.5 * THIN, 200.0)] {
         let calibration = Calibration {
             t0_us: Value::Fitted(setup.t0_us + sign * t0_offset),
@@ -4760,10 +4765,7 @@ fn density_temperature_timing_offset_and_flight_path_are_recovered_from_starts_o
             .zip(&fit.regions)
             .flat_map(|(&level, region)| {
                 setup.edges.iter().map(move |&t| {
-                    (region.beam.per_us(t - (setup.t0_us + sign * t0_offset))
-                        / beam(level)(t - setup.t0_us)
-                        - 1.0)
-                        .abs()
+                    (region.beam.per_us(t) / beam(level)(t - setup.t0_us) - 1.0).abs()
                 })
             })
             .fold(0.0, f64::max);
@@ -4771,7 +4773,12 @@ fn density_temperature_timing_offset_and_flight_path_are_recovered_from_starts_o
             beam_error <= precision,
             "{sign}: {beam_error} vs {precision}"
         );
+        let spans: Vec<(f64, f64)> = (fit.regions.iter())
+            .map(|region| region.beam.knot_span_us())
+            .collect();
+        knot_spans.push(spans);
     }
+    assert_eq!(knot_spans[0], knot_spans[1]);
 }
 
 const CALIBRATION_PULSE: [f64; 6] = [0.5, 1.0, 0.08, 0.0, 0.2, 0.0];
@@ -5281,7 +5288,7 @@ mod pulse_calibration {
             assert!(pull.abs() <= BOUND.sqrt(), "{i}: {pull}");
         }
 
-        let beam_origin_us = T0_US - 0.05;
+        let beam_origin_us = 0.0;
         let counts_at = |quantities: &[f64], coefficient: Option<(usize, f64)>| -> Vec<f64> {
             let [
                 density,
@@ -5509,7 +5516,7 @@ mod pulse_calibration {
             numbers[2],
             numbers[3],
         ];
-        let beam_origin_us = ONE_FOIL.1.t0_us;
+        let beam_origin_us = 0.0;
         let counts_at = |quantities: &[f64], coefficient: Option<(usize, f64)>| -> Vec<f64> {
             let [
                 density,
@@ -5960,6 +5967,12 @@ mod pulse_calibration {
         }
     }
 
+    /// A beam as smooth in the arrival time on the edges' clock as [`beam`] is in the flight time.
+    fn power_beam() -> impl Fn(f64) -> f64 {
+        let beam = beam(CALIBRATION_LEVEL);
+        move |u: f64| beam(T0_US + u)
+    }
+
     fn power_sample() -> [(ResonanceData, f64); 1] {
         [(
             synthetic_isotope_multi(73, 181, &POWER_LINES),
@@ -6010,7 +6023,7 @@ mod pulse_calibration {
     #[test]
     fn a_pulse_with_other_exponents_is_calibrated_with_them() {
         let setup = power_foil();
-        let counts = expected(&setup, &beam(CALIBRATION_LEVEL), &power_sample());
+        let counts = expected(&setup, &power_beam(), &power_sample());
         let m = foil_measurement(
             &setup,
             (rounded(&counts.0), rounded(&counts.1)),
@@ -6045,7 +6058,7 @@ mod pulse_calibration {
     #[test]
     fn exponents_held_at_one_half_move_the_temperature_of_counts_made_with_others() {
         let setup = power_foil();
-        let counts = expected(&setup, &beam(CALIBRATION_LEVEL), &power_sample());
+        let counts = expected(&setup, &power_beam(), &power_sample());
         let m = fitted_from(
             foil_measurement(
                 &setup,
@@ -7055,4 +7068,106 @@ fn expected_counts_refuse_a_count_that_is_not_finite_on_either_grid_choice() {
     }
     let close = (1000.0_f64, 1000.0_f64.next_up());
     assert!(BeamSpline::new(close, vec![0.0; 4]).is_err());
+}
+
+#[test]
+fn a_beam_kept_because_a_richer_one_was_not_fitted_is_not_a_converged_fit() {
+    let c = EnergyLaw::Const;
+    let params = IkedaCarpenterParams {
+        alpha: c(0.565),
+        beta: c(0.25),
+        r: c(0.15),
+        burst_sigma_us: None,
+        channel_fwhm_us: None,
+        detector_tail: None,
+    };
+    let synthesis = SynthesisGrid {
+        e_min_ev: 1.0,
+        e_max_ev: 200.0,
+        n_energies: 32,
+        n_tau: 256,
+    };
+    let setup = Setup {
+        pulse: Arc::new(IkedaCarpenter::new(params, FLIGHT_PATH_M, &synthesis).expect("pulse")),
+        ..standard()
+    };
+    // A dip 1 µs wide, 2 µs of flight time after the first edge: the grid of 32 intervals passes the point cap.
+    let (centre_us, sigma_us) = (352.0, 1.0 / (8.0 * 2.0_f64.ln()).sqrt());
+    let smooth = beam(1.0e6);
+    let dipped = move |u: f64| {
+        smooth(u) * (1.0 - 0.6 * (-(u - centre_us).powi(2) / (2.0 * sigma_us * sigma_us)).exp())
+    };
+    let sample = [(hafnium_like(20.0), THIN)];
+    let (open, transmitted) = expected(&setup, &dipped, &sample);
+    let counts = (rounded(&open), rounded(&transmitted));
+    let m = fitted_from(measurement(&setup, counts, &sample), 350.0);
+    let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
+    let region = &fit.regions[0];
+    assert!(region.beam_at_limit && region.beam.intervals() == 16);
+    assert_eq!(
+        region.beam_ladder_end,
+        LadderEnd::PointCap { intervals: 32 }
+    );
+    assert!(!fit.converged && fit.covariance.is_none());
+    let rule = fit.unconverged.expect("a rule");
+    assert!(
+        rule.contains("region 0") && rule.contains("32 intervals") && rule.contains("grid points"),
+        "{rule}"
+    );
+}
+
+#[test]
+fn a_decay_the_counts_leave_undetermined_beside_a_storage_fraction_on_its_bound_ends_at_its_start()
+{
+    let mut pulse = CALIBRATION_PULSE;
+    pulse[4] = 0.0;
+    let setup = calibration_foil(&pulse, T0_US, FLIGHT_PATH_M);
+    let counts = expected(
+        &setup,
+        &beam(CALIBRATION_LEVEL),
+        &calibration_sample(CALIBRATION_DENSITY),
+    );
+    let m = calibration_measurement(&setup, (rounded(&counts.0), rounded(&counts.1)));
+    let mut calibration = calibration(&setup);
+    calibration.pulse.r = Value::Fitted(0.15);
+    calibration.pulse.beta[0] = Value::Fitted(0.08);
+    let fit = fit_counts(&m, &calibration).expect("fit");
+    assert!(fit.converged, "{:?}", fit.unconverged);
+    assert_eq!(fit.on_bound, [false, false, false, true]);
+    let covariance = fit.covariance.as_ref().expect("covariance");
+    assert!(covariance.get(2, 2).is_nan() && covariance.get(3, 3).is_nan());
+    assert_eq!((fit.r, fit.beta[0]), (0.0, 0.08));
+}
+
+#[test]
+fn densities_the_counts_cannot_tell_apart_are_kept_beside_a_quantity_on_its_bound() {
+    let setup = standard();
+    let first = hafnium_like(20.0);
+    let mut twin = first.clone();
+    twin.za += 1;
+    let counts = with_background(
+        &setup,
+        &beam(1.0e6),
+        &[(first.clone(), 2.0 * THIN)],
+        TEMPERATURE_K,
+        [1.0, 0.02, 0.0, 0.0],
+    );
+    let starts = [1.5 * THIN, 0.2 * THIN];
+    let mut m = measurement(
+        &setup,
+        (rounded(&counts.0), rounded(&counts.1)),
+        &[(first, starts[0]), (twin, starts[1])],
+    );
+    m.regions[0].background[0] = Value::Within {
+        start: 0.5,
+        lower: 0.1,
+        upper: 1.0,
+    };
+    let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
+    assert!(fit.converged, "{:?}", fit.unconverged);
+    assert_eq!(fit.on_bound, [false, false, true]);
+    let covariance = fit.covariance.as_ref().expect("covariance");
+    assert!(covariance.get(0, 0).is_nan() && covariance.get(1, 1).is_nan());
+    let sum: f64 = fit.regions[0].densities.iter().sum();
+    assert!((sum - starts[0] - starts[1]).abs() > 0.1 * THIN, "{sum}");
 }
