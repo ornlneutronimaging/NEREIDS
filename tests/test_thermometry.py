@@ -1,5 +1,7 @@
 """Tests of the thermometry workflow's pieces."""
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -155,6 +157,34 @@ class TestFoilRegion:
         images, foil = _scene(size=96, counts=16.0)
         assert not (foil_region_from_images(*images).pixels & ~foil).any()
 
+    def test_a_plateau_with_too_few_counts_off_resonance_is_refused(self):
+        sample_on, open_on, sample_off, open_off, charge_ratio = _scene(seed=0)[0]
+        foil = _scene(seed=0)[1]
+        with pytest.raises(ValueError, match="fix its transmission"):
+            foil_region_from_images(
+                sample_on, open_on, np.where(foil, 2.0, 1.0), np.full(foil.shape, 3.0), charge_ratio
+            )
+
+    def test_a_frame_that_looks_like_the_foil_off_resonance_is_refused(self):
+        sample_on, open_on, _, open_off, charge_ratio = _scene()[0]
+        for flat in (np.round(0.9 * open_off), np.full(open_off.shape, 4500.0)):
+            with pytest.raises(ValueError, match="fix its transmission"):
+                foil_region_from_images(sample_on, open_on, flat, np.full(open_off.shape, 5000.0), charge_ratio)
+
+    def test_a_foil_that_is_all_spots_is_refused(self, monkeypatch):
+        monkeypatch.setattr("nereids._region.OUTLIER", 0.0)
+        with pytest.raises(ValueError, match="far enough"):
+            foil_region_from_images(*_scene()[0])
+
+    def test_a_foil_ringed_by_excluded_pixels_has_depths_without_pixels(self):
+        images, foil = _scene()
+        band = _grown(foil, 3) & ~foil
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            found = foil_region_from_images(*images, excluded=band)
+        assert found.margin >= 4
+        assert not (found.pixels & ~foil).any()
+
     def test_counts_without_noise_are_not_all_spots(self):
         images, foil = _scene(noise=False)
         found = foil_region_from_images(*images)
@@ -168,10 +198,10 @@ class TestFoilRegion:
         on[20:80, 20:80] = ON["foil"]
         on[120:150, 120:150] = ON["foil"]
         off = np.where(on == ON["thin"], OFF["thin"], 0.97)
-        open_on = rng.poisson(OPEN_ON, on.shape).astype(float)
-        open_off = rng.poisson(OPEN_OFF, on.shape).astype(float)
-        sample_on = rng.poisson(OPEN_ON * on).astype(float)
-        sample_off = rng.poisson(OPEN_OFF * off).astype(float)
+        open_on = rng.poisson(4 * OPEN_ON, on.shape).astype(float)
+        open_off = rng.poisson(4 * OPEN_OFF, on.shape).astype(float)
+        sample_on = rng.poisson(4 * OPEN_ON * on).astype(float)
+        sample_off = rng.poisson(4 * OPEN_OFF * off).astype(float)
         # A dead area larger than the first foil, joined to the second.
         dead = np.zeros(on.shape, dtype=bool)
         dead[118:180, 118:180] = True
@@ -210,6 +240,9 @@ class TestFoilRegion:
         sample_sum = np.linspace(900.0, 990.0, 200)
         sample_sum[[20, 21, 90, 91]] = [300.0, 310.0, 320.0, 330.0]
         open_sum[5] = 0.0
+        # A beam that falls threefold over the bins: the sample's counts alone rank the bins otherwise.
+        beam = np.linspace(3.0, 1.0, 200)
+        sample_sum, open_sum = sample_sum * beam, open_sum * beam
         on, off = _bands(sample_sum, open_sum)
         assert on.tolist() == [20, 21, 90, 91]
         assert off.tolist() == list(range(150, 200))
@@ -275,29 +308,40 @@ class TestFoilRegion:
             foil_region_from_images(sample_on, open_on[:, :50], sample_off, open_off, charge_ratio)
         with pytest.raises(ValueError, match="excluded"):
             foil_region_from_images(*images, excluded=np.zeros((4, 4), dtype=bool))
+        with pytest.raises(ValueError, match="no pixel has open-beam counts"):
+            foil_region_from_images(sample_on, 0 * open_on, sample_off, open_off, charge_ratio)
 
     def test_time_bins_are_classed_by_the_detector_s_transmission(self):
         (sample_on, open_on, sample_off, open_off, charge_ratio), foil = _scene(size=128, counts=8.0)
-        bins = 200
-        on_bins = [20, 21, 90, 91]
+        bins = 400
+        on_bins = [20, 21, 90, 91, 200, 201, 300, 301]
         rng = np.random.default_rng(3)
         sample = np.empty((bins,) + foil.shape)
         open_ = np.empty((bins,) + foil.shape)
         for k in range(bins):
             if k in on_bins:
-                sample[k], open_[k] = sample_on / 4, open_on / 4
+                sample[k], open_[k] = sample_on / 8, open_on / 8
             elif k % 4 == 0:
                 # Half-deep bins, which are neither on nor off resonance.
-                sample[k], open_[k] = (sample_on + sample_off * OPEN_ON / OPEN_OFF) / 8, open_on / 4
+                sample[k], open_[k] = (sample_on + sample_off * OPEN_ON / OPEN_OFF) / 16, open_on / 8
             else:
                 share = rng.uniform(0.8, 1.2) / 150
-                sample[k], open_[k] = sample_off * share, open_off * share
+                # A transmission that rises with the bin, so that the image depends on the bins summed.
+                sample[k], open_[k] = sample_off * share * (1 + 0.05 * k / bins), open_off * share
         found = foil_region(sample, open_, charge_ratio)
         direct = foil_region_from_images(sample_on, open_on, sample_off, open_off, charge_ratio)
         assert found.levels == pytest.approx(direct.levels, abs=0.01)
-        assert found.plateau == pytest.approx(direct.plateau, abs=0.01)
+        assert found.plateau[0] == pytest.approx(direct.plateau[0], abs=0.01)
         assert abs(found.margin - direct.margin) <= 2
         assert not (found.pixels & ~foil).any()
+        # The cube's images are the sums of its chosen bins.
+        on, off = _bands(sample.sum(axis=(1, 2)), open_.sum(axis=(1, 2)))
+        assert len(off) == 100
+        summed = foil_region_from_images(
+            sample[on].sum(axis=0), open_[on].sum(axis=0), sample[off].sum(axis=0), open_[off].sum(axis=0), charge_ratio
+        )
+        assert np.array_equal(found.pixels, summed.pixels)
+        assert found.plateau == pytest.approx(summed.plateau, rel=1e-9)
         dead = np.zeros(foil.shape, dtype=bool)
         dead[10, 10] = True
         sample[:, 10, 10] = 1e9
@@ -305,8 +349,13 @@ class TestFoilRegion:
         without = foil_region(sample, open_, charge_ratio, excluded=dead)
         assert without.levels == pytest.approx(found.levels, abs=1e-3)
         assert np.array_equal(without.pixels, found.pixels)
+        assert foil_region(sample, open_, charge_ratio, excluded=dead, tolerance=0.05).tolerance == 0.05
         with pytest.raises(ValueError, match="share"):
             foil_region(sample, open_[:, :64], charge_ratio)
+        with pytest.raises(ValueError, match="share"):
+            foil_region(sample[0], open_[0], charge_ratio)
+        with pytest.raises(ValueError, match="excluded"):
+            foil_region(sample, open_, charge_ratio, excluded=np.ones((300, 300), dtype=bool))
         with pytest.raises(ValueError, match="time bins"):
             foil_region(sample[:50], open_[:50], charge_ratio)
         for wrong in (-1.0, np.nan):

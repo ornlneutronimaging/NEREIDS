@@ -26,8 +26,6 @@ SPREAD = 0.1
 CHUNK = 64
 # Robust standard deviations of the foil's boxes by which one box's transmission may leave their median.
 OUTLIER = 8.0
-# Fewest pixels of a ring whose spread is measured.
-RING = 20
 
 
 @dataclass(frozen=True)
@@ -39,7 +37,7 @@ class FoilRegion:
     foil: NDArray[np.bool_]
     """The foil's pixels before the edge was trimmed."""
     margin: int
-    """Least distance in pixels kept from a pixel with counts that is off the foil, a spot, and the image's border."""
+    """Least distance in pixels kept from a pixel with counts that is off the foil, a spot, and outside the image."""
     cuts: tuple[float, float]
     """On-resonance transmissions that part the frame, the foil and the open beam."""
     levels: tuple[float, float, float]
@@ -47,7 +45,7 @@ class FoilRegion:
     plateau: tuple[float, float]
     """Transmission of the foil's innermost pixels, on and off resonance."""
     tolerance: float
-    """Largest departure from the plateau, as a share of the step to the frame."""
+    """Largest departure of the outermost kept ring from the plateau, as a share of the step to the frame."""
 
 
 def _box_sum(image: NDArray[np.float64], size: int) -> NDArray[np.float64]:
@@ -196,8 +194,9 @@ def foil_region_from_images(
         Pixels left out, such as dead or hot ones. A pixel with no open-beam
         counts in either image is left out as well.
     tolerance : float
-        Largest departure of a transmission from its plateau, as a share of its
-        step from the frame to the plateau; above 0 and below 1.
+        Largest departure of the outermost kept ring's pooled transmission from
+        the plateau, as a share of the step from the frame; above 0 and below 1.
+        A spot smaller than the 5 by 5 box can stay in the region.
 
     Returns
     -------
@@ -208,9 +207,9 @@ def foil_region_from_images(
     ------
     ValueError
         If an input is invalid, the images do not show a frame, a foil and open
-        beam as three levels of on-resonance transmission, no depth short of
-        the foil's innermost quarter reaches the plateau, or the foil is not
-        uniform.
+        beam as three levels of on-resonance transmission, the plateau's counts
+        cannot show the tolerance, no depth short of the foil's innermost
+        quarter reaches the plateau, or the foil is not uniform.
     """
     sample_on = _checked("sample_on", sample_on, None)
     open_on = _checked("open_on", open_on, sample_on.shape)
@@ -268,20 +267,22 @@ def foil_region_from_images(
         abs(plateau[0] - levels[0]),
         abs(plateau[1] - transmission(frame, sample_off, open_off)),
     )
-    if min(steps) <= 0:
-        raise _refusal("the frame and the foil have the same transmission")
-    # The plateau must be counted well enough for the tolerance to mean something.
-    counting = plateau[0] * math.sqrt(1.0 / sample_on[core].sum() + 1.0 / open_on[core].sum()) / steps[0]
+    # The plateau must be counted well enough, on both images, for the tolerance to mean something.
+    counting = max(
+        level * math.sqrt(1.0 / max(sample[core].sum(), 1.0) + 1.0 / open_[core].sum()) / step if step > 0 else math.inf
+        for level, step, sample, open_ in zip(plateau, steps, (sample_on, sample_off), (open_on, open_off))
+    )
     if counting > tolerance / 2:
         raise _refusal(
             f"the counts of the innermost quarter of the {int(foil.sum())} pixels between the cuts fix its "
             f"transmission to {counting:.4f} of the step from the frame, and the tolerance is {tolerance:g}"
         )
-    # Each ring's departure from the plateau, as a share of the step from the frame.
-    away = (
-        np.abs(sums[:, 0] / (charge_ratio * sums[:, 1]) - plateau[0]) / steps[0],
-        np.abs(sums[:, 2] / (charge_ratio * sums[:, 3]) - plateau[1]) / steps[1],
-    )
+    # Each ring's departure from the plateau, as a share of the step from the frame; a depth can hold no pixel.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        away = (
+            np.abs(sums[:, 0] / (charge_ratio * sums[:, 1]) - plateau[0]) / steps[0],
+            np.abs(sums[:, 2] / (charge_ratio * sums[:, 3]) - plateau[1]) / steps[1],
+        )
     reached = np.nonzero((away[0] <= tolerance) & (away[1] <= tolerance) & (depths < core_depth))[0]
     if len(reached) == 0:
         raise _refusal(
@@ -291,12 +292,11 @@ def foil_region_from_images(
         )
     margin = int(depths[reached[0]])
     kept = foil & (depth >= margin)
-    # A box far from the others at its depth holds something that is not foil. Pixel noise can be above counting noise.
+    # A box far from the others of its ring, or of the kept pixels, is a spot. Pixel noise can be above counting noise.
     spots = np.zeros_like(kept)
-    with np.errstate(divide="ignore"):
-        floors = (np.sqrt(1.0 / boxes[0] + 1.0 / boxes[1]), np.sqrt(1.0 / boxes[2] + 1.0 / boxes[3]))
+    floors = [np.sqrt(1.0 / np.maximum(boxes[k], 1.0) + 1.0 / np.maximum(boxes[k + 1], 1.0)) for k in (0, 2)]
     for group in [foil & (depth == k) for k in range(1, margin)] + [kept]:
-        if np.count_nonzero(group) < RING:
+        if not group.any():
             continue
         for image, floor in zip((smooth, smooth_off), floors):
             centre = np.median(image[group])
