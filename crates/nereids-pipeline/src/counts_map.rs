@@ -1162,6 +1162,8 @@ fn fit_map_from<'a>(
         )
     };
 
+    // The open-beam fits keep the map's own starting values, whatever start is
+    // given, so the start leaves the objective as it is.
     let own: Vec<f64> = parameters.iter().map(|(_, p)| p.value).collect();
     let origin_us = BEAM_ORIGIN_US;
     let mut values = own.clone();

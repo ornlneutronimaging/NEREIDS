@@ -115,6 +115,7 @@ impl BeamSpline {
             x_high,
             coefficients,
             floor: f64::NEG_INFINITY,
+            curvature: None,
         })
     }
 
