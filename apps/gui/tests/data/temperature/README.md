@@ -14,7 +14,6 @@ The lattice uses the compound-Poisson form of Lamb's harmonic incoherent law
 with recoil `E/AWR`; see Courcelle and Rowlands (2007), equations 8–10,
 <https://arxiv.org/abs/0709.2767>. The declared synthetic Debye temperature
 is 225 K. This is not a material recommendation or a post-fit correction.
-The lattice cases use R = E/AWR, the same convention as the current code, so they do not validate the recoil term.
 
 The incident beam is flat at 1e6 counts/us. Transmission is
 `exp(-N sigma)`, with `N = 0.0005 atoms/barn`. The oracle convolves the
