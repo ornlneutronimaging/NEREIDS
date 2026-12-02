@@ -378,11 +378,19 @@ fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         });
 }
 
+fn debye_input_error(state: &AppState) -> Option<&'static str> {
+    state
+        .debye_temperature_k
+        .is_some_and(|theta| !theta.is_finite() || theta <= 0.0)
+        .then_some("Enter a finite, positive Debye temperature (K) for this material.")
+}
+
 fn fit_ready(state: &AppState) -> bool {
     state.sample_data.is_some()
         && state.open_beam_data.is_some()
         && state.spectrum_values.is_some()
         && state.energies.is_some()
+        && debye_input_error(state).is_none()
         && (state
             .isotope_entries
             .iter()
@@ -426,6 +434,10 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
                         ui.end_row();
                     } else {
                         ui.label("Free-gas temperature is an effective temperature.");
+                        ui.end_row();
+                    }
+                    if let Some(message) = debye_input_error(state) {
+                        ui.colored_label(ui.visuals().error_fg_color, message);
                         ui.end_row();
                     }
                     ui.label("Map patch (px)");
@@ -501,7 +513,9 @@ fn fit_buttons(ui: &mut egui::Ui, state: &mut AppState) {
             ui.spinner();
         }
         if !ready {
-            ui.weak("Load sample and open-beam counts, a TOF bin-edge spectrum and one isotope");
+            ui.weak(debye_input_error(state).unwrap_or(
+                "Load sample and open-beam counts, a TOF bin-edge spectrum and one isotope",
+            ));
         }
     });
     if let Some(summary) = &state.pixel_fit {
