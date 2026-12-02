@@ -5,8 +5,9 @@ use nereids_physics::ikeda_carpenter::{
     EnergyLaw, IkedaCarpenter, IkedaCarpenterParams, SynthesisGrid,
 };
 use nereids_physics::resolution::{ResolutionFunction, TOF_FACTOR};
+use nereids_pipeline::beam::BeamSpline;
 use nereids_pipeline::counts_fit::Value;
-use nereids_pipeline::open_beam::{Calibration, Pulse, fit_open_beam};
+use nereids_pipeline::open_beam::{Calibration, OpenBeamFit, Pulse, fit_open_beam};
 use nereids_pipeline::reference::Instrument;
 use rand::SeedableRng;
 use rand_chacha::ChaCha12Rng;
@@ -23,16 +24,16 @@ fn smooth_beam(u_us: f64) -> f64 {
     6000.0 * (0.5 * x - 2.0 * x * x).exp()
 }
 
-// ln of the fitted beam over its value at the first knot, and the true beam's, `before_us` earlier.
-fn fitted_and_true(before_us: f64) -> (f64, f64, usize) {
+// The ripple rises from 380 to 400 µs, so the beam is smooth for 33 µs past the first knot.
+fn rippled(u: f64) -> f64 {
+    let rise = ((u - 380.0) / 20.0).clamp(0.0, 1.0);
+    let ripple = 0.3 * rise * rise * (3.0 - 2.0 * rise) * (TAU * u / 4.0).sin();
+    smooth_beam(u) * (1.0 + ripple)
+}
+
+fn fitted() -> OpenBeamFit {
     // Bins of 0.25 µs and a 4 µs ripple take the fit to 128 intervals.
     let edges: Vec<f64> = (0..=480).map(|i| 350.0 + 0.25 * f64::from(i)).collect();
-    // The ripple rises from 380 to 400 µs, so the beam is smooth for 33 µs past the first knot.
-    let rippled = |u: f64| {
-        let rise = ((u - 380.0) / 20.0).clamp(0.0, 1.0);
-        let ripple = 0.3 * rise * rise * (3.0 - 2.0 * rise) * (TAU * u / 4.0).sin();
-        smooth_beam(u) * (1.0 + ripple)
-    };
     let pulse = Arc::new(
         IkedaCarpenter::new(
             IkedaCarpenterParams {
@@ -104,6 +105,12 @@ fn fitted_and_true(before_us: f64) -> (f64, f64, usize) {
     };
     let fit = fit_open_beam(&edges, &counts, &calibration, None, None).expect("fit");
     assert!(fit.converged && fit.beam.held_curvature().is_some());
+    fit
+}
+
+// ln of the fitted beam over its value at the first knot, and the true beam's, `before_us` earlier.
+fn fitted_and_true(before_us: f64) -> (f64, f64, usize) {
+    let fit = fitted();
     let (first, _) = fit.beam.knot_span_us();
     let u = first - before_us;
     let fitted = (fit.beam.per_us(u) / fit.beam.per_us(first)).ln();
@@ -134,4 +141,33 @@ fn an_open_beam_fit_s_beam_before_its_knots_follows_the_true_beam() {
              {fitted} for {expected}, at {intervals} intervals"
         );
     }
+}
+
+#[test]
+fn an_open_beam_fit_s_beam_rebuilt_from_its_coefficients_and_held_curvature_is_the_same_beam() {
+    let beam = fitted().beam;
+    let rebuilt = BeamSpline::new(
+        beam.knot_span_us(),
+        beam.coefficients().to_vec(),
+        beam.held_curvature(),
+    )
+    .expect("a beam");
+    let dropped =
+        BeamSpline::new(beam.knot_span_us(), beam.coefficients().to_vec(), None).expect("a beam");
+    assert_eq!(rebuilt.held_curvature(), beam.held_curvature());
+    let (first, last) = beam.knot_span_us();
+    for u in [
+        first - 20.0,
+        first - 10.0,
+        first - 1.0,
+        first,
+        0.5 * (first + last),
+        last + 5.0,
+    ] {
+        assert_eq!(rebuilt.per_us(u), beam.per_us(u), "at {u} µs");
+        assert_eq!(rebuilt.basis(u), beam.basis(u), "at {u} µs");
+    }
+    // The pulse's tail feeds the first bins from 10 µs before the knots, where the curvature counts.
+    let moved = (dropped.per_us(first - 10.0) / beam.per_us(first - 10.0)).ln();
+    assert!(moved.abs() > 1e-3, "{moved}");
 }

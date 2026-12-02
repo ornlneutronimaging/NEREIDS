@@ -4422,12 +4422,26 @@ struct PyBeam {
 #[pymethods]
 impl PyBeam {
     /// knot_span_us is (low, high) in microseconds with 0 < low < high;
-    /// coefficients are four or more finite coefficients of ln(beam).
+    /// coefficients are four or more finite coefficients of ln(beam);
+    /// held_curvature is a fitted beam's held_curvature, None for the
+    /// spline's mean curvature before the first knot.
     #[new]
-    fn new(knot_span_us: (f64, f64), coefficients: Vec<f64>) -> PyResult<Self> {
-        BeamSpline::new(knot_span_us, coefficients)
+    #[pyo3(signature = (knot_span_us, coefficients, held_curvature=None))]
+    fn new(
+        knot_span_us: (f64, f64),
+        coefficients: Vec<f64>,
+        held_curvature: Option<f64>,
+    ) -> PyResult<Self> {
+        BeamSpline::new(knot_span_us, coefficients, held_curvature)
             .map(|inner| Self { inner })
             .map_err(counts_error)
+    }
+
+    /// The curvature of ln(beam) in ln(flight time) held before the first
+    /// knot, or None when the spline continues with its mean curvature.
+    #[getter]
+    fn held_curvature(&self) -> Option<f64> {
+        self.inner.held_curvature()
     }
 
     /// Number of spline intervals; there are three more coefficients.
@@ -4476,8 +4490,8 @@ struct PyOpenBeamFit {
 
 #[pymethods]
 impl PyOpenBeamFit {
-    /// The fitted beam, a function of the arrival time less the
-    /// calibration's t0.
+    /// The fitted beam, a function of the time on the time edges' clock at
+    /// which a neutron arrives without the pulse's delay.
     #[getter]
     fn beam(&self) -> PyBeam {
         PyBeam {
@@ -4688,8 +4702,8 @@ impl PyRegionFit {
         self.timing_offset_us
     }
 
-    /// The region's fitted beam, a function of the arrival time less the
-    /// starting t0.
+    /// The region's fitted beam, a function of the time on the time edges'
+    /// clock at which a neutron arrives without the pulse's delay.
     #[getter]
     fn beam(&self) -> PyBeam {
         PyBeam {

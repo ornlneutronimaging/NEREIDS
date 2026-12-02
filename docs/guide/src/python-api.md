@@ -461,11 +461,14 @@ included. Each Value takes its known, starting or measured value, and the
 counts of the regions are not read. It returns an `ExpectedCounts` with the open
 and sample counts of each region and the grid.
 
-Each region needs a Beam, a function of the arrival time less the t0 value of
-the calibration. A fit gives one as RegionFit.beam. fit_open_beam(time_edges_us,
-open_counts, calibration) fits one to an open-beam run and returns an
-`OpenBeamFit`. Beam(knot_span_us, coefficients) builds one from the coefficients
-of ln(beam).
+Each region needs a Beam, a function of the time on the time edges' clock at
+which a neutron arrives without the pulse's delay. A fit gives one as
+RegionFit.beam. fit_open_beam(time_edges_us, open_counts, calibration) fits one
+to an open-beam run and returns an `OpenBeamFit`. Beam(knot_span_us,
+coefficients, held_curvature=None) builds one from the coefficients of
+ln(beam); a fitted beam's knot_span_us, coefficients and held_curvature rebuild
+it. Beam.held_curvature is the curvature of ln(beam) in ln(flight time) the
+beam keeps before its first knot, or None for the spline's mean curvature.
 
 ```python
 # An open run without a filter; pass open_live and known when it has them.
@@ -484,8 +487,7 @@ most 0.01 in sum((fine - coarse)**2 / fine). With the measurement and
 calibration of a fit that held every quantity known, the beams of that fit
 and halvings=fit.halvings, the result equals the predicted counts of that
 fit for every run without a FirstHit acquisition. A fit that fitted a quantity
-predicts at its fitted value, and its beam is a function of the arrival time
-less its starting t0.
+predicts at its fitted value.
 
 The counts of a run with a FirstHit acquisition are its arrivals: the Poisson
 mean of everything that can record a hit, neutrons, photons and background,

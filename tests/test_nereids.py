@@ -951,7 +951,9 @@ class TestCountsApi:
         np.testing.assert_allclose(expected.open[0], region.predicted_open, rtol=1e-13)
         np.testing.assert_allclose(expected.sample[0], region.predicted_sample, rtol=1e-13)
 
-        beam = nereids.Beam(region.beam.knot_span_us, region.beam.coefficients)
+        beam = nereids.Beam(
+            region.beam.knot_span_us, region.beam.coefficients, region.beam.held_curvature
+        )
         assert beam.intervals == region.beam.intervals
         unread = foil(np.zeros(110), np.zeros(110))
         again = nereids.expected_counts(unread, calibration, [beam], halvings=fit.halvings)
@@ -1000,6 +1002,44 @@ class TestCountsApi:
         np.testing.assert_allclose(expected.open[0], open_counts, rtol=2e-2)
         np.testing.assert_allclose(expected.sample[0], expected.open[0], rtol=1e-12)
         assert fit.beam.per_us(700.0) > 0.0
+
+    def test_a_fit_s_beam_rebuilt_from_its_coefficients_and_held_curvature_is_the_same_beam(self):
+        # Bins of 0.25 us and a 4 us ripple from 380 us take the fit past one interval.
+        edges = np.linspace(350.0, 470.0, 481)
+        centres = 0.5 * (edges[:-1] + edges[1:])
+        rise = np.clip((centres - 380.0) / 20.0, 0.0, 1.0)
+        ripple = 0.3 * rise**2 * (3.0 - 2.0 * rise) * np.sin(2.0 * np.pi * centres / 4.0)
+        x = np.log(centres / 400.0)
+        open_counts = np.round(1500.0 * np.exp(0.5 * x - 2.0 * x**2) * (1.0 + ripple))
+        calibration = self._calibration()
+        fit = nereids.fit_open_beam(edges, open_counts, calibration)
+        held = fit.beam.held_curvature
+        assert held is not None and fit.beam.intervals > 1
+        rebuilt = nereids.Beam(fit.beam.knot_span_us, fit.beam.coefficients, held)
+        dropped = nereids.Beam(fit.beam.knot_span_us, fit.beam.coefficients)
+        assert rebuilt.held_curvature == held and dropped.held_curvature is None
+        measurement = nereids.Measurement(
+            time_edges_us=edges,
+            charge_ratio=1.0,
+            normalization=nereids.Value.known(1.0),
+            regions=[
+                nereids.Region(
+                    open_counts=open_counts,
+                    sample_counts=open_counts,
+                    pixels=1.0,
+                    background=[nereids.Value.known(0.0)] * 3,
+                    gamma_transmission=nereids.Value.known(1.0),
+                )
+            ],
+        )
+        kept = nereids.expected_counts(measurement, calibration, [fit.beam], halvings=2)
+        again = nereids.expected_counts(measurement, calibration, [rebuilt], halvings=2)
+        lost = nereids.expected_counts(measurement, calibration, [dropped], halvings=2)
+        np.testing.assert_array_equal(again.open[0], kept.open[0])
+        # The pulse's tail feeds the first bins from before the first knot.
+        assert np.max(np.abs(lost.open[0] / kept.open[0] - 1.0)) > 1e-6
+        with pytest.raises(ValueError, match="curvature"):
+            nereids.Beam(fit.beam.knot_span_us, fit.beam.coefficients, float("nan"))
 
     def test_a_foil_is_calibrated_into_a_file_a_calibration_reads(self, u238_data, tmp_path):
         edges = np.linspace(650.0, 760.0, 111)

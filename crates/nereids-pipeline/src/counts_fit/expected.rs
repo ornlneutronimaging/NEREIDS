@@ -47,7 +47,8 @@ fn grid_change(fine: &[f64], coarse: &[f64]) -> f64 {
 ///
 /// # Arguments
 /// * `beams` - Each region's beam per µs, in the regions' order, a function
-///   of the arrival time less the calibration's `t0` value.
+///   of the time on the time edges' clock at which a neutron arrives without
+///   the pulse's delay.
 /// * `halvings` - `Some(n)` halves the grid at the calibration's `t0`, flight
 ///   path and pulse `n` times. `None` halves the rule's grid until halving
 ///   changes the counts by at most [`BOUND`] in `Σ (fine − coarse)² / fine`.

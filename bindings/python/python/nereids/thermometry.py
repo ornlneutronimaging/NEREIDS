@@ -617,7 +617,6 @@ def calibrate_pooled(
     found: dict[float, tuple[FoilCalibration, Reading]] = {}
 
     def gap_of(length: float) -> tuple[float, float] | str:
-        # Every trial starts from the free fit, so each places the beam's knots alike.
         trial_instrument = nereids.Calibration(
             t0_us=value.fitted(free.values["t0_us"]),
             flight_path_m=value.known(float(length)),

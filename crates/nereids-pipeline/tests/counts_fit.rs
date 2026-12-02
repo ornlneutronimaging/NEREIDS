@@ -7254,8 +7254,12 @@ fn expected_counts_follow_a_lattice_a_background_and_live_fractions() {
         .expect("the counts are not read");
     assert_eq!(without.regions[0], fit.regions[0].predicted);
 
-    let rebuilt =
-        BeamSpline::new(beams[0].knot_span_us(), beams[0].coefficients().to_vec()).expect("a beam");
+    let rebuilt = BeamSpline::new(
+        beams[0].knot_span_us(),
+        beams[0].coefficients().to_vec(),
+        beams[0].held_curvature(),
+    )
+    .expect("a beam");
     let again = expected_counts(&m, &calibration, &[rebuilt], Some(fit.halvings)).expect("again");
     let moved = (0..2)
         .map(|run| largest_relative_difference(&again.regions[0][run], &without.regions[0][run]))
@@ -7382,7 +7386,7 @@ fn expected_counts_refuse_a_count_that_is_not_finite_on_either_grid_choice() {
     let counts = expected(&setup, &beam(1.0e5), &sample);
     let mut m = measurement(&setup, (rounded(&counts.0), rounded(&counts.1)), &sample);
     m.material_mut().isotopes[0].1 = Value::Known(THIN);
-    let overflowing = BeamSpline::new((300.0, 500.0), vec![800.0; 4]).expect("a beam");
+    let overflowing = BeamSpline::new((300.0, 500.0), vec![800.0; 4], None).expect("a beam");
     for halvings in [None, Some(0)] {
         let beams = std::slice::from_ref(&overflowing);
         let refused = expected_counts(&m, &calibration(&setup), beams, halvings)
@@ -7393,7 +7397,10 @@ fn expected_counts_refuse_a_count_that_is_not_finite_on_either_grid_choice() {
         );
     }
     let close = (1000.0_f64, 1000.0_f64.next_up());
-    assert!(BeamSpline::new(close, vec![0.0; 4]).is_err());
+    assert!(BeamSpline::new(close, vec![0.0; 4], None).is_err());
+    for curvature in [f64::NAN, f64::INFINITY] {
+        assert!(BeamSpline::new((300.0, 500.0), vec![0.0; 4], Some(curvature)).is_err());
+    }
 }
 
 #[test]

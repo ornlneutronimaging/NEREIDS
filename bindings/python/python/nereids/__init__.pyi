@@ -1484,9 +1484,12 @@ class Beam:
         self,
         knot_span_us: tuple[float, float],
         coefficients: list[float] | NDArray[np.float64],
+        held_curvature: float | None = None,
     ) -> None: ...
     @property
     def intervals(self) -> int: ...
+    @property
+    def held_curvature(self) -> float | None: ...
     @property
     def coefficients(self) -> NDArray[np.float64]: ...
     @property
@@ -1806,8 +1809,8 @@ def expected_counts(
     calibration : Calibration
         The timing offset, flight path and pulse.
     beams : list of Beam
-        One beam per region, a function of the arrival time less the t0 value
-        of the calibration.
+        One beam per region, a function of the time on the time edges' clock
+        at which a neutron arrives without the pulse's delay.
     halvings : int, optional
         Halvings of the grid at the t0, flight path and pulse of the
         calibration. None halves the grid until the counts settle.

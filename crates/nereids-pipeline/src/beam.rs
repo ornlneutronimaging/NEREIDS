@@ -93,13 +93,22 @@ impl BeamSpline {
         }
     }
 
-    /// The spline with `coefficients` of `ln φ` and knots over `knot_span_us`.
+    /// The spline with `coefficients` of `ln φ`, knots over `knot_span_us`
+    /// and `held_curvature` before the first knot.
+    ///
+    /// A fitted beam's [`Self::knot_span_us`], [`Self::coefficients`] and
+    /// [`Self::held_curvature`] rebuild it.  `None` continues the spline with
+    /// its mean curvature before the first knot.
     ///
     /// # Errors
     /// [`PipelineError::InvalidParameter`] unless the span, in µs, is finite
-    /// with `0 < low < high`, its ends differ in `ln u`, and there are four or
-    /// more finite coefficients.
-    pub fn new(knot_span_us: (f64, f64), coefficients: Vec<f64>) -> Result<Self, PipelineError> {
+    /// with `0 < low < high`, its ends differ in `ln u`, there are four or
+    /// more finite coefficients, and a held curvature is finite.
+    pub fn new(
+        knot_span_us: (f64, f64),
+        coefficients: Vec<f64>,
+        held_curvature: Option<f64>,
+    ) -> Result<Self, PipelineError> {
         let (low, high) = knot_span_us;
         let (x_low, x_high) = (low.ln(), high.ln());
         if !(low > 0.0 && x_low < x_high && high.is_finite())
@@ -112,12 +121,17 @@ impl BeamSpline {
                 coefficients.len()
             )));
         }
+        if held_curvature.is_some_and(|curvature| !curvature.is_finite()) {
+            return Err(PipelineError::InvalidParameter(format!(
+                "a beam's held curvature must be finite, got {held_curvature:?}"
+            )));
+        }
         Ok(Self {
             x_low,
             x_high,
             coefficients,
             floor: f64::NEG_INFINITY,
-            curvature: None,
+            curvature: held_curvature,
         })
     }
 
