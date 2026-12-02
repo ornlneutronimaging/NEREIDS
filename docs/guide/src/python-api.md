@@ -594,6 +594,47 @@ Files with `count_laws`, including a transfer record, require a reader with
 first-hit support (NEREIDS PR #940 or later). Earlier version-6 readers reject
 these files. Omission retains compatibility only for Poisson provenance.
 
+## Thermometry Workflow
+
+`nereids.thermometry` reads a foil's temperature from raw Timepix-1 runs in two
+calls. A run is its frame folder and the NeXus file that holds its
+proton-charge log.
+
+```python
+from nereids.thermometry import calibrate, read_temperature
+
+calibration = calibrate(
+    sample=(reference_frames, reference_nexus),
+    open_beam=(reference_open_frames, reference_open_nexus),
+    material="Ta",
+    thickness_mm=0.127,
+    temperature_k=301.79,
+)
+reading = read_temperature(calibration, sample=(frames, nexus), open_beam=(open_frames, open_nexus))
+reading.temperature_k, reading.sigma_k
+```
+
+- `calibrate` holds the reference foil's temperature. It fits t0 and the flight
+  path with the pulse at its start, then t0, the flight path, alpha0, beta0, R,
+  h squared, the normalization and each isotope's areal density. `usable` is
+  true when that fit converged with nothing on a bound and an sd for every
+  quantity; `read_temperature` refuses a calibration that is not usable.
+- `read_temperature` holds the instrument and fits the temperature, the
+  normalization and the densities. `sigma_k` is the fit's standard deviation:
+  it holds no error of the nuclear data, the instrument or the model. A fit
+  that converges without an sd for the temperature is refused.
+- Defaults, listed in `FoilCalibration.defaults`: JENDL-5; isotopes of natural
+  abundance 0.1 % or more; each areal density from `foil_areal_density` under a
+  prior of relative sd 0.058, an assumed 10 % thickness tolerance taken as
+  uniform; the Debye phonon spectrum of `debye_temperature`; neutron energies
+  below 200 eV; no background. An element without a tabulated density or Debye
+  temperature is refused.
+- With `region=None` the pixels behind the foil alone are found from each pair
+  and returned as `FoilRegion`; a pair that does not show a frame, a foil and
+  open beam is refused. Pass a boolean (row, column) mask to choose the pixels.
+- `calibrate_pooled` and `read_pooled` take the pooled counts of a region
+  (`Pooled`) in place of runs.
+
 ## Pixel Masks
 
 Pixel masks exist **only to exclude pipeline-corrupting pixels** (dead or

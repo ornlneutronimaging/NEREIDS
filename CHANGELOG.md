@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `nereids.thermometry`, a Python workflow for a foil's temperature from raw
+  Timepix-1 runs. `calibrate` fits the instrument on a reference pair of a foil
+  of known temperature, and `read_temperature` reads the temperature of a
+  sample pair with that instrument held. `calibrate_pooled` and `read_pooled`
+  take pooled counts. The pixels behind the foil alone are found from each pair
+  unless a mask is given. The reported sd is the fit's.
 - Bulk constants of the elements: `bulk_density`, `atomic_weight` and
   `foil_areal_density` (NIST Standard Reference Database 126, Table 1), and
   `debye_temperature`, tabulated for tantalum (Lynn, Trela and Meggers 2002).
