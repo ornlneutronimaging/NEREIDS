@@ -767,6 +767,11 @@ nereids.element_name(92)          # "Uranium"
 nereids.parse_isotope_str("U-238") # (92, 238)
 nereids.natural_abundance(92, 238)
 nereids.natural_isotopes(26)
+nereids.element_z("Ta")                # 73
+nereids.bulk_density(73)               # 16.65 g/cm³ (NIST SRD 126, Table 1)
+nereids.atomic_weight(73)              # 180.948 u
+nereids.foil_areal_density(73, 0.127)  # 7.037e-4 atoms/barn for 0.127 mm
+nereids.debye_temperature(73)          # 224.2 K; None unless tabulated
 nereids.tof_to_energy(tof_us, flight_path_m)
 nereids.energy_to_tof(energy_ev, flight_path_m)
 ```

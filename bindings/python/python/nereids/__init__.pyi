@@ -867,6 +867,26 @@ def natural_isotopes(z: int) -> list[tuple[tuple[int, int], float]]:
     """Get all naturally occurring isotopes for an element."""
     ...
 
+def element_z(symbol: str) -> int | None:
+    """The atomic number of an element symbol, case-insensitive; "n" is nitrogen."""
+    ...
+
+def bulk_density(z: int) -> float | None:
+    """Density of an element in g/cm³ (NIST SRD 126, Table 1); None if not tabulated."""
+    ...
+
+def atomic_weight(z: int) -> float | None:
+    """Atomic weight of an element in u, as the density table assumes it."""
+    ...
+
+def foil_areal_density(z: int, thickness_mm: float) -> float | None:
+    """Areal density in atoms/barn of a foil of one element, all isotopes counted."""
+    ...
+
+def debye_temperature(z: int) -> float | None:
+    """Debye temperature in K with the element's measured second phonon moment."""
+    ...
+
 def precompute_cross_sections(
     energies: NDArray[np.float64],
     isotopes: list[ResonanceData],

@@ -7,6 +7,7 @@ use numpy::{
 use pyo3::prelude::*;
 
 use nereids_core::elements;
+use nereids_core::materials;
 use nereids_core::types::{Isotope, IsotopeGroup};
 use nereids_endf::parser::{parse_endf_file2, parse_resonance_covariance};
 use nereids_endf::resonance::{
@@ -2213,6 +2214,86 @@ fn py_natural_isotopes(z: u32) -> Vec<((u32, u32), f64)> {
         .into_iter()
         .map(|(iso, frac)| ((iso.z(), iso.a()), frac))
         .collect()
+}
+
+/// The atomic number of an element symbol, case-insensitive.
+///
+/// Args:
+///     symbol: Element symbol, such as "Ta"; "n" and "N" are both nitrogen.
+///
+/// Returns:
+///     The atomic number, or None for a symbol that names no element.
+#[pyfunction]
+fn element_z(symbol: &str) -> Option<u32> {
+    // The lookup reads a lower-case "n" as the neutron.
+    elements::symbol_to_z(&symbol.to_uppercase()).filter(|z| *z > 0)
+}
+
+/// Density of an element in g/cm³ (NIST Standard Reference Database 126,
+/// Table 1).
+///
+/// Gases are given as gases, and some tabulated densities are nominal.
+///
+/// Args:
+///     z: Atomic number.
+///
+/// Returns:
+///     The density, or None for z outside 1 to 92 and for astatine and
+///     francium, whose tabulated densities are placeholders.
+#[pyfunction]
+fn bulk_density(z: u32) -> Option<f64> {
+    materials::bulk_density(z)
+}
+
+/// Atomic weight of an element in u, as the density table assumes it.
+///
+/// Standard atomic weights revised since the table differ from it by more
+/// than 2 parts in 10⁵ for some elements.
+///
+/// Args:
+///     z: Atomic number.
+///
+/// Returns:
+///     The atomic weight, or None for z outside 1 to 92.
+#[pyfunction]
+fn atomic_weight(z: u32) -> Option<f64> {
+    materials::atomic_weight(z)
+}
+
+/// Areal density in atoms/barn of a foil of one element, all isotopes
+/// counted.
+///
+/// The tabulated density, in its tabulated phase and with no temperature
+/// correction, times the thickness and Avogadro's number over the atomic
+/// weight. One isotope's share is this times its atom fraction.
+///
+/// Args:
+///     z: Atomic number.
+///     thickness_mm: Foil thickness in mm; finite and above 0.
+///
+/// Returns:
+///     The areal density, or None if the element has no tabulated density
+///     or the thickness is not finite and above 0.
+#[pyfunction]
+fn foil_areal_density(z: u32, thickness_mm: f64) -> Option<f64> {
+    materials::foil_areal_density(z, thickness_mm)
+}
+
+/// Debye temperature in K whose spectrum has the element's measured second
+/// phonon moment.
+///
+/// Tantalum's moment is that of Lynn, Trela and Meggers, Nucl. Instrum.
+/// Methods Phys. Res. B 192 (2002) 318–330.
+///
+/// Args:
+///     z: Atomic number.
+///
+/// Returns:
+///     The temperature, or None for an element with no tabulated moment;
+///     only tantalum has one.
+#[pyfunction]
+fn debye_temperature(z: u32) -> Option<f64> {
+    materials::debye_temperature(z)
 }
 
 /// Precompute Doppler- and resolution-broadened total cross-sections.
@@ -5674,6 +5755,11 @@ fn nereids(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_parse_isotope_str, m)?)?;
     m.add_function(wrap_pyfunction!(py_natural_abundance, m)?)?;
     m.add_function(wrap_pyfunction!(py_natural_isotopes, m)?)?;
+    m.add_function(wrap_pyfunction!(element_z, m)?)?;
+    m.add_function(wrap_pyfunction!(bulk_density, m)?)?;
+    m.add_function(wrap_pyfunction!(atomic_weight, m)?)?;
+    m.add_function(wrap_pyfunction!(foil_areal_density, m)?)?;
+    m.add_function(wrap_pyfunction!(debye_temperature, m)?)?;
     m.add_function(wrap_pyfunction!(precompute_cross_sections, m)?)?;
     m.add_function(wrap_pyfunction!(detect_dead_pixels, m)?)?;
     m.add_function(wrap_pyfunction!(detect_hot_pixels, m)?)?;

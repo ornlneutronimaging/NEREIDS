@@ -113,6 +113,27 @@ class TestElementUtilities:
         mass_numbers = [a for ((_z, a), _frac) in isotopes]
         assert 56 in mass_numbers  # Fe-56 is most abundant
 
+    def test_a_foil_s_areal_density_is_its_density_times_its_thickness(self):
+        z = nereids.element_z("ta")
+        assert z == 73 and nereids.element_z("Xx") is None
+        assert nereids.element_z("n") == nereids.element_z("N") == 7
+        assert nereids.bulk_density(z) == 16.65
+        assert nereids.atomic_weight(z) == pytest.approx(180.9479, rel=2e-5)
+        # 16.65 g/cm³ × 0.0127 cm × 6.02214076e23 / 180.948 g/mol × 1e-24 cm²/b.
+        assert nereids.foil_areal_density(z, 0.127) == pytest.approx(7.0374e-4, rel=1e-5)
+        assert nereids.foil_areal_density(z, 0.0) is None
+        assert nereids.bulk_density(85) is None
+        assert nereids.foil_areal_density(85, 0.1) is None
+
+    def test_tantalum_s_debye_temperature_has_the_measured_second_moment(self):
+        theta = nereids.debye_temperature(73)
+        assert theta == pytest.approx(224.22, abs=0.01)
+        assert nereids.debye_temperature(74) is None
+        # A Debye spectrum's high-temperature step is θ²/20 over T.
+        spectrum = nereids.PhononSpectrum.debye(theta, 1000)
+        step = spectrum.effective_temperature_k(1000.0) - 1000.0
+        assert step == pytest.approx(theta**2 / 20.0 / 1000.0, rel=2e-3)
+
 
 # ===========================================================================
 # TOF / energy conversion

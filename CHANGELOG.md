@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Bulk constants of the elements: `bulk_density`, `atomic_weight` and
+  `foil_areal_density` (NIST Standard Reference Database 126, Table 1), and
+  `debye_temperature`, tabulated for tantalum (Lynn, Trela and Meggers 2002).
+  Python also gains `element_z`.
 - `load_fits_run` with no chunk named loads a folder of several chunks when
   all hold the same frames and sidecars byte for byte: the first, sorted as
   text. `FitsRun` names the chunk read and its duplicates; Python raises a

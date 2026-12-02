@@ -7,6 +7,7 @@
 pub mod constants;
 pub mod elements;
 pub mod error;
+pub mod materials;
 pub mod stats;
 pub mod types;
 pub mod validation;
