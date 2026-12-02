@@ -555,7 +555,9 @@ binomial with an average live fraction. Bins can be merged within a shutter
 if their integer counts and earlier history are retained.
 
 `load_fits_run(folder, chunk=None, beam_pulses=None, beam_charge=None)` returns raw FITS counts,
-time-bin edges in µs and shutter metadata. The GUI and MCP raw Timepix fit paths require complete NeXus proton-charge
+time-bin edges in µs and shutter metadata. `fits_run_chunks(folder)` lists a folder's chunks. With no
+`chunk`, a folder of several chunks loads the first, sorted as text, with a `UserWarning`, when all
+hold the same frames and sidecars byte for byte; chunks that differ raise `ValueError`. The GUI and MCP raw Timepix fit paths require complete NeXus proton-charge
 logs for both selected acquisitions. Each log must contain one finite,
 nonnegative entry per camera trigger and a positive finite total charge.
 Positive entries give the beam-carrying trigger count. Mismatched counts,

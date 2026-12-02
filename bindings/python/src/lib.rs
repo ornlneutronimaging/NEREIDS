@@ -1898,7 +1898,9 @@ fn fits_error(e: nereids_io::error::IoError) -> PyErr {
 ///     folder: The run folder of ``<prefix>_<chunk>_<frame>.fits`` frames and
 ///         their ``_Spectra.txt``, ``_ShutterTimes.txt`` and
 ///         ``_ShutterCount.txt`` sidecars.
-///     chunk: The chunk to load; None when the folder holds one chunk.
+///     chunk: The chunk to load. None loads the folder's one chunk, or the
+///         first of several, sorted as text, with a UserWarning naming them,
+///         when all hold the same frames and sidecars byte for byte.
 ///     beam_pulses: Known count of beam-carrying triggers for this chunk.
 ///         Must not exceed any shutter's camera trigger count. None keeps
 ///         the camera trigger counts unless beam_charge is supplied.
@@ -1915,9 +1917,9 @@ fn fits_error(e: nereids_io::error::IoError) -> PyErr {
 ///
 /// Raises:
 ///     FileNotFoundError: If the folder or its frames do not exist.
-///     ValueError: For a folder of several chunks with no chunk named, a run
-///         of several shutters, a malformed frame or sidecar, or an invalid
-///         ``beam_pulses`` or ``beam_charge``.
+///     ValueError: For a folder of chunks that differ with no chunk named, a
+///         run of several shutters, a malformed frame or sidecar, or an
+///         invalid ``beam_pulses`` or ``beam_charge``.
 ///     IOError: For other I/O failures.
 #[pyfunction]
 #[pyo3(signature = (folder, chunk=None, beam_pulses=None, beam_charge=None))]
@@ -1947,6 +1949,16 @@ fn load_fits_run<'py>(
     if let Some(charge) = beam_charge {
         run.apply_beam_charge(&charge).map_err(fits_error)?;
     }
+    if !run.duplicate_chunks.is_empty() {
+        let message = std::ffi::CString::new(format!(
+            "{folder}: loaded chunk {}; chunks {:?} hold the same frames and sidecars",
+            run.chunk, run.duplicate_chunks
+        ))
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+        let category = py.get_type::<pyo3::exceptions::PyUserWarning>();
+        // Level 1 is the Python caller: an extension function runs in its frame.
+        PyErr::warn(py, category.as_any(), &message, 1)?;
+    }
     let shutters = run
         .shutters
         .iter()
@@ -1957,6 +1969,16 @@ fn load_fits_run<'py>(
         PyArray1::from_vec(py, run.edges_us),
         shutters,
     ))
+}
+
+/// The chunks of a raw Timepix-1 frame-mode run folder, sorted as text.
+///
+/// Raises:
+///     FileNotFoundError: If the folder does not exist.
+///     IOError: If the folder cannot be read.
+#[pyfunction]
+fn fits_run_chunks(folder: &str) -> PyResult<Vec<String>> {
+    nereids_io::fits_stack::fits_run_chunks(std::path::Path::new(folder)).map_err(fits_error)
 }
 
 /// Live fractions of a Timepix-1 frame-mode run, per pixel and bin.
@@ -5634,6 +5656,7 @@ fn nereids(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(load_tiff_stack, m)?)?;
     m.add_function(wrap_pyfunction!(load_tiff_folder, m)?)?;
     m.add_function(wrap_pyfunction!(load_fits_run, m)?)?;
+    m.add_function(wrap_pyfunction!(fits_run_chunks, m)?)?;
     m.add_function(wrap_pyfunction!(live_fractions, m)?)?;
     m.add_function(wrap_pyfunction!(region_live, m)?)?;
     m.add_function(wrap_pyfunction!(read_tof_sidecar, m)?)?;

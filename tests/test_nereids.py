@@ -3040,3 +3040,25 @@ class TestTimepix1Runs:
         assert [s[2] for s in paused] == [8.0]
         with pytest.raises(ValueError):
             nereids.live_fractions(counts, list(edges), paused)
+
+    def test_a_folder_of_chunks_with_the_same_files_loads_the_first(self, tmp_path):
+        frames = [[[2, 0], [1, 4]], [[3, 1], [0, 2]], [[5, 0], [2, 1]]]
+        _write_tpx1_run(tmp_path, frames, triggers=20)
+        assert nereids.fits_run_chunks(str(tmp_path)) == ["114"]
+        for file in list(tmp_path.glob("run_0_114_*")):
+            copy = tmp_path / file.name.replace("_114_", "_115_")
+            copy.write_bytes(file.read_bytes())
+        assert nereids.fits_run_chunks(str(tmp_path)) == ["114", "115"]
+        with pytest.warns(UserWarning, match=r"loaded chunk 114; chunks \[\"115\"\]"):
+            counts, _, _ = nereids.load_fits_run(str(tmp_path))
+        assert np.array_equal(counts, np.asarray(frames, dtype=float))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            nereids.load_fits_run(str(tmp_path), chunk="115")
+            with pytest.raises(ValueError, match="beam pulses exceed"):
+                nereids.load_fits_run(str(tmp_path), beam_pulses=21.0)
+
+        first = (tmp_path / "run_0_114_00000.fits").read_bytes()
+        (tmp_path / "run_0_115_00001.fits").write_bytes(first)
+        with pytest.raises(ValueError, match="115 differs from 114"):
+            nereids.load_fits_run(str(tmp_path))

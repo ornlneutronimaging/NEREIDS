@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `load_fits_run` with no chunk named loads a folder of several chunks when
+  all hold the same frames and sidecars byte for byte: the first, sorted as
+  text. `FitsRun` names the chunk read and its duplicates; Python raises a
+  `UserWarning` naming them when no chunk was named. Chunks that differ are
+  refused with their names. `fits_run_chunks` lists a folder's chunks. The
+  GUI's raw Timepix-1 load takes such a folder without saying which chunk it
+  read.
 - Explicit first-hit acquisitions support temperature and coupled-density fits
   with a conditional-binomial likelihood. Raw Timepix-1 GUI and MCP fits now
   require complete per-run NeXus beam logs, known trigger counts, and shutter

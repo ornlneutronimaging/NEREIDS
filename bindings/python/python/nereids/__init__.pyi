@@ -646,6 +646,10 @@ def load_fits_run(
     """
     ...
 
+def fits_run_chunks(folder: str) -> list[str]:
+    """The chunks of a raw Timepix-1 frame-mode run folder, sorted as text."""
+    ...
+
 def live_fractions(
     counts: NDArray[np.float64],
     edges_us: list[float],
