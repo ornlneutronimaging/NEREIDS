@@ -24,3 +24,17 @@ function is needed, so the expected Ubuntu count remains 995.
 Apply and commit each fix separately. Push after the last commit. This records
 the current review and CI fixes; it does not claim an additional Claude review
 or request another CodeRabbit round.
+
+## Fix validation
+
+- `2d5831d`: depth-two checkout; isolated shallow-history regression passes.
+- `13b2707`: distinct PR/full-ref concurrency groups; actionlint passes.
+- `37ed493`: tag publication serializes; branch dispatch still cancels.
+- `7c3f3e2`: all audit-table row column counts match their headers.
+- Passthrough: the added exact assertion on the old positive grid fails with
+  `[0.500007651653566, 0.500007651653566]` instead of `[0.1, 0.5]`; the labelled
+  negative/zero case passes while the old positive-grid parity case remains.
+- Formatting, workspace clippy, and the required default workspace tests pass
+  after the test change; the complete ignored suite passed before this input
+  coverage addition and will run again on Ubuntu.
+- The first Ubuntu collection reports 924 definitions and 995 cases.

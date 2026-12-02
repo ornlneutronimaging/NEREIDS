@@ -3961,23 +3961,28 @@ Resolution file
                 let out1 = plan1.apply(&[0.42]);
                 assert_eq!(out1, vec![0.42]);
 
-                // e <= 0.0 in the middle of a grid: passthrough at that index.
-                // Mixed positive / non-positive energies are pathological but
-                // the current implementation handles them, and the plan must
-                // match.  Grid is still non-descending (0.0 ≤ 10.0 etc.) so
-                // plan() accepts it.
-                let energies = vec![1.0, 1.0, 10.0, 100.0];
-                let spectrum = vec![0.1, 0.5, 0.9, 0.3];
-                let via_plan = {
-                    let plan = tab.plan(&energies).unwrap();
-                    plan.apply(&spectrum)
-                };
-                let via_reference = broaden_presorted_reference(&tab, &energies, &spectrum);
-                assert_bit_exact(
-                    &via_reference,
-                    &via_plan,
-                    "mixed_positive_and_zero_energies",
-                );
+                // Non-positive diagnostic targets pass their spectrum values through.
+                // Keep the duplicate positive-grid parity contract too.
+                for (label, energies) in [
+                    ("duplicate_positive_energies", [1.0, 1.0, 10.0, 100.0]),
+                    ("non_positive_energies", [-1.0, 0.0, 10.0, 100.0]),
+                ] {
+                    let spectrum = vec![0.1, 0.5, 0.9, 0.3];
+                    let via_plan = {
+                        let plan = tab.plan(&energies).unwrap();
+                        plan.apply(&spectrum)
+                    };
+                    let via_reference = broaden_presorted_reference(&tab, &energies, &spectrum);
+                    assert_bit_exact(&via_reference, &via_plan, label);
+                    for (index, &energy) in energies.iter().enumerate() {
+                        if energy <= 0.0 {
+                            assert_eq!(
+                                via_plan[index], spectrum[index],
+                                "{label}: energy {energy} at index {index} must pass through"
+                            );
+                        }
+                    }
+                }
             }),
             ("test_plan_rejects_unsorted_energies", || {
                 // `broaden()` rejects unsorted grids via validate_inputs; `plan()`
