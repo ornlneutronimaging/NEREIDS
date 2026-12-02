@@ -24,6 +24,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: "1.99.1"
@@ -40,9 +42,7 @@ jobs:
       - run: python3 scripts/check_python_api_drift.py
       - name: Public surface comes with a map change
         if: github.event_name == 'pull_request'
-        run: |
-          git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha }}"
-          python3 scripts/check_public_surface.py "${{ github.event.pull_request.base.sha }}"
+        run: python3 scripts/check_public_surface.py "${{ github.event.pull_request.base.sha }}"
       - name: Assert no GTK in the Linux GUI dependency graph
         run: |
           graph=$(cargo tree -p nereids-gui --target x86_64-unknown-linux-gnu -e normal,build)
