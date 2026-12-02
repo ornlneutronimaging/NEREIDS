@@ -28,7 +28,7 @@ def _calibration(**changes):
         "converged": True,
         "unconverged": None,
         "usable": True,
-        "values": {name: 1.0 for name in ("normalization", *thermometry._INSTRUMENT)},
+        "values": {name: 1.0 + step for step, name in enumerate(("normalization", *thermometry._INSTRUMENT))},
         "sd": {name: 0.1 for name in ("density[Ta-181]", "normalization", *thermometry._INSTRUMENT)},
         "on_bound": (),
         "densities": (7.0e-4,),
@@ -83,7 +83,7 @@ def fitted(monkeypatch):
 
     def fit_counts(measurement, calibration):
         state["calls"].append(("fit_counts", (measurement, calibration), {}))
-        return state["fit"]
+        return state["fits"].pop(0) if state.get("fits") else state["fit"]
 
     fake = SimpleNamespace(
         Value=value,
@@ -174,6 +174,155 @@ class TestChargeLog:
         assert seen["pulses"] == 2.0
 
 
+class TestPooling:
+    def _pair(self):
+        rng = np.random.default_rng(11)
+        shape = (6, 5, 7)
+        bad = np.zeros(shape[1:], dtype=bool)
+        bad[2, 3] = True
+        edges = 100.0 + 10.0 * np.arange(shape[0] + 1)
+        shutter = [(float(edges[0]), float(edges[-1]), 500.0)]
+        return thermometry._Pair(
+            sample_counts=rng.poisson(20.0, shape).astype(float),
+            open_counts=rng.poisson(40.0, shape).astype(float),
+            time_edges_us=edges,
+            sample_shutters=shutter,
+            open_shutters=shutter,
+            charge_ratio=0.9,
+            bad=bad,
+        )
+
+    def test_the_pooled_counts_and_live_fractions_are_those_of_the_region_s_pixels(self):
+        pair = self._pair()
+        mask = np.zeros((5, 7), dtype=bool)
+        mask[1:4, 2:6] = True
+        mask[1, 2] = False
+        pooled = thermometry._pooled(pair, mask)
+        kept = mask & ~pair.bad
+        assert pooled.pixels == kept.sum() == 10
+        assert pooled.charge_ratio == 0.9
+        assert np.array_equal(pooled.sample_counts, pair.sample_counts[:, kept].sum(axis=1))
+        assert np.array_equal(pooled.open_counts, pair.open_counts[:, kept].sum(axis=1))
+        cells = [(int(r), int(c)) for r, c in zip(*np.nonzero(kept))]
+        edges = [float(v) for v in pair.time_edges_us]
+        for counts, shutters, live in (
+            (pair.sample_counts, pair.sample_shutters, pooled.sample_live),
+            (pair.open_counts, pair.open_shutters, pooled.open_live),
+        ):
+            whole = nereids.region_live(counts, nereids.live_fractions(counts, edges, shutters), cells)
+            assert live == pytest.approx(np.asarray(whole), rel=1e-12)
+            # Nothing was counted before the first bin of the shutter.
+            assert live[0] == 1.0 and np.all((live[1:] > 0) & (live[1:] < 1))
+
+    def test_a_region_of_another_shape_or_without_pixels_is_refused(self):
+        pair = self._pair()
+        with pytest.raises(ValueError, match="region is"):
+            thermometry._pooled(pair, np.ones((5, 6), dtype=bool))
+        with pytest.raises(ValueError, match="no pixel is left"):
+            thermometry._pooled(pair, pair.bad)
+
+    def test_pooling_leaves_the_loaded_counts_as_they_were(self):
+        pair = self._pair()
+        before = pair.sample_counts.copy(), pair.open_counts.copy()
+        corners = np.zeros((5, 7), dtype=bool)
+        corners[0, 0] = corners[4, 6] = True
+        assert thermometry._pooled(pair, corners).pixels == 2
+        assert np.array_equal(pair.sample_counts, before[0])
+        assert np.array_equal(pair.open_counts, before[1])
+
+    def test_runs_that_do_not_share_bins_and_pixels_are_refused(self, monkeypatch):
+        edges = np.array([0.0, 1.0, 2.0])
+        runs = {
+            "sample": (np.zeros((2, 3, 3)), edges, "shutters", 5.0),
+            "other edges": (np.zeros((2, 3, 3)), np.array([0.0, 1.0, 2.5]), "shutters", 4.0),
+            "other pixels": (np.zeros((2, 3, 4)), edges, "shutters", 4.0),
+        }
+        monkeypatch.setattr(thermometry, "_load", lambda run: runs[run[0]])
+        for other in ("other edges", "other pixels"):
+            with pytest.raises(ValueError, match="do not share time bins and pixels"):
+                thermometry._load_pair(("sample", "log"), (other, "log"))
+
+
+class TestCalibration:
+    def _fit(self, t0_us, flight_path_m, on_bound=(False,) * 8):
+        return SimpleNamespace(
+            converged=True,
+            unconverged=None,
+            covariance=np.diag([1e-12, 1e-8, 1e-4, 1e-6, 4e-4, 1e-6, 1e-4, 9e-4]),
+            on_bound=list(on_bound),
+            normalization=0.97,
+            t0_us=t0_us,
+            flight_path_m=flight_path_m,
+            alpha=[0.7, 0.0],
+            beta=[0.05, 0.0],
+            r=0.2,
+            fwhm_squared_us2=0.3,
+            deviance=390.0,
+            regions=[SimpleNamespace(densities=[7.1e-4], overdispersion=[1.0, 1.1])],
+        )
+
+    @pytest.fixture
+    def foil(self, monkeypatch):
+        parts = {
+            "isotopes": ("resonances",),
+            "stated": (7.0e-4,),
+            "names": ("Ta-181",),
+            "left_out": ("Ta-180",),
+            "debye_k": 224.2,
+            "lattice": "spectrum",
+        }
+        monkeypatch.setattr(thermometry, "_foil", lambda material, thickness_mm, library: parts)
+
+    def test_the_lines_are_placed_with_the_pulse_held_before_everything_is_fitted(self, fitted, foil):
+        fitted["fits"] = [self._fit(1.02, 24.93), self._fit(0.99, 24.98)]
+        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 300.0)
+        fits = [call for call in fitted["calls"] if call[0] == "fit_counts"]
+        assert len(fits) == 2
+        assert fits[0][1][0] is fits[1][1][0]
+        first, second = (call[2] for call in fitted["calls"] if call[0] == "Calibration")
+        assert (first["t0_us"], first["flight_path_m"]) == (("fitted", 0.0), ("fitted", 25.0))
+        assert (second["t0_us"], second["flight_path_m"]) == (("fitted", 1.02), ("fitted", 24.93))
+        held, freed = (call[2] for call in fitted["calls"] if call[0] == "Pulse")
+        names = ("alpha0", "beta0", "r", "fwhm_squared_us2")
+        assert [held[name] for name in names] == [("known", start) for start in thermometry.PULSE_START]
+        assert [freed[name] for name in names] == [("fitted", start) for start in thermometry.PULSE_START]
+        material = next(call[2] for call in fitted["calls"] if call[0] == "Material")
+        assert material["temperature_k"] == ("known", 300.0)
+        assert material["isotopes"] == [("resonances", ("measured", 7.0e-4, thermometry.DENSITY_SD * 7.0e-4))]
+        assert result.usable and result.on_bound == ()
+        assert result.values == {
+            "normalization": 0.97,
+            "t0_us": 0.99,
+            "flight_path_m": 24.98,
+            "alpha0": 0.7,
+            "beta0": 0.05,
+            "r": 0.2,
+            "fwhm_squared_us2": 0.3,
+        }
+        assert result.sd == pytest.approx(
+            {
+                "density[Ta-181]": 1e-6,
+                "normalization": 1e-4,
+                "t0_us": 1e-2,
+                "flight_path_m": 1e-3,
+                "alpha0": 2e-2,
+                "beta0": 1e-3,
+                "r": 1e-2,
+                "fwhm_squared_us2": 3e-2,
+            }
+        )
+        assert result.defaults["aligned_start"] == {"t0_us": 1.02, "flight_path_m": 24.93, "converged": True}
+        assert result.defaults["isotopes_left_out"] == ("Ta-180",)
+
+    def test_a_calibration_with_a_quantity_on_a_bound_is_not_usable(self, fitted, foil):
+        on_bound = [False] * 8
+        on_bound[6] = True
+        fitted["fits"] = [self._fit(1.02, 24.93), self._fit(0.99, 24.98, on_bound)]
+        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 300.0)
+        assert result.converged and not result.usable
+        assert result.on_bound == ("r",)
+
+
 class TestReading:
     def test_a_calibration_that_is_not_usable_is_refused_before_the_runs_are_read(self, monkeypatch):
         monkeypatch.setattr(thermometry, "pool", lambda *args: pytest.fail("the runs were read"))
@@ -200,8 +349,15 @@ class TestReading:
         assert materials[0][2]["temperature_k"] == ("fitted", 300.0)
         assert materials[0][2]["isotopes"] == [("resonances", ("measured", 7.0e-4, 0.05 * 7.0e-4))]
         calibrations = [call for call in fitted["calls"] if call[0] == "Calibration"]
-        assert calibrations[0][2]["t0_us"] == ("known", 1.0)
-        assert calibrations[0][2]["flight_path_m"] == ("known", 1.0)
+        assert calibrations[0][2]["t0_us"] == ("known", 2.0)
+        assert calibrations[0][2]["flight_path_m"] == ("known", 3.0)
+        pulses = [call for call in fitted["calls"] if call[0] == "Pulse"]
+        assert [pulses[0][2][name] for name in ("alpha0", "beta0", "r", "fwhm_squared_us2")] == [
+            ("known", 4.0),
+            ("known", 5.0),
+            ("known", 6.0),
+            ("known", 7.0),
+        ]
 
     def test_a_converged_fit_without_an_sd_for_the_temperature_is_refused(self, fitted):
         for fit in (

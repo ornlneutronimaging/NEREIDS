@@ -83,7 +83,7 @@ class FoilCalibration:
     temperature_k: float
     """The reference temperature held in the fit."""
     deviance: float
-    """Sum of the two runs' half deviances."""
+    """Sum over the two runs of the half deviance over the overdispersion it was weighted with."""
     overdispersion: tuple[float | None, float | None]
     """Overdispersion of the open-beam and the sample run."""
     bins: int
@@ -123,7 +123,7 @@ class Reading:
     normalization: float
     """The fitted normalization of the sample run."""
     deviance: float
-    """Sum of the two runs' half deviances."""
+    """Sum over the two runs of the half deviance over the overdispersion it was weighted with."""
     overdispersion: tuple[float | None, float | None]
     """Overdispersion of the open-beam and the sample run."""
     bins: int
@@ -476,6 +476,69 @@ def _load(run: tuple[str, str]) -> tuple[NDArray[np.float64], NDArray[np.float64
     return counts, np.asarray(edges, dtype=float), shutters, total
 
 
+@dataclass(frozen=True)
+class _Pair:
+    """A raw sample and open-beam pair as loaded."""
+
+    sample_counts: NDArray[np.float64]
+    open_counts: NDArray[np.float64]
+    time_edges_us: NDArray[np.float64]
+    sample_shutters: Any
+    open_shutters: Any
+    charge_ratio: float
+    bad: NDArray[np.bool_]
+
+
+def _load_pair(sample: tuple[str, str], open_beam: tuple[str, str]) -> _Pair:
+    sample_counts, edges, sample_shutters, sample_charge = _load(sample)
+    open_counts, open_edges, open_shutters, open_charge = _load(open_beam)
+    if sample_counts.shape != open_counts.shape or not np.array_equal(edges, open_edges):
+        raise ValueError("the sample and open-beam runs do not share time bins and pixels")
+    return _Pair(
+        sample_counts=sample_counts,
+        open_counts=open_counts,
+        time_edges_us=edges,
+        sample_shutters=sample_shutters,
+        open_shutters=open_shutters,
+        charge_ratio=sample_charge / open_charge,
+        bad=np.asarray(nereids.detect_bad_pixels(sample_counts, open_beam=open_counts), dtype=bool),
+    )
+
+
+def _pooled(pair: _Pair, mask: NDArray[np.bool_]) -> Pooled:
+    """The counts and live fractions of the masked pixels, bad pixels left out."""
+    mask = np.asarray(mask, dtype=bool)
+    if mask.shape != pair.sample_counts.shape[1:]:
+        raise ValueError(f"region is {mask.shape} and the detector {pair.sample_counts.shape[1:]}")
+    mask = mask & ~pair.bad
+    rows, cols = np.nonzero(mask)
+    if len(rows) == 0:
+        raise ValueError("no pixel is left in the region")
+    box = (slice(rows.min(), rows.max() + 1), slice(cols.min(), cols.max() + 1))
+    inside = mask[box]
+    cells = [(int(r), int(c)) for r, c in zip(*np.nonzero(inside))]
+    edges = [float(v) for v in pair.time_edges_us]
+
+    def pooled(counts: NDArray[np.float64], shutters: Any) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        cut = counts[(slice(None),) + box].copy()
+        # A pixel outside the region gets no counts, so it cannot fail the live fractions.
+        cut[:, ~inside] = 0.0
+        live = nereids.live_fractions(cut, edges, shutters)
+        return cut[:, inside].sum(axis=1), np.asarray(nereids.region_live(cut, live, cells), dtype=float)
+
+    sample_sum, sample_live = pooled(pair.sample_counts, pair.sample_shutters)
+    open_sum, open_live = pooled(pair.open_counts, pair.open_shutters)
+    return Pooled(
+        time_edges_us=pair.time_edges_us,
+        open_counts=open_sum,
+        sample_counts=sample_sum,
+        charge_ratio=pair.charge_ratio,
+        pixels=float(len(cells)),
+        open_live=open_live,
+        sample_live=sample_live,
+    )
+
+
 def pool(
     sample: tuple[str, str],
     open_beam: tuple[str, str],
@@ -505,47 +568,11 @@ def pool(
         entries or holds a negative charge, no pixel is left, or the region
         cannot be found.
     """
-    sample_counts, edges, sample_shutters, sample_charge = _load(sample)
-    open_counts, open_edges, open_shutters, open_charge = _load(open_beam)
-    if sample_counts.shape != open_counts.shape or not np.array_equal(edges, open_edges):
-        raise ValueError("the sample and open-beam runs do not share time bins and pixels")
-    charge_ratio = sample_charge / open_charge
-    bad = np.asarray(nereids.detect_bad_pixels(sample_counts, open_beam=open_counts), dtype=bool)
-    found = None
-    if region is None:
-        found = foil_region(sample_counts, open_counts, charge_ratio, excluded=bad)
-        mask = found.pixels
-    else:
-        mask = np.asarray(region, dtype=bool)
-        if mask.shape != sample_counts.shape[1:]:
-            raise ValueError(f"region is {mask.shape} and the detector {sample_counts.shape[1:]}")
-        mask = mask & ~bad
-    rows, cols = np.nonzero(mask)
-    if len(rows) == 0:
-        raise ValueError("no pixel is left in the region")
-    box = (slice(rows.min(), rows.max() + 1), slice(cols.min(), cols.max() + 1))
-    inside = mask[box]
-    cells = [(int(r), int(c)) for r, c in zip(*np.nonzero(inside))]
-
-    def pooled(counts: NDArray[np.float64], shutters: Any) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        cut = np.ascontiguousarray(counts[(slice(None),) + box])
-        # A pixel outside the region gets no counts, so it cannot fail the live fractions.
-        cut[:, ~inside] = 0.0
-        live = nereids.live_fractions(cut, [float(v) for v in edges], shutters)
-        return cut[:, inside].sum(axis=1), np.asarray(nereids.region_live(cut, live, cells), dtype=float)
-
-    sample_sum, sample_live = pooled(sample_counts, sample_shutters)
-    open_sum, open_live = pooled(open_counts, open_shutters)
-    pair = Pooled(
-        time_edges_us=edges,
-        open_counts=open_sum,
-        sample_counts=sample_sum,
-        charge_ratio=charge_ratio,
-        pixels=float(len(cells)),
-        open_live=open_live,
-        sample_live=sample_live,
-    )
-    return pair, found
+    pair = _load_pair(sample, open_beam)
+    if region is not None:
+        return _pooled(pair, region), None
+    found = foil_region(pair.sample_counts, pair.open_counts, pair.charge_ratio, excluded=pair.bad)
+    return _pooled(pair, found.pixels), found
 
 
 def calibrate(
