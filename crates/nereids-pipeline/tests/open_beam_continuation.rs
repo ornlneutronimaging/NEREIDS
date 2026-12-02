@@ -23,9 +23,8 @@ fn smooth_beam(u_us: f64) -> f64 {
     6000.0 * (0.5 * x - 2.0 * x * x).exp()
 }
 
-#[test]
-#[ignore = "fails: the counts do not pin the spline's last coefficient, which sets the beam before the knots"]
-fn an_open_beam_fit_s_beam_before_its_knots_follows_the_true_beam() {
+// ln of the fitted beam over its value at the first knot, and the true beam's, `before_us` earlier.
+fn fitted_and_true(before_us: f64) -> (f64, f64, usize) {
     // Bins of 0.25 µs and a 4 µs ripple take the fit to 128 intervals.
     let edges: Vec<f64> = (0..=480).map(|i| 350.0 + 0.25 * f64::from(i)).collect();
     // The ripple rises from 380 to 400 µs, so the beam is smooth for 33 µs past the first knot.
@@ -106,16 +105,32 @@ fn an_open_beam_fit_s_beam_before_its_knots_follows_the_true_beam() {
     let fit = fit_open_beam(&edges, &counts, &calibration, None, None).expect("fit");
     assert!(fit.converged);
     let (first, _) = fit.beam.knot_span_us();
+    let u = first - before_us;
+    let fitted = (fit.beam.per_us(u) / fit.beam.per_us(first)).ln();
+    // The fitted beam is in the edges' clock time, the true one in flight time.
+    let expected = (rippled(u - T0_US) / rippled(first - T0_US)).ln();
+    (fitted, expected, fit.beam.intervals())
+}
+
+#[test]
+fn an_open_beam_fit_s_beam_ten_us_before_its_knots_follows_the_true_beam() {
+    let (fitted, expected, intervals) = fitted_and_true(10.0);
+    assert!(
+        (fitted - expected).abs() <= 3.0_f64.ln(),
+        "{fitted} for {expected}, at {intervals} intervals"
+    );
+}
+
+#[test]
+#[ignore = "20 µs before the knots the beam is the fitted slope carried 24 intervals"]
+fn an_open_beam_fit_s_beam_before_its_knots_follows_the_true_beam() {
     // The pulse's tail feeds the first bins from flight times this far before the knots.
     for before_us in [10.0, 20.0] {
-        let u = first - before_us;
-        let fitted = (fit.beam.per_us(u) / fit.beam.per_us(first)).ln();
-        let expected = (rippled(u) / rippled(first)).ln();
+        let (fitted, expected, intervals) = fitted_and_true(before_us);
         assert!(
             (fitted - expected).abs() <= 3.0_f64.ln(),
             "{before_us} µs before the knots: ln of the beam over its value at the first knot is \
-             {fitted} for {expected}, at {} intervals",
-            fit.beam.intervals()
+             {fitted} for {expected}, at {intervals} intervals"
         );
     }
 }

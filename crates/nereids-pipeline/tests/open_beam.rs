@@ -683,13 +683,18 @@ fn a_richer_beam_the_counts_or_the_grid_cannot_resolve_ends_the_ladder() {
         "{:?}",
         kept.ladder_end
     );
-    let past_the_point_cap: Vec<f64> = simulated(pulse, &dipped(352.0, 1.0))
-        .iter()
-        .map(|mu| mu.round())
-        .collect();
-    let capped = fit_open_beam(&edges(), &past_the_point_cap, &calibration(pulse)).expect("fit");
-    assert!(capped.beam.intervals() == 16 && capped.at_limit);
-    assert_eq!(capped.ladder_end, LadderEnd::PointCap { intervals: 32 });
+    // A dip 10 µs wide at 50 counts per µs, in a draw whose 32-interval beam is not fitted.
+    let (smooth, dip, unit) = (true_beam(50.0), dipped(407.0, 10.0), true_beam(1.0e6));
+    let sparse_dip = simulated(pulse, &|u| smooth(u) * dip(u) / unit(u));
+    let kept =
+        fit_open_beam(&edges(), &draw(&sparse_dip, 33, 1.0), &calibration(pulse)).expect("fit");
+    assert!(kept.beam.intervals() == 16 && kept.at_limit);
+    assert!(
+        matches!(&kept.ladder_end, LadderEnd::Unconverged { intervals: 32, rule }
+            if rule.starts_with("the fitter reached its step limit")),
+        "{:?}",
+        kept.ladder_end
+    );
 }
 
 #[test]

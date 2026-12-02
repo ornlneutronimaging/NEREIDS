@@ -290,6 +290,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   On the Ta reference pair with ENDF/B-VIII.1 such an end had a half deviance
   of 39,006; the fit ends at 28,638 with `R` at 0.22 and nothing on a bound.
   After twenty fits it is reported unconverged. `fit_map` does not repeat.
+- A beam of two spline intervals or more keeps, before its first knot, the
+  mean curvature of the one-interval beam it was refined from; its value and
+  slope at the first knot are its own. The curvature was read from the
+  spline's last coefficient, which no bin holds: neutrons arriving at the end
+  of the last interval are recorded after the last edge. With that coefficient
+  31 below its neighbours, a 128-interval fit of simulated counts put the beam
+  10 µs before the first edge at e⁻⁸ of the true one. `BeamSpline::basis` and `basis_slope` leave the
+  held curvature to `log_offset` and `log_offset_slope`, and
+  `held_curvature` returns it.
 - A fit that none of its trial steps lowers has converged when no fitted
   quantity, the others held, has 1e-6 of decrease left and those steps tested
   that: the last rejected one predicted to lower the objective beyond its

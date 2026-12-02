@@ -312,9 +312,9 @@ pub struct OpenBeamFit {
 ///
 /// Beam structure at or near the window's first edge is not supported: before
 /// the edge, where neutrons reach the bins only through the pulse's delay, the
-/// beam is the spline's continuation, which the counts cannot check.  Its error
-/// biases the fitted beam near that edge and, through the continuation's mean
-/// curvature, elsewhere; structure just before the edge can leave the first
+/// beam is the spline's continuation, which the counts cannot check.  A beam of
+/// two intervals or more keeps the one-interval beam's mean curvature there.
+/// Its error biases the fitted beam near that edge; structure just before the edge can leave the first
 /// bins unmatched, which shows as `at_limit` with an overdispersion far above
 /// the detector's.  Start the window where the beam is smooth.
 ///
@@ -483,7 +483,8 @@ pub(crate) fn open_beam_with_intervals(
         if !admits(intervals) {
             break LadderEnd::Admission;
         }
-        match fit_beam(&last.beam.refined()) {
+        // A richer beam bends before the first knot as the one-interval beam does.
+        match fit_beam(&last.beam.with_held_curvature().refined()) {
             Ok(candidate) if candidate.fit.converged => ladder.push(candidate),
             Ok(candidate) => break unconverged(&candidate),
             Err(PipelineError::FlightTimeGrid(FlightTimeGridError::TooManyPoints { .. })) => {
@@ -1037,6 +1038,7 @@ pub(crate) fn weights_of(basis: &[[(usize, f64); 5]], index: usize) -> Vec<f64> 
 pub(crate) struct OpenBeamModel {
     grid: Arc<FlightTimeGrid>,
     basis: Vec<[(usize, f64); 5]>,
+    offset: Vec<f64>,
     known: Vec<f64>,
     transmission: Option<Vec<f64>>,
 }
@@ -1044,6 +1046,11 @@ pub(crate) struct OpenBeamModel {
 impl OpenBeamModel {
     pub(crate) fn new(grid: &Arc<FlightTimeGrid>, beam: &BeamSpline, known: &[f64]) -> Self {
         let shift = grid.t0_us() - BEAM_ORIGIN_US;
+        let at = |read: &dyn Fn(f64) -> f64| -> Vec<f64> {
+            (grid.flight_times_us().iter())
+                .map(|&u| read(shift + u))
+                .collect()
+        };
         Self {
             grid: Arc::clone(grid),
             basis: grid
@@ -1051,6 +1058,7 @@ impl OpenBeamModel {
                 .iter()
                 .map(|&u| beam.basis(shift + u))
                 .collect(),
+            offset: at(&|u| beam.log_offset(u)),
             known: known.to_vec(),
             transmission: None,
         }
@@ -1073,7 +1081,8 @@ impl OpenBeamModel {
     pub(crate) fn beam(&self, coefficients: &[f64]) -> Vec<f64> {
         let beam = combined(&self.basis, coefficients)
             .into_iter()
-            .map(f64::exp);
+            .zip(&self.offset)
+            .map(|(carried, offset)| (carried + offset).exp());
         match &self.transmission {
             Some(transmission) => beam.zip(transmission).map(|(phi, t)| phi * t).collect(),
             None => beam.collect(),

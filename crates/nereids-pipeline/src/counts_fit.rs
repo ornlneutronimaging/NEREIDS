@@ -3405,6 +3405,8 @@ struct Clocks {
     of_region: Vec<usize>,
     basis: Vec<Vec<[(usize, f64); 5]>>,
     basis_slope: Vec<Vec<[(usize, f64); 5]>>,
+    offset: Vec<Vec<f64>>,
+    offset_slope: Vec<Vec<f64>>,
 }
 
 impl Clocks {
@@ -3497,26 +3499,35 @@ impl Clocks {
         splines: &[BeamSpline],
         beam_origin_us: f64,
     ) -> Self {
-        let (basis, basis_slope) = splines
-            .iter()
-            .zip(&of_region)
-            .map(|(spline, &group)| {
+        let abscissae: Vec<Vec<f64>> = (of_region.iter())
+            .map(|&group| {
                 let scale = &scales[group];
                 let (shift, stretch) = (
                     scale.t0_us - beam_origin_us,
                     scale.flight_path_m / grid.flight_path_m(),
                 );
-                let abscissae: Vec<f64> = grid
-                    .flight_times_us()
-                    .iter()
+                (grid.flight_times_us().iter())
                     .map(|u| shift + stretch * u)
-                    .collect();
-                let basis: Vec<_> = abscissae.iter().map(|&a| spline.basis(a)).collect();
-                let slope: Vec<_> = abscissae.iter().map(|&a| spline.basis_slope(a)).collect();
+                    .collect()
+            })
+            .collect();
+        let read = |at: &dyn Fn(&BeamSpline, f64) -> f64| -> Vec<Vec<f64>> {
+            (splines.iter().zip(&abscissae))
+                .map(|(spline, times)| times.iter().map(|&a| at(spline, a)).collect())
+                .collect()
+        };
+        let (basis, basis_slope) = splines
+            .iter()
+            .zip(&abscissae)
+            .map(|(spline, times)| {
+                let basis: Vec<_> = times.iter().map(|&a| spline.basis(a)).collect();
+                let slope: Vec<_> = times.iter().map(|&a| spline.basis_slope(a)).collect();
                 (basis, slope)
             })
             .unzip();
         Self {
+            offset: read(&|spline, a| spline.log_offset(a)),
+            offset_slope: read(&|spline, a| spline.log_offset_slope(a)),
             scales,
             of_region,
             basis,
@@ -3758,7 +3769,8 @@ impl RegionsModel {
             .transpose()?;
         let mut open: Vec<f64> = combined(&clocks.basis[region], &params[place.beam.clone()])
             .into_iter()
-            .map(f64::exp)
+            .zip(&clocks.offset[region])
+            .map(|(carried, offset)| (carried + offset).exp())
             .collect();
         if let Some(sigma) = &self.filter {
             let density = params[self.layout.filter];
@@ -4612,10 +4624,14 @@ impl RegionsModel {
                     let per_drift = params[at + 3] / span_us(&self.bins);
                     let mut blocks = Vec::with_capacity(2 * regions);
                     for r in (0..regions).filter(|&r| only.is_none_or(|region| region == r)) {
-                        let log_beam_slope = combined(
+                        let mut log_beam_slope = combined(
                             &clocks.basis_slope[r],
                             &params[layout.regions[r].beam.clone()],
                         );
+                        for (slope, held) in log_beam_slope.iter_mut().zip(&clocks.offset_slope[r])
+                        {
+                            *slope += held;
+                        }
                         for (row, beam, background) in [
                             (open_rows(r), &beams[r].open, layout.regions[r].pixels),
                             (
