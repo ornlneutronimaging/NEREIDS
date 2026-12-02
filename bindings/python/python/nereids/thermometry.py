@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import warnings
 from dataclasses import dataclass
@@ -56,6 +57,8 @@ class Pooled:
     """Live fraction of the region per bin in the open-beam run; None for 1."""
     sample_live: NDArray[np.float64] | None = None
     """Live fraction of the region per bin in the sample run; None for 1."""
+    chunks: tuple[str, str] | None = None
+    """Chunk loaded of the sample run and of the open-beam run; None for counts that came from no run folder."""
 
 
 @dataclass(frozen=True)
@@ -98,6 +101,12 @@ class FoilCalibration:
     """Stated areal density of each isotope in atoms/barn."""
     lattice: Any
     """The phonon spectrum of the foil."""
+    chunks: tuple[str, str] | None = None
+    """Chunk loaded of the sample run and of the open-beam run; None for pooled counts."""
+    predicted_open: NDArray[np.float64] | None = None
+    """Counts the fit expects in each fitted bin of the open-beam run, the last bins of the pair."""
+    predicted_sample: NDArray[np.float64] | None = None
+    """Counts the fit expects in each fitted bin of the sample run, the last bins of the pair."""
 
 
 @dataclass(frozen=True)
@@ -111,7 +120,7 @@ class Reading:
     temperature_k: float
     """The foil's temperature in K."""
     sigma_k: float
-    """The fit's standard deviation of the temperature in K; NaN where the fit gives none."""
+    """The fit's sd of the temperature in K, instrument and nuclear data taken as exact; NaN where it gives none."""
     on_bound: tuple[str, ...]
     """Fitted quantities that ended on a bound."""
     densities: tuple[float, ...]
@@ -130,6 +139,14 @@ class Reading:
     """Time bins fitted."""
     region: FoilRegion | None
     """The pixels pooled, when they were found from the runs."""
+    region_shift: tuple[float, float] | None = None
+    """Centre of the region less the calibration's, in (row, column) pixels; None unless both were found."""
+    chunks: tuple[str, str] | None = None
+    """Chunk loaded of the sample run and of the open-beam run; None for pooled counts."""
+    predicted_open: NDArray[np.float64] | None = None
+    """Counts the fit expects in each fitted bin of the open-beam run, the last bins of the pair."""
+    predicted_sample: NDArray[np.float64] | None = None
+    """Counts the fit expects in each fitted bin of the sample run, the last bins of the pair."""
 
 
 def _foil(material: str, thickness_mm: float, library: str) -> dict[str, Any]:
@@ -270,8 +287,8 @@ def calibrate_pooled(
     """Fit the instrument to the pooled counts of a reference foil of known temperature.
 
     The foil's temperature is held. t0 and the flight path are fitted first with
-    the pulse at its start; then they, four pulse numbers, the normalization and
-    each isotope's density under its prior are fitted.
+    the pulse at its start, since one fit can end with R on a bound; then they,
+    four pulse numbers, the normalization and each density.
 
     Parameters
     ----------
@@ -313,7 +330,7 @@ def calibrate_pooled(
         lattice=foil["lattice"],
     )
     measurement = _measurement(pair, window, solid)
-    # The lines are put in place before the pulse is freed: freed together from far off, R can end on its bound.
+    # Two fits: one fit from this start can end with R on its bound and beta0 without an sd.
     aligned = nereids.fit_counts(
         measurement,
         nereids.Calibration(
@@ -380,6 +397,9 @@ def calibrate_pooled(
         isotopes=foil["isotopes"],
         stated_densities=foil["stated"],
         lattice=foil["lattice"],
+        chunks=pair.chunks,
+        predicted_open=np.asarray(fitted.predicted_open, dtype=float),
+        predicted_sample=np.asarray(fitted.predicted_sample, dtype=float),
     )
 
 
@@ -387,7 +407,8 @@ def read_pooled(calibration: FoilCalibration, pair: Pooled, *, region: FoilRegio
     """Read a foil's temperature from pooled counts with the calibrated instrument held.
 
     The temperature, the normalization and each isotope's density under its
-    prior are fitted. The sd is the fit's: it holds no nuclear-data or model error.
+    prior are fitted. The sd is the fit's, with the instrument and the nuclear
+    data taken as exact: it is not the error of a real reading.
 
     Parameters
     ----------
@@ -457,10 +478,13 @@ def read_pooled(calibration: FoilCalibration, pair: Pooled, *, region: FoilRegio
         overdispersion=tuple(fitted.overdispersion),
         bins=window.stop - window.start,
         region=region,
+        chunks=pair.chunks,
+        predicted_open=np.asarray(fitted.predicted_open, dtype=float),
+        predicted_sample=np.asarray(fitted.predicted_sample, dtype=float),
     )
 
 
-def _load(run: tuple[str, str]) -> tuple[NDArray[np.float64], NDArray[np.float64], Any, float]:
+def _load(run: tuple[str, str]) -> tuple[NDArray[np.float64], NDArray[np.float64], Any, float, str]:
     folder, log = run
     record = nereids.read_run_log(str(log), "proton_charge")
     charge = np.asarray(record.values, dtype=float)
@@ -472,8 +496,10 @@ def _load(run: tuple[str, str]) -> tuple[NDArray[np.float64], NDArray[np.float64
     total = float(charge.sum())
     if not (pulses > 0 and total > 0):
         raise ValueError(f"{log} holds no proton charge")
+    # With no chunk named the loader reads the first, sorted as text.
+    chunk = nereids.fits_run_chunks(str(folder))[0]
     counts, edges, shutters = nereids.load_fits_run(str(folder), beam_pulses=pulses)
-    return counts, np.asarray(edges, dtype=float), shutters, total
+    return counts, np.asarray(edges, dtype=float), shutters, total, chunk
 
 
 @dataclass(frozen=True)
@@ -487,11 +513,12 @@ class _Pair:
     open_shutters: Any
     charge_ratio: float
     bad: NDArray[np.bool_]
+    chunks: tuple[str, str]
 
 
 def _load_pair(sample: tuple[str, str], open_beam: tuple[str, str]) -> _Pair:
-    sample_counts, edges, sample_shutters, sample_charge = _load(sample)
-    open_counts, open_edges, open_shutters, open_charge = _load(open_beam)
+    sample_counts, edges, sample_shutters, sample_charge, sample_chunk = _load(sample)
+    open_counts, open_edges, open_shutters, open_charge, open_chunk = _load(open_beam)
     if sample_counts.shape != open_counts.shape or not np.array_equal(edges, open_edges):
         raise ValueError("the sample and open-beam runs do not share time bins and pixels")
     return _Pair(
@@ -502,6 +529,7 @@ def _load_pair(sample: tuple[str, str], open_beam: tuple[str, str]) -> _Pair:
         open_shutters=open_shutters,
         charge_ratio=sample_charge / open_charge,
         bad=np.asarray(nereids.detect_bad_pixels(sample_counts, open_beam=open_counts), dtype=bool),
+        chunks=(sample_chunk, open_chunk),
     )
 
 
@@ -536,6 +564,7 @@ def _pooled(pair: _Pair, mask: NDArray[np.bool_]) -> Pooled:
         pixels=float(len(cells)),
         open_live=open_live,
         sample_live=sample_live,
+        chunks=pair.chunks,
     )
 
 
@@ -583,8 +612,13 @@ def calibrate(
     temperature_k: float,
     *,
     region: NDArray[np.bool_] | None = None,
+    flight_path_m: float = FLIGHT_PATH_M,
 ) -> FoilCalibration:
     """Calibrate the instrument on a raw reference pair of a foil of known temperature.
+
+    The resonance data are read from the ENDF cache or downloaded. A host the
+    data service refuses (HTTP 403) needs ``NEREIDS_ENDF_CACHE`` set to a
+    folder that holds the file.
 
     Parameters
     ----------
@@ -598,6 +632,9 @@ def calibrate(
         The foil's temperature in K.
     region : ndarray of bool, optional
         The pixels behind the foil alone. None finds them from the pair.
+    flight_path_m : float
+        Start of the fitted flight path in m; it also places the window. The
+        default is the VENUS nominal.
 
     Returns
     -------
@@ -610,7 +647,9 @@ def calibrate(
         If the runs cannot be pooled or :func:`calibrate_pooled` refuses.
     """
     pair, found = pool(sample, open_beam, region)
-    return calibrate_pooled(pair, material, thickness_mm, temperature_k, region=found)
+    return calibrate_pooled(
+        pair, material, thickness_mm, temperature_k, flight_path_m=flight_path_m, region=found
+    )
 
 
 def read_temperature(
@@ -621,6 +660,9 @@ def read_temperature(
     region: NDArray[np.bool_] | None = None,
 ) -> Reading:
     """Read the foil's temperature from a raw sample pair with the calibrated instrument.
+
+    The sd returned is the fit's, with the instrument and the nuclear data taken
+    as exact: it is not the error of a real reading.
 
     Parameters
     ----------
@@ -643,4 +685,11 @@ def read_temperature(
     """
     _require_usable(calibration)
     pair, found = pool(sample, open_beam, region)
-    return read_pooled(calibration, pair, region=found)
+    reading = read_pooled(calibration, pair, region=found)
+    if found is None or calibration.region is None:
+        return reading
+    shift = tuple(
+        float(np.mean(here) - np.mean(there))
+        for here, there in zip(np.nonzero(found.pixels), np.nonzero(calibration.region.pixels))
+    )
+    return dataclasses.replace(reading, region_shift=shift)

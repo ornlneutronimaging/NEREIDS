@@ -620,9 +620,10 @@ reading.temperature_k, reading.sigma_k
   true when that fit converged with nothing on a bound and an sd for every
   quantity; `read_temperature` refuses a calibration that is not usable.
 - `read_temperature` holds the instrument and fits the temperature, the
-  normalization and the densities. `sigma_k` is the fit's standard deviation:
-  it holds no error of the nuclear data, the instrument or the model. A fit
-  that converges without an sd for the temperature is refused.
+  normalization and the densities. `sigma_k` is the fit's standard deviation,
+  with the instrument and the nuclear data taken as exact: it is not the error
+  of a real reading. A fit that converges without an sd for the temperature is
+  refused.
 - Defaults, listed in `FoilCalibration.defaults`: JENDL-5; isotopes of natural
   abundance 0.1 % or more; each areal density from `foil_areal_density` under a
   prior of relative sd 0.058, an assumed 10 % thickness tolerance taken as
@@ -632,6 +633,15 @@ reading.temperature_k, reading.sigma_k
 - With `region=None` the pixels behind the foil alone are found from each pair
   and returned as `FoilRegion`; a pair that does not show a frame, a foil and
   open beam is refused. Pass a boolean (row, column) mask to choose the pixels.
+- A result names the chunk loaded of each run (`chunks`) and holds the counts
+  the fit expects in each fitted bin (`predicted_open`, `predicted_sample`). A
+  reading also gives its region's centre less the calibration's
+  (`region_shift`), in pixels.
+- `calibrate` starts the flight path at 25 m, the VENUS nominal, and places the
+  window with it; pass `flight_path_m` for another instrument.
+- The resonance data are read from the ENDF cache or downloaded. A host the
+  data service refuses (HTTP 403) needs `NEREIDS_ENDF_CACHE` set to a folder
+  that holds the file.
 - `calibrate_pooled` and `read_pooled` take the pooled counts of a region
   (`Pooled`) in place of runs.
 

@@ -62,7 +62,15 @@ def _fake_fit(converged=True, variances=(1e-12, 4.0, 1e-8), on_bound=(False, Fal
         on_bound=list(on_bound),
         normalization=0.98,
         deviance=390.0,
-        regions=[SimpleNamespace(densities=[7.1e-4], temperature_k=640.0, overdispersion=[1.0, 1.1])],
+        regions=[
+            SimpleNamespace(
+                densities=[7.1e-4],
+                temperature_k=640.0,
+                overdispersion=[1.0, 1.1],
+                predicted_open=[1000.5] * 392,
+                predicted_sample=[900.5] * 392,
+            )
+        ],
     )
 
 
@@ -170,7 +178,10 @@ class TestChargeLog:
 
         monkeypatch.setattr(nereids, "read_run_log", lambda path, pv: log)
         monkeypatch.setattr(nereids, "load_fits_run", load)
-        assert thermometry._load(("frames", "run.nxs.h5"))[3] == 5.0
+        monkeypatch.setattr(nereids, "fits_run_chunks", lambda folder: ["118", "119"])
+        loaded = thermometry._load(("frames", "run.nxs.h5"))
+        assert loaded[3] == 5.0
+        assert loaded[4] == "118"
         assert seen["pulses"] == 2.0
 
 
@@ -190,6 +201,7 @@ class TestPooling:
             open_shutters=shutter,
             charge_ratio=0.9,
             bad=bad,
+            chunks=("118", "7"),
         )
 
     def test_the_pooled_counts_and_live_fractions_are_those_of_the_region_s_pixels(self):
@@ -201,6 +213,7 @@ class TestPooling:
         kept = mask & ~pair.bad
         assert pooled.pixels == kept.sum() == 10
         assert pooled.charge_ratio == 0.9
+        assert pooled.chunks == ("118", "7")
         assert np.array_equal(pooled.sample_counts, pair.sample_counts[:, kept].sum(axis=1))
         assert np.array_equal(pooled.open_counts, pair.open_counts[:, kept].sum(axis=1))
         cells = [(int(r), int(c)) for r, c in zip(*np.nonzero(kept))]
@@ -233,9 +246,9 @@ class TestPooling:
     def test_runs_that_do_not_share_bins_and_pixels_are_refused(self, monkeypatch):
         edges = np.array([0.0, 1.0, 2.0])
         runs = {
-            "sample": (np.zeros((2, 3, 3)), edges, "shutters", 5.0),
-            "other edges": (np.zeros((2, 3, 3)), np.array([0.0, 1.0, 2.5]), "shutters", 4.0),
-            "other pixels": (np.zeros((2, 3, 4)), edges, "shutters", 4.0),
+            "sample": (np.zeros((2, 3, 3)), edges, "shutters", 5.0, "1"),
+            "other edges": (np.zeros((2, 3, 3)), np.array([0.0, 1.0, 2.5]), "shutters", 4.0, "1"),
+            "other pixels": (np.zeros((2, 3, 4)), edges, "shutters", 4.0, "1"),
         }
         monkeypatch.setattr(thermometry, "_load", lambda run: runs[run[0]])
         for other in ("other edges", "other pixels"):
@@ -258,7 +271,14 @@ class TestCalibration:
             r=0.2,
             fwhm_squared_us2=0.3,
             deviance=390.0,
-            regions=[SimpleNamespace(densities=[7.1e-4], overdispersion=[1.0, 1.1])],
+            regions=[
+                SimpleNamespace(
+                    densities=[7.1e-4],
+                    overdispersion=[1.0, 1.1],
+                    predicted_open=[1000.5] * 392,
+                    predicted_sample=[900.5] * 392,
+                )
+            ],
         )
 
     @pytest.fixture
@@ -313,6 +333,20 @@ class TestCalibration:
         )
         assert result.defaults["aligned_start"] == {"t0_us": 1.02, "flight_path_m": 24.93, "converged": True}
         assert result.defaults["isotopes_left_out"] == ("Ta-180",)
+        assert result.bins == len(result.predicted_open) == len(result.predicted_sample) == 392
+        assert result.chunks is None
+
+    def test_the_raw_call_passes_the_flight_path_and_keeps_the_chunks(self, fitted, foil, monkeypatch):
+        pair = _pair(first_us=60.0, chunks=("118", "7"))
+        monkeypatch.setattr(thermometry, "pool", lambda sample, open_beam, region: (pair, None))
+        fitted["fits"] = [self._fit(0.5, 12.4), self._fit(0.4, 12.5)]
+        result = thermometry.calibrate(("frames", "log"), ("frames", "log"), "Ta", 0.127, 300.0, flight_path_m=12.5)
+        first = next(call[2] for call in fitted["calls"] if call[0] == "Calibration")
+        assert first["flight_path_m"] == ("fitted", 12.5)
+        assert result.defaults["flight_path_start_m"] == 12.5
+        assert result.chunks == ("118", "7")
+        # The window is placed with the same flight path: 200 eV at 12.5 m is 63.9 us.
+        assert result.bins == 396
 
     def test_a_calibration_with_a_quantity_on_a_bound_is_not_usable(self, fitted, foil):
         on_bound = [False] * 8
@@ -358,6 +392,23 @@ class TestReading:
             ("known", 6.0),
             ("known", 7.0),
         ]
+
+    def test_a_reading_from_runs_names_its_region_s_shift_from_the_calibration_s(self, fitted, monkeypatch):
+        there = np.zeros((9, 9), dtype=bool)
+        there[2:5, 1:4] = True
+        here = np.zeros((9, 9), dtype=bool)
+        here[2:5, 3:8] = True
+        pair = _pair(chunks=("118", "7"))
+        monkeypatch.setattr(
+            thermometry, "pool", lambda sample, open_beam, region: (pair, SimpleNamespace(pixels=here))
+        )
+        calibration = _calibration(region=SimpleNamespace(pixels=there))
+        reading = thermometry.read_temperature(calibration, ("frames", "log"), ("frames", "log"))
+        assert reading.region_shift == (0.0, 3.0)
+        assert reading.chunks == ("118", "7")
+        assert len(reading.predicted_sample) == reading.bins
+        # A calibration from pooled counts has no region to measure from.
+        assert thermometry.read_temperature(_calibration(), ("frames", "log"), ("frames", "log")).region_shift is None
 
     def test_a_converged_fit_without_an_sd_for_the_temperature_is_refused(self, fitted):
         for fit in (
