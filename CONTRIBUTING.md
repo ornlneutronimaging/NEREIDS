@@ -41,13 +41,40 @@ pixi run build
 
 ### Running Tests
 
+PR CI runs Rust unit tests and small independent likelihood oracles. The
+Python and MCP adapter suites also run on each PR. Large Rust regression
+and statistical suites run on demand and before a release candidate or
+release. All numerical acceptance criteria remain in the tests.
+
 ```bash
-# Rust tests (excludes Python bindings crate)
+# Rust PR checks
+cargo test --workspace --exclude nereids-python --lib --bins
+cargo test -p nereids-fitting --test first_hit --test poisson_oracle
+cargo test -p nereids-pipeline --test first_hit
+
+# Full Rust regression suite (also required before a code commit)
 cargo test --workspace --exclude nereids-python
+
+# Slow scientific validation on a development machine or analysis server
+cargo test --workspace --exclude nereids-python --no-fail-fast -- --ignored --test-threads=1 --nocapture
 
 # Python tests (builds first, then runs pytest)
 pixi run test-python
+pixi run -e mcp test-mcp
 ```
+
+For hosted cross-platform validation, run **Scientific validation**
+(`nightly.yml`) on the candidate branch. It has no automatic schedule.
+Select `full` for ordinary and slow Rust tests, `regression` for ordinary
+tests, or `slow` for ignored tests. Select `coverage` separately when a
+coverage report is needed; instrumentation makes the regression suite much
+slower. The existing slow-test shards cover Linux, macOS and Windows.
+
+Before tagging a release candidate or release, run the full Rust suite
+(ordinary and ignored tests), Python and MCP tests on the exact candidate
+commit. Record the commit, platforms and results. A timeout or skipped test
+is incomplete validation. A release promoted from an accepted candidate
+can reuse its results only when the code commit is unchanged.
 
 ## Code Style
 

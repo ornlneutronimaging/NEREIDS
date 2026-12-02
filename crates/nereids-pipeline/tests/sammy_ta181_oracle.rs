@@ -852,7 +852,7 @@ fn references_match_the_venus_bins() {
 /// S2: the free-gas transmission and its slope per K folded over the bins with
 /// only the prompt Ikeda-Carpenter term (α = 2 per µs, R = 0), with a unit beam.
 #[test]
-#[ignore = "slow; runs nightly"]
+#[ignore = "slow; run scientific validation"]
 fn s2_ikeda_carpenter_transmission_matches_sammy_rpi() {
     let data = ta181();
     let bins = bins();
@@ -885,7 +885,7 @@ fn s2_ikeda_carpenter_transmission_matches_sammy_rpi() {
 /// 4.280412 eV resonance, folded with only the prompt Ikeda-Carpenter term
 /// (α = 2 per µs, R = 0), with a unit beam.
 #[test]
-#[ignore = "slow; runs nightly"]
+#[ignore = "slow; run scientific validation"]
 fn check1_the_4_28_ev_line_matches_sammy_rpi() {
     let data = ta181();
     let line = windows(&data)
@@ -1035,7 +1035,7 @@ fn check3_error_estimate_counts_the_reference_error() {
 /// without instrument and its slope per K at each bin centre, at 301.79 K and 1093 K,
 /// with NEREIDS's recoil `E/A`.
 #[test]
-#[ignore = "slow; runs nightly"]
+#[ignore = "slow; run scientific validation"]
 fn check3_lattice_matches_the_independent_reference() {
     let data = ta181();
     let all = windows(&data);
@@ -1138,7 +1138,7 @@ fn check3_lattice_matches_the_independent_reference() {
 /// S2b: the temperature, convergence and finite σ_T of a `fit_counts` fit to counts made
 /// from the SAMMY S2 transmission.
 #[test]
-#[ignore = "slow; runs nightly"]
+#[ignore = "slow; run scientific validation"]
 fn s2b_fit_counts_recovers_the_temperature_of_sammy_rpi_counts() {
     let data = ta181();
     let bins = bins();
@@ -1368,7 +1368,7 @@ fn fitted_pulse() -> Calibration {
 /// S3: pulse calibrations on counts from SAMMY's crystal-lattice transmission with the S2
 /// pulse: the lattice at 310 ± 30 K and 296 ± 2 K, the free gas at T_eff ± 2 K.
 #[test]
-#[ignore = "slow; runs nightly"]
+#[ignore = "slow; run scientific validation"]
 fn s3_a_lattice_foil_calibrates_on_sammy_crystal_lattice_counts() {
     let ta = ta181();
     // SAMMY's crystal-lattice model recoils by E/(A + 1).

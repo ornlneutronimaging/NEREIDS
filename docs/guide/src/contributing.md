@@ -57,16 +57,35 @@ All branches and PRs are pushed directly.
 
 ### Testing
 
+PR CI runs Rust unit tests and small independent count-likelihood oracles,
+plus the Python and MCP adapter suites. Full Rust regressions and slow
+statistical tests run on demand and before releases.
+
 ```bash
-# Rust tests
+# Rust PR checks
+cargo test --workspace --exclude nereids-python --lib --bins
+cargo test -p nereids-fitting --test first_hit --test poisson_oracle
+cargo test -p nereids-pipeline --test first_hit
+
+# Full Rust regression suite
 cargo test --workspace --exclude nereids-python
+
+# Slow scientific validation on a development machine or analysis server
+cargo test --workspace --exclude nereids-python --no-fail-fast -- --ignored --test-threads=1 --nocapture
 
 # Python tests (requires pixi)
 pixi run test-python
+pixi run -e mcp test-mcp
 
 # Build docs locally
 cd docs/guide && mdbook build && mdbook serve
 ```
+
+The **Scientific validation** workflow (`nightly.yml`) is manual. Its `full`
+option runs ordinary and slow Rust tests on Linux, macOS and Windows. Use
+`regression` or `slow` to run one group. The separate `coverage` option runs
+the instrumented regression suite. Coverage is not a scientific acceptance
+criterion.
 
 ## Documentation and Release Checklist
 
@@ -90,6 +109,12 @@ Before a release or a documentation-focused PR, verify:
   was run, and which require ENDF network access or external PLEIADES/Git LFS
   data.
 - Rust quickstart snippets have been checked against current public APIs.
+
+Before tagging a release candidate or release, also run all ordinary and
+ignored Rust tests, Python tests and MCP tests on the exact candidate
+commit. Record the commit, platforms and results. Timeouts and skipped
+tests are incomplete validation. A release promoted from an accepted
+candidate can reuse those results only when the code commit is unchanged.
 
 ## Project Structure
 
