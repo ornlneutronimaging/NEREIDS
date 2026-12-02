@@ -94,6 +94,8 @@ pub struct ProjectSnapshot {
     pub max_iter: u32,
     pub temperature_k: f64,
     pub fit_temperature: bool,
+    /// Material Debye temperature in K; None selects free-gas broadening.
+    pub debye_temperature_k: Option<f64>,
     /// Fit residual energy-scale calibration (TZERO `t₀` + flight-path
     /// `L_scale`).  `Option` for backwards compatibility — projects
     pub fit_energy_scale: Option<bool>,
@@ -302,6 +304,7 @@ impl Default for ProjectSnapshot {
             max_iter: 0,
             temperature_k: 0.0,
             fit_temperature: false,
+            debye_temperature_k: None,
             fit_energy_scale: None,
             fit_energy_range: None,
             resolution_enabled: false,
@@ -668,6 +671,9 @@ fn write_config(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError
     write_u32_attr(&solver, "max_iter", snap.max_iter)?;
     write_f64_attr(&solver, "temperature_k", snap.temperature_k)?;
     write_bool_attr(&solver, "fit_temperature", snap.fit_temperature)?;
+    if let Some(theta) = snap.debye_temperature_k {
+        write_f64_attr(&solver, "debye_temperature_k", theta)?;
+    }
     if let Some(fes) = snap.fit_energy_scale {
         write_bool_attr(&solver, "fit_energy_scale", fes)?;
     }
@@ -1421,6 +1427,7 @@ fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoEr
     snap.max_iter = read_u32_attr(&solver, "max_iter")?;
     snap.temperature_k = read_f64_attr(&solver, "temperature_k")?;
     snap.fit_temperature = read_bool_attr(&solver, "fit_temperature")?;
+    snap.debye_temperature_k = read_f64_attr(&solver, "debye_temperature_k").ok();
     snap.fit_energy_scale = read_bool_attr(&solver, "fit_energy_scale").ok();
     // SAMMY EMIN/EMAX-equivalent fit-energy-range bounds. Both
     // attributes must be present to populate the field; older project
@@ -2151,6 +2158,7 @@ mod tests {
             max_iter: 20,
             temperature_k: 300.0,
             fit_temperature: false,
+            debye_temperature_k: None,
             fit_energy_scale: None,
             fit_energy_range: None,
             resolution_enabled: false,

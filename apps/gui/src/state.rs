@@ -25,6 +25,10 @@ pub struct SessionCache {
     pub delay_us: f64,
     /// Temperature (K).
     pub temperature_k: f64,
+    #[serde(default)]
+    pub fit_temperature: bool,
+    #[serde(default)]
+    pub debye_temperature_k: Option<f64>,
     /// Proton charge sample.
     pub proton_charge_sample: f64,
     /// Proton charge open beam.
@@ -118,6 +122,8 @@ impl SessionCache {
             flight_path_m: state.beamline.flight_path_m,
             delay_us: state.beamline.delay_us,
             temperature_k: state.temperature_k,
+            fit_temperature: state.fit_temperature,
+            debye_temperature_k: state.debye_temperature_k,
             proton_charge_sample: state.proton_charge_sample,
             proton_charge_ob: state.proton_charge_ob,
             isotopes: state
@@ -170,6 +176,8 @@ impl SessionCache {
         state.beamline.flight_path_m = self.flight_path_m;
         state.beamline.delay_us = self.delay_us;
         state.temperature_k = self.temperature_k;
+        state.fit_temperature = self.fit_temperature;
+        state.debye_temperature_k = self.debye_temperature_k;
         state.proton_charge_sample = self.proton_charge_sample;
         state.proton_charge_ob = self.proton_charge_ob;
 
@@ -470,6 +478,9 @@ pub struct AppState {
 
     // -- Fitting --
     pub temperature_k: f64,
+    pub fit_temperature: bool,
+    /// Material Debye temperature in K; None selects free-gas broadening.
+    pub debye_temperature_k: Option<f64>,
     /// Restrict the fit to `[min_eV, max_eV]` (SAMMY EMIN/EMAX equivalent —
     /// INPut-file card set 2, manual Table VI A.1).
     /// `None` = full grid (default).  Both bounds must lie inside the
@@ -1091,6 +1102,8 @@ impl Default for AppState {
             endf_library: EndfLibrary::EndfB8_1,
 
             temperature_k: 296.0,
+            fit_temperature: true,
+            debye_temperature_k: None,
             fit_energy_range: None,
             uncertainty_is_estimated: false,
             kl_background_enabled: false,

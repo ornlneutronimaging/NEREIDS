@@ -1,0 +1,47 @@
+{
+  "isotope": {
+    "z": 73,
+    "a": 181
+  },
+  "za": 73181,
+  "awr": 179.3936,
+  "smooth": {
+    "total": null,
+    "elastic": null,
+    "capture": null,
+    "fission": null
+  },
+  "ranges": [
+    {
+      "energy_low": 0.00001,
+      "energy_high": 330.0,
+      "resolved": true,
+      "formalism": "MLBW",
+      "target_spin": 3.5,
+      "scattering_radius": 8.1271,
+      "naps": 0,
+      "ap_table": null,
+      "l_groups": [
+        {
+          "l": 0,
+          "awr": 179.394,
+          "apl": 0.0,
+          "qx": 0.0,
+          "lrx": 0,
+          "resonances": [
+            {
+              "energy": 4.28,
+              "j": 4.0,
+              "gn": 0.0039,
+              "gg": 0.053,
+              "gfa": 0.0,
+              "gfb": 0.0
+            }
+          ]
+        }
+      ],
+      "r_external": [],
+      "r_matrix_limited": null
+    }
+  ]
+}

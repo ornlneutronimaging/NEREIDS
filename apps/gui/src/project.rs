@@ -208,7 +208,8 @@ pub fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         solver_method: solver_method.into(),
         max_iter: 200,
         temperature_k: state.temperature_k,
-        fit_temperature: false,
+        fit_temperature: state.fit_temperature,
+        debye_temperature_k: state.debye_temperature_k,
         fit_energy_scale: Some(false),
         fit_energy_range: state.fit_energy_range,
         uncertainty_is_estimated: Some(state.uncertainty_is_estimated),
@@ -895,6 +896,8 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
 
     // 9. Restore solver-independent configuration
     state.temperature_k = snap.temperature_k;
+    state.fit_temperature = snap.fit_temperature;
+    state.debye_temperature_k = snap.debye_temperature_k;
     state.fit_energy_range = snap.fit_energy_range;
     state.uncertainty_is_estimated = snap.uncertainty_is_estimated.unwrap_or(false);
     state.baseline_enabled = snap.baseline_enabled.unwrap_or(false);

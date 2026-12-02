@@ -39,7 +39,7 @@ pub fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                 );
                 ui.end_row();
 
-                ui.label("Temperature (K):");
+                ui.label("Starting / fixed temperature (K):");
                 ui.add(
                     egui::DragValue::new(&mut state.temperature_k)
                         .range(1.0..=5000.0)

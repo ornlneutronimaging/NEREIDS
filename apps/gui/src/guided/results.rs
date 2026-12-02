@@ -28,8 +28,8 @@ pub fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.label("Pixels");
                 ui.label(format!("{:.0}", summary.pixels));
                 ui.end_row();
-                ui.label("Temperature (K)");
-                ui.label(format!("{:.3}", summary.temperature_k));
+                ui.label("Temperature");
+                ui.label(summary.temperature_text());
                 ui.end_row();
                 ui.label("Deviance");
                 ui.label(format!("{:.4}", summary.deviance));
@@ -80,11 +80,29 @@ pub fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
                 mean_of(sd)
             ));
         }
+        let model = if summary.thermodynamic_temperature {
+            "Thermodynamic"
+        } else {
+            "Effective free-gas"
+        };
+        let mode = if summary.fit_temperature {
+            "fitted"
+        } else {
+            "fixed"
+        };
         ui.label(format!(
-            "Temperature: mean {:.3} +/- {:.3} K",
+            "{model} temperature: mean {:.3} K ({mode})",
             mean_of(&summary.temperature_k),
-            mean_of(&summary.temperature_sd_k)
         ));
+        if summary.fit_temperature {
+            ui.label(format!(
+                "Mean patch temperature uncertainty: {:.3} K (1 SD)",
+                mean_of(&summary.temperature_sd_k)
+            ));
+        }
+    }
+    if shown {
+        ui.weak("Temperature uncertainty is conditional on the supplied calibration and material data, held exact.");
     }
     if !shown {
         ui.label(

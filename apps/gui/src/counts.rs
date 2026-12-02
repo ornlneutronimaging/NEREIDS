@@ -5,6 +5,7 @@ use std::sync::Arc;
 use ndarray::{Array2, Array3, Axis};
 use nereids_endf::resonance::ResonanceData;
 use nereids_endf::retrieval::EndfLibrary;
+use nereids_physics::lattice_doppler::PhononSpectrum;
 use nereids_pipeline::counts_fit::{
     self, Material, Measurement, NO_TIME_BACKGROUND, Region, Value,
 };
@@ -67,6 +68,8 @@ pub struct FitRequest {
     pub background_fitted: bool,
     pub isotopes: Vec<IsotopeInput>,
     pub temperature_k: f64,
+    pub fit_temperature: bool,
+    pub lattice: Option<PhononSpectrum>,
     pub library: EndfLibrary,
     pub t0_us: f64,
     pub flight_path_m: f64,
@@ -89,6 +92,10 @@ pub struct PixelFitSummary {
     pub labels: Vec<String>,
     pub densities: Vec<f64>,
     pub temperature_k: f64,
+    /// One standard deviation from the fit covariance, in K; None if fixed or unavailable.
+    pub temperature_sd_k: Option<f64>,
+    pub fit_temperature: bool,
+    pub thermodynamic_temperature: bool,
     pub deviance: f64,
     pub converged: bool,
     pub pixels: f64,
@@ -102,6 +109,8 @@ pub struct MapFitSummary {
     pub density_sd: Vec<Array2<f64>>,
     pub temperature_k: Array2<f64>,
     pub temperature_sd_k: Array2<f64>,
+    pub fit_temperature: bool,
+    pub thermodynamic_temperature: bool,
     pub identified: Array2<bool>,
     pub converged: bool,
     pub deviance: f64,
@@ -178,12 +187,16 @@ fn material(request: &FitRequest) -> Material {
             .iter()
             .map(|i| (i.data.clone(), Value::Fitted(i.density)))
             .collect(),
-        temperature_k: Value::Known(request.temperature_k),
+        temperature_k: if request.fit_temperature {
+            Value::Fitted(request.temperature_k)
+        } else {
+            Value::Known(request.temperature_k)
+        },
         library: request.library,
         excluded_ranges: Vec::new(),
         covariances: Vec::new(),
         thickness_variance: Value::Known(0.0),
-        lattice: None,
+        lattice: request.lattice.clone(),
     }
 }
 
@@ -278,6 +291,20 @@ pub fn run_pixel_fit(request: &FitRequest) -> Result<PixelFitSummary, String> {
         labels: labels(request),
         densities: region.densities.clone(),
         temperature_k: region.temperature_k.unwrap_or(request.temperature_k),
+        // CountsFit covariance starts with this region's fitted densities, then T.
+        // Every GUI isotope density is fitted; known temperatures have no row.
+        temperature_sd_k: if request.fit_temperature {
+            fit.covariance.as_ref().and_then(|cov| {
+                let sd = cov
+                    .get(request.isotopes.len(), request.isotopes.len())
+                    .sqrt();
+                sd.is_finite().then_some(sd)
+            })
+        } else {
+            None
+        },
+        fit_temperature: request.fit_temperature,
+        thermodynamic_temperature: request.lattice.is_some(),
         deviance: fit.deviance,
         converged: fit.converged,
         pixels,
@@ -328,9 +355,37 @@ pub fn run_map_fit(request: &FitRequest) -> Result<MapFitSummary, String> {
         density_sd: fit.density_sd.clone(),
         temperature_k: fit.temperature_k.clone(),
         temperature_sd_k: fit.temperature_sd_k.clone(),
+        fit_temperature: request.fit_temperature,
+        thermodynamic_temperature: request.lattice.is_some(),
         identified: fit.identified.clone(),
         converged: fit.converged,
         deviance: fit.deviance,
         binning: request.binning,
     })
 }
+
+impl PixelFitSummary {
+    pub fn temperature_text(&self) -> String {
+        let model = if self.thermodynamic_temperature {
+            "Thermodynamic"
+        } else {
+            "Effective free-gas"
+        };
+        if !self.fit_temperature {
+            format!("{model} temperature: {:.3} K (fixed)", self.temperature_k)
+        } else if let Some(sd) = self.temperature_sd_k {
+            format!(
+                "{model} temperature: {:.3} +/- {sd:.3} K (1 SD)",
+                self.temperature_k
+            )
+        } else {
+            format!(
+                "{model} temperature: {:.3} K (fitted; uncertainty unavailable)",
+                self.temperature_k
+            )
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

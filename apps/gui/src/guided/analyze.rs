@@ -400,13 +400,34 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
             egui::Grid::new("counts_fit_grid")
                 .num_columns(2)
                 .show(ui, |ui| {
-                    ui.label("Temperature (K)");
+                    ui.label("Temperature mode");
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut state.fit_temperature, true, "Fitted");
+                        ui.selectable_value(&mut state.fit_temperature, false, "Fixed");
+                    });
+                    ui.end_row();
+                    ui.label(if state.fit_temperature { "Starting temperature (K)" } else { "Fixed temperature (K)" });
                     ui.add(
                         egui::DragValue::new(&mut state.temperature_k)
                             .range(1.0..=5000.0)
                             .speed(1.0),
                     );
                     ui.end_row();
+                    ui.label("Material broadening");
+                    let mut lattice = state.debye_temperature_k.is_some();
+                    if ui.checkbox(&mut lattice, "Debye lattice").changed() {
+                        state.debye_temperature_k = lattice.then_some(0.0);
+                    }
+                    ui.end_row();
+                    if let Some(theta) = &mut state.debye_temperature_k {
+                        ui.label("Material Debye temperature (K)");
+                        ui.add(egui::DragValue::new(theta).range(0.0..=10000.0).speed(1.0))
+                            .on_hover_text("Enter the material's positive Debye temperature. This value is held exact.");
+                        ui.end_row();
+                    } else {
+                        ui.label("Free-gas temperature is an effective temperature.");
+                        ui.end_row();
+                    }
                     ui.label("Map patch (px)");
                     ui.add(egui::DragValue::new(&mut state.map_binning).range(1..=64usize));
                     ui.end_row();
@@ -493,8 +514,10 @@ fn fit_buttons(ui: &mut egui::Ui, state: &mut AppState) {
             .collect::<Vec<_>>()
             .join(", ");
         ui.label(format!(
-            "Pixel/ROI fit: {densities}; T = {:.3} K; deviance {:.4}; converged {}",
-            summary.temperature_k, summary.deviance, summary.converged
+            "Pixel/ROI fit: {densities}; {}; deviance {:.4}; converged {}",
+            summary.temperature_text(),
+            summary.deviance,
+            summary.converged
         ));
     }
     if let Some(summary) = &state.map_fit {
@@ -633,6 +656,12 @@ fn build_request(state: &AppState) -> Result<FitRequest, String> {
         background_fitted: state.kl_background_enabled,
         isotopes,
         temperature_k: state.temperature_k,
+        fit_temperature: state.fit_temperature,
+        lattice: state
+            .debye_temperature_k
+            .map(|theta| nereids_physics::lattice_doppler::PhononSpectrum::debye(theta, 256))
+            .transpose()
+            .map_err(|e| e.to_string())?,
         library: state.endf_library,
         t0_us: state.beamline.delay_us,
         flight_path_m: state.beamline.flight_path_m,
