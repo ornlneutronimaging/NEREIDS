@@ -79,7 +79,8 @@ PRs do not build wheels or run macOS/Windows jobs. Release tags and manual
 dispatch can run **Release platform checks**, **Wheel policy**, and **Publish**.
 The platform checks compile and lint the target-specific code without running
 a second copy of the test suite. There are no scheduled GitHub test runs.
-All jobs have a timeout and cancel older runs on the same branch.
+All jobs have a timeout. Obsolete runs of the same PR or branch cancel.
+Tag publication runs serialize so a dispatch cannot interrupt a release.
 
 Before a release, run the complete command on the exact candidate commit.
 Record its test count, skipped cases, platform, and result. A timeout or skipped
