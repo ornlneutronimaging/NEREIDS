@@ -626,19 +626,42 @@ reading.temperature_k, reading.sigma_k
 - `calibrate` holds the reference foil's temperature. It fits t0 and the flight
   path with the pulse at its start, then t0, the flight path, alpha0, beta0, R,
   h squared, the normalization and each isotope's areal density. `usable` is
-  true when that fit converged with nothing on a bound and an sd for every
-  quantity; `read_temperature` refuses a calibration that is not usable.
+  true when the calibration returned converged with nothing on a bound and an
+  sd for every quantity, and, under the zero-gap rule below, a flight path was
+  found; `read_temperature` refuses a calibration that is not usable.
+- By default (`flight_path_rule="zero_gap"`) `calibrate` then holds the flight
+  path where the reference, read as a sample with `read_temperature`'s fit,
+  reads its own temperature within `GAP_TOLERANCE` (0.1) of that reading's sd,
+  and refits t0 and the pulse there. The search starts at the fitted flight
+  path, steps until a trial is within tolerance or the gap changes sign, closes
+  that bracket by regula falsi,
+  and stays within `LENGTH_REACH` (0.4 %) of the start in at most `MAX_TRIALS`
+  (10) trials. With no such flight path the calibration is not converged and
+  `unconverged` says why. `gap_trials` lists every flight path tried with the
+  reference's gap and sd there, and `reference` is the reading kept. The flight
+  path's sd is (σ_ref² + σ_TC²)^½ over the size of the gap's slope in the flight path, with
+  σ_ref that reading's sd and σ_TC the reference temperature's sd: by default
+  the sd, n − 1 weighted, of the time-weighted means of the reference run's four
+  foil thermocouple logs (`FOIL_THERMOCOUPLES`), or `temperature_sd_k`. `reference`
+  carries the fit's sd alone.
+  `flight_path_rule="fitted"` keeps the fitted flight path.
 - `read_temperature` holds the instrument and fits the temperature, the
-  normalization and the densities. `sigma_k` is the fit's standard deviation,
-  with the instrument and the nuclear data taken as exact: it is not the error
-  of a real reading. A fit that converges without an sd for the temperature is
-  refused.
+  normalization and the densities. `sigma_fit_k` is the fit's standard
+  deviation, with the instrument and the nuclear data taken as exact. Under the
+  zero-gap rule the run is read again with the trial calibration at the nearest
+  other flight path (`nearby`); the size of the slope between the two readings
+  times the flight path's sd is `sigma_flight_path_k`, and `sigma_k` adds the two in
+  quadrature. Nuclear-data and model errors are not in it. A fit that converges
+  without an sd for the temperature is refused.
 - Defaults, listed in `FoilCalibration.defaults`: JENDL-5; isotopes of natural
   abundance 0.1 % or more; each areal density from `foil_areal_density` under a
   prior of relative sd 0.058, an assumed 10 % thickness tolerance taken as
   uniform; the Debye phonon spectrum of `debye_temperature`; neutron energies
-  below 200 eV; no background. An element without a tabulated density or Debye
-  temperature is refused.
+  below 200 eV for the calibration and below 44 eV for a reading, where the
+  Doppler sensitivity sits (on the April Ta foil, fits that take in the lines
+  above about 95 eV read the temperature far low and the density high); no
+  background. An element without a tabulated density or Debye temperature is
+  refused.
 - With `region=None` the pixels behind the foil alone are found from each pair
   and returned as `FoilRegion`; a pair that does not show a frame, a foil and
   open beam is refused. Pass a boolean (row, column) mask to choose the pixels.

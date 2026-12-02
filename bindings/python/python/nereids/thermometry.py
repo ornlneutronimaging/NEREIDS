@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,6 +20,24 @@ from ._region import FoilRegion, foil_region
 LIBRARY = "jendl5"
 # Highest neutron energy fitted, in eV.
 UPPER_ENERGY_EV = 200.0
+# Highest neutron energy read, in eV: Doppler sensitivity sits below it; above ~95 eV the April Ta foil reads T far low.
+READ_UPPER_ENERGY_EV = 44.0
+# DASlogs PVs of the foil thermocouples of the VENUS furnace, in degrees C.
+FOIL_THERMOCOUPLES = tuple(f"BL10:CS:GenIO2:E1262:TC{i}User" for i in range(4))
+# Rules for the calibrated flight path: held where the reference reads its temperature, or fitted.
+FLIGHT_PATH_RULES = ("zero_gap", "fitted")
+# Largest reference gap accepted, in sd of the reference's reading.
+GAP_TOLERANCE = 0.1
+# First step of the flight-path search, relative to the freely fitted flight path.
+LENGTH_PROBE = 2e-4
+# Largest secant step of the search, relative.
+LENGTH_STEP = 1.6e-3
+# Farthest the search goes from the freely fitted flight path, relative.
+LENGTH_REACH = 4e-3
+# Narrowest bracket of the search, relative.
+LENGTH_RESOLUTION = 1e-7
+# Most trial calibrations of the search.
+MAX_TRIALS = 10
 # Start of the fitted flight path in m, the VENUS nominal of NEREIDS.
 FLIGHT_PATH_M = 25.0
 # Starts of the fitted alpha0 and beta0 in 1/(us eV^0.5), of R, and of h squared in us squared.
@@ -66,13 +85,13 @@ class FoilCalibration:
     """The instrument fitted on a reference foil of known temperature, and the foil's material."""
 
     converged: bool
-    """Whether the fit converged."""
+    """Whether the fit converged and, under the zero-gap rule, a flight path was found."""
     unconverged: str | None
-    """The rule that ended a fit that did not converge."""
+    """The rule that ended a fit that did not converge, or why no flight path was found."""
     usable: bool
     """Whether the fit converged with nothing on a bound and an sd for every fitted quantity."""
     values: dict[str, float]
-    """Fitted t0_us, flight_path_m, alpha0, beta0, r, fwhm_squared_us2 and normalization."""
+    """Calibrated t0_us, flight_path_m, alpha0, beta0, r, fwhm_squared_us2 and normalization."""
     sd: dict[str, float | None]
     """Standard deviation of each fitted quantity; None where the fit gives none."""
     on_bound: tuple[str, ...]
@@ -107,6 +126,16 @@ class FoilCalibration:
     """Counts the fit expects in each fitted bin of the open-beam run, the last bins of the pair."""
     predicted_sample: NDArray[np.float64] | None = None
     """Counts the fit expects in each fitted bin of the sample run, the last bins of the pair."""
+    gap_k: float | None = None
+    """The reference's reading less its temperature at the calibrated flight path; None unless zero-gap."""
+    gap_trials: tuple[tuple[float, float, float], ...] = ()
+    """Each flight path tried in m, the reference's gap there in K and that reading's sd in K."""
+    reference: Reading | None = None
+    """The reference read with the calibrated instrument, its sd the fit's alone; None unless zero-gap."""
+    temperature_sd_k: float = 0.0
+    """The sd of the reference temperature in K, from the spread of its thermocouples."""
+    nearby: FoilCalibration | None = None
+    """The trial calibration at the flight path nearest the chosen one; None unless zero-gap."""
 
 
 @dataclass(frozen=True)
@@ -120,7 +149,7 @@ class Reading:
     temperature_k: float
     """The foil's temperature in K."""
     sigma_k: float
-    """The fit's sd of the temperature in K, instrument and nuclear data taken as exact; NaN where it gives none."""
+    """The sd of the temperature in K: the fit's and the flight path's in quadrature; NaN where the fit gives none."""
     on_bound: tuple[str, ...]
     """Fitted quantities that ended on a bound."""
     densities: tuple[float, ...]
@@ -147,6 +176,12 @@ class Reading:
     """Counts the fit expects in each fitted bin of the open-beam run, the last bins of the pair."""
     predicted_sample: NDArray[np.float64] | None = None
     """Counts the fit expects in each fitted bin of the sample run, the last bins of the pair."""
+    sigma_fit_k: float = math.nan
+    """The fit's sd of the temperature in K, instrument and nuclear data taken as exact."""
+    sigma_flight_path_k: float | None = None
+    """The temperature's sd in K from the calibrated flight path's sd; None unless zero-gap."""
+    slope_k_per_m: float | None = None
+    """Change of this reading with the calibrated flight path, in K per m; None unless zero-gap."""
 
 
 def _foil(material: str, thickness_mm: float, library: str) -> dict[str, Any]:
@@ -249,27 +284,180 @@ def _pulls(densities: tuple[float, ...], stated: tuple[float, ...], density_sd: 
     return tuple((fitted - value) / (density_sd * value) for fitted, value in zip(densities, stated))
 
 
-def _warn_pulled(what: str, names: tuple[str, ...], pulls: tuple[float, ...]) -> tuple[str, ...]:
-    pulled = tuple(name for name, pull in zip(names, pulls) if abs(pull) > PULL_WARNING)
+def _pulled(names: tuple[str, ...], pulls: tuple[float, ...]) -> tuple[str, ...]:
+    return tuple(name for name, pull in zip(names, pulls) if abs(pull) > PULL_WARNING)
+
+
+def _warn_pulled(what: str, names: tuple[str, ...], pulls: tuple[float, ...], stacklevel: int = 3) -> tuple[str, ...]:
+    pulled = _pulled(names, pulls)
     for name, pull in zip(names, pulls):
         if abs(pull) > PULL_WARNING:
             warnings.warn(
                 f"{what}: the fitted density of {name} is {pull:+.2f} prior sd from its stated value",
                 UserWarning,
-                stacklevel=3,
+                stacklevel=stacklevel,
             )
     return pulled
+
+
+def _unusable(calibration: FoilCalibration) -> str:
+    missing = [name for name, sd in calibration.sd.items() if sd is None]
+    return (
+        (f" it did not converge ({calibration.unconverged});" if not calibration.converged else "")
+        + (f" on a bound: {', '.join(calibration.on_bound)};" if calibration.on_bound else "")
+        + (f" no sd: {', '.join(missing)}" if missing else "")
+    )
 
 
 def _require_usable(calibration: FoilCalibration) -> None:
     if calibration.usable:
         return
-    missing = [name for name, sd in calibration.sd.items() if sd is None]
-    raise ValueError(
-        "the calibration does not fix the instrument:"
-        + (f" it did not converge ({calibration.unconverged});" if not calibration.converged else "")
-        + (f" on a bound: {', '.join(calibration.on_bound)};" if calibration.on_bound else "")
-        + (f" no sd: {', '.join(missing)}" if missing else "")
+    raise ValueError("the calibration does not fix the instrument:" + _unusable(calibration))
+
+
+def _zero_gap(
+    gap_of: Callable[[float], tuple[float, float] | str], start_m: float
+) -> tuple[list[tuple[float, float, float]], int | None, str | None]:
+    """Search the flight path at which the reference's reading equals its temperature.
+
+    `gap_of(L)` gives the gap and its sd in K, or why it cannot read. Every trial
+    lies within `LENGTH_REACH` of `start_m`; at most `MAX_TRIALS` are made.
+
+    Returns
+    -------
+    tuple
+        Each trial (L in m, gap in K, sd in K), the index of the one within
+        tolerance or None, and why none is.
+    """
+    trials: list[tuple[float, float, float]] = []
+    low, high = start_m * (1 - LENGTH_REACH), start_m * (1 + LENGTH_REACH)
+
+    def run(length: float) -> str | None:
+        result = gap_of(length)
+        if isinstance(result, str):
+            trials.append((length, math.nan, math.nan))
+            return f"the trial at {length:.6f} m: {result}"
+        trials.append((length, float(result[0]), float(result[1])))
+        return None
+
+    def within(index: int) -> bool:
+        _, gap, sd = trials[index]
+        return abs(gap) <= GAP_TOLERANCE * sd
+
+    def bracket() -> tuple[int, int] | None:
+        ordered = sorted(range(len(trials)), key=lambda i: trials[i][0])
+        pairs = [(i, j) for i, j in zip(ordered, ordered[1:]) if trials[i][1] * trials[j][1] <= 0]
+        return min(pairs, key=lambda p: abs(trials[p[0]][0] + trials[p[1]][0] - 2 * start_m), default=None)
+
+    for length in (start_m, start_m * (1 + LENGTH_PROBE)):
+        reason = run(length)
+        if reason is not None:
+            return trials, None, reason
+    if within(0):
+        return trials, 0, None
+    if within(1):
+        return trials, 1, None
+    a, b = 0, 1
+    pair = bracket()
+    while pair is None and len(trials) < MAX_TRIALS:
+        untried = [end for end in (low, high) if all(t[0] != end for t in trials)]
+        if not untried:
+            break
+        (la, ga, _), (lb, gb, _) = trials[a], trials[b]
+        slope = (gb - ga) / (lb - la)
+        length = None
+        if math.isfinite(slope) and slope != 0:
+            step = max(-LENGTH_STEP * start_m, min(LENGTH_STEP * start_m, -gb / slope))
+            length = min(high, max(low, lb + step))
+        if length is None or any(t[0] == length for t in trials):
+            length = untried[0]
+        reason = run(length)
+        if reason is not None:
+            return trials, None, reason
+        if within(len(trials) - 1):
+            return trials, len(trials) - 1, None
+        a, b = b, len(trials) - 1
+        pair = bracket()
+    if pair is None:
+        values = [gap for _, gap, _ in trials]
+        if max(values) == min(values):
+            return trials, None, f"the gap did not change across {len(trials)} trials ({values[0]:+.2f} K)"
+        lengths = [length for length, _, _ in trials]
+        both = low in lengths and high in lengths
+        return trials, None, (
+            f"the gap kept its sign in {len(trials)} trials from {min(lengths):.6f} to {max(lengths):.6f} m"
+            + (", both ends of the reach" if both else "")
+            + f" (gaps {min(values):+.2f} to {max(values):+.2f} K)"
+        )
+    # Illinois: the end kept twice running has its gap halved.
+    lo, hi = pair
+    weight = {lo: trials[lo][1], hi: trials[hi][1]}
+    kept = None
+    while len(trials) < MAX_TRIALS:
+        (llo, _, _), (lhi, _, _) = trials[lo], trials[hi]
+        if lhi - llo <= LENGTH_RESOLUTION * start_m:
+            return trials, None, f"the gap changes sign between {llo:.6f} and {lhi:.6f} m without nearing 0"
+        glo, ghi = weight[lo], weight[hi]
+        length = (llo * ghi - lhi * glo) / (ghi - glo)
+        reason = run(length)
+        if reason is not None:
+            return trials, None, reason
+        new = len(trials) - 1
+        if within(new):
+            return trials, new, None
+        if trials[new][1] * trials[lo][1] > 0:
+            lo, weight[new] = new, trials[new][1]
+            if kept == hi:
+                weight[hi] /= 2
+            kept = hi
+        else:
+            hi, weight[new] = new, trials[new][1]
+            if kept == lo:
+                weight[lo] /= 2
+            kept = lo
+    return trials, None, f"no trial came within {GAP_TOLERANCE:g} sd of the temperature in {MAX_TRIALS} trials"
+
+
+def _calibration(
+    fit: Any, foil: dict[str, Any], temperature_k: float, density_sd: float, bins: int, warn: bool, **kept: Any
+) -> FoilCalibration:
+    """The calibration that `fit` gives, its flight path fitted or known; `warn` warns of pulled densities."""
+    fitted = fit.regions[0]
+    densities = tuple(float(n) for n in fitted.densities)
+    values = {
+        "normalization": float(fit.normalization),
+        "t0_us": float(fit.t0_us),
+        "flight_path_m": float(fit.flight_path_m),
+        "alpha0": float(fit.alpha[0]),
+        "beta0": float(fit.beta[0]),
+        "r": float(fit.r),
+        "fwhm_squared_us2": float(fit.fwhm_squared_us2),
+    }
+    quantities = [name for name in values if name != "flight_path_m" or kept["defaults"]["fitted_flight_path"]]
+    names = [f"density[{name}]" for name in foil["names"]] + quantities
+    sd, on_bound = _read_fit(fit, names)
+    pulls = _pulls(densities, foil["stated"], density_sd)
+    converged = bool(fit.converged)
+    return FoilCalibration(
+        converged=converged,
+        unconverged=fit.unconverged,
+        usable=converged and not on_bound and all(v is not None for v in sd.values()),
+        values=values,
+        sd=sd,
+        on_bound=on_bound,
+        densities=densities,
+        density_pulls=pulls,
+        pulled=_warn_pulled("calibration", foil["names"], pulls, 4) if warn else _pulled(foil["names"], pulls),
+        temperature_k=float(temperature_k),
+        deviance=float(fit.deviance),
+        overdispersion=tuple(fitted.overdispersion),
+        bins=bins,
+        isotopes=foil["isotopes"],
+        stated_densities=foil["stated"],
+        lattice=foil["lattice"],
+        predicted_open=np.asarray(fitted.predicted_open, dtype=float),
+        predicted_sample=np.asarray(fitted.predicted_sample, dtype=float),
+        **kept,
     )
 
 
@@ -281,14 +469,17 @@ def calibrate_pooled(
     *,
     flight_path_m: float = FLIGHT_PATH_M,
     upper_energy_ev: float = UPPER_ENERGY_EV,
+    read_upper_energy_ev: float = READ_UPPER_ENERGY_EV,
     density_sd: float = DENSITY_SD,
+    flight_path_rule: str = "zero_gap",
+    temperature_sd_k: float = 0.0,
     region: FoilRegion | None = None,
 ) -> FoilCalibration:
     """Fit the instrument to the pooled counts of a reference foil of known temperature.
 
-    The foil's temperature is held. t0 and the flight path are fitted first with
-    the pulse at its start, since one fit can end with R on a bound; then they,
-    four pulse numbers, the normalization and each density.
+    A free fit with the temperature held gives t0, the flight path and the pulse.
+    The zero-gap rule then holds the flight path where the reference, read as a
+    sample, reads its temperature, and refits t0 and the pulse.
 
     Parameters
     ----------
@@ -304,24 +495,45 @@ def calibrate_pooled(
         Start of the fitted flight path in m.
     upper_energy_ev : float
         Highest neutron energy fitted, in eV.
+    read_upper_energy_ev : float
+        Highest neutron energy read for a temperature, in eV; above 0 and at
+        most `upper_energy_ev`.
     density_sd : float
         Relative sd of the prior on each isotope's areal density.
+    flight_path_rule : str
+        ``"zero_gap"`` holds the flight path where the reference reads its
+        temperature, within ``GAP_TOLERANCE`` sd; ``"fitted"`` keeps the free fit.
+    temperature_sd_k : float
+        The sd of the reference temperature in K. With the reference reading's
+        sd, over the gap's slope in the flight path, it gives the flight path's sd.
     region : FoilRegion, optional
         The pixels pooled, kept with the result.
 
     Returns
     -------
     FoilCalibration
-        The fit, usable or not.
+        The calibration, usable or not; under the zero-gap rule it is not
+        converged when no flight path within ``LENGTH_REACH`` gives that reading.
 
     Raises
     ------
     ValueError
-        If the element has no tabulated density or phonon spectrum, the window
-        holds too few bins, or the fit refuses its input.
+        If the rule or the reading energy is invalid, the element has no
+        tabulated density or phonon spectrum, a window holds too few bins, or
+        the free fit refuses its input.
     """
+    if flight_path_rule not in FLIGHT_PATH_RULES:
+        raise ValueError(f"flight_path_rule must be one of {FLIGHT_PATH_RULES}, got {flight_path_rule!r}")
+    if not (math.isfinite(temperature_sd_k) and temperature_sd_k >= 0):
+        raise ValueError(f"the reference temperature's sd must be finite and 0 or more, got {temperature_sd_k}")
+    if not (math.isfinite(read_upper_energy_ev) and 0 < read_upper_energy_ev <= upper_energy_ev):
+        raise ValueError(
+            f"the reading energy must be above 0 and at most the fitted {upper_energy_ev:g} eV, got {read_upper_energy_ev}"
+        )
     foil = _foil(material, thickness_mm, LIBRARY)
     window = _window(pair, upper_energy_ev, flight_path_m)
+    if flight_path_rule == "zero_gap":
+        _window(pair, read_upper_energy_ev, flight_path_m)
     value = nereids.Value
     solid = nereids.Material(
         isotopes=[(data, value.measured(n, density_sd * n)) for data, n in zip(foil["isotopes"], foil["stated"])],
@@ -344,71 +556,128 @@ def calibrate_pooled(
         flight_path_m=value.fitted(float(aligned.flight_path_m)),
         pulse=_pulse(tuple(value.fitted(start) for start in PULSE_START)),
     )
-    fit = nereids.fit_counts(measurement, instrument)
-    fitted = fit.regions[0]
-    densities = tuple(float(n) for n in fitted.densities)
-    values = {
-        "normalization": float(fit.normalization),
-        "t0_us": float(fit.t0_us),
-        "flight_path_m": float(fit.flight_path_m),
-        "alpha0": float(fit.alpha[0]),
-        "beta0": float(fit.beta[0]),
-        "r": float(fit.r),
-        "fwhm_squared_us2": float(fit.fwhm_squared_us2),
-    }
-    names = [f"density[{name}]" for name in foil["names"]] + list(values)
-    sd, on_bound = _read_fit(fit, names)
-    pulls = _pulls(densities, foil["stated"], density_sd)
-    converged = bool(fit.converged)
-    return FoilCalibration(
-        converged=converged,
-        unconverged=fit.unconverged,
-        usable=converged and not on_bound and all(v is not None for v in sd.values()),
-        values=values,
-        sd=sd,
-        on_bound=on_bound,
-        densities=densities,
-        density_pulls=pulls,
-        pulled=_warn_pulled("calibration", foil["names"], pulls),
-        temperature_k=float(temperature_k),
-        deviance=float(fit.deviance),
-        overdispersion=tuple(fitted.overdispersion),
-        bins=window.stop - window.start,
-        region=region,
-        defaults={
-            "library": LIBRARY,
-            "isotopes": foil["names"],
-            "isotopes_left_out": foil["left_out"],
-            "debye_temperature_k": foil["debye_k"],
-            "debye_points": DEBYE_POINTS,
-            "density_sd": density_sd,
-            "upper_energy_ev": upper_energy_ev,
-            "flight_path_start_m": flight_path_m,
-            "pulse_start": PULSE_START,
-            "aligned_start": {
-                "t0_us": float(aligned.t0_us),
-                "flight_path_m": float(aligned.flight_path_m),
-                "converged": bool(aligned.converged),
-            },
-            "pulse_span_ev": PULSE_SPAN_EV,
-            "background": "known 0",
-            "law": "Poisson with live fractions",
+    defaults = {
+        "library": LIBRARY,
+        "isotopes": foil["names"],
+        "isotopes_left_out": foil["left_out"],
+        "debye_temperature_k": foil["debye_k"],
+        "debye_points": DEBYE_POINTS,
+        "density_sd": density_sd,
+        "upper_energy_ev": upper_energy_ev,
+        "read_upper_energy_ev": read_upper_energy_ev,
+        "flight_path_start_m": flight_path_m,
+        "flight_path_rule": flight_path_rule,
+        "fitted_flight_path": True,
+        "pulse_start": PULSE_START,
+        "aligned_start": {
+            "t0_us": float(aligned.t0_us),
+            "flight_path_m": float(aligned.flight_path_m),
+            "converged": bool(aligned.converged),
         },
-        isotopes=foil["isotopes"],
-        stated_densities=foil["stated"],
-        lattice=foil["lattice"],
-        chunks=pair.chunks,
-        predicted_open=np.asarray(fitted.predicted_open, dtype=float),
-        predicted_sample=np.asarray(fitted.predicted_sample, dtype=float),
+        "pulse_span_ev": PULSE_SPAN_EV,
+        "background": "known 0",
+        "law": "Poisson with live fractions",
+    }
+    kept = {"region": region, "chunks": pair.chunks, "temperature_sd_k": float(temperature_sd_k)}
+    bins = window.stop - window.start
+    fitted_rule = flight_path_rule == "fitted"
+    free = _calibration(
+        nereids.fit_counts(measurement, instrument),
+        foil,
+        temperature_k,
+        density_sd,
+        bins,
+        fitted_rule,
+        defaults=defaults,
+        **kept,
+    )
+    if fitted_rule:
+        return free
+    search = {
+        "gap_tolerance_sd": GAP_TOLERANCE,
+        "length_probe": LENGTH_PROBE,
+        "length_step": LENGTH_STEP,
+        "length_reach": LENGTH_REACH,
+        "max_trials": MAX_TRIALS,
+    }
+    if not free.usable:
+        _warn_pulled("calibration", foil["names"], free.density_pulls)
+        return dataclasses.replace(
+            free,
+            converged=False,
+            unconverged="the free fit does not fix the instrument:" + _unusable(free),
+            defaults={**defaults, **search},
+        )
+    held_defaults = {
+        **defaults,
+        **search,
+        "fitted_flight_path": False,
+        "free_fit": {name: free.values[name] for name in _INSTRUMENT},
+    }
+    found: dict[float, tuple[FoilCalibration, Reading]] = {}
+
+    def gap_of(length: float) -> tuple[float, float] | str:
+        # Every trial starts from the free fit, so each places the beam's knots alike.
+        trial_instrument = nereids.Calibration(
+            t0_us=value.fitted(free.values["t0_us"]),
+            flight_path_m=value.known(float(length)),
+            pulse=_pulse(tuple(value.fitted(free.values[name]) for name in _INSTRUMENT[2:])),
+        )
+        # The free fit has fitted every bin of both windows, so a ValueError here is the fit's, not the data's.
+        try:
+            held_fit = nereids.fit_counts(measurement, trial_instrument)
+        except ValueError as error:
+            return f"the calibration failed: {error}"
+        trial = _calibration(held_fit, foil, temperature_k, density_sd, bins, False, defaults=held_defaults, **kept)
+        if not trial.usable:
+            return "the calibration does not fix the instrument:" + _unusable(trial)
+        try:
+            reading = _read(trial, pair, None, False)
+        except ValueError as error:
+            return f"the reference reading failed: {error}"
+        if not reading.converged or reading.on_bound:
+            return f"the reference reading did not converge off its bounds ({reading.unconverged or reading.on_bound})"
+        found[length] = (trial, reading)
+        return reading.temperature_k - float(temperature_k), reading.sigma_k
+
+    trials, chosen, reason = _zero_gap(gap_of, free.values["flight_path_m"])
+    if chosen is None:
+        _warn_pulled("calibration", foil["names"], free.density_pulls)
+        return dataclasses.replace(
+            free,
+            converged=False,
+            usable=False,
+            unconverged=f"the flight-path search ended without a zero gap: {reason}",
+            defaults={**defaults, **search},
+            gap_trials=tuple(trials),
+        )
+    length, gap, sigma = trials[chosen]
+    trial, reading = found[length]
+    other = min((t for i, t in enumerate(trials) if i != chosen and math.isfinite(t[1])), key=lambda t: abs(t[0] - length))
+    slope = (other[1] - gap) / (other[0] - length)
+    sd = {
+        **trial.sd,
+        "flight_path_m": math.hypot(sigma, temperature_sd_k) / abs(slope) if slope != 0 else None,
+    }
+    _warn_pulled("calibration", foil["names"], trial.density_pulls)
+    _warn_pulled("reference reading", foil["names"], reading.density_pulls)
+    return dataclasses.replace(
+        trial,
+        sd=sd,
+        usable=trial.usable and sd["flight_path_m"] is not None,
+        gap_k=gap,
+        gap_trials=tuple(trials),
+        reference=reading,
+        nearby=found[other[0]][0],
     )
 
 
 def read_pooled(calibration: FoilCalibration, pair: Pooled, *, region: FoilRegion | None = None) -> Reading:
     """Read a foil's temperature from pooled counts with the calibrated instrument held.
 
-    The temperature, the normalization and each isotope's density under its
-    prior are fitted. The sd is the fit's, with the instrument and the nuclear
-    data taken as exact: it is not the error of a real reading.
+    The temperature, the normalization and each isotope's density are fitted
+    below the calibration's reading energy. Under the zero-gap rule a second read
+    at the nearby trial's flight path gives the flight path's share of the sd.
 
     Parameters
     ----------
@@ -427,13 +696,39 @@ def read_pooled(calibration: FoilCalibration, pair: Pooled, *, region: FoilRegio
     Raises
     ------
     ValueError
-        If the calibration is not usable, the window holds too few bins, the
-        fit refuses its input, or it converges without an sd for the temperature.
+        If the calibration is not usable, the window holds too few bins, a
+        fit refuses its input, or one converges without an sd for the temperature.
     """
+    reading = _read(calibration, pair, region, True)
+    nearby, sd_m = calibration.nearby, calibration.sd.get("flight_path_m")
+    if nearby is None or sd_m is None or not reading.converged:
+        return reading
+    try:
+        other = _read(nearby, pair, None, False)
+    except ValueError as error:
+        raise ValueError(f"the reading at the nearby flight path failed: {error}") from error
+    if not other.converged:
+        raise ValueError(f"the reading at the nearby flight path did not converge ({other.unconverged})")
+    slope = (other.temperature_k - reading.temperature_k) / (
+        nearby.values["flight_path_m"] - calibration.values["flight_path_m"]
+    )
+    from_length = abs(slope) * sd_m
+    return dataclasses.replace(
+        reading,
+        sigma_k=math.hypot(reading.sigma_fit_k, from_length),
+        sigma_flight_path_k=from_length,
+        slope_k_per_m=slope,
+    )
+
+
+def _read(calibration: FoilCalibration, pair: Pooled, region: FoilRegion | None, warn: bool) -> Reading:
+    """`read_pooled`'s reading; `warn` warns of pulled densities."""
     _require_usable(calibration)
     settings = calibration.defaults
     density_sd = settings["density_sd"]
-    window = _window(pair, settings["upper_energy_ev"], settings["flight_path_start_m"])
+    window = _window(
+        pair, settings.get("read_upper_energy_ev", settings["upper_energy_ev"]), settings["flight_path_start_m"]
+    )
     value = nereids.Value
     solid = nereids.Material(
         isotopes=[
@@ -469,10 +764,11 @@ def read_pooled(calibration: FoilCalibration, pair: Pooled, *, region: FoilRegio
         unconverged=fit.unconverged,
         temperature_k=temperature,
         sigma_k=float("nan") if sigma is None else sigma,
+        sigma_fit_k=float("nan") if sigma is None else sigma,
         on_bound=on_bound,
         densities=densities,
         density_pulls=pulls,
-        pulled=_warn_pulled("reading", settings["isotopes"], pulls),
+        pulled=_warn_pulled("reading", settings["isotopes"], pulls, 4) if warn else _pulled(settings["isotopes"], pulls),
         normalization=float(fit.normalization),
         deviance=float(fit.deviance),
         overdispersion=tuple(fitted.overdispersion),
@@ -500,6 +796,28 @@ def _load(run: tuple[str, str]) -> tuple[NDArray[np.float64], NDArray[np.float64
     chunk = nereids.fits_run_chunks(str(folder))[0]
     counts, edges, shutters = nereids.load_fits_run(str(folder), beam_pulses=pulses)
     return counts, np.asarray(edges, dtype=float), shutters, total, chunk
+
+
+def _thermocouple_sd(log: str) -> float:
+    """The sd, n - 1 weighted, of the foil thermocouples' time-weighted means over a run, in K."""
+    means = []
+    for pv in FOIL_THERMOCOUPLES:
+        try:
+            record = nereids.read_run_log(str(log), pv)
+        except (OSError, KeyError, ValueError) as error:
+            raise ValueError(f"{log} has no foil thermocouple log {pv}; pass temperature_sd_k") from error
+        times, values = np.asarray(record.times, dtype=float), np.asarray(record.values, dtype=float)
+        duration = float(record.duration_s)
+        if record.n_dropped_corrupt or len(values) == 0 or not np.all(np.isfinite(values)) or not np.all(np.isfinite(times)):
+            raise ValueError(f"the log {pv} of {log} is empty or corrupt")
+        if not (math.isfinite(duration) and duration > 0) or np.any(np.diff(times) < 0):
+            raise ValueError(f"the log {pv} of {log} is out of order or its run has no duration")
+        # Each value holds from its time to the next; only the part inside the run, 0 to its duration, counts.
+        spans = np.clip(np.append(times[1:], duration), 0.0, duration) - np.clip(times, 0.0, duration)
+        if not np.sum(spans) > 0:
+            raise ValueError(f"the log {pv} of {log} records nothing during the run")
+        means.append(float(np.sum(values * spans) / np.sum(spans)))
+    return float(np.std(means, ddof=1))
 
 
 @dataclass(frozen=True)
@@ -613,6 +931,8 @@ def calibrate(
     *,
     region: NDArray[np.bool_] | None = None,
     flight_path_m: float = FLIGHT_PATH_M,
+    flight_path_rule: str = "zero_gap",
+    temperature_sd_k: float | None = None,
 ) -> FoilCalibration:
     """Calibrate the instrument on a raw reference pair of a foil of known temperature.
 
@@ -635,6 +955,13 @@ def calibrate(
     flight_path_m : float
         Start of the fitted flight path in m; it also places the window. The
         default is the VENUS nominal.
+    flight_path_rule : str
+        ``"zero_gap"`` holds the flight path where the reference reads its
+        temperature; ``"fitted"`` keeps the free fit.
+    temperature_sd_k : float, optional
+        The sd of the reference temperature in K. None takes, under the zero-gap
+        rule, the sd, n - 1 weighted, of the time-weighted means over the run of
+        the reference run's foil thermocouple logs, `FOIL_THERMOCOUPLES`.
 
     Returns
     -------
@@ -644,11 +971,21 @@ def calibrate(
     Raises
     ------
     ValueError
-        If the runs cannot be pooled or :func:`calibrate_pooled` refuses.
+        If the runs cannot be pooled, a foil thermocouple log is missing while
+        `temperature_sd_k` is None, or :func:`calibrate_pooled` refuses.
     """
+    if temperature_sd_k is None:
+        temperature_sd_k = _thermocouple_sd(sample[1]) if flight_path_rule == "zero_gap" else 0.0
     pair, found = pool(sample, open_beam, region)
     return calibrate_pooled(
-        pair, material, thickness_mm, temperature_k, flight_path_m=flight_path_m, region=found
+        pair,
+        material,
+        thickness_mm,
+        temperature_k,
+        flight_path_m=flight_path_m,
+        flight_path_rule=flight_path_rule,
+        temperature_sd_k=temperature_sd_k,
+        region=found,
     )
 
 
@@ -661,8 +998,8 @@ def read_temperature(
 ) -> Reading:
     """Read the foil's temperature from a raw sample pair with the calibrated instrument.
 
-    The sd returned is the fit's, with the instrument and the nuclear data taken
-    as exact: it is not the error of a real reading.
+    The sd returned adds the fit's and, under the zero-gap rule, the calibrated
+    flight path's; nuclear-data and model errors are not in it.
 
     Parameters
     ----------

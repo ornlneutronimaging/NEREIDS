@@ -1,8 +1,8 @@
 """Closure of the thermometry workflow on counts drawn from its own count model.
 
-A reference foil at 300 K calibrates the instrument; three foils at known
-temperatures are then read. Runs only with ``NEREIDS_VALIDATION=1``; ``-s``
-shows the readings. ``NEREIDS_CLOSURE_BIN_US`` sets the time-bin width.
+A 300 K reference calibrates the instrument at its zero gap; three foils of known
+temperature are read, from Poisson counts and from expected counts rounded. Runs only with
+``NEREIDS_VALIDATION=1``; ``-s`` shows the readings; ``NEREIDS_CLOSURE_BIN_US`` sets the bin width.
 """
 
 import os
@@ -37,8 +37,8 @@ def _edges():
     return SPAN_US[0] + BIN_US * np.arange(bins + 1)
 
 
-def _draw(rng, temperature_k, density_ratio, normalization):
-    """Poisson counts of one pair from the count model at the true instrument."""
+def _draw(rng, temperature_k, density_ratio, normalization, exponent=0.5):
+    """Counts of one pair from the count model at the true instrument; Poisson draws, or rounded expectations for no `rng`."""
     foil = thermometry._foil(MATERIAL, THICKNESS_MM, thermometry.LIBRARY)
     known = nereids.Value.known
     edges = _edges()
@@ -71,6 +71,7 @@ def _draw(rng, temperature_k, density_ratio, normalization):
         r=known(TRUTH["r"]),
         fwhm_squared_us2=known(TRUTH["fwhm_squared_us2"]),
         energy_span_ev=thermometry.PULSE_SPAN_EV,
+        exponents=(known(exponent), known(exponent)),
     )
     calibration = nereids.Calibration(
         t0_us=known(TRUTH["t0_us"]), flight_path_m=known(TRUTH["flight_path_m"]), pulse=pulse
@@ -80,22 +81,26 @@ def _draw(rng, temperature_k, density_ratio, normalization):
     expected = nereids.expected_counts(measurement, calibration, [beam])
     return thermometry.Pooled(
         time_edges_us=edges,
-        open_counts=rng.poisson(np.asarray(expected.open[0])).astype(float),
-        sample_counts=rng.poisson(np.asarray(expected.sample[0])).astype(float),
+        open_counts=_counts(rng, expected.open[0]),
+        sample_counts=_counts(rng, expected.sample[0]),
         charge_ratio=1.0,
         pixels=PIXELS,
     )
 
 
-@pytest.fixture(scope="module")
-def rng():
-    return np.random.default_rng(SEED)
+def _counts(rng, expected):
+    expected = np.asarray(expected, dtype=float)
+    return np.round(expected) if rng is None else rng.poisson(expected).astype(float)
 
 
-@pytest.fixture(scope="module")
-def calibration(rng):
-    result = thermometry.calibrate_pooled(_draw(rng, REFERENCE_K, 1.02, 0.97), MATERIAL, THICKNESS_MM, REFERENCE_K)
-    print(f"calibration: converged {result.converged}, on bound {result.on_bound}, bins {result.bins}")
+def _calibrate(rng, exponent=0.5):
+    result = thermometry.calibrate_pooled(
+        _draw(rng, REFERENCE_K, 1.02, 0.97, exponent), MATERIAL, THICKNESS_MM, REFERENCE_K
+    )
+    print(f"calibration ({'Poisson' if rng is not None else 'rounded expected'} counts): converged {result.converged}, "
+          f"on bound {result.on_bound}, bins {result.bins}, unconverged {result.unconverged}")
+    for length, gap, sd in result.gap_trials:
+        print(f"  L {length:.6f} m: reference reads {gap:+.3f} ± {sd:.3f} K from {REFERENCE_K} K")
     for name, truth in TRUTH.items():
         print(f"  {name}: {result.values[name]:.6g} ± {result.sd[name]}, truth {truth}")
     print(
@@ -105,8 +110,46 @@ def calibration(rng):
     return result
 
 
+def _zero_gap(calibration):
+    assert calibration.defaults["flight_path_rule"] == "zero_gap"
+    assert len(calibration.gap_trials) >= 2
+    assert calibration.reference.converged and not calibration.reference.on_bound
+    assert abs(calibration.gap_k) <= thermometry.GAP_TOLERANCE * calibration.reference.sigma_k
+
+
+@pytest.fixture(scope="module")
+def rng():
+    return np.random.default_rng(SEED)
+
+
+@pytest.fixture(scope="module")
+def calibration(rng):
+    return _calibrate(rng)
+
+
+@pytest.fixture(scope="module")
+def exact():
+    return _calibrate(None)
+
+
+@pytest.fixture(scope="module")
+def displaced():
+    """Rounded expected counts, the flight-path search started 30 mm above the true flight path."""
+    search = thermometry._zero_gap
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(thermometry, "_zero_gap", lambda gap_of, start_m: search(gap_of, TRUTH["flight_path_m"] + 0.030))
+        return _calibrate(None)
+
+
+@pytest.fixture(scope="module")
+def misspecified():
+    """Rounded expected counts drawn with pulse exponents 0.4, read by a model that holds them at 0.5."""
+    return _calibrate(None, exponent=0.4)
+
+
 def test_the_calibration_recovers_the_instrument(calibration):
     assert calibration.usable
+    _zero_gap(calibration)
     for name, truth in TRUTH.items():
         assert abs(calibration.values[name] - truth) <= 4.0 * calibration.sd[name], name
         assert calibration.sd[name] <= 0.02 * abs(truth), name
@@ -131,3 +174,48 @@ def test_each_temperature_is_read_back(calibration, rng, name):
     assert abs(residual) <= 3.0 * reading.sigma_k
     assert reading.densities[0] == pytest.approx(density_ratio * calibration.stated_densities[0], rel=0.01)
     assert not reading.pulled
+
+
+def test_on_rounded_expected_counts_the_zero_gap_is_the_true_instrument(exact):
+    assert exact.usable
+    _zero_gap(exact)
+    for name, truth in TRUTH.items():
+        assert abs(exact.values[name] - truth) <= exact.sd[name], name
+        assert exact.sd[name] <= 0.02 * abs(truth), name
+    assert exact.sd["normalization"] <= 0.02
+    assert exact.values["normalization"] == pytest.approx(0.97, abs=exact.sd["normalization"])
+
+
+@pytest.mark.parametrize("name", list(SAMPLES))
+def test_on_rounded_expected_counts_each_temperature_is_read_back(exact, name):
+    temperature_k, density_ratio, normalization = SAMPLES[name]
+    reading = thermometry.read_pooled(exact, _draw(None, temperature_k, density_ratio, normalization))
+    residual = reading.temperature_k - temperature_k
+    print(f"{name} (rounded expected counts): {reading.temperature_k:.3f} ± {reading.sigma_k:.3f} K, residual {residual:+.3f} K")
+    assert reading.converged and not reading.on_bound
+    assert 0 < reading.sigma_k < 10.0
+    assert abs(residual) <= reading.sigma_k
+
+
+def test_a_search_started_30_mm_off_moves_past_its_probe_and_recovers_the_true_flight_path(displaced):
+    assert displaced.usable
+    _zero_gap(displaced)
+    start = displaced.gap_trials[0][0]
+    assert start == pytest.approx(TRUTH["flight_path_m"] + 0.030)
+    first_gap, first_sd = displaced.gap_trials[0][1:]
+    assert abs(first_gap) > thermometry.GAP_TOLERANCE * first_sd, "the displaced start already reads the reference"
+    chosen = [trial[0] for trial in displaced.gap_trials].index(displaced.values["flight_path_m"])
+    assert chosen >= 2, "the search kept the start or its probe"
+    for name, truth in TRUTH.items():
+        assert abs(displaced.values[name] - truth) <= displaced.sd[name], name
+
+
+def test_with_a_misspecified_pulse_the_zero_gap_lands_nearer_the_true_flight_path_than_the_free_fit(misspecified):
+    assert misspecified.usable
+    _zero_gap(misspecified)
+    truth = TRUTH["flight_path_m"]
+    free = misspecified.defaults["free_fit"]["flight_path_m"]
+    held = misspecified.values["flight_path_m"]
+    print(f"misspecified pulse: free L {free:.6f}, zero-gap L {held:.6f} +- {misspecified.sd['flight_path_m']:.6f}, truth {truth}")
+    assert abs(free - truth) > misspecified.sd["flight_path_m"], "the misspecification does not move the free flight path"
+    assert abs(held - truth) < abs(free - truth)

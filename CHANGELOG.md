@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `nereids.thermometry.calibrate` holds the flight path by default where the
+  reference foil, read as a sample, reads its own temperature, and refits t0
+  and the pulse there (`flight_path_rule="zero_gap"`). A reading fits neutron
+  energies below 44 eV; the calibration still fits below 200 eV.
+  `flight_path_rule="fitted"` keeps the fitted flight path. The flight path's sd
+  takes in the spread of the reference run's foil thermocouples, and each
+  reading's `sigma_k` takes in the flight path's sd through the reading's own
+  slope in the flight path.
 - `Calibration.from_pulse_calibration_file(path, held=True)` reads a calibration
   with t0, the flight path and every pulse number known, for holding the
   instrument on a sample run.

@@ -44,6 +44,7 @@ def _calibration(**changes):
             "isotopes": ("Ta-181",),
             "density_sd": 0.05,
             "upper_energy_ev": 200.0,
+            "read_upper_energy_ev": 200.0,
             "flight_path_start_m": 25.0,
         },
         "isotopes": ("resonances",),
@@ -91,6 +92,8 @@ def fitted(monkeypatch):
 
     def fit_counts(measurement, calibration):
         state["calls"].append(("fit_counts", (measurement, calibration), {}))
+        if state.get("respond"):
+            return state["respond"](measurement, calibration)
         return state["fits"].pop(0) if state.get("fits") else state["fit"]
 
     fake = SimpleNamespace(
@@ -295,7 +298,7 @@ class TestCalibration:
 
     def test_the_lines_are_placed_with_the_pulse_held_before_everything_is_fitted(self, fitted, foil):
         fitted["fits"] = [self._fit(1.02, 24.93), self._fit(0.99, 24.98)]
-        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 300.0)
+        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 300.0, flight_path_rule="fitted")
         fits = [call for call in fitted["calls"] if call[0] == "fit_counts"]
         assert len(fits) == 2
         assert fits[0][1][0] is fits[1][1][0]
@@ -332,6 +335,8 @@ class TestCalibration:
             }
         )
         assert result.defaults["aligned_start"] == {"t0_us": 1.02, "flight_path_m": 24.93, "converged": True}
+        assert result.defaults["flight_path_rule"] == "fitted"
+        assert (result.gap_k, result.gap_trials, result.reference) == (None, (), None)
         assert result.defaults["isotopes_left_out"] == ("Ta-180",)
         assert result.bins == len(result.predicted_open) == len(result.predicted_sample) == 392
         assert result.chunks is None
@@ -340,7 +345,16 @@ class TestCalibration:
         pair = _pair(first_us=60.0, chunks=("118", "7"))
         monkeypatch.setattr(thermometry, "pool", lambda sample, open_beam, region: (pair, None))
         fitted["fits"] = [self._fit(0.5, 12.4), self._fit(0.4, 12.5)]
-        result = thermometry.calibrate(("frames", "log"), ("frames", "log"), "Ta", 0.127, 300.0, flight_path_m=12.5)
+        result = thermometry.calibrate(
+            ("frames", "log"),
+            ("frames", "log"),
+            "Ta",
+            0.127,
+            300.0,
+            flight_path_m=12.5,
+            flight_path_rule="fitted",
+            temperature_sd_k=0.0,
+        )
         first = next(call[2] for call in fitted["calls"] if call[0] == "Calibration")
         assert first["flight_path_m"] == ("fitted", 12.5)
         assert result.defaults["flight_path_start_m"] == 12.5
@@ -348,16 +362,379 @@ class TestCalibration:
         # The window is placed with the same flight path: 200 eV at 12.5 m is 63.9 us.
         assert result.bins == 396
 
+    def test_only_the_zero_gap_rule_needs_bins_below_the_reading_energy(self, fitted, foil):
+        short = _pair(bins=200)
+        with pytest.raises(ValueError, match="below 44 eV"):
+            thermometry.calibrate_pooled(short, "Ta", 0.127, 300.0)
+        fitted["fits"] = [self._fit(1.02, 24.93), self._fit(0.99, 24.98)]
+        assert thermometry.calibrate_pooled(short, "Ta", 0.127, 300.0, flight_path_rule="fitted").usable
+
     def test_a_calibration_with_a_quantity_on_a_bound_is_not_usable(self, fitted, foil):
         on_bound = [False] * 8
         on_bound[6] = True
         fitted["fits"] = [self._fit(1.02, 24.93), self._fit(0.99, 24.98, on_bound)]
-        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 300.0)
+        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 300.0, flight_path_rule="fitted")
         assert result.converged and not result.usable
         assert result.on_bound == ("r",)
 
 
+class TestZeroGap:
+    """The flight path at which the reference foil, read with T free, reads its own temperature."""
+
+    START = 24.98
+    SD = 2.8
+
+    def _search(self, gap, start=START):
+        calls = []
+
+        def gap_of(length):
+            calls.append(length)
+            result = gap(length)
+            return result if isinstance(result, str) else (result, self.SD)
+
+        trials, chosen, reason = thermometry._zero_gap(gap_of, start)
+        assert [trial[0] for trial in trials] == calls
+        reach = thermometry.LENGTH_REACH * start
+        assert all(abs(length - start) <= reach * (1 + 1e-12) for length in calls)
+        assert len(calls) <= thermometry.MAX_TRIALS
+        return calls, trials, chosen, reason
+
+    def _found(self, trials, chosen, reason):
+        assert reason is None and chosen is not None
+        length, gap, sd = trials[chosen]
+        assert sd == self.SD
+        assert abs(gap) <= thermometry.GAP_TOLERANCE * sd
+        return length
+
+    def test_a_gap_linear_in_the_flight_path_is_brought_within_its_tolerance(self):
+        root = 25.01016
+        calls, trials, chosen, reason = self._search(lambda length: 1000.0 * (length - root))
+        length = self._found(trials, chosen, reason)
+        assert abs(length - root) <= thermometry.GAP_TOLERANCE * self.SD / 1000.0
+        assert calls[:2] == [self.START, pytest.approx(self.START * (1 + thermometry.LENGTH_PROBE))]
+        assert len(calls) == 3
+
+    def test_a_gap_that_flattens_is_bracketed_and_closed(self):
+        root = 25.01016
+
+        def gap(length):
+            return 26.0 * math.tanh((length - root) / 0.03)
+
+        calls, trials, chosen, reason = self._search(gap)
+        length = self._found(trials, chosen, reason)
+        assert abs(gap(length)) <= thermometry.GAP_TOLERANCE * self.SD
+        assert min(trial[1] for trial in trials) < 0 < max(trial[1] for trial in trials) or len(calls) <= 3
+
+    def test_a_gap_that_falls_with_the_flight_path_is_found_below_the_start(self):
+        calls, trials, chosen, reason = self._search(lambda length: -1000.0 * (length - 24.95))
+        assert abs(self._found(trials, chosen, reason) - 24.95) <= thermometry.GAP_TOLERANCE * self.SD / 1000.0
+
+    def test_a_start_within_the_tolerance_is_kept_after_one_probe_gives_the_slope(self):
+        calls, trials, chosen, reason = self._search(lambda length: 1000.0 * (length - 24.98005))
+        assert self._found(trials, chosen, reason) == self.START
+        assert chosen == 0 and len(calls) == 2
+
+    def test_a_gap_that_does_not_change_has_no_root(self):
+        calls, trials, chosen, reason = self._search(lambda length: -20.0)
+        assert chosen is None
+        assert "did not change" in reason
+
+    def test_a_root_beyond_the_reach_is_not_found_after_both_ends_are_tried(self):
+        calls, trials, chosen, reason = self._search(lambda length: 1000.0 * (length - 25.3))
+        assert chosen is None
+        assert "kept its sign" in reason and f"{self.START * (1 + thermometry.LENGTH_REACH):.6f}" in reason
+        assert max(calls) == pytest.approx(self.START * (1 + thermometry.LENGTH_REACH))
+        assert min(calls) == pytest.approx(self.START * (1 - thermometry.LENGTH_REACH))
+
+    def test_a_search_out_of_trials_names_only_the_flight_paths_it_tried(self):
+        self.SD = 0.1
+        calls, trials, chosen, reason = self._search(lambda length: 0.5 + 2000.0 * (length - 24.96) ** 2)
+        assert chosen is None and len(calls) == thermometry.MAX_TRIALS
+        assert f"from {min(calls):.6f} to {max(calls):.6f} m" in reason and "both ends" not in reason
+
+    def test_a_secant_that_runs_away_from_the_root_turns_to_the_far_end(self):
+        def gap(length):
+            return 100.0 * (length - 24.94) * math.exp(-40.0 * (length - self.START))
+
+        self.SD = 0.1
+        calls, trials, chosen, reason = self._search(gap)
+        assert min(calls) == pytest.approx(self.START * (1 - thermometry.LENGTH_REACH))
+        assert any(trial[1] < 0 for trial in trials) and any(trial[1] > 0 for trial in trials)
+        assert chosen is None and "no trial came within" in reason
+
+    def test_a_steep_convex_gap_is_closed_by_halving_the_kept_end(self):
+        def gap(length):
+            return 20.0 * (math.exp(80.0 * (length - 25.0)) - 1.0)
+
+        calls, trials, chosen, reason = self._search(gap)
+        assert abs(self._found(trials, chosen, reason) - 25.0) < 1e-3
+
+    def test_a_trial_that_cannot_be_read_ends_the_search(self):
+        def gap(length):
+            return "the calibration ended with r on a bound" if length > self.START else -30.0
+
+        calls, trials, chosen, reason = self._search(gap)
+        assert chosen is None and len(calls) == 2
+        assert "r on a bound" in reason and f"{calls[1]:.6f} m" in reason
+
+
+class TestZeroGapCalibration:
+    """The default calibration holds L at the zero gap; the fits are replaced by ones prepared from L."""
+
+    ROOT = 25.0103
+    SD = 2.8
+
+    @pytest.fixture
+    def foil(self, monkeypatch):
+        parts = {
+            "isotopes": ("resonances",),
+            "stated": (7.0e-4,),
+            "names": ("Ta-181",),
+            "left_out": (),
+            "debye_k": 224.2,
+            "lattice": "spectrum",
+        }
+        monkeypatch.setattr(thermometry, "_foil", lambda material, thickness_mm, library: parts)
+
+    def _free(self, t0_us, flight_path_m):
+        return TestCalibration._fit(None, t0_us, flight_path_m)
+
+    def _trial(self, flight_path_m):
+        return SimpleNamespace(
+            converged=True,
+            unconverged=None,
+            covariance=np.diag([1e-12, 1e-8, 1e-4, 4e-4, 1e-6, 1e-4, 9e-4]),
+            on_bound=[False] * 7,
+            normalization=0.96,
+            t0_us=0.95,
+            flight_path_m=flight_path_m,
+            alpha=[1.2, 0.0],
+            beta=[0.051, 0.0],
+            r=0.21,
+            fwhm_squared_us2=0.6,
+            deviance=395.0,
+            regions=[
+                SimpleNamespace(
+                    densities=[7.0e-4], overdispersion=[1.0, 1.2], predicted_open=[1.0] * 392, predicted_sample=[1.0] * 392
+                )
+            ],
+        )
+
+    def _respond(self, fitted, reading_k):
+        """Fits that depend on the calibration given; a reading at flight path L gives `reading_k(L)`."""
+        log = {"trials": [], "reads": []}
+
+        def respond(measurement, calibration):
+            material = measurement[2]["regions"][0][2]["material"][2]
+            settings = calibration[2]
+            kind, length = settings["flight_path_m"]
+            if material["temperature_k"][0] == "fitted":
+                log["reads"].append((length, measurement[2]["time_edges_us"][0], material))
+                fit = _fake_fit(variances=(1e-12, self.SD**2, 1e-8))
+                fit.regions[0].temperature_k = reading_k(length)
+                return fit
+            if kind == "fitted":
+                held = settings["pulse"][2]["alpha0"][0] == "known"
+                return self._free(1.02, 24.93) if held else self._free(0.99, 24.98)
+            log["trials"].append((settings, material))
+            return self._trial(length)
+
+        fitted["respond"] = respond
+        return log
+
+    def test_the_default_calibration_holds_the_flight_path_where_the_reference_reads_its_temperature(self, fitted, foil):
+        log = self._respond(fitted, lambda length: 301.79 + 1000.0 * (length - self.ROOT))
+        pair = _pair()
+        result = thermometry.calibrate_pooled(pair, "Ta", 0.127, 301.79, temperature_sd_k=2.0)
+        assert result.converged and result.usable and result.unconverged is None
+        assert result.defaults["flight_path_rule"] == "zero_gap"
+        tolerance = thermometry.GAP_TOLERANCE * self.SD
+        assert abs(result.values["flight_path_m"] - self.ROOT) <= tolerance / 1000.0
+        assert abs(result.gap_k) <= tolerance
+        assert result.sd["flight_path_m"] == pytest.approx(math.hypot(self.SD, 2.0) / 1000.0, rel=1e-6)
+        assert result.temperature_sd_k == 2.0
+        assert result.nearby.values["flight_path_m"] in [trial[0] for trial in result.gap_trials]
+        assert result.nearby.values["flight_path_m"] != result.values["flight_path_m"]
+        assert result.values["alpha0"] == 1.2 and result.values["t0_us"] == 0.95
+        assert result.reference.temperature_k == pytest.approx(301.79 + result.gap_k)
+        assert result.reference.sigma_k == self.SD
+        assert result.gap_trials[0][0] == 24.98
+        assert [trial[0] for trial in result.gap_trials] == [read[0] for read in log["reads"]]
+        for settings, material in log["trials"]:
+            assert settings["flight_path_m"][0] == "known"
+            assert settings["t0_us"] == ("fitted", 0.99)
+            pulse = settings["pulse"][2]
+            assert [pulse[name] for name in ("alpha0", "beta0", "r", "fwhm_squared_us2")] == [
+                ("fitted", 0.7),
+                ("fitted", 0.05),
+                ("fitted", 0.2),
+                ("fitted", 0.3),
+            ]
+            assert material["temperature_k"] == ("known", 301.79)
+        read_start = thermometry._window(pair, thermometry.READ_UPPER_ENERGY_EV, 25.0).start
+        assert {read[1] for read in log["reads"]} == {float(pair.time_edges_us[read_start])}
+        assert result.bins == pair.time_edges_us.size - 1 - thermometry._window(pair, 200.0, 25.0).start
+        assert result.defaults["read_upper_energy_ev"] == thermometry.READ_UPPER_ENERGY_EV
+
+    def test_a_reading_carries_the_flight_path_s_sd_through_its_own_slope(self, fitted, foil):
+        self._respond(fitted, lambda length: 301.79 + 1000.0 * (length - self.ROOT))
+        calibration = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, temperature_sd_k=2.0)
+        respond = fitted["respond"]
+
+        def hotter(measurement, calibration_):
+            fit = respond(measurement, calibration_)
+            if measurement[2]["regions"][0][2]["material"][2]["temperature_k"][0] == "fitted":
+                length = calibration_[2]["flight_path_m"][1]
+                fit.regions[0].temperature_k = 700.0 + 2500.0 * (length - self.ROOT)
+            return fit
+
+        fitted["respond"] = hotter
+        reading = thermometry.read_pooled(calibration, _pair())
+        sd_m = calibration.sd["flight_path_m"]
+        assert reading.slope_k_per_m == pytest.approx(2500.0)
+        assert reading.sigma_flight_path_k == pytest.approx(2500.0 * sd_m)
+        assert reading.sigma_fit_k == self.SD
+        assert reading.sigma_k == pytest.approx(math.hypot(self.SD, 2500.0 * sd_m))
+
+        def nearby_fails(measurement, calibration_):
+            fit = hotter(measurement, calibration_)
+            if calibration_[2]["flight_path_m"][1] == calibration.nearby.values["flight_path_m"]:
+                fit.covariance = None
+            return fit
+
+        fitted["respond"] = nearby_fails
+        with pytest.raises(ValueError, match="nearby flight path failed"):
+            thermometry.read_pooled(calibration, _pair())
+
+    def test_a_reference_that_no_flight_path_reads_at_its_temperature_gives_no_calibration(self, fitted, foil):
+        self._respond(fitted, lambda length: 280.0)
+        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79)
+        assert not result.converged and not result.usable
+        assert "without a zero gap" in result.unconverged
+        assert len(result.gap_trials) >= 2
+        with pytest.raises(ValueError, match="did not converge"):
+            thermometry.read_pooled(result, _pair())
+
+    def test_a_free_fit_that_does_not_fix_the_instrument_ends_the_calibration(self, fitted, foil):
+        self._respond(fitted, lambda length: 301.79)
+        respond = fitted["respond"]
+
+        def free_on_bound(measurement, calibration):
+            fit = respond(measurement, calibration)
+            if calibration[2]["flight_path_m"][0] == "fitted" and calibration[2]["pulse"][2]["alpha0"][0] == "fitted":
+                fit.on_bound[6] = True
+            return fit
+
+        fitted["respond"] = free_on_bound
+        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79)
+        assert not result.converged and not result.usable
+        assert result.unconverged.startswith("the free fit does not fix the instrument") and "r" in result.on_bound
+        assert result.gap_trials == ()
+
+    def test_a_reference_reading_without_an_sd_ends_the_search_as_a_failed_trial(self, fitted, foil):
+        self._respond(fitted, lambda length: 301.79 + 1000.0 * (length - self.ROOT))
+        respond = fitted["respond"]
+
+        def no_sd(measurement, calibration):
+            fit = respond(measurement, calibration)
+            if measurement[2]["regions"][0][2]["material"][2]["temperature_k"][0] == "fitted":
+                fit.covariance = None
+            return fit
+
+        fitted["respond"] = no_sd
+        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79)
+        assert not result.converged
+        assert "the reference reading failed" in result.unconverged and "no standard deviation" in result.unconverged
+        assert len(result.gap_trials) == 1 and math.isnan(result.gap_trials[0][1])
+
+    def test_a_trial_calibration_that_the_fitter_refuses_is_a_failed_trial(self, fitted, foil):
+        self._respond(fitted, lambda length: 301.79 + 1000.0 * (length - self.ROOT))
+        respond = fitted["respond"]
+
+        def refuse_held(measurement, calibration):
+            if calibration[2]["flight_path_m"][0] == "known" and measurement[2]["regions"][0][2]["material"][2][
+                "temperature_k"
+            ][0] == "known":
+                raise ValueError("the step limit")
+            return respond(measurement, calibration)
+
+        fitted["respond"] = refuse_held
+        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79)
+        assert not result.converged and "the calibration failed: the step limit" in result.unconverged
+        assert result.values["flight_path_m"] == 24.98
+
+    def test_an_unknown_rule_or_reading_energy_is_refused(self, fitted, foil):
+        with pytest.raises(ValueError, match="temperature's sd"):
+            thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, temperature_sd_k=-1.0)
+        with pytest.raises(ValueError, match="flight_path_rule"):
+            thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, flight_path_rule="guessed")
+        for energy in (math.nan, 0.0, 250.0):
+            for rule in thermometry.FLIGHT_PATH_RULES:
+                with pytest.raises(ValueError, match="reading energy"):
+                    thermometry.calibrate_pooled(
+                        _pair(), "Ta", 0.127, 301.79, read_upper_energy_ev=energy, flight_path_rule=rule
+                    )
+
+
+class TestThermocouples:
+    def _logs(self, monkeypatch, logs):
+        def read_run_log(path, pv):
+            if pv not in logs:
+                raise ValueError(f"no PV {pv}")
+            times, values = logs[pv]
+            return SimpleNamespace(times=times, values=values, duration_s=10.0, n_dropped_corrupt=0)
+
+        monkeypatch.setattr(thermometry.nereids, "read_run_log", read_run_log)
+
+    def test_the_reference_sd_is_the_spread_of_the_foil_thermocouples_time_weighted_means(self, monkeypatch):
+        pvs = thermometry.FOIL_THERMOCOUPLES
+        # Over the 10 s run: 27 for 2 s then 29 for 8 s (28.6); 0 before the run counts for nothing (29.0);
+        # 30 (30.0); 31 until 9 s, then 41 (32.0).
+        logs = {pvs[0]: ([0.0, 2.0], [27.0, 29.0]), pvs[1]: ([-10.0, 0.0], [0.0, 29.0]), pvs[2]: ([0.0], [30.0])}
+        logs[pvs[3]] = ([0.0, 9.0], [31.0, 41.0])
+        self._logs(monkeypatch, logs)
+        assert thermometry._thermocouple_sd("run.nxs.h5") == pytest.approx(np.std([28.6, 29.0, 30.0, 32.0], ddof=1))
+        logs[pvs[2]] = ([-5.0], [30.0])
+        assert thermometry._thermocouple_sd("run.nxs.h5") == pytest.approx(np.std([28.6, 29.0, 30.0, 32.0], ddof=1))
+        logs[pvs[2]] = ([12.0], [30.0])
+        with pytest.raises(ValueError, match="records nothing during the run"):
+            thermometry._thermocouple_sd("run.nxs.h5")
+        del logs[pvs[2]]
+        with pytest.raises(ValueError, match="no foil thermocouple log .*TC2User; pass temperature_sd_k"):
+            thermometry._thermocouple_sd("run.nxs.h5")
+
+    def test_the_raw_calibration_reads_the_spread_unless_it_is_given(self, monkeypatch):
+        seen = {}
+        monkeypatch.setattr(thermometry, "_thermocouple_sd", lambda log: seen.setdefault("log", log) and 0.4)
+        monkeypatch.setattr(thermometry, "pool", lambda sample, open_beam, region: ("pair", None))
+        monkeypatch.setattr(
+            thermometry, "calibrate_pooled", lambda pair, *args, **kwargs: seen.setdefault("sd", kwargs["temperature_sd_k"])
+        )
+        thermometry.calibrate(("frames", "ref.nxs.h5"), ("open", "open.nxs.h5"), "Ta", 0.127, 301.79)
+        assert seen == {"log": "ref.nxs.h5", "sd": 0.4}
+        seen.clear()
+        thermometry.calibrate(("frames", "ref.nxs.h5"), ("open", "open.nxs.h5"), "Ta", 0.127, 301.79, temperature_sd_k=1.5)
+        assert seen == {"sd": 1.5}
+        seen.clear()
+        thermometry.calibrate(
+            ("frames", "ref.nxs.h5"), ("open", "open.nxs.h5"), "Ta", 0.127, 301.79, flight_path_rule="fitted"
+        )
+        assert seen == {"sd": 0.0}
+
+
 class TestReading:
+    def test_the_reading_window_is_placed_by_its_own_upper_energy(self, fitted):
+        pair = _pair()
+        calibration = _calibration(defaults={**_calibration().defaults, "read_upper_energy_ev": 30.0})
+        reading = thermometry.read_pooled(calibration, pair)
+        assert reading.bins == pair.time_edges_us.size - 1 - thermometry._window(pair, 30.0, 25.0).start
+        measurement = next(call for call in fitted["calls"] if call[0] == "Measurement")
+        assert measurement[2]["time_edges_us"][0] == float(pair.time_edges_us[-reading.bins - 1])
+        # A calibration that names no reading energy reads where it was fitted.
+        defaults = {k: v for k, v in _calibration().defaults.items() if k != "read_upper_energy_ev"}
+        older = thermometry.read_pooled(_calibration(defaults={**defaults, "upper_energy_ev": 100.0}), pair)
+        assert older.bins == pair.time_edges_us.size - 1 - thermometry._window(pair, 100.0, 25.0).start
+
     def test_a_calibration_that_is_not_usable_is_refused_before_the_runs_are_read(self, monkeypatch):
         monkeypatch.setattr(thermometry, "pool", lambda *args: pytest.fail("the runs were read"))
         cases = {
@@ -377,6 +754,7 @@ class TestReading:
         assert reading.converged and reading.on_bound == ()
         assert reading.temperature_k == 640.0
         assert reading.sigma_k == 2.0
+        assert reading.sigma_fit_k == 2.0 and reading.sigma_flight_path_k is None
         assert reading.normalization == 0.98
         assert reading.density_pulls == pytest.approx((0.1e-4 / (0.05 * 7.0e-4),))
         materials = [call for call in fitted["calls"] if call[0] == "Material"]
