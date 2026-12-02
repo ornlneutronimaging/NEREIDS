@@ -1427,7 +1427,17 @@ fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoEr
     snap.max_iter = read_u32_attr(&solver, "max_iter")?;
     snap.temperature_k = read_f64_attr(&solver, "temperature_k")?;
     snap.fit_temperature = read_bool_attr(&solver, "fit_temperature")?;
-    snap.debye_temperature_k = read_f64_attr(&solver, "debye_temperature_k").ok();
+    // Only an absent attribute selects free gas; a read error must not change the model.
+    snap.debye_temperature_k = if solver
+        .attr_names()
+        .map_err(|e| hdf5_err("list /config/solver attributes", e))?
+        .iter()
+        .any(|name| name == "debye_temperature_k")
+    {
+        Some(read_f64_attr(&solver, "debye_temperature_k")?)
+    } else {
+        None
+    };
     snap.fit_energy_scale = read_bool_attr(&solver, "fit_energy_scale").ok();
     // SAMMY EMIN/EMAX-equivalent fit-energy-range bounds. Both
     // attributes must be present to populate the field; older project
