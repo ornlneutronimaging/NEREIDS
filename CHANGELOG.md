@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `Calibration.from_pulse_calibration_file(path, held=True)` reads a calibration
+  with t0, the flight path and every pulse number known, for holding the
+  instrument on a sample run.
 - `calibrate_pulse` takes a foil whose temperature is known, as well as measured.
   A known temperature is held in the fit and written to the file without an sd.
 - `nereids.thermometry`, a Python workflow for a foil's temperature from raw

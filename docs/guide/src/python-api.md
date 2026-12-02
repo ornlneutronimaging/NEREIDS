@@ -222,6 +222,9 @@ Calibration.from_pulse_calibration_file(path) reads a pulse calibration file:
 t0 and the flight path are fitted from the calibrated ones, and the fitted
 pulse numbers are fitted from theirs under the calibration's prior, its mean
 and covariance (Pulse.has_prior); the others are known.
+from_pulse_calibration_file(path, held=True) holds the instrument instead: t0,
+the flight path and every pulse number are known at the calibrated values, and
+the pulse carries no prior.
 
 calibrate_pulse(measurement, calibration, path, foil, open_run, sample_run)
 writes that file: it fits a calibration foil alone, in one region, with each

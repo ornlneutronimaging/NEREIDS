@@ -1454,11 +1454,18 @@ class Calibration:
 
     def __init__(self, t0_us: Value, flight_path_m: Value, pulse: Pulse) -> None: ...
     @staticmethod
-    def from_pulse_calibration_file(path: str) -> Calibration:
-        """The calibration of an experiment from a pulse calibration file: t0
-        and the flight path fitted from the calibrated ones, the fitted pulse
-        numbers fitted from theirs under the calibration's prior, and the
-        others known."""
+    def from_pulse_calibration_file(path: str, held: bool = False) -> Calibration:
+        """Read the calibration of an experiment from a pulse calibration file.
+
+        t0 and the flight path are fitted from the calibrated values, the fitted
+        pulse numbers under the file's prior, and the others known. With held,
+        all are known at the calibrated values, with no prior.
+
+        Raises
+        ------
+        ValueError
+            A file that is not a valid pulse calibration.
+        """
         ...
     @property
     def t0_us(self) -> Value: ...

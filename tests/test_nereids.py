@@ -1068,6 +1068,14 @@ class TestCountsApi:
         assert held.converged
         assert held.regions[0].temperature_k == 300.0
         assert nereids.Calibration.from_pulse_calibration_file(held_path).pulse.has_prior
+        instrument = nereids.Calibration.from_pulse_calibration_file(held_path, held=True)
+        assert not instrument.pulse.has_prior
+        assert instrument.t0_us.kind == instrument.flight_path_m.kind == "known"
+        assert instrument.t0_us.value == held.t0_us
+        assert instrument.pulse.alpha[0].kind == "known"
+        assert instrument.pulse.alpha[0].value == held.alpha[0]
+        reread = nereids.fit_counts(foil(counts, measured(5e-4, 5e-6), known(300.0)), instrument)
+        assert (reread.t0_us, reread.alpha[0]) == (held.t0_us, held.alpha[0])
 
         def second(alpha0, name):
             other = nereids.fit_counts(

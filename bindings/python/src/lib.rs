@@ -4356,19 +4356,25 @@ impl PyCalibration {
         }
     }
 
-    /// The calibration of an experiment from a pulse calibration file: t0
-    /// and the flight path fitted from the calibrated ones, the fitted pulse
-    /// numbers fitted from theirs under the calibration's prior, and the
-    /// others known.
+    /// Read the calibration of an experiment from a pulse calibration file.
+    ///
+    /// t0 and the flight path are fitted from the calibrated values, the fitted
+    /// pulse numbers under the file's prior, and the others known. With held,
+    /// all are known at the calibrated values, with no prior.
     ///
     /// Raises:
     ///     ValueError: a file that is not a valid pulse calibration.
     #[staticmethod]
-    fn from_pulse_calibration_file(path: &str) -> PyResult<Self> {
+    #[pyo3(signature = (path, held = false))]
+    fn from_pulse_calibration_file(path: &str, held: bool) -> PyResult<Self> {
         let text = std::fs::read_to_string(path)?;
         PulseCalibration::from_json(&text)
             .map(|calibration| Self {
-                inner: calibration.calibration(),
+                inner: if held {
+                    calibration.calibration_held()
+                } else {
+                    calibration.calibration()
+                },
             })
             .map_err(counts_error)
     }

@@ -481,6 +481,33 @@ impl PulseCalibration {
         }
     }
 
+    /// The calibration of an experiment with the instrument held: `t0`, the
+    /// flight path and every pulse number known at the calibrated values.
+    ///
+    /// It carries no prior, since no pulse number is fitted; an `R_high` or a
+    /// detector tail the pulse lacks stays absent.
+    pub fn calibration_held(&self) -> Calibration {
+        let known = |number: usize| Value::Known(self.numbers[number]);
+        let present = |number: usize| self.status[number] != Status::Absent;
+        Calibration {
+            t0_us: Value::Known(self.t0_us),
+            flight_path_m: Value::Known(self.flight_path_m),
+            pulse: Pulse {
+                alpha: [known(0), known(1)],
+                beta: [known(2), known(3)],
+                exponents: [known(9), known(10)],
+                r: known(4),
+                fwhm_squared_us2: known(5),
+                r_high: present(6).then(|| known(6)),
+                detector_tail: present(7).then(|| [known(7), known(8)]),
+                energy_span_ev: self.energy_span_ev,
+                n_tau: self.n_tau,
+                line_span_ev: self.line_span_ev,
+                prior: None,
+            },
+        }
+    }
+
     /// The calibration file: JSON of format version 6 that names the pulse
     /// model and, in the order `α₀, α₁, β₀, β₁, R, h², R_high, f, τ_D, p_α,
     /// p_β`, each pulse number with its unit, value and status (fitted, known, or absent
@@ -1527,6 +1554,32 @@ mod tests {
             file["foil"]["temperature_k"]["value"] = out_of_range.into();
             assert!(PulseCalibration::from_json(&file.to_string()).is_err());
         }
+    }
+
+    #[test]
+    fn a_held_calibration_knows_every_calibrated_number_and_carries_no_prior() {
+        let calibrated_foil =
+            calibrated(&measurement(None), &calibration(Value::Known(0.01)), fit(8)).unwrap();
+        let held = calibrated_foil.calibration_held();
+        assert_eq!(
+            [held.t0_us, held.flight_path_m],
+            [Value::Known(3.0), Value::Known(25.0)]
+        );
+        let pulse = &held.pulse;
+        assert_eq!(pulse.alpha, [Value::Known(0.5), Value::Known(1.1)]);
+        assert_eq!(pulse.beta, [Value::Known(0.0), Value::Known(0.01)]);
+        assert_eq!(
+            [pulse.r, pulse.fwhm_squared_us2],
+            [Value::Known(0.21), Value::Known(0.12)]
+        );
+        assert_eq!(pulse.exponents, [Value::Known(0.5); 2]);
+        assert_eq!((pulse.r_high, pulse.detector_tail), (None, None));
+        assert!(pulse.prior.is_none());
+        let free = calibrated_foil.calibration().pulse;
+        assert_eq!(
+            (pulse.energy_span_ev, pulse.n_tau, pulse.line_span_ev),
+            (free.energy_span_ev, free.n_tau, free.line_span_ev)
+        );
     }
 
     #[test]
