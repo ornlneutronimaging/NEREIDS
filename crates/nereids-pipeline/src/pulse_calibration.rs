@@ -186,33 +186,34 @@ pub struct PulseCalibration {
 }
 
 impl PulseCalibration {
-    /// The pulse calibrated by fitting the counts of a foil, `measurement`,
-    /// from `provenance`, with `calibration`, and that fit.  The measurement
-    /// is the foil alone, one region holding it.  Each isotope of the foil
-    /// not known to be absent (`Value::Known(0.0)`) has a measured density,
-    /// and the foil's temperature is measured: the thermodynamic temperature
-    /// with a lattice, the effective one without.  The prior over the pulse
-    /// numbers takes the resonance parameters and the phonon spectrum as exact.
+    /// The pulse calibrated by fitting the counts of a foil alone in one
+    /// region with `calibration`, and that fit.
+    ///
+    /// `provenance` names the runs.  Densities are measured or known absent
+    /// (`Value::Known(0.0)`); the temperature (thermodynamic with a lattice,
+    /// else effective) is known or measured.  The prior holds resonance
+    /// parameters and phonon spectrum exact.
     ///
     /// # Errors
-    /// [`PipelineError::InvalidParameter`] if the measurement is not one
-    /// region holding a material, a density or the temperature of the foil is
-    /// not measured, as above, an identifier of `provenance` is
-    /// empty or its runs are the same, or `calibration`'s pulse carries a
-    /// prior or a pulse number measured or boxed, since a calibration foil is
-    /// calibrated alone over the numbers' physical ranges; everything
-    /// [`fit_counts`] refuses;
-    /// [`PipelineError::InvalidParameter`] if the fit did not converge, or
-    /// fitted a pulse number and gives no [`CountsFit::unbounded`] Gaussian, a
-    /// pulse number it fitted has no finite positive variance without its
-    /// bounds, as when the counts do not determine it, a number that ended on
-    /// a bound carries no information, or a fitted temperature ended at 1 K or
-    /// 5000 K,
-    /// or the fit fitted a pulse number and no isotope of the foil fitted or
-    /// known to a positive density has a resonance between the energies of its
-    /// last and first time edges at the fitted `t0` and flight path;
+    /// [`PipelineError::InvalidParameter`] if:
+    /// - the measurement is not one region holding a material, a density is
+    ///   neither measured nor known absent, or the temperature is neither
+    ///   known nor measured;
+    /// - an identifier of `provenance` is empty or its runs are the same;
+    /// - `calibration`'s pulse carries a prior or a pulse number measured or
+    ///   boxed, since a calibration foil is calibrated alone over the
+    ///   numbers' physical ranges;
+    /// - the fit did not converge, or fitted a pulse number and gives no
+    ///   [`CountsFit::unbounded`] Gaussian;
+    /// - a pulse number it fitted has no finite positive variance without its
+    ///   bounds, as when the counts do not determine it;
+    /// - a fitted temperature ended at 1 K or 5000 K;
+    /// - the fit fitted a pulse number and no isotope of the foil fitted or
+    ///   known to a positive density has a resonance between the energies of
+    ///   its last and first time edges at the fitted `t0` and flight path.
+    ///
     /// [`PipelineError::Fitting`] if the fitted numbers' covariance is refused
-    /// by [`Prior::correlated`].
+    /// by [`Prior::correlated`].  Every error of [`fit_counts`], as it returns it.
     pub fn new(
         measurement: &Measurement,
         calibration: &Calibration,
@@ -550,7 +551,7 @@ impl PulseCalibration {
     /// other than 0, the mean, the
     /// covariance or the rank not over the fitted numbers, the line span
     /// missing while a pulse number
-    /// was fitted, present when none was, or not `low ≤ high` within the
+    /// is fitted, present when none is, or not `low ≤ high` within the
     /// energy span, a provenance [`Self::new`] refuses, the overdispersion
     /// below 1, the foil without isotopes, with one listed twice, with a
     /// phonon spectrum [`PhononSpectrum::new`] refuses, or not as
@@ -891,15 +892,22 @@ fn foil(measurement: &Measurement) -> Result<Foil, PipelineError> {
             density,
         });
     }
-    let Value::Measured { value, sd } = material.temperature_k else {
-        return unmeasured("temperature", &material.temperature_k);
-    };
-    Ok(Foil {
-        isotopes,
-        temperature_k: Stated {
+    let temperature_k = match material.temperature_k {
+        Value::Measured { value, sd } => Stated {
             value,
             sd: Some(sd),
         },
+        Value::Known(value) => Stated { value, sd: None },
+        other => {
+            return Err(PipelineError::InvalidParameter(format!(
+                "a calibration foil's temperature is known or measured, with its stated uncertainty; \
+                 got {other:?}"
+            )));
+        }
+    };
+    Ok(Foil {
+        isotopes,
+        temperature_k,
         lattice: material.lattice.as_ref().map(|spectrum| Lattice {
             step_ev: spectrum.step_ev(),
             density: spectrum.density().to_vec(),
@@ -927,11 +935,10 @@ fn check_foil(foil: &Foil) -> Result<(), PipelineError> {
                 .iter()
                 .any(|other| other.isotope == isotopes[i].isotope)
         })
-        || foil.temperature_k.sd.is_none()
     {
         return Err(PipelineError::InvalidParameter(format!(
-            "a calibration foil has distinct isotopes, each measured or known to be absent, and \
-             a measured temperature; got {foil:?}"
+            "a calibration foil has distinct isotopes, each measured or known to be absent; \
+             got {foil:?}"
         )));
     }
     for isotope in &foil.isotopes {
@@ -1390,7 +1397,7 @@ mod tests {
     #[test]
     fn files_that_are_not_such_a_calibration_are_refused() {
         let original: serde_json::Value = serde_json::from_str(&file()).unwrap();
-        let edits: [Edit; 28] = [
+        let edits: [Edit; 27] = [
             ("version", |v| v["format_version"] = 1.into()),
             ("absent", |v| v["numbers"][4]["status"] = "absent".into()),
             ("absent value", |v| v["numbers"][6]["value"] = 0.5.into()),
@@ -1439,9 +1446,6 @@ mod tests {
                 v["foil"]["excluded_ranges"] =
                     serde_json::json!([{"energy_ev": [14.2, 13.6], "reason": "misplaced"}]);
             }),
-            ("temperature sd", |v| {
-                v["foil"]["temperature_k"]["sd"] = serde_json::Value::Null;
-            }),
             ("lattice missing", |v| {
                 v["foil"].as_object_mut().unwrap().remove("lattice");
             }),
@@ -1489,7 +1493,44 @@ mod tests {
     }
 
     #[test]
-    fn a_foil_whose_density_or_temperature_is_not_measured_is_refused() {
+    fn a_foil_whose_temperature_is_known_is_calibrated_and_reads_back() {
+        let mut known = measurement(None);
+        material(&mut known).temperature_k = Value::Known(301.79);
+        let instrument = calibration(Value::Known(0.01));
+        let mut held = fit(7);
+        held.regions[0].temperature_k = Some(301.79);
+        let calibrated_foil = calibrated(&known, &instrument, held.clone()).unwrap();
+        assert_eq!(
+            calibrated_foil.foil.temperature_k,
+            Stated {
+                value: 301.79,
+                sd: None
+            }
+        );
+        let prior = calibrated_foil.calibration().pulse.prior.expect("prior");
+        assert_eq!(prior.numbers, [1, 2, 4, 5]);
+        let unbounded = held.unbounded.expect("unbounded");
+        let rows = [3, 4, 5, 6];
+        assert_eq!(prior.mean, rows.map(|i| unbounded.mean[i]));
+        for (a, i) in rows.into_iter().enumerate() {
+            for (b, j) in rows.into_iter().enumerate() {
+                assert_eq!(prior.covariance.get(a, b), unbounded.covariance.get(i, j));
+            }
+        }
+        let text = calibrated_foil.to_json();
+        let read = PulseCalibration::from_json(&text).unwrap();
+        assert_eq!(read.to_json(), text);
+        assert_eq!(read.foil.temperature_k, calibrated_foil.foil.temperature_k);
+        // A file temperature outside 1–5000 K is refused.
+        for out_of_range in [0.5, 5001.0] {
+            let mut file: serde_json::Value = serde_json::from_str(&text).unwrap();
+            file["foil"]["temperature_k"]["value"] = out_of_range.into();
+            assert!(PulseCalibration::from_json(&file.to_string()).is_err());
+        }
+    }
+
+    #[test]
+    fn a_foil_whose_density_or_temperature_is_fitted_is_refused() {
         let c = calibration(Value::Known(0.01));
         let mut fitted = measurement(None);
         material(&mut fitted).isotopes[0].1 = Value::Fitted(2e-3);
@@ -1498,7 +1539,10 @@ mod tests {
         for m in [fitted, warm] {
             match PulseCalibration::new(&m, &c, provenance()) {
                 Err(PipelineError::InvalidParameter(message)) => {
-                    assert!(message.contains("is measured"), "{message}")
+                    assert!(
+                        message.contains("measured, with its stated uncertainty"),
+                        "{message}"
+                    )
                 }
                 other => panic!("{other:?}"),
             }

@@ -225,10 +225,12 @@ and covariance (Pulse.has_prior); the others are known.
 
 calibrate_pulse(measurement, calibration, path, foil, open_run, sample_run)
 writes that file: it fits a calibration foil alone, in one region, with each
-density and the temperature measured (Value.measured), and returns the foil's
-fit. foil, open_run and sample_run name the foil and its two runs. A foil
-whose density or temperature is not measured, a fit that does not converge and
-a pulse number the counts do not determine are refused.
+density measured (Value.measured) or known absent (Value.known(0.0)) and the
+temperature known or measured, and
+returns the foil's fit. foil, open_run and sample_run name the foil and its two
+runs. A foil with a density neither measured nor known absent, or with a fitted temperature, a
+fit that does not converge and a pulse number the counts do not determine are
+refused.
 
 record_pulse_transfer(path, other_path) tests whether the pulse of the file at
 path agrees with that of a second, physically different foil calibrated alone,
@@ -593,6 +595,10 @@ first-hit runs and inverse dispersion for Poisson runs. First-hit
 Files with `count_laws`, including a transfer record, require a reader with
 first-hit support (NEREIDS PR #940 or later). Earlier version-6 readers reject
 these files. Omission retains compatibility only for Poisson provenance.
+A calibration foil whose temperature was known is written with a null `sd` for
+its temperature; such a file, or a transfer record holding such a foil, needs a
+reader that takes a known calibration temperature. Earlier version-6 readers
+reject it.
 
 ## Thermometry Workflow
 

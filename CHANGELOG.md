@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `calibrate_pulse` takes a foil whose temperature is known, as well as measured.
+  A known temperature is held in the fit and written to the file without an sd.
 - `nereids.thermometry`, a Python workflow for a foil's temperature from raw
   Timepix-1 runs. `calibrate` fits the instrument on a reference pair of a foil
   of known temperature, and `read_temperature` reads the temperature of a

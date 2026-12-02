@@ -5623,9 +5623,9 @@ fn replace_file(path: &str, text: &str) -> std::io::Result<()> {
 /// Calibrate the pulse on a foil's counts and write its pulse calibration
 /// file at path; returns the foil's fit.
 ///
-/// The measurement is the foil alone in one region, each density and the
-/// temperature measured. foil, open_run and sample_run name the foil and its
-/// two runs.
+/// The measurement is the foil alone in one region, each density measured or
+/// known absent (known 0) and the temperature known or measured. foil,
+/// open_run and sample_run name the foil and its two runs.
 ///
 /// Raises:
 ///     ValueError: a foil, calibration or fit a pulse calibration refuses.

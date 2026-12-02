@@ -1063,6 +1063,11 @@ class TestCountsApi:
                 unmeasured, start, str(tmp_path / "refused.json"), **runs
             )
         assert not (tmp_path / "refused.json").exists()
+        held_path = str(tmp_path / "known.json")
+        held = nereids.calibrate_pulse(foil(counts, measured(5e-4, 5e-6), known(300.0)), start, held_path, **runs)
+        assert held.converged
+        assert held.regions[0].temperature_k == 300.0
+        assert nereids.Calibration.from_pulse_calibration_file(held_path).pulse.has_prior
 
         def second(alpha0, name):
             other = nereids.fit_counts(
@@ -1098,6 +1103,7 @@ class TestCountsApi:
             )
         assert sorted(file.name for file in tmp_path.iterdir()) == [
             "foil.json",
+            "known.json",
             "other-pulse.json",
             "same-pulse.json",
         ]
