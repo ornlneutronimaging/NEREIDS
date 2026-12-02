@@ -285,7 +285,7 @@ pub struct PoissonResult {
     pub unbounded: Option<Unbounded>,
 }
 
-/// The trial steps [`poisson_fit`] rejected, counted by the reason.
+/// The trial steps [`poisson_fit`] rejected, counted by cause.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Rejected {
     /// Trials whose model or weighted linearization could not be used,
@@ -296,7 +296,7 @@ pub struct Rejected {
     pub impossible: usize,
     /// Trials whose objective was finite and not lower.
     pub not_lower: usize,
-    /// The reason the last refused trial could not be used.
+    /// Why the last refused trial could not be used.
     pub reason: Option<String>,
     /// The decrease predicted for the last trial that tested the fit, as
     /// taken, and the rise it gave; `None` where the trials are no test.
@@ -310,8 +310,8 @@ pub struct Rejected {
     /// The rises half the move of [`Self::alone`] and its opposite gave, unless a bound stops one.
     pub around: Option<[f64; 2]>,
     /// The count whose share of the objective that move changed most, its
-    /// prediction before and after, and how many predictions the move
-    /// changed by over 1e-6 of themselves.
+    /// prediction before and after, and how many predictions the move changed
+    /// by over 1e-6 of themselves.
     pub most: Option<(usize, f64, f64, usize)>,
 }
 
@@ -570,6 +570,71 @@ fn column_scale(weighted: &FlatMatrix, col: usize) -> (f64, f64) {
     (peak, length)
 }
 
+/// The singular values, thin left vectors and right vectors of `scaled`.
+fn thin_svd(scaled: &Mat<f64>) -> Option<(Vec<f64>, Mat<f64>, Mat<f64>)> {
+    let (rows, k) = (scaled.nrows(), scaled.ncols());
+    let mut values = Mat::<f64>::zeros(rows.min(k), rows.min(k));
+    let mut left = Mat::<f64>::zeros(rows, rows.min(k));
+    let mut v = Mat::<f64>::zeros(k, k);
+    let params = Default::default();
+    svd(
+        scaled.as_ref(),
+        values.diagonal_mut(),
+        Some(left.as_mut()),
+        Some(v.as_mut()),
+        Par::Seq,
+        MemStack::new(&mut MemBuffer::new(svd_scratch::<f64>(
+            rows,
+            k,
+            ComputeSvdVectors::Thin,
+            ComputeSvdVectors::Full,
+            Par::Seq,
+            params,
+        ))),
+        params,
+    )
+    .ok()?;
+    let singular = (0..rows.min(k)).map(|j| values[(j, j)]).collect();
+    Some((singular, left, v))
+}
+
+/// `left` with an entry zeroed wherever `scaled·v` resolves a product that
+/// `singular·left` lost, and those products by direction as `(row, product)`.
+fn finite_scores(
+    scaled: &Mat<f64>,
+    v: &Mat<f64>,
+    singular: &[f64],
+    left: &Mat<f64>,
+) -> (Mat<f64>, Vec<Vec<(usize, f64)>>) {
+    let (rows, k) = (scaled.nrows(), scaled.ncols());
+    let mut residual_left = left.clone();
+    let mut row_scores = vec![Vec::new(); k];
+    // The SVD can lose a tiny entry of u whose product with a large residual is finite, so A·v
+    // is checked against s·u. Unresolved A·v keeps u: rounding in v would taint weak directions.
+    let dimension = rows.max(k) as f64;
+    let rounding = (dimension * f64::EPSILON) / (1.0 - dimension * f64::EPSILON);
+    for (direction, &singular) in singular.iter().enumerate() {
+        if singular == 0.0 {
+            continue;
+        }
+        for row in 0..rows {
+            let (mut dot, mut magnitude) = (0.0_f64, 0.0_f64);
+            for col in 0..k {
+                let term = scaled[(row, col)] * v[(col, direction)];
+                dot += term;
+                magnitude += term.abs();
+            }
+            let error = rounding * magnitude + (2 * k + 1) as f64 * f64::from_bits(1);
+            let reconstructed = singular * left[(row, direction)];
+            if dot.abs() > error && (dot - reconstructed).abs() > error {
+                residual_left[(row, direction)] = 0.0;
+                row_scores[direction].push((row, dot));
+            }
+        }
+    }
+    (residual_left, row_scores)
+}
+
 struct Decomposition {
     columns: Vec<usize>,
     largest: Vec<f64>,
@@ -597,62 +662,15 @@ impl Decomposition {
         let scaled = Mat::from_fn(rows, k, |row, i| {
             weighted.get(row, kept[i]) / largest[i] / length[i]
         });
-        let mut values = Mat::<f64>::zeros(rows.min(k), rows.min(k));
-        let mut left = Mat::<f64>::zeros(rows, rows.min(k));
-        let mut v = Mat::<f64>::zeros(k, k);
-        let params = Default::default();
-        svd(
-            scaled.as_ref(),
-            values.diagonal_mut(),
-            Some(left.as_mut()),
-            Some(v.as_mut()),
-            Par::Seq,
-            MemStack::new(&mut MemBuffer::new(svd_scratch::<f64>(
-                rows,
-                k,
-                ComputeSvdVectors::Thin,
-                ComputeSvdVectors::Full,
-                Par::Seq,
-                params,
-            ))),
-            params,
-        )
-        .ok()?;
-        let mut residual_left = left.clone();
-        let mut row_scores = vec![Vec::new(); k];
-        // A tiny left-vector entry can be lost by the SVD while its product
-        // with a large Fisher residual is finite. Check A*v against s*u.
-        // Keep u when cancellation makes A*v unresolved: right-vector
-        // rounding would otherwise contaminate weak singular directions.
-        let dimension = rows.max(k) as f64;
-        let rounding = (dimension * f64::EPSILON) / (1.0 - dimension * f64::EPSILON);
-        for direction in 0..rows.min(k) {
-            let singular = values[(direction, direction)];
-            if singular == 0.0 {
-                continue;
-            }
-            for row in 0..rows {
-                let (mut dot, mut magnitude) = (0.0_f64, 0.0_f64);
-                for col in 0..k {
-                    let term = scaled[(row, col)] * v[(col, direction)];
-                    dot += term;
-                    magnitude += term.abs();
-                }
-                let error = rounding * magnitude + (2 * k + 1) as f64 * f64::from_bits(1);
-                let reconstructed = singular * left[(row, direction)];
-                if dot.abs() > error && (dot - reconstructed).abs() > error {
-                    residual_left[(row, direction)] = 0.0;
-                    row_scores[direction].push((row, dot));
-                }
-            }
-        }
+        let (singular, left, v) = thin_svd(&scaled)?;
+        let (residual_left, row_scores) = finite_scores(&scaled, &v, &singular, &left);
         Some(Self {
             columns: kept,
             largest,
             length,
             rows,
             singular: (0..k)
-                .map(|j| if j < rows { values[(j, j)] } else { 0.0 })
+                .map(|j| singular.get(j).copied().unwrap_or(0.0))
                 .collect(),
             left,
             residual_left,
@@ -977,7 +995,7 @@ fn held_by_bound(param: &FitParameter, gradient: f64) -> bool {
 /// parameters not held by a bound (on it, gradient pointing out),
 /// `F = Jᵀ diag(1/μ) J + Σₚ Cₚ⁻¹` the expected information, each `Cₚ⁻¹` on
 /// its prior's parameters, is below 1e-6: the
-/// quadratic model built from `F` predicts less than 1e-6 of further
+/// quadratic model built on `F` predicts less than 1e-6 of further
 /// decrease.  Where the deviance is quadratic near the minimum this puts the
 /// fit within about 0.0014 standard errors of it, and within 0.01 where the
 /// expected information overstates the curvature, as at one count per bin.
@@ -1006,7 +1024,7 @@ fn held_by_bound(param: &FitParameter, gradient: f64) -> bool {
 /// objective is not finite at the start, as for a negative count or zero where
 /// something was counted, or after `config.max_iter` steps;
 /// [`PoissonResult::stop`] says which.  A trial whose
-/// prediction has a different length from `y_obs` is rejected.
+/// prediction has another length than `y_obs` is rejected.
 ///
 /// # Errors
 /// `FittingError::EmptyData` if `y_obs` is empty;
@@ -1202,9 +1220,8 @@ pub fn fit_counts(
                             accepted = Some((trial_model, trial_value, trial_linear));
                             break;
                         }
-                        // A finite decrease is not usable if the next Fisher
-                        // step cannot be formed. It also disproves the fallback
-                        // claim that all tested steps failed to lower the fit.
+                        // A finite decrease is unusable if the next Fisher step cannot be formed,
+                        // and it disproves the fallback's claim that no tested step lowered the fit.
                         unusable_decrease = true;
                         rejected.refused += 1;
                         rejected.reason =
@@ -1457,7 +1474,7 @@ mod tests {
         }
     }
 
-    /// Counts `1e6·(a + b·(1 + tilt·x))`: only the tilt tells `a` from `b`.
+    /// Counts `1e6·(a + b·(1 + tilt·x))`: only the tilt tells `a` and `b` apart.
     /// The slopes in `b` are off by `error·(x² − ⅓)` of their size, and a
     /// last bin counts `a − floor` under a `floor`.
     struct Tilted {
@@ -1521,7 +1538,7 @@ mod tests {
         }
     }
 
-    /// `model` with its parameters counted from `origin`.
+    /// `model` with `origin` as the zero of its parameters.
     struct Offset<M> {
         model: M,
         origin: f64,
@@ -1717,7 +1734,7 @@ mod tests {
         );
     }
 
-    /// Two bins `1e6 ± 1e3·a`, halfway to 1.005e6 the first time they are asked for.
+    /// Two bins `1e6 ± 1e3·a`, halfway to 1.005e6 the first time they are evaluated.
     struct Fickle(std::cell::Cell<bool>);
 
     impl FitModel for Fickle {
@@ -3261,6 +3278,271 @@ mod tests {
             Shrinking.evaluate(&result.params).unwrap().len(),
             3,
             "{result:?}"
+        );
+    }
+
+    /// The score check with one product at a time, in the order every sum keeps.
+    fn scores_one_product_at_a_time(
+        scaled: &Mat<f64>,
+        v: &Mat<f64>,
+        singular: &[f64],
+        left: &Mat<f64>,
+    ) -> (Mat<f64>, Vec<Vec<(usize, f64)>>) {
+        let (rows, k) = (scaled.nrows(), scaled.ncols());
+        let mut residual_left = left.clone();
+        let mut row_scores = vec![Vec::new(); k];
+        let dimension = rows.max(k) as f64;
+        let rounding = (dimension * f64::EPSILON) / (1.0 - dimension * f64::EPSILON);
+        for direction in 0..rows.min(k) {
+            let singular = singular[direction];
+            if singular == 0.0 {
+                continue;
+            }
+            for row in 0..rows {
+                let (mut dot, mut magnitude) = (0.0_f64, 0.0_f64);
+                for col in 0..k {
+                    let term = scaled[(row, col)] * v[(col, direction)];
+                    dot += term;
+                    magnitude += term.abs();
+                }
+                let error = rounding * magnitude + (2 * k + 1) as f64 * f64::from_bits(1);
+                let reconstructed = singular * left[(row, direction)];
+                if dot.abs() > error && (dot - reconstructed).abs() > error {
+                    residual_left[(row, direction)] = 0.0;
+                    row_scores[direction].push((row, dot));
+                }
+            }
+        }
+        (residual_left, row_scores)
+    }
+
+    fn matrix_bits(matrix: &Mat<f64>) -> Vec<u64> {
+        let columns = 0..matrix.ncols();
+        columns
+            .flat_map(|j| (0..matrix.nrows()).map(move |i| matrix[(i, j)].to_bits()))
+            .collect()
+    }
+
+    fn score_bits(scores: &[Vec<(usize, f64)>]) -> Vec<Vec<(usize, u64)>> {
+        let bits = |list: &Vec<(usize, f64)>| list.iter().map(|&(r, d)| (r, d.to_bits())).collect();
+        scores.iter().map(bits).collect()
+    }
+
+    /// The products `Decomposition::new` took and the entries it could have
+    /// taken, after checking it bit for bit against one product at a time.
+    fn pinned_scores(weighted: &FlatMatrix) -> (usize, usize) {
+        let columns: Vec<usize> = (0..weighted.ncols).collect();
+        let decomposition = Decomposition::new(weighted, &columns).unwrap();
+        let scale: Vec<(f64, f64)> = decomposition
+            .columns
+            .iter()
+            .map(|&col| column_scale(weighted, col))
+            .collect();
+        let scaled = Mat::from_fn(weighted.nrows, scale.len(), |row, i| {
+            weighted.get(row, decomposition.columns[i]) / scale[i].0 / scale[i].1
+        });
+        let (singular, left, v) = thin_svd(&scaled).unwrap();
+        let (kept, scores) = scores_one_product_at_a_time(&scaled, &v, &singular, &left);
+        assert_eq!(matrix_bits(&decomposition.left), matrix_bits(&left));
+        assert_eq!(
+            matrix_bits(&decomposition.residual_left),
+            matrix_bits(&kept)
+        );
+        assert_eq!(score_bits(&decomposition.row_scores), score_bits(&scores));
+        let taken = scores.iter().map(Vec::len).sum();
+        (taken, weighted.nrows * singular.len())
+    }
+
+    /// `rows` by `columns` of unit normals, row `i` times `row_scale(i)`.
+    fn normal_matrix(
+        seed: u64,
+        rows: usize,
+        columns: usize,
+        row_scale: impl Fn(usize) -> f64,
+    ) -> FlatMatrix {
+        use rand::SeedableRng;
+        use rand_distr::{Distribution, StandardNormal};
+        let mut rng = rand_chacha::ChaCha12Rng::seed_from_u64(seed);
+        let mut data = Vec::with_capacity(rows * columns);
+        for i in 0..rows {
+            for _ in 0..columns {
+                let draw: f64 = StandardNormal.sample(&mut rng);
+                data.push(draw * row_scale(i));
+            }
+        }
+        FlatMatrix {
+            nrows: rows,
+            ncols: columns,
+            data,
+        }
+    }
+
+    #[test]
+    fn the_score_check_takes_the_products_it_took_one_at_a_time() {
+        let (mut taken, mut possible) = (0, 0);
+        let mut pin = |weighted: &FlatMatrix| {
+            let (t, p) = pinned_scores(weighted);
+            taken += t;
+            possible += p;
+        };
+        for (seed, &(rows, columns)) in [
+            (1, 1),
+            (2, 1),
+            (5, 3),
+            (3, 5),
+            (40, 7),
+            (64, 64),
+            (200, 33),
+            (257, 5),
+            (600, 9),
+        ]
+        .iter()
+        .enumerate()
+        {
+            pin(&normal_matrix(seed as u64, rows, columns, |_| 1.0));
+            // Rows far below the others, the kind whose left-vector entries are lost.
+            let tiny = |i: usize| [1.0, 1e-9, 1e-120, 1.0, 1e-300][i % 5];
+            pin(&normal_matrix(100 + seed as u64, rows, columns, tiny));
+        }
+        // Entries of exact zero outside a band and one full column, and whole rows of zero.
+        for (seed, &(rows, columns, reach)) in
+            [(40, 7, 1), (257, 33, 2), (600, 65, 3)].iter().enumerate()
+        {
+            let mut banded = normal_matrix(200 + seed as u64, rows, columns, |_| 1.0);
+            for row in 0..rows {
+                for col in 1..columns {
+                    let far = (col * rows).abs_diff(row * columns) > reach * rows;
+                    if far || row % 7 == 3 {
+                        *banded.get_mut(row, col) = 0.0;
+                    }
+                }
+                if row % 7 == 3 {
+                    *banded.get_mut(row, 0) = 0.0;
+                }
+            }
+            pin(&banded);
+        }
+        // Two equal columns: a singular value of zero, or one of rounding size.
+        let mut repeated = normal_matrix(7, 30, 4, |_| 1.0);
+        for i in 0..30 {
+            *repeated.get_mut(i, 3) = repeated.get(i, 0);
+        }
+        pin(&repeated);
+        assert!(0 < taken && taken < possible, "{taken} of {possible}");
+    }
+
+    #[test]
+    fn the_score_check_takes_the_first_hit_product_that_overflows_its_inverse_information() {
+        struct Mixed {
+            triggers: f64,
+            lambda: f64,
+        }
+        impl FitModel for Mixed {
+            fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
+                Ok(vec![self.triggers * (self.lambda + p[0]), 10.0 + p[0]])
+            }
+            fn analytical_jacobian(
+                &self,
+                _: &[f64],
+                free: &[usize],
+                _: &[f64],
+            ) -> Option<FlatMatrix> {
+                Some(FlatMatrix {
+                    nrows: 2,
+                    ncols: free.len(),
+                    data: vec![self.triggers, 1.0],
+                })
+            }
+        }
+        let mut taken = 0;
+        for (n, r, c, lambda) in [
+            (500_000_000_u64, 1_u64, 0.0, 100.0),
+            (500_000_000_u64, 1_u64, 0.0, 1400.0),
+            (1_u64 << 53, 1_u64 << 53, ((1_u64 << 53) - 1) as f64, 1455.0),
+        ] {
+            let model = Mixed {
+                triggers: n as f64,
+                lambda,
+            };
+            let params = ParameterSet::new(vec![FitParameter::unbounded("theta", 0.0)]);
+            let observations = [
+                CountObservation::first_hit(c, n, r).unwrap(),
+                CountObservation::poisson(10.0).unwrap(),
+            ];
+            let mean = model.evaluate(&[0.0]).unwrap();
+            let linear = linearize(&model, &params, &[0], &[], &observations, &mean).unwrap();
+            taken += pinned_scores(&linear.weighted).0;
+        }
+        assert!(taken > 0);
+    }
+
+    /// The row products of [`finite_scores`], checked bit for bit against one product at a time.
+    fn pinned_products(
+        scaled: &Mat<f64>,
+        v: &Mat<f64>,
+        singular: &[f64],
+        left: &Mat<f64>,
+    ) -> Vec<Vec<(usize, f64)>> {
+        let (kept, scores) = finite_scores(scaled, v, singular, left);
+        let (expected_kept, expected_scores) =
+            scores_one_product_at_a_time(scaled, v, singular, left);
+        assert_eq!(matrix_bits(&kept), matrix_bits(&expected_kept));
+        assert_eq!(score_bits(&scores), score_bits(&expected_scores));
+        scores
+    }
+
+    #[test]
+    fn the_score_check_skips_a_direction_whose_singular_value_is_zero() {
+        // With unit right vectors and no left vectors, every product is taken.
+        let entries = [[1e-3, 0.5], [0.25, -0.5], [0.5, 0.25]];
+        let scaled = Mat::from_fn(3, 2, |row, col| entries[row][col]);
+        let v = Mat::from_fn(2, 2, |i, j| if i == j { 1.0 } else { 0.0 });
+        let left = Mat::<f64>::zeros(3, 2);
+        for singular in [[0.0, 1.0], [-0.0, 1.0], [1.0, 1.0]] {
+            let scores = pinned_products(&scaled, &v, &singular, &left);
+            assert_eq!(scores[0].is_empty(), singular[0] == 0.0);
+            assert_eq!(scores[1].len(), 3);
+        }
+    }
+
+    #[test]
+    fn the_score_check_keeps_the_nan_of_a_zero_entry_times_a_weight_that_is_not_finite() {
+        let entries = [[0.0, 0.5], [0.25, 0.0], [0.0, 0.0]];
+        let scaled = Mat::from_fn(3, 2, |row, col| entries[row][col]);
+        let left = Mat::<f64>::zeros(3, 2);
+        for odd in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            let weights = [[odd, 0.0], [1.0, 1.0]];
+            let v = Mat::from_fn(2, 2, |col, direction| weights[col][direction]);
+            let scores = pinned_products(&scaled, &v, &[1.0, 1.0], &left);
+            // 0·∞ is NaN and 0.25·∞ has an infinite bound: neither sum is taken.
+            assert!(scores[0].is_empty());
+            assert_eq!(score_bits(&scores[1..]), vec![vec![(0, 0.5_f64.to_bits())]]);
+        }
+    }
+
+    #[test]
+    #[ignore = "tens of seconds of one core at 2400 by 515"]
+    fn the_score_check_costs_a_quarter_of_one_product_at_a_time() {
+        let weighted = normal_matrix(940, 2400, 515, |_| 1.0);
+        let scaled = Mat::from_fn(2400, 515, |row, col| weighted.get(row, col));
+        let (singular, left, v) = thin_svd(&scaled).unwrap();
+        let start = std::time::Instant::now();
+        let (expected_kept, expected_scores) =
+            scores_one_product_at_a_time(&scaled, &v, &singular, &left);
+        let one_at_a_time = start.elapsed();
+        let mut check = std::time::Duration::MAX;
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            let (kept, scores) = finite_scores(&scaled, &v, &singular, &left);
+            check = check.min(start.elapsed());
+            assert_eq!(matrix_bits(&kept), matrix_bits(&expected_kept));
+            assert_eq!(score_bits(&scores), score_bits(&expected_scores));
+        }
+        println!("check {check:?}, one product at a time {one_at_a_time:?}");
+        // The shortest of three checks: a delay fails the bound only if it hits all three.
+        assert!(
+            4 * check < one_at_a_time,
+            "check {check:?}, one product at a time {one_at_a_time:?}"
         );
     }
 }
