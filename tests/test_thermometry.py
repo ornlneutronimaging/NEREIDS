@@ -86,6 +86,9 @@ class TestFoilRegion:
         assert not (found.pixels & ~_eroded(foil, 4)).any()
         assert found.margin >= 4
         assert found.pixels.sum() > 0.5 * foil.sum()
+        # Every kept pixel is at least the margin deep, and the depth is 1 at the foil's edge.
+        assert found.depth[found.pixels].min() >= found.margin
+        assert found.depth[found.foil].min() == 1 and not found.depth[~found.foil].any()
 
     def test_a_dead_pixel_inside_the_foil_is_left_out_and_is_not_an_edge(self):
         images, foil = _scene()

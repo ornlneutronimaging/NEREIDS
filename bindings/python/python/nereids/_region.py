@@ -36,6 +36,8 @@ class FoilRegion:
     """The region, in (row, column)."""
     foil: NDArray[np.bool_]
     """The foil's pixels before the edge was trimmed."""
+    depth: NDArray[np.int64]
+    """Each foil pixel's distance in pixels to the nearest pixel with counts that is off the foil; 0 off the foil."""
     margin: int
     """Least distance in pixels kept from a pixel with counts that is off the foil, a spot, and outside the image."""
     cuts: tuple[float, float]
@@ -316,6 +318,7 @@ def foil_region_from_images(
     return FoilRegion(
         pixels=region,
         foil=foil,
+        depth=np.where(foil, depth, 0),
         margin=margin,
         cuts=cuts,
         levels=levels,
