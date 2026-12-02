@@ -1061,6 +1061,16 @@ pub(crate) struct Starts {
     pub(crate) shared_leverage: Option<Vec<f64>>,
     pub(crate) bound: f64,
     pub(crate) excluded: Vec<Vec<usize>>,
+    /// The weights and grid of a single fit that measures neither.
+    pub(crate) held: Option<Held>,
+}
+
+/// What a single fit takes from its regions' last fit.
+pub(crate) struct Held {
+    /// Each region's `[open-beam, sample]` overdispersion.
+    pub(crate) overdispersions: Vec<[Option<f64>; 2]>,
+    /// The grid that fit halved last, and its halvings, used where it covers the start.
+    pub(crate) grid: (Arc<FlightTimeGrid>, usize),
 }
 
 #[derive(Debug, Clone)]
@@ -2134,20 +2144,55 @@ pub(crate) fn fit_counts_answer(
         Ok(covers(first)? && covers(last)?)
     };
     let starting: Vec<f64> = parameters.params.iter().map(|p| p.value).collect();
-    let mut first = first_grid(&base, &resonances_in_span, &starting)?;
-    let mut weights: Vec<f64> = opens
-        .iter()
-        .zip(regions)
-        .flat_map(|(open, region)| {
-            std::array::from_fn::<_, 2, _>(|run| {
-                if region.first_hit[run].is_some() {
-                    1.0
-                } else {
-                    open.overdispersion.unwrap_or(1.0)
+    let held = starts.and_then(|starts| starts.held.as_ref());
+    let mut first = match held {
+        Some(held) => {
+            let weights = held.overdispersions.len();
+            assert_eq!(weights, regions.len(), "one pair of weights per region");
+            let (grid, halvings) = &held.grid;
+            if covering(grid, &starting)? {
+                (Arc::clone(grid), *halvings)
+            } else {
+                // Outside the kept grid a held fit takes one halved as often at its own start.
+                let mut fresh = base.clone();
+                for _ in 0..*halvings {
+                    fresh = fresh.halved()?;
                 }
+                (Arc::new(fresh), *halvings)
+            }
+        }
+        None => first_grid(&base, &resonances_in_span, &starting)?,
+    };
+    let mut weights: Vec<f64> = match held {
+        Some(held) => held
+            .overdispersions
+            .iter()
+            .zip(regions)
+            .flat_map(|([open, sample], region)| {
+                let kept = [open.unwrap_or(1.0), sample.or(*open).unwrap_or(1.0)];
+                std::array::from_fn::<_, 2, _>(|run| {
+                    if region.first_hit[run].is_some() {
+                        1.0
+                    } else {
+                        kept[run]
+                    }
+                })
             })
-        })
-        .collect();
+            .collect(),
+        None => opens
+            .iter()
+            .zip(regions)
+            .flat_map(|(open, region)| {
+                std::array::from_fn::<_, 2, _>(|run| {
+                    if region.first_hit[run].is_some() {
+                        1.0
+                    } else {
+                        open.overdispersion.unwrap_or(1.0)
+                    }
+                })
+            })
+            .collect(),
+    };
     let fallback: Vec<(usize, f64)> = layout
         .regions
         .iter()
@@ -2192,10 +2237,14 @@ pub(crate) fn fit_counts_answer(
             &priors,
             recorded_on,
             |spread, grid, params| {
-                Ok(spread <= starts.map_or(BOUND, |starts| starts.bound)
+                Ok(held.is_some()
+                    || spread <= starts.map_or(BOUND, |starts| starts.bound)
                     || !covering(grid, params)?)
             },
         )?;
+        if let Some(held) = held {
+            break (fit, first.1, held.overdispersions.clone(), None);
+        }
         let fitted = |index: usize| fit.result.params[index];
         let noise_bins = noise_bins.get_or_insert_with(|| {
             (0..regions.len())
@@ -2571,6 +2620,7 @@ pub(crate) fn fit_counts_answer(
     }
     let answer = Answer {
         grid: Arc::clone(&fit.fine),
+        halved: (Arc::clone(&fit.coarse), rule_halvings + fit.halvings - 1),
         observations: weighted,
         params: params.clone(),
         fitted,
@@ -2622,6 +2672,7 @@ pub(crate) fn fit_counts_answer(
 
 pub(crate) struct Answer {
     grid: Arc<FlightTimeGrid>,
+    halved: (Arc<FlightTimeGrid>, usize),
     beams: Vec<BeamSpline>,
     resonances: Vec<Arc<[ResonanceData]>>,
     lattices: Vec<Option<PhononSpectrum>>,
@@ -2649,6 +2700,11 @@ pub(crate) struct RegionTerms {
 }
 
 impl Answer {
+    /// The grid the fit halved last, with its halvings, for [`Held::grid`].
+    pub(crate) fn halved(&self) -> (Arc<FlightTimeGrid>, usize) {
+        (Arc::clone(&self.halved.0), self.halved.1)
+    }
+
     pub(crate) fn region_terms(
         &self,
         region: usize,
@@ -5373,6 +5429,7 @@ mod tests {
             }],
             origin_us: answer.beam_origin_us,
             bound: BOUND,
+            held: None,
             shared_leverage: Some(vec![leverage]),
         };
         let (region, _) =

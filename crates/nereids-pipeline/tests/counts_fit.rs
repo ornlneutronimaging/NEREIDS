@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use ndarray::{Array2, Array3, s};
 use nereids_endf::parser::{parse_endf_file2, parse_resonance_covariance};
@@ -26,7 +26,10 @@ use nereids_pipeline::counts_fit::{
     NEGLIGIBLE_PREDICTION, NO_TIME_BACKGROUND, Region, RegionFit, RoomBackground, ScatterSource,
     Spread, Value, expected_counts, fit_counts,
 };
-use nereids_pipeline::counts_map::{CountsMap, MapMeasurement, Patch, fit_map, region_live};
+use nereids_pipeline::counts_map::{
+    CountsMap, MapFirstHit, MapMeasurement, MapProgress, Patch, Sweep, fit_map, fit_map_as_started,
+    fit_map_reporting, region_live,
+};
 use nereids_pipeline::error::PipelineError;
 use nereids_pipeline::first_hit::{FirstHit, Shutter};
 use nereids_pipeline::open_beam::{BOUND, Calibration, LadderEnd, Pulse, fit_open_beam};
@@ -6494,6 +6497,326 @@ mod maps {
         pulls
     }
 
+    /// Two columns of patches at 290 K and 310 K, each pixel count a Poisson
+    /// draw with a mean of `scale` times about 1e6.
+    fn drawn(seed: u64, scale: f64) -> (Tiled, [([f64; 2], f64); 2]) {
+        let truths = [([THIN, THIN], 290.0), ([THIN, THIN], 310.0)];
+        let mut tiled = tiled(&truths, |_, j| j, (2, 2));
+        let mut rng = ChaCha12Rng::seed_from_u64(seed);
+        for counts in &mut tiled.counts {
+            counts.mapv_inplace(|mean| {
+                Poisson::new(scale * mean)
+                    .expect("a positive mean")
+                    .sample(&mut rng)
+            });
+        }
+        (tiled, truths)
+    }
+
+    fn temperature_pulls(result: &CountsMap, truths: &[([f64; 2], f64)]) -> Vec<f64> {
+        (0..2)
+            .flat_map(|i| (0..2).map(move |j| [i, j]))
+            .map(|patch| {
+                let sd = result.temperature_sd_k[patch];
+                assert!(sd.is_finite() && sd > 0.0, "patch {patch:?}: sd {sd}");
+                (result.temperature_k[patch] - truths[patch[1]].1) / sd
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_map_of_poisson_counts_converges() {
+        for seed in [4, 22] {
+            let (tiled, _) = drawn(seed, 1.0e-4);
+            let map = tiled.map(Value::Fitted(400.0), [Value::Known(0.0); 5]);
+            let result = fit_map_as_started(&map, &tiled.calibration(), &|_| {}).expect("map");
+            assert!(result.converged, "seed {seed}: {:?}", result.unconverged);
+            assert!(result.identified.slice(s![..2, ..]).iter().all(|&t| t));
+        }
+    }
+
+    #[test]
+    fn a_map_reports_each_sweep_and_each_step_s_change_against_its_prediction() {
+        let (tiled, _) = drawn(4, 1.0e-4);
+        let map = tiled.map(Value::Fitted(400.0), [Value::Known(0.0); 5]);
+        let events = Mutex::new(Vec::new());
+        let report = |event: MapProgress| events.lock().expect("the events").push(event);
+        let result = fit_map_as_started(&map, &tiled.calibration(), &report).expect("map");
+        assert!(result.converged, "{:?}", result.unconverged);
+        let events = events.into_inner().expect("the events");
+        assert_eq!(events[0], MapProgress::Pass { pass: 1 });
+
+        // Four patches and the empty pixels: a sweep counts its five fits once each
+        // before the event it leads to; no patch fails, so no step is followed by fits.
+        let mut sweeps = Vec::new();
+        let mut fits: Vec<(Sweep, usize)> = Vec::new();
+        let mut last = events[0];
+        for event in &events[1..] {
+            if let MapProgress::Region { sweep, done, of } = *event {
+                assert_eq!(of, 5, "{event:?}");
+                fits.push((sweep, done));
+                continue;
+            }
+            let kind = fits.first().map(|&(kind, _)| kind);
+            if let Some(kind) = kind {
+                assert!(fits.iter().all(|&(sweep, _)| sweep == kind), "{fits:?}");
+                let mut done: Vec<usize> = fits.iter().map(|&(_, done)| done).collect();
+                done.sort_unstable();
+                assert_eq!(done, [1, 2, 3, 4, 5], "{kind:?}");
+                sweeps.push(kind);
+                fits.clear();
+            }
+            let expected = match (last, *event) {
+                (MapProgress::Pass { .. }, MapProgress::Decrement { .. }) => Some(Sweep::Start),
+                (MapProgress::Trial { change, .. }, MapProgress::Decrement { .. }) => {
+                    assert!(change <= 0.0, "{last:?} was taken");
+                    None
+                }
+                (MapProgress::Decrement { decrement, .. }, MapProgress::Decrement { .. }) => {
+                    assert!(decrement < 1e-6, "{last:?} called for a step");
+                    Some(Sweep::Weights)
+                }
+                (MapProgress::Decrement { decrement, .. }, MapProgress::Trial { .. }) => {
+                    assert!(decrement >= 1e-6, "{last:?} called for no step");
+                    Some(Sweep::Trial)
+                }
+                (MapProgress::Trial { change, .. }, MapProgress::Trial { .. }) => {
+                    assert!(change.is_nan() || change > 0.0, "{last:?} was not taken");
+                    Some(Sweep::Trial)
+                }
+                _ => panic!("{event:?} after {last:?}"),
+            };
+            assert_eq!(kind, expected, "{event:?} after {last:?}");
+            last = *event;
+        }
+        assert!(fits.is_empty(), "{fits:?}");
+        assert!(matches!(last, MapProgress::Decrement { .. }), "{last:?}");
+        assert_eq!(sweeps.first(), Some(&Sweep::Start));
+        assert_eq!(sweeps.last(), Some(&Sweep::Weights));
+        assert!(sweeps.contains(&Sweep::Trial), "{sweeps:?}");
+
+        let mut decrement = f64::NAN;
+        let mut steps = 0;
+        let mut full_steps = 0;
+        let mut within_reach = 0;
+        for event in &events {
+            match *event {
+                MapProgress::Decrement { decrement: d, .. } => decrement = d,
+                MapProgress::Trial {
+                    steps: step,
+                    halving,
+                    predicted,
+                    change,
+                } => {
+                    steps = step;
+                    // An unclamped Newton step's quadratic model falls by its decrement.
+                    if halving == 0 {
+                        full_steps += 1;
+                        assert!(
+                            (predicted / -decrement - 1.0).abs() <= 1e-9,
+                            "step {step}: {predicted} predicted at a decrement of {decrement}"
+                        );
+                    }
+                    // Within the quadratic model's reach the change is the predicted one.
+                    if (-1.0..=-1e-4).contains(&predicted) {
+                        within_reach += 1;
+                        assert!(
+                            (change / predicted - 1.0).abs() <= 0.1,
+                            "step {step}: {change} for {predicted} predicted"
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(steps, result.steps);
+        assert!(full_steps >= 1, "no full step was reported");
+        assert!(within_reach >= 2, "{within_reach} trials within reach");
+        assert!(decrement < 1e-6, "{decrement}");
+        assert_eq!(
+            MapProgress::Region {
+                sweep: Sweep::Trial,
+                done: 2,
+                of: 5
+            }
+            .to_string(),
+            "trial step: region 2 of 5"
+        );
+    }
+
+    #[test]
+    fn a_map_ends_at_one_fit_from_normalization_starts_on_either_side_of_it() {
+        let (tiled, _) = drawn(4, 3.0e-4);
+        let at = tiled.map(Value::Fitted(400.0), [Value::Known(0.0); 5]);
+        let [above, below] = [1.0, 0.9].map(|start| {
+            let map = MapMeasurement {
+                normalization: Value::Fitted(start),
+                ..at.clone()
+            };
+            let result = fit_map_as_started(&map, &tiled.calibration(), &|_| {}).expect("map");
+            assert!(result.converged, "start {start}: {:?}", result.unconverged);
+            let sd = result.temperature_sd_k.slice(s![..2, ..]).to_owned();
+            assert!(sd.iter().all(|sd| sd.is_finite() && *sd > 0.0), "{sd}");
+            (
+                result.normalization,
+                result.temperature_k.slice(s![..2, ..]).to_owned(),
+                sd,
+            )
+        });
+        assert!(
+            0.9 < above.0 && above.0 < 1.0,
+            "{} is not between the starts",
+            above.0
+        );
+        assert!((above.0 - below.0).abs() <= 1e-5, "{} {}", above.0, below.0);
+        for ((a, b), sd) in above.1.iter().zip(&below.1).zip(&above.2) {
+            assert!((a - b).abs() <= 0.01 * sd, "{a} K and {b} K at sd {sd} K");
+        }
+    }
+
+    #[test]
+    fn a_map_started_at_its_summed_area_s_fit_ends_where_the_map_as_started_does() {
+        for seed in 0..5 {
+            let (tiled, _) = drawn(seed, 3.0e-4);
+            let map = tiled.map(Value::Fitted(400.0), [Value::Known(0.0); 5]);
+            let reported = |summed: bool| {
+                let events = Mutex::new(Vec::new());
+                let report = |event: MapProgress| events.lock().expect("the events").push(event);
+                let result = if summed {
+                    fit_map_reporting(&map, &tiled.calibration(), &report)
+                } else {
+                    fit_map_as_started(&map, &tiled.calibration(), &report)
+                }
+                .expect("map");
+                assert!(result.converged, "seed {seed}: {:?}", result.unconverged);
+                (result, events.into_inner().expect("the events"))
+            };
+            let (summed, events) = reported(true);
+            let (own, own_events) = reported(false);
+            assert_eq!(
+                events[..3],
+                [
+                    MapProgress::Summed { used: None },
+                    MapProgress::Summed { used: Some(true) },
+                    MapProgress::Pass { pass: 1 },
+                ]
+            );
+            assert_eq!(own_events[0], MapProgress::Pass { pass: 1 });
+
+            // The first decrement measures the start's distance from the fit; the two
+            // are equal unless the map starts at the summed fit.
+            let first = |events: &[MapProgress]| {
+                events
+                    .iter()
+                    .find_map(|event| match *event {
+                        MapProgress::Decrement {
+                            steps: 0,
+                            decrement,
+                        } => Some(decrement),
+                        _ => None,
+                    })
+                    .expect("a decrement before the first step")
+            };
+            let [near, far] = [first(&events), first(&own_events)];
+            assert!(near < far, "seed {seed}: decrements {near} and {far}");
+
+            // Each fit stops within about a thousandth of an sd of the minimum.
+            assert_eq!(summed.shared, ["normalization", "t0", "flight path"]);
+            let covariance = summed.shared_covariance.as_ref().expect("a covariance");
+            let shared = [
+                (summed.normalization, own.normalization),
+                (summed.t0_us, own.t0_us),
+                (summed.flight_path_m, own.flight_path_m),
+            ];
+            for (a, (one, other)) in shared.into_iter().enumerate() {
+                let sd = covariance.get(a, a).sqrt();
+                assert!(sd.is_finite() && sd > 0.0, "seed {seed}: sd {sd}");
+                assert!(
+                    (one - other).abs() <= 0.01 * sd,
+                    "seed {seed}, {}: {one} and {other} at sd {sd}",
+                    summed.shared[a]
+                );
+            }
+            for patch in [[0, 0], [0, 1], [1, 0], [1, 1]] {
+                let (one, other) = (summed.temperature_k[patch], own.temperature_k[patch]);
+                let sd = summed.temperature_sd_k[patch];
+                assert!(sd.is_finite() && sd > 0.0, "seed {seed}: sd {sd}");
+                assert!(
+                    (one - other).abs() <= 0.01 * sd,
+                    "seed {seed}, patch {patch:?}: {one} K and {other} K at sd {sd} K"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_map_counted_by_the_first_hit_law_is_not_summed() {
+        let (mut tiled, _) = drawn(4, 3.0e-4);
+        // A first-hit map takes single pixels and at most one empty pixel.
+        for x in 1..4 {
+            tiled.excluded[[4, x]] = true;
+        }
+        let first_hit = MapFirstHit {
+            shutters: Vec::new(),
+            preceding_counts: None,
+        };
+        for run in 0..2 {
+            let mut map = MapMeasurement {
+                binning: 1,
+                ..tiled.map(Value::Fitted(400.0), [Value::Known(0.0); 5])
+            };
+            map.first_hit[run] = Some(&first_hit);
+            let patches = map.patches().expect("patches");
+            let fitted = patches.iter().filter(|&&kind| kind == Patch::Sample);
+            assert_eq!(fitted.count(), 16);
+            let events = Mutex::new(Vec::new());
+            let report = |event: MapProgress| events.lock().expect("the events").push(event);
+            // Without shutters the regions' fits are refused, after the start is chosen.
+            let Err(error) = fit_map_reporting(&map, &tiled.calibration(), &report) else {
+                panic!("run {run}: a map without shutters was fitted");
+            };
+            assert!(error.to_string().contains("first-hit shutters"), "{error}");
+            let events = events.into_inner().expect("the events");
+            assert_eq!(events.first(), Some(&MapProgress::Pass { pass: 1 }));
+            assert!(
+                !events
+                    .iter()
+                    .any(|event| matches!(event, MapProgress::Summed { .. })),
+                "run {run}: {events:?}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "slow; run scientific validation"]
+    fn a_poisson_map_s_temperature_error_bars_cover_the_truth() {
+        // Per map: the mean pull, the mean squared pull and the share within one sd.
+        let mut maps = Vec::new();
+        for seed in 0..40 {
+            let (tiled, truths) = drawn(seed, 1.0e-2);
+            let map = tiled.map(Value::Fitted(400.0), [Value::Known(0.0); 5]);
+            let result = fit_map(&map, &tiled.calibration()).expect("map");
+            assert!(result.converged, "seed {seed}: {:?}", result.unconverged);
+            let pulls = temperature_pulls(&result, &truths);
+            let n = pulls.len() as f64;
+            maps.push([
+                pulls.iter().sum::<f64>() / n,
+                pulls.iter().map(|p| p * p).sum::<f64>() / n,
+                pulls.iter().filter(|p| p.abs() <= 1.0).count() as f64 / n,
+            ]);
+        }
+        let n = maps.len() as f64;
+        let [mean, square, within] = [0, 1, 2].map(|i| maps.iter().map(|m| m[i]).sum::<f64>() / n);
+        // Limits at three sds of 40 maps whose four pulls move as one: 1/√40,
+        // √(2/40) and √(0.683·0.317/40).
+        assert!(mean.abs() <= 0.47, "mean pull {mean}");
+        assert!((square - 1.0).abs() <= 0.67, "mean squared pull {square}");
+        assert!(
+            (within - 0.683).abs() <= 0.22,
+            "share within one sd {within}"
+        );
+    }
+
     #[test]
     fn a_template_fit_counts_would_refuse_is_refused_before_any_patch_is_fitted() {
         let truths = [([THIN, THIN], 300.0)];
@@ -6598,7 +6921,7 @@ mod maps {
             flight_path_m: Value::Fitted(joint.flight_path_m),
             ..tiled.calibration()
         };
-        let result = fit_map(&map, &calibration).expect("map");
+        let result = fit_map_as_started(&map, &calibration, &|_| {}).expect("map");
         assert_eq!(result.steps, 0);
         for (j, region) in joint.regions[..2].iter().enumerate() {
             let [phi, expected] = [
@@ -6743,7 +7066,7 @@ mod maps {
             },
         );
         assert!(alone.map_or(true, |fit| !fit.converged));
-        let result = fit_map(&map, &tiled.calibration()).expect("map");
+        let result = fit_map_as_started(&map, &tiled.calibration(), &|_| {}).expect("map");
         assert!(result.converged);
         assert!(result.failed[[0, 0]].is_none(), "{:?}", result.failed);
         let reason = result.failed[[0, 1]].as_deref().expect("failed");
