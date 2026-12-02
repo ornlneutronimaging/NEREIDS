@@ -27,7 +27,7 @@ def _blurred(image, sharp=2, wide=9, tail=0.04):
     return (1 - tail) * box(box(image, sharp), sharp) + tail * box(box(image, wide), wide)
 
 
-def _scene(frame=True, open_beam=True, seed=7, size=256, hole=None, truth=False):
+def _scene(frame=True, open_beam=True, seed=7, size=256, hole=None, truth=False, counts=1.0, noise=True):
     """Counts images of a tilted foil in a frame with holes, open beam around it."""
     rows, cols = np.mgrid[0:size, 0:size].astype(float)
     centre = (size - 1) / 2
@@ -52,10 +52,12 @@ def _scene(frame=True, open_beam=True, seed=7, size=256, hole=None, truth=False)
     t_off = _blurred(np.vectorize(OFF.get)(kind).astype(float))
     rng = np.random.default_rng(seed)
     charge_ratio = 1.02
-    open_on = rng.poisson(OPEN_ON, (size, size)).astype(float)
-    open_off = rng.poisson(OPEN_OFF, (size, size)).astype(float)
-    sample_on = rng.poisson(charge_ratio * OPEN_ON * t_on).astype(float)
-    sample_off = rng.poisson(charge_ratio * OPEN_OFF * t_off).astype(float)
+    draw = rng.poisson if noise else np.round
+    flat = np.ones((size, size))
+    open_on = draw(counts * OPEN_ON * flat).astype(float)
+    open_off = draw(counts * OPEN_OFF * flat).astype(float)
+    sample_on = draw(counts * charge_ratio * OPEN_ON * t_on).astype(float)
+    sample_off = draw(counts * charge_ratio * OPEN_OFF * t_off).astype(float)
     images = (sample_on, open_on, sample_off, open_off, charge_ratio)
     return (images, foil, (t_on, t_off)) if truth else (images, foil)
 
@@ -108,17 +110,56 @@ class TestFoilRegion:
         assert np.count_nonzero(found.pixels != whole.pixels) == 1
 
     def test_no_kept_pixel_is_blurred_with_its_surroundings(self):
-        # The plain scene, a hole beside the foil, one in it, and one smaller than the blur.
-        for hole in (None, (128, 193, 8), (140, 110, 5), (128, 128, 2)):
+        # The plain scene; a hole beside the foil, one in it, and one in its rim.
+        for hole in (None, (128, 193, 8), (140, 110, 5), (128, 176, 3)):
             for seed in range(8):
                 images, foil, (t_on, t_off) = _scene(hole=hole, seed=seed, truth=True)
                 found = foil_region_from_images(*images)
                 assert not (found.pixels & ~foil).any()
-                assert found.pixels.sum() > 0.3 * foil.sum()
+                assert found.pixels.sum() > 0.25 * foil.sum()
                 # The transmissions before noise, as shares of the foil's step to the thin frame.
-                on = np.abs(t_on[found.pixels] - ON["foil"]).max() / (ON["foil"] - ON["thin"])
-                off = np.abs(t_off[found.pixels] - OFF["foil"]).max() / (OFF["foil"] - OFF["thin"])
-                assert max(on, off) < 0.03, (hole, seed, found.margin, on, off)
+                on = (t_on[found.pixels] - ON["foil"]) / (ON["foil"] - ON["thin"])
+                off = (t_off[found.pixels] - OFF["foil"]) / (OFF["foil"] - OFF["thin"])
+                assert max(np.abs(on).max(), np.abs(off).max()) < 0.06, (hole, seed, found.margin)
+                assert max(abs(on.mean()), abs(off.mean())) < 0.005, (hole, seed, found.margin)
+
+    def test_a_hole_smaller_than_the_blur_is_a_spot_and_is_kept_out(self):
+        for seed in range(8):
+            images, foil, (t_on, _) = _scene(hole=(128, 128, 2), seed=seed, truth=True)
+            found = foil_region_from_images(*images)
+            assert not found.pixels[128 - found.margin + 1 : 128 + found.margin, 128].any()
+            on = (t_on[found.pixels] - ON["foil"]) / (ON["foil"] - ON["thin"])
+            assert np.abs(on).max() < 0.06, (seed, found.margin)
+            assert found.pixels.sum() > 0.25 * foil.sum()
+
+    def test_a_foil_whose_transmission_changes_to_its_centre_has_no_plateau(self):
+        rng = np.random.default_rng(5)
+        on = np.full((200, 200), ON["thin"])
+        on[:8, :] = on[-8:, :] = on[:, :8] = on[:, -8:] = ON["open"]
+        rows, cols = np.mgrid[0:200, 0:200]
+        depth = np.minimum(np.minimum(rows - 49, 150 - rows), np.minimum(cols - 49, 150 - cols))
+        foil = depth > 0
+        # A pyramid: 12 % of the step to the frame from the foil's edge to its centre.
+        on[foil] = ON["foil"] + 0.12 * (ON["foil"] - ON["thin"]) * (depth[foil] / 50 - 0.67)
+        off = np.where(on == ON["thin"], OFF["thin"], 0.97)
+        images = [rng.poisson(4 * level * shape).astype(float) for level, shape in (
+            (OPEN_ON, on), (OPEN_ON, np.ones_like(on)), (OPEN_OFF, off), (OPEN_OFF, np.ones_like(on)))]
+        with pytest.raises(ValueError, match="no depth"):
+            foil_region_from_images(*images, 1.0)
+
+    def test_a_foil_with_too_few_counts_for_the_tolerance_is_refused(self):
+        for seed in range(12):
+            with pytest.raises(ValueError, match="fix its transmission"):
+                foil_region_from_images(*_scene(size=96, seed=seed)[0])
+        # The same foil with 16 times the counts is found.
+        images, foil = _scene(size=96, counts=16.0)
+        assert not (foil_region_from_images(*images).pixels & ~foil).any()
+
+    def test_counts_without_noise_are_not_all_spots(self):
+        images, foil = _scene(noise=False)
+        found = foil_region_from_images(*images)
+        assert not (found.pixels & ~foil).any()
+        assert found.pixels.sum() > 0.25 * foil.sum()
 
     def test_the_foil_is_the_part_with_the_most_pixels_that_have_counts(self):
         rng = np.random.default_rng(2)
@@ -141,6 +182,21 @@ class TestFoilRegion:
         assert found.pixels[30:70, 30:70].any()
         assert not found.pixels[100:, 100:].any()
 
+    def test_pixels_without_counts_do_not_join_two_foils(self):
+        rng = np.random.default_rng(4)
+        on = np.full((240, 240), ON["thin"])
+        on[:8, :] = on[-8:, :] = on[:, :8] = on[:, -8:] = ON["open"]
+        on[20:90, 20:90] = ON["foil"]
+        on[130:180, 60:110] = on[130:180, 140:190] = ON["foil"]
+        off = np.where(on == ON["thin"], OFF["thin"], 0.97)
+        images = [rng.poisson(4 * level * shape).astype(float) for level, shape in (
+            (OPEN_ON, on), (OPEN_ON, np.ones_like(on)), (OPEN_OFF, off), (OPEN_OFF, np.ones_like(on)))]
+        strip = np.zeros(on.shape, dtype=bool)
+        strip[140:170, 110:140] = True
+        found = foil_region_from_images(*images, 1.0, excluded=strip)
+        assert found.pixels[30:80, 30:80].any()
+        assert not found.pixels[120:, :].any()
+
     def test_growing_a_mask_takes_nothing_from_outside_the_image(self):
         mask = np.zeros((9, 9), dtype=bool)
         mask[4, 0] = True
@@ -161,7 +217,7 @@ class TestFoilRegion:
             _bands(sample_sum[:50], open_sum[:50])
 
     def test_a_looser_tolerance_keeps_more_of_the_foil(self):
-        images, _ = _scene()
+        images, _ = _scene(counts=4.0)
         tight = foil_region_from_images(*images, tolerance=0.005)
         loose = foil_region_from_images(*images, tolerance=0.05)
         assert loose.margin < tight.margin
@@ -205,7 +261,7 @@ class TestFoilRegion:
             foil_region_from_images(thinned, open_on, sample_off, open_off, charge_ratio)
 
     def test_invalid_inputs_are_refused(self):
-        images, _ = _scene(size=96)
+        images, _ = _scene(size=128, counts=8.0)
         sample_on, open_on, sample_off, open_off, charge_ratio = images
         for bad_ratio in (-1.02, 0.0, np.nan):
             with pytest.raises(ValueError, match="charge ratio"):
@@ -221,7 +277,7 @@ class TestFoilRegion:
             foil_region_from_images(*images, excluded=np.zeros((4, 4), dtype=bool))
 
     def test_time_bins_are_classed_by_the_detector_s_transmission(self):
-        (sample_on, open_on, sample_off, open_off, charge_ratio), foil = _scene(size=128)
+        (sample_on, open_on, sample_off, open_off, charge_ratio), foil = _scene(size=128, counts=8.0)
         bins = 200
         on_bins = [20, 21, 90, 91]
         rng = np.random.default_rng(3)

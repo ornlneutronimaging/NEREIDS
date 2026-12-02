@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -25,8 +26,8 @@ SPREAD = 0.1
 CHUNK = 64
 # Robust standard deviations of the foil's boxes by which one box's transmission may leave their median.
 OUTLIER = 8.0
-# Distance kept from open beam and from spots, in margins: their step is larger than the frame's.
-OPEN_REACH = 2
+# Fewest pixels of a ring whose spread is measured.
+RING = 20
 
 
 @dataclass(frozen=True)
@@ -38,9 +39,7 @@ class FoilRegion:
     foil: NDArray[np.bool_]
     """The foil's pixels before the edge was trimmed."""
     margin: int
-    """Least distance in pixels kept from a pixel with counts that is off the foil."""
-    open_margin: int
-    """Least distance in pixels kept from open beam and from a spot that departs from the plateau."""
+    """Least distance in pixels kept from a pixel with counts that is off the foil, a spot, and the image's border."""
     cuts: tuple[float, float]
     """On-resonance transmissions that part the frame, the foil and the open beam."""
     levels: tuple[float, float, float]
@@ -110,8 +109,8 @@ def _cuts(values: NDArray[np.float64]) -> tuple[float, float]:
     return cuts[0], cuts[1]
 
 
-def _largest_part(mask: NDArray[np.bool_], counted: NDArray[np.bool_]) -> NDArray[np.bool_]:
-    """The set of True pixels joined edge to edge that holds the most counted pixels."""
+def _largest_part(mask: NDArray[np.bool_]) -> NDArray[np.bool_]:
+    """The largest set of True pixels joined edge to edge."""
     labels = np.where(mask, np.arange(1, mask.size + 1).reshape(mask.shape), 0)
     while True:
         grown = labels.copy()
@@ -123,7 +122,7 @@ def _largest_part(mask: NDArray[np.bool_], counted: NDArray[np.bool_]) -> NDArra
         if np.array_equal(grown, labels):
             break
         labels = grown
-    ids, sizes = np.unique(labels[mask & counted], return_counts=True)
+    ids, sizes = np.unique(labels[mask], return_counts=True)
     if len(ids) == 0:
         return np.zeros_like(mask)
     return labels == ids[np.argmax(sizes)]
@@ -181,9 +180,8 @@ def foil_region_from_images(
     """Find the pixels behind a foil alone from counts images on and off resonance.
 
     The foil is the largest joined set of pixels between the frame's and the open
-    beam's on-resonance transmission. Its edge is trimmed to the first depth
-    whose transmissions are within ``tolerance`` of the plateau, and to twice that
-    depth from open beam and from a spot that departs from the plateau.
+    beam's on-resonance transmission, trimmed to the first depth within
+    ``tolerance`` of its plateau, and as far from spots.
 
     Parameters
     ----------
@@ -238,8 +236,8 @@ def foil_region_from_images(
     frame = live & (smooth < cuts[0])
     middle = live & (smooth >= cuts[0]) & (smooth < cuts[1])
     beam = live & (smooth >= cuts[1])
-    # A pixel without counts neither parts the foil nor is its edge.
-    foil = _largest_part(middle | ~live, middle) & middle
+    foil = _largest_part(middle)
+    # A pixel without counts is not the foil's edge.
     depth = _depth(foil | ~live)
 
     def transmission(mask: NDArray[np.bool_], sample: NDArray[np.float64], open_: NDArray[np.float64]) -> float:
@@ -272,6 +270,13 @@ def foil_region_from_images(
     )
     if min(steps) <= 0:
         raise _refusal("the frame and the foil have the same transmission")
+    # The plateau must be counted well enough for the tolerance to mean something.
+    counting = plateau[0] * math.sqrt(1.0 / sample_on[core].sum() + 1.0 / open_on[core].sum()) / steps[0]
+    if counting > tolerance / 2:
+        raise _refusal(
+            f"the counts of the innermost quarter of the {int(foil.sum())} pixels between the cuts fix its "
+            f"transmission to {counting:.4f} of the step from the frame, and the tolerance is {tolerance:g}"
+        )
     # Each ring's departure from the plateau, as a share of the step from the frame.
     away = (
         np.abs(sums[:, 0] / (charge_ratio * sums[:, 1]) - plateau[0]) / steps[0],
@@ -286,17 +291,21 @@ def foil_region_from_images(
         )
     margin = int(depths[reached[0]])
     kept = foil & (depth >= margin)
-    # A box far from the others holds something that is not foil; pixel noise here is above counting noise.
+    # A box far from the others at its depth holds something that is not foil. Pixel noise can be above counting noise.
     spots = np.zeros_like(kept)
-    for image in (smooth, smooth_off):
-        centre = np.median(image[kept])
-        scale = 1.4826 * np.median(np.abs(image[kept] - centre))
-        spots |= kept & (np.abs(image - centre) > OUTLIER * scale)
+    with np.errstate(divide="ignore"):
+        floors = (np.sqrt(1.0 / boxes[0] + 1.0 / boxes[1]), np.sqrt(1.0 / boxes[2] + 1.0 / boxes[3]))
+    for group in [foil & (depth == k) for k in range(1, margin)] + [kept]:
+        if np.count_nonzero(group) < RING:
+            continue
+        for image, floor in zip((smooth, smooth_off), floors):
+            centre = np.median(image[group])
+            scale = max(1.4826 * np.median(np.abs(image[group] - centre)), centre * np.median(floor[group]))
+            spots |= group & (np.abs(image - centre) > OUTLIER * scale)
     open_step = abs(levels[2] - plateau[0])
-    open_margin = OPEN_REACH * margin
-    region = kept & ~_grown(beam | spots, open_margin - 1)
+    region = kept & ~_grown(spots, margin - 1)
     if not region.any():
-        raise _refusal("no pixel of the foil is far enough from its edge and from open beam")
+        raise _refusal("no pixel of the foil is far enough from its edge and from its spots")
     spread = float(np.std(smooth[region]))
     if spread > SPREAD * min(steps[0], open_step):
         raise ValueError(
@@ -308,7 +317,6 @@ def foil_region_from_images(
         pixels=region,
         foil=foil,
         margin=margin,
-        open_margin=open_margin,
         cuts=cuts,
         levels=levels,
         plateau=plateau,
