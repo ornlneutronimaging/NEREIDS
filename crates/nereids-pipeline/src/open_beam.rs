@@ -313,7 +313,8 @@ pub struct OpenBeamFit {
 /// Beam structure at or near the window's first edge is not supported: before
 /// the edge, where neutrons reach the bins only through the pulse's delay, the
 /// beam is the spline's continuation, which the counts cannot check.  A beam of
-/// two intervals or more keeps the one-interval beam's mean curvature there.
+/// two intervals or more keeps the one-interval beam's mean curvature there,
+/// which `covariance` takes as known.
 /// Its error biases the fitted beam near that edge; structure just before the edge can leave the first
 /// bins unmatched, which shows as `at_limit` with an overdispersion far above
 /// the detector's.  Start the window where the beam is smooth.

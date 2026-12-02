@@ -663,7 +663,7 @@ fn counts_that_cannot_determine_the_beam_are_reported_undetermined() {
 }
 
 #[test]
-fn a_richer_beam_the_counts_or_the_grid_cannot_resolve_ends_the_ladder() {
+fn a_richer_beam_whose_fit_does_not_converge_ends_the_ladder() {
     let pulse = &pulses()[0].1;
     let sparse = |bins: &[(usize, f64)]| {
         let mut counts = vec![0.0; edges().len() - 1];

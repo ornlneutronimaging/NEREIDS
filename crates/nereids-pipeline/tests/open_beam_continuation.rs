@@ -103,7 +103,7 @@ fn fitted_and_true(before_us: f64) -> (f64, f64, usize) {
         },
     };
     let fit = fit_open_beam(&edges, &counts, &calibration, None, None).expect("fit");
-    assert!(fit.converged);
+    assert!(fit.converged && fit.beam.held_curvature().is_some());
     let (first, _) = fit.beam.knot_span_us();
     let u = first - before_us;
     let fitted = (fit.beam.per_us(u) / fit.beam.per_us(first)).ln();
@@ -115,6 +115,7 @@ fn fitted_and_true(before_us: f64) -> (f64, f64, usize) {
 #[test]
 fn an_open_beam_fit_s_beam_ten_us_before_its_knots_follows_the_true_beam() {
     let (fitted, expected, intervals) = fitted_and_true(10.0);
+    assert_eq!(intervals, 128);
     assert!(
         (fitted - expected).abs() <= 3.0_f64.ln(),
         "{fitted} for {expected}, at {intervals} intervals"

@@ -298,7 +298,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   31 below its neighbours, a 128-interval fit of simulated counts put the beam
   10 µs before the first edge at e⁻⁸ of the true one. `BeamSpline::basis` and `basis_slope` leave the
   held curvature to `log_offset` and `log_offset_slope`, and
-  `held_curvature` returns it.
+  `held_curvature` returns it. The fits take it as known: their covariances
+  hold no term for it.
 - A fit that none of its trial steps lowers has converged when no fitted
   quantity, the others held, has 1e-6 of decrease left and those steps tested
   that: the last rejected one predicted to lower the objective beyond its

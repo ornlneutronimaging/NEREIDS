@@ -514,7 +514,9 @@ fn the_time_background_is_in_both_runs_of_every_region_by_its_pixels_and_gamma_t
         assert!(fit.converged);
         for region in &fit.regions {
             // A start with a tail the counts lack may end on a richer beam.
-            assert!(region.beam.intervals() == 1 || start[1] > 0.0);
+            if start[1] == 0.0 {
+                assert_eq!(region.beam.intervals(), 1);
+            }
             assert_eq!(region.overdispersion[0], Some(1.0));
         }
         let sample = &fit.regions[0];

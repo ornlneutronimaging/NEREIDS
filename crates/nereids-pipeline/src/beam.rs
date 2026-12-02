@@ -51,6 +51,8 @@ impl BeamSpline {
     }
 
     /// The curvature of `ln φ` in `ln u` held before the first knot.
+    ///
+    /// A fit takes it as known: its covariance holds no term for it.
     #[must_use]
     pub fn held_curvature(&self) -> Option<f64> {
         self.curvature
@@ -137,9 +139,10 @@ impl BeamSpline {
         (self.x_low.exp(), self.x_high.exp())
     }
 
-    /// `(index, weight)` pairs with `ln φ(u) = Σ weight · coefficients[index]`
-    /// plus [`Self::log_offset`], for `u_us > 0`; an index may appear more than
-    /// once.
+    /// `(index, weight)` pairs of the part of `ln φ(u)` linear in the coefficients.
+    ///
+    /// `ln φ(u) = Σ weight · coefficients[index]` plus [`Self::log_offset`],
+    /// for `u_us > 0`; an index may appear more than once.
     #[must_use]
     pub fn basis(&self, u_us: f64) -> [(usize, f64); 5] {
         let n = self.intervals();
@@ -199,9 +202,10 @@ impl BeamSpline {
         }
     }
 
-    /// `(index, weight)` pairs with `d ln φ/du = Σ weight · coefficients[index]`
-    /// plus [`Self::log_offset_slope`] at `u_us > 0`, in 1/µs; the derivative
-    /// of [`Self::basis`].
+    /// `(index, weight)` pairs of the derivative of [`Self::basis`], in 1/µs.
+    ///
+    /// `d ln φ/du = Σ weight · coefficients[index]` plus
+    /// [`Self::log_offset_slope`], for `u_us > 0`.
     #[must_use]
     pub fn basis_slope(&self, u_us: f64) -> [(usize, f64); 5] {
         let n = self.intervals();
