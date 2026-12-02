@@ -88,7 +88,7 @@ this test consolidation. No claim of validated physics is made for those cases.
 | `crates/nereids-physics/tests/samtry_validation.rs` | `test_tr011_fe54_parse` | test_tr011_fe54_broadened |
 | `crates/nereids-physics/tests/samtry_validation.rs` | `test_tr067_ni60_parse` | test_tr067_ni60_broadened |
 | `crates/nereids-physics/tests/samtry_validation.rs` | `test_tr098_u238_parse` | test_tr034_cu_parse |
-| `crates/nereids-physics/tests/samtry_validation.rs` | `test_tr098_u238_broadened` | Cut/replace: raa.plt has zero Th_initial; assertion is only mean |sigma| < 1.5 b, with no independent prediction. |
+| `crates/nereids-physics/tests/samtry_validation.rs` | `test_tr098_u238_broadened` | Cut/replace: raa.plt has zero Th_initial; assertion is only mean \|sigma\| < 1.5 b, with no independent prediction. |
 | `crates/nereids-physics/tests/samtry_validation.rs` | `test_tr117_ni58_parse` | test_tr117_ni58_broadened |
 | `crates/nereids-physics/tests/samtry_validation.rs` | `test_tr132_al_parse` | test_tr132_al_broadened |
 | `crates/nereids-physics/tests/samtry_validation.rs` | `test_tr135_si28_parse` | test_tr034_cu_parse |
