@@ -84,8 +84,8 @@ jobs:
       - run: cargo clippy --workspace --exclude nereids-python --all-targets -- -D warnings
 
   # ── Tests (cross-platform) ─────────────────────────────────────────
-  # Tests marked #[ignore] (the slow statistical and calibration-recovery
-  # checks) and coverage run nightly on main instead (nightly.yml).
+  # Full regression, statistical validation and coverage are manual runs
+  # in nightly.yml. PRs keep unit tests and small independent count oracles.
   test:
     name: Test (${{ matrix.os }})
     needs: check
@@ -105,10 +105,12 @@ jobs:
         with:
           shared-key: test # nightly.yml restores this cache
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build
-        run: cargo build --workspace --exclude nereids-python
-      - name: Run tests
-        run: cargo test --workspace --exclude nereids-python
+      - name: Run unit tests
+        run: cargo test --workspace --exclude nereids-python --lib --bins
+      - name: Check count likelihoods against independent oracles
+        run: cargo test -p nereids-fitting --test first_hit --test poisson_oracle
+      - name: Check first-hit input contracts
+        run: cargo test -p nereids-pipeline --test first_hit
 
   # ── Documentation (warnings = errors) ──────────────────────────────
   doc:

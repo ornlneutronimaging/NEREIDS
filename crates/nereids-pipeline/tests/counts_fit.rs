@@ -4571,7 +4571,7 @@ mod error_bar_pulls {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn a_thin_sample_s_error_bars_are_its_scatter() {
         let ensemble = Ensemble {
             setup: standard(),
@@ -4603,7 +4603,7 @@ mod error_bar_pulls {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn a_measured_density_and_each_run_s_overdispersion_set_the_error_bars() {
         let counts_per_neutron = [3.0, 7.0];
         let mut ensemble = saturated(
@@ -4634,7 +4634,7 @@ mod error_bar_pulls {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn a_short_open_run_widens_the_error_bars_by_its_noise() {
         let ensemble = saturated(
             Value::Fitted(TEMPERATURE_K),
@@ -4647,7 +4647,7 @@ mod error_bar_pulls {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn a_few_counts_per_bin_with_empty_bins_give_their_error_bars() {
         let ensemble = saturated(
             Value::Known(TEMPERATURE_K),
@@ -4660,7 +4660,7 @@ mod error_bar_pulls {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn the_overdispersion_measures_compound_counts_at_a_few_counts_per_bin() {
         let ensemble = saturated(
             Value::Known(TEMPERATURE_K),
@@ -4675,7 +4675,7 @@ mod error_bar_pulls {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn error_bars_with_the_normalization_and_background_fitted_are_the_scatter() {
         let ensemble = Ensemble {
             terms: Some(TERMS),
@@ -5233,7 +5233,7 @@ mod pulse_calibration {
     use super::*;
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn a_calibration_from_below_converges_with_the_information_as_its_covariance() {
         let mut p = CALIBRATION_PULSE;
         p[5] = 0.35;
@@ -5410,7 +5410,7 @@ mod pulse_calibration {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn the_triangle_is_calibrated_with_the_pulse() {
         let mut p = CALIBRATION_PULSE;
         p[5] = 0.35;
@@ -5428,7 +5428,7 @@ mod pulse_calibration {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn a_moderation_rate_without_energy_dependence_ends_on_its_bound_half_the_time() {
         let mut p = CALIBRATION_PULSE;
         p[0] = 0.0;
@@ -5532,7 +5532,7 @@ mod pulse_calibration {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn the_statistic_compares_the_calibrated_pulse_with_the_experiment_s_own() {
         let mut shifted = CALIBRATION_PULSE;
         shifted[4] += 0.02;
@@ -5575,7 +5575,7 @@ mod pulse_calibration {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn an_experiment_s_covariance_adds_the_calibration_s_inverse_to_its_information() {
         let fit = experiment(&CALIBRATION_PULSE);
         assert!(fit.converged);
@@ -5591,7 +5591,7 @@ mod pulse_calibration {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn calibrated_experiments_have_error_bars_that_are_their_scatter() {
         let mut p = CALIBRATION_PULSE;
         p[5] = 0.35;
@@ -5703,7 +5703,7 @@ mod pulse_calibration {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn experiments_calibrated_with_a_moderation_rate_at_its_bound_keep_density_and_temperature() {
         let mut bounded = 0;
         for (case, alpha0) in [0.0, 5e-4].into_iter().enumerate() {
@@ -5766,7 +5766,7 @@ mod pulse_calibration {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn a_line_the_fitted_flight_path_brings_into_the_window_is_refused() {
         let flight_path_m = FLIGHT_PATH_M + 0.2;
         let setup = experiment_foil(&CALIBRATION_PULSE, T0_US + 0.03, flight_path_m);
@@ -5827,7 +5827,7 @@ mod pulse_calibration {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn a_pulse_calibrated_on_one_foil_transfers_to_another_only_if_the_pulse_is_the_same() {
         let start = calibration_start(&CALIBRATION_PULSE, 1.0, None);
         let calibrate = |pulse: &[f64]| {
@@ -5916,7 +5916,7 @@ mod pulse_calibration {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn two_foils_on_the_same_pulse_agree_as_chi_squared_says() {
         let mut p = CALIBRATION_PULSE;
         p[5] = 0.35;
@@ -5924,7 +5924,7 @@ mod pulse_calibration {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn two_foils_with_a_moderation_rate_near_its_bound_agree_as_chi_squared_says() {
         let mut p = CALIBRATION_PULSE;
         p[0] = 5e-4;
@@ -6072,7 +6072,7 @@ mod pulse_calibration {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn calibrated_exponents_have_error_bars_that_are_their_scatter() {
         let setup = power_foil();
         let expected = expected(&setup, &beam(CALIBRATION_LEVEL), &power_sample());
@@ -6237,7 +6237,7 @@ mod pulse_calibration {
     const DESIGN_PROTON_PULSE_US: f64 = 0.695;
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn a_flight_path_spread_across_the_moderator_face_does_not_move_a_calibrated_temperature() {
         let (_, errors) = read_with_spread(0.35, FACE_PATH_SPREAD_M, 0.0);
         assert!(
@@ -6247,7 +6247,7 @@ mod pulse_calibration {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn a_flat_proton_pulse_is_calibrated_as_the_triangle_of_its_variance() {
         let (calibration, errors) = read_with_spread(0.0, 0.0, DESIGN_PROTON_PULSE_US);
         // Variances: box w²/12, triangle of FWHM h h²/6.
@@ -6594,7 +6594,7 @@ mod maps {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn a_map_of_sixteen_alike_patches_is_the_joint_fit_on_the_shared_quantities() {
         let side = 4;
         let truths = [([THIN, THIN], 300.0)];
@@ -6702,7 +6702,7 @@ mod maps {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn a_patch_failing_at_the_start_rejoins_and_one_failing_on_the_way_is_left_out() {
         let truths = [([THIN, THIN], 300.0), ([THIN, THIN], 5100.0)];
         let tiled = tiled(&truths, |_, j| j, (1, 2));
@@ -6737,7 +6737,7 @@ mod maps {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn a_map_of_sixty_four_patches_recovers_each_one() {
         let truths = [
             ([THIN, THIN], 300.0),
@@ -6763,7 +6763,7 @@ mod maps {
     }
 
     #[test]
-    #[ignore = "slow; runs nightly"]
+    #[ignore = "slow; run scientific validation"]
     fn a_patch_outside_its_temperature_bounds_leaves_the_rest_of_the_map_converged() {
         let truths = [([THIN, THIN], 300.0), ([THIN, 2.0 * THIN], 2500.0)];
         let tiled = tiled(&truths, |_, j| j, (1, 2));
