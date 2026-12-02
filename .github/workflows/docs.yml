@@ -11,13 +11,14 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   build:
     name: Build docs
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     # Build provenance (one rust toolchain, not two):
     #   dtolnay/rust-toolchain  -> rustc + cargo on PATH (used by both
     #                              `cargo doc` in doc-api AND `maturin
@@ -81,6 +82,7 @@ jobs:
     needs: build
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

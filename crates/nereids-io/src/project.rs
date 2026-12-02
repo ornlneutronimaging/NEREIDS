@@ -2219,278 +2219,88 @@ mod tests {
     }
 
     #[test]
-    fn test_save_minimal() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("test.nrd.h5");
-        let snap = minimal_snapshot();
-        save_project(&path, &snap).unwrap();
+    fn project_temperature_schema_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_save_temperature_map_present", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("temp.nrd.h5");
+                let mut snap = minimal_snapshot();
+                snap.temperature_map = Some(Array2::from_elem((3, 4), 295.0));
+                snap.density_maps = Some(vec![Array2::from_elem((3, 4), 0.001)]);
+                snap.converged_map = Some(Array2::from_elem((3, 4), true));
+                snap.n_converged = Some(12);
+                snap.n_total = Some(12);
+                save_project(&path, &snap).unwrap();
 
-        let file = hdf5::File::open(&path).unwrap();
-        // Verify top-level groups exist
-        assert!(file.group("meta").is_ok());
-        assert!(file.group("config").is_ok());
-        assert!(file.group("data").is_ok());
-        assert!(file.group("intermediate").is_ok());
-        assert!(file.group("results").is_ok());
-        assert!(file.group("endf_cache").is_ok());
-        assert!(file.group("provenance").is_ok());
+                let file = hdf5::File::open(&path).unwrap();
+                let results = file.group("results").unwrap();
+                let t_ds = results.dataset("temperature").unwrap();
+                assert_eq!(t_ds.shape(), vec![3, 4]);
+                let data: Vec<f64> = t_ds.read_raw().unwrap();
+                assert!((data[0] - 295.0).abs() < 1e-10);
+            }),
+            ("test_save_temperature_map_absent", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("no_temp.nrd.h5");
+                let mut snap = minimal_snapshot();
+                snap.density_maps = Some(vec![Array2::from_elem((3, 4), 0.001)]);
+                snap.converged_map = Some(Array2::from_elem((3, 4), true));
+                snap.n_converged = Some(12);
+                snap.n_total = Some(12);
+                save_project(&path, &snap).unwrap();
 
-        // Verify meta attrs
-        let meta = file.group("meta").unwrap();
-        let ver: VarLenUnicode = meta.attr("version").unwrap().read_scalar().unwrap();
-        assert_eq!(ver.as_str(), "1.0");
-        let ft: VarLenUnicode = meta.attr("fitting_type").unwrap().read_scalar().unwrap();
-        assert_eq!(ft.as_str(), "spatial");
-    }
+                let file = hdf5::File::open(&path).unwrap();
+                let results = file.group("results").unwrap();
+                assert!(results.dataset("temperature").is_err());
+            }),
+            ("test_roundtrip_temperature_uncertainty_map", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("t_unc.nrd.h5");
+                let mut snap = minimal_snapshot();
+                snap.temperature_map = Some(Array2::from_elem((3, 4), 300.0));
+                snap.temperature_uncertainty_map = Some(Array2::from_elem((3, 4), 5.2));
+                snap.density_maps = Some(vec![Array2::from_elem((3, 4), 0.001)]);
+                snap.converged_map = Some(Array2::from_elem((3, 4), true));
+                snap.n_converged = Some(12);
+                snap.n_total = Some(12);
+                save_project(&path, &snap).unwrap();
 
-    #[test]
-    fn test_save_with_results() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("results.nrd.h5");
-        let mut snap = minimal_snapshot();
-        snap.density_maps = Some(vec![Array2::from_elem((3, 4), 0.001)]);
-        snap.uncertainty_maps = Some(vec![Array2::from_elem((3, 4), 0.0001)]);
-        snap.chi_squared_map = Some(Array2::from_elem((3, 4), 1.5));
-        snap.converged_map = Some(Array2::from_elem((3, 4), true));
-        snap.n_converged = Some(12);
-        snap.n_total = Some(12);
-        snap.n_failed = Some(0);
-        snap.result_isotope_labels = Some(vec!["W-182".into()]);
-        save_project(&path, &snap).unwrap();
-
-        let file = hdf5::File::open(&path).unwrap();
-        let results = file.group("results").unwrap();
-
-        // Check density map
-        let density = results.group("density").unwrap();
-        let ds = density.dataset("W-182").unwrap();
-        assert_eq!(ds.shape(), vec![3, 4]);
-        let data: Vec<f64> = ds.read_raw().unwrap();
-        assert!((data[0] - 0.001).abs() < 1e-10);
-
-        // Check converged map
-        let conv_ds = results.dataset("converged").unwrap();
-        let conv: Vec<u8> = conv_ds.read_raw().unwrap();
-        assert_eq!(conv[0], 1);
-
-        // Check attrs
-        let nc: u64 = results.attr("n_converged").unwrap().read_scalar().unwrap();
-        assert_eq!(nc, 12);
-        let nf: u64 = results.attr("n_failed").unwrap().read_scalar().unwrap();
-        assert_eq!(nf, 0);
-    }
-
-    #[test]
-    fn test_save_with_intermediate() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("inter.nrd.h5");
-        let mut snap = minimal_snapshot();
-        snap.normalized = Some(Array3::from_elem((10, 3, 4), 0.5));
-        snap.energies = Some(vec![1.0, 2.0, 3.0, 4.0, 5.0]);
-        save_project(&path, &snap).unwrap();
-
-        let file = hdf5::File::open(&path).unwrap();
-        let inter = file.group("intermediate").unwrap();
-        let norm_ds = inter.dataset("normalized").unwrap();
-        assert_eq!(norm_ds.shape(), vec![10, 3, 4]);
-
-        let e_ds = inter.dataset("energies").unwrap();
-        let e: Vec<f64> = e_ds.read_raw().unwrap();
-        assert_eq!(e.len(), 5);
-        assert!((e[2] - 3.0).abs() < 1e-10);
-    }
-
-    #[test]
-    fn test_save_endf_cache() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("endf.nrd.h5");
-        let mut snap = minimal_snapshot();
-
-        // Create a minimal ResonanceData (empty ranges)
-        let rd = ResonanceData {
-            isotope: nereids_core::types::Isotope::new(74, 182).unwrap(),
-            za: 74182,
-            awr: 180.948,
-            smooth: Default::default(),
-            ranges: vec![],
-        };
-        snap.endf_cache = vec![("W-182".into(), rd)];
-        save_project(&path, &snap).unwrap();
-
-        let file = hdf5::File::open(&path).unwrap();
-        let cache = file.group("endf_cache").unwrap();
-        let w182 = cache.group("W-182").unwrap();
-        let ds = w182.dataset("resonance_data").unwrap();
-        let json: VarLenUnicode = ds.read_scalar().unwrap();
-
-        // Round-trip: deserialize back
-        let rd2: ResonanceData = serde_json::from_str(json.as_str()).unwrap();
-        assert_eq!(rd2.za, 74182);
-        assert!((rd2.awr - 180.948).abs() < 1e-6);
-    }
-
-    #[test]
-    fn test_save_provenance() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("prov.nrd.h5");
-        let mut snap = minimal_snapshot();
-        snap.provenance = vec![
+                let loaded = load_project(&path).unwrap();
+                let tu = loaded
+                    .temperature_uncertainty_map
+                    .expect("temperature_uncertainty_map should survive round-trip");
+                assert_eq!(tu.shape(), [3, 4]);
+                assert!((tu[[0, 0]] - 5.2).abs() < 1e-10);
+            }),
             (
-                "2026-03-07T12:00:00Z".into(),
-                "DataLoaded".into(),
-                "Loaded sample".into(),
-            ),
-            (
-                "2026-03-07T12:01:00Z".into(),
-                "AnalysisRun".into(),
-                "Spatial map done".into(),
+                "test_load_old_project_without_temperature_uncertainty",
+                || {
+                    let dir = tempfile::tempdir().unwrap();
+                    let path = dir.path().join("old.nrd.h5");
+                    let mut snap = minimal_snapshot();
+                    snap.temperature_map = Some(Array2::from_elem((3, 4), 300.0));
+                    // Deliberately do NOT set temperature_uncertainty_map.
+                    snap.density_maps = Some(vec![Array2::from_elem((3, 4), 0.001)]);
+                    snap.converged_map = Some(Array2::from_elem((3, 4), true));
+                    snap.n_converged = Some(12);
+                    snap.n_total = Some(12);
+                    save_project(&path, &snap).unwrap();
+
+                    let loaded = load_project(&path).unwrap();
+                    assert!(loaded.temperature_map.is_some());
+                    // The field was None when saved, so the HDF5 dataset was not written.
+                    // On load, missing dataset → None.  This is backward-compatible.
+                    assert!(
+                        loaded.temperature_uncertainty_map.is_none(),
+                        "old project without temperature_uncertainty should load as None"
+                    );
+                },
             ),
         ];
-        save_project(&path, &snap).unwrap();
-
-        let file = hdf5::File::open(&path).unwrap();
-        let prov = file.group("provenance").unwrap();
-        let ts: Vec<VarLenUnicode> = prov.dataset("timestamps").unwrap().read_raw().unwrap();
-        assert_eq!(ts.len(), 2);
-        assert_eq!(ts[0].as_str(), "2026-03-07T12:00:00Z");
-
-        let kinds: Vec<VarLenUnicode> = prov.dataset("kinds").unwrap().read_raw().unwrap();
-        assert_eq!(kinds[1].as_str(), "AnalysisRun");
-    }
-
-    #[test]
-    fn test_save_isotope_config() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("iso.nrd.h5");
-        let mut snap = minimal_snapshot();
-        snap.isotope_z = vec![74, 26];
-        snap.isotope_a = vec![182, 56];
-        snap.isotope_symbol = vec!["W-182".into(), "Fe-56".into()];
-        snap.isotope_density = vec![0.001, 0.002];
-        snap.isotope_enabled = vec![true, false];
-        save_project(&path, &snap).unwrap();
-
-        let file = hdf5::File::open(&path).unwrap();
-        let iso = file.group("config/isotopes").unwrap();
-        let z: Vec<u32> = iso.dataset("z").unwrap().read_raw().unwrap();
-        assert_eq!(z, vec![74, 26]);
-        let en: Vec<u8> = iso.dataset("enabled").unwrap().read_raw().unwrap();
-        assert_eq!(en, vec![1, 0]);
-    }
-
-    #[test]
-    fn test_save_rois() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("roi.nrd.h5");
-        let mut snap = minimal_snapshot();
-        snap.rois = vec![[10, 20, 30, 40], [50, 60, 70, 80]];
-        save_project(&path, &snap).unwrap();
-
-        let file = hdf5::File::open(&path).unwrap();
-        let config = file.group("config").unwrap();
-        let ds = config.dataset("rois").unwrap();
-        assert_eq!(ds.shape(), vec![2, 4]);
-        let data: Vec<u64> = ds.read_raw().unwrap();
-        assert_eq!(data, vec![10, 20, 30, 40, 50, 60, 70, 80]);
-    }
-
-    #[test]
-    fn test_save_temperature_map_present() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("temp.nrd.h5");
-        let mut snap = minimal_snapshot();
-        snap.temperature_map = Some(Array2::from_elem((3, 4), 295.0));
-        snap.density_maps = Some(vec![Array2::from_elem((3, 4), 0.001)]);
-        snap.converged_map = Some(Array2::from_elem((3, 4), true));
-        snap.n_converged = Some(12);
-        snap.n_total = Some(12);
-        save_project(&path, &snap).unwrap();
-
-        let file = hdf5::File::open(&path).unwrap();
-        let results = file.group("results").unwrap();
-        let t_ds = results.dataset("temperature").unwrap();
-        assert_eq!(t_ds.shape(), vec![3, 4]);
-        let data: Vec<f64> = t_ds.read_raw().unwrap();
-        assert!((data[0] - 295.0).abs() < 1e-10);
-    }
-
-    #[test]
-    fn test_save_temperature_map_absent() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("no_temp.nrd.h5");
-        let mut snap = minimal_snapshot();
-        snap.density_maps = Some(vec![Array2::from_elem((3, 4), 0.001)]);
-        snap.converged_map = Some(Array2::from_elem((3, 4), true));
-        snap.n_converged = Some(12);
-        snap.n_total = Some(12);
-        save_project(&path, &snap).unwrap();
-
-        let file = hdf5::File::open(&path).unwrap();
-        let results = file.group("results").unwrap();
-        assert!(results.dataset("temperature").is_err());
-    }
-
-    /// Phase 4: temperature_uncertainty_map survives project round-trip.
-    #[test]
-    fn test_roundtrip_temperature_uncertainty_map() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("t_unc.nrd.h5");
-        let mut snap = minimal_snapshot();
-        snap.temperature_map = Some(Array2::from_elem((3, 4), 300.0));
-        snap.temperature_uncertainty_map = Some(Array2::from_elem((3, 4), 5.2));
-        snap.density_maps = Some(vec![Array2::from_elem((3, 4), 0.001)]);
-        snap.converged_map = Some(Array2::from_elem((3, 4), true));
-        snap.n_converged = Some(12);
-        snap.n_total = Some(12);
-        save_project(&path, &snap).unwrap();
-
-        let loaded = load_project(&path).unwrap();
-        let tu = loaded
-            .temperature_uncertainty_map
-            .expect("temperature_uncertainty_map should survive round-trip");
-        assert_eq!(tu.shape(), [3, 4]);
-        assert!((tu[[0, 0]] - 5.2).abs() < 1e-10);
-    }
-
-    /// Phase 4: older project files without temperature_uncertainty load as None.
-    #[test]
-    fn test_load_old_project_without_temperature_uncertainty() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("old.nrd.h5");
-        let mut snap = minimal_snapshot();
-        snap.temperature_map = Some(Array2::from_elem((3, 4), 300.0));
-        // Deliberately do NOT set temperature_uncertainty_map.
-        snap.density_maps = Some(vec![Array2::from_elem((3, 4), 0.001)]);
-        snap.converged_map = Some(Array2::from_elem((3, 4), true));
-        snap.n_converged = Some(12);
-        snap.n_total = Some(12);
-        save_project(&path, &snap).unwrap();
-
-        let loaded = load_project(&path).unwrap();
-        assert!(loaded.temperature_map.is_some());
-        // The field was None when saved, so the HDF5 dataset was not written.
-        // On load, missing dataset → None.  This is backward-compatible.
-        assert!(
-            loaded.temperature_uncertainty_map.is_none(),
-            "old project without temperature_uncertainty should load as None"
-        );
-    }
-
-    #[test]
-    fn test_save_beamline_config() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("bl.nrd.h5");
-        let mut snap = minimal_snapshot();
-        snap.flight_path_m = 15.3;
-        snap.delay_us = 42.5;
-        save_project(&path, &snap).unwrap();
-
-        let file = hdf5::File::open(&path).unwrap();
-        let bl = file.group("config/beamline").unwrap();
-        let fp: f64 = bl.attr("flight_path_m").unwrap().read_scalar().unwrap();
-        let delay: f64 = bl.attr("delay_us").unwrap().read_scalar().unwrap();
-        assert!((fp - 15.3).abs() < 1e-10);
-        assert!((delay - 42.5).abs() < 1e-10);
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -2499,6 +2309,48 @@ mod tests {
 
     #[test]
     fn test_roundtrip_minimal() {
+        // Schema checks: save minimal.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("test.nrd.h5");
+            let snap = minimal_snapshot();
+            save_project(&path, &snap).unwrap();
+
+            let file = hdf5::File::open(&path).unwrap();
+            // Verify top-level groups exist
+            assert!(file.group("meta").is_ok());
+            assert!(file.group("config").is_ok());
+            assert!(file.group("data").is_ok());
+            assert!(file.group("intermediate").is_ok());
+            assert!(file.group("results").is_ok());
+            assert!(file.group("endf_cache").is_ok());
+            assert!(file.group("provenance").is_ok());
+
+            // Verify meta attrs
+            let meta = file.group("meta").unwrap();
+            let ver: VarLenUnicode = meta.attr("version").unwrap().read_scalar().unwrap();
+            assert_eq!(ver.as_str(), "1.0");
+            let ft: VarLenUnicode = meta.attr("fitting_type").unwrap().read_scalar().unwrap();
+            assert_eq!(ft.as_str(), "spatial");
+        }
+
+        // Schema checks: save beamline config.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("bl.nrd.h5");
+            let mut snap = minimal_snapshot();
+            snap.flight_path_m = 15.3;
+            snap.delay_us = 42.5;
+            save_project(&path, &snap).unwrap();
+
+            let file = hdf5::File::open(&path).unwrap();
+            let bl = file.group("config/beamline").unwrap();
+            let fp: f64 = bl.attr("flight_path_m").unwrap().read_scalar().unwrap();
+            let delay: f64 = bl.attr("delay_us").unwrap().read_scalar().unwrap();
+            assert!((fp - 15.3).abs() < 1e-10);
+            assert!((delay - 42.5).abs() < 1e-10);
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("rt.nrd.h5");
         let snap = minimal_snapshot();
@@ -2534,6 +2386,43 @@ mod tests {
 
     #[test]
     fn test_roundtrip_with_results() {
+        // Schema checks: save with results.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("results.nrd.h5");
+            let mut snap = minimal_snapshot();
+            snap.density_maps = Some(vec![Array2::from_elem((3, 4), 0.001)]);
+            snap.uncertainty_maps = Some(vec![Array2::from_elem((3, 4), 0.0001)]);
+            snap.chi_squared_map = Some(Array2::from_elem((3, 4), 1.5));
+            snap.converged_map = Some(Array2::from_elem((3, 4), true));
+            snap.n_converged = Some(12);
+            snap.n_total = Some(12);
+            snap.n_failed = Some(0);
+            snap.result_isotope_labels = Some(vec!["W-182".into()]);
+            save_project(&path, &snap).unwrap();
+
+            let file = hdf5::File::open(&path).unwrap();
+            let results = file.group("results").unwrap();
+
+            // Check density map
+            let density = results.group("density").unwrap();
+            let ds = density.dataset("W-182").unwrap();
+            assert_eq!(ds.shape(), vec![3, 4]);
+            let data: Vec<f64> = ds.read_raw().unwrap();
+            assert!((data[0] - 0.001).abs() < 1e-10);
+
+            // Check converged map
+            let conv_ds = results.dataset("converged").unwrap();
+            let conv: Vec<u8> = conv_ds.read_raw().unwrap();
+            assert_eq!(conv[0], 1);
+
+            // Check attrs
+            let nc: u64 = results.attr("n_converged").unwrap().read_scalar().unwrap();
+            assert_eq!(nc, 12);
+            let nf: u64 = results.attr("n_failed").unwrap().read_scalar().unwrap();
+            assert_eq!(nf, 0);
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("rt_results.nrd.h5");
         let mut snap = minimal_snapshot();
@@ -2583,6 +2472,26 @@ mod tests {
 
     #[test]
     fn test_roundtrip_with_intermediate() {
+        // Schema checks: save with intermediate.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("inter.nrd.h5");
+            let mut snap = minimal_snapshot();
+            snap.normalized = Some(Array3::from_elem((10, 3, 4), 0.5));
+            snap.energies = Some(vec![1.0, 2.0, 3.0, 4.0, 5.0]);
+            save_project(&path, &snap).unwrap();
+
+            let file = hdf5::File::open(&path).unwrap();
+            let inter = file.group("intermediate").unwrap();
+            let norm_ds = inter.dataset("normalized").unwrap();
+            assert_eq!(norm_ds.shape(), vec![10, 3, 4]);
+
+            let e_ds = inter.dataset("energies").unwrap();
+            let e: Vec<f64> = e_ds.read_raw().unwrap();
+            assert_eq!(e.len(), 5);
+            assert!((e[2] - 3.0).abs() < 1e-10);
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("rt_inter.nrd.h5");
         let mut snap = minimal_snapshot();
@@ -2600,73 +2509,107 @@ mod tests {
         assert!((en[2] - 3.0).abs() < 1e-10);
     }
 
-    /// The declared and detected mask components round-trip
-    /// as independent datasets — neither leaks into the other.
     #[test]
-    fn test_roundtrip_detected_dead_pixels_independent_of_declared() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("rt_detected.nrd.h5");
-        let mut snap = minimal_snapshot();
-        let mut declared = Array2::from_elem((3, 4), false);
-        declared[[0, 0]] = true;
-        let mut detected = Array2::from_elem((3, 4), false);
-        detected[[2, 3]] = true;
-        snap.dead_pixels = Some(declared.clone());
-        snap.detected_dead_pixels = Some(detected.clone());
-        save_project(&path, &snap).unwrap();
-        let loaded = load_project(&path).unwrap();
+    fn project_detected_mask_contract() {
+        let cases: &[(&str, fn())] = &[
+            (
+                "test_roundtrip_detected_dead_pixels_independent_of_declared",
+                || {
+                    let dir = tempfile::tempdir().unwrap();
+                    let path = dir.path().join("rt_detected.nrd.h5");
+                    let mut snap = minimal_snapshot();
+                    let mut declared = Array2::from_elem((3, 4), false);
+                    declared[[0, 0]] = true;
+                    let mut detected = Array2::from_elem((3, 4), false);
+                    detected[[2, 3]] = true;
+                    snap.dead_pixels = Some(declared.clone());
+                    snap.detected_dead_pixels = Some(detected.clone());
+                    save_project(&path, &snap).unwrap();
+                    let loaded = load_project(&path).unwrap();
 
-        assert_eq!(loaded.dead_pixels.unwrap(), declared);
-        assert_eq!(loaded.detected_dead_pixels.unwrap(), detected);
-    }
+                    assert_eq!(loaded.dead_pixels.unwrap(), declared);
+                    assert_eq!(loaded.detected_dead_pixels.unwrap(), detected);
+                },
+            ),
+            (
+                "test_load_without_detected_dataset_is_declared_only",
+                || {
+                    let dir = tempfile::tempdir().unwrap();
+                    let path = dir.path().join("no_detected.nrd.h5");
+                    let mut snap = minimal_snapshot();
+                    let mut declared = Array2::from_elem((2, 2), false);
+                    declared[[1, 1]] = true;
+                    snap.dead_pixels = Some(declared.clone());
+                    save_project(&path, &snap).unwrap();
+                    let loaded = load_project(&path).unwrap();
 
-    /// Backward compat: a file written without the detected
-    /// dataset (any pre-R4 file, or a session with no detection) loads
-    /// with `detected_dead_pixels = None` — the declared-only fallback.
-    #[test]
-    fn test_load_without_detected_dataset_is_declared_only() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("no_detected.nrd.h5");
-        let mut snap = minimal_snapshot();
-        let mut declared = Array2::from_elem((2, 2), false);
-        declared[[1, 1]] = true;
-        snap.dead_pixels = Some(declared.clone());
-        save_project(&path, &snap).unwrap();
-        let loaded = load_project(&path).unwrap();
+                    assert_eq!(loaded.dead_pixels.unwrap(), declared);
+                    assert!(loaded.detected_dead_pixels.is_none());
+                },
+            ),
+            (
+                "test_detected_dead_pixels_future_format_version_ignored",
+                || {
+                    let dir = tempfile::tempdir().unwrap();
+                    let path = dir.path().join("future_detected.nrd.h5");
+                    let mut snap = minimal_snapshot();
+                    let mut detected = Array2::from_elem((2, 2), false);
+                    detected[[0, 1]] = true;
+                    snap.detected_dead_pixels = Some(detected);
+                    save_project(&path, &snap).unwrap();
 
-        assert_eq!(loaded.dead_pixels.unwrap(), declared);
-        assert!(loaded.detected_dead_pixels.is_none());
-    }
+                    // Bump the dataset's format_version past the supported one.
+                    {
+                        let file = hdf5::File::open_rw(&path).unwrap();
+                        let ds = file.dataset("intermediate/detected_dead_pixels").unwrap();
+                        ds.attr("format_version")
+                            .unwrap()
+                            .write_scalar(&(DETECTED_DEAD_PIXELS_FORMAT_VERSION + 1))
+                            .unwrap();
+                    }
 
-    /// Forward compat: a detected dataset whose
-    /// `format_version` is unrecognized is ignored (declared-only
-    /// restore), never misread under the current format's semantics.
-    #[test]
-    fn test_detected_dead_pixels_future_format_version_ignored() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("future_detected.nrd.h5");
-        let mut snap = minimal_snapshot();
-        let mut detected = Array2::from_elem((2, 2), false);
-        detected[[0, 1]] = true;
-        snap.detected_dead_pixels = Some(detected);
-        save_project(&path, &snap).unwrap();
-
-        // Bump the dataset's format_version past the supported one.
-        {
-            let file = hdf5::File::open_rw(&path).unwrap();
-            let ds = file.dataset("intermediate/detected_dead_pixels").unwrap();
-            ds.attr("format_version")
-                .unwrap()
-                .write_scalar(&(DETECTED_DEAD_PIXELS_FORMAT_VERSION + 1))
-                .unwrap();
+                    let loaded = load_project(&path).unwrap();
+                    assert!(loaded.detected_dead_pixels.is_none());
+                },
+            ),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
         }
-
-        let loaded = load_project(&path).unwrap();
-        assert!(loaded.detected_dead_pixels.is_none());
     }
 
     #[test]
     fn test_roundtrip_endf_cache() {
+        // Schema checks: save endf cache.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("endf.nrd.h5");
+            let mut snap = minimal_snapshot();
+
+            // Create a minimal ResonanceData (empty ranges)
+            let rd = ResonanceData {
+                isotope: nereids_core::types::Isotope::new(74, 182).unwrap(),
+                za: 74182,
+                awr: 180.948,
+                smooth: Default::default(),
+                ranges: vec![],
+            };
+            snap.endf_cache = vec![("W-182".into(), rd)];
+            save_project(&path, &snap).unwrap();
+
+            let file = hdf5::File::open(&path).unwrap();
+            let cache = file.group("endf_cache").unwrap();
+            let w182 = cache.group("W-182").unwrap();
+            let ds = w182.dataset("resonance_data").unwrap();
+            let json: VarLenUnicode = ds.read_scalar().unwrap();
+
+            // Round-trip: deserialize back
+            let rd2: ResonanceData = serde_json::from_str(json.as_str()).unwrap();
+            assert_eq!(rd2.za, 74182);
+            assert!((rd2.awr - 180.948).abs() < 1e-6);
+        }
+
         use nereids_endf::resonance::{LGroup, Resonance, ResonanceFormalism, ResonanceRange};
 
         let dir = tempfile::tempdir().unwrap();
@@ -2851,6 +2794,35 @@ mod tests {
 
     #[test]
     fn test_roundtrip_provenance() {
+        // Schema checks: save provenance.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("prov.nrd.h5");
+            let mut snap = minimal_snapshot();
+            snap.provenance = vec![
+                (
+                    "2026-03-07T12:00:00Z".into(),
+                    "DataLoaded".into(),
+                    "Loaded sample".into(),
+                ),
+                (
+                    "2026-03-07T12:01:00Z".into(),
+                    "AnalysisRun".into(),
+                    "Spatial map done".into(),
+                ),
+            ];
+            save_project(&path, &snap).unwrap();
+
+            let file = hdf5::File::open(&path).unwrap();
+            let prov = file.group("provenance").unwrap();
+            let ts: Vec<VarLenUnicode> = prov.dataset("timestamps").unwrap().read_raw().unwrap();
+            assert_eq!(ts.len(), 2);
+            assert_eq!(ts[0].as_str(), "2026-03-07T12:00:00Z");
+
+            let kinds: Vec<VarLenUnicode> = prov.dataset("kinds").unwrap().read_raw().unwrap();
+            assert_eq!(kinds[1].as_str(), "AnalysisRun");
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("rt_prov.nrd.h5");
         let mut snap = minimal_snapshot();
@@ -2877,27 +2849,118 @@ mod tests {
     }
 
     #[test]
-    fn test_roundtrip_isotope_config() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("rt_iso.nrd.h5");
-        let mut snap = minimal_snapshot();
-        snap.isotope_z = vec![74, 26];
-        snap.isotope_a = vec![182, 56];
-        snap.isotope_symbol = vec!["W-182".into(), "Fe-56".into()];
-        snap.isotope_density = vec![0.001, 0.002];
-        snap.isotope_enabled = vec![true, false];
-        save_project(&path, &snap).unwrap();
-        let loaded = load_project(&path).unwrap();
+    fn project_isotope_schema_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_roundtrip_isotope_config", || {
+                // Schema checks: save isotope config.
+                {
+                    let dir = tempfile::tempdir().unwrap();
+                    let path = dir.path().join("iso.nrd.h5");
+                    let mut snap = minimal_snapshot();
+                    snap.isotope_z = vec![74, 26];
+                    snap.isotope_a = vec![182, 56];
+                    snap.isotope_symbol = vec!["W-182".into(), "Fe-56".into()];
+                    snap.isotope_density = vec![0.001, 0.002];
+                    snap.isotope_enabled = vec![true, false];
+                    save_project(&path, &snap).unwrap();
 
-        assert_eq!(loaded.isotope_z, vec![74, 26]);
-        assert_eq!(loaded.isotope_a, vec![182, 56]);
-        assert_eq!(loaded.isotope_symbol, vec!["W-182", "Fe-56"]);
-        assert!((loaded.isotope_density[0] - 0.001).abs() < 1e-10);
-        assert_eq!(loaded.isotope_enabled, vec![true, false]);
+                    let file = hdf5::File::open(&path).unwrap();
+                    let iso = file.group("config/isotopes").unwrap();
+                    let z: Vec<u32> = iso.dataset("z").unwrap().read_raw().unwrap();
+                    assert_eq!(z, vec![74, 26]);
+                    let en: Vec<u8> = iso.dataset("enabled").unwrap().read_raw().unwrap();
+                    assert_eq!(en, vec![1, 0]);
+                }
+
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("rt_iso.nrd.h5");
+                let mut snap = minimal_snapshot();
+                snap.isotope_z = vec![74, 26];
+                snap.isotope_a = vec![182, 56];
+                snap.isotope_symbol = vec!["W-182".into(), "Fe-56".into()];
+                snap.isotope_density = vec![0.001, 0.002];
+                snap.isotope_enabled = vec![true, false];
+                save_project(&path, &snap).unwrap();
+                let loaded = load_project(&path).unwrap();
+
+                assert_eq!(loaded.isotope_z, vec![74, 26]);
+                assert_eq!(loaded.isotope_a, vec![182, 56]);
+                assert_eq!(loaded.isotope_symbol, vec!["W-182", "Fe-56"]);
+                assert!((loaded.isotope_density[0] - 0.001).abs() < 1e-10);
+                assert_eq!(loaded.isotope_enabled, vec![true, false]);
+            }),
+            ("test_roundtrip_empty_isotopes", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("rt_empty_iso.nrd.h5");
+                let snap = minimal_snapshot(); // has empty isotope arrays
+                save_project(&path, &snap).unwrap();
+                let loaded = load_project(&path).unwrap();
+                assert!(loaded.isotope_z.is_empty());
+                assert!(loaded.isotope_a.is_empty());
+                assert!(loaded.isotope_symbol.is_empty());
+                assert!(loaded.isotope_density.is_empty());
+                assert!(loaded.isotope_enabled.is_empty());
+            }),
+            ("test_roundtrip_isotope_groups", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("rt_groups.nrd.h5");
+                let mut snap = minimal_snapshot();
+
+                snap.isotope_group_z = vec![72, 74];
+                snap.isotope_group_names = vec!["Hf (nat)".into(), "W (nat)".into()];
+                snap.isotope_group_density = vec![0.001, 0.0005];
+                snap.isotope_group_enabled = vec![true, false];
+                snap.isotope_group_members_json = vec![
+            r#"[{"a":177,"symbol":"Hf-177","ratio":0.186},{"a":178,"symbol":"Hf-178","ratio":0.273}]"#.into(),
+            r#"[{"a":182,"symbol":"W-182","ratio":0.265}]"#.into(),
+        ];
+
+                save_project(&path, &snap).unwrap();
+                let loaded = load_project(&path).unwrap();
+
+                assert_eq!(loaded.isotope_group_z, vec![72, 74]);
+                assert_eq!(loaded.isotope_group_names, vec!["Hf (nat)", "W (nat)"]);
+                assert!((loaded.isotope_group_density[0] - 0.001).abs() < 1e-10);
+                assert!((loaded.isotope_group_density[1] - 0.0005).abs() < 1e-10);
+                assert_eq!(loaded.isotope_group_enabled, vec![true, false]);
+                assert_eq!(loaded.isotope_group_members_json.len(), 2);
+
+                // Parse first group's JSON and verify members
+                let members: Vec<serde_json::Value> =
+                    serde_json::from_str(&loaded.isotope_group_members_json[0]).unwrap();
+                assert_eq!(members.len(), 2);
+                assert_eq!(members[0]["a"].as_u64().unwrap(), 177);
+                assert_eq!(members[0]["symbol"].as_str().unwrap(), "Hf-177");
+                assert!((members[0]["ratio"].as_f64().unwrap() - 0.186).abs() < 1e-10);
+                assert_eq!(members[1]["a"].as_u64().unwrap(), 178);
+                assert_eq!(members[1]["symbol"].as_str().unwrap(), "Hf-178");
+                assert!((members[1]["ratio"].as_f64().unwrap() - 0.273).abs() < 1e-10);
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 
     #[test]
     fn test_roundtrip_rois() {
+        // Schema checks: save rois.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("roi.nrd.h5");
+            let mut snap = minimal_snapshot();
+            snap.rois = vec![[10, 20, 30, 40], [50, 60, 70, 80]];
+            save_project(&path, &snap).unwrap();
+
+            let file = hdf5::File::open(&path).unwrap();
+            let config = file.group("config").unwrap();
+            let ds = config.dataset("rois").unwrap();
+            assert_eq!(ds.shape(), vec![2, 4]);
+            let data: Vec<u64> = ds.read_raw().unwrap();
+            assert_eq!(data, vec![10, 20, 30, 40, 50, 60, 70, 80]);
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("rt_rois.nrd.h5");
         let mut snap = minimal_snapshot();
@@ -2911,451 +2974,370 @@ mod tests {
     }
 
     #[test]
-    fn test_load_missing_version() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("bad.h5");
-        // Create an HDF5 file with no /meta group
-        hdf5::File::create(&path).unwrap();
-        let result = load_project(&path);
-        assert!(result.is_err());
-        let err = result.unwrap_err().to_string();
-        assert!(
-            err.contains("schema") || err.contains("meta") || err.contains("version"),
-            "Error should mention missing schema: {err}"
-        );
-    }
-
-    #[test]
-    fn test_load_future_version() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("future.nrd.h5");
-        let mut snap = minimal_snapshot();
-        snap.schema_version = "99.0".into();
-        save_project(&path, &snap).unwrap();
-        let loaded = load_project(&path).unwrap();
-        assert_eq!(loaded.schema_version, "99.0");
-    }
-
-    #[test]
-    fn test_roundtrip_empty_isotopes() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("rt_empty_iso.nrd.h5");
-        let snap = minimal_snapshot(); // has empty isotope arrays
-        save_project(&path, &snap).unwrap();
-        let loaded = load_project(&path).unwrap();
-        assert!(loaded.isotope_z.is_empty());
-        assert!(loaded.isotope_a.is_empty());
-        assert!(loaded.isotope_symbol.is_empty());
-        assert!(loaded.isotope_density.is_empty());
-        assert!(loaded.isotope_enabled.is_empty());
-    }
-
-    // -- embedded mode tests --
-
-    #[test]
-    fn test_roundtrip_embedded_sample_only() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("embed_sample.nrd.h5");
-        let snap = minimal_snapshot();
-        let sample = Array3::from_shape_fn((5, 3, 4), |(t, y, x)| (t * 12 + y * 4 + x) as f64);
-        let spectrum = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-        let emb = EmbeddedData {
-            sample: Some(&sample),
-            open_beam: None,
-            spectrum: Some(&spectrum),
-        };
-        save_project_with_data(&path, &snap, Some(&emb)).unwrap();
-        let loaded = load_project(&path).unwrap();
-
-        assert_eq!(loaded.data_mode, "embedded");
-        let loaded_sample = loaded.sample_data.unwrap();
-        assert_eq!(loaded_sample.shape(), [5, 3, 4]);
-        assert_eq!(loaded_sample, sample);
-        assert!(loaded.open_beam_data.is_none());
-        assert_eq!(loaded.spectrum_values.unwrap(), spectrum);
-    }
-
-    #[test]
-    fn test_roundtrip_embedded_full() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("embed_full.nrd.h5");
-        let snap = minimal_snapshot();
-        let sample = Array3::from_shape_fn((4, 2, 3), |(t, y, x)| (t * 6 + y * 3 + x) as f64 + 0.5);
-        let ob = Array3::from_shape_fn((4, 2, 3), |(t, y, x)| (t * 6 + y * 3 + x) as f64 * 2.0);
-        let spectrum = vec![10.0, 20.0, 30.0, 40.0, 50.0];
-        let emb = EmbeddedData {
-            sample: Some(&sample),
-            open_beam: Some(&ob),
-            spectrum: Some(&spectrum),
-        };
-        save_project_with_data(&path, &snap, Some(&emb)).unwrap();
-        let loaded = load_project(&path).unwrap();
-
-        assert_eq!(loaded.data_mode, "embedded");
-        assert_eq!(loaded.sample_data.unwrap(), sample);
-        assert_eq!(loaded.open_beam_data.unwrap(), ob);
-        assert_eq!(loaded.spectrum_values.unwrap(), spectrum);
-    }
-
-    #[test]
-    fn test_roundtrip_embedded_preserves_links() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("embed_links.nrd.h5");
-        let snap = minimal_snapshot();
-        let sample = Array3::from_elem((2, 2, 2), 1.0);
-        let emb = EmbeddedData {
-            sample: Some(&sample),
-            open_beam: None,
-            spectrum: None,
-        };
-        save_project_with_data(&path, &snap, Some(&emb)).unwrap();
-        let loaded = load_project(&path).unwrap();
-
-        // Links should still be present from the snapshot
-        assert_eq!(loaded.sample_path, Some("/data/sample".into()));
-        assert_eq!(loaded.open_beam_path, Some("/data/ob".into()));
-        assert_eq!(loaded.spectrum_path, Some("/data/spectrum.txt".into()));
-    }
-
-    #[test]
-    fn test_embedded_file_size() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("embed_size.nrd.h5");
-        let snap = minimal_snapshot();
-        // 100 frames × 10 × 10 = 10,000 f64 values = 80 KB raw
-        let sample = Array3::from_elem((100, 10, 10), 42.0);
-        let emb = EmbeddedData {
-            sample: Some(&sample),
-            open_beam: None,
-            spectrum: None,
-        };
-        save_project_with_data(&path, &snap, Some(&emb)).unwrap();
-        let file_size = std::fs::metadata(&path).unwrap().len();
-        let raw_size = 100 * 10 * 10 * 8; // 80,000 bytes
-        // Compressed file should be smaller than raw data (gzip on uniform data)
-        assert!(
-            file_size < raw_size,
-            "File size {file_size} should be < raw {raw_size}"
-        );
-    }
-
-    #[test]
-    fn test_estimate_embedded_size() {
-        let sample = Array3::from_elem((10, 5, 4), 1.0); // 200 elements
-        let ob = Array3::from_elem((10, 5, 4), 2.0); // 200 elements
-        let spectrum = vec![1.0; 11]; // 11 elements
-        let (raw, compressed) = estimate_embedded_size(Some(&sample), Some(&ob), Some(&spectrum));
-        // 200 + 200 + 11 = 411 f64 values × 8 bytes = 3288 bytes
-        assert_eq!(raw, 411 * 8);
-        assert!(compressed < raw);
-        assert!(compressed > 0);
-    }
-
-    #[test]
-    fn test_linked_mode_no_embedded_group() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("linked_no_embed.nrd.h5");
-        let snap = minimal_snapshot();
-        save_project(&path, &snap).unwrap(); // linked mode, no embedded data
-
-        // Verify /data/embedded group does NOT exist
-        let file = hdf5::File::open(&path).unwrap();
-        let data = file.group("data").unwrap();
-        assert!(
-            data.group("embedded").is_err(),
-            "Linked-mode file should not have /data/embedded group"
-        );
-    }
-
-    #[test]
-    fn test_embedded_missing_group_errors() {
-        // Save a linked-mode file, then patch data_mode to "embedded" and
-        // verify that loading returns an error (missing /data/embedded group).
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("missing_embedded.nrd.h5");
-        let snap = minimal_snapshot();
-        save_project(&path, &snap).unwrap();
-
-        // Overwrite /data/mode attribute to "embedded" without adding an embedded group
-        {
-            let file = hdf5::File::open_rw(&path).unwrap();
-            let data = file.group("data").unwrap();
-            // Delete existing mode attribute, then recreate as "embedded"
-            data.delete_attr("mode").unwrap();
-            let val: hdf5::types::VarLenUnicode = "embedded".parse().unwrap();
-            data.new_attr::<hdf5::types::VarLenUnicode>()
-                .shape(())
-                .create("mode")
-                .and_then(|a| a.write_scalar(&val))
-                .unwrap();
-        }
-
-        let err = load_project(&path);
-        assert!(err.is_err(), "Should error when embedded group is missing");
-        let msg = format!("{}", err.unwrap_err());
-        assert!(
-            msg.contains("embedded"),
-            "Error should mention 'embedded': {msg}"
-        );
-    }
-
-    #[test]
-    fn test_embedded_wrong_dimensionality_errors() {
-        // Save a valid embedded file, then replace sample with a 1D dataset.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("wrong_dim.nrd.h5");
-        let sample = Array3::from_elem((2, 3, 4), 1.0);
-        let spectrum = vec![1.0, 2.0];
-        let mut snap = minimal_snapshot();
-        snap.data_mode = "embedded".into();
-        let emb = EmbeddedData {
-            sample: Some(&sample),
-            open_beam: None,
-            spectrum: Some(&spectrum),
-        };
-        save_project_with_data(&path, &snap, Some(&emb)).unwrap();
-
-        // Replace /data/embedded/sample with a 1D dataset
-        {
-            let file = hdf5::File::open_rw(&path).unwrap();
-            let embedded = file.group("data/embedded").unwrap();
-            let _ = embedded.unlink("sample");
-            embedded
-                .new_dataset::<f64>()
-                .shape([24])
-                .create("sample")
-                .unwrap()
-                .write_raw(&[0.0_f64; 24])
-                .unwrap();
-        }
-
-        let err = load_project(&path);
-        assert!(err.is_err(), "Should error on non-3D sample dataset");
-        let msg = format!("{}", err.unwrap_err());
-        assert!(
-            msg.contains("expected 3D"),
-            "Error should mention dimensionality: {msg}"
-        );
-    }
-
-    #[test]
-    fn test_roundtrip_single_fit() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("single_fit.nrd.h5");
-        let mut snap = minimal_snapshot();
-        snap.single_fit_densities = Some(vec![0.001, 0.002]);
-        snap.single_fit_uncertainties = Some(vec![1e-5, 2e-5]);
-        snap.single_fit_chi_squared = Some(1.23);
-        snap.single_fit_temperature = Some(296.0);
-        snap.single_fit_temperature_unc = Some(5.0);
-        snap.single_fit_converged = Some(true);
-        snap.single_fit_iterations = Some(42);
-        snap.single_fit_pixel = Some((10, 20));
-        snap.single_fit_labels = Some(vec!["U-238".into(), "Fe-56".into()]);
-        save_project(&path, &snap).unwrap();
-
-        let loaded = load_project(&path).unwrap();
-        assert_eq!(
-            loaded.single_fit_densities.as_deref(),
-            Some([0.001, 0.002].as_slice())
-        );
-        assert_eq!(
-            loaded.single_fit_uncertainties.as_deref(),
-            Some([1e-5, 2e-5].as_slice())
-        );
-        assert!((loaded.single_fit_chi_squared.unwrap() - 1.23).abs() < 1e-10);
-        assert!((loaded.single_fit_temperature.unwrap() - 296.0).abs() < 1e-10);
-        assert!((loaded.single_fit_temperature_unc.unwrap() - 5.0).abs() < 1e-10);
-        assert_eq!(loaded.single_fit_converged, Some(true));
-        assert_eq!(loaded.single_fit_iterations, Some(42));
-        assert_eq!(loaded.single_fit_pixel, Some((10, 20)));
-        let expected_labels: Vec<String> = vec!["U-238".into(), "Fe-56".into()];
-        assert_eq!(loaded.single_fit_labels, Some(expected_labels));
-    }
-
-    /// (P1): baseline outputs must survive
-    /// save/load — the GUI overlay rebuilds B(E) from them, so dropping
-    /// them silently renders a different scientific model on reload.
-    #[test]
-    fn test_roundtrip_baseline_fields() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("baseline.nrd.h5");
-        let mut snap = minimal_snapshot();
-        snap.baseline_global = Some([1.02, -0.03, 0.01]);
-        snap.baseline_e_ref_ev = Some(3.3166247903554);
-        snap.baseline_maps = Some([
-            Array2::from_elem((2, 2), 1.02),
-            Array2::from_elem((2, 2), -0.03),
-            Array2::from_elem((2, 2), 0.01),
-        ]);
-        snap.single_fit_densities = Some(vec![0.002]);
-        snap.single_fit_baseline = Some([1.019, -0.029, 0.011]);
-        snap.single_fit_baseline_e_ref_ev = Some(3.3166247903554);
-        // The flag that PRODUCED these results must round-trip too (R4):
-        // arrays without the configuration mean a reloaded project refits
-        // a silently different model.
-        snap.baseline_enabled = Some(true);
-        save_project(&path, &snap).unwrap();
-
-        let loaded = load_project(&path).unwrap();
-        assert_eq!(loaded.baseline_enabled, Some(true));
-        assert_eq!(loaded.baseline_global, Some([1.02, -0.03, 0.01]));
-        assert!((loaded.baseline_e_ref_ev.unwrap() - 3.3166247903554).abs() < 1e-12);
-        let maps = loaded.baseline_maps.as_ref().expect("baseline maps");
-        assert_eq!(maps[0][[0, 0]], 1.02);
-        assert_eq!(maps[1][[1, 1]], -0.03);
-        assert_eq!(maps[2][[0, 1]], 0.01);
-        assert_eq!(loaded.single_fit_baseline, Some([1.019, -0.029, 0.011]));
-        assert!((loaded.single_fit_baseline_e_ref_ev.unwrap() - 3.3166247903554).abs() < 1e-12);
-
-        // Absence round-trips as None (pre- files and baseline-off fits).
-        let path2 = dir.path().join("no_baseline.nrd.h5");
-        let snap2 = minimal_snapshot();
-        save_project(&path2, &snap2).unwrap();
-        let loaded2 = load_project(&path2).unwrap();
-        assert!(loaded2.baseline_global.is_none());
-        assert!(loaded2.baseline_e_ref_ev.is_none());
-        assert!(loaded2.baseline_maps.is_none());
-        assert!(loaded2.single_fit_baseline.is_none());
-        assert!(loaded2.single_fit_baseline_e_ref_ev.is_none());
-        assert!(
-            loaded2.baseline_enabled.is_none(),
-            "pre-#635 files read as None"
-        );
-    }
-
-    /// a truncated project file silently loading as "no baseline" would
-    /// display a different scientific model than the one fitted.  The
-    /// corrupted fixtures here are built by hand with the hdf5 API (NOT by
-    /// save_project) so this cannot be circular with the writer.
-    #[test]
-    fn test_malformed_baseline_fails_closed() {
-        let dir = tempfile::tempdir().unwrap();
-
-        // (a) /results/baseline group with only b0 (b1/b2 missing).
-        let path = dir.path().join("partial_maps.nrd.h5");
-        save_project(&path, &minimal_snapshot()).unwrap();
-        {
-            let f = hdf5::File::open_rw(&path).unwrap();
-            let results = f.group("results").unwrap();
-            let bl = results.create_group("baseline").unwrap();
-            bl.new_dataset::<f64>()
-                .shape([2, 2])
-                .create("b0")
-                .and_then(|ds| ds.write_raw(&[1.0f64; 4]))
-                .unwrap();
-        }
-        let err = load_project(&path).expect_err("partial baseline group must fail closed");
-        assert!(
-            err.to_string().contains("truncated or corrupted"),
-            "got: {err}"
-        );
-
-        // (b) baseline_global with the wrong length.
-        let path = dir.path().join("bad_len.nrd.h5");
-        save_project(&path, &minimal_snapshot()).unwrap();
-        {
-            let f = hdf5::File::open_rw(&path).unwrap();
-            let results = f.group("results").unwrap();
-            results
-                .new_dataset::<f64>()
-                .shape([2])
-                .create("baseline_global")
-                .and_then(|ds| ds.write_raw(&[1.0f64, 0.0]))
-                .unwrap();
-        }
-        let err = load_project(&path).expect_err("2-element baseline_global must fail closed");
-        assert!(
-            err.to_string().contains("expected 3 coefficients"),
-            "got: {err}"
-        );
-
-        // (c) coefficients present but the reference energy attribute
-        // missing: B(E) is unreconstructable.
-        let path = dir.path().join("no_eref.nrd.h5");
-        save_project(&path, &minimal_snapshot()).unwrap();
-        {
-            let f = hdf5::File::open_rw(&path).unwrap();
-            let results = f.group("results").unwrap();
-            results
-                .new_dataset::<f64>()
-                .shape([3])
-                .create("baseline_global")
-                .and_then(|ds| ds.write_raw(&[1.02f64, -0.03, 0.01]))
-                .unwrap();
-        }
-        let err = load_project(&path).expect_err("baseline without E_ref must fail closed");
-        assert!(err.to_string().contains("baseline_e_ref_ev"), "got: {err}");
-
-        // (d) same-shape sibling: a partial /results/background group
-        // (present but missing back_b/back_c) fails closed too.
-        let path = dir.path().join("partial_bg.nrd.h5");
-        save_project(&path, &minimal_snapshot()).unwrap();
-        {
-            let f = hdf5::File::open_rw(&path).unwrap();
-            let results = f.group("results").unwrap();
-            let bg = results.create_group("background").unwrap();
-            bg.new_dataset::<f64>()
-                .shape([2, 2])
-                .create("back_a")
-                .and_then(|ds| ds.write_raw(&[0.0f64; 4]))
-                .unwrap();
-        }
-        let err = load_project(&path).expect_err("partial background group must fail closed");
-        assert!(
-            err.to_string().contains("truncated or corrupted"),
-            "got: {err}"
-        );
-    }
-
-    #[test]
-    fn test_roundtrip_no_single_fit() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("no_single_fit.nrd.h5");
-        let snap = minimal_snapshot();
-        save_project(&path, &snap).unwrap();
-
-        let loaded = load_project(&path).unwrap();
-        assert!(loaded.single_fit_densities.is_none());
-        assert!(loaded.single_fit_pixel.is_none());
-        assert!(loaded.single_fit_labels.is_none());
-    }
-
-    #[test]
-    fn test_roundtrip_isotope_groups() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("rt_groups.nrd.h5");
-        let mut snap = minimal_snapshot();
-
-        snap.isotope_group_z = vec![72, 74];
-        snap.isotope_group_names = vec!["Hf (nat)".into(), "W (nat)".into()];
-        snap.isotope_group_density = vec![0.001, 0.0005];
-        snap.isotope_group_enabled = vec![true, false];
-        snap.isotope_group_members_json = vec![
-            r#"[{"a":177,"symbol":"Hf-177","ratio":0.186},{"a":178,"symbol":"Hf-178","ratio":0.273}]"#.into(),
-            r#"[{"a":182,"symbol":"W-182","ratio":0.265}]"#.into(),
+    fn project_version_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_load_missing_version", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("bad.h5");
+                // Create an HDF5 file with no /meta group
+                hdf5::File::create(&path).unwrap();
+                let result = load_project(&path);
+                assert!(result.is_err());
+                let err = result.unwrap_err().to_string();
+                assert!(
+                    err.contains("schema") || err.contains("meta") || err.contains("version"),
+                    "Error should mention missing schema: {err}"
+                );
+            }),
+            ("test_load_future_version", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("future.nrd.h5");
+                let mut snap = minimal_snapshot();
+                snap.schema_version = "99.0".into();
+                save_project(&path, &snap).unwrap();
+                let loaded = load_project(&path).unwrap();
+                assert_eq!(loaded.schema_version, "99.0");
+            }),
         ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
+    }
 
-        save_project(&path, &snap).unwrap();
-        let loaded = load_project(&path).unwrap();
+    #[test]
+    fn project_embedded_data_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_roundtrip_embedded_sample_only", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("embed_sample.nrd.h5");
+                let snap = minimal_snapshot();
+                let sample =
+                    Array3::from_shape_fn((5, 3, 4), |(t, y, x)| (t * 12 + y * 4 + x) as f64);
+                let spectrum = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+                let emb = EmbeddedData {
+                    sample: Some(&sample),
+                    open_beam: None,
+                    spectrum: Some(&spectrum),
+                };
+                save_project_with_data(&path, &snap, Some(&emb)).unwrap();
+                let loaded = load_project(&path).unwrap();
 
-        assert_eq!(loaded.isotope_group_z, vec![72, 74]);
-        assert_eq!(loaded.isotope_group_names, vec!["Hf (nat)", "W (nat)"]);
-        assert!((loaded.isotope_group_density[0] - 0.001).abs() < 1e-10);
-        assert!((loaded.isotope_group_density[1] - 0.0005).abs() < 1e-10);
-        assert_eq!(loaded.isotope_group_enabled, vec![true, false]);
-        assert_eq!(loaded.isotope_group_members_json.len(), 2);
+                assert_eq!(loaded.data_mode, "embedded");
+                let loaded_sample = loaded.sample_data.unwrap();
+                assert_eq!(loaded_sample.shape(), [5, 3, 4]);
+                assert_eq!(loaded_sample, sample);
+                assert!(loaded.open_beam_data.is_none());
+                assert_eq!(loaded.spectrum_values.unwrap(), spectrum);
+            }),
+            ("test_roundtrip_embedded_full", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("embed_full.nrd.h5");
+                let snap = minimal_snapshot();
+                let sample =
+                    Array3::from_shape_fn((4, 2, 3), |(t, y, x)| (t * 6 + y * 3 + x) as f64 + 0.5);
+                let ob =
+                    Array3::from_shape_fn((4, 2, 3), |(t, y, x)| (t * 6 + y * 3 + x) as f64 * 2.0);
+                let spectrum = vec![10.0, 20.0, 30.0, 40.0, 50.0];
+                let emb = EmbeddedData {
+                    sample: Some(&sample),
+                    open_beam: Some(&ob),
+                    spectrum: Some(&spectrum),
+                };
+                save_project_with_data(&path, &snap, Some(&emb)).unwrap();
+                let loaded = load_project(&path).unwrap();
 
-        // Parse first group's JSON and verify members
-        let members: Vec<serde_json::Value> =
-            serde_json::from_str(&loaded.isotope_group_members_json[0]).unwrap();
-        assert_eq!(members.len(), 2);
-        assert_eq!(members[0]["a"].as_u64().unwrap(), 177);
-        assert_eq!(members[0]["symbol"].as_str().unwrap(), "Hf-177");
-        assert!((members[0]["ratio"].as_f64().unwrap() - 0.186).abs() < 1e-10);
-        assert_eq!(members[1]["a"].as_u64().unwrap(), 178);
-        assert_eq!(members[1]["symbol"].as_str().unwrap(), "Hf-178");
-        assert!((members[1]["ratio"].as_f64().unwrap() - 0.273).abs() < 1e-10);
+                assert_eq!(loaded.data_mode, "embedded");
+                assert_eq!(loaded.sample_data.unwrap(), sample);
+                assert_eq!(loaded.open_beam_data.unwrap(), ob);
+                assert_eq!(loaded.spectrum_values.unwrap(), spectrum);
+            }),
+            ("test_roundtrip_embedded_preserves_links", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("embed_links.nrd.h5");
+                let snap = minimal_snapshot();
+                let sample = Array3::from_elem((2, 2, 2), 1.0);
+                let emb = EmbeddedData {
+                    sample: Some(&sample),
+                    open_beam: None,
+                    spectrum: None,
+                };
+                save_project_with_data(&path, &snap, Some(&emb)).unwrap();
+                let loaded = load_project(&path).unwrap();
+
+                // Links should still be present from the snapshot
+                assert_eq!(loaded.sample_path, Some("/data/sample".into()));
+                assert_eq!(loaded.open_beam_path, Some("/data/ob".into()));
+                assert_eq!(loaded.spectrum_path, Some("/data/spectrum.txt".into()));
+            }),
+            ("test_linked_mode_no_embedded_group", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("linked_no_embed.nrd.h5");
+                let snap = minimal_snapshot();
+                save_project(&path, &snap).unwrap(); // linked mode, no embedded data
+
+                // Verify /data/embedded group does NOT exist
+                let file = hdf5::File::open(&path).unwrap();
+                let data = file.group("data").unwrap();
+                assert!(
+                    data.group("embedded").is_err(),
+                    "Linked-mode file should not have /data/embedded group"
+                );
+            }),
+            ("test_embedded_missing_group_errors", || {
+                // Save a linked-mode file, then patch data_mode to "embedded" and
+                // verify that loading returns an error (missing /data/embedded group).
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("missing_embedded.nrd.h5");
+                let snap = minimal_snapshot();
+                save_project(&path, &snap).unwrap();
+
+                // Overwrite /data/mode attribute to "embedded" without adding an embedded group
+                {
+                    let file = hdf5::File::open_rw(&path).unwrap();
+                    let data = file.group("data").unwrap();
+                    // Delete existing mode attribute, then recreate as "embedded"
+                    data.delete_attr("mode").unwrap();
+                    let val: hdf5::types::VarLenUnicode = "embedded".parse().unwrap();
+                    data.new_attr::<hdf5::types::VarLenUnicode>()
+                        .shape(())
+                        .create("mode")
+                        .and_then(|a| a.write_scalar(&val))
+                        .unwrap();
+                }
+
+                let err = load_project(&path);
+                assert!(err.is_err(), "Should error when embedded group is missing");
+                let msg = format!("{}", err.unwrap_err());
+                assert!(
+                    msg.contains("embedded"),
+                    "Error should mention 'embedded': {msg}"
+                );
+            }),
+            ("test_embedded_wrong_dimensionality_errors", || {
+                // Save a valid embedded file, then replace sample with a 1D dataset.
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("wrong_dim.nrd.h5");
+                let sample = Array3::from_elem((2, 3, 4), 1.0);
+                let spectrum = vec![1.0, 2.0];
+                let mut snap = minimal_snapshot();
+                snap.data_mode = "embedded".into();
+                let emb = EmbeddedData {
+                    sample: Some(&sample),
+                    open_beam: None,
+                    spectrum: Some(&spectrum),
+                };
+                save_project_with_data(&path, &snap, Some(&emb)).unwrap();
+
+                // Replace /data/embedded/sample with a 1D dataset
+                {
+                    let file = hdf5::File::open_rw(&path).unwrap();
+                    let embedded = file.group("data/embedded").unwrap();
+                    let _ = embedded.unlink("sample");
+                    embedded
+                        .new_dataset::<f64>()
+                        .shape([24])
+                        .create("sample")
+                        .unwrap()
+                        .write_raw(&[0.0_f64; 24])
+                        .unwrap();
+                }
+
+                let err = load_project(&path);
+                assert!(err.is_err(), "Should error on non-3D sample dataset");
+                let msg = format!("{}", err.unwrap_err());
+                assert!(
+                    msg.contains("expected 3D"),
+                    "Error should mention dimensionality: {msg}"
+                );
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
+    }
+
+    #[test]
+    fn project_fit_result_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_roundtrip_single_fit", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("single_fit.nrd.h5");
+                let mut snap = minimal_snapshot();
+                snap.single_fit_densities = Some(vec![0.001, 0.002]);
+                snap.single_fit_uncertainties = Some(vec![1e-5, 2e-5]);
+                snap.single_fit_chi_squared = Some(1.23);
+                snap.single_fit_temperature = Some(296.0);
+                snap.single_fit_temperature_unc = Some(5.0);
+                snap.single_fit_converged = Some(true);
+                snap.single_fit_iterations = Some(42);
+                snap.single_fit_pixel = Some((10, 20));
+                snap.single_fit_labels = Some(vec!["U-238".into(), "Fe-56".into()]);
+                save_project(&path, &snap).unwrap();
+
+                let loaded = load_project(&path).unwrap();
+                assert_eq!(
+                    loaded.single_fit_densities.as_deref(),
+                    Some([0.001, 0.002].as_slice())
+                );
+                assert_eq!(
+                    loaded.single_fit_uncertainties.as_deref(),
+                    Some([1e-5, 2e-5].as_slice())
+                );
+                assert!((loaded.single_fit_chi_squared.unwrap() - 1.23).abs() < 1e-10);
+                assert!((loaded.single_fit_temperature.unwrap() - 296.0).abs() < 1e-10);
+                assert!((loaded.single_fit_temperature_unc.unwrap() - 5.0).abs() < 1e-10);
+                assert_eq!(loaded.single_fit_converged, Some(true));
+                assert_eq!(loaded.single_fit_iterations, Some(42));
+                assert_eq!(loaded.single_fit_pixel, Some((10, 20)));
+                let expected_labels: Vec<String> = vec!["U-238".into(), "Fe-56".into()];
+                assert_eq!(loaded.single_fit_labels, Some(expected_labels));
+            }),
+            ("test_roundtrip_baseline_fields", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("baseline.nrd.h5");
+                let mut snap = minimal_snapshot();
+                snap.baseline_global = Some([1.02, -0.03, 0.01]);
+                snap.baseline_e_ref_ev = Some(3.3166247903554);
+                snap.baseline_maps = Some([
+                    Array2::from_elem((2, 2), 1.02),
+                    Array2::from_elem((2, 2), -0.03),
+                    Array2::from_elem((2, 2), 0.01),
+                ]);
+                snap.single_fit_densities = Some(vec![0.002]);
+                snap.single_fit_baseline = Some([1.019, -0.029, 0.011]);
+                snap.single_fit_baseline_e_ref_ev = Some(3.3166247903554);
+                // The flag that PRODUCED these results must round-trip too (R4):
+                // arrays without the configuration mean a reloaded project refits
+                // a silently different model.
+                snap.baseline_enabled = Some(true);
+                save_project(&path, &snap).unwrap();
+
+                let loaded = load_project(&path).unwrap();
+                assert_eq!(loaded.baseline_enabled, Some(true));
+                assert_eq!(loaded.baseline_global, Some([1.02, -0.03, 0.01]));
+                assert!((loaded.baseline_e_ref_ev.unwrap() - 3.3166247903554).abs() < 1e-12);
+                let maps = loaded.baseline_maps.as_ref().expect("baseline maps");
+                assert_eq!(maps[0][[0, 0]], 1.02);
+                assert_eq!(maps[1][[1, 1]], -0.03);
+                assert_eq!(maps[2][[0, 1]], 0.01);
+                assert_eq!(loaded.single_fit_baseline, Some([1.019, -0.029, 0.011]));
+                assert!(
+                    (loaded.single_fit_baseline_e_ref_ev.unwrap() - 3.3166247903554).abs() < 1e-12
+                );
+
+                // Absence round-trips as None (pre- files and baseline-off fits).
+                let path2 = dir.path().join("no_baseline.nrd.h5");
+                let snap2 = minimal_snapshot();
+                save_project(&path2, &snap2).unwrap();
+                let loaded2 = load_project(&path2).unwrap();
+                assert!(loaded2.baseline_global.is_none());
+                assert!(loaded2.baseline_e_ref_ev.is_none());
+                assert!(loaded2.baseline_maps.is_none());
+                assert!(loaded2.single_fit_baseline.is_none());
+                assert!(loaded2.single_fit_baseline_e_ref_ev.is_none());
+                assert!(
+                    loaded2.baseline_enabled.is_none(),
+                    "pre-#635 files read as None"
+                );
+            }),
+            ("test_malformed_baseline_fails_closed", || {
+                let dir = tempfile::tempdir().unwrap();
+
+                // (a) /results/baseline group with only b0 (b1/b2 missing).
+                let path = dir.path().join("partial_maps.nrd.h5");
+                save_project(&path, &minimal_snapshot()).unwrap();
+                {
+                    let f = hdf5::File::open_rw(&path).unwrap();
+                    let results = f.group("results").unwrap();
+                    let bl = results.create_group("baseline").unwrap();
+                    bl.new_dataset::<f64>()
+                        .shape([2, 2])
+                        .create("b0")
+                        .and_then(|ds| ds.write_raw(&[1.0f64; 4]))
+                        .unwrap();
+                }
+                let err = load_project(&path).expect_err("partial baseline group must fail closed");
+                assert!(
+                    err.to_string().contains("truncated or corrupted"),
+                    "got: {err}"
+                );
+
+                // (b) baseline_global with the wrong length.
+                let path = dir.path().join("bad_len.nrd.h5");
+                save_project(&path, &minimal_snapshot()).unwrap();
+                {
+                    let f = hdf5::File::open_rw(&path).unwrap();
+                    let results = f.group("results").unwrap();
+                    results
+                        .new_dataset::<f64>()
+                        .shape([2])
+                        .create("baseline_global")
+                        .and_then(|ds| ds.write_raw(&[1.0f64, 0.0]))
+                        .unwrap();
+                }
+                let err =
+                    load_project(&path).expect_err("2-element baseline_global must fail closed");
+                assert!(
+                    err.to_string().contains("expected 3 coefficients"),
+                    "got: {err}"
+                );
+
+                // (c) coefficients present but the reference energy attribute
+                // missing: B(E) is unreconstructable.
+                let path = dir.path().join("no_eref.nrd.h5");
+                save_project(&path, &minimal_snapshot()).unwrap();
+                {
+                    let f = hdf5::File::open_rw(&path).unwrap();
+                    let results = f.group("results").unwrap();
+                    results
+                        .new_dataset::<f64>()
+                        .shape([3])
+                        .create("baseline_global")
+                        .and_then(|ds| ds.write_raw(&[1.02f64, -0.03, 0.01]))
+                        .unwrap();
+                }
+                let err = load_project(&path).expect_err("baseline without E_ref must fail closed");
+                assert!(err.to_string().contains("baseline_e_ref_ev"), "got: {err}");
+
+                // (d) same-shape sibling: a partial /results/background group
+                // (present but missing back_b/back_c) fails closed too.
+                let path = dir.path().join("partial_bg.nrd.h5");
+                save_project(&path, &minimal_snapshot()).unwrap();
+                {
+                    let f = hdf5::File::open_rw(&path).unwrap();
+                    let results = f.group("results").unwrap();
+                    let bg = results.create_group("background").unwrap();
+                    bg.new_dataset::<f64>()
+                        .shape([2, 2])
+                        .create("back_a")
+                        .and_then(|ds| ds.write_raw(&[0.0f64; 4]))
+                        .unwrap();
+                }
+                let err =
+                    load_project(&path).expect_err("partial background group must fail closed");
+                assert!(
+                    err.to_string().contains("truncated or corrupted"),
+                    "got: {err}"
+                );
+            }),
+            ("test_roundtrip_no_single_fit", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("no_single_fit.nrd.h5");
+                let snap = minimal_snapshot();
+                save_project(&path, &snap).unwrap();
+
+                let loaded = load_project(&path).unwrap();
+                assert!(loaded.single_fit_densities.is_none());
+                assert!(loaded.single_fit_pixel.is_none());
+                assert!(loaded.single_fit_labels.is_none());
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 
     #[test]

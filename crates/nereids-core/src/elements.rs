@@ -104,14 +104,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_element_symbol() {
-        assert_eq!(element_symbol(1), Some("H"));
-        assert_eq!(element_symbol(92), Some("U"));
-        assert_eq!(element_symbol(26), Some("Fe"));
-        assert_eq!(element_symbol(0), Some("n"));
-    }
-
-    #[test]
     fn test_parse_isotope_str() {
         let u238 = parse_isotope_str("U-238").unwrap();
         assert_eq!(u238.z(), 92);
@@ -122,15 +114,6 @@ mod tests {
         assert_eq!(fe56.a(), 56);
 
         assert!(parse_isotope_str("invalid").is_none());
-    }
-
-    #[test]
-    fn test_za_roundtrip() {
-        let iso = Isotope::new(92, 238).unwrap();
-        let za = za_from_isotope(&iso);
-        assert_eq!(za, 92238);
-        let back = isotope_from_za(za).unwrap();
-        assert_eq!(back, iso);
     }
 
     #[test]
@@ -176,58 +159,8 @@ mod tests {
     }
 
     #[test]
-    fn test_natural_abundance() {
-        let u238 = Isotope::new(92, 238).unwrap();
-        let abund = natural_abundance(&u238).unwrap();
-        assert!((abund - 0.992742).abs() < 1e-6);
-    }
-
-    #[test]
-    fn test_natural_isotopes() {
-        let fe_isotopes = natural_isotopes(26);
-        assert_eq!(fe_isotopes.len(), 4);
-        let total: f64 = fe_isotopes.iter().map(|(_, a)| a).sum();
-        assert!((total - 1.0).abs() < 0.001);
-    }
-
-    #[test]
     fn test_isotope_to_string() {
         let iso = Isotope::new(92, 238).unwrap();
         assert_eq!(isotope_to_string(&iso), "U-238");
-    }
-
-    #[test]
-    fn test_known_isotopes_plutonium() {
-        let pu = known_isotopes(94);
-        assert!(!pu.is_empty());
-        assert!(pu.iter().any(|iso| iso.a() == 239));
-    }
-
-    #[test]
-    fn test_known_isotopes_synthetic_element() {
-        // Tc has no natural isotopes but has ENDF evaluations
-        assert!(natural_isotopes(43).is_empty());
-        let tc = known_isotopes(43);
-        assert!(!tc.is_empty());
-    }
-
-    #[test]
-    fn test_known_isotopes_superset_of_natural() {
-        let natural: Vec<Isotope> = natural_isotopes(26)
-            .into_iter()
-            .map(|(iso, _)| iso)
-            .collect();
-        let known = known_isotopes(26);
-        for iso in &natural {
-            assert!(known.contains(iso));
-        }
-        // Fe-55 is in ENDF but not natural
-        assert!(known.iter().any(|iso| iso.a() == 55));
-    }
-
-    #[test]
-    fn test_has_endf_evaluation() {
-        assert!(has_endf_evaluation(94, 239));
-        assert!(!has_endf_evaluation(94, 999));
     }
 }

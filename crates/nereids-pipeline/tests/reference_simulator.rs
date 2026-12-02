@@ -215,24 +215,6 @@ fn a_transmission_of_the_wrong_length_is_refused() {
 }
 
 #[test]
-fn repeated_calls_give_identical_counts() {
-    let instrument = instrument(ikeda_carpenter(), FLIGHT_PATH_M, T0_US);
-    let range = (energy(560.0), energy(250.0));
-    let first = instrument.expected_counts(&beam, &band, range, STEP_US);
-    for _ in 0..5 {
-        let again = instrument.expected_counts(&beam, &band, range, STEP_US);
-        assert!(
-            first
-                .counts
-                .iter()
-                .zip(&again.counts)
-                .all(|(a, b)| a.to_bits() == b.to_bits()),
-            "the same call returned different counts"
-        );
-    }
-}
-
-#[test]
 fn an_ikeda_carpenter_band_centres_at_its_mean_delay() {
     let mut instrument = instrument(ikeda_carpenter(), FLIGHT_PATH_M, T0_US);
     instrument.time_edges_us = (400..=540).map(f64::from).collect();

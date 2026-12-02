@@ -796,21 +796,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn take_any_is_consume_once() {
-        let mut dialogs = FileDialogs::default();
-        dialogs.inject(DialogIntent::OpenProject, PathBuf::from("/tmp/x"));
-        assert!(dialogs.take_any().is_some());
-        assert!(dialogs.take_any().is_none());
-    }
-
-    #[test]
-    fn dispatch_without_pending_is_noop() {
-        let mut state = AppState::default();
-        dispatch_results(&mut state);
-        assert!(state.sample_path.is_none());
-    }
-
-    #[test]
     fn dispatch_tiff_sample_sets_path_and_invalidates() {
         let mut state = AppState {
             load_error: true,

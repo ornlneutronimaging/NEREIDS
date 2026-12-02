@@ -1063,271 +1063,254 @@ mod tests {
     }
 
     #[test]
-    fn test_load_nexus_histogram_single_angle() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("test.h5");
+    fn nexus_multi_angle_regression() {
+        let cases: &[(&str, fn())] = &[
+            ("test_load_nexus_histogram_single_angle", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("test.h5");
 
-        // 1 rot angle, 2x3 spatial, 2 TOF bins
-        let mut counts = vec![0u64; 2 * 3 * 2];
-        counts[0] = 15; // rot=0, y=0, x=0, tof=0
+                // 1 rot angle, 2x3 spatial, 2 TOF bins
+                let mut counts = vec![0u64; 2 * 3 * 2];
+                counts[0] = 15; // rot=0, y=0, x=0, tof=0
 
-        let tof_ns = vec![1000.0, 2000.0, 3000.0]; // 3 edges for 2 bins
-        create_test_histogram(&path, &counts, [1, 2, 3, 2], &tof_ns, Some(25.0));
+                let tof_ns = vec![1000.0, 2000.0, 3000.0]; // 3 edges for 2 bins
+                create_test_histogram(&path, &counts, [1, 2, 3, 2], &tof_ns, Some(25.0));
 
-        let data = load_nexus_histogram(&path).unwrap();
+                let data = load_nexus_histogram(&path).unwrap();
 
-        // Shape should be (n_tof=2, n_y=2, n_x=3) after transposing
-        assert_eq!(data.counts.shape(), &[2, 2, 3]);
-        // Single angle: value is preserved exactly
-        assert_eq!(data.counts[[0, 0, 0]], 15.0);
+                // Shape should be (n_tof=2, n_y=2, n_x=3) after transposing
+                assert_eq!(data.counts.shape(), &[2, 2, 3]);
+                // Single angle: value is preserved exactly
+                assert_eq!(data.counts[[0, 0, 0]], 15.0);
 
-        // TOF edges converted ns → µs
-        assert_eq!(data.tof_edges_us.len(), 3);
-        assert!((data.tof_edges_us[0] - 1.0).abs() < 1e-10);
-        assert!((data.tof_edges_us[1] - 2.0).abs() < 1e-10);
-        assert!((data.tof_edges_us[2] - 3.0).abs() < 1e-10);
-        assert_eq!(data.flight_path_m, Some(25.0));
-        assert_eq!(data.n_rotation_angles, 1);
-    }
+                // TOF edges converted ns → µs
+                assert_eq!(data.tof_edges_us.len(), 3);
+                assert!((data.tof_edges_us[0] - 1.0).abs() < 1e-10);
+                assert!((data.tof_edges_us[1] - 2.0).abs() < 1e-10);
+                assert!((data.tof_edges_us[2] - 3.0).abs() < 1e-10);
+                assert_eq!(data.flight_path_m, Some(25.0));
+                assert_eq!(data.n_rotation_angles, 1);
+            }),
+            (
+                "test_load_nexus_histogram_multi_angle_errors_by_default",
+                || {
+                    let dir = tempfile::tempdir().unwrap();
+                    let path = dir.path().join("multi_angle.h5");
 
-    /// default `load_nexus_histogram` must refuse multi-angle
-    /// files rather than silently collapse the rotation dimension.
-    #[test]
-    fn test_load_nexus_histogram_multi_angle_errors_by_default() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("multi_angle.h5");
+                    let counts = vec![1u64; 2 * 2 * 3 * 2];
+                    let tof_ns = vec![1000.0, 2000.0, 3000.0];
+                    create_test_histogram(&path, &counts, [2, 2, 3, 2], &tof_ns, Some(25.0));
 
-        let counts = vec![1u64; 2 * 2 * 3 * 2];
-        let tof_ns = vec![1000.0, 2000.0, 3000.0];
-        create_test_histogram(&path, &counts, [2, 2, 3, 2], &tof_ns, Some(25.0));
+                    let err = load_nexus_histogram(&path)
+                        .expect_err("multi-angle file must be rejected by the default loader");
+                    let msg = err.to_string();
+                    assert!(
+                        msg.contains("2 rotation angles") && msg.contains("#430"),
+                        "error message should name the angle count and reference #430, got: {msg}"
+                    );
+                    assert!(
+                        msg.contains("MultiAngleMode::Sum")
+                            && msg.contains("MultiAngleMode::SelectAngle"),
+                        "error message should point at the explicit-opt-in APIs, got: {msg}"
+                    );
+                },
+            ),
+            ("test_load_nexus_histogram_multi_angle_sum_mode", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("multi_angle_sum.h5");
 
-        let err = load_nexus_histogram(&path)
-            .expect_err("multi-angle file must be rejected by the default loader");
-        let msg = err.to_string();
-        assert!(
-            msg.contains("2 rotation angles") && msg.contains("#430"),
-            "error message should name the angle count and reference #430, got: {msg}"
-        );
-        assert!(
-            msg.contains("MultiAngleMode::Sum") && msg.contains("MultiAngleMode::SelectAngle"),
-            "error message should point at the explicit-opt-in APIs, got: {msg}"
-        );
-    }
+                let mut counts = vec![0u64; 2 * 2 * 3 * 2];
+                counts[0] = 10; // rot=0, y=0, x=0, tof=0
+                counts[12] = 5; // rot=1, y=0, x=0, tof=0
+                let tof_ns = vec![1000.0, 2000.0, 3000.0];
+                create_test_histogram(&path, &counts, [2, 2, 3, 2], &tof_ns, Some(25.0));
 
-    /// `MultiAngleMode::Sum` is the explicit opt-in for the
-    /// legacy auto-sum behaviour. Recovers the pre- output exactly.
-    #[test]
-    fn test_load_nexus_histogram_multi_angle_sum_mode() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("multi_angle_sum.h5");
+                let data = load_nexus_histogram_with_mode(&path, MultiAngleMode::Sum).unwrap();
+                assert_eq!(data.counts.shape(), &[2, 2, 3]);
+                // Summed: 10 + 5 = 15
+                assert_eq!(data.counts[[0, 0, 0]], 15.0);
+                assert_eq!(data.n_rotation_angles, 2);
+            }),
+            ("test_load_nexus_histogram_multi_angle_select_mode", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("multi_angle_select.h5");
 
-        let mut counts = vec![0u64; 2 * 2 * 3 * 2];
-        counts[0] = 10; // rot=0, y=0, x=0, tof=0
-        counts[12] = 5; // rot=1, y=0, x=0, tof=0
-        let tof_ns = vec![1000.0, 2000.0, 3000.0];
-        create_test_histogram(&path, &counts, [2, 2, 3, 2], &tof_ns, Some(25.0));
+                let mut counts = vec![0u64; 3 * 2 * 3 * 2];
+                counts[0] = 100; // rot=0, y=0, x=0, tof=0
+                counts[12] = 200; // rot=1, y=0, x=0, tof=0
+                counts[24] = 300; // rot=2, y=0, x=0, tof=0
+                let tof_ns = vec![1000.0, 2000.0, 3000.0];
+                create_test_histogram(&path, &counts, [3, 2, 3, 2], &tof_ns, Some(25.0));
 
-        let data = load_nexus_histogram_with_mode(&path, MultiAngleMode::Sum).unwrap();
-        assert_eq!(data.counts.shape(), &[2, 2, 3]);
-        // Summed: 10 + 5 = 15
-        assert_eq!(data.counts[[0, 0, 0]], 15.0);
-        assert_eq!(data.n_rotation_angles, 2);
-    }
+                // Select angle 1 — should see 200, not 100 / 300 / 600.
+                let data =
+                    load_nexus_histogram_with_mode(&path, MultiAngleMode::SelectAngle(1)).unwrap();
+                assert_eq!(data.counts[[0, 0, 0]], 200.0);
+                assert_eq!(data.n_rotation_angles, 3);
 
-    /// `MultiAngleMode::SelectAngle(i)` extracts a single
-    /// projection by index, leaving the other angles' data unread.
-    #[test]
-    fn test_load_nexus_histogram_multi_angle_select_mode() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("multi_angle_select.h5");
+                // Out-of-range index → error.
+                let err = load_nexus_histogram_with_mode(&path, MultiAngleMode::SelectAngle(3))
+                    .expect_err("out-of-range angle index must error");
+                let msg = err.to_string();
+                assert!(
+                    msg.contains("SelectAngle(3)") && msg.contains("3 rotation angle"),
+                    "error should name the bad index and the actual count, got: {msg}"
+                );
+            }),
+            ("test_load_nexus_histogram_single_angle_mode_parity", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("single_parity.h5");
+                let counts = vec![7u64; 2 * 3 * 2];
+                let tof_ns = vec![1000.0, 2000.0, 3000.0];
+                create_test_histogram(&path, &counts, [1, 2, 3, 2], &tof_ns, None);
 
-        let mut counts = vec![0u64; 3 * 2 * 3 * 2];
-        counts[0] = 100; // rot=0, y=0, x=0, tof=0
-        counts[12] = 200; // rot=1, y=0, x=0, tof=0
-        counts[24] = 300; // rot=2, y=0, x=0, tof=0
-        let tof_ns = vec![1000.0, 2000.0, 3000.0];
-        create_test_histogram(&path, &counts, [3, 2, 3, 2], &tof_ns, Some(25.0));
+                let d_err = load_nexus_histogram_with_mode(&path, MultiAngleMode::Error).unwrap();
+                let d_sum = load_nexus_histogram_with_mode(&path, MultiAngleMode::Sum).unwrap();
+                let d_sel =
+                    load_nexus_histogram_with_mode(&path, MultiAngleMode::SelectAngle(0)).unwrap();
+                // All three modes produce the same output on a single-angle file.
+                assert_eq!(d_err.counts, d_sum.counts);
+                assert_eq!(d_err.counts, d_sel.counts);
+                // Value preserved (not doubled — single angle).
+                assert_eq!(d_err.counts[[0, 0, 0]], 7.0);
+                assert_eq!(d_err.n_rotation_angles, 1);
+            }),
+            ("test_load_nexus_histogram_zero_angles_rejected", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("zero_angles.h5");
+                let counts: Vec<u64> = Vec::new();
+                let tof_ns = vec![1000.0, 2000.0, 3000.0];
+                create_test_histogram(&path, &counts, [0, 2, 3, 2], &tof_ns, None);
 
-        // Select angle 1 — should see 200, not 100 / 300 / 600.
-        let data = load_nexus_histogram_with_mode(&path, MultiAngleMode::SelectAngle(1)).unwrap();
-        assert_eq!(data.counts[[0, 0, 0]], 200.0);
-        assert_eq!(data.n_rotation_angles, 3);
-
-        // Out-of-range index → error.
-        let err = load_nexus_histogram_with_mode(&path, MultiAngleMode::SelectAngle(3))
-            .expect_err("out-of-range angle index must error");
-        let msg = err.to_string();
-        assert!(
-            msg.contains("SelectAngle(3)") && msg.contains("3 rotation angle"),
-            "error should name the bad index and the actual count, got: {msg}"
-        );
-    }
-
-    /// `MultiAngleMode::Error` on a single-angle file is a no-op:
-    /// `n_rot == 1` is the trivial non-collapsing case.  All three
-    /// modes must produce identical output here.
-    #[test]
-    fn test_load_nexus_histogram_single_angle_mode_parity() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("single_parity.h5");
-        let counts = vec![7u64; 2 * 3 * 2];
-        let tof_ns = vec![1000.0, 2000.0, 3000.0];
-        create_test_histogram(&path, &counts, [1, 2, 3, 2], &tof_ns, None);
-
-        let d_err = load_nexus_histogram_with_mode(&path, MultiAngleMode::Error).unwrap();
-        let d_sum = load_nexus_histogram_with_mode(&path, MultiAngleMode::Sum).unwrap();
-        let d_sel = load_nexus_histogram_with_mode(&path, MultiAngleMode::SelectAngle(0)).unwrap();
-        // All three modes produce the same output on a single-angle file.
-        assert_eq!(d_err.counts, d_sum.counts);
-        assert_eq!(d_err.counts, d_sel.counts);
-        // Value preserved (not doubled — single angle).
-        assert_eq!(d_err.counts[[0, 0, 0]], 7.0);
-        assert_eq!(d_err.n_rotation_angles, 1);
-    }
-
-    /// A zero-angle file (degenerate, `shape[0] == 0`) must be
-    /// rejected on every mode — otherwise `Sum` would produce an
-    /// all-zero output indistinguishable from a valid but dark
-    /// measurement, and `Error` would silently accept the degenerate
-    /// file.
-    #[test]
-    fn test_load_nexus_histogram_zero_angles_rejected() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("zero_angles.h5");
-        let counts: Vec<u64> = Vec::new();
-        let tof_ns = vec![1000.0, 2000.0, 3000.0];
-        create_test_histogram(&path, &counts, [0, 2, 3, 2], &tof_ns, None);
-
-        for mode in [
-            MultiAngleMode::Error,
-            MultiAngleMode::Sum,
-            MultiAngleMode::SelectAngle(0),
-        ] {
-            let err = load_nexus_histogram_with_mode(&path, mode).unwrap_err();
-            let msg = err.to_string();
-            assert!(
-                msg.contains("zero rotation angles"),
-                "mode {mode:?} zero-angle rejection should name the axis, got: {msg}"
-            );
+                for mode in [
+                    MultiAngleMode::Error,
+                    MultiAngleMode::Sum,
+                    MultiAngleMode::SelectAngle(0),
+                ] {
+                    let err = load_nexus_histogram_with_mode(&path, mode).unwrap_err();
+                    let msg = err.to_string();
+                    assert!(
+                        msg.contains("zero rotation angles"),
+                        "mode {mode:?} zero-angle rejection should name the axis, got: {msg}"
+                    );
+                }
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
         }
     }
 
-    /// A zero-sized y / x / tof axis is just as degenerate as a zero-angle
-    /// axis and must be rejected the same way, rather than producing an empty
-    /// detector plane / energy series downstream.
     #[test]
-    fn test_load_nexus_histogram_zero_sibling_axes_rejected() {
-        for (shape, axis_name) in [
-            ([1usize, 0, 3, 2], "y"),
-            ([1, 2, 0, 2], "x"),
-            ([1, 2, 3, 0], "tof"),
-        ] {
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join(format!("zero_{axis_name}.h5"));
-            let counts: Vec<u64> = Vec::new(); // any axis is 0 → empty cube
-            let tof_ns = vec![1000.0, 2000.0, 3000.0];
-            create_test_histogram(&path, &counts, shape, &tof_ns, None);
+    fn nexus_histogram_axis_contract() {
+        let cases: &[(&str, fn())] = &[
+            (
+                "test_load_nexus_histogram_zero_sibling_axes_rejected",
+                || {
+                    for (shape, axis_name) in [
+                        ([1usize, 0, 3, 2], "y"),
+                        ([1, 2, 0, 2], "x"),
+                        ([1, 2, 3, 0], "tof"),
+                    ] {
+                        let dir = tempfile::tempdir().unwrap();
+                        let path = dir.path().join(format!("zero_{axis_name}.h5"));
+                        let counts: Vec<u64> = Vec::new(); // any axis is 0 → empty cube
+                        let tof_ns = vec![1000.0, 2000.0, 3000.0];
+                        create_test_histogram(&path, &counts, shape, &tof_ns, None);
 
-            let err = load_nexus_histogram(&path).unwrap_err();
-            let msg = err.to_string();
-            assert!(
-                msg.contains(&format!("zero-sized {axis_name} axis")),
-                "axis {axis_name} ({shape:?}) should be rejected by name, got: {msg}"
-            );
-        }
-    }
+                        let err = load_nexus_histogram(&path).unwrap_err();
+                        let msg = err.to_string();
+                        assert!(
+                            msg.contains(&format!("zero-sized {axis_name} axis")),
+                            "axis {axis_name} ({shape:?}) should be rejected by name, got: {msg}"
+                        );
+                    }
+                },
+            ),
+            (
+                "test_load_nexus_histogram_rejects_non_monotonic_tof",
+                || {
+                    let dir = tempfile::tempdir().unwrap();
+                    let path = dir.path().join("nonmono_tof.h5");
+                    // 1 angle, 1×1 spatial, 2 TOF bins → 3 edges, but they decrease.
+                    let counts = vec![1u64, 2u64];
+                    let tof_ns = vec![3000.0, 2000.0, 1000.0];
+                    create_test_histogram(&path, &counts, [1, 1, 1, 2], &tof_ns, None);
 
-    /// The NeXus TOF axis must be strictly monotonic and positive, mirroring
-    /// the spectrum-file path.  A non-increasing or non-positive axis would
-    /// silently feed `tof_to_energy` a bad value downstream.
-    #[test]
-    fn test_load_nexus_histogram_rejects_non_monotonic_tof() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nonmono_tof.h5");
-        // 1 angle, 1×1 spatial, 2 TOF bins → 3 edges, but they decrease.
-        let counts = vec![1u64, 2u64];
-        let tof_ns = vec![3000.0, 2000.0, 1000.0];
-        create_test_histogram(&path, &counts, [1, 1, 1, 2], &tof_ns, None);
+                    let err = load_nexus_histogram(&path).unwrap_err();
+                    assert!(
+                        err.to_string().contains("strictly increasing"),
+                        "non-monotonic TOF should be rejected, got: {err}"
+                    );
+                },
+            ),
+            ("test_load_nexus_histogram_rejects_non_positive_tof", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("nonpos_tof.h5");
+                // First edge is zero → non-positive TOF axis.
+                let counts = vec![1u64, 2u64];
+                let tof_ns = vec![0.0, 1000.0, 2000.0];
+                create_test_histogram(&path, &counts, [1, 1, 1, 2], &tof_ns, None);
 
-        let err = load_nexus_histogram(&path).unwrap_err();
-        assert!(
-            err.to_string().contains("strictly increasing"),
-            "non-monotonic TOF should be rejected, got: {err}"
-        );
-    }
+                let err = load_nexus_histogram(&path).unwrap_err();
+                assert!(
+                    err.to_string().contains("finite and positive"),
+                    "non-positive TOF should be rejected, got: {err}"
+                );
+            }),
+            (
+                "test_load_nexus_histogram_rejects_trailing_infinite_tof",
+                || {
+                    let dir = tempfile::tempdir().unwrap();
+                    let path = dir.path().join("inf_tail_tof.h5");
+                    // 1 angle, 1×1 spatial, 2 TOF bins → 3 edges, last is +∞.
+                    let counts = vec![1u64, 2u64];
+                    let tof_ns = vec![1000.0, 2000.0, f64::INFINITY];
+                    create_test_histogram(&path, &counts, [1, 1, 1, 2], &tof_ns, None);
 
-    #[test]
-    fn test_load_nexus_histogram_rejects_non_positive_tof() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nonpos_tof.h5");
-        // First edge is zero → non-positive TOF axis.
-        let counts = vec![1u64, 2u64];
-        let tof_ns = vec![0.0, 1000.0, 2000.0];
-        create_test_histogram(&path, &counts, [1, 1, 1, 2], &tof_ns, None);
+                    let err = load_nexus_histogram(&path).unwrap_err();
+                    assert!(
+                        err.to_string().contains("finite and positive"),
+                        "trailing +inf TOF edge should be rejected, got: {err}"
+                    );
+                },
+            ),
+            ("test_read_tof_axis_rejects_single_nan_or_inf_edge", || {
+                let dir = tempfile::tempdir().unwrap();
 
-        let err = load_nexus_histogram(&path).unwrap_err();
-        assert!(
-            err.to_string().contains("finite and positive"),
-            "non-positive TOF should be rejected, got: {err}"
-        );
-    }
+                for (name, edge) in [("nan", f64::NAN), ("inf", f64::INFINITY)] {
+                    let path = dir.path().join(format!("single_{name}_edge.h5"));
+                    let file = hdf5::File::create(&path).expect("create");
+                    let entry = file.create_group("entry").expect("entry");
+                    let hist = entry.create_group("histogram").expect("histogram");
+                    hist.new_dataset::<f64>()
+                        .shape([1])
+                        .create("time_of_flight")
+                        .expect("create tof")
+                        .write_raw(&[edge])
+                        .expect("write tof");
+                    // No `units` attr → legacy-ns scale (finite, so the bad edge is
+                    // preserved as bad, not normalised away).
+                    drop(file);
 
-    /// A trailing `+∞` TOF edge satisfies `prev < +∞` so it passes a
-    /// monotonicity-only check, but it is not a real time — the per-edge
-    /// `is_finite()` guard must reject it.
-    #[test]
-    fn test_load_nexus_histogram_rejects_trailing_infinite_tof() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("inf_tail_tof.h5");
-        // 1 angle, 1×1 spatial, 2 TOF bins → 3 edges, last is +∞.
-        let counts = vec![1u64, 2u64];
-        let tof_ns = vec![1000.0, 2000.0, f64::INFINITY];
-        create_test_histogram(&path, &counts, [1, 1, 1, 2], &tof_ns, None);
-
-        let err = load_nexus_histogram(&path).unwrap_err();
-        assert!(
-            err.to_string().contains("finite and positive"),
-            "trailing +inf TOF edge should be rejected, got: {err}"
-        );
-    }
-
-    /// A single-bin axis has only 2 edges; if a malformed scale yields a
-    /// degenerate axis the per-edge guard still fires.  A 1-edge axis never
-    /// enters `windows(2)` at all, so `validate_monotonic` is vacuously OK —
-    /// the per-edge `is_finite() && > 0` check is the only thing that rejects
-    /// a lone `NaN` / `+∞` edge.  Exercise `read_tof_axis` directly so the
-    /// single-edge case is reachable without tripping the bin-count
-    /// cross-check in `load_nexus_histogram`.
-    #[test]
-    fn test_read_tof_axis_rejects_single_nan_or_inf_edge() {
-        let dir = tempfile::tempdir().unwrap();
-
-        for (name, edge) in [("nan", f64::NAN), ("inf", f64::INFINITY)] {
-            let path = dir.path().join(format!("single_{name}_edge.h5"));
-            let file = hdf5::File::create(&path).expect("create");
-            let entry = file.create_group("entry").expect("entry");
-            let hist = entry.create_group("histogram").expect("histogram");
-            hist.new_dataset::<f64>()
-                .shape([1])
-                .create("time_of_flight")
-                .expect("create tof")
-                .write_raw(&[edge])
-                .expect("write tof");
-            // No `units` attr → legacy-ns scale (finite, so the bad edge is
-            // preserved as bad, not normalised away).
-            drop(file);
-
-            let file = hdf5::File::open(&path).expect("reopen");
-            let hist_group = file
-                .group("entry")
-                .expect("entry")
-                .group("histogram")
-                .expect("histogram");
-            let err = read_tof_axis(&hist_group).expect_err("single bad edge must reject");
-            assert!(
-                err.to_string().contains("finite and positive"),
-                "single {name} edge should be rejected, got: {err}"
-            );
+                    let file = hdf5::File::open(&path).expect("reopen");
+                    let hist_group = file
+                        .group("entry")
+                        .expect("entry")
+                        .group("histogram")
+                        .expect("histogram");
+                    let err = read_tof_axis(&hist_group).expect_err("single bad edge must reject");
+                    assert!(
+                        err.to_string().contains("finite and positive"),
+                        "single {name} edge should be rejected, got: {err}"
+                    );
+                }
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
         }
     }
 
@@ -1354,88 +1337,105 @@ mod tests {
             .expect("write dead");
     }
 
-    /// A dead-pixel mask whose shape does not match the detector's spatial
-    /// dimensions must be rejected — applying it would mask the wrong pixels.
     #[test]
-    fn test_load_nexus_histogram_rejects_mismatched_dead_mask() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("bad_mask.h5");
-        // counts shape [1, 2, 3, 2] → detector is 2×3; write a 5×5 mask.
-        let counts = vec![1u64; 2 * 3 * 2];
-        let tof_ns = vec![1000.0, 2000.0, 3000.0];
-        let dead = vec![0u8; 25];
-        create_test_histogram_with_dead_mask(&path, &counts, [1, 2, 3, 2], &tof_ns, &dead, [5, 5]);
+    fn nexus_histogram_mask_contract() {
+        let cases: &[(&str, fn())] = &[
+            (
+                "test_load_nexus_histogram_rejects_mismatched_dead_mask",
+                || {
+                    let dir = tempfile::tempdir().unwrap();
+                    let path = dir.path().join("bad_mask.h5");
+                    // counts shape [1, 2, 3, 2] → detector is 2×3; write a 5×5 mask.
+                    let counts = vec![1u64; 2 * 3 * 2];
+                    let tof_ns = vec![1000.0, 2000.0, 3000.0];
+                    let dead = vec![0u8; 25];
+                    create_test_histogram_with_dead_mask(
+                        &path,
+                        &counts,
+                        [1, 2, 3, 2],
+                        &tof_ns,
+                        &dead,
+                        [5, 5],
+                    );
 
-        let err = load_nexus_histogram(&path).unwrap_err();
-        assert!(
-            matches!(err, IoError::ShapeMismatch(_)),
-            "expected ShapeMismatch, got {err:?}"
-        );
-        assert!(err.to_string().contains("dead-pixel mask shape"));
-    }
+                    let err = load_nexus_histogram(&path).unwrap_err();
+                    assert!(
+                        matches!(err, IoError::ShapeMismatch(_)),
+                        "expected ShapeMismatch, got {err:?}"
+                    );
+                    assert!(err.to_string().contains("dead-pixel mask shape"));
+                },
+            ),
+            (
+                "test_load_nexus_histogram_accepts_matching_dead_mask",
+                || {
+                    let dir = tempfile::tempdir().unwrap();
+                    let path = dir.path().join("ok_mask.h5");
+                    let counts = vec![1u64; 2 * 3 * 2];
+                    let tof_ns = vec![1000.0, 2000.0, 3000.0];
+                    // 2×3 mask matching the detector; mark one pixel (row 0, col 1) dead.
+                    let dead = vec![0u8, 1, 0, 0, 0, 0];
+                    create_test_histogram_with_dead_mask(
+                        &path,
+                        &counts,
+                        [1, 2, 3, 2],
+                        &tof_ns,
+                        &dead,
+                        [2, 3],
+                    );
 
-    /// A correctly-shaped dead-pixel mask still loads (no false rejection).
-    #[test]
-    fn test_load_nexus_histogram_accepts_matching_dead_mask() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ok_mask.h5");
-        let counts = vec![1u64; 2 * 3 * 2];
-        let tof_ns = vec![1000.0, 2000.0, 3000.0];
-        // 2×3 mask matching the detector; mark one pixel (row 0, col 1) dead.
-        let dead = vec![0u8, 1, 0, 0, 0, 0];
-        create_test_histogram_with_dead_mask(&path, &counts, [1, 2, 3, 2], &tof_ns, &dead, [2, 3]);
+                    let data = load_nexus_histogram(&path).expect("matching mask should load");
+                    let mask = data.dead_pixels.expect("mask present");
+                    assert_eq!(mask.dim(), (2, 3));
+                    assert!(mask[[0, 1]]);
+                },
+            ),
+            ("test_load_nexus_histogram_absent_dead_mask_is_none", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("no_mask.h5");
+                let counts = vec![1u64; 2 * 3 * 2];
+                let tof_ns = vec![1000.0, 2000.0, 3000.0];
+                create_test_histogram(&path, &counts, [1, 2, 3, 2], &tof_ns, None);
 
-        let data = load_nexus_histogram(&path).expect("matching mask should load");
-        let mask = data.dead_pixels.expect("mask present");
-        assert_eq!(mask.dim(), (2, 3));
-        assert!(mask[[0, 1]]);
-    }
+                let data = load_nexus_histogram(&path).expect("absent mask should load");
+                assert!(
+                    data.dead_pixels.is_none(),
+                    "absent dead mask must map to None"
+                );
+            }),
+            (
+                "test_load_nexus_histogram_rejects_present_but_invalid_dead_mask",
+                || {
+                    let dir = tempfile::tempdir().unwrap();
+                    let path = dir.path().join("invalid_mask.h5");
+                    let counts = vec![1u64; 2 * 3 * 2];
+                    let tof_ns = vec![1000.0, 2000.0, 3000.0];
+                    create_test_histogram(&path, &counts, [1, 2, 3, 2], &tof_ns, None);
 
-    /// A file with *no* `pixel_masks` group is valid: the mask is absent, not
-    /// malformed, so the load succeeds with `dead_pixels == None`.
-    #[test]
-    fn test_load_nexus_histogram_absent_dead_mask_is_none() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("no_mask.h5");
-        let counts = vec![1u64; 2 * 3 * 2];
-        let tof_ns = vec![1000.0, 2000.0, 3000.0];
-        create_test_histogram(&path, &counts, [1, 2, 3, 2], &tof_ns, None);
+                    // Write `dead` as a *group*, not a dataset — present but malformed.
+                    let file = hdf5::File::append(&path).expect("reopen");
+                    let entry = file.group("entry").expect("entry");
+                    let masks = entry.create_group("pixel_masks").expect("pixel_masks");
+                    masks.create_group("dead").expect("dead-as-group");
+                    drop(file);
 
-        let data = load_nexus_histogram(&path).expect("absent mask should load");
-        assert!(
-            data.dead_pixels.is_none(),
-            "absent dead mask must map to None"
-        );
-    }
-
-    /// A `/entry/pixel_masks/dead` link that exists but is the wrong object
-    /// kind (a group, not a dataset) is *present-but-malformed*: it must be
-    /// surfaced as an error, not silently swallowed as absence (which would
-    /// drop a real-but-corrupt mask and mask no pixels).
-    #[test]
-    fn test_load_nexus_histogram_rejects_present_but_invalid_dead_mask() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("invalid_mask.h5");
-        let counts = vec![1u64; 2 * 3 * 2];
-        let tof_ns = vec![1000.0, 2000.0, 3000.0];
-        create_test_histogram(&path, &counts, [1, 2, 3, 2], &tof_ns, None);
-
-        // Write `dead` as a *group*, not a dataset — present but malformed.
-        let file = hdf5::File::append(&path).expect("reopen");
-        let entry = file.group("entry").expect("entry");
-        let masks = entry.create_group("pixel_masks").expect("pixel_masks");
-        masks.create_group("dead").expect("dead-as-group");
-        drop(file);
-
-        let err = load_nexus_histogram(&path).unwrap_err();
-        assert!(
-            matches!(err, IoError::InvalidParameter(_)),
-            "present-but-malformed dead mask must be InvalidParameter, got {err:?}"
-        );
-        assert!(
-            err.to_string().contains("dead") && err.to_string().contains("not a readable dataset"),
-            "error should identify the malformed dead dataset, got: {err}"
-        );
+                    let err = load_nexus_histogram(&path).unwrap_err();
+                    assert!(
+                        matches!(err, IoError::InvalidParameter(_)),
+                        "present-but-malformed dead mask must be InvalidParameter, got {err:?}"
+                    );
+                    assert!(
+                        err.to_string().contains("dead")
+                            && err.to_string().contains("not a readable dataset"),
+                        "error should identify the malformed dead dataset, got: {err}"
+                    );
+                },
+            ),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 
     /// `MultiAngleMode::Error` must reject multi-angle
@@ -1547,120 +1547,158 @@ mod tests {
     }
 
     #[test]
-    fn test_histogram_known_events() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("events.h5");
+    fn event_histogram_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_histogram_known_events", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("events.h5");
 
-        // 3 events: all at pixel (1, 0), TOFs at 1500 µs, 2500 µs, 1800 µs (in ns)
-        let tof_ns = vec![1_500_000, 2_500_000, 1_800_000];
-        let x = vec![1.0, 1.0, 1.0];
-        let y = vec![0.0, 0.0, 0.0];
-        create_test_events(&path, &tof_ns, &x, &y, Some(25.0));
+                // 3 events: all at pixel (1, 0), TOFs at 1500 µs, 2500 µs, 1800 µs (in ns)
+                let tof_ns = vec![1_500_000, 2_500_000, 1_800_000];
+                let x = vec![1.0, 1.0, 1.0];
+                let y = vec![0.0, 0.0, 0.0];
+                create_test_events(&path, &tof_ns, &x, &y, Some(25.0));
 
-        let params = EventBinningParams {
-            n_bins: 2,
-            tof_min_us: 1000.0,
-            tof_max_us: 3000.0,
-            height: 2,
-            width: 3,
-        };
+                let params = EventBinningParams {
+                    n_bins: 2,
+                    tof_min_us: 1000.0,
+                    tof_max_us: 3000.0,
+                    height: 2,
+                    width: 3,
+                };
 
-        let data = load_nexus_events(&path, &params).unwrap();
-        assert_eq!(data.counts.shape(), &[2, 2, 3]);
+                let data = load_nexus_events(&path, &params).unwrap();
+                assert_eq!(data.counts.shape(), &[2, 2, 3]);
 
-        // Bin 0: TOF [1000, 2000) µs → events at 1500 and 1800 µs → 2 counts
-        assert_eq!(data.counts[[0, 0, 1]], 2.0);
-        // Bin 1: TOF [2000, 3000) µs → event at 2500 µs → 1 count
-        assert_eq!(data.counts[[1, 0, 1]], 1.0);
+                // Bin 0: TOF [1000, 2000) µs → events at 1500 and 1800 µs → 2 counts
+                assert_eq!(data.counts[[0, 0, 1]], 2.0);
+                // Bin 1: TOF [2000, 3000) µs → event at 2500 µs → 1 count
+                assert_eq!(data.counts[[1, 0, 1]], 1.0);
 
-        assert_eq!(data.flight_path_m, Some(25.0));
-        assert_eq!(data.tof_edges_us.len(), 3); // n_bins + 1 edges
+                assert_eq!(data.flight_path_m, Some(25.0));
+                assert_eq!(data.tof_edges_us.len(), 3); // n_bins + 1 edges
 
-        // All 3 events kept, none dropped
-        let stats = data
-            .event_stats
-            .as_ref()
-            .expect("event_stats should be Some");
-        assert_eq!(stats.total, 3);
-        assert_eq!(stats.kept, 3);
-        assert_eq!(stats.dropped_non_finite, 0);
-        assert_eq!(stats.dropped_tof_range, 0);
-        assert_eq!(stats.dropped_spatial, 0);
-    }
+                // All 3 events kept, none dropped
+                let stats = data
+                    .event_stats
+                    .as_ref()
+                    .expect("event_stats should be Some");
+                assert_eq!(stats.total, 3);
+                assert_eq!(stats.kept, 3);
+                assert_eq!(stats.dropped_non_finite, 0);
+                assert_eq!(stats.dropped_tof_range, 0);
+                assert_eq!(stats.dropped_spatial, 0);
+            }),
+            ("test_filter_out_of_range_events", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("events_oob.h5");
 
-    #[test]
-    fn test_filter_out_of_range_events() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("events_oob.h5");
+                // Events: one in range, one out of TOF range, one out of spatial range
+                let tof_ns = vec![
+                    1_500_000, // in range
+                    500_000,   // below tof_min
+                    1_500_000, // in range but x out of bounds
+                ];
+                let x = vec![0.0, 0.0, 5.0]; // 5.0 is out of width=3
+                let y = vec![0.0, 0.0, 0.0];
+                create_test_events(&path, &tof_ns, &x, &y, None);
 
-        // Events: one in range, one out of TOF range, one out of spatial range
-        let tof_ns = vec![
-            1_500_000, // in range
-            500_000,   // below tof_min
-            1_500_000, // in range but x out of bounds
+                let params = EventBinningParams {
+                    n_bins: 2,
+                    tof_min_us: 1000.0,
+                    tof_max_us: 3000.0,
+                    height: 2,
+                    width: 3,
+                };
+
+                let data = load_nexus_events(&path, &params).unwrap();
+
+                // Only 1 event should be counted (the first one)
+                let total: f64 = data.counts.iter().sum();
+                assert_eq!(total, 1.0);
+                assert_eq!(data.counts[[0, 0, 0]], 1.0);
+
+                // 1 kept, 1 dropped by TOF range, 1 dropped by spatial bounds
+                let stats = data
+                    .event_stats
+                    .as_ref()
+                    .expect("event_stats should be Some");
+                assert_eq!(stats.total, 3);
+                assert_eq!(stats.kept, 1);
+                assert_eq!(stats.dropped_non_finite, 0);
+                assert_eq!(stats.dropped_tof_range, 1);
+                assert_eq!(stats.dropped_spatial, 1);
+            }),
+            ("test_empty_events", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("empty_events.h5");
+
+                create_test_events(&path, &[], &[], &[], None);
+
+                let params = EventBinningParams {
+                    n_bins: 10,
+                    tof_min_us: 1000.0,
+                    tof_max_us: 20000.0,
+                    height: 4,
+                    width: 4,
+                };
+
+                let data = load_nexus_events(&path, &params).unwrap();
+                assert_eq!(data.counts.shape(), &[10, 4, 4]);
+
+                let total: f64 = data.counts.iter().sum();
+                assert_eq!(total, 0.0);
+
+                // Zero events in, zero events out
+                let stats = data
+                    .event_stats
+                    .as_ref()
+                    .expect("event_stats should be Some");
+                assert_eq!(stats.total, 0);
+                assert_eq!(stats.kept, 0);
+                assert_eq!(stats.dropped_non_finite, 0);
+                assert_eq!(stats.dropped_tof_range, 0);
+                assert_eq!(stats.dropped_spatial, 0);
+            }),
+            ("test_nan_xy_coords_dropped", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("nan_xy.h5");
+
+                // 4 events: 1 good, 1 NaN x, 1 Inf y, 1 good
+                let tof_ns = vec![1_500_000, 1_500_000, 1_500_000, 2_500_000];
+                let x = vec![0.0, f64::NAN, 0.0, 1.0];
+                let y = vec![0.0, 0.0, f64::INFINITY, 0.0];
+                create_test_events(&path, &tof_ns, &x, &y, None);
+
+                let params = EventBinningParams {
+                    n_bins: 2,
+                    tof_min_us: 1000.0,
+                    tof_max_us: 3000.0,
+                    height: 2,
+                    width: 3,
+                };
+
+                let data = load_nexus_events(&path, &params).unwrap();
+
+                // Only 2 good events should be counted
+                let total_counts: f64 = data.counts.iter().sum();
+                assert_eq!(total_counts, 2.0);
+
+                let stats = data
+                    .event_stats
+                    .as_ref()
+                    .expect("event_stats should be Some");
+                assert_eq!(stats.total, 4);
+                assert_eq!(stats.kept, 2);
+                assert_eq!(stats.dropped_non_finite, 2);
+                assert_eq!(stats.dropped_tof_range, 0);
+                assert_eq!(stats.dropped_spatial, 0);
+            }),
         ];
-        let x = vec![0.0, 0.0, 5.0]; // 5.0 is out of width=3
-        let y = vec![0.0, 0.0, 0.0];
-        create_test_events(&path, &tof_ns, &x, &y, None);
-
-        let params = EventBinningParams {
-            n_bins: 2,
-            tof_min_us: 1000.0,
-            tof_max_us: 3000.0,
-            height: 2,
-            width: 3,
-        };
-
-        let data = load_nexus_events(&path, &params).unwrap();
-
-        // Only 1 event should be counted (the first one)
-        let total: f64 = data.counts.iter().sum();
-        assert_eq!(total, 1.0);
-        assert_eq!(data.counts[[0, 0, 0]], 1.0);
-
-        // 1 kept, 1 dropped by TOF range, 1 dropped by spatial bounds
-        let stats = data
-            .event_stats
-            .as_ref()
-            .expect("event_stats should be Some");
-        assert_eq!(stats.total, 3);
-        assert_eq!(stats.kept, 1);
-        assert_eq!(stats.dropped_non_finite, 0);
-        assert_eq!(stats.dropped_tof_range, 1);
-        assert_eq!(stats.dropped_spatial, 1);
-    }
-
-    #[test]
-    fn test_empty_events() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("empty_events.h5");
-
-        create_test_events(&path, &[], &[], &[], None);
-
-        let params = EventBinningParams {
-            n_bins: 10,
-            tof_min_us: 1000.0,
-            tof_max_us: 20000.0,
-            height: 4,
-            width: 4,
-        };
-
-        let data = load_nexus_events(&path, &params).unwrap();
-        assert_eq!(data.counts.shape(), &[10, 4, 4]);
-
-        let total: f64 = data.counts.iter().sum();
-        assert_eq!(total, 0.0);
-
-        // Zero events in, zero events out
-        let stats = data
-            .event_stats
-            .as_ref()
-            .expect("event_stats should be Some");
-        assert_eq!(stats.total, 0);
-        assert_eq!(stats.kept, 0);
-        assert_eq!(stats.dropped_non_finite, 0);
-        assert_eq!(stats.dropped_tof_range, 0);
-        assert_eq!(stats.dropped_spatial, 0);
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 
     #[test]
@@ -1715,42 +1753,6 @@ mod tests {
             .find(|e| e.path == "/entry/histogram/data")
             .unwrap();
         assert!(data_entry.shape.is_some());
-    }
-
-    #[test]
-    fn test_nan_xy_coords_dropped() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nan_xy.h5");
-
-        // 4 events: 1 good, 1 NaN x, 1 Inf y, 1 good
-        let tof_ns = vec![1_500_000, 1_500_000, 1_500_000, 2_500_000];
-        let x = vec![0.0, f64::NAN, 0.0, 1.0];
-        let y = vec![0.0, 0.0, f64::INFINITY, 0.0];
-        create_test_events(&path, &tof_ns, &x, &y, None);
-
-        let params = EventBinningParams {
-            n_bins: 2,
-            tof_min_us: 1000.0,
-            tof_max_us: 3000.0,
-            height: 2,
-            width: 3,
-        };
-
-        let data = load_nexus_events(&path, &params).unwrap();
-
-        // Only 2 good events should be counted
-        let total_counts: f64 = data.counts.iter().sum();
-        assert_eq!(total_counts, 2.0);
-
-        let stats = data
-            .event_stats
-            .as_ref()
-            .expect("event_stats should be Some");
-        assert_eq!(stats.total, 4);
-        assert_eq!(stats.kept, 2);
-        assert_eq!(stats.dropped_non_finite, 2);
-        assert_eq!(stats.dropped_tof_range, 0);
-        assert_eq!(stats.dropped_spatial, 0);
     }
 
     // -----------------------------------------------------------------
@@ -1877,188 +1879,171 @@ mod tests {
         }
     }
 
-    /// Histogram path with `units = "ns"` (current canonical
-    /// assumption): explicit ns annotation must produce the same µs
-    /// edges as the rustpix-legacy "no attribute, assume ns" path.
     #[test]
-    fn test_load_nexus_histogram_units_ns_explicit() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("hist_units_ns.h5");
-        let counts = vec![0u64; 2];
-        // 3 ns edges → 0.001, 0.002, 0.003 µs
-        let tof_ns = vec![1.0, 2.0, 3.0];
-        create_test_histogram_with_units(&path, &counts, [1, 1, 1, 2], &tof_ns, Some("ns"));
+    fn nexus_histogram_unit_regression() {
+        let cases: &[(&str, fn())] = &[
+            ("test_load_nexus_histogram_units_ns_explicit", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("hist_units_ns.h5");
+                let counts = vec![0u64; 2];
+                // 3 ns edges → 0.001, 0.002, 0.003 µs
+                let tof_ns = vec![1.0, 2.0, 3.0];
+                create_test_histogram_with_units(&path, &counts, [1, 1, 1, 2], &tof_ns, Some("ns"));
 
-        let data = load_nexus_histogram(&path).expect("load with units=ns");
-        assert_eq!(data.tof_edges_us.len(), 3);
-        assert!((data.tof_edges_us[0] - 0.001).abs() < 1e-12);
-        assert!((data.tof_edges_us[1] - 0.002).abs() < 1e-12);
-        assert!((data.tof_edges_us[2] - 0.003).abs() < 1e-12);
-    }
+                let data = load_nexus_histogram(&path).expect("load with units=ns");
+                assert_eq!(data.tof_edges_us.len(), 3);
+                assert!((data.tof_edges_us[0] - 0.001).abs() < 1e-12);
+                assert!((data.tof_edges_us[1] - 0.002).abs() < 1e-12);
+                assert!((data.tof_edges_us[2] - 0.003).abs() < 1e-12);
+            }),
+            ("test_load_nexus_histogram_units_us_no_rescale", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("hist_units_us.h5");
+                let counts = vec![0u64; 4];
+                // µs values that would be catastrophically wrong if divided by 1000.
+                let tof_us = vec![1000.0, 2000.0, 3000.0, 4000.0, 5000.0];
+                create_test_histogram_with_units(&path, &counts, [1, 1, 1, 4], &tof_us, Some("us"));
 
-    /// Histogram path with `units = "us"` (NeXus-standard
-    /// microseconds): values must be passed through unchanged, NOT
-    /// divided by 1000. Pre- this produced a 1000× too-small
-    /// energy axis silently.
-    #[test]
-    fn test_load_nexus_histogram_units_us_no_rescale() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("hist_units_us.h5");
-        let counts = vec![0u64; 4];
-        // µs values that would be catastrophically wrong if divided by 1000.
-        let tof_us = vec![1000.0, 2000.0, 3000.0, 4000.0, 5000.0];
-        create_test_histogram_with_units(&path, &counts, [1, 1, 1, 4], &tof_us, Some("us"));
+                let data = load_nexus_histogram(&path).expect("load with units=us");
+                assert_eq!(data.tof_edges_us.len(), 5);
+                for (i, &expected) in tof_us.iter().enumerate() {
+                    assert!(
+                        (data.tof_edges_us[i] - expected).abs() < 1e-9,
+                        "edge {i}: expected {expected} µs (no rescale), got {} µs",
+                        data.tof_edges_us[i]
+                    );
+                }
+            }),
+            ("test_load_nexus_histogram_units_seconds", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("hist_units_s.h5");
+                let counts = vec![0u64; 2];
+                // 1 ms = 1000 µs, written as 0.001 s
+                let tof_s = vec![0.001, 0.002, 0.003];
+                create_test_histogram_with_units(&path, &counts, [1, 1, 1, 2], &tof_s, Some("s"));
 
-        let data = load_nexus_histogram(&path).expect("load with units=us");
-        assert_eq!(data.tof_edges_us.len(), 5);
-        for (i, &expected) in tof_us.iter().enumerate() {
-            assert!(
-                (data.tof_edges_us[i] - expected).abs() < 1e-9,
-                "edge {i}: expected {expected} µs (no rescale), got {} µs",
-                data.tof_edges_us[i]
-            );
+                let data = load_nexus_histogram(&path).expect("load with units=s");
+                assert!((data.tof_edges_us[0] - 1000.0).abs() < 1e-9);
+                assert!((data.tof_edges_us[1] - 2000.0).abs() < 1e-9);
+                assert!((data.tof_edges_us[2] - 3000.0).abs() < 1e-9);
+            }),
+            ("test_load_nexus_histogram_units_unknown_rejected", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("hist_units_bad.h5");
+                let counts = vec![0u64; 2];
+                let tof = vec![1.0, 2.0, 3.0];
+                create_test_histogram_with_units(
+                    &path,
+                    &counts,
+                    [1, 1, 1, 2],
+                    &tof,
+                    Some("picoseconds"),
+                );
+
+                let err = load_nexus_histogram(&path).expect_err("unknown units must error");
+                let msg = err.to_string();
+                assert!(
+                    msg.contains("Unsupported NeXus TOF units") && msg.contains("picoseconds"),
+                    "error should name the offending value, got: {msg}"
+                );
+            }),
+            ("test_load_nexus_histogram_units_missing_legacy_ns", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("hist_units_missing.h5");
+                let counts = vec![0u64; 2];
+                let tof_ns = vec![1000.0, 2000.0, 3000.0];
+                // No `units` attribute → assume ns → 1.0 / 2.0 / 3.0 µs.
+                create_test_histogram_with_units(&path, &counts, [1, 1, 1, 2], &tof_ns, None);
+                let data = load_nexus_histogram(&path).expect("load with no units attr");
+                assert!((data.tof_edges_us[0] - 1.0).abs() < 1e-12);
+                assert!((data.tof_edges_us[1] - 2.0).abs() < 1e-12);
+                assert!((data.tof_edges_us[2] - 3.0).abs() < 1e-12);
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
         }
     }
 
-    /// Histogram path: NeXus `units = "s"` (seconds) must rescale
-    /// ×1e6 → µs.
     #[test]
-    fn test_load_nexus_histogram_units_seconds() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("hist_units_s.h5");
-        let counts = vec![0u64; 2];
-        // 1 ms = 1000 µs, written as 0.001 s
-        let tof_s = vec![0.001, 0.002, 0.003];
-        create_test_histogram_with_units(&path, &counts, [1, 1, 1, 2], &tof_s, Some("s"));
+    fn nexus_event_unit_regression() {
+        let cases: &[(&str, fn())] = &[
+            ("test_load_nexus_events_units_us_no_rescale", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("events_units_us.h5");
 
-        let data = load_nexus_histogram(&path).expect("load with units=s");
-        assert!((data.tof_edges_us[0] - 1000.0).abs() < 1e-9);
-        assert!((data.tof_edges_us[1] - 2000.0).abs() < 1e-9);
-        assert!((data.tof_edges_us[2] - 3000.0).abs() < 1e-9);
-    }
+                // Events at 1500 µs and 2500 µs (written in µs, units=us).
+                let tof_us = vec![1500u64, 2500u64, 1800u64];
+                let x = vec![1.0, 1.0, 1.0];
+                let y = vec![0.0, 0.0, 0.0];
+                create_test_events_with_units(&path, &tof_us, &x, &y, Some("us"));
 
-    /// Histogram path: unknown `units` must hard-error rather than
-    /// silently default to ns.  Without this check, a typo
-    /// (e.g. `"microsecond"` vs `"microseconds"`) could be mis-scaled
-    /// — and worse, an exotic-but-real unit (`"ticks"`) would be
-    /// silently dropped on the floor.
-    #[test]
-    fn test_load_nexus_histogram_units_unknown_rejected() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("hist_units_bad.h5");
-        let counts = vec![0u64; 2];
-        let tof = vec![1.0, 2.0, 3.0];
-        create_test_histogram_with_units(&path, &counts, [1, 1, 1, 2], &tof, Some("picoseconds"));
+                let params = EventBinningParams {
+                    n_bins: 2,
+                    tof_min_us: 1000.0,
+                    tof_max_us: 3000.0,
+                    height: 2,
+                    width: 3,
+                };
+                let data = load_nexus_events(&path, &params).expect("load events with units=us");
 
-        let err = load_nexus_histogram(&path).expect_err("unknown units must error");
-        let msg = err.to_string();
-        assert!(
-            msg.contains("Unsupported NeXus TOF units") && msg.contains("picoseconds"),
-            "error should name the offending value, got: {msg}"
-        );
-    }
+                // Bin 0: [1000, 2000) µs → 1500 + 1800 = 2 events
+                assert_eq!(data.counts[[0, 0, 1]], 2.0);
+                // Bin 1: [2000, 3000) µs → 2500 = 1 event
+                assert_eq!(data.counts[[1, 0, 1]], 1.0);
+                let stats = data.event_stats.as_ref().expect("event stats");
+                assert_eq!(stats.kept, 3);
+                assert_eq!(stats.dropped_tof_range, 0);
+            }),
+            ("test_load_nexus_events_units_ns_explicit", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("events_units_ns.h5");
 
-    /// Histogram path: missing `units` attribute is allowed and
-    /// preserves the rustpix-legacy ns assumption.  This is the
-    /// backward-compatibility guarantee for files produced by the
-    /// rustpix-era extraction tooling, which writes nanoseconds
-    /// without a `units` attribute.
-    #[test]
-    fn test_load_nexus_histogram_units_missing_legacy_ns() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("hist_units_missing.h5");
-        let counts = vec![0u64; 2];
-        let tof_ns = vec![1000.0, 2000.0, 3000.0];
-        // No `units` attribute → assume ns → 1.0 / 2.0 / 3.0 µs.
-        create_test_histogram_with_units(&path, &counts, [1, 1, 1, 2], &tof_ns, None);
-        let data = load_nexus_histogram(&path).expect("load with no units attr");
-        assert!((data.tof_edges_us[0] - 1.0).abs() < 1e-12);
-        assert!((data.tof_edges_us[1] - 2.0).abs() < 1e-12);
-        assert!((data.tof_edges_us[2] - 3.0).abs() < 1e-12);
-    }
+                // Events at 1500/2500/1800 µs, written in ns with units=ns.
+                let tof_ns = vec![1_500_000u64, 2_500_000u64, 1_800_000u64];
+                let x = vec![1.0, 1.0, 1.0];
+                let y = vec![0.0, 0.0, 0.0];
+                create_test_events_with_units(&path, &tof_ns, &x, &y, Some("ns"));
 
-    /// Events path with `units = "us"`: the TOF binning must place
-    /// events at the correct µs values, NOT divide them by 1000.
-    /// Pre- a file written in µs would have all events land
-    /// 1000× lower than the user-specified bins, leaving the
-    /// histogram empty / all dropped by `tof_range`.
-    #[test]
-    fn test_load_nexus_events_units_us_no_rescale() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("events_units_us.h5");
+                let params = EventBinningParams {
+                    n_bins: 2,
+                    tof_min_us: 1000.0,
+                    tof_max_us: 3000.0,
+                    height: 2,
+                    width: 3,
+                };
+                let data = load_nexus_events(&path, &params).expect("load events with units=ns");
+                assert_eq!(data.counts[[0, 0, 1]], 2.0);
+                assert_eq!(data.counts[[1, 0, 1]], 1.0);
+            }),
+            ("test_load_nexus_events_units_unknown_rejected", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("events_units_bad.h5");
+                let tof = vec![1_500_000u64];
+                let x = vec![0.0];
+                let y = vec![0.0];
+                create_test_events_with_units(&path, &tof, &x, &y, Some("clock-ticks"));
 
-        // Events at 1500 µs and 2500 µs (written in µs, units=us).
-        let tof_us = vec![1500u64, 2500u64, 1800u64];
-        let x = vec![1.0, 1.0, 1.0];
-        let y = vec![0.0, 0.0, 0.0];
-        create_test_events_with_units(&path, &tof_us, &x, &y, Some("us"));
-
-        let params = EventBinningParams {
-            n_bins: 2,
-            tof_min_us: 1000.0,
-            tof_max_us: 3000.0,
-            height: 2,
-            width: 3,
-        };
-        let data = load_nexus_events(&path, &params).expect("load events with units=us");
-
-        // Bin 0: [1000, 2000) µs → 1500 + 1800 = 2 events
-        assert_eq!(data.counts[[0, 0, 1]], 2.0);
-        // Bin 1: [2000, 3000) µs → 2500 = 1 event
-        assert_eq!(data.counts[[1, 0, 1]], 1.0);
-        let stats = data.event_stats.as_ref().expect("event stats");
-        assert_eq!(stats.kept, 3);
-        assert_eq!(stats.dropped_tof_range, 0);
-    }
-
-    /// Events path with `units = "ns"` (explicit): same result as
-    /// the legacy "no attribute" path.
-    #[test]
-    fn test_load_nexus_events_units_ns_explicit() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("events_units_ns.h5");
-
-        // Events at 1500/2500/1800 µs, written in ns with units=ns.
-        let tof_ns = vec![1_500_000u64, 2_500_000u64, 1_800_000u64];
-        let x = vec![1.0, 1.0, 1.0];
-        let y = vec![0.0, 0.0, 0.0];
-        create_test_events_with_units(&path, &tof_ns, &x, &y, Some("ns"));
-
-        let params = EventBinningParams {
-            n_bins: 2,
-            tof_min_us: 1000.0,
-            tof_max_us: 3000.0,
-            height: 2,
-            width: 3,
-        };
-        let data = load_nexus_events(&path, &params).expect("load events with units=ns");
-        assert_eq!(data.counts[[0, 0, 1]], 2.0);
-        assert_eq!(data.counts[[1, 0, 1]], 1.0);
-    }
-
-    /// Events path: unknown `units` must hard-error.
-    #[test]
-    fn test_load_nexus_events_units_unknown_rejected() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("events_units_bad.h5");
-        let tof = vec![1_500_000u64];
-        let x = vec![0.0];
-        let y = vec![0.0];
-        create_test_events_with_units(&path, &tof, &x, &y, Some("clock-ticks"));
-
-        let params = EventBinningParams {
-            n_bins: 2,
-            tof_min_us: 1000.0,
-            tof_max_us: 3000.0,
-            height: 2,
-            width: 3,
-        };
-        let err = load_nexus_events(&path, &params).expect_err("unknown units must error");
-        let msg = err.to_string();
-        assert!(
-            msg.contains("Unsupported NeXus TOF units") && msg.contains("clock-ticks"),
-            "error should name the offending value, got: {msg}"
-        );
+                let params = EventBinningParams {
+                    n_bins: 2,
+                    tof_min_us: 1000.0,
+                    tof_max_us: 3000.0,
+                    height: 2,
+                    width: 3,
+                };
+                let err = load_nexus_events(&path, &params).expect_err("unknown units must error");
+                let msg = err.to_string();
+                assert!(
+                    msg.contains("Unsupported NeXus TOF units") && msg.contains("clock-ticks"),
+                    "error should name the offending value, got: {msg}"
+                );
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 }
 
@@ -2547,63 +2532,72 @@ mod bank_tests {
     }
 
     #[test]
-    fn non_finite_pulse_time_fails_loud() {
-        // A NaN event_time_zero can never match a keep-interval, so its
-        // events would silently vanish from the retention accounting.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nanpulse.h5");
-        create_test_bank(
-            &path,
-            "m",
-            &[0.0, f64::NAN],
-            &[vec![100.0], vec![200.0]],
-            Some("us"),
-            1.0,
-        );
-        let err = load_nexus_bank_spectrum(&path, "m", &params(1, 0.0, 1000.0), None)
-            .expect_err("non-finite pulse time must error");
-        assert!(err.to_string().contains("not finite"), "{err}");
-    }
-
-    #[test]
-    fn orphan_head_events_fail_loud() {
-        // event_index[0] != 0 means events precede the first pulse; they
-        // belong to no pulse slice and would vanish from the accounting.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("orphan.h5");
-        create_test_bank(&path, "m", &[0.0], &[vec![100.0, 200.0]], Some("us"), 1.0);
-        {
-            let file = hdf5::File::open_rw(&path).expect("reopen");
-            let ei = file.dataset("entry/m/event_index").expect("ei");
-            ei.write(&ndarray::arr1(&[1u64])).expect("overwrite");
+    fn bank_input_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("non_finite_pulse_time_fails_loud", || {
+                // A NaN event_time_zero can never match a keep-interval, so its
+                // events would silently vanish from the retention accounting.
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("nanpulse.h5");
+                create_test_bank(
+                    &path,
+                    "m",
+                    &[0.0, f64::NAN],
+                    &[vec![100.0], vec![200.0]],
+                    Some("us"),
+                    1.0,
+                );
+                let err = load_nexus_bank_spectrum(&path, "m", &params(1, 0.0, 1000.0), None)
+                    .expect_err("non-finite pulse time must error");
+                assert!(err.to_string().contains("not finite"), "{err}");
+            }),
+            ("orphan_head_events_fail_loud", || {
+                // event_index[0] != 0 means events precede the first pulse; they
+                // belong to no pulse slice and would vanish from the accounting.
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("orphan.h5");
+                create_test_bank(&path, "m", &[0.0], &[vec![100.0, 200.0]], Some("us"), 1.0);
+                {
+                    let file = hdf5::File::open_rw(&path).expect("reopen");
+                    let ei = file.dataset("entry/m/event_index").expect("ei");
+                    ei.write(&ndarray::arr1(&[1u64])).expect("overwrite");
+                }
+                let err = load_nexus_bank_spectrum(&path, "m", &params(1, 0.0, 1000.0), None)
+                    .expect_err("orphan head events must error");
+                assert!(err.to_string().contains("precede the first pulse"), "{err}");
+            }),
+            ("malformed_inputs_error", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("bank.h5");
+                create_test_bank(
+                    &path,
+                    "m",
+                    &[0.0, 1.0],
+                    &[vec![1.0], vec![2.0]],
+                    Some("us"),
+                    1.0,
+                );
+                // Bad interval pairs.
+                for bad in [(5.0, 5.0), (5.0, 1.0), (f64::NAN, 1.0)] {
+                    assert!(
+                        load_nexus_bank_spectrum(&path, "m", &params(1, 0.0, 10.0), Some(&[bad]))
+                            .is_err()
+                    );
+                }
+                // Bad binning params.
+                assert!(load_nexus_bank_spectrum(&path, "m", &params(0, 0.0, 10.0), None).is_err());
+                assert!(
+                    load_nexus_bank_spectrum(&path, "m", &params(1, 10.0, 10.0), None).is_err()
+                );
+                // Missing bank.
+                assert!(
+                    load_nexus_bank_spectrum(&path, "nope", &params(1, 0.0, 10.0), None).is_err()
+                );
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
         }
-        let err = load_nexus_bank_spectrum(&path, "m", &params(1, 0.0, 1000.0), None)
-            .expect_err("orphan head events must error");
-        assert!(err.to_string().contains("precede the first pulse"), "{err}");
-    }
-
-    #[test]
-    fn malformed_inputs_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("bank.h5");
-        create_test_bank(
-            &path,
-            "m",
-            &[0.0, 1.0],
-            &[vec![1.0], vec![2.0]],
-            Some("us"),
-            1.0,
-        );
-        // Bad interval pairs.
-        for bad in [(5.0, 5.0), (5.0, 1.0), (f64::NAN, 1.0)] {
-            assert!(
-                load_nexus_bank_spectrum(&path, "m", &params(1, 0.0, 10.0), Some(&[bad])).is_err()
-            );
-        }
-        // Bad binning params.
-        assert!(load_nexus_bank_spectrum(&path, "m", &params(0, 0.0, 10.0), None).is_err());
-        assert!(load_nexus_bank_spectrum(&path, "m", &params(1, 10.0, 10.0), None).is_err());
-        // Missing bank.
-        assert!(load_nexus_bank_spectrum(&path, "nope", &params(1, 0.0, 10.0), None).is_err());
     }
 }

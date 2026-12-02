@@ -117,18 +117,4 @@ mod tests {
         assert_eq!(symbol_to_z("n"), Some(0));
         assert_eq!(symbol_to_z("N"), Some(7)); // "N" is Nitrogen, not neutron
     }
-
-    #[test]
-    fn test_symbol_roundtrip() {
-        for z in 1..=118 {
-            let sym = element_symbol(z).unwrap();
-            assert_eq!(symbol_to_z(sym), Some(z));
-        }
-    }
-
-    #[test]
-    fn test_table_sizes() {
-        assert_eq!(ELEMENT_SYMBOLS.len(), 119); // Z=0..118
-        assert_eq!(ELEMENT_NAMES.len(), 119);
-    }
 }

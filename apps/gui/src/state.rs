@@ -1181,107 +1181,103 @@ impl Default for AppState {
 mod tests {
     use super::*;
 
-    /// Accumulation pin: re-detection REPLACES the previous
-    /// detection instead of unioning with it — only the file-declared
-    /// component persists across runs (e.g. open-beam swaps).
     #[test]
-    fn test_set_detected_dead_pixels_no_accumulation_across_runs() {
-        let mut declared = Array2::from_elem((3, 3), false);
-        declared[[0, 0]] = true;
-        let mut state = AppState {
-            file_dead_pixels: Some(declared),
-            ..AppState::default()
-        };
+    fn detected_mask_state_contract() {
+        let cases: &[(&str, fn())] = &[
+            (
+                "test_set_detected_dead_pixels_no_accumulation_across_runs",
+                || {
+                    let mut declared = Array2::from_elem((3, 3), false);
+                    declared[[0, 0]] = true;
+                    let mut state = AppState {
+                        file_dead_pixels: Some(declared),
+                        ..AppState::default()
+                    };
 
-        // First normalization detects (1, 1).
-        let mut det1 = Array2::from_elem((3, 3), false);
-        det1[[1, 1]] = true;
-        assert!(state.set_detected_dead_pixels(Some(det1)).is_none());
-        let mask = state.dead_pixels.as_ref().unwrap();
-        assert!(mask[[0, 0]] && mask[[1, 1]]);
-        assert_eq!(mask.iter().filter(|&&m| m).count(), 2);
+                    // First normalization detects (1, 1).
+                    let mut det1 = Array2::from_elem((3, 3), false);
+                    det1[[1, 1]] = true;
+                    assert!(state.set_detected_dead_pixels(Some(det1)).is_none());
+                    let mask = state.dead_pixels.as_ref().unwrap();
+                    assert!(mask[[0, 0]] && mask[[1, 1]]);
+                    assert_eq!(mask.iter().filter(|&&m| m).count(), 2);
 
-        // OB swap: the fresh detection flags (2, 2) instead.  (1, 1) is
-        // stale and must be GONE; (0, 0) is file-declared and persists.
-        let mut det2 = Array2::from_elem((3, 3), false);
-        det2[[2, 2]] = true;
-        assert!(state.set_detected_dead_pixels(Some(det2)).is_none());
-        let mask = state.dead_pixels.as_ref().unwrap();
-        assert!(mask[[0, 0]], "file-declared flag must persist");
-        assert!(!mask[[1, 1]], "stale detection must not accumulate");
-        assert!(mask[[2, 2]], "fresh detection must be present");
-        assert_eq!(mask.iter().filter(|&&m| m).count(), 2);
-    }
+                    // OB swap: the fresh detection flags (2, 2) instead.  (1, 1) is
+                    // stale and must be GONE; (0, 0) is file-declared and persists.
+                    let mut det2 = Array2::from_elem((3, 3), false);
+                    det2[[2, 2]] = true;
+                    assert!(state.set_detected_dead_pixels(Some(det2)).is_none());
+                    let mask = state.dead_pixels.as_ref().unwrap();
+                    assert!(mask[[0, 0]], "file-declared flag must persist");
+                    assert!(!mask[[1, 1]], "stale detection must not accumulate");
+                    assert!(mask[[2, 2]], "fresh detection must be present");
+                    assert_eq!(mask.iter().filter(|&&m| m).count(), 2);
+                },
+            ),
+            (
+                "test_set_detected_dead_pixels_failure_keeps_declared_only",
+                || {
+                    let mut declared = Array2::from_elem((2, 2), false);
+                    declared[[0, 1]] = true;
+                    let mut state = AppState {
+                        file_dead_pixels: Some(declared.clone()),
+                        ..AppState::default()
+                    };
 
-    /// Detection failure falls back to the declared component alone —
-    /// a previous detection is never kept.
-    #[test]
-    fn test_set_detected_dead_pixels_failure_keeps_declared_only() {
-        let mut declared = Array2::from_elem((2, 2), false);
-        declared[[0, 1]] = true;
-        let mut state = AppState {
-            file_dead_pixels: Some(declared.clone()),
-            ..AppState::default()
-        };
+                    let mut det = Array2::from_elem((2, 2), false);
+                    det[[1, 0]] = true;
+                    assert!(state.set_detected_dead_pixels(Some(det)).is_none());
+                    assert_eq!(
+                        state
+                            .dead_pixels
+                            .as_ref()
+                            .unwrap()
+                            .iter()
+                            .filter(|&&m| m)
+                            .count(),
+                        2
+                    );
 
-        let mut det = Array2::from_elem((2, 2), false);
-        det[[1, 0]] = true;
-        assert!(state.set_detected_dead_pixels(Some(det)).is_none());
-        assert_eq!(
-            state
-                .dead_pixels
-                .as_ref()
-                .unwrap()
-                .iter()
-                .filter(|&&m| m)
-                .count(),
-            2
-        );
+                    assert!(state.set_detected_dead_pixels(None).is_none());
+                    assert_eq!(state.dead_pixels.as_ref().unwrap(), &declared);
 
-        assert!(state.set_detected_dead_pixels(None).is_none());
-        assert_eq!(state.dead_pixels.as_ref().unwrap(), &declared);
+                    // No declared mask either: the effective mask is absent, not stale.
+                    state.file_dead_pixels = None;
+                    assert!(state.set_detected_dead_pixels(None).is_none());
+                    assert!(state.dead_pixels.is_none());
+                },
+            ),
+            (
+                "test_set_detected_dead_pixels_dim_mismatch_uses_detected_and_returns_notice",
+                || {
+                    let mut state = AppState {
+                        file_dead_pixels: Some(Array2::from_elem((4, 4), true)),
+                        ..AppState::default()
+                    };
+                    let provenance_len_before = state.provenance_log.len();
 
-        // No declared mask either: the effective mask is absent, not stale.
-        state.file_dead_pixels = None;
-        assert!(state.set_detected_dead_pixels(None).is_none());
-        assert!(state.dead_pixels.is_none());
-    }
+                    let mut det = Array2::from_elem((2, 2), false);
+                    det[[0, 0]] = true;
+                    let notice = state.set_detected_dead_pixels(Some(det.clone()));
+                    assert_eq!(state.dead_pixels.as_ref().unwrap(), &det);
+                    // The drop is observable: the returned notice names both
+                    // geometries...
+                    let msg = notice.expect("dim mismatch must return a drop notice");
+                    assert!(msg.contains("(4, 4)") && msg.contains("(2, 2)"), "{msg}");
+                    // ...and surfacing is the CALLER's job — the setter appends
+                    // nothing itself (a caller-side log would be erased by restore's
+                    // provenance replacement; the return value cannot be).
+                    assert_eq!(state.provenance_log.len(), provenance_len_before);
 
-    /// The DEFENSIVE dimension-mismatch arm (reachable via a
-    /// hand-edited/corrupt project whose declared mask was saved from a
-    /// different detector or ROI-cropped geometry): the inapplicable
-    /// declared mask is dropped for the recomputation (detected-only
-    /// mask) and the drop is RETURNED as a must-surface notice, never
-    /// silent.  The setter itself
-    /// does not log to provenance — project restore replaces the
-    /// provenance log wholesale AFTER calling it (step 17), which would
-    /// erase such an entry; see
-    /// `test_restore_mismatched_mask_pair_drop_notice_survives_provenance_replacement`
-    /// (project.rs) for the end-to-end restore-path property this
-    /// direct-call test cannot see.
-    #[test]
-    fn test_set_detected_dead_pixels_dim_mismatch_uses_detected_and_returns_notice() {
-        let mut state = AppState {
-            file_dead_pixels: Some(Array2::from_elem((4, 4), true)),
-            ..AppState::default()
-        };
-        let provenance_len_before = state.provenance_log.len();
-
-        let mut det = Array2::from_elem((2, 2), false);
-        det[[0, 0]] = true;
-        let notice = state.set_detected_dead_pixels(Some(det.clone()));
-        assert_eq!(state.dead_pixels.as_ref().unwrap(), &det);
-        // The drop is observable: the returned notice names both
-        // geometries...
-        let msg = notice.expect("dim mismatch must return a drop notice");
-        assert!(msg.contains("(4, 4)") && msg.contains("(2, 2)"), "{msg}");
-        // ...and surfacing is the CALLER's job — the setter appends
-        // nothing itself (a caller-side log would be erased by restore's
-        // provenance replacement; the return value cannot be).
-        assert_eq!(state.provenance_log.len(), provenance_len_before);
-
-        // The matching-geometry path returns no notice — no drop.
-        state.file_dead_pixels = Some(Array2::from_elem((2, 2), false));
-        assert!(state.set_detected_dead_pixels(Some(det)).is_none());
+                    // The matching-geometry path returns no notice — no drop.
+                    state.file_dead_pixels = Some(Array2::from_elem((2, 2), false));
+                    assert!(state.set_detected_dead_pixels(Some(det)).is_none());
+                },
+            ),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 }

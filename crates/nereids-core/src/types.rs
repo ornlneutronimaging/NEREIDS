@@ -100,281 +100,284 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_isotope_rejects_z_greater_than_a() {
-        // Z > A is a physical impossibility (more protons than nucleons).
-        let err = Isotope::new(3, 2).unwrap_err();
-        assert!(err.to_string().contains("cannot exceed"));
+    fn isotope_domain_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_isotope_rejects_z_greater_than_a", || {
+                // Z > A is a physical impossibility (more protons than nucleons).
+                let err = Isotope::new(3, 2).unwrap_err();
+                assert!(err.to_string().contains("cannot exceed"));
+            }),
+            ("test_isotope_rejects_zero_mass_number", || {
+                let err = Isotope::new(0, 0).unwrap_err();
+                assert!(err.to_string().contains("must be positive"));
+            }),
+            ("test_isotope_rejects_mass_number_too_large", || {
+                // A >= 1000 breaks the ENDF ZA round-trip (Z×1000 + A overflows
+                // into the Z field). Z=92, A=1000 would encode to 93000 → decode
+                // to (Z=93, A=0).
+                let err = Isotope::new(92, 1000).unwrap_err();
+                assert!(
+                    err.to_string().contains("ENDF-ZA-encodable"),
+                    "expected ZA-encodability message, got: {err}"
+                );
+                // The boundary A = 999 is still accepted.
+                assert!(Isotope::new(0, 999).is_ok());
+            }),
+            ("test_isotope_valid", || {
+                let iso = Isotope::new(92, 238).unwrap();
+                assert_eq!(iso.z(), 92);
+                assert_eq!(iso.a(), 238);
+            }),
+            ("test_isotope_neutron", || {
+                // Z=0, A=1 is a neutron — valid.
+                let neutron = Isotope::new(0, 1).unwrap();
+                assert_eq!(neutron.z(), 0);
+                assert_eq!(neutron.a(), 1);
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 
     #[test]
-    fn test_isotope_rejects_zero_mass_number() {
-        let err = Isotope::new(0, 0).unwrap_err();
-        assert!(err.to_string().contains("must be positive"));
+    fn isotope_deserialization_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_deserialize_rejects_mass_number_too_large", || {
+                // The ZA-encodability guard must also fire through serde.
+                let json = r#"{"z": 92, "a": 1000}"#;
+                let result: Result<Isotope, _> = serde_json::from_str(json);
+                assert!(result.is_err());
+                assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("ENDF-ZA-encodable")
+                );
+            }),
+            ("test_deserialize_valid_isotope", || {
+                let json = r#"{"z": 92, "a": 238}"#;
+                let iso: Isotope = serde_json::from_str(json).unwrap();
+                assert_eq!(iso.z(), 92);
+                assert_eq!(iso.a(), 238);
+            }),
+            ("test_deserialize_invalid_isotope_z_greater_than_a", || {
+                // Z > A must be rejected even when deserialized from JSON.
+                let json = r#"{"z": 100, "a": 5}"#;
+                let result: Result<Isotope, _> = serde_json::from_str(json);
+                assert!(result.is_err());
+                let err_msg = result.unwrap_err().to_string();
+                assert!(
+                    err_msg.contains("cannot exceed"),
+                    "expected 'cannot exceed' in error: {err_msg}"
+                );
+            }),
+            ("test_deserialize_invalid_isotope_zero_mass", || {
+                // A == 0 must be rejected even when deserialized from JSON.
+                let json = r#"{"z": 0, "a": 0}"#;
+                let result: Result<Isotope, _> = serde_json::from_str(json);
+                assert!(result.is_err());
+                let err_msg = result.unwrap_err().to_string();
+                assert!(
+                    err_msg.contains("must be positive"),
+                    "expected 'must be positive' in error: {err_msg}"
+                );
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 
     #[test]
-    fn test_isotope_rejects_mass_number_too_large() {
-        // A >= 1000 breaks the ENDF ZA round-trip (Z×1000 + A overflows
-        // into the Z field). Z=92, A=1000 would encode to 93000 → decode
-        // to (Z=93, A=0).
-        let err = Isotope::new(92, 1000).unwrap_err();
-        assert!(
-            err.to_string().contains("ENDF-ZA-encodable"),
-            "expected ZA-encodability message, got: {err}"
-        );
-        // The boundary A = 999 is still accepted.
-        assert!(Isotope::new(0, 999).is_ok());
+    fn sample_component_density_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_sample_component_valid", || {
+                let iso = Isotope::new(92, 238).unwrap();
+                let comp = SampleComponent::new(iso, 0.001).unwrap();
+                assert_eq!(comp.isotope().z(), 92);
+                assert!((comp.areal_density() - 0.001).abs() < 1e-15);
+            }),
+            ("test_sample_component_zero_density", || {
+                let iso = Isotope::new(92, 238).unwrap();
+                let comp = SampleComponent::new(iso, 0.0).unwrap();
+                assert!((comp.areal_density()).abs() < 1e-15);
+            }),
+            ("test_sample_component_rejects_negative_density", || {
+                let iso = Isotope::new(92, 238).unwrap();
+                let err = SampleComponent::new(iso, -0.001).unwrap_err();
+                assert_eq!(err, SampleError::InvalidArealDensity(-0.001));
+            }),
+            ("test_sample_component_rejects_nan_density", || {
+                let iso = Isotope::new(92, 238).unwrap();
+                let err = SampleComponent::new(iso, f64::NAN).unwrap_err();
+                assert!(matches!(err, SampleError::InvalidArealDensity(_)));
+            }),
+            ("test_sample_component_rejects_infinite_density", || {
+                let iso = Isotope::new(92, 238).unwrap();
+                let err = SampleComponent::new(iso, f64::INFINITY).unwrap_err();
+                assert!(matches!(err, SampleError::InvalidArealDensity(_)));
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 
     #[test]
-    fn test_deserialize_rejects_mass_number_too_large() {
-        // The ZA-encodability guard must also fire through serde.
-        let json = r#"{"z": 92, "a": 1000}"#;
-        let result: Result<Isotope, _> = serde_json::from_str(json);
-        assert!(result.is_err());
-        assert!(
-            result
-                .unwrap_err()
-                .to_string()
-                .contains("ENDF-ZA-encodable")
-        );
+    fn sample_layer_temperature_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_sample_layer_valid", || {
+                let iso = Isotope::new(92, 238).unwrap();
+                let comp = SampleComponent::new(iso, 0.001).unwrap();
+                let layer = SampleLayer::new(vec![comp], 300.0).unwrap();
+                assert_eq!(layer.components().len(), 1);
+                assert!((layer.temperature_k() - 300.0).abs() < 1e-15);
+            }),
+            ("test_sample_layer_rejects_empty_components", || {
+                let err = SampleLayer::new(vec![], 300.0).unwrap_err();
+                assert_eq!(err, SampleError::EmptyComponents);
+            }),
+            ("test_sample_layer_rejects_nan_temperature", || {
+                let iso = Isotope::new(92, 238).unwrap();
+                let comp = SampleComponent::new(iso, 0.001).unwrap();
+                let err = SampleLayer::new(vec![comp], f64::NAN).unwrap_err();
+                assert!(matches!(err, SampleError::NonFiniteTemperature(_)));
+            }),
+            ("test_sample_layer_rejects_infinite_temperature", || {
+                let iso = Isotope::new(92, 238).unwrap();
+                let comp = SampleComponent::new(iso, 0.001).unwrap();
+                let err = SampleLayer::new(vec![comp], f64::INFINITY).unwrap_err();
+                assert!(matches!(err, SampleError::NonFiniteTemperature(_)));
+            }),
+            ("test_sample_layer_rejects_negative_temperature", || {
+                let iso = Isotope::new(92, 238).unwrap();
+                let comp = SampleComponent::new(iso, 0.001).unwrap();
+                let err = SampleLayer::new(vec![comp], -1.0).unwrap_err();
+                assert_eq!(err, SampleError::NegativeTemperature(-1.0));
+            }),
+            ("test_sample_layer_zero_temperature_allowed", || {
+                let iso = Isotope::new(92, 238).unwrap();
+                let comp = SampleComponent::new(iso, 0.001).unwrap();
+                let layer = SampleLayer::new(vec![comp], 0.0).unwrap();
+                assert!((layer.temperature_k()).abs() < 1e-15);
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 
     #[test]
-    fn test_isotope_valid() {
-        let iso = Isotope::new(92, 238).unwrap();
-        assert_eq!(iso.z(), 92);
-        assert_eq!(iso.a(), 238);
+    fn natural_isotope_group_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_natural_group_w", || {
+                let w = IsotopeGroup::natural(74).unwrap();
+                assert_eq!(w.name(), "W (nat)");
+                assert_eq!(w.n_members(), 5); // W-180, W-182, W-183, W-184, W-186
+                let sum: f64 = w.members().iter().map(|(_, r)| r).sum();
+                assert!((sum - 1.0).abs() < 1e-6);
+            }),
+            ("test_natural_group_au_monoisotopic", || {
+                let au = IsotopeGroup::natural(79).unwrap();
+                assert_eq!(au.n_members(), 1);
+                assert_eq!(au.members()[0].0.a(), 197);
+                assert!((au.members()[0].1 - 1.0).abs() < 1e-6);
+            }),
+            ("test_natural_group_unknown_z", || {
+                let err = IsotopeGroup::natural(0).unwrap_err();
+                assert!(err.to_string().contains("no natural isotopes"));
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 
     #[test]
-    fn test_isotope_neutron() {
-        // Z=0, A=1 is a neutron — valid.
-        let neutron = Isotope::new(0, 1).unwrap();
-        assert_eq!(neutron.z(), 0);
-        assert_eq!(neutron.a(), 1);
+    fn isotope_subset_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_subset_group_eu", || {
+                let eu = IsotopeGroup::subset(63, &[151, 153]).unwrap();
+                assert_eq!(eu.name(), "Eu-151/153");
+                assert_eq!(eu.n_members(), 2);
+                let sum: f64 = eu.members().iter().map(|(_, r)| r).sum();
+                assert!((sum - 1.0).abs() < 1e-10);
+            }),
+            ("test_subset_group_invalid_a", || {
+                let err = IsotopeGroup::subset(63, &[999]).unwrap_err();
+                assert!(err.to_string().contains("not a natural isotope"));
+            }),
+            ("test_subset_group_empty", || {
+                let err = IsotopeGroup::subset(63, &[]).unwrap_err();
+                assert!(err.to_string().contains("must not be empty"));
+            }),
+            ("test_subset_group_rejects_duplicate_mass", || {
+                // abundance double-counted in the re-normalisation, silently
+                // re-weighting the group. It must now be rejected.
+                let err = IsotopeGroup::subset(63, &[151, 151]).unwrap_err();
+                assert!(
+                    err.to_string().contains("duplicate mass number"),
+                    "expected duplicate-mass message, got: {err}"
+                );
+                // A duplicate anywhere in the list is caught, not just adjacent.
+                let err = IsotopeGroup::subset(63, &[151, 153, 151]).unwrap_err();
+                assert!(err.to_string().contains("duplicate mass number"));
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 
     #[test]
-    fn test_deserialize_valid_isotope() {
-        let json = r#"{"z": 92, "a": 238}"#;
-        let iso: Isotope = serde_json::from_str(json).unwrap();
-        assert_eq!(iso.z(), 92);
-        assert_eq!(iso.a(), 238);
-    }
-
-    #[test]
-    fn test_deserialize_invalid_isotope_z_greater_than_a() {
-        // Z > A must be rejected even when deserialized from JSON.
-        let json = r#"{"z": 100, "a": 5}"#;
-        let result: Result<Isotope, _> = serde_json::from_str(json);
-        assert!(result.is_err());
-        let err_msg = result.unwrap_err().to_string();
-        assert!(
-            err_msg.contains("cannot exceed"),
-            "expected 'cannot exceed' in error: {err_msg}"
-        );
-    }
-
-    #[test]
-    fn test_deserialize_invalid_isotope_zero_mass() {
-        // A == 0 must be rejected even when deserialized from JSON.
-        let json = r#"{"z": 0, "a": 0}"#;
-        let result: Result<Isotope, _> = serde_json::from_str(json);
-        assert!(result.is_err());
-        let err_msg = result.unwrap_err().to_string();
-        assert!(
-            err_msg.contains("must be positive"),
-            "expected 'must be positive' in error: {err_msg}"
-        );
-    }
-
-    // --- SampleComponent validation tests ---
-
-    #[test]
-    fn test_sample_component_valid() {
-        let iso = Isotope::new(92, 238).unwrap();
-        let comp = SampleComponent::new(iso, 0.001).unwrap();
-        assert_eq!(comp.isotope().z(), 92);
-        assert!((comp.areal_density() - 0.001).abs() < 1e-15);
-    }
-
-    #[test]
-    fn test_sample_component_zero_density() {
-        let iso = Isotope::new(92, 238).unwrap();
-        let comp = SampleComponent::new(iso, 0.0).unwrap();
-        assert!((comp.areal_density()).abs() < 1e-15);
-    }
-
-    #[test]
-    fn test_sample_component_rejects_negative_density() {
-        let iso = Isotope::new(92, 238).unwrap();
-        let err = SampleComponent::new(iso, -0.001).unwrap_err();
-        assert_eq!(err, SampleError::InvalidArealDensity(-0.001));
-    }
-
-    #[test]
-    fn test_sample_component_rejects_nan_density() {
-        let iso = Isotope::new(92, 238).unwrap();
-        let err = SampleComponent::new(iso, f64::NAN).unwrap_err();
-        assert!(matches!(err, SampleError::InvalidArealDensity(_)));
-    }
-
-    #[test]
-    fn test_sample_component_rejects_infinite_density() {
-        let iso = Isotope::new(92, 238).unwrap();
-        let err = SampleComponent::new(iso, f64::INFINITY).unwrap_err();
-        assert!(matches!(err, SampleError::InvalidArealDensity(_)));
-    }
-
-    // --- SampleLayer validation tests ---
-
-    #[test]
-    fn test_sample_layer_valid() {
-        let iso = Isotope::new(92, 238).unwrap();
-        let comp = SampleComponent::new(iso, 0.001).unwrap();
-        let layer = SampleLayer::new(vec![comp], 300.0).unwrap();
-        assert_eq!(layer.components().len(), 1);
-        assert!((layer.temperature_k() - 300.0).abs() < 1e-15);
-    }
-
-    #[test]
-    fn test_sample_layer_rejects_empty_components() {
-        let err = SampleLayer::new(vec![], 300.0).unwrap_err();
-        assert_eq!(err, SampleError::EmptyComponents);
-    }
-
-    #[test]
-    fn test_sample_layer_rejects_nan_temperature() {
-        let iso = Isotope::new(92, 238).unwrap();
-        let comp = SampleComponent::new(iso, 0.001).unwrap();
-        let err = SampleLayer::new(vec![comp], f64::NAN).unwrap_err();
-        assert!(matches!(err, SampleError::NonFiniteTemperature(_)));
-    }
-
-    #[test]
-    fn test_sample_layer_rejects_infinite_temperature() {
-        let iso = Isotope::new(92, 238).unwrap();
-        let comp = SampleComponent::new(iso, 0.001).unwrap();
-        let err = SampleLayer::new(vec![comp], f64::INFINITY).unwrap_err();
-        assert!(matches!(err, SampleError::NonFiniteTemperature(_)));
-    }
-
-    #[test]
-    fn test_sample_layer_rejects_negative_temperature() {
-        let iso = Isotope::new(92, 238).unwrap();
-        let comp = SampleComponent::new(iso, 0.001).unwrap();
-        let err = SampleLayer::new(vec![comp], -1.0).unwrap_err();
-        assert_eq!(err, SampleError::NegativeTemperature(-1.0));
-    }
-
-    #[test]
-    fn test_sample_layer_zero_temperature_allowed() {
-        let iso = Isotope::new(92, 238).unwrap();
-        let comp = SampleComponent::new(iso, 0.001).unwrap();
-        let layer = SampleLayer::new(vec![comp], 0.0).unwrap();
-        assert!((layer.temperature_k()).abs() < 1e-15);
-    }
-
-    // --- IsotopeGroup tests ---
-
-    #[test]
-    fn test_natural_group_w() {
-        let w = IsotopeGroup::natural(74).unwrap();
-        assert_eq!(w.name(), "W (nat)");
-        assert_eq!(w.n_members(), 5); // W-180, W-182, W-183, W-184, W-186
-        let sum: f64 = w.members().iter().map(|(_, r)| r).sum();
-        assert!((sum - 1.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn test_natural_group_au_monoisotopic() {
-        let au = IsotopeGroup::natural(79).unwrap();
-        assert_eq!(au.n_members(), 1);
-        assert_eq!(au.members()[0].0.a(), 197);
-        assert!((au.members()[0].1 - 1.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn test_natural_group_unknown_z() {
-        let err = IsotopeGroup::natural(0).unwrap_err();
-        assert!(err.to_string().contains("no natural isotopes"));
-    }
-
-    #[test]
-    fn test_subset_group_eu() {
-        let eu = IsotopeGroup::subset(63, &[151, 153]).unwrap();
-        assert_eq!(eu.name(), "Eu-151/153");
-        assert_eq!(eu.n_members(), 2);
-        let sum: f64 = eu.members().iter().map(|(_, r)| r).sum();
-        assert!((sum - 1.0).abs() < 1e-10);
-    }
-
-    #[test]
-    fn test_subset_group_invalid_a() {
-        let err = IsotopeGroup::subset(63, &[999]).unwrap_err();
-        assert!(err.to_string().contains("not a natural isotope"));
-    }
-
-    #[test]
-    fn test_subset_group_empty() {
-        let err = IsotopeGroup::subset(63, &[]).unwrap_err();
-        assert!(err.to_string().contains("must not be empty"));
-    }
-
-    #[test]
-    fn test_subset_group_rejects_duplicate_mass() {
-        // abundance double-counted in the re-normalisation, silently
-        // re-weighting the group. It must now be rejected.
-        let err = IsotopeGroup::subset(63, &[151, 151]).unwrap_err();
-        assert!(
-            err.to_string().contains("duplicate mass number"),
-            "expected duplicate-mass message, got: {err}"
-        );
-        // A duplicate anywhere in the list is caught, not just adjacent.
-        let err = IsotopeGroup::subset(63, &[151, 153, 151]).unwrap_err();
-        assert!(err.to_string().contains("duplicate mass number"));
-    }
-
-    #[test]
-    fn test_custom_group() {
-        let u235 = Isotope::new(92, 235).unwrap();
-        let u238 = Isotope::new(92, 238).unwrap();
-        let g =
-            IsotopeGroup::custom("U (enriched)".into(), vec![(u235, 0.95), (u238, 0.05)]).unwrap();
-        assert_eq!(g.name(), "U (enriched)");
-        assert_eq!(g.n_members(), 2);
-    }
-
-    #[test]
-    fn test_custom_group_auto_normalizes() {
-        let u235 = Isotope::new(92, 235).unwrap();
-        let u238 = Isotope::new(92, 238).unwrap();
-        // Sum = 1.0005, within tolerance → auto-normalized
-        let g = IsotopeGroup::custom("U".into(), vec![(u235, 0.9505), (u238, 0.05)]).unwrap();
-        let sum: f64 = g.members().iter().map(|(_, r)| r).sum();
-        assert!((sum - 1.0).abs() < 1e-10);
-    }
-
-    #[test]
-    fn test_custom_group_rejects_bad_sum() {
-        let u235 = Isotope::new(92, 235).unwrap();
-        let err = IsotopeGroup::custom("bad".into(), vec![(u235, 0.5)]).unwrap_err();
-        assert!(err.to_string().contains("sum to 1.0"));
-    }
-
-    #[test]
-    fn test_custom_group_rejects_negative_ratio() {
-        let u235 = Isotope::new(92, 235).unwrap();
-        let u238 = Isotope::new(92, 238).unwrap();
-        let err = IsotopeGroup::custom("bad".into(), vec![(u235, -0.5), (u238, 1.5)]).unwrap_err();
-        assert!(err.to_string().contains("positive and finite"));
-    }
-
-    #[test]
-    fn test_custom_group_rejects_empty() {
-        let err = IsotopeGroup::custom("empty".into(), vec![]).unwrap_err();
-        assert!(err.to_string().contains("at least one member"));
+    fn custom_isotope_group_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_custom_group", || {
+                let u235 = Isotope::new(92, 235).unwrap();
+                let u238 = Isotope::new(92, 238).unwrap();
+                let g =
+                    IsotopeGroup::custom("U (enriched)".into(), vec![(u235, 0.95), (u238, 0.05)])
+                        .unwrap();
+                assert_eq!(g.name(), "U (enriched)");
+                assert_eq!(g.n_members(), 2);
+            }),
+            ("test_custom_group_auto_normalizes", || {
+                let u235 = Isotope::new(92, 235).unwrap();
+                let u238 = Isotope::new(92, 238).unwrap();
+                // Sum = 1.0005, within tolerance → auto-normalized
+                let g =
+                    IsotopeGroup::custom("U".into(), vec![(u235, 0.9505), (u238, 0.05)]).unwrap();
+                let sum: f64 = g.members().iter().map(|(_, r)| r).sum();
+                assert!((sum - 1.0).abs() < 1e-10);
+            }),
+            ("test_custom_group_rejects_bad_sum", || {
+                let u235 = Isotope::new(92, 235).unwrap();
+                let err = IsotopeGroup::custom("bad".into(), vec![(u235, 0.5)]).unwrap_err();
+                assert!(err.to_string().contains("sum to 1.0"));
+            }),
+            ("test_custom_group_rejects_negative_ratio", || {
+                let u235 = Isotope::new(92, 235).unwrap();
+                let u238 = Isotope::new(92, 238).unwrap();
+                let err = IsotopeGroup::custom("bad".into(), vec![(u235, -0.5), (u238, 1.5)])
+                    .unwrap_err();
+                assert!(err.to_string().contains("positive and finite"));
+            }),
+            ("test_custom_group_rejects_empty", || {
+                let err = IsotopeGroup::custom("empty".into(), vec![]).unwrap_err();
+                assert!(err.to_string().contains("at least one member"));
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 }
 

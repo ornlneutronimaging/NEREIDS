@@ -1,23 +1,28 @@
 name: Security audit
 
 # Scans the Cargo dependency tree against the RustSec advisory database.
-# Runs on dependency/lockfile changes, on every PR, and weekly so that newly
-# published advisories are caught even when the lockfile has not changed.
+# Runs on pull requests, main, weekly, and manual dispatch.
 on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
   schedule:
-    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC; dependency audit only, no tests.
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   cargo-audit:
     name: cargo audit (RustSec)
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master

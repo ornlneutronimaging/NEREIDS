@@ -2216,81 +2216,87 @@ EXPLICIT
     }
 
     #[test]
-    fn test_sammy_to_nereids_resolution_conversion() {
-        // Use tr007's effective BROADENING card values: Deltag=0.022, Deltal=0.025.
-        let inp = SammyInpConfig {
-            title: String::new(),
-            isotope_symbol: "FE56".to_string(),
-            awr: 55.9,
-            energy_min_ev: 1133.0,
-            energy_max_ev: 1170.0,
-            temperature_k: 329.0,
-            flight_path_m: 80.263,
-            delta_l_sammy: 0.0301,
-            delta_e_sammy: 0.0,
-            delta_g_sammy: 0.021994,
-            no_broadening: false,
-            broadening_delta_l: Some(0.025),
-            broadening_delta_g: Some(0.022),
-            broadening_delta_e: Some(0.022),
-            scattering_radius_fm: 6.0,
-            thickness_atoms_barn: 0.2179,
-            target_spin: 0.0,
-            observation_type: SammyObservationType::default(),
-            spin_groups: vec![],
-        };
+    fn sammy_resolution_card_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_sammy_to_nereids_resolution_conversion", || {
+                // Use tr007's effective BROADENING card values: Deltag=0.022, Deltal=0.025.
+                let inp = SammyInpConfig {
+                    title: String::new(),
+                    isotope_symbol: "FE56".to_string(),
+                    awr: 55.9,
+                    energy_min_ev: 1133.0,
+                    energy_max_ev: 1170.0,
+                    temperature_k: 329.0,
+                    flight_path_m: 80.263,
+                    delta_l_sammy: 0.0301,
+                    delta_e_sammy: 0.0,
+                    delta_g_sammy: 0.021994,
+                    no_broadening: false,
+                    broadening_delta_l: Some(0.025),
+                    broadening_delta_g: Some(0.022),
+                    broadening_delta_e: Some(0.022),
+                    scattering_radius_fm: 6.0,
+                    thickness_atoms_barn: 0.2179,
+                    target_spin: 0.0,
+                    observation_type: SammyObservationType::default(),
+                    spin_groups: vec![],
+                };
 
-        let (flight_path, delta_t, delta_l, delta_e) =
-            sammy_to_nereids_resolution(&inp).expect("should return Some for non-zero params");
+                let (flight_path, delta_t, delta_l, delta_e) = sammy_to_nereids_resolution(&inp)
+                    .expect("should return Some for non-zero params");
 
-        assert!((flight_path - 80.263).abs() < 1e-10);
-        // delta_t = Deltag / (2·√ln2) = 0.022 / (2·0.83255...) = 0.01321...
-        let expected_dt = 0.022 / (2.0 * 2.0_f64.ln().sqrt());
-        assert!(
-            (delta_t - expected_dt).abs() < 1e-12,
-            "delta_t={delta_t}, expected={expected_dt}"
-        );
-        // delta_l = Deltal / √6 = 0.025 / 2.44949... = 0.01021...
-        let expected_dl = 0.025 / 6.0_f64.sqrt();
-        assert!(
-            (delta_l - expected_dl).abs() < 1e-12,
-            "delta_l={delta_l}, expected={expected_dl}"
-        );
-        // delta_e = raw Deltae from BROADENING card (no conversion)
-        assert!(
-            (delta_e - 0.022).abs() < 1e-12,
-            "delta_e={delta_e}, expected=0.022"
-        );
-    }
+                assert!((flight_path - 80.263).abs() < 1e-10);
+                // delta_t = Deltag / (2·√ln2) = 0.022 / (2·0.83255...) = 0.01321...
+                let expected_dt = 0.022 / (2.0 * 2.0_f64.ln().sqrt());
+                assert!(
+                    (delta_t - expected_dt).abs() < 1e-12,
+                    "delta_t={delta_t}, expected={expected_dt}"
+                );
+                // delta_l = Deltal / √6 = 0.025 / 2.44949... = 0.01021...
+                let expected_dl = 0.025 / 6.0_f64.sqrt();
+                assert!(
+                    (delta_l - expected_dl).abs() < 1e-12,
+                    "delta_l={delta_l}, expected={expected_dl}"
+                );
+                // delta_e = raw Deltae from BROADENING card (no conversion)
+                assert!(
+                    (delta_e - 0.022).abs() < 1e-12,
+                    "delta_e={delta_e}, expected=0.022"
+                );
+            }),
+            ("test_sammy_to_nereids_resolution_zero_params", || {
+                let inp = SammyInpConfig {
+                    title: String::new(),
+                    isotope_symbol: "FE56".to_string(),
+                    awr: 55.9,
+                    energy_min_ev: 1133.0,
+                    energy_max_ev: 1170.0,
+                    temperature_k: 329.0,
+                    flight_path_m: 80.263,
+                    delta_l_sammy: 0.0,
+                    delta_e_sammy: 0.0,
+                    delta_g_sammy: 0.0,
+                    no_broadening: false,
+                    broadening_delta_l: None,
+                    broadening_delta_g: None,
+                    broadening_delta_e: None,
+                    scattering_radius_fm: 6.0,
+                    thickness_atoms_barn: 0.2179,
+                    target_spin: 0.0,
+                    observation_type: SammyObservationType::default(),
+                    spin_groups: vec![],
+                };
 
-    #[test]
-    fn test_sammy_to_nereids_resolution_zero_params() {
-        let inp = SammyInpConfig {
-            title: String::new(),
-            isotope_symbol: "FE56".to_string(),
-            awr: 55.9,
-            energy_min_ev: 1133.0,
-            energy_max_ev: 1170.0,
-            temperature_k: 329.0,
-            flight_path_m: 80.263,
-            delta_l_sammy: 0.0,
-            delta_e_sammy: 0.0,
-            delta_g_sammy: 0.0,
-            no_broadening: false,
-            broadening_delta_l: None,
-            broadening_delta_g: None,
-            broadening_delta_e: None,
-            scattering_radius_fm: 6.0,
-            thickness_atoms_barn: 0.2179,
-            target_spin: 0.0,
-            observation_type: SammyObservationType::default(),
-            spin_groups: vec![],
-        };
-
-        assert!(
-            sammy_to_nereids_resolution(&inp).is_none(),
-            "should return None when both Deltal and Deltag are zero"
-        );
+                assert!(
+                    sammy_to_nereids_resolution(&inp).is_none(),
+                    "should return None when both Deltal and Deltag are zero"
+                );
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 
     #[test]
@@ -2301,29 +2307,33 @@ EXPLICIT
         assert!((parse_fortran_float("1.0D0").unwrap() - 1.0).abs() < 1e-15);
     }
 
-    /// Verify that CAPTURE observation type is rejected with an error.
     #[test]
-    fn test_capture_observation_type_rejected() {
-        let content = tr007_with_observation_type("CAPTURE CROSS SECTION");
-        let result = parse_sammy_inp(&content);
-        assert!(result.is_err(), "CAPTURE should be rejected");
-        let msg = result.unwrap_err().message;
-        assert!(
-            msg.contains("CAPTURE"),
-            "Error message should mention CAPTURE, got: {msg}"
-        );
-    }
-
-    /// Verify that DIRAC observation type is rejected with an error.
-    #[test]
-    fn test_dirac_observation_type_rejected() {
-        let content = tr007_with_observation_type("DIRAC CROSS SECTION");
-        let result = parse_sammy_inp(&content);
-        assert!(result.is_err(), "DIRAC should be rejected");
-        let msg = result.unwrap_err().message;
-        assert!(
-            msg.contains("DIRAC"),
-            "Error message should mention DIRAC, got: {msg}"
-        );
+    fn sammy_observation_type_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_capture_observation_type_rejected", || {
+                let content = tr007_with_observation_type("CAPTURE CROSS SECTION");
+                let result = parse_sammy_inp(&content);
+                assert!(result.is_err(), "CAPTURE should be rejected");
+                let msg = result.unwrap_err().message;
+                assert!(
+                    msg.contains("CAPTURE"),
+                    "Error message should mention CAPTURE, got: {msg}"
+                );
+            }),
+            ("test_dirac_observation_type_rejected", || {
+                let content = tr007_with_observation_type("DIRAC CROSS SECTION");
+                let result = parse_sammy_inp(&content);
+                assert!(result.is_err(), "DIRAC should be rejected");
+                let msg = result.unwrap_err().message;
+                assert!(
+                    msg.contains("DIRAC"),
+                    "Error message should mention DIRAC, got: {msg}"
+                );
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 }

@@ -66,9 +66,9 @@ Do these steps for each item in order, in the worktree from step 1:
 3. Confirm that the test passes. Run the checks in AGENTS.md.
 4. Make one signed commit with the item's commit subject.
 
-Push the branch once, after all items pass. When the PR adds or changes an
-`#[ignore]` test, run `nightly.yml` on the PR branch after the push. Report
-the result of each such test on each OS.
+Push the branch once, after all items pass. PR CI runs every retained test,
+including `#[ignore]` tests, on Ubuntu through `bash scripts/test_all.sh`.
+Report the executed-test count and each failed or skipped test.
 
 ## 4. Report and stop
 

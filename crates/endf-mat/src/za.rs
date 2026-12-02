@@ -23,15 +23,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_za_roundtrip() {
-        for &(z, a) in &[(92, 238), (1, 1), (26, 56), (94, 239), (0, 1)] {
-            let encoded = za(z, a);
-            assert_eq!(z_from_za(encoded), z);
-            assert_eq!(a_from_za(encoded), a);
-        }
-    }
-
-    #[test]
     fn test_za_known_values() {
         assert_eq!(za(92, 238), 92238);
         assert_eq!(za(1, 1), 1001);

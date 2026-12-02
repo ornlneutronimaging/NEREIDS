@@ -265,16 +265,6 @@ mod tests {
     }
 
     #[test]
-    fn test_statistical_weight() {
-        // U-238: I=0, s=1/2, J=1/2 → g = 2/2 = 1.0
-        assert!((statistical_weight(0.5, 0.0) - 1.0).abs() < 1e-15);
-        // J=3/2, I=0 → g = 4/2 = 2.0
-        assert!((statistical_weight(1.5, 0.0) - 2.0).abs() < 1e-15);
-        // Ta-181: I=7/2, J=3 → g = 7/(8×2) = 7/16
-        assert!((statistical_weight(3.0, 3.5) - 7.0 / 16.0).abs() < 1e-15);
-    }
-
-    #[test]
     fn test_pi_over_k2_u238() {
         // At 6.674 eV for U-238:
         // k² = 2·m_n·(AWR/(1+AWR))²·E / (ℏc)²

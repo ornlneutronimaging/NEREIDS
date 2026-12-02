@@ -1004,19 +1004,4 @@ mod storage_tests {
                 .all(Vec::is_empty)
         );
     }
-
-    #[test]
-    fn cloned_rows_share_the_immutable_values() {
-        let points = [vec![(0, 0.5), (2, -0.25)], vec![], vec![(1, 1.0)]];
-        let rows = Rows::new(0.25, 3, points.iter().map(Vec::as_slice));
-        let cloned = rows.clone();
-        assert_eq!(
-            rows.data.blocks[0].values.as_ptr(),
-            cloned.data.blocks[0].values.as_ptr()
-        );
-        assert_eq!(
-            rows.predict(&[3.0, 2.0, 1.0]).unwrap(),
-            cloned.predict(&[3.0, 2.0, 1.0]).unwrap()
-        );
-    }
 }

@@ -145,59 +145,249 @@ fn moderator_rates_that_follow_neutron_speed_preserve_scaled_pulse_time() {
 }
 
 #[test]
-fn probe_outside_synthesis_range_rejects_nonphysical_beta_law() {
-    let model = IkedaCarpenter::new(
-        IkedaCarpenterParams {
-            alpha: EnergyLaw::Const(1.0),
-            beta: EnergyLaw::SqrtE { a0: -1.0, a1: 2.0 },
-            r: EnergyLaw::Const(0.3),
-            burst_sigma_us: None,
-            channel_fwhm_us: None,
-            detector_tail: None,
-        },
-        25.0,
-        &SynthesisGrid::new(1.0, 2.0),
-    )
-    .expect("beta law is physical inside the synthesis range");
+fn ic_detector_parameter_contract() {
+    let cases: &[(&str, fn())] = &[
+        (
+            "probe_outside_synthesis_range_rejects_nonphysical_beta_law",
+            || {
+                let model = IkedaCarpenter::new(
+                    IkedaCarpenterParams {
+                        alpha: EnergyLaw::Const(1.0),
+                        beta: EnergyLaw::SqrtE { a0: -1.0, a1: 2.0 },
+                        r: EnergyLaw::Const(0.3),
+                        burst_sigma_us: None,
+                        channel_fwhm_us: None,
+                        detector_tail: None,
+                    },
+                    25.0,
+                    &SynthesisGrid::new(1.0, 2.0),
+                )
+                .expect("beta law is physical inside the synthesis range");
 
-    let legacy_error = model
-        .kernel_at(9.0)
-        .expect_err("legacy kernel probe must reject a negative beta law")
-        .to_string();
-    assert!(
-        legacy_error.contains("beta(9)"),
-        "legacy kernel probe hid the invalid beta law behind: {legacy_error}"
-    );
-    assert!(
-        model.source_pulse_at(9.0).is_err(),
-        "physical source probe must reject a negative beta law"
-    );
-}
+                let legacy_error = model
+                    .kernel_at(9.0)
+                    .expect_err("legacy kernel probe must reject a negative beta law")
+                    .to_string();
+                assert!(
+                    legacy_error.contains("beta(9)"),
+                    "legacy kernel probe hid the invalid beta law behind: {legacy_error}"
+                );
+                assert!(
+                    model.source_pulse_at(9.0).is_err(),
+                    "physical source probe must reject a negative beta law"
+                );
+            },
+        ),
+        (
+            "invalid_detector_edges_fail_instead_of_being_reordered",
+            || {
+                let model = IkedaCarpenter::new(
+                    IkedaCarpenterParams::constant(1.0, 0.1, 0.0),
+                    25.0,
+                    &SynthesisGrid::new(1.0, 100.0),
+                )
+                .expect("valid IC model");
 
-#[test]
-fn invalid_detector_edges_fail_instead_of_being_reordered() {
-    let model = IkedaCarpenter::new(
-        IkedaCarpenterParams::constant(1.0, 0.1, 0.0),
-        25.0,
-        &SynthesisGrid::new(1.0, 100.0),
-    )
-    .expect("valid IC model");
+                assert!(
+                    model
+                        .detector_bin_probabilities(10.0, &[100.0, 99.0], 0.0)
+                        .is_err()
+                );
+                assert!(
+                    model
+                        .detector_bin_probabilities(10.0, &[100.0, f64::NAN], 0.0)
+                        .is_err()
+                );
+                assert!(
+                    model
+                        .detector_bin_probabilities(0.0, &[100.0, 101.0], 0.0)
+                        .is_err()
+                );
+            },
+        ),
+        ("a_gaussian_burst_is_refused_in_detector_time", || {
+            let nominal = TOF_FACTOR * 25.0 / 25.0_f64.sqrt();
+            for channel_fwhm_us in [None, Some(0.35)] {
+                let model = IkedaCarpenter::new(
+                    IkedaCarpenterParams {
+                        burst_sigma_us: Some(0.5),
+                        channel_fwhm_us,
+                        ..IkedaCarpenterParams::constant(2.0, 0.1, 0.0)
+                    },
+                    25.0,
+                    &SynthesisGrid::new(1.0, 100.0),
+                )
+                .expect("the synthesized kernel still accepts a burst");
+                for err in [
+                    model
+                        .detector_bin_probabilities(25.0, &[nominal, nominal + 1.0], 0.0)
+                        .expect_err("detector bins must refuse a burst")
+                        .to_string(),
+                    model
+                        .params()
+                        .delays_us(25.0)
+                        .expect_err("delays must refuse a burst")
+                        .to_string(),
+                ] {
+                    assert!(err.contains("Gaussian burst"), "got: {err}");
+                }
+            }
+        }),
+        ("singular_inverse_lambda_laws_are_rejected", || {
+            let grid = SynthesisGrid::new(5.0, 50.0);
+            // Construction: an all-zero (undefined at every energy) rate law must be
+            // rejected loudly, not floored into a plausible ~1e9 µs⁻¹ rate.
+            for (name, params) in [
+                (
+                    "alpha",
+                    IkedaCarpenterParams {
+                        alpha: EnergyLaw::InverseLambda { a0: 0.0, a1: 0.0 },
+                        beta: EnergyLaw::Const(0.1),
+                        r: EnergyLaw::Const(0.0),
+                        burst_sigma_us: None,
+                        channel_fwhm_us: None,
+                        detector_tail: None,
+                    },
+                ),
+                (
+                    "beta",
+                    IkedaCarpenterParams {
+                        alpha: EnergyLaw::Const(2.0),
+                        beta: EnergyLaw::InverseLambda { a0: 0.0, a1: 0.0 },
+                        r: EnergyLaw::Const(0.5),
+                        burst_sigma_us: None,
+                        channel_fwhm_us: None,
+                        detector_tail: None,
+                    },
+                ),
+                (
+                    "tiny-negative beta",
+                    IkedaCarpenterParams {
+                        alpha: EnergyLaw::Const(2.0),
+                        beta: EnergyLaw::InverseLambda {
+                            a0: -5.0e-10,
+                            a1: 0.0,
+                        },
+                        r: EnergyLaw::Const(0.5),
+                        burst_sigma_us: None,
+                        channel_fwhm_us: None,
+                        detector_tail: None,
+                    },
+                ),
+            ] {
+                let err = IkedaCarpenter::new(params, 25.0, &grid)
+                    .expect_err("singular law must not construct")
+                    .to_string();
+                assert!(
+                    err.contains("singular"),
+                    "{name}: error must name the singularity, got: {err}"
+                );
+            }
 
-    assert!(
-        model
-            .detector_bin_probabilities(10.0, &[100.0, 99.0], 0.0)
-            .is_err()
-    );
-    assert!(
-        model
-            .detector_bin_probabilities(10.0, &[100.0, f64::NAN], 0.0)
-            .is_err()
-    );
-    assert!(
-        model
-            .detector_bin_probabilities(0.0, &[100.0, 101.0], 0.0)
-            .is_err()
-    );
+            // Probe-time: a law that is regular over the whole synthesis range but
+            // whose denominator crosses zero at a probe energy outside it must fail
+            // at that probe, not evaluate through the floor. λ(4 eV) is recovered
+            // through the public eval so the crossing is placed exactly.
+            let lambda_at_4 = 1.0 / EnergyLaw::InverseLambda { a0: 0.0, a1: 1.0 }.eval(4.0);
+            let crossing = EnergyLaw::InverseLambda {
+                a0: 1.0,
+                a1: -1.0 / lambda_at_4,
+            };
+            let model = IkedaCarpenter::new(
+                IkedaCarpenterParams {
+                    alpha: EnergyLaw::Const(2.0),
+                    beta: crossing,
+                    r: EnergyLaw::Const(0.2),
+                    burst_sigma_us: None,
+                    channel_fwhm_us: None,
+                    detector_tail: None,
+                },
+                25.0,
+                &grid,
+            )
+            .expect("regular over the synthesis range");
+            let err = model
+                .kernel_at(4.0)
+                .expect_err("singular probe energy must be rejected")
+                .to_string();
+            assert!(
+                err.contains("singular"),
+                "probe error must name the singularity, got: {err}"
+            );
+        }),
+        ("non_finite_rate_parameters_return_visible_nan", || {
+            // Domain contract: garbage in stays visible. A NaN rate must not be
+            // floored into a plausible CDF or pulse value.
+            for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+                assert!(ic_cdf(bad, 0.5, 0.3, 2.0).is_nan());
+                assert!(ic_cdf(2.0, bad, 0.3, 2.0).is_nan());
+                assert!(ic_cdf(2.0, 0.5, bad, 2.0).is_nan());
+                assert!(ic_pulse(bad, 0.5, 0.3, 2.0).is_nan());
+                assert!(ic_pulse(2.0, bad, 0.3, 2.0).is_nan());
+                assert!(ic_pulse(2.0, 0.5, bad, 2.0).is_nan());
+            }
+            // Finite non-positive rates keep the documented floor semantics.
+            assert!(ic_cdf(-1.0, 0.5, 0.0, 2.0).is_finite());
+        }),
+        ("singular_exp_milli_ev_r_law_is_rejected", || {
+            // κ = 0 (undefined) and tiny-negative κ (divergent law) must not be
+            // silently mapped to R = 0 by eval's floor.
+            for kappa in [0.0, -5.0e-10] {
+                let err = IkedaCarpenter::new(
+                    IkedaCarpenterParams {
+                        alpha: EnergyLaw::Const(2.0),
+                        beta: EnergyLaw::Const(0.5),
+                        r: EnergyLaw::ExpMilliEv { kappa },
+                        burst_sigma_us: None,
+                        channel_fwhm_us: None,
+                        detector_tail: None,
+                    },
+                    25.0,
+                    &SynthesisGrid::new(1.0, 100.0),
+                )
+                .expect_err("singular R law must not construct")
+                .to_string();
+                assert!(
+                    err.contains("singular"),
+                    "κ = {kappa}: error must name the singularity, got: {err}"
+                );
+            }
+            // A small POSITIVE κ is the legitimate κ → 0⁺ limit (R → 0) and stays valid.
+            IkedaCarpenter::new(
+                IkedaCarpenterParams {
+                    alpha: EnergyLaw::Const(2.0),
+                    beta: EnergyLaw::Const(0.5),
+                    r: EnergyLaw::ExpMilliEv { kappa: 5.0e-10 },
+                    burst_sigma_us: None,
+                    channel_fwhm_us: None,
+                    detector_tail: None,
+                },
+                25.0,
+                &SynthesisGrid::new(1.0, 100.0),
+            )
+            .expect("positive tiny κ is the valid R → 0 limit");
+        }),
+        (
+            "invalid_triangles_and_vanishing_rates_are_refused_in_detector_time",
+            || {
+                let edges = [360.0, 361.0, 362.0];
+                for fwhm_us in [-0.35, f64::NAN, f64::INFINITY] {
+                    let pulse = constant_pulse(1.7, 0.25, 0.3, fwhm_us);
+                    assert!(pulse.bin_probabilities_at(25.0, 359.0, &edges).is_err());
+                    assert!(DetectorPulse::new(pulse, (1.0, 100.0), 64).is_err());
+                }
+                for (alpha, beta) in [(5e-10, 0.25), (1.7, 5e-10)] {
+                    let pulse = constant_pulse(alpha, beta, 0.3, 0.0);
+                    assert!(pulse.bin_pulse_slopes_at(25.0, 359.0, &edges).is_err());
+                    assert!(DetectorPulse::new(pulse, (1.0, 100.0), 64).is_err());
+                }
+            },
+        ),
+    ];
+    for (name, case) in cases {
+        eprintln!("case: {name}");
+        case();
+    }
 }
 
 #[test]
@@ -321,36 +511,6 @@ fn symmetric_sns_pulse_fold_keeps_source_clock_and_preserves_missing_tail_mass()
         "finite detector edges must omit a physical tail"
     );
     assert!(probabilities.iter().all(|p| p.is_finite() && *p >= 0.0));
-}
-
-#[test]
-fn a_gaussian_burst_is_refused_in_detector_time() {
-    let nominal = TOF_FACTOR * 25.0 / 25.0_f64.sqrt();
-    for channel_fwhm_us in [None, Some(0.35)] {
-        let model = IkedaCarpenter::new(
-            IkedaCarpenterParams {
-                burst_sigma_us: Some(0.5),
-                channel_fwhm_us,
-                ..IkedaCarpenterParams::constant(2.0, 0.1, 0.0)
-            },
-            25.0,
-            &SynthesisGrid::new(1.0, 100.0),
-        )
-        .expect("the synthesized kernel still accepts a burst");
-        for err in [
-            model
-                .detector_bin_probabilities(25.0, &[nominal, nominal + 1.0], 0.0)
-                .expect_err("detector bins must refuse a burst")
-                .to_string(),
-            model
-                .params()
-                .delays_us(25.0)
-                .expect_err("delays must refuse a burst")
-                .to_string(),
-        ] {
-            assert!(err.contains("Gaussian burst"), "got: {err}");
-        }
-    }
 }
 
 #[test]
@@ -571,90 +731,6 @@ fn storage_with_channel_fold_preserves_missing_tail_mass() {
 }
 
 #[test]
-fn singular_inverse_lambda_laws_are_rejected() {
-    let grid = SynthesisGrid::new(5.0, 50.0);
-    // Construction: an all-zero (undefined at every energy) rate law must be
-    // rejected loudly, not floored into a plausible ~1e9 µs⁻¹ rate.
-    for (name, params) in [
-        (
-            "alpha",
-            IkedaCarpenterParams {
-                alpha: EnergyLaw::InverseLambda { a0: 0.0, a1: 0.0 },
-                beta: EnergyLaw::Const(0.1),
-                r: EnergyLaw::Const(0.0),
-                burst_sigma_us: None,
-                channel_fwhm_us: None,
-                detector_tail: None,
-            },
-        ),
-        (
-            "beta",
-            IkedaCarpenterParams {
-                alpha: EnergyLaw::Const(2.0),
-                beta: EnergyLaw::InverseLambda { a0: 0.0, a1: 0.0 },
-                r: EnergyLaw::Const(0.5),
-                burst_sigma_us: None,
-                channel_fwhm_us: None,
-                detector_tail: None,
-            },
-        ),
-        (
-            "tiny-negative beta",
-            IkedaCarpenterParams {
-                alpha: EnergyLaw::Const(2.0),
-                beta: EnergyLaw::InverseLambda {
-                    a0: -5.0e-10,
-                    a1: 0.0,
-                },
-                r: EnergyLaw::Const(0.5),
-                burst_sigma_us: None,
-                channel_fwhm_us: None,
-                detector_tail: None,
-            },
-        ),
-    ] {
-        let err = IkedaCarpenter::new(params, 25.0, &grid)
-            .expect_err("singular law must not construct")
-            .to_string();
-        assert!(
-            err.contains("singular"),
-            "{name}: error must name the singularity, got: {err}"
-        );
-    }
-
-    // Probe-time: a law that is regular over the whole synthesis range but
-    // whose denominator crosses zero at a probe energy outside it must fail
-    // at that probe, not evaluate through the floor. λ(4 eV) is recovered
-    // through the public eval so the crossing is placed exactly.
-    let lambda_at_4 = 1.0 / EnergyLaw::InverseLambda { a0: 0.0, a1: 1.0 }.eval(4.0);
-    let crossing = EnergyLaw::InverseLambda {
-        a0: 1.0,
-        a1: -1.0 / lambda_at_4,
-    };
-    let model = IkedaCarpenter::new(
-        IkedaCarpenterParams {
-            alpha: EnergyLaw::Const(2.0),
-            beta: crossing,
-            r: EnergyLaw::Const(0.2),
-            burst_sigma_us: None,
-            channel_fwhm_us: None,
-            detector_tail: None,
-        },
-        25.0,
-        &grid,
-    )
-    .expect("regular over the synthesis range");
-    let err = model
-        .kernel_at(4.0)
-        .expect_err("singular probe energy must be rejected")
-        .to_string();
-    assert!(
-        err.contains("singular"),
-        "probe error must name the singularity, got: {err}"
-    );
-}
-
-#[test]
 fn folded_bins_match_the_triangle_fold_integral() {
     let (alpha, fwhm) = (1.0_f64, 10.0_f64);
     let flight_path_m = 25.0_f64;
@@ -730,62 +806,6 @@ fn storage_cdf_matches_arbitrary_precision_convolution_reference() {
             "ic_cdf({alpha}, {beta}, {r}, {tau}) = {cdf:.16e} vs external reference {reference:.16e}"
         );
     }
-}
-
-#[test]
-fn non_finite_rate_parameters_return_visible_nan() {
-    // Domain contract: garbage in stays visible. A NaN rate must not be
-    // floored into a plausible CDF or pulse value.
-    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        assert!(ic_cdf(bad, 0.5, 0.3, 2.0).is_nan());
-        assert!(ic_cdf(2.0, bad, 0.3, 2.0).is_nan());
-        assert!(ic_cdf(2.0, 0.5, bad, 2.0).is_nan());
-        assert!(ic_pulse(bad, 0.5, 0.3, 2.0).is_nan());
-        assert!(ic_pulse(2.0, bad, 0.3, 2.0).is_nan());
-        assert!(ic_pulse(2.0, 0.5, bad, 2.0).is_nan());
-    }
-    // Finite non-positive rates keep the documented floor semantics.
-    assert!(ic_cdf(-1.0, 0.5, 0.0, 2.0).is_finite());
-}
-
-#[test]
-fn singular_exp_milli_ev_r_law_is_rejected() {
-    // κ = 0 (undefined) and tiny-negative κ (divergent law) must not be
-    // silently mapped to R = 0 by eval's floor.
-    for kappa in [0.0, -5.0e-10] {
-        let err = IkedaCarpenter::new(
-            IkedaCarpenterParams {
-                alpha: EnergyLaw::Const(2.0),
-                beta: EnergyLaw::Const(0.5),
-                r: EnergyLaw::ExpMilliEv { kappa },
-                burst_sigma_us: None,
-                channel_fwhm_us: None,
-                detector_tail: None,
-            },
-            25.0,
-            &SynthesisGrid::new(1.0, 100.0),
-        )
-        .expect_err("singular R law must not construct")
-        .to_string();
-        assert!(
-            err.contains("singular"),
-            "κ = {kappa}: error must name the singularity, got: {err}"
-        );
-    }
-    // A small POSITIVE κ is the legitimate κ → 0⁺ limit (R → 0) and stays valid.
-    IkedaCarpenter::new(
-        IkedaCarpenterParams {
-            alpha: EnergyLaw::Const(2.0),
-            beta: EnergyLaw::Const(0.5),
-            r: EnergyLaw::ExpMilliEv { kappa: 5.0e-10 },
-            burst_sigma_us: None,
-            channel_fwhm_us: None,
-            detector_tail: None,
-        },
-        25.0,
-        &SynthesisGrid::new(1.0, 100.0),
-    )
-    .expect("positive tiny κ is the valid R → 0 limit");
 }
 
 #[test]
@@ -960,21 +980,6 @@ fn pulse_slopes_are_the_derivatives_of_the_bin_probabilities() {
             unfolded[3][0],
             narrow[3][0]
         );
-    }
-}
-
-#[test]
-fn invalid_triangles_and_vanishing_rates_are_refused_in_detector_time() {
-    let edges = [360.0, 361.0, 362.0];
-    for fwhm_us in [-0.35, f64::NAN, f64::INFINITY] {
-        let pulse = constant_pulse(1.7, 0.25, 0.3, fwhm_us);
-        assert!(pulse.bin_probabilities_at(25.0, 359.0, &edges).is_err());
-        assert!(DetectorPulse::new(pulse, (1.0, 100.0), 64).is_err());
-    }
-    for (alpha, beta) in [(5e-10, 0.25), (1.7, 5e-10)] {
-        let pulse = constant_pulse(alpha, beta, 0.3, 0.0);
-        assert!(pulse.bin_pulse_slopes_at(25.0, 359.0, &edges).is_err());
-        assert!(DetectorPulse::new(pulse, (1.0, 100.0), 64).is_err());
     }
 }
 

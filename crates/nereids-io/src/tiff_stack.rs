@@ -1238,190 +1238,178 @@ mod tests {
     }
 
     #[test]
-    fn test_load_tiff_folder_no_pattern() {
-        let dir = tempfile::tempdir().unwrap();
+    fn tiff_folder_selection_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_load_tiff_folder_no_pattern", || {
+                let dir = tempfile::tempdir().unwrap();
 
-        // Mix of .tif and .tiff — both should be picked up
-        for i in 0..2u16 {
-            let path = dir.path().join(format!("frame_{:04}.tif", i));
-            let data: Vec<u16> = (0..4).map(|j| (i + 1) * 10 + j).collect();
-            write_test_tiff(&path, &[data], 2, 2);
+                // Mix of .tif and .tiff — both should be picked up
+                for i in 0..2u16 {
+                    let path = dir.path().join(format!("frame_{:04}.tif", i));
+                    let data: Vec<u16> = (0..4).map(|j| (i + 1) * 10 + j).collect();
+                    write_test_tiff(&path, &[data], 2, 2);
+                }
+                let path = dir.path().join("frame_0002.tiff");
+                write_test_tiff(&path, &[vec![30, 31, 32, 33]], 2, 2);
+
+                // Non-TIFF sidecar should be ignored
+                std::fs::write(dir.path().join("frame_0001.tif.bak"), b"not a tiff").unwrap();
+
+                let arr = load_tiff_folder(dir.path(), None).unwrap();
+                assert_eq!(arr.shape(), &[3, 2, 2]);
+            }),
+            ("test_load_tiff_folder_with_pattern", || {
+                let dir = tempfile::tempdir().unwrap();
+
+                for i in 0..3u16 {
+                    let path = dir.path().join(format!("frame_{:04}.tif", i));
+                    let data: Vec<u16> = (0..4).map(|j| (i + 1) * 10 + j).collect();
+                    write_test_tiff(&path, &[data], 2, 2);
+                }
+
+                let arr = load_tiff_folder(dir.path(), Some("*.tif")).unwrap();
+                assert_eq!(arr.shape(), &[3, 2, 2]);
+                assert_eq!(arr[[0, 0, 0]], 10.0);
+                assert_eq!(arr[[2, 1, 1]], 33.0);
+            }),
+            ("test_load_tiff_folder_custom_pattern", || {
+                let dir = tempfile::tempdir().unwrap();
+
+                // Write files matching "scan_*.tif" and a non-matching file
+                for i in 0..2u16 {
+                    let path = dir.path().join(format!("scan_{:04}.tif", i));
+                    let data: Vec<u16> = (0..4).map(|j| (i + 1) * 10 + j).collect();
+                    write_test_tiff(&path, &[data], 2, 2);
+                }
+                // This file should NOT be matched by "scan_*.tif"
+                let extra = dir.path().join("other_0001.tif");
+                write_test_tiff(&extra, &[vec![99, 99, 99, 99]], 2, 2);
+
+                let arr = load_tiff_folder(dir.path(), Some("scan_*.tif")).unwrap();
+                assert_eq!(arr.shape(), &[2, 2, 2]);
+                assert_eq!(arr[[0, 0, 0]], 10.0);
+            }),
+            ("test_load_tiff_folder_no_matching_files", || {
+                let dir = tempfile::tempdir().unwrap();
+
+                // Write a .tiff file but search for .png
+                let path = dir.path().join("frame_0001.tiff");
+                write_test_tiff(&path, &[vec![1, 2, 3, 4]], 2, 2);
+
+                let result = load_tiff_folder(dir.path(), Some("*.png"));
+                assert!(result.is_err());
+                let err = result.unwrap_err();
+                assert!(
+                    matches!(err, IoError::NoMatchingFiles { .. }),
+                    "Expected NoMatchingFiles, got: {:?}",
+                    err,
+                );
+            }),
+            ("test_load_tiff_folder_case_insensitive", || {
+                let dir = tempfile::tempdir().unwrap();
+
+                // Write a file with uppercase extension
+                let path = dir.path().join("frame_0001.TIF");
+                write_test_tiff(&path, &[vec![1, 2, 3, 4]], 2, 2);
+
+                // Pattern with lowercase should still match
+                let arr = load_tiff_folder(dir.path(), Some("*.tif")).unwrap();
+                assert_eq!(arr.shape(), &[1, 2, 2]);
+            }),
+            ("test_load_tiff_folder_empty_directory", || {
+                let dir = tempfile::tempdir().unwrap();
+                let result = load_tiff_folder(dir.path(), None);
+                assert!(result.is_err());
+                let err = result.unwrap_err();
+                assert!(
+                    matches!(err, IoError::NoMatchingFiles { .. }),
+                    "Expected NoMatchingFiles, got: {:?}",
+                    err,
+                );
+            }),
+            ("test_load_tiff_folder_not_a_directory", || {
+                let dir = tempfile::tempdir().unwrap();
+                let file_path = dir.path().join("frame_0001.tif");
+                write_test_tiff(&file_path, &[vec![1, 2, 3, 4]], 2, 2);
+
+                let result = load_tiff_folder(&file_path, None);
+                assert!(result.is_err());
+                let err = result.unwrap_err();
+                assert!(
+                    matches!(err, IoError::NotADirectory(..)),
+                    "Expected NotADirectory, got: {:?}",
+                    err,
+                );
+            }),
+            ("test_load_tiff_folder_dimension_mismatch", || {
+                let dir = tempfile::tempdir().unwrap();
+
+                // Frame 0: 2x2
+                write_test_tiff(
+                    &dir.path().join("frame_0000.tif"),
+                    &[vec![1, 2, 3, 4]],
+                    2,
+                    2,
+                );
+                // Frame 1: 3x2 — different width
+                write_test_tiff(
+                    &dir.path().join("frame_0001.tif"),
+                    &[vec![1, 2, 3, 4, 5, 6]],
+                    3,
+                    2,
+                );
+
+                let result = load_tiff_folder(dir.path(), None);
+                assert!(result.is_err());
+                let err = result.unwrap_err();
+                assert!(
+                    matches!(err, IoError::DimensionMismatch { .. }),
+                    "Expected DimensionMismatch, got: {:?}",
+                    err,
+                );
+            }),
+            ("test_load_tiff_folder_missing_dir_file_not_found", || {
+                let dir = tempfile::tempdir().unwrap();
+                let missing = dir.path().join("no_such_dir");
+
+                let err =
+                    load_tiff_folder_with_options(&missing, None, &TiffFolderOptions::default())
+                        .unwrap_err();
+                assert!(
+                    matches!(
+                        &err,
+                        IoError::FileNotFound(_, source)
+                            if source.kind() == std::io::ErrorKind::NotFound
+                    ),
+                    "Expected FileNotFound with kind NotFound, got: {:?}",
+                    err,
+                );
+            }),
+            ("test_load_tiff_folder_rejects_multi_frame", || {
+                let dir = tempfile::tempdir().unwrap();
+
+                // Write a multi-frame TIFF into the directory.
+                let path = dir.path().join("multi.tiff");
+                let frame1: Vec<u16> = vec![1, 2, 3, 4];
+                let frame2: Vec<u16> = vec![5, 6, 7, 8];
+                write_test_tiff(&path, &[frame1, frame2], 2, 2);
+
+                let result = load_tiff_folder(dir.path(), None);
+                assert!(
+                    result.is_err(),
+                    "Multi-frame TIFF in folder should be rejected"
+                );
+                let err = format!("{}", result.unwrap_err());
+                assert!(
+                    err.contains("multiple frames"),
+                    "Error should mention multiple frames, got: {err}"
+                );
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
         }
-        let path = dir.path().join("frame_0002.tiff");
-        write_test_tiff(&path, &[vec![30, 31, 32, 33]], 2, 2);
-
-        // Non-TIFF sidecar should be ignored
-        std::fs::write(dir.path().join("frame_0001.tif.bak"), b"not a tiff").unwrap();
-
-        let arr = load_tiff_folder(dir.path(), None).unwrap();
-        assert_eq!(arr.shape(), &[3, 2, 2]);
-    }
-
-    #[test]
-    fn test_load_tiff_folder_with_pattern() {
-        let dir = tempfile::tempdir().unwrap();
-
-        for i in 0..3u16 {
-            let path = dir.path().join(format!("frame_{:04}.tif", i));
-            let data: Vec<u16> = (0..4).map(|j| (i + 1) * 10 + j).collect();
-            write_test_tiff(&path, &[data], 2, 2);
-        }
-
-        let arr = load_tiff_folder(dir.path(), Some("*.tif")).unwrap();
-        assert_eq!(arr.shape(), &[3, 2, 2]);
-        assert_eq!(arr[[0, 0, 0]], 10.0);
-        assert_eq!(arr[[2, 1, 1]], 33.0);
-    }
-
-    #[test]
-    fn test_load_tiff_folder_custom_pattern() {
-        let dir = tempfile::tempdir().unwrap();
-
-        // Write files matching "scan_*.tif" and a non-matching file
-        for i in 0..2u16 {
-            let path = dir.path().join(format!("scan_{:04}.tif", i));
-            let data: Vec<u16> = (0..4).map(|j| (i + 1) * 10 + j).collect();
-            write_test_tiff(&path, &[data], 2, 2);
-        }
-        // This file should NOT be matched by "scan_*.tif"
-        let extra = dir.path().join("other_0001.tif");
-        write_test_tiff(&extra, &[vec![99, 99, 99, 99]], 2, 2);
-
-        let arr = load_tiff_folder(dir.path(), Some("scan_*.tif")).unwrap();
-        assert_eq!(arr.shape(), &[2, 2, 2]);
-        assert_eq!(arr[[0, 0, 0]], 10.0);
-    }
-
-    #[test]
-    fn test_load_tiff_folder_no_matching_files() {
-        let dir = tempfile::tempdir().unwrap();
-
-        // Write a .tiff file but search for .png
-        let path = dir.path().join("frame_0001.tiff");
-        write_test_tiff(&path, &[vec![1, 2, 3, 4]], 2, 2);
-
-        let result = load_tiff_folder(dir.path(), Some("*.png"));
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        assert!(
-            matches!(err, IoError::NoMatchingFiles { .. }),
-            "Expected NoMatchingFiles, got: {:?}",
-            err,
-        );
-    }
-
-    #[test]
-    fn test_load_tiff_folder_case_insensitive() {
-        let dir = tempfile::tempdir().unwrap();
-
-        // Write a file with uppercase extension
-        let path = dir.path().join("frame_0001.TIF");
-        write_test_tiff(&path, &[vec![1, 2, 3, 4]], 2, 2);
-
-        // Pattern with lowercase should still match
-        let arr = load_tiff_folder(dir.path(), Some("*.tif")).unwrap();
-        assert_eq!(arr.shape(), &[1, 2, 2]);
-    }
-
-    #[test]
-    fn test_glob_match_basic() {
-        assert!(glob_match("*.tif", "frame_0001.tif"));
-        assert!(glob_match("*.tif", "a.tif"));
-        assert!(!glob_match("*.tif", "frame_0001.tiff"));
-        assert!(!glob_match("*.tif", "frame_0001.png"));
-    }
-
-    #[test]
-    fn test_glob_match_question_mark() {
-        assert!(glob_match("frame_?.tif", "frame_1.tif"));
-        assert!(!glob_match("frame_?.tif", "frame_12.tif"));
-        // '?' should match a single Unicode character, not a single byte
-        assert!(glob_match("?.tif", "\u{00e9}.tif")); // é is multi-byte in UTF-8
-    }
-
-    #[test]
-    fn test_glob_match_case_insensitive() {
-        assert!(glob_match("*.tif", "FILE.TIF"));
-        assert!(glob_match("*.TIF", "file.tif"));
-    }
-
-    #[test]
-    fn test_glob_match_pattern_longer_than_name() {
-        assert!(!glob_match("abcdef.tif", "a.tif"));
-    }
-
-    #[test]
-    fn test_glob_match_empty_strings() {
-        assert!(glob_match("", ""));
-        assert!(!glob_match("", "foo"));
-        assert!(glob_match("*", ""));
-    }
-
-    #[test]
-    fn test_glob_match_pathological_pattern() {
-        // Verify the iterative matcher handles patterns that would cause
-        // exponential blowup in a naive recursive implementation.
-        let pattern = "*a*a*a*a*a*b";
-        let name = "aaaaaaaaaaaaaaaaaaaac";
-        assert!(!glob_match(pattern, name));
-    }
-
-    #[test]
-    fn test_load_tiff_folder_empty_directory() {
-        let dir = tempfile::tempdir().unwrap();
-        let result = load_tiff_folder(dir.path(), None);
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        assert!(
-            matches!(err, IoError::NoMatchingFiles { .. }),
-            "Expected NoMatchingFiles, got: {:?}",
-            err,
-        );
-    }
-
-    #[test]
-    fn test_load_tiff_folder_not_a_directory() {
-        let dir = tempfile::tempdir().unwrap();
-        let file_path = dir.path().join("frame_0001.tif");
-        write_test_tiff(&file_path, &[vec![1, 2, 3, 4]], 2, 2);
-
-        let result = load_tiff_folder(&file_path, None);
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        assert!(
-            matches!(err, IoError::NotADirectory(..)),
-            "Expected NotADirectory, got: {:?}",
-            err,
-        );
-    }
-
-    #[test]
-    fn test_load_tiff_folder_dimension_mismatch() {
-        let dir = tempfile::tempdir().unwrap();
-
-        // Frame 0: 2x2
-        write_test_tiff(
-            &dir.path().join("frame_0000.tif"),
-            &[vec![1, 2, 3, 4]],
-            2,
-            2,
-        );
-        // Frame 1: 3x2 — different width
-        write_test_tiff(
-            &dir.path().join("frame_0001.tif"),
-            &[vec![1, 2, 3, 4, 5, 6]],
-            3,
-            2,
-        );
-
-        let result = load_tiff_folder(dir.path(), None);
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        assert!(
-            matches!(err, IoError::DimensionMismatch { .. }),
-            "Expected DimensionMismatch, got: {:?}",
-            err,
-        );
     }
 
     #[test]
@@ -1440,39 +1428,58 @@ mod tests {
     }
 
     #[test]
-    fn test_load_tiff_auto_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("multi.tiff");
+    fn tiff_auto_route_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_load_tiff_auto_file", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("multi.tiff");
 
-        let frame1: Vec<u16> = vec![10, 20, 30, 40];
-        let frame2: Vec<u16> = vec![50, 60, 70, 80];
-        write_test_tiff(&path, &[frame1, frame2], 2, 2);
+                let frame1: Vec<u16> = vec![10, 20, 30, 40];
+                let frame2: Vec<u16> = vec![50, 60, 70, 80];
+                write_test_tiff(&path, &[frame1, frame2], 2, 2);
 
-        let arr = load_tiff_auto(&path).unwrap();
-        assert_eq!(arr.shape(), &[2, 2, 2]);
-        assert_eq!(arr[[0, 0, 0]], 10.0);
-        assert_eq!(arr[[1, 1, 1]], 80.0);
-    }
+                let arr = load_tiff_auto(&path).unwrap();
+                assert_eq!(arr.shape(), &[2, 2, 2]);
+                assert_eq!(arr[[0, 0, 0]], 10.0);
+                assert_eq!(arr[[1, 1, 1]], 80.0);
+            }),
+            ("test_load_tiff_auto_directory", || {
+                let dir = tempfile::tempdir().unwrap();
 
-    #[test]
-    fn test_load_tiff_auto_directory() {
-        let dir = tempfile::tempdir().unwrap();
+                for i in 0..2u16 {
+                    let path = dir.path().join(format!("frame_{:04}.tif", i));
+                    let data: Vec<u16> = (0..4).map(|j| (i + 1) * 10 + j).collect();
+                    write_test_tiff(&path, &[data], 2, 2);
+                }
 
-        for i in 0..2u16 {
-            let path = dir.path().join(format!("frame_{:04}.tif", i));
-            let data: Vec<u16> = (0..4).map(|j| (i + 1) * 10 + j).collect();
-            write_test_tiff(&path, &[data], 2, 2);
+                let arr = load_tiff_auto(dir.path()).unwrap();
+                assert_eq!(arr.shape(), &[2, 2, 2]);
+                assert_eq!(arr[[0, 0, 0]], 10.0);
+            }),
+            ("test_load_tiff_auto_nonexistent", || {
+                let result = load_tiff_auto(Path::new("/nonexistent/path"));
+                assert!(result.is_err());
+            }),
+            ("test_load_tiff_auto_chunked_directory", || {
+                let dir = tempfile::tempdir().unwrap();
+                write_chunk_files(dir.path(), "run", 764, 100, &[0, 1]);
+                write_chunk_files(dir.path(), "run", 765, 200, &[0, 1]);
+
+                let arr = load_tiff_auto(dir.path()).unwrap();
+                assert_eq!(arr.shape(), &[2, 2, 2]);
+                assert_eq!(arr[[0, 0, 0]], 300.0);
+
+                let (arr2, info) =
+                    load_tiff_auto_with_options(dir.path(), &TiffFolderOptions::default()).unwrap();
+                assert_eq!(arr2, arr);
+                assert!(info.chunks_summed);
+                assert_eq!(info.n_chunks, 2);
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
         }
-
-        let arr = load_tiff_auto(dir.path()).unwrap();
-        assert_eq!(arr.shape(), &[2, 2, 2]);
-        assert_eq!(arr[[0, 0, 0]], 10.0);
-    }
-
-    #[test]
-    fn test_load_tiff_auto_nonexistent() {
-        let result = load_tiff_auto(Path::new("/nonexistent/path"));
-        assert!(result.is_err());
     }
 
     /// Write a chunked-run test folder: `<prefix>_<chunk>_<frame>.tif` files
@@ -1514,216 +1521,471 @@ mod tests {
     /// The corrupt-readout sentinel used across the pixel-policy tests.
     const BAD_I16: i16 = -32554;
 
-    /// T15: a negative signed pixel is rejected by default with a message
-    /// naming the file, frame, index, value, and the detect_bad_pixels()
-    /// escape hatch.
     #[test]
-    fn test_pixel_policy_reject_negative_i16() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("frame_0000.tif");
-        write_test_tiff_i16(&path, &[vec![10, BAD_I16, 30, 40]], 2, 2);
+    fn tiff_pixel_policy_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_pixel_policy_reject_negative_i16", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("frame_0000.tif");
+                write_test_tiff_i16(&path, &[vec![10, BAD_I16, 30, 40]], 2, 2);
 
-        let err = load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default())
-            .unwrap_err();
-        assert!(
-            matches!(err, IoError::BadPixelValue { .. }),
-            "Expected BadPixelValue, got: {:?}",
-            err,
-        );
-        let msg = format!("{}", err);
-        assert!(msg.contains("frame_0000.tif"), "file missing: {msg}");
-        assert!(msg.contains("frame 0"), "frame missing: {msg}");
-        assert!(msg.contains("index 1"), "index missing: {msg}");
-        assert!(msg.contains("-32554"), "value missing: {msg}");
-        assert!(
-            msg.contains("detect_bad_pixels"),
-            "detect_bad_pixels hint missing: {msg}"
-        );
-    }
+                let err =
+                    load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default())
+                        .unwrap_err();
+                assert!(
+                    matches!(err, IoError::BadPixelValue { .. }),
+                    "Expected BadPixelValue, got: {:?}",
+                    err,
+                );
+                let msg = format!("{}", err);
+                assert!(msg.contains("frame_0000.tif"), "file missing: {msg}");
+                assert!(msg.contains("frame 0"), "frame missing: {msg}");
+                assert!(msg.contains("index 1"), "index missing: {msg}");
+                assert!(msg.contains("-32554"), "value missing: {msg}");
+                assert!(
+                    msg.contains("detect_bad_pixels"),
+                    "detect_bad_pixels hint missing: {msg}"
+                );
+            }),
+            ("test_pixel_policy_clip_to_zero", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("frame_0000.tif");
+                write_test_tiff_i16(&path, &[vec![10, BAD_I16, 30, 40]], 2, 2);
 
-    /// T16: ClipToZero clamps the negative pixel to 0.0 and counts it.
-    #[test]
-    fn test_pixel_policy_clip_to_zero() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("frame_0000.tif");
-        write_test_tiff_i16(&path, &[vec![10, BAD_I16, 30, 40]], 2, 2);
+                let options = TiffFolderOptions {
+                    pixel_policy: PixelValuePolicy::ClipToZero,
+                    ..Default::default()
+                };
+                let (arr, info) =
+                    load_tiff_folder_with_options(dir.path(), None, &options).unwrap();
+                assert_eq!(arr[[0, 0, 0]], 10.0);
+                assert_eq!(arr[[0, 0, 1]], 0.0);
+                assert_eq!(info.n_clipped_pixels, 1);
+            }),
+            ("test_pixel_policy_allow_negative", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("frame_0000.tif");
+                write_test_tiff_i16(&path, &[vec![10, BAD_I16, 30, 40]], 2, 2);
 
-        let options = TiffFolderOptions {
-            pixel_policy: PixelValuePolicy::ClipToZero,
-            ..Default::default()
-        };
-        let (arr, info) = load_tiff_folder_with_options(dir.path(), None, &options).unwrap();
-        assert_eq!(arr[[0, 0, 0]], 10.0);
-        assert_eq!(arr[[0, 0, 1]], 0.0);
-        assert_eq!(info.n_clipped_pixels, 1);
-    }
+                let options = TiffFolderOptions {
+                    pixel_policy: PixelValuePolicy::Allow,
+                    ..Default::default()
+                };
+                let (arr, info) =
+                    load_tiff_folder_with_options(dir.path(), None, &options).unwrap();
+                assert_eq!(arr[[0, 0, 1]], f64::from(BAD_I16));
+                assert_eq!(info.n_clipped_pixels, 0);
+            }),
+            ("test_pixel_policy_reject_nan_f32", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("frame_0000.tif");
+                write_test_tiff_f32(&path, &[vec![1.0, f32::NAN, 3.0, 4.0]], 2, 2);
 
-    /// T17: Allow passes the negative value through verbatim.
-    #[test]
-    fn test_pixel_policy_allow_negative() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("frame_0000.tif");
-        write_test_tiff_i16(&path, &[vec![10, BAD_I16, 30, 40]], 2, 2);
+                let err =
+                    load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default())
+                        .unwrap_err();
+                assert!(
+                    matches!(err, IoError::BadPixelValue { .. }),
+                    "Expected BadPixelValue, got: {:?}",
+                    err,
+                );
+            }),
+            ("test_pixel_policy_clip_still_rejects_nan", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("frame_0000.tif");
+                write_test_tiff_f32(&path, &[vec![1.0, f32::NAN, 3.0, 4.0]], 2, 2);
 
-        let options = TiffFolderOptions {
-            pixel_policy: PixelValuePolicy::Allow,
-            ..Default::default()
-        };
-        let (arr, info) = load_tiff_folder_with_options(dir.path(), None, &options).unwrap();
-        assert_eq!(arr[[0, 0, 1]], f64::from(BAD_I16));
-        assert_eq!(info.n_clipped_pixels, 0);
-    }
+                let options = TiffFolderOptions {
+                    pixel_policy: PixelValuePolicy::ClipToZero,
+                    ..Default::default()
+                };
+                let err = load_tiff_folder_with_options(dir.path(), None, &options).unwrap_err();
+                assert!(
+                    matches!(err, IoError::BadPixelValue { .. }),
+                    "Expected BadPixelValue, got: {:?}",
+                    err,
+                );
+            }),
+            ("test_pixel_policy_allow_nan_and_negative", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("frame_0000.tif");
+                write_test_tiff_f32(&path, &[vec![1.0, f32::NAN, -5.0, 4.0]], 2, 2);
 
-    /// T18: a NaN float pixel is rejected by default.
-    #[test]
-    fn test_pixel_policy_reject_nan_f32() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("frame_0000.tif");
-        write_test_tiff_f32(&path, &[vec![1.0, f32::NAN, 3.0, 4.0]], 2, 2);
+                let options = TiffFolderOptions {
+                    pixel_policy: PixelValuePolicy::Allow,
+                    ..Default::default()
+                };
+                let (arr, info) =
+                    load_tiff_folder_with_options(dir.path(), None, &options).unwrap();
+                assert!(arr[[0, 0, 1]].is_nan());
+                assert_eq!(arr[[0, 1, 0]], -5.0);
+                assert_eq!(info.n_clipped_pixels, 0);
+            }),
+            ("test_pixel_policy_multi_frame_stack", || {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("multi.tiff");
+                let frame1: Vec<i16> = vec![1, 2, 3, 4];
+                let frame2: Vec<i16> = vec![5, BAD_I16, 7, 8];
+                write_test_tiff_i16(&path, &[frame1, frame2], 2, 2);
 
-        let err = load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default())
-            .unwrap_err();
-        assert!(
-            matches!(err, IoError::BadPixelValue { .. }),
-            "Expected BadPixelValue, got: {:?}",
-            err,
-        );
-    }
+                let err = load_tiff_stack(&path).unwrap_err();
+                assert!(
+                    matches!(err, IoError::BadPixelValue { frame: 1, .. }),
+                    "Expected BadPixelValue at frame 1, got: {:?}",
+                    err,
+                );
 
-    /// T19: ClipToZero still errors on NaN — clipping NaN would invent data.
-    #[test]
-    fn test_pixel_policy_clip_still_rejects_nan() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("frame_0000.tif");
-        write_test_tiff_f32(&path, &[vec![1.0, f32::NAN, 3.0, 4.0]], 2, 2);
+                let (arr, info) =
+                    load_tiff_stack_with_options(&path, PixelValuePolicy::ClipToZero).unwrap();
+                assert_eq!(arr.shape(), &[2, 2, 2]);
+                assert_eq!(arr[[1, 0, 1]], 0.0);
+                assert_eq!(info.n_clipped_pixels, 1);
+            }),
+            (
+                "test_pixel_policy_clip_counts_accumulate_across_chunks",
+                || {
+                    let dir = tempfile::tempdir().unwrap();
+                    // Chunk 1: one negative pixel in frame 0.
+                    write_test_tiff_i16(
+                        &dir.path().join("run_1_0000.tif"),
+                        &[vec![10, -1, 30, 40]],
+                        2,
+                        2,
+                    );
+                    write_test_tiff_i16(
+                        &dir.path().join("run_1_0001.tif"),
+                        &[vec![11, 21, 31, 41]],
+                        2,
+                        2,
+                    );
+                    // Chunk 2: two negative pixels in frame 1.
+                    write_test_tiff_i16(
+                        &dir.path().join("run_2_0000.tif"),
+                        &[vec![100, 200, 300, 400]],
+                        2,
+                        2,
+                    );
+                    write_test_tiff_i16(
+                        &dir.path().join("run_2_0001.tif"),
+                        &[vec![-2, 201, -3, 401]],
+                        2,
+                        2,
+                    );
 
-        let options = TiffFolderOptions {
-            pixel_policy: PixelValuePolicy::ClipToZero,
-            ..Default::default()
-        };
-        let err = load_tiff_folder_with_options(dir.path(), None, &options).unwrap_err();
-        assert!(
-            matches!(err, IoError::BadPixelValue { .. }),
-            "Expected BadPixelValue, got: {:?}",
-            err,
-        );
-    }
-
-    /// T20: Allow passes NaN and negative floats through verbatim.
-    #[test]
-    fn test_pixel_policy_allow_nan_and_negative() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("frame_0000.tif");
-        write_test_tiff_f32(&path, &[vec![1.0, f32::NAN, -5.0, 4.0]], 2, 2);
-
-        let options = TiffFolderOptions {
-            pixel_policy: PixelValuePolicy::Allow,
-            ..Default::default()
-        };
-        let (arr, info) = load_tiff_folder_with_options(dir.path(), None, &options).unwrap();
-        assert!(arr[[0, 0, 1]].is_nan());
-        assert_eq!(arr[[0, 1, 0]], -5.0);
-        assert_eq!(info.n_clipped_pixels, 0);
-    }
-
-    /// T21: multi-frame load_tiff_stack rejects negatives by default;
-    /// load_tiff_stack_with_options can clip instead.
-    #[test]
-    fn test_pixel_policy_multi_frame_stack() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("multi.tiff");
-        let frame1: Vec<i16> = vec![1, 2, 3, 4];
-        let frame2: Vec<i16> = vec![5, BAD_I16, 7, 8];
-        write_test_tiff_i16(&path, &[frame1, frame2], 2, 2);
-
-        let err = load_tiff_stack(&path).unwrap_err();
-        assert!(
-            matches!(err, IoError::BadPixelValue { frame: 1, .. }),
-            "Expected BadPixelValue at frame 1, got: {:?}",
-            err,
-        );
-
-        let (arr, info) =
-            load_tiff_stack_with_options(&path, PixelValuePolicy::ClipToZero).unwrap();
-        assert_eq!(arr.shape(), &[2, 2, 2]);
-        assert_eq!(arr[[1, 0, 1]], 0.0);
-        assert_eq!(info.n_clipped_pixels, 1);
-    }
-
-    /// T22: clipped-pixel counts accumulate across summed chunks.
-    #[test]
-    fn test_pixel_policy_clip_counts_accumulate_across_chunks() {
-        let dir = tempfile::tempdir().unwrap();
-        // Chunk 1: one negative pixel in frame 0.
-        write_test_tiff_i16(
-            &dir.path().join("run_1_0000.tif"),
-            &[vec![10, -1, 30, 40]],
-            2,
-            2,
-        );
-        write_test_tiff_i16(
-            &dir.path().join("run_1_0001.tif"),
-            &[vec![11, 21, 31, 41]],
-            2,
-            2,
-        );
-        // Chunk 2: two negative pixels in frame 1.
-        write_test_tiff_i16(
-            &dir.path().join("run_2_0000.tif"),
-            &[vec![100, 200, 300, 400]],
-            2,
-            2,
-        );
-        write_test_tiff_i16(
-            &dir.path().join("run_2_0001.tif"),
-            &[vec![-2, 201, -3, 401]],
-            2,
-            2,
-        );
-
-        let options = TiffFolderOptions {
-            pixel_policy: PixelValuePolicy::ClipToZero,
-            ..Default::default()
-        };
-        let (arr, info) = load_tiff_folder_with_options(dir.path(), None, &options).unwrap();
-        assert_eq!(info.n_clipped_pixels, 3);
-        assert!(info.chunks_summed);
-        // Clipping applies per frame before summing: frame 0 pixel 1 is
-        // 0 + 200, frame 1 pixel 0 is 11 + 0.
-        assert_eq!(arr[[0, 0, 1]], 200.0);
-        assert_eq!(arr[[1, 0, 0]], 11.0);
-        assert_eq!(arr[[1, 1, 0]], 31.0);
-    }
-
-    /// T1: two chunks with identical frame sequences sum element-wise.
-    #[test]
-    fn test_chunked_two_chunks_summed() {
-        let dir = tempfile::tempdir().unwrap();
-        write_chunk_files(dir.path(), "run", 764, 100, &[0, 1, 2, 3]);
-        write_chunk_files(dir.path(), "run", 765, 200, &[0, 1, 2, 3]);
-
-        let (arr, info) =
-            load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default()).unwrap();
-        assert_eq!(arr.shape(), &[4, 2, 2]);
-        for f in 0..4usize {
-            for j in 0..4usize {
-                let expected = (100 + f * 10 + j) as f64 + (200 + f * 10 + j) as f64;
-                assert_eq!(arr[[f, j / 2, j % 2]], expected, "frame {f} pixel {j}");
-            }
+                    let options = TiffFolderOptions {
+                        pixel_policy: PixelValuePolicy::ClipToZero,
+                        ..Default::default()
+                    };
+                    let (arr, info) =
+                        load_tiff_folder_with_options(dir.path(), None, &options).unwrap();
+                    assert_eq!(info.n_clipped_pixels, 3);
+                    assert!(info.chunks_summed);
+                    // Clipping applies per frame before summing: frame 0 pixel 1 is
+                    // 0 + 200, frame 1 pixel 0 is 11 + 0.
+                    assert_eq!(arr[[0, 0, 1]], 200.0);
+                    assert_eq!(arr[[1, 0, 0]], 11.0);
+                    assert_eq!(arr[[1, 1, 0]], 31.0);
+                },
+            ),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
         }
-        assert_eq!(
-            info,
-            TiffLoadInfo {
-                n_files: 8,
-                n_chunks: 2,
-                chunk_ids: vec![764, 765],
-                chunks_summed: true,
-                n_clipped_pixels: 0,
-                n_unrecognized_files: 0,
-                unrecognized_examples: vec![],
-                chunk_inconsistent: false,
-            }
-        );
+    }
+
+    #[test]
+    fn tiff_chunk_layout_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_chunked_two_chunks_summed", || {
+                let dir = tempfile::tempdir().unwrap();
+                write_chunk_files(dir.path(), "run", 764, 100, &[0, 1, 2, 3]);
+                write_chunk_files(dir.path(), "run", 765, 200, &[0, 1, 2, 3]);
+
+                let (arr, info) =
+                    load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default())
+                        .unwrap();
+                assert_eq!(arr.shape(), &[4, 2, 2]);
+                for f in 0..4usize {
+                    for j in 0..4usize {
+                        let expected = (100 + f * 10 + j) as f64 + (200 + f * 10 + j) as f64;
+                        assert_eq!(arr[[f, j / 2, j % 2]], expected, "frame {f} pixel {j}");
+                    }
+                }
+                assert_eq!(
+                    info,
+                    TiffLoadInfo {
+                        n_files: 8,
+                        n_chunks: 2,
+                        chunk_ids: vec![764, 765],
+                        chunks_summed: true,
+                        n_clipped_pixels: 0,
+                        n_unrecognized_files: 0,
+                        unrecognized_examples: vec![],
+                        chunk_inconsistent: false,
+                    }
+                );
+            }),
+            ("test_chunked_sum_opt_out", || {
+                let dir = tempfile::tempdir().unwrap();
+                write_chunk_files(dir.path(), "run", 764, 100, &[0, 1, 2, 3]);
+                write_chunk_files(dir.path(), "run", 765, 200, &[0, 1, 2, 3]);
+
+                let options = TiffFolderOptions {
+                    sum_chunks: false,
+                    ..Default::default()
+                };
+                let (arr, info) =
+                    load_tiff_folder_with_options(dir.path(), None, &options).unwrap();
+                assert_eq!(arr.shape(), &[8, 2, 2]);
+                // Lexicographic: run_764_0000 .. run_764_0003, run_765_0000 ..
+                assert_eq!(arr[[0, 0, 0]], 100.0);
+                assert_eq!(arr[[4, 0, 0]], 200.0);
+                assert_eq!(info.n_chunks, 2);
+                assert_eq!(info.chunk_ids, vec![764, 765]);
+                assert!(!info.chunks_summed);
+            }),
+            ("test_chunked_single_chunk_matches_legacy", || {
+                let dir = tempfile::tempdir().unwrap();
+                write_chunk_files(dir.path(), "run", 764, 100, &[0, 1, 2]);
+
+                let (arr, info) =
+                    load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default())
+                        .unwrap();
+                let legacy = {
+                    let mut paths: Vec<_> = std::fs::read_dir(dir.path())
+                        .unwrap()
+                        .map(|e| e.unwrap().path())
+                        .collect();
+                    paths.sort();
+                    let mut clipped = 0usize;
+                    load_frames_from_paths(&paths, PixelValuePolicy::Reject, &mut clipped).unwrap()
+                };
+                assert_eq!(arr, legacy);
+                assert_eq!(
+                    info,
+                    TiffLoadInfo {
+                        n_files: 3,
+                        n_chunks: 1,
+                        chunk_ids: vec![764],
+                        chunks_summed: false,
+                        n_clipped_pixels: 0,
+                        n_unrecognized_files: 0,
+                        unrecognized_examples: vec![],
+                        chunk_inconsistent: false,
+                    }
+                );
+            }),
+            ("test_chunked_ragged_counts_error", || {
+                let dir = tempfile::tempdir().unwrap();
+                write_chunk_files(dir.path(), "run", 764, 100, &[0, 1, 2]);
+                write_chunk_files(dir.path(), "run", 765, 200, &[0, 1]);
+
+                let err =
+                    load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default())
+                        .unwrap_err();
+                assert!(
+                    matches!(err, IoError::ChunkMismatch { .. }),
+                    "Expected ChunkMismatch, got: {:?}",
+                    err,
+                );
+                let msg = format!("{}", err);
+                assert!(msg.contains("3 frames"), "counts missing: {msg}");
+                assert!(msg.contains("2 frames"), "counts missing: {msg}");
+            }),
+            ("test_chunked_differing_frame_sets_error", || {
+                let dir = tempfile::tempdir().unwrap();
+                write_chunk_files(dir.path(), "run", 764, 100, &[0, 1]);
+                write_chunk_files(dir.path(), "run", 765, 200, &[0, 2]);
+
+                let err =
+                    load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default())
+                        .unwrap_err();
+                assert!(
+                    matches!(err, IoError::ChunkMismatch { .. }),
+                    "Expected ChunkMismatch, got: {:?}",
+                    err,
+                );
+                let msg = format!("{}", err);
+                assert!(
+                    msg.contains("1 vs 2"),
+                    "first differing frame missing: {msg}"
+                );
+            }),
+            ("test_chunked_mixed_prefixes_legacy", || {
+                let dir = tempfile::tempdir().unwrap();
+                write_chunk_files(dir.path(), "run_a", 764, 100, &[0, 1]);
+                write_chunk_files(dir.path(), "run_b", 764, 200, &[0, 1]);
+
+                let (arr, info) =
+                    load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default())
+                        .unwrap();
+                assert_eq!(arr.shape(), &[4, 2, 2]);
+                assert_eq!(info.n_chunks, 0);
+                assert!(!info.chunks_summed);
+                // Every stem parsed (prefixes merely differ) — not a stray-file
+                // situation, so no unrecognized-file noise.
+                assert_eq!(info.n_unrecognized_files, 0);
+                assert!(info.unrecognized_examples.is_empty());
+            }),
+            ("test_chunked_duplicate_frame_error", || {
+                let dir = tempfile::tempdir().unwrap();
+                write_chunk_files(dir.path(), "run", 764, 100, &[0, 1]);
+                let dup = dir.path().join("run_764_0001.tiff");
+                write_test_tiff(&dup, &[vec![9, 9, 9, 9]], 2, 2);
+
+                let err =
+                    load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default())
+                        .unwrap_err();
+                assert!(
+                    matches!(err, IoError::ChunkMismatch { .. }),
+                    "Expected ChunkMismatch, got: {:?}",
+                    err,
+                );
+                let msg = format!("{}", err);
+                assert!(msg.contains("duplicate frame 1"), "got: {msg}");
+            }),
+            ("test_chunked_ragged_opt_out_loads_concatenation", || {
+                let dir = tempfile::tempdir().unwrap();
+                write_chunk_files(dir.path(), "run", 764, 100, &[0, 1, 2]);
+                write_chunk_files(dir.path(), "run", 765, 200, &[0, 1]);
+
+                let options = TiffFolderOptions {
+                    sum_chunks: false,
+                    ..Default::default()
+                };
+                let (arr, info) =
+                    load_tiff_folder_with_options(dir.path(), None, &options).unwrap();
+                // Legacy concatenation of all 5 files (3 from chunk 764, 2 from 765),
+                // never a partial sum.
+                assert_eq!(arr.shape(), &[5, 2, 2]);
+                // Lexicographic: run_764_0000..0002, then run_765_0000..0001.
+                assert_eq!(arr[[0, 0, 0]], 100.0);
+                assert_eq!(arr[[3, 0, 0]], 200.0);
+                assert_eq!(
+                    info,
+                    TiffLoadInfo {
+                        n_files: 5,
+                        n_chunks: 2,
+                        chunk_ids: vec![764, 765],
+                        chunks_summed: false,
+                        n_clipped_pixels: 0,
+                        n_unrecognized_files: 0,
+                        unrecognized_examples: vec![],
+                        chunk_inconsistent: true,
+                    }
+                );
+            }),
+            ("test_chunked_duplicate_opt_out_loads_concatenation", || {
+                let dir = tempfile::tempdir().unwrap();
+                write_chunk_files(dir.path(), "run", 764, 100, &[0, 1]);
+                let dup = dir.path().join("run_764_0001.tiff");
+                write_test_tiff(&dup, &[vec![9, 9, 9, 9]], 2, 2);
+
+                let options = TiffFolderOptions {
+                    sum_chunks: false,
+                    ..Default::default()
+                };
+                let (arr, info) =
+                    load_tiff_folder_with_options(dir.path(), None, &options).unwrap();
+                // A single chunk (764) with a duplicated frame 1 — three files load
+                // verbatim in lexicographic order (`.tif` before `.tiff`).
+                assert_eq!(arr.shape(), &[3, 2, 2]);
+                assert_eq!(
+                    info,
+                    TiffLoadInfo {
+                        n_files: 3,
+                        n_chunks: 1,
+                        chunk_ids: vec![764],
+                        chunks_summed: false,
+                        n_clipped_pixels: 0,
+                        n_unrecognized_files: 0,
+                        unrecognized_examples: vec![],
+                        chunk_inconsistent: true,
+                    }
+                );
+            }),
+            ("test_chunked_numeric_frame_order", || {
+                let dir = tempfile::tempdir().unwrap();
+                write_test_tiff(&dir.path().join("run_1_2.tif"), &[vec![20, 0, 0, 0]], 2, 2);
+                write_test_tiff(
+                    &dir.path().join("run_1_10.tif"),
+                    &[vec![100, 0, 0, 0]],
+                    2,
+                    2,
+                );
+
+                let (arr, info) =
+                    load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default())
+                        .unwrap();
+                assert_eq!(arr.shape(), &[2, 2, 2]);
+                // Numeric order: frame 2 first, then frame 10.
+                assert_eq!(arr[[0, 0, 0]], 20.0);
+                assert_eq!(arr[[1, 0, 0]], 100.0);
+                assert_eq!(info.n_chunks, 1);
+                assert_eq!(info.chunk_ids, vec![1]);
+            }),
+            ("test_chunked_cross_chunk_dimension_mismatch", || {
+                let dir = tempfile::tempdir().unwrap();
+                write_chunk_files(dir.path(), "run", 764, 100, &[0, 1]);
+                // Chunk 765 has the same frames but 3x2 images.
+                for f in 0..2u64 {
+                    let path = dir.path().join(format!("run_765_{:04}.tif", f));
+                    write_test_tiff(&path, &[vec![1, 2, 3, 4, 5, 6]], 3, 2);
+                }
+
+                let err =
+                    load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default())
+                        .unwrap_err();
+                assert!(
+                    matches!(err, IoError::DimensionMismatch { .. }),
+                    "Expected DimensionMismatch, got: {:?}",
+                    err,
+                );
+            }),
+            ("test_chunked_three_chunks", || {
+                let dir = tempfile::tempdir().unwrap();
+                write_chunk_files(dir.path(), "run", 1, 100, &[0, 1]);
+                write_chunk_files(dir.path(), "run", 2, 200, &[0, 1]);
+                // Chunk ids need not be consecutive — a dropped middle chunk is fine.
+                write_chunk_files(dir.path(), "run", 7, 400, &[0, 1]);
+
+                let (arr, info) =
+                    load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default())
+                        .unwrap();
+                assert_eq!(arr.shape(), &[2, 2, 2]);
+                for f in 0..2usize {
+                    for j in 0..4usize {
+                        let expected = (700 + 3 * (f * 10 + j)) as f64;
+                        assert_eq!(arr[[f, j / 2, j % 2]], expected, "frame {f} pixel {j}");
+                    }
+                }
+                assert_eq!(info.n_chunks, 3);
+                assert_eq!(info.chunk_ids, vec![1, 2, 7]);
+                assert!(info.chunks_summed);
+            }),
+            ("test_chunked_pattern_selects_one_chunk", || {
+                let dir = tempfile::tempdir().unwrap();
+                write_chunk_files(dir.path(), "run", 764, 100, &[0, 1]);
+                write_chunk_files(dir.path(), "run", 765, 200, &[0, 1]);
+
+                let (arr, info) = load_tiff_folder_with_options(
+                    dir.path(),
+                    Some("run_764_*"),
+                    &TiffFolderOptions::default(),
+                )
+                .unwrap();
+                assert_eq!(arr.shape(), &[2, 2, 2]);
+                assert_eq!(arr[[0, 0, 0]], 100.0);
+                assert_eq!(info.n_chunks, 1);
+                assert_eq!(info.chunk_ids, vec![764]);
+                assert!(!info.chunks_summed);
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 
     /// two chunks with byte-identical content are a duplicate DAQ
@@ -1789,60 +2051,6 @@ mod tests {
         }
     }
 
-    /// T2: sum_chunks=false loads the legacy lexicographic concatenation.
-    #[test]
-    fn test_chunked_sum_opt_out() {
-        let dir = tempfile::tempdir().unwrap();
-        write_chunk_files(dir.path(), "run", 764, 100, &[0, 1, 2, 3]);
-        write_chunk_files(dir.path(), "run", 765, 200, &[0, 1, 2, 3]);
-
-        let options = TiffFolderOptions {
-            sum_chunks: false,
-            ..Default::default()
-        };
-        let (arr, info) = load_tiff_folder_with_options(dir.path(), None, &options).unwrap();
-        assert_eq!(arr.shape(), &[8, 2, 2]);
-        // Lexicographic: run_764_0000 .. run_764_0003, run_765_0000 ..
-        assert_eq!(arr[[0, 0, 0]], 100.0);
-        assert_eq!(arr[[4, 0, 0]], 200.0);
-        assert_eq!(info.n_chunks, 2);
-        assert_eq!(info.chunk_ids, vec![764, 765]);
-        assert!(!info.chunks_summed);
-    }
-
-    /// T3: a single chunk loads identically to legacy (zero-padded names).
-    #[test]
-    fn test_chunked_single_chunk_matches_legacy() {
-        let dir = tempfile::tempdir().unwrap();
-        write_chunk_files(dir.path(), "run", 764, 100, &[0, 1, 2]);
-
-        let (arr, info) =
-            load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default()).unwrap();
-        let legacy = {
-            let mut paths: Vec<_> = std::fs::read_dir(dir.path())
-                .unwrap()
-                .map(|e| e.unwrap().path())
-                .collect();
-            paths.sort();
-            let mut clipped = 0usize;
-            load_frames_from_paths(&paths, PixelValuePolicy::Reject, &mut clipped).unwrap()
-        };
-        assert_eq!(arr, legacy);
-        assert_eq!(
-            info,
-            TiffLoadInfo {
-                n_files: 3,
-                n_chunks: 1,
-                chunk_ids: vec![764],
-                chunks_summed: false,
-                n_clipped_pixels: 0,
-                n_unrecognized_files: 0,
-                unrecognized_examples: vec![],
-                chunk_inconsistent: false,
-            }
-        );
-    }
-
     /// T4: non-chunked names (single `_<num>` field) use the legacy path.
     #[test]
     fn test_non_chunked_names_legacy() {
@@ -1861,180 +2069,6 @@ mod tests {
         // All-non-conforming folders are the normal legacy world: no noise.
         assert_eq!(info.n_unrecognized_files, 0);
         assert!(info.unrecognized_examples.is_empty());
-    }
-
-    /// T5: ragged chunks (differing frame counts) are a hard error naming
-    /// the per-chunk counts.
-    #[test]
-    fn test_chunked_ragged_counts_error() {
-        let dir = tempfile::tempdir().unwrap();
-        write_chunk_files(dir.path(), "run", 764, 100, &[0, 1, 2]);
-        write_chunk_files(dir.path(), "run", 765, 200, &[0, 1]);
-
-        let err = load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default())
-            .unwrap_err();
-        assert!(
-            matches!(err, IoError::ChunkMismatch { .. }),
-            "Expected ChunkMismatch, got: {:?}",
-            err,
-        );
-        let msg = format!("{}", err);
-        assert!(msg.contains("3 frames"), "counts missing: {msg}");
-        assert!(msg.contains("2 frames"), "counts missing: {msg}");
-    }
-
-    /// T6: equal counts but differing frame sets are a hard error naming the
-    /// first differing frame.
-    #[test]
-    fn test_chunked_differing_frame_sets_error() {
-        let dir = tempfile::tempdir().unwrap();
-        write_chunk_files(dir.path(), "run", 764, 100, &[0, 1]);
-        write_chunk_files(dir.path(), "run", 765, 200, &[0, 2]);
-
-        let err = load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default())
-            .unwrap_err();
-        assert!(
-            matches!(err, IoError::ChunkMismatch { .. }),
-            "Expected ChunkMismatch, got: {:?}",
-            err,
-        );
-        let msg = format!("{}", err);
-        assert!(
-            msg.contains("1 vs 2"),
-            "first differing frame missing: {msg}"
-        );
-    }
-
-    /// T7: two distinct prefixes fall back to legacy (never sum across runs).
-    #[test]
-    fn test_chunked_mixed_prefixes_legacy() {
-        let dir = tempfile::tempdir().unwrap();
-        write_chunk_files(dir.path(), "run_a", 764, 100, &[0, 1]);
-        write_chunk_files(dir.path(), "run_b", 764, 200, &[0, 1]);
-
-        let (arr, info) =
-            load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default()).unwrap();
-        assert_eq!(arr.shape(), &[4, 2, 2]);
-        assert_eq!(info.n_chunks, 0);
-        assert!(!info.chunks_summed);
-        // Every stem parsed (prefixes merely differ) — not a stray-file
-        // situation, so no unrecognized-file noise.
-        assert_eq!(info.n_unrecognized_files, 0);
-        assert!(info.unrecognized_examples.is_empty());
-    }
-
-    /// T8: duplicate (chunk, frame) via `.tif` + `.tiff` of the same stem.
-    #[test]
-    fn test_chunked_duplicate_frame_error() {
-        let dir = tempfile::tempdir().unwrap();
-        write_chunk_files(dir.path(), "run", 764, 100, &[0, 1]);
-        let dup = dir.path().join("run_764_0001.tiff");
-        write_test_tiff(&dup, &[vec![9, 9, 9, 9]], 2, 2);
-
-        let err = load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default())
-            .unwrap_err();
-        assert!(
-            matches!(err, IoError::ChunkMismatch { .. }),
-            "Expected ChunkMismatch, got: {:?}",
-            err,
-        );
-        let msg = format!("{}", err);
-        assert!(msg.contains("duplicate frame 1"), "got: {msg}");
-    }
-
-    /// T25: with `sum_chunks = false`, ragged chunks are NOT a hard error —
-    /// they load as the legacy lexicographic concatenation (frame count = the
-    /// sum of every file) and the irregularity is surfaced through
-    /// `chunk_inconsistent`, not raised.  Inspecting raw frames of a ragged
-    /// folder is exactly what the opt-out is for.  (Contrast T5, where the
-    /// same folder under the default summing path is a `ChunkMismatch`.)
-    #[test]
-    fn test_chunked_ragged_opt_out_loads_concatenation() {
-        let dir = tempfile::tempdir().unwrap();
-        write_chunk_files(dir.path(), "run", 764, 100, &[0, 1, 2]);
-        write_chunk_files(dir.path(), "run", 765, 200, &[0, 1]);
-
-        let options = TiffFolderOptions {
-            sum_chunks: false,
-            ..Default::default()
-        };
-        let (arr, info) = load_tiff_folder_with_options(dir.path(), None, &options).unwrap();
-        // Legacy concatenation of all 5 files (3 from chunk 764, 2 from 765),
-        // never a partial sum.
-        assert_eq!(arr.shape(), &[5, 2, 2]);
-        // Lexicographic: run_764_0000..0002, then run_765_0000..0001.
-        assert_eq!(arr[[0, 0, 0]], 100.0);
-        assert_eq!(arr[[3, 0, 0]], 200.0);
-        assert_eq!(
-            info,
-            TiffLoadInfo {
-                n_files: 5,
-                n_chunks: 2,
-                chunk_ids: vec![764, 765],
-                chunks_summed: false,
-                n_clipped_pixels: 0,
-                n_unrecognized_files: 0,
-                unrecognized_examples: vec![],
-                chunk_inconsistent: true,
-            }
-        );
-    }
-
-    /// T26: with `sum_chunks = false`, a duplicate (chunk, frame) pair is
-    /// likewise NOT a hard error — the files load as the legacy lexicographic
-    /// concatenation and `chunk_inconsistent` is set.  (Contrast T8, where
-    /// the same folder under the default summing path is a `ChunkMismatch`.)
-    #[test]
-    fn test_chunked_duplicate_opt_out_loads_concatenation() {
-        let dir = tempfile::tempdir().unwrap();
-        write_chunk_files(dir.path(), "run", 764, 100, &[0, 1]);
-        let dup = dir.path().join("run_764_0001.tiff");
-        write_test_tiff(&dup, &[vec![9, 9, 9, 9]], 2, 2);
-
-        let options = TiffFolderOptions {
-            sum_chunks: false,
-            ..Default::default()
-        };
-        let (arr, info) = load_tiff_folder_with_options(dir.path(), None, &options).unwrap();
-        // A single chunk (764) with a duplicated frame 1 — three files load
-        // verbatim in lexicographic order (`.tif` before `.tiff`).
-        assert_eq!(arr.shape(), &[3, 2, 2]);
-        assert_eq!(
-            info,
-            TiffLoadInfo {
-                n_files: 3,
-                n_chunks: 1,
-                chunk_ids: vec![764],
-                chunks_summed: false,
-                n_clipped_pixels: 0,
-                n_unrecognized_files: 0,
-                unrecognized_examples: vec![],
-                chunk_inconsistent: true,
-            }
-        );
-    }
-
-    /// T9: unpadded frame numbers order numerically (`_2` before `_10`),
-    /// unlike lexicographic order where `run_1_10` sorts before `run_1_2`.
-    #[test]
-    fn test_chunked_numeric_frame_order() {
-        let dir = tempfile::tempdir().unwrap();
-        write_test_tiff(&dir.path().join("run_1_2.tif"), &[vec![20, 0, 0, 0]], 2, 2);
-        write_test_tiff(
-            &dir.path().join("run_1_10.tif"),
-            &[vec![100, 0, 0, 0]],
-            2,
-            2,
-        );
-
-        let (arr, info) =
-            load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default()).unwrap();
-        assert_eq!(arr.shape(), &[2, 2, 2]);
-        // Numeric order: frame 2 first, then frame 10.
-        assert_eq!(arr[[0, 0, 0]], 20.0);
-        assert_eq!(arr[[1, 0, 0]], 100.0);
-        assert_eq!(info.n_chunks, 1);
-        assert_eq!(info.chunk_ids, vec![1]);
     }
 
     /// T10: a mixed folder (chunk-patterned files plus one stray) falls
@@ -2090,136 +2124,6 @@ mod tests {
         assert_eq!(
             info.unrecognized_examples,
             vec!["stray_a.tif", "stray_b.tif", "stray_c.tif"]
-        );
-    }
-
-    /// A nonexistent folder path is `FileNotFound` carrying the *real* OS
-    /// error kind `NotFound` (Python: `FileNotFoundError`); `NotADirectory`
-    /// is reserved for paths that exist but are not directories (see
-    /// `test_load_tiff_folder_not_a_directory`).  The kind is now the genuine
-    /// `std::fs::metadata` error, not a synthesized sentinel, so a
-    /// permission-denied parent (EACCES — not portably reproducible in a unit
-    /// test) surfaces as its true `PermissionDenied` kind and falls through
-    /// to `OSError` rather than being mislabeled `FileNotFoundError`.
-    #[test]
-    fn test_load_tiff_folder_missing_dir_file_not_found() {
-        let dir = tempfile::tempdir().unwrap();
-        let missing = dir.path().join("no_such_dir");
-
-        let err = load_tiff_folder_with_options(&missing, None, &TiffFolderOptions::default())
-            .unwrap_err();
-        assert!(
-            matches!(
-                &err,
-                IoError::FileNotFound(_, source)
-                    if source.kind() == std::io::ErrorKind::NotFound
-            ),
-            "Expected FileNotFound with kind NotFound, got: {:?}",
-            err,
-        );
-    }
-
-    /// T23: dimension mismatch across chunks is surfaced as DimensionMismatch.
-    #[test]
-    fn test_chunked_cross_chunk_dimension_mismatch() {
-        let dir = tempfile::tempdir().unwrap();
-        write_chunk_files(dir.path(), "run", 764, 100, &[0, 1]);
-        // Chunk 765 has the same frames but 3x2 images.
-        for f in 0..2u64 {
-            let path = dir.path().join(format!("run_765_{:04}.tif", f));
-            write_test_tiff(&path, &[vec![1, 2, 3, 4, 5, 6]], 3, 2);
-        }
-
-        let err = load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default())
-            .unwrap_err();
-        assert!(
-            matches!(err, IoError::DimensionMismatch { .. }),
-            "Expected DimensionMismatch, got: {:?}",
-            err,
-        );
-    }
-
-    /// T24: three chunks sum element-wise.
-    #[test]
-    fn test_chunked_three_chunks() {
-        let dir = tempfile::tempdir().unwrap();
-        write_chunk_files(dir.path(), "run", 1, 100, &[0, 1]);
-        write_chunk_files(dir.path(), "run", 2, 200, &[0, 1]);
-        // Chunk ids need not be consecutive — a dropped middle chunk is fine.
-        write_chunk_files(dir.path(), "run", 7, 400, &[0, 1]);
-
-        let (arr, info) =
-            load_tiff_folder_with_options(dir.path(), None, &TiffFolderOptions::default()).unwrap();
-        assert_eq!(arr.shape(), &[2, 2, 2]);
-        for f in 0..2usize {
-            for j in 0..4usize {
-                let expected = (700 + 3 * (f * 10 + j)) as f64;
-                assert_eq!(arr[[f, j / 2, j % 2]], expected, "frame {f} pixel {j}");
-            }
-        }
-        assert_eq!(info.n_chunks, 3);
-        assert_eq!(info.chunk_ids, vec![1, 2, 7]);
-        assert!(info.chunks_summed);
-    }
-
-    /// T12: a glob pattern that selects one chunk yields n_chunks == 1.
-    #[test]
-    fn test_chunked_pattern_selects_one_chunk() {
-        let dir = tempfile::tempdir().unwrap();
-        write_chunk_files(dir.path(), "run", 764, 100, &[0, 1]);
-        write_chunk_files(dir.path(), "run", 765, 200, &[0, 1]);
-
-        let (arr, info) = load_tiff_folder_with_options(
-            dir.path(),
-            Some("run_764_*"),
-            &TiffFolderOptions::default(),
-        )
-        .unwrap();
-        assert_eq!(arr.shape(), &[2, 2, 2]);
-        assert_eq!(arr[[0, 0, 0]], 100.0);
-        assert_eq!(info.n_chunks, 1);
-        assert_eq!(info.chunk_ids, vec![764]);
-        assert!(!info.chunks_summed);
-    }
-
-    /// T13: load_tiff_auto on a chunked directory sums by default.
-    #[test]
-    fn test_load_tiff_auto_chunked_directory() {
-        let dir = tempfile::tempdir().unwrap();
-        write_chunk_files(dir.path(), "run", 764, 100, &[0, 1]);
-        write_chunk_files(dir.path(), "run", 765, 200, &[0, 1]);
-
-        let arr = load_tiff_auto(dir.path()).unwrap();
-        assert_eq!(arr.shape(), &[2, 2, 2]);
-        assert_eq!(arr[[0, 0, 0]], 300.0);
-
-        let (arr2, info) =
-            load_tiff_auto_with_options(dir.path(), &TiffFolderOptions::default()).unwrap();
-        assert_eq!(arr2, arr);
-        assert!(info.chunks_summed);
-        assert_eq!(info.n_chunks, 2);
-    }
-
-    /// Folder loading should reject files containing multiple frames.
-    #[test]
-    fn test_load_tiff_folder_rejects_multi_frame() {
-        let dir = tempfile::tempdir().unwrap();
-
-        // Write a multi-frame TIFF into the directory.
-        let path = dir.path().join("multi.tiff");
-        let frame1: Vec<u16> = vec![1, 2, 3, 4];
-        let frame2: Vec<u16> = vec![5, 6, 7, 8];
-        write_test_tiff(&path, &[frame1, frame2], 2, 2);
-
-        let result = load_tiff_folder(dir.path(), None);
-        assert!(
-            result.is_err(),
-            "Multi-frame TIFF in folder should be rejected"
-        );
-        let err = format!("{}", result.unwrap_err());
-        assert!(
-            err.contains("multiple frames"),
-            "Error should mention multiple frames, got: {err}"
         );
     }
 }

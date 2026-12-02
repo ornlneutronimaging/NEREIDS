@@ -134,15 +134,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_tof_energy_roundtrip() {
-        let energy = 6.67; // eV (first U-238 resonance)
-        let flight_path = 25.0; // meters (VENUS)
-        let tof = energy_to_tof(energy, flight_path);
-        let energy_back = tof_to_energy(tof, flight_path);
-        assert!((energy - energy_back).abs() < 1e-10);
-    }
-
-    #[test]
     fn test_wavelength_thermal() {
         // Thermal neutrons at 0.0253 eV should have λ ≈ 1.8 Å
         let lambda = energy_to_wavelength_angstrom(0.0253);

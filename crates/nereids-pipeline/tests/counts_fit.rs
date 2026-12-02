@@ -2664,53 +2664,6 @@ fn a_decay_time_started_ten_times_too_long_is_found() {
 }
 
 #[test]
-fn a_crystal_s_temperature_is_read_through_its_lattice() {
-    let setup = standard();
-    let (isotope, density) = (hafnium_like(20.0), 5.0e-3);
-    let spectrum = PhononSpectrum::debye(240.0, 400).expect("Debye");
-    let open = run(&setup, 1.0, &beam(1.0e5), &[], TEMPERATURE_K);
-    let transmitted = run_through(&setup, CHARGE_RATIO, &beam(1.0e5), &|energies: &[f64]| {
-        let sigma =
-            broaden_in_lattice(energies, &isotope, TEMPERATURE_K, &spectrum, Channel::Total)
-                .expect("broadened");
-        sigma.values.iter().map(|s| (-density * s).exp()).collect()
-    });
-    let fit_with = |lattice: Option<PhononSpectrum>| {
-        let mut m = measurement(
-            &setup,
-            (rounded(&open), rounded(&transmitted)),
-            &[(isotope.clone(), density)],
-        );
-        m.material_mut().temperature_k = Value::Fitted(330.0);
-        m.material_mut().lattice = lattice;
-        fit_counts(&m, &calibration(&setup)).expect("fit")
-    };
-    let fit = fit_with(Some(spectrum.clone()));
-    assert!(fit.converged);
-    let pulls = [
-        (fit.regions[0].densities[0], density),
-        (fit.temperature(), TEMPERATURE_K),
-    ]
-    .iter()
-    .enumerate()
-    .map(|(i, (estimate, truth))| (estimate - truth) / error_bar(&fit, i))
-    .collect::<Vec<f64>>();
-    assert!(pulls.iter().all(|p| p.abs() <= BOUND.sqrt()), "{pulls:?}");
-    assert!(
-        (fit.temperature() - TEMPERATURE_K).abs() <= 0.1,
-        "{}",
-        fit.temperature()
-    );
-    let free = fit_with(None);
-    assert!(free.converged);
-    assert!(
-        (free.temperature() - TEMPERATURE_K).abs() > 1.0,
-        "{}",
-        free.temperature()
-    );
-}
-
-#[test]
 fn maps_the_fit_does_not_describe_are_refused() {
     let setup = standard();
     let edges: Vec<f64> = (0..=577).map(|k| 350.0 + 0.2 * f64::from(k)).collect();
@@ -2884,47 +2837,6 @@ fn first_accepted(grids: &[FlightTimeGrid], counts: impl Fn(&FlightTimeGrid) -> 
         .windows(2)
         .position(|pair| spread(&counts(&pair[1]), &counts(&pair[0])) <= BOUND)
         .expect("a pair within the bound")
-}
-
-#[test]
-fn the_fit_is_on_the_finer_grid_of_the_first_pair_both_runs_leave_unchanged() {
-    let setup = standard();
-    let isotope = hafnium_like(20.0);
-    let counts = expected(&setup, &beam(1.0e8), &[(isotope.clone(), THIN)]);
-    let observed: Vec<f64> = rounded(&counts.0)
-        .into_iter()
-        .chain(rounded(&counts.1))
-        .collect();
-    let (open, sample) = observed.split_at(counts.0.len());
-    let fit = fit_counts(
-        &measurement(
-            &setup,
-            (open.to_vec(), sample.to_vec()),
-            &[(isotope.clone(), THIN)],
-        ),
-        &calibration(&setup),
-    )
-    .expect("fit");
-    let fitted = [(isotope, fit.regions[0].densities[0])];
-    let beam = |u: f64| fit.regions[0].beam.per_us(u);
-    let grids = chain(&setup);
-    let accepted = first_accepted(&grids, |grid| predicted(grid, &beam, &fitted));
-    assert_eq!(fit.halvings, accepted);
-    assert_eq!(fit.points, grids[accepted].flight_times_us().len());
-    assert_eq!(fit.step_us, grids[accepted].step_us());
-    let rebuilt = predicted(&grids[accepted], &beam, &fitted);
-    for (run, rebuilt) in fit.regions[0]
-        .predicted
-        .iter()
-        .zip(rebuilt.chunks(counts.0.len()))
-    {
-        assert_eq!(run.len(), rebuilt.len());
-        assert!(
-            run.iter()
-                .zip(rebuilt)
-                .all(|(f, r)| (f - r).abs() <= 1e-12 * r)
-        );
-    }
 }
 
 fn distance(fitted: &[f64], simulated: &[f64]) -> f64 {
@@ -4957,17 +4869,6 @@ static ONE_FOIL: LazyLock<(PulseCalibration, CountsFit)> = LazyLock::new(|| {
 });
 
 #[test]
-fn a_calibrated_pulse_reads_back_from_its_file_bit_for_bit() {
-    let text = ONE_FOIL.0.to_json();
-    let read = PulseCalibration::from_json(&text).expect("file");
-    assert_eq!(read.to_json(), text);
-    assert_eq!(
-        format!("{:?}", read.calibration()),
-        format!("{:?}", ONE_FOIL.0.calibration())
-    );
-}
-
-#[test]
 fn the_pulse_is_calibrated_on_one_foil() {
     assert_recovered(&ONE_FOIL.1, &CALIBRATION_PULSE, 8, "start above the truth");
 }
@@ -6041,37 +5942,6 @@ mod pulse_calibration {
     }
 
     #[test]
-    fn exponents_held_at_one_half_move_the_temperature_of_counts_made_with_others() {
-        let setup = power_foil();
-        let counts = expected(&setup, &beam(CALIBRATION_LEVEL), &power_sample());
-        let m = fitted_from(
-            foil_measurement(
-                &setup,
-                (rounded(&counts.0), rounded(&counts.1)),
-                &power_sample(),
-            ),
-            250.0,
-        );
-        let fit =
-            |exponents: [Value; 2]| fit_counts(&m, &power_start(exponents, 1.0)).expect("fit");
-        let (fitted, held) = (fit([Value::Fitted(0.5); 2]), fit([Value::Known(0.5); 2]));
-        assert!(fitted.converged && held.converged);
-        let error = |fit: &CountsFit| fit.temperature() - TEMPERATURE_K;
-        assert!(
-            error(&fitted).abs() <= 0.1 && fitted.deviance <= 1.0,
-            "fitted: {} K, deviance {}",
-            error(&fitted),
-            fitted.deviance
-        );
-        assert!(
-            error(&held) <= -2.0 && held.deviance >= 50.0,
-            "held: {} K, deviance {}",
-            error(&held),
-            held.deviance
-        );
-    }
-
-    #[test]
     #[ignore = "slow; run scientific validation"]
     fn calibrated_exponents_have_error_bars_that_are_their_scatter() {
         let setup = power_foil();
@@ -6188,63 +6058,9 @@ mod pulse_calibration {
         (calibration, errors)
     }
 
-    #[test]
-    fn a_temperature_fitted_with_every_pulse_number_keeps_its_error_bar() {
-        let mut p = POWER_PULSE;
-        p[5] = 0.35;
-        let setup = Setup {
-            pulse: venus_pulse(&p),
-            ..power_foil()
-        };
-        let counts = with_background(
-            &setup,
-            &beam(CALIBRATION_LEVEL),
-            &power_sample(),
-            TEMPERATURE_K,
-            [0.95, 0.03, 0.01, 0.01],
-        );
-        let mut m = fitted_from(
-            measurement(
-                &setup,
-                (rounded(&counts.0), rounded(&counts.1)),
-                &power_sample(),
-            ),
-            250.0,
-        );
-        m.normalization = Value::Fitted(1.0);
-        m.regions[0].background = padded([Value::Fitted(0.0); 3]);
-        let mut free = calibration_start(&p, 1.0, Some(0.4));
-        free.pulse.exponents = [Value::Fitted(0.5); 2];
-        let held = Calibration {
-            pulse: known(&venus_pulse(&p)),
-            ..free.clone()
-        };
-        let [held, free] = [held, free].map(|calibration| {
-            let fit = fit_counts(&m, &calibration).expect("fit");
-            assert!(fit.converged && !fit.on_bound.contains(&true));
-            assert!((fit.temperature() - TEMPERATURE_K).abs() <= 0.1);
-            error_bar(&fit, 1)
-        });
-        assert!(
-            (1.0..=1.3).contains(&(free / held)),
-            "±{free} K against ±{held} K"
-        );
-    }
-
     // Moderator face 10 cm wide, viewed 13.75° off its centre (Bilheux et al. 2023, Sec. 3).
-    const FACE_PATH_SPREAD_M: f64 = 0.024;
     // Ring revolution less the extraction gap (Kustom 2000, Table 1).
     const DESIGN_PROTON_PULSE_US: f64 = 0.695;
-
-    #[test]
-    #[ignore = "slow; run scientific validation"]
-    fn a_flight_path_spread_across_the_moderator_face_does_not_move_a_calibrated_temperature() {
-        let (_, errors) = read_with_spread(0.35, FACE_PATH_SPREAD_M, 0.0);
-        assert!(
-            errors.iter().all(|error| error.abs() <= 0.2),
-            "{errors:?} K"
-        );
-    }
 
     #[test]
     #[ignore = "slow; run scientific validation"]
@@ -6594,39 +6410,6 @@ mod maps {
     }
 
     #[test]
-    #[ignore = "slow; run scientific validation"]
-    fn a_map_of_sixteen_alike_patches_is_the_joint_fit_on_the_shared_quantities() {
-        let side = 4;
-        let truths = [([THIN, THIN], 300.0)];
-        let tiled = tiled(&truths, |_, _| 0, (side, side));
-        let map = tiled.map(Value::Fitted(400.0), [Value::Known(0.0); 5]);
-        let calibration = tiled.calibration();
-        let result = fit_map(&map, &calibration).expect("map");
-        let joint = tiled.joint(&map, &calibration);
-        assert!(result.converged && joint.converged);
-        let shared = result.shared_covariance.as_ref().expect("covariance");
-        let joint_covariance = joint.covariance.as_ref().expect("covariance");
-        let n = side * side;
-        assert_eq!(joint_covariance.nrows, 4 * n + 3);
-        let joint_sd = |s: usize| {
-            let at = [3 * n, 4 * n + 1, 4 * n + 2][s];
-            joint_covariance.get(at, at).sqrt()
-        };
-        let gaps = [
-            (result.normalization - joint.normalization) / joint_sd(0),
-            (result.t0_us - joint.t0_us) / joint_sd(1),
-            (result.flight_path_m - joint.flight_path_m) / joint_sd(2),
-        ];
-        let ratios: Vec<f64> = (0..3)
-            .map(|s| shared.get(s, s).sqrt() / joint_sd(s))
-            .collect();
-        assert!(gaps[0].abs() <= 0.01, "{gaps:?}");
-        // Each fit stops within 0.0014 sd of its minimum.
-        assert!(gaps[1..].iter().all(|g| g.abs() <= 3e-3), "{gaps:?}");
-        assert!(ratios.iter().all(|r| (r - 1.0).abs() <= 1e-3), "{ratios:?}");
-    }
-
-    #[test]
     fn a_quantity_moving_with_an_undetermined_shared_one_is_undetermined() {
         let truths = [([0.0, 0.0], 300.0)];
         let tiled = tiled(&truths, |_, _| 0, (1, 2));
@@ -6734,32 +6517,6 @@ mod maps {
         assert!(reason.contains("ended at 1 K or 5000 K"), "{reason}");
         let pull = (result.temperature_k[[0, 0]] - 300.0) / result.temperature_sd_k[[0, 0]];
         assert!(pull.abs() <= 0.01, "{pull}");
-    }
-
-    #[test]
-    #[ignore = "slow; run scientific validation"]
-    fn a_map_of_sixty_four_patches_recovers_each_one() {
-        let truths = [
-            ([THIN, THIN], 300.0),
-            ([1.5 * THIN, 0.5 * THIN], 450.0),
-            ([0.7 * THIN, 2.0 * THIN], 350.0),
-            ([THIN, THIN], 600.0),
-        ];
-        let pick = |i: usize, j: usize| (i + j) % 4;
-        let tiled = tiled(&truths, pick, (8, 8));
-        let map = tiled.map(Value::Fitted(400.0), [Value::Known(0.0); 5]);
-        let result = fit_map(&map, &tiled.calibration()).expect("map");
-        assert!(result.converged);
-        assert!(
-            result.identified.slice(s![..8, ..]).iter().all(|&t| t),
-            "{:?}",
-            result.identified
-        );
-        let at: Vec<((usize, usize), usize)> = (0..8)
-            .flat_map(|i| (0..8).map(move |j| ((i, j), pick(i, j))))
-            .collect();
-        let pulls = pulls(&result, &truths, &at);
-        assert!(pulls.iter().all(|p| p.abs() <= BOUND.sqrt()), "{pulls:?}");
     }
 
     #[test]

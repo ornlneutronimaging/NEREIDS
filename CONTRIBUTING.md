@@ -41,40 +41,50 @@ pixi run build
 
 ### Running Tests
 
-PR CI runs Rust unit tests and small independent likelihood oracles. The
-Python and MCP adapter suites also run on each PR. Large Rust regression
-and statistical suites run on demand and before a release candidate or
-release. All numerical acceptance criteria remain in the tests.
+Every retained test runs on Ubuntu for pull requests to `main` and pushes to
+`main`. This includes independent physics references, defect regressions,
+public input/output contracts, statistical ensembles, and documentation tests.
+The same complete command runs on local machines and ORNL hosts:
 
 ```bash
-# Rust PR checks
-cargo test --workspace --exclude nereids-python --lib --bins
-cargo test -p nereids-fitting --test first_hit --test poisson_oracle
-cargo test -p nereids-pipeline --test first_hit
-
-# Full Rust regression suite (also required before a code commit)
-cargo test --workspace --exclude nereids-python
-
-# Slow scientific validation on a development machine or analysis server
-cargo test --workspace --exclude nereids-python --no-fail-fast -- --ignored --test-threads=1 --nocapture
-
-# Python tests (builds first, then runs pytest)
-pixi run test-python
-pixi run -e mcp test-mcp
+bash scripts/test_all.sh
 ```
 
-For hosted cross-platform validation, run **Scientific validation**
-(`nightly.yml`) on the candidate branch. It has no automatic schedule.
-Select `full` for ordinary and slow Rust tests, `regression` for ordinary
-tests, or `slow` for ignored tests. Select `coverage` separately when a
-coverage report is needed; instrumentation makes the regression suite much
-slower. The existing slow-test shards cover Linux, macOS and Windows.
+The command builds the Python bindings in the `mcp` environment, collects both
+suites, checks the budget, and runs each suite once. It runs Rust with
+`--include-ignored`; an `#[ignore]` annotation does not remove a test from CI.
+Python and MCP tests run together in one environment. Reports are written to
+`target/test-reports/` and uploaded by CI.
 
-Before tagging a release candidate or release, run the full Rust suite
-(ordinary and ignored tests), Python and MCP tests on the exact candidate
-commit. Record the commit, platforms and results. A timeout or skipped test
-is incomplete validation. A release promoted from an accepted candidate
-can reuse its results only when the code commit is unchanged.
+The repository must contain fewer than 1,000 test functions, including Rust
+documentation tests and Python functions. A CI run must execute at most 1,000
+test cases. Python parameterized cases count separately. The gate charges
+external-service skips against the limit too. It fails if a report is absent,
+if a Rust test is ignored, or if results do not cover the collected suite.
+The collection gate checks the limit before tests execute. The final gate
+counts the actual Rust harness results and Python JUnit cases.
+
+Merge related input variants into one labelled case table. Keep one test for
+each independent physics reference and each defect that can corrupt results.
+Keep distinct assertions and their original tolerances. Do not hide cases by
+changing test discovery or move tests out of the complete command.
+
+For ordinary Rust checks before a commit, use:
+
+```bash
+cargo test --workspace --exclude nereids-python
+```
+
+PRs do not build wheels or run macOS/Windows jobs. Release tags and manual
+dispatch can run **Release platform checks**, **Wheel policy**, and **Publish**.
+The platform checks compile and lint the target-specific code without running
+a second copy of the test suite. There are no scheduled GitHub test runs.
+All jobs have a timeout and cancel older runs on the same branch.
+
+Before a release, run the complete command on the exact candidate commit.
+Record its test count, skipped cases, platform, and result. A timeout or skipped
+case is incomplete validation. Results can be reused only if the code commit
+is unchanged.
 
 ## Code Style
 

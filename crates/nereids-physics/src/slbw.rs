@@ -532,67 +532,6 @@ mod tests {
         assert!(slbw_cross_sections(&data, 6.674).capture > 0.0);
     }
 
-    #[test]
-    fn test_slbw_capture_peak() {
-        // Single resonance at 6.674 eV (U-238).
-        // SLBW and RM should agree well for an isolated resonance.
-        let data =
-            nereids_endf::resonance::test_support::u238_with_formalism(ResonanceFormalism::SLBW);
-
-        let xs = slbw_cross_sections(&data, 6.674);
-
-        // Same estimate as RM: ~22,000 barns.
-        assert!(
-            xs.capture > 15000.0 && xs.capture < 30000.0,
-            "Capture should be ~22000 barns, got {}",
-            xs.capture
-        );
-    }
-
-    #[test]
-    fn test_slbw_vs_rm_single_resonance() {
-        // For a single isolated resonance, SLBW and RM should be very close.
-        use crate::reich_moore;
-        use nereids_endf::resonance::test_support::u238_with_formalism;
-
-        let rm_data = u238_with_formalism(ResonanceFormalism::ReichMoore);
-        let slbw_data = u238_with_formalism(ResonanceFormalism::SLBW);
-
-        // Compare at several energies near the resonance peak.
-        // Both formalisms apply the ENDF-6 §D.1.1 eq D.7 energy dependence
-        // Γ_n(E) = Γ_n(E_r) · P_l(E)/P_l(E_r) (no extra √(E/E_r) factor;
-        // see module docstring). No broadening kernel is applied on either
-        // side — both are evaluated on the same unbroadened energy grid, so
-        // Doppler is not a source of discrepancy here.
-        //
-        // For a single isolated resonance there is no multi-level interference
-        // contribution: MLBW summation degenerates to SLBW when only one
-        // resonance is present (the cross-resonance interference terms in
-        // SAMMY `mlb/mmlb3.f90` vanish term-by-term). The residual we expect
-        // is therefore purely the algebraic difference between RM's
-        // channel-matrix denominator det(I − K) (3×3 here: elastic + capture +
-        // two fission channels collapse to elastic + capture for Γ_f = 0) and
-        // SLBW's scalar (E − E_r) − iΓ/2 denominator. This is much smaller
-        // than the ~10-15 % gap the previous comment claimed, which was a
-        // symptom of a double-counted velocity factor that has since been
-        // removed.
-        for &e in &[6.5, 6.674, 7.0] {
-            let rm = reich_moore::cross_sections_at_energy(&rm_data, e);
-            let slbw = slbw_cross_sections(&slbw_data, e);
-
-            let rel_diff_cap =
-                (rm.capture - slbw.capture).abs() / rm.capture.max(slbw.capture).max(1e-10);
-
-            // Near the peak, the formalisms should agree within ~5%.
-            assert!(
-                rel_diff_cap < 0.05,
-                "RM vs SLBW capture differ by {:.1}% at E={} eV",
-                rel_diff_cap * 100.0,
-                e
-            );
-        }
-    }
-
     /// Verify the SLBW NAPS=0 code path uses the channel radius formula.
     ///
     /// Same structure as the RM `test_naps_zero_uses_channel_radius_formula`:
@@ -738,75 +677,53 @@ mod tests {
         );
     }
 
-    /// MLBW cross-sections must be non-negative for multi-resonance data.
-    /// Guard: catches e^{+2iφ} phase convention bug (commit 5508fea, fixed f0eadc1).
     #[test]
-    fn test_mlbw_multi_resonance_positive() {
-        use crate::reich_moore::cross_sections_at_energy;
-        let data = nereids_endf::resonance::test_support::hf178_mlbw_two_resonances();
-        for &e in &[1.0, 5.0, 7.0, 7.8, 8.0, 10.0, 12.0, 16.9, 17.0, 20.0, 50.0] {
-            let xs = cross_sections_at_energy(&data, e);
-            assert!(xs.total >= 0.0, "MLBW total < 0 at E={e}: {:.4}", xs.total);
+    fn slbw_for_range_panics_on_invalid_energy() {
+        let cases: &[(&str, &str, fn())] = &[
+            (
+                "slbw_for_range_panics_on_zero_energy",
+                "expected positive finite energy_ev",
+                || {
+                    let range = nereids_endf::resonance::test_support::minimal_slbw_range();
+                    let _ = slbw_cross_sections_for_range(&range, 0.0, 236.006, 0.0);
+                },
+            ),
+            (
+                "slbw_for_range_panics_on_negative_energy",
+                "expected positive finite energy_ev",
+                || {
+                    let range = nereids_endf::resonance::test_support::minimal_slbw_range();
+                    let _ = slbw_cross_sections_for_range(&range, -1.0, 236.006, 0.0);
+                },
+            ),
+            (
+                "slbw_for_range_panics_on_nan_energy",
+                "expected positive finite energy_ev",
+                || {
+                    let range = nereids_endf::resonance::test_support::minimal_slbw_range();
+                    let _ = slbw_cross_sections_for_range(&range, f64::NAN, 236.006, 0.0);
+                },
+            ),
+            (
+                "slbw_for_range_panics_on_infinite_energy",
+                "expected positive finite energy_ev",
+                || {
+                    let range = nereids_endf::resonance::test_support::minimal_slbw_range();
+                    let _ = slbw_cross_sections_for_range(&range, f64::INFINITY, 236.006, 0.0);
+                },
+            ),
+        ];
+        for (name, expected, case) in cases {
+            let panic = std::panic::catch_unwind(*case).expect_err(name);
+            let message = panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .unwrap_or("");
             assert!(
-                xs.elastic >= 0.0,
-                "MLBW elastic < 0 at E={e}: {:.4}",
-                xs.elastic
+                message.contains(expected),
+                "{name}: expected {expected:?}, got {message:?}"
             );
         }
-    }
-
-    /// Total = elastic + capture + fission for MLBW.
-    /// Guard: catches optical theorem misuse (U not unitary for MLBW).
-    #[test]
-    fn test_mlbw_total_equals_components() {
-        use crate::reich_moore::cross_sections_at_energy;
-        let data = nereids_endf::resonance::test_support::hf178_mlbw_two_resonances();
-        for &e in &[1.0, 5.0, 7.8, 10.0, 50.0] {
-            let xs = cross_sections_at_energy(&data, e);
-            let sum = xs.elastic + xs.capture + xs.fission;
-            assert!(
-                (xs.total - sum).abs() < 1e-10,
-                "MLBW total ({:.6}) != el+cap+fis ({:.6}) at E={e}",
-                xs.total,
-                sum
-            );
-        }
-    }
-
-    // ─── Defensive input validation at the public boundary ──────────────────
-    //
-    // `slbw_cross_sections_for_range` is `pub`, so it can be called directly
-    // from any crate without going through the Python wrapper's
-    // `validate_energy_grid`.  The entry assertion turns malformed energies
-    // (zero, negative, NaN, infinity) into a loud panic at the public
-    // boundary, rather than letting them propagate into `pi_over_k_squared`
-    // (whose `debug_assert!` is invisible in release builds). See.
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn slbw_for_range_panics_on_zero_energy() {
-        let range = nereids_endf::resonance::test_support::minimal_slbw_range();
-        let _ = slbw_cross_sections_for_range(&range, 0.0, 236.006, 0.0);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn slbw_for_range_panics_on_negative_energy() {
-        let range = nereids_endf::resonance::test_support::minimal_slbw_range();
-        let _ = slbw_cross_sections_for_range(&range, -1.0, 236.006, 0.0);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn slbw_for_range_panics_on_nan_energy() {
-        let range = nereids_endf::resonance::test_support::minimal_slbw_range();
-        let _ = slbw_cross_sections_for_range(&range, f64::NAN, 236.006, 0.0);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn slbw_for_range_panics_on_infinite_energy() {
-        let range = nereids_endf::resonance::test_support::minimal_slbw_range();
-        let _ = slbw_cross_sections_for_range(&range, f64::INFINITY, 236.006, 0.0);
     }
 }

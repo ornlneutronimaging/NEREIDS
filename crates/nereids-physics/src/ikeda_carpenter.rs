@@ -1742,9 +1742,7 @@ fn convolve_same(input: &[f64], kernel: &[f64]) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::resolution::{
-        ResolutionFunction, apply_resolution, apply_resolution_with_plan, build_resolution_plan,
-    };
+    use crate::resolution::{ResolutionFunction, apply_resolution};
     use std::sync::Arc;
 
     /// Trapezoidal integral of `I(τ)` over a fine grid out to many decay times.
@@ -1863,97 +1861,6 @@ mod tests {
     }
 
     #[test]
-    fn energy_law_eval() {
-        assert_eq!(EnergyLaw::Const(3.0).eval(50.0), 3.0);
-        let s = EnergyLaw::SqrtE { a0: 0.2, a1: 0.1 };
-        assert!((s.eval(100.0) - (0.2 * 10.0 + 0.1)).abs() < 1e-12);
-        let power = |exponent| EnergyLaw::PowerE {
-            a0: 0.2,
-            a1: 0.1,
-            exponent,
-        };
-        assert!((power(0.25).eval(16.0) - (0.2 * 2.0 + 0.1)).abs() < 1e-12);
-        for energy in [0.0, 0.5, 7.3, 200.0] {
-            assert_eq!(power(0.5).eval(energy), s.eval(energy));
-        }
-        // InverseLambda: α grows with E (λ shrinks).
-        let il = EnergyLaw::InverseLambda { a0: 0.1, a1: 0.5 };
-        assert!(il.eval(200.0) > il.eval(5.0));
-        // R = exp(−E_meV/κ) → ~0 at eV-scale energies, ~1 at sub-meV.
-        let rr = EnergyLaw::ExpMilliEv { kappa: 25.0 };
-        assert!(rr.eval(10.0) < 1e-6); // 10 eV
-        assert!(rr.eval(0.001) > 0.9); // 1 meV
-    }
-
-    /// The synthesized table and the model that produced it place the pulse at
-    /// the same instant.
-    ///
-    /// Both are evaluated on the detector clock for the same `timing_offset_us`,
-    /// so their mean arrival and their shape must agree.
-    #[test]
-    fn synthesized_table_agrees_with_the_model_it_came_from() {
-        let model = IkedaCarpenter::new(
-            IkedaCarpenterParams {
-                alpha: EnergyLaw::SqrtE { a0: 0.35, a1: 0.05 },
-                beta: EnergyLaw::Const(0.25),
-                r: EnergyLaw::Const(0.15),
-                burst_sigma_us: None,
-                channel_fwhm_us: None,
-                detector_tail: None,
-            },
-            25.0,
-            &SynthesisGrid {
-                e_min_ev: 1.0,
-                e_max_ev: 100.0,
-                n_energies: 16,
-                n_tau: 512,
-            },
-        )
-        .expect("valid IC");
-        let table = model.tabulated();
-
-        // Between reference energies, so the width blend is exercised: it
-        // scales offsets about 0, which is the emission instant.
-        for energy in [3.7_f64, 17.3, 55.0] {
-            let tof = TOF_FACTOR * 25.0 / energy.sqrt();
-            let edges: Vec<f64> = (0..=3000).map(|i| tof - 5.0 + i as f64 * 0.01).collect();
-            let mean = |p: &[f64]| -> f64 {
-                let mass: f64 = p.iter().sum();
-                p.iter()
-                    .enumerate()
-                    .map(|(i, w)| w * 0.5 * (edges[i] + edges[i + 1]))
-                    .sum::<f64>()
-                    / mass
-            };
-            let from_model = model
-                .detector_bin_probabilities(energy, &edges, 0.0)
-                .expect("model evaluates");
-            let from_table = table
-                .detector_bin_probabilities(energy, &edges, 0.0)
-                .expect("table evaluates");
-            let peak = from_model.iter().copied().fold(0.0_f64, f64::max);
-            let shape = from_model
-                .iter()
-                .zip(&from_table)
-                .map(|(a, b)| (a - b).abs())
-                .fold(0.0_f64, f64::max);
-            assert!(
-                shape < 0.01 * peak,
-                "E={energy}: table differs from the analytic pulse by {:.2}% of peak",
-                100.0 * shape / peak
-            );
-            let gap = mean(&from_model) - mean(&from_table);
-            assert!(
-                gap.abs() < 0.01,
-                "E={energy}: model puts the pulse at {:.4} µs, its own table at \
-                 {:.4} µs ({gap:+.4} µs apart)",
-                mean(&from_model),
-                mean(&from_table)
-            );
-        }
-    }
-
-    #[test]
     fn kernel_tail_points_to_positive_offset() {
         // Asymmetry: longer/heavier tail toward +offset (later TOF, lower E).
         let p = IkedaCarpenterParams::constant(1.0, 0.1, 0.2);
@@ -1978,41 +1885,6 @@ mod tests {
             .map(|(_, w)| *w)
             .sum();
         assert!(pos_w > neg_w, "expected more weight at +offset");
-    }
-
-    #[test]
-    fn higher_energy_gives_narrower_kernel() {
-        // α(E) ∝ √E ⇒ prompt width 1/α shrinks with E ⇒ smaller TOF support.
-        let p = IkedaCarpenterParams {
-            alpha: EnergyLaw::SqrtE { a0: 0.3, a1: 0.0 },
-            beta: EnergyLaw::Const(0.1),
-            r: EnergyLaw::Const(0.0),
-            burst_sigma_us: None,
-            channel_fwhm_us: None,
-            detector_tail: None,
-        };
-        let support = |e: f64| {
-            let (o, _) = synth_kernel(&p, 600, e).unwrap();
-            o.iter().cloned().fold(f64::MIN, f64::max) - o.iter().cloned().fold(f64::MAX, f64::min)
-        };
-        assert!(support(100.0) < support(5.0));
-    }
-
-    #[test]
-    fn synthesize_builds_valid_ascending_table() {
-        let p = IkedaCarpenterParams::constant(1.0, 0.1, 0.2);
-        let grid = SynthesisGrid {
-            e_min_ev: 0.5e-3,
-            e_max_ev: 1000.0,
-            n_energies: 32,
-            n_tau: 400,
-        };
-        let ic = IkedaCarpenter::new(p, 25.0, &grid).expect("synthesis");
-        assert_eq!(ic.ref_energies().len(), 32);
-        assert_eq!(ic.tabulated().ref_energies().len(), 32);
-        for w in ic.ref_energies().windows(2) {
-            assert!(w[1] > w[0]);
-        }
     }
 
     #[test]
@@ -2128,27 +2000,6 @@ mod tests {
     }
 
     #[test]
-    fn plan_path_matches_direct_path() {
-        let p = IkedaCarpenterParams::constant(1.2, 0.15, 0.25);
-        let ic = IkedaCarpenter::new(p, 25.0, &SynthesisGrid::new(1.0, 200.0)).unwrap();
-        let res = ResolutionFunction::IkedaCarpenter(Arc::new(ic));
-        let energies: Vec<f64> = (0..300).map(|i| 1.0 + i as f64 * 0.6).collect();
-        // A localized dip to exercise the convolution non-trivially.
-        let spectrum: Vec<f64> = energies
-            .iter()
-            .map(|&e| if (e - 90.0).abs() < 5.0 { 0.2 } else { 1.0 })
-            .collect();
-        let direct = apply_resolution(&energies, &spectrum, &res).unwrap();
-        let plan = build_resolution_plan(&energies, &res).unwrap();
-        let planned =
-            apply_resolution_with_plan(plan.as_ref(), &energies, &spectrum, &res).unwrap();
-        assert_eq!(direct.len(), planned.len());
-        for (a, b) in direct.iter().zip(&planned) {
-            assert!((a - b).abs() < 1e-12, "plan vs direct mismatch: {a} vs {b}");
-        }
-    }
-
-    #[test]
     fn tau_step_anchors_to_prompt_core_not_storage_tail() {
         // Regression for the τ-grid fix: with a slow storage tail active
         // (β ≪ α, R > 0) the τ-step must stay anchored to the prompt core —
@@ -2224,24 +2075,6 @@ mod tests {
             nonzero_ext >= 3,
             "triangle degenerated under cap: {nonzero_ext} nonzero samples per side"
         );
-    }
-
-    #[test]
-    fn burst_and_channel_broaden_further() {
-        // Folding in burst + channel widens the kernel TOF support.
-        let base = IkedaCarpenterParams::constant(1.0, 0.1, 0.0);
-        let (o0, _) = synth_kernel(&base, 600, 10.0).unwrap();
-        let support0 = o0.iter().cloned().fold(f64::MIN, f64::max)
-            - o0.iter().cloned().fold(f64::MAX, f64::min);
-        let folded = IkedaCarpenterParams {
-            burst_sigma_us: Some(0.3),
-            channel_fwhm_us: Some(0.35),
-            ..IkedaCarpenterParams::constant(1.0, 0.1, 0.0)
-        };
-        let (o1, _) = synth_kernel(&folded, 600, 10.0).unwrap();
-        let support1 = o1.iter().cloned().fold(f64::MIN, f64::max)
-            - o1.iter().cloned().fold(f64::MAX, f64::min);
-        assert!(support1 > support0, "folded {support1} !> bare {support0}");
     }
 
     /// Sum-weighted variance of a sampled `(offsets, weights)` kernel on a

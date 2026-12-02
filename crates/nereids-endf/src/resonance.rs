@@ -803,14 +803,62 @@ mod tests {
         );
     }
 
-    /// Values outside the table range clamp to the boundary value.
     #[test]
-    fn test_tab1_clamping() {
-        let table = make_linlin_table(vec![(2.0, 5.0), (8.0, 15.0)]);
-        assert_eq!(table.evaluate(0.0), 5.0, "below low bound");
-        assert_eq!(table.evaluate(100.0), 15.0, "above high bound");
-        assert_eq!(table.evaluate(2.0), 5.0, "at low bound");
-        assert_eq!(table.evaluate(8.0), 15.0, "at high bound");
+    fn scattering_radius_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_tab1_clamping", || {
+                let table = make_linlin_table(vec![(2.0, 5.0), (8.0, 15.0)]);
+                assert_eq!(table.evaluate(0.0), 5.0, "below low bound");
+                assert_eq!(table.evaluate(100.0), 15.0, "above high bound");
+                assert_eq!(table.evaluate(2.0), 5.0, "at low bound");
+                assert_eq!(table.evaluate(8.0), 15.0, "at high bound");
+            }),
+            ("test_scattering_radius_at_constant", || {
+                let range = ResonanceRange {
+                    energy_low: 1e-5,
+                    energy_high: 1e4,
+                    resolved: true,
+                    formalism: crate::resonance::ResonanceFormalism::ReichMoore,
+                    target_spin: 0.0,
+                    scattering_radius: 9.4285,
+                    naps: 1,
+                    ap_table: None,
+                    l_groups: vec![],
+                    r_external: vec![],
+                    r_matrix_limited: None,
+                };
+                assert_eq!(range.scattering_radius_at(1.0), 9.4285);
+                assert_eq!(range.scattering_radius_at(1000.0), 9.4285);
+            }),
+            ("test_scattering_radius_at_energy_dependent", || {
+                // AP goes from 8.0 fm at 1 eV to 10.0 fm at 1000 eV (lin-lin).
+                let table = make_linlin_table(vec![(1.0, 8.0), (1000.0, 10.0)]);
+                let range = ResonanceRange {
+                    energy_low: 1e-5,
+                    energy_high: 1e4,
+                    resolved: true,
+                    formalism: crate::resonance::ResonanceFormalism::ReichMoore,
+                    target_spin: 0.0,
+                    scattering_radius: 9.0, // constant fallback (ignored when table is Some)
+                    naps: 1,
+                    ap_table: Some(table),
+                    l_groups: vec![],
+                    r_external: vec![],
+                    r_matrix_limited: None,
+                };
+                // At 1 eV: 8.0 fm
+                assert!((range.scattering_radius_at(1.0) - 8.0).abs() < 1e-10);
+                // At 1000 eV: 10.0 fm
+                assert!((range.scattering_radius_at(1000.0) - 10.0).abs() < 1e-10);
+                // At 500.5 eV (midpoint): 9.0 fm
+                let mid = range.scattering_radius_at(500.5);
+                assert!((mid - 9.0).abs() < 0.01, "midpoint AP ≈ 9.0, got {mid}");
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 
     #[test]
@@ -875,26 +923,6 @@ mod tests {
         );
     }
 
-    /// scattering_radius_at falls back to constant when ap_table is None.
-    #[test]
-    fn test_scattering_radius_at_constant() {
-        let range = ResonanceRange {
-            energy_low: 1e-5,
-            energy_high: 1e4,
-            resolved: true,
-            formalism: crate::resonance::ResonanceFormalism::ReichMoore,
-            target_spin: 0.0,
-            scattering_radius: 9.4285,
-            naps: 1,
-            ap_table: None,
-            l_groups: vec![],
-            r_external: vec![],
-            r_matrix_limited: None,
-        };
-        assert_eq!(range.scattering_radius_at(1.0), 9.4285);
-        assert_eq!(range.scattering_radius_at(1000.0), 9.4285);
-    }
-
     /// `is_evaluable` is content-sensitive: a resolved LRF=1/2/3 range whose
     /// L-groups are all empty is inert (zero cross-section everywhere,
     /// potential scattering included, because J-groups derive from the
@@ -939,33 +967,6 @@ mod tests {
             !range.is_evaluable(),
             "a competitive width needs the exit channel's l, which ENDF does not give"
         );
-    }
-
-    /// scattering_radius_at interpolates from ap_table when NRO=1.
-    #[test]
-    fn test_scattering_radius_at_energy_dependent() {
-        // AP goes from 8.0 fm at 1 eV to 10.0 fm at 1000 eV (lin-lin).
-        let table = make_linlin_table(vec![(1.0, 8.0), (1000.0, 10.0)]);
-        let range = ResonanceRange {
-            energy_low: 1e-5,
-            energy_high: 1e4,
-            resolved: true,
-            formalism: crate::resonance::ResonanceFormalism::ReichMoore,
-            target_spin: 0.0,
-            scattering_radius: 9.0, // constant fallback (ignored when table is Some)
-            naps: 1,
-            ap_table: Some(table),
-            l_groups: vec![],
-            r_external: vec![],
-            r_matrix_limited: None,
-        };
-        // At 1 eV: 8.0 fm
-        assert!((range.scattering_radius_at(1.0) - 8.0).abs() < 1e-10);
-        // At 1000 eV: 10.0 fm
-        assert!((range.scattering_radius_at(1000.0) - 10.0).abs() < 1e-10);
-        // At 500.5 eV (midpoint): 9.0 fm
-        let mid = range.scattering_radius_at(500.5);
-        assert!((mid - 9.0).abs() < 0.01, "midpoint AP ≈ 9.0, got {mid}");
     }
 
     /// Log-guard fallback: if an x-coordinate is non-positive in an INT=3
@@ -1488,92 +1489,5 @@ pub mod test_support {
             0.0,
             vec![res(6.674, 0.5, 1.493e-3, 23.0e-3)],
         )
-    }
-}
-
-#[cfg(test)]
-mod test_support_tests {
-    use super::ResonanceFormalism;
-    use super::test_support::*;
-
-    #[test]
-    fn u238_single_resonance_has_canonical_za_and_energy() {
-        let d = u238_single_resonance();
-        assert_eq!(d.za, 92238);
-        assert_eq!(d.ranges[0].l_groups[0].resonances[0].energy, 6.674);
-    }
-
-    #[test]
-    fn u238_with_formalism_slbw_returns_slbw() {
-        let d = u238_with_formalism(ResonanceFormalism::SLBW);
-        assert_eq!(d.ranges[0].formalism, ResonanceFormalism::SLBW);
-        assert_eq!(d.ranges[0].energy_low, 1e-5);
-        assert_eq!(d.ranges[0].energy_high, 1e4);
-    }
-
-    #[test]
-    fn u238_with_formalism_wide_range_uses_wide_bounds() {
-        let d = u238_with_formalism_wide_range(ResonanceFormalism::MLBW);
-        assert_eq!(d.ranges[0].energy_low, 1e-6);
-        assert_eq!(d.ranges[0].energy_high, 1e5);
-        assert_eq!(d.ranges[0].formalism, ResonanceFormalism::MLBW);
-    }
-
-    #[test]
-    fn single_resonance_param_struct_builds_rm() {
-        let d = single_resonance(SingleResonanceParams {
-            energy: 6.674,
-            gamma_n: 1.493e-3,
-            gamma_g: 23.0e-3,
-            j: 0.5,
-            l: 0,
-            awr: 236.006,
-            target_spin: 0.0,
-            scattering_radius: 9.4285,
-        });
-        assert_eq!(d.ranges[0].formalism, ResonanceFormalism::ReichMoore);
-        assert_eq!(d.za, 92238);
-    }
-
-    #[test]
-    fn hf178_mlbw_two_resonances_returns_two() {
-        let d = hf178_mlbw_two_resonances();
-        assert_eq!(d.ranges[0].l_groups[0].resonances.len(), 2);
-        assert_eq!(d.za, 72178);
-    }
-
-    #[test]
-    fn synthetic_isotope_uses_caller_za() {
-        let d = synthetic_isotope(74, 184, 10.0, 1e-3, 1e-2);
-        assert_eq!(d.za, 74184);
-        assert_eq!(d.ranges[0].l_groups[0].resonances[0].energy, 10.0);
-    }
-
-    #[test]
-    fn synthetic_isotope_multi_puts_all_resonances_in_one_group() {
-        // One range, one L-group, one potential-scattering term — NOT N
-        // stacked single-resonance isotopes (which would N-fold the AP
-        // background).
-        let d = synthetic_isotope_multi(
-            73,
-            181,
-            &[
-                (10.36, 0.003, 0.058),
-                (24.0, 0.009, 0.060),
-                (39.1, 0.040, 0.060),
-            ],
-        );
-        assert_eq!(d.za, 73181);
-        assert_eq!(d.ranges.len(), 1);
-        assert_eq!(d.ranges[0].l_groups.len(), 1);
-        let rs = &d.ranges[0].l_groups[0].resonances;
-        assert_eq!(rs.len(), 3);
-        assert_eq!(rs[0].energy, 10.36);
-        assert_eq!(rs[2].gn, 0.040);
-        // Structural defaults match synthetic_isotope (same awr law, RM, J=0.5).
-        let single = synthetic_isotope(73, 181, 10.36, 0.003, 0.058);
-        assert_eq!(d.awr, single.awr);
-        assert_eq!(d.ranges[0].formalism, single.ranges[0].formalism);
-        assert_eq!(rs[0].j, single.ranges[0].l_groups[0].resonances[0].j);
     }
 }

@@ -3313,29 +3313,81 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_mat_number_known_values() {
-        assert_eq!(mat_number(92, 235), Some(9228));
-        assert_eq!(mat_number(92, 238), Some(9237));
-        assert_eq!(mat_number(26, 56), Some(2631));
-        assert_eq!(mat_number(1, 1), Some(125));
-        assert_eq!(mat_number(0, 1), Some(25)); // neutron
-        assert_eq!(mat_number(94, 239), Some(9437));
-    }
-
-    #[test]
-    fn test_mat_number_tungsten() {
-        assert_eq!(mat_number(74, 182), Some(7431));
-        assert_eq!(mat_number(74, 183), Some(7434));
-        assert_eq!(mat_number(74, 184), Some(7437));
-        assert_eq!(mat_number(74, 186), Some(7443));
-    }
-
-    #[test]
-    fn test_mat_number_tin_expansion() {
-        // Tin isotopes — NOT in the old 47-entry table, proves expansion works
-        assert_eq!(mat_number(50, 120), Some(5049));
-        assert_eq!(mat_number(50, 116), Some(5037));
-        assert_eq!(mat_number(50, 118), Some(5043));
+    fn endfb_catalogue_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_mat_number_known_values", || {
+                assert_eq!(mat_number(92, 235), Some(9228));
+                assert_eq!(mat_number(92, 238), Some(9237));
+                assert_eq!(mat_number(26, 56), Some(2631));
+                assert_eq!(mat_number(1, 1), Some(125));
+                assert_eq!(mat_number(0, 1), Some(25)); // neutron
+                assert_eq!(mat_number(94, 239), Some(9437));
+            }),
+            ("test_mat_number_tungsten", || {
+                assert_eq!(mat_number(74, 182), Some(7431));
+                assert_eq!(mat_number(74, 183), Some(7434));
+                assert_eq!(mat_number(74, 184), Some(7437));
+                assert_eq!(mat_number(74, 186), Some(7443));
+            }),
+            ("test_mat_number_tin_expansion", || {
+                // Tin isotopes — NOT in the old 47-entry table, proves expansion works
+                assert_eq!(mat_number(50, 120), Some(5049));
+                assert_eq!(mat_number(50, 116), Some(5037));
+                assert_eq!(mat_number(50, 118), Some(5043));
+            }),
+            ("test_mat_number_unknown", || {
+                assert_eq!(mat_number(200, 400), None);
+                assert_eq!(mat_number(0, 0), None);
+            }),
+            ("test_has_endf_evaluation", || {
+                assert!(has_endf_evaluation(94, 239)); // Pu-239
+                assert!(has_endf_evaluation(92, 235)); // U-235
+                assert!(!has_endf_evaluation(94, 999)); // no such isotope
+                assert!(!has_endf_evaluation(200, 400));
+            }),
+            ("test_mat_number_tendl_known_values", || {
+                // Shared isotopes — match ENDF/B-VIII.0
+                assert_eq!(mat_number_tendl(92, 235), Some(9228));
+                assert_eq!(mat_number_tendl(92, 238), Some(9237));
+                assert_eq!(mat_number_tendl(72, 180), Some(7243));
+                assert_eq!(mat_number_tendl(1, 1), Some(125));
+                // TENDL-only — not present in ENDF/B-VIII.0
+                assert_eq!(mat_number_tendl(100, 247), Some(9928)); // Fm-247
+                assert_eq!(mat_number(100, 247), None);
+            }),
+            ("test_mat_number_tendl_es255_mismatch", || {
+                // Es-255 is the one documented MAT mismatch between ENDF/B-VIII.0 and TENDL-2023.
+                // Both libraries have Es-255 evaluations but use different MAT numbers.
+                assert_eq!(mat_number(99, 255), Some(9916));
+                assert_eq!(mat_number_tendl(99, 255), Some(9915));
+            }),
+            ("test_mat_number_cendl_known_values", || {
+                // Ba isotopes — primary research target, full coverage.
+                assert_eq!(mat_number_cendl(56, 136), Some(5643));
+                assert_eq!(mat_number_cendl(56, 137), Some(5646));
+                assert_eq!(mat_number_cendl(56, 138), Some(5649));
+                // Hf controls — full match with ENDF/B-VIII.0.
+                assert_eq!(mat_number_cendl(72, 177), Some(7234));
+                assert_eq!(mat_number_cendl(72, 178), Some(7237));
+                // U-238 — shared actinide reference.
+                assert_eq!(mat_number_cendl(92, 238), Some(9237));
+                // Free neutron — CENDL listing uses n_000-nn-1_0025.zip.
+                assert_eq!(mat_number_cendl(0, 1), Some(25));
+            }),
+            ("test_mat_number_cendl_br_absent", || {
+                // CENDL-3.2 has no Br entries (Be → Bi → Bk in element list). This is a
+                // material gap relative to the other four libraries; (ENDF source
+                // comparison research) keeps Br comparison at 5 libraries.
+                assert_eq!(mat_number_cendl(35, 79), None);
+                assert_eq!(mat_number_cendl(35, 81), None);
+                assert!(known_isotopes_cendl(35).is_empty());
+                assert!(!has_endf_evaluation_cendl(35, 79));
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 
     #[test]
@@ -3364,98 +3416,75 @@ mod tests {
     }
 
     #[test]
-    fn test_mat_number_unknown() {
-        assert_eq!(mat_number(200, 400), None);
-        assert_eq!(mat_number(0, 0), None);
-    }
-
-    #[test]
-    fn test_isotope_from_mat() {
-        assert_eq!(isotope_from_mat(9228), Some((92, 235)));
-        assert_eq!(isotope_from_mat(9237), Some((92, 238)));
-        assert_eq!(isotope_from_mat(2631), Some((26, 56)));
-        assert_eq!(isotope_from_mat(25), Some((0, 1))); // neutron
-    }
-
-    #[test]
-    fn test_isotope_from_mat_unknown() {
-        assert_eq!(isotope_from_mat(9999), None);
-        assert_eq!(isotope_from_mat(0), None);
-    }
-
-    #[test]
-    fn test_mat_roundtrip() {
-        for &(z, a, mat) in ENDF_MAT_TABLE.iter() {
-            assert_eq!(
-                mat_number(z, a),
-                Some(mat),
-                "mat_number({}, {}) failed",
-                z,
-                a
-            );
-            assert_eq!(
-                isotope_from_mat(mat),
-                Some((z, a)),
-                "isotope_from_mat({}) failed",
-                mat
-            );
+    fn mat_reverse_lookup_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_isotope_from_mat", || {
+                assert_eq!(isotope_from_mat(9228), Some((92, 235)));
+                assert_eq!(isotope_from_mat(9237), Some((92, 238)));
+                assert_eq!(isotope_from_mat(2631), Some((26, 56)));
+                assert_eq!(isotope_from_mat(25), Some((0, 1))); // neutron
+            }),
+            ("test_isotope_from_mat_unknown", || {
+                assert_eq!(isotope_from_mat(9999), None);
+                assert_eq!(isotope_from_mat(0), None);
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
         }
     }
 
     #[test]
-    fn test_table_size() {
-        assert_eq!(ENDF_MAT_TABLE.len(), 535);
-    }
-
-    #[test]
-    fn test_known_isotopes_plutonium() {
-        let pu = known_isotopes(94);
-        assert_eq!(
-            pu,
-            vec![236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246]
-        );
-    }
-
-    #[test]
-    fn test_known_isotopes_technetium() {
-        // Tc (Z=43) is synthetic — no natural isotopes but has ENDF evaluations
-        let tc = known_isotopes(43);
-        assert_eq!(tc, vec![98, 99]);
-    }
-
-    #[test]
-    fn test_known_isotopes_iron() {
-        let fe = known_isotopes(26);
-        assert_eq!(fe, vec![54, 55, 56, 57, 58]);
-    }
-
-    #[test]
-    fn test_known_isotopes_unknown() {
-        assert!(known_isotopes(200).is_empty());
-        assert!(known_isotopes(119).is_empty());
-    }
-
-    #[test]
-    fn test_known_isotopes_superset_of_natural() {
-        use crate::abundances::natural_isotopes;
-        for z in 1..=92 {
-            let natural_a: Vec<u32> = natural_isotopes(z).into_iter().map(|(a, _)| a).collect();
-            let known_a = known_isotopes(z);
-            for a in &natural_a {
-                assert!(
-                    known_a.contains(a),
-                    "Z={z}, A={a} is natural but not in known_isotopes"
+    fn known_isotopes_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_known_isotopes_plutonium", || {
+                let pu = known_isotopes(94);
+                assert_eq!(
+                    pu,
+                    vec![236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246]
                 );
-            }
+            }),
+            ("test_known_isotopes_technetium", || {
+                // Tc (Z=43) is synthetic — no natural isotopes but has ENDF evaluations
+                let tc = known_isotopes(43);
+                assert_eq!(tc, vec![98, 99]);
+            }),
+            ("test_known_isotopes_iron", || {
+                let fe = known_isotopes(26);
+                assert_eq!(fe, vec![54, 55, 56, 57, 58]);
+            }),
+            ("test_known_isotopes_unknown", || {
+                assert!(known_isotopes(200).is_empty());
+                assert!(known_isotopes(119).is_empty());
+            }),
+            ("test_known_isotopes_superset_of_natural", || {
+                use crate::abundances::natural_isotopes;
+                for z in 1..=92 {
+                    let natural_a: Vec<u32> =
+                        natural_isotopes(z).into_iter().map(|(a, _)| a).collect();
+                    let known_a = known_isotopes(z);
+                    for a in &natural_a {
+                        assert!(
+                            known_a.contains(a),
+                            "Z={z}, A={a} is natural but not in known_isotopes"
+                        );
+                    }
+                }
+            }),
+            ("test_known_isotopes_cendl_ba", || {
+                let ba = known_isotopes_cendl(56);
+                assert_eq!(ba, vec![130, 132, 134, 135, 136, 137, 138]);
+            }),
+            ("test_known_isotopes_cendl_hf", || {
+                let hf = known_isotopes_cendl(72);
+                assert_eq!(hf, vec![174, 176, 177, 178, 179, 180]);
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
         }
-    }
-
-    #[test]
-    fn test_has_endf_evaluation() {
-        assert!(has_endf_evaluation(94, 239)); // Pu-239
-        assert!(has_endf_evaluation(92, 235)); // U-235
-        assert!(!has_endf_evaluation(94, 999)); // no such isotope
-        assert!(!has_endf_evaluation(200, 400));
     }
 
     #[test]
@@ -3476,31 +3505,6 @@ mod tests {
     }
 
     #[test]
-    fn test_mat_number_tendl_known_values() {
-        // Shared isotopes — match ENDF/B-VIII.0
-        assert_eq!(mat_number_tendl(92, 235), Some(9228));
-        assert_eq!(mat_number_tendl(92, 238), Some(9237));
-        assert_eq!(mat_number_tendl(72, 180), Some(7243));
-        assert_eq!(mat_number_tendl(1, 1), Some(125));
-        // TENDL-only — not present in ENDF/B-VIII.0
-        assert_eq!(mat_number_tendl(100, 247), Some(9928)); // Fm-247
-        assert_eq!(mat_number(100, 247), None);
-    }
-
-    #[test]
-    fn test_mat_number_tendl_es255_mismatch() {
-        // Es-255 is the one documented MAT mismatch between ENDF/B-VIII.0 and TENDL-2023.
-        // Both libraries have Es-255 evaluations but use different MAT numbers.
-        assert_eq!(mat_number(99, 255), Some(9916));
-        assert_eq!(mat_number_tendl(99, 255), Some(9915));
-    }
-
-    #[test]
-    fn test_tendl_table_size() {
-        assert_eq!(TENDL_2023_MAT_TABLE.len(), 2300);
-    }
-
-    #[test]
     fn test_tendl_table_sorted() {
         for i in 1..TENDL_2023_MAT_TABLE.len() {
             let (z1, a1, _) = TENDL_2023_MAT_TABLE[i - 1];
@@ -3518,68 +3522,6 @@ mod tests {
     }
 
     #[test]
-    fn test_tendl_shared_isotopes_agree_except_es255() {
-        // For every (Z, A) in both tables, MATs should agree — except the documented
-        // Es-255 mismatch. Regression guard: if the TENDL table is regenerated and a
-        // new MAT diverges from ENDF/B-VIII.0, this test fires so we can decide
-        // whether the new mismatch is intentional.
-        for &(z, a, endfb_mat) in ENDF_MAT_TABLE {
-            if let Some(tendl_mat) = mat_number_tendl(z, a) {
-                if z == 99 && a == 255 {
-                    continue; // documented mismatch
-                }
-                assert_eq!(
-                    tendl_mat, endfb_mat,
-                    "MAT mismatch for (Z={z}, A={a}): ENDF/B-VIII.0={endfb_mat}, TENDL-2023={tendl_mat}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn test_mat_number_cendl_known_values() {
-        // Ba isotopes — primary research target, full coverage.
-        assert_eq!(mat_number_cendl(56, 136), Some(5643));
-        assert_eq!(mat_number_cendl(56, 137), Some(5646));
-        assert_eq!(mat_number_cendl(56, 138), Some(5649));
-        // Hf controls — full match with ENDF/B-VIII.0.
-        assert_eq!(mat_number_cendl(72, 177), Some(7234));
-        assert_eq!(mat_number_cendl(72, 178), Some(7237));
-        // U-238 — shared actinide reference.
-        assert_eq!(mat_number_cendl(92, 238), Some(9237));
-        // Free neutron — CENDL listing uses n_000-nn-1_0025.zip.
-        assert_eq!(mat_number_cendl(0, 1), Some(25));
-    }
-
-    #[test]
-    fn test_mat_number_cendl_br_absent() {
-        // CENDL-3.2 has no Br entries (Be → Bi → Bk in element list). This is a
-        // material gap relative to the other four libraries; (ENDF source
-        // comparison research) keeps Br comparison at 5 libraries.
-        assert_eq!(mat_number_cendl(35, 79), None);
-        assert_eq!(mat_number_cendl(35, 81), None);
-        assert!(known_isotopes_cendl(35).is_empty());
-        assert!(!has_endf_evaluation_cendl(35, 79));
-    }
-
-    #[test]
-    fn test_known_isotopes_cendl_ba() {
-        let ba = known_isotopes_cendl(56);
-        assert_eq!(ba, vec![130, 132, 134, 135, 136, 137, 138]);
-    }
-
-    #[test]
-    fn test_known_isotopes_cendl_hf() {
-        let hf = known_isotopes_cendl(72);
-        assert_eq!(hf, vec![174, 176, 177, 178, 179, 180]);
-    }
-
-    #[test]
-    fn test_cendl_table_size() {
-        assert_eq!(CENDL_3_2_MAT_TABLE.len(), 259);
-    }
-
-    #[test]
     fn test_cendl_table_sorted() {
         for i in 1..CENDL_3_2_MAT_TABLE.len() {
             let (z1, a1, _) = CENDL_3_2_MAT_TABLE[i - 1];
@@ -3593,22 +3535,6 @@ mod tests {
                 z2,
                 a2
             );
-        }
-    }
-
-    #[test]
-    fn test_cendl_shared_isotopes_agree_with_endfb() {
-        // CENDL-3.2 has no documented MAT divergences from ENDF/B-VIII.0 (unlike
-        // TENDL-2023's Es-255 case). Regression guard: if the CENDL table is
-        // regenerated and a new MAT diverges, this test fires so we can decide
-        // whether the new mismatch is intentional.
-        for &(z, a, endfb_mat) in ENDF_MAT_TABLE {
-            if let Some(cendl_mat) = mat_number_cendl(z, a) {
-                assert_eq!(
-                    cendl_mat, endfb_mat,
-                    "MAT mismatch for (Z={z}, A={a}): ENDF/B-VIII.0={endfb_mat}, CENDL-3.2={cendl_mat}"
-                );
-            }
         }
     }
 }

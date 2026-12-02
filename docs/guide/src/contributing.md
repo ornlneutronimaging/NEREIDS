@@ -57,35 +57,32 @@ All branches and PRs are pushed directly.
 
 ### Testing
 
-PR CI runs Rust unit tests and small independent count-likelihood oracles,
-plus the Python and MCP adapter suites. Full Rust regressions and slow
-statistical tests run on demand and before releases.
+PR and main CI run the complete suite on Ubuntu. This includes independent
+physics references, bug regressions, public contracts, statistical ensembles,
+and documentation tests. Run the same command locally or on an ORNL host:
 
 ```bash
-# Rust PR checks
-cargo test --workspace --exclude nereids-python --lib --bins
-cargo test -p nereids-fitting --test first_hit --test poisson_oracle
-cargo test -p nereids-pipeline --test first_hit
-
-# Full Rust regression suite
-cargo test --workspace --exclude nereids-python
-
-# Slow scientific validation on a development machine or analysis server
-cargo test --workspace --exclude nereids-python --no-fail-fast -- --ignored --test-threads=1 --nocapture
-
-# Python tests (requires pixi)
-pixi run test-python
-pixi run -e mcp test-mcp
-
-# Build docs locally
-cd docs/guide && mdbook build && mdbook serve
+bash scripts/test_all.sh
 ```
 
-The **Scientific validation** workflow (`nightly.yml`) is manual. Its `full`
-option runs ordinary and slow Rust tests on Linux, macOS and Windows. Use
-`regression` or `slow` to run one group. The separate `coverage` option runs
-the instrumented regression suite. Coverage is not a scientific acceptance
-criterion.
+The command builds the Python bindings in the `mcp` environment and runs
+Python and MCP tests together. Rust runs with `--include-ignored`. Reports
+are saved in `target/test-reports/`. The gate requires fewer than 1,000 test
+functions in the repository and at most 1,000 collected and executed cases.
+Parameterized Python cases count separately. Missing or incomplete reports
+fail the gate. External-service skips count against the limit and must be
+reported as incomplete validation.
+
+Merge related case variants with clear labels. Preserve independent references,
+regression assertions, ensemble sizes, and tolerances. There is no separate
+full tier. The **Release platform checks** workflow compiles and lints macOS
+and Windows code only on release tags or manual dispatch. Wheel builds also
+run only on release tags or manual dispatch. No GitHub test runs are scheduled.
+
+```bash
+# Build docs locally
+pixi run doc-guide
+```
 
 ## Documentation and Release Checklist
 

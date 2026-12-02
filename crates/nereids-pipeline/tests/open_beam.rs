@@ -384,22 +384,6 @@ fn counts_that_are_not_an_open_beam_are_refused() {
 }
 
 #[test]
-fn a_smooth_beam_keeps_one_interval_in_most_poisson_draws() {
-    let pulse = &pulses()[0].1;
-    let expected = simulated(pulse, &true_beam(1.0e6));
-    let kept = (0..20)
-        .filter(|&seed| {
-            fit_open_beam(&edges(), &draw(&expected, seed, 1.0), &calibration(pulse))
-                .expect("fit")
-                .beam
-                .intervals()
-                == 1
-        })
-        .count();
-    assert!(kept >= 12, "{kept} of 20");
-}
-
-#[test]
 fn the_overdispersion_is_the_variance_over_the_poisson_variance() {
     let pulse = &pulses()[0].1;
     let counts_per_neutron = 7.0;

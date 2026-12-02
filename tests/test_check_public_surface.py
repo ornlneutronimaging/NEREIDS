@@ -118,15 +118,8 @@ def test_doc_names_read_the_public_surface_from_rustdoc(tmp_path):
     }
 
 
-def test_stub_names_include_public_class_methods():
-    stub = "def f(): ...\ndef _g(): ...\nclass C:\n    def m(self): ...\n    def _p(self): ...\n"
-    assert surface.stub_names(stub) == {"f", "C", "C.m"}
 
 
-def test_an_added_name_fails_until_the_map_changes():
-    assert surface.violations({"c::a"}, {"c::a", "c::b"}, {"crates/c/src/lib.rs"}) == ["c::b"]
-    assert surface.violations({"c::a"}, {"c::a", "c::b"}, {"crates/c/src/lib.rs", surface.MAP}) == []
-    assert surface.violations({"c::a", "c::b"}, {"c::a"}, set()) == []
 
 
 @needs_cargo

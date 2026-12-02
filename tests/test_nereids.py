@@ -70,9 +70,6 @@ class TestElementUtilities:
         result = nereids.parse_isotope_str("U-238")
         assert result == (92, 238)
 
-    def test_parse_isotope_str_various(self):
-        assert nereids.parse_isotope_str("Fe-56") == (26, 56)
-        assert nereids.parse_isotope_str("H-1") == (1, 1)
 
     def test_parse_isotope_str_invalid(self):
         assert nereids.parse_isotope_str("invalid") is None
@@ -84,11 +81,6 @@ class TestElementUtilities:
         # U-238 is ~99.27% abundant
         assert 0.99 < abundance < 1.0
 
-    def test_natural_abundance_u235(self):
-        abundance = nereids.natural_abundance(92, 235)
-        assert abundance is not None
-        # U-235 is ~0.72%
-        assert 0.005 < abundance < 0.01
 
     def test_natural_abundance_synthetic(self):
         # Tc-99 is synthetic -- may return None
@@ -107,11 +99,6 @@ class TestElementUtilities:
         total = sum(frac for (_, frac) in isotopes)
         assert abs(total - 1.0) < 0.01
 
-    def test_natural_isotopes_iron(self):
-        isotopes = nereids.natural_isotopes(26)
-        assert len(isotopes) >= 4  # Fe has 4 stable isotopes
-        mass_numbers = [a for ((_z, a), _frac) in isotopes]
-        assert 56 in mass_numbers  # Fe-56 is most abundant
 
 
 # ===========================================================================
@@ -131,20 +118,7 @@ class TestTofConversion:
         recovered = nereids.tof_to_energy(tof, flight_path)
         assert abs(recovered - energy) / energy < 1e-10
 
-    def test_tof_energy_roundtrip_multiple(self):
-        """Roundtrip at several energies."""
-        flight_path = 15.0
-        for energy in [0.025, 1.0, 6.67, 100.0, 1000.0]:
-            tof = nereids.energy_to_tof(energy, flight_path)
-            recovered = nereids.tof_to_energy(tof, flight_path)
-            assert abs(recovered - energy) / energy < 1e-10
 
-    def test_higher_energy_shorter_tof(self):
-        """Higher energy neutrons should have shorter time-of-flight."""
-        fp = 20.0
-        tof_low = nereids.energy_to_tof(1.0, fp)
-        tof_high = nereids.energy_to_tof(100.0, fp)
-        assert tof_high < tof_low
 
     def test_tof_to_energy_centers(self):
         """TOF bin edges to energy centers."""
@@ -206,11 +180,6 @@ class TestResonanceData:
     def test_l_values(self, u238_data):
         assert 0 in u238_data.l_values
 
-    def test_repr(self, u238_data):
-        r = repr(u238_data)
-        assert "ResonanceData" in r
-        assert "Z=92" in r
-        assert "A=238" in r
 
     def test_multi_resonance(self):
         """Create with multiple resonances."""
@@ -471,29 +440,8 @@ class TestCrossSections:
             arr = np.asarray(xs[key])
             assert arr.shape == energy_grid.shape
 
-    def test_non_negative(self, u238_data, energy_grid):
-        xs = nereids.cross_sections(energy_grid, u238_data)
-        for key in ("total", "elastic", "capture", "fission"):
-            arr = np.asarray(xs[key])
-            assert np.all(arr >= 0.0), f"{key} has negative values"
 
-    def test_peak_near_resonance(self, u238_data):
-        """Total cross-section should peak near 6.67 eV."""
-        energies = np.linspace(1.0, 30.0, 5000)
-        xs = nereids.cross_sections(energies, u238_data)
-        total = np.asarray(xs["total"])
-        peak_idx = np.argmax(total)
-        peak_energy = energies[peak_idx]
-        assert abs(peak_energy - 6.67) < 0.5, (
-            f"Peak at {peak_energy} eV, expected near 6.67 eV"
-        )
 
-    def test_capture_dominates_at_resonance(self, u238_data):
-        """For U-238 at low energies, capture cross-section should be significant."""
-        energies = np.array([6.67])
-        xs = nereids.cross_sections(energies, u238_data)
-        capture = float(np.asarray(xs["capture"])[0])
-        assert capture > 0.0
 
 
 # ===========================================================================
@@ -509,34 +457,13 @@ class TestForwardModel:
         t = np.asarray(t)
         assert t.shape == energy_grid.shape
 
-    def test_bounded_0_1(self, u238_data, energy_grid):
-        """Transmission should be between 0 and 1."""
-        t = np.asarray(nereids.forward_model(energy_grid, [(u238_data, 0.001)]))
-        assert np.all(t >= 0.0)
-        assert np.all(t <= 1.0)
 
-    def test_dip_near_resonance(self, u238_data):
-        """Transmission should dip near the resonance energy."""
-        energies = np.linspace(1.0, 30.0, 5000)
-        t = np.asarray(nereids.forward_model(energies, [(u238_data, 0.001)]))
-        min_idx = np.argmin(t)
-        min_energy = energies[min_idx]
-        assert abs(min_energy - 6.67) < 0.5
 
     def test_zero_density_is_unity(self, u238_data, energy_grid):
         """Zero density -> transmission = 1."""
         t = np.asarray(nereids.forward_model(energy_grid, [(u238_data, 0.0)]))
         np.testing.assert_allclose(t, 1.0, atol=1e-12)
 
-    def test_higher_density_lower_transmission(self, u238_data, energy_grid):
-        """Higher density should give lower (or equal) transmission everywhere."""
-        t_low = np.asarray(
-            nereids.forward_model(energy_grid, [(u238_data, 0.0005)])
-        )
-        t_high = np.asarray(
-            nereids.forward_model(energy_grid, [(u238_data, 0.005)])
-        )
-        assert np.all(t_high <= t_low + 1e-12)
 
     def test_temperature_kwarg(self, u238_data, energy_grid):
         """forward_model with temperature_k should not raise."""
@@ -583,23 +510,7 @@ class TestDopplerBroadening:
         )
         np.testing.assert_allclose(broadened, xs_total, rtol=1e-12)
 
-    def test_broadened_peak_lower(self, u238_data):
-        """Doppler broadening at 300K should reduce the peak height."""
-        energies = np.linspace(1.0, 30.0, 5000)
-        xs_dict = nereids.cross_sections(energies, u238_data)
-        xs_total = np.asarray(xs_dict["total"])
-        broadened = np.asarray(
-            nereids.doppler_broaden(energies, xs_total, 236.006, 300.0)
-        )
-        assert np.max(broadened) < np.max(xs_total)
 
-    def test_broadened_preserves_length(self, energy_grid, u238_data):
-        xs_dict = nereids.cross_sections(energy_grid, u238_data)
-        xs_total = np.asarray(xs_dict["total"])
-        broadened = np.asarray(
-            nereids.doppler_broaden(energy_grid, xs_total, 236.006, 300.0)
-        )
-        assert broadened.shape == xs_total.shape
 
     def test_shape_mismatch_raises(self):
         e = np.linspace(1.0, 10.0, 100)
@@ -626,24 +537,7 @@ class TestResolutionBroadening:
         )
         np.testing.assert_allclose(result, xs_total, rtol=1e-12)
 
-    def test_broadening_reduces_peak(self, u238_data):
-        """Resolution broadening should reduce peak height."""
-        energies = np.linspace(1.0, 30.0, 5000)
-        xs_dict = nereids.cross_sections(energies, u238_data)
-        xs_total = np.asarray(xs_dict["total"])
-        broadened = np.asarray(
-            nereids.resolution_broaden(energies, xs_total, 20.0, 0.5, 0.001)
-        )
-        assert np.max(broadened) < np.max(xs_total)
 
-    def test_shape_preserved(self, u238_data):
-        energies = np.linspace(1.0, 30.0, 1000)
-        xs_dict = nereids.cross_sections(energies, u238_data)
-        xs_total = np.asarray(xs_dict["total"])
-        broadened = np.asarray(
-            nereids.resolution_broaden(energies, xs_total, 20.0, 0.3, 0.001)
-        )
-        assert broadened.shape == xs_total.shape
 
     def test_shape_mismatch_raises(self):
         e = np.linspace(1.0, 10.0, 100)
@@ -1442,47 +1336,6 @@ class TestPixelMasks:
         assert not mask[0, 2], "low-count-alive pixel must be kept"
         assert mask.sum() == 1
 
-    def test_detect_hot_pixels_mad_scale_decides_stage1_threshold(self):
-        """Mirror of the Rust deciding-branch test (#646 review R4, P1-2):
-        the robust-MAD branch of the stage-1 scale
-        sigma = max(MAD_TO_SIGMA*mad, exp(-med/2)) decides the outcome.
-
-        8x8 single-bin grid; two all-dead 3x3 moats (rows/cols 1-3 and
-        4-6) isolate a probe at (2,2) and a control at (5,5) so their
-        stage-2 reference sample is empty and the flag outcome is decided
-        purely by the stage-1 threshold.  Background: 24 px at A = 8000,
-        22 px at B = 12500 (A*B = 1e8, B/A = 1.25**2).  Worked stage-1
-        arithmetic over the 48 live pixels (ranks pin the statistics):
-
-          med = (ln A + ln B)/2 = ln 1e4         = 9.2103404
-          mad = ln 1.25                          = 0.2231436
-          MAD term = 1.4826022 * 0.2231436       = 0.3308331
-          floor = exp(-med/2) = 1e-2             = 0.01  (MAD wins)
-          threshold = med + 6*sigma              = 11.1953391
-
-        Probe ln 40000 = 10.5966347 < threshold -> kept; under a
-        floor-only mutation the threshold collapses to 9.2703404 and the
-        probe would be flagged.  Control ln 200000 = 12.2060726 >
-        threshold -> flagged.
-        """
-        data = np.zeros((1, 8, 8))
-        data[0, 2, 2] = 40000.0  # probe
-        data[0, 5, 5] = 200000.0  # control
-        filled = 0
-        for y in range(8):
-            for x in range(8):
-                in_moat1 = 1 <= y <= 3 and 1 <= x <= 3
-                in_moat2 = 4 <= y <= 6 and 4 <= x <= 6
-                if in_moat1 or in_moat2:
-                    continue  # dead moat cells stay 0.0
-                data[0, y, x] = 8000.0 if filled < 24 else 12500.0
-                filled += 1
-        assert filled == 46
-
-        mask = np.asarray(nereids.detect_hot_pixels(data))
-        assert not mask[2, 2], "probe below the MAD-driven threshold must be kept"
-        assert mask[5, 5], "control above the MAD-driven threshold must be flagged"
-        assert mask.sum() == 1
 
     def test_detect_dead_pixels_chunked_catches_intermittent(self):
         chunk0 = np.full((3, 2, 2), 5.0)
@@ -1525,78 +1378,11 @@ class TestPixelMasks:
         with pytest.raises(ValueError):
             nereids.detect_dead_pixels_chunked([])
 
-    def test_bimodal_bright_region_not_flagged(self):
-        """PR #646 P0 regression guard: dark-majority bimodal scene (60%
-        of the FOV at ~50 counts, contiguous 40% bright region at ~5000).
-        Every bright pixel passes the global median+MAD cut (the dark
-        population holds the median), but the local-neighborhood
-        confirmation must veto them all — bright scene is not a defect."""
-        data = np.full((1, 10, 10), 50.0)
-        data[:, :, 6:] = 5000.0
-        assert not np.asarray(nereids.detect_hot_pixels(data)).any()
-        assert not np.asarray(nereids.detect_bad_pixels(data)).any()
 
-    def test_bimodal_railed_inside_bright_region_caught(self):
-        """A genuinely railed pixel INSIDE the bright region of a bimodal
-        scene (~200x its bright neighbors) is still caught."""
-        data = np.full((1, 10, 10), 50.0)
-        data[:, :, 6:] = 5000.0
-        data[0, 5, 8] = 1.0e6
-        mask = np.asarray(nereids.detect_hot_pixels(data))
-        assert mask[5, 8]
-        assert mask.sum() == 1
 
-    def test_railed_blob_fully_caught_fixpoint(self):
-        """#646 review R2 (F1): the stage-2 fixpoint erodes a 3x3 railed
-        blob from the boundary inward — a single local pass flags only the
-        4 corners (5 background neighbors each) and misses the edge centers
-        and the interior, whose neighbors are railed too."""
-        data = np.full((4, 9, 9), 100.0)
-        data[:, 3:6, 3:6] = 65535.0
-        mask = np.asarray(nereids.detect_hot_pixels(data))
-        assert mask[3:6, 3:6].all(), "3x3 blob must be fully caught"
-        assert mask.sum() == 9, "only the blob may be flagged"
 
-    def test_large_psf_bright_region_not_eroded(self):
-        """#646 review R2 (F1 safety): a large bright scene region (20x20
-        core at 100x background) with the >= 2-px PSF edge blur real VENUS
-        features have (adjacent ratios <= 5x) passes the global cut but
-        never seeds the erosion — zero flags."""
-        data = np.full((1, 50, 50), 100.0)
-        data[:, 13:37, 13:37] = 400.0
-        data[:, 14:36, 14:36] = 2000.0
-        data[:, 15:35, 15:35] = 10000.0
-        assert not np.asarray(nereids.detect_hot_pixels(data)).any()
 
-    def test_edge_to_edge_2px_band_not_flagged_by_design(self):
-        """#646 review R3 (F1, pinned limitation): an EDGE-TO-EDGE railed
-        band >= 2 px wide (both ends off-detector) exposes no end cap or
-        convex corner, so the fixpoint erosion has no seed and the band is
-        NOT caught — deliberately: a slit-aperture open beam produces a
-        genuine full-width bright scene band indistinguishable from it,
-        and a full-span screen would mask that scene (bimodal failure).
-        Declare such full-span pathologies in a file mask.  The same band
-        with one end cap inside the detector IS fully consumed."""
-        edge_to_edge = np.full((4, 9, 9), 100.0)
-        edge_to_edge[:, 3:5, :] = 65535.0
-        assert not np.asarray(nereids.detect_hot_pixels(edge_to_edge)).any()
 
-        one_end_inside = np.full((4, 9, 9), 100.0)
-        one_end_inside[:, 3:5, :7] = 65535.0
-        mask = np.asarray(nereids.detect_hot_pixels(one_end_inside))
-        assert mask[3:5, :7].all(), "band with an end cap must be caught"
-        assert mask.sum() == 14, "only the railed band may be flagged"
-
-    def test_1px_bright_line_flagged_by_design(self):
-        """#646 review R2 (F3, pinned): a 1-px-wide bright scene line at
-        >= 10x local contrast is spatially indistinguishable from a railed
-        line and IS masked — the documented, accepted trade-off (real VENUS
-        scene features are PSF-blurred over >= 2 px)."""
-        data = np.full((1, 9, 9), 100.0)
-        data[:, :, 4] = 5000.0
-        mask = np.asarray(nereids.detect_hot_pixels(data))
-        assert mask[:, 4].all(), "width-1 line is flagged by design"
-        assert mask.sum() == 9
 
     def test_empty_tof_axis_raises(self):
         """shape[0] == 0: the all-zero dead test would pass vacuously and

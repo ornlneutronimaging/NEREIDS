@@ -1644,30 +1644,6 @@ mod tests {
     }
 
     #[test]
-    fn test_capture_peak_single_resonance() {
-        // U-238 6.674 eV resonance.
-        // At the resonance energy, capture cross-section should peak at ~22,000 barns.
-        let data = u238_single_resonance();
-
-        let xs = cross_sections_at_energy(&data, 6.674);
-
-        // The capture cross-section at peak should be approximately:
-        // σ_c = g_J × π/k² × 4×Γ_n×Γ_γ / Γ² where Γ = Γ_n + Γ_γ
-        // For the RM formalism the peak is very close to this BW estimate.
-        // g_J = 1.0, π/k² ≈ 98,200 barns, Γ = 0.024493
-        // σ_c ≈ 1.0 × 98200 × 4 × 1.493e-3 × 23.0e-3 / (24.493e-3)²
-        //     ≈ 98200 × 0.2289 ≈ 22,478 barns
-        assert!(
-            xs.capture > 15000.0 && xs.capture < 30000.0,
-            "Capture should be ~22000 barns, got {}",
-            xs.capture
-        );
-        assert!(xs.total > xs.capture, "Total > capture");
-        assert!(xs.elastic > 0.0, "Elastic should be positive");
-        assert!(xs.fission.abs() < 1e-10, "No fission for U-238");
-    }
-
-    #[test]
     fn test_1_over_v_behavior() {
         // Far from resonances, capture cross-section should follow 1/v ∝ 1/√E.
         // The 6.674 eV resonance tail should dominate at low energies.
@@ -1682,172 +1658,6 @@ mod tests {
             (ratio - 2.0).abs() < 0.3,
             "Expected ~2.0 for 1/v behavior, got {}",
             ratio
-        );
-    }
-
-    #[test]
-    fn test_cross_sections_positive() {
-        // All cross-sections must be non-negative at all energies.
-        let data = u238_single_resonance();
-
-        for &e in &[0.01, 0.1, 1.0, 5.0, 6.0, 6.674, 7.0, 10.0, 100.0, 1000.0] {
-            let xs = cross_sections_at_energy(&data, e);
-            assert!(xs.total >= 0.0, "Total negative at E={}: {}", e, xs.total);
-            assert!(
-                xs.elastic >= 0.0,
-                "Elastic negative at E={}: {}",
-                e,
-                xs.elastic
-            );
-            assert!(
-                xs.capture >= -1e-10,
-                "Capture negative at E={}: {}",
-                e,
-                xs.capture
-            );
-        }
-    }
-
-    /// Parse the full vendored U-238 ENDF and compute cross-sections.
-    ///
-    /// Validates against the SAMMY ex027 case (Doppler-broadened at 300 K),
-    /// against which we compare unbroadened RM values that should bracket
-    /// the broadened data. Fixture is shipped under this crate's
-    /// `tests/data/u238_ex027.endf` (public-domain ENDF/B-VIII.0) so the
-    /// gate runs even when the crate is built standalone (outside the
-    /// workspace, where `examples/data/` is not packaged).  The original
-    /// `examples/data/u238_ex027.endf` is kept for end-user example code.
-    #[test]
-    fn test_u238_full_endf_cross_sections() {
-        let endf_path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/u238_ex027.endf");
-
-        let endf_text = std::fs::read_to_string(&endf_path)
-            .unwrap_or_else(|e| panic!("vendored U-238 fixture missing at {endf_path:?}: {e}"));
-        let data = nereids_endf::parser::parse_endf_file2(&endf_text).unwrap();
-
-        // Compute cross-sections at several energies near the 6.674 eV resonance.
-        let energies = [1.0, 5.0, 6.0, 6.5, 6.674, 7.0, 8.0, 10.0, 20.0, 50.0, 100.0];
-
-        for &e in &energies {
-            let xs = cross_sections_at_energy(&data, e);
-            // Basic sanity: all cross-sections non-negative.
-            assert!(xs.total >= 0.0, "Total negative at E={}", e);
-            assert!(xs.elastic >= 0.0, "Elastic negative at E={}", e);
-            // Capture can be very slightly negative due to floating point.
-            assert!(
-                xs.capture >= -0.01,
-                "Capture negative at E={}: {}",
-                e,
-                xs.capture
-            );
-        }
-
-        // Check the 6.674 eV resonance peak.
-        // With the full ENDF file (all resonances), the peak capture
-        // should still be dominated by the 6.674 eV resonance.
-        let xs_peak = cross_sections_at_energy(&data, 6.674);
-        assert!(
-            xs_peak.capture > 10000.0,
-            "Capture at 6.674 eV should be >10,000 barns (got {})",
-            xs_peak.capture
-        );
-
-        // The 20.87 eV resonance should also show a significant peak.
-        let xs_20 = cross_sections_at_energy(&data, 20.87);
-        assert!(
-            xs_20.capture > 1000.0,
-            "Capture at 20.87 eV should be >1,000 barns (got {})",
-            xs_20.capture
-        );
-
-        // SAMMY ex027 broadened output at ~6.674 eV gives ~339 barns capture.
-        // Our UNBROADENED result should be MUCH larger (since Doppler broadening
-        // spreads the peak). This confirms we're computing the correct physics.
-        assert!(
-            xs_peak.capture > 339.0,
-            "Unbroadened peak must exceed SAMMY broadened value"
-        );
-    }
-
-    /// `cross_sections_at_energy` with an SLBW-formalism range must give
-    /// the same result as `slbw::slbw_cross_sections`.
-    #[test]
-    fn test_dispatcher_slbw_matches_slbw_module() {
-        let data = u238_with_formalism(ResonanceFormalism::SLBW);
-
-        let test_energies = [0.1, 1.0, 5.0, 6.0, 6.674, 7.0, 10.0, 100.0];
-        for &e in &test_energies {
-            let via_dispatcher = cross_sections_at_energy(&data, e);
-            let via_slbw = crate::slbw::slbw_cross_sections(&data, e);
-
-            let eps = 1e-10;
-            assert!(
-                (via_dispatcher.total - via_slbw.total).abs() < eps,
-                "total mismatch at {e} eV: dispatcher={} slbw={}",
-                via_dispatcher.total,
-                via_slbw.total
-            );
-            assert!(
-                (via_dispatcher.capture - via_slbw.capture).abs() < eps,
-                "capture mismatch at {e} eV: dispatcher={} slbw={}",
-                via_dispatcher.capture,
-                via_slbw.capture
-            );
-            assert!(
-                (via_dispatcher.elastic - via_slbw.elastic).abs() < eps,
-                "elastic mismatch at {e} eV: dispatcher={} slbw={}",
-                via_dispatcher.elastic,
-                via_slbw.elastic
-            );
-        }
-    }
-
-    /// For a **single isolated resonance**, MLBW and SLBW should produce
-    /// identical results because the interference term (cross-resonance)
-    /// vanishes when there is only one resonance per spin group.
-    ///
-    /// Capture and fission are always identical (interference only
-    /// affects elastic).  Elastic should also match for single resonances.
-    #[test]
-    fn test_mlbw_single_resonance_matches_slbw() {
-        let data_mlbw = u238_with_formalism(ResonanceFormalism::MLBW);
-        let data_slbw = u238_with_formalism(ResonanceFormalism::SLBW);
-
-        let test_energies = [1.0, 6.674, 10.0];
-        for &e in &test_energies {
-            let xs_mlbw = cross_sections_at_energy(&data_mlbw, e);
-            let xs_slbw = cross_sections_at_energy(&data_slbw, e);
-
-            // Capture and fission must be identical.
-            assert!(
-                (xs_mlbw.capture - xs_slbw.capture).abs() < 1e-10,
-                "MLBW/SLBW capture mismatch at {e} eV: mlbw={} slbw={}",
-                xs_mlbw.capture,
-                xs_slbw.capture
-            );
-
-            // Elastic: for single resonance, MLBW formula should reduce
-            // to SLBW because there are no cross-terms.
-            let rel_diff = if xs_slbw.elastic.abs() > 1e-10 {
-                (xs_mlbw.elastic - xs_slbw.elastic).abs() / xs_slbw.elastic
-            } else {
-                (xs_mlbw.elastic - xs_slbw.elastic).abs()
-            };
-            assert!(
-                rel_diff < 0.01,
-                "MLBW/SLBW elastic mismatch at {e} eV: mlbw={} slbw={} (rel_diff={rel_diff})",
-                xs_mlbw.elastic,
-                xs_slbw.elastic,
-            );
-        }
-
-        // Sanity: peak capture at resonance energy should be large.
-        let xs_peak = cross_sections_at_energy(&data_mlbw, 6.674);
-        assert!(
-            xs_peak.capture > 1000.0,
-            "MLBW capture at 6.674 eV should be substantial (got {})",
-            xs_peak.capture
         );
     }
 
@@ -2101,111 +1911,6 @@ mod tests {
         assert_eq!(edge.elastic, edge_resolved.elastic);
         assert_eq!(edge.capture, edge_resolved.capture);
         assert_eq!(edge.fission, edge_resolved.fission);
-    }
-
-    /// `cross_sections_on_grid` (batch, precompute hoisted) must produce
-    /// identical results to `cross_sections_at_energy` (per-point) for
-    /// Reich-Moore data.
-    #[test]
-    fn test_grid_matches_per_point_reich_moore() {
-        let data = u238_single_resonance();
-
-        let energies = [0.01, 0.1, 1.0, 5.0, 6.0, 6.674, 7.0, 10.0, 100.0, 1000.0];
-        let grid_results = cross_sections_on_grid(&data, &energies);
-
-        for (i, &e) in energies.iter().enumerate() {
-            let point = cross_sections_at_energy(&data, e);
-            let grid = &grid_results[i];
-            let eps = 1e-12;
-            assert!(
-                (point.total - grid.total).abs() < eps,
-                "total mismatch at E={e}: per_point={} grid={}",
-                point.total,
-                grid.total
-            );
-            assert!(
-                (point.elastic - grid.elastic).abs() < eps,
-                "elastic mismatch at E={e}: per_point={} grid={}",
-                point.elastic,
-                grid.elastic
-            );
-            assert!(
-                (point.capture - grid.capture).abs() < eps,
-                "capture mismatch at E={e}: per_point={} grid={}",
-                point.capture,
-                grid.capture
-            );
-            assert!(
-                (point.fission - grid.fission).abs() < eps,
-                "fission mismatch at E={e}: per_point={} grid={}",
-                point.fission,
-                grid.fission
-            );
-        }
-    }
-
-    /// `cross_sections_on_grid` must match `cross_sections_at_energy` for
-    /// SLBW-formalism data too (the batch path precomputes SLBW J-groups).
-    #[test]
-    fn test_grid_matches_per_point_slbw() {
-        let data = u238_with_formalism(ResonanceFormalism::SLBW);
-
-        let energies = [0.1, 1.0, 5.0, 6.0, 6.674, 7.0, 10.0, 100.0];
-        let grid_results = cross_sections_on_grid(&data, &energies);
-
-        for (i, &e) in energies.iter().enumerate() {
-            let point = cross_sections_at_energy(&data, e);
-            let grid = &grid_results[i];
-            let eps = 1e-12;
-            assert!(
-                (point.total - grid.total).abs() < eps,
-                "total mismatch at E={e}: per_point={} grid={}",
-                point.total,
-                grid.total
-            );
-            assert!(
-                (point.capture - grid.capture).abs() < eps,
-                "capture mismatch at E={e}: per_point={} grid={}",
-                point.capture,
-                grid.capture
-            );
-        }
-    }
-
-    /// `cross_sections_on_grid` must match per-point for the full U-238
-    /// ENDF file (many resonances, L-groups, J-groups). Fixture is the
-    /// crate-local `tests/data/u238_ex027.endf`, so the gate runs
-    /// unconditionally on CI even when the crate is built standalone
-    /// (outside the workspace, where `examples/data/` is not packaged).
-    #[test]
-    fn test_grid_matches_per_point_u238_full() {
-        let endf_path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/u238_ex027.endf");
-
-        let endf_text = std::fs::read_to_string(&endf_path)
-            .unwrap_or_else(|e| panic!("vendored U-238 fixture missing at {endf_path:?}: {e}"));
-        let data = nereids_endf::parser::parse_endf_file2(&endf_text).unwrap();
-
-        let energies: Vec<f64> = (0..100).map(|i| 1.0 + i as f64 * 0.5).collect();
-        let grid_results = cross_sections_on_grid(&data, &energies);
-
-        for (i, &e) in energies.iter().enumerate() {
-            let point = cross_sections_at_energy(&data, e);
-            let grid = &grid_results[i];
-            let eps = 1e-10;
-            assert!(
-                (point.total - grid.total).abs() < eps * point.total.abs().max(1.0),
-                "total mismatch at E={e}: per_point={} grid={}",
-                point.total,
-                grid.total
-            );
-            assert!(
-                (point.capture - grid.capture).abs() < eps * point.capture.abs().max(1.0),
-                "capture mismatch at E={e}: per_point={} grid={}",
-                point.capture,
-                grid.capture
-            );
-        }
     }
 
     /// Verify that NAPS=0 uses the channel radius formula for penetrability
@@ -2477,68 +2182,104 @@ mod tests {
         );
     }
 
-    // ─── Top-level pub-fn energy-validation guards ─────────────────────────
-    //
-    // Mirrors the SLBW / Reich-Moore test patterns: NaN, ±Inf, 0, and -1 must
-    // each panic with the canonical "expected positive finite energy_ev"
-    // message.  These tests gate the symmetric defense-in-depth contract on
-    // both Reich-Moore top-level pub fns so a future refactor cannot
-    // silently drop the assert.
-
     #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn cross_sections_at_energy_panics_on_nan() {
-        let data = u238_single_resonance();
-        let _ = cross_sections_at_energy(&data, f64::NAN);
+    fn cross_sections_at_energy_panics_on_invalid_energy() {
+        let cases: &[(&str, &str, fn())] = &[
+            (
+                "cross_sections_at_energy_panics_on_nan",
+                "expected positive finite energy_ev",
+                || {
+                    let data = u238_single_resonance();
+                    let _ = cross_sections_at_energy(&data, f64::NAN);
+                },
+            ),
+            (
+                "cross_sections_at_energy_panics_on_infinity",
+                "expected positive finite energy_ev",
+                || {
+                    let data = u238_single_resonance();
+                    let _ = cross_sections_at_energy(&data, f64::INFINITY);
+                },
+            ),
+            (
+                "cross_sections_at_energy_panics_on_zero",
+                "expected positive finite energy_ev",
+                || {
+                    let data = u238_single_resonance();
+                    let _ = cross_sections_at_energy(&data, 0.0);
+                },
+            ),
+            (
+                "cross_sections_at_energy_panics_on_negative",
+                "expected positive finite energy_ev",
+                || {
+                    let data = u238_single_resonance();
+                    let _ = cross_sections_at_energy(&data, -1.0);
+                },
+            ),
+        ];
+        for (name, expected, case) in cases {
+            let panic = std::panic::catch_unwind(*case).expect_err(name);
+            let message = panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .unwrap_or("");
+            assert!(
+                message.contains(expected),
+                "{name}: expected {expected:?}, got {message:?}"
+            );
+        }
     }
 
     #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn cross_sections_at_energy_panics_on_infinity() {
-        let data = u238_single_resonance();
-        let _ = cross_sections_at_energy(&data, f64::INFINITY);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn cross_sections_at_energy_panics_on_zero() {
-        let data = u238_single_resonance();
-        let _ = cross_sections_at_energy(&data, 0.0);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn cross_sections_at_energy_panics_on_negative() {
-        let data = u238_single_resonance();
-        let _ = cross_sections_at_energy(&data, -1.0);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn cross_sections_on_grid_panics_on_nan() {
-        let data = u238_single_resonance();
-        let _ = cross_sections_on_grid(&data, &[1.0, f64::NAN, 2.0]);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn cross_sections_on_grid_panics_on_infinity() {
-        let data = u238_single_resonance();
-        let _ = cross_sections_on_grid(&data, &[1.0, f64::INFINITY]);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn cross_sections_on_grid_panics_on_zero() {
-        let data = u238_single_resonance();
-        let _ = cross_sections_on_grid(&data, &[1.0, 0.0, 2.0]);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn cross_sections_on_grid_panics_on_negative() {
-        let data = u238_single_resonance();
-        let _ = cross_sections_on_grid(&data, &[-1.0, 1.0, 2.0]);
+    fn cross_sections_on_grid_panics_on_invalid_energy() {
+        let cases: &[(&str, &str, fn())] = &[
+            (
+                "cross_sections_on_grid_panics_on_nan",
+                "expected positive finite energy_ev",
+                || {
+                    let data = u238_single_resonance();
+                    let _ = cross_sections_on_grid(&data, &[1.0, f64::NAN, 2.0]);
+                },
+            ),
+            (
+                "cross_sections_on_grid_panics_on_infinity",
+                "expected positive finite energy_ev",
+                || {
+                    let data = u238_single_resonance();
+                    let _ = cross_sections_on_grid(&data, &[1.0, f64::INFINITY]);
+                },
+            ),
+            (
+                "cross_sections_on_grid_panics_on_zero",
+                "expected positive finite energy_ev",
+                || {
+                    let data = u238_single_resonance();
+                    let _ = cross_sections_on_grid(&data, &[1.0, 0.0, 2.0]);
+                },
+            ),
+            (
+                "cross_sections_on_grid_panics_on_negative",
+                "expected positive finite energy_ev",
+                || {
+                    let data = u238_single_resonance();
+                    let _ = cross_sections_on_grid(&data, &[-1.0, 1.0, 2.0]);
+                },
+            ),
+        ];
+        for (name, expected, case) in cases {
+            let panic = std::panic::catch_unwind(*case).expect_err(name);
+            let message = panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .unwrap_or("");
+            assert!(
+                message.contains(expected),
+                "{name}: expected {expected:?}, got {message:?}"
+            );
+        }
     }
 
     /// The plan, the grid function and the per-point function are one

@@ -296,55 +296,102 @@ pub(crate) fn normalize_intervals(raw: &[(f64, f64)]) -> Result<Vec<(f64, f64)>,
 mod tests {
     use super::*;
 
-    /// The motivating real-world case: a `pause` transition log
-    /// [0, 1, 0, 1, 0, 1, 0] whose entry-mean (0.43) wildly understates the
-    /// time-weighted pause fraction (0.90).  `intervals_where(pause == 0)`
-    /// must return the four short LIVE segments, not 57 % of the run.
     #[test]
-    fn step_semantics_pause_transition_log() {
-        let times = [0.0, 1000.0, 20000.0, 21500.0, 42589.0, 44100.0, 44338.0];
-        // value:    0     1        0        1        0        1        0
-        let values = [0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0];
-        let live = intervals_where(&times, &values, 44339.0, Some(-0.5), Some(0.5)).unwrap();
-        assert_eq!(live.len(), 4);
-        assert_eq!(live[0], (0.0, 1000.0));
-        assert_eq!(live[1], (20000.0, 21500.0));
-        assert_eq!(live[2], (42589.0, 44100.0));
-        assert_eq!(live[3].0, 44338.0);
-        assert!(live[3].1 >= 44339.0); // padded run end (f32 ULP)
-        let live_total: f64 = live.iter().map(|(a, b)| b - a).sum();
-        let entry_mean = values.iter().sum::<f64>() / values.len() as f64;
-        // Entry-mean says ~43 % paused; time-weighting says ~90 % paused.
-        assert!((entry_mean - 3.0 / 7.0).abs() < 1e-12);
-        assert!(live_total / 44339.0 < 0.11, "live fraction {live_total}");
-    }
-
-    #[test]
-    fn last_value_persists_to_duration_and_pre_log_time_excluded() {
-        // Log starts at t = 100 s: state before that is unrecorded -> excluded.
-        let iv = intervals_where(&[100.0], &[1.0], 500.0, Some(0.5), None).unwrap();
-        assert_eq!(iv.len(), 1);
-        assert_eq!(iv[0].0, 100.0);
-        assert!(iv[0].1 >= 500.0 && iv[0].1 < 500.001); // padded run end
-    }
-
-    #[test]
-    fn adjacent_matching_segments_merge() {
-        let iv =
-            intervals_where(&[0.0, 10.0, 20.0], &[1.0, 2.0, 0.0], 30.0, Some(0.5), None).unwrap();
-        assert_eq!(iv, vec![(0.0, 20.0)]);
-    }
-
-    #[test]
-    fn nan_values_never_match_and_bounds_validate() {
-        let iv = intervals_where(&[0.0, 10.0], &[f64::NAN, 1.0], 20.0, Some(0.0), None).unwrap();
-        assert_eq!(iv[0].0, 10.0);
-        assert!(iv[0].1 >= 20.0);
-        assert!(intervals_where(&[0.0], &[1.0], 10.0, Some(2.0), Some(1.0)).is_err());
-        assert!(intervals_where(&[0.0], &[1.0], f64::NAN, None, None).is_err());
-        assert!(intervals_where(&[10.0, 5.0], &[1.0, 1.0], 20.0, None, None).is_err());
-        // Single-entry logs get the same finiteness validation.
-        assert!(intervals_where(&[f64::NAN], &[1.0], 10.0, None, None).is_err());
+    fn run_log_step_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("step_semantics_pause_transition_log", || {
+                let times = [0.0, 1000.0, 20000.0, 21500.0, 42589.0, 44100.0, 44338.0];
+                // value:    0     1        0        1        0        1        0
+                let values = [0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0];
+                let live =
+                    intervals_where(&times, &values, 44339.0, Some(-0.5), Some(0.5)).unwrap();
+                assert_eq!(live.len(), 4);
+                assert_eq!(live[0], (0.0, 1000.0));
+                assert_eq!(live[1], (20000.0, 21500.0));
+                assert_eq!(live[2], (42589.0, 44100.0));
+                assert_eq!(live[3].0, 44338.0);
+                assert!(live[3].1 >= 44339.0); // padded run end (f32 ULP)
+                let live_total: f64 = live.iter().map(|(a, b)| b - a).sum();
+                let entry_mean = values.iter().sum::<f64>() / values.len() as f64;
+                // Entry-mean says ~43 % paused; time-weighting says ~90 % paused.
+                assert!((entry_mean - 3.0 / 7.0).abs() < 1e-12);
+                assert!(live_total / 44339.0 < 0.11, "live fraction {live_total}");
+            }),
+            (
+                "last_value_persists_to_duration_and_pre_log_time_excluded",
+                || {
+                    // Log starts at t = 100 s: state before that is unrecorded -> excluded.
+                    let iv = intervals_where(&[100.0], &[1.0], 500.0, Some(0.5), None).unwrap();
+                    assert_eq!(iv.len(), 1);
+                    assert_eq!(iv[0].0, 100.0);
+                    assert!(iv[0].1 >= 500.0 && iv[0].1 < 500.001); // padded run end
+                },
+            ),
+            ("adjacent_matching_segments_merge", || {
+                let iv =
+                    intervals_where(&[0.0, 10.0, 20.0], &[1.0, 2.0, 0.0], 30.0, Some(0.5), None)
+                        .unwrap();
+                assert_eq!(iv, vec![(0.0, 20.0)]);
+            }),
+            ("nan_values_never_match_and_bounds_validate", || {
+                let iv =
+                    intervals_where(&[0.0, 10.0], &[f64::NAN, 1.0], 20.0, Some(0.0), None).unwrap();
+                assert_eq!(iv[0].0, 10.0);
+                assert!(iv[0].1 >= 20.0);
+                assert!(intervals_where(&[0.0], &[1.0], 10.0, Some(2.0), Some(1.0)).is_err());
+                assert!(intervals_where(&[0.0], &[1.0], f64::NAN, None, None).is_err());
+                assert!(intervals_where(&[10.0, 5.0], &[1.0, 1.0], 20.0, None, None).is_err());
+                // Single-entry logs get the same finiteness validation.
+                assert!(intervals_where(&[f64::NAN], &[1.0], 10.0, None, None).is_err());
+            }),
+            ("corrupt_reconnect_record_dropped_and_counted", || {
+                // Mirror of VENUS run 19383 BL10:SE:ND1:CH1:PV — device reconnects
+                // write (time=0.0, value=subnormal garbage) records BOTH as the
+                // leading entry (no backward jump to catch it) and mid-log; the
+                // clock resumes on the run clock immediately after.
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("reconnect.h5");
+                create_test_daslogs(
+                    &path,
+                    "ch1",
+                    &[0.0, 2.0, 1194.96, 1226.96, 0.0, 1228.99],
+                    &[6.9e-310, 27.7, 27.75, 27.79, 6.9e-310, 27.78],
+                );
+                let log = read_run_log(&path, "ch1").expect("must read despite reconnect records");
+                assert_eq!(log.n_dropped_corrupt, 2);
+                assert_eq!(log.times.len(), 4);
+                assert!(!log.values.contains(&6.9e-310));
+                // The cleaned log is valid intervals_where input.
+                let iv = intervals_where(&log.times, &log.values, log.duration_s, Some(27.0), None)
+                    .expect("cleaned log must be ascending");
+                assert_eq!(iv.len(), 1);
+                // The state on [0, 2) was recorded only by the garbage record, so
+                // it is treated as unrecorded — the interval starts at the first
+                // clean entry.
+                assert_eq!(iv[0].0, 2.0);
+            }),
+            ("final_pulse_survives_f32_duration_quantization", || {
+                // Real shape (VENUS run 19373): /entry/duration is f32
+                // (10.883509635925293 after promotion) while the last pulse's
+                // event_time_zero is f64 10.88351 — strictly above it.  The final
+                // segment must still contain that pulse.
+                let duration_f32 = 10.883_51_f32 as f64; // 10.883509635925293
+                let last_pulse = 10.883_51_f64;
+                assert!(last_pulse > duration_f32);
+                let iv =
+                    intervals_where(&[0.0], &[0.0], duration_f32, Some(-0.5), Some(0.5)).unwrap();
+                assert_eq!(iv.len(), 1);
+                assert!(
+                    iv[0].1 > last_pulse,
+                    "padded end {} <= pulse {last_pulse}",
+                    iv[0].1
+                );
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 
     fn create_test_daslogs(path: &std::path::Path, pv: &str, times: &[f64], values: &[f64]) {
@@ -379,34 +426,6 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_reconnect_record_dropped_and_counted() {
-        // Mirror of VENUS run 19383 BL10:SE:ND1:CH1:PV — device reconnects
-        // write (time=0.0, value=subnormal garbage) records BOTH as the
-        // leading entry (no backward jump to catch it) and mid-log; the
-        // clock resumes on the run clock immediately after.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("reconnect.h5");
-        create_test_daslogs(
-            &path,
-            "ch1",
-            &[0.0, 2.0, 1194.96, 1226.96, 0.0, 1228.99],
-            &[6.9e-310, 27.7, 27.75, 27.79, 6.9e-310, 27.78],
-        );
-        let log = read_run_log(&path, "ch1").expect("must read despite reconnect records");
-        assert_eq!(log.n_dropped_corrupt, 2);
-        assert_eq!(log.times.len(), 4);
-        assert!(!log.values.contains(&6.9e-310));
-        // The cleaned log is valid intervals_where input.
-        let iv = intervals_where(&log.times, &log.values, log.duration_s, Some(27.0), None)
-            .expect("cleaned log must be ascending");
-        assert_eq!(iv.len(), 1);
-        // The state on [0, 2) was recorded only by the garbage record, so
-        // it is treated as unrecorded — the interval starts at the first
-        // clean entry.
-        assert_eq!(iv[0].0, 2.0);
-    }
-
-    #[test]
     fn read_run_log_round_trip_and_missing_pv() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("das.h5");
@@ -431,24 +450,6 @@ mod tests {
         assert!(live[1].1 >= 44339.29); // padded run end
         // Missing PV is a clear error.
         assert!(read_run_log(&path, "no_such_pv").is_err());
-    }
-
-    #[test]
-    fn final_pulse_survives_f32_duration_quantization() {
-        // Real shape (VENUS run 19373): /entry/duration is f32
-        // (10.883509635925293 after promotion) while the last pulse's
-        // event_time_zero is f64 10.88351 — strictly above it.  The final
-        // segment must still contain that pulse.
-        let duration_f32 = 10.883_51_f32 as f64; // 10.883509635925293
-        let last_pulse = 10.883_51_f64;
-        assert!(last_pulse > duration_f32);
-        let iv = intervals_where(&[0.0], &[0.0], duration_f32, Some(-0.5), Some(0.5)).unwrap();
-        assert_eq!(iv.len(), 1);
-        assert!(
-            iv[0].1 > last_pulse,
-            "padded end {} <= pulse {last_pulse}",
-            iv[0].1
-        );
     }
 
     #[test]

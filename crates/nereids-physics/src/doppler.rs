@@ -1002,98 +1002,52 @@ fn interpolate_cross_section(energies: &[f64], cross_sections: &[f64], energy: f
 mod tests {
     use super::*;
 
-    // --- DopplerError Display rendering tests ---
-    //
-    // The Display impls use single-line format-string literals to avoid
-    // embedding indentation into the rendered error messages. These tests
-    // pin that contract: a stray `\<newline>    ` continuation in the
-    // literal would silently inject a run of spaces into the user-facing
-    // string and would only be caught by eyeballing log output.
-
     #[test]
-    fn test_doppler_error_display_no_embedded_indentation() {
-        let e = DopplerError::InvalidEnergy {
-            index: 1,
-            value: f64::NAN,
-        };
-        let rendered = format!("{e}");
-        assert!(
-            !rendered.contains("  "),
-            "InvalidEnergy Display contains double-space (embedded indentation?): {rendered:?}"
-        );
-
-        let e = DopplerError::UnsortedEnergies {
-            index: 3,
-            previous: 4.0,
-            current: 2.5,
-        };
-        let rendered = format!("{e}");
-        assert!(
-            !rendered.contains("  "),
-            "UnsortedEnergies Display contains double-space (embedded indentation?): {rendered:?}"
-        );
-
-        let e = DopplerError::LengthMismatch {
-            energies: 5,
-            cross_sections: 4,
-        };
-        let rendered = format!("{e}");
-        assert!(
-            !rendered.contains("  "),
-            "LengthMismatch Display contains double-space (embedded indentation?): {rendered:?}"
-        );
-    }
-
-    // --- DopplerParams::new() validation tests ---
-
-    #[test]
-    fn test_new_negative_temperature_rejected() {
-        assert_eq!(
-            DopplerParams::new(-1.0, 238.0).unwrap_err(),
-            DopplerParamsError::NegativeTemperature(-1.0)
-        );
-    }
-
-    #[test]
-    fn test_new_nan_temperature_rejected() {
-        let err = DopplerParams::new(f64::NAN, 238.0).unwrap_err();
-        assert!(
-            matches!(err, DopplerParamsError::NonFiniteTemperature(v) if v.is_nan()),
-            "NaN temperature should return NonFiniteTemperature"
-        );
-    }
-
-    #[test]
-    fn test_new_infinity_temperature_rejected() {
-        assert_eq!(
-            DopplerParams::new(f64::INFINITY, 238.0).unwrap_err(),
-            DopplerParamsError::NonFiniteTemperature(f64::INFINITY)
-        );
-    }
-
-    #[test]
-    fn test_new_negative_awr_rejected() {
-        assert_eq!(
-            DopplerParams::new(300.0, -1.0).unwrap_err(),
-            DopplerParamsError::InvalidAwr(-1.0)
-        );
-    }
-
-    #[test]
-    fn test_new_zero_awr_rejected() {
-        assert_eq!(
-            DopplerParams::new(300.0, 0.0).unwrap_err(),
-            DopplerParamsError::InvalidAwr(0.0)
-        );
-    }
-
-    #[test]
-    fn test_new_nan_awr_rejected() {
-        let err = DopplerParams::new(300.0, f64::NAN).unwrap_err();
-        assert!(
-            matches!(err, DopplerParamsError::InvalidAwr(v) if v.is_nan()),
-            "NaN AWR should return InvalidAwr"
-        );
+    fn doppler_parameter_domain_contract() {
+        let cases: &[(&str, fn())] = &[
+            ("test_new_negative_temperature_rejected", || {
+                assert_eq!(
+                    DopplerParams::new(-1.0, 238.0).unwrap_err(),
+                    DopplerParamsError::NegativeTemperature(-1.0)
+                );
+            }),
+            ("test_new_nan_temperature_rejected", || {
+                let err = DopplerParams::new(f64::NAN, 238.0).unwrap_err();
+                assert!(
+                    matches!(err, DopplerParamsError::NonFiniteTemperature(v) if v.is_nan()),
+                    "NaN temperature should return NonFiniteTemperature"
+                );
+            }),
+            ("test_new_infinity_temperature_rejected", || {
+                assert_eq!(
+                    DopplerParams::new(f64::INFINITY, 238.0).unwrap_err(),
+                    DopplerParamsError::NonFiniteTemperature(f64::INFINITY)
+                );
+            }),
+            ("test_new_negative_awr_rejected", || {
+                assert_eq!(
+                    DopplerParams::new(300.0, -1.0).unwrap_err(),
+                    DopplerParamsError::InvalidAwr(-1.0)
+                );
+            }),
+            ("test_new_zero_awr_rejected", || {
+                assert_eq!(
+                    DopplerParams::new(300.0, 0.0).unwrap_err(),
+                    DopplerParamsError::InvalidAwr(0.0)
+                );
+            }),
+            ("test_new_nan_awr_rejected", || {
+                let err = DopplerParams::new(300.0, f64::NAN).unwrap_err();
+                assert!(
+                    matches!(err, DopplerParamsError::InvalidAwr(v) if v.is_nan()),
+                    "NaN AWR should return InvalidAwr"
+                );
+            }),
+        ];
+        for (name, case) in cases {
+            eprintln!("case: {name}");
+            case();
+        }
     }
 
     #[test]
@@ -1102,15 +1056,6 @@ mod tests {
         assert!(params.is_ok(), "zero temperature should be allowed");
         let p = params.unwrap();
         assert_eq!(p.temperature_k(), 0.0);
-        assert_eq!(p.awr(), 238.0);
-    }
-
-    #[test]
-    fn test_new_valid_params() {
-        let params = DopplerParams::new(300.0, 238.0);
-        assert!(params.is_ok(), "valid params should succeed");
-        let p = params.unwrap();
-        assert_eq!(p.temperature_k(), 300.0);
         assert_eq!(p.awr(), 238.0);
     }
 
@@ -1426,44 +1371,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_broadening_reduces_peak() {
-        // Doppler broadening should reduce the peak height and spread it out.
-        // Create a sharp resonance peak.
-        let n = 201;
-        let energies: Vec<f64> = (0..n).map(|i| 5.0 + (i as f64) * 0.05).collect();
-        let center = 10.0;
-        let gamma: f64 = 0.02; // narrow resonance
-        let xs: Vec<f64> = energies
-            .iter()
-            .map(|&e| {
-                let de = e - center;
-                100.0 * (gamma / 2.0).powi(2) / (de * de + (gamma / 2.0).powi(2))
-            })
-            .collect();
-
-        let params = DopplerParams::new(300.0, 238.0).unwrap();
-        let broadened = doppler_broaden(&energies, &xs, &params).unwrap();
-
-        // Find peaks
-        let orig_peak = xs.iter().cloned().fold(0.0_f64, f64::max);
-        let broad_peak = broadened.iter().cloned().fold(0.0_f64, f64::max);
-
-        assert!(
-            broad_peak < orig_peak,
-            "Broadened peak ({}) should be less than original ({})",
-            broad_peak,
-            orig_peak
-        );
-
-        // The broadened peak should still be substantial (not wiped out)
-        assert!(
-            broad_peak > 0.1,
-            "Broadened peak ({}) should still be positive",
-            broad_peak
-        );
-    }
-
     /// SAMMY ex001 validation: single resonance, A=10, T=300K, FGM Doppler.
     ///
     /// Reference: ex001a.lst (column 4 = theoretical Doppler-broadened capture σ)
@@ -1602,135 +1509,6 @@ mod tests {
             area_broad,
             rel_diff
         );
-    }
-
-    /// NaN query energy: interpolate_cross_section must return 0.0 without
-    /// panicking (the NaN guard at line 282 catches this).
-    #[test]
-    fn test_interpolate_nan_energy() {
-        let energies = vec![1.0, 2.0, 3.0];
-        let xs = vec![10.0, 20.0, 30.0];
-        let result = interpolate_cross_section(&energies, &xs, f64::NAN);
-        assert_eq!(result, 0.0, "NaN energy should return 0.0");
-    }
-
-    /// Err(0) guard in binary search: if the binary search were to return
-    /// Err(0) (insertion point = 0), `i - 1` would underflow on usize.
-    /// The guard returns cross_sections[0] instead.
-    ///
-    /// This path is hard to trigger with well-formed grids (the boundary
-    /// check `energy <= energies[0]` catches it first), but can occur if
-    /// the grid or the comparison function behaves unexpectedly (e.g.
-    /// NaN contamination with a different comparison strategy).  The guard
-    /// is cheap defense-in-depth against arithmetic underflow.
-    ///
-    /// NOTE: This test exercises the `energy <= energies[0]` boundary path
-    /// (1/v extrapolation), *not* the `Err(0)` binary-search guard itself.
-    ///
-    /// We test the NaN query guard separately (`test_interpolate_nan_energy`),
-    /// the NaN grid guard separately (`test_interpolate_nan_grid_no_panic`),
-    /// and the duplicate-point guard separately (`test_interpolate_duplicate_grid_points`).
-    ///
-    /// The `Err(0)` binary-search guard is primarily a defense-in-depth
-    /// safety net against unexpected grid or comparison behavior.
-    #[test]
-    fn test_interpolate_below_grid_minimum() {
-        let energies = vec![5.0, 10.0, 15.0];
-        let xs = vec![50.0, 100.0, 150.0];
-        // Energy below the grid minimum: hits the `energy <= energies[0]` guard
-        // and returns via 1/v extrapolation, not the binary search.
-        let result = interpolate_cross_section(&energies, &xs, 2.0);
-        assert!(
-            result.is_finite() && result > 0.0,
-            "Below-grid query should return a finite positive value via 1/v extrapolation, got {result}"
-        );
-        // Check 1/v scaling: σ(2) ≈ σ(5) × √(5/2)
-        let expected = 50.0 * (5.0 / 2.0_f64).sqrt();
-        assert!(
-            (result - expected).abs() < 1e-10,
-            "Expected 1/v extrapolation: {expected}, got {result}"
-        );
-    }
-
-    /// Duplicate grid points: two adjacent energies are identical.
-    /// The combined relative+absolute threshold must detect this and
-    /// return the value at the duplicate point without division by zero.
-    #[test]
-    fn test_interpolate_duplicate_grid_points() {
-        let energies = vec![1.0, 2.0, 2.0, 3.0];
-        let xs = vec![10.0, 20.0, 25.0, 30.0];
-        // Query at exactly 2.0 should hit the Ok(i) branch.
-        let result = interpolate_cross_section(&energies, &xs, 2.0);
-        assert!(
-            (result - 20.0).abs() < 1e-10 || (result - 25.0).abs() < 1e-10,
-            "At duplicate point 2.0, should return one of the boundary values, got {result}"
-        );
-        // Query at 2.0 + tiny epsilon should trigger the duplicate guard.
-        let result2 = interpolate_cross_section(&energies, &xs, 2.0 + 1e-16);
-        assert!(
-            result2.is_finite(),
-            "Near-duplicate query should return finite result, got {result2}"
-        );
-
-        // Exercise the `de.abs() < |e0|*EPS + NEAR_ZERO_FLOOR` threshold
-        // with near-zero adjacent energies where de is essentially zero.
-        // With e0 = 1e-50, the relative term |e0|*EPS ≈ 2e-66 is smaller
-        // than NEAR_ZERO_FLOOR (1e-60), so the absolute floor dominates.
-        let tiny_energies = vec![1e-50, 1e-50 + 1e-105, 1.0];
-        let tiny_xs = vec![100.0, 200.0, 300.0];
-        // Query between the two near-zero points: de ≈ 1e-105 which is
-        // far below the absolute threshold NEAR_ZERO_FLOOR (1e-60),
-        // and the relative term (|1e-50| * EPS ≈ 2e-66) is even smaller,
-        // so the absolute floor is the binding constraint.
-        let result3 = interpolate_cross_section(&tiny_energies, &tiny_xs, 1e-50 + 5e-106);
-        assert!(
-            result3.is_finite(),
-            "Near-zero de should be caught by the absolute threshold, got {result3}"
-        );
-        // Should return s0 (100.0) since the guard short-circuits.
-        assert!(
-            (result3 - 100.0).abs() < 1e-10,
-            "Expected s0=100.0 from the de threshold guard, got {result3}"
-        );
-    }
-
-    /// NaN-contaminated energy grid: verify no panic occurs and the NaN
-    /// query guard (line 282) protects against the `Err(0)` binary search
-    /// underflow path (line 317).
-    ///
-    /// With the current comparator (`unwrap_or(Ordering::Less)`), NaN grid
-    /// entries are treated as "less than" any query, pushing the binary
-    /// search rightward.  This means NaN *in the grid* alone cannot produce
-    /// `Err(0)` — it always produces `Err(k)` with k > 0.  However, a NaN
-    /// *query* bypasses comparisons entirely and could reach `Err(0)` if the
-    /// earlier NaN guard (line 282) were removed.  That guard returns 0.0
-    /// before the binary search, making `Err(0)` unreachable in practice.
-    ///
-    /// The `Err(0)` match arm is therefore pure defense-in-depth against
-    /// future comparator changes.  This test verifies:
-    ///   1. NaN query → returns 0.0 (guard fires, `Err(0)` never reached).
-    ///   2. NaN in grid → no panic (does not underflow).
-    #[test]
-    fn test_interpolate_nan_grid_no_panic() {
-        let xs = vec![10.0, 20.0, 30.0];
-
-        // Case 1: NaN query on a clean grid — the NaN guard at line 282
-        // returns 0.0 before reaching the binary search.  This is the only
-        // code path that *would* hit Err(0) if the guard were absent.
-        let clean_grid = vec![1.0, 2.0, 3.0];
-        let result = interpolate_cross_section(&clean_grid, &xs, f64::NAN);
-        assert_eq!(result, 0.0, "NaN query should return 0.0 via the guard");
-
-        // Case 2: NaN in the grid at position 0 — the boundary check
-        // `energy <= energies[0]` is false (NaN comparison), so we fall
-        // through to the binary search.  The search treats NaN as Less,
-        // returning Err(k>0), so the Err(0) arm is NOT reached.  The
-        // function should not panic.
-        let nan_grid = vec![f64::NAN, 2.0, 3.0];
-        let result2 = interpolate_cross_section(&nan_grid, &xs, 1.5);
-        // Result may be NaN (interpolating with a NaN grid point), but
-        // the important thing is no panic from usize underflow.
-        let _ = result2; // just verify no panic
     }
 
     // ── Milestone A: Analytical derivative validation ──

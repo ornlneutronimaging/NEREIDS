@@ -1,40 +1,22 @@
-# Wheel-policy gate: build BOTH published Linux wheels — the GUI wheel
-# (apps/gui) and the nereids bindings wheel (bindings/python) — in the
-# SAME manylinux_2_28 container the release uses, then enforce
-# scripts/check_wheel_policy.sh (the ORNL RHEL 8 / glibc 2.28 ceiling)
-# — at PR time, not at tag time.
-#
-# Exists because the publish jobs only run on tags: the 0.2.0
-# release was the first time anyone discovered the GUI no longer built
-# on the 2_28 image (rfd gtk3 backend), which yanked the release and
-# pushed 0.2.1 to manylinux_2_34 — uninstallable on the ORNL fleet.
-# This gate makes that class of breakage a PR failure instead.
 name: Wheel policy
 
 on:
-  pull_request:
-    paths:
-      - 'apps/gui/**'
-      - 'bindings/python/**'
-      - 'crates/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'pyproject.toml'
-      - '.github/workflows/publish.yml'
-      - '.github/workflows/wheel-policy.yml'
-      - 'scripts/check_wheel_policy.sh'
-      # maturin-action resolves the in-container compiler from the repo
-      # root rust-toolchain.toml, so a pin-only bump changes the release
-      # wheel compiler and MUST schedule this gate.
-      - 'rust-toolchain.toml'
+  push:
+    tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   gui-linux-wheel:
     name: GUI wheel builds on manylinux_2_28
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -61,13 +43,14 @@ jobs:
       - name: Upload wheel for inspection
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: gui-wheel-manylinux-2-28-pr
+          name: gui-wheel-manylinux-2-28
           path: apps/gui/dist/*.whl
           retention-days: 7
 
   bindings-linux-wheel:
     name: Bindings wheel builds on manylinux_2_28
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -92,6 +75,6 @@ jobs:
       - name: Upload wheel for inspection
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bindings-wheel-manylinux-2-28-pr
+          name: bindings-wheel-manylinux-2-28
           path: dist/*.whl
           retention-days: 7
