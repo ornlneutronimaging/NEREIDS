@@ -33,7 +33,7 @@
 //!
 //! The grid's tail-support rule is the Ikeda–Carpenter one.  The delays that
 //! bound a neutron's arrival are the offsets beyond which less than
-//! [`NEGLIGIBLE_ARRIVAL_PROBABILITY`](crate::ikeda_carpenter::NEGLIGIBLE_ARRIVAL_PROBABILITY)
+//! [`NEGLIGIBLE_ARRIVAL_PROBABILITY`]
 //! of the kernel's mass lies, on each side, rounded outward to a sample.
 //! Neutrons whose arrival the bins reach with less than that chance are left
 //! out of the grid, as for the Ikeda–Carpenter pulse, and a window that
