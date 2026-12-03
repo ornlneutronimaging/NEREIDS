@@ -1475,9 +1475,11 @@ class Calibration:
     def pulse(self) -> Pulse: ...
 
 class Beam:
-    """The beam per microsecond of flight time.
+    """The beam per microsecond.
 
-    ln(beam) is a uniform cubic B-spline in ln(flight time) over the knot span.
+    ln(beam) is a uniform cubic B-spline in ln u over the knot span, u the time
+    in microseconds on the time edges' clock at which a neutron arrives without
+    the pulse's delay.
     """
 
     def __init__(
@@ -1495,7 +1497,7 @@ class Beam:
     @property
     def knot_span_us(self) -> tuple[float, float]: ...
     def per_us(self, u_us: float) -> float:
-        """Return the beam per microsecond at a positive flight time."""
+        """Return the beam per microsecond at a positive time u."""
         ...
 
 class OpenBeamFit:

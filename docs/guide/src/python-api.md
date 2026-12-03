@@ -467,8 +467,9 @@ RegionFit.beam. fit_open_beam(time_edges_us, open_counts, calibration) fits one
 to an open-beam run and returns an `OpenBeamFit`. Beam(knot_span_us,
 coefficients, held_curvature=None) builds one from the coefficients of
 ln(beam); a fitted beam's knot_span_us, coefficients and held_curvature rebuild
-it. Beam.held_curvature is the curvature of ln(beam) in ln(flight time) the
-beam keeps before its first knot, or None for the spline's mean curvature.
+it. Beam.held_curvature is the curvature of ln(beam) in the logarithm of that
+time the beam keeps before its first knot, or None for the spline's mean
+curvature.
 
 ```python
 # An open run without a filter; pass open_live and known when it has them.

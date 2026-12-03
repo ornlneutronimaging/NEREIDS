@@ -4411,8 +4411,11 @@ impl PyCalibration {
     }
 }
 
-/// The beam per microsecond of flight time: ln(beam) is a uniform cubic
-/// B-spline in ln(flight time) over the knot span.
+/// The beam per microsecond: ln(beam) is a uniform cubic B-spline in ln u
+/// over the knot span.
+///
+/// u is the time, in microseconds on the time edges' clock, at which a
+/// neutron arrives without the pulse's delay.
 #[pyclass(name = "Beam", from_py_object)]
 #[derive(Clone)]
 struct PyBeam {
@@ -4421,10 +4424,11 @@ struct PyBeam {
 
 #[pymethods]
 impl PyBeam {
-    /// knot_span_us is (low, high) in microseconds with 0 < low < high;
-    /// coefficients are four or more finite coefficients of ln(beam);
-    /// held_curvature is a fitted beam's held_curvature, None for the
-    /// spline's mean curvature before the first knot.
+    /// A beam from its knot span, coefficients and held curvature.
+    ///
+    /// knot_span_us is (low, high) in u with 0 < low < high; coefficients are
+    /// four or more finite coefficients of ln(beam); held_curvature is finite,
+    /// or None for the spline's mean curvature before the first knot.
     #[new]
     #[pyo3(signature = (knot_span_us, coefficients, held_curvature=None))]
     fn new(
@@ -4437,8 +4441,8 @@ impl PyBeam {
             .map_err(counts_error)
     }
 
-    /// The curvature of ln(beam) in ln(flight time) held before the first
-    /// knot, or None when the spline continues with its mean curvature.
+    /// The curvature of ln(beam) in ln u held before the first knot, or None
+    /// when the spline continues with its mean curvature.
     #[getter]
     fn held_curvature(&self) -> Option<f64> {
         self.inner.held_curvature()
@@ -4456,17 +4460,17 @@ impl PyBeam {
         PyArray1::from_vec(py, self.inner.coefficients().to_vec())
     }
 
-    /// The flight times, in microseconds, the knots span.
+    /// The times u, in microseconds, the knots span.
     #[getter]
     fn knot_span_us(&self) -> (f64, f64) {
         self.inner.knot_span_us()
     }
 
-    /// The beam per microsecond at flight time u_us, positive.
+    /// The beam per microsecond at time u_us, positive.
     fn per_us(&self, u_us: f64) -> PyResult<f64> {
         if !(u_us.is_finite() && u_us > 0.0) {
             return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                "the flight time must be finite and positive, got {u_us}"
+                "the time must be finite and positive, got {u_us}"
             )));
         }
         Ok(self.inner.per_us(u_us))

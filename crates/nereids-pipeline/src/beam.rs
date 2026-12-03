@@ -17,6 +17,8 @@ pub(crate) const BEAM_ORIGIN_US: f64 = 0.0;
 /// continues from its value and slope at the first knot with that curvature.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BeamSpline {
+    u_low: f64,
+    u_high: f64,
     x_low: f64,
     x_high: f64,
     coefficients: Vec<f64>,
@@ -27,6 +29,8 @@ pub struct BeamSpline {
 impl BeamSpline {
     pub(crate) fn constant(u_low: f64, u_high: f64, per_us: f64) -> Self {
         Self {
+            u_low,
+            u_high,
             x_low: u_low.ln(),
             x_high: u_high.ln(),
             coefficients: vec![per_us.ln(); 4],
@@ -93,12 +97,12 @@ impl BeamSpline {
         }
     }
 
-    /// The spline with `coefficients` of `ln φ`, knots over `knot_span_us`
-    /// and `held_curvature` before the first knot.
+    /// The spline with `coefficients` of `ln φ` over `knot_span_us`.
     ///
     /// A fitted beam's [`Self::knot_span_us`], [`Self::coefficients`] and
-    /// [`Self::held_curvature`] rebuild it.  `None` continues the spline with
-    /// its mean curvature before the first knot.
+    /// [`Self::held_curvature`] give a beam equal to it at every time.
+    /// `held_curvature` is held before the first knot; `None` continues the
+    /// spline with its mean curvature.
     ///
     /// # Errors
     /// [`PipelineError::InvalidParameter`] unless the span, in µs, is finite
@@ -127,6 +131,8 @@ impl BeamSpline {
             )));
         }
         Ok(Self {
+            u_low: low,
+            u_high: high,
             x_low,
             x_high,
             coefficients,
@@ -150,7 +156,7 @@ impl BeamSpline {
     /// The times on the edges' clock, in µs, the knots span.
     #[must_use]
     pub fn knot_span_us(&self) -> (f64, f64) {
-        (self.x_low.exp(), self.x_high.exp())
+        (self.u_low, self.u_high)
     }
 
     /// `(index, weight)` pairs of the part of `ln φ(u)` linear in the coefficients.
@@ -309,6 +315,23 @@ mod tests {
         let refined = held.refined();
         assert_eq!(refined.held_curvature(), held.held_curvature());
         assert!((ln_beam(&refined, 200.0) - ln_beam(&held, 200.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_beam_rebuilt_from_its_knot_span_coefficients_and_held_curvature_is_the_same_beam() {
+        // ln then exp need not return this span's low end.
+        let span: (f64, f64) = (4.012292946936003, 4.012392946936003);
+        for curvature in [None, Some(-0.7)] {
+            let beam = BeamSpline::new(span, vec![0.0, 1.0, 2.0, 3.0], curvature).expect("a beam");
+            let rebuilt = BeamSpline::new(
+                beam.knot_span_us(),
+                beam.coefficients().to_vec(),
+                beam.held_curvature(),
+            )
+            .expect("a beam");
+            assert_eq!(beam.knot_span_us(), span);
+            assert_eq!(rebuilt, beam);
+        }
     }
 
     #[test]
