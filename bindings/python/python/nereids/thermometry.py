@@ -975,7 +975,7 @@ def calibrate_pooled(
         if not trial.usable:
             return "the calibration does not fix the instrument:" + _unusable(trial)
         try:
-            reading = _read(trial, pair, None, False, nuclear=False)
+            reading = _settled_read(trial, pair, None, nuclear=False)
         except ValueError as error:
             return f"the reference reading failed: {error}"
         if not reading.converged or reading.on_bound:
@@ -1041,12 +1041,7 @@ def read_pooled(calibration: FoilCalibration, pair: Pooled, *, region: FoilRegio
         If the calibration is not usable, the window holds too few bins, a
         fit refuses its input, or one converges without an sd for the temperature.
     """
-    reading = _read(calibration, pair, region, False, nuclear=True)
-    first = reading.density_prior_scale
-    if reading.converged and reading.density_prior_temperature_k is not None:
-        again = _density_scale(calibration.defaults["isotopes"], reading.temperature_k)
-        if again is not None and abs(again / first - 1) > PRIOR_SCALE_TOLERANCE:
-            reading = _read(calibration, pair, region, False, nuclear=True, prior_k=reading.temperature_k)
+    reading = _settled_read(calibration, pair, region, nuclear=True)
     _warn_pulled("reading", calibration.defaults["isotopes"], reading.density_pulls, 3)
     if not reading.converged:
         return reading
@@ -1076,6 +1071,20 @@ def read_pooled(calibration: FoilCalibration, pair: Pooled, *, region: FoilRegio
     )
 
 
+def _settled_read(calibration: FoilCalibration, pair: Pooled, region: FoilRegion | None, *, nuclear: bool) -> Reading:
+    """A reading whose density priors are expanded to its own temperature, within PRIOR_SCALE_TOLERANCE.
+
+    The pair is read with the priors at the calibration's temperature, and read again at the reading's
+    own temperature when that moves the priors' scale by more than PRIOR_SCALE_TOLERANCE.
+    """
+    reading = _read(calibration, pair, region, False, nuclear=nuclear)
+    if reading.converged and reading.density_prior_temperature_k is not None:
+        again = _density_scale(calibration.defaults["isotopes"], reading.temperature_k)
+        if again is not None and abs(again / reading.density_prior_scale - 1) > PRIOR_SCALE_TOLERANCE:
+            reading = _read(calibration, pair, region, False, nuclear=nuclear, prior_k=reading.temperature_k)
+    return reading
+
+
 def _instrument_sd(
     calibration: FoilCalibration, pair: Pooled, temperature_k: float, prior_k: float | None = None
 ) -> float | None:
@@ -1095,22 +1104,35 @@ def _instrument_sd(
     for variance, axis in zip(variances, axes.T):
         if variance <= 0:
             continue
-        step = scale * axis * math.sqrt(variance)
-        values = dict(calibration.values)
-        for name, change in zip(names, step):
-            values[name] += change
-        if not _instrument_valid(values):
-            values = dict(calibration.values)
-            for name, change in zip(names, step):
-                values[name] -= change
+        values, fraction = _instrument_shift(calibration.values, names, scale * axis * math.sqrt(variance))
         try:
             other = _read(dataclasses.replace(calibration, values=values), pair, None, False, nuclear=False, prior_k=prior_k)
         except ValueError as error:
             raise ValueError(f"the reading at a shifted instrument failed: {error}") from error
         if not other.converged:
             raise ValueError(f"the reading at a shifted instrument did not converge ({other.unconverged})")
-        total += (other.temperature_k - temperature_k) ** 2
+        total += ((other.temperature_k - temperature_k) / fraction) ** 2
     return math.sqrt(total)
+
+
+def _instrument_shift(
+    values: dict[str, float], names: tuple[str, ...], step: NDArray[np.float64]
+) -> tuple[dict[str, float], float]:
+    """Instrument values moved by `step`, or by its opposite, halved until one lies inside the domains.
+
+    Returns the moved values and the fraction of `step` taken. Raises ValueError when no fraction
+    down to 2**-30 lies inside.
+    """
+    fraction = 1.0
+    for _ in range(31):
+        for sign in (1.0, -1.0):
+            moved = dict(values)
+            for name, change in zip(names, step):
+                moved[name] += sign * fraction * change
+            if _instrument_valid(moved):
+                return moved, fraction
+        fraction /= 2.0
+    raise ValueError(f"no shift along an instrument covariance axis stays inside the pulse's domains: {dict(zip(names, step))}")
 
 
 def _instrument_valid(values: dict[str, float]) -> bool:
@@ -1303,6 +1325,40 @@ def _load_pair(sample: tuple[str, str], open_beam: tuple[str, str]) -> _Pair:
     )
 
 
+def _bin_triggers(edges: list[float], shutters: Any) -> NDArray[np.float64]:
+    """Each bin's triggers: those of the last shutter opening by the bin's left edge, as the live fractions assign them."""
+    left = np.asarray(edges[:-1], dtype=float)
+    slack = 1e-6 * float(np.min(np.diff(edges)))
+    triggers = np.zeros_like(left)
+    for start, end, count in shutters:
+        # Later shutters overwrite earlier ones, so each bin keeps the last that opened by its left edge.
+        triggers[(left >= start - slack) & (left < end)] = float(count)
+    return triggers
+
+
+def _first_hit_factor(
+    counts: NDArray[np.float64], live: NDArray[np.float64], triggers: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Each bin's recorded over arrived counts, summed over pixels, from each pixel's own rate.
+
+    A live pixel records a bin with chance q = 1 − e^(−λ) for λ mean arrivals per trigger, so it
+    records q/λ of its arrivals. `counts` and `live` are in (bin, pixel). Raises ValueError when a
+    pixel's λ in a bin exceeds MAX_ARRIVALS_PER_TRIGGER.
+    """
+    exposed = triggers[:, None] * live
+    q = np.minimum(np.divide(counts, exposed, out=np.zeros_like(counts), where=exposed > 0), 1.0)
+    with np.errstate(divide="ignore"):
+        arrivals = -np.log1p(-q)
+    if np.any(arrivals > MAX_ARRIVALS_PER_TRIGGER):
+        bin_index, pixel = np.unravel_index(int(np.argmax(arrivals)), arrivals.shape)
+        raise ValueError(
+            f"pixel {pixel} of the region holds {float(arrivals[bin_index, pixel]):.3g} mean arrivals per trigger in "
+            f"bin {bin_index}, above the {MAX_ARRIVALS_PER_TRIGGER} that pooled first-hit counts represent; fit its pixels singly"
+        )
+    arrived = (counts * np.divide(arrivals, q, out=np.ones_like(q), where=q > 0)).sum(axis=1)
+    return np.divide(counts.sum(axis=1), arrived, out=np.ones_like(arrived), where=arrived > 0)
+
+
 def _pooled(pair: _Pair, mask: NDArray[np.bool_]) -> Pooled:
     """The counts and live fractions of the masked pixels, bad pixels left out."""
     mask = np.asarray(mask, dtype=bool)
@@ -1324,25 +1380,8 @@ def _pooled(pair: _Pair, mask: NDArray[np.bool_]) -> Pooled:
         live = nereids.live_fractions(cut, edges, shutters)
         summed = cut[:, inside].sum(axis=1)
         region_live = np.asarray(nereids.region_live(cut, live, cells), dtype=float)
-        return summed, region_live * _first_hit_factor(summed, np.asarray(live)[:, inside].sum(axis=1), shutters)
-
-    def _first_hit_factor(summed: NDArray[np.float64], live_sum: NDArray[np.float64], shutters: Any) -> NDArray[np.float64]:
-        # A live pixel records a bin with chance q = 1 − e^(−λ) for λ mean arrivals per trigger, so it
-        # records q/λ of its arrivals.
-        centres = 0.5 * (np.asarray(edges[:-1]) + np.asarray(edges[1:]))
-        triggers = np.zeros_like(centres)
-        for start, end, count in shutters:
-            triggers[(centres >= start) & (centres < end)] = float(count)
-        exposed = triggers * live_sum
-        q = np.divide(summed, exposed, out=np.zeros_like(summed), where=exposed > 0)
-        # Past q = 0.5, λ > ln 2, far above the limit.
-        arrivals = np.where(q < 0.5, -np.log1p(-np.minimum(q, 0.5)), np.inf)
-        if np.any(arrivals > MAX_ARRIVALS_PER_TRIGGER):
-            raise ValueError(
-                f"a bin holds {float(arrivals.max()):.3g} mean arrivals per pixel per trigger, above the "
-                f"{MAX_ARRIVALS_PER_TRIGGER} that pooled first-hit counts represent; fit its pixels singly"
-            )
-        return np.divide(q, arrivals, out=np.ones_like(q), where=arrivals > 0)
+        factor = _first_hit_factor(cut[:, inside], np.asarray(live)[:, inside], _bin_triggers(edges, shutters))
+        return summed, region_live * factor
 
     sample_sum, sample_live = pooled(pair.sample_counts, pair.sample_shutters)
     open_sum, open_live = pooled(pair.open_counts, pair.open_shutters)
