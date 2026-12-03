@@ -288,11 +288,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   within twice their scatter about that line and a parabola does not fit them
   better; with no trial there it reads at that root first. Steps inside a
   bracket stay in it and within 15 mm of the anchor; before a bracket a step
-  goes to the farther of the Newton point and the line's root. The flight
-  path's sd takes the flatter slope of that line and the line through every
-  read trial, with the secant to the nearest read trial only when the line is
-  curved or has under three trials, and adds the line's root sd and the kept
-  trial's distance from that root.
+  goes to the farther of the Newton point and the more precise line's root
+  when both lie ahead, clamped to 0.16 % of the start. The flight path's sd
+  takes the slope of the more precise line of three or more trials (the
+  flatter of it and the local parabola when curved on five or more trials),
+  and adds the line's root sd and the kept trial's distance from that root.
 - A zero-gap trial whose calibration or reference reading fails is kept with
   a NaN gap and stepped past, and the search tries halfway to its failures,
   larger steps and the ends of its reach, while trials remain, before giving up

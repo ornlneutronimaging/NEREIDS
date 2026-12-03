@@ -334,9 +334,9 @@ def _gap_line(
     Returns
     -------
     dict or None
-        Slope (K/m), root (m), scatter (K), root sd (m), trial count, and the F of a
-        parabola against the line (0 below four trials); None for under two trials or
-        a flat line.
+        Slope (K/m) and its sd, root (m), scatter (K), root sd (m), trial count, the F
+        of a parabola against the line (0 below four trials), and that parabola's slope
+        at `center_m`; None for under two trials or a flat line.
     """
     # The margin keeps a trial a full half width away, up to rounding, inside.
     reach = half_width_m * (1 + 1e-9)
@@ -358,7 +358,7 @@ def _gap_line(
     noise = math.sqrt(residuals / (n - 2)) if n > 2 else 0.0
     # The sd of the abscissa where a fitted line reaches 0 (inverse prediction).
     root_sd = noise / abs(slope) * math.sqrt(1 / n + (root - mean_l) ** 2 / sxx)
-    curvature = 0.0
+    curvature, parabola_slope = 0.0, slope
     scale = max(abs(gap) for _, gap in points)
     # Scatter at rounding level is no evidence of curvature.
     if n > 3 and residuals > n * (1e3 * sys.float_info.epsilon * scale) ** 2:
@@ -372,13 +372,17 @@ def _gap_line(
             left = sum((r - share * w) ** 2 for w, r in zip(q, left_line))
             explained = share * share * qq
             curvature = explained / (left / (n - 3)) if left > 0 else (math.inf if explained > 0 else 0.0)
+            at = (center_m - mean_l) / GAP_LINE_HALF_WIDTH_M
+            parabola_slope = slope + share * (2 * at - sx3 / sx2) / GAP_LINE_HALF_WIDTH_M
     return {
         "slope_k_per_m": slope,
+        "slope_sd_k_per_m": noise / math.sqrt(sxx),
         "root_m": root,
         "noise_k": noise,
         "root_sd_m": root_sd,
         "trials": float(n),
         "curvature_f": curvature,
+        "parabola_slope_k_per_m": parabola_slope,
     }
 
 
@@ -388,20 +392,34 @@ def _curved(line: dict[str, float]) -> bool:
     return n > 3 and line["curvature_f"] > GAP_CURVATURE_F[min(n, 10) - 4]
 
 
+def _precise(lines: list[dict[str, float] | None], key: str) -> dict[str, float] | None:
+    """The line of three or more trials whose `key` sd is smallest relative to its slope, else None."""
+    lines3 = [x for x in lines if x is not None and x["trials"] >= 3]
+    if not lines3:
+        return None
+    return min(lines3, key=lambda x: (x[key] / abs(x["slope_k_per_m"]), abs(x["slope_k_per_m"])))
+
+
 def _gap_slope(trials: list[tuple[float, float, float]], chosen: int, line: dict[str, float] | None) -> float:
     """The gap's slope at the kept trial, in K/m, for the flight path's sd.
 
-    The flattest of `line` and the line through every read trial; the secant to the
-    nearest other read trial joins them only when `line` is None, holds under three
-    trials, or is curved.
+    Of `line` and the line through every read trial, the one of three or more trials
+    with the smaller relative slope sd; the flatter of it and the local parabola when
+    curved on five or more trials; else the flattest two-trial slope.
     """
     length, gap, _ = trials[chosen]
     every = _gap_line(trials, length, math.inf)
-    slopes = [x["slope_k_per_m"] for x in (line, every) if x is not None]
-    if line is None or line["trials"] < 3 or _curved(line):
+    best = _precise([line, every], "slope_sd_k_per_m")
+    if best is None:
         other = min((t for i, t in enumerate(trials) if i != chosen and math.isfinite(t[1])), key=lambda t: abs(t[0] - length))
-        slopes.append((other[1] - gap) / (other[0] - length))
-    return min(slopes, key=abs)
+        slopes = [(other[1] - gap) / (other[0] - length)] + [x["slope_k_per_m"] for x in (line, every) if x is not None]
+        return min(slopes, key=abs)
+    slope = best["slope_k_per_m"]
+    if best["trials"] >= GAP_NOISE_TRIALS and _curved(best):
+        local = _gap_line(trials, length)
+        if local is not None and local["parabola_slope_k_per_m"] * slope > 0:
+            slope = min(slope, local["parabola_slope_k_per_m"], key=abs)
+    return slope
 
 
 def _zero_gap(
@@ -597,7 +615,9 @@ def _zero_gap(
                 line = _gap_line(trials, lb)
                 if line is not None:
                     slope = line["slope_k_per_m"]
-                    newton, to_root = -gb / slope, line["root_m"] - lb
+                    # The root of the line, local or through every read trial, with the smaller root sd.
+                    root_line = _precise([line, _gap_line(trials, lb, math.inf)], "root_sd_m") or line
+                    newton, to_root = -gb / slope, root_line["root_m"] - lb
                     # The farther of the Newton point and the line's root when both lie ahead, to cross the root.
                     aim = max(newton, to_root, key=abs) if newton * to_root > 0 else newton
                 else:

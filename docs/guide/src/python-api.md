@@ -649,9 +649,10 @@ reading.temperature_k, reading.sigma_k
   side; when only the start reads, up to two reads halfway to the nearest
   failure come before the larger steps and the ends of the reach, while trials
   remain. With two trials read, until a bracket exists, it steps from the trial
-  with the smallest gap to the farther of its Newton point on the line's slope
-  and the line's root, when both lie ahead, else to the Newton point, clamped to
-  0.16 % of the start; a Newton point that failed before moves a quarter of the
+  with the smallest absolute gap to the farther of its Newton point on the local
+  line's slope and the root of the line (local, or through every read trial)
+  with the smaller root sd, when both lie ahead, else to the Newton point; the
+  step is clamped to 0.16 % of the start; a Newton point that failed before moves a quarter of the
   way to the trial it steps from. Inside a
   bracket every step stays in it and within 15 mm of the anchor: a Newton step
   on the line's slope (three or more trials, sloping as the bracket does), else
@@ -668,10 +669,12 @@ reading.temperature_k, reading.sigma_k
   is not converged and `unconverged` says why, naming every failed trial. `gap_trials` lists every flight path tried with the
   reference's gap and sd there, and `reference` is the reading kept. The flight
   path's sd adds in quadrature (σ_ref² + σ_TC²)^½ over the size of the
-  flattest of the slopes of `gap_line` and of the line through every read
-  trial, `gap_line`'s root sd, and the kept trial's distance from its root. The
-  secant to the kept trial's nearest read trial joins those slopes only when
-  `gap_line` is None, holds under three trials, or is curved (`GAP_CURVATURE_F`). `gap_line` is the line
+  slope of `gap_line` or of the line through every read trial, whichever holds
+  three or more trials and has the smaller slope sd relative to its slope,
+  `gap_line`'s root sd, and the kept trial's distance from its root. When that
+  line holds five or more trials and is curved (`GAP_CURVATURE_F`), the flatter
+  of its slope and the local parabola's slope at the kept trial is used; with
+  no line of three trials, the flattest two-trial slope. `gap_line` is the line
   that kept the trial on the gap's scatter, else the line about the kept trial,
   or None with no other read trial within 15 mm (then the last two terms are
   0). Here

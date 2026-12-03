@@ -635,7 +635,7 @@ class TestZeroGap:
             if chosen is not None:
                 assert abs(trials[chosen][1]) <= thermometry.GAP_TOLERANCE * self.SD
 
-    def test_the_slope_at_a_trial_kept_on_a_curved_gap_is_the_gap_s_slope_there(self):
+    def test_the_slope_at_a_trial_kept_on_a_curved_gap_is_no_steeper_than_the_gap_there(self):
         def gap(length):
             return 1.64 * math.expm1((length - 24.999) / 0.002)
 
@@ -643,7 +643,24 @@ class TestZeroGap:
         length = self._found(trials, chosen, reason)
         # The local slope at the kept trial is 820 exp(x / 2 mm) K/m.
         local = 820.0 * math.exp((length - 24.999) / 0.002)
-        assert thermometry._gap_slope(trials, chosen, self.line) == pytest.approx(local, rel=0.05)
+        assert 0.4 * local <= thermometry._gap_slope(trials, chosen, self.line) <= 1.05 * local
+
+    @pytest.mark.parametrize(
+        "root, errors",
+        [(25.006, [-0.380, 0.386, 0.170, -0.070]), (24.9271, [-0.25, 0.15, 0.35, 0.52, 0.04, -0.21])],
+    )
+    def test_the_slope_on_a_noisy_line_is_the_most_precise_line_s(self, root, errors):
+        scatter = iter(errors)
+        calls, trials, chosen, reason = self._search(lambda length: 800.0 * (length - root) + next(scatter, 0.0), start=25.0)
+        self._found(trials, chosen, reason)
+        assert 600.0 <= thermometry._gap_slope(trials, chosen, self.line) <= 1000.0
+
+    def test_a_newton_point_before_a_bracket_is_not_passed_for_an_imprecise_line_s_root(self):
+        def gap(length):
+            return 800.0 * (length - 25.076) + 0.6 * math.sin(25000.0 * (length - 25.0) + 0.5)
+
+        calls, trials, chosen, reason = self._search(gap, start=25.0)
+        assert abs(self._found(trials, chosen, reason) - 25.076) <= 1e-3
 
     def test_the_slope_at_a_trial_kept_on_a_noisy_line_ignores_a_secant_within_the_noise(self):
         def gap(length):
@@ -927,18 +944,18 @@ class TestZeroGapCalibration:
         assert abs(result.gap_k) <= thermometry.GAP_NOISE_FACTOR * line["noise_k"]
         offset = result.values["flight_path_m"] - line["root_m"]
         every = thermometry._gap_line(list(result.gap_trials), result.values["flight_path_m"], math.inf)
-        # A straight line of five or more trials: the flatter of it and the line through every read trial.
-        assert not thermometry._curved(line)
-        slope = min((line["slope_k_per_m"], every["slope_k_per_m"]), key=abs)
+        assert not thermometry._curved(line) and not thermometry._curved(every)
+        # The line with the smaller relative slope sd.
+        slope = min((line, every), key=lambda x: x["slope_sd_k_per_m"] / abs(x["slope_k_per_m"]))["slope_k_per_m"]
         expected = math.hypot(math.hypot(self.SD, 2.0) / abs(slope), line["root_sd_m"], offset)
         assert result.sd["flight_path_m"] == pytest.approx(expected, rel=1e-9)
 
-    def test_a_flight_path_sd_takes_the_flattest_slope_the_trials_give(self, fitted, foil):
+    def test_a_flight_path_sd_on_a_noisy_line_is_the_reading_sd_over_the_gap_s_slope(self, fitted, foil):
         errors = iter([0.0, 0.0, 0.3, -0.3, 0.0])
         self._respond(fitted, lambda length: 301.79 + 800.0 * (length - 24.970) + next(errors, 0.0))
         result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, temperature_sd_k=0.0)
         assert result.converged and result.usable
-        assert result.sd["flight_path_m"] >= 0.9 * self.SD / 800.0
+        assert 0.8 * self.SD / 800.0 <= result.sd["flight_path_m"] <= 1.5 * self.SD / 800.0
 
     def test_a_reading_carries_the_flight_path_s_sd_through_its_own_slope(self, fitted, foil):
         self._respond(fitted, lambda length: 301.79 + 1000.0 * (length - self.ROOT))
