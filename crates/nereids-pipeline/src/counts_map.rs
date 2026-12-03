@@ -1314,8 +1314,9 @@ fn fit_map_from<'a>(
             )));
         }
         if !fit.converged {
+            let reason = fit.unconverged.as_deref().unwrap_or("no reason given");
             return Err(PipelineError::InvalidParameter(format!(
-                "{label}: its fit did not converge"
+                "{label}: its fit did not converge ({reason})"
             )));
         }
         let mut terms = answer
