@@ -1142,8 +1142,11 @@ def _load(run: tuple[str, str]) -> tuple[NDArray[np.float64], NDArray[np.float64
     total = float(charge.sum())
     if not (pulses > 0 and total > 0):
         raise ValueError(f"{log} holds no proton charge")
-    # With no chunk named the loader reads the first, sorted as text.
-    chunk = nereids.fits_run_chunks(str(folder))[0]
+    chunks = nereids.fits_run_chunks(str(folder))
+    if not chunks:
+        raise ValueError(f"{folder} holds no FITS frames")
+    # The first chunk, sorted as text, is the one the loader reads when none is named.
+    chunk = chunks[0]
     counts, edges, shutters = nereids.load_fits_run(str(folder), beam_pulses=pulses)
     return counts, np.asarray(edges, dtype=float), shutters, total, chunk
 

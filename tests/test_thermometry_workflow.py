@@ -194,6 +194,14 @@ class TestChargeLog:
         assert loaded[4] == "118"
         assert seen["pulses"] == 2.0
 
+    def test_a_folder_with_no_frames_is_named(self, monkeypatch):
+        log = SimpleNamespace(values=np.array([2.0, 3.0]), n_dropped_corrupt=0)
+        monkeypatch.setattr(nereids, "read_run_log", lambda path, pv: log)
+        monkeypatch.setattr(nereids, "fits_run_chunks", lambda folder: [])
+        monkeypatch.setattr(nereids, "load_fits_run", lambda *args, **kwargs: pytest.fail("the frames were read"))
+        with pytest.raises(ValueError, match="empty_folder holds no FITS frames"):
+            thermometry._load(("empty_folder", "run.nxs.h5"))
+
 
 class TestPooling:
     def _pair(self):
