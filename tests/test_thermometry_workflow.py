@@ -312,19 +312,26 @@ class TestPooling:
             thermometry._pooled(pair, np.ones((4, 5), dtype=bool))
 
     def test_pixels_of_different_rates_pool_their_own_first_hit_losses(self):
-        quiet, busy = self._first_hit_pair(0.01, shape=(6, 1, 2)), self._first_hit_pair(0.04, shape=(6, 1, 2))
-        counts = quiet.sample_counts.copy()
-        counts[:, 0, 1] = busy.sample_counts[:, 0, 1]
-        live = np.stack([np.exp(-0.01 * np.arange(6)), np.exp(-0.04 * np.arange(6))], axis=1)
-        factor = thermometry._first_hit_factor(counts[:, 0, :], live, np.full(6, 500.0))
-        arrived = 500.0 * (0.01 * live[:, 0] + 0.04 * live[:, 1])
-        assert counts[:, 0, :].sum(axis=1) == pytest.approx(factor * arrived, rel=1e-12)
+        pair = self._first_hit_pair(0.01, shape=(6, 1, 2))
+        busy = self._first_hit_pair(0.04, shape=(6, 1, 2))
+        pair.sample_counts[:, 0, 1] = busy.sample_counts[:, 0, 1]
+        pair.open_counts[:, 0, 1] = busy.open_counts[:, 0, 1]
+        pooled = thermometry._pooled(pair, np.ones((1, 2), dtype=bool))
+        edges = [float(v) for v in pair.time_edges_us]
+        each = nereids.live_fractions(pair.open_counts, edges, pair.open_shutters)
+        whole = np.asarray(nereids.region_live(pair.open_counts, each, [(0, 0), (0, 1)]))
+        # A pixel at λ arrivals per trigger keeps e^(−λk) of its triggers live in bin k.
+        bins = np.arange(6)
+        arrived = 500.0 * (0.01 * np.exp(-0.01 * bins) + 0.04 * np.exp(-0.04 * bins))
+        assert pooled.open_counts == pytest.approx(arrived * pooled.open_live / whole, rel=1e-12)
 
-    def test_each_bin_takes_the_triggers_of_the_shutter_open_at_its_left_edge(self):
-        edges = [0.0, 10.0, 20.0, 30.0]
-        # The last bin straddles the shutter's close at 25 µs: its centre lies past it, its left edge inside.
-        assert list(thermometry._bin_triggers(edges, [(0.0, 25.0, 100.0)])) == [100.0, 100.0, 100.0]
-        assert list(thermometry._bin_triggers(edges, [(0.0, 15.0, 100.0), (20.0, 30.0, 50.0)])) == [100.0, 100.0, 50.0]
+    def test_a_bin_straddling_the_shutter_s_close_takes_its_triggers(self):
+        pair = self._first_hit_pair(0.02)
+        # The last bin, 150–160 µs, opens inside the shutter and its centre lies at the close.
+        shutter = [(100.0, 155.0, 500.0)]
+        pair = dataclasses.replace(pair, sample_shutters=shutter, open_shutters=shutter)
+        pooled = thermometry._pooled(pair, np.ones((3, 4), dtype=bool))
+        assert pooled.open_counts == pytest.approx(pooled.pixels * 500.0 * 0.02 * pooled.open_live, rel=1e-12)
 
     def test_a_region_of_another_shape_or_without_pixels_is_refused(self):
         pair = self._pair()
@@ -537,6 +544,15 @@ class TestZeroGap:
         if chosen is None and reason is not None:
             raise SearchNotClosed(reason)
         return self._found(trials, chosen, reason)
+
+    def test_only_a_search_ended_with_its_reason_counts_as_not_closed(self):
+        self.line = None
+        trials = [(25.0, 50.0, self.SD)]
+        with pytest.raises(SearchNotClosed):
+            self._closed(trials, None, "no trial lies within the gap's tolerance")
+        # A chosen trial that fails its check is a fault of the search, not the expected failure.
+        with pytest.raises(AssertionError):
+            self._closed(trials, 0, None)
 
     def test_a_gap_linear_in_the_flight_path_is_brought_within_its_tolerance(self):
         root = 25.01016
@@ -1095,20 +1111,29 @@ class TestZeroGapCalibration:
         fitted["respond"] = respond
         return log
 
-    def test_each_gap_is_the_reading_read_pooled_would_return(self, fitted, foil, monkeypatch):
+    def test_each_gap_trial_is_read_again_where_its_reading_moves_the_density_priors(self, fitted, foil, monkeypatch):
         self._respond(fitted, lambda length: 301.79 + 1000.0 * (length - self.ROOT))
-        settled, seen = thermometry._settled_read, []
+        read, calls = thermometry._read, []
 
-        def spy(calibration, pair, region, *, nuclear):
-            reading = settled(calibration, pair, region, nuclear=nuclear)
-            seen.append(reading)
+        def spy(calibration, pair, region, warn, *, nuclear, prior_k=None):
+            reading = read(calibration, pair, region, warn, nuclear=nuclear, prior_k=prior_k)
+            calls.append((calibration.values["flight_path_m"], prior_k, reading, calibration.defaults["isotopes"]))
             return reading
 
-        monkeypatch.setattr(thermometry, "_settled_read", spy)
+        monkeypatch.setattr(thermometry, "_read", spy)
         result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, temperature_sd_k=2.0)
-        assert result.converged and len(seen) == len(result.gap_trials)
-        assert any(reading is result.reference for reading in seen)
-        assert result.gap_k == result.reference.temperature_k - 301.79
+        assert result.converged
+        moved = [
+            (length, reading.temperature_k)
+            for length, prior_k, reading, isotopes in calls
+            if prior_k is None
+            and abs(thermometry._density_scale(isotopes, reading.temperature_k) / reading.density_prior_scale - 1)
+            > thermometry.PRIOR_SCALE_TOLERANCE
+        ]
+        # The first trial reads tens of kelvin from the reference's temperature.
+        assert moved
+        again = [(length, prior_k) for length, prior_k, _, _ in calls if prior_k is not None]
+        assert all(trial in again for trial in moved)
 
     def test_the_default_calibration_holds_the_flight_path_where_the_reference_reads_its_temperature(self, fitted, foil):
         log = self._respond(fitted, lambda length: 301.79 + 1000.0 * (length - self.ROOT))
