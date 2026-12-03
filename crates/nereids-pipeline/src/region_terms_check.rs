@@ -114,7 +114,7 @@ fn fit(
     measurement: &Measurement,
     calibration: &Calibration,
     beam: &BeamStart,
-    held: Option<&(Arc<FlightTimeGrid>, usize)>,
+    held: Option<(&(Arc<FlightTimeGrid>, usize), [Option<f64>; 2])>,
 ) -> (CountsFit, Answer) {
     let numbers: Vec<f64> = calibration
         .instrument()
@@ -133,8 +133,8 @@ fn fit(
             &numbers,
             calibration.pulse.storage_span(),
         )],
-        held: held.map(|grid| Held {
-            overdispersions: vec![[Some(1.0); 2]],
+        held: held.map(|(grid, overdispersions)| Held {
+            overdispersions: vec![overdispersions],
             grid: (Arc::clone(&grid.0), grid.1),
         }),
     };
@@ -143,6 +143,11 @@ fn fit(
 
 /// The map's objective for one region: each run's half-deviance over its dispersion.
 fn objective(fit: &CountsFit) -> f64 {
+    weighted(fit, fit.regions[0].likelihood_weights)
+}
+
+/// Each run's half-deviance times the given run weight.
+fn weighted(fit: &CountsFit, weights: [f64; 2]) -> f64 {
     let region = &fit.regions[0];
     (0..2)
         .map(|run| {
@@ -153,7 +158,7 @@ fn objective(fit: &CountsFit) -> f64 {
                 .filter(|(k, _)| run == 0 || !region.excluded_bins.contains(k))
                 .map(|(_, (o, &mu))| o.half_deviance(mu))
                 .sum::<f64>()
-                * region.likelihood_weights[run]
+                * weights[run]
         })
         .sum()
 }
@@ -277,7 +282,7 @@ fn check(slope: f64, resonances: &[(f64, f64, f64)]) {
     };
     let mut failures: Vec<String> = setup;
     let refit = |s: [f64; 5], seed: &Seed| -> (CountsFit, Answer, Option<String>) {
-        let (fit, answer) = fit(&at(&s, seed), &calibration(&s), &seed.beam, Some(&grid));
+        let (fit, answer) = fit(&at(&s, seed), &calibration(&s), &seed.beam, Some((&grid, [Some(1.0); 2])));
         assert!(fit.converged, "{s:?}: {:?}", fit.unconverged);
         assert_eq!(fit.regions[0].likelihood_weights, [1.0, 1.0]);
         let own = &fit.regions[0];
@@ -439,4 +444,154 @@ fn shared_slopes_and_information_match_differences_under_a_sloped_beam() {
 #[test]
 fn shared_slopes_and_information_match_differences_with_a_line_before_the_window() {
     check(4.0, &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06), (28.5, 0.01, 0.06)]);
+}
+
+/// Checks a map trial's slopes against `region_terms` with measured dispersions.
+///
+/// The centre fit is unheld, as in a map's non-trial sweep, on scattered counts whose sample
+/// dispersion is not one; trial fits hold its grid and reported dispersions, as the map does.
+#[test]
+fn trial_slopes_match_region_terms_under_measured_dispersions() {
+    let resonances = [(17.0, 0.01, 0.06), (22.0, 0.005, 0.06)];
+    let edges: Vec<f64> = (0..=240).map(|i| 350.0 + 0.5 * f64::from(i)).collect();
+    let bins = edges.len() - 1;
+    let live: Vec<f64> = (0..bins)
+        .map(|k| 0.9 + 0.1 * (0.3 * k as f64).sin())
+        .collect();
+    let isotope = synthetic_isotope_multi(73, 181, &resonances);
+    let material = |density: Value, temperature_k: Value| Material {
+        covariances: Vec::new(),
+        library: EndfLibrary::EndfB8_0,
+        excluded_ranges: Vec::new(),
+        isotopes: vec![(isotope.clone(), density)],
+        temperature_k,
+        thickness_variance: Value::Known(0.0),
+        lattice: None,
+    };
+    let rough_open: Vec<f64> = edges
+        .windows(2)
+        .zip(&live)
+        .map(|(e, l)| (1.0e6 * (0.5 * (e[0] + e[1]) / 410.0).powf(-4.0) * l).round())
+        .collect();
+    let rough_sample: Vec<f64> = rough_open.iter().map(|c| (0.8 * c).round()).collect();
+    let rough = measurement(
+        &edges,
+        &live,
+        TRUTH[0],
+        [&rough_open, &rough_sample],
+        material(Value::Known(3.0e-4), Value::Known(300.0)),
+    );
+    let (made, _) = fit(&rough, &calibration(&TRUTH), &beam_start(&rough, &calibration(&TRUTH)), None);
+    // Deterministic scatter of about 1.5 standard deviations makes the sample dispersion differ from one.
+    let noisy = |mu: &[f64], phase: f64| -> Vec<f64> {
+        mu.iter()
+            .enumerate()
+            .map(|(k, &m)| (m + 1.5 * m.sqrt() * (1.7 * k as f64 + phase).sin()).round())
+            .collect()
+    };
+    let open = noisy(&made.regions[0].predicted[0], 0.0);
+    let sample = noisy(&made.regions[0].predicted[1], 0.5);
+    let at = |s: &[f64; 5], density: f64, temperature_k: f64| {
+        measurement(
+            &edges,
+            &live,
+            s[0],
+            [&open, &sample],
+            material(Value::Fitted(density), Value::Fitted(temperature_k)),
+        )
+    };
+    let off: [f64; 5] = std::array::from_fn(|i| TRUTH[i] + OFFSETS[i]);
+    let start = beam_start(&at(&off, 3.0e-4, 300.0), &calibration(&TRUTH));
+    let (centre, centre_answer) = fit(&at(&off, 3.0e-4, 300.0), &calibration(&off), &start, None);
+    assert!(centre.converged, "{:?}", centre.unconverged);
+    let own = &centre.regions[0];
+    let weights = own.likelihood_weights;
+    let held = own.overdispersion;
+    eprintln!("centre weights {weights:?}, reported dispersions {held:?}");
+    let [Some(open_dispersion), Some(sample_dispersion)] = held else {
+        panic!("a dispersion was not measured: {held:?}");
+    };
+    assert_eq!(weights, [1.0 / open_dispersion, 1.0 / sample_dispersion]);
+    assert!((weights[1] - 1.0).abs() > 0.05, "the sample dispersion is one: {weights:?}");
+    let centre_temperature = own.temperature_k.expect("a temperature");
+    assert!(
+        centre_temperature > TEMPERATURE_BOUNDS_K.0
+            && centre_temperature < TEMPERATURE_BOUNDS_K.1
+            && own.densities[0] > 0.0
+            && own.beam.coefficients().iter().all(|&c| c > own.beam.floor()),
+        "an own parameter of the centre fit reached its bound"
+    );
+    let grid = centre_answer.halved();
+    let terms = centre_answer.region_terms(0, &ROLES).expect("terms");
+    let seed = BeamStart {
+        beam: own.beam.clone(),
+        log_level: start.log_level,
+        overdispersion: own.overdispersion[0],
+        at_limit: own.beam_at_limit,
+    };
+    let (density, temperature_k) = (own.densities[0], own.temperature_k.expect("a temperature"));
+    let mut failures = Vec::new();
+    let mut value = |s: [f64; 5]| {
+        let (trial, answer) = fit(
+            &at(&s, density, temperature_k),
+            &calibration(&s),
+            &seed,
+            Some((&grid, held)),
+        );
+        assert!(trial.converged, "{s:?}: {:?}", trial.unconverged);
+        let t = &trial.regions[0];
+        if !Arc::ptr_eq(&answer.halved().0, &grid.0) {
+            failures.push(format!("{s:?}: the held grid was replaced"));
+        }
+        if t.likelihood_weights != weights {
+            failures.push(format!("{s:?}: trial weights {:?}", t.likelihood_weights));
+        }
+        let temperature = t.temperature_k.expect("a temperature");
+        if temperature == TEMPERATURE_BOUNDS_K.0
+            || temperature == TEMPERATURE_BOUNDS_K.1
+            || t.densities[0] <= 0.0
+            || t.beam.coefficients().iter().any(|&c| c <= t.beam.floor())
+        {
+            failures.push(format!("{s:?}: an own parameter reached its bound"));
+        }
+        weighted(&trial, weights)
+    };
+    let restarted = value(off);
+    eprintln!(
+        "centre objective {:.9e}, restarted on the held grid {restarted:.9e}",
+        weighted(&centre, weights)
+    );
+    let mut lines = Vec::new();
+    for i in 0..ROLES.len() {
+        let estimates: Vec<f64> = [STEPS[i], STEPS[i] / 2.0, STEPS[i] / 4.0]
+            .iter()
+            .map(|&h| {
+                let (mut up, mut down) = (off, off);
+                up[i] += h;
+                down[i] -= h;
+                (value(up) - value(down)) / (2.0 * h)
+            })
+            .collect();
+        let best = richardson(estimates[1], estimates[2]);
+        let previous = richardson(estimates[0], estimates[1]);
+        let analytic = terms.gradient[i];
+        let exact = analytic == 0.0 && best == 0.0 && previous == 0.0;
+        let scale = if exact { 1.0 } else { analytic.abs().max(best.abs()) };
+        let (error, spread) = ((best - analytic) / scale, (best - previous) / scale);
+        lines.push(format!(
+            "measured dispersions slope {}: analytic {analytic:.9e} extrapolated {previous:.9e} \
+             {best:.9e} relative {error:+.3e} spread {spread:+.1e}",
+            NAMES[i]
+        ));
+        if !(scale > 0.0 && error.is_finite() && spread.is_finite()) || spread.abs() > TOLERANCE / 3.0 {
+            lines.push(format!("{}: unstable reference", NAMES[i]));
+        } else if error.abs() > TOLERANCE {
+            lines.push(format!("{}: analytic off by {error:+.3e}", NAMES[i]));
+        }
+    }
+    for line in &lines {
+        eprintln!("{line}");
+    }
+    let mismatches: Vec<&String> = lines.iter().filter(|l| !l.starts_with("measured")).collect();
+    assert!(failures.is_empty() && mismatches.is_empty(), "{failures:#?} {mismatches:#?}");
 }
