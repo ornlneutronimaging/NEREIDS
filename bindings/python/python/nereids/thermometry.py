@@ -67,6 +67,13 @@ PULL_WARNING = 3.0
 MIN_BINS = 100
 # Relative margin on each side of a reading's window within which resonances carry their File 32 covariance.
 COVARIANCE_MARGIN = 0.1
+# Temperature in K of the tabulated density and the stated thickness.
+ROOM_TEMPERATURE_K = 293.15
+# Linear thermal expansion dL/L = a (T - T0) + b (T - T0)^2 by element: (T0 in K, a in 1/K, b in 1/K^2).
+# Ta: A. G. Worthing, Phys. Rev. 28, 190 (1926), 300-2700 K, as tabulated in P. Hidnert, Bur. Stand. J. Res. 2, 887 (1929), Table 1.
+THERMAL_EXPANSION = {"Ta": (300.0, 6.60e-6, 5.2e-10)}
+# Change of the density prior's scale, relative, below which a reading is not read again at its own temperature.
+PRIOR_SCALE_TOLERANCE = 1e-5
 
 _INSTRUMENT = ("t0_us", "flight_path_m", "alpha0", "beta0", "r", "fwhm_squared_us2")
 
@@ -130,7 +137,7 @@ class FoilCalibration:
     isotopes: tuple[Any, ...]
     """Resonance data of each fitted isotope."""
     stated_densities: tuple[float, ...]
-    """Stated areal density of each isotope in atoms/barn."""
+    """Stated areal density of each isotope in atoms/barn, at ROOM_TEMPERATURE_K."""
     lattice: Any
     """The phonon spectrum of the foil."""
     chunks: tuple[str, str] | None = None
@@ -203,6 +210,10 @@ class Reading:
     """Whether `sigma_k` carries the resonance-parameter covariance of every fitted isotope."""
     nuclear_data_note: str | None = None
     """Why an isotope's resonance-parameter covariance is not in `sigma_k`; None when every one is."""
+    density_prior_scale: float = 1.0
+    """Each density prior's centre over its stated room-temperature value, from the foil's thermal expansion."""
+    density_prior_temperature_k: float | None = None
+    """The temperature in K the density priors were expanded to; None when the element has no expansion law."""
 
 
 def _foil(material: str, thickness_mm: float, library: str) -> dict[str, Any]:
@@ -271,6 +282,23 @@ def _measurement(pair: Pooled, window: slice, material: Any) -> Any:
         normalization=nereids.Value.fitted(1.0),
         regions=[region],
     )
+
+
+def _density_scale(names: tuple[str, ...], temperature_k: float) -> float | None:
+    """Areal density at `temperature_k` over that at ROOM_TEMPERATURE_K, ((1 + e(T_room)) / (1 + e(T)))^2.
+
+    `e` is the element's linear expansion; None when THERMAL_EXPANSION has no law for the element of `names`.
+    """
+    elements = {name.split("-")[0] for name in names}
+    law = THERMAL_EXPANSION.get(next(iter(elements))) if len(elements) == 1 else None
+    if law is None:
+        return None
+    origin, linear, quadratic = law
+
+    def strain(t: float) -> float:
+        return linear * (t - origin) + quadratic * (t - origin) ** 2
+
+    return ((1 + strain(ROOM_TEMPERATURE_K)) / (1 + strain(temperature_k))) ** 2
 
 
 def _nuclear_data(
@@ -713,7 +741,8 @@ def _calibration(
     quantities = [name for name in values if name != "flight_path_m" or kept["defaults"]["fitted_flight_path"]]
     names = [f"density[{name}]" for name in foil["names"]] + quantities
     sd, on_bound = _read_fit(fit, names)
-    pulls = _pulls(densities, foil["stated"], density_sd)
+    scale = _density_scale(foil["names"], float(temperature_k)) or 1.0
+    pulls = _pulls(densities, tuple(scale * n for n in foil["stated"]), density_sd)
     converged = bool(fit.converged)
     return FoilCalibration(
         converged=converged,
@@ -814,8 +843,12 @@ def calibrate_pooled(
     if flight_path_rule == "zero_gap":
         _window(pair, read_upper_energy_ev, flight_path_m)
     value = nereids.Value
+    scale = _density_scale(foil["names"], float(temperature_k)) or 1.0
     solid = nereids.Material(
-        isotopes=[(data, value.measured(n, density_sd * n)) for data, n in zip(foil["isotopes"], foil["stated"])],
+        isotopes=[
+            (data, value.measured(scale * n, density_sd * scale * n))
+            for data, n in zip(foil["isotopes"], foil["stated"])
+        ],
         temperature_k=value.known(float(temperature_k)),
         library=LIBRARY,
         lattice=foil["lattice"],
@@ -842,6 +875,8 @@ def calibrate_pooled(
         "debye_temperature_k": foil["debye_k"],
         "debye_points": DEBYE_POINTS,
         "density_sd": density_sd,
+        "room_temperature_k": ROOM_TEMPERATURE_K,
+        "thermal_expansion": THERMAL_EXPANSION.get(material),
         "upper_energy_ev": upper_energy_ev,
         "read_upper_energy_ev": read_upper_energy_ev,
         "flight_path_start_m": flight_path_m,
@@ -974,12 +1009,18 @@ def read_pooled(calibration: FoilCalibration, pair: Pooled, *, region: FoilRegio
         If the calibration is not usable, the window holds too few bins, a
         fit refuses its input, or one converges without an sd for the temperature.
     """
-    reading = _read(calibration, pair, region, True, nuclear=True)
+    reading = _read(calibration, pair, region, False, nuclear=True)
+    first = reading.density_prior_scale
+    if reading.converged and reading.density_prior_temperature_k is not None:
+        again = _density_scale(calibration.defaults["isotopes"], reading.temperature_k)
+        if again is not None and abs(again / first - 1) > PRIOR_SCALE_TOLERANCE:
+            reading = _read(calibration, pair, region, False, nuclear=True, prior_k=reading.temperature_k)
+    _warn_pulled("reading", calibration.defaults["isotopes"], reading.density_pulls, 3)
     nearby, sd_m = calibration.nearby, calibration.sd.get("flight_path_m")
     if nearby is None or sd_m is None or not reading.converged:
         return reading
     try:
-        other = _read(nearby, pair, None, False, nuclear=False)
+        other = _read(nearby, pair, None, False, nuclear=False, prior_k=reading.density_prior_temperature_k)
     except ValueError as error:
         raise ValueError(f"the reading at the nearby flight path failed: {error}") from error
     if not other.converged:
@@ -997,9 +1038,18 @@ def read_pooled(calibration: FoilCalibration, pair: Pooled, *, region: FoilRegio
 
 
 def _read(
-    calibration: FoilCalibration, pair: Pooled, region: FoilRegion | None, warn: bool, *, nuclear: bool
+    calibration: FoilCalibration,
+    pair: Pooled,
+    region: FoilRegion | None,
+    warn: bool,
+    *,
+    nuclear: bool,
+    prior_k: float | None = None,
 ) -> Reading:
-    """`read_pooled`'s reading; `warn` warns of pulled densities, `nuclear` carries the File 32 covariances."""
+    """`read_pooled`'s reading; `warn` warns of pulled densities, `nuclear` carries the File 32 covariances.
+
+    The density priors are expanded to `prior_k`, the calibration's temperature by default.
+    """
     _require_usable(calibration)
     settings = calibration.defaults
     density_sd = settings["density_sd"]
@@ -1008,6 +1058,10 @@ def _read(
     )
     value = nereids.Value
     held = calibration.values
+    prior_temperature = calibration.temperature_k if prior_k is None else float(prior_k)
+    expanded = _density_scale(settings["isotopes"], prior_temperature)
+    scale = 1.0 if expanded is None else expanded
+    centres = tuple(scale * n for n in calibration.stated_densities)
     carried: list[tuple[int, Any]] = []
     note = "the reading was made without the resonance-parameter covariance"
     if nuclear:
@@ -1016,10 +1070,7 @@ def _read(
         window_ev = ((1 - COVARIANCE_MARGIN) * lowest, (1 + COVARIANCE_MARGIN) * highest)
         carried, note = _nuclear_data(calibration.isotopes, settings["isotopes"], window_ev, settings["library"])
     solid = nereids.Material(
-        isotopes=[
-            (data, value.measured(n, density_sd * n))
-            for data, n in zip(calibration.isotopes, calibration.stated_densities)
-        ],
+        isotopes=[(data, value.measured(n, density_sd * n)) for data, n in zip(calibration.isotopes, centres)],
         temperature_k=value.fitted(calibration.temperature_k),
         library=settings["library"],
         lattice=calibration.lattice,
@@ -1036,7 +1087,7 @@ def _read(
     temperature = float(fitted.temperature_k)
     names = [f"density[{name}]" for name in settings["isotopes"]] + ["temperature_k", "normalization"]
     sd, on_bound = _read_fit(fit, names)
-    pulls = _pulls(densities, calibration.stated_densities, density_sd)
+    pulls = _pulls(densities, centres, density_sd)
     sigma = sd["temperature_k"]
     # The fit's covariance carries the File 32 term; its unbounded covariance is without it.
     sigma_counts, sigma_nuclear = sigma, None
@@ -1062,6 +1113,8 @@ def _read(
         sigma_nuclear_k=sigma_nuclear,
         nuclear_data_included=bool(carried) and note is None,
         nuclear_data_note=note,
+        density_prior_scale=scale,
+        density_prior_temperature_k=None if expanded is None else prior_temperature,
         on_bound=on_bound,
         densities=densities,
         density_pulls=pulls,

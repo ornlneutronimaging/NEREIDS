@@ -318,7 +318,10 @@ class TestCalibration:
         assert [freed[name] for name in names] == [("fitted", start) for start in thermometry.PULSE_START]
         material = next(call[2] for call in fitted["calls"] if call[0] == "Material")
         assert material["temperature_k"] == ("known", 300.0)
-        assert material["isotopes"] == [("resonances", ("measured", 7.0e-4, thermometry.DENSITY_SD * 7.0e-4))]
+        centre = 7.0e-4 * thermometry._density_scale(("Ta-181",), 300.0)
+        [(kind, (source, mean, sd))] = material["isotopes"]
+        assert (kind, source) == ("resonances", "measured")
+        assert (mean, sd) == pytest.approx((centre, thermometry.DENSITY_SD * centre), rel=1e-12)
         assert result.usable and result.on_bound == ()
         assert result.values == {
             "normalization": 0.97,
@@ -1242,10 +1245,13 @@ class TestReading:
         assert reading.sigma_k == 2.0
         assert reading.sigma_fit_k == 2.0 and reading.sigma_flight_path_k is None
         assert reading.normalization == 0.98
-        assert reading.density_pulls == pytest.approx((0.1e-4 / (0.05 * 7.0e-4),))
+        centre = 7.0e-4 * thermometry._density_scale(("Ta-181",), 640.0)
+        assert reading.density_pulls == pytest.approx(((7.1e-4 - centre) / (0.05 * centre),))
         materials = [call for call in fitted["calls"] if call[0] == "Material"]
         assert materials[0][2]["temperature_k"] == ("fitted", 300.0)
-        assert materials[0][2]["isotopes"] == [("resonances", ("measured", 7.0e-4, 0.05 * 7.0e-4))]
+        first = 7.0e-4 * thermometry._density_scale(("Ta-181",), 300.0)
+        assert materials[0][2]["isotopes"] == [("resonances", ("measured", first, 0.05 * first))]
+        assert materials[-1][2]["isotopes"] == [("resonances", ("measured", centre, 0.05 * centre))]
         calibrations = [call for call in fitted["calls"] if call[0] == "Calibration"]
         assert calibrations[0][2]["t0_us"] == ("known", 2.0)
         assert calibrations[0][2]["flight_path_m"] == ("known", 3.0)
@@ -1301,7 +1307,7 @@ class TestReading:
             thermometry.read_pooled(_calibration(), _pair())
 
     def test_a_density_far_from_its_stated_value_warns(self, fitted):
-        fitted["fit"].regions[0].densities = [7.0e-4 * (1 + 4 * 0.05)]
+        fitted["fit"].regions[0].densities = [7.0e-4 * thermometry._density_scale(("Ta-181",), 640.0) * (1 + 4 * 0.05)]
         with pytest.warns(UserWarning, match=r"Ta-181 is \+4.00 prior sd"):
             reading = thermometry.read_pooled(_calibration(), _pair())
         assert reading.pulled == ("Ta-181",)
@@ -1370,3 +1376,44 @@ class TestNuclearData:
         carried, note = self._read(monkeypatch, stripped)
         assert carried == []
         assert note == "Ta-181: the test evaluation has no resonance-parameter covariance (File 32) in 10-25 eV"
+
+
+class TestThermalExpansion:
+    """Density priors follow the foil's thermal expansion from its room-temperature thickness."""
+
+    @staticmethod
+    def _worthing(t):
+        # Worthing (1926), as tabulated by Hidnert (1929), Table 1: dL/L from 300 K.
+        return 6.60e-6 * (t - 300.0) + 5.2e-10 * (t - 300.0) ** 2
+
+    def test_the_areal_density_scales_by_the_inverse_square_of_the_linear_expansion(self):
+        for t in (293.15, 301.79, 640.0, 1095.0):
+            expected = ((1 + self._worthing(293.15)) / (1 + self._worthing(t))) ** 2
+            assert thermometry._density_scale(("Ta-181",), t) == pytest.approx(expected, rel=1e-12)
+        assert thermometry._density_scale(("Ta-181",), 293.15) == pytest.approx(1.0, abs=1e-15)
+        assert thermometry._density_scale(("Ta-181",), 1095.0) == pytest.approx(0.98886, abs=1e-5)
+        assert thermometry._density_scale(("W-184",), 1095.0) is None
+
+    def test_a_hot_reading_centres_its_density_prior_at_its_own_temperature(self, fitted):
+        fit = _fake_fit()
+        fit.regions[0].temperature_k = 1095.0
+        fit.regions[0].densities = [7.0e-4 * thermometry._density_scale(("Ta-181",), 1095.0)]
+        fitted["fit"] = fit
+        reading = thermometry.read_pooled(_calibration(), _pair())
+        materials = [call for call in fitted["calls"] if call[0] == "Material"]
+        assert len(materials) == 2
+        scale_300 = thermometry._density_scale(("Ta-181",), 300.0)
+        scale_hot = thermometry._density_scale(("Ta-181",), 1095.0)
+        assert materials[0][2]["isotopes"] == [("resonances", ("measured", 7.0e-4 * scale_300, 0.05 * 7.0e-4 * scale_300))]
+        assert materials[1][2]["isotopes"] == [("resonances", ("measured", 7.0e-4 * scale_hot, 0.05 * 7.0e-4 * scale_hot))]
+        assert reading.density_prior_temperature_k == 1095.0
+        assert reading.density_prior_scale == pytest.approx(scale_hot)
+        assert reading.density_pulls == pytest.approx((0.0,), abs=1e-12)
+
+    def test_an_element_without_an_expansion_law_keeps_its_stated_density(self, fitted):
+        calibration = _calibration(defaults={**_calibration().defaults, "isotopes": ("W-184",)})
+        reading = thermometry.read_pooled(calibration, _pair())
+        materials = [call for call in fitted["calls"] if call[0] == "Material"]
+        assert len(materials) == 1
+        assert materials[0][2]["isotopes"] == [("resonances", ("measured", 7.0e-4, 0.05 * 7.0e-4))]
+        assert reading.density_prior_temperature_k is None and reading.density_prior_scale == 1.0
