@@ -401,6 +401,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   again from 2,500 K and keeps the fit that describes the counts better. A
   thin sample hotter than about 1,500 K, fitted from room temperature, ended
   in a false minimum near the start.
+- After each decomposition a count fit checks `A·v` against `s·u` 32 rows at
+  a time and passes over zero entries when every right-vector weight is
+  finite. It summed one product at a time across the columns of a
+  column-major matrix. Each sum keeps its column order, so the kept left
+  vectors and row products are the same to the last bit.
+- A count fit runs `VZEROUPPER` after each decomposition's SVD on an x86-64
+  processor with AVX. On a Xeon Gold 6258R the check of one 2356 by 515
+  matrix took 0.34 s after the SVD without it and 0.13 s with it.
 
 ### Limitations
 
