@@ -74,6 +74,9 @@ ROOM_TEMPERATURE_K = 293.15
 THERMAL_EXPANSION = {"Ta": (300.0, 6.60e-6, 5.2e-10)}
 # Change of the density prior's scale, relative, below which a reading is not read again at its own temperature.
 PRIOR_SCALE_TOLERANCE = 1e-5
+# Most mean arrivals per pixel per trigger in one bin that pooled counts take; there a pixel records 0.975
+# of its arrivals, and pooling gives every pixel the region's mean fraction.
+MAX_ARRIVALS_PER_TRIGGER = 0.05
 
 _INSTRUMENT = ("t0_us", "flight_path_m", "alpha0", "beta0", "r", "fwhm_squared_us2")
 
@@ -158,6 +161,10 @@ class FoilCalibration:
     """The trial calibration at the flight path nearest the chosen one; None unless zero-gap."""
     gap_line: dict[str, float] | None = None
     """The line (`_gap_line`) that kept the chosen trial on the gap's scatter, else the one about it; None for fewer than two trials."""
+    instrument_names: tuple[str, ...] = ()
+    """Instrument quantities the calibration fitted, in the order of `instrument_covariance`."""
+    instrument_covariance: NDArray[np.float64] | None = None
+    """The calibration fit's covariance of `instrument_names`; None where the fit gives none."""
 
 
 @dataclass(frozen=True)
@@ -171,7 +178,7 @@ class Reading:
     temperature_k: float
     """The foil's temperature in K."""
     sigma_k: float
-    """The sd of the temperature in K: the fit's, the resonance parameters' and the flight path's in quadrature; NaN where the fit gives none."""
+    """The sd of the temperature in K: the fit's, the resonance parameters', the instrument's and the flight path's in quadrature; NaN where the fit gives none."""
     on_bound: tuple[str, ...]
     """Fitted quantities that ended on a bound."""
     densities: tuple[float, ...]
@@ -214,6 +221,8 @@ class Reading:
     """Each density prior's centre over its stated room-temperature value, from the foil's thermal expansion."""
     density_prior_temperature_k: float | None = None
     """The temperature in K the density priors were expanded to; None when the element has no expansion law."""
+    sigma_instrument_k: float | None = None
+    """The temperature's sd in K from the calibration fit's instrument covariance; None when the calibration holds none."""
 
 
 def _foil(material: str, thickness_mm: float, library: str) -> dict[str, Any]:
@@ -744,6 +753,15 @@ def _calibration(
     scale = _density_scale(foil["names"], float(temperature_k)) or 1.0
     pulls = _pulls(densities, tuple(scale * n for n in foil["stated"]), density_sd)
     converged = bool(fit.converged)
+    instrument = tuple(name for name in quantities if name in _INSTRUMENT)
+    covariance = None
+    if fit.covariance is not None:
+        at = [names.index(name) for name in instrument]
+        covariance = np.asarray(fit.covariance, dtype=float)[np.ix_(at, at)]
+        if not np.all(np.isfinite(covariance)):
+            covariance = None
+    kept.setdefault("instrument_names", instrument)
+    kept.setdefault("instrument_covariance", covariance)
     return FoilCalibration(
         converged=converged,
         unconverged=fit.unconverged,
@@ -986,8 +1004,10 @@ def read_pooled(calibration: FoilCalibration, pair: Pooled, *, region: FoilRegio
     """Read a foil's temperature from pooled counts with the calibrated instrument held.
 
     The temperature, the normalization and each isotope's density are fitted
-    below the calibration's reading energy. Under the zero-gap rule a second read
-    at the nearby trial's flight path gives the flight path's share of the sd.
+    below the calibration's reading energy. The calibration fit's instrument
+    covariance enters the sd through one more read per instrument quantity.
+    Under the zero-gap rule a read at the nearby trial's flight path adds the
+    flight path's share.
 
     Parameters
     ----------
@@ -1016,24 +1036,79 @@ def read_pooled(calibration: FoilCalibration, pair: Pooled, *, region: FoilRegio
         if again is not None and abs(again / first - 1) > PRIOR_SCALE_TOLERANCE:
             reading = _read(calibration, pair, region, False, nuclear=True, prior_k=reading.temperature_k)
     _warn_pulled("reading", calibration.defaults["isotopes"], reading.density_pulls, 3)
-    nearby, sd_m = calibration.nearby, calibration.sd.get("flight_path_m")
-    if nearby is None or sd_m is None or not reading.converged:
+    if not reading.converged:
         return reading
-    try:
-        other = _read(nearby, pair, None, False, nuclear=False, prior_k=reading.density_prior_temperature_k)
-    except ValueError as error:
-        raise ValueError(f"the reading at the nearby flight path failed: {error}") from error
-    if not other.converged:
-        raise ValueError(f"the reading at the nearby flight path did not converge ({other.unconverged})")
-    slope = (other.temperature_k - reading.temperature_k) / (
-        nearby.values["flight_path_m"] - calibration.values["flight_path_m"]
-    )
-    from_length = abs(slope) * sd_m
+    prior_k = reading.density_prior_temperature_k
+    from_instrument = _instrument_sd(calibration, pair, reading.temperature_k, prior_k)
+    nearby, sd_m = calibration.nearby, calibration.sd.get("flight_path_m")
+    from_length, slope = None, None
+    if nearby is not None and sd_m is not None:
+        try:
+            other = _read(nearby, pair, None, False, nuclear=False, prior_k=prior_k)
+        except ValueError as error:
+            raise ValueError(f"the reading at the nearby flight path failed: {error}") from error
+        if not other.converged:
+            raise ValueError(f"the reading at the nearby flight path did not converge ({other.unconverged})")
+        slope = (other.temperature_k - reading.temperature_k) / (
+            nearby.values["flight_path_m"] - calibration.values["flight_path_m"]
+        )
+        from_length = abs(slope) * sd_m
+    if from_instrument is None and from_length is None:
+        return reading
     return dataclasses.replace(
         reading,
-        sigma_k=math.hypot(reading.sigma_fit_k, reading.sigma_nuclear_k or 0.0, from_length),
+        sigma_k=math.hypot(reading.sigma_fit_k, reading.sigma_nuclear_k or 0.0, from_length or 0.0, from_instrument or 0.0),
         sigma_flight_path_k=from_length,
         slope_k_per_m=slope,
+        sigma_instrument_k=from_instrument,
+    )
+
+
+def _instrument_sd(
+    calibration: FoilCalibration, pair: Pooled, temperature_k: float, prior_k: float | None = None
+) -> float | None:
+    """The reading's sd in K from the calibration fit's instrument covariance, linearly propagated.
+
+    The pair is read again one sd along each principal axis of the covariance in sd units; the
+    squared changes of the temperature sum to its variance. None when the calibration holds no covariance.
+    """
+    covariance, names = calibration.instrument_covariance, calibration.instrument_names
+    if covariance is None or not names:
+        return None
+    scale = np.sqrt(np.diag(covariance))
+    if not np.all(scale > 0):
+        raise ValueError(f"the calibration's instrument covariance has a non-positive variance: {dict(zip(names, scale**2))}")
+    variances, axes = np.linalg.eigh(covariance / np.outer(scale, scale))
+    total = 0.0
+    for variance, axis in zip(variances, axes.T):
+        if variance <= 0:
+            continue
+        step = scale * axis * math.sqrt(variance)
+        values = dict(calibration.values)
+        for name, change in zip(names, step):
+            values[name] += change
+        if not _instrument_valid(values):
+            values = dict(calibration.values)
+            for name, change in zip(names, step):
+                values[name] -= change
+        try:
+            other = _read(dataclasses.replace(calibration, values=values), pair, None, False, nuclear=False, prior_k=prior_k)
+        except ValueError as error:
+            raise ValueError(f"the reading at a shifted instrument failed: {error}") from error
+        if not other.converged:
+            raise ValueError(f"the reading at a shifted instrument did not converge ({other.unconverged})")
+        total += (other.temperature_k - temperature_k) ** 2
+    return math.sqrt(total)
+
+
+def _instrument_valid(values: dict[str, float]) -> bool:
+    """Whether instrument values lie inside the pulse's and flight path's domains."""
+    return (
+        values["flight_path_m"] > 0
+        and values["alpha0"] >= 1e-9
+        and values["beta0"] >= 1e-9
+        and 0.0 <= values["r"] <= 1.0
+        and values["fwhm_squared_us2"] >= 0.0
     )
 
 
@@ -1232,7 +1307,27 @@ def _pooled(pair: _Pair, mask: NDArray[np.bool_]) -> Pooled:
         # A pixel outside the region gets no counts, so it cannot fail the live fractions.
         cut[:, ~inside] = 0.0
         live = nereids.live_fractions(cut, edges, shutters)
-        return cut[:, inside].sum(axis=1), np.asarray(nereids.region_live(cut, live, cells), dtype=float)
+        summed = cut[:, inside].sum(axis=1)
+        region_live = np.asarray(nereids.region_live(cut, live, cells), dtype=float)
+        return summed, region_live * _first_hit_factor(summed, np.asarray(live)[:, inside].sum(axis=1), shutters)
+
+    def _first_hit_factor(summed: NDArray[np.float64], live_sum: NDArray[np.float64], shutters: Any) -> NDArray[np.float64]:
+        # A live pixel records a bin with chance q = 1 − e^(−λ) for λ mean arrivals per trigger, so it
+        # records q/λ of its arrivals.
+        centres = 0.5 * (np.asarray(edges[:-1]) + np.asarray(edges[1:]))
+        triggers = np.zeros_like(centres)
+        for start, end, count in shutters:
+            triggers[(centres >= start) & (centres < end)] = float(count)
+        exposed = triggers * live_sum
+        q = np.divide(summed, exposed, out=np.zeros_like(summed), where=exposed > 0)
+        # Past q = 0.5, λ > ln 2, far above the limit.
+        arrivals = np.where(q < 0.5, -np.log1p(-np.minimum(q, 0.5)), np.inf)
+        if np.any(arrivals > MAX_ARRIVALS_PER_TRIGGER):
+            raise ValueError(
+                f"a bin holds {float(arrivals.max()):.3g} mean arrivals per pixel per trigger, above the "
+                f"{MAX_ARRIVALS_PER_TRIGGER} that pooled first-hit counts represent; fit its pixels singly"
+            )
+        return np.divide(q, arrivals, out=np.ones_like(q), where=arrivals > 0)
 
     sample_sum, sample_live = pooled(pair.sample_counts, pair.sample_shutters)
     open_sum, open_live = pooled(pair.open_counts, pair.open_shutters)

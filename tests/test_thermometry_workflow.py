@@ -223,7 +223,7 @@ class TestPooling:
         bad = np.zeros(shape[1:], dtype=bool)
         bad[2, 3] = True
         edges = 100.0 + 10.0 * np.arange(shape[0] + 1)
-        shutter = [(float(edges[0]), float(edges[-1]), 500.0)]
+        shutter = [(float(edges[0]), float(edges[-1]), 5000.0)]
         return thermometry._Pair(
             sample_counts=rng.poisson(20.0, shape).astype(float),
             open_counts=rng.poisson(40.0, shape).astype(float),
@@ -253,10 +253,43 @@ class TestPooling:
             (pair.sample_counts, pair.sample_shutters, pooled.sample_live),
             (pair.open_counts, pair.open_shutters, pooled.open_live),
         ):
-            whole = nereids.region_live(counts, nereids.live_fractions(counts, edges, shutters), cells)
-            assert live == pytest.approx(np.asarray(whole), rel=1e-12)
+            each = nereids.live_fractions(counts, edges, shutters)
+            whole = np.asarray(nereids.region_live(counts, each, cells))
+            # A live pixel records q = 1 − e^(−λ) of a bin's triggers and so q/λ of its arrivals.
+            q = counts[:, kept].sum(axis=1) / (5000.0 * np.asarray(each)[:, kept].sum(axis=1))
+            assert live == pytest.approx(whole * q / -np.log1p(-q), rel=1e-12)
             # Nothing was counted before the first bin of the shutter.
-            assert live[0] == 1.0 and np.all((live[1:] > 0) & (live[1:] < 1))
+            assert whole[0] == 1.0 and np.all((live > 0) & (live < 1))
+
+    def _first_hit_pair(self, arrivals_per_trigger, triggers=500.0, shape=(6, 3, 4)):
+        # Each pixel records only its first arrival of a trigger, the same mean arrivals in every bin.
+        bins = np.arange(shape[0])
+        recorded = triggers * np.exp(-arrivals_per_trigger * bins) * -np.expm1(-arrivals_per_trigger)
+        counts = np.broadcast_to(recorded[:, None, None], shape).copy()
+        edges = 100.0 + 10.0 * np.arange(shape[0] + 1)
+        shutter = [(float(edges[0]), float(edges[-1]), triggers)]
+        return thermometry._Pair(
+            sample_counts=counts,
+            open_counts=counts.copy(),
+            time_edges_us=edges,
+            sample_shutters=shutter,
+            open_shutters=shutter,
+            charge_ratio=1.0,
+            bad=np.zeros(shape[1:], dtype=bool),
+            chunks=("1", "2"),
+        )
+
+    def test_the_pooled_live_fraction_carries_the_first_hit_count_law(self):
+        pair = self._first_hit_pair(0.02)
+        pooled = thermometry._pooled(pair, np.ones((3, 4), dtype=bool))
+        arrivals = pooled.pixels * 500.0 * 0.02
+        assert pooled.open_counts == pytest.approx(arrivals * pooled.open_live, rel=1e-12)
+        assert pooled.sample_counts == pytest.approx(arrivals * pooled.sample_live, rel=1e-12)
+
+    def test_a_region_too_busy_for_the_pooled_first_hit_law_is_refused(self):
+        pair = self._first_hit_pair(2.0 * thermometry.MAX_ARRIVALS_PER_TRIGGER)
+        with pytest.raises(ValueError, match="first-hit"):
+            thermometry._pooled(pair, np.ones((3, 4), dtype=bool))
 
     def test_a_region_of_another_shape_or_without_pixels_is_refused(self):
         pair = self._pair()
@@ -1258,6 +1291,27 @@ class TestReading:
                 thermometry.read_temperature(broken, ("frames", "log"), ("frames", "log"))
             with pytest.raises(ValueError, match=message):
                 thermometry.read_pooled(broken, _pair())
+
+    def test_a_reading_carries_the_calibration_s_instrument_covariance(self, fitted):
+        covariance = np.array([[0.04, 0.01], [0.01, 0.09]])
+        calibration = _calibration(instrument_names=("t0_us", "alpha0"), instrument_covariance=covariance)
+        held = calibration.values
+
+        def linear(measurement, calibration_):
+            fit = _fake_fit()
+            t0 = calibration_[2]["t0_us"][1]
+            alpha0 = calibration_[2]["pulse"][2]["alpha0"][1]
+            fit.regions[0].temperature_k = 640.0 + 30.0 * (t0 - held["t0_us"]) + 50.0 * (alpha0 - held["alpha0"])
+            return fit
+
+        fitted["respond"] = linear
+        reading = thermometry.read_pooled(calibration, _pair())
+        slopes = np.array([30.0, 50.0])
+        expected = math.sqrt(slopes @ covariance @ slopes)
+        assert reading.temperature_k == 640.0
+        assert reading.sigma_instrument_k == pytest.approx(expected, rel=1e-9)
+        assert reading.sigma_k == pytest.approx(math.hypot(2.0, expected), rel=1e-9)
+        assert reading.sigma_fit_k == 2.0
 
     def test_the_reading_names_the_fit_s_quantities_in_its_order(self, fitted):
         reading = thermometry.read_pooled(_calibration(), _pair())
