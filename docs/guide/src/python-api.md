@@ -724,7 +724,8 @@ reading.temperature_k, reading.sigma_k
 - A result names the chunk loaded of each run (`chunks`) and holds the counts
   the fit expects in each fitted bin (`predicted_open`, `predicted_sample`). A
   reading also gives its region's centre less the calibration's
-  (`region_shift`), in pixels.
+  (`region_shift`), in pixels, when both regions were found from their pairs;
+  it is None when either was passed as a mask.
 - `calibrate` starts the flight path at 25 m, the VENUS nominal, and places the
   window with it; pass `flight_path_m` for another instrument.
 - The resonance data are read from the ENDF cache or downloaded. A host the

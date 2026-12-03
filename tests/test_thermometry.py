@@ -168,6 +168,11 @@ class TestFoilRegion:
                 sample_on, open_on, np.where(foil, 2.0, 1.0), np.full(foil.shape, 3.0), charge_ratio
             )
 
+    def test_an_empty_image_is_refused(self):
+        empty = np.zeros((0, 5))
+        with pytest.raises(ValueError, match="at least one pixel"):
+            foil_region_from_images(empty, empty, empty, empty, 1.0)
+
     def test_a_plateau_without_sample_counts_is_not_taken_as_exact(self):
         sample_on, open_on, _, _, charge_ratio = _scene(counts=1e4, noise=False)[0]
         foil = _scene(counts=1e4, noise=False)[1]
@@ -360,6 +365,12 @@ class TestFoilRegion:
         assert without.levels == pytest.approx(found.levels, abs=1e-3)
         assert np.array_equal(without.pixels, found.pixels)
         assert foil_region(sample, open_, charge_ratio, excluded=dead, tolerance=0.05).tolerance == 0.05
+        # Counts in an excluded pixel far above the rest must not round the included sums away.
+        loud, hot = sample.copy(), open_.copy()
+        loud[:, 10, 10] = hot[:, 10, 10] = 2.0**80
+        assert np.array_equal(foil_region(loud, hot, charge_ratio, excluded=dead).pixels, without.pixels)
+        with pytest.raises(ValueError, match="at least one time bin and one pixel"):
+            foil_region(np.zeros((100, 0, 5)), np.zeros((100, 0, 5)), charge_ratio)
         with pytest.raises(ValueError, match="share"):
             foil_region(sample, open_[:, :64], charge_ratio)
         with pytest.raises(ValueError, match="share"):

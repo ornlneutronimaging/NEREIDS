@@ -882,6 +882,7 @@ fn report_unconverged(fit: &mut CountsFit, rule: String) {
     fit.unconverged.get_or_insert(rule);
     fit.covariance = None;
     fit.unbounded = None;
+    fit.nuclear_covariance = None;
     fit.measured_pulls = None;
     fit.pulse_consistency = None;
 }
@@ -2559,7 +2560,7 @@ pub(crate) fn fit_counts_answer(
     let nuclear_covariance = nuclear
         .as_ref()
         .filter(|_| converged && covariance.is_some())
-        .map(&block);
+        .map(block);
     let unbounded = fit
         .result
         .unbounded

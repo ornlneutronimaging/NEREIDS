@@ -694,9 +694,9 @@ impl fmt::Display for MapProgress {
 /// and starts from its last answer.
 /// A trial step fits each region once, on the flight-time grid of its last
 /// fit and with each run at the overdispersion that fit weighted it with, so
-/// the trial minimises the objective the step was computed for; a trial outside
-/// the flight times that grid covers takes a grid halved as often at its own
-/// values.  A step that raises the regions'
+/// the trial minimises the objective the step was computed for; the grid is kept
+/// at any trial's values, and neutrons from flight times outside it are not
+/// counted.  A step that raises the regions'
 /// summed deviance plus those priors' penalty, or at which a fitted patch
 /// fails, is halved, up to ten times.  When the steps' Newton decrement
 /// falls below [`NEWTON_DECREMENT_TOL`], every region not left out is fitted

@@ -3562,17 +3562,19 @@ fn covariance_against_information(temperature: Value, noisy: bool) {
             );
         }
     }
-    let nuclear = fit.nuclear_covariance.expect("nuclear covariance");
-    for i in 0..quantities {
-        for j in 0..quantities {
-            let (p, q) = (coefficients + i, coefficients + j);
-            let expected = oracle[p][q] - conditional[p][q];
-            let scale = (oracle[p][p] * oracle[q][q]).sqrt();
-            assert!(
-                (nuclear.get(i, j) - expected).abs() <= TOLERANCE * scale,
-                "{temperature:?} File 32 term {i}, {j}: {} vs {expected}",
-                nuclear.get(i, j)
-            );
+    assert_eq!(fit.nuclear_covariance.is_some(), !listed.is_empty());
+    if let Some(nuclear) = &fit.nuclear_covariance {
+        for i in 0..quantities {
+            for j in 0..quantities {
+                let (p, q) = (coefficients + i, coefficients + j);
+                let expected = oracle[p][q] - conditional[p][q];
+                let scale = (oracle[p][p] * oracle[q][q]).sqrt();
+                assert!(
+                    (nuclear.get(i, j) - expected).abs() <= TOLERANCE * scale,
+                    "{temperature:?} File 32 term {i}, {j}: {} vs {expected}",
+                    nuclear.get(i, j)
+                );
+            }
         }
     }
     let pulls = fit.measured_pulls.expect("measured pulls");

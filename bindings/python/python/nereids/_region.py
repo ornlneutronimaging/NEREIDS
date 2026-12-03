@@ -163,6 +163,8 @@ def _checked(name: str, image: NDArray[np.float64], shape: tuple[int, ...] | Non
     image = np.asarray(image, dtype=float)
     if image.ndim != 2 or (shape is not None and image.shape != shape):
         raise ValueError(f"{name} must be an image of the shape of the others")
+    if image.size == 0:
+        raise ValueError(f"{name} must hold at least one pixel")
     if not np.all(np.isfinite(image)) or image.min() < 0:
         raise ValueError(f"{name} must hold finite counts of at least 0")
     return image
@@ -380,11 +382,13 @@ def foil_region(
     """
     if sample_counts.shape != open_counts.shape or sample_counts.ndim != 3:
         raise ValueError("the two runs must share (time bin, row, column)")
+    if sample_counts.size == 0:
+        raise ValueError("the runs must hold at least one time bin and one pixel")
     shape = sample_counts.shape[1:]
     left_out = np.zeros(shape, dtype=bool) if excluded is None else np.asarray(excluded, dtype=bool)
     if left_out.shape != shape:
         raise ValueError("excluded must have the shape of one time bin")
-    rows, cols = np.nonzero(left_out)
+    kept = ~left_out
     bins = sample_counts.shape[0]
     sample_sum, open_sum = np.empty(bins), np.empty(bins)
     for start in range(0, bins, CHUNK):
@@ -393,7 +397,7 @@ def foil_region(
             block = cube[start:stop]
             if not np.isfinite(block).all() or block.min() < 0:
                 raise ValueError(f"time bins {start} to {stop - 1} hold a count that is negative or not finite")
-            total[start:stop] = block.sum(axis=(1, 2)) - block[:, rows, cols].sum(axis=1)
+            total[start:stop] = block[:, kept].sum(axis=1)
     on, off = _bands(sample_sum, open_sum)
 
     def image(cube: NDArray[np.float64], chosen: NDArray[np.int64]) -> NDArray[np.float64]:
