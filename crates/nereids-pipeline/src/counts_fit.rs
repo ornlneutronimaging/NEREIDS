@@ -2239,9 +2239,7 @@ pub(crate) fn fit_counts_answer(
             bound,
             recorded_on,
             |spread, grid, params| {
-                Ok(held.is_some()
-                    || spread <= bound
-                    || !covering(grid, params)?)
+                Ok(held.is_some() || spread <= bound || !covering(grid, params)?)
             },
         )?;
         if let Some(held) = held {

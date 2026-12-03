@@ -396,9 +396,9 @@ def _slope_line(trials: list[tuple[float, float, float]], length: float) -> dict
 
     None when no such line has three trials.
     """
-    distances = sorted(abs(t[0] - length) for t in trials if math.isfinite(t[1]))
-    for n in range(len(distances), 2, -1):
-        line = _gap_line(trials, length, distances[n - 1])
+    nearest = sorted((t for t in trials if math.isfinite(t[1])), key=lambda t: abs(t[0] - length))
+    for n in range(len(nearest), 2, -1):
+        line = _gap_line(nearest[:n], length, math.inf)
         if line is not None and not _curved(line, GAP_SLOPE_CURVATURE_F):
             return line
     return None
@@ -442,8 +442,8 @@ def _zero_gap(
     -------
     tuple
         Each trial (L in m, gap in K, sd in K), the index kept or None, why none is,
-        and the line that kept it, else the line giving its slope (None when nothing
-        is kept).
+        and the line that kept it, else the line through the read trials within
+        `GAP_LINE_HALF_WIDTH_M` of it (None when nothing is kept).
     """
     trials: list[tuple[float, float, float]] = []
     failures: list[str] = []
@@ -597,7 +597,14 @@ def _zero_gap(
             else:
                 # The line's slope while its root lies in the bracket, else the bracket's secant.
                 inside = line is not None and llo <= line["root_m"] <= lhi
-                slope = line["slope_k_per_m"] if inside else (ghi - glo) / (lhi - llo)
+                other = pair[1] if b == pair[0] else pair[0]
+                # Anderson and Björck (1973): each read that leaves the far end in place scales its gap
+                # by 1 - g_new / g_old, or by 1/2 when that is not positive.
+                since = [trials[i][1] for i in read() if i > other]
+                far_gap = trials[other][1]
+                for before, after in zip(since, since[1:]):
+                    far_gap *= 1 - after / before if after / before < 1 else 0.5
+                slope = line["slope_k_per_m"] if inside else (far_gap - gb) / (trials[other][0] - lb)
                 length = lb + max(-window, min(window, -gb / slope))
                 if not inside and near is not None:
                     # A secant point within the gap's tolerance width of a read trial adds nothing.
@@ -625,14 +632,15 @@ def _zero_gap(
                 line = _gap_line(trials, lb)
                 if line is not None:
                     slope = line["slope_k_per_m"]
-                    root_line = _slope_line(trials, lb) or line
-                    newton, to_root = -gb / slope, root_line["root_m"] - lb
-                    # The farther of the Newton point and the line's root when both lie ahead, to cross the root.
-                    aim = max(newton, to_root, key=abs) if newton * to_root > 0 else newton
                 else:
                     nearest = min((i for i in read() if i != b), key=lambda i: abs(trials[i][0] - lb))
                     slope = (trials[nearest][1] - gb) / (trials[nearest][0] - lb)
-                    aim = -gb / slope if math.isfinite(slope) and slope != 0 else math.nan
+                aim = -gb / slope if math.isfinite(slope) and slope != 0 else math.nan
+                root_line = _slope_line(trials, lb) or line
+                if root_line is not None and math.isfinite(aim):
+                    # The farther of the Newton point and the line's root when both lie ahead, to cross the root.
+                    to_root = root_line["root_m"] - lb
+                    aim = max(aim, to_root, key=abs) if aim * to_root > 0 else aim
                 if math.isfinite(slope) and slope != 0:
                     step = max(-LENGTH_STEP * start_m, min(LENGTH_STEP * start_m, aim))
                     length = min(high, max(low, lb + step))

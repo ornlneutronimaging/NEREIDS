@@ -1497,7 +1497,11 @@ pub(crate) mod tests {
         // Spreads shrink by 2^(-2 power) a halving: 0.87 here.
         let slow = fit_with_offset_power(40.0, 0.1);
         assert!(!slow.converged && slow.capped);
-        assert!(slow.points <= MAX_POINTS && 2 * slow.points > MAX_POINTS, "{}", slow.points);
+        assert!(
+            slow.points <= MAX_POINTS && 2 * slow.points > MAX_POINTS,
+            "{}",
+            slow.points
+        );
         let rule = slow.unconverged.expect("rule");
         assert!(
             rule.starts_with("the flight-time grid did not settle within"),
@@ -1537,7 +1541,10 @@ pub(crate) mod tests {
     #[test]
     fn a_richer_rung_whose_grid_reaches_the_point_cap_unsettled_ends_the_ladder_at_the_cap() {
         let slow = fit_with_offset_power(40.0, 0.1);
-        assert_eq!(richer_end(&slow, 2), Some(LadderEnd::PointCap { intervals: 2 }));
+        assert_eq!(
+            richer_end(&slow, 2),
+            Some(LadderEnd::PointCap { intervals: 2 })
+        );
         assert_eq!(richer_end(&fit_with_offset_power(40.0, 2.0), 2), None);
     }
 

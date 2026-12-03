@@ -628,13 +628,31 @@ class TestZeroGap:
         nearest = min(at_root, key=lambda t: abs(t[0] - self.line["root_m"]))
         assert abs(nearest[1]) > thermometry.GAP_NOISE_FACTOR * self.line["noise_k"]
 
-    def test_a_gap_curved_on_a_few_millimetres_is_not_closed_on_its_curvature(self):
-        for scale, root, start in ((0.006, 25.012, 25.0), (0.004, 25.00351, self.START)):
-            calls, trials, chosen, reason = self._search(
-                lambda length: 820.0 * scale * math.expm1((length - root) / scale), start=start
-            )
-            if chosen is not None:
-                assert abs(trials[chosen][1]) <= thermometry.GAP_TOLERANCE * self.SD
+    @pytest.mark.parametrize(
+        "scale, root, start", [(0.006, 25.012, 25.0), (0.004, 25.00351, START), (0.004, 25.00351, 25.0)]
+    )
+    def test_a_gap_curved_on_a_few_millimetres_is_closed_within_tolerance(self, scale, root, start):
+        # A bracket secant alone keeps one end for every read on a convex gap.
+        calls, trials, chosen, reason = self._search(
+            lambda length: 820.0 * scale * math.expm1((length - root) / scale), start=start
+        )
+        self._found(trials, chosen, reason)
+        assert abs(trials[chosen][1]) <= thermometry.GAP_TOLERANCE * self.SD
+
+    def test_a_step_before_a_bracket_from_a_trial_with_no_near_neighbour_reaches_the_slope_line_s_root(self):
+        errors = iter([0.3, -0.4, 0.3])
+        calls, trials, chosen, reason = self._search(
+            lambda length: 800.0 * (length - 25.072) + next(errors, 0.0), start=25.0
+        )
+        # Reads at 25, 25.005 and 25.045 m; the nearest-trial secant alone stops at 25.07106 m.
+        assert calls[:3] == pytest.approx([25.0, 25.005, 25.045], abs=1e-12)
+        assert calls[3] == pytest.approx(thermometry._slope_line(trials[:3], 25.045)["root_m"], abs=1e-9)
+
+    def test_the_slope_line_counts_trials_by_rank_when_two_lie_at_one_distance(self):
+        trials = [(25.0, 0.0, 2.8), (25.001, 0.84, 2.8), (24.995, -3.0, 2.8), (25.005, 5.0, 2.8)]
+        line = thermometry._slope_line(trials, 25.0)
+        assert line is not None and line["trials"] == 3.0
+        assert line["slope_k_per_m"] == pytest.approx(thermometry._gap_line(trials[:3], 25.0)["slope_k_per_m"])
 
     def test_the_slope_at_a_trial_kept_on_a_sharply_curved_gap_is_within_a_quarter_of_the_gap_s_there(self):
         def gap(length):

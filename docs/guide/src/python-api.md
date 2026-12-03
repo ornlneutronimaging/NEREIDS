@@ -634,55 +634,65 @@ reading.temperature_k, reading.sigma_k
   found; `read_temperature` refuses a calibration that is not usable.
 - By default (`flight_path_rule="zero_gap"`) `calibrate` then holds the flight
   path where the reference, read as a sample with `read_temperature`'s fit,
-  reads its own temperature, and refits t0 and the pulse there. A trial is
-  within tolerance when its gap is at most `GAP_TOLERANCE` (0.1) of its sd.
-  Once the gap changes sign between neighbouring read trials (the bracket
-  nearest the start), the end with the smaller gap is the anchor, and a
-  straight line is fitted to the read trials within `GAP_LINE_HALF_WIDTH_M`
-  (15 mm) of it. When that line holds `GAP_NOISE_TRIALS` (5) or more trials,
-  slopes as the bracket does, reaches 0 inside it or within its root sd of it,
-  and its trials' scatter is not explained better by a parabola (F at most the 0.90 quantile,
-  `GAP_CURVATURE_F`), a read trial inside the bracket and within the root's sd
-  (or the search's resolution) of that root is kept when its gap is at most
-  `GAP_NOISE_FACTOR` (2) times the scatter; with no read trial there, the
-  reference is read at the root. The search starts at the fitted flight path and reads steps to either
-  side; when only the start reads, up to two reads halfway to the nearest
-  failure come before the larger steps and the ends of the reach, while trials
-  remain. With two trials read, until a bracket exists, it steps from the trial
-  with the smallest absolute gap to the farther of its Newton point on the local
-  line's slope and the root of its slope line (below), when both lie ahead,
-  else to the Newton point; the
-  step is clamped to 0.16 % of the start; a Newton point that failed before moves a quarter of the
-  way to the trial it steps from. Inside a
-  bracket every step stays in it and within 15 mm of the anchor: a Newton step
-  on the line's slope (three or more trials, sloping as the bracket does, its
-  root inside the bracket), else on the slope across the bracket unless that point lies within the gap's
-  tolerance width of a read trial, otherwise the middle of the widest interval
-  between trials. All trials stay within `LENGTH_REACH`
-  (0.4 %) of the start, at most `MAX_TRIALS` (10) of them. A trial whose
-  calibration or reading fails is kept with a NaN gap and stepped past. Before
-  a bracket exists the next step is halved toward the best trial, or mirrored
-  past it. Inside a bracket, one failure gives a secant step from the anchor
-  toward the bracket's other end that stops halfway to the failure; a second
-  gives a step past the farthest failure toward that end; and no bisection or
-  halving enters an interval walled by failed trials on both sides. With no such flight path the calibration
-  is not converged and `unconverged` says why, naming every failed trial. `gap_trials` lists every flight path tried with the
-  reference's gap and sd there, and `reference` is the reading kept. The flight
-  path's sd adds in quadrature (σ_ref² + σ_TC²)^½ over the size of the slope
-  line's slope, that line's root sd, and the kept trial's distance from its
-  root. The slope line passes through the most read trials nearest the kept
-  trial, three or more, whose scatter a parabola does not explain beyond the
-  0.999 quantile of F (`GAP_SLOPE_CURVATURE_F`); with none, the secant to the
-  nearest other read trial is used and the last two terms are 0. On a gap that
-  curves sharply between the kept trial and its neighbours, all on one side,
-  this slope is steeper than the gap's there. `gap_line` is the line that kept
-  the trial on the gap's scatter, else the line about the kept trial, or None
-  with no other read trial within 15 mm. Here
-  σ_ref is that reading's sd and σ_TC the reference temperature's sd: by default
-  the sd, n − 1 weighted, of the time-weighted means of the reference run's four
-  foil thermocouple logs (`FOIL_THERMOCOUPLES`), or `temperature_sd_k`. `reference`
-  carries the fit's sd alone.
+  reads its own temperature, and refits t0 and the pulse there.
   `flight_path_rule="fitted"` keeps the fitted flight path.
+  - A trial is within tolerance when its gap is at most `GAP_TOLERANCE` (0.1)
+    of its sd. All trials stay within `LENGTH_REACH` (0.4 %) of the start, at
+    most `MAX_TRIALS` (10) of them.
+  - Once the gap changes sign between neighbouring read trials (the bracket
+    nearest the start), the end with the smaller gap is the anchor, and a
+    straight line is fitted to the read trials within `GAP_LINE_HALF_WIDTH_M`
+    (15 mm) of it. A read trial inside the bracket near that line's root is
+    kept when the line holds `GAP_NOISE_TRIALS` (5) or more trials, slopes as
+    the bracket does, and a parabola does not explain its trials' scatter (F
+    at most the 0.90 quantile, `GAP_CURVATURE_F`).
+  - Near the root means within the larger of the root's sd and the search's
+    resolution, and the root itself must lie within that distance of the
+    bracket. The trial's gap must be at most `GAP_NOISE_FACTOR` (2) times the
+    scatter; with no read trial there, the reference is read at the root.
+  - The search starts at the fitted flight path and reads steps to either
+    side; when only the start reads, up to two reads halfway to the nearest
+    failure come before the larger steps and the ends of the reach.
+  - Until a bracket exists, it steps from the trial with the smallest absolute
+    gap to the farther of its Newton point and its slope line's root (below)
+    when both lie ahead, else to the Newton point, clamped to 0.16 % of the
+    start. The Newton point uses the line through trials within 15 mm, else
+    the secant to the nearest read trial.
+  - Inside a bracket every step stays in it and within 15 mm of the anchor: a
+    Newton step on the line's slope when its root lies inside the bracket,
+    else a secant to the bracket's far end. Each read since that end was read,
+    after the first, scales its gap by 1 − g_new/g_old, or by ½ when that is
+    not positive (Anderson and Björck, 1973), so a convex gap does not hold
+    one end for every read. A secant point within the gap's tolerance width of
+    a read trial gives way to the middle of the widest interval between trials.
+  - A trial whose calibration or reading fails is kept with a NaN gap and
+    stepped past. Before a bracket the next step is halved toward the best
+    trial, or mirrored past it. Inside a bracket, one failure gives a secant
+    step from the anchor toward the far end that stops halfway to the failure,
+    and a second gives a step past the farthest failure toward that end. No
+    halving enters an interval walled by failed trials on both sides.
+  - With no such flight path the calibration is not converged and
+    `unconverged` says why, naming every failed trial. `gap_trials` lists every
+    flight path tried with the reference's gap and sd there, and `reference`
+    is the reading kept, carrying the fit's sd alone.
+  - The flight path's sd adds in quadrature (σ_ref² + σ_TC²)^½ over the size
+    of the slope line's slope, that line's root sd, and the kept trial's
+    distance from its root. σ_ref is that reading's sd; σ_TC is the reference
+    temperature's sd: by default the sd, n − 1 weighted, of the time-weighted
+    means of the reference run's four foil thermocouple logs
+    (`FOIL_THERMOCOUPLES`), or `temperature_sd_k`.
+  - The slope line passes through the n read trials nearest the kept trial,
+    counted by rank, for the largest n of three or more whose scatter a
+    parabola does not explain beyond the 0.999 quantile of F
+    (`GAP_SLOPE_CURVATURE_F`). With none, the secant to the nearest other read
+    trial is used and the last two terms are 0.
+  - Known limits: on a gap that curves sharply between the kept trial and its
+    neighbours, all on one side, the slope is up to a quarter steeper than the
+    gap's there. A curvature that leaves no parabola signal in the line's
+    trials, or a chance F beyond the 0.999 quantile, can give a slope that
+    misstates the gap's local one.
+  - `gap_line` is the line that kept the trial on the gap's scatter, else the
+    line about the kept trial, or None with no other read trial within 15 mm.
 - `read_temperature` holds the instrument and fits the temperature, the
   normalization and the densities. `sigma_fit_k` is the fit's standard
   deviation, with the instrument and the nuclear data taken as exact. Under the

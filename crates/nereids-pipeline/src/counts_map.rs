@@ -1308,16 +1308,12 @@ fn fit_map_from<'a>(
             && region_fit
                 .temperature_k
                 .is_some_and(|t| t == t_low || t == t_high);
-        if edge {
-            return Err(PipelineError::InvalidParameter(format!(
-                "{label}: its temperature ended at {t_low} K or {t_high} K"
-            )));
-        }
-        if !fit.converged {
-            let reason = fit.unconverged.as_deref().unwrap_or("no reason given");
-            return Err(PipelineError::InvalidParameter(format!(
-                "{label}: its fit did not converge ({reason})"
-            )));
+        if let Some(why) = refused(
+            label,
+            edge.then_some((t_low, t_high)),
+            (!fit.converged).then(|| fit.unconverged.as_deref().unwrap_or("no reason given")),
+        ) {
+            return Err(PipelineError::InvalidParameter(why));
         }
         let mut terms = answer
             .region_terms(0, &roles)
@@ -2018,6 +2014,15 @@ fn moves_along(sensitivity: impl Fn(usize) -> f64, null: &[Vec<f64>]) -> bool {
     })
 }
 
+/// Why patch `label`'s fit is refused, naming both a temperature on `bounds` (K) and an
+/// unconverged fit's reason; `None` when neither holds.
+fn refused(label: &str, bounds: Option<(f64, f64)>, unconverged: Option<&str>) -> Option<String> {
+    let bound = bounds.map(|(low, high)| format!("its temperature ended at {low} K or {high} K"));
+    let fit = unconverged.map(|reason| format!("its fit did not converge ({reason})"));
+    let why: Vec<String> = bound.into_iter().chain(fit).collect();
+    (!why.is_empty()).then(|| format!("{label}: {}", why.join(", and ")))
+}
+
 fn named(label: &str, error: PipelineError) -> PipelineError {
     match error {
         PipelineError::InvalidParameter(_) | PipelineError::ShapeMismatch(_) => {
@@ -2104,6 +2109,29 @@ fn summed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_patch_on_a_temperature_bound_whose_fit_did_not_converge_names_both() {
+        let grid = "the flight-time grid did not settle within 100000 points";
+        assert_eq!(
+            refused("patch (0, 12)", Some((1.0, 5000.0)), Some(grid)).as_deref(),
+            Some(
+                "patch (0, 12): its temperature ended at 1 K or 5000 K, and its fit did not \
+                 converge (the flight-time grid did not settle within 100000 points)"
+            )
+        );
+        assert_eq!(
+            refused("p", None, Some(grid)).as_deref(),
+            Some(
+                "p: its fit did not converge (the flight-time grid did not settle within 100000 points)"
+            )
+        );
+        assert_eq!(
+            refused("p", Some((1.0, 5000.0)), None).as_deref(),
+            Some("p: its temperature ended at 1 K or 5000 K")
+        );
+        assert_eq!(refused("p", None, None), None);
+    }
 
     #[test]
     fn a_patch_quantity_has_the_joint_fits_variance_under_an_oblique_shared_degeneracy() {
