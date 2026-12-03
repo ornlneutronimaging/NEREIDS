@@ -746,6 +746,7 @@ fn fit_beam(
         observations,
         &dispersion,
         &[],
+        BOUND,
         |grid| {
             Ok(Recorded {
                 model: OpenBeamModel::new(grid, start, known).filtered(filter)?,
@@ -819,12 +820,18 @@ impl GridStart<'_> {
     }
 }
 
+/// Fits on a grid halved until `done` accepts its grid-change spread.
+///
+/// `bound` is the spread `done` accepts at most; three halvings whose spread cannot
+/// reach it before [`MAX_POINTS`] end the fit unconverged.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn fit_on_halved_grids<M: FitModel>(
     first_grid: &Arc<FlightTimeGrid>,
     mut start: GridStart<'_>,
     observations: &[CountObservation],
     dispersion: &[f64],
     priors: &[Prior],
+    bound: f64,
     model_on: impl Fn(&Arc<FlightTimeGrid>) -> Result<M, PipelineError>,
     done: impl Fn(f64, &FlightTimeGrid, &[f64]) -> Result<bool, PipelineError>,
 ) -> Result<GridFit, PipelineError> {
@@ -943,7 +950,7 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
         spreads.push(spread);
         let settled = unconverged.is_none() && done(spread, &coarse_grid, &result.params)?;
         let unconverged = match unconverged {
-            None if !settled => unsettled(&spreads, grid.step_us(), grid.flight_times_us().len()),
+            None if !settled => unsettled(&spreads, bound, grid.step_us(), grid.flight_times_us().len()),
             rule => rule,
         };
         let converged = unconverged.is_none();
@@ -964,19 +971,19 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
 }
 
 /// Why the halvings end unsettled, when the last grid-change spread, shrinking at the
-/// faster of its last two rates, stays above [`BOUND`] up to [`MAX_POINTS`]; None otherwise.
-fn unsettled(spreads: &[f64], step_us: f64, points: usize) -> Option<String> {
+/// faster of its last two rates, stays above `bound` up to [`MAX_POINTS`]; None otherwise.
+fn unsettled(spreads: &[f64], bound: f64, step_us: f64, points: usize) -> Option<String> {
     let [a, b, c] = spreads.get(spreads.len().checked_sub(3)?..)? else {
         return None;
     };
     // Halvings left before a grid passes the point cap.
     let left = (MAX_POINTS as f64 / points as f64).log2().floor().max(0.0);
     let rate = (b / a).min(c / b).min(1.0);
-    (c * rate.powf(left) > BOUND).then(|| {
+    (c * rate.powf(left) > bound).then(|| {
         format!(
             "the flight-time grid would not settle within {MAX_POINTS} points: its last three \
              halvings, to {step_us:.3e} µs, gave grid-change spreads of {a:.2e}, {b:.2e} and \
-             {c:.2e}"
+             {c:.2e} against a bound of {bound:.2e}"
         )
     })
 }
@@ -1424,6 +1431,10 @@ pub(crate) mod tests {
     }
 
     fn fit_with_offset_power(size: f64, power: f64) -> GridFit {
+        fit_with_offset_power_to(size, power, BOUND)
+    }
+
+    fn fit_with_offset_power_to(size: f64, power: f64, bound: f64) -> GridFit {
         let first = grid(None);
         let step = first.step_us();
         let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 90.0)]);
@@ -1436,8 +1447,9 @@ pub(crate) mod tests {
             &[CountObservation::poisson(100.0).unwrap(); 4],
             &[1.0; 4],
             &[],
+            bound,
             |grid| Ok(Offset(size * (grid.step_us() / step).powf(power))),
-            |spread, _, _| Ok(spread <= BOUND),
+            |spread, _, _| Ok(spread <= bound),
         )
         .expect("fit")
     }
@@ -1466,6 +1478,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_grid_change_that_cannot_reach_a_region_s_share_of_the_bound_ends_unsettled() {
+        // A map region's bound is its share of the counts times BOUND.
+        let slow = fit_with_offset_power_to(5.0, 0.25, 1e-4 * BOUND);
+        assert!(!slow.converged);
+        assert_eq!(slow.halvings, 3);
+        let rule = slow.unconverged.expect("rule");
+        assert!(
+            rule.starts_with("the flight-time grid would not settle within"),
+            "{rule}"
+        );
+    }
+
+    #[test]
     fn a_grid_fit_names_the_rule_that_ended_the_fitter() {
         let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 50.0)]);
         let fit = fit_on_halved_grids(
@@ -1477,6 +1502,7 @@ pub(crate) mod tests {
             &[CountObservation::poisson(100.0).unwrap(); 4],
             &[1.0; 4],
             &[],
+            BOUND,
             |_| Ok(Backwards),
             |_, _, _| Ok(true),
         )

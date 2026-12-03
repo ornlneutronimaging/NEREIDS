@@ -2226,6 +2226,7 @@ pub(crate) fn fit_counts_answer(
     let (fit, rule_halvings, overdispersions, unsettled) = loop {
         passes += 1;
         let dispersion = dispersion_of(&excluded, &weights);
+        let bound = starts.map_or(BOUND, |starts| starts.bound);
         let fit = fit_on_halved_grids(
             &first.0,
             GridStart {
@@ -2235,10 +2236,11 @@ pub(crate) fn fit_counts_answer(
             &observations,
             &dispersion,
             &priors,
+            bound,
             recorded_on,
             |spread, grid, params| {
                 Ok(held.is_some()
-                    || spread <= starts.map_or(BOUND, |starts| starts.bound)
+                    || spread <= bound
                     || !covering(grid, params)?)
             },
         )?;
