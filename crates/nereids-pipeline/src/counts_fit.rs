@@ -2154,17 +2154,10 @@ pub(crate) fn fit_counts_answer(
         Some(held) => {
             let weights = held.overdispersions.len();
             assert_eq!(weights, regions.len(), "one pair of weights per region");
+            // A held fit keeps its grid at every start, so held objectives share one model;
+            // neutrons from flight times outside it are not counted, which changes smoothly.
             let (grid, halvings) = &held.grid;
-            if covering(grid, &starting)? {
-                (Arc::clone(grid), *halvings)
-            } else {
-                // Outside the kept grid a held fit takes one halved as often at its own start.
-                let mut fresh = base.clone();
-                for _ in 0..*halvings {
-                    fresh = fresh.halved()?;
-                }
-                (Arc::new(fresh), *halvings)
-            }
+            (Arc::clone(grid), *halvings)
         }
         None => first_grid(&base, &resonances_in_span, &starting)?,
     };
