@@ -1,0 +1,429 @@
+//! Finite-difference checks of one region's shared-quantity slopes and information.
+
+use std::sync::Arc;
+
+use nereids_endf::resonance::test_support::synthetic_isotope_multi;
+use nereids_endf::retrieval::EndfLibrary;
+use nereids_physics::flight_time_grid::FlightTimeGrid;
+
+use crate::counts_fit::{
+    Answer, BeamStart, BeamStarts, CountsFit, Held, Material, Measurement, NO_TIME_BACKGROUND,
+    Region, Role, Starts, TEMPERATURE_BOUNDS_K, Value, excluded_bins, fit_counts_answer, open_frames,
+    starting_bypass, starts_and_widths_us,
+};
+use crate::open_beam::{Acquisition, BOUND, Calibration, Pulse, open_beam_with_intervals};
+
+const ROLES: [Role; 5] = [
+    Role::Normalization,
+    Role::T0,
+    Role::FlightPath,
+    Role::Pulse(0),
+    Role::Pulse(4),
+];
+const NAMES: [&str; 5] = ["normalization", "t0", "flight path", "alpha0", "R"];
+/// Normalization, t0 (µs), flight path (m), α₀, R.
+const TRUTH: [f64; 5] = [0.93, 3.0, 25.0, 0.35, 0.15];
+/// Largest finite-difference step of each quantity; the next two halve it.
+const STEPS: [f64; 5] = [1e-3, 0.02, 1.25e-3, 0.005, 0.005];
+/// The second point's distance from the truth, where the slopes are not zero.
+const OFFSETS: [f64; 5] = [3e-3, 0.03, 2e-3, 0.01, 0.01];
+const TOLERANCE: f64 = 1e-3;
+
+fn calibration(s: &[f64; 5]) -> Calibration {
+    Calibration {
+        t0_us: Value::Known(s[1]),
+        flight_path_m: Value::Known(s[2]),
+        pulse: Pulse {
+            alpha: [Value::Known(s[3]), Value::Known(0.05)],
+            beta: [Value::Known(0.0), Value::Known(0.25)],
+            exponents: [Value::Known(0.5); 2],
+            r: Value::Known(s[4]),
+            fwhm_squared_us2: Value::Known(0.0),
+            r_high: None,
+            detector_tail: None,
+            energy_span_ev: (1.0, 200.0),
+            n_tau: 256,
+            line_span_ev: None,
+            prior: None,
+        },
+    }
+}
+
+fn measurement(
+    edges: &[f64],
+    live: &[f64],
+    normalization: f64,
+    counts: [&[f64]; 2],
+    material: Material,
+) -> Measurement {
+    Measurement {
+        time_edges_us: edges.to_vec(),
+        charge_ratio: 1.2,
+        normalization: Value::Known(normalization),
+        time_background: NO_TIME_BACKGROUND,
+        room_background: None,
+        spread: None,
+        environment_scatter: None,
+        filter: None,
+        regions: vec![Region {
+            first_hit: [None, None],
+            open_counts: counts[0].to_vec(),
+            sample_counts: counts[1].to_vec(),
+            open_live: Some(live.to_vec()),
+            sample_live: Some(live.to_vec()),
+            background: [Value::Known(0.0); 5],
+            pixels: 1.0,
+            gamma_transmission: Value::Known(1.0),
+            capture_gammas: Value::Known(0.0),
+            in_scatter: Value::Known(0.0),
+            timing_offset_us: Value::Known(0.0),
+            material: Some(material),
+        }],
+    }
+}
+
+/// The map's first beam start for a region.
+fn beam_start(measurement: &Measurement, calibration: &Calibration) -> BeamStart {
+    let region = &measurement.regions[0];
+    let known: Vec<f64> = starting_bypass(measurement)
+        .expect("numbers")
+        .open_counts_per_pixel(
+            &starts_and_widths_us(&measurement.time_edges_us),
+            0.0,
+            open_frames(None),
+        )
+        .iter()
+        .map(|g| region.pixels * g)
+        .collect();
+    open_beam_with_intervals(
+        &measurement.time_edges_us,
+        &region.open_counts,
+        calibration,
+        Acquisition::Poisson(region.open_live.as_deref()),
+        Some(&known),
+        None,
+        None,
+    )
+    .expect("an open-beam start")
+    .into()
+}
+
+/// One region's fit as a map sweep makes it, with the beam's origin at the truth's t0.
+fn fit(
+    measurement: &Measurement,
+    calibration: &Calibration,
+    beam: &BeamStart,
+    held: Option<&(Arc<FlightTimeGrid>, usize)>,
+) -> (CountsFit, Answer) {
+    let numbers: Vec<f64> = calibration
+        .instrument()
+        .expect("instrument")
+        .iter()
+        .map(|p| p.value)
+        .collect();
+    let starts = Starts {
+        beams: vec![beam.clone()],
+        origin_us: TRUTH[1],
+        shared_leverage: None,
+        bound: BOUND,
+        excluded: vec![excluded_bins(
+            &measurement.time_edges_us,
+            measurement.regions[0].material.as_ref(),
+            &numbers,
+            calibration.pulse.storage_span(),
+        )],
+        held: held.map(|grid| Held {
+            overdispersions: vec![[Some(1.0); 2]],
+            grid: (Arc::clone(&grid.0), grid.1),
+        }),
+    };
+    fit_counts_answer(measurement, calibration, BeamStarts::Given(&starts), None).expect("fit")
+}
+
+/// The map's objective for one region: each run's half-deviance over its dispersion.
+fn objective(fit: &CountsFit) -> f64 {
+    let region = &fit.regions[0];
+    (0..2)
+        .map(|run| {
+            region.observations[run]
+                .iter()
+                .zip(&region.arrivals[run])
+                .enumerate()
+                .filter(|(k, _)| run == 0 || !region.excluded_bins.contains(k))
+                .map(|(_, (o, &mu))| o.half_deviance(mu))
+                .sum::<f64>()
+                * region.likelihood_weights[run]
+        })
+        .sum()
+}
+
+fn richardson(coarse: f64, fine: f64) -> f64 {
+    (4.0 * fine - coarse) / 3.0
+}
+
+/// The own parameters a region's fit starts from.
+struct Seed {
+    beam: BeamStart,
+    density: f64,
+    temperature_k: f64,
+}
+
+impl Seed {
+    fn of(fit: &CountsFit, log_level: f64) -> Self {
+        let own = &fit.regions[0];
+        Self {
+            beam: BeamStart {
+                beam: own.beam.clone(),
+                log_level,
+                overdispersion: Some(1.0),
+                at_limit: own.beam_at_limit,
+            },
+            density: own.densities[0],
+            temperature_k: own.temperature_k.expect("a temperature"),
+        }
+    }
+}
+
+/// Checks `region_terms` against central differences of the refitted objective.
+///
+/// The counts are the model's own at the truth on the grid every fit holds, so the
+/// objective's curvature there is the Gauss–Newton information; slopes are checked off it.
+fn check(slope: f64, resonances: &[(f64, f64, f64)]) {
+    let edges: Vec<f64> = (0..=240).map(|i| 350.0 + 0.5 * f64::from(i)).collect();
+    let bins = edges.len() - 1;
+    let live: Vec<f64> = (0..bins)
+        .map(|k| 0.9 + 0.1 * (0.3 * k as f64).sin())
+        .collect();
+    let isotope = synthetic_isotope_multi(73, 181, resonances);
+    let material = |density: Value, temperature_k: Value| Material {
+        covariances: Vec::new(),
+        library: EndfLibrary::EndfB8_0,
+        excluded_ranges: Vec::new(),
+        isotopes: vec![(isotope.clone(), density)],
+        temperature_k,
+        thickness_variance: Value::Known(0.0),
+        lattice: None,
+    };
+    let rough_open: Vec<f64> = edges
+        .windows(2)
+        .zip(&live)
+        .map(|(e, l)| 1.0e4 * (0.5 * (e[0] + e[1]) / 410.0).powf(-slope) * l)
+        .collect();
+    let rough_sample: Vec<f64> = rough_open.iter().map(|c| 0.8 * c).collect();
+    let rough = measurement(
+        &edges,
+        &live,
+        TRUTH[0],
+        [&rough_open, &rough_sample],
+        material(Value::Known(3.0e-4), Value::Known(300.0)),
+    );
+    let start = beam_start(&rough, &calibration(&TRUTH));
+    let (made, made_answer) = fit(&rough, &calibration(&TRUTH), &start, None);
+    let grid = made_answer.halved();
+    let made_beam = &made.regions[0].beam;
+    let span = (edges[0] - TRUTH[1], edges[bins] - TRUTH[1]);
+    let beam_log_slope = (made_beam.per_us(span.1) / made_beam.per_us(span.0)).ln();
+    let expected_log_slope = -slope * (edges[bins] / edges[0]).ln();
+    eprintln!(
+        "slope {slope}: generating beam ln(b(end)/b(start)) {beam_log_slope:+.4} \
+         against the open counts' {expected_log_slope:+.4}"
+    );
+    let local: Vec<f64> = (0..=600)
+        .map(|j| {
+            let u = span.0 + (span.1 - span.0) * f64::from(j) / 600.0;
+            made_beam
+                .basis_slope(u)
+                .iter()
+                .map(|&(i, w)| w * made_beam.coefficients()[i])
+                .sum::<f64>()
+                * (span.1 - span.0)
+        })
+        .collect();
+    let (low, high) = local
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| (a.min(x), b.max(x)));
+    eprintln!("slope {slope}: local d ln b/du times the window, {low:+.4} to {high:+.4}");
+    let mut setup = Vec::new();
+    if !beam_log_slope.is_finite() || local.iter().any(|x| !x.is_finite()) {
+        setup.push("the generating beam's slope is not finite".to_string());
+    }
+    if (beam_log_slope - expected_log_slope).abs() > 0.1 {
+        setup.push(format!(
+            "the generating beam's slope {beam_log_slope} is not the intended {expected_log_slope}"
+        ));
+    }
+    if slope == 0.0 && low.abs().max(high.abs()) > 0.2 {
+        setup.push(format!("the flat case's beam bends: {low} to {high}"));
+    }
+    let [open, sample] = made.regions[0].predicted.clone();
+    let at = |s: &[f64; 5], seed: &Seed| {
+        measurement(
+            &edges,
+            &live,
+            s[0],
+            [&open, &sample],
+            material(Value::Fitted(seed.density), Value::Fitted(seed.temperature_k)),
+        )
+    };
+    let mut failures: Vec<String> = setup;
+    let refit = |s: [f64; 5], seed: &Seed| -> (CountsFit, Answer, Option<String>) {
+        let (fit, answer) = fit(&at(&s, seed), &calibration(&s), &seed.beam, Some(&grid));
+        assert!(fit.converged, "{s:?}: {:?}", fit.unconverged);
+        assert_eq!(fit.regions[0].likelihood_weights, [1.0, 1.0]);
+        let own = &fit.regions[0];
+        let t = own.temperature_k.expect("a temperature");
+        let mut wrong = Vec::new();
+        if !Arc::ptr_eq(&answer.halved().0, &grid.0) {
+            wrong.push("the fit replaced the held grid".to_string());
+        }
+        if t == TEMPERATURE_BOUNDS_K.0 || t == TEMPERATURE_BOUNDS_K.1 || own.densities[0] <= 0.0 {
+            wrong.push("the temperature or density reached its bound".to_string());
+        }
+        let floor = own.beam.floor();
+        for (i, &c) in own.beam.coefficients().iter().enumerate() {
+            if c <= floor {
+                wrong.push(format!("beam coefficient {i} reached its floor"));
+            }
+        }
+        let wrong = (!wrong.is_empty()).then(|| format!("{s:?}: {}", wrong.join(", ")));
+        (fit, answer, wrong)
+    };
+    let moved = |s: [f64; 5], steps: &[(usize, f64)]| {
+        let mut s = s;
+        for &(i, d) in steps {
+            s[i] += d;
+        }
+        s
+    };
+    let generated = Seed {
+        beam: BeamStart {
+            beam: made_beam.clone(),
+            log_level: start.log_level,
+            overdispersion: Some(1.0),
+            at_limit: made.regions[0].beam_at_limit,
+        },
+        density: 3.0e-4,
+        temperature_k: 300.0,
+    };
+    let (truth_fit, truth_answer, wrong) = refit(TRUTH, &generated);
+    failures.extend(wrong);
+    let at_truth = objective(&truth_fit);
+    let (run, bin, residual) = (0..2)
+        .flat_map(|run| {
+            let own = &truth_fit.regions[0];
+            own.observations[run]
+                .iter()
+                .zip(&own.arrivals[run])
+                .enumerate()
+                .map(move |(k, (o, &mu))| (run, k, o.count() - mu))
+        })
+        .fold((0, 0, 0.0_f64), |best, x| if x.2.abs() > best.2.abs() { x } else { best });
+    eprintln!(
+        "slope {slope}: objective at the truth {at_truth:.3e}, largest residual {residual:+.3e} \
+         (run {run}, bin {bin}), {failures:?}"
+    );
+    assert!(at_truth <= 1e-6, "the counts are not the model's own on the held grid: {at_truth}");
+    let truth_terms = truth_answer.region_terms(0, &ROLES).expect("terms");
+    let truth_seed = Seed::of(&truth_fit, start.log_level);
+
+    let off = moved(TRUTH, &OFFSETS.iter().copied().enumerate().collect::<Vec<_>>());
+    let (off_fit, off_answer, wrong) = refit(off, &truth_seed);
+    failures.extend(wrong);
+    let off_terms = off_answer.region_terms(0, &ROLES).expect("terms");
+    let off_seed = Seed::of(&off_fit, start.log_level);
+
+    let mut value = |s: [f64; 5], seed: &Seed| {
+        let (fit, _, wrong) = refit(s, seed);
+        failures.extend(wrong);
+        objective(&fit)
+    };
+    let mut lines = Vec::new();
+    let mut mismatches = Vec::new();
+    let mut report = |what: String, analytic: f64, scale: f64, estimates: &[f64]| {
+        let best = richardson(estimates[1], estimates[2]);
+        let previous = richardson(estimates[0], estimates[1]);
+        let exact = what.starts_with("slope ")
+            && scale == 0.0
+            && best == 0.0
+            && previous == 0.0
+            && analytic == 0.0;
+        let scale = if exact { 1.0 } else { scale };
+        let error = (best - analytic) / scale;
+        let spread = (best - previous) / scale;
+        let shown: Vec<String> = estimates.iter().map(|e| format!("{e:.9e}")).collect();
+        lines.push(format!(
+            "slope {slope} {what}: analytic {analytic:.9e} differences {} \
+             extrapolated {previous:.9e} {best:.9e} relative {error:+.3e} spread {spread:+.1e}",
+            shown.join(" ")
+        ));
+        if !(scale.is_finite() && scale > 0.0 && spread.is_finite() && error.is_finite()) {
+            mismatches.push(format!("{what}: not finite"));
+        } else if spread.abs() > TOLERANCE / 3.0 {
+            mismatches.push(format!("{what}: unstable reference, spread {spread:+.1e}"));
+        } else if error.abs() > TOLERANCE {
+            mismatches.push(format!("{what}: analytic off by {error:+.3e}"));
+        }
+    };
+    let halved = |i: usize| [STEPS[i], STEPS[i] / 2.0, STEPS[i] / 4.0];
+
+    for i in 0..ROLES.len() {
+        let curvature: Vec<f64> = halved(i)
+            .iter()
+            .map(|&h| {
+                (value(moved(TRUTH, &[(i, h)]), &truth_seed) - 2.0 * at_truth
+                    + value(moved(TRUTH, &[(i, -h)]), &truth_seed))
+                    / (h * h)
+            })
+            .collect();
+        let analytic = truth_terms.information.get(i, i);
+        report(format!("information {0}–{0}", NAMES[i]), analytic, analytic, &curvature);
+    }
+    let (t, l) = (1, 2);
+    let cross: Vec<f64> = [1.0, 0.5, 0.25]
+        .iter()
+        .map(|&f| {
+            let (ht, hl) = (STEPS[t] * f, STEPS[l] * f);
+            let mut corner = |a: f64, b: f64| {
+                value(moved(TRUTH, &[(t, a * ht), (l, b * hl)]), &truth_seed)
+            };
+            (corner(1.0, 1.0) - corner(1.0, -1.0) - corner(-1.0, 1.0) + corner(-1.0, -1.0))
+                / (4.0 * ht * hl)
+        })
+        .collect();
+    let analytic = truth_terms.information.get(t, l);
+    let scale = (truth_terms.information.get(t, t) * truth_terms.information.get(l, l)).sqrt();
+    report("information t0–flight path".into(), analytic, scale, &cross);
+
+    for i in 0..ROLES.len() {
+        let slope_estimates: Vec<f64> = halved(i)
+            .iter()
+            .map(|&h| {
+                (value(moved(off, &[(i, h)]), &off_seed) - value(moved(off, &[(i, -h)]), &off_seed))
+                    / (2.0 * h)
+            })
+            .collect();
+        let analytic = off_terms.gradient[i];
+        let scale = analytic.abs().max(slope_estimates[2].abs());
+        report(format!("slope {}", NAMES[i]), analytic, scale, &slope_estimates);
+    }
+    for line in &lines {
+        eprintln!("{line}");
+    }
+    failures.extend(mismatches);
+    assert!(failures.is_empty(), "slope {slope}: {failures:#?}");
+}
+
+#[test]
+fn shared_slopes_and_information_match_differences_under_a_flat_beam() {
+    check(0.0, &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06)]);
+}
+
+#[test]
+fn shared_slopes_and_information_match_differences_under_a_sloped_beam() {
+    check(4.0, &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06)]);
+}
+
+#[test]
+fn shared_slopes_and_information_match_differences_with_a_line_before_the_window() {
+    check(4.0, &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06), (28.5, 0.01, 0.06)]);
+}

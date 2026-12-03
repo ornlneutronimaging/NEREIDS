@@ -18,6 +18,8 @@ pub mod error;
 pub mod first_hit;
 pub mod open_beam;
 pub mod pulse_calibration;
+#[cfg(test)]
+mod region_terms_check;
 /// Expected detector counts from the counts measurement equation, for tests.
 #[cfg(feature = "test-support")]
 pub mod reference;
