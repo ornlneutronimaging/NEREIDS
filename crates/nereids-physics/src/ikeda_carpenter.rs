@@ -200,6 +200,16 @@ const R_NEGLIGIBLE: f64 = 1e-9;
 /// to resolve active folds (see [`tau_geometry`]), so a long storage tail
 const MAX_TAU_SAMPLES: usize = 8192;
 
+/// An exponent under which `e^x` is below half the least subnormal, so rounds to +0.
+const EXP_ZERO: f64 = -746.0;
+
+/// `e^x`, with an exponent under [`EXP_ZERO`] returning +0 without the
+/// library's underflow path.
+#[inline]
+fn decay(x: f64) -> f64 {
+    if x < EXP_ZERO { 0.0 } else { x.exp() }
+}
+
 #[inline]
 fn h_over_cube_taylor(u: f64) -> f64 {
     exponential_tail_series(u, 3)
@@ -241,7 +251,7 @@ pub fn ic_pulse(alpha: f64, beta: f64, r: f64, tau: f64) -> f64 {
     let beta = beta.max(MIN_RATE);
     let at = alpha * tau;
     // prompt Gamma(3,α): α³τ²/2 · e^{−ατ} = (α/2)(ατ)² e^{−ατ}
-    let fast = 0.5 * alpha * at * at * (-at).exp();
+    let fast = 0.5 * alpha * at * at * decay(-at);
     if r <= 0.0 {
         return fast;
     }
@@ -254,11 +264,11 @@ fn storage_density(alpha: f64, beta: f64, tau: f64) -> f64 {
     let coeff = beta * alpha.powi(3) * tau.powi(3);
     if u.abs() < 0.05 {
         // α ≈ β: bracket/u³ → e^{−βτ}·h(u)/u³ (Taylor); avoids 0/0 cancellation.
-        coeff * (-beta * tau).exp() * h_over_cube_taylor(u)
+        coeff * decay(-beta * tau) * h_over_cube_taylor(u)
     } else {
         // Bounded form: both exponentials are ≤ 1, so β ≫ α (u ≪ 0) cannot
         // overflow (the old `e^{−βτ}·h(u)` factored an `e^{|u|}` → 0·∞ = NaN).
-        let bracket = (-beta * tau).exp() - (-alpha * tau).exp() * (1.0 + u + 0.5 * u * u);
+        let bracket = decay(-beta * tau) - decay(-alpha * tau) * (1.0 + u + 0.5 * u * u);
         coeff * bracket / (u * u * u)
     }
 }
@@ -270,8 +280,8 @@ fn ic_pulse_slope(alpha: f64, beta: f64, r: f64, tau: f64) -> f64 {
     let alpha = alpha.max(MIN_RATE);
     let beta = beta.max(MIN_RATE);
     let at = alpha * tau;
-    let prompt = 0.5 * alpha * at * at * (-at).exp();
-    let prompt_slope = 0.5 * alpha * alpha * at * (2.0 - at) * (-at).exp();
+    let prompt = 0.5 * alpha * at * at * decay(-at);
+    let prompt_slope = 0.5 * alpha * alpha * at * (2.0 - at) * decay(-at);
     if r <= 0.0 {
         return prompt_slope;
     }
@@ -314,7 +324,7 @@ pub fn ic_cdf(alpha: f64, beta: f64, r: f64, tau: f64) -> f64 {
     }
 
     if at >= CDF_TAIL_LIMIT {
-        return (1.0 - r * (-beta * tau).exp()).clamp(0.0, 1.0);
+        return (1.0 - r * decay(-beta * tau)).clamp(0.0, 1.0);
     }
     if beta * tau >= CDF_TAIL_LIMIT {
         return fast;
@@ -332,10 +342,10 @@ fn storage_correction(alpha: f64, beta: f64, tau: f64) -> f64 {
     let at = alpha * tau;
     let u = (alpha - beta) * tau;
     if u.abs() < 0.05 {
-        at.powi(3) * (-beta * tau).exp() * h_over_cube_taylor(u)
+        at.powi(3) * decay(-beta * tau) * h_over_cube_taylor(u)
     } else {
         // Bounded form: neither exponential can overflow even when β >> α.
-        let bracket = (-beta * tau).exp() - (-alpha * tau).exp() * (1.0 + u + 0.5 * u * u);
+        let bracket = decay(-beta * tau) - decay(-alpha * tau) * (1.0 + u + 0.5 * u * u);
         at.powi(3) * bracket / u.powi(3)
     }
 }
@@ -364,7 +374,7 @@ pub fn ic_survival(alpha: f64, beta: f64, r: f64, tau: f64) -> f64 {
         return slow;
     }
     if at >= CDF_TAIL_LIMIT {
-        return (r * (-beta * tau).exp()).clamp(0.0, 1.0);
+        return (r * decay(-beta * tau)).clamp(0.0, 1.0);
     }
     if beta * tau >= CDF_TAIL_LIMIT {
         return slow;
@@ -380,10 +390,10 @@ fn ic_cdf_slopes(alpha: f64, beta: f64, r: f64, tau: f64) -> [f64; 3] {
         return [0.0; 3];
     }
     let at = alpha * tau;
-    let fast = 0.5 * tau * at * at * (-at).exp();
+    let fast = 0.5 * tau * at * at * decay(-at);
     const CDF_TAIL_LIMIT: f64 = 1.0e100;
     if at >= CDF_TAIL_LIMIT {
-        let storage = (-beta * tau).exp();
+        let storage = decay(-beta * tau);
         return [0.0, r * tau * storage, -storage];
     }
     if beta * tau >= CDF_TAIL_LIMIT {
@@ -391,14 +401,14 @@ fn ic_cdf_slopes(alpha: f64, beta: f64, r: f64, tau: f64) -> [f64; 3] {
     }
     let u = (alpha - beta) * tau;
     let (correction, slope) = if u.abs() < 0.05 {
-        let storage = (-beta * tau).exp();
+        let storage = decay(-beta * tau);
         (
             at.powi(3) * storage * h_over_cube_taylor(u),
             -tau * storage * exponential_tail_series(u, 4),
         )
     } else {
-        let prompt = (-alpha * tau).exp();
-        let bracket = (-beta * tau).exp() - prompt * (1.0 + u + 0.5 * u * u);
+        let prompt = decay(-alpha * tau);
+        let bracket = decay(-beta * tau) - prompt * (1.0 + u + 0.5 * u * u);
         (
             at.powi(3) * bracket / u.powi(3),
             tau * (prompt / (2.0 * u) - 3.0 * bracket / u.powi(4)),
@@ -635,7 +645,7 @@ fn delayed_apart(alpha: f64, beta: f64, r: f64, rate: f64, tau: f64) -> [f64; 7]
     }
     let alpha = alpha.max(MIN_RATE);
     let at = alpha * tau;
-    let (whole, prompt) = (gamma3_cdf(at), 0.5 * alpha * at * at * (-at).exp());
+    let (whole, prompt) = (gamma3_cdf(at), 0.5 * alpha * at * at * decay(-at));
     let storage = |x: f64| {
         let [by_alpha, by_rate, lost] = ic_cdf_slopes(alpha, x, 1.0, tau);
         let density = -x * lost;
@@ -697,7 +707,7 @@ fn gamma3_cdf(x: f64) -> f64 {
             sum = next;
         }
     }
-    (1.0 - (-x).exp() * (1.0 + x + 0.5 * x * x)).clamp(0.0, 1.0)
+    (1.0 - decay(-x) * (1.0 + x + 0.5 * x * x)).clamp(0.0, 1.0)
 }
 
 /// `1 −` [`gamma3_cdf`] at dimensionless time `x`, without subtracting from 1
@@ -709,7 +719,7 @@ fn gamma3_survival(x: f64) -> f64 {
     if x >= 750.0 {
         return 0.0;
     }
-    ((-x).exp() * (1.0 + x + 0.5 * x * x)).clamp(0.0, 1.0)
+    (decay(-x) * (1.0 + x + 0.5 * x * x)).clamp(0.0, 1.0)
 }
 
 /// Energy-dependence law for an Ikeda–Carpenter parameter.
@@ -1950,6 +1960,25 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn decay_equals_the_library_exponential_bit_for_bit() {
+        let mut exponents: Vec<f64> = (0..=200_000)
+            .map(|k| -760.0 + 0.0001 * f64::from(k))
+            .chain((0..=100_000).map(|k| -1e6 + 10.0 * f64::from(k)))
+            .chain((0..=20_000).map(|k| -20.0 + 0.0011 * f64::from(k)))
+            .collect();
+        exponents.extend([EXP_ZERO, f64::NEG_INFINITY, -0.0, 0.0, 700.0, f64::INFINITY]);
+        let mut x = EXP_ZERO;
+        for _ in 0..1000 {
+            x = x.next_up();
+            exponents.push(x);
+        }
+        for x in exponents {
+            assert_eq!(decay(x).to_bits(), x.exp().to_bits(), "e^{x}");
+        }
+        assert!(decay(f64::NAN).is_nan());
     }
 
     #[test]
