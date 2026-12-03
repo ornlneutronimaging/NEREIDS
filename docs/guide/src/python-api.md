@@ -640,8 +640,8 @@ reading.temperature_k, reading.sigma_k
   nearest the start), the end with the smaller gap is the anchor, and a
   straight line is fitted to the read trials within `GAP_LINE_HALF_WIDTH_M`
   (15 mm) of it. When that line holds `GAP_NOISE_TRIALS` (5) or more trials,
-  slopes as the bracket does, reaches 0 inside it, and its trials' scatter is
-  not explained better by a parabola (F at most the 0.90 quantile,
+  slopes as the bracket does, reaches 0 inside it or within its root sd of it,
+  and its trials' scatter is not explained better by a parabola (F at most the 0.90 quantile,
   `GAP_CURVATURE_F`), a read trial inside the bracket and within the root's sd
   (or the search's resolution) of that root is kept when its gap is at most
   `GAP_NOISE_FACTOR` (2) times the scatter; with no read trial there, the
@@ -650,13 +650,13 @@ reading.temperature_k, reading.sigma_k
   failure come before the larger steps and the ends of the reach, while trials
   remain. With two trials read, until a bracket exists, it steps from the trial
   with the smallest absolute gap to the farther of its Newton point on the local
-  line's slope and the root of the line (local, or through every read trial)
-  with the smaller root sd, when both lie ahead, else to the Newton point; the
+  line's slope and the root of its slope line (below), when both lie ahead,
+  else to the Newton point; the
   step is clamped to 0.16 % of the start; a Newton point that failed before moves a quarter of the
   way to the trial it steps from. Inside a
   bracket every step stays in it and within 15 mm of the anchor: a Newton step
-  on the line's slope (three or more trials, sloping as the bracket does), else
-  on the slope across the bracket unless that point lies within the gap's
+  on the line's slope (three or more trials, sloping as the bracket does, its
+  root inside the bracket), else on the slope across the bracket unless that point lies within the gap's
   tolerance width of a read trial, otherwise the middle of the widest interval
   between trials. All trials stay within `LENGTH_REACH`
   (0.4 %) of the start, at most `MAX_TRIALS` (10) of them. A trial whose
@@ -668,16 +668,16 @@ reading.temperature_k, reading.sigma_k
   halving enters an interval walled by failed trials on both sides. With no such flight path the calibration
   is not converged and `unconverged` says why, naming every failed trial. `gap_trials` lists every flight path tried with the
   reference's gap and sd there, and `reference` is the reading kept. The flight
-  path's sd adds in quadrature (σ_ref² + σ_TC²)^½ over the size of the
-  slope of `gap_line` or of the line through every read trial, whichever holds
-  three or more trials and has the smaller slope sd relative to its slope,
-  `gap_line`'s root sd, and the kept trial's distance from its root. When that
-  line holds five or more trials and is curved (`GAP_CURVATURE_F`), the flatter
-  of its slope and the local parabola's slope at the kept trial is used; with
-  no line of three trials, the flattest two-trial slope. `gap_line` is the line
-  that kept the trial on the gap's scatter, else the line about the kept trial,
-  or None with no other read trial within 15 mm (then the last two terms are
-  0). Here
+  path's sd adds in quadrature (σ_ref² + σ_TC²)^½ over the size of the slope
+  line's slope, that line's root sd, and the kept trial's distance from its
+  root. The slope line passes through the most read trials nearest the kept
+  trial, three or more, whose scatter a parabola does not explain beyond the
+  0.999 quantile of F (`GAP_SLOPE_CURVATURE_F`); with none, the secant to the
+  nearest other read trial is used and the last two terms are 0. On a gap that
+  curves sharply between the kept trial and its neighbours, all on one side,
+  this slope is steeper than the gap's there. `gap_line` is the line that kept
+  the trial on the gap's scatter, else the line about the kept trial, or None
+  with no other read trial within 15 mm. Here
   σ_ref is that reading's sd and σ_TC the reference temperature's sd: by default
   the sd, n − 1 weighted, of the time-weighted means of the reference run's four
   foil thermocouple logs (`FOIL_THERMOCOUPLES`), or `temperature_sd_k`. `reference`

@@ -285,15 +285,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The zero-gap search keeps any trial within 0.1 of its own sd, once a second
   trial has read. Inside a bracket it also keeps a trial within the root sd (or
   the search's resolution) of the root of the straight line through five or
-  more trials within 15 mm of the bracket's anchor, when the trial's gap is
-  within twice their scatter about that line and a parabola does not fit them
-  better; with no trial there it reads at that root first. Steps inside a
-  bracket stay in it and within 15 mm of the anchor; before a bracket a step
-  goes to the farther of the Newton point and the more precise line's root
-  when both lie ahead, clamped to 0.16 % of the start. The flight path's sd
-  takes the slope of the more precise line of three or more trials (the
-  flatter of it and the local parabola when curved on five or more trials),
-  and adds the line's root sd and the kept trial's distance from that root.
+  more trials within 15 mm of the bracket's anchor, when that root lies within
+  its sd of the bracket, the trial's gap is within twice their scatter about
+  that line and a parabola does not fit them better; with no trial there it
+  reads at that root first. Steps inside a bracket stay in it and within 15 mm
+  of the anchor, on the bracket's secant when the line's root leaves it;
+  before a bracket a step goes to the farther of the Newton point and the
+  slope line's root when both lie ahead, clamped to 0.16 % of the start. The
+  flight path's sd takes the slope, root sd and root of one line: through the
+  most trials nearest the kept one that a parabola does not fit beyond the
+  0.999 quantile of F.
 - A zero-gap trial whose calibration or reference reading fails is kept with
   a NaN gap and stepped past, and the search tries halfway to its failures,
   larger steps and the ends of its reach, while trials remain, before giving up
