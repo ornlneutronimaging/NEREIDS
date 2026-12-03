@@ -173,9 +173,15 @@ impl TabulatedPulse {
     }
 
     /// Whether the earliest and the latest arrival of a neutron both rise with
-    /// its flight time `clock_us / √E` over the energy span, sampled at 512
-    /// energies equally spaced in `ln E`; `clock_us` is `TOF_FACTOR` times the
-    /// flight path.  The grid's range of flight times relies on it.
+    /// its flight time `clock_us / √E` over the energy span, probed at the
+    /// span's ends, at 512 energies equally spaced in `ln E`, and at the
+    /// quarter, half and three-quarter points in `ln E` of each interval
+    /// between reference energies inside it; `clock_us` is `TOF_FACTOR` times
+    /// the flight path.  The grid's range of flight times relies on it.  A
+    /// reference energy is not probed: its kernel is used unblended there, and
+    /// the blend's far tail, which a neighbouring energy has, would read as a
+    /// reversal.  Between probes the delays are not bounded: a kernel that
+    /// changes within one is not caught.
     ///
     /// # Errors
     /// As [`Self::delays_us`].
@@ -185,11 +191,19 @@ impl TabulatedPulse {
     ) -> Result<bool, ResolutionParseError> {
         const SAMPLES: usize = 512;
         let (low, high) = self.energy_span_ev;
+        let mut energies: Vec<f64> = (0..SAMPLES)
+            .map(|i| (high.ln() + (low.ln() - high.ln()) * i as f64 / (SAMPLES - 1) as f64).exp())
+            .chain([low, high])
+            .chain(self.table.ref_energies().windows(2).flat_map(|pair| {
+                [0.25, 0.5, 0.75].map(|f| (pair[0].ln() + f * (pair[1].ln() - pair[0].ln())).exp())
+            }))
+            .filter(|e| (low..=high).contains(e))
+            .collect();
+        // From the highest energy, the shortest flight time, to the lowest.
+        energies.sort_by(|a, b| b.total_cmp(a));
+        energies.dedup();
         let mut previous: Option<(f64, f64)> = None;
-        for i in 0..SAMPLES {
-            // From the highest energy, the shortest flight time, to the lowest.
-            let energy =
-                (high.ln() + (low.ln() - high.ln()) * i as f64 / (SAMPLES - 1) as f64).exp();
+        for energy in energies {
             let flight = clock_us / energy.sqrt();
             let (first, last) = self.delays_us(energy)?;
             let arrivals = (flight + first, flight + last);
