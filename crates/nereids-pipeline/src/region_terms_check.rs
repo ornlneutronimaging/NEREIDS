@@ -12,7 +12,7 @@ use crate::counts_fit::{
     Region, Role, Starts, TEMPERATURE_BOUNDS_K, Value, excluded_bins, fit_counts_answer, open_frames,
     starting_bypass, starts_and_widths_us,
 };
-use crate::open_beam::{Acquisition, BOUND, Calibration, Pulse, open_beam_with_intervals};
+use crate::open_beam::{AtCap, Acquisition, BOUND, Calibration, Pulse, open_beam_with_intervals};
 
 const ROLES: [Role; 5] = [
     Role::Normalization,
@@ -127,6 +127,7 @@ fn fit(
         origin_us: TRUTH[1],
         shared_leverage: None,
         bound: BOUND,
+        at_cap: AtCap::Kept,
         excluded: vec![excluded_bins(
             &measurement.time_edges_us,
             measurement.regions[0].material.as_ref(),
@@ -183,6 +184,7 @@ impl Seed {
                 log_level,
                 overdispersion: Some(1.0),
                 at_limit: own.beam_at_limit,
+                ladder_end: own.beam_ladder_end.clone(),
             },
             density: own.densities[0],
             temperature_k: own.temperature_k.expect("a temperature"),
@@ -316,6 +318,7 @@ fn check(slope: f64, resonances: &[(f64, f64, f64)]) {
             log_level: start.log_level,
             overdispersion: Some(1.0),
             at_limit: made.regions[0].beam_at_limit,
+            ladder_end: made.regions[0].beam_ladder_end.clone(),
         },
         density: 3.0e-4,
         temperature_k: 300.0,
@@ -528,6 +531,7 @@ fn trial_slopes_match_region_terms_under_measured_dispersions() {
         log_level: start.log_level,
         overdispersion: own.overdispersion[0],
         at_limit: own.beam_at_limit,
+        ladder_end: own.beam_ladder_end.clone(),
     };
     let (density, temperature_k) = (own.densities[0], own.temperature_k.expect("a temperature"));
     let mut failures = Vec::new();
