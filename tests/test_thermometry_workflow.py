@@ -659,6 +659,23 @@ class TestZeroGap:
         calls, trials, chosen, reason = self._search(gap, start=25.0)
         self._found(trials, chosen, reason)
 
+    @pytest.mark.xfail(strict=True, reason="the curved-line switch takes the secant on noise that the line would close")
+    def test_a_gap_with_alternating_noise_is_closed_within_tolerance(self):
+        errors = iter([-0.5, 0.5] * 5)
+        calls, trials, chosen, reason = self._search(
+            lambda length: 800.0 * (length - 25.0045) + next(errors, 0.0), start=25.0
+        )
+        self._found(trials, chosen, reason)
+
+    @pytest.mark.xfail(strict=True, reason="the bracket's secant creeps on a smooth gap whose slope changes near its root")
+    def test_a_smooth_gap_with_a_slope_step_near_its_root_is_closed_within_tolerance(self):
+        def gap(length):
+            x = length - 24.9147
+            return 200.0 * x + 64.0 * (math.atan((x + 0.006) / 0.003) - math.atan(2.0))
+
+        calls, trials, chosen, reason = self._search(gap, start=25.0)
+        self._found(trials, chosen, reason)
+
     def test_a_step_before_a_bracket_from_a_trial_with_no_near_neighbour_reaches_the_slope_line_s_root(self):
         errors = iter([0.3, -0.4, 0.3])
         calls, trials, chosen, reason = self._search(
