@@ -940,6 +940,8 @@ class TestCountsApi:
         calibration = self._calibration()
         fit = nereids.fit_counts(measurement, calibration)
         region = fit.regions[0]
+        assert fit.nuclear_covariance is None
+        assert region.beam_ladder_early is (region.beam_ladder_end != "the bins admit no richer beam")
         expected = nereids.expected_counts(
             measurement, calibration, [region.beam], halvings=fit.halvings
         )
@@ -977,6 +979,12 @@ class TestCountsApi:
         with pytest.raises(ValueError, match="beam"):
             nereids.Beam((0.0, 1.0), [0.0] * 4)
 
+    def test_the_grid_span_takes_t0_off_the_time_edges(self):
+        edges = [float(t) for t in np.linspace(650.0, 760.0, 111)]
+        low, high = nereids.grid_energy_span(edges, self._calibration())
+        assert low < nereids.tof_to_energy(edges[-1] - 3.0, 25.0)
+        assert high > nereids.tof_to_energy(edges[0] - 3.0, 25.0) > nereids.tof_to_energy(edges[0], 25.0)
+
     def test_an_open_beam_fit_gives_the_beam_of_its_counts(self):
         edges = np.linspace(650.0, 760.0, 111)
         centres = 0.5 * (edges[:-1] + edges[1:])
@@ -984,6 +992,7 @@ class TestCountsApi:
         calibration = self._calibration()
         fit = nereids.fit_open_beam(edges, open_counts, calibration)
         assert fit.converged
+        assert fit.ladder_early is (fit.ladder_end != "the bins admit no richer beam")
         measurement = nereids.Measurement(
             time_edges_us=edges,
             charge_ratio=1.0,

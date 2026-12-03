@@ -214,7 +214,9 @@ impl Seed {
 /// The counts are the model's own at the truth on the grid every fit holds, rounded to whole
 /// counts near 1e6 per bin, so the objective's curvature there is the Gauss–Newton information
 /// up to the rounding residual; slopes are checked off the truth.
-fn check(slope: f64, resonances: &[(f64, f64, f64)], ripple: f64, at_limit: Option<bool>) {
+///
+/// `scan` also prints each slope's central difference over `RATIOS` of its scale, unasserted.
+fn check(slope: f64, resonances: &[(f64, f64, f64)], ripple: f64, at_limit: Option<bool>, scan: bool) {
     let edges: Vec<f64> = (0..=240).map(|i| 350.0 + 0.5 * f64::from(i)).collect();
     let bins = edges.len() - 1;
     let live: Vec<f64> = (0..bins)
@@ -501,7 +503,7 @@ fn check(slope: f64, resonances: &[(f64, f64, f64)], ripple: f64, at_limit: Opti
             &slope_estimates,
         );
     }
-    for i in 0..ROLES.len() {
+    for i in (0..ROLES.len()).filter(|_| scan) {
         for r in RATIOS {
             let h = r * SCALE[i];
             let fd = (value(moved(off, &[(i, h)]), &off_seed)
@@ -525,32 +527,28 @@ fn check(slope: f64, resonances: &[(f64, f64, f64)], ripple: f64, at_limit: Opti
 
 #[test]
 fn shared_slopes_and_information_match_differences_under_a_flat_beam() {
-    check(0.0, &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06)], 0.0, None);
+    check(0.0, &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06)], 0.0, None, false);
 }
 
 #[test]
 fn shared_slopes_and_information_match_differences_under_a_sloped_beam() {
-    check(4.0, &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06)], 0.0, None);
+    check(4.0, &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06)], 0.0, None, false);
 }
 
 #[test]
 fn shared_slopes_and_information_match_differences_with_a_line_before_the_window() {
-    check(
-        4.0,
-        &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06), (28.5, 0.01, 0.06)],
-        0.0,
-        None,
-    );
+    check(4.0, &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06), (28.5, 0.01, 0.06)], 0.0, None, false);
 }
 
 #[test]
 fn shared_slopes_and_information_match_differences_with_the_richest_beam() {
-    check(
-        4.0,
-        &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06)],
-        0.01,
-        Some(true),
-    );
+    check(4.0, &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06)], 0.01, Some(true), false);
+}
+
+#[test]
+#[ignore = "diagnostic; prints the step-size scan of every slope"]
+fn shared_slopes_step_size_scan() {
+    check(4.0, &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06)], 0.0, None, true);
 }
 
 /// Checks a map trial's slopes against `region_terms` with measured dispersions.

@@ -35,7 +35,7 @@ use nereids_pipeline::counts_map::{
 };
 use nereids_pipeline::error::PipelineError;
 use nereids_pipeline::first_hit::{FirstHit, Shutter};
-use nereids_pipeline::open_beam::{Calibration, OpenBeamFit, Pulse};
+use nereids_pipeline::open_beam::{Calibration, LadderEnd, OpenBeamFit, Pulse};
 use nereids_pipeline::pulse_calibration::{Provenance, PulseCalibration};
 
 /// Python wrapper for ENDF resonance data.
@@ -4528,6 +4528,19 @@ impl PyOpenBeamFit {
         self.inner.at_limit
     }
 
+    /// Why no richer beam was fitted.
+    #[getter]
+    fn ladder_end(&self) -> String {
+        self.inner.ladder_end.to_string()
+    }
+
+    /// Whether a richer beam was admitted but not fitted: it did not converge or
+    /// its grid needed too many points.
+    #[getter]
+    fn ladder_early(&self) -> bool {
+        self.inner.ladder_end.is_early()
+    }
+
     /// Step, in microseconds, of the fit's grid.
     #[getter]
     fn step_us(&self) -> f64 {
@@ -4622,6 +4635,7 @@ struct PyRegionFit {
     timing_offset_us: f64,
     beam: BeamSpline,
     beam_at_limit: bool,
+    beam_ladder_end: LadderEnd,
     predicted_open: Vec<f64>,
     predicted_sample: Vec<f64>,
     overdispersion: [Option<f64>; 2],
@@ -4642,6 +4656,7 @@ impl PyRegionFit {
             timing_offset_us: region.timing_offset_us,
             beam: region.beam.clone(),
             beam_at_limit: region.beam_at_limit,
+            beam_ladder_end: region.beam_ladder_end.clone(),
             predicted_open: region.predicted[0].clone(),
             predicted_sample: region.predicted[1].clone(),
             overdispersion: region.overdispersion,
@@ -4719,6 +4734,19 @@ impl PyRegionFit {
     #[getter]
     fn beam_at_limit(&self) -> bool {
         self.beam_at_limit
+    }
+
+    /// Why the region's open-beam fit fitted no richer beam.
+    #[getter]
+    fn beam_ladder_end(&self) -> String {
+        self.beam_ladder_end.to_string()
+    }
+
+    /// Whether a richer beam was admitted but not fitted: it did not converge or
+    /// its grid needed too many points.
+    #[getter]
+    fn beam_ladder_early(&self) -> bool {
+        self.beam_ladder_end.is_early()
     }
 
     /// The counts the fit predicts in the open-beam run, one per bin.
@@ -4886,6 +4914,16 @@ impl PyCountsFit {
             .unbounded
             .as_ref()
             .map(|unbounded| matrix_to_py(py, &unbounded.covariance))
+    }
+
+    /// The resonance-parameter term that covariance adds, in its order, or None
+    /// when covariance is None or no material carries a covariance.
+    #[getter]
+    fn nuclear_covariance<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<f64>>> {
+        self.inner
+            .nuclear_covariance
+            .as_ref()
+            .map(|nuclear| matrix_to_py(py, nuclear))
     }
 
     /// Whether each fitted quantity, in the covariance's order, ended on one
@@ -5568,6 +5606,18 @@ fn fit_counts(
     Ok(PyCountsFit { inner: fit })
 }
 
+/// The lowest and highest energy in eV of the grid fit_counts starts from for
+/// these time edges, at the calibration's starting t0, flight path and pulse,
+/// without a region's timing offset.
+#[pyfunction]
+fn grid_energy_span(
+    time_edges_us: Vec<f64>,
+    calibration: PyRef<'_, PyCalibration>,
+) -> PyResult<(f64, f64)> {
+    nereids_pipeline::open_beam::grid_energy_span_ev(&time_edges_us, &calibration.inner)
+        .map_err(counts_error)
+}
+
 /// The counts fit_counts's count model expects in both runs of every region,
 /// live fractions included, without a fit.
 ///
@@ -5765,6 +5815,7 @@ fn nereids(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(load_endf, m)?)?;
     m.add_function(wrap_pyfunction!(load_endf_file, m)?)?;
     m.add_function(wrap_pyfunction!(load_resonance_covariance, m)?)?;
+    m.add_function(wrap_pyfunction!(grid_energy_span, m)?)?;
     m.add_class::<PyResonanceCovariance>()?;
     m.add_function(wrap_pyfunction!(create_resonance_data, m)?)?;
     m.add_function(wrap_pyfunction!(beer_lambert, m)?)?;

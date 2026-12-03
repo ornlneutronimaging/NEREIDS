@@ -508,6 +508,10 @@ pub struct CountsFit {
     /// taken as exact, NaN where `covariance` is at a temperature edge.  `None` when `covariance` is, or when the fitter
     /// reports none.
     pub unbounded: Option<Unbounded>,
+    /// The resonance-parameter term `S M Sᵀ` that `covariance` adds, in its
+    /// order and with its NaN entries.  `None` when `covariance` is, or when
+    /// no material carries a covariance.
+    pub nuclear_covariance: Option<FlatMatrix>,
     /// Whether each fitted quantity, in the covariance's order, ended on one
     /// of its bounds.
     pub on_bound: Vec<bool>,
@@ -2552,6 +2556,10 @@ pub(crate) fn fit_counts_answer(
             }
             block(&full)
         });
+    let nuclear_covariance = nuclear
+        .as_ref()
+        .filter(|_| converged && covariance.is_some())
+        .map(&block);
     let unbounded = fit
         .result
         .unbounded
@@ -2683,6 +2691,7 @@ pub(crate) fn fit_counts_answer(
         filter_density: params[layout.filter],
         covariance,
         unbounded,
+        nuclear_covariance,
         on_bound,
         deviance: fit.result.deviance,
         converged,

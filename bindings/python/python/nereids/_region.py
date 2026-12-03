@@ -269,10 +269,15 @@ def foil_region_from_images(
         abs(plateau[0] - levels[0]),
         abs(plateau[1] - transmission(frame, sample_off, open_off)),
     )
+    def spread(sample: NDArray[np.float64], open_: NDArray[np.float64]) -> float:
+        # Counting sd of the core's transmission; at least one sample count, so a dark core is not exact.
+        counted, opened = max(float(sample[core].sum()), 1.0), float(open_[core].sum())
+        return math.sqrt(counted * (1.0 + counted / opened)) / (charge_ratio * opened)
+
     # The plateau must be counted well enough, on both images, for the tolerance to mean something.
     counting = max(
-        level * math.sqrt(1.0 / max(sample[core].sum(), 1.0) + 1.0 / open_[core].sum()) / step if step > 0 else math.inf
-        for level, step, sample, open_ in zip(plateau, steps, (sample_on, sample_off), (open_on, open_off))
+        spread(sample, open_) / step if step > 0 else math.inf
+        for step, sample, open_ in zip(steps, (sample_on, sample_off), (open_on, open_off))
     )
     if counting > tolerance / 2:
         raise _refusal(

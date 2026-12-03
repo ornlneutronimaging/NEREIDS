@@ -375,6 +375,33 @@ pub(crate) enum Acquisition<'a> {
     FirstHit(&'a FirstHit),
 }
 
+/// The lowest and highest energy in eV of the grid a counts fit starts from for
+/// bins `time_edges_us`, at `calibration`'s starting t0, flight path and pulse.
+///
+/// No region's timing offset is included. The grid's flight times are those whose
+/// neutrons can reach the bins through the pulse, the first edge less t0 and more.
+///
+/// # Errors
+/// An invalid instrument or pulse, or bins the grid cannot cover.
+pub fn grid_energy_span_ev(
+    time_edges_us: &[f64],
+    calibration: &Calibration,
+) -> Result<(f64, f64), PipelineError> {
+    let start: Vec<f64> = calibration
+        .instrument()?
+        .iter()
+        .map(|parameter| parameter.value)
+        .collect();
+    let grid = FlightTimeGrid::new(
+        time_edges_us,
+        start[0],
+        start[1],
+        &calibration.pulse.at(&start[2..])?,
+    )?;
+    let energies = grid.energies_ev();
+    Ok((energies[energies.len() - 1], energies[0]))
+}
+
 /// The open-beam fit with `intervals` chosen, or by the ladder for `None`,
 /// through `filter` at its areal density, or through none.
 pub(crate) fn open_beam_with_intervals(
@@ -1442,6 +1469,40 @@ pub(crate) mod tests {
             (fit.beam.per_us(825.0) / 1e8 - 1.0).abs() < 0.001,
             "{fit:?}"
         );
+    }
+
+    #[test]
+    fn the_grid_span_takes_t0_off_the_edges_and_reaches_earlier_through_the_pulse() {
+        let edges: Vec<f64> = (300..=400).map(f64::from).collect();
+        let at = |t0_us: f64| {
+            let calibration = Calibration {
+                t0_us: Value::Known(t0_us),
+                flight_path_m: Value::Known(25.0),
+                pulse: Pulse {
+                    alpha: [Value::Known(0.0), Value::Known(2.0)],
+                    beta: [Value::Known(0.0), Value::Known(0.5)],
+                    exponents: [Value::Known(0.5); 2],
+                    r: Value::Known(0.2),
+                    fwhm_squared_us2: Value::Known(0.0),
+                    r_high: None,
+                    detector_tail: None,
+                    energy_span_ev: (0.3, 1000.0),
+                    n_tau: 600,
+                    line_span_ev: None,
+                    prior: None,
+                },
+            };
+            grid_energy_span_ev(&edges, &calibration).expect("span")
+        };
+        let energy =
+            |flight_us: f64| (nereids_physics::resolution::TOF_FACTOR * 25.0 / flight_us).powi(2);
+        for t0_us in [0.0, 20.0] {
+            let (low, high) = at(t0_us);
+            assert!(low <= energy(400.0 - t0_us), "{t0_us}: {low}");
+            assert!(high > energy(300.0 - t0_us), "{t0_us}: {high}");
+        }
+        // A 20 µs offset moves the first edge's energy up 15 %, past a 10 % margin.
+        assert!(at(20.0).1 > 1.14 * at(0.0).1, "{:?} {:?}", at(20.0), at(0.0));
     }
 
     pub(crate) const FLIGHT_PATH_M: f64 = 25.0;

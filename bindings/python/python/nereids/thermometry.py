@@ -1149,11 +1149,16 @@ def _read(
     expanded = _density_scale(settings["isotopes"], prior_temperature)
     scale = 1.0 if expanded is None else expanded
     centres = tuple(scale * n for n in calibration.stated_densities)
+    instrument = nereids.Calibration(
+        t0_us=value.known(held["t0_us"]),
+        flight_path_m=value.known(held["flight_path_m"]),
+        pulse=_pulse(tuple(value.known(held[name]) for name in _INSTRUMENT[2:])),
+    )
     carried: list[tuple[int, Any]] = []
     note = "the reading was made without the resonance-parameter covariance"
     if nuclear:
-        edges = np.asarray(pair.time_edges_us, dtype=float)[[window.start, window.stop]]
-        lowest, highest = (nereids.tof_to_energy(float(t), held["flight_path_m"]) for t in edges[::-1])
+        edges = np.asarray(pair.time_edges_us, dtype=float)[window.start : window.stop + 1]
+        lowest, highest = nereids.grid_energy_span([float(t) for t in edges], instrument)
         window_ev = ((1 - COVARIANCE_MARGIN) * lowest, (1 + COVARIANCE_MARGIN) * highest)
         carried, note = _nuclear_data(calibration.isotopes, settings["isotopes"], window_ev, settings["library"])
     solid = nereids.Material(
@@ -1163,11 +1168,6 @@ def _read(
         lattice=calibration.lattice,
         covariances=carried,
     )
-    instrument = nereids.Calibration(
-        t0_us=value.known(held["t0_us"]),
-        flight_path_m=value.known(held["flight_path_m"]),
-        pulse=_pulse(tuple(value.known(held[name]) for name in _INSTRUMENT[2:])),
-    )
     fit = nereids.fit_counts(_measurement(pair, window, solid), instrument)
     fitted = fit.regions[0]
     densities = tuple(float(n) for n in fitted.densities)
@@ -1176,15 +1176,13 @@ def _read(
     sd, on_bound = _read_fit(fit, names)
     pulls = _pulls(densities, centres, density_sd)
     sigma = sd["temperature_k"]
-    # The fit's covariance carries the File 32 term; its unbounded covariance is without it.
+    # The covariance is the counts' covariance plus the File 32 term, under the same bounds.
     sigma_counts, sigma_nuclear = sigma, None
-    unbounded = getattr(fit, "unbounded_covariance", None)
-    if carried and sigma is not None and unbounded is not None:
-        at = names.index("temperature_k")
-        counted = float(np.asarray(unbounded)[at, at])
-        if math.isfinite(counted) and counted >= 0:
-            sigma_counts = math.sqrt(min(counted, sigma**2))
-            sigma_nuclear = math.sqrt(sigma**2 - sigma_counts**2)
+    if carried and sigma is not None and fit.nuclear_covariance is not None:
+        added = float(np.asarray(fit.nuclear_covariance)[names.index("temperature_k"), names.index("temperature_k")])
+        if math.isfinite(added) and added >= 0:
+            sigma_nuclear = math.sqrt(added)
+            sigma_counts = math.sqrt(max(sigma**2 - added, 0.0))
     converged = bool(fit.converged)
     if converged and (sigma is None or "temperature_k" in on_bound):
         raise ValueError(
@@ -1472,8 +1470,9 @@ def read_temperature(
 ) -> Reading:
     """Read the foil's temperature from a raw sample pair with the calibrated instrument.
 
-    The sd returned adds the fit's and, under the zero-gap rule, the calibrated
-    flight path's; nuclear-data and model errors are not in it.
+    The sd adds the fit's, the evaluation's File 32 resonance covariance where
+    `nuclear_data_included` says so (`nuclear_data_note` names what is left out),
+    and under the zero-gap rule the calibrated flight path's. Model errors are not in it.
 
     Parameters
     ----------

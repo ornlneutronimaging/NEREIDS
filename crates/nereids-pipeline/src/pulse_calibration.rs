@@ -1163,6 +1163,7 @@ mod tests {
             filter_density: 0.0,
             covariance: Some(covariance),
             unbounded: Some(unbounded),
+            nuclear_covariance: None,
             on_bound: vec![false; free],
             deviance: 0.0,
             converged: true,

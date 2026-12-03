@@ -62,6 +62,7 @@ def _fake_fit(converged=True, variances=(1e-12, 4.0, 1e-8), on_bound=(False, Fal
         converged=converged,
         unconverged=None if converged else "the step limit",
         covariance=None if variances is None else np.diag(variances),
+        nuclear_covariance=None,
         on_bound=list(on_bound),
         normalization=0.98,
         deviance=390.0,
@@ -96,6 +97,10 @@ def fitted(monkeypatch):
         state["calls"].append(("load_resonance_covariance", (data, window_ev), {"library": library}))
         return state.get("covariance")
 
+    def grid_energy_span(time_edges_us, calibration):
+        state["calls"].append(("grid_energy_span", (time_edges_us, calibration), {}))
+        return state.get("span", (5.0, 50.0))
+
     def fit_counts(measurement, calibration):
         state["calls"].append(("fit_counts", (measurement, calibration), {}))
         if state.get("respond"):
@@ -113,6 +118,7 @@ def fitted(monkeypatch):
         energy_to_tof=nereids.energy_to_tof,
         tof_to_energy=nereids.tof_to_energy,
         load_resonance_covariance=load_resonance_covariance,
+        grid_energy_span=grid_energy_span,
     )
     monkeypatch.setattr(thermometry, "nereids", fake)
     return state
@@ -1409,16 +1415,16 @@ class TestReading:
         assert material[2]["covariances"] == []
         loaded = next(call for call in fitted["calls"] if call[0] == "load_resonance_covariance")
         assert loaded[1][0] == "resonances" and loaded[2] == {"library": "jendl5"}
-        low, high = loaded[1][1]
-        edges = _pair().time_edges_us
-        assert low < nereids.tof_to_energy(float(edges[-1]), 3.0) and high > nereids.tof_to_energy(
-            float(edges[-reading.bins - 1]), 3.0
-        )
+        assert loaded[1][1] == pytest.approx((0.9 * 5.0, 1.1 * 50.0))
+        spans = [call for call in fitted["calls"] if call[0] == "grid_energy_span"]
+        instrument = next(call for call in fitted["calls"] if call[0] == "Calibration")
+        assert spans[0][1][1] == instrument
+        assert spans[0][1][0] == [float(t) for t in _pair().time_edges_us[-reading.bins - 1 :]]
 
     def test_a_reading_with_a_file_32_carries_it_into_its_sd(self, fitted):
         fitted["covariance"] = "file 32"
         fit = _fake_fit(variances=(1e-12, 4.0, 1e-8))
-        fit.unbounded_covariance = np.diag((1e-12, 2.56, 1e-8))
+        fit.nuclear_covariance = np.diag((0.0, 1.44, 0.0))
         fitted["fit"] = fit
         reading = thermometry.read_pooled(_calibration(), _pair())
         assert reading.nuclear_data_included and reading.nuclear_data_note is None
@@ -1427,6 +1433,17 @@ class TestReading:
         assert reading.sigma_nuclear_k == pytest.approx(1.2)
         material = next(call for call in fitted["calls"] if call[0] == "Material")
         assert material[2]["covariances"] == [(0, "file 32")]
+
+    def test_the_file_32_term_comes_from_the_fit_not_from_its_unbounded_covariance(self, fitted):
+        fitted["covariance"] = "file 32"
+        fit = _fake_fit(variances=(1e-12, 4.0, 1e-8))
+        # A bound released in the unbounded covariance can make it larger than the bounded one.
+        fit.unbounded_covariance = np.diag((1e-12, 9.0, 1e-8))
+        fit.nuclear_covariance = np.diag((0.0, 1.44, 0.0))
+        fitted["fit"] = fit
+        reading = thermometry.read_pooled(_calibration(), _pair())
+        assert reading.sigma_nuclear_k == pytest.approx(1.2)
+        assert reading.sigma_fit_k == pytest.approx(1.6)
 
     def test_a_file_32_the_fit_cannot_use_is_named_and_left_out(self, fitted, monkeypatch):
         def refuse(data, window_ev, library):

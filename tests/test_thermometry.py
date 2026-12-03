@@ -168,6 +168,13 @@ class TestFoilRegion:
                 sample_on, open_on, np.where(foil, 2.0, 1.0), np.full(foil.shape, 3.0), charge_ratio
             )
 
+    def test_a_plateau_without_sample_counts_is_not_taken_as_exact(self):
+        sample_on, open_on, _, _, charge_ratio = _scene(counts=1e4, noise=False)[0]
+        foil = _scene(counts=1e4, noise=False)[1]
+        dark = np.where(foil, 0.0, 1.0)
+        with pytest.raises(ValueError, match="fix its transmission"):
+            foil_region_from_images(sample_on, open_on, dark, np.ones(foil.shape), charge_ratio, tolerance=1e-4)
+
     def test_a_frame_that_looks_like_the_foil_off_resonance_is_refused(self):
         sample_on, open_on, _, open_off, charge_ratio = _scene()[0]
         for flat in (np.round(0.9 * open_off), np.full(open_off.shape, 4500.0)):

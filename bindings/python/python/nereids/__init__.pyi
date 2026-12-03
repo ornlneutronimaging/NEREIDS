@@ -1523,6 +1523,14 @@ class OpenBeamFit:
     @property
     def at_limit(self) -> bool: ...
     @property
+    def ladder_end(self) -> str:
+        """Why no richer beam was fitted."""
+        ...
+    @property
+    def ladder_early(self) -> bool:
+        """Whether a richer beam was admitted but did not converge or needed too many grid points."""
+        ...
+    @property
     def step_us(self) -> float: ...
     @property
     def points(self) -> int: ...
@@ -1571,6 +1579,14 @@ class RegionFit:
     def beam(self) -> Beam: ...
     @property
     def beam_at_limit(self) -> bool: ...
+    @property
+    def beam_ladder_end(self) -> str:
+        """Why the region's open-beam fit fitted no richer beam."""
+        ...
+    @property
+    def beam_ladder_early(self) -> bool:
+        """Whether a richer beam was admitted but did not converge or needed too many grid points."""
+        ...
     @property
     def predicted_open(self) -> NDArray[np.float64]: ...
     @property
@@ -1621,6 +1637,10 @@ class CountsFit:
     def unbounded_mean(self) -> list[float] | None: ...
     @property
     def unbounded_covariance(self) -> NDArray[np.float64] | None: ...
+    @property
+    def nuclear_covariance(self) -> NDArray[np.float64] | None:
+        """The resonance-parameter term covariance adds, in its order; None without one."""
+        ...
     @property
     def on_bound(self) -> list[bool]: ...
     @property
@@ -1805,6 +1825,19 @@ def fit_counts(measurement: Measurement, calibration: Calibration) -> CountsFit:
     """Fit the regions densities and temperatures to the raw counts of both
     runs, together with the normalization, time background, timing offset,
     flight path and pulse numbers that are not known."""
+    ...
+
+def grid_energy_span(time_edges_us: list[float], calibration: Calibration) -> tuple[float, float]:
+    """Return the lowest and highest energy in eV of the grid fit_counts starts from.
+
+    The grid is for these time edges at the calibration's starting t0, flight
+    path and pulse, without a region's timing offset.
+
+    Raises
+    ------
+    ValueError
+        If the calibration or the time edges are invalid.
+    """
     ...
 
 def expected_counts(

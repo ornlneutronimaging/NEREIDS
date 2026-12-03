@@ -697,12 +697,18 @@ reading.temperature_k, reading.sigma_k
     line about the kept trial, or None with no other read trial within 15 mm.
 - `read_temperature` holds the instrument and fits the temperature, the
   normalization and the densities. `sigma_fit_k` is the fit's standard
-  deviation, with the instrument and the nuclear data taken as exact. Under the
-  zero-gap rule the run is read again with the trial calibration at the nearest
-  other flight path (`nearby`); the size of the slope between the two readings
-  times the flight path's sd is `sigma_flight_path_k`, and `sigma_k` adds the two in
-  quadrature. Nuclear-data and model errors are not in it. A fit that converges
-  without an sd for the temperature is refused.
+  deviation from the counts, with the instrument and the nuclear data taken as
+  exact. The fit carries the evaluation's File 32 resonance-parameter covariance
+  over the energies its grid spans: `sigma_nuclear_k` is that term, and
+  `nuclear_data_included` is true only when every fitted isotope's covariance is
+  carried. When it is false, `nuclear_data_note` says which isotope's covariance
+  is missing or unusable and why; `sigma_nuclear_k` is then None or partial.
+  Under the zero-gap rule the run is read again with the trial calibration at the
+  nearest other flight path (`nearby`); the size of the slope between the two
+  readings times the flight path's sd is `sigma_flight_path_k`. `sigma_k` adds
+  the fit's sd, the File 32 term and `sigma_flight_path_k` in quadrature. Model
+  errors are not in it. A fit that converges without an sd for the temperature
+  is refused.
 - Defaults, listed in `FoilCalibration.defaults`: JENDL-5; isotopes of natural
   abundance 0.1 % or more; each areal density from `foil_areal_density` under a
   prior of relative sd 0.058, an assumed 10 % thickness tolerance taken as
