@@ -18,7 +18,9 @@ use nereids_fitting::error::FittingError;
 use nereids_fitting::likelihood::CountObservation;
 use nereids_fitting::lm::{FitModel, FlatMatrix};
 use nereids_fitting::parameters::{FitParameter, ParameterSet};
-use nereids_fitting::poisson::{NEWTON_DECREMENT_TOL, Prior, Unbounded, information_inverse};
+use nereids_fitting::poisson::{
+    NEWTON_DECREMENT_TOL, PoissonConfig, Prior, Unbounded, information_inverse,
+};
 use nereids_fitting::statistics::{Consistency, consistency};
 use nereids_physics::continuous_doppler::{
     Channel, QuadratureBudget, SUPPORT_X, TierOneBroadening, broaden_with_budget,
@@ -40,7 +42,7 @@ use crate::error::PipelineError;
 use crate::open_beam::{
     Acquisition, AtCap, BOUND, COUNTS_TO_MEASURE_NOISE, Calibration, GridStart, LadderEnd,
     OpenBeamStart, PULSE_NUMBERS, Pulse, Recorded, beam_columns, combined, counted,
-    fit_on_halved_grids, laws, open_beam_with_intervals, overdispersion, validate_counts,
+    fit_on_halved_grids_with, laws, open_beam_with_intervals, overdispersion, validate_counts,
     validate_live,
 };
 
@@ -2165,17 +2167,10 @@ pub(crate) fn fit_counts_answer(
         Some(held) => {
             let weights = held.overdispersions.len();
             assert_eq!(weights, regions.len(), "one pair of weights per region");
+            // A held fit keeps its grid at every start, so held objectives share one model;
+            // neutrons from flight times outside it are not counted, which changes smoothly.
             let (grid, halvings) = &held.grid;
-            if covering(grid, &starting)? {
-                (Arc::clone(grid), *halvings)
-            } else {
-                // Outside the kept grid a held fit takes one halved as often at its own start.
-                let mut fresh = base.clone();
-                for _ in 0..*halvings {
-                    fresh = fresh.halved()?;
-                }
-                (Arc::new(fresh), *halvings)
-            }
+            (Arc::clone(grid), *halvings)
         }
         None => first_grid(&base, &resonances_in_span, &starting)?,
     };
@@ -2243,7 +2238,14 @@ pub(crate) fn fit_counts_answer(
         passes += 1;
         let dispersion = dispersion_of(&excluded, &weights);
         let bound = starts.map_or(BOUND, |starts| starts.bound);
-        let fit = fit_on_halved_grids(
+        // A held fit starts from its region's last fit at moved shared quantities; one own step
+        // makes its objective follow them to the profiled slope `region_terms` reports.
+        let config = PoissonConfig {
+            min_steps: usize::from(held.is_some()),
+            ..PoissonConfig::default()
+        };
+        let fit = fit_on_halved_grids_with(
+            &config,
             &first.0,
             GridStart {
                 parameters: &mut parameters,
