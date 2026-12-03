@@ -1,6 +1,7 @@
 """Tests of the thermometry workflow's checks; no fit is run."""
 
 import math
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -90,6 +91,10 @@ def fitted(monkeypatch):
 
         return build
 
+    def load_resonance_covariance(data, window_ev, library):
+        state["calls"].append(("load_resonance_covariance", (data, window_ev), {"library": library}))
+        return state.get("covariance")
+
     def fit_counts(measurement, calibration):
         state["calls"].append(("fit_counts", (measurement, calibration), {}))
         if state.get("respond"):
@@ -105,6 +110,8 @@ def fitted(monkeypatch):
         Calibration=record("Calibration"),
         fit_counts=fit_counts,
         energy_to_tof=nereids.energy_to_tof,
+        tof_to_energy=nereids.tof_to_energy,
+        load_resonance_covariance=load_resonance_covariance,
     )
     monkeypatch.setattr(thermometry, "nereids", fake)
     return state
@@ -1298,3 +1305,68 @@ class TestReading:
         with pytest.warns(UserWarning, match=r"Ta-181 is \+4.00 prior sd"):
             reading = thermometry.read_pooled(_calibration(), _pair())
         assert reading.pulled == ("Ta-181",)
+
+    def test_a_reading_without_a_file_32_says_its_sd_leaves_the_nuclear_data_out(self, fitted):
+        reading = thermometry.read_pooled(_calibration(), _pair())
+        assert not reading.nuclear_data_included and reading.sigma_nuclear_k is None
+        assert "Ta-181: the jendl5 evaluation has no resonance-parameter covariance (File 32)" in reading.nuclear_data_note
+        assert reading.sigma_k == 2.0 and reading.sigma_fit_k == 2.0
+        material = next(call for call in fitted["calls"] if call[0] == "Material")
+        assert material[2]["covariances"] == []
+        loaded = next(call for call in fitted["calls"] if call[0] == "load_resonance_covariance")
+        assert loaded[1][0] == "resonances" and loaded[2] == {"library": "jendl5"}
+        low, high = loaded[1][1]
+        edges = _pair().time_edges_us
+        assert low < nereids.tof_to_energy(float(edges[-1]), 3.0) and high > nereids.tof_to_energy(
+            float(edges[-reading.bins - 1]), 3.0
+        )
+
+    def test_a_reading_with_a_file_32_carries_it_into_its_sd(self, fitted):
+        fitted["covariance"] = "file 32"
+        fit = _fake_fit(variances=(1e-12, 4.0, 1e-8))
+        fit.unbounded_covariance = np.diag((1e-12, 2.56, 1e-8))
+        fitted["fit"] = fit
+        reading = thermometry.read_pooled(_calibration(), _pair())
+        assert reading.nuclear_data_included and reading.nuclear_data_note is None
+        assert reading.sigma_k == 2.0
+        assert reading.sigma_fit_k == pytest.approx(1.6)
+        assert reading.sigma_nuclear_k == pytest.approx(1.2)
+        material = next(call for call in fitted["calls"] if call[0] == "Material")
+        assert material[2]["covariances"] == [(0, "file 32")]
+
+    def test_a_file_32_the_fit_cannot_use_is_named_and_left_out(self, fitted, monkeypatch):
+        def refuse(data, window_ev, library):
+            raise ValueError("File 32 is read for one isotope's resolved Reich-Moore ranges")
+
+        monkeypatch.setattr(thermometry.nereids, "load_resonance_covariance", refuse)
+        reading = thermometry.read_pooled(_calibration(), _pair())
+        assert not reading.nuclear_data_included
+        assert "not one the fit can use" in reading.nuclear_data_note and "Reich-Moore" in reading.nuclear_data_note
+
+
+class TestNuclearData:
+    """`_nuclear_data` on real evaluation files, one with a File 32 and the same file without it."""
+
+    FILE = Path(__file__).parent / "data" / "endf" / "Ta-181-file32.endf"
+
+    def _read(self, monkeypatch, path):
+        real = nereids.load_resonance_covariance
+        monkeypatch.setattr(
+            thermometry.nereids, "load_resonance_covariance", lambda data, window_ev, library: real(data, window_ev, path=str(path))
+        )
+        data = nereids.load_endf_file(str(path))
+        return thermometry._nuclear_data((data,), ("Ta-181",), (10.0, 25.0), "test")
+
+    def test_an_evaluation_with_a_file_32_gives_its_covariance(self, monkeypatch):
+        carried, note = self._read(monkeypatch, self.FILE)
+        assert note is None and [index for index, _ in carried] == [0]
+        covariance = np.asarray(carried[0][1].covariance)
+        assert covariance.shape == (12, 12) and np.all(np.diag(covariance) > 0)
+
+    def test_an_evaluation_without_a_file_32_names_it(self, monkeypatch, tmp_path):
+        stripped = tmp_path / "Ta-181-no-file32.endf"
+        lines = self.FILE.read_text().splitlines(keepends=True)
+        stripped.write_text("".join(line for line in lines if line[70:72] != "32"))
+        carried, note = self._read(monkeypatch, stripped)
+        assert carried == []
+        assert note == "Ta-181: the test evaluation has no resonance-parameter covariance (File 32) in 10-25 eV"

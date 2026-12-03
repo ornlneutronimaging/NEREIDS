@@ -65,6 +65,8 @@ DEBYE_POINTS = 1000
 PULL_WARNING = 3.0
 # Fewest time bins of a window that is fitted.
 MIN_BINS = 100
+# Relative margin on each side of a reading's window within which resonances carry their File 32 covariance.
+COVARIANCE_MARGIN = 0.1
 
 _INSTRUMENT = ("t0_us", "flight_path_m", "alpha0", "beta0", "r", "fwhm_squared_us2")
 
@@ -162,7 +164,7 @@ class Reading:
     temperature_k: float
     """The foil's temperature in K."""
     sigma_k: float
-    """The sd of the temperature in K: the fit's and the flight path's in quadrature; NaN where the fit gives none."""
+    """The sd of the temperature in K: the fit's, the resonance parameters' and the flight path's in quadrature; NaN where the fit gives none."""
     on_bound: tuple[str, ...]
     """Fitted quantities that ended on a bound."""
     densities: tuple[float, ...]
@@ -195,6 +197,12 @@ class Reading:
     """The temperature's sd in K from the calibrated flight path's sd; None unless zero-gap."""
     slope_k_per_m: float | None = None
     """Change of this reading with the calibrated flight path, in K per m; None unless zero-gap."""
+    sigma_nuclear_k: float | None = None
+    """The temperature's sd in K from the evaluation's resonance-parameter covariance (File 32); None when none is carried."""
+    nuclear_data_included: bool = False
+    """Whether `sigma_k` carries the resonance-parameter covariance of every fitted isotope."""
+    nuclear_data_note: str | None = None
+    """Why an isotope's resonance-parameter covariance is not in `sigma_k`; None when every one is."""
 
 
 def _foil(material: str, thickness_mm: float, library: str) -> dict[str, Any]:
@@ -263,6 +271,28 @@ def _measurement(pair: Pooled, window: slice, material: Any) -> Any:
         normalization=nereids.Value.fitted(1.0),
         regions=[region],
     )
+
+
+def _nuclear_data(
+    isotopes: tuple[Any, ...], names: tuple[str, ...], window_ev: tuple[float, float], library: str
+) -> tuple[list[tuple[int, Any]], str | None]:
+    """Each isotope's File 32 covariance over `window_ev` from its `library` evaluation, and why any is left out."""
+    carried: list[tuple[int, Any]] = []
+    missing: list[str] = []
+    for index, (data, name) in enumerate(zip(isotopes, names)):
+        try:
+            covariance = nereids.load_resonance_covariance(data, window_ev, library=library)
+        except ValueError as error:
+            missing.append(f"{name}: the {library} File 32 is not one the fit can use ({error})")
+            continue
+        if covariance is None:
+            missing.append(
+                f"{name}: the {library} evaluation has no resonance-parameter covariance (File 32) "
+                f"in {window_ev[0]:.4g}-{window_ev[1]:.4g} eV"
+            )
+        else:
+            carried.append((index, covariance))
+    return carried, "; ".join(missing) or None
 
 
 def _pulse(numbers: tuple[Any, Any, Any, Any]) -> Any:
@@ -880,7 +910,7 @@ def calibrate_pooled(
         if not trial.usable:
             return "the calibration does not fix the instrument:" + _unusable(trial)
         try:
-            reading = _read(trial, pair, None, False)
+            reading = _read(trial, pair, None, False, nuclear=False)
         except ValueError as error:
             return f"the reference reading failed: {error}"
         if not reading.converged or reading.on_bound:
@@ -944,12 +974,12 @@ def read_pooled(calibration: FoilCalibration, pair: Pooled, *, region: FoilRegio
         If the calibration is not usable, the window holds too few bins, a
         fit refuses its input, or one converges without an sd for the temperature.
     """
-    reading = _read(calibration, pair, region, True)
+    reading = _read(calibration, pair, region, True, nuclear=True)
     nearby, sd_m = calibration.nearby, calibration.sd.get("flight_path_m")
     if nearby is None or sd_m is None or not reading.converged:
         return reading
     try:
-        other = _read(nearby, pair, None, False)
+        other = _read(nearby, pair, None, False, nuclear=False)
     except ValueError as error:
         raise ValueError(f"the reading at the nearby flight path failed: {error}") from error
     if not other.converged:
@@ -960,14 +990,16 @@ def read_pooled(calibration: FoilCalibration, pair: Pooled, *, region: FoilRegio
     from_length = abs(slope) * sd_m
     return dataclasses.replace(
         reading,
-        sigma_k=math.hypot(reading.sigma_fit_k, from_length),
+        sigma_k=math.hypot(reading.sigma_fit_k, reading.sigma_nuclear_k or 0.0, from_length),
         sigma_flight_path_k=from_length,
         slope_k_per_m=slope,
     )
 
 
-def _read(calibration: FoilCalibration, pair: Pooled, region: FoilRegion | None, warn: bool) -> Reading:
-    """`read_pooled`'s reading; `warn` warns of pulled densities."""
+def _read(
+    calibration: FoilCalibration, pair: Pooled, region: FoilRegion | None, warn: bool, *, nuclear: bool
+) -> Reading:
+    """`read_pooled`'s reading; `warn` warns of pulled densities, `nuclear` carries the File 32 covariances."""
     _require_usable(calibration)
     settings = calibration.defaults
     density_sd = settings["density_sd"]
@@ -975,6 +1007,14 @@ def _read(calibration: FoilCalibration, pair: Pooled, region: FoilRegion | None,
         pair, settings.get("read_upper_energy_ev", settings["upper_energy_ev"]), settings["flight_path_start_m"]
     )
     value = nereids.Value
+    held = calibration.values
+    carried: list[tuple[int, Any]] = []
+    note = "the reading was made without the resonance-parameter covariance"
+    if nuclear:
+        edges = np.asarray(pair.time_edges_us, dtype=float)[[window.start, window.stop]]
+        lowest, highest = (nereids.tof_to_energy(float(t), held["flight_path_m"]) for t in edges[::-1])
+        window_ev = ((1 - COVARIANCE_MARGIN) * lowest, (1 + COVARIANCE_MARGIN) * highest)
+        carried, note = _nuclear_data(calibration.isotopes, settings["isotopes"], window_ev, settings["library"])
     solid = nereids.Material(
         isotopes=[
             (data, value.measured(n, density_sd * n))
@@ -983,8 +1023,8 @@ def _read(calibration: FoilCalibration, pair: Pooled, region: FoilRegion | None,
         temperature_k=value.fitted(calibration.temperature_k),
         library=settings["library"],
         lattice=calibration.lattice,
+        covariances=carried,
     )
-    held = calibration.values
     instrument = nereids.Calibration(
         t0_us=value.known(held["t0_us"]),
         flight_path_m=value.known(held["flight_path_m"]),
@@ -998,6 +1038,15 @@ def _read(calibration: FoilCalibration, pair: Pooled, region: FoilRegion | None,
     sd, on_bound = _read_fit(fit, names)
     pulls = _pulls(densities, calibration.stated_densities, density_sd)
     sigma = sd["temperature_k"]
+    # The fit's covariance carries the File 32 term; its unbounded covariance is without it.
+    sigma_counts, sigma_nuclear = sigma, None
+    unbounded = getattr(fit, "unbounded_covariance", None)
+    if carried and sigma is not None and unbounded is not None:
+        at = names.index("temperature_k")
+        counted = float(np.asarray(unbounded)[at, at])
+        if math.isfinite(counted) and counted >= 0:
+            sigma_counts = math.sqrt(min(counted, sigma**2))
+            sigma_nuclear = math.sqrt(sigma**2 - sigma_counts**2)
     converged = bool(fit.converged)
     if converged and (sigma is None or "temperature_k" in on_bound):
         raise ValueError(
@@ -1009,7 +1058,10 @@ def _read(calibration: FoilCalibration, pair: Pooled, region: FoilRegion | None,
         unconverged=fit.unconverged,
         temperature_k=temperature,
         sigma_k=float("nan") if sigma is None else sigma,
-        sigma_fit_k=float("nan") if sigma is None else sigma,
+        sigma_fit_k=float("nan") if sigma_counts is None else sigma_counts,
+        sigma_nuclear_k=sigma_nuclear,
+        nuclear_data_included=bool(carried) and note is None,
+        nuclear_data_note=note,
         on_bound=on_bound,
         densities=densities,
         density_pulls=pulls,
