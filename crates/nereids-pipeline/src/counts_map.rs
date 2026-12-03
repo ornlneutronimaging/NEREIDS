@@ -24,7 +24,8 @@ use crate::counts_fit::{
 use crate::error::PipelineError;
 use crate::first_hit::{FirstHit, Shutter};
 use crate::open_beam::{
-    Acquisition, BOUND, Calibration, PULSE_NUMBERS, Pulse, open_beam_with_intervals, whole,
+    Acquisition, BOUND, Calibration, PULSE_NUMBERS, Pulse, Response, open_beam_with_intervals,
+    whole,
 };
 
 const MOST_STEPS: usize = 20;
@@ -888,6 +889,7 @@ fn fit_map_from<'a>(
             .collect(),
         ),
         calibration,
+        &Response::IkedaCarpenter,
     )?;
     let parameters = shared_parameters(
         &measurement(
@@ -1046,6 +1048,7 @@ fn fit_map_from<'a>(
                     &map.time_edges_us,
                     &regions[r].open_counts,
                     &starting,
+                    &Response::IkedaCarpenter,
                     regions[r].first_hit[0].as_ref().map_or(
                         Acquisition::Poisson(regions[r].open_live.as_deref()),
                         Acquisition::FirstHit,
@@ -1066,8 +1069,14 @@ fn fit_map_from<'a>(
             bound: budgets[r],
             excluded: vec![excluded.read().expect("the bin lists")[r].clone()],
         };
-        let (fit, answer) = fit_counts_answer(&one, &held, BeamStarts::Given(&starts), None)
-            .map_err(|e| named(label, e))?;
+        let (fit, answer) = fit_counts_answer(
+            &one,
+            &held,
+            &Response::IkedaCarpenter,
+            BeamStarts::Given(&starts),
+            None,
+        )
+        .map_err(|e| named(label, e))?;
         let region_fit = fit.regions.into_iter().next().expect("one region");
         let edge = fitted_temperature
             && region_fit

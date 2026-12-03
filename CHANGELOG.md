@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `counts_fit::fit_counts_with` and `open_beam::fit_open_beam_with` take a
+  `Response`: the Ikeda–Carpenter pulse of the calibration, the default and
+  unchanged, or `Response::Tabulated`, a mode-referenced kernel sampled from a
+  simulation (`TabulatedResolution`), through the same grid, likelihood and
+  solver. A tabulated fit fits `t0` and the flight path with the kernel's shape
+  fixed (`Pulse::placeholder`); it takes no pulse prior, excluded range or map.
+  A tabulated `t0` is the clock offset of the kernel's mode, not of the pulse's
+  rise, and does not transfer to an Ikeda–Carpenter fit. The kernel's tail
+  support follows the Ikeda–Carpenter rule, mass beyond `1e-7`. This supplies
+  no VENUS kernel.
+
 - Explicit first-hit acquisitions support temperature and coupled-density fits
   with a conditional-binomial likelihood. Raw Timepix-1 GUI and MCP fits now
   require complete per-run NeXus beam logs, known trigger counts, and shutter

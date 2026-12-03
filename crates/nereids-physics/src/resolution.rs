@@ -1028,6 +1028,53 @@ pub(crate) fn piecewise_linear_bin_probabilities(
     )
 }
 
+/// The derivative of [`piecewise_linear_bin_probabilities`] with respect to
+/// a shift of the density by `a`, per unit of `a`: for each adjacent edge
+/// pair, the normalized density at the lower edge minus that at the upper
+/// edge.  `None` for the inputs that function refuses and for a one-point
+/// kernel, which has no density.
+pub(crate) fn piecewise_linear_bin_slopes(
+    times: &[f64],
+    weights: &[f64],
+    edges: &[f64],
+) -> Option<Vec<f64>> {
+    if times.len() < 2 || times.len() != weights.len() {
+        return None;
+    }
+    if times.iter().any(|t| !t.is_finite()) || times.windows(2).any(|w| w[1] <= w[0]) {
+        return None;
+    }
+    if edges.iter().any(|e| !e.is_finite()) || edges.windows(2).any(|w| w[1] <= w[0]) {
+        return None;
+    }
+    let mut total = 0.0;
+    for (t, w) in times.windows(2).zip(weights.windows(2)) {
+        total += (0.5 * (w[0] + w[1]) * (t[1] - t[0])).max(0.0);
+    }
+    if !total.is_finite() || total <= 0.0 {
+        return None;
+    }
+    let last = times.len() - 1;
+    let density = |x: f64| -> f64 {
+        if x < times[0] || x > times[last] {
+            return 0.0;
+        }
+        let hi = times.partition_point(|&time| time <= x);
+        if hi > last {
+            return weights[last] / total;
+        }
+        let lo = hi - 1;
+        let fraction = (x - times[lo]) / (times[hi] - times[lo]);
+        (weights[lo] + fraction * (weights[hi] - weights[lo])) / total
+    };
+    Some(
+        edges
+            .windows(2)
+            .map(|edge| density(edge[0]) - density(edge[1]))
+            .collect(),
+    )
+}
+
 impl TabulatedResolution {
     /// Reference energies (eV), sorted ascending.
     pub fn ref_energies(&self) -> &[f64] {
@@ -1098,15 +1145,80 @@ impl TabulatedResolution {
 
         let nominal_arrival =
             timing_offset_us + TOF_FACTOR * self.flight_path_m / true_energy_ev.sqrt();
+        self.bin_probabilities_at(true_energy_ev, nominal_arrival, detector_time_edges_us)
+    }
+
+    /// The kernel at `energy_ev` as `(offsets_us, weights)`: the offsets
+    /// relative to the pulse mode, ascending, and the weights, not
+    /// normalized.  An energy outside the reference range gets the nearest
+    /// reference kernel unchanged; between references the kernels blend as
+    /// [`Self::broaden`] blends them.
+    ///
+    /// # Panics
+    /// Never; a NaN energy gets the lowest reference's kernel.
+    #[must_use]
+    pub fn kernel_at(&self, energy_ev: f64) -> (Vec<f64>, Vec<f64>) {
+        self.interpolated_kernel(energy_ev)
+    }
+
+    /// Probability that a neutron of known true energy whose pulse mode
+    /// arrives at `mode_arrival_us` is recorded in each bin of
+    /// `detector_time_edges_us`.  The kernel's offsets are measured from the
+    /// mode, so a bin's probability is the kernel's mass between its edges
+    /// less `mode_arrival_us`.
+    ///
+    /// This is [`Self::detector_bin_probabilities`] with the arrival given
+    /// rather than derived from the flight path, which a flight-time grid
+    /// needs: it keeps each point's energy while the fitted `t0` and flight
+    /// path move its arrival.  The result is not renormalized to the bins.
+    ///
+    /// # Errors
+    /// [`ResolutionParseError::InvalidFormat`] unless `mode_arrival_us` is
+    /// finite and the edges are at least two finite, strictly increasing
+    /// values, or if the kernel at `true_energy_ev` has no area.
+    pub fn bin_probabilities_at(
+        &self,
+        true_energy_ev: f64,
+        mode_arrival_us: f64,
+        detector_time_edges_us: &[f64],
+    ) -> Result<Vec<f64>, ResolutionParseError> {
         let relative_edges: Vec<f64> = detector_time_edges_us
             .iter()
-            .map(|edge| edge - nominal_arrival)
+            .map(|edge| edge - mode_arrival_us)
             .collect();
         let (times, weights) = self.interpolated_kernel(true_energy_ev);
         piecewise_linear_bin_probabilities(&times, &weights, &relative_edges).ok_or_else(|| {
             ResolutionParseError::InvalidFormat(format!(
                 "tabulated resolution at E = {true_energy_ev} eV has zero sampled \
                  area or a degenerate interpolated kernel"
+            ))
+        })
+    }
+
+    /// The derivative of each of [`Self::bin_probabilities_at`] with respect
+    /// to `mode_arrival_us`, per µs: the kernel density at the bin's lower
+    /// edge minus that at its upper edge.  The density is the sampled
+    /// piecewise-linear one, so the derivative is exact for the
+    /// probabilities this type computes.
+    ///
+    /// # Errors
+    /// As [`Self::bin_probabilities_at`]; a one-point kernel, a delta, has no
+    /// density and is refused.
+    pub fn bin_arrival_slopes_at(
+        &self,
+        true_energy_ev: f64,
+        mode_arrival_us: f64,
+        detector_time_edges_us: &[f64],
+    ) -> Result<Vec<f64>, ResolutionParseError> {
+        let relative_edges: Vec<f64> = detector_time_edges_us
+            .iter()
+            .map(|edge| edge - mode_arrival_us)
+            .collect();
+        let (times, weights) = self.interpolated_kernel(true_energy_ev);
+        piecewise_linear_bin_slopes(&times, &weights, &relative_edges).ok_or_else(|| {
+            ResolutionParseError::InvalidFormat(format!(
+                "tabulated resolution at E = {true_energy_ev} eV has zero sampled \
+                 area, one point or a degenerate interpolated kernel"
             ))
         })
     }

@@ -17,6 +17,7 @@ use rayon::prelude::*;
 
 use crate::ikeda_carpenter::{DetectorPulse, EnergyLaw, IkedaCarpenterParams};
 use crate::resolution::{ResolutionParseError, TOF_FACTOR};
+use crate::tabulated_pulse::TabulatedPulse;
 
 /// Largest number of grid points a window may need.
 pub const MAX_POINTS: usize = 100_000;
@@ -44,6 +45,12 @@ pub enum FlightTimeGridError {
     TooManyPoints { step_us: f64 },
     /// `found` values were given for a grid of `expected` points.
     ValuesLength { expected: usize, found: usize },
+    /// The grid holds a different kind of pulse from the one the call is for.
+    WrongPulse { expected: &'static str },
+    /// The tabulated kernel's earliest or latest arrival does not rise with
+    /// flight time over its energy span, which the range of flight times
+    /// relies on.
+    ArrivalsNotMonotonic,
 }
 
 impl fmt::Display for FlightTimeGridError {
@@ -77,6 +84,14 @@ impl fmt::Display for FlightTimeGridError {
             Self::ValuesLength { expected, found } => write!(
                 f,
                 "{found} values were given for a grid of {expected} points"
+            ),
+            Self::WrongPulse { expected } => {
+                write!(f, "the grid does not hold {expected}")
+            }
+            Self::ArrivalsNotMonotonic => write!(
+                f,
+                "unsupported tabulated pulse: the arrival of its earliest or latest neutron \
+                 does not rise with flight time over its energy span"
             ),
         }
     }
@@ -213,6 +228,25 @@ impl Rows {
     }
 }
 
+/// The pulse a grid evaluates its probabilities with.
+#[derive(Debug, Clone)]
+enum Response {
+    /// Rise-referenced: a neutron of flight time `u` arrives from `t0 + u` on.
+    IkedaCarpenter(DetectorPulse),
+    /// Mode-referenced: a neutron of flight time `u` has its mode at `t0 + u`.
+    /// See [`crate::tabulated_pulse`].
+    Tabulated(TabulatedPulse),
+}
+
+impl Response {
+    fn energy_span_ev(&self) -> (f64, f64) {
+        match self {
+            Self::IkedaCarpenter(pulse) => pulse.energy_span_ev(),
+            Self::Tabulated(pulse) => pulse.energy_span_ev(),
+        }
+    }
+}
+
 /// Uniform flight-time grid over a window, with the probability that each
 /// grid point's neutrons are counted in each bin.
 #[derive(Debug, Clone)]
@@ -220,7 +254,7 @@ pub struct FlightTimeGrid {
     time_edges_us: Vec<f64>,
     t0_us: f64,
     flight_path_m: f64,
-    pulse: DetectorPulse,
+    response: Response,
     range_us: (f64, f64),
     step_us: f64,
     flight_times_us: Vec<f64>,
@@ -260,32 +294,88 @@ impl FlightTimeGrid {
         flight_path_m: f64,
         pulse: &DetectorPulse,
     ) -> Result<Self, FlightTimeGridError> {
+        Self::spanning_response(
+            time_edges_us,
+            (t0_us, last_t0_us),
+            flight_path_m,
+            Response::IkedaCarpenter(pulse.clone()),
+            |t0_us| {
+                range_us(
+                    time_edges_us,
+                    (t0_us, flight_path_m),
+                    pulse.params(),
+                    pulse.energy_span_ev(),
+                )
+            },
+            |energy| Ok(pulse.rise_us(energy)?),
+        )
+    }
+
+    /// The grid of [`Self::new`] for a tabulated, mode-referenced pulse:
+    /// a neutron of flight time `u` has its mode at `t0_us + u`, and the
+    /// range of flight times follows from the earliest and latest offsets
+    /// the kernel holds more than
+    /// [`NEGLIGIBLE_ARRIVAL_PROBABILITY`](crate::ikeda_carpenter::NEGLIGIBLE_ARRIVAL_PROBABILITY)
+    /// of its mass beyond, at each energy.  The first step is a quarter of the kernel's
+    /// narrower full width at half maximum at the two ends of that range.
+    ///
+    /// # Errors
+    /// See [`FlightTimeGridError`], and
+    /// [`FlightTimeGridError::ArrivalsNotMonotonic`] when the kernel's
+    /// earliest or latest arrival does not rise with flight time.
+    pub fn new_tabulated(
+        time_edges_us: &[f64],
+        t0_us: f64,
+        flight_path_m: f64,
+        pulse: &TabulatedPulse,
+    ) -> Result<Self, FlightTimeGridError> {
+        Self::spanning_tabulated(time_edges_us, (t0_us, t0_us), flight_path_m, pulse)
+    }
+
+    /// The grid of [`Self::spanning`] for a tabulated, mode-referenced pulse.
+    ///
+    /// # Errors
+    /// As [`Self::new_tabulated`].
+    pub fn spanning_tabulated(
+        time_edges_us: &[f64],
+        (t0_us, last_t0_us): (f64, f64),
+        flight_path_m: f64,
+        pulse: &TabulatedPulse,
+    ) -> Result<Self, FlightTimeGridError> {
+        Self::spanning_response(
+            time_edges_us,
+            (t0_us, last_t0_us),
+            flight_path_m,
+            Response::Tabulated(pulse.clone()),
+            |t0_us| range_us_tabulated(time_edges_us, (t0_us, flight_path_m), pulse),
+            |energy| Ok(pulse.rise_us(energy)?),
+        )
+    }
+
+    fn spanning_response(
+        time_edges_us: &[f64],
+        (t0_us, last_t0_us): (f64, f64),
+        flight_path_m: f64,
+        response: Response,
+        range: impl Fn(f64) -> Result<(f64, f64), FlightTimeGridError>,
+        rise_us: impl Fn(f64) -> Result<f64, FlightTimeGridError>,
+    ) -> Result<Self, FlightTimeGridError> {
         if time_edges_us.len() < 2
             || !time_edges_us.iter().all(|t| t.is_finite())
             || time_edges_us.windows(2).any(|w| w[0] >= w[1])
         {
             return Err(FlightTimeGridError::InvalidTimeEdges);
         }
-        let range = |t0_us: f64| {
-            range_us(
-                time_edges_us,
-                (t0_us, flight_path_m),
-                pulse.params(),
-                pulse.energy_span_ev(),
-            )
-        };
         let ((first_lo, first_hi), (last_lo, last_hi)) = (range(t0_us)?, range(last_t0_us)?);
         let (u_lo, u_hi) = (first_lo.min(last_lo), first_hi.max(last_hi));
         let energy = |u: f64| (TOF_FACTOR * flight_path_m / u).powi(2);
-        let rise = pulse
-            .rise_us(energy(u_lo))?
-            .min(pulse.rise_us(energy(u_hi))?);
+        let rise = rise_us(energy(u_lo))?.min(rise_us(energy(u_hi))?);
         let intervals = ((u_hi - u_lo) / (0.5 * rise)).ceil();
         let step_us = (u_hi - u_lo) / intervals;
         Self::build(
             time_edges_us,
             (t0_us, flight_path_m),
-            pulse,
+            &response,
             (u_lo - step_us, u_hi + step_us),
             intervals as usize + 2,
         )
@@ -304,15 +394,96 @@ impl FlightTimeGrid {
         flight_path_m: f64,
         params: &IkedaCarpenterParams,
     ) -> Result<bool, FlightTimeGridError> {
+        self.ikeda_carpenter()?;
         let (u_lo, u_hi) = range_us(
             &self.time_edges_us,
             (t0_us, flight_path_m),
             params,
-            self.pulse.energy_span_ev(),
+            self.response.energy_span_ev(),
         )?;
         let scale = self.flight_path_m / flight_path_m;
         Ok(u_lo * scale >= self.range_us.0 && u_hi * scale <= self.range_us.1)
     }
+
+    /// [`Self::covers`] for a tabulated pulse.
+    ///
+    /// # Errors
+    /// As [`Self::new_tabulated`] for that timing offset and flight path, and
+    /// [`FlightTimeGridError::WrongPulse`] unless the grid holds a tabulated
+    /// pulse.
+    pub fn covers_tabulated(
+        &self,
+        t0_us: f64,
+        flight_path_m: f64,
+    ) -> Result<bool, FlightTimeGridError> {
+        let (u_lo, u_hi) = range_us_tabulated(
+            &self.time_edges_us,
+            (t0_us, flight_path_m),
+            self.tabulated_pulse()?,
+        )?;
+        let scale = self.flight_path_m / flight_path_m;
+        Ok(u_lo * scale >= self.range_us.0 && u_hi * scale <= self.range_us.1)
+    }
+
+    fn ikeda_carpenter(&self) -> Result<&DetectorPulse, FlightTimeGridError> {
+        match &self.response {
+            Response::IkedaCarpenter(pulse) => Ok(pulse),
+            Response::Tabulated(_) => Err(FlightTimeGridError::WrongPulse {
+                expected: "an Ikeda–Carpenter pulse",
+            }),
+        }
+    }
+
+    fn tabulated_pulse(&self) -> Result<&TabulatedPulse, FlightTimeGridError> {
+        match &self.response {
+            Response::Tabulated(pulse) => Ok(pulse),
+            Response::IkedaCarpenter(_) => Err(FlightTimeGridError::WrongPulse {
+                expected: "a tabulated pulse",
+            }),
+        }
+    }
+}
+
+fn range_us_tabulated(
+    time_edges_us: &[f64],
+    (t0_us, flight_path_m): (f64, f64),
+    pulse: &TabulatedPulse,
+) -> Result<(f64, f64), FlightTimeGridError> {
+    if !t0_us.is_finite() {
+        return Err(FlightTimeGridError::InvalidTimingOffset(t0_us));
+    }
+    if !(flight_path_m.is_finite() && flight_path_m > 0.0) {
+        return Err(FlightTimeGridError::InvalidFlightPath(flight_path_m));
+    }
+    let (e_min, e_max) = pulse.energy_span_ev();
+    let clock = TOF_FACTOR * flight_path_m;
+    if !pulse.arrivals_rise_with_flight_time(clock)? {
+        return Err(FlightTimeGridError::ArrivalsNotMonotonic);
+    }
+    let energy = |u: f64| (clock / u).powi(2);
+    let first_edge = time_edges_us[0] - t0_us;
+    let last_edge = time_edges_us[time_edges_us.len() - 1] - t0_us;
+    let latest = |u: f64| {
+        pulse
+            .delays_us(energy(u))
+            .map(|(_, last)| u + last - first_edge)
+    };
+    let earliest = |u: f64| {
+        pulse
+            .delays_us(energy(u))
+            .map(|(first, _)| u + first - last_edge)
+    };
+    let (fastest, slowest) = (clock / e_max.sqrt(), clock / e_min.sqrt());
+    let (Some(u_lo), Some(u_hi)) = (
+        crossing(&latest, fastest, slowest)?,
+        crossing(&earliest, fastest, slowest)?,
+    ) else {
+        return Err(FlightTimeGridError::OutsideCalibration {
+            low_ev: e_min,
+            high_ev: e_max,
+        });
+    };
+    Ok((u_lo, u_hi))
 }
 
 fn range_us(
@@ -376,7 +547,7 @@ impl FlightTimeGrid {
     fn build(
         time_edges_us: &[f64],
         (t0_us, flight_path_m): (f64, f64),
-        pulse: &DetectorPulse,
+        response: &Response,
         range_us: (f64, f64),
         intervals: usize,
     ) -> Result<Self, FlightTimeGridError> {
@@ -391,13 +562,18 @@ impl FlightTimeGrid {
             time_edges_us: time_edges_us.to_vec(),
             t0_us,
             flight_path_m,
-            pulse: pulse.clone(),
+            response: response.clone(),
             range_us,
             step_us,
             flight_times_us,
             rows: Rows::new(step_us, 0, std::iter::empty()),
         };
-        grid.rows = grid.rows_at(t0_us, flight_path_m, pulse.params())?;
+        grid.rows = match response {
+            Response::IkedaCarpenter(pulse) => {
+                grid.rows_at(t0_us, flight_path_m, pulse.params())?
+            }
+            Response::Tabulated(_) => grid.rows_tabulated_at(t0_us, flight_path_m)?,
+        };
         Ok(grid)
     }
 
@@ -409,7 +585,7 @@ impl FlightTimeGrid {
         Self::build(
             &self.time_edges_us,
             (self.t0_us, self.flight_path_m),
-            &self.pulse,
+            &self.response,
             self.range_us,
             2 * (self.flight_times_us.len() - 1),
         )
@@ -432,10 +608,49 @@ impl FlightTimeGrid {
         flight_path_m: f64,
         params: &IkedaCarpenterParams,
     ) -> Result<Rows, FlightTimeGridError> {
+        self.ikeda_carpenter()?;
         let [rows] = self.rows_with(t0_us, flight_path_m, |energy, arrival| {
             Ok([params.bin_probabilities_at(energy, arrival, &self.time_edges_us)?])
         })?;
         Ok(rows)
+    }
+
+    /// [`Self::rows_at`] for a tabulated pulse: the probabilities that each
+    /// grid point's neutrons, their modes arriving at `t0_us` plus their
+    /// flight time, are counted in each bin.
+    ///
+    /// # Errors
+    /// As [`Self::rows_at`], and [`FlightTimeGridError::WrongPulse`] unless
+    /// the grid holds a tabulated pulse.
+    pub fn rows_tabulated_at(
+        &self,
+        t0_us: f64,
+        flight_path_m: f64,
+    ) -> Result<Rows, FlightTimeGridError> {
+        let pulse = self.tabulated_pulse()?;
+        let [rows] = self.rows_with(t0_us, flight_path_m, |energy, arrival| {
+            Ok([pulse.bin_probabilities_at(energy, arrival, &self.time_edges_us)?])
+        })?;
+        Ok(rows)
+    }
+
+    /// [`Self::project_arrival_slopes_at`] for a tabulated pulse.
+    ///
+    /// # Errors
+    /// As [`Self::rows_tabulated_at`], or
+    /// [`FlightTimeGridError::ValuesLength`] when an input does not have one
+    /// value per point.
+    pub fn project_tabulated_arrival_slopes_at(
+        &self,
+        t0_us: f64,
+        flight_path_m: f64,
+        inputs: &[&[f64]],
+    ) -> Result<Vec<Vec<f64>>, FlightTimeGridError> {
+        let pulse = self.tabulated_pulse()?;
+        let [output] = self.project_with(t0_us, flight_path_m, [inputs], |energy, arrival| {
+            Ok([pulse.bin_arrival_slopes_at(energy, arrival, &self.time_edges_us)?])
+        })?;
+        Ok(output)
     }
 
     /// The derivative of [`Self::rows_at`]'s probabilities with respect to
@@ -449,6 +664,7 @@ impl FlightTimeGrid {
         flight_path_m: f64,
         params: &IkedaCarpenterParams,
     ) -> Result<Rows, FlightTimeGridError> {
+        self.ikeda_carpenter()?;
         let [rows] = self.rows_with(t0_us, flight_path_m, |energy, arrival| {
             Ok([params.bin_arrival_slopes_at(energy, arrival, &self.time_edges_us)?])
         })?;
@@ -469,6 +685,7 @@ impl FlightTimeGrid {
         flight_path_m: f64,
         params: &IkedaCarpenterParams,
     ) -> Result<[Rows; 4], FlightTimeGridError> {
+        self.ikeda_carpenter()?;
         self.rows_with(t0_us, flight_path_m, |energy, arrival| {
             params.bin_pulse_slopes_at(energy, arrival, &self.time_edges_us)
         })
@@ -487,6 +704,7 @@ impl FlightTimeGrid {
         flight_path_m: f64,
         params: &IkedaCarpenterParams,
     ) -> Result<[Rows; 2], FlightTimeGridError> {
+        self.ikeda_carpenter()?;
         self.rows_with(t0_us, flight_path_m, |energy, arrival| {
             params.bin_tail_slopes_at(energy, arrival, &self.time_edges_us)
         })
@@ -509,6 +727,7 @@ impl FlightTimeGrid {
         params: &IkedaCarpenterParams,
         inputs: &[&[f64]],
     ) -> Result<Vec<Vec<f64>>, FlightTimeGridError> {
+        self.ikeda_carpenter()?;
         let [output] = self.project_with(t0_us, flight_path_m, [inputs], |energy, arrival| {
             Ok([params.bin_arrival_slopes_at(energy, arrival, &self.time_edges_us)?])
         })?;
@@ -532,6 +751,7 @@ impl FlightTimeGrid {
         params: &IkedaCarpenterParams,
         inputs: [&[&[f64]]; 4],
     ) -> Result<[Vec<Vec<f64>>; 4], FlightTimeGridError> {
+        self.ikeda_carpenter()?;
         self.project_with(t0_us, flight_path_m, inputs, |energy, arrival| {
             params.bin_pulse_slopes_at(energy, arrival, &self.time_edges_us)
         })
@@ -551,6 +771,7 @@ impl FlightTimeGrid {
         params: &IkedaCarpenterParams,
         inputs: [&[&[f64]]; 2],
     ) -> Result<[Vec<Vec<f64>>; 2], FlightTimeGridError> {
+        self.ikeda_carpenter()?;
         self.project_with(t0_us, flight_path_m, inputs, |energy, arrival| {
             params.bin_tail_slopes_at(energy, arrival, &self.time_edges_us)
         })
@@ -689,10 +910,20 @@ impl FlightTimeGrid {
         &self.rows
     }
 
-    /// The pulse the grid was built at.
+    /// The Ikeda–Carpenter pulse the grid was built at, or `None` for a
+    /// tabulated one.
     #[must_use]
-    pub fn pulse(&self) -> &DetectorPulse {
-        &self.pulse
+    pub fn pulse(&self) -> Option<&DetectorPulse> {
+        match &self.response {
+            Response::IkedaCarpenter(pulse) => Some(pulse),
+            Response::Tabulated(_) => None,
+        }
+    }
+
+    /// The energies in eV the grid's pulse holds over.
+    #[must_use]
+    pub fn energy_span_ev(&self) -> (f64, f64) {
+        self.response.energy_span_ev()
     }
 
     /// The timing offset in µs the grid was built at.
@@ -893,7 +1124,7 @@ mod storage_tests {
         compare(&grid, synthetic::<1>);
         compare(&grid, synthetic::<2>);
         compare(&grid, synthetic::<4>);
-        let params = grid.pulse.params();
+        let params = grid.pulse().expect("an IC pulse").params();
         compare(&grid, |e, t| {
             Ok([params.bin_probabilities_at(e, t, &grid.time_edges_us)?])
         });
@@ -929,7 +1160,7 @@ mod storage_tests {
     #[test]
     fn projected_derivatives_match_materialized_channels_and_validate_inputs() {
         let grid = grid();
-        let params = grid.pulse.params();
+        let params = grid.pulse().expect("an IC pulse").params();
         let (t0, path) = (2.0, 25.1);
         let input: Vec<_> = (0..grid.flight_times_us.len())
             .map(|i| 1.0 + (i as f64).sin())

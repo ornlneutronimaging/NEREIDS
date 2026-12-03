@@ -15,6 +15,7 @@
 //! - [`reich_moore`] - resolved cross sections: Reich-Moore (LRF=3) and R-Matrix Limited (LRF=7)
 //! - [`resolution`] - instrument resolution broadening
 //! - [`slbw`] - single- and multi-level Breit-Wigner (LRF=1/2)
+//! - [`tabulated_pulse`] - a tabulated detector-time pulse for the flight-time grid
 //! - [`thickness`] - transmission of a sample whose areal density varies
 //! - [`transmission`] - Beer-Lambert transmission forward model
 //!
@@ -40,5 +41,6 @@ pub mod reich_moore;
 pub mod resolution;
 mod rmatrix_limited;
 pub mod slbw;
+pub mod tabulated_pulse;
 pub mod thickness;
 pub mod transmission;

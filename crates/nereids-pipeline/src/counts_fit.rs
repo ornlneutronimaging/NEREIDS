@@ -27,7 +27,7 @@ use nereids_physics::detector_spread::region_shares;
 use nereids_physics::doppler::DopplerParams;
 use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError, Rows};
 use nereids_physics::forward_scatter::{ForwardYield, forward_yield, lowest_exit_ratio};
-use nereids_physics::ikeda_carpenter::{EnergyLaw, IkedaCarpenterParams};
+use nereids_physics::ikeda_carpenter::EnergyLaw;
 use nereids_physics::lattice_doppler::{PhononSpectrum, broaden_in_lattice};
 use nereids_physics::resolution::TOF_FACTOR;
 use nereids_physics::thickness::{interacting_per_depth, uneven_transmission};
@@ -38,8 +38,8 @@ use serde::{Deserialize, Serialize};
 use crate::beam::BeamSpline;
 use crate::error::PipelineError;
 use crate::open_beam::{
-    Acquisition, BOUND, COUNTS_TO_MEASURE_NOISE, Calibration, GridStart, OpenBeamStart,
-    PULSE_NUMBERS, Pulse, Recorded, combined, counted, fit_on_halved_grids, laws,
+    Acquisition, BOUND, COUNTS_TO_MEASURE_NOISE, Calibration, GridStart, Laws, OpenBeamStart,
+    PULSE_NUMBERS, Pulse, Recorded, Response, combined, counted, fit_on_halved_grids, laws,
     open_beam_with_intervals, overdispersion, validate_counts, validate_live, weights_of,
 };
 
@@ -796,6 +796,24 @@ pub fn fit_counts(
     measurement: &Measurement,
     calibration: &Calibration,
 ) -> Result<CountsFit, PipelineError> {
+    fit_counts_with(measurement, calibration, &Response::IkedaCarpenter)
+}
+
+/// [`fit_counts`] through `response`: the Ikeda–Carpenter pulse of
+/// `calibration`, or a tabulated kernel, which fixes the pulse's shape and
+/// fits `t0` and the flight path.  See [`Response`] for the timing convention,
+/// what a tabulated fit fits and its support.
+///
+/// # Errors
+/// As [`fit_counts`], and [`PipelineError::InvalidParameter`] if `response` is
+/// tabulated and the calibration's pulse is not
+/// [`Pulse::placeholder`](crate::open_beam::Pulse::placeholder), the
+/// kernel has no valid span, or a material lists excluded energy ranges.
+pub fn fit_counts_with(
+    measurement: &Measurement,
+    calibration: &Calibration,
+    response: &Response,
+) -> Result<CountsFit, PipelineError> {
     let scatter_fitted = measurement
         .environment_scatter
         .as_ref()
@@ -810,17 +828,19 @@ pub fn fit_counts(
             "no region of the measurement holds a material to fit".into(),
         ));
     }
-    let first = fit_settled(measurement, calibration, MOST_PASSES)?;
+    let first = fit_settled(measurement, calibration, response, MOST_PASSES)?;
     let Some(started_hot) = rejected(measurement, &first)
         .then(|| started_hot(measurement))
         .flatten()
     else {
         return Ok(first);
     };
-    Ok(match fit_settled(&started_hot, calibration, MOST_PASSES) {
-        Ok(second) if better(measurement, &second, &first) => second,
-        _ => first,
-    })
+    Ok(
+        match fit_settled(&started_hot, calibration, response, MOST_PASSES) {
+            Ok(second) if better(measurement, &second, &first) => second,
+            _ => first,
+        },
+    )
 }
 
 /// Whether some region's sample-run overdispersion at `fit` exceeds 1 by more
@@ -894,6 +914,7 @@ fn counts_deviance(measurement: &Measurement, fit: &CountsFit, other: &CountsFit
 fn fit_settled(
     measurement: &Measurement,
     calibration: &Calibration,
+    response: &Response,
     most_passes: usize,
 ) -> Result<CountsFit, PipelineError> {
     let bins = starts_and_widths_us(&measurement.time_edges_us);
@@ -908,6 +929,7 @@ fn fit_settled(
         let (mut fit, _) = fit_counts_answer(
             measurement,
             calibration,
+            response,
             BeamStarts::OpenFitsAt(open, intervals.clone(), offsets.clone()),
             shares.clone(),
         )?;
@@ -1052,7 +1074,20 @@ pub(crate) struct Checked<'a> {
 pub(crate) fn checked<'a>(
     measurement: &'a Measurement,
     calibration: &Calibration,
+    response: &Response,
 ) -> Result<Checked<'a>, PipelineError> {
+    response.check(calibration)?;
+    if response.is_tabulated()
+        && measurement
+            .regions
+            .iter()
+            .filter_map(|region| region.material.as_ref())
+            .any(|material| !material.excluded_ranges.is_empty())
+    {
+        return Err(PipelineError::InvalidParameter(
+            "a tabulated kernel does not bound the arrivals of an excluded energy range".into(),
+        ));
+    }
     let Measurement {
         time_edges_us,
         charge_ratio,
@@ -1362,11 +1397,12 @@ pub(crate) fn checked<'a>(
         })
         .collect();
     let starts: Vec<f64> = offsets.iter().map(|offset| start[0] + offset).collect();
-    let base = FlightTimeGrid::spanning(
+    let base = response.grid(
         time_edges_us,
         span(&starts),
         start[1],
-        &calibration.pulse.at(&start[2..])?,
+        &calibration.pulse,
+        &start[2..],
     )?;
     calibrated_lines(&lines, &calibration.pulse, time_edges_us, &starts, start[1])?;
     let resonances_in_span = in_span(&lines, &base)?;
@@ -1772,6 +1808,7 @@ impl Furnace {
 pub(crate) fn fit_counts_answer(
     measurement: &Measurement,
     calibration: &Calibration,
+    response: &Response,
     beam_starts: BeamStarts<'_>,
     mixing: Option<Arc<Vec<Vec<f64>>>>,
 ) -> Result<(CountsFit, Answer), PipelineError> {
@@ -1794,7 +1831,7 @@ pub(crate) fn fit_counts_answer(
         offsets,
         mut base,
         mut resonances_in_span,
-    } = checked(measurement, calibration)?;
+    } = checked(measurement, calibration, response)?;
     let scattered = Furnace::new(measurement);
     let pulse = &calibration.pulse;
     let start: Vec<f64> = instrument.iter().map(|parameter| parameter.value).collect();
@@ -1818,6 +1855,10 @@ pub(crate) fn fit_counts_answer(
             .iter()
             .zip(offsets)
             .map(|(region, offset)| {
+                if response.is_tabulated() {
+                    // `checked` refused excluded ranges: no bin is left out.
+                    return Vec::new();
+                }
                 let mut numbers = numbers.to_vec();
                 numbers[0] += offset;
                 excluded_bins(
@@ -1921,6 +1962,7 @@ pub(crate) fn fit_counts_answer(
                     time_edges_us,
                     &region.open_counts,
                     calibration,
+                    response,
                     region.first_hit[0].as_ref().map_or(
                         Acquisition::Poisson(region.open_live.as_deref()),
                         Acquisition::FirstHit,
@@ -1945,6 +1987,7 @@ pub(crate) fn fit_counts_answer(
         .collect();
     let mut layout = Layout::new(roles(&sizes, &shape), &pixels, &switches);
     layout.storage_span = calibration.pulse.storage_span();
+    layout.tabulated = response.is_tabulated();
     let layout = Arc::new(layout);
     let mut parameters = ParameterSet::new(
         beams
@@ -2051,9 +2094,9 @@ pub(crate) fn fit_counts_answer(
         Ok((Arc::new(first), halvings))
     };
     let covering = |grid: &FlightTimeGrid, params: &[f64]| -> Result<bool, PipelineError> {
-        let pulse = laws(&params[layout.pulse..], layout.storage_span);
+        let pulse = layout.laws(params);
         let (first, last) = span(&layout.starts(params));
-        let covers = |t0_us: f64| grid.covers(t0_us, params[layout.flight_path], &pulse);
+        let covers = |t0_us: f64| pulse.covers(grid, t0_us, params[layout.flight_path]);
         Ok(covers(first)? && covers(last)?)
     };
     let starting: Vec<f64> = parameters.params.iter().map(|p| p.value).collect();
@@ -2219,11 +2262,12 @@ pub(crate) fn fit_counts_answer(
             .min_by(|a, b| a.0.step_us().total_cmp(&b.0.step_us()))
             .expect("two grids");
         } else {
-            base = FlightTimeGrid::spanning(
+            base = response.grid(
                 time_edges_us,
                 span(&layout.starts(&fit.result.params)),
                 fitted(layout.flight_path),
-                &calibration.pulse.at(&fit.result.params[layout.pulse..])?,
+                &calibration.pulse,
+                &fit.result.params[layout.pulse..],
             )?;
             resonances_in_span = in_span(&lines, &base)?;
             first = first_grid(&base, &resonances_in_span, &fit.result.params)?;
@@ -3161,6 +3205,8 @@ struct Layout {
     flight_path: usize,
     pulse: usize,
     storage_span: Option<(f64, f64)>,
+    /// Whether the pulse is a tabulated kernel, whose shape has no number.
+    tabulated: bool,
 }
 
 struct Place {
@@ -3238,8 +3284,18 @@ impl Layout {
             flight_path: at(Role::FlightPath),
             pulse: at(Role::Pulse(0)),
             storage_span: None,
+            tabulated: false,
             regions: places,
             roles,
+        }
+    }
+
+    /// What the grid's probabilities are evaluated with at `params`.
+    fn laws(&self, params: &[f64]) -> Laws {
+        if self.tabulated {
+            Laws::Tabulated
+        } else {
+            Laws::IkedaCarpenter(laws(&params[self.pulse..], self.storage_span))
         }
     }
 }
@@ -3347,7 +3403,7 @@ struct CrossSections {
 struct Scale {
     t0_us: f64,
     flight_path_m: f64,
-    pulse: IkedaCarpenterParams,
+    pulse: Laws,
     rows: Rows,
 }
 
@@ -3473,7 +3529,7 @@ impl RegionsModel {
                 vec![Scale {
                     t0_us: grid.t0_us(),
                     flight_path_m: grid.flight_path_m(),
-                    pulse: grid.pulse().params().clone(),
+                    pulse: Laws::of(grid),
                     rows: grid.rows().clone(),
                 }],
                 vec![0; layout.regions.len()],
@@ -3557,7 +3613,7 @@ impl RegionsModel {
     fn clocks(&self, params: &[f64]) -> Result<std::cell::Ref<'_, Clocks>, FittingError> {
         let starts = self.layout.starts(params);
         let flight_path_m = params[self.layout.flight_path];
-        let pulse = laws(&params[self.layout.pulse..], self.layout.storage_span);
+        let pulse = self.layout.laws(params);
         let at = |scale: &Scale, t0_us: f64| {
             (scale.t0_us.to_bits(), scale.flight_path_m.to_bits())
                 == (t0_us.to_bits(), flight_path_m.to_bits())
@@ -3577,9 +3633,8 @@ impl RegionsModel {
                     of_region.push(group);
                     continue;
                 }
-                let rows = self
-                    .grid
-                    .rows_at(start, flight_path_m, &pulse)
+                let rows = pulse
+                    .rows(&self.grid, start, flight_path_m)
                     .map_err(|e| FittingError::EvaluationFailed(e.to_string()))?;
                 of_region.push(scales.len());
                 scales.push(Scale {
@@ -4198,7 +4253,7 @@ impl RegionsModel {
                     self.grid.project_pulse_slopes_at(
                         scale.t0_us,
                         flight_path_m,
-                        &scale.pulse,
+                        scale.pulse.ikeda_carpenter()?,
                         inputs,
                     )
                 },
@@ -4210,7 +4265,7 @@ impl RegionsModel {
                     self.grid.project_tail_slopes_at(
                         scale.t0_us,
                         flight_path_m,
-                        &scale.pulse,
+                        scale.pulse.ikeda_carpenter()?,
                         inputs,
                     )
                 },
@@ -4219,8 +4274,9 @@ impl RegionsModel {
             project(
                 arrival,
                 |[inputs]| {
-                    self.grid
-                        .project_arrival_slopes_at(scale.t0_us, flight_path_m, &scale.pulse, inputs)
+                    scale
+                        .pulse
+                        .project_arrival_slopes(&self.grid, scale.t0_us, flight_path_m, inputs)
                         .map(|output| [output])
                 },
                 &mut projected,
@@ -4845,7 +4901,7 @@ mod tests {
             &[4.0, 9.0, 2.0],
             &[[true, true], [false, false], [true, true]],
         );
-        layout.storage_span = Some(grid.pulse().energy_span_ev());
+        layout.storage_span = Some(grid.energy_span_ev());
         let layout = Arc::new(layout);
         let params: Vec<f64> = layout
             .roles
@@ -5107,6 +5163,7 @@ mod tests {
         let (fit, answer) = fit_counts_answer(
             &measurement,
             &calibration,
+            &Response::IkedaCarpenter,
             BeamStarts::OpenFitsAt(open, None, vec![0.0; measurement.regions.len()]),
             None,
         )
@@ -5199,8 +5256,14 @@ mod tests {
             bound: BOUND,
             shared_leverage: Some(vec![leverage]),
         };
-        let (region, _) =
-            fit_counts_answer(&alone, &held, BeamStarts::Given(&starts), None).expect("fit");
+        let (region, _) = fit_counts_answer(
+            &alone,
+            &held,
+            &Response::IkedaCarpenter,
+            BeamStarts::Given(&starts),
+            None,
+        )
+        .expect("fit");
         let [Some(phi), Some(expected)] =
             [&region.regions[0], joined].map(|fit| fit.overdispersion[1])
         else {
@@ -5251,7 +5314,13 @@ mod tests {
             ..measurement
         };
         for (most_passes, settled) in [(1, false), (2, true)] {
-            let fit = fit_settled(&drifting, &calibration, most_passes).expect("fit");
+            let fit = fit_settled(
+                &drifting,
+                &calibration,
+                &Response::IkedaCarpenter,
+                most_passes,
+            )
+            .expect("fit");
             assert_eq!(fit.converged, settled);
             assert_eq!(
                 fit.unconverged.as_deref(),

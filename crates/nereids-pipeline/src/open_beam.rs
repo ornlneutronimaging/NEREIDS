@@ -10,10 +10,12 @@ use nereids_fitting::likelihood::CountObservation;
 use nereids_fitting::lm::{FitModel, FlatMatrix};
 use nereids_fitting::parameters::{FitParameter, ParameterSet};
 use nereids_fitting::poisson::{PoissonConfig, PoissonResult, Prior, Rejected, Stop, fit_counts};
-use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError};
+use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError, Rows};
 use nereids_physics::ikeda_carpenter::{
     DETECTOR_TAIL_DECAY_US, DetectorPulse, DetectorTail, EnergyLaw, IkedaCarpenterParams,
 };
+use nereids_physics::resolution::TabulatedResolution;
+use nereids_physics::tabulated_pulse::TabulatedPulse;
 
 use crate::beam::BeamSpline;
 use crate::counts_fit::{Filter, NEGLIGIBLE_PREDICTION, Value};
@@ -84,6 +86,184 @@ impl Calibration {
     }
 }
 
+/// How a neutron's arrival is spread over detector time.
+///
+/// [`Response::IkedaCarpenter`] is the default: the numbers of
+/// [`Calibration::pulse`] give an Ikeda–Carpenter pulse, and a fit may fit
+/// them.  [`Response::Tabulated`] uses a kernel sampled from a moderator and
+/// instrument simulation, a [`TabulatedResolution`], through the same grid,
+/// likelihood and solver.
+///
+/// # Timing convention
+///
+/// The two responses measure `t0` from different points.  An Ikeda–Carpenter
+/// pulse is **rise-referenced**: a neutron of flight time `u` arrives from
+/// `t0 + u` on, at `t0 + u + delay` with `delay ≥ 0`.  A tabulated kernel is
+/// **mode-referenced**: its offsets are times from the pulse mode, so the mode
+/// of a neutron of flight time `u` arrives at `t0 + u`, and the neutron at
+/// `t0 + u + offset`.  For one pulse the two are related by
+/// `t0_mode = t0_rise + τ_m(E)`, with `τ_m` the delay of the mode after the
+/// rise.  A tabulated kernel does not hold the energy dependence of `τ_m` and
+/// keeps the mode at `t0 + u` at every energy, so with it a fitted `t0` is the
+/// effective clock offset of the kernel's mode.  It does not transfer to an
+/// Ikeda–Carpenter fit of the same counts, and a `t0` calibrated under one
+/// response must not start a fit under the other.  See
+/// [`nereids_physics::tabulated_pulse`].
+///
+/// # What a tabulated fit fits
+///
+/// `t0` and the flight path fit as for the Ikeda–Carpenter pulse, to their
+/// [`Value`]s.  The kernel's shape is fixed: it has no number to fit, and
+/// [`Calibration::pulse`] must be [`Pulse::placeholder`], whose numbers are
+/// known and unused, with the energies the kernel holds over as its
+/// `energy_span_ev`, which must lie within the kernel's reference energies.
+/// A tabulated kernel supports no pulse calibration or prior, no excluded
+/// energy ranges, and no map fit.
+///
+/// # Support
+///
+/// A window that neutrons from outside the energy span can reach is refused,
+/// as for the Ikeda–Carpenter pulse.  The delays bounding a neutron's arrival
+/// are the kernel's first and last offsets at its energy, so the model counts
+/// no neutron outside the table's extent; a table that ends with weight left
+/// truncates the pulse there.
+#[derive(Debug, Clone, Default)]
+pub enum Response {
+    /// The Ikeda–Carpenter pulse of [`Calibration::pulse`].
+    #[default]
+    IkedaCarpenter,
+    /// A tabulated, mode-referenced kernel.
+    Tabulated(Arc<TabulatedResolution>),
+}
+
+impl Response {
+    pub(crate) fn is_tabulated(&self) -> bool {
+        matches!(self, Self::Tabulated(_))
+    }
+
+    /// Refuse a calibration that does not match the response.
+    pub(crate) fn check(&self, calibration: &Calibration) -> Result<(), PipelineError> {
+        let Self::Tabulated(table) = self else {
+            return Ok(());
+        };
+        let pulse = &calibration.pulse;
+        let inert = pulse.numbers().iter().all(|v| matches!(v, Value::Known(_)))
+            && pulse.r_high.is_none()
+            && pulse.detector_tail.is_none()
+            && pulse.line_span_ev.is_none()
+            && pulse.prior.is_none();
+        if !inert {
+            return Err(PipelineError::InvalidParameter(
+                "a tabulated kernel has no pulse number to fit: the calibration's pulse must be                  Pulse::placeholder, with no calibration prior, line span, storage ramp or                  detector tail"
+                    .into(),
+            ));
+        }
+        TabulatedPulse::new(Arc::clone(table), pulse.energy_span_ev)
+            .map(|_| ())
+            .map_err(|e| PipelineError::InvalidParameter(e.to_string()))
+    }
+
+    /// The grid for `time_edges_us` with the timing offsets from `first` to
+    /// `last` and flight path `flight_path_m`, with the Ikeda–Carpenter
+    /// `numbers` of the calibration's pulse or the tabulated kernel.
+    pub(crate) fn grid(
+        &self,
+        time_edges_us: &[f64],
+        (first, last): (f64, f64),
+        flight_path_m: f64,
+        pulse: &Pulse,
+        numbers: &[f64],
+    ) -> Result<FlightTimeGrid, PipelineError> {
+        match self {
+            Self::IkedaCarpenter => Ok(FlightTimeGrid::spanning(
+                time_edges_us,
+                (first, last),
+                flight_path_m,
+                &pulse.at(numbers)?,
+            )?),
+            Self::Tabulated(table) => {
+                let tabulated = TabulatedPulse::new(Arc::clone(table), pulse.energy_span_ev)
+                    .map_err(|e| PipelineError::InvalidParameter(e.to_string()))?;
+                Ok(FlightTimeGrid::spanning_tabulated(
+                    time_edges_us,
+                    (first, last),
+                    flight_path_m,
+                    &tabulated,
+                )?)
+            }
+        }
+    }
+}
+
+/// What a model evaluates a grid's probabilities with: the Ikeda–Carpenter
+/// laws at the fit's pulse numbers, or the fixed tabulated kernel.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Laws {
+    IkedaCarpenter(IkedaCarpenterParams),
+    Tabulated,
+}
+
+impl Laws {
+    /// The laws the grid holds.
+    pub(crate) fn of(grid: &FlightTimeGrid) -> Self {
+        grid.pulse().map_or(Self::Tabulated, |pulse| {
+            Self::IkedaCarpenter(pulse.params().clone())
+        })
+    }
+
+    pub(crate) fn rows(
+        &self,
+        grid: &FlightTimeGrid,
+        t0_us: f64,
+        flight_path_m: f64,
+    ) -> Result<Rows, FlightTimeGridError> {
+        match self {
+            Self::IkedaCarpenter(params) => grid.rows_at(t0_us, flight_path_m, params),
+            Self::Tabulated => grid.rows_tabulated_at(t0_us, flight_path_m),
+        }
+    }
+
+    pub(crate) fn covers(
+        &self,
+        grid: &FlightTimeGrid,
+        t0_us: f64,
+        flight_path_m: f64,
+    ) -> Result<bool, FlightTimeGridError> {
+        match self {
+            Self::IkedaCarpenter(params) => grid.covers(t0_us, flight_path_m, params),
+            Self::Tabulated => grid.covers_tabulated(t0_us, flight_path_m),
+        }
+    }
+
+    pub(crate) fn project_arrival_slopes(
+        &self,
+        grid: &FlightTimeGrid,
+        t0_us: f64,
+        flight_path_m: f64,
+        inputs: &[&[f64]],
+    ) -> Result<Vec<Vec<f64>>, FlightTimeGridError> {
+        match self {
+            Self::IkedaCarpenter(params) => {
+                grid.project_arrival_slopes_at(t0_us, flight_path_m, params, inputs)
+            }
+            Self::Tabulated => {
+                grid.project_tabulated_arrival_slopes_at(t0_us, flight_path_m, inputs)
+            }
+        }
+    }
+
+    /// The Ikeda–Carpenter laws, for the derivatives with respect to their
+    /// numbers, which a tabulated kernel does not have.
+    pub(crate) fn ikeda_carpenter(&self) -> Result<&IkedaCarpenterParams, FlightTimeGridError> {
+        match self {
+            Self::IkedaCarpenter(params) => Ok(params),
+            Self::Tabulated => Err(FlightTimeGridError::WrongPulse {
+                expected: "an Ikeda–Carpenter pulse",
+            }),
+        }
+    }
+}
+
 /// The Ikeda–Carpenter pulse with `α = α₀·E^p_α + α₁` and `β = β₀·E^p_β + β₁`
 /// in 1/µs, `E` in eV, a storage fraction `R` over `energy_span_ev`, or linear in
 /// `√E` from `R` at its low end to `R_high` at its high end, the proton
@@ -135,6 +315,27 @@ pub struct Pulse {
 }
 
 impl Pulse {
+    /// The pulse a [`Response::Tabulated`] calibration carries: every number
+    /// known and unused, `energy_span_ev` the energies the kernel holds
+    /// over.  Its Ikeda–Carpenter numbers are 0, which that pulse refuses, so
+    /// a path that wrongly evaluated them would fail rather than fit.
+    #[must_use]
+    pub fn placeholder(energy_span_ev: (f64, f64)) -> Self {
+        Self {
+            alpha: [Value::Known(0.0); 2],
+            beta: [Value::Known(0.0); 2],
+            exponents: [Value::Known(0.5); 2],
+            r: Value::Known(0.0),
+            fwhm_squared_us2: Value::Known(0.0),
+            r_high: None,
+            detector_tail: None,
+            energy_span_ev,
+            n_tau: 8,
+            line_span_ev: None,
+            prior: None,
+        }
+    }
+
     /// `[α₀, α₁, β₀, β₁, R, h², R_high, f, τ_D, p_α, p_β]`, in the order of the
     /// fit's pulse numbers; `R_high` known 0 and unused without one, and `f`
     /// known 0 without a detector tail.
@@ -300,10 +501,35 @@ pub fn fit_open_beam(
     open_live: Option<&[f64]>,
     known: Option<&[f64]>,
 ) -> Result<OpenBeamFit, PipelineError> {
+    fit_open_beam_with(
+        time_edges_us,
+        open_counts,
+        calibration,
+        &Response::IkedaCarpenter,
+        open_live,
+        known,
+    )
+}
+
+/// [`fit_open_beam`] through `response`.  A tabulated kernel needs
+/// [`Calibration::pulse`] to be [`Pulse::placeholder`].
+///
+/// # Errors
+/// As [`fit_open_beam`], and [`PipelineError::InvalidParameter`] for a
+/// calibration a tabulated response does not accept.
+pub fn fit_open_beam_with(
+    time_edges_us: &[f64],
+    open_counts: &[f64],
+    calibration: &Calibration,
+    response: &Response,
+    open_live: Option<&[f64]>,
+    known: Option<&[f64]>,
+) -> Result<OpenBeamFit, PipelineError> {
     open_beam_with_intervals(
         time_edges_us,
         open_counts,
         calibration,
+        response,
         Acquisition::Poisson(open_live),
         known,
         None,
@@ -324,10 +550,12 @@ pub(crate) enum Acquisition<'a> {
 
 /// The open-beam fit with `intervals` chosen, or by the ladder for `None`,
 /// through `filter` at its areal density, or through none.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn open_beam_with_intervals(
     time_edges_us: &[f64],
     open_counts: &[f64],
     calibration: &Calibration,
+    response: &Response,
     acquisition: Acquisition<'_>,
     known: Option<&[f64]>,
     intervals: Option<usize>,
@@ -342,12 +570,14 @@ pub(crate) fn open_beam_with_intervals(
         .iter()
         .map(|parameter| parameter.value)
         .collect();
+    response.check(calibration)?;
     let t0_us = start[0];
-    let grid = Arc::new(FlightTimeGrid::new(
+    let grid = Arc::new(response.grid(
         time_edges_us,
-        t0_us,
+        (t0_us, t0_us),
         start[1],
-        &calibration.pulse.at(&start[2..])?,
+        &calibration.pulse,
+        &start[2..],
     )?);
     validate_counts("open-beam", open_counts, time_edges_us.len() - 1)?;
     let live = validate_live("open-beam", open_live, time_edges_us.len() - 1)?;
@@ -1196,6 +1426,7 @@ pub(crate) mod tests {
             &edges,
             &counts,
             &calibration,
+            &Response::IkedaCarpenter,
             Acquisition::FirstHit(&acquisition),
             None,
             None,

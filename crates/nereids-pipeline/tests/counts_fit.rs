@@ -18,16 +18,16 @@ use nereids_physics::ikeda_carpenter::{
     EnergyLaw, IkedaCarpenter, IkedaCarpenterParams, SynthesisGrid, ic_pulse,
 };
 use nereids_physics::lattice_doppler::{PhononSpectrum, broaden_in_lattice};
-use nereids_physics::resolution::{ResolutionFunction, TOF_FACTOR};
+use nereids_physics::resolution::{ResolutionFunction, TOF_FACTOR, TabulatedResolution};
 use nereids_physics::transmission::broadened_cross_sections;
 use nereids_pipeline::counts_fit::{
     CountsFit, EnvironmentScatter, ExcludedRange, Filter, Material, Measurement,
     NEGLIGIBLE_PREDICTION, NO_TIME_BACKGROUND, Region, RegionFit, RoomBackground, ScatterSource,
-    Spread, Value, fit_counts,
+    Spread, Value, fit_counts, fit_counts_with,
 };
 use nereids_pipeline::counts_map::{CountsMap, MapMeasurement, Patch, fit_map, region_live};
 use nereids_pipeline::error::PipelineError;
-use nereids_pipeline::open_beam::{BOUND, Calibration, Pulse, fit_open_beam};
+use nereids_pipeline::open_beam::{BOUND, Calibration, Pulse, Response, fit_open_beam};
 use nereids_pipeline::pulse_calibration::{Provenance, PulseCalibration};
 use nereids_pipeline::reference::Instrument;
 use rand::SeedableRng;
@@ -144,11 +144,27 @@ fn run_through(
     beam: &dyn Fn(f64) -> f64,
     transmission: &dyn Fn(&[f64]) -> Vec<f64>,
 ) -> Vec<f64> {
+    run_through_resolution(
+        setup,
+        ResolutionFunction::IkedaCarpenter(Arc::clone(&setup.pulse)),
+        scale,
+        beam,
+        transmission,
+    )
+}
+
+fn run_through_resolution(
+    setup: &Setup,
+    resolution: ResolutionFunction,
+    scale: f64,
+    beam: &dyn Fn(f64) -> f64,
+    transmission: &dyn Fn(&[f64]) -> Vec<f64>,
+) -> Vec<f64> {
     let instrument = Instrument {
         time_edges_us: setup.edges.clone(),
         flight_path_m: setup.flight_path_m,
         t0_us: setup.t0_us,
-        resolution: ResolutionFunction::IkedaCarpenter(Arc::clone(&setup.pulse)),
+        resolution,
     };
     let clock = TOF_FACTOR * setup.flight_path_m;
     let per_ev = |e: f64| {
@@ -2708,6 +2724,175 @@ fn a_crystal_s_temperature_is_read_through_its_lattice() {
         "{}",
         free.temperature()
     );
+}
+
+/// The `IC(τ)` pulse of `setup` at `energy_ev`, 0.80 of it plus 0.20 delayed
+/// by 2 µs, as offsets from its mode: the two-component response the audit's
+/// M1 case uses, which no Ikeda–Carpenter pulse holds.
+fn two_component_table(setup: &Setup) -> Arc<TabulatedResolution> {
+    let params = setup.pulse.params();
+    let energies = [1.0, 3.0, 10.0, 30.0, 100.0, 200.0];
+    let kernels = energies
+        .iter()
+        .map(|&e| {
+            let (alpha, beta, r) = (params.alpha.eval(e), params.beta.eval(e), params.r.eval(e));
+            let step = 0.02;
+            let density = |tau: f64| {
+                0.8 * ic_pulse(alpha, beta, r, tau) + 0.2 * ic_pulse(alpha, beta, r, tau - 2.0)
+            };
+            let taus: Vec<f64> = (0..=3500).map(|i| step * f64::from(i)).collect();
+            let weights: Vec<f64> = taus.iter().map(|&t| density(t)).collect();
+            let mode = taus[weights
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .expect("a mode")
+                .0];
+            (taus.iter().map(|t| t - mode).collect(), weights)
+        })
+        .collect();
+    Arc::new(
+        TabulatedResolution::from_kernels(energies.to_vec(), kernels, setup.flight_path_m)
+            .expect("kernels"),
+    )
+}
+
+/// The default Ikeda–Carpenter path on the crystal fixture above.  The numbers
+/// were read from the code before the tabulated response was added (commit
+/// 730437a, bitwise equal then) and must not move: an Ikeda–Carpenter fit gives
+/// the same result through `fit_counts` as it did.
+#[test]
+fn the_default_ic_path_reads_the_crystal_as_it_did_before_the_tabulated_response() {
+    let setup = standard();
+    let (isotope, density) = (hafnium_like(20.0), 5.0e-3);
+    let spectrum = PhononSpectrum::debye(240.0, 400).expect("Debye");
+    let open = run(&setup, 1.0, &beam(1.0e5), &[], TEMPERATURE_K);
+    let transmitted = run_through(&setup, CHARGE_RATIO, &beam(1.0e5), &|energies: &[f64]| {
+        let sigma =
+            broaden_in_lattice(energies, &isotope, TEMPERATURE_K, &spectrum, Channel::Total)
+                .expect("broadened");
+        sigma.values.iter().map(|s| (-density * s).exp()).collect()
+    });
+    let mut m = measurement(
+        &setup,
+        (rounded(&open), rounded(&transmitted)),
+        &[(isotope, density)],
+    );
+    m.material_mut().temperature_k = Value::Fitted(330.0);
+    m.material_mut().lattice = Some(spectrum);
+    let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
+    let close = |x: f64, before: f64| (x - before).abs() <= 1e-9 * before.abs();
+    assert!(
+        close(fit.temperature(), 299.97221837344813),
+        "{:?}",
+        fit.temperature()
+    );
+    assert!(close(fit.regions[0].densities[0], 0.005000070507938572));
+    assert!(
+        close(fit.deviance, 0.00011935496749704507),
+        "{:?}",
+        fit.deviance
+    );
+    assert!(close(fit.step_us, 0.11400457174954638));
+    assert_eq!((fit.points, fit.halvings), (1573, 2));
+}
+
+/// Counts from a kernel no Ikeda–Carpenter pulse holds: 0.80 of the
+/// calibrated pulse and 0.20 of it 2 µs late, the audit's M1 case, through a
+/// Debye lattice at 300 K.  The counts are made by the independent
+/// energy-domain simulator, which places the kernel's mode at `t0` plus the
+/// flight time; the fit reads them through the tabulated response, which has
+/// to agree with that convention to recover `t0`.
+#[test]
+fn a_tabulated_kernel_recovers_the_temperature_an_ic_pulse_reads_cold() {
+    let setup = standard();
+    let table = two_component_table(&setup);
+    let lines = synthetic_isotope_multi(
+        73,
+        181,
+        &[
+            (16.0, 0.003, 0.06),
+            (20.0, 0.01, 0.06),
+            (25.0, 0.0002, 0.06),
+        ],
+    );
+    let density = 5.0e-3;
+    let spectrum = PhononSpectrum::debye(240.0, 400).expect("Debye");
+    let resolution = || ResolutionFunction::Tabulated(Arc::clone(&table));
+    let level = beam(1.0e7);
+    let open = run_through_resolution(&setup, resolution(), 1.0, &level, &|e: &[f64]| {
+        vec![1.0; e.len()]
+    });
+    let transmitted = run_through_resolution(
+        &setup,
+        resolution(),
+        CHARGE_RATIO,
+        &level,
+        &|energies: &[f64]| {
+            let sigma =
+                broaden_in_lattice(energies, &lines, TEMPERATURE_K, &spectrum, Channel::Total)
+                    .expect("broadened");
+            sigma.values.iter().map(|s| (-density * s).exp()).collect()
+        },
+    );
+    let mut m = measurement(
+        &setup,
+        (rounded(&open), rounded(&transmitted)),
+        &[(lines.clone(), density)],
+    );
+    m.material_mut().temperature_k = Value::Fitted(330.0);
+    m.material_mut().lattice = Some(spectrum);
+    let start = |mut c: Calibration| {
+        c.t0_us = Value::Fitted(setup.t0_us + 0.05);
+        c.flight_path_m = Value::Fitted(setup.flight_path_m + 0.002);
+        c
+    };
+
+    // The same kernel: t0, the flight path, the density and T are fitted.
+    let tabulated = Calibration {
+        t0_us: Value::Known(0.0),
+        flight_path_m: Value::Known(0.0),
+        pulse: Pulse::placeholder((1.0, 200.0)),
+    };
+    let fit = fit_counts_with(
+        &m,
+        &start(tabulated),
+        &Response::Tabulated(Arc::clone(&table)),
+    )
+    .expect("fit");
+    assert!(fit.converged, "{:?}", fit.unconverged);
+    let sd = error_bar(&fit, 1);
+    assert!(
+        (fit.temperature() - TEMPERATURE_K).abs() <= sd,
+        "T {} ± {sd}",
+        fit.temperature()
+    );
+    assert!((fit.t0_us - setup.t0_us).abs() <= 1e-3, "t0 {}", fit.t0_us);
+    assert!((fit.flight_path_m - setup.flight_path_m).abs() <= 1e-4);
+    assert!(fit.deviance < 1e-4, "deviance {}", fit.deviance);
+
+    // The Ikeda–Carpenter pulse, its numbers fitted from the true main
+    // component's: the delayed copy goes into the pulse, t0 and the path, and
+    // the temperature reads cold.
+    let mut free = calibration(&setup);
+    free.pulse.alpha = [Value::Fitted(0.35), Value::Fitted(0.05)];
+    free.pulse.beta = [Value::Known(0.0), Value::Fitted(0.25)];
+    free.pulse.r = Value::Fitted(0.15);
+    free.pulse.fwhm_squared_us2 = Value::Known(0.0);
+    let ic = fit_counts(&m, &start(free)).expect("fit");
+    assert!(ic.converged, "{:?}", ic.unconverged);
+    let ic_sd = error_bar(&ic, 1);
+    assert!(
+        TEMPERATURE_K - ic.temperature() > 2.0 * ic_sd,
+        "T {} ± {ic_sd}",
+        ic.temperature()
+    );
+    assert!(ic.deviance > 1.0e4 * fit.deviance, "{}", ic.deviance);
+
+    // The Ikeda–Carpenter pulse the main component calls for, as a calibration
+    // blind to the delayed copy would hold it: far colder.
+    let main = fit_counts(&m, &start(calibration(&setup))).expect("fit");
+    assert!(main.temperature() < 250.0, "T {}", main.temperature());
 }
 
 #[test]
