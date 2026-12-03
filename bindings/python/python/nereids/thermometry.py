@@ -1470,9 +1470,9 @@ def read_temperature(
 ) -> Reading:
     """Read the foil's temperature from a raw sample pair with the calibrated instrument.
 
-    The sd adds the fit's, the evaluation's File 32 resonance covariance where
-    `nuclear_data_included` says so (`nuclear_data_note` names what is left out),
-    and under the zero-gap rule the calibrated flight path's. Model errors are not in it.
+    The sd adds the fit's, the File 32 resonance covariance where `nuclear_data_included`
+    says so (`nuclear_data_note` names what is left out), the calibration's instrument
+    covariance, and under the zero-gap rule the flight path's. Model errors are not in it.
 
     Parameters
     ----------

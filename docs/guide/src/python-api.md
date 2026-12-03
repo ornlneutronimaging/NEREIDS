@@ -705,9 +705,11 @@ reading.temperature_k, reading.sigma_k
   is missing or unusable and why; `sigma_nuclear_k` is then None or partial.
   Under the zero-gap rule the run is read again with the trial calibration at the
   nearest other flight path (`nearby`); the size of the slope between the two
-  readings times the flight path's sd is `sigma_flight_path_k`. `sigma_k` adds
-  the fit's sd, the File 32 term and `sigma_flight_path_k` in quadrature. Model
-  errors are not in it. A fit that converges without an sd for the temperature
+  readings times the flight path's sd is `sigma_flight_path_k`.
+  `sigma_instrument_k` carries the calibration fit's instrument covariance into
+  the reading, None when the calibration holds none. `sigma_k` adds the fit's
+  sd, the File 32 term, `sigma_flight_path_k` and `sigma_instrument_k` in
+  quadrature. Model errors are not in it. A fit that converges without an sd for the temperature
   is refused.
 - Defaults, listed in `FoilCalibration.defaults`: JENDL-5; isotopes of natural
   abundance 0.1 % or more; each areal density from `foil_areal_density` under a
