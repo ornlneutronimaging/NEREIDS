@@ -84,6 +84,32 @@ run only on release tags or manual dispatch. No GitHub test runs are scheduled.
 pixi run doc-guide
 ```
 
+## Real-data thermometry acceptance
+
+The Ta foil data from VENUS IPTS-37432 define a temperature acceptance target.
+The foil thickness is 0.127 mm. Calibrate with raw sample run 19383 and
+open-beam run 19385 at 301.79 K. Then fit each heated pair below through the
+counts API, using its detector time-bin edges and the reference calibration.
+
+Each fit must converge and return a finite temperature and a finite, positive
+temperature uncertainty. For every pair, require
+`abs(fitted_temperature_k - frame_mean_k) <= 10.0 K`.
+
+| Setpoint (°C) | Sample run | Open-beam run | Frame mean (K) |
+|---|---:|---:|---:|
+| 100 | 19387 | 19388 | 389.85 |
+| 200 | 19389 | 19390 | 502.06 |
+| 300 | 19391 | 19392 | 606.26 |
+| 400 | 19393 | 19394 | 708.30 |
+| 600 | 19395 | 19396 | 901.67 |
+| 800 | 19397 | 19398 | 1093.0 |
+
+The 800 °C frame mean excludes the floating left thermocouple.
+This target has not been validated here. It requires the private raw runs
+under `/SNS/VENUS/IPTS-37432` and a verified adapter to `counts_fit::fit_counts`.
+The current automated suite does not demonstrate this real-data accuracy;
+convergence alone does not satisfy the 10 K requirement.
+
 ## Documentation and Release Checklist
 
 Before a release or a documentation-focused PR, verify:
