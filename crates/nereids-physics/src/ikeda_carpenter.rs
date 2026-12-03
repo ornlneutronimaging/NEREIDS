@@ -656,10 +656,15 @@ impl Recorded {
             return [0.0; 2];
         };
         let late = self.late(rate, tau);
-        [
-            late[0] - ic_cdf(self.alpha, self.beta, self.r, tau),
-            -f * rate * rate * late[4],
-        ]
+        let plain = ic_cdf(self.alpha, self.beta, self.r, tau);
+        // Past the median both cumulative probabilities are near 1; their survivals are not.
+        let by_fraction = if plain > 0.5 {
+            ic_survival(self.alpha, self.beta, self.r, tau)
+                - delayed_survival(self.alpha, self.beta, self.r, rate, tau)
+        } else {
+            late[0] - plain
+        };
+        [by_fraction, -f * rate * rate * late[4]]
     }
 
     fn late(&self, rate: f64, tau: f64) -> [f64; 7] {
@@ -745,22 +750,18 @@ fn delayed_apart(alpha: f64, beta: f64, r: f64, rate: f64, tau: f64) -> [f64; 7]
     let alpha = alpha.max(MIN_RATE);
     let at = alpha * tau;
     let (whole, prompt) = (gamma3_cdf(at), 0.5 * alpha * at * at * decay(-at));
+    // The first entry leaves out the Gamma(3, α) cumulative probability, so the
+    // difference of the two rates keeps its relative precision where both are near 1.
     let storage = |x: f64| {
         let [by_alpha, by_rate, lost] = ic_cdf_slopes(alpha, x, 1.0, tau);
         let density = -x * lost;
-        [
-            whole + lost,
-            by_alpha,
-            by_rate,
-            density,
-            x * (prompt - density),
-        ]
+        [lost, by_alpha, by_rate, density, x * (prompt - density)]
     };
     let (at_beta, at_rate) = (storage(beta), storage(rate));
     let gap = rate - beta;
     let apart: [f64; 5] = std::array::from_fn(|n| (at_beta[n] - at_rate[n]) / gap);
     [
-        at_rate[0] + r * rate * apart[0],
+        whole + at_rate[0] + r * rate * apart[0],
         at_rate[1] + r * rate * apart[1],
         r * rate * (at_beta[2] + apart[0]) / gap,
         rate * apart[0],
@@ -2025,6 +2026,78 @@ mod tests {
             }
         }
         total
+    }
+
+    #[test]
+    fn tail_bin_slopes_match_differences_of_the_bin_probabilities() {
+        // α 2, β 1 and a detector tail of 0.1 at 2 µs: at 100 µs both cumulative
+        // probabilities round to 1, yet the bin still moves with every number.
+        let params =
+            |alpha: f64, beta: f64, r: f64, f: f64, decay: f64, h: f64| IkedaCarpenterParams {
+                alpha: EnergyLaw::Const(alpha),
+                beta: EnergyLaw::Const(beta),
+                r: EnergyLaw::Const(r),
+                burst_sigma_us: None,
+                channel_fwhm_us: (h > 0.0).then_some(h),
+                detector_tail: Some(DetectorTail {
+                    fraction: f,
+                    decay_us: decay,
+                }),
+            };
+        let (alpha, beta, r, f, decay) = (2.0, 1.0, 0.2, 0.1, 2.0);
+        for h in [0.0, 0.5] {
+            for edges in [[100.0, 101.0], [1.0, 2.0]] {
+                let bin =
+                    |p: IkedaCarpenterParams| p.bin_probabilities_at(10.0, 0.0, &edges).unwrap()[0];
+                let difference =
+                    |up: IkedaCarpenterParams, down: IkedaCarpenterParams, step: f64| {
+                        (bin(up) - bin(down)) / (2.0 * step)
+                    };
+                let at = params(alpha, beta, r, f, decay, h);
+                let [by_alpha, by_beta, by_r, _] =
+                    at.bin_pulse_slopes_at(10.0, 0.0, &edges).unwrap();
+                let [by_f, by_decay] = at.bin_tail_slopes_at(10.0, 0.0, &edges).unwrap();
+                let d = 1e-5;
+                let expected = [
+                    difference(
+                        params(alpha + d, beta, r, f, decay, h),
+                        params(alpha - d, beta, r, f, decay, h),
+                        d,
+                    ),
+                    difference(
+                        params(alpha, beta + d, r, f, decay, h),
+                        params(alpha, beta - d, r, f, decay, h),
+                        d,
+                    ),
+                    difference(
+                        params(alpha, beta, r + d, f, decay, h),
+                        params(alpha, beta, r - d, f, decay, h),
+                        d,
+                    ),
+                    difference(
+                        params(alpha, beta, r, f + d, decay, h),
+                        params(alpha, beta, r, f - d, decay, h),
+                        d,
+                    ),
+                    difference(
+                        params(alpha, beta, r, f, decay + d, h),
+                        params(alpha, beta, r, f, decay - d, h),
+                        d,
+                    ),
+                ];
+                let slopes = [by_alpha[0], by_beta[0], by_r[0], by_f[0], by_decay[0]];
+                for (name, (slope, want)) in ["α", "β", "R", "f", "τ_D"]
+                    .iter()
+                    .zip(slopes.iter().zip(expected))
+                {
+                    let error = (slope - want).abs() / want.abs();
+                    assert!(
+                        error < 1e-5,
+                        "h {h}, bin {edges:?}, ∂/∂{name}: {slope:e} against {want:e}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

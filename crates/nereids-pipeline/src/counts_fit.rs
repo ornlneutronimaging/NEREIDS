@@ -840,12 +840,18 @@ pub fn fit_counts(
     else {
         return Ok(with_fitted_beams(first));
     };
-    Ok(with_fitted_beams(
-        match fit_settled(&started_hot, calibration, MOST_PASSES) {
-            Ok(second) if better(measurement, &second, &first) => second,
-            _ => first,
-        },
-    ))
+    let second = fit_settled(&started_hot, calibration, MOST_PASSES).ok();
+    Ok(chosen(measurement, first, second))
+}
+
+/// `second` when it beats `first`, else `first`, each compared as
+/// [`with_fitted_beams`] reports it.
+fn chosen(measurement: &Measurement, first: CountsFit, second: Option<CountsFit>) -> CountsFit {
+    let first = with_fitted_beams(first);
+    match second.map(with_fitted_beams) {
+        Some(second) if better(measurement, &second, &first) => second,
+        _ => first,
+    }
 }
 
 /// `fit`, reported unconverged when it converged with a region's beam the
@@ -4784,6 +4790,105 @@ mod tests {
     use super::*;
     use crate::open_beam::Pulse;
     use crate::open_beam::tests::{ALPHA, BETA, EDGES_US, FLIGHT_PATH_M, R, T0_US, grid};
+
+    #[test]
+    fn a_restart_is_compared_with_the_first_fit_as_it_is_reported() {
+        use crate::open_beam::LadderEnd;
+        let counts = vec![100.0, 120.0, 90.0];
+        let fit = |arrivals: Vec<f64>, ladder_end: LadderEnd| {
+            let observed: Vec<CountObservation> = counts
+                .iter()
+                .map(|&n| CountObservation::poisson(n).expect("count"))
+                .collect();
+            CountsFit {
+                regions: vec![RegionFit {
+                    likelihood_weights: [1.0, 1.0],
+                    arrivals: [arrivals.clone(), arrivals.clone()],
+                    observations: [observed.clone(), observed],
+                    densities: vec![],
+                    temperature_k: None,
+                    thickness_variance: None,
+                    background: [0.0; 5],
+                    gamma_transmission: 1.0,
+                    capture_gammas: 0.0,
+                    in_scatter: 0.0,
+                    timing_offset_us: 0.0,
+                    beam: BeamSpline::constant(280.0, 470.0, 1.0),
+                    beam_at_limit: true,
+                    beam_ladder_end: ladder_end,
+                    predicted: [arrivals.clone(), arrivals],
+                    overdispersion: [None, None],
+                    excluded_bins: vec![],
+                }],
+                normalization: 1.0,
+                t0_us: 0.0,
+                flight_path_m: 25.0,
+                alpha: [1.0, 0.0],
+                beta: [0.05, 0.0],
+                exponents: [0.5, 0.5],
+                r: 0.2,
+                fwhm_squared_us2: 0.5,
+                r_high: None,
+                detector_tail: None,
+                time_background: [0.0; 4],
+                room_background: 0.0,
+                spread_share: 0.0,
+                scatter_fraction: 0.0,
+                filter_density: 0.0,
+                covariance: Some(FlatMatrix {
+                    data: vec![1.0],
+                    nrows: 1,
+                    ncols: 1,
+                }),
+                unbounded: None,
+                on_bound: vec![false],
+                deviance: 0.0,
+                converged: true,
+                unconverged: None,
+                measured_pulls: None,
+                pulse_consistency: None,
+                step_us: 0.16,
+                points: 10,
+                halvings: 0,
+            }
+        };
+        // The first fit matches the counts exactly but keeps a beam whose richer
+        // successor did not fit; the restart's beam was refused only by admission.
+        let first = fit(counts.clone(), LadderEnd::PointCap { intervals: 8 });
+        let second = fit(
+            counts.iter().map(|n| 1.01 * n).collect(),
+            LadderEnd::Admission,
+        );
+        let region = Region {
+            open_counts: counts.clone(),
+            sample_counts: counts.clone(),
+            first_hit: [None, None],
+            open_live: None,
+            sample_live: None,
+            background: [Value::Known(0.0); 5],
+            pixels: 1.0,
+            gamma_transmission: Value::Known(1.0),
+            capture_gammas: Value::Known(0.0),
+            in_scatter: Value::Known(0.0),
+            timing_offset_us: Value::Known(0.0),
+            material: None,
+        };
+        let measurement = Measurement {
+            time_edges_us: vec![300.0, 300.16, 300.32, 300.48],
+            charge_ratio: 1.0,
+            normalization: Value::Known(1.0),
+            time_background: NO_TIME_BACKGROUND,
+            room_background: None,
+            spread: None,
+            environment_scatter: None,
+            filter: None,
+            regions: vec![region],
+        };
+        let kept = chosen(&measurement, first, Some(second));
+        assert!(kept.converged, "{:?}", kept.unconverged);
+        assert!(kept.covariance.is_some());
+        assert_eq!(kept.regions[0].beam_ladder_end, LadderEnd::Admission);
+    }
 
     #[test]
     fn loose_last_coefficients_leave_the_beam_before_the_knots_alone() {
