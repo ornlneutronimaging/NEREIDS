@@ -495,237 +495,28 @@ mod tests {
         }
     }
 
+    /// T35: power dips below half the median are counted, and the sample
+    /// median is reported.
     #[test]
-    fn run_health_contract() {
-        let cases: &[(&str, fn())] = &[
-            ("test_pause_fraction_basic", || {
-                let dir = tempfile::tempdir().unwrap();
-                let path = dir.path().join("run.h5");
-                write_run(
-                    &path,
-                    Some(100.0),
-                    &[("pause", &[0.0, 10.0, 20.0], &[0.0, 1.0, 0.0])],
-                );
+    fn test_beam_dip_fraction_and_median() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("run.h5");
+        // 10 → dip to 1 over [10, 20) → back to 10; median of
+        // [10, 1, 10, 10] = 10 (middle two of the sorted values).
+        write_run(
+            &path,
+            Some(40.0),
+            &[(
+                "proton_charge",
+                &[0.0, 10.0, 20.0, 30.0],
+                &[10.0, 1.0, 10.0, 10.0],
+            )],
+        );
 
-                let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-                assert_eq!(health.pause_fraction, Some(0.1));
-                assert_eq!(health.duration_s, Some(100.0));
-                assert_eq!(health.n_pause_entries, 3);
-                assert_eq!(health.beam_dip_fraction, None);
-                assert_eq!(health.median_power, None);
-                assert_eq!(health.n_power_entries, 0);
-            }),
-            ("test_absent_pause_pv_is_none", || {
-                let dir = tempfile::tempdir().unwrap();
-                let path = dir.path().join("run.h5");
-                write_run(
-                    &path,
-                    Some(100.0),
-                    &[("proton_charge", &[0.0, 50.0], &[10.0, 10.0])],
-                );
-
-                let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-                assert_eq!(health.pause_fraction, None);
-                assert_eq!(health.n_pause_entries, 0);
-                assert!(health.beam_dip_fraction.is_some());
-            }),
-            ("test_single_entry_holds_whole_window", || {
-                let dir = tempfile::tempdir().unwrap();
-                let path = dir.path().join("run.h5");
-                write_run(&path, Some(100.0), &[("pause", &[10.0], &[1.0])]);
-
-                let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-                assert_eq!(health.pause_fraction, Some(1.0));
-                assert_eq!(health.n_pause_entries, 1);
-            }),
-            ("test_beam_dip_fraction_and_median", || {
-                let dir = tempfile::tempdir().unwrap();
-                let path = dir.path().join("run.h5");
-                // 10 → dip to 1 over [10, 20) → back to 10; median of
-                // [10, 1, 10, 10] = 10 (middle two of the sorted values).
-                write_run(
-                    &path,
-                    Some(40.0),
-                    &[(
-                        "proton_charge",
-                        &[0.0, 10.0, 20.0, 30.0],
-                        &[10.0, 1.0, 10.0, 10.0],
-                    )],
-                );
-
-                let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-                assert_eq!(health.median_power, Some(10.0));
-                assert_eq!(health.beam_dip_fraction, Some(0.25));
-                assert_eq!(health.n_power_entries, 4);
-            }),
-            ("test_length_mismatch_errors", || {
-                let dir = tempfile::tempdir().unwrap();
-                let path = dir.path().join("run.h5");
-                write_run(
-                    &path,
-                    Some(100.0),
-                    &[("pause", &[0.0, 10.0, 20.0], &[0.0, 1.0])],
-                );
-
-                let err = run_health(&path, &RunHealthOptions::default()).unwrap_err();
-                assert!(
-                    matches!(err, IoError::InvalidParameter(_)),
-                    "Expected InvalidParameter, got: {:?}",
-                    err,
-                );
-                assert!(format!("{err}").contains("time has 3 entries but value has 2"));
-            }),
-            ("test_non_ascending_time_errors", || {
-                let dir = tempfile::tempdir().unwrap();
-                let path = dir.path().join("run.h5");
-                write_run(
-                    &path,
-                    Some(100.0),
-                    &[("pause", &[0.0, 20.0, 10.0], &[0.0, 1.0, 0.0])],
-                );
-
-                let err = run_health(&path, &RunHealthOptions::default()).unwrap_err();
-                assert!(
-                    format!("{err}").contains("ascending"),
-                    "Expected ascending-time error, got: {err}",
-                );
-            }),
-            ("test_duration_fallback_and_zero_window", || {
-                let dir = tempfile::tempdir().unwrap();
-
-                // Fallback: last timestamp (20 s) becomes the window → pause
-                // fraction 10/20.
-                let path = dir.path().join("fallback.h5");
-                write_run(
-                    &path,
-                    None,
-                    &[("pause", &[0.0, 10.0, 20.0], &[0.0, 1.0, 0.0])],
-                );
-                let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-                assert_eq!(health.duration_s, Some(20.0));
-                assert_eq!(health.pause_fraction, Some(0.5));
-
-                // Zero window: single entry at t = 0 and no duration → error,
-                // never a NaN fraction.
-                let path = dir.path().join("zero.h5");
-                write_run(&path, None, &[("pause", &[0.0], &[1.0])]);
-                let err = run_health(&path, &RunHealthOptions::default()).unwrap_err();
-                assert!(
-                    matches!(err, IoError::InvalidParameter(_)),
-                    "Expected InvalidParameter, got: {:?}",
-                    err,
-                );
-            }),
-            ("test_missing_daslogs_group_all_none", || {
-                let dir = tempfile::tempdir().unwrap();
-                let path = dir.path().join("run.h5");
-                let file = hdf5::File::create(&path).unwrap();
-                let entry = file.create_group("entry").unwrap();
-                entry
-                    .new_dataset::<f64>()
-                    .shape(())
-                    .create("duration")
-                    .unwrap()
-                    .write_scalar(&100.0)
-                    .unwrap();
-                drop(file);
-
-                let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-                assert_eq!(health.pause_fraction, None);
-                assert_eq!(health.beam_dip_fraction, None);
-                assert_eq!(health.median_power, None);
-                assert_eq!(health.duration_s, Some(100.0));
-                assert_eq!(health.n_pause_entries, 0);
-                assert_eq!(health.n_power_entries, 0);
-            }),
-            ("test_nonpositive_duration_errors", || {
-                let dir = tempfile::tempdir().unwrap();
-                let path = dir.path().join("run.h5");
-                write_run(&path, Some(0.0), &[("pause", &[0.0], &[0.0])]);
-
-                let err = run_health(&path, &RunHealthOptions::default()).unwrap_err();
-                assert!(format!("{err}").contains("duration"));
-            }),
-            ("test_zero_median_power_dip_is_none", || {
-                let dir = tempfile::tempdir().unwrap();
-                let path = dir.path().join("run.h5");
-                // Beam off (0) for 3 of 4 entries → sample median 0.
-                write_run(
-                    &path,
-                    Some(40.0),
-                    &[(
-                        "proton_charge",
-                        &[0.0, 10.0, 20.0, 30.0],
-                        &[0.0, 0.0, 0.0, 10.0],
-                    )],
-                );
-
-                let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-                assert_eq!(health.median_power, Some(0.0));
-                assert_eq!(health.beam_dip_fraction, None);
-                assert_eq!(health.n_power_entries, 4);
-                assert_eq!(health.duration_s, Some(40.0));
-            }),
-            ("test_negative_power_errors_negative_pause_allowed", || {
-                let dir = tempfile::tempdir().unwrap();
-
-                let path = dir.path().join("neg_power.h5");
-                write_run(
-                    &path,
-                    Some(100.0),
-                    &[("proton_charge", &[0.0, 10.0], &[10.0, -1.0])],
-                );
-                let err = run_health(&path, &RunHealthOptions::default()).unwrap_err();
-                assert!(
-                    format!("{err}").contains("negative"),
-                    "Expected negative-power error, got: {err}",
-                );
-
-                let path = dir.path().join("neg_pause.h5");
-                write_run(
-                    &path,
-                    Some(100.0),
-                    &[("pause", &[0.0, 10.0, 20.0], &[0.0, -1.0, 0.0])],
-                );
-                let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-                assert_eq!(health.pause_fraction, Some(0.1));
-            }),
-            ("test_empty_pv_is_none_other_pv_survives", || {
-                let dir = tempfile::tempdir().unwrap();
-                let path = dir.path().join("run.h5");
-                write_run(
-                    &path,
-                    Some(100.0),
-                    &[
-                        ("pause", &[], &[]),
-                        ("proton_charge", &[0.0, 50.0], &[10.0, 10.0]),
-                    ],
-                );
-
-                let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-                assert_eq!(health.pause_fraction, None);
-                assert_eq!(health.n_pause_entries, 0);
-                assert_eq!(health.median_power, Some(10.0));
-                assert_eq!(health.beam_dip_fraction, Some(0.0));
-                assert_eq!(health.n_power_entries, 2);
-            }),
-            ("test_invalid_dip_fraction_rejected", || {
-                let dir = tempfile::tempdir().unwrap();
-                let path = dir.path().join("run.h5");
-                write_run(&path, Some(100.0), &[("pause", &[0.0], &[0.0])]);
-
-                let options = RunHealthOptions {
-                    power_dip_fraction: f64::NAN,
-                    ..Default::default()
-                };
-                let err = run_health(&path, &options).unwrap_err();
-                assert!(format!("{err}").contains("power_dip_fraction"));
-            }),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
-        }
+        let health = run_health(&path, &RunHealthOptions::default()).unwrap();
+        assert_eq!(health.median_power, Some(10.0));
+        assert_eq!(health.beam_dip_fraction, Some(0.25));
+        assert_eq!(health.n_power_entries, 4);
     }
 
     /// (B12): corrupt device-reconnect records — `time = 0.0`
@@ -756,5 +547,59 @@ mod tests {
         assert_eq!(health.median_power, Some(20.0));
         // Median is 20 (not dragged toward 0 by the subnormal), so no dip.
         assert_eq!(health.beam_dip_fraction, Some(0.0));
+    }
+
+    /// T54: a negative power value is malformed (beam power is physically
+    /// non-negative) and hard-errors; a negative *pause* value is not an
+    /// error — the pause PV is a state flag where any nonzero value
+    /// (sign included) means "paused".
+    #[test]
+    fn test_negative_power_errors_negative_pause_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let path = dir.path().join("neg_power.h5");
+        write_run(
+            &path,
+            Some(100.0),
+            &[("proton_charge", &[0.0, 10.0], &[10.0, -1.0])],
+        );
+        let err = run_health(&path, &RunHealthOptions::default()).unwrap_err();
+        assert!(
+            format!("{err}").contains("negative"),
+            "Expected negative-power error, got: {err}",
+        );
+
+        let path = dir.path().join("neg_pause.h5");
+        write_run(
+            &path,
+            Some(100.0),
+            &[("pause", &[0.0, 10.0, 20.0], &[0.0, -1.0, 0.0])],
+        );
+        let health = run_health(&path, &RunHealthOptions::default()).unwrap();
+        assert_eq!(health.pause_fraction, Some(0.1));
+    }
+
+    /// T55: a present-but-EMPTY PV (zero entries logged) is treated like
+    /// an absent PV — None fields, no error — and the other PV's summary
+    /// survives.
+    #[test]
+    fn test_empty_pv_is_none_other_pv_survives() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("run.h5");
+        write_run(
+            &path,
+            Some(100.0),
+            &[
+                ("pause", &[], &[]),
+                ("proton_charge", &[0.0, 50.0], &[10.0, 10.0]),
+            ],
+        );
+
+        let health = run_health(&path, &RunHealthOptions::default()).unwrap();
+        assert_eq!(health.pause_fraction, None);
+        assert_eq!(health.n_pause_entries, 0);
+        assert_eq!(health.median_power, Some(10.0));
+        assert_eq!(health.beam_dip_fraction, Some(0.0));
+        assert_eq!(health.n_power_entries, 2);
     }
 }

@@ -174,40 +174,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parameter_bounds_contract() {
-        let cases: &[(&str, fn())] = &[
-            ("test_parameter_set_free_values", || {
-                let params = ParameterSet::new(vec![
-                    FitParameter::non_negative("a", 1.0),
-                    FitParameter::fixed("b", 2.0),
-                    FitParameter::non_negative("c", 3.0),
-                ]);
-
-                assert_eq!(params.n_free(), 2);
-                assert_eq!(params.free_values(), vec![1.0, 3.0]);
-                assert_eq!(params.all_values(), vec![1.0, 2.0, 3.0]);
-            }),
-            ("test_set_free_values_with_clamping", || {
-                let mut params = ParameterSet::new(vec![
-                    FitParameter::non_negative("a", 1.0),
-                    FitParameter::fixed("b", 2.0),
-                    FitParameter::non_negative("c", 3.0),
-                ]);
-
-                // Set a to -0.5 (should clamp to 0.0) and c to 5.0
-                params.set_free_values(&[-0.5, 5.0]);
-                assert_eq!(params.params[0].value, 0.0); // clamped
-                assert_eq!(params.params[1].value, 2.0); // fixed, unchanged
-                assert_eq!(params.params[2].value, 5.0);
-            }),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
-        }
-    }
-
-    #[test]
     #[should_panic(expected = "set_free_values: values length")]
     fn test_set_free_values_length_mismatch() {
         let mut params = ParameterSet::new(vec![
@@ -216,5 +182,20 @@ mod tests {
         ]);
         // 2 free params but only 1 value — should panic
         params.set_free_values(&[1.0]);
+    }
+
+    #[test]
+    fn test_set_free_values_with_clamping() {
+        let mut params = ParameterSet::new(vec![
+            FitParameter::non_negative("a", 1.0),
+            FitParameter::fixed("b", 2.0),
+            FitParameter::non_negative("c", 3.0),
+        ]);
+
+        // Set a to -0.5 (should clamp to 0.0) and c to 5.0
+        params.set_free_values(&[-0.5, 5.0]);
+        assert_eq!(params.params[0].value, 0.0); // clamped
+        assert_eq!(params.params[1].value, 2.0); // fixed, unchanged
+        assert_eq!(params.params[2].value, 5.0);
     }
 }

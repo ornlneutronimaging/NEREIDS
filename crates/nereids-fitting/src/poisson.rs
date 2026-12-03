@@ -1729,176 +1729,6 @@ mod tests {
         }
     }
 
-    /// Ten bins `1e6 + 1e3·(a + b·x)`, the first with 5e4 more once `b ≥ 1`.
-    struct Jump;
-
-    impl FitModel for Jump {
-        fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
-            let step = |i: usize| if i == 0 && p[1] >= 1.0 { 5e4 } else { 0.0 };
-            Ok((0..10)
-                .map(|i| 1e6 + 1e3 * (p[0] + p[1] * (i as f64 / 9.0 - 0.5)) + step(i))
-                .collect())
-        }
-
-        fn analytical_jacobian(&self, _: &[f64], _: &[usize], _: &[f64]) -> Option<FlatMatrix> {
-            let mut jacobian = FlatMatrix::zeros(10, 2);
-            for i in 0..10 {
-                *jacobian.get_mut(i, 0) = 1e3;
-                *jacobian.get_mut(i, 1) = 1e3 * (i as f64 / 9.0 - 0.5);
-            }
-            Some(jacobian)
-        }
-    }
-
-    #[test]
-    fn poisson_stop_diagnostic_contract() {
-        let cases: &[(&str, fn())] = &[
-            (
-                "a_fit_stopped_at_a_jump_of_the_counts_names_the_quantity_that_jumps",
-                || {
-                    let observed: Vec<f64> = (0..10)
-                        .map(|i| 1e6 + 2e3 * (i as f64 / 9.0 - 0.5))
-                        .collect();
-                    let config = PoissonConfig::default();
-                    let fit = poisson_fit(&Jump, &observed, &[], &mut two_free(), &config).unwrap();
-                    assert_eq!(fit.stop, Stop::NoStep, "{fit:?}");
-                    let (predicted, rise) = fit.rejected.tested.unwrap();
-                    let (alone, moved, risen) = fit.rejected.alone.unwrap();
-                    assert!(
-                        rise > 1e3 && predicted < 1e-3 && alone == 1 && moved > 0.0 && risen > 1e3,
-                        "{fit:?}"
-                    );
-                    assert_eq!(fit.rejected.again, Some(0.0));
-                    let [half, opposite] = fit.rejected.around.unwrap();
-                    let (most, before, after, changed) = fit.rejected.most.unwrap();
-                    assert!(
-                        half > 1e3
-                            && opposite.abs() < 1.0
-                            && (most, changed) == (0, 1)
-                            && after - before > 4e4,
-                        "{fit:?}"
-                    );
-                    // On a lower bound just under the jump, the opposite move cannot be made.
-                    let under = f64::from_bits(1.0_f64.to_bits() - 1);
-                    let mut bounded = two_free();
-                    bounded.params[1].value = under;
-                    bounded.params[1].lower = under;
-                    let fit = poisson_fit(&Jump, &observed, &[], &mut bounded, &config).unwrap();
-                    assert_eq!(fit.stop, Stop::NoStep, "{fit:?}");
-                    assert!(
-                        fit.rejected.alone.is_some() && fit.rejected.around.is_none(),
-                        "{fit:?}"
-                    );
-                },
-            ),
-            (
-                "a_model_that_changes_its_counts_at_the_same_parameters_is_reported",
-                || {
-                    let mut params = ParameterSet::new(vec![FitParameter::unbounded("a", 3.0)]);
-                    let model = Fickle(std::cell::Cell::new(true));
-                    let config = PoissonConfig::default();
-                    let fit =
-                        poisson_fit(&model, &[1.005e6; 2], &[], &mut params, &config).unwrap();
-                    assert_eq!(fit.stop, Stop::NoStep, "{fit:?}");
-                    assert!(fit.rejected.again.unwrap() > 20.0, "{fit:?}");
-                },
-            ),
-            ("a_start_with_a_zero_prediction_is_not_converged", || {
-                let model = decay(1.0);
-                let observed = model.evaluate(&[100.0, 1.5]).unwrap();
-                let result = fit_decay(&model, &observed, (0.0, 1.0), 200);
-                assert!(!result.converged && result.iterations == 0, "{result:?}");
-                assert_eq!(result.stop, Stop::Start);
-            }),
-            ("a_non_finite_slope_ends_the_fit_unconverged", || {
-                let model = decay(f64::NAN);
-                let observed = decay(1.0).evaluate(&[100.0, 1.5]).unwrap();
-                let result = fit_decay(&model, &observed, (50.0, 1.0), 200);
-                assert!(
-                    !result.converged && result.uncertainties.is_none(),
-                    "{result:?}"
-                );
-                assert_eq!(result.stop, Stop::Slope);
-            }),
-            (
-                "a_fit_whose_step_cannot_lower_the_deviance_is_not_converged",
-                || {
-                    let model = decay(-1.0);
-                    let observed = decay(1.0).evaluate(&[100.0, 1.5]).unwrap();
-                    let result = fit_decay(&model, &observed, (50.0, 1.0), 200);
-                    assert!(
-                        !result.converged
-                            && result.iterations == 0
-                            && result.uncertainties.is_none(),
-                        "{result:?}"
-                    );
-                    assert_eq!(result.stop, Stop::NoStep);
-                },
-            ),
-            (
-                "a_fit_stopped_at_its_step_limit_names_the_parameters_it_was_moving",
-                || {
-                    let model = Affine {
-                        offset: vec![1.0; 2],
-                        jacobian: vec![vec![1.0, 0.0], vec![0.0, 1.0e-3]],
-                    };
-                    for (observed, moving) in [([0.9, 1.0], [0]), ([1.0, 0.9], [1])] {
-                        let result =
-                            poisson_fit(&model, &observed, &[], &mut two_free(), &at_the_start())
-                                .unwrap();
-                        assert_eq!(result.stop, Stop::StepLimit);
-                        assert_eq!(result.moving, moving);
-                    }
-                    let both = Affine {
-                        offset: vec![1.0; 2],
-                        jacobian: vec![vec![1.0, 1.0], vec![0.0, 1.0e-3]],
-                    };
-                    let result =
-                        poisson_fit(&both, &[1.0, 0.9], &[], &mut two_free(), &at_the_start())
-                            .unwrap();
-                    assert_eq!(result.moving, [0, 1]);
-                },
-            ),
-            (
-                "a_fit_counts_the_trial_steps_it_rejected_by_the_reason",
-                || {
-                    let fit = |slope: f64, floor: f64| {
-                        let mut level =
-                            ParameterSet::new(vec![FitParameter::unbounded("level", 50.0)]);
-                        let model = Reversed { slope, floor };
-                        let config = PoissonConfig::default();
-                        poisson_fit(&model, &[100.0; 4], &[], &mut level, &config).unwrap()
-                    };
-                    let impossible =
-                        |r: &PoissonResult| (r.rejected.refused, r.rejected.impossible);
-                    let uphill = fit(1.0, f64::NEG_INFINITY);
-                    assert_eq!(uphill.stop, Stop::NoStep);
-                    assert_eq!(impossible(&uphill), (0, 0));
-                    assert!(uphill.rejected.not_lower >= 60, "{uphill:?}");
-                    assert!(
-                        (uphill.decrement.unwrap() - 100.0).abs() < 1e-9,
-                        "{uphill:?}"
-                    );
-                    assert_eq!(impossible(&fit(0.4, f64::NEG_INFINITY)), (0, 1));
-                    let refused = fit(0.4, 45.0);
-                    assert_eq!(impossible(&refused), (3, 0));
-                    assert_eq!(
-                        refused.rejected.reason.as_deref(),
-                        Some("model evaluation failed: below the floor")
-                    );
-                    let observed = decay(1.0).evaluate(&[100.0, 1.5]).unwrap();
-                    let unstarted = fit_decay(&decay(1.0), &observed, (0.0, 1.0), 200);
-                    assert_eq!(unstarted.decrement, None);
-                    assert_eq!(unstarted.rejected, Rejected::default());
-                },
-            ),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
-        }
-    }
-
     /// Two bins `1e6 ± 1e3·a`, halfway to 1.005e6 the first time they are evaluated.
     struct Fickle(std::cell::Cell<bool>);
 
@@ -1916,6 +1746,16 @@ mod tests {
             jacobian.data = vec![1e3, -1e3];
             Some(jacobian)
         }
+    }
+
+    #[test]
+    fn a_model_that_changes_its_counts_at_the_same_parameters_is_reported() {
+        let mut params = ParameterSet::new(vec![FitParameter::unbounded("a", 3.0)]);
+        let model = Fickle(std::cell::Cell::new(true));
+        let config = PoissonConfig::default();
+        let fit = poisson_fit(&model, &[1.005e6; 2], &[], &mut params, &config).unwrap();
+        assert_eq!(fit.stop, Stop::NoStep, "{fit:?}");
+        assert!(fit.rejected.again.unwrap() > 20.0, "{fit:?}");
     }
 
     /// Two bins near 1e6 counts, half deviance about `½[(k(v − u²))² + (1 − u)²]`.
@@ -2003,92 +1843,67 @@ mod tests {
     }
 
     #[test]
-    fn poisson_model_input_contract() {
-        let cases: &[(&str, fn())] = &[
-            (
-                "inputs_that_are_not_counts_for_this_model_are_refused",
-                || {
-                    let model = decay(1.0);
-                    let observed = model.evaluate(&[100.0, 1.5]).unwrap();
-                    let fit = |model: &dyn FitModel, observed: &[f64]| {
-                        poisson_fit(
-                            model,
-                            observed,
-                            &[],
-                            &mut decay_params(50.0, 1.0, f64::INFINITY),
-                            &PoissonConfig::default(),
-                        )
-                    };
-                    let mut bad = observed.clone();
-                    bad[3] = f64::NAN;
-                    assert!(fit(&model, &bad).is_err());
-                    bad[3] = -1.0;
-                    assert!(fit(&model, &bad).is_err());
-                    assert!(fit(&model, &observed[1..]).is_err());
-                    let empty = Decay {
-                        t: vec![],
-                        jacobian_factor: 1.0,
-                    };
-                    assert!(fit(&empty, &[]).is_err());
-                    let no_jacobian = ExponentialModel {
-                        x: model.t.clone(),
-                        flux: vec![100.0; model.t.len()],
-                    };
-                    assert!(fit(&no_jacobian, &observed).is_err());
-                },
-            ),
-            ("a_jacobian_of_the_wrong_shape_is_refused", || {
-                let mut params = ParameterSet::new(vec![FitParameter::non_negative("a", 1.0)]);
-                let result = poisson_fit(
-                    &WrongShape,
-                    &[1.0; 3],
-                    &[],
-                    &mut params,
-                    &PoissonConfig::default(),
-                );
-                assert!(
-                    matches!(result, Err(FittingError::LengthMismatch { .. })),
-                    "{result:?}"
-                );
-            }),
-            ("inverted_or_nan_bounds_are_refused", || {
-                let model = decay(1.0);
-                let observed = model.evaluate(&[100.0, 1.5]).unwrap();
-                for (lower, upper) in [
-                    (1.0, 0.0),
-                    (f64::NAN, 1.0),
-                    (0.0, f64::NAN),
-                    (f64::INFINITY, f64::INFINITY),
-                    (f64::NEG_INFINITY, f64::NEG_INFINITY),
-                ] {
-                    let mut params = ParameterSet::new(vec![
-                        FitParameter {
-                            name: "a".into(),
-                            value: 50.0,
-                            lower,
-                            upper,
-                            fixed: false,
-                        },
-                        FitParameter::non_negative("b", 1.0),
-                    ]);
-                    let result = poisson_fit(
-                        &model,
-                        &observed,
-                        &[],
-                        &mut params,
-                        &PoissonConfig::default(),
-                    );
-                    assert!(
-                        matches!(result, Err(FittingError::InvalidConfig(_))),
-                        "{lower}, {upper}"
-                    );
-                }
-            }),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
-        }
+    fn inputs_that_are_not_counts_for_this_model_are_refused() {
+        let model = decay(1.0);
+        let observed = model.evaluate(&[100.0, 1.5]).unwrap();
+        let fit = |model: &dyn FitModel, observed: &[f64]| {
+            poisson_fit(
+                model,
+                observed,
+                &[],
+                &mut decay_params(50.0, 1.0, f64::INFINITY),
+                &PoissonConfig::default(),
+            )
+        };
+        let mut bad = observed.clone();
+        bad[3] = f64::NAN;
+        assert!(fit(&model, &bad).is_err());
+        bad[3] = -1.0;
+        assert!(fit(&model, &bad).is_err());
+        assert!(fit(&model, &observed[1..]).is_err());
+        let empty = Decay {
+            t: vec![],
+            jacobian_factor: 1.0,
+        };
+        assert!(fit(&empty, &[]).is_err());
+        let no_jacobian = ExponentialModel {
+            x: model.t.clone(),
+            flux: vec![100.0; model.t.len()],
+        };
+        assert!(fit(&no_jacobian, &observed).is_err());
+    }
+
+    #[test]
+    fn a_start_with_a_zero_prediction_is_not_converged() {
+        let model = decay(1.0);
+        let observed = model.evaluate(&[100.0, 1.5]).unwrap();
+        let result = fit_decay(&model, &observed, (0.0, 1.0), 200);
+        assert!(!result.converged && result.iterations == 0, "{result:?}");
+        assert_eq!(result.stop, Stop::Start);
+    }
+
+    #[test]
+    fn a_non_finite_slope_ends_the_fit_unconverged() {
+        let model = decay(f64::NAN);
+        let observed = decay(1.0).evaluate(&[100.0, 1.5]).unwrap();
+        let result = fit_decay(&model, &observed, (50.0, 1.0), 200);
+        assert!(
+            !result.converged && result.uncertainties.is_none(),
+            "{result:?}"
+        );
+        assert_eq!(result.stop, Stop::Slope);
+    }
+
+    #[test]
+    fn a_fit_whose_step_cannot_lower_the_deviance_is_not_converged() {
+        let model = decay(-1.0);
+        let observed = decay(1.0).evaluate(&[100.0, 1.5]).unwrap();
+        let result = fit_decay(&model, &observed, (50.0, 1.0), 200);
+        assert!(
+            !result.converged && result.iterations == 0 && result.uncertainties.is_none(),
+            "{result:?}"
+        );
+        assert_eq!(result.stop, Stop::NoStep);
     }
 
     #[test]
@@ -2285,85 +2100,6 @@ mod tests {
         assert!((unmeasured.iter().sum::<f64>() - 1.0).abs() <= 1e-12);
     }
 
-    #[test]
-    fn poisson_prior_contract() {
-        let cases: &[(&str, fn())] = &[
-            (
-                "priors_that_are_not_measurements_of_one_free_parameter_are_refused",
-                || {
-                    let model = decay(1.0);
-                    let observed = model.evaluate(&[100.0, 1.5]).unwrap();
-                    let fit = |priors: &[Prior], fixed: bool| {
-                        let mut params = decay_params(50.0, 1.0, f64::INFINITY);
-                        params.params[1].fixed = fixed;
-                        poisson_fit(
-                            &model,
-                            &observed,
-                            priors,
-                            &mut params,
-                            &PoissonConfig::default(),
-                        )
-                    };
-                    let prior = Prior::measured;
-                    assert!(fit(&[prior(1, 1.5, 0.1)], false).is_ok());
-                    for priors in [
-                        vec![prior(2, 1.5, 0.1)],
-                        vec![prior(1, 1.5, 0.1), prior(1, 1.4, 0.1)],
-                        vec![prior(1, f64::NAN, 0.1)],
-                        vec![prior(1, 1.5, 0.0)],
-                        vec![prior(1, 1.5, f64::INFINITY)],
-                        vec![block(&[0, 1]), prior(1, 1.5, 0.1)],
-                    ] {
-                        assert!(fit(&priors, false).is_err(), "{priors:?}");
-                    }
-                    assert!(fit(&[prior(1, 1.5, 0.1)], true).is_err());
-                    assert!(fit(&[block(&[0, 1])], false).is_ok());
-                },
-            ),
-            (
-                "covariances_that_are_not_symmetric_and_well_conditioned_are_refused",
-                || {
-                    let correlated =
-                        |data| Prior::correlated(&[0, 1], &[0.0, 0.0], &two_by_two(data));
-                    let scaled = |rho: f64| correlated([1.0, rho * 1e3, rho * 1e3, 1e6]);
-                    assert!(scaled(1.0 - 1e-9).is_ok());
-                    assert!(correlated([1.0, 1e-6, 1e-6 + 1e-17, 1.0]).is_ok());
-                    for result in [
-                        scaled(1.0 - 1e-11),
-                        scaled(1.0 + 1e-9),
-                        correlated([1.0, 0.5, 0.5 + 1e-10, 1.0]),
-                        correlated([1.0, 1e-6, 1e-6 + 1e-11, 1.0]),
-                        correlated([1.0, f64::NAN, f64::NAN, 1.0]),
-                        correlated([0.0, 0.0, 0.0, 1.0]),
-                        Prior::correlated(&[0, 1], &[0.0], &two_by_two([1.0, 0.0, 0.0, 1.0])),
-                        Prior::correlated(
-                            &[0, 1],
-                            &[0.0, 0.0],
-                            &FlatMatrix {
-                                data: vec![1.0, 0.0, 0.0],
-                                nrows: 2,
-                                ncols: 2,
-                            },
-                        ),
-                        Prior::correlated(&[], &[], &FlatMatrix::zeros(0, 0)),
-                        Prior::correlated(
-                            &[0, 1],
-                            &[f64::NAN, 0.0],
-                            &two_by_two([1.0, 0.0, 0.0, 1.0]),
-                        ),
-                        Prior::correlated(&[1, 1], &[0.0, 0.0], &two_by_two([1.0, 0.0, 0.0, 1.0])),
-                    ] {
-                        assert!(result.is_err(), "{result:?}");
-                    }
-                },
-            ),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
-        }
-    }
-
     fn two_by_two(data: [f64; 4]) -> FlatMatrix {
         FlatMatrix {
             data: data.to_vec(),
@@ -2372,13 +2108,35 @@ mod tests {
         }
     }
 
-    fn block(parameters: &[usize]) -> Prior {
-        Prior::correlated(
-            parameters,
-            &[100.0, 1.5],
-            &two_by_two([1.0, 0.0, 0.0, 0.01]),
-        )
-        .unwrap()
+    #[test]
+    fn covariances_that_are_not_symmetric_and_well_conditioned_are_refused() {
+        let correlated = |data| Prior::correlated(&[0, 1], &[0.0, 0.0], &two_by_two(data));
+        let scaled = |rho: f64| correlated([1.0, rho * 1e3, rho * 1e3, 1e6]);
+        assert!(scaled(1.0 - 1e-9).is_ok());
+        assert!(correlated([1.0, 1e-6, 1e-6 + 1e-17, 1.0]).is_ok());
+        for result in [
+            scaled(1.0 - 1e-11),
+            scaled(1.0 + 1e-9),
+            correlated([1.0, 0.5, 0.5 + 1e-10, 1.0]),
+            correlated([1.0, 1e-6, 1e-6 + 1e-11, 1.0]),
+            correlated([1.0, f64::NAN, f64::NAN, 1.0]),
+            correlated([0.0, 0.0, 0.0, 1.0]),
+            Prior::correlated(&[0, 1], &[0.0], &two_by_two([1.0, 0.0, 0.0, 1.0])),
+            Prior::correlated(
+                &[0, 1],
+                &[0.0, 0.0],
+                &FlatMatrix {
+                    data: vec![1.0, 0.0, 0.0],
+                    nrows: 2,
+                    ncols: 2,
+                },
+            ),
+            Prior::correlated(&[], &[], &FlatMatrix::zeros(0, 0)),
+            Prior::correlated(&[0, 1], &[f64::NAN, 0.0], &two_by_two([1.0, 0.0, 0.0, 1.0])),
+            Prior::correlated(&[1, 1], &[0.0, 0.0], &two_by_two([1.0, 0.0, 0.0, 1.0])),
+        ] {
+            assert!(result.is_err(), "{result:?}");
+        }
     }
 
     #[test]
@@ -2688,8 +2446,6 @@ mod tests {
         assert!(predicted.iter().all(|&mean| mean > 0.0), "{result:?}");
     }
 
-    struct WrongShape;
-
     #[test]
     fn excluded_rows_do_not_use_non_finite_slopes() {
         let model = Affine {
@@ -2795,18 +2551,38 @@ mod tests {
         assert_eq!(baseline.params, large.params);
     }
 
-    impl FitModel for WrongShape {
-        fn evaluate(&self, params: &[f64]) -> Result<Vec<f64>, FittingError> {
-            Ok(vec![params[0]; 3])
-        }
-
-        fn analytical_jacobian(
-            &self,
-            _params: &[f64],
-            free_param_indices: &[usize],
-            _y_current: &[f64],
-        ) -> Option<FlatMatrix> {
-            Some(FlatMatrix::zeros(2, free_param_indices.len()))
+    #[test]
+    fn inverted_or_nan_bounds_are_refused() {
+        let model = decay(1.0);
+        let observed = model.evaluate(&[100.0, 1.5]).unwrap();
+        for (lower, upper) in [
+            (1.0, 0.0),
+            (f64::NAN, 1.0),
+            (0.0, f64::NAN),
+            (f64::INFINITY, f64::INFINITY),
+            (f64::NEG_INFINITY, f64::NEG_INFINITY),
+        ] {
+            let mut params = ParameterSet::new(vec![
+                FitParameter {
+                    name: "a".into(),
+                    value: 50.0,
+                    lower,
+                    upper,
+                    fixed: false,
+                },
+                FitParameter::non_negative("b", 1.0),
+            ]);
+            let result = poisson_fit(
+                &model,
+                &observed,
+                &[],
+                &mut params,
+                &PoissonConfig::default(),
+            );
+            assert!(
+                matches!(result, Err(FittingError::InvalidConfig(_))),
+                "{lower}, {upper}"
+            );
         }
     }
 

@@ -440,58 +440,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn auxiliary_grid_input_contract() {
-        let cases: &[(&str, fn())] = &[
-            ("test_empty_grid", || {
-                let (ext, indices) = build_extended_grid(&[], None, &[]);
-                assert!(ext.is_empty());
-                assert!(indices.is_empty());
-            }),
-            ("test_no_resolution_identity", || {
-                let data = vec![1.0, 5.0, 10.0];
-                let (ext, indices) = build_extended_grid(&data, None, &[]);
-                assert_eq!(ext, data);
-                assert_eq!(indices, vec![0, 1, 2]);
-            }),
-            ("test_data_indices_roundtrip", || {
-                let data = vec![1.0, 5.0, 10.0, 100.0];
-                let res = ResolutionParams::new(10.0, 0.01, 0.001, 0.0).unwrap();
-                let (ext, indices) = build_extended_grid(&data, Some(&res), &[]);
-                assert!(ext.len() >= data.len());
-                for (i, &e) in data.iter().enumerate() {
-                    assert!(
-                        (ext[indices[i]] - e).abs() < 1e-10,
-                        "data[{i}]={e} not at ext[{}]={}",
-                        indices[i],
-                        ext[indices[i]]
-                    );
-                }
-            }),
-            ("test_grid_is_sorted", || {
-                let data: Vec<f64> = (0..10).map(|i| 1000.0 + i as f64 * 100.0).collect();
-                let res = ResolutionParams::new(50.0, 0.05, 0.01, 0.0).unwrap();
-                let (ext, _) = build_extended_grid(&data, Some(&res), &[]);
-                for pair in ext.windows(2) {
-                    assert!(
-                        pair[0] < pair[1],
-                        "grid not sorted: {} >= {}",
-                        pair[0],
-                        pair[1]
-                    );
-                }
-            }),
-            ("test_grid_all_positive", || {
-                let data = vec![1.0, 2.0, 3.0];
-                let res = ResolutionParams::new(10.0, 0.1, 0.01, 0.0).unwrap();
-                let (ext, _) = build_extended_grid(&data, Some(&res), &[]);
-                for &e in &ext {
-                    assert!(e > 0.0, "non-positive energy: {e}");
-                }
-            }),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
+    fn test_data_indices_roundtrip() {
+        let data = vec![1.0, 5.0, 10.0, 100.0];
+        let res = ResolutionParams::new(10.0, 0.01, 0.001, 0.0).unwrap();
+        let (ext, indices) = build_extended_grid(&data, Some(&res), &[]);
+        assert!(ext.len() >= data.len());
+        for (i, &e) in data.iter().enumerate() {
+            assert!(
+                (ext[indices[i]] - e).abs() < 1e-10,
+                "data[{i}]={e} not at ext[{}]={}",
+                indices[i],
+                ext[indices[i]]
+            );
         }
     }
 

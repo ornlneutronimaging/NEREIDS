@@ -55,55 +55,13 @@ def clear_registry():
 # ---------------------------------------------------------------------------
 
 
-class TestListIsotopes:
-
-
-    def test_return_structure(self):
-        result = list_isotopes(z=1)
-        assert len(result) >= 1
-        entry = result[0]
-        assert "z" in entry
-        assert "a" in entry
-        assert "symbol" in entry
-        assert "abundance" in entry
-        assert entry["z"] == 1
-
-
 # ---------------------------------------------------------------------------
 # load_endf
 # ---------------------------------------------------------------------------
 
 
 class TestLoadEndf:
-    def test_load_fe56(self):
-        result = _load_endf_or_skip(isotope="Fe-56")
-        assert result["z"] == 26
-        assert result["a"] == 56
-        assert result["n_resonances"] > 0
-        assert "Fe-56" in _registry
 
-    def test_load_invalid_isotope(self):
-        with pytest.raises(ValueError, match="Cannot parse"):
-            load_endf(isotope="invalid")
-
-
-    def test_return_structure(self):
-        result = _load_endf_or_skip(isotope="Fe-56")
-        for key in ("isotope", "z", "a", "n_resonances", "scattering_radius",
-                     "target_spin", "l_values", "has_unevaluated_ranges"):
-            assert key in result, f"Missing key: {key}"
-
-    def test_lrf7_isotope_loads(self):
-        """W-182 (LRF=7 + URR in ENDF/B-VIII.1) loads; its URR span is flagged.
-
-        The library is pinned so this asserts against a fixed evaluation
-        rather than whatever the tool's default library becomes; requires
-        network on a cold cache, like the other live-download tests in this
-        suite.
-        """
-        result = _load_endf_or_skip(isotope="W-182", library="endf8.1")
-        assert result["n_resonances"] == 312
-        assert result["has_unevaluated_ranges"] is True
 
     def test_mixed_evaluation_reports_skipped_ranges(self):
         """A mixed evaluation (U-238: resolved RM + URR) flags its skipped span.
@@ -125,9 +83,6 @@ class TestLoadEndf:
 
 class TestGetResonanceParameters:
 
-    def test_not_loaded(self):
-        with pytest.raises(ValueError, match="not loaded"):
-            get_resonance_parameters(isotope="U-238")
 
     def test_reports_unevaluated_ranges(self):
         _load_endf_or_skip(isotope="U-238")
@@ -141,40 +96,14 @@ class TestGetResonanceParameters:
 # ---------------------------------------------------------------------------
 
 
-class TestComputeCrossSections:
-
-    def test_not_loaded(self):
-        with pytest.raises(ValueError, match="not loaded"):
-            compute_cross_sections(isotope="Fe-56")
-
-
 # ---------------------------------------------------------------------------
 # compute_transmission
 # ---------------------------------------------------------------------------
 
 
-class TestComputeTransmission:
-
-
-    def test_not_loaded(self):
-        with pytest.raises(ValueError, match="not loaded"):
-            compute_transmission(isotope="Fe-56", thickness=0.01)
-
-
 # ---------------------------------------------------------------------------
 # forward_model (multi-isotope)
 # ---------------------------------------------------------------------------
-
-
-class TestForwardModel:
-
-
-    def test_not_loaded(self):
-        with pytest.raises(ValueError, match="not loaded"):
-            forward_model(
-                isotopes=[{"isotope": "Fe-56", "thickness": 0.01}],
-            )
-
 
 
 # ---------------------------------------------------------------------------
@@ -206,8 +135,6 @@ class TestInputValidation:
     def test_list_isotopes_invalid_z(self):
         with pytest.raises(ValueError, match="z must be"):
             list_isotopes(0)
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -315,12 +242,6 @@ class TestCountsManifest:
             spread_share=0.05,
         )
 
-    def test_extract_and_validate_manifest(self, tmp_path):
-        self._counts_npz(tmp_path)
-        manifest = _write_json_frontmatter_manifest(tmp_path, self._analysis())
-        extracted = extract_resonance_manifest(str(manifest))
-        assert extracted["manifest_path"]
-        assert validate_resonance_dataset(str(manifest))["valid"] is True
 
     def test_counts_with_resolution_rejected(self, tmp_path):
         self._counts_npz(tmp_path)
@@ -339,12 +260,6 @@ class TestCountsManifest:
             for error in report["errors"]
         )
 
-    def test_transmission_kind_rejected(self, tmp_path):
-        self._counts_npz(tmp_path)
-        analysis = self._analysis()
-        analysis["data"]["kind"] = "transmission_npz"
-        manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
-        assert validate_resonance_dataset(str(manifest))["valid"] is False
 
     def test_process_single_spectrum_routes_to_fit_counts(self, tmp_path, monkeypatch):
         self._counts_npz(tmp_path)

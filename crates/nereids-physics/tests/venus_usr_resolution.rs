@@ -1,14 +1,41 @@
-//! Conservation and production-grid parity for a synthetic VENUS-like USR kernel.
+//! Regression tests for the VENUS-like USR resolution operator and
+//! CSR-compiled [`nereids_physics::resolution::ResolutionMatrix`].
 //!
-//! The fixture has finite broadening. An accidental identity operator must fail
-//! the broadening check before it reaches the conservation or parity assertion.
+//! These tests build a synthetic SAMMY USR-format kernel via
+//! [`common::synthetic_venus_usr_tab`] (see that module for the
+//! ORNL-release-policy rationale that rules out vendoring the real
+//! VENUS BL10 fixture). The kernel is parsed via the same
+//! [`TabulatedResolution::from_text`] entry point the production
+//! pipeline uses, so every stage of the SAMMY USR path is exercised
+//! on every `cargo test` run.
+//!
+//! Each broadening-equivalence test calls [`common::assert_kernel_broadens`]
+//! up front so a future regression that collapses the synthetic
+//! kernel toward a delta — which would silently turn every
+//! equivalence test into a vacuous identity — fails loudly at the
+//! first test instead. See for the silent-no-op-via-kernel
+//! shrink failure mode this pre-check guards against, and
+//! for the original CI-coverage gap that motivated the synthetic
+//! replacement.
 
 mod common;
 
 use nereids_physics::resolution::{ResolutionMatrix, ResolutionPlan, apply_r};
 
-/// Build a parsed kernel, plan, and matrix on a uniform grid in eV.
-/// The caller checks that the grid resolves finite broadening.
+/// Build a `TabulatedResolution` + plan + matrix on a uniform energy
+/// grid using the synthetic VENUS-like USR kernel from
+/// [`common::synthetic_venus_usr_tab`]. Helper duplicated from
+/// `src/resolution.rs` rather than promoted to the public API.
+///
+/// **Does not** call `common::assert_kernel_broadens` itself — that
+/// pre-check is meaningless at small grid sizes (the synthetic
+/// kernel's energy-space FWHM is sub-bin once the grid coarsens to
+/// `n_grid ≤ 128` on the 7 – 200 eV range), and small-grid callers
+/// like `resolution_matrix_grid_mismatch_detected` only need a valid
+/// matrix to test validation-path errors. Tests that exercise the
+/// actual broadening math must call
+/// [`common::assert_kernel_broadens`] themselves; see the equivalence
+/// tests below for the pattern.
 fn build_fixture_plan_and_matrix(n_grid: usize) -> (Vec<f64>, ResolutionPlan, ResolutionMatrix) {
     let res = common::synthetic_venus_usr_tab();
     let energies: Vec<f64> = (0..n_grid)
@@ -19,7 +46,8 @@ fn build_fixture_plan_and_matrix(n_grid: usize) -> (Vec<f64>, ResolutionPlan, Re
     (energies, plan, matrix)
 }
 
-/// Row stochasticity on 512 points and accumulation parity on 3,471 points.
+/// End-to-end row-stochasticity on the synthetic VENUS-like kernel,
+/// 512-point grid.
 #[test]
 fn resolution_matrix_is_row_stochastic_on_venus_kernel() {
     fn max_hybrid_err(a: &[f64], b: &[f64]) -> f64 {

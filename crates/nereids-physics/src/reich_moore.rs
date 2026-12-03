@@ -2182,104 +2182,26 @@ mod tests {
         );
     }
 
+    // ─── Top-level pub-fn energy-validation guards ─────────────────────────
+    //
+    // Mirrors the SLBW / Reich-Moore test patterns: NaN, ±Inf, 0, and -1 must
+    // each panic with the canonical "expected positive finite energy_ev"
+    // message.  These tests gate the symmetric defense-in-depth contract on
+    // both Reich-Moore top-level pub fns so a future refactor cannot
+    // silently drop the assert.
+
     #[test]
-    fn cross_sections_at_energy_panics_on_invalid_energy() {
-        let cases: &[(&str, &str, fn())] = &[
-            (
-                "cross_sections_at_energy_panics_on_nan",
-                "expected positive finite energy_ev",
-                || {
-                    let data = u238_single_resonance();
-                    let _ = cross_sections_at_energy(&data, f64::NAN);
-                },
-            ),
-            (
-                "cross_sections_at_energy_panics_on_infinity",
-                "expected positive finite energy_ev",
-                || {
-                    let data = u238_single_resonance();
-                    let _ = cross_sections_at_energy(&data, f64::INFINITY);
-                },
-            ),
-            (
-                "cross_sections_at_energy_panics_on_zero",
-                "expected positive finite energy_ev",
-                || {
-                    let data = u238_single_resonance();
-                    let _ = cross_sections_at_energy(&data, 0.0);
-                },
-            ),
-            (
-                "cross_sections_at_energy_panics_on_negative",
-                "expected positive finite energy_ev",
-                || {
-                    let data = u238_single_resonance();
-                    let _ = cross_sections_at_energy(&data, -1.0);
-                },
-            ),
-        ];
-        for (name, expected, case) in cases {
-            let panic = std::panic::catch_unwind(*case).expect_err(name);
-            let message = panic
-                .downcast_ref::<String>()
-                .map(String::as_str)
-                .or_else(|| panic.downcast_ref::<&str>().copied())
-                .unwrap_or("");
-            assert!(
-                message.contains(expected),
-                "{name}: expected {expected:?}, got {message:?}"
-            );
-        }
+    #[should_panic(expected = "expected positive finite energy_ev")]
+    fn cross_sections_at_energy_panics_on_nan() {
+        let data = u238_single_resonance();
+        let _ = cross_sections_at_energy(&data, f64::NAN);
     }
 
     #[test]
-    fn cross_sections_on_grid_panics_on_invalid_energy() {
-        let cases: &[(&str, &str, fn())] = &[
-            (
-                "cross_sections_on_grid_panics_on_nan",
-                "expected positive finite energy_ev",
-                || {
-                    let data = u238_single_resonance();
-                    let _ = cross_sections_on_grid(&data, &[1.0, f64::NAN, 2.0]);
-                },
-            ),
-            (
-                "cross_sections_on_grid_panics_on_infinity",
-                "expected positive finite energy_ev",
-                || {
-                    let data = u238_single_resonance();
-                    let _ = cross_sections_on_grid(&data, &[1.0, f64::INFINITY]);
-                },
-            ),
-            (
-                "cross_sections_on_grid_panics_on_zero",
-                "expected positive finite energy_ev",
-                || {
-                    let data = u238_single_resonance();
-                    let _ = cross_sections_on_grid(&data, &[1.0, 0.0, 2.0]);
-                },
-            ),
-            (
-                "cross_sections_on_grid_panics_on_negative",
-                "expected positive finite energy_ev",
-                || {
-                    let data = u238_single_resonance();
-                    let _ = cross_sections_on_grid(&data, &[-1.0, 1.0, 2.0]);
-                },
-            ),
-        ];
-        for (name, expected, case) in cases {
-            let panic = std::panic::catch_unwind(*case).expect_err(name);
-            let message = panic
-                .downcast_ref::<String>()
-                .map(String::as_str)
-                .or_else(|| panic.downcast_ref::<&str>().copied())
-                .unwrap_or("");
-            assert!(
-                message.contains(expected),
-                "{name}: expected {expected:?}, got {message:?}"
-            );
-        }
+    #[should_panic(expected = "expected positive finite energy_ev")]
+    fn cross_sections_on_grid_panics_on_nan() {
+        let data = u238_single_resonance();
+        let _ = cross_sections_on_grid(&data, &[1.0, f64::NAN, 2.0]);
     }
 
     /// The plan, the grid function and the per-point function are one

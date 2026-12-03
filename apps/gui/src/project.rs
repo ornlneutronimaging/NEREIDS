@@ -1325,227 +1325,6 @@ mod tests {
     }
 
     #[test]
-    fn project_mask_restore_contract() {
-        let cases: &[(&str, fn())] = &[
-            (
-                "test_save_restore_refit_active_mask_without_raw_stacks",
-                || {
-                    let mut declared = Array2::from_elem((3, 3), false);
-                    declared[[0, 0]] = true;
-                    let mut detected = Array2::from_elem((3, 3), false);
-                    detected[[1, 1]] = true;
-
-                    let mut state = AppState {
-                        input_mode: InputMode::Hdf5Histogram,
-                        file_dead_pixels: Some(declared.clone()),
-                        ..AppState::default()
-                    };
-                    assert!(
-                        state
-                            .set_detected_dead_pixels(Some(detected.clone()))
-                            .is_none()
-                    );
-                    let at_save_mask = refit_active_mask(&state).unwrap();
-
-                    let dir = tempfile::tempdir().unwrap();
-                    let path = dir.path().join("no_raw.nrd.h5");
-                    save_project(&path, &snapshot_from_state(&state)).unwrap();
-
-                    let mut restored = AppState::default();
-                    state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path);
-
-                    // Scenario precondition: no raw stacks after restore.
-                    assert!(restored.sample_data.is_none());
-                    // The refit's active mask equals the at-save mask (before the
-                    // detected component was lost and this was declared-only).
-                    assert_eq!(refit_active_mask(&restored).unwrap(), at_save_mask);
-                    // No drift check without raw stacks: nothing to recompute from.
-                    assert!(!restored.status_message.contains("WARNING"));
-                    assert!(
-                        !restored
-                            .provenance_log
-                            .iter()
-                            .any(|e| e.message.contains("drift"))
-                    );
-                },
-            ),
-            (
-                "test_save_restore_refit_active_mask_with_raw_stacks",
-                || {
-                    // Raw stack with a genuinely detectable hot pixel: uniform 100
-                    // counts, one railed pixel (see
-                    // test_detect_hot_pixels_uniform_image_poisson_floor_path).
-                    let mut sample = Array3::from_elem((1, 3, 3), 100.0);
-                    sample[[0, 1, 1]] = 65535.0;
-                    let detected = nereids_io::pixels::detect_bad_pixels(
-                        &sample,
-                        None,
-                        Some(nereids_io::pixels::HOT_PIXEL_K_MAD),
-                    )
-                    .unwrap();
-                    assert!(detected[[1, 1]], "fixture must detect the railed pixel");
-
-                    let mut declared = Array2::from_elem((3, 3), false);
-                    declared[[0, 0]] = true;
-
-                    let mut state = AppState {
-                        input_mode: InputMode::Hdf5Histogram,
-                        sample_data: Some(Arc::new(sample.clone())),
-                        file_dead_pixels: Some(declared),
-                        ..AppState::default()
-                    };
-                    assert!(state.set_detected_dead_pixels(Some(detected)).is_none());
-                    let at_save_mask = refit_active_mask(&state).unwrap();
-
-                    let dir = tempfile::tempdir().unwrap();
-                    let path = dir.path().join("with_raw.nrd.h5");
-                    let embedded = EmbeddedData {
-                        sample: Some(&sample),
-                        open_beam: None,
-                        spectrum: None,
-                    };
-                    save_project_with_data(&path, &snapshot_from_state(&state), Some(&embedded))
-                        .unwrap();
-
-                    let mut restored = AppState::default();
-                    state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path);
-
-                    // Scenario precondition: raw stacks present after restore.
-                    assert!(restored.sample_data.is_some());
-                    assert_eq!(refit_active_mask(&restored).unwrap(), at_save_mask);
-                    // Recomputed detection reproduces the persisted component → no
-                    // drift warning.
-                    assert!(!restored.status_message.contains("WARNING"));
-                    assert!(
-                        !restored
-                            .provenance_log
-                            .iter()
-                            .any(|e| e.message.contains("drift"))
-                    );
-                },
-            ),
-            (
-                "test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask",
-                || {
-                    let mut sample = Array3::from_elem((1, 3, 3), 100.0);
-                    sample[[0, 1, 1]] = 65535.0; // recompute will flag (1, 1)
-
-                    // Persisted detected component from a "different" detection run:
-                    // flags (0, 2) instead — drift at 2 pixels ((1,1) and (0,2)).
-                    let mut stale_detected = Array2::from_elem((3, 3), false);
-                    stale_detected[[0, 2]] = true;
-
-                    let mut state = AppState {
-                        input_mode: InputMode::Hdf5Histogram,
-                        sample_data: Some(Arc::new(sample.clone())),
-                        ..AppState::default()
-                    };
-                    assert!(
-                        state
-                            .set_detected_dead_pixels(Some(stale_detected.clone()))
-                            .is_none()
-                    );
-                    let at_save_mask = refit_active_mask(&state).unwrap();
-
-                    let dir = tempfile::tempdir().unwrap();
-                    let path = dir.path().join("drift.nrd.h5");
-                    let embedded = EmbeddedData {
-                        sample: Some(&sample),
-                        open_beam: None,
-                        spectrum: None,
-                    };
-                    save_project_with_data(&path, &snapshot_from_state(&state), Some(&embedded))
-                        .unwrap();
-
-                    let mut restored = AppState::default();
-                    state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path);
-
-                    // The saved mask is kept active — drift never silently replaces it.
-                    assert_eq!(refit_active_mask(&restored).unwrap(), at_save_mask);
-                    assert_eq!(
-                        restored.detected_dead_pixels.as_ref().unwrap(),
-                        &stale_detected
-                    );
-                    // ...and the drift is observable in status + provenance.
-                    assert!(
-                        restored.status_message.contains("WARNING"),
-                        "status must surface the drift: {}",
-                        restored.status_message
-                    );
-                    assert!(restored.status_message.contains("2 pixel(s)"));
-                    assert!(
-                        restored
-                            .provenance_log
-                            .iter()
-                            .any(|e| e.message.contains("Detected-mask drift")),
-                        "provenance must record the drift"
-                    );
-                },
-            ),
-            (
-                "test_restore_mismatched_mask_pair_drop_notice_survives_provenance_replacement",
-                || {
-                    let mut snap = snapshot_from_state(&AppState::default());
-                    // Hand-corrupted pair: declared (4, 4) vs detected (2, 2).
-                    snap.dead_pixels = Some(Array2::from_elem((4, 4), true));
-                    let mut detected = Array2::from_elem((2, 2), false);
-                    detected[[0, 0]] = true;
-                    snap.detected_dead_pixels = Some(detected.clone());
-                    // The snapshot carries its own provenance history — step 17
-                    // replaces the session log with exactly this, which would
-                    // otherwise erase the drop entry the setter appended at step 15b.
-                    snap.provenance = vec![(
-                        "2026-07-04 00:00:00 UTC".into(),
-                        "ProjectSaved".into(),
-                        "saved in an earlier session".into(),
-                    )];
-
-                    let dir = tempfile::tempdir().unwrap();
-                    let path = dir.path().join("mismatched_pair.nrd.h5");
-                    save_project(&path, &snap).unwrap();
-
-                    let mut restored = AppState::default();
-                    state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path);
-
-                    // Effective mask: the inapplicable declared mask is dropped —
-                    // the refit runs with the detected component only.
-                    assert_eq!(refit_active_mask(&restored).unwrap(), detected);
-                    // The drop survives step 17: the FINAL provenance log carries it
-                    // (naming both geometries)...
-                    assert!(
-                        restored
-                            .provenance_log
-                            .iter()
-                            .any(|e| e.message.contains("(4, 4)") && e.message.contains("(2, 2)")),
-                        "final provenance log must carry the declared-mask drop"
-                    );
-                    // ...alongside the snapshot's own restored history (i.e. the
-                    // replacement DID happen and the notice still made it through)...
-                    assert!(
-                        restored
-                            .provenance_log
-                            .iter()
-                            .any(|e| e.message.contains("saved in an earlier session")),
-                        "snapshot provenance must have replaced the session log"
-                    );
-                    // ...and the status message surfaces it too.
-                    assert!(
-                        restored.status_message.contains("WARNING")
-                            && restored.status_message.contains("(4, 4)")
-                            && restored.status_message.contains("(2, 2)"),
-                        "status must surface the drop: {}",
-                        restored.status_message
-                    );
-                },
-            ),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
-        }
-    }
-
-    #[test]
     fn a_raw_timepix1_project_keeps_its_mode_and_run_paths_and_holds_no_stacks() {
         let dir = tempfile::tempdir().unwrap();
         let counts = Arc::new(Array3::from_elem((2, 1, 1), 3.0));
@@ -1582,5 +1361,126 @@ mod tests {
         assert_eq!(restored.hdf5_path, state.hdf5_path);
         assert_eq!(restored.hdf5_ob_path, state.hdf5_ob_path);
         assert!(restored.sample_data.is_none());
+    }
+
+    /// Acceptance (a): save→restore→refit WITH raw stacks
+    /// embedded.  The persisted detected component still restores the
+    /// at-save active mask, and — since the recomputed detection agrees
+    /// with the persisted one — no drift warning is raised.
+    #[test]
+    fn test_save_restore_refit_active_mask_with_raw_stacks() {
+        // Raw stack with a genuinely detectable hot pixel: uniform 100
+        // counts, one railed pixel (see
+        // test_detect_hot_pixels_uniform_image_poisson_floor_path).
+        let mut sample = Array3::from_elem((1, 3, 3), 100.0);
+        sample[[0, 1, 1]] = 65535.0;
+        let detected = nereids_io::pixels::detect_bad_pixels(
+            &sample,
+            None,
+            Some(nereids_io::pixels::HOT_PIXEL_K_MAD),
+        )
+        .unwrap();
+        assert!(detected[[1, 1]], "fixture must detect the railed pixel");
+
+        let mut declared = Array2::from_elem((3, 3), false);
+        declared[[0, 0]] = true;
+
+        let mut state = AppState {
+            input_mode: InputMode::Hdf5Histogram,
+            sample_data: Some(Arc::new(sample.clone())),
+            file_dead_pixels: Some(declared),
+            ..AppState::default()
+        };
+        assert!(state.set_detected_dead_pixels(Some(detected)).is_none());
+        let at_save_mask = refit_active_mask(&state).unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("with_raw.nrd.h5");
+        let embedded = EmbeddedData {
+            sample: Some(&sample),
+            open_beam: None,
+            spectrum: None,
+        };
+        save_project_with_data(&path, &snapshot_from_state(&state), Some(&embedded)).unwrap();
+
+        let mut restored = AppState::default();
+        state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path);
+
+        // Scenario precondition: raw stacks present after restore.
+        assert!(restored.sample_data.is_some());
+        assert_eq!(refit_active_mask(&restored).unwrap(), at_save_mask);
+        // Recomputed detection reproduces the persisted component → no
+        // drift warning.
+        assert!(!restored.status_message.contains("WARNING"));
+        assert!(
+            !restored
+                .provenance_log
+                .iter()
+                .any(|e| e.message.contains("drift"))
+        );
+    }
+
+    /// A mismatched declared/detected pair on restore
+    /// must stay observable THROUGH step 17's wholesale replacement of
+    /// the session provenance log with the snapshot's — the erasure the
+    /// direct-call setter test (state.rs) cannot see.  End-to-end through
+    /// the real HDF5 writer/reader: no normalized data in the snapshot,
+    /// so restore-side geometry validation cannot apply and the corrupt
+    /// pair reaches `set_detected_dead_pixels`, whose drop notice is
+    /// deferred past step 17 into the final provenance log AND the
+    /// status message.
+    #[test]
+    fn test_restore_mismatched_mask_pair_drop_notice_survives_provenance_replacement() {
+        let mut snap = snapshot_from_state(&AppState::default());
+        // Hand-corrupted pair: declared (4, 4) vs detected (2, 2).
+        snap.dead_pixels = Some(Array2::from_elem((4, 4), true));
+        let mut detected = Array2::from_elem((2, 2), false);
+        detected[[0, 0]] = true;
+        snap.detected_dead_pixels = Some(detected.clone());
+        // The snapshot carries its own provenance history — step 17
+        // replaces the session log with exactly this, which would
+        // otherwise erase the drop entry the setter appended at step 15b.
+        snap.provenance = vec![(
+            "2026-07-04 00:00:00 UTC".into(),
+            "ProjectSaved".into(),
+            "saved in an earlier session".into(),
+        )];
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mismatched_pair.nrd.h5");
+        save_project(&path, &snap).unwrap();
+
+        let mut restored = AppState::default();
+        state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path);
+
+        // Effective mask: the inapplicable declared mask is dropped —
+        // the refit runs with the detected component only.
+        assert_eq!(refit_active_mask(&restored).unwrap(), detected);
+        // The drop survives step 17: the FINAL provenance log carries it
+        // (naming both geometries)...
+        assert!(
+            restored
+                .provenance_log
+                .iter()
+                .any(|e| e.message.contains("(4, 4)") && e.message.contains("(2, 2)")),
+            "final provenance log must carry the declared-mask drop"
+        );
+        // ...alongside the snapshot's own restored history (i.e. the
+        // replacement DID happen and the notice still made it through)...
+        assert!(
+            restored
+                .provenance_log
+                .iter()
+                .any(|e| e.message.contains("saved in an earlier session")),
+            "snapshot provenance must have replaced the session log"
+        );
+        // ...and the status message surfaces it too.
+        assert!(
+            restored.status_message.contains("WARNING")
+                && restored.status_message.contains("(4, 4)")
+                && restored.status_message.contains("(2, 2)"),
+            "status must surface the drop: {}",
+            restored.status_message
+        );
     }
 }

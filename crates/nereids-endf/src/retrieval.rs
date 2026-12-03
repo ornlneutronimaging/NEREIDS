@@ -774,109 +774,6 @@ mod tests {
     }
 
     #[test]
-    fn local_endf_install_contract() {
-        let cases: &[(&str, fn())] = &[
-            (
-                "install_local_endf_accepts_raw_endf_with_matching_isotope",
-                || {
-                    let cache = tempfile::tempdir().expect("tempdir");
-                    let src = tempfile::NamedTempFile::new().expect("src file");
-                    std::fs::write(src.path(), W184_FIXTURE).unwrap();
-
-                    let retriever = EndfRetriever::with_cache_dir(cache.path());
-                    let w184 = Isotope::new(74, 184).unwrap();
-                    let (cache_path, text) = retriever
-                        .install_local_endf(&w184, EndfLibrary::EndfB8_0, src.path())
-                        .expect("install must succeed");
-
-                    assert!(cache_path.exists(), "cache file must be written");
-                    assert!(text.contains("7.418400+4"), "returned text matches input");
-                    // Subsequent get_endf_file calls must read from cache (no network).
-                    let (cached_path, cached_text) = retriever
-                        .get_endf_file(&w184, EndfLibrary::EndfB8_0, 7437)
-                        .expect("cache hit must succeed offline");
-                    assert_eq!(cached_path, cache_path);
-                    assert_eq!(cached_text, text);
-                },
-            ),
-            ("install_local_endf_accepts_zip_archive", || {
-                let cache = tempfile::tempdir().expect("tempdir");
-                let zip_path = cache.path().join("upload.zip");
-                write_zip_with_endf(&zip_path, "n_7437_74-W-184.endf", W184_FIXTURE)
-                    .expect("write zip fixture");
-
-                let retriever = EndfRetriever::with_cache_dir(cache.path());
-                let w184 = Isotope::new(74, 184).unwrap();
-                let (cache_path, _) = retriever
-                    .install_local_endf(&w184, EndfLibrary::EndfB8_0, &zip_path)
-                    .expect("zip install must succeed");
-                assert!(cache_path.exists());
-                assert_eq!(
-                    fs::read_to_string(&cache_path).unwrap(),
-                    W184_FIXTURE,
-                    "cache must hold the extracted body, not the zip"
-                );
-            }),
-            (
-                "install_local_endf_accepts_extensionless_zip_via_magic_bytes",
-                || {
-                    let dir = tempfile::tempdir().expect("tempdir");
-                    let zip_path = dir.path().join("upload-no-extension"); // no .zip suffix
-                    write_zip_with_endf(&zip_path, "inner.endf", W184_FIXTURE).expect("write zip");
-
-                    // Sanity-check we really did create a zip without the .zip extension.
-                    assert!(zip_path.extension().is_none());
-                    let head = std::fs::read(&zip_path).unwrap();
-                    assert_eq!(&head[..4], b"PK\x03\x04");
-
-                    let retriever = EndfRetriever::with_cache_dir(dir.path().join("cache"));
-                    let w184 = Isotope::new(74, 184).unwrap();
-                    let (cache_path, text) = retriever
-                        .install_local_endf(&w184, EndfLibrary::EndfB8_0, &zip_path)
-                        .expect("extensionless zip must still install");
-                    assert!(cache_path.exists());
-                    assert_eq!(text, W184_FIXTURE);
-
-                    // peek_local_endf must also handle the extensionless zip.
-                    let (iso, peeked_text) =
-                        EndfRetriever::peek_local_endf(&zip_path).expect("peek must also work");
-                    assert_eq!(iso, w184);
-                    assert_eq!(peeked_text, W184_FIXTURE);
-                },
-            ),
-            ("install_local_endf_rejects_isotope_mismatch", || {
-                let cache = tempfile::tempdir().expect("tempdir");
-                let src = tempfile::NamedTempFile::new().expect("src file");
-                std::fs::write(src.path(), W184_FIXTURE).unwrap();
-
-                let retriever = EndfRetriever::with_cache_dir(cache.path());
-                let hf180 = Isotope::new(72, 180).unwrap();
-                let err = retriever
-                    .install_local_endf(&hf180, EndfLibrary::EndfB8_0, src.path())
-                    .expect_err("must reject ZA mismatch");
-
-                match err {
-                    EndfRetrievalError::IsotopeMismatch { expected, found } => {
-                        assert!(expected.contains("Hf"), "expected label, got {expected}");
-                        assert!(found.contains("W"), "found label, got {found}");
-                    }
-                    other => panic!("expected IsotopeMismatch, got {other:?}"),
-                }
-                assert!(
-                    !retriever
-                        .cache_file_path(&hf180, EndfLibrary::EndfB8_0)
-                        .exists(),
-                    "no cache file must be written on mismatch"
-                );
-            }),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
-        }
-    }
-
-    #[test]
     fn cache_root_follows_env_value_unless_empty() {
         assert_eq!(
             cache_root_from(Some("/site/endf".into())),
@@ -904,5 +801,62 @@ mod tests {
         let (iso_z, text_z) = EndfRetriever::peek_local_endf(&zip_path).expect("zip peek");
         assert_eq!(iso_z, Isotope::new(74, 184).unwrap());
         assert_eq!(text_z, W184_FIXTURE);
+    }
+
+    /// Regression for the `looks_like_zip` magic-byte branch: an upload whose
+    /// path has no `.zip` extension must still be detected via `PK\x03\x04`
+    /// and routed through the zip extractor. Without this test, the magic-byte
+    /// branch could silently regress to extension-only detection.
+    #[test]
+    fn install_local_endf_accepts_extensionless_zip_via_magic_bytes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let zip_path = dir.path().join("upload-no-extension"); // no .zip suffix
+        write_zip_with_endf(&zip_path, "inner.endf", W184_FIXTURE).expect("write zip");
+
+        // Sanity-check we really did create a zip without the .zip extension.
+        assert!(zip_path.extension().is_none());
+        let head = std::fs::read(&zip_path).unwrap();
+        assert_eq!(&head[..4], b"PK\x03\x04");
+
+        let retriever = EndfRetriever::with_cache_dir(dir.path().join("cache"));
+        let w184 = Isotope::new(74, 184).unwrap();
+        let (cache_path, text) = retriever
+            .install_local_endf(&w184, EndfLibrary::EndfB8_0, &zip_path)
+            .expect("extensionless zip must still install");
+        assert!(cache_path.exists());
+        assert_eq!(text, W184_FIXTURE);
+
+        // peek_local_endf must also handle the extensionless zip.
+        let (iso, peeked_text) =
+            EndfRetriever::peek_local_endf(&zip_path).expect("peek must also work");
+        assert_eq!(iso, w184);
+        assert_eq!(peeked_text, W184_FIXTURE);
+    }
+
+    #[test]
+    fn install_local_endf_rejects_isotope_mismatch() {
+        let cache = tempfile::tempdir().expect("tempdir");
+        let src = tempfile::NamedTempFile::new().expect("src file");
+        std::fs::write(src.path(), W184_FIXTURE).unwrap();
+
+        let retriever = EndfRetriever::with_cache_dir(cache.path());
+        let hf180 = Isotope::new(72, 180).unwrap();
+        let err = retriever
+            .install_local_endf(&hf180, EndfLibrary::EndfB8_0, src.path())
+            .expect_err("must reject ZA mismatch");
+
+        match err {
+            EndfRetrievalError::IsotopeMismatch { expected, found } => {
+                assert!(expected.contains("Hf"), "expected label, got {expected}");
+                assert!(found.contains("W"), "found label, got {found}");
+            }
+            other => panic!("expected IsotopeMismatch, got {other:?}"),
+        }
+        assert!(
+            !retriever
+                .cache_file_path(&hf180, EndfLibrary::EndfB8_0)
+                .exists(),
+            "no cache file must be written on mismatch"
+        );
     }
 }

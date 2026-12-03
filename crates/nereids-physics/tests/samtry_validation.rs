@@ -445,32 +445,22 @@ fn validate_transmission(
 
 #[test]
 fn test_tr007_fe56_unbroadened() {
-    // Schema checks: tr007 fe56 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr007_fe56_transmission_doppler_resolution",
-            "t007a.inp",
-            "t007a.par",
-            "raa.plt",
-        );
-
-        // Verify parsing.
-        assert_eq!(par.resonances.len(), 3);
-        assert_eq!(inp.spin_groups.len(), 2);
-        assert!(!plt.is_empty(), "reference data should not be empty");
-
-        // Verify isotope info.
-        assert_eq!(inp.isotope_symbol, "FE56");
-        assert!((inp.awr * NEUTRON_MASS_AMU - 55.9).abs() < 0.1);
-        assert!((inp.temperature_k - 329.0).abs() < 1.0);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr007_fe56_transmission_doppler_resolution",
         "t007a.inp",
         "t007a.par",
         "raa.plt",
     );
+
+    // Verify parsing.
+    assert_eq!(par.resonances.len(), 3);
+    assert_eq!(inp.spin_groups.len(), 2);
+    assert!(!plt.is_empty(), "reference data should not be empty");
+
+    // Verify isotope info.
+    assert_eq!(inp.isotope_symbol, "FE56");
+    assert!((inp.awr * NEUTRON_MASS_AMU - 55.9).abs() < 0.1);
+    assert!((inp.temperature_k - 329.0).abs() < 1.0);
 
     // Unbroadened cross-sections won't match the broadened reference exactly,
     // but they should be in the same ballpark — validate the physics is sane.
@@ -520,27 +510,17 @@ fn test_tr007_fe56_broadened() {
 
 #[test]
 fn test_tr008_ni58_broadened() {
-    // Schema checks: tr008 ni58 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr008_ni58_transmission_hega",
-            "t008a.inp",
-            "t008a.par",
-            "raa.plt",
-        );
-
-        assert!(par.resonances.len() > 50, "expected many resonances");
-        assert!(inp.spin_groups.len() >= 4, "expected >= 4 spin groups");
-        assert!(!plt.is_empty());
-        assert_eq!(inp.isotope_symbol, "58NI");
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr008_ni58_transmission_hega",
         "t008a.inp",
         "t008a.par",
         "raa.plt",
     );
+
+    assert!(par.resonances.len() > 50, "expected many resonances");
+    assert!(inp.spin_groups.len() >= 4, "expected >= 4 spin groups");
+    assert!(!plt.is_empty());
+    assert_eq!(inp.isotope_symbol, "58NI");
 
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.01);
     eprintln!(
@@ -564,27 +544,17 @@ fn test_tr008_ni58_broadened() {
 
 #[test]
 fn test_tr006_ni60_broadened() {
-    // Schema checks: tr006 ni60 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr006_ni60_transmission_gaussian_print",
-            "t006a.inp",
-            "t006a.par",
-            "raa.plt",
-        );
-
-        assert!(par.resonances.len() > 100, "expected many resonances");
-        assert_eq!(inp.spin_groups.len(), 5);
-        assert!(!plt.is_empty());
-        assert_eq!(inp.isotope_symbol, "60NI");
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr006_ni60_transmission_gaussian_print",
         "t006a.inp",
         "t006a.par",
         "raa.plt",
     );
+
+    assert!(par.resonances.len() > 100, "expected many resonances");
+    assert_eq!(inp.spin_groups.len(), 5);
+    assert!(!plt.is_empty());
+    assert_eq!(inp.isotope_symbol, "60NI");
 
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.01);
     eprintln!(
@@ -610,27 +580,17 @@ fn test_tr006_ni60_broadened() {
 
 #[test]
 fn test_tr004_ni60_broadened() {
-    // Schema checks: tr004 ni60 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr004_ni60_transmission_gaussian",
-            "t004a.inp",
-            "t004a.par",
-            "raa.plt",
-        );
-
-        assert!(par.resonances.len() > 100, "expected many resonances");
-        assert_eq!(inp.spin_groups.len(), 5);
-        assert!(!plt.is_empty());
-        assert_eq!(inp.isotope_symbol, "60NI");
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr004_ni60_transmission_gaussian",
         "t004a.inp",
         "t004a.par",
         "raa.plt",
     );
+
+    assert!(par.resonances.len() > 100, "expected many resonances");
+    assert_eq!(inp.spin_groups.len(), 5);
+    assert!(!plt.is_empty());
+    assert_eq!(inp.isotope_symbol, "60NI");
 
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.01);
     eprintln!(
@@ -693,27 +653,18 @@ fn test_tr004_ni60_transmission() {
 
 #[test]
 fn test_tr015_ni58_broadened() {
-    // Schema checks: tr015 ni58 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr015_ni58_transmission_energy_unc",
-            "t015a.inp",
-            "t015a.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 15, "expected >=15 resonances");
-        assert!(!plt.is_empty());
-        assert_eq!(inp.isotope_symbol, "58NI");
-        assert!((inp.temperature_k - 300.0).abs() < 1.0);
-        assert!(!inp.no_broadening);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr015_ni58_transmission_energy_unc",
         "t015a.inp",
         "t015a.par",
         "raa.plt",
     );
+    assert!(par.resonances.len() >= 15, "expected >=15 resonances");
+    assert!(!plt.is_empty());
+    assert_eq!(inp.isotope_symbol, "58NI");
+    assert!((inp.temperature_k - 300.0).abs() < 1.0);
+    assert!(!inp.no_broadening);
+
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.01);
     eprintln!(
         "tr015 broadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_1%={}, worst@{:.4} keV",
@@ -733,26 +684,17 @@ fn test_tr015_ni58_broadened() {
 
 #[test]
 fn test_tr016_ni58_broadened() {
-    // Schema checks: tr016 ni58 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr016_ni58_transmission_partial_deriv",
-            "t016a.inp",
-            "t016a.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 10, "expected >=10 resonances");
-        assert!(!plt.is_empty());
-        assert_eq!(inp.isotope_symbol, "58NI");
-        assert!(!inp.no_broadening);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr016_ni58_transmission_partial_deriv",
         "t016a.inp",
         "t016a.par",
         "raa.plt",
     );
+    assert!(par.resonances.len() >= 10, "expected >=10 resonances");
+    assert!(!plt.is_empty());
+    assert_eq!(inp.isotope_symbol, "58NI");
+    assert!(!inp.no_broadening);
+
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.01);
     eprintln!(
         "tr016 broadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_1%={}, worst@{:.4} keV",
@@ -775,26 +717,17 @@ fn test_tr016_ni58_broadened() {
 
 #[test]
 fn test_tr029_ni58_broadened() {
-    // Schema checks: tr029 ni58 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr029_ni58_transmission_abundance_var",
-            "t029a.inp",
-            "t029a.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 100, "expected many resonances");
-        assert!(!plt.is_empty());
-        assert_eq!(inp.isotope_symbol, "58NI");
-        assert!(!inp.no_broadening);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr029_ni58_transmission_abundance_var",
         "t029a.inp",
         "t029a.par",
         "raa.plt",
     );
+    assert!(par.resonances.len() >= 100, "expected many resonances");
+    assert!(!plt.is_empty());
+    assert_eq!(inp.isotope_symbol, "58NI");
+    assert!(!inp.no_broadening);
+
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.01);
     eprintln!(
         "tr029 broadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_1%={}, worst@{:.4} keV",
@@ -818,26 +751,17 @@ fn test_tr029_ni58_broadened() {
 
 #[test]
 fn test_tr030_ni58_broadened() {
-    // Schema checks: tr030 ni58 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr030_ni58_transmission_spin_removal",
-            "t030a.inp",
-            "t030a.par",
-            "raa.plt",
-        );
-        assert!(!par.resonances.is_empty(), "expected resonances");
-        assert!(!plt.is_empty());
-        assert_eq!(inp.isotope_symbol, "58NI");
-        assert!(!inp.no_broadening);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr030_ni58_transmission_spin_removal",
         "t030a.inp",
         "t030a.par",
         "raa.plt",
     );
+    assert!(!par.resonances.is_empty(), "expected resonances");
+    assert!(!plt.is_empty());
+    assert_eq!(inp.isotope_symbol, "58NI");
+    assert!(!inp.no_broadening);
+
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.01);
     eprintln!(
         "tr030 broadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_1%={}, worst@{:.4} keV",
@@ -862,27 +786,18 @@ fn test_tr030_ni58_broadened() {
 
 #[test]
 fn test_tr047_fe56_broadened() {
-    // Schema checks: tr047 fe56 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr047_fe56_transmission_cooled",
-            "t047a.inp",
-            "t047a.par",
-            "raa.plt",
-        );
-        assert!(!par.resonances.is_empty(), "expected resonances");
-        assert!(!plt.is_empty());
-        assert_eq!(inp.isotope_symbol, "FE56");
-        assert!((inp.temperature_k - 181.0).abs() < 1.0);
-        assert!(!inp.no_broadening);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr047_fe56_transmission_cooled",
         "t047a.inp",
         "t047a.par",
         "raa.plt",
     );
+    assert!(!par.resonances.is_empty(), "expected resonances");
+    assert!(!plt.is_empty());
+    assert_eq!(inp.isotope_symbol, "FE56");
+    assert!((inp.temperature_k - 181.0).abs() < 1.0);
+    assert!(!inp.no_broadening);
+
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.01);
     eprintln!(
         "tr047 broadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_1%={}, worst@{:.4} keV",
@@ -907,26 +822,17 @@ fn test_tr047_fe56_broadened() {
 
 #[test]
 fn test_tr028_pu241_unbroadened() {
-    // Schema checks: tr028 pu241 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr028_pu241_total_xs_no_broadening",
-            "t028a.inp",
-            "t028a.par",
-            "raa.plt",
-        );
-        assert!(!par.resonances.is_empty(), "expected resonances");
-        assert!(!plt.is_empty());
-        assert_eq!(inp.isotope_symbol, "PU241");
-        assert!(inp.no_broadening, "should detect no-broadening keyword");
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr028_pu241_total_xs_no_broadening",
         "t028a.inp",
         "t028a.par",
         "raa.plt",
     );
+    assert!(!par.resonances.is_empty(), "expected resonances");
+    assert!(!plt.is_empty());
+    assert_eq!(inp.isotope_symbol, "PU241");
+    assert!(inp.no_broadening, "should detect no-broadening keyword");
+
     // No broadening — compare unbroadened cross-sections directly.
     // Pu-241 has 3 channels per spin group (neutron + 2 fission).
     // The 3-channel Reich-Moore path handles this correctly.
@@ -1157,48 +1063,6 @@ fn validate_unbroadened_cross_sections_multi(
 /// headers and `broadening is not wanted` keyword (no Card 5).
 #[test]
 fn test_tr034_cu_parse() {
-    // Schema checks: tr098 u238 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr098_u238_transmission_clm",
-            "t098a.inp",
-            "t098a.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 2);
-        assert!(plt.len() > 100);
-        assert_eq!(inp.observation_type, SammyObservationType::Transmission);
-    }
-
-    // Schema checks: tr135 si28 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr135_si28_multi_nuclide_total_xs",
-            "t135a.inp",
-            "t135a.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 10);
-        assert!(plt.len() > 1000);
-        assert_eq!(
-            inp.observation_type,
-            SammyObservationType::TotalCrossSection
-        );
-    }
-
-    // Schema checks: tr157 u238 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr157_u238_transmission_broadening_options",
-            "t157a.inp",
-            "t157a.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 2);
-        assert!(plt.len() > 100);
-        assert_eq!(inp.observation_type, SammyObservationType::Transmission);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr034_cu_transmission_dual_isotope",
         "t034c.inp",
@@ -1277,6 +1141,45 @@ fn test_tr034_cu_parse() {
     // Second group: Cu-63 (Z=29, A=63).
     assert_eq!(multi[1].0.za, 29063);
     assert!((multi[1].1 - 0.6917).abs() < 1e-4, "Cu63 abundance");
+
+    {
+        let (inp, par, plt) = load_samtry_case(
+            "tr098_u238_transmission_clm",
+            "t098a.inp",
+            "t098a.par",
+            "raa.plt",
+        );
+        assert!(par.resonances.len() >= 2);
+        assert!(plt.len() > 100);
+        assert_eq!(inp.observation_type, SammyObservationType::Transmission);
+    }
+
+    {
+        let (inp, par, plt) = load_samtry_case(
+            "tr135_si28_multi_nuclide_total_xs",
+            "t135a.inp",
+            "t135a.par",
+            "raa.plt",
+        );
+        assert!(par.resonances.len() >= 10);
+        assert!(plt.len() > 1000);
+        assert_eq!(
+            inp.observation_type,
+            SammyObservationType::TotalCrossSection
+        );
+    }
+
+    {
+        let (inp, par, plt) = load_samtry_case(
+            "tr157_u238_transmission_broadening_options",
+            "t157a.inp",
+            "t157a.par",
+            "raa.plt",
+        );
+        assert!(par.resonances.len() >= 2);
+        assert!(plt.len() > 100);
+        assert_eq!(inp.observation_type, SammyObservationType::Transmission);
+    }
 }
 
 #[test]
@@ -1472,29 +1375,20 @@ fn test_tr019_u235_broadened() {
 
 #[test]
 fn test_tr012_ni58_broadened() {
-    // Schema checks: tr012 ni58 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr012_ni58_transmission_hega",
-            "t012a.inp",
-            "t012a.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 10, "expected >=10 resonances");
-        assert!(!plt.is_empty());
-        assert_eq!(inp.isotope_symbol, "58NI");
-        assert!((inp.temperature_k - 300.0).abs() < 1.0);
-        assert!(!inp.no_broadening);
-        // 6 spin groups, Ni-58 (even-even → target_spin=0.0).
-        assert_eq!(inp.spin_groups.len(), 6);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr012_ni58_transmission_hega",
         "t012a.inp",
         "t012a.par",
         "raa.plt",
     );
+    assert!(par.resonances.len() >= 10, "expected >=10 resonances");
+    assert!(!plt.is_empty());
+    assert_eq!(inp.isotope_symbol, "58NI");
+    assert!((inp.temperature_k - 300.0).abs() < 1.0);
+    assert!(!inp.no_broadening);
+    // 6 spin groups, Ni-58 (even-even → target_spin=0.0).
+    assert_eq!(inp.spin_groups.len(), 6);
+
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.10);
     eprintln!(
         "tr012 broadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_10%={}, worst@{:.4} keV",
@@ -1517,28 +1411,19 @@ fn test_tr012_ni58_broadened() {
 
 #[test]
 fn test_tr022_fe56_broadened() {
-    // Schema checks: tr022 fe56 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr022_fe56_transmission_exp_tail",
-            "t022a.inp",
-            "t022a.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 3, "expected >=3 resonances");
-        assert!(!plt.is_empty());
-        assert_eq!(inp.isotope_symbol, "FE56");
-        assert!(!inp.no_broadening);
-        // 2 spin groups, Fe-56 (even-even → target_spin=0.0).
-        assert_eq!(inp.spin_groups.len(), 2);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr022_fe56_transmission_exp_tail",
         "t022a.inp",
         "t022a.par",
         "raa.plt",
     );
+    assert!(par.resonances.len() >= 3, "expected >=3 resonances");
+    assert!(!plt.is_empty());
+    assert_eq!(inp.isotope_symbol, "FE56");
+    assert!(!inp.no_broadening);
+    // 2 spin groups, Fe-56 (even-even → target_spin=0.0).
+    assert_eq!(inp.spin_groups.len(), 2);
+
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.12);
     eprintln!(
         "tr022 broadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_12%={}, worst@{:.4} keV",
@@ -1561,27 +1446,18 @@ fn test_tr022_fe56_broadened() {
 
 #[test]
 fn test_tr025_fe56_broadened() {
-    // Schema checks: tr025 fe56 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr025_fe56_transmission_mlbw_compare",
-            "t025ctd.inp",
-            "t025a.par",
-            "rctd.plt",
-        );
-        assert!(par.resonances.len() >= 3, "expected >=3 resonances");
-        assert!(!plt.is_empty());
-        assert_eq!(inp.isotope_symbol, "FE56");
-        assert!(!inp.no_broadening);
-        assert_eq!(inp.spin_groups.len(), 2);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr025_fe56_transmission_mlbw_compare",
         "t025ctd.inp",
         "t025a.par",
         "rctd.plt",
     );
+    assert!(par.resonances.len() >= 3, "expected >=3 resonances");
+    assert!(!plt.is_empty());
+    assert_eq!(inp.isotope_symbol, "FE56");
+    assert!(!inp.no_broadening);
+    assert_eq!(inp.spin_groups.len(), 2);
+
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.10);
     eprintln!(
         "tr025 broadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_10%={}, worst@{:.4} keV",
@@ -1658,32 +1534,23 @@ fn test_tr018_u235_unbroadened() {
 
 #[test]
 fn test_tr010_zr_broadened() {
-    // Schema checks: tr010 zr parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr010_zr_multi_isotope_transmission",
-            "t010a.inp",
-            "t010a.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 200, "expected >=200 resonances");
-        assert!(!plt.is_empty());
-        assert_eq!(inp.isotope_symbol, "ZIRCONIUM");
-        assert!(!inp.no_broadening);
-        // 13 spin groups across 3 isotopes.
-        assert_eq!(inp.spin_groups.len(), 13);
-        // Verify multi-isotope labels: 93Zr (groups 1-6), 91Zr (groups 7-12), 94Zr (group 13).
-        assert!(inp.spin_groups[0].isotope_label.is_some());
-        // Multi-isotope conversion is tested in the broadened test via
-        // validate_cross_sections_multi.
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr010_zr_multi_isotope_transmission",
         "t010a.inp",
         "t010a.par",
         "raa.plt",
     );
+    assert!(par.resonances.len() >= 200, "expected >=200 resonances");
+    assert!(!plt.is_empty());
+    assert_eq!(inp.isotope_symbol, "ZIRCONIUM");
+    assert!(!inp.no_broadening);
+    // 13 spin groups across 3 isotopes.
+    assert_eq!(inp.spin_groups.len(), 13);
+    // Verify multi-isotope labels: 93Zr (groups 1-6), 91Zr (groups 7-12), 94Zr (group 13).
+    assert!(inp.spin_groups[0].isotope_label.is_some());
+    // Multi-isotope conversion is tested in the broadened test via
+    // validate_cross_sections_multi.
+
     let result = validate_cross_sections_multi(&inp, &par, &plt, 0.10);
     eprintln!(
         "tr010 broadened multi: max_rel={:.6}, mean_rel={:.6}, n={}, above_10%={}, worst@{:.4} keV",
@@ -1707,26 +1574,17 @@ fn test_tr010_zr_broadened() {
 
 #[test]
 fn test_tr037_ni60_unbroadened() {
-    // Schema checks: tr037 ni60 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr037_ni60_transmission_reconstruct",
-            "t037x06.inp",
-            "t006a.par",
-            "r06.plt",
-        );
-        assert!(par.resonances.len() >= 200, "expected >=200 resonances");
-        assert!(!plt.is_empty());
-        assert_eq!(inp.isotope_symbol, "60NI");
-        assert!(inp.no_broadening, "should detect broadening-is-not-wanted");
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr037_ni60_transmission_reconstruct",
         "t037x06.inp",
         "t006a.par",
         "r06.plt",
     );
+    assert!(par.resonances.len() >= 200, "expected >=200 resonances");
+    assert!(!plt.is_empty());
+    assert_eq!(inp.isotope_symbol, "60NI");
+    assert!(inp.no_broadening, "should detect broadening-is-not-wanted");
+
     // Reconstruct-mode .plt: total cross section is in the Data column
     // (not Th_initial).  SAMMY "reconstruct cross sections" puts σ_total
     // in col 2 (Data) and σ_elastic in col 3 (Uncertainty).
@@ -1781,36 +1639,27 @@ fn test_tr037_ni60_unbroadened() {
 
 #[test]
 fn test_tr040_fe54_broadened() {
-    // Schema checks: tr040 fe54 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr040_fe54_transmission_gaussian",
-            "t040a.inp",
-            "t040a.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 200, "expected >=200 resonances");
-        assert!(!plt.is_empty());
-        assert_eq!(inp.isotope_symbol, "54FE");
-        assert!(!inp.no_broadening);
-        // 10 spin groups: 9 for 54Fe (abundance 0.9723) + 1 minor isotope (0.0268).
-        assert_eq!(inp.spin_groups.len(), 10);
-        // Multi-isotope: two abundance groups.
-        let multi = sammy_to_resonance_data_multi(&inp, &par).unwrap();
-        assert_eq!(
-            multi.len(),
-            2,
-            "expected 2 isotope groups (major + minor), got {}",
-            multi.len()
-        );
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr040_fe54_transmission_gaussian",
         "t040a.inp",
         "t040a.par",
         "raa.plt",
     );
+    assert!(par.resonances.len() >= 200, "expected >=200 resonances");
+    assert!(!plt.is_empty());
+    assert_eq!(inp.isotope_symbol, "54FE");
+    assert!(!inp.no_broadening);
+    // 10 spin groups: 9 for 54Fe (abundance 0.9723) + 1 minor isotope (0.0268).
+    assert_eq!(inp.spin_groups.len(), 10);
+    // Multi-isotope: two abundance groups.
+    let multi = sammy_to_resonance_data_multi(&inp, &par).unwrap();
+    assert_eq!(
+        multi.len(),
+        2,
+        "expected 2 isotope groups (major + minor), got {}",
+        multi.len()
+    );
+
     let result = validate_cross_sections_multi(&inp, &par, &plt, 0.10);
     eprintln!(
         "tr040 broadened multi: max_rel={:.6}, mean_rel={:.6}, n={}, above_10%={}, worst@{:.4} keV",
@@ -1830,28 +1679,19 @@ fn test_tr040_fe54_broadened() {
 
 #[test]
 fn test_tr041_ni58_broadened() {
-    // Schema checks: tr041 ni58 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr041_ni58_transmission_ipq",
-            "t041a.inp",
-            "t041a.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 10, "expected >=10 resonances");
-        assert!(!plt.is_empty());
-        assert_eq!(inp.isotope_symbol, "58NI");
-        assert!(!inp.no_broadening);
-        // 6 spin groups, same structure as tr012.
-        assert_eq!(inp.spin_groups.len(), 6);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr041_ni58_transmission_ipq",
         "t041a.inp",
         "t041a.par",
         "raa.plt",
     );
+    assert!(par.resonances.len() >= 10, "expected >=10 resonances");
+    assert!(!plt.is_empty());
+    assert_eq!(inp.isotope_symbol, "58NI");
+    assert!(!inp.no_broadening);
+    // 6 spin groups, same structure as tr012.
+    assert_eq!(inp.spin_groups.len(), 6);
+
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.10);
     eprintln!(
         "tr041 broadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_10%={}, worst@{:.4} keV",
@@ -2564,41 +2404,32 @@ fn validate_unbroadened_with_resonance_data(
 
 #[test]
 fn test_tr050_co59_endf_transmission() {
-    // Schema checks: tr050 co59 endf parse.
-    {
-        let (_inp, rd, plt) = load_samtry_endf_case(
-            "tr050_co59_transmission_endf",
-            "t050a.inp",
-            "t050a.end",
-            "raa.plt",
-        );
-        // Co-59: Z=27, A=59, target_spin=7/2, LRF=3 (Reich-Moore).
-        assert!(
-            !rd.ranges.is_empty(),
-            "expected at least one resonance range"
-        );
-        assert!(
-            rd.ranges[0]
-                .l_groups
-                .iter()
-                .map(|lg| lg.resonances.len())
-                .sum::<usize>()
-                >= 50,
-            "expected many resonances for Co-59"
-        );
-        assert!(
-            plt.len() > 100,
-            "expected many plt points, got {}",
-            plt.len()
-        );
-    }
-
     let (_inp, rd, plt) = load_samtry_endf_case(
         "tr050_co59_transmission_endf",
         "t050a.inp",
         "t050a.end",
         "raa.plt",
     );
+    // Co-59: Z=27, A=59, target_spin=7/2, LRF=3 (Reich-Moore).
+    assert!(
+        !rd.ranges.is_empty(),
+        "expected at least one resonance range"
+    );
+    assert!(
+        rd.ranges[0]
+            .l_groups
+            .iter()
+            .map(|lg| lg.resonances.len())
+            .sum::<usize>()
+            >= 50,
+        "expected many resonances for Co-59"
+    );
+    assert!(
+        plt.len() > 100,
+        "expected many plt points, got {}",
+        plt.len()
+    );
+
     // No broadening — direct comparison of unbroadened σ_total.
     let result = validate_unbroadened_with_resonance_data(&rd, &plt, 0.05);
     eprintln!(
@@ -2759,26 +2590,17 @@ fn test_tr129g_am241_endf_total_xs() {
 
 #[test]
 fn test_tr168a_fe56_unbroadened() {
-    // Schema checks: tr168a fe56 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr168_fe56_transmission_pup",
-            "t168a.inp",
-            "t168a.par",
-            "raa.plt",
-        );
-        assert_eq!(par.resonances.len(), 3);
-        assert!(plt.len() > 50, "expected plt data, got {}", plt.len());
-        // Observation type is TRANSMISSION.
-        assert_eq!(inp.observation_type, SammyObservationType::Transmission);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr168_fe56_transmission_pup",
         "t168a.inp",
         "t168a.par",
         "raa.plt",
     );
+    assert_eq!(par.resonances.len(), 3);
+    assert!(plt.len() > 50, "expected plt data, got {}", plt.len());
+    // Observation type is TRANSMISSION.
+    assert_eq!(inp.observation_type, SammyObservationType::Transmission);
+
     // Sub-case a: no broadening (CREATE PUP FILE is output-only).
     // Known limitation: 9% mean error likely from potential scattering
     // differences (Fe-56 with only 3 resonances, narrow energy range).
@@ -2819,25 +2641,16 @@ fn test_tr168c_fe56_broadened() {
 
 #[test]
 fn test_tr011_fe54_broadened() {
-    // Schema checks: tr011 fe54 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr011_fe54_transmission_long_run",
-            "t011a.inp",
-            "t011a.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 5, "expected many spin groups");
-        assert!(plt.len() > 100);
-        assert_eq!(inp.observation_type, SammyObservationType::Transmission);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr011_fe54_transmission_long_run",
         "t011a.inp",
         "t011a.par",
         "raa.plt",
     );
+    assert!(par.resonances.len() >= 5, "expected many spin groups");
+    assert!(plt.len() > 100);
+    assert_eq!(inp.observation_type, SammyObservationType::Transmission);
+
     // Known limitation: Fe-54 at 890-1000 keV with L=0,1,2 spin groups.
     // High-energy L>0 potential scattering and resolution broadening at
     // extreme energies contributes to ~45% mean error.
@@ -2855,26 +2668,17 @@ fn test_tr011_fe54_broadened() {
 
 #[test]
 fn test_tr067_ni60_broadened() {
-    // Schema checks: tr067 ni60 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr067_ni60_total_xs_new_spingroup",
-            "t067a.inp",
-            "t006a.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 3);
-        assert!(plt.len() > 50);
-        // .inp says "transmission" even though dir name suggests total XS.
-        assert_eq!(inp.observation_type, SammyObservationType::Transmission);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr067_ni60_total_xs_new_spingroup",
         "t067a.inp",
         "t006a.par",
         "raa.plt",
     );
+    assert!(par.resonances.len() >= 3);
+    assert!(plt.len() > 50);
+    // .inp says "transmission" even though dir name suggests total XS.
+    assert_eq!(inp.observation_type, SammyObservationType::Transmission);
+
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.10);
     eprintln!(
         "tr067: max_rel={:.6}, mean_rel={:.6}, n={}, worst@{:.4} keV",
@@ -2890,25 +2694,16 @@ fn test_tr067_ni60_broadened() {
 
 #[test]
 fn test_tr117_ni58_broadened() {
-    // Schema checks: tr117 ni58 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr117_ni58_transmission_orr_pup",
-            "t117a.inp",
-            "t117a.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 3);
-        assert!(plt.len() > 20);
-        assert_eq!(inp.observation_type, SammyObservationType::Transmission);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr117_ni58_transmission_orr_pup",
         "t117a.inp",
         "t117a.par",
         "raa.plt",
     );
+    assert!(par.resonances.len() >= 3);
+    assert!(plt.len() > 20);
+    assert_eq!(inp.observation_type, SammyObservationType::Transmission);
+
     // Ni-58 ORR transmission, ~6.5% mean error from resolution broadening
     // model differences (exponential tail not fully implemented).
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.10);
@@ -2925,25 +2720,16 @@ fn test_tr117_ni58_broadened() {
 
 #[test]
 fn test_tr132_al_broadened() {
-    // Schema checks: tr132 al parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr132_al_dummy_fitting",
-            "t132aa.inp",
-            "t132aa.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 5);
-        assert!(plt.len() > 100);
-        assert_eq!(inp.observation_type, SammyObservationType::Transmission);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr132_al_dummy_fitting",
         "t132aa.inp",
         "t132aa.par",
         "raa.plt",
     );
+    assert!(par.resonances.len() >= 5);
+    assert!(plt.len() > 100);
+    assert_eq!(inp.observation_type, SammyObservationType::Transmission);
+
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.10);
     eprintln!(
         "tr132: max_rel={:.6}, mean_rel={:.6}, n={}, worst@{:.4} keV",
@@ -2959,25 +2745,16 @@ fn test_tr132_al_broadened() {
 
 #[test]
 fn test_tr144_al27_broadened() {
-    // Schema checks: tr144 al27 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr144_al27_transmission_multi_channel",
-            "t144a.inp",
-            "t144a.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 5);
-        assert!(plt.len() > 1000);
-        assert_eq!(inp.observation_type, SammyObservationType::Transmission);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr144_al27_transmission_multi_channel",
         "t144a.inp",
         "t144a.par",
         "raa.plt",
     );
+    assert!(par.resonances.len() >= 5);
+    assert!(plt.len() > 1000);
+    assert_eq!(inp.observation_type, SammyObservationType::Transmission);
+
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.15);
     eprintln!(
         "tr144: max_rel={:.6}, mean_rel={:.6}, n={}, worst@{:.4} keV",
@@ -2992,25 +2769,16 @@ fn test_tr144_al27_broadened() {
 
 #[test]
 fn test_tr151_ni58_broadened() {
-    // Schema checks: tr151 ni58 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr151_ni58_transmission_uncertainty",
-            "t151a.inp",
-            "t151a.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 3);
-        assert!(plt.len() > 10);
-        assert_eq!(inp.observation_type, SammyObservationType::Transmission);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr151_ni58_transmission_uncertainty",
         "t151a.inp",
         "t151a.par",
         "raa.plt",
     );
+    assert!(par.resonances.len() >= 3);
+    assert!(plt.len() > 10);
+    assert_eq!(inp.observation_type, SammyObservationType::Transmission);
+
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.10);
     eprintln!(
         "tr151: max_rel={:.6}, mean_rel={:.6}, n={}, worst@{:.4} keV",
@@ -3026,28 +2794,19 @@ fn test_tr151_ni58_broadened() {
 
 #[test]
 fn test_tr162_rh103_broadened() {
-    // Schema checks: tr162 rh103 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr162_rh103_total_xs_t0_l0",
-            "t162a.inp",
-            "t162a.par",
-            "raa.plt",
-        );
-        assert!(!par.resonances.is_empty());
-        assert!(plt.len() > 20);
-        assert_eq!(
-            inp.observation_type,
-            SammyObservationType::TotalCrossSection
-        );
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr162_rh103_total_xs_t0_l0",
         "t162a.inp",
         "t162a.par",
         "raa.plt",
     );
+    assert!(!par.resonances.is_empty());
+    assert!(plt.len() > 20);
+    assert_eq!(
+        inp.observation_type,
+        SammyObservationType::TotalCrossSection
+    );
+
     // Known limitation: Rh-103 dummy parameters, total XS with Doppler
     // broadening over enormous range (0.01 meV to 10 MeV).
     // ~49% mean error from potential scattering and multi-J-group effects.
@@ -3065,29 +2824,20 @@ fn test_tr162_rh103_broadened() {
 
 #[test]
 fn test_tr165_pseudo_al_broadened() {
-    // Schema checks: tr165 pseudo al parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr165_pseudo_al_total_xs",
-            "t165a.inp",
-            "t165a.par",
-            "raa.plt",
-        );
-        assert!(!par.resonances.is_empty());
-        assert!(plt.len() > 100);
-        // .inp says "total".
-        assert_eq!(
-            inp.observation_type,
-            SammyObservationType::TotalCrossSection
-        );
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr165_pseudo_al_total_xs",
         "t165a.inp",
         "t165a.par",
         "raa.plt",
     );
+    assert!(!par.resonances.is_empty());
+    assert!(plt.len() > 100);
+    // .inp says "total".
+    assert_eq!(
+        inp.observation_type,
+        SammyObservationType::TotalCrossSection
+    );
+
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.15);
     eprintln!(
         "tr165: max_rel={:.6}, mean_rel={:.6}, n={}, worst@{:.4} keV",
@@ -3113,26 +2863,17 @@ fn test_tr165_pseudo_al_broadened() {
 
 #[test]
 fn test_tr166_al27_broadened() {
-    // Schema checks: tr166 al27 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr166_al27_total_xs_no_cutoff",
-            "t166a.inp",
-            "t166a.par",
-            "raa.plt",
-        );
-        assert!(par.resonances.len() >= 5);
-        assert!(plt.len() > 1000);
-        // .inp says "transmission".
-        assert_eq!(inp.observation_type, SammyObservationType::Transmission);
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr166_al27_total_xs_no_cutoff",
         "t166a.inp",
         "t166a.par",
         "raa.plt",
     );
+    assert!(par.resonances.len() >= 5);
+    assert!(plt.len() > 1000);
+    // .inp says "transmission".
+    assert_eq!(inp.observation_type, SammyObservationType::Transmission);
+
     // No broadening requested — validate_broadened_cross_sections respects
     // no_broadening flag (temp=0). Unbroadened Al-27, 100-840 keV.
     // Measured: mean=0.03%, max=0.16%.
@@ -3151,28 +2892,19 @@ fn test_tr166_al27_broadened() {
 
 #[test]
 fn test_tr179_pu240_broadened() {
-    // Schema checks: tr179 pu240 parse.
-    {
-        let (inp, par, plt) = load_samtry_case(
-            "tr179_pu240_total_xs_fission",
-            "t179a.inp",
-            "t179a.par",
-            "raa.plt",
-        );
-        assert!(!par.resonances.is_empty());
-        assert!(plt.len() > 100);
-        assert_eq!(
-            inp.observation_type,
-            SammyObservationType::TotalCrossSection
-        );
-    }
-
     let (inp, par, plt) = load_samtry_case(
         "tr179_pu240_total_xs_fission",
         "t179a.inp",
         "t179a.par",
         "raa.plt",
     );
+    assert!(!par.resonances.is_empty());
+    assert!(plt.len() > 100);
+    assert_eq!(
+        inp.observation_type,
+        SammyObservationType::TotalCrossSection
+    );
+
     // No broadening requested — validate_broadened_cross_sections respects
     // no_broadening flag (temp=0). Pu-240 total XS with 2-channel fission.
     // Measured: mean=0.009%, max=0.07%.

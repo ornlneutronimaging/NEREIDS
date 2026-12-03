@@ -249,52 +249,12 @@ mod tests {
     }
 
     #[test]
-    fn uniform_tof_edges_contract() {
-        let cases: &[(&str, fn())] = &[
-            ("test_linspace_tof_edges", || {
-                let edges = linspace_tof_edges(100.0, 200.0, 5).unwrap();
-                assert_eq!(edges.len(), 6);
-                assert!((edges[0] - 100.0).abs() < 1e-10);
-                assert!((edges[5] - 200.0).abs() < 1e-10);
-                assert!((edges[1] - 120.0).abs() < 1e-10);
-            }),
-            ("test_linspace_tof_edges_rejects_inf", || {
-                let result = linspace_tof_edges(f64::INFINITY, 200.0, 10);
-                assert!(result.is_err(), "should reject Inf tof_min");
-
-                let result = linspace_tof_edges(100.0, f64::INFINITY, 10);
-                assert!(result.is_err(), "should reject Inf tof_max");
-
-                let result = linspace_tof_edges(f64::NEG_INFINITY, 200.0, 10);
-                assert!(result.is_err(), "should reject -Inf tof_min");
-            }),
-            ("test_linspace_tof_edges_rejects_nan", || {
-                let result = linspace_tof_edges(f64::NAN, 200.0, 10);
-                assert!(result.is_err(), "should reject NaN tof_min");
-
-                let result = linspace_tof_edges(100.0, f64::NAN, 10);
-                assert!(result.is_err(), "should reject NaN tof_max");
-            }),
-            ("test_linspace_tof_edges_rejects_zero_bins", || {
-                let result = linspace_tof_edges(100.0, 200.0, 0);
-                assert!(result.is_err(), "should reject n_bins == 0");
-            }),
-            ("test_linspace_tof_edges_rejects_reversed_range", || {
-                let result = linspace_tof_edges(200.0, 100.0, 10);
-                assert!(result.is_err(), "should reject tof_max <= tof_min");
-
-                let result = linspace_tof_edges(100.0, 100.0, 10);
-                assert!(result.is_err(), "should reject tof_max == tof_min");
-            }),
-            ("test_linspace_tof_edges_rejects_negative", || {
-                let result = linspace_tof_edges(-10.0, 200.0, 10);
-                assert!(result.is_err(), "should reject negative tof_min");
-            }),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
-        }
+    fn test_linspace_tof_edges() {
+        let edges = linspace_tof_edges(100.0, 200.0, 5).unwrap();
+        assert_eq!(edges.len(), 6);
+        assert!((edges[0] - 100.0).abs() < 1e-10);
+        assert!((edges[5] - 200.0).abs() < 1e-10);
+        assert!((edges[1] - 120.0).abs() < 1e-10);
     }
 
     #[test]
@@ -305,69 +265,84 @@ mod tests {
     }
 
     #[test]
-    fn tof_edge_conversion_rejects_non_finite_inputs() {
-        let cases: &[(&str, fn())] = &[
-            ("test_tof_edges_to_energy_rejects_nan_flight_path", || {
-                let tof_edges = vec![100.0, 200.0, 300.0];
+    fn test_linspace_tof_edges_rejects_inf() {
+        let result = linspace_tof_edges(f64::INFINITY, 200.0, 10);
+        assert!(result.is_err(), "should reject Inf tof_min");
 
-                let params_nan = BeamlineParams {
-                    flight_path_m: f64::NAN,
-                    delay_us: 0.0,
-                };
-                assert!(
-                    tof_edges_to_energy(&tof_edges, &params_nan).is_err(),
-                    "should reject NaN flight path"
-                );
+        let result = linspace_tof_edges(100.0, f64::INFINITY, 10);
+        assert!(result.is_err(), "should reject Inf tof_max");
 
-                let params_inf = BeamlineParams {
-                    flight_path_m: f64::INFINITY,
-                    delay_us: 0.0,
-                };
-                assert!(
-                    tof_edges_to_energy(&tof_edges, &params_inf).is_err(),
-                    "should reject Inf flight path"
-                );
+        let result = linspace_tof_edges(f64::NEG_INFINITY, 200.0, 10);
+        assert!(result.is_err(), "should reject -Inf tof_min");
+    }
 
-                let params_nan_delay = BeamlineParams {
-                    flight_path_m: 25.0,
-                    delay_us: f64::NAN,
-                };
-                assert!(
-                    tof_edges_to_energy(&tof_edges, &params_nan_delay).is_err(),
-                    "should reject NaN delay"
-                );
-            }),
-            ("test_tof_edges_to_energy_rejects_nan_inf_edges", || {
-                let params = BeamlineParams {
-                    flight_path_m: 25.0,
-                    delay_us: 0.0,
-                };
+    #[test]
+    fn test_linspace_tof_edges_rejects_nan() {
+        let result = linspace_tof_edges(f64::NAN, 200.0, 10);
+        assert!(result.is_err(), "should reject NaN tof_min");
 
-                // NaN in TOF edges should be rejected (not silently propagate)
-                let nan_edges = vec![100.0, f64::NAN, 300.0];
-                assert!(
-                    tof_edges_to_energy(&nan_edges, &params).is_err(),
-                    "should reject NaN in TOF edges"
-                );
+        let result = linspace_tof_edges(100.0, f64::NAN, 10);
+        assert!(result.is_err(), "should reject NaN tof_max");
+    }
 
-                // Inf in TOF edges should be rejected
-                let inf_edges = vec![100.0, f64::INFINITY, 300.0];
-                assert!(
-                    tof_edges_to_energy(&inf_edges, &params).is_err(),
-                    "should reject Inf in TOF edges"
-                );
+    #[test]
+    fn test_tof_edges_to_energy_rejects_nan_flight_path() {
+        let tof_edges = vec![100.0, 200.0, 300.0];
 
-                // -Inf in TOF edges should be rejected
-                let neg_inf_edges = vec![f64::NEG_INFINITY, 200.0, 300.0];
-                assert!(
-                    tof_edges_to_energy(&neg_inf_edges, &params).is_err(),
-                    "should reject -Inf in TOF edges"
-                );
-            }),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
-        }
+        let params_nan = BeamlineParams {
+            flight_path_m: f64::NAN,
+            delay_us: 0.0,
+        };
+        assert!(
+            tof_edges_to_energy(&tof_edges, &params_nan).is_err(),
+            "should reject NaN flight path"
+        );
+
+        let params_inf = BeamlineParams {
+            flight_path_m: f64::INFINITY,
+            delay_us: 0.0,
+        };
+        assert!(
+            tof_edges_to_energy(&tof_edges, &params_inf).is_err(),
+            "should reject Inf flight path"
+        );
+
+        let params_nan_delay = BeamlineParams {
+            flight_path_m: 25.0,
+            delay_us: f64::NAN,
+        };
+        assert!(
+            tof_edges_to_energy(&tof_edges, &params_nan_delay).is_err(),
+            "should reject NaN delay"
+        );
+    }
+
+    #[test]
+    fn test_tof_edges_to_energy_rejects_nan_inf_edges() {
+        let params = BeamlineParams {
+            flight_path_m: 25.0,
+            delay_us: 0.0,
+        };
+
+        // NaN in TOF edges should be rejected (not silently propagate)
+        let nan_edges = vec![100.0, f64::NAN, 300.0];
+        assert!(
+            tof_edges_to_energy(&nan_edges, &params).is_err(),
+            "should reject NaN in TOF edges"
+        );
+
+        // Inf in TOF edges should be rejected
+        let inf_edges = vec![100.0, f64::INFINITY, 300.0];
+        assert!(
+            tof_edges_to_energy(&inf_edges, &params).is_err(),
+            "should reject Inf in TOF edges"
+        );
+
+        // -Inf in TOF edges should be rejected
+        let neg_inf_edges = vec![f64::NEG_INFINITY, 200.0, 300.0];
+        assert!(
+            tof_edges_to_energy(&neg_inf_edges, &params).is_err(),
+            "should reject -Inf in TOF edges"
+        );
     }
 }

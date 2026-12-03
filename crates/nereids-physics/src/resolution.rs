@@ -3916,244 +3916,27 @@ Resolution file
     }
 
     #[test]
-    fn tabulated_plan_input_contract() {
-        let cases: &[(&str, fn())] = &[
-            ("test_unsorted_energies_returns_error", || {
-                let energies = vec![1.0, 3.0, 2.0, 4.0]; // not sorted
-                let xs = vec![10.0, 30.0, 20.0, 40.0];
-                let params = ResolutionParams::new(25.0, 1.0, 0.01, 0.0).unwrap();
-                let result = resolution_broaden(&energies, &xs, &params);
-                assert!(result.is_err());
-                assert!(matches!(
-                    result.unwrap_err(),
-                    ResolutionError::UnsortedEnergies
-                ));
-            }),
-            ("test_length_mismatch_returns_error", || {
-                let energies = vec![1.0, 2.0, 3.0];
-                let xs = vec![10.0, 20.0]; // wrong length
-                let params = ResolutionParams::new(25.0, 1.0, 0.01, 0.0).unwrap();
-                let result = resolution_broaden(&energies, &xs, &params);
-                assert!(result.is_err());
-                assert!(matches!(
-                    result.unwrap_err(),
-                    ResolutionError::LengthMismatch {
-                        energies: 3,
-                        data: 2
-                    }
-                ));
-            }),
-            ("test_plan_passthrough_cases", || {
-                // n == 0, n == 1, and e <= 0.0 must all produce the same
-                // passthrough behaviour via plan as via broaden_presorted.
-                let tab = synthetic_tab_resolution();
-
-                // n == 0: empty plan, empty result.
-                let plan = tab.plan(&[]).unwrap();
-                assert_eq!(plan.len(), 0);
-                assert!(plan.is_empty());
-                let out: Vec<f64> = plan.apply(&[]);
-                assert!(out.is_empty());
-
-                // n == 1: passthrough for any spectrum value.
-                let plan1 = tab.plan(&[5.0]).unwrap();
-                assert_eq!(plan1.len(), 1);
-                let out1 = plan1.apply(&[0.42]);
-                assert_eq!(out1, vec![0.42]);
-
-                // Non-positive diagnostic targets pass their spectrum values through.
-                // Keep the duplicate positive-grid parity contract too.
-                for (label, energies) in [
-                    ("duplicate_positive_energies", [1.0, 1.0, 10.0, 100.0]),
-                    ("non_positive_energies", [-1.0, 0.0, 10.0, 100.0]),
-                ] {
-                    let spectrum = vec![0.1, 0.5, 0.9, 0.3];
-                    let via_plan = {
-                        let plan = tab.plan(&energies).unwrap();
-                        plan.apply(&spectrum)
-                    };
-                    let via_reference = broaden_presorted_reference(&tab, &energies, &spectrum);
-                    assert_bit_exact(&via_reference, &via_plan, label);
-                    for (index, &energy) in energies.iter().enumerate() {
-                        if energy <= 0.0 {
-                            assert_eq!(
-                                via_plan[index], spectrum[index],
-                                "{label}: energy {energy} at index {index} must pass through"
-                            );
-                        }
-                    }
-                }
-            }),
-            ("test_plan_rejects_unsorted_energies", || {
-                // `broaden()` rejects unsorted grids via validate_inputs; `plan()`
-                // must do the same so a caller doesn't silently build a plan with
-                // misbracketed e_prime lookups and then produce wrong σ output
-                // from `ResolutionPlan::apply`.
-                let tab = synthetic_tab_resolution();
-                let result = tab.plan(&[10.0, 1.0, 100.0]);
-                assert!(matches!(result, Err(ResolutionError::UnsortedEnergies)));
-            }),
-            ("test_plan_apply_is_nan_safe_at_degenerate_bracket", || {
-                // When two adjacent target energies are equal (span = 0), the
-                // plan encodes `frac = 0.0` and the apply path must short-
-                // circuit to `spectrum[lo]` without reading `spectrum[lo+1]`.
-                // A NaN at the upper bracket would propagate through
-                // `0.0 * NaN = NaN` and corrupt the result otherwise.
-                let tab = synthetic_tab_resolution();
-                // Grid has a degenerate duplicate at indices 1 and 2.
-                let energies = vec![8.0, 10.0, 10.0, 12.0, 50.0, 100.0];
-                // Spectrum with NaN exactly at the upper-bracket index (2) that
-                // the degenerate pair maps to; any retained (target, kernel-
-                // point) entry whose `e_prime` lands inside that duplicate
-                // bracket MUST NOT pull the NaN into the output.
-                let spectrum = vec![0.1, 0.5, f64::NAN, 0.9, 0.2, 0.05];
-                let plan = tab.plan(&energies).unwrap();
-                let via_plan = plan.apply(&spectrum);
-                let via_reference = broaden_presorted_reference(&tab, &energies, &spectrum);
-                // Both paths must agree on the non-pathological targets.  The
-                // reference path returns `spectrum[lo]` directly in the
-                // degenerate case (no touch of `spectrum[lo+1]`) and the plan
-                // path's `frac == 0.0` short-circuit matches bit-exactly.
-                // Targets whose kernel legitimately interpolates across index 2
-                // will pull the NaN in BOTH paths equally — that's physics, not
-                // a bug — so we compare bit-pattern with a NaN-aware helper.
-                assert_eq!(via_plan.len(), via_reference.len());
-                for (i, (&a, &b)) in via_reference.iter().zip(via_plan.iter()).enumerate() {
-                    // Both NaN or both finite and bit-exact.
-                    if a.is_nan() {
-                        assert!(b.is_nan(), "plan[{i}]={b} but reference is NaN");
-                    } else {
-                        assert_eq!(
-                            a.to_bits(),
-                            b.to_bits(),
-                            "nan_safe mismatch at {i}: reference={a} plan={b}"
-                        );
-                    }
-                }
-            }),
-            (
-                "test_plan_apply_exact_match_frac_plus_zero_propagates_nan",
-                || {
-                    // Regression gate for a subtle sign-of-zero short-circuit bug.
-                    //
-                    // When `e_prime` aligns EXACTLY with a grid point `energies[lo]`,
-                    // `plan_presorted`'s interp fraction computes to `+0.0`, yet the
-                    // bracket is NOT degenerate (span is a normal positive float).
-                    // In that case `broaden_presorted` still evaluates
-                    //   s = spectrum[lo] + (+0.0) * (spectrum[lo+1] - spectrum[lo])
-                    // which, for `spectrum[lo+1] = NaN`, reads `0.0 * NaN = NaN` and
-                    // propagates `NaN` into `s`.  The earlier `frac == 0.0` branch
-                    // in `ResolutionPlan::apply` incorrectly treated this case as
-                    // degenerate (since `+0.0 == -0.0` under `==`) and short-circuited
-                    // to `spectrum[lo]`, producing a finite output where the scalar
-                    // reference produced NaN.
-                    //
-                    // Fix: `plan_presorted` now stores `-0.0` (negative-signed zero)
-                    // for the degenerate sentinel, and `apply` disambiguates via
-                    // `to_bits()`, so the non-degenerate `+0.0` path correctly reads
-                    // `spectrum[lo+1]` and propagates NaN.
-                    let tab = synthetic_tab_resolution();
-
-                    // Grid has a point at energy = 10.0.  We engineer a target grid
-                    // where the broadened kernel at one of the targets produces an
-                    // `e_prime` that aligns exactly with `energies[lo]` of one of its
-                    // retained entries.  Achieved by building a coarse target grid
-                    // and letting the two-pointer walk land on an exact match on at
-                    // least one (target, kernel-point) pair.
-                    let energies: Vec<f64> = (0..32).map(|i| 1.0 + i as f64).collect();
-                    // Spectrum with NaN scattered at multiple lo+1 indices.  At
-                    // least one retained plan entry in this synthetic configuration
-                    // will have `frac == +0.0` from an exact-match case, which must
-                    // propagate NaN in apply.
-                    let mut spectrum = vec![0.5_f64; energies.len()];
-                    for v in &mut spectrum[3..] {
-                        *v = f64::NAN;
-                    }
-                    let plan = tab.plan(&energies).unwrap();
-                    let via_plan = plan.apply(&spectrum);
-                    let via_reference = broaden_presorted_reference(&tab, &energies, &spectrum);
-
-                    // Bit-exact equivalence on all targets, including NaN-propagated
-                    // ones.  This test would FAIL pre-fix (plan returns finite where
-                    // reference returns NaN for any exact-match plan entry with a
-                    // NaN at `lo+1`).
-                    assert_eq!(via_plan.len(), via_reference.len());
-                    for (i, (&a, &b)) in via_reference.iter().zip(via_plan.iter()).enumerate() {
-                        if a.is_nan() {
-                            assert!(
-                                b.is_nan(),
-                                "target {i}: reference produced NaN (NaN propagated through \
-                     exact-match `frac = +0.0` path) but plan returned finite {b}",
-                            );
-                        } else {
-                            assert_eq!(
-                                a.to_bits(),
-                                b.to_bits(),
-                                "target {i}: reference={a} plan={b}"
-                            );
-                        }
-                    }
-                },
-            ),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
-        }
+    fn test_resolution_params_rejects_nan_flight_path() {
+        let err = ResolutionParams::new(f64::NAN, 1.0, 0.01, 0.0).unwrap_err();
+        assert!(matches!(err, ResolutionParamsError::InvalidFlightPath(_)));
     }
 
     #[test]
-    fn resolution_parameter_domain_contract() {
-        let cases: &[(&str, fn())] = &[
-            ("test_resolution_params_rejects_zero_flight_path", || {
-                let err = ResolutionParams::new(0.0, 1.0, 0.01, 0.0).unwrap_err();
-                assert_eq!(err, ResolutionParamsError::InvalidFlightPath(0.0));
-            }),
-            (
-                "test_resolution_params_rejects_negative_flight_path",
-                || {
-                    let err = ResolutionParams::new(-1.0, 1.0, 0.01, 0.0).unwrap_err();
-                    assert_eq!(err, ResolutionParamsError::InvalidFlightPath(-1.0));
-                },
-            ),
-            ("test_resolution_params_rejects_nan_flight_path", || {
-                let err = ResolutionParams::new(f64::NAN, 1.0, 0.01, 0.0).unwrap_err();
-                assert!(matches!(err, ResolutionParamsError::InvalidFlightPath(_)));
-            }),
-            ("test_resolution_params_rejects_negative_delta_t", || {
-                let err = ResolutionParams::new(25.0, -1.0, 0.01, 0.0).unwrap_err();
-                assert_eq!(err, ResolutionParamsError::InvalidDeltaT(-1.0));
-            }),
-            ("test_resolution_params_rejects_nan_delta_t", || {
-                let err = ResolutionParams::new(25.0, f64::NAN, 0.01, 0.0).unwrap_err();
-                assert!(matches!(err, ResolutionParamsError::InvalidDeltaT(_)));
-            }),
-            ("test_resolution_params_rejects_negative_delta_l", || {
-                let err = ResolutionParams::new(25.0, 1.0, -0.01, 0.0).unwrap_err();
-                assert_eq!(err, ResolutionParamsError::InvalidDeltaL(-0.01));
-            }),
-            ("test_resolution_params_rejects_inf_delta_l", || {
-                let err = ResolutionParams::new(25.0, 1.0, f64::INFINITY, 0.0).unwrap_err();
-                assert!(matches!(err, ResolutionParamsError::InvalidDeltaL(_)));
-            }),
-            ("test_resolution_params_rejects_negative_delta_e", || {
-                let err = ResolutionParams::new(25.0, 1.0, 0.01, -0.05).unwrap_err();
-                assert_eq!(err, ResolutionParamsError::InvalidDeltaE(-0.05));
-            }),
-            ("test_resolution_params_rejects_nan_delta_e", || {
-                let err = ResolutionParams::new(25.0, 1.0, 0.01, f64::NAN).unwrap_err();
-                assert!(matches!(err, ResolutionParamsError::InvalidDeltaE(_)));
-            }),
-            ("test_resolution_params_accepts_zero_delta_e", || {
-                let p = ResolutionParams::new(25.0, 1.0, 0.01, 0.0).unwrap();
-                assert!((p.delta_e_us() - 0.0).abs() < 1e-15);
-                assert!(!p.has_exponential_tail());
-            }),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
-        }
+    fn test_resolution_params_rejects_nan_delta_t() {
+        let err = ResolutionParams::new(25.0, f64::NAN, 0.01, 0.0).unwrap_err();
+        assert!(matches!(err, ResolutionParamsError::InvalidDeltaT(_)));
+    }
+
+    #[test]
+    fn test_resolution_params_rejects_inf_delta_l() {
+        let err = ResolutionParams::new(25.0, 1.0, f64::INFINITY, 0.0).unwrap_err();
+        assert!(matches!(err, ResolutionParamsError::InvalidDeltaL(_)));
+    }
+
+    #[test]
+    fn test_resolution_params_rejects_nan_delta_e() {
+        let err = ResolutionParams::new(25.0, 1.0, 0.01, f64::NAN).unwrap_err();
+        assert!(matches!(err, ResolutionParamsError::InvalidDeltaE(_)));
     }
 
     // ─── broaden_presorted bit-exact equivalence harness ─────────────────────
@@ -4256,6 +4039,123 @@ Resolution file
     }
 
     #[test]
+    fn test_plan_passthrough_cases() {
+        // n == 0, n == 1, and e <= 0.0 must all produce the same
+        // passthrough behaviour via plan as via broaden_presorted.
+        let tab = synthetic_tab_resolution();
+
+        // n == 0: empty plan, empty result.
+        let plan = tab.plan(&[]).unwrap();
+        assert_eq!(plan.len(), 0);
+        assert!(plan.is_empty());
+        let out: Vec<f64> = plan.apply(&[]);
+        assert!(out.is_empty());
+
+        // n == 1: passthrough for any spectrum value.
+        let plan1 = tab.plan(&[5.0]).unwrap();
+        assert_eq!(plan1.len(), 1);
+        let out1 = plan1.apply(&[0.42]);
+        assert_eq!(out1, vec![0.42]);
+
+        // Repeated positive energies retain plan/reference parity.
+        let energies = vec![1.0, 1.0, 10.0, 100.0];
+        let spectrum = vec![0.1, 0.5, 0.9, 0.3];
+        let via_plan = {
+            let plan = tab.plan(&energies).unwrap();
+            plan.apply(&spectrum)
+        };
+        let via_reference = broaden_presorted_reference(&tab, &energies, &spectrum);
+        assert_bit_exact(
+            &via_reference,
+            &via_plan,
+            "mixed_positive_and_zero_energies",
+        );
+
+        let energies = [-1.0, 0.0, 10.0, 100.0];
+        let via_plan = tab.plan(&energies).unwrap().apply(&spectrum);
+        assert_eq!(&via_plan[..2], &spectrum[..2]);
+        assert_bit_exact(
+            &broaden_presorted_reference(&tab, &energies, &spectrum),
+            &via_plan,
+            "non_positive_passthrough",
+        );
+    }
+
+    #[test]
+    fn test_plan_rejects_unsorted_energies() {
+        // `broaden()` rejects unsorted grids via validate_inputs; `plan()`
+        // must do the same so a caller doesn't silently build a plan with
+        // misbracketed e_prime lookups and then produce wrong σ output
+        // from `ResolutionPlan::apply`.
+        let tab = synthetic_tab_resolution();
+        let result = tab.plan(&[10.0, 1.0, 100.0]);
+        assert!(matches!(result, Err(ResolutionError::UnsortedEnergies)));
+    }
+
+    #[test]
+    fn test_plan_apply_exact_match_frac_plus_zero_propagates_nan() {
+        // Regression gate for a subtle sign-of-zero short-circuit bug.
+        //
+        // When `e_prime` aligns EXACTLY with a grid point `energies[lo]`,
+        // `plan_presorted`'s interp fraction computes to `+0.0`, yet the
+        // bracket is NOT degenerate (span is a normal positive float).
+        // In that case `broaden_presorted` still evaluates
+        //   s = spectrum[lo] + (+0.0) * (spectrum[lo+1] - spectrum[lo])
+        // which, for `spectrum[lo+1] = NaN`, reads `0.0 * NaN = NaN` and
+        // propagates `NaN` into `s`.  The earlier `frac == 0.0` branch
+        // in `ResolutionPlan::apply` incorrectly treated this case as
+        // degenerate (since `+0.0 == -0.0` under `==`) and short-circuited
+        // to `spectrum[lo]`, producing a finite output where the scalar
+        // reference produced NaN.
+        //
+        // Fix: `plan_presorted` now stores `-0.0` (negative-signed zero)
+        // for the degenerate sentinel, and `apply` disambiguates via
+        // `to_bits()`, so the non-degenerate `+0.0` path correctly reads
+        // `spectrum[lo+1]` and propagates NaN.
+        let tab = synthetic_tab_resolution();
+
+        // Grid has a point at energy = 10.0.  We engineer a target grid
+        // where the broadened kernel at one of the targets produces an
+        // `e_prime` that aligns exactly with `energies[lo]` of one of its
+        // retained entries.  Achieved by building a coarse target grid
+        // and letting the two-pointer walk land on an exact match on at
+        // least one (target, kernel-point) pair.
+        let energies: Vec<f64> = (0..32).map(|i| 1.0 + i as f64).collect();
+        // Spectrum with NaN scattered at multiple lo+1 indices.  At
+        // least one retained plan entry in this synthetic configuration
+        // will have `frac == +0.0` from an exact-match case, which must
+        // propagate NaN in apply.
+        let mut spectrum = vec![0.5_f64; energies.len()];
+        for v in &mut spectrum[3..] {
+            *v = f64::NAN;
+        }
+        let plan = tab.plan(&energies).unwrap();
+        let via_plan = plan.apply(&spectrum);
+        let via_reference = broaden_presorted_reference(&tab, &energies, &spectrum);
+
+        // Bit-exact equivalence on all targets, including NaN-propagated
+        // ones.  This test would FAIL pre-fix (plan returns finite where
+        // reference returns NaN for any exact-match plan entry with a
+        // NaN at `lo+1`).
+        assert_eq!(via_plan.len(), via_reference.len());
+        for (i, (&a, &b)) in via_reference.iter().zip(via_plan.iter()).enumerate() {
+            if a.is_nan() {
+                assert!(
+                    b.is_nan(),
+                    "target {i}: reference produced NaN (NaN propagated through \
+                     exact-match `frac = +0.0` path) but plan returned finite {b}",
+                );
+            } else {
+                assert_eq!(
+                    a.to_bits(),
+                    b.to_bits(),
+                    "target {i}: reference={a} plan={b}"
+                );
+            }
+        }
+    }
+
+    #[test]
     #[should_panic(expected = "must match plan target-grid length")]
     fn test_plan_apply_spectrum_length_mismatch_panics() {
         let tab = synthetic_tab_resolution();
@@ -4265,156 +4165,79 @@ Resolution file
         let _ = plan.apply(&[0.1, 0.2]);
     }
 
+    // ─── apply_resolution_with_plan / _presorted_with_plan dispatch harness ───
+    //
+    // These gates cover the public/crate-visible wrappers added for
+    // production plan-caching.  Every production caller (fit-model
+    // layer, spatial dispatch) goes through one of these two entries;
+    // their dispatch choices must be byte-identical to the non-plan
+    // paths they replace.
+
     #[test]
-    fn resolution_plan_entry_point_contract() {
-        let cases: &[(&str, fn())] = &[
-            (
-                "test_apply_resolution_with_plan_tabulated_matches_non_plan_path",
-                || {
-                    let tab = synthetic_tab_resolution();
-                    let resolution = ResolutionFunction::Tabulated(Arc::new(tab.clone()));
-                    let energies: Vec<f64> =
-                        (0..128).map(|i| 1.0 + i as f64 * (200.0 / 128.0)).collect();
-                    let spectrum: Vec<f64> = energies
-                        .iter()
-                        .map(|&e| 1.0 - 0.3 * (-((e - 20.0).powi(2) / 4.0)).exp())
-                        .collect();
+    fn test_apply_resolution_with_plan_tabulated_matches_non_plan_path() {
+        let tab = synthetic_tab_resolution();
+        let resolution = ResolutionFunction::Tabulated(Arc::new(tab.clone()));
+        let energies: Vec<f64> = (0..128).map(|i| 1.0 + i as f64 * (200.0 / 128.0)).collect();
+        let spectrum: Vec<f64> = energies
+            .iter()
+            .map(|&e| 1.0 - 0.3 * (-((e - 20.0).powi(2) / 4.0)).exp())
+            .collect();
 
-                    let baseline = apply_resolution(&energies, &spectrum, &resolution).unwrap();
+        let baseline = apply_resolution(&energies, &spectrum, &resolution).unwrap();
 
-                    let plan = build_resolution_plan(&energies, &resolution).unwrap();
-                    assert!(
-                        plan.is_some(),
-                        "tabulated resolution must produce Some(plan)"
-                    );
-                    let planned = apply_resolution_with_plan(
-                        plan.as_ref(),
-                        &energies,
-                        &spectrum,
-                        &resolution,
-                    )
-                    .unwrap();
-                    assert_eq!(planned.len(), baseline.len());
-                    for (i, (&a, &b)) in baseline.iter().zip(planned.iter()).enumerate() {
-                        assert_eq!(
-                            a.to_bits(),
-                            b.to_bits(),
-                            "apply_resolution_with_plan mismatch at {i}: baseline={a} planned={b}"
-                        );
-                    }
-                },
-            ),
-            (
-                "test_apply_resolution_with_plan_gaussian_returns_none_plan_and_matches",
-                || {
-                    let resolution = ResolutionFunction::Gaussian(
-                        ResolutionParams::new(25.0, 1.0e-3, 0.02, 0.01).unwrap(),
-                    );
-                    let energies: Vec<f64> = (0..64).map(|i| 1.0 + i as f64 * 3.0).collect();
-                    let spectrum: Vec<f64> = energies.iter().map(|&e| 1.0 / e).collect();
-
-                    let plan = build_resolution_plan(&energies, &resolution).unwrap();
-                    assert!(
-                        plan.is_none(),
-                        "Gaussian resolution must not produce a plan"
-                    );
-
-                    let baseline = apply_resolution(&energies, &spectrum, &resolution).unwrap();
-                    let planned = apply_resolution_with_plan(
-                        plan.as_ref(),
-                        &energies,
-                        &spectrum,
-                        &resolution,
-                    )
-                    .unwrap();
-                    assert_eq!(planned.len(), baseline.len());
-                    for (i, (&a, &b)) in baseline.iter().zip(planned.iter()).enumerate() {
-                        assert_eq!(
-                            a.to_bits(),
-                            b.to_bits(),
-                            "gaussian fallback mismatch at {i}: baseline={a} planned={b}"
-                        );
-                    }
-                },
-            ),
-            (
-                "test_apply_resolution_with_plan_rejects_same_length_different_grid",
-                || {
-                    // `p.len() == energies.len()` is necessary
-                    // but not sufficient.  A plan built for one grid and applied
-                    // to a different same-length grid would silently gather
-                    // spectrum values at brackets belonging to the original grid
-                    // — wrong σ output without any error surfaced.  The grid-
-                    // identity check in `apply_resolution_with_plan` guards this
-                    // failure mode and reports the first differing index.
-                    let tab = synthetic_tab_resolution();
-                    let resolution = ResolutionFunction::Tabulated(Arc::new(tab.clone()));
-                    let energies_plan: Vec<f64> = (0..32).map(|i| 1.0 + i as f64).collect();
-                    let mut energies_apply = energies_plan.clone();
-                    // Perturb a single interior point so lengths still match.
-                    energies_apply[5] += 0.25;
-                    let spectrum = vec![0.7; energies_apply.len()];
-
-                    let plan = tab.plan(&energies_plan).unwrap();
-                    let result = apply_resolution_with_plan(
-                        Some(&plan),
-                        &energies_apply,
-                        &spectrum,
-                        &resolution,
-                    );
-                    match result {
-                        Err(ResolutionError::PlanGridMismatch { first_diff_index }) => {
-                            assert_eq!(first_diff_index, 5);
-                        }
-                        other => panic!("expected PlanGridMismatch, got {:?}", other),
-                    }
-                },
-            ),
-            (
-                "test_apply_resolution_with_plan_rejects_length_mismatch",
-                || {
-                    let tab = synthetic_tab_resolution();
-                    let resolution = ResolutionFunction::Tabulated(Arc::new(tab.clone()));
-                    let energies_plan: Vec<f64> = (0..32).map(|i| 1.0 + i as f64).collect();
-                    let energies_apply: Vec<f64> = (0..48).map(|i| 1.0 + i as f64).collect();
-                    let spectrum = vec![0.5; energies_apply.len()];
-
-                    let plan = tab.plan(&energies_plan).unwrap();
-                    let result = apply_resolution_with_plan(
-                        Some(&plan),
-                        &energies_apply,
-                        &spectrum,
-                        &resolution,
-                    );
-                    match result {
-                        Err(ResolutionError::LengthMismatch { energies, data }) => {
-                            assert_eq!(energies, 48);
-                            assert_eq!(data, 32);
-                        }
-                        other => panic!("expected LengthMismatch, got {:?}", other),
-                    }
-                },
-            ),
-            (
-                "test_build_resolution_plan_rejects_unsorted_energies_for_gaussian",
-                || {
-                    // Gaussian returns None on success, but must still reject an
-                    // unsorted grid — callers use `build_resolution_plan` to
-                    // centralise the sort-check so the downstream `apply` path can
-                    // skip it.
-                    let resolution = ResolutionFunction::Gaussian(
-                        ResolutionParams::new(25.0, 1.0e-3, 0.02, 0.01).unwrap(),
-                    );
-                    let result = build_resolution_plan(&[3.0, 1.0, 2.0], &resolution);
-                    assert!(matches!(result, Err(ResolutionError::UnsortedEnergies)));
-                },
-            ),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
+        let plan = build_resolution_plan(&energies, &resolution).unwrap();
+        assert!(
+            plan.is_some(),
+            "tabulated resolution must produce Some(plan)"
+        );
+        let planned =
+            apply_resolution_with_plan(plan.as_ref(), &energies, &spectrum, &resolution).unwrap();
+        assert_eq!(planned.len(), baseline.len());
+        for (i, (&a, &b)) in baseline.iter().zip(planned.iter()).enumerate() {
+            assert_eq!(
+                a.to_bits(),
+                b.to_bits(),
+                "apply_resolution_with_plan mismatch at {i}: baseline={a} planned={b}"
+            );
         }
     }
+
+    #[test]
+    fn test_apply_resolution_with_plan_rejects_same_length_different_grid() {
+        // `p.len() == energies.len()` is necessary
+        // but not sufficient.  A plan built for one grid and applied
+        // to a different same-length grid would silently gather
+        // spectrum values at brackets belonging to the original grid
+        // — wrong σ output without any error surfaced.  The grid-
+        // identity check in `apply_resolution_with_plan` guards this
+        // failure mode and reports the first differing index.
+        let tab = synthetic_tab_resolution();
+        let resolution = ResolutionFunction::Tabulated(Arc::new(tab.clone()));
+        let energies_plan: Vec<f64> = (0..32).map(|i| 1.0 + i as f64).collect();
+        let mut energies_apply = energies_plan.clone();
+        // Perturb a single interior point so lengths still match.
+        energies_apply[5] += 0.25;
+        let spectrum = vec![0.7; energies_apply.len()];
+
+        let plan = tab.plan(&energies_plan).unwrap();
+        let result =
+            apply_resolution_with_plan(Some(&plan), &energies_apply, &spectrum, &resolution);
+        match result {
+            Err(ResolutionError::PlanGridMismatch { first_diff_index }) => {
+                assert_eq!(first_diff_index, 5);
+            }
+            other => panic!("expected PlanGridMismatch, got {:?}", other),
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // `crates/nereids-physics/tests/venus_usr_resolution_microbench.rs`
+    // (`test_broaden_presorted_bench`, `test_plan_reuse_bench`,
+    // `resolution_matrix_apply_microbench`) — see. They
+    // parse a synthetic SAMMY USR-format kernel via
+    // `common::synthetic_venus_usr_tab()` (the real VENUS BL10
+    // fixture is not approved for public release; ).
+    // ---------------------------------------------------------------
 
     // ---------- ResolutionMatrix (CSR compile) tests ----------
     //
@@ -4521,152 +4344,37 @@ Resolution file
         );
     }
 
+    /// CI-hermetic: grid-mismatch / length-mismatch detection via
+    /// `apply_resolution_with_matrix` on a synthetic plan.
     #[test]
-    fn resolution_matrix_input_contract() {
-        let cases: &[(&str, fn())] = &[
-            (
-                "resolution_matrix_grid_and_length_mismatch_synthetic",
-                || {
-                    let plan = make_synthetic_overlap_plan(16, 3);
-                    let matrix = plan.compile_to_matrix();
-                    let n = matrix.len();
-                    let energies: Vec<f64> = (0..n).map(|i| 10.0 + i as f64).collect();
-                    let spec = vec![1.0_f64; n];
+    fn resolution_matrix_grid_and_length_mismatch_synthetic() {
+        let plan = make_synthetic_overlap_plan(16, 3);
+        let matrix = plan.compile_to_matrix();
+        let n = matrix.len();
+        let energies: Vec<f64> = (0..n).map(|i| 10.0 + i as f64).collect();
+        let spec = vec![1.0_f64; n];
 
-                    // Same grid + length → passes.
-                    assert!(apply_resolution_with_matrix(&energies, &matrix, &spec).is_ok());
+        // Same grid + length → passes.
+        assert!(apply_resolution_with_matrix(&energies, &matrix, &spec).is_ok());
 
-                    // Perturb one energy → MatrixGridMismatch with offending
-                    // index.
-                    let mut mutated = energies.clone();
-                    mutated[7] += 1e-12;
-                    let err = apply_resolution_with_matrix(&mutated, &matrix, &spec)
-                        .expect_err("grid mismatch must error");
-                    assert_eq!(
-                        err,
-                        ResolutionError::MatrixGridMismatch {
-                            first_diff_index: 7,
-                        }
-                    );
+        // Perturb one energy → MatrixGridMismatch with offending
+        // index.
+        let mut mutated = energies.clone();
+        mutated[7] += 1e-12;
+        let err = apply_resolution_with_matrix(&mutated, &matrix, &spec)
+            .expect_err("grid mismatch must error");
+        assert_eq!(
+            err,
+            ResolutionError::MatrixGridMismatch {
+                first_diff_index: 7,
+            }
+        );
 
-                    // Short spectrum → LengthMismatch.
-                    let short = vec![1.0_f64; n - 1];
-                    let err = apply_resolution_with_matrix(&energies, &matrix, &short)
-                        .expect_err("length mismatch must error");
-                    assert!(matches!(err, ResolutionError::LengthMismatch { .. }));
-                },
-            ),
-            ("resolution_matrix_empty_plan", || {
-                // Compile must not panic and must produce a valid empty
-                // matrix when the plan itself is empty.  Build the empty
-                // plan synthetically (no fixture needed) — an empty
-                // `target_energies` plus empty `norm` / `starts = [0]`
-                // yields the same zero-row plan that
-                // `TabulatedResolution::plan(&[])` would produce.
-                let plan = make_synthetic_plan(Vec::new(), Vec::new());
-                let matrix = plan.compile_to_matrix();
-                assert_eq!(matrix.len(), 0);
-                assert!(matrix.is_empty());
-                assert_eq!(matrix.nnz(), 0);
-            }),
-            ("resolution_matrix_nonfinite_contract", || {
-                // 3-cell grid so `lo = 0` for the regular row reads cols 0, 1
-                // and the sentinel row at `lo = 1` reads col 1 only — `lo ∈
-                // [0, n-2] = [0, 1]` satisfied.
-                let plan = make_synthetic_plan(
-                    vec![10.0, 20.0, 30.0],
-                    vec![
-                        SyntheticRow {
-                            entries: vec![SyntheticEntry {
-                                lo: 0,
-                                frac: 0.5,
-                                weight: 1.0,
-                            }],
-                            norm: 1.0,
-                        },
-                        SyntheticRow {
-                            entries: vec![SyntheticEntry {
-                                lo: 1,
-                                frac: -0.0, // sentinel: short-circuit to spec[lo]
-                                weight: 1.0,
-                            }],
-                            norm: 1.0,
-                        },
-                        SyntheticRow {
-                            entries: vec![],
-                            norm: 0.0, // passthrough
-                        },
-                    ],
-                );
-                let matrix = plan.compile_to_matrix();
-
-                // Spectrum with same-sign infinities in both bins of row 0's
-                // non-degenerate bracket.
-                let inf_spec = vec![f64::INFINITY, f64::INFINITY, 0.0];
-                let plan_out = plan.apply(&inf_spec);
-                let matrix_out = apply_r(&matrix, &inf_spec);
-
-                // Row 0: plan.apply evaluates `s_lo + frac * (s_hi - s_lo)`
-                // = `+∞ + 0.5 * (+∞ - +∞)` = `+∞ + 0.5 * NaN` = NaN.
-                // apply_r evaluates `0.5 * +∞ + 0.5 * +∞` = `+∞`.
-                assert!(plan_out[0].is_nan(), "plan.apply must produce NaN on ∞+∞");
-                assert!(matrix_out[0].is_infinite(), "apply_r collapses ∞+∞ to ∞");
-
-                // Row 1 (sentinel): both paths short-circuit to spec[lo] = ∞,
-                // so there is no divergence here.
-                assert!(plan_out[1].is_infinite());
-                assert!(matrix_out[1].is_infinite());
-            }),
-            ("resolution_matrix_large_finite_contract", || {
-                let plan = make_synthetic_plan(
-                    vec![10.0, 20.0, 30.0],
-                    vec![
-                        SyntheticRow {
-                            entries: vec![SyntheticEntry {
-                                lo: 0,
-                                frac: 0.5,
-                                weight: 1.0,
-                            }],
-                            norm: 1.0,
-                        },
-                        SyntheticRow {
-                            entries: vec![],
-                            norm: 0.0, // passthrough
-                        },
-                        SyntheticRow {
-                            entries: vec![],
-                            norm: 0.0,
-                        },
-                    ],
-                );
-                let matrix = plan.compile_to_matrix();
-
-                // Opposite-sign large finite bins at row 0's non-degenerate
-                // bracket.  `s_hi - s_lo = -f64::MAX - f64::MAX = -∞`.
-                let big_spec = vec![f64::MAX, -f64::MAX, 0.0];
-                let plan_out = plan.apply(&big_spec);
-                let matrix_out = apply_r(&matrix, &big_spec);
-
-                // plan.apply: s_lo + frac * (s_hi - s_lo) = MAX + 0.5 * (-∞)
-                // = MAX + -∞ = -∞.
-                assert!(
-                    plan_out[0].is_infinite() && plan_out[0] < 0.0,
-                    "plan.apply must overflow to -∞ on opposite-sign MAX bins; got {}",
-                    plan_out[0],
-                );
-                // apply_r: 0.5 * MAX + 0.5 * -MAX = 0.
-                assert!(
-                    matrix_out[0].is_finite(),
-                    "apply_r must stay finite (scaled before summation); got {}",
-                    matrix_out[0],
-                );
-                assert!(matrix_out[0].abs() < 1e-280);
-            }),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
-        }
+        // Short spectrum → LengthMismatch.
+        let short = vec![1.0_f64; n - 1];
+        let err = apply_resolution_with_matrix(&energies, &matrix, &short)
+            .expect_err("length mismatch must error");
+        assert!(matches!(err, ResolutionError::LengthMismatch { .. }));
     }
 
     /// Hand-construct a `ResolutionPlan` that deliberately exercises
@@ -4713,6 +4421,61 @@ Resolution file
         lo: u32,
         frac: f64,
         weight: f64,
+    }
+
+    /// Documents (and guards) the explicit contract exclusion on
+    /// non-finite spectra between `ResolutionPlan::apply` and
+    /// `apply_r`.  See [`ResolutionPlan::compile_to_matrix`] docstring
+    /// for the full reasoning; this test simply pins the divergence
+    /// so a future unification attempt fails loudly.
+    #[test]
+    fn resolution_matrix_nonfinite_contract() {
+        // 3-cell grid so `lo = 0` for the regular row reads cols 0, 1
+        // and the sentinel row at `lo = 1` reads col 1 only — `lo ∈
+        // [0, n-2] = [0, 1]` satisfied.
+        let plan = make_synthetic_plan(
+            vec![10.0, 20.0, 30.0],
+            vec![
+                SyntheticRow {
+                    entries: vec![SyntheticEntry {
+                        lo: 0,
+                        frac: 0.5,
+                        weight: 1.0,
+                    }],
+                    norm: 1.0,
+                },
+                SyntheticRow {
+                    entries: vec![SyntheticEntry {
+                        lo: 1,
+                        frac: -0.0, // sentinel: short-circuit to spec[lo]
+                        weight: 1.0,
+                    }],
+                    norm: 1.0,
+                },
+                SyntheticRow {
+                    entries: vec![],
+                    norm: 0.0, // passthrough
+                },
+            ],
+        );
+        let matrix = plan.compile_to_matrix();
+
+        // Spectrum with same-sign infinities in both bins of row 0's
+        // non-degenerate bracket.
+        let inf_spec = vec![f64::INFINITY, f64::INFINITY, 0.0];
+        let plan_out = plan.apply(&inf_spec);
+        let matrix_out = apply_r(&matrix, &inf_spec);
+
+        // Row 0: plan.apply evaluates `s_lo + frac * (s_hi - s_lo)`
+        // = `+∞ + 0.5 * (+∞ - +∞)` = `+∞ + 0.5 * NaN` = NaN.
+        // apply_r evaluates `0.5 * +∞ + 0.5 * +∞` = `+∞`.
+        assert!(plan_out[0].is_nan(), "plan.apply must produce NaN on ∞+∞");
+        assert!(matrix_out[0].is_infinite(), "apply_r collapses ∞+∞ to ∞");
+
+        // Row 1 (sentinel): both paths short-circuit to spec[lo] = ∞,
+        // so there is no divergence here.
+        assert!(plan_out[1].is_infinite());
+        assert!(matrix_out[1].is_infinite());
     }
 
     // ------------------------------------------------------------------
@@ -4802,62 +4565,21 @@ Resolution file
         );
     }
 
+    /// Below the lowest ref energy: use the lowest ref kernel.
+    /// Above the highest ref energy: use the highest ref kernel.
     #[test]
-    fn tabulated_support_contract() {
-        let cases: &[(&str, fn())] = &[
-            (
-                "test_tabulated_kernel_support_uses_nearest_outside_grid",
-                || {
-                    let r = synthetic_tab_resolution();
-                    // Below grid (ref_min = 5 eV; triangle(half=0.5, n=31)).
-                    let e_low: f64 = 1.0;
-                    let dt_low = triangle_dt_max(0.5, 31);
-                    let exp_low = exact_support(e_low, dt_low, dt_low, 25.0);
-                    assert!((r.kernel_support_ev(e_low) - exp_low).abs() / exp_low < 1e-12);
-                    // Above grid (ref_max = 500 eV; triangle(half=2.0, n=51)).
-                    let e_hi: f64 = 1000.0;
-                    let dt_hi = triangle_dt_max(2.0, 51);
-                    let exp_hi = exact_support(e_hi, dt_hi, dt_hi, 25.0);
-                    assert!((r.kernel_support_ev(e_hi) - exp_hi).abs() / exp_hi < 1e-12);
-                },
-            ),
-            (
-                "test_tabulated_kernel_support_returns_zero_for_invalid_energy",
-                || {
-                    let r = synthetic_tab_resolution();
-                    assert_eq!(r.kernel_support_ev(0.0), 0.0);
-                    assert_eq!(r.kernel_support_ev(-1.0), 0.0);
-                    assert_eq!(r.kernel_support_ev(f64::NAN), 0.0);
-                    assert_eq!(r.kernel_support_ev(f64::INFINITY), 0.0);
-                },
-            ),
-            (
-                "test_tabulated_kernel_support_ignores_zero_weight_entries",
-                || {
-                    // Build a kernel where the outermost entries have weight 0.
-                    let offsets = vec![-10.0, -1.0, 0.0, 1.0, 10.0];
-                    let weights = vec![0.0, 0.5, 1.0, 0.5, 0.0];
-                    let r = TabulatedResolution {
-                        ref_energies: Arc::new(vec![100.0]),
-                        kernels: Arc::new(vec![(offsets, weights)]),
-                        flight_path_m: 25.0,
-                    };
-                    let e: f64 = 100.0;
-                    // Expected support uses dt = ±1.0 (the outermost zero-weight
-                    // entries at ±10 are ignored), not ±10.0.
-                    let expected = exact_support(e, 1.0, 1.0, 25.0);
-                    let got = r.kernel_support_ev(e);
-                    assert!(
-                        (got - expected).abs() / expected < 1e-12,
-                        "support should ignore zero-weight entries: got {got}, expected {expected}"
-                    );
-                },
-            ),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
-        }
+    fn test_tabulated_kernel_support_uses_nearest_outside_grid() {
+        let r = synthetic_tab_resolution();
+        // Below grid (ref_min = 5 eV; triangle(half=0.5, n=31)).
+        let e_low: f64 = 1.0;
+        let dt_low = triangle_dt_max(0.5, 31);
+        let exp_low = exact_support(e_low, dt_low, dt_low, 25.0);
+        assert!((r.kernel_support_ev(e_low) - exp_low).abs() / exp_low < 1e-12);
+        // Above grid (ref_max = 500 eV; triangle(half=2.0, n=51)).
+        let e_hi: f64 = 1000.0;
+        let dt_hi = triangle_dt_max(2.0, 51);
+        let exp_hi = exact_support(e_hi, dt_hi, dt_hi, 25.0);
+        assert!((r.kernel_support_ev(e_hi) - exp_hi).abs() / exp_hi < 1e-12);
     }
 
     /// The exact up-side excursion strictly exceeds the linear

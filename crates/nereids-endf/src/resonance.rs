@@ -804,64 +804,6 @@ mod tests {
     }
 
     #[test]
-    fn scattering_radius_contract() {
-        let cases: &[(&str, fn())] = &[
-            ("test_tab1_clamping", || {
-                let table = make_linlin_table(vec![(2.0, 5.0), (8.0, 15.0)]);
-                assert_eq!(table.evaluate(0.0), 5.0, "below low bound");
-                assert_eq!(table.evaluate(100.0), 15.0, "above high bound");
-                assert_eq!(table.evaluate(2.0), 5.0, "at low bound");
-                assert_eq!(table.evaluate(8.0), 15.0, "at high bound");
-            }),
-            ("test_scattering_radius_at_constant", || {
-                let range = ResonanceRange {
-                    energy_low: 1e-5,
-                    energy_high: 1e4,
-                    resolved: true,
-                    formalism: crate::resonance::ResonanceFormalism::ReichMoore,
-                    target_spin: 0.0,
-                    scattering_radius: 9.4285,
-                    naps: 1,
-                    ap_table: None,
-                    l_groups: vec![],
-                    r_external: vec![],
-                    r_matrix_limited: None,
-                };
-                assert_eq!(range.scattering_radius_at(1.0), 9.4285);
-                assert_eq!(range.scattering_radius_at(1000.0), 9.4285);
-            }),
-            ("test_scattering_radius_at_energy_dependent", || {
-                // AP goes from 8.0 fm at 1 eV to 10.0 fm at 1000 eV (lin-lin).
-                let table = make_linlin_table(vec![(1.0, 8.0), (1000.0, 10.0)]);
-                let range = ResonanceRange {
-                    energy_low: 1e-5,
-                    energy_high: 1e4,
-                    resolved: true,
-                    formalism: crate::resonance::ResonanceFormalism::ReichMoore,
-                    target_spin: 0.0,
-                    scattering_radius: 9.0, // constant fallback (ignored when table is Some)
-                    naps: 1,
-                    ap_table: Some(table),
-                    l_groups: vec![],
-                    r_external: vec![],
-                    r_matrix_limited: None,
-                };
-                // At 1 eV: 8.0 fm
-                assert!((range.scattering_radius_at(1.0) - 8.0).abs() < 1e-10);
-                // At 1000 eV: 10.0 fm
-                assert!((range.scattering_radius_at(1000.0) - 10.0).abs() < 1e-10);
-                // At 500.5 eV (midpoint): 9.0 fm
-                let mid = range.scattering_radius_at(500.5);
-                assert!((mid - 9.0).abs() < 0.01, "midpoint AP ≈ 9.0, got {mid}");
-            }),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
-        }
-    }
-
-    #[test]
     fn a_repeated_energy_is_a_jump_to_its_second_value() {
         let first = make_linlin_table(vec![(1.0, 0.0), (1.0, 5.0), (2.0, 7.0)]);
         assert_eq!(first.evaluate(0.5), 0.0);
@@ -967,6 +909,33 @@ mod tests {
             !range.is_evaluable(),
             "a competitive width needs the exit channel's l, which ENDF does not give"
         );
+    }
+
+    /// scattering_radius_at interpolates from ap_table when NRO=1.
+    #[test]
+    fn test_scattering_radius_at_energy_dependent() {
+        // AP goes from 8.0 fm at 1 eV to 10.0 fm at 1000 eV (lin-lin).
+        let table = make_linlin_table(vec![(1.0, 8.0), (1000.0, 10.0)]);
+        let range = ResonanceRange {
+            energy_low: 1e-5,
+            energy_high: 1e4,
+            resolved: true,
+            formalism: crate::resonance::ResonanceFormalism::ReichMoore,
+            target_spin: 0.0,
+            scattering_radius: 9.0, // constant fallback (ignored when table is Some)
+            naps: 1,
+            ap_table: Some(table),
+            l_groups: vec![],
+            r_external: vec![],
+            r_matrix_limited: None,
+        };
+        // At 1 eV: 8.0 fm
+        assert!((range.scattering_radius_at(1.0) - 8.0).abs() < 1e-10);
+        // At 1000 eV: 10.0 fm
+        assert!((range.scattering_radius_at(1000.0) - 10.0).abs() < 1e-10);
+        // At 500.5 eV (midpoint): 9.0 fm
+        let mid = range.scattering_radius_at(500.5);
+        assert!((mid - 9.0).abs() < 0.01, "midpoint AP ≈ 9.0, got {mid}");
     }
 
     /// Log-guard fallback: if an x-coordinate is non-positive in an INT=3

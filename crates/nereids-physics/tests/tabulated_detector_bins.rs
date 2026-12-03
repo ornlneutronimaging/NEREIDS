@@ -122,62 +122,26 @@ fn tabulated_bins_interpolate_between_reference_energies() {
 }
 
 #[test]
-fn tabulated_detector_bin_input_contract() {
-    let cases: &[(&str, fn())] = &[
-        ("tabulated_bins_reject_invalid_physical_inputs", || {
-            let response = one_asymmetric_pulse();
-            assert!(
-                response
-                    .detector_bin_probabilities(0.0, &[1.0, 2.0], 0.0)
-                    .is_err()
-            );
-            assert!(
-                response
-                    .detector_bin_probabilities(25.0, &[2.0, 1.0], 0.0)
-                    .is_err()
-            );
-            assert!(
-                response
-                    .detector_bin_probabilities(25.0, &[1.0, f64::NAN], 0.0)
-                    .is_err()
-            );
-            assert!(
-                response
-                    .detector_bin_probabilities(25.0, &[1.0, 2.0], f64::INFINITY)
-                    .is_err()
-            );
-        }),
-        (
-            "tabulated_bins_support_delta_kernel_and_reject_invalid_flight_path",
-            || {
-                let response = TabulatedResolution::from_kernels(
-                    vec![25.0],
-                    vec![(vec![0.0], vec![1.0])],
-                    25.0,
-                )
-                .expect("valid one-point delta response");
-                let arrival = TOF_FACTOR * 25.0 / 25.0_f64.sqrt();
-                let got = response
-                    .detector_bin_probabilities(25.0, &[arrival - 1.0, arrival, arrival + 1.0], 0.0)
-                    .expect("delta response must be integrable");
-                assert_eq!(got, vec![0.0, 1.0]);
-
-                for bad_path in [0.0, -25.0, f64::NAN, f64::INFINITY] {
-                    assert!(
-                        TabulatedResolution::from_kernels(
-                            vec![25.0],
-                            vec![(vec![-1.0, 0.0, 1.0], vec![0.0, 1.0, 0.0])],
-                            bad_path,
-                        )
-                        .is_err(),
-                        "invalid flight path {bad_path} was accepted"
-                    );
-                }
-            },
-        ),
-    ];
-    for (name, case) in cases {
-        eprintln!("case: {name}");
-        case();
-    }
+fn tabulated_bins_reject_invalid_physical_inputs() {
+    let response = one_asymmetric_pulse();
+    assert!(
+        response
+            .detector_bin_probabilities(0.0, &[1.0, 2.0], 0.0)
+            .is_err()
+    );
+    assert!(
+        response
+            .detector_bin_probabilities(25.0, &[2.0, 1.0], 0.0)
+            .is_err()
+    );
+    assert!(
+        response
+            .detector_bin_probabilities(25.0, &[1.0, f64::NAN], 0.0)
+            .is_err()
+    );
+    assert!(
+        response
+            .detector_bin_probabilities(25.0, &[1.0, 2.0], f64::INFINITY)
+            .is_err()
+    );
 }

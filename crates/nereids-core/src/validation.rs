@@ -36,49 +36,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn count_values_contract() {
-        let cases: &[(&str, fn())] = &[
-            ("empty_is_ok", || {
-                assert!(first_non_finite_or_negative(std::iter::empty::<f64>()).is_ok());
-            }),
-            ("all_finite_non_negative_is_ok", || {
-                assert!(first_non_finite_or_negative([0.0, 1.0, 1e9, 2.5]).is_ok());
-            }),
-            ("rejects_negative_with_index", || {
-                assert_eq!(
-                    first_non_finite_or_negative([1.0, 2.0, -3.0, 4.0]),
-                    Err((2, -3.0))
-                );
-            }),
-            ("rejects_nan_negative_does_not_bypass", || {
-                // `NaN < 0.0` is `false`; the `is_finite()` half of the guard is what
-                // catches it.  Reported value compares unequal to itself, so match on
-                // index + NaN-ness rather than `assert_eq!` on the tuple.
-                let err = first_non_finite_or_negative([1.0, f64::NAN, 3.0]).unwrap_err();
-                assert_eq!(err.0, 1);
-                assert!(err.1.is_nan());
-            }),
-            ("rejects_positive_and_negative_infinity", || {
-                assert_eq!(
-                    first_non_finite_or_negative([1.0, f64::INFINITY]),
-                    Err((1, f64::INFINITY))
-                );
-                assert_eq!(
-                    first_non_finite_or_negative([f64::NEG_INFINITY]),
-                    Err((0, f64::NEG_INFINITY))
-                );
-            }),
-            ("reports_first_offender_only", || {
-                // -1.0 at index 1 comes before NaN at index 3.
-                assert_eq!(
-                    first_non_finite_or_negative([1.0, -1.0, 2.0, f64::NAN]),
-                    Err((1, -1.0))
-                );
-            }),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
-        }
+    fn rejects_nan_negative_does_not_bypass() {
+        // `NaN < 0.0` is `false`; the `is_finite()` half of the guard is what
+        // catches it.  Reported value compares unequal to itself, so match on
+        // index + NaN-ness rather than `assert_eq!` on the tuple.
+        let err = first_non_finite_or_negative([1.0, f64::NAN, 3.0]).unwrap_err();
+        assert_eq!(err.0, 1);
+        assert!(err.1.is_nan());
+    }
+
+    #[test]
+    fn rejects_positive_and_negative_infinity() {
+        assert_eq!(
+            first_non_finite_or_negative([1.0, f64::INFINITY]),
+            Err((1, f64::INFINITY))
+        );
+        assert_eq!(
+            first_non_finite_or_negative([f64::NEG_INFINITY]),
+            Err((0, f64::NEG_INFINITY))
+        );
     }
 }

@@ -118,10 +118,6 @@ def test_doc_names_read_the_public_surface_from_rustdoc(tmp_path):
     }
 
 
-
-
-
-
 @needs_cargo
 def test_main_compares_the_base_and_restores_the_checkout(tmp_path, monkeypatch):
     repo = tmp_path / "repo"

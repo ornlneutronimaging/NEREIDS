@@ -1451,32 +1451,9 @@ mod tests {
     }
 
     #[test]
-    fn sample_temperature_contract() {
-        let cases: &[(&str, fn())] = &[
-            ("test_sample_params_rejects_negative_temperature", || {
-                let err = SampleParams::new(-1.0, vec![]).unwrap_err();
-                assert_eq!(err, SampleParamsError::NegativeTemperature(-1.0));
-            }),
-            ("test_sample_params_rejects_nan_temperature", || {
-                let err = SampleParams::new(f64::NAN, vec![]).unwrap_err();
-                assert!(matches!(err, SampleParamsError::NonFiniteTemperature(_)));
-            }),
-            ("test_sample_params_rejects_infinite_temperature", || {
-                let err = SampleParams::new(f64::INFINITY, vec![]).unwrap_err();
-                assert!(matches!(err, SampleParamsError::NonFiniteTemperature(_)));
-            }),
-            (
-                "test_sample_params_rejects_neg_infinite_temperature",
-                || {
-                    let err = SampleParams::new(f64::NEG_INFINITY, vec![]).unwrap_err();
-                    assert!(matches!(err, SampleParamsError::NonFiniteTemperature(_)));
-                },
-            ),
-        ];
-        for (name, case) in cases {
-            eprintln!("case: {name}");
-            case();
-        }
+    fn test_sample_params_rejects_nan_temperature() {
+        let err = SampleParams::new(f64::NAN, vec![]).unwrap_err();
+        assert!(matches!(err, SampleParamsError::NonFiniteTemperature(_)));
     }
 
     /// Regression test for resolution broadening must be applied

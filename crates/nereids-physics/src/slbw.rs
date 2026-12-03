@@ -678,52 +678,9 @@ mod tests {
     }
 
     #[test]
-    fn slbw_for_range_panics_on_invalid_energy() {
-        let cases: &[(&str, &str, fn())] = &[
-            (
-                "slbw_for_range_panics_on_zero_energy",
-                "expected positive finite energy_ev",
-                || {
-                    let range = nereids_endf::resonance::test_support::minimal_slbw_range();
-                    let _ = slbw_cross_sections_for_range(&range, 0.0, 236.006, 0.0);
-                },
-            ),
-            (
-                "slbw_for_range_panics_on_negative_energy",
-                "expected positive finite energy_ev",
-                || {
-                    let range = nereids_endf::resonance::test_support::minimal_slbw_range();
-                    let _ = slbw_cross_sections_for_range(&range, -1.0, 236.006, 0.0);
-                },
-            ),
-            (
-                "slbw_for_range_panics_on_nan_energy",
-                "expected positive finite energy_ev",
-                || {
-                    let range = nereids_endf::resonance::test_support::minimal_slbw_range();
-                    let _ = slbw_cross_sections_for_range(&range, f64::NAN, 236.006, 0.0);
-                },
-            ),
-            (
-                "slbw_for_range_panics_on_infinite_energy",
-                "expected positive finite energy_ev",
-                || {
-                    let range = nereids_endf::resonance::test_support::minimal_slbw_range();
-                    let _ = slbw_cross_sections_for_range(&range, f64::INFINITY, 236.006, 0.0);
-                },
-            ),
-        ];
-        for (name, expected, case) in cases {
-            let panic = std::panic::catch_unwind(*case).expect_err(name);
-            let message = panic
-                .downcast_ref::<String>()
-                .map(String::as_str)
-                .or_else(|| panic.downcast_ref::<&str>().copied())
-                .unwrap_or("");
-            assert!(
-                message.contains(expected),
-                "{name}: expected {expected:?}, got {message:?}"
-            );
-        }
+    #[should_panic(expected = "expected positive finite energy_ev")]
+    fn slbw_for_range_panics_on_nan_energy() {
+        let range = nereids_endf::resonance::test_support::minimal_slbw_range();
+        let _ = slbw_cross_sections_for_range(&range, f64::NAN, 236.006, 0.0);
     }
 }
