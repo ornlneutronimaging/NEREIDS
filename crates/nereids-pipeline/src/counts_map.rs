@@ -28,7 +28,7 @@ use crate::counts_fit::{
 use crate::error::PipelineError;
 use crate::first_hit::{FirstHit, Shutter};
 use crate::open_beam::{
-    Acquisition, BOUND, Calibration, PULSE_NUMBERS, Pulse, open_beam_with_intervals, whole,
+    Acquisition, AtCap, BOUND, Calibration, PULSE_NUMBERS, Pulse, open_beam_with_intervals, whole,
 };
 
 const MOST_STEPS: usize = 20;
@@ -446,8 +446,8 @@ pub struct CountsMap<'a> {
     /// patches left out.
     pub converged: bool,
     /// Why the map did not converge: the empty pixels' failure, the step
-    /// limit, or a step none of whose halvings lowered the objective.  `None`
-    /// when it converged.
+    /// limit, a step none of whose halvings lowered the objective, or the
+    /// patches' summed grid-change spread above [`BOUND`].  `None` when it converged.
     pub unconverged: Option<String>,
     /// Newton steps tried on the shared quantities, taken or not, and refits for new window bins.
     pub steps: usize,
@@ -715,9 +715,10 @@ impl fmt::Display for MapProgress {
 /// own quantities are profiled out, with the rounding of one region's bins:
 /// the steps take every direction the information spans, and a quantity
 /// along a direction it does not determine, or moving along one through the
-/// shared quantities, has a NaN covariance.  In a converged map each region holds
-/// its grid's spread to its share of the map's counts times [`BOUND`], so
-/// their summed spread is within the `BOUND` the joint fit holds it to.
+/// shared quantities, has a NaN covariance.  Each region halves its grid toward
+/// its share of the map's counts times [`BOUND`]; one that reaches the point cap
+/// first keeps its last grid.  A converged map's summed spread is within the
+/// `BOUND` the joint fit holds it to.
 ///
 /// A patch whose fit fails, does not converge, or ends at a fitted
 /// temperature of 1 K or 5000 K, at the starting shared values, at the
@@ -1295,6 +1296,7 @@ fn fit_map_from<'a>(
             origin_us,
             shared_leverage: shared_leverage.map(|extra| vec![extra]),
             bound: budgets[r],
+            at_cap: AtCap::Kept,
             excluded: vec![excluded.read().expect("the bin lists")[r].clone()],
             held: previous.filter(|_| hold).map(|kept| Held {
                 overdispersions: vec![kept.fit.overdispersion],
@@ -1328,6 +1330,7 @@ fn fit_map_from<'a>(
             deviance: fit.deviance,
             terms,
             grid: (shared_grid(grid), halvings),
+            spread: answer.spread(),
         })
     };
     let sweep = |values: &[f64],
@@ -1507,6 +1510,11 @@ fn fit_map_from<'a>(
             let at_answer = excluded_at(&values);
             let moved = settled && at_answer != *excluded.read().expect("the bin lists");
             if settled && !moved {
+                if let Some(why) = summed_unsettled(inner.iter().flatten().map(|i| i.spread), BOUND)
+                {
+                    unconverged = Some(why);
+                    break None;
+                }
                 converged = true;
                 let mut unbounded = Some((prior.clone(), penalty(&values).1));
                 for terms in inner.iter().flatten().map(|inner| &inner.terms) {
@@ -1945,6 +1953,7 @@ struct Inner {
     deviance: f64,
     terms: RegionTerms,
     grid: (Arc<FlightTimeGrid>, usize),
+    spread: f64,
 }
 
 struct Kept {
@@ -2011,6 +2020,19 @@ fn moves_along(sensitivity: impl Fn(usize) -> f64, null: &[Vec<f64>]) -> bool {
             .collect();
         let magnitude: f64 = terms.iter().map(|t| t.abs()).sum();
         terms.iter().sum::<f64>().abs() > f64::EPSILON.sqrt() * magnitude
+    })
+}
+
+/// Why the patches' grids have not settled: their summed grid-change spread above `bound`.
+///
+/// The spread bounds every fitted quantity's grid bias, in its sd, by its square root, and
+/// it adds over bins, so the sum holds the patches' own and shared quantities alike.
+fn summed_unsettled(spreads: impl IntoIterator<Item = f64>, bound: f64) -> Option<String> {
+    let total: f64 = spreads.into_iter().sum();
+    (total > bound).then(|| {
+        format!(
+            "the patches' summed grid-change spread is {total:.2e} against a bound of {bound:.2e}"
+        )
     })
 }
 
@@ -2109,6 +2131,18 @@ fn summed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patches_over_their_share_settle_while_the_summed_spread_is_within_the_bound() {
+        // The 800C patches (0,12) and (5,9) at the point cap beside 154 at their share.
+        let met = 154.0 * 0.5 * BOUND / 156.0;
+        assert_eq!(summed_unsettled([6.70e-5, 2.33e-4, met], BOUND), None);
+        let over = summed_unsettled([6.70e-5, 2.33e-4, BOUND], BOUND).expect("over the bound");
+        assert_eq!(
+            over,
+            "the patches' summed grid-change spread is 1.03e-2 against a bound of 1.00e-2"
+        );
+    }
 
     #[test]
     fn a_patch_on_a_temperature_bound_whose_fit_did_not_converge_names_both() {

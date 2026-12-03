@@ -38,9 +38,10 @@ use serde::{Deserialize, Serialize};
 use crate::beam::{BEAM_ORIGIN_US, BeamSpline};
 use crate::error::PipelineError;
 use crate::open_beam::{
-    Acquisition, BOUND, COUNTS_TO_MEASURE_NOISE, Calibration, GridStart, LadderEnd, OpenBeamStart,
-    PULSE_NUMBERS, Pulse, Recorded, beam_columns, combined, counted, fit_on_halved_grids, laws,
-    open_beam_with_intervals, overdispersion, validate_counts, validate_live,
+    Acquisition, AtCap, BOUND, COUNTS_TO_MEASURE_NOISE, Calibration, GridStart, LadderEnd,
+    OpenBeamStart, PULSE_NUMBERS, Pulse, Recorded, beam_columns, combined, counted,
+    fit_on_halved_grids, laws, open_beam_with_intervals, overdispersion, validate_counts,
+    validate_live,
 };
 
 mod expected;
@@ -1060,6 +1061,8 @@ pub(crate) struct Starts {
     pub(crate) origin_us: f64,
     pub(crate) shared_leverage: Option<Vec<f64>>,
     pub(crate) bound: f64,
+    /// What a fit whose grid reaches the point cap above `bound` does.
+    pub(crate) at_cap: AtCap,
     pub(crate) excluded: Vec<Vec<usize>>,
     /// The weights and grid of a single fit that measures neither.
     pub(crate) held: Option<Held>,
@@ -2237,6 +2240,7 @@ pub(crate) fn fit_counts_answer(
             &dispersion,
             &priors,
             bound,
+            starts.map_or(AtCap::Unconverged, |starts| starts.at_cap),
             recorded_on,
             |spread, grid, params| {
                 Ok(held.is_some() || spread <= bound || !covering(grid, params)?)
@@ -2619,6 +2623,7 @@ pub(crate) fn fit_counts_answer(
         at_bound[index] = bound;
     }
     let answer = Answer {
+        spread: fit.spread,
         grid: Arc::clone(&fit.fine),
         halved: (Arc::clone(&fit.coarse), rule_halvings + fit.halvings - 1),
         observations: weighted,
@@ -2671,6 +2676,7 @@ pub(crate) fn fit_counts_answer(
 }
 
 pub(crate) struct Answer {
+    spread: f64,
     grid: Arc<FlightTimeGrid>,
     halved: (Arc<FlightTimeGrid>, usize),
     beams: Vec<BeamSpline>,
@@ -2703,6 +2709,11 @@ impl Answer {
     /// The grid the fit halved last, with its halvings, for [`Held::grid`].
     pub(crate) fn halved(&self) -> (Arc<FlightTimeGrid>, usize) {
         (Arc::clone(&self.halved.0), self.halved.1)
+    }
+
+    /// The grid-change spread of the fit's last halving.
+    pub(crate) fn spread(&self) -> f64 {
+        self.spread
     }
 
     pub(crate) fn region_terms(
@@ -5429,6 +5440,7 @@ mod tests {
             }],
             origin_us: answer.beam_origin_us,
             bound: BOUND,
+            at_cap: AtCap::Unconverged,
             held: None,
             shared_leverage: Some(vec![leverage]),
         };

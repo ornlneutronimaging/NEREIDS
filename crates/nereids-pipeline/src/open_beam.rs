@@ -776,6 +776,7 @@ fn fit_beam(
         &dispersion,
         &[],
         BOUND,
+        AtCap::Unconverged,
         |grid| {
             Ok(Recorded {
                 model: OpenBeamModel::new(grid, start, known).filtered(filter)?,
@@ -802,6 +803,19 @@ pub(crate) struct GridFit {
     pub(crate) halvings: usize,
     /// Whether the fit ended because a further halving would pass [`MAX_POINTS`].
     pub(crate) capped: bool,
+    /// The grid-change spread of the last halving.
+    pub(crate) spread: f64,
+}
+
+/// What a fit does when a further halving would pass [`MAX_POINTS`] before its spread meets
+/// its bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AtCap {
+    /// The fit ends unconverged on its last grid.
+    Unconverged,
+    /// The fit keeps its last grid, converged there, for a caller that bounds the summed
+    /// spread of several fits.
+    Kept,
 }
 
 /// Beam coefficients can be unusable in the joint model after an open-only fit.
@@ -853,8 +867,9 @@ impl GridStart<'_> {
 
 /// Fits on a grid halved until `done` accepts its grid-change spread.
 ///
-/// A halving past [`MAX_POINTS`] ends the fit unconverged on its last grid, naming up to
-/// the last three spreads and `bound`, the spread a converging fit must reach.
+/// A halving past [`MAX_POINTS`] ends the fit on its last grid: unconverged, naming up to
+/// the last three spreads and `bound`, the spread a converging fit must reach, or kept
+/// there under [`AtCap::Kept`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fit_on_halved_grids<M: FitModel>(
     first_grid: &Arc<FlightTimeGrid>,
@@ -863,6 +878,7 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
     dispersion: &[f64],
     priors: &[Prior],
     bound: f64,
+    at_cap: AtCap,
     model_on: impl Fn(&Arc<FlightTimeGrid>) -> Result<M, PipelineError>,
     done: impl Fn(f64, &FlightTimeGrid, &[f64]) -> Result<bool, PipelineError>,
 ) -> Result<GridFit, PipelineError> {
@@ -886,6 +902,12 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
             Ok(finer) => finer,
             Err(FlightTimeGridError::TooManyPoints { .. }) if last.is_some() => {
                 let last = last.expect("a fit on the last grid");
+                if at_cap == AtCap::Kept {
+                    return Ok(GridFit {
+                        capped: true,
+                        ..last
+                    });
+                }
                 return Ok(GridFit {
                     converged: false,
                     unconverged: Some(capped(&spreads, bound, last.step_us)),
@@ -1005,6 +1027,7 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
             points: grid.flight_times_us().len(),
             halvings,
             capped: false,
+            spread,
         };
         if !converged || settled {
             return Ok(fit);
@@ -1486,6 +1509,7 @@ pub(crate) mod tests {
             &[1.0; 4],
             &[],
             bound,
+            AtCap::Unconverged,
             |grid| Ok(Offset(size * (grid.step_us() / step).powf(power))),
             |spread, _, _| Ok(spread <= bound),
         )
@@ -1517,6 +1541,36 @@ pub(crate) mod tests {
         let slow = fit_with_offset_power(5.0, 0.25);
         assert!(slow.converged, "{:?}", slow.unconverged);
         assert_eq!(slow.halvings, 4);
+    }
+
+    #[test]
+    fn a_fit_that_keeps_its_grid_at_the_point_cap_converges_there_with_its_last_spread() {
+        let first = grid(None);
+        let step = first.step_us();
+        let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 90.0)]);
+        let bound = 1e-4 * BOUND;
+        let kept = fit_on_halved_grids(
+            &first,
+            GridStart {
+                parameters: &mut level,
+                fallback: &[],
+            },
+            &[CountObservation::poisson(100.0).unwrap(); 4],
+            &[1.0; 4],
+            &[],
+            bound,
+            AtCap::Kept,
+            |grid| Ok(Offset(5.0 * (grid.step_us() / step).powf(0.25))),
+            |spread, _, _| Ok(spread <= bound),
+        )
+        .expect("fit");
+        assert!(kept.converged && kept.capped, "{:?}", kept.unconverged);
+        assert!(kept.spread > bound);
+        let refused = fit_with_offset_power_to(5.0, 0.25, bound);
+        assert_eq!(
+            (kept.halvings, kept.spread),
+            (refused.halvings, refused.spread)
+        );
     }
 
     #[test]
@@ -1564,6 +1618,7 @@ pub(crate) mod tests {
             &[1.0; 4],
             &[],
             BOUND,
+            AtCap::Unconverged,
             |grid| {
                 let halvings = (step / grid.step_us()).log2().round() as usize;
                 Ok(Offset([3.1, 2.1, 1.1, 0.1, 0.0][halvings.min(4)]))
@@ -1588,6 +1643,7 @@ pub(crate) mod tests {
             &[1.0; 4],
             &[],
             BOUND,
+            AtCap::Unconverged,
             |_| Ok(Backwards),
             |_, _, _| Ok(true),
         )

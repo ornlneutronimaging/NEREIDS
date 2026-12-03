@@ -277,10 +277,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- A count fit whose grid-change spread has not met its bound (a map region's
-  share of the bound in `fit_map`) when a further halving would pass the point
-  cap is reported unconverged on its last grid, naming up to the last three
-  spreads and the bound. A map patch that does not converge names its fit's
+- A count fit whose grid-change spread has not met its bound when a further
+  halving would pass the point cap is reported unconverged on its last grid,
+  naming up to the last three spreads and the bound. In `fit_map` a patch aims
+  at its share of the bound and keeps its last grid at the cap; the map holds
+  the patches' summed spread within the bound, which bounds every fitted
+  quantity's grid bias at 0.1 sd, and is unconverged above it. A map patch that does not converge names its fit's
   reason, also when its temperature ended on a bound. The one-interval open
   beam still ends with the point-cap error.
 - The zero-gap search keeps any trial within 0.1 of its own sd, once a second
