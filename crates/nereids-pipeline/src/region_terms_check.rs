@@ -506,12 +506,7 @@ fn check(
             .collect();
         let analytic = off_terms.gradient[i];
         let scale = analytic.abs().max(slope_estimates[2].abs());
-        report(
-            format!("slope {name}"),
-            analytic,
-            scale,
-            &slope_estimates,
-        );
+        report(format!("slope {name}"), analytic, scale, &slope_estimates);
     }
     for i in (0..ROLES.len()).filter(|_| scan) {
         for r in RATIOS {
@@ -916,7 +911,10 @@ fn trial_refits_follow_a_shared_step_below_the_decrement_test() {
                     name
                 ));
             }
-            if !matches!(error.abs().partial_cmp(&TOLERANCE), Some(Ordering::Less | Ordering::Equal)) {
+            if !matches!(
+                error.abs().partial_cmp(&TOLERANCE),
+                Some(Ordering::Less | Ordering::Equal)
+            ) {
                 failures.push(format!("{name} t {t}: analytic off by {error:+.3e}"));
             }
         }
