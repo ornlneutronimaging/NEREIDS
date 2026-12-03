@@ -4787,7 +4787,10 @@ mod tests {
 
     #[test]
     fn loose_last_coefficients_leave_the_beam_before_the_knots_alone() {
-        let spline = BeamSpline::constant(280.0, 470.0, 1.0).refined().refined().refined();
+        let spline = BeamSpline::constant(280.0, 470.0, 1.0)
+            .refined()
+            .refined()
+            .refined();
         let wavy: Vec<f64> = (0..spline.coefficients().len())
             .map(|i| 9.0 + (i as f64 * 0.7).sin())
             .collect();

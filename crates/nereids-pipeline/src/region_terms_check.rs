@@ -7,12 +7,12 @@ use nereids_endf::retrieval::EndfLibrary;
 use nereids_fitting::poisson::half_deviance;
 use nereids_physics::flight_time_grid::FlightTimeGrid;
 
+use crate::beam::BEAM_ORIGIN_US;
 use crate::counts_fit::{
     Answer, BeamStart, BeamStarts, CountsFit, Held, Material, Measurement, NO_TIME_BACKGROUND,
-    Region, Role, Starts, TEMPERATURE_BOUNDS_K, Value, excluded_bins, fit_counts_answer, open_frames,
-    starting_bypass, starts_and_widths_us,
+    Region, Role, Starts, TEMPERATURE_BOUNDS_K, Value, excluded_bins, fit_counts_answer,
+    open_frames, starting_bypass, starts_and_widths_us,
 };
-use crate::beam::BEAM_ORIGIN_US;
 use crate::open_beam::{
     Acquisition, AtCap, BOUND, Calibration, LadderEnd, Pulse, open_beam_with_intervals,
 };
@@ -26,7 +26,15 @@ const ROLES: [Role; 7] = [
     Role::Pulse(2),
     Role::Pulse(5),
 ];
-const NAMES: [&str; 7] = ["normalization", "t0", "flight path", "alpha0", "R", "beta0", "h2"];
+const NAMES: [&str; 7] = [
+    "normalization",
+    "t0",
+    "flight path",
+    "alpha0",
+    "R",
+    "beta0",
+    "h2",
+];
 /// Normalization, t0 (µs), flight path (m), α₀, R.
 const TRUTH: [f64; 7] = [0.93, 3.0, 25.0, 0.35, 0.15, 0.05, 0.02];
 /// Largest finite-difference step of each quantity; the next two halve it.
@@ -254,7 +262,10 @@ fn check(slope: f64, resonances: &[(f64, f64, f64)], ripple: f64, at_limit: Opti
         start.at_limit
     );
     if let Some(expected) = at_limit {
-        assert_eq!(made_region.beam_at_limit, expected, "the generating beam's at_limit");
+        assert_eq!(
+            made_region.beam_at_limit, expected,
+            "the generating beam's at_limit"
+        );
     }
     if at_limit == Some(true) {
         assert!(
@@ -288,7 +299,9 @@ fn check(slope: f64, resonances: &[(f64, f64, f64)], ripple: f64, at_limit: Opti
         .collect();
     let (low, high) = local
         .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| (a.min(x), b.max(x)));
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
+            (a.min(x), b.max(x))
+        });
     eprintln!("slope {slope}: local d ln b/du times the window, {low:+.4} to {high:+.4}");
     let mut setup = Vec::new();
     if !beam_log_slope.is_finite() || local.iter().any(|x| !x.is_finite()) {
@@ -317,12 +330,20 @@ fn check(slope: f64, resonances: &[(f64, f64, f64)], ripple: f64, at_limit: Opti
             &live,
             s[0],
             [&open, &sample],
-            material(Value::Fitted(seed.density), Value::Fitted(seed.temperature_k)),
+            material(
+                Value::Fitted(seed.density),
+                Value::Fitted(seed.temperature_k),
+            ),
         )
     };
     let mut failures: Vec<String> = setup;
     let refit = |s: [f64; 7], seed: &Seed| -> (CountsFit, Answer, Option<String>) {
-        let (fit, answer) = fit(&at(&s, seed), &calibration(&s), &seed.beam, Some((&grid, [Some(1.0); 2])));
+        let (fit, answer) = fit(
+            &at(&s, seed),
+            &calibration(&s),
+            &seed.beam,
+            Some((&grid, [Some(1.0); 2])),
+        );
         assert!(fit.converged, "{s:?}: {:?}", fit.unconverged);
         assert_eq!(fit.regions[0].likelihood_weights, [1.0, 1.0]);
         let own = &fit.regions[0];
@@ -373,7 +394,9 @@ fn check(slope: f64, resonances: &[(f64, f64, f64)], ripple: f64, at_limit: Opti
                 .enumerate()
                 .map(move |(k, (o, &mu))| (run, k, o.count() - mu))
         })
-        .fold((0, 0, 0.0_f64), |best, x| if x.2.abs() > best.2.abs() { x } else { best });
+        .fold((0, 0, 0.0_f64), |best, x| {
+            if x.2.abs() > best.2.abs() { x } else { best }
+        });
     eprintln!(
         "slope {slope}: objective at the truth {at_truth:.3e} against rounding {rounding:.3e}, largest residual {residual:+.3e} \
          (run {run}, bin {bin}), {failures:?}"
@@ -385,7 +408,10 @@ fn check(slope: f64, resonances: &[(f64, f64, f64)], ripple: f64, at_limit: Opti
     let truth_terms = truth_answer.region_terms(0, &ROLES).expect("terms");
     let truth_seed = Seed::of(&truth_fit, start.log_level);
 
-    let off = moved(TRUTH, &OFFSETS.iter().copied().enumerate().collect::<Vec<_>>());
+    let off = moved(
+        TRUTH,
+        &OFFSETS.iter().copied().enumerate().collect::<Vec<_>>(),
+    );
     let (off_fit, off_answer, wrong) = refit(off, &truth_seed);
     failures.extend(wrong);
     let off_terms = off_answer.region_terms(0, &ROLES).expect("terms");
@@ -436,16 +462,20 @@ fn check(slope: f64, resonances: &[(f64, f64, f64)], ripple: f64, at_limit: Opti
             })
             .collect();
         let analytic = truth_terms.information.get(i, i);
-        report(format!("information {0}–{0}", NAMES[i]), analytic, analytic, &curvature);
+        report(
+            format!("information {0}–{0}", NAMES[i]),
+            analytic,
+            analytic,
+            &curvature,
+        );
     }
     let (t, l) = (1, 2);
     let cross: Vec<f64> = [1.0, 0.5, 0.25]
         .iter()
         .map(|&f| {
             let (ht, hl) = (STEPS[t] * f, STEPS[l] * f);
-            let mut corner = |a: f64, b: f64| {
-                value(moved(TRUTH, &[(t, a * ht), (l, b * hl)]), &truth_seed)
-            };
+            let mut corner =
+                |a: f64, b: f64| value(moved(TRUTH, &[(t, a * ht), (l, b * hl)]), &truth_seed);
             (corner(1.0, 1.0) - corner(1.0, -1.0) - corner(-1.0, 1.0) + corner(-1.0, -1.0))
                 / (4.0 * ht * hl)
         })
@@ -464,12 +494,18 @@ fn check(slope: f64, resonances: &[(f64, f64, f64)], ripple: f64, at_limit: Opti
             .collect();
         let analytic = off_terms.gradient[i];
         let scale = analytic.abs().max(slope_estimates[2].abs());
-        report(format!("slope {}", NAMES[i]), analytic, scale, &slope_estimates);
+        report(
+            format!("slope {}", NAMES[i]),
+            analytic,
+            scale,
+            &slope_estimates,
+        );
     }
     for i in 0..ROLES.len() {
         for r in RATIOS {
             let h = r * SCALE[i];
-            let fd = (value(moved(off, &[(i, h)]), &off_seed) - value(moved(off, &[(i, -h)]), &off_seed))
+            let fd = (value(moved(off, &[(i, h)]), &off_seed)
+                - value(moved(off, &[(i, -h)]), &off_seed))
                 / (2.0 * h);
             let analytic = off_terms.gradient[i];
             lines.push(format!(
@@ -499,12 +535,22 @@ fn shared_slopes_and_information_match_differences_under_a_sloped_beam() {
 
 #[test]
 fn shared_slopes_and_information_match_differences_with_a_line_before_the_window() {
-    check(4.0, &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06), (28.5, 0.01, 0.06)], 0.0, None);
+    check(
+        4.0,
+        &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06), (28.5, 0.01, 0.06)],
+        0.0,
+        None,
+    );
 }
 
 #[test]
 fn shared_slopes_and_information_match_differences_with_the_richest_beam() {
-    check(4.0, &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06)], 0.01, Some(true));
+    check(
+        4.0,
+        &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06)],
+        0.01,
+        Some(true),
+    );
 }
 
 /// Checks a map trial's slopes against `region_terms` with measured dispersions.
@@ -542,7 +588,12 @@ fn trial_slopes_match_region_terms_under_measured_dispersions() {
         [&rough_open, &rough_sample],
         material(Value::Known(3.0e-4), Value::Known(300.0)),
     );
-    let (made, _) = fit(&rough, &calibration(&TRUTH), &beam_start(&rough, &calibration(&TRUTH)), None);
+    let (made, _) = fit(
+        &rough,
+        &calibration(&TRUTH),
+        &beam_start(&rough, &calibration(&TRUTH)),
+        None,
+    );
     eprintln!(
         "dispersion case: generating beam {} intervals, at_limit {}, ladder end {:?}, held curvature {:?}",
         made.regions[0].beam.intervals(),
@@ -586,13 +637,20 @@ fn trial_slopes_match_region_terms_under_measured_dispersions() {
         panic!("a dispersion was not measured: {held:?}");
     };
     assert_eq!(weights, [1.0 / open_dispersion, 1.0 / sample_dispersion]);
-    assert!((weights[1] - 1.0).abs() > 0.05, "the sample dispersion is one: {weights:?}");
+    assert!(
+        (weights[1] - 1.0).abs() > 0.05,
+        "the sample dispersion is one: {weights:?}"
+    );
     let centre_temperature = own.temperature_k.expect("a temperature");
     assert!(
         centre_temperature > TEMPERATURE_BOUNDS_K.0
             && centre_temperature < TEMPERATURE_BOUNDS_K.1
             && own.densities[0] > 0.0
-            && own.beam.coefficients().iter().all(|&c| c > own.beam.floor()),
+            && own
+                .beam
+                .coefficients()
+                .iter()
+                .all(|&c| c > own.beam.floor()),
         "an own parameter of the centre fit reached its bound"
     );
     let grid = centre_answer.halved();
@@ -651,14 +709,20 @@ fn trial_slopes_match_region_terms_under_measured_dispersions() {
         let previous = richardson(estimates[0], estimates[1]);
         let analytic = terms.gradient[i];
         let exact = analytic == 0.0 && best == 0.0 && previous == 0.0;
-        let scale = if exact { 1.0 } else { analytic.abs().max(best.abs()) };
+        let scale = if exact {
+            1.0
+        } else {
+            analytic.abs().max(best.abs())
+        };
         let (error, spread) = ((best - analytic) / scale, (best - previous) / scale);
         lines.push(format!(
             "measured dispersions slope {}: analytic {analytic:.9e} extrapolated {previous:.9e} \
              {best:.9e} relative {error:+.3e} spread {spread:+.1e}",
             NAMES[i]
         ));
-        if !(scale > 0.0 && error.is_finite() && spread.is_finite()) || spread.abs() > TOLERANCE / 3.0 {
+        if !(scale > 0.0 && error.is_finite() && spread.is_finite())
+            || spread.abs() > TOLERANCE / 3.0
+        {
             lines.push(format!("{}: unstable reference", NAMES[i]));
         } else if error.abs() > TOLERANCE {
             lines.push(format!("{}: analytic off by {error:+.3e}", NAMES[i]));
@@ -667,8 +731,14 @@ fn trial_slopes_match_region_terms_under_measured_dispersions() {
     for line in &lines {
         eprintln!("{line}");
     }
-    let mismatches: Vec<&String> = lines.iter().filter(|l| !l.starts_with("measured")).collect();
-    assert!(failures.is_empty() && mismatches.is_empty(), "{failures:#?} {mismatches:#?}");
+    let mismatches: Vec<&String> = lines
+        .iter()
+        .filter(|l| !l.starts_with("measured"))
+        .collect();
+    assert!(
+        failures.is_empty() && mismatches.is_empty(),
+        "{failures:#?} {mismatches:#?}"
+    );
 }
 
 /// Newton decrement left for a region's own parameters at the base of the step check.
@@ -722,11 +792,22 @@ fn trial_refits_follow_a_shared_step_below_the_decrement_test() {
             &live,
             s[0],
             [&open, &sample],
-            material(Value::Fitted(seed.density), Value::Fitted(seed.temperature_k)),
+            material(
+                Value::Fitted(seed.density),
+                Value::Fitted(seed.temperature_k),
+            ),
         );
-        let (fit, answer) = fit(&at, &calibration(&s), &seed.beam, Some((&grid, [Some(1.0); 2])));
+        let (fit, answer) = fit(
+            &at,
+            &calibration(&s),
+            &seed.beam,
+            Some((&grid, [Some(1.0); 2])),
+        );
         assert!(fit.converged, "{s:?}: {:?}", fit.unconverged);
-        assert!(Arc::ptr_eq(&answer.halved().0, &grid.0), "{s:?}: the held grid was replaced");
+        assert!(
+            Arc::ptr_eq(&answer.halved().0, &grid.0),
+            "{s:?}: the held grid was replaced"
+        );
         (fit, answer)
     };
     // Whether a fit's own parameters are the seed's, bit for bit.
@@ -765,7 +846,10 @@ fn trial_refits_follow_a_shared_step_below_the_decrement_test() {
         // the decrement ½Δ²(diagonal − profiled).
         let induced = diagonal - profiled;
         if !(induced > TOLERANCE * profiled.abs()) {
-            lines.push(format!("{}: own share {induced:.3e} of {diagonal:.3e}, not checked", NAMES[i]));
+            lines.push(format!(
+                "{}: own share {induced:.3e} of {diagonal:.3e}, not checked",
+                NAMES[i]
+            ));
             continue;
         }
         checked += 1;
@@ -789,7 +873,10 @@ fn trial_refits_follow_a_shared_step_below_the_decrement_test() {
                 induced / diagonal
             ));
             if frozen.contains(&true) {
-                failures.push(format!("{} t {t}: a refit kept its seed's own parameters", NAMES[i]));
+                failures.push(format!(
+                    "{} t {t}: a refit kept its seed's own parameters",
+                    NAMES[i]
+                ));
             }
             if !(error.abs() <= TOLERANCE) {
                 failures.push(format!("{} t {t}: analytic off by {error:+.3e}", NAMES[i]));
@@ -799,6 +886,9 @@ fn trial_refits_follow_a_shared_step_below_the_decrement_test() {
     for line in &lines {
         eprintln!("{line}");
     }
-    assert!(checked > 0, "no quantity shares information with the own parameters");
+    assert!(
+        checked > 0,
+        "no quantity shares information with the own parameters"
+    );
     assert!(failures.is_empty(), "{failures:#?}");
 }
