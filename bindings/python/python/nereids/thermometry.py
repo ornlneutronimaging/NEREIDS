@@ -1147,7 +1147,16 @@ def _load(run: tuple[str, str]) -> tuple[NDArray[np.float64], NDArray[np.float64
         raise ValueError(f"{folder} holds no FITS frames")
     # The first chunk, sorted as text, is the one the loader reads when none is named.
     chunk = chunks[0]
-    counts, edges, shutters = nereids.load_fits_run(str(folder), beam_pulses=pulses)
+    counts, edges, camera = nereids.load_fits_run(str(folder))
+    triggers = [float(shutter[2]) for shutter in camera]
+    # The run log opens before the camera and closes after it, so it may hold more entries, never fewer.
+    if len(charge) < max(triggers):
+        raise ValueError(
+            f"{log} holds {len(charge)} proton-charge entries for {max(triggers):.0f} camera triggers in {folder}"
+        )
+    if pulses > min(triggers):
+        raise ValueError(f"{log} holds {pulses:.0f} charged pulses for {min(triggers):.0f} camera triggers in {folder}")
+    shutters = [(start, end, pulses) for start, end, _ in camera]
     return counts, np.asarray(edges, dtype=float), shutters, total, chunk
 
 

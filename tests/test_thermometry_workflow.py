@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from _fixtures import _write_tpx1_run
 
 import nereids
 from nereids import thermometry
@@ -178,21 +179,33 @@ class TestChargeLog:
         with pytest.raises(ValueError, match=message):
             thermometry._load(("frames", "run.nxs.h5"))
 
-    def test_the_beam_pulses_are_the_entries_with_charge(self, monkeypatch):
-        log = SimpleNamespace(values=np.array([2.0, 0.0, 3.0]), n_dropped_corrupt=0)
-        seen = {}
+    @pytest.fixture
+    def run(self, tmp_path):
+        frames = np.ones((4, 2, 2), dtype=np.int16)
+        _write_tpx1_run(tmp_path / "frames", frames, triggers=1000)
+        return tmp_path / "frames"
 
-        def load(folder, beam_pulses):
-            seen["pulses"] = beam_pulses
-            return np.zeros((2, 1, 1)), [0.0, 1.0, 2.0], "shutters"
-
+    def _charge(self, monkeypatch, charge):
+        log = SimpleNamespace(values=np.asarray(charge, dtype=float), n_dropped_corrupt=0)
         monkeypatch.setattr(nereids, "read_run_log", lambda path, pv: log)
-        monkeypatch.setattr(nereids, "load_fits_run", load)
-        monkeypatch.setattr(nereids, "fits_run_chunks", lambda folder: ["118", "119"])
-        loaded = thermometry._load(("frames", "run.nxs.h5"))
-        assert loaded[3] == 5.0
-        assert loaded[4] == "118"
-        assert seen["pulses"] == 2.0
+
+    @pytest.mark.parametrize("extra", [0, 120])
+    def test_the_beam_pulses_are_the_entries_with_charge(self, monkeypatch, run, extra):
+        self._charge(monkeypatch, np.r_[np.ones(900), np.zeros(100 + extra)])
+        _, _, shutters, total, chunk = thermometry._load((str(run), "run.nxs.h5"))
+        assert total == 900.0
+        assert chunk == "114"
+        assert [s[2] for s in shutters] == [900.0]
+
+    def test_a_truncated_log_is_refused(self, monkeypatch, run):
+        self._charge(monkeypatch, np.ones(900))
+        with pytest.raises(ValueError, match="900 proton-charge entries for 1000 camera triggers"):
+            thermometry._load((str(run), "run.nxs.h5"))
+
+    def test_more_charged_pulses_than_triggers_are_refused(self, monkeypatch, run):
+        self._charge(monkeypatch, np.ones(1001))
+        with pytest.raises(ValueError, match="1001 charged pulses for 1000 camera triggers"):
+            thermometry._load((str(run), "run.nxs.h5"))
 
     def test_a_folder_with_no_frames_is_named(self, monkeypatch):
         log = SimpleNamespace(values=np.array([2.0, 3.0]), n_dropped_corrupt=0)
