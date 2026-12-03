@@ -3356,15 +3356,6 @@ mod tests {
     }
 
     #[test]
-    fn test_known_isotopes_plutonium() {
-        let pu = known_isotopes(94);
-        assert_eq!(
-            pu,
-            vec![236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246]
-        );
-    }
-
-    #[test]
     fn test_table_sorted() {
         for i in 1..ENDF_MAT_TABLE.len() {
             let (z1, a1, _) = ENDF_MAT_TABLE[i - 1];

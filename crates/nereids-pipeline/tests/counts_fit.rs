@@ -10,7 +10,7 @@ use nereids_endf::resonance::{ResonanceCovariance, ResonanceData};
 use nereids_endf::retrieval::EndfLibrary;
 use nereids_fitting::lm::FlatMatrix;
 use nereids_fitting::statistics::Consistency;
-use nereids_physics::continuous_doppler::{Channel, SUPPORT_X};
+use nereids_physics::continuous_doppler::{Channel, SUPPORT_X, broaden_channel};
 use nereids_physics::doppler::DopplerParams;
 use nereids_physics::flight_time_grid::FlightTimeGrid;
 use nereids_physics::ikeda_carpenter::{
@@ -1062,6 +1062,263 @@ fn a_map_recovers_each_patch_and_its_covariance_between_patches_is_the_shared_qu
     assert!((one.temperature() - mean).abs() >= 5.0 * sd);
 }
 
+#[test]
+fn an_uneven_thickness_is_recovered_with_the_mean_density() {
+    let setup = standard();
+    let isotope = hafnium_like(20.0);
+    let (density, variance): (f64, f64) = (SATURATED, 0.05);
+    let shape = 1.0 / variance;
+    let steps = 4000;
+    let top = 1.0 + 30.0 * variance.sqrt();
+    let h = top / f64::from(steps);
+    let weights: Vec<(f64, f64)> = (1..=steps)
+        .map(|i| {
+            let x = h * f64::from(i);
+            let log_density = (shape - 1.0) * x.ln() - x / variance;
+            (x, log_density)
+        })
+        .collect();
+    let peak = weights
+        .iter()
+        .map(|w| w.1)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let total: f64 = weights.iter().map(|w| (w.1 - peak).exp()).sum();
+    let mixture = |energies: &[f64]| -> Vec<f64> {
+        let sigma = &cross_sections(energies, std::slice::from_ref(&isotope), TEMPERATURE_K)[0];
+        sigma
+            .iter()
+            .map(|s| {
+                weights
+                    .iter()
+                    .map(|&(x, w)| (w - peak).exp() * (-x * density * s).exp())
+                    .sum::<f64>()
+                    / total
+            })
+            .collect()
+    };
+    let instrument = Instrument {
+        time_edges_us: setup.edges.clone(),
+        flight_path_m: setup.flight_path_m,
+        t0_us: setup.t0_us,
+        resolution: ResolutionFunction::IkedaCarpenter(Arc::clone(&setup.pulse)),
+    };
+    let per_ev = |e: f64| {
+        let u = CLOCK / e.sqrt();
+        CHARGE_RATIO * beam(1.0e6)(u) * u / (2.0 * e)
+    };
+    let sample = instrument
+        .expected_counts(
+            &per_ev,
+            &mixture,
+            setup.energy_range_ev,
+            setup.simulator_step_us,
+        )
+        .counts;
+    let open = run(&setup, 1.0, &beam(1.0e6), &[], TEMPERATURE_K);
+    let counts = (rounded(&open), rounded(&sample));
+    let fit_with = |thickness_variance| {
+        let mut m = fitted_from(
+            measurement(&setup, counts.clone(), &[(isotope.clone(), density)]),
+            330.0,
+        );
+        m.material_mut().thickness_variance = thickness_variance;
+        fit_counts(&m, &calibration(&setup)).expect("fit")
+    };
+    let fit = fit_with(Value::Fitted(0.5 * variance));
+    assert!(fit.converged);
+    let region = &fit.regions[0];
+    let estimates = [
+        region.densities[0],
+        fit.temperature(),
+        region.thickness_variance.expect("v"),
+    ];
+    let truths = [density, TEMPERATURE_K, variance];
+    let pulls: Vec<f64> = (0..3)
+        .map(|i| (estimates[i] - truths[i]) / error_bar(&fit, i))
+        .collect();
+    assert!(pulls.iter().all(|p| p.abs() <= BOUND.sqrt()), "{pulls:?}");
+
+    let uniform = fit_with(Value::Known(0.0));
+    let misses = [
+        (uniform.regions[0].densities[0] - density) / error_bar(&uniform, 0),
+        (uniform.temperature() - TEMPERATURE_K) / error_bar(&uniform, 1),
+    ];
+    assert!(misses.iter().any(|m| m.abs() > 5.0), "{misses:?}");
+}
+
+#[test]
+fn capture_gammas_are_recovered_with_the_density_and_temperature() {
+    let setup = standard();
+    let isotope = hafnium_like(20.0);
+    let (density, efficiency) = (SATURATED, 0.05);
+    let with_gammas = |energies: &[f64]| -> Vec<f64> {
+        let total = &cross_sections(energies, std::slice::from_ref(&isotope), TEMPERATURE_K)[0];
+        let capture = broaden_channel(energies, &isotope, TEMPERATURE_K, Channel::Capture)
+            .expect("capture cross section");
+        total
+            .iter()
+            .zip(&capture)
+            .map(|(t, c)| {
+                let transmission = (-density * t).exp();
+                transmission + efficiency * c / t * (1.0 - transmission)
+            })
+            .collect()
+    };
+    let instrument = Instrument {
+        time_edges_us: setup.edges.clone(),
+        flight_path_m: setup.flight_path_m,
+        t0_us: setup.t0_us,
+        resolution: ResolutionFunction::IkedaCarpenter(Arc::clone(&setup.pulse)),
+    };
+    let per_ev = |e: f64| {
+        let u = CLOCK / e.sqrt();
+        CHARGE_RATIO * beam(1.0e6)(u) * u / (2.0 * e)
+    };
+    let sample = instrument
+        .expected_counts(
+            &per_ev,
+            &with_gammas,
+            setup.energy_range_ev,
+            setup.simulator_step_us,
+        )
+        .counts;
+    let open = run(&setup, 1.0, &beam(1.0e6), &[], TEMPERATURE_K);
+    let counts = (rounded(&open), rounded(&sample));
+    let fit_with = |capture_gammas| {
+        let mut m = fitted_from(
+            measurement(&setup, counts.clone(), &[(isotope.clone(), density)]),
+            330.0,
+        );
+        m.regions[0].capture_gammas = capture_gammas;
+        fit_counts(&m, &calibration(&setup)).expect("fit")
+    };
+    let fit = fit_with(Value::Fitted(0.0));
+    assert!(fit.converged);
+    let region = &fit.regions[0];
+    let estimates = [
+        region.densities[0],
+        fit.temperature(),
+        region.capture_gammas,
+    ];
+    let truths = [density, TEMPERATURE_K, efficiency];
+    let at = [0, 1, 2];
+    let pulls: Vec<f64> = (0..3)
+        .map(|i| (estimates[i] - truths[i]) / error_bar(&fit, at[i]))
+        .collect();
+    assert!(pulls.iter().all(|p| p.abs() <= BOUND.sqrt()), "{pulls:?}");
+
+    let without = fit_with(Value::Known(0.0));
+    let (t, sd) = (without.temperature(), error_bar(&without, 1));
+    let recovered = without.converged && (t - TEMPERATURE_K).abs() <= 5.0 * sd;
+    assert!(!recovered, "{t} ± {sd}");
+}
+
+#[test]
+fn in_scatter_is_recovered_with_the_density_and_temperature() {
+    let setup = standard();
+    let isotope = hafnium_like(20.0);
+    let (density, acceptance) = (SATURATED, 0.3);
+    let awr = isotope.awr;
+    let with_scatter = |energies: &[f64]| -> Vec<f64> {
+        let total = &cross_sections(energies, std::slice::from_ref(&isotope), TEMPERATURE_K)[0];
+        let elastic = broaden_channel(energies, &isotope, TEMPERATURE_K, Channel::Elastic)
+            .expect("elastic cross section");
+        let highest = energies.iter().fold(0.0_f64, |m, &e| m.max(e));
+        let lowest =
+            energies.iter().fold(f64::INFINITY, |m, &e| m.min(e)) * (awr - 1.0) / (awr + 1.0);
+        let step = 1e-3;
+        let fine: Vec<f64> = (0..=((highest - lowest) / step).ceil() as usize)
+            .map(|i| lowest + step * i as f64)
+            .collect();
+        let fine_total =
+            broaden_channel(&fine, &isotope, TEMPERATURE_K, Channel::Total).expect("total");
+        let depth_at = |e: f64| {
+            let x = (e - lowest) / step;
+            let i = (x.floor() as usize).min(fine.len() - 2);
+            let t = x - i as f64;
+            density * ((1.0 - t) * fine_total[i] + t * fine_total[i + 1])
+        };
+        let intervals = 2000;
+        let h = (1.0 + 1.0 / awr) / f64::from(intervals);
+        energies
+            .iter()
+            .zip(total)
+            .zip(&elastic)
+            .map(|((&e, &sigma), &scattering)| {
+                let a = density * sigma;
+                let escape = |c: f64| {
+                    let root = (awr * awr + 2.0 * awr * c + 1.0).sqrt();
+                    let mu = (1.0 + awr * c) / root;
+                    if mu <= 0.0 {
+                        return 0.0;
+                    }
+                    let b = depth_at(e * root * root / (awr + 1.0).powi(2)) / mu;
+                    if (a - b).abs() < 1e-9 {
+                        (-0.5 * (a + b)).exp()
+                    } else {
+                        ((-b).exp() - (-a).exp()) / (a - b)
+                    }
+                };
+                let share = 0.5 * h / 3.0
+                    * (0..=intervals)
+                        .map(|i| {
+                            let weight = match i {
+                                0 => 1.0,
+                                i if i == intervals => 1.0,
+                                i if i % 2 == 1 => 4.0,
+                                _ => 2.0,
+                            };
+                            weight * escape(-1.0 / awr + h * f64::from(i))
+                        })
+                        .sum::<f64>();
+                (-a).exp() + acceptance * density * scattering * share
+            })
+            .collect()
+    };
+    let instrument = Instrument {
+        time_edges_us: setup.edges.clone(),
+        flight_path_m: setup.flight_path_m,
+        t0_us: setup.t0_us,
+        resolution: ResolutionFunction::IkedaCarpenter(Arc::clone(&setup.pulse)),
+    };
+    let per_ev = |e: f64| {
+        let u = CLOCK / e.sqrt();
+        CHARGE_RATIO * beam(1.0e6)(u) * u / (2.0 * e)
+    };
+    let sample = instrument
+        .expected_counts(
+            &per_ev,
+            &with_scatter,
+            setup.energy_range_ev,
+            setup.simulator_step_us,
+        )
+        .counts;
+    let open = run(&setup, 1.0, &beam(1.0e6), &[], TEMPERATURE_K);
+    let counts = (rounded(&open), rounded(&sample));
+    let fit_with = |in_scatter| {
+        let mut m = fitted_from(
+            measurement(&setup, counts.clone(), &[(isotope.clone(), density)]),
+            330.0,
+        );
+        m.regions[0].in_scatter = in_scatter;
+        fit_counts(&m, &calibration(&setup)).expect("fit")
+    };
+    let fit = fit_with(Value::Fitted(0.0));
+    assert!(fit.converged);
+    let region = &fit.regions[0];
+    let estimates = [region.densities[0], fit.temperature(), region.in_scatter];
+    let truths = [density, TEMPERATURE_K, acceptance];
+    let pulls: Vec<f64> = (0..3)
+        .map(|i| (estimates[i] - truths[i]) / error_bar(&fit, i))
+        .collect();
+    assert!(pulls.iter().all(|p| p.abs() <= BOUND.sqrt()), "{pulls:?}");
+
+    let without = fit_with(Value::Known(0.0));
+    let (t, sd) = (without.temperature(), error_bar(&without, 1));
+    let recovered = without.converged && (t - TEMPERATURE_K).abs() <= 5.0 * sd;
+    assert!(!recovered, "{t} ± {sd}");
+}
+
 /// The open-beam run's bins, then the sample run's.
 type Runs = [Vec<f64>; 2];
 
@@ -1120,6 +1377,82 @@ fn scattered(
             .collect()
     });
     (recorded, detector_mean)
+}
+
+#[test]
+fn a_filter_in_the_beam_is_recovered_with_the_density_and_temperature() {
+    let setup = standard();
+    let (isotope, cadmium) = (
+        hafnium_like(20.0),
+        synthetic_isotope(48, 113, 24.0, 0.01, 0.06),
+    );
+    let (density, filter_density) = (5.0e-3, 1.0e-4);
+    let filtered = |sample: &[(ResonanceData, f64)]| {
+        let isotopes = [&[(cadmium.clone(), filter_density)][..], sample].concat();
+        move |energies: &[f64]| -> Vec<f64> {
+            let data: Vec<ResonanceData> = isotopes.iter().map(|(d, _)| d.clone()).collect();
+            let sigma = cross_sections(energies, &data, TEMPERATURE_K);
+            (0..energies.len())
+                .map(|j| {
+                    let depth: f64 = isotopes
+                        .iter()
+                        .zip(&sigma)
+                        .map(|((_, n), s)| n * s[j])
+                        .sum();
+                    (-depth).exp()
+                })
+                .collect()
+        }
+    };
+    let open = run_through(&setup, 1.0, &beam(1.0e3), &filtered(&[]));
+    let sample = run_through(
+        &setup,
+        CHARGE_RATIO,
+        &beam(1.0e3),
+        &filtered(&[(isotope.clone(), density)]),
+    );
+    let fit_with = |filter: Option<Filter>| {
+        let mut m = fitted_from(
+            measurement(
+                &setup,
+                (rounded(&open), rounded(&sample)),
+                &[(isotope.clone(), density)],
+            ),
+            330.0,
+        );
+        m.filter = filter;
+        fit_counts(&m, &calibration(&setup)).expect("fit")
+    };
+    let filter = |areal_density| Filter {
+        isotopes: vec![(cadmium.clone(), 1.0)],
+        areal_density,
+        temperature_k: TEMPERATURE_K,
+    };
+    let fit = fit_with(Some(filter(Value::Fitted(5.0e-5))));
+    assert!(fit.converged, "{:?}", fit.unconverged);
+    let estimates = [
+        fit.regions[0].densities[0],
+        fit.temperature(),
+        fit.filter_density,
+    ];
+    let truths = [density, TEMPERATURE_K, filter_density];
+    let pulls: Vec<f64> = (0..3)
+        .map(|i| (estimates[i] - truths[i]) / error_bar(&fit, i))
+        .collect();
+    assert!(pulls.iter().all(|p| p.abs() <= BOUND.sqrt()), "{pulls:?}");
+
+    let none = fit_with(Some(filter(Value::Known(0.0))));
+    let without = fit_with(None);
+    assert_eq!(
+        (none.temperature(), none.deviance),
+        (without.temperature(), without.deviance)
+    );
+    assert!(
+        without.deviance > fit.deviance + 10.0,
+        "{} {}",
+        without.deviance,
+        fit.deviance
+    );
 }
 
 #[test]

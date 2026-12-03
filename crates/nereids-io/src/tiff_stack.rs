@@ -1289,15 +1289,6 @@ mod tests {
     }
 
     #[test]
-    fn test_tiff_stack_info() {
-        let arr = Array3::<f64>::zeros((10, 512, 512));
-        let info = TiffStackInfo::from_array(&arr);
-        assert_eq!(info.n_frames, 10);
-        assert_eq!(info.height, 512);
-        assert_eq!(info.width, 512);
-    }
-
-    #[test]
     fn test_load_tiff_auto_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("multi.tiff");

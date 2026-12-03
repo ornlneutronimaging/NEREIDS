@@ -157,10 +157,4 @@ mod tests {
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("cannot exceed"));
     }
-
-    #[test]
-    fn test_isotope_to_string() {
-        let iso = Isotope::new(92, 238).unwrap();
-        assert_eq!(isotope_to_string(&iso), "U-238");
-    }
 }

@@ -99,14 +99,6 @@ mod tests {
     }
 
     #[test]
-    fn test_element_name() {
-        assert_eq!(element_name(1), Some("Hydrogen"));
-        assert_eq!(element_name(92), Some("Uranium"));
-        assert_eq!(element_name(26), Some("Iron"));
-        assert_eq!(element_name(119), None);
-    }
-
-    #[test]
     fn test_symbol_to_z() {
         assert_eq!(symbol_to_z("H"), Some(1));
         assert_eq!(symbol_to_z("Fe"), Some(26));

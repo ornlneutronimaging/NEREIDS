@@ -3293,6 +3293,50 @@ mod tests {
         assert!(taken > 0);
     }
 
+    /// The row products of [`finite_scores`], checked bit for bit against one product at a time.
+    fn pinned_products(
+        scaled: &Mat<f64>,
+        v: &Mat<f64>,
+        singular: &[f64],
+        left: &Mat<f64>,
+    ) -> Vec<Vec<(usize, f64)>> {
+        let (kept, scores) = finite_scores(scaled, v, singular, left);
+        let (expected_kept, expected_scores) =
+            scores_one_product_at_a_time(scaled, v, singular, left);
+        assert_eq!(matrix_bits(&kept), matrix_bits(&expected_kept));
+        assert_eq!(score_bits(&scores), score_bits(&expected_scores));
+        scores
+    }
+
+    #[test]
+    fn the_score_check_skips_a_direction_whose_singular_value_is_zero() {
+        // With unit right vectors and no left vectors, every product is taken.
+        let entries = [[1e-3, 0.5], [0.25, -0.5], [0.5, 0.25]];
+        let scaled = Mat::from_fn(3, 2, |row, col| entries[row][col]);
+        let v = Mat::from_fn(2, 2, |i, j| if i == j { 1.0 } else { 0.0 });
+        let left = Mat::<f64>::zeros(3, 2);
+        for singular in [[0.0, 1.0], [-0.0, 1.0], [1.0, 1.0]] {
+            let scores = pinned_products(&scaled, &v, &singular, &left);
+            assert_eq!(scores[0].is_empty(), singular[0] == 0.0);
+            assert_eq!(scores[1].len(), 3);
+        }
+    }
+
+    #[test]
+    fn the_score_check_keeps_the_nan_of_a_zero_entry_times_a_weight_that_is_not_finite() {
+        let entries = [[0.0, 0.5], [0.25, 0.0], [0.0, 0.0]];
+        let scaled = Mat::from_fn(3, 2, |row, col| entries[row][col]);
+        let left = Mat::<f64>::zeros(3, 2);
+        for odd in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            let weights = [[odd, 0.0], [1.0, 1.0]];
+            let v = Mat::from_fn(2, 2, |col, direction| weights[col][direction]);
+            let scores = pinned_products(&scaled, &v, &[1.0, 1.0], &left);
+            // 0·∞ is NaN and 0.25·∞ has an infinite bound: neither sum is taken.
+            assert!(scores[0].is_empty());
+            assert_eq!(score_bits(&scores[1..]), vec![vec![(0, 0.5_f64.to_bits())]]);
+        }
+    }
+
     #[test]
     #[ignore = "tens of seconds of one core at 2400 by 515"]
     fn the_score_check_costs_a_quarter_of_one_product_at_a_time() {
