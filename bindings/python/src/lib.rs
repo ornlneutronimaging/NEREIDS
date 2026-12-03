@@ -4411,8 +4411,8 @@ impl PyCalibration {
     }
 }
 
-/// The beam per microsecond: ln(beam) is a uniform cubic B-spline in ln u
-/// over the knot span.
+/// A Beam is the beam per microsecond, whose ln is a uniform cubic B-spline in
+/// ln u over the knot span.
 ///
 /// u is the time, in microseconds on the time edges' clock, at which a
 /// neutron arrives without the pulse's delay.
@@ -4424,7 +4424,7 @@ struct PyBeam {
 
 #[pymethods]
 impl PyBeam {
-    /// A beam from its knot span, coefficients and held curvature.
+    /// Build a beam from its knot span, coefficients and held curvature.
     ///
     /// knot_span_us is (low, high) in u with 0 < low < high; coefficients are
     /// four or more finite coefficients of ln(beam); held_curvature is finite,
@@ -4441,8 +4441,8 @@ impl PyBeam {
             .map_err(counts_error)
     }
 
-    /// The curvature of ln(beam) in ln u held before the first knot, or None
-    /// when the spline continues with its mean curvature.
+    /// Return the curvature of ln(beam) in ln u held before the first knot, or
+    /// None when the spline continues with its mean curvature.
     #[getter]
     fn held_curvature(&self) -> Option<f64> {
         self.inner.held_curvature()
@@ -4460,13 +4460,13 @@ impl PyBeam {
         PyArray1::from_vec(py, self.inner.coefficients().to_vec())
     }
 
-    /// The times u, in microseconds, the knots span.
+    /// Return the times u, in microseconds, the knots span.
     #[getter]
     fn knot_span_us(&self) -> (f64, f64) {
         self.inner.knot_span_us()
     }
 
-    /// The beam per microsecond at time u_us, positive.
+    /// Return the beam per microsecond at a positive time u_us.
     fn per_us(&self, u_us: f64) -> PyResult<f64> {
         if !(u_us.is_finite() && u_us > 0.0) {
             return Err(pyo3::exceptions::PyValueError::new_err(format!(

@@ -323,8 +323,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and the fit ended with "no step of the fitter lowers the objective". An
   open-beam fit refused the richer beam such a line needs.
 - An open-beam fit admits a beam only while each of its spline intervals spans
-  two bins or more. The intervals are uniform in the logarithm of flight time,
-  so the shortest could span 1.3 bins while the coefficients numbered under
+  two bins or more. The intervals are uniform in the logarithm of the time on
+  the edges' clock a neutron arrives at without the pulse's delay, so the shortest could span 1.3 bins while the coefficients numbered under
   half the bins overall. Where the pulse is wider than such intervals the
   counts leave combinations of the coefficients nearly undetermined, and a
   counts fit ended with "the fitter reached its step limit".

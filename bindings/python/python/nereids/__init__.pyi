@@ -1475,7 +1475,7 @@ class Calibration:
     def pulse(self) -> Pulse: ...
 
 class Beam:
-    """The beam per microsecond.
+    """A Beam is the beam per microsecond.
 
     ln(beam) is a uniform cubic B-spline in ln u over the knot span, u the time
     in microseconds on the time edges' clock at which a neutron arrives without

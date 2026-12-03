@@ -97,7 +97,7 @@ impl BeamSpline {
         }
     }
 
-    /// The spline with `coefficients` of `ln φ` over `knot_span_us`.
+    /// Build the spline with `coefficients` of `ln φ` over `knot_span_us`.
     ///
     /// A fitted beam's [`Self::knot_span_us`], [`Self::coefficients`] and
     /// [`Self::held_curvature`] give a beam equal to it at every time.
