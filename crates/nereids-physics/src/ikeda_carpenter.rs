@@ -2019,7 +2019,7 @@ mod tests {
                     let density = if h == 0.0 {
                         pulse.density(s)
                     } else {
-                        triangle_fold(&pulse, h, s, |tau| [pulse.density(tau)])[0]
+                        triangle_fold(pulse, h, s, |tau| [pulse.density(tau)])[0]
                     };
                     total += half * weight * density;
                 }
