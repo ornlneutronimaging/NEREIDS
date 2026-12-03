@@ -441,13 +441,11 @@ pub struct CountsMap<'a> {
     /// likelihood weights, summed over the patches with a fit and the empty pixels,
     /// outside the sample runs' [`RegionFit::excluded_bins`].
     pub deviance: f64,
-    /// Whether the Newton decrement of the shared quantities fell below
-    /// [`NEWTON_DECREMENT_TOL`] at an answer whose window bins are those the
-    /// patches left out.
+    /// Whether the shared Newton decrement fell below [`NEWTON_DECREMENT_TOL`] with settled
+    /// window bins and summed spread.
     pub converged: bool,
-    /// Why the map did not converge: the empty pixels' failure, the step
-    /// limit, a step none of whose halvings lowered the objective, or the
-    /// patches' summed grid-change spread above [`BOUND`].  `None` when it converged.
+    /// Why the map did not converge, among them a summed grid-change spread above
+    /// [`BOUND`]; `None` when it did.
     pub unconverged: Option<String>,
     /// Newton steps tried on the shared quantities, taken or not, and refits for new window bins.
     pub steps: usize,
@@ -2023,13 +2021,14 @@ fn moves_along(sensitivity: impl Fn(usize) -> f64, null: &[Vec<f64>]) -> bool {
     })
 }
 
-/// Why the patches' grids have not settled: their summed grid-change spread above `bound`.
+/// Why the patches' grids have not settled: their summed grid-change spread above `bound`
+/// or not finite.
 ///
-/// The spread bounds every fitted quantity's grid bias, in its sd, by its square root, and
-/// it adds over bins, so the sum holds the patches' own and shared quantities alike.
+/// The square root of the summed spread bounds, in sd, how far the last halving moved any
+/// fitted quantity, each patch's own or shared, to first order.
 fn summed_unsettled(spreads: impl IntoIterator<Item = f64>, bound: f64) -> Option<String> {
     let total: f64 = spreads.into_iter().sum();
-    (total > bound).then(|| {
+    (total.is_nan() || total > bound).then(|| {
         format!(
             "the patches' summed grid-change spread is {total:.2e} against a bound of {bound:.2e}"
         )
@@ -2142,6 +2141,7 @@ mod tests {
             over,
             "the patches' summed grid-change spread is 1.03e-2 against a bound of 1.00e-2"
         );
+        assert!(summed_unsettled([f64::NAN, 1e-6], BOUND).is_some());
     }
 
     #[test]

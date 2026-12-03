@@ -441,9 +441,8 @@ def _zero_gap(
     Returns
     -------
     tuple
-        Each trial (L in m, gap in K, sd in K), the index kept or None, why none is,
-        and the line that kept it, else the line through the read trials within
-        `GAP_LINE_HALF_WIDTH_M` of it (None when nothing is kept).
+        Trials (L in m, gap and sd in K), the kept index or None, why none is, and the
+        line that kept it, else the line within `GAP_LINE_HALF_WIDTH_M` of it.
     """
     trials: list[tuple[float, float, float]] = []
     failures: list[str] = []
@@ -595,12 +594,12 @@ def _zero_gap(
                 if tried(length) or blocked(length):
                     length = None
             else:
-                # The line's slope while its root lies in the bracket, else the bracket's secant.
-                inside = line is not None and llo <= line["root_m"] <= lhi
+                # A straight line's slope while its root lies in the bracket, else the bracket's secant.
+                inside = line is not None and llo <= line["root_m"] <= lhi and not _curved(line)
                 other = pair[1] if b == pair[0] else pair[0]
-                # Anderson and Björck (1973): each read that leaves the far end in place scales its gap
-                # by 1 - g_new / g_old, or by 1/2 when that is not positive.
-                since = [trials[i][1] for i in read() if i > other]
+                # Anderson and Björck (1973): each anchor-side read that leaves the far end in place
+                # scales its gap by 1 - g_new / g_old, or by 1/2 when that is not positive.
+                since = [trials[i][1] for i in read() if i > other and trials[i][1] * trials[other][1] < 0]
                 far_gap = trials[other][1]
                 for before, after in zip(since, since[1:]):
                     far_gap *= 1 - after / before if after / before < 1 else 0.5

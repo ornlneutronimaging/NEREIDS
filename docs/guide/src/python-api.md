@@ -658,13 +658,15 @@ reading.temperature_k, reading.sigma_k
     when both lie ahead, else to the Newton point, clamped to 0.16 % of the
     start. The Newton point uses the line through trials within 15 mm, else
     the secant to the nearest read trial.
-  - Inside a bracket every step stays in it and within 15 mm of the anchor: a
-    Newton step on the line's slope when its root lies inside the bracket,
-    else a secant to the bracket's far end. Each read since that end was read,
-    after the first, scales its gap by 1 − g_new/g_old, or by ½ when that is
-    not positive (Anderson and Björck, 1973), so a convex gap does not hold
-    one end for every read. A secant point within the gap's tolerance width of
-    a read trial gives way to the middle of the widest interval between trials.
+  - Inside a bracket every step stays in it and within 15 mm of the anchor. It
+    takes the anchor's line's slope when that line is straight (F at most the
+    0.90 quantile) and its root lies inside the bracket, else a secant to the
+    bracket's far end.
+  - That secant scales the far end's gap for each anchor-side read since the far
+    end was read, after the first, by 1 − g_new/g_old, or by ½ when that is not
+    positive (Anderson and Björck, 1973).
+  - A secant point within the gap's tolerance width of a read trial gives way to
+    the middle of the widest interval between trials.
   - A trial whose calibration or reading fails is kept with a NaN gap and
     stepped past. Before a bracket the next step is halved toward the best
     trial, or mirrored past it. Inside a bracket, one failure gives a secant
@@ -687,10 +689,9 @@ reading.temperature_k, reading.sigma_k
     (`GAP_SLOPE_CURVATURE_F`). With none, the secant to the nearest other read
     trial is used and the last two terms are 0.
   - Known limits: on a gap that curves sharply between the kept trial and its
-    neighbours, all on one side, the slope is up to a quarter steeper than the
-    gap's there. A curvature that leaves no parabola signal in the line's
-    trials, or a chance F beyond the 0.999 quantile, can give a slope that
-    misstates the gap's local one.
+    neighbours, all on one side, the slope can be steeper than the gap's there,
+    twice as steep in one test case. Curvature that leaves no parabola signal,
+    or a chance F beyond the 0.999 quantile, can misstate the slope either way.
   - `gap_line` is the line that kept the trial on the gap's scatter, else the
     line about the kept trial, or None with no other read trial within 15 mm.
 - `read_temperature` holds the instrument and fits the temperature, the

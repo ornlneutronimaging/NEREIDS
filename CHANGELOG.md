@@ -281,8 +281,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   halving would pass the point cap is reported unconverged on its last grid,
   naming up to the last three spreads and the bound. In `fit_map` a patch aims
   at its share of the bound and keeps its last grid at the cap; the map holds
-  the patches' summed spread within the bound, which bounds every fitted
-  quantity's grid bias at 0.1 sd, and is unconverged above it. A map patch that does not converge names its fit's
+  the patches' summed spread within the bound, which holds the last halving's
+  first-order move of every fitted quantity to 0.1 sd, and is unconverged
+  above it. A map patch that does not converge names its fit's
   reason, also when its temperature ended on a bound. The one-interval open
   beam still ends with the point-cap error.
 - The zero-gap search keeps any trial within 0.1 of its own sd, once a second
@@ -292,12 +293,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   within twice their scatter about the line. Near means within the larger of
   the root's sd and the search's resolution; the root must lie that close to
   the bracket. With no trial there it reads at that root first.
-- Steps inside a bracket stay in it and within 15 mm of the anchor, on the
-  bracket's secant when the line's root leaves it; that secant scales the far
-  end's gap by the Anderson–Björck rule, so a convex gap closes within the
-  trial limit. Before a bracket a step goes to the farther of the Newton point
-  and the slope line's root when both lie ahead, also from a trial with no
-  other within 15 mm, clamped to 0.16 % of the start.
+- Steps inside a bracket stay in it and within 15 mm of the anchor: on the
+  anchor's line when it is straight and its root lies in the bracket, else on
+  the bracket's secant, whose far end's gap the Anderson–Björck rule scales
+  for each anchor-side read that leaves it in place. Before a bracket a step
+  goes to the farther of the Newton point and the slope line's root when both
+  lie ahead, also from a trial with no other within 15 mm, clamped to 0.16 % of
+  the start.
 - The flight path's sd takes the slope, root sd and root of one line: through
   the most trials nearest the kept one, counted by rank, that a parabola does
   not fit beyond the 0.999 quantile of F.

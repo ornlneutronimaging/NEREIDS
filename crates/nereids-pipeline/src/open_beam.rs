@@ -813,8 +813,7 @@ pub(crate) struct GridFit {
 pub(crate) enum AtCap {
     /// The fit ends unconverged on its last grid.
     Unconverged,
-    /// The fit keeps its last grid, converged there, for a caller that bounds the summed
-    /// spread of several fits.
+    /// The fit keeps its last grid, converged there, for a caller that sums the fits' spreads.
     Kept,
 }
 

@@ -516,7 +516,8 @@ class TestZeroGap:
         return lambda length: 820.0 * (length - root) + math.copysign(0.45, length - root) + scatter * self._jitter(length)
 
     def test_a_noisy_gap_is_read_again_where_its_line_reaches_zero(self):
-        calls, trials, chosen, reason = self._search(self._stepped(25.000148, 0.5))
+        errors = iter([-0.36, -0.48, 0.5, -0.32, -0.38, 0.15, -0.15, 0.39])
+        calls, trials, chosen, reason = self._search(lambda length: 800.0 * (length - 25.0275) + next(errors, 0.0))
         length = self._found(trials, chosen, reason)
         assert abs(trials[chosen][1]) > thermometry.GAP_TOLERANCE * self.SD
         before = trials[:chosen]
@@ -638,6 +639,25 @@ class TestZeroGap:
         )
         self._found(trials, chosen, reason)
         assert abs(trials[chosen][1]) <= thermometry.GAP_TOLERANCE * self.SD
+
+    def test_a_read_beyond_the_far_end_does_not_scale_the_far_end_s_gap(self):
+        errors = iter([0.33, 0.06, 0.38, -0.33, 0.45, 0.54, 0.15, -0.41, -0.29, 0.37])
+        calls, trials, chosen, reason = self._search(
+            lambda length: 800.0 * (length - 24.9643) + next(errors, 0.0), start=25.0
+        )
+        self._found(trials, chosen, reason)
+
+    @pytest.mark.parametrize(
+        "gap",
+        [
+            lambda length: 8.2 * math.expm1((length - 25.067) / 0.010),
+            lambda length: 800.0 * (length - 25.0978) + 0.6 * math.sin(1200.0 * (length - 25.0) + 2.0),
+        ],
+    )
+    def test_a_curved_gap_inside_a_bracket_is_closed_on_the_bracket_s_secant(self, gap):
+        # A line through trials up to 15 mm away misplaces the root of a curved gap.
+        calls, trials, chosen, reason = self._search(gap, start=25.0)
+        self._found(trials, chosen, reason)
 
     def test_a_step_before_a_bracket_from_a_trial_with_no_near_neighbour_reaches_the_slope_line_s_root(self):
         errors = iter([0.3, -0.4, 0.3])
