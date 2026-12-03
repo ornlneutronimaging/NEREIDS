@@ -920,6 +920,12 @@ fn a_map_recovers_each_patch_and_its_covariance_between_patches_is_the_shared_qu
     shared.flight_path_m = Value::Fitted(FLIGHT_PATH_M);
     let result = fit_map(&map, &shared).expect("map");
     assert!(result.converged);
+    assert!(
+        result.grid_spread.is_finite() && result.grid_spread <= result.grid_bound,
+        "{} against {}",
+        result.grid_spread,
+        result.grid_bound
+    );
     let kinds = [
         Patch::Sample,
         Patch::Sample,

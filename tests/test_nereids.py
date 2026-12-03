@@ -1504,6 +1504,7 @@ class TestCountsApi:
             self._calibration(),
         )
         assert result.converged
+        assert math.isfinite(result.grid_spread) and result.grid_spread <= result.grid_bound
         assert len(result.quantities) == 1
         for j in range(2):
             covariance = np.asarray(result.covariance((0, j)))

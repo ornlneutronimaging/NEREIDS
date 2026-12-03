@@ -5229,6 +5229,8 @@ struct PyCountsMap {
     converged: bool,
     unconverged: Option<String>,
     steps: usize,
+    grid_spread: f64,
+    grid_bound: f64,
 }
 
 impl PyCountsMap {
@@ -5268,6 +5270,8 @@ impl PyCountsMap {
             converged: map.converged,
             unconverged: map.unconverged.clone(),
             steps: map.steps,
+            grid_spread: map.grid_spread,
+            grid_bound: map.grid_bound,
         }
     }
 }
@@ -5475,6 +5479,18 @@ impl PyCountsMap {
     #[getter]
     fn steps(&self) -> usize {
         self.steps
+    }
+
+    /// The fitted patches' summed grid-change spread at their last fits.
+    #[getter]
+    fn grid_spread(&self) -> f64 {
+        self.grid_spread
+    }
+
+    /// The summed grid-change spread a converged map holds `grid_spread` within.
+    #[getter]
+    fn grid_bound(&self) -> f64 {
+        self.grid_bound
     }
 
     /// A patch's fitted quantities, the rows and columns of its covariance.

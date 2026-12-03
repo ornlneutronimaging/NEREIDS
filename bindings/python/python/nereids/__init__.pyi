@@ -1761,6 +1761,12 @@ class CountsMap:
     @property
     def steps(self) -> int: ...
     @property
+    def grid_spread(self) -> float:
+        """The fitted patches' summed grid-change spread at their last fits."""
+    @property
+    def grid_bound(self) -> float:
+        """The summed grid-change spread a converged map holds `grid_spread` within."""
+    @property
     def quantities(self) -> list[str]:
         """A patch's fitted quantities, the rows and columns of its covariance."""
         ...

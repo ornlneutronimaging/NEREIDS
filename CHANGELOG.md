@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `CountsMap.grid_spread` and `grid_bound` report the fitted patches' summed
+  grid-change spread at their last fits and the bound a converged map holds it within.
 - `nereids.thermometry.calibrate` holds the flight path by default where the
   reference foil, read as a sample, reads its own temperature, and refits t0
   and the pulse there (`flight_path_rule="zero_gap"`). A reading fits neutron

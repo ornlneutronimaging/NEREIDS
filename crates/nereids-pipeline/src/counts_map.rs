@@ -447,6 +447,10 @@ pub struct CountsMap<'a> {
     pub unconverged: Option<String>,
     /// Newton steps tried on the shared quantities, taken or not, and refits for new window bins.
     pub steps: usize,
+    /// The fitted patches' summed grid-change spread at their last fits; 0 with none fitted.
+    pub grid_spread: f64,
+    /// The summed spread a converged map holds [`Self::grid_spread`] within: [`BOUND`].
+    pub grid_bound: f64,
 }
 
 impl CountsMap<'_> {
@@ -1937,6 +1941,8 @@ fn fit_map_from<'a>(
         converged,
         unconverged,
         steps,
+        grid_spread: inner.iter().flatten().map(|i| i.spread).sum(),
+        grid_bound: BOUND,
     };
     Ok((result, values))
 }
