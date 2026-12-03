@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use nereids_endf::resonance::test_support::synthetic_isotope_multi;
 use nereids_endf::retrieval::EndfLibrary;
+use nereids_fitting::poisson::half_deviance;
 use nereids_physics::flight_time_grid::FlightTimeGrid;
 
 use crate::counts_fit::{
@@ -186,8 +187,9 @@ impl Seed {
 
 /// Checks `region_terms` against central differences of the refitted objective.
 ///
-/// The counts are the model's own at the truth on the grid every fit holds, so the
-/// objective's curvature there is the Gauss–Newton information; slopes are checked off it.
+/// The counts are the model's own at the truth on the grid every fit holds, rounded to whole
+/// counts near 1e6 per bin, so the objective's curvature there is the Gauss–Newton information
+/// up to the rounding residual; slopes are checked off the truth.
 fn check(slope: f64, resonances: &[(f64, f64, f64)]) {
     let edges: Vec<f64> = (0..=240).map(|i| 350.0 + 0.5 * f64::from(i)).collect();
     let bins = edges.len() - 1;
@@ -207,9 +209,9 @@ fn check(slope: f64, resonances: &[(f64, f64, f64)]) {
     let rough_open: Vec<f64> = edges
         .windows(2)
         .zip(&live)
-        .map(|(e, l)| 1.0e4 * (0.5 * (e[0] + e[1]) / 410.0).powf(-slope) * l)
+        .map(|(e, l)| (1.0e6 * (0.5 * (e[0] + e[1]) / 410.0).powf(-slope) * l).round())
         .collect();
-    let rough_sample: Vec<f64> = rough_open.iter().map(|c| 0.8 * c).collect();
+    let rough_sample: Vec<f64> = rough_open.iter().map(|c| (0.8 * c).round()).collect();
     let rough = measurement(
         &edges,
         &live,
@@ -255,7 +257,15 @@ fn check(slope: f64, resonances: &[(f64, f64, f64)]) {
     if slope == 0.0 && low.abs().max(high.abs()) > 0.2 {
         setup.push(format!("the flat case's beam bends: {low} to {high}"));
     }
-    let [open, sample] = made.regions[0].predicted.clone();
+    let [exact_open, exact_sample] = made.regions[0].predicted.clone();
+    let open: Vec<f64> = exact_open.iter().map(|c| c.round()).collect();
+    let sample: Vec<f64> = exact_sample.iter().map(|c| c.round()).collect();
+    // The truth fit can do no worse than the generating parameters, whose only misfit is rounding.
+    let rounding: f64 = [(&open, &exact_open), (&sample, &exact_sample)]
+        .iter()
+        .flat_map(|(y, mu)| y.iter().zip(mu.iter()))
+        .map(|(&y, &mu)| half_deviance(y, mu))
+        .sum();
     let at = |s: &[f64; 5], seed: &Seed| {
         measurement(
             &edges,
@@ -319,10 +329,13 @@ fn check(slope: f64, resonances: &[(f64, f64, f64)]) {
         })
         .fold((0, 0, 0.0_f64), |best, x| if x.2.abs() > best.2.abs() { x } else { best });
     eprintln!(
-        "slope {slope}: objective at the truth {at_truth:.3e}, largest residual {residual:+.3e} \
+        "slope {slope}: objective at the truth {at_truth:.3e} against rounding {rounding:.3e}, largest residual {residual:+.3e} \
          (run {run}, bin {bin}), {failures:?}"
     );
-    assert!(at_truth <= 1e-6, "the counts are not the model's own on the held grid: {at_truth}");
+    assert!(
+        at_truth <= rounding * (1.0 + 1e-6) + 1e-9,
+        "the counts are not the model's own on the held grid: {at_truth} against {rounding}"
+    );
     let truth_terms = truth_answer.region_terms(0, &ROLES).expect("terms");
     let truth_seed = Seed::of(&truth_fit, start.log_level);
 
