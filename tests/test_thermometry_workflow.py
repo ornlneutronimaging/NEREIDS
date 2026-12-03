@@ -442,6 +442,10 @@ class TestCalibration:
         assert result.on_bound == ("r",)
 
 
+class SearchNotClosed(Exception):
+    """The zero-gap search ended without a trial within its tolerance."""
+
+
 class TestZeroGap:
     """The flight path at which the reference foil, read with T free, reads its own temperature."""
 
@@ -493,6 +497,12 @@ class TestZeroGap:
             resolution = thermometry.LENGTH_RESOLUTION * self.START
             assert abs(length - line["root_m"]) <= max(resolution, line["root_sd_m"]) * (1 + 1e-9)
         return length
+
+    def _closed(self, trials, chosen, reason):
+        try:
+            return self._found(trials, chosen, reason)
+        except AssertionError as error:
+            raise SearchNotClosed(str(error)) from error
 
     def test_a_gap_linear_in_the_flight_path_is_brought_within_its_tolerance(self):
         root = 25.01016
@@ -723,22 +733,22 @@ class TestZeroGap:
         calls, trials, chosen, reason = self._search(gap, start=25.0)
         self._found(trials, chosen, reason)
 
-    @pytest.mark.xfail(strict=True, reason="the curved-line switch takes the secant on noise that the line would close")
+    @pytest.mark.xfail(strict=True, raises=SearchNotClosed, reason="the curved-line switch takes the secant on noise that the line would close")
     def test_a_gap_with_alternating_noise_is_closed_within_tolerance(self):
         errors = iter([-0.5, 0.5] * 5)
         calls, trials, chosen, reason = self._search(
             lambda length: 800.0 * (length - 25.0045) + next(errors, 0.0), start=25.0
         )
-        self._found(trials, chosen, reason)
+        self._closed(trials, chosen, reason)
 
-    @pytest.mark.xfail(strict=True, reason="the bracket's secant creeps on a smooth gap whose slope changes near its root")
+    @pytest.mark.xfail(strict=True, raises=SearchNotClosed, reason="the bracket's secant creeps on a smooth gap whose slope changes near its root")
     def test_a_smooth_gap_with_a_slope_step_near_its_root_is_closed_within_tolerance(self):
         def gap(length):
             x = length - 24.9147
             return 200.0 * x + 64.0 * (math.atan((x + 0.006) / 0.003) - math.atan(2.0))
 
         calls, trials, chosen, reason = self._search(gap, start=25.0)
-        self._found(trials, chosen, reason)
+        self._closed(trials, chosen, reason)
 
     def test_a_step_before_a_bracket_from_a_trial_with_no_near_neighbour_reaches_the_slope_line_s_root(self):
         errors = iter([0.3, -0.4, 0.3])
@@ -1211,6 +1221,8 @@ class TestZeroGapCalibration:
             thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, temperature_sd_k=-1.0)
         with pytest.raises(ValueError, match="flight_path_rule"):
             thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, flight_path_rule="guessed")
+        with pytest.raises(ValueError, match="fitted rule holds the reference temperature exact"):
+            thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, flight_path_rule="fitted", temperature_sd_k=2.0)
         for energy in (math.nan, 0.0, 250.0):
             for rule in thermometry.FLIGHT_PATH_RULES:
                 with pytest.raises(ValueError, match="reading energy"):
@@ -1239,9 +1251,10 @@ class TestThermocouples:
         assert thermometry._thermocouple_sd("run.nxs.h5") == pytest.approx(np.std([28.6, 29.0, 30.0, 32.0], ddof=1))
         logs[pvs[2]] = ([-5.0], [30.0])
         assert thermometry._thermocouple_sd("run.nxs.h5") == pytest.approx(np.std([28.6, 29.0, 30.0, 32.0], ddof=1))
-        logs[pvs[2]] = ([12.0], [30.0])
-        with pytest.raises(ValueError, match="records nothing during the run"):
-            thermometry._thermocouple_sd("run.nxs.h5")
+        for late in (3.0, 12.0):
+            logs[pvs[2]] = ([late], [30.0])
+            with pytest.raises(ValueError, match=f"TC2User of run.nxs.h5 starts {late:.3g} s after the run"):
+                thermometry._thermocouple_sd("run.nxs.h5")
         del logs[pvs[2]]
         with pytest.raises(ValueError, match="no foil thermocouple log .*TC2User; pass temperature_sd_k"):
             thermometry._thermocouple_sd("run.nxs.h5")

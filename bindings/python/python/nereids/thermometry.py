@@ -584,7 +584,13 @@ def _zero_gap(
         kept = [i for i in at_root if abs(trials[i][1]) <= tolerance]
         if kept:
             return finish(min(kept, key=lambda i: abs(trials[i][0] - root)), line)
-        if not at_root and len(trials) < MAX_TRIALS and not tried(root) and abs(root - center) <= window:
+        if (
+            not at_root
+            and len(trials) < MAX_TRIALS
+            and low <= root <= high
+            and not tried(root)
+            and abs(root - center) <= window
+        ):
             run(root)
             return True
         return False
@@ -832,6 +838,7 @@ def calibrate_pooled(
         The sd of the reference temperature in K. With the reference reading's sd
         over the flattest slope the trials give, the gap line's root sd, and the
         kept trial's distance from that root, it gives the flight path's sd.
+        Must be 0 under ``"fitted"``, which holds the reference temperature exact.
     region : FoilRegion, optional
         The pixels pooled, kept with the result.
 
@@ -844,7 +851,8 @@ def calibrate_pooled(
     Raises
     ------
     ValueError
-        If the rule or the reading energy is invalid, the element has no
+        If the rule or the reading energy is invalid, an sd is given for the
+        reference temperature under the fitted rule, the element has no
         tabulated density or phonon spectrum, a window holds too few bins, or
         the free fit refuses its input.
     """
@@ -852,6 +860,10 @@ def calibrate_pooled(
         raise ValueError(f"flight_path_rule must be one of {FLIGHT_PATH_RULES}, got {flight_path_rule!r}")
     if not (math.isfinite(temperature_sd_k) and temperature_sd_k >= 0):
         raise ValueError(f"the reference temperature's sd must be finite and 0 or more, got {temperature_sd_k}")
+    if flight_path_rule == "fitted" and temperature_sd_k > 0:
+        raise ValueError(
+            f"the fitted rule holds the reference temperature exact; it cannot use an sd of {temperature_sd_k} K"
+        )
     if not (math.isfinite(read_upper_energy_ev) and 0 < read_upper_energy_ev <= upper_energy_ev):
         raise ValueError(
             f"the reading energy must be above 0 and at most the fitted {upper_energy_ev:g} eV, got {read_upper_energy_ev}"
@@ -1249,6 +1261,11 @@ def _thermocouple_sd(log: str) -> float:
             raise ValueError(f"the log {pv} of {log} is empty or corrupt")
         if not (math.isfinite(duration) and duration > 0) or np.any(np.diff(times) < 0):
             raise ValueError(f"the log {pv} of {log} is out of order or its run has no duration")
+        if times[0] > 0:
+            raise ValueError(
+                f"the log {pv} of {log} starts {times[0]:.3g} s after the run, so its mean misses the start; "
+                "pass temperature_sd_k"
+            )
         # Each value holds from its time to the next; only the part inside the run, 0 to its duration, counts.
         spans = np.clip(np.append(times[1:], duration), 0.0, duration) - np.clip(times, 0.0, duration)
         if not np.sum(spans) > 0:
