@@ -4851,6 +4851,7 @@ mod tests {
                     ncols: 1,
                 }),
                 unbounded: None,
+                nuclear_covariance: None,
                 on_bound: vec![false],
                 deviance: 0.0,
                 converged: true,
