@@ -235,26 +235,34 @@ impl TabulatedPulse {
     }
 }
 
-/// The distance between the first and the last crossing of half the largest
-/// weight, the piecewise-linear weights interpolated, or `None` without a
-/// positive one.
+/// The distance between the first and the last point at which the weights
+/// reach half their largest, the piecewise-linear weights interpolated, or
+/// `None` without a positive one.  A kernel that is already above half at its
+/// first or last sample, because the table ends with weight left, has that
+/// sample as its edge.
 fn half_maximum_width(offsets: &[f64], weights: &[f64]) -> Option<f64> {
     let peak = weights.iter().copied().fold(0.0_f64, f64::max);
     if !(peak.is_finite() && peak > 0.0) || offsets.len() < 2 {
         return None;
     }
     let half = 0.5 * peak;
+    let last_index = offsets.len() - 1;
     let crossing = |a: usize, b: usize| {
         offsets[a] + (half - weights[a]) / (weights[b] - weights[a]) * (offsets[b] - offsets[a])
     };
-    let first = (0..offsets.len() - 1)
-        .find(|&i| weights[i] < half && weights[i + 1] >= half)
-        .map(|i| crossing(i, i + 1))
-        .or_else(|| (weights[0] >= half).then_some(offsets[0]))?;
-    let last = (0..offsets.len() - 1)
-        .rev()
-        .find(|&i| weights[i] >= half && weights[i + 1] < half)
-        .map(|i| crossing(i, i + 1))
-        .or_else(|| (weights[offsets.len() - 1] >= half).then_some(offsets[offsets.len() - 1]))?;
+    let first = if weights[0] >= half {
+        offsets[0]
+    } else {
+        let i = (0..last_index).find(|&i| weights[i] < half && weights[i + 1] >= half)?;
+        crossing(i, i + 1)
+    };
+    let last = if weights[last_index] >= half {
+        offsets[last_index]
+    } else {
+        let i = (0..last_index)
+            .rev()
+            .find(|&i| weights[i] >= half && weights[i + 1] < half)?;
+        crossing(i, i + 1)
+    };
     (last > first).then_some(last - first)
 }
