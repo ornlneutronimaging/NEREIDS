@@ -441,11 +441,9 @@ pub struct CountsMap<'a> {
     /// likelihood weights, summed over the patches with a fit and the empty pixels,
     /// outside the sample runs' [`RegionFit::excluded_bins`].
     pub deviance: f64,
-    /// Whether the shared Newton decrement fell below [`NEWTON_DECREMENT_TOL`] with settled
-    /// window bins and summed spread.
+    /// Whether the shared Newton decrement, window bins and summed grid spread all settled.
     pub converged: bool,
-    /// Why the map did not converge, among them a summed grid-change spread above
-    /// [`BOUND`]; `None` when it did.
+    /// Why the map did not converge, among them a summed grid spread above [`BOUND`].
     pub unconverged: Option<String>,
     /// Newton steps tried on the shared quantities, taken or not, and refits for new window bins.
     pub steps: usize,
@@ -2024,8 +2022,8 @@ fn moves_along(sensitivity: impl Fn(usize) -> f64, null: &[Vec<f64>]) -> bool {
 /// Why the patches' grids have not settled: their summed grid-change spread above `bound`
 /// or not finite.
 ///
-/// The square root of the summed spread bounds, in sd, how far the last halving moved any
-/// fitted quantity, each patch's own or shared, to first order.
+/// Each spread is the two last grids' prediction change at the fine grid's fit, in the
+/// count law's metric; the spreads add over bins.
 fn summed_unsettled(spreads: impl IntoIterator<Item = f64>, bound: f64) -> Option<String> {
     let total: f64 = spreads.into_iter().sum();
     (total.is_nan() || total > bound).then(|| {

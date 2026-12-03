@@ -442,7 +442,7 @@ def _zero_gap(
     -------
     tuple
         Trials (L in m, gap and sd in K), the kept index or None, why none is, and the
-        line that kept it, else the line within `GAP_LINE_HALF_WIDTH_M` of it.
+        line that kept it, else the line within `GAP_LINE_HALF_WIDTH_M` of it (None if none kept).
     """
     trials: list[tuple[float, float, float]] = []
     failures: list[str] = []

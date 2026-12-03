@@ -691,7 +691,8 @@ reading.temperature_k, reading.sigma_k
   - Known limits: on a gap that curves sharply between the kept trial and its
     neighbours, all on one side, the slope can be steeper than the gap's there,
     twice as steep in one test case. Curvature that leaves no parabola signal,
-    or a chance F beyond the 0.999 quantile, can misstate the slope either way.
+    or a chance F beyond the 0.999 quantile, can misstate the slope either way;
+    so can opposite reading errors across a short span on a straight gap.
   - `gap_line` is the line that kept the trial on the gap's scatter, else the
     line about the kept trial, or None with no other read trial within 15 mm.
 - `read_temperature` holds the instrument and fits the temperature, the
