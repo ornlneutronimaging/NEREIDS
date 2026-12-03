@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import sys
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -38,6 +39,14 @@ LENGTH_REACH = 4e-3
 LENGTH_RESOLUTION = 1e-7
 # Most trial calibrations of the search.
 MAX_TRIALS = 10
+# Half-width, in m, about the bracket's anchor of the trials whose straight line gives the gap's slope, root and noise.
+GAP_LINE_HALF_WIDTH_M = 0.015
+# A trial is within tolerance when its gap is at most this many times the line's scatter.
+GAP_NOISE_FACTOR = 2.0
+# Fewest trials whose scatter about the line sets the noise tolerance, two more than a parabola's coefficients.
+GAP_NOISE_TRIALS = 5
+# 0.90 quantiles of F(1, n − 3) for n = 4..10 trials: above it a parabola explains the scatter better than a line.
+GAP_CURVATURE_F = (39.86, 8.53, 5.54, 4.54, 4.06, 3.78, 3.59)
 # Start of the fitted flight path in m, the VENUS nominal of NEREIDS.
 FLIGHT_PATH_M = 25.0
 # Starts of the fitted alpha0 and beta0 in 1/(us eV^0.5), of R, and of h squared in us squared.
@@ -136,6 +145,8 @@ class FoilCalibration:
     """The sd of the reference temperature in K, from the spread of its thermocouples."""
     nearby: FoilCalibration | None = None
     """The trial calibration at the flight path nearest the chosen one; None unless zero-gap."""
+    gap_line: dict[str, float] | None = None
+    """The line (`_gap_line`) that kept the chosen trial on the gap's scatter, else the one about it; None for fewer than two trials."""
 
 
 @dataclass(frozen=True)
@@ -315,24 +326,83 @@ def _require_usable(calibration: FoilCalibration) -> None:
     raise ValueError("the calibration does not fix the instrument:" + _unusable(calibration))
 
 
+def _gap_line(
+    trials: list[tuple[float, float, float]], center_m: float, half_width_m: float = GAP_LINE_HALF_WIDTH_M
+) -> dict[str, float] | None:
+    """The straight line of gap against flight path through the read trials within `half_width_m` of `center_m`.
+
+    Returns
+    -------
+    dict or None
+        Slope (K/m), root (m), scatter (K), root sd (m), trial count, and the F of a
+        parabola against the line (0 below four trials); None for under two trials or
+        a flat line.
+    """
+    # The margin keeps a trial a full half width away, up to rounding, inside.
+    reach = half_width_m * (1 + 1e-9)
+    points = [(length, gap) for length, gap, _ in trials if math.isfinite(gap) and abs(length - center_m) <= reach]
+    n = len(points)
+    if n < 2:
+        return None
+    mean_l = sum(length for length, _ in points) / n
+    mean_g = sum(gap for _, gap in points) / n
+    sxx = sum((length - mean_l) ** 2 for length, _ in points)
+    if sxx == 0:
+        return None
+    slope = sum((length - mean_l) * (gap - mean_g) for length, gap in points) / sxx
+    if slope == 0 or not math.isfinite(slope):
+        return None
+    root = mean_l - mean_g / slope
+    left_line = [gap - mean_g - slope * (length - mean_l) for length, gap in points]
+    residuals = sum(r * r for r in left_line)
+    noise = math.sqrt(residuals / (n - 2)) if n > 2 else 0.0
+    # The sd of the abscissa where a fitted line reaches 0 (inverse prediction).
+    root_sd = noise / abs(slope) * math.sqrt(1 / n + (root - mean_l) ** 2 / sxx)
+    curvature = 0.0
+    scale = max(abs(gap) for _, gap in points)
+    # Scatter at rounding level is no evidence of curvature.
+    if n > 3 and residuals > n * (1e3 * sys.float_info.epsilon * scale) ** 2:
+        # The quadratic term adds the part of x² orthogonal to 1 and x.
+        x = [(length - mean_l) / GAP_LINE_HALF_WIDTH_M for length, _ in points]
+        sx2, sx3 = sum(v * v for v in x), sum(v**3 for v in x)
+        q = [v * v - sx2 / n - v * sx3 / sx2 for v in x]
+        qq = sum(w * w for w in q)
+        if qq > 0:
+            share = sum(w * r for w, r in zip(q, left_line)) / qq
+            left = sum((r - share * w) ** 2 for w, r in zip(q, left_line))
+            explained = share * share * qq
+            curvature = explained / (left / (n - 3)) if left > 0 else (math.inf if explained > 0 else 0.0)
+    return {
+        "slope_k_per_m": slope,
+        "root_m": root,
+        "noise_k": noise,
+        "root_sd_m": root_sd,
+        "trials": float(n),
+        "curvature_f": curvature,
+    }
+
+
 def _zero_gap(
     gap_of: Callable[[float], tuple[float, float] | str], start_m: float
-) -> tuple[list[tuple[float, float, float]], int | None, str | None]:
+) -> tuple[list[tuple[float, float, float]], int | None, str | None, dict[str, float] | None]:
     """Search the flight path at which the reference's reading equals its temperature.
 
-    `gap_of(L)` gives the gap and its sd in K, or why it cannot read; a trial that
-    cannot read is kept with a NaN gap and stepped past. Every trial lies within
-    `LENGTH_REACH` of `start_m`; at most `MAX_TRIALS` are made.
+    `gap_of(L)` gives the gap and its sd in K, or why it cannot read; such a trial
+    is kept with a NaN gap and stepped past. At most `MAX_TRIALS` trials are made,
+    each within `LENGTH_REACH` of `start_m`.
 
     Returns
     -------
     tuple
-        Each trial (L in m, gap in K, sd in K), the index of the one within
-        tolerance or None, and why none is.
+        Each trial (L in m, gap in K, sd in K), the index kept or None, why none is,
+        and the line that kept it, else the line giving its slope (None when nothing
+        is kept).
     """
     trials: list[tuple[float, float, float]] = []
     failures: list[str] = []
     low, high = start_m * (1 - LENGTH_REACH), start_m * (1 + LENGTH_REACH)
+    resolution = LENGTH_RESOLUTION * start_m
+    window = GAP_LINE_HALF_WIDTH_M
 
     def run(length: float) -> bool:
         result = gap_of(length)
@@ -343,61 +413,187 @@ def _zero_gap(
         trials.append((length, float(result[0]), float(result[1])))
         return True
 
-    def within(index: int) -> bool:
-        _, gap, sd = trials[index]
-        return abs(gap) <= GAP_TOLERANCE * sd
-
     def tried(length: float) -> bool:
-        return any(trial[0] == length for trial in trials)
+        return any(abs(trial[0] - length) <= resolution for trial in trials)
 
     def read() -> list[int]:
         return [i for i, trial in enumerate(trials) if math.isfinite(trial[1])]
+
+    def blocked(length: float) -> bool:
+        # Between two failed trials with no read trial nearer on either side.
+        left = max((t for t in trials if t[0] < length), key=lambda t: t[0], default=None)
+        right = min((t for t in trials if t[0] > length), key=lambda t: t[0], default=None)
+        return left is not None and right is not None and math.isnan(left[1]) and math.isnan(right[1])
 
     def bracket() -> tuple[int, int] | None:
         ordered = sorted(read(), key=lambda i: trials[i][0])
         pairs = [(i, j) for i, j in zip(ordered, ordered[1:]) if trials[i][1] * trials[j][1] <= 0]
         return min(pairs, key=lambda p: abs(trials[p[0]][0] + trials[p[1]][0] - 2 * start_m), default=None)
 
-    def ended(reason: str) -> tuple[list[tuple[float, float, float]], None, str]:
-        return trials, None, reason + ("; trials that could not read: " + "; ".join(failures) if failures else "")
+    def anchor(pair: tuple[int, int]) -> int:
+        return min(pair, key=lambda i: abs(trials[i][1]))
+
+    def line_in(pair: tuple[int, int]) -> dict[str, float] | None:
+        # A line through three or more trials about the anchor, sloping as the bracket does.
+        line = _gap_line(trials, trials[anchor(pair)][0])
+        (llo, glo, _), (lhi, ghi, _) = trials[pair[0]], trials[pair[1]]
+        if line is None or line["trials"] < 3 or line["slope_k_per_m"] * (ghi - glo) <= 0:
+            return None
+        return line
+
+    def curved(line: dict[str, float]) -> bool:
+        n = int(line["trials"])
+        return n > 3 and line["curvature_f"] > GAP_CURVATURE_F[min(n, 10) - 4]
+
+    def finish(
+        index: int, line: dict[str, float] | None = None
+    ) -> tuple[list[tuple[float, float, float]], int, None, dict[str, float] | None]:
+        return trials, index, None, line if line is not None else _gap_line(trials, trials[index][0])
+
+    def ended(reason: str) -> tuple[list[tuple[float, float, float]], None, str, None]:
+        return trials, None, reason + ("; trials that could not read: " + "; ".join(failures) if failures else ""), None
+
+    def accept() -> tuple[list[tuple[float, float, float]], int, None, dict[str, float] | None] | bool:
+        """The search's result when a trial is within tolerance, True after a read at the line's root."""
+        own = [i for i in read() if abs(trials[i][1]) <= GAP_TOLERANCE * trials[i][2]]
+        if own:
+            return finish(min(own, key=lambda i: abs(trials[i][1]) / trials[i][2] if trials[i][2] > 0 else 0.0))
+        pair = bracket()
+        line = None if pair is None else line_in(pair)
+        if pair is None or line is None:
+            return False
+        (llo, _, _), (lhi, _, _) = trials[pair[0]], trials[pair[1]]
+        root, center = line["root_m"], trials[anchor(pair)][0]
+        if not llo <= root <= lhi:
+            return False
+        if line["trials"] < GAP_NOISE_TRIALS or curved(line):
+            return False
+        reach = max(resolution, line["root_sd_m"])
+        tolerance = GAP_NOISE_FACTOR * line["noise_k"]
+        at_root = [i for i in read() if abs(trials[i][0] - root) <= reach and llo <= trials[i][0] <= lhi]
+        kept = [i for i in at_root if abs(trials[i][1]) <= tolerance]
+        if kept:
+            return finish(min(kept, key=lambda i: abs(trials[i][0] - root)), line)
+        if not at_root and len(trials) < MAX_TRIALS and not tried(root) and abs(root - center) <= window:
+            run(root)
+            return True
+        return False
+
+    def widest(pair: tuple[int, int], center: float) -> float | None:
+        # The middle of the widest interval between trials inside the bracket, readable or not.
+        (llo, _, _), (lhi, _, _) = trials[pair[0]], trials[pair[1]]
+        inside = sorted({trial[0] for trial in trials if llo <= trial[0] <= lhi})
+        for width, left, right in sorted(((r - l, l, r) for l, r in zip(inside, inside[1:])), reverse=True):
+            length = min(center + window, max(center - window, 0.5 * (left + right)))
+            if width > 2 * resolution and not tried(length) and not blocked(length):
+                return length
+        return None
 
     # The start, then steps to either side until two trials read.
-    for offset in (0.0, LENGTH_PROBE, -LENGTH_PROBE, LENGTH_STEP, -LENGTH_STEP, 2 * LENGTH_STEP, -2 * LENGTH_STEP):
-        length = start_m * (1 + offset)
-        if len(read()) == 2 or len(trials) == MAX_TRIALS:
+    def halve_to_failures(most: int) -> None:
+        for _ in range(most):
+            if len(read()) != 1 or len(trials) >= MAX_TRIALS or not any(math.isnan(t[1]) for t in trials):
+                return
+            # One trial read: the next is halfway to the nearest failure.
+            here = trials[read()[0]][0]
+            failure = min((t[0] for t in trials if math.isnan(t[1])), key=lambda length: abs(length - here))
+            if tried(0.5 * (here + failure)):
+                return
+            run(0.5 * (here + failure))
+
+    offsets = (0.0, LENGTH_PROBE, -LENGTH_PROBE, LENGTH_STEP, -LENGTH_STEP, 2 * LENGTH_STEP, -2 * LENGTH_STEP, LENGTH_REACH, -LENGTH_REACH)
+    for k, offset in enumerate(offsets):
+        if k == 3:
+            # Two halvings toward the probes' failures before the larger steps.
+            halve_to_failures(2)
+        if len(read()) >= 2 or len(trials) >= MAX_TRIALS:
             break
-        if not tried(length) and run(length) and within(len(trials) - 1):
-            return trials, len(trials) - 1, None
+        length = start_m * (1 + offset)
+        if not tried(length):
+            run(length)
     if len(read()) < 2:
         return ended(f"{len(read())} of {len(trials)} trials read the reference")
-    a, b = read()
-    pair = bracket()
-    failed: float | None = None
-    while pair is None and len(trials) < MAX_TRIALS:
-        untried = [end for end in (low, high) if not tried(end)]
-        (la, ga, _), (lb, gb, _) = trials[a], trials[b]
-        length = None
-        if failed is not None:
-            # A step that could not read is halved toward the last trial that did.
-            length = 0.5 * (lb + failed)
-        else:
-            slope = (gb - ga) / (lb - la)
-            if math.isfinite(slope) and slope != 0:
-                step = max(-LENGTH_STEP * start_m, min(LENGTH_STEP * start_m, -gb / slope))
-                length = min(high, max(low, lb + step))
-        if length is None or tried(length) or abs(length - lb) <= LENGTH_RESOLUTION * start_m:
-            if not untried:
-                break
-            length = untried[0]
-        if not run(length):
-            failed = length
+    failed = False
+    while True:
+        result = accept()
+        if result is True:
+            failed = not math.isfinite(trials[-1][1])
             continue
-        failed = None
-        if within(len(trials) - 1):
-            return trials, len(trials) - 1, None
-        a, b = b, len(trials) - 1
+        if result:
+            return result
+        if len(trials) >= MAX_TRIALS:
+            break
         pair = bracket()
-    if pair is None:
+        length = None
+        if pair is not None:
+            # Inside a bracket every step stays in it and within the window of its anchor.
+            b = anchor(pair)
+            lb, gb, _ = trials[b]
+            (llo, glo, _), (lhi, ghi, _) = trials[pair[0]], trials[pair[1]]
+            line = line_in(pair)
+            near = _gap_line(trials, lb)
+            last = max(read())
+            lost = [trial[0] for trial in trials[last + 1 :] if llo < trial[0] < lhi]
+            if len(lost) == 1:
+                # After one failed read, a secant step from the anchor stopping halfway to it.
+                other = pair[1] if b == pair[0] else pair[0]
+                step = -gb * (trials[other][0] - lb) / (trials[other][1] - gb)
+                if step * (lost[0] - lb) > 0:
+                    step = math.copysign(min(abs(step), 0.5 * abs(lost[0] - lb)), step)
+                length = min(lhi, max(llo, lb + max(-window, min(window, step))))
+                if not llo < length < lhi or tried(length):
+                    length = None
+            elif lost:
+                # After more, the next read passes the farthest failure toward the bracket's far end.
+                far = lhi if b == pair[0] else llo
+                farthest = max(lost, key=lambda length: abs(length - lb))
+                length = min(lb + window, max(lb - window, 0.5 * (farthest + far)))
+                if tried(length) or blocked(length):
+                    length = None
+            else:
+                slope = line["slope_k_per_m"] if line is not None else (ghi - glo) / (lhi - llo)
+                length = lb + max(-window, min(window, -gb / slope))
+                if line is None and near is not None:
+                    # A secant point within the gap's tolerance width of a read trial adds nothing.
+                    width = GAP_TOLERANCE * trials[b][2] / abs(slope)
+                    if any(abs(trials[i][0] - length) <= width for i in read()):
+                        length = lb
+                if any(abs(t[0] - length) <= resolution and math.isnan(t[1]) for t in trials):
+                    # A Newton point that failed before is moved a quarter of the way to the anchor.
+                    length += 0.25 * (lb - length)
+                if not llo < length < lhi or tried(length):
+                    length = None
+            if length is None:
+                length = widest(pair, lb)
+                if length is None:
+                    return ended(f"the gap changes sign between {llo:.6f} and {lhi:.6f} m without nearing 0")
+        else:
+            b = min(read(), key=lambda i: abs(trials[i][1]))
+            lb, gb, _ = trials[b]
+            if failed:
+                # A step that could not read is halved toward the best trial, or mirrored past it.
+                lf = trials[-1][0]
+                options = (0.5 * (lb + lf), lb - 0.5 * (lf - lb))
+                length = next((x for x in options if low <= x <= high and not tried(x) and not blocked(x)), None)
+            else:
+                line = _gap_line(trials, lb)
+                if line is not None:
+                    slope = line["slope_k_per_m"]
+                else:
+                    nearest = min((i for i in read() if i != b), key=lambda i: abs(trials[i][0] - lb))
+                    slope = (trials[nearest][1] - gb) / (trials[nearest][0] - lb)
+                if math.isfinite(slope) and slope != 0:
+                    step = max(-LENGTH_STEP * start_m, min(LENGTH_STEP * start_m, -gb / slope))
+                    length = min(high, max(low, lb + step))
+                    if any(abs(t[0] - length) <= resolution and math.isnan(t[1]) for t in trials):
+                        length += 0.25 * (lb - length)
+            if length is None or tried(length):
+                untried = [end for end in (low, high) if not tried(end)]
+                if not untried:
+                    break
+                length = untried[0]
+        failed = not run(length)
+    if bracket() is None:
         values = [trials[i][1] for i in read()]
         if max(values) == min(values):
             return ended(f"the gap did not change across {len(values)} trials ({values[0]:+.2f} K)")
@@ -408,39 +604,7 @@ def _zero_gap(
             + (", both ends of the reach" if both else "")
             + f" (gaps {min(values):+.2f} to {max(values):+.2f} K)"
         )
-    # Illinois: the end kept twice running has its gap halved.
-    lo, hi = pair
-    weight = {lo: trials[lo][1], hi: trials[hi][1]}
-    kept = None
-    failed = None
-    while len(trials) < MAX_TRIALS:
-        (llo, _, _), (lhi, _, _) = trials[lo], trials[hi]
-        if lhi - llo <= LENGTH_RESOLUTION * start_m:
-            return ended(f"the gap changes sign between {llo:.6f} and {lhi:.6f} m without nearing 0")
-        if failed is None:
-            glo, ghi = weight[lo], weight[hi]
-            length = (llo * ghi - lhi * glo) / (ghi - glo)
-        else:
-            # A trial that could not read leaves the bracket; the wider side is halved.
-            length = 0.5 * (llo + failed) if failed - llo >= lhi - failed else 0.5 * (failed + lhi)
-        if not run(length):
-            failed = length
-            continue
-        failed = None
-        new = len(trials) - 1
-        if within(new):
-            return trials, new, None
-        if trials[new][1] * trials[lo][1] > 0:
-            lo, weight[new] = new, trials[new][1]
-            if kept == hi:
-                weight[hi] /= 2
-            kept = hi
-        else:
-            hi, weight[new] = new, trials[new][1]
-            if kept == lo:
-                weight[lo] /= 2
-            kept = lo
-    return ended(f"no trial came within {GAP_TOLERANCE:g} sd of the temperature in {MAX_TRIALS} trials")
+    return ended(f"no trial came within tolerance of the temperature in {MAX_TRIALS} trials")
 
 
 def _calibration(
@@ -527,10 +691,12 @@ def calibrate_pooled(
         Relative sd of the prior on each isotope's areal density.
     flight_path_rule : str
         ``"zero_gap"`` holds the flight path where the reference reads its
-        temperature, within ``GAP_TOLERANCE`` sd; ``"fitted"`` keeps the free fit.
+        temperature, within ``GAP_TOLERANCE`` sd or twice the gap's scatter;
+        ``"fitted"`` keeps the free fit.
     temperature_sd_k : float
-        The sd of the reference temperature in K. With the reference reading's
-        sd, over the gap's slope in the flight path, it gives the flight path's sd.
+        The sd of the reference temperature in K. With the reference reading's sd
+        over the flattest slope the trials give, the gap line's root sd, and the
+        kept trial's distance from that root, it gives the flight path's sd.
     region : FoilRegion, optional
         The pixels pooled, kept with the result.
 
@@ -664,7 +830,7 @@ def calibrate_pooled(
         found[length] = (trial, reading)
         return reading.temperature_k - float(temperature_k), reading.sigma_k
 
-    trials, chosen, reason = _zero_gap(gap_of, free.values["flight_path_m"])
+    trials, chosen, reason, line = _zero_gap(gap_of, free.values["flight_path_m"])
     if chosen is None:
         _warn_pulled("calibration", foil["names"], free.density_pulls)
         return dataclasses.replace(
@@ -678,10 +844,17 @@ def calibrate_pooled(
     length, gap, sigma = trials[chosen]
     trial, reading = found[length]
     other = min((t for i, t in enumerate(trials) if i != chosen and math.isfinite(t[1])), key=lambda t: abs(t[0] - length))
-    slope = (other[1] - gap) / (other[0] - length)
+    every = _gap_line(trials, length, math.inf)
+    # The flattest of the gap's line, the secant to the nearest read trial and the line through every read trial.
+    slopes = [(other[1] - gap) / (other[0] - length)] + [x["slope_k_per_m"] for x in (line, every) if x is not None]
+    slope = min(slopes, key=abs)
+    # The line's root sd and the kept trial's distance from that root.
+    root_sd, offset = (line["root_sd_m"], length - line["root_m"]) if line is not None else (0.0, 0.0)
     sd = {
         **trial.sd,
-        "flight_path_m": math.hypot(sigma, temperature_sd_k) / abs(slope) if slope != 0 else None,
+        "flight_path_m": math.hypot(math.hypot(sigma, temperature_sd_k) / abs(slope), root_sd, offset)
+        if slope != 0
+        else None,
     }
     _warn_pulled("calibration", foil["names"], trial.density_pulls)
     _warn_pulled("reference reading", foil["names"], reading.density_pulls)
@@ -693,6 +866,7 @@ def calibrate_pooled(
         gap_trials=tuple(trials),
         reference=reading,
         nearby=found[other[0]][0],
+        gap_line=line,
     )
 
 

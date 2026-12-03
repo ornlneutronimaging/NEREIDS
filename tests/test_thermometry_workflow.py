@@ -392,18 +392,42 @@ class TestZeroGap:
             result = gap(length)
             return result if isinstance(result, str) else (result, self.SD)
 
-        trials, chosen, reason = thermometry._zero_gap(gap_of, start)
+        trials, chosen, reason, line = thermometry._zero_gap(gap_of, start)
         assert [trial[0] for trial in trials] == calls
         reach = thermometry.LENGTH_REACH * start
         assert all(abs(length - start) <= reach * (1 + 1e-12) for length in calls)
         assert len(calls) <= thermometry.MAX_TRIALS
+        if chosen is None:
+            assert line is None
+        for k, length in enumerate(calls):
+            pair = self._bracket(trials[:k], start)
+            if pair is not None:
+                (low, low_gap, _), (high, high_gap, _) = pair
+                anchor = low if abs(low_gap) <= abs(high_gap) else high
+                assert low < length < high, f"trial {k} at {length} leaves the bracket {low}..{high}"
+                assert abs(length - anchor) <= thermometry.GAP_LINE_HALF_WIDTH_M * (1 + 1e-9)
+        self.line = line
         return calls, trials, chosen, reason
+
+    @staticmethod
+    def _bracket(trials, start):
+        """The read neighbours whose gaps change sign, nearest the start, or None."""
+        ordered = sorted((t for t in trials if math.isfinite(t[1])), key=lambda t: t[0])
+        pairs = [(a, b) for a, b in zip(ordered, ordered[1:]) if a[1] * b[1] <= 0]
+        return min(pairs, key=lambda p: abs(p[0][0] + p[1][0] - 2 * start), default=None)
 
     def _found(self, trials, chosen, reason):
         assert reason is None and chosen is not None
         length, gap, sd = trials[chosen]
         assert sd == self.SD
-        assert abs(gap) <= thermometry.GAP_TOLERANCE * sd
+        if abs(gap) > thermometry.GAP_TOLERANCE * sd:
+            # Only a trial at the line's root, with the line's scatter from enough trials, is kept on noise.
+            line = self.line
+            assert line is not None and line["trials"] >= thermometry.GAP_NOISE_TRIALS
+            assert abs(gap) <= thermometry.GAP_NOISE_FACTOR * line["noise_k"]
+            assert line["curvature_f"] <= thermometry.GAP_CURVATURE_F[int(line["trials"]) - 4]
+            resolution = thermometry.LENGTH_RESOLUTION * self.START
+            assert abs(length - line["root_m"]) <= max(resolution, line["root_sd_m"]) * (1 + 1e-9)
         return length
 
     def test_a_gap_linear_in_the_flight_path_is_brought_within_its_tolerance(self):
@@ -446,11 +470,11 @@ class TestZeroGap:
         assert max(calls) == pytest.approx(self.START * (1 + thermometry.LENGTH_REACH))
         assert min(calls) == pytest.approx(self.START * (1 - thermometry.LENGTH_REACH))
 
-    def test_a_search_out_of_trials_names_only_the_flight_paths_it_tried(self):
+    def test_a_gap_that_never_reaches_zero_names_the_flight_paths_it_tried(self):
         self.SD = 0.1
         calls, trials, chosen, reason = self._search(lambda length: 0.5 + 2000.0 * (length - 24.96) ** 2)
-        assert chosen is None and len(calls) == thermometry.MAX_TRIALS
-        assert f"from {min(calls):.6f} to {max(calls):.6f} m" in reason and "both ends" not in reason
+        assert chosen is None and "kept its sign" in reason
+        assert f"from {min(calls):.6f} to {max(calls):.6f} m" in reason
 
     def test_a_secant_that_runs_away_from_the_root_turns_to_the_far_end(self):
         def gap(length):
@@ -462,12 +486,262 @@ class TestZeroGap:
         assert any(trial[1] < 0 for trial in trials) and any(trial[1] > 0 for trial in trials)
         assert chosen is None and "no trial came within" in reason
 
-    def test_a_steep_convex_gap_is_closed_by_halving_the_kept_end(self):
+    def test_a_steep_convex_gap_is_closed_within_a_millimetre(self):
         def gap(length):
             return 20.0 * (math.exp(80.0 * (length - 25.0)) - 1.0)
 
         calls, trials, chosen, reason = self._search(gap)
         assert abs(self._found(trials, chosen, reason) - 25.0) < 1e-3
+
+    @staticmethod
+    def _jitter(length):
+        # A deterministic +-0.4 K scatter, wider than 0.1 of a 2.8 K sd.
+        return 0.4 * math.sin(length * 7.3e4)
+
+    def test_a_gap_noisier_than_its_tolerance_is_closed_at_its_line_s_root(self):
+        root = 25.021
+        def gap(length):
+            # Every gap is at least 0.35 K from 0, more than 0.1 of its sd.
+            return 820.0 * (length - root) + math.copysign(0.45, length - root) + 0.25 * self._jitter(length)
+
+        calls, trials, chosen, reason = self._search(gap)
+        length = self._found(trials, chosen, reason)
+        assert abs(trials[chosen][1]) > thermometry.GAP_TOLERANCE * self.SD
+        assert abs(length - self.line["root_m"]) <= self.line["root_sd_m"]
+        assert abs(length - root) <= 3 * self.line["root_sd_m"] + 1e-5
+        assert 0 < self.line["root_sd_m"] < 1e-3
+
+    def _stepped(self, root, scatter):
+        # A gap at least 0.45 K from 0 near its root, scattered as `scatter` times `_jitter`.
+        return lambda length: 820.0 * (length - root) + math.copysign(0.45, length - root) + scatter * self._jitter(length)
+
+    def test_a_noisy_gap_is_read_again_where_its_line_reaches_zero(self):
+        calls, trials, chosen, reason = self._search(self._stepped(25.000148, 0.5))
+        length = self._found(trials, chosen, reason)
+        assert abs(trials[chosen][1]) > thermometry.GAP_TOLERANCE * self.SD
+        before = trials[:chosen]
+        anchor = min(self._bracket(before, self.START), key=lambda t: abs(t[1]))
+        assert length == pytest.approx(thermometry._gap_line(before, anchor[0])["root_m"], abs=1e-12)
+
+    def test_a_trial_is_not_kept_on_noise_while_its_line_s_root_leaves_the_bracket(self):
+        calls, trials, chosen, reason = self._search(self._stepped(25.000058, 1.0))
+        self._found(trials, chosen, reason)
+        if abs(trials[chosen][1]) > thermometry.GAP_TOLERANCE * self.SD:
+            (low, _, _), (high, _, _) = self._bracket(trials, self.START)
+            assert low <= self.line["root_m"] <= high
+
+    def test_a_gap_with_a_step_beside_its_root_is_closed_within_a_millimetre(self):
+        root = 25.021
+
+        def gap(length):
+            return 820.0 * (length - root) + (0.67 if abs(length - 25.0195) < 7e-4 else 0.0) + self._jitter(length)
+
+        calls, trials, chosen, reason = self._search(gap)
+        assert abs(self._found(trials, chosen, reason) - root) <= 1e-3
+
+    def test_a_gap_of_one_sign_is_not_closed_on_its_curvature(self):
+        calls, trials, chosen, reason = self._search(lambda length: 0.5 + 1e5 * (length - self.START - 0.004) ** 2)
+        assert chosen is None and "kept its sign" in reason
+
+    def test_a_trial_within_its_own_tolerance_is_kept_though_another_gap_is_smaller(self):
+        def gap(length):
+            return 1.0 + (length - self.START)
+
+        def gap_of(length):
+            return (gap(length), 11.0 if length > self.START else 2.8)
+
+        trials, chosen, reason, line = thermometry._zero_gap(gap_of, self.START)
+        assert chosen == 1 and len(trials) == 2 and abs(trials[1][1]) <= thermometry.GAP_TOLERANCE * 11.0
+
+    def test_reads_that_fail_beside_the_root_are_stepped_around(self):
+        root = self.START + 0.003
+
+        def gap(length):
+            x = (length - self.START) * 1e3
+            return "the calibration did not converge" if 0 < x < 2.5 else (x - 3.0) * (1.0 + x)
+
+        calls, trials, chosen, reason = self._search(gap)
+        assert abs(self._found(trials, chosen, reason) - root) <= 1e-4
+        assert any(math.isnan(t[1]) for t in trials)
+
+    def test_a_newton_point_that_failed_is_moved_toward_the_anchor(self):
+        root = 25.01016
+        failed = []
+
+        def gap(length):
+            if abs(length - root) < 1e-7 and not failed:
+                failed.append(length)
+                return "the calibration did not converge"
+            return 1000.0 * (length - root)
+
+        calls, trials, chosen, reason = self._search(gap, start=24.995)
+        assert abs(self._found(trials, chosen, reason) - root) <= thermometry.GAP_TOLERANCE * self.SD / 1000.0
+
+    def test_a_failed_read_beside_an_anchor_with_an_equal_neighbour_steps_on_the_bracket(self):
+        gaps = iter([1.0, 1.0, -10.0])
+        calls, trials, chosen, reason = self._search(lambda length: next(gaps, "the calibration did not converge"), start=25.0)
+        assert math.isnan(trials[3][1]) and len(calls) > 4
+
+    def test_the_line_returned_is_the_one_that_kept_the_trial(self):
+        calls, trials, chosen, reason = self._search(self._stepped(25.000111, 0.5))
+        self._found(trials, chosen, reason)
+        assert abs(trials[chosen][1]) > thermometry.GAP_TOLERANCE * self.SD
+        anchor = min(self._bracket(trials, self.START), key=lambda t: abs(t[1]))
+        assert self.line == thermometry._gap_line(trials, anchor[0])
+        assert self.line != thermometry._gap_line(trials, trials[chosen][0])
+
+    def test_a_smooth_curved_gap_is_not_closed_on_its_curvature(self):
+        def gap(length):
+            return 16.4 * math.expm1((length - 25.017) / 0.020)
+
+        calls, trials, chosen, reason = self._search(gap, start=25.0)
+        if chosen is not None:
+            assert abs(trials[chosen][1]) <= thermometry.GAP_TOLERANCE * self.SD
+
+    def test_a_step_back_from_a_failure_is_mirrored_rather_than_halved_between_failures(self):
+        def gap(length):
+            return "the calibration did not converge" if 25.001 <= length <= 25.020 else 820.0 * (length - 25.011)
+
+        calls, trials, chosen, reason = self._search(gap, start=25.0)
+        # Halving toward the start would land between the failures at 25.005 and 25.011 m; the step is mirrored.
+        k = calls.index(25.011)
+        assert calls[k + 1] == pytest.approx(24.9945, abs=1e-12)
+
+    def test_a_start_whose_probes_all_fail_reaches_the_ends_of_the_reach(self):
+        def gap(length):
+            if length == 25.0:
+                return 0.0
+            far = abs(length - 25.0) >= thermometry.LENGTH_REACH * 25.0 * (1 - 1e-12)
+            return 1000.0 * (length - 25.0) if far else "the calibration did not converge"
+
+        calls, trials, chosen, reason = self._search(gap, start=25.0)
+        assert chosen == 0 and reason is None
+
+    def test_any_trial_at_the_line_s_root_within_the_noise_is_kept(self):
+        gaps = iter([0.4, 2.0, 2.0, 0.6, 8.0, -2.0, 2.0, 2.0, -0.6, -8.0])
+        calls, trials, chosen, reason = self._search(lambda length: next(gaps), start=25.0)
+        self._found(trials, chosen, reason)
+        at_root = [t for t in trials if abs(t[0] - self.line["root_m"]) <= self.line["root_sd_m"]]
+        nearest = min(at_root, key=lambda t: abs(t[0] - self.line["root_m"]))
+        assert abs(nearest[1]) > thermometry.GAP_NOISE_FACTOR * self.line["noise_k"]
+
+    def test_a_gap_curved_on_a_few_millimetres_is_not_closed_on_its_curvature(self):
+        for scale, root, start in ((0.006, 25.012, 25.0), (0.004, 25.00351, self.START)):
+            calls, trials, chosen, reason = self._search(
+                lambda length: 820.0 * scale * math.expm1((length - root) / scale), start=start
+            )
+            if chosen is not None:
+                assert abs(trials[chosen][1]) <= thermometry.GAP_TOLERANCE * self.SD
+
+    def test_the_slope_for_a_trial_kept_on_its_own_sd_is_no_steeper_than_the_gap_there(self):
+        def gap(length):
+            return 1.64 * math.expm1((length - 24.999) / 0.002)
+
+        calls, trials, chosen, reason = self._search(gap, start=25.0)
+        length = self._found(trials, chosen, reason)
+        # The flattest slope the caller takes: the line, the secant to the nearest read trial, every read trial's line.
+        read = [t for t in trials if math.isfinite(t[1]) and t[0] != length]
+        nearest = min(read, key=lambda t: abs(t[0] - length))
+        lines = [x for x in (self.line, thermometry._gap_line(trials, length, math.inf)) if x is not None]
+        slope = min([(nearest[1] - gap(length)) / (nearest[0] - length)] + [x["slope_k_per_m"] for x in lines], key=abs)
+        # Never steeper than the local slope at the kept trial, 820 exp(x / 2 mm) K/m.
+        assert abs(slope) <= 1.5 * 820.0 * math.exp((length - 24.999) / 0.002)
+
+    def test_a_newton_point_that_failed_before_a_bracket_is_moved_toward_the_best_trial(self):
+        def gap(length):
+            if abs(length - 24.999) < 1e-7 or abs(length - 24.900) < 1e-7:
+                return "the calibration did not converge"
+            return 820.0 * (length - 24.999)
+
+        calls, trials, chosen, reason = self._search(gap, start=25.0)
+        assert abs(self._found(trials, chosen, reason) - 24.999) <= thermometry.GAP_TOLERANCE * self.SD / 820.0
+
+    def test_a_start_read_alone_is_followed_by_reads_halfway_to_its_failures(self):
+        def gap(length):
+            return 820.0 * (length - 25.0) if abs(length - 25.0) <= 0.003 else "the calibration did not converge"
+
+        calls, trials, chosen, reason = self._search(gap, start=25.0)
+        assert chosen == 0 and reason is None
+        assert sum(math.isfinite(t[1]) for t in trials) >= 2
+
+    def test_a_newton_point_that_failed_inside_a_bracket_is_moved_toward_the_anchor(self):
+        root = 24.98071
+
+        def gap(length):
+            return "the calibration did not converge" if abs(length - root) < 1e-7 else 900.0 * (length - root)
+
+        calls, trials, chosen, reason = self._search(gap)
+        assert abs(self._found(trials, chosen, reason) - root) <= thermometry.GAP_TOLERANCE * self.SD / 900.0
+        assert len(calls) <= 5
+
+    def test_isolated_failures_either_side_of_the_root_do_not_wall_it_off(self):
+        def gap(length):
+            if abs(length - 25.000) < 1e-9 or abs(length - 25.005) < 1e-9:
+                return "the calibration did not converge"
+            return 800.0 * (length - 25.0025) + 0.3 * math.sin(1000.0 * (length - 25.0))
+
+        calls, trials, chosen, reason = self._search(gap, start=25.0)
+        assert abs(self._found(trials, chosen, reason) - 25.0025) <= 1e-3
+        reach = thermometry.LENGTH_REACH * 25.0
+        assert all(abs(abs(length - 25.0) - reach) > 1e-9 for length in calls), "the search went to the ends of its reach"
+
+    def test_a_trial_kept_on_the_gap_s_scatter_lies_inside_the_last_bracket(self):
+        errors = iter([0.07, -0.16, -0.38, 0.23, -0.19, 0.23, 0.38, 0.16, -0.51])
+        calls, trials, chosen, reason = self._search(lambda length: 800.0 * (length - 24.967) + next(errors, 0.0), start=25.0)
+        self._found(trials, chosen, reason)
+        if abs(trials[chosen][1]) > thermometry.GAP_TOLERANCE * self.SD:
+            (low, _, _), (high, _, _) = self._bracket(trials, 25.0)
+            assert low <= trials[chosen][0] <= high
+
+    def test_a_near_exact_line_shows_no_curvature(self):
+        lengths = [25.0 + x for x in (0.0, 0.00003, 0.00010, 0.00021)]
+        trials = [(length, 0.7 + 820.0 * (length - 25.0), 2.8) for length in lengths]
+        trials[1] = (trials[1][0], trials[1][1] + 1e-11, 2.8)
+        assert thermometry._gap_line(trials, 25.0001)["curvature_f"] < 1.0
+
+    def test_a_trial_kept_on_its_own_sd_on_a_noisy_line_is_kept(self):
+        errors = iter([-0.6, -0.6, 0.6, -0.3, -0.3])
+
+        def gap(length):
+            return 820.0 * (length - 24.9997) + next(errors, 0.0)
+
+        calls, trials, chosen, reason = self._search(gap, start=25.0)
+        assert abs(self._found(trials, chosen, reason) - 24.9997) <= 1e-3
+
+    def test_a_bracket_secant_that_reaches_a_readable_root_is_followed(self):
+        def gap(length):
+            return "the calibration did not converge" if 24.994 <= length <= 25.014 else 820.0 * (length - 25.015)
+
+        calls, trials, chosen, reason = self._search(gap, start=25.0)
+        assert abs(self._found(trials, chosen, reason) - 25.015) <= thermometry.GAP_TOLERANCE * self.SD / 820.0
+
+    def test_a_start_read_alone_beside_its_root_is_bracketed_before_the_large_steps(self):
+        def gap(length):
+            return 820.0 * (length - 25.001) if abs(length - 25.0) <= 0.003 else "the calibration did not converge"
+
+        calls, trials, chosen, reason = self._search(gap, start=25.0)
+        assert abs(self._found(trials, chosen, reason) - 25.001) <= thermometry.GAP_TOLERANCE * self.SD / 820.0
+
+    def test_a_line_exact_to_rounding_shows_no_curvature_at_any_offset(self):
+        for offset in (0.0, 128.0):
+            trials = [
+                (25.0 + i / 1024, offset + 820.0 * (i / 1024) + v * 2.0**-45, 2.8) for i, v in enumerate([-8, -4, -5, -7, -9])
+            ]
+            assert thermometry._gap_line(trials, 25.002)["curvature_f"] == 0.0
+
+    def test_a_trial_a_half_width_from_the_center_is_in_the_line(self):
+        center = 25.008
+        trials = [(center, 1.0, 2.8), (center - thermometry.GAP_LINE_HALF_WIDTH_M, -11.0, 2.8)]
+        assert abs(trials[1][0] - center) > thermometry.GAP_LINE_HALF_WIDTH_M
+        assert thermometry._gap_line(trials, center)["trials"] == 2
+
+    def test_the_line_gives_the_slope_root_and_scatter_of_the_trials_near_its_center(self):
+        trials = [(25.00, -8.0, 2.8), (25.01, 0.5, 2.8), (25.02, 8.0, 2.8), (25.05, 40.0, 2.8), (25.03, math.nan, math.nan)]
+        line = thermometry._gap_line(trials, 25.01)
+        assert line["trials"] == 3 and line["slope_k_per_m"] == pytest.approx(800.0)
+        assert line["root_m"] == pytest.approx(25.01 - 0.1667 / 800.0, abs=1e-6)
+        assert line["noise_k"] == pytest.approx(math.sqrt(1 / 6), rel=1e-6)
+        assert thermometry._gap_line(trials[:1], 25.0) is None
 
     def test_a_start_that_cannot_be_read_is_stepped_past(self):
         root = 25.01016
@@ -493,15 +767,21 @@ class TestZeroGap:
         root = 25.01016
         refused = []
 
+        seen = []
+
         def gap(length):
-            # The first trial between the bracket's ends cannot be read.
-            if self.START * (1 + thermometry.LENGTH_PROBE) < length < self.START * (1 + thermometry.LENGTH_REACH) and not refused:
+            value = 26.0 * math.tanh((length - root) / 0.03)
+            # The first trial after the gap has changed sign cannot be read.
+            if not refused and seen and min(seen) < 0 < max(seen):
                 refused.append(length)
                 return "the reference reading did not converge off its bounds"
-            return 26.0 * math.tanh((length - root) / 0.03)
+            seen.append(value)
+            return value
 
         calls, trials, chosen, reason = self._search(gap)
         assert refused and refused[0] in calls
+        k = calls.index(refused[0])
+        assert self._bracket(trials[:k], self.START) is not None
         assert abs(26.0 * math.tanh((self._found(trials, chosen, reason) - root) / 0.03)) <= thermometry.GAP_TOLERANCE * self.SD
 
     def test_a_search_whose_reads_all_fail_names_every_failure(self):
@@ -585,7 +865,11 @@ class TestZeroGapCalibration:
         tolerance = thermometry.GAP_TOLERANCE * self.SD
         assert abs(result.values["flight_path_m"] - self.ROOT) <= tolerance / 1000.0
         assert abs(result.gap_k) <= tolerance
-        assert result.sd["flight_path_m"] == pytest.approx(math.hypot(self.SD, 2.0) / 1000.0, rel=1e-6)
+        line = result.gap_line
+        root_sd, offset = (line["root_sd_m"], result.values["flight_path_m"] - line["root_m"]) if line else (0.0, 0.0)
+        # Every slope the trials give is the line's 1000 K/m.
+        expected = math.hypot(math.hypot(self.SD, 2.0) / 1000.0, root_sd, offset)
+        assert result.sd["flight_path_m"] == pytest.approx(expected, rel=1e-6)
         assert result.temperature_sd_k == 2.0
         assert result.nearby.values["flight_path_m"] in [trial[0] for trial in result.gap_trials]
         assert result.nearby.values["flight_path_m"] != result.values["flight_path_m"]
@@ -609,6 +893,36 @@ class TestZeroGapCalibration:
         assert {read[1] for read in log["reads"]} == {float(pair.time_edges_us[read_start])}
         assert result.bins == pair.time_edges_us.size - 1 - thermometry._window(pair, 200.0, 25.0).start
         assert result.defaults["read_upper_energy_ev"] == thermometry.READ_UPPER_ENERGY_EV
+
+    def test_a_calibration_closed_on_the_gap_s_scatter_carries_its_line_in_the_flight_path_s_sd(self, fitted, foil):
+        root = 25.000274
+
+        def reading(length):
+            # Every gap lies at least 0.35 K from 0, more than 0.1 of the reading's sd.
+            return 301.79 + 820.0 * (length - root) + math.copysign(0.45, length - root) + 0.2 * math.sin(length * 7.3e4)
+
+        self._respond(fitted, reading)
+        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, temperature_sd_k=2.0)
+        assert result.converged and result.usable
+        assert abs(result.gap_k) > thermometry.GAP_TOLERANCE * self.SD
+        line = result.gap_line
+        assert line is not None and line["trials"] >= thermometry.GAP_NOISE_TRIALS and line["root_sd_m"] > 0
+        assert abs(result.gap_k) <= thermometry.GAP_NOISE_FACTOR * line["noise_k"]
+        offset = result.values["flight_path_m"] - line["root_m"]
+        trials = [t for t in result.gap_trials if math.isfinite(t[1])]
+        every = thermometry._gap_line(list(result.gap_trials), result.values["flight_path_m"], math.inf)
+        length, gap = result.values["flight_path_m"], result.gap_k
+        nearest = min((t for t in trials if t[0] != length), key=lambda t: abs(t[0] - length))
+        slope = min((line["slope_k_per_m"], every["slope_k_per_m"], (nearest[1] - gap) / (nearest[0] - length)), key=abs)
+        expected = math.hypot(math.hypot(self.SD, 2.0) / abs(slope), line["root_sd_m"], offset)
+        assert result.sd["flight_path_m"] == pytest.approx(expected, rel=1e-9)
+
+    def test_a_flight_path_sd_takes_the_flattest_slope_the_trials_give(self, fitted, foil):
+        errors = iter([0.0, 0.0, 0.3, -0.3, 0.0])
+        self._respond(fitted, lambda length: 301.79 + 800.0 * (length - 24.970) + next(errors, 0.0))
+        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, temperature_sd_k=0.0)
+        assert result.converged and result.usable
+        assert result.sd["flight_path_m"] >= 0.9 * self.SD / 800.0
 
     def test_a_reading_carries_the_flight_path_s_sd_through_its_own_slope(self, fitted, foil):
         self._respond(fitted, lambda length: 301.79 + 1000.0 * (length - self.ROOT))

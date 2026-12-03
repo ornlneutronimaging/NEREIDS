@@ -277,12 +277,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The zero-gap search keeps any trial within 0.1 of its own sd, once a second
+  trial has read. Inside a bracket it also keeps a trial within the root sd (or
+  the search's resolution) of the root of the straight line through five or
+  more trials within 15 mm of the bracket's anchor, when the trial's gap is
+  within twice their scatter about that line and a parabola does not fit them
+  better; with no trial there it reads at that root first. Steps inside a
+  bracket stay in it and within 15 mm of the anchor. The flight path's sd takes
+  the flattest slope the trials give and adds the line's root sd and the kept
+  trial's distance from that root.
 - A zero-gap trial whose calibration or reference reading fails is kept with
-  a NaN gap and stepped past: to either side of the start until two trials
-  read, by a halved step after a failed secant step, and to the wider side of
-  the bracket after a failure inside it. The search ends without a flight path
-  only when its trials or its reach are used up, and then names every trial
-  that failed. On the April reference a failed first trial ended the search.
+  a NaN gap and stepped past, and the search tries halfway to its failures,
+  larger steps and the ends of its reach, while trials remain, before giving up
+  for lack of two read trials, naming every trial that failed.
+  On the April reference a failed first trial ended the search.
 - A count fit built every halved flight-time grid again at each use, and its
   Jacobian passed over the grid once per beam coefficient, so a thick sample
   with many counts took hours. `FlightTimeGrid::halved_shared` keeps a grid's
