@@ -562,6 +562,9 @@ impl Recorded {
 
 const NEAR_RATE: f64 = 1e-3;
 
+/// A survival under which its edge's cumulative value is above 1/2 past rounding.
+const SURVIVAL_DECIDES: f64 = 0.25;
+
 /// The pulse delayed by an exponential of rate `rate`, at delay `tau`:
 /// `[G, ∂G/∂α, ∂G/∂β, ∂G/∂R, ∂G/∂rate, G′, G″]` with
 /// `G = S_λ + Rλ(S_β − S_λ)/(λ − β)`, `λ` the rate and `S_x` the cumulative
@@ -947,21 +950,36 @@ impl IkedaCarpenterParams {
                 .clamp(0.0, 1.0)
             }
         };
-        let cdfs: Vec<f64> = detector_time_edges_us
+        let delays: Vec<f64> = detector_time_edges_us
             .iter()
-            .map(|edge| cdf(edge - arrival_us))
+            .map(|edge| edge - arrival_us)
             .collect();
-        let survivals: Vec<f64> = detector_time_edges_us
-            .iter()
-            .zip(&cdfs)
-            .map(|(edge, &c)| if c > 0.5 { survival(edge - arrival_us) } else { f64::NAN })
-            .collect();
-        Ok((0..cdfs.len().saturating_sub(1))
+        let mut cdfs: Vec<Option<f64>> = vec![None; delays.len()];
+        let mut survivals = vec![f64::NAN; delays.len()];
+        let mut above = vec![false; delays.len()];
+        let mut past = false;
+        for (k, &x) in delays.iter().enumerate() {
+            // Past the first edge above the median, a survival under
+            // `SURVIVAL_DECIDES` puts its edge above the median without the cdf.
+            let s = past.then(|| survival(x));
+            if let Some(s) = s.filter(|&s| s < SURVIVAL_DECIDES) {
+                (above[k], survivals[k]) = (true, s);
+                continue;
+            }
+            let c = cdf(x);
+            cdfs[k] = Some(c);
+            if c > 0.5 {
+                past = true;
+                (above[k], survivals[k]) = (true, s.unwrap_or_else(|| survival(x)));
+            }
+        }
+        let mut cdf_at = |k: usize| *cdfs[k].get_or_insert_with(|| cdf(delays[k]));
+        Ok((0..delays.len().saturating_sub(1))
             .map(|k| {
-                if cdfs[k] > 0.5 && survivals[k + 1].is_finite() {
+                if above[k] && survivals[k + 1].is_finite() {
                     (survivals[k] - survivals[k + 1]).max(0.0)
                 } else {
-                    (cdfs[k + 1] - cdfs[k]).max(0.0)
+                    (cdf_at(k + 1) - cdf_at(k)).max(0.0)
                 }
             })
             .collect())
@@ -1875,7 +1893,10 @@ mod tests {
             let probabilities = params.bin_probabilities_at(10.0, 0.0, &edges).unwrap();
             for (k, &p) in probabilities.iter().enumerate() {
                 let exact = reference_bin(&recorded, h, edges[k], edges[k + 1]);
-                assert!(exact > 0.0, "h {h} tail {tail:?} bin {k}: reference {exact}");
+                assert!(
+                    exact > 0.0,
+                    "h {h} tail {tail:?} bin {k}: reference {exact}"
+                );
                 let error = (p - exact).abs() / exact;
                 assert!(
                     error < 1e-9,
@@ -1884,6 +1905,87 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Each bin from every edge's cdf, and past the median from the survivals.
+    fn bins_from_every_cdf(
+        params: &IkedaCarpenterParams,
+        energy: f64,
+        arrival_us: f64,
+        edges: &[f64],
+    ) -> Vec<f64> {
+        let (pulse, h) = params.at_arrival(energy, arrival_us, edges).unwrap();
+        let cdf = |x: f64| {
+            if h == 0.0 {
+                pulse.cdf(x)
+            } else {
+                triangle_fold(pulse.alpha, h, x, |tau| [pulse.cdf(tau)])[0].clamp(0.0, 1.0)
+            }
+        };
+        let survival = |x: f64| {
+            if h == 0.0 {
+                pulse.survival(x)
+            } else {
+                (triangle_fold(pulse.alpha, h, x, |tau| [pulse.survival(tau)])[0]
+                    + triangle_mass_above(h, x))
+                .clamp(0.0, 1.0)
+            }
+        };
+        let cdfs: Vec<f64> = edges.iter().map(|edge| cdf(edge - arrival_us)).collect();
+        let survivals: Vec<f64> = (edges.iter().zip(&cdfs))
+            .map(|(edge, &c)| {
+                if c > 0.5 {
+                    survival(edge - arrival_us)
+                } else {
+                    f64::NAN
+                }
+            })
+            .collect();
+        (0..cdfs.len() - 1)
+            .map(|k| {
+                if cdfs[k] > 0.5 && survivals[k + 1].is_finite() {
+                    (survivals[k] - survivals[k + 1]).max(0.0)
+                } else {
+                    (cdfs[k + 1] - cdfs[k]).max(0.0)
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn bin_probabilities_equal_those_from_every_edge_s_cdf_bit_for_bit() {
+        let mut checked = 0;
+        for (alpha, beta, r) in [(110.0, 1.05, 0.28), (0.73, 0.046, 0.19), (2.0, 2.001, 0.9)] {
+            for h in [0.0, 0.3, 0.6, 0.79, 3.0] {
+                for tail in [None, Some((0.1, 2.0)), Some((0.4, 30.0))] {
+                    let params = IkedaCarpenterParams {
+                        channel_fwhm_us: Some(h),
+                        detector_tail: tail
+                            .map(|(fraction, decay_us)| DetectorTail { fraction, decay_us }),
+                        ..IkedaCarpenterParams::constant(alpha, beta, r)
+                    };
+                    let uneven: Vec<f64> = (0..=300)
+                        .map(|k| -5.0 + 0.16 * f64::from(k) * (1.0 + 0.002 * f64::from(k)))
+                        .collect();
+                    let even: Vec<f64> = (0..=4000).map(|k| -20.0 + 0.16 * f64::from(k)).collect();
+                    for edges in [&uneven, &even] {
+                        for arrival in [-30.0, -0.37, 0.0, 0.05, 11.3, 600.0] {
+                            let fast = params.bin_probabilities_at(5.0, arrival, edges).unwrap();
+                            let every = bins_from_every_cdf(&params, 5.0, arrival, edges);
+                            for (k, (a, b)) in fast.iter().zip(&every).enumerate() {
+                                assert_eq!(
+                                    a.to_bits(),
+                                    b.to_bits(),
+                                    "α {alpha} β {beta} R {r} h {h} tail {tail:?} arrival {arrival} bin {k}: {a:e} against {b:e}"
+                                );
+                            }
+                            checked += fast.len();
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 1_000_000);
     }
 
     /// Trapezoidal integral of `I(τ)` over a fine grid out to many decay times.
