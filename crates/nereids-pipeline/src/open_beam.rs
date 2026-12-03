@@ -487,6 +487,7 @@ pub(crate) fn open_beam_with_intervals(
         // A richer beam bends before the first knot as the one-interval beam does.
         match fit_beam(&last.beam.with_held_curvature().refined()) {
             Ok(candidate) if candidate.fit.converged => ladder.push(candidate),
+            Ok(candidate) if candidate.fit.capped => break LadderEnd::PointCap { intervals },
             Ok(candidate) => break unconverged(&candidate),
             Err(PipelineError::FlightTimeGrid(FlightTimeGridError::TooManyPoints { .. })) => {
                 break LadderEnd::PointCap { intervals };
@@ -771,6 +772,8 @@ pub(crate) struct GridFit {
     pub(crate) step_us: f64,
     pub(crate) points: usize,
     pub(crate) halvings: usize,
+    /// Whether the fit ended because a further halving would pass [`MAX_POINTS`].
+    pub(crate) capped: bool,
 }
 
 /// Beam coefficients can be unusable in the joint model after an open-only fit.
@@ -822,8 +825,8 @@ impl GridStart<'_> {
 
 /// Fits on a grid halved until `done` accepts its grid-change spread.
 ///
-/// `bound` is the spread `done` accepts at most; three halvings whose spread cannot
-/// reach it before [`MAX_POINTS`] end the fit unconverged.
+/// `bound` is the spread `done` accepts at most. A halving past [`MAX_POINTS`] ends the
+/// fit unconverged on its last grid, naming the last spreads and `bound`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fit_on_halved_grids<M: FitModel>(
     first_grid: &Arc<FlightTimeGrid>,
@@ -849,8 +852,21 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
     let mut coarse = model_on(&grid)?;
     let mut halvings = 0;
     let mut spreads: Vec<f64> = Vec::new();
+    let mut last: Option<GridFit> = None;
     loop {
-        let finer = grid.halved_shared()?;
+        let finer = match grid.halved_shared() {
+            Ok(finer) => finer,
+            Err(FlightTimeGridError::TooManyPoints { .. }) if last.is_some() => {
+                let last = last.expect("a fit on the last grid");
+                return Ok(GridFit {
+                    converged: false,
+                    unconverged: Some(capped(&spreads, bound, last.step_us)),
+                    capped: true,
+                    ..last
+                });
+            }
+            Err(error) => return Err(error.into()),
+        };
         let fine = model_on(&finer)?;
         let result = start.fit(&fine, &weighted, priors, &PoissonConfig::default())?;
         let parameters = &start.parameters;
@@ -949,43 +965,37 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
         halvings += 1;
         spreads.push(spread);
         let settled = unconverged.is_none() && done(spread, &coarse_grid, &result.params)?;
-        let unconverged = match unconverged {
-            None if !settled => unsettled(&spreads, bound, grid.step_us(), grid.flight_times_us().len()),
-            rule => rule,
-        };
         let converged = unconverged.is_none();
+        let fit = GridFit {
+            result,
+            converged,
+            unconverged,
+            predicted,
+            coarse: coarse_grid,
+            fine: Arc::clone(&grid),
+            step_us: grid.step_us(),
+            points: grid.flight_times_us().len(),
+            halvings,
+            capped: false,
+        };
         if !converged || settled {
-            return Ok(GridFit {
-                result,
-                converged,
-                unconverged,
-                predicted,
-                coarse: coarse_grid,
-                fine: Arc::clone(&grid),
-                step_us: grid.step_us(),
-                points: grid.flight_times_us().len(),
-                halvings,
-            });
+            return Ok(fit);
         }
+        last = Some(fit);
     }
 }
 
-/// Why the halvings end unsettled, when the last grid-change spread, shrinking at the
-/// faster of its last two rates, stays above `bound` up to [`MAX_POINTS`]; None otherwise.
-fn unsettled(spreads: &[f64], bound: f64, step_us: f64, points: usize) -> Option<String> {
-    let [a, b, c] = spreads.get(spreads.len().checked_sub(3)?..)? else {
-        return None;
-    };
-    // Halvings left before a grid passes the point cap.
-    let left = (MAX_POINTS as f64 / points as f64).log2().floor().max(0.0);
-    let rate = (b / a).min(c / b).min(1.0);
-    (c * rate.powf(left) > bound).then(|| {
-        format!(
-            "the flight-time grid would not settle within {MAX_POINTS} points: its last three \
-             halvings, to {step_us:.3e} µs, gave grid-change spreads of {a:.2e}, {b:.2e} and \
-             {c:.2e} against a bound of {bound:.2e}"
-        )
-    })
+/// Why a fit ends on the last grid below [`MAX_POINTS`]: its last spreads against `bound`.
+fn capped(spreads: &[f64], bound: f64, step_us: f64) -> String {
+    let last: Vec<String> = spreads[spreads.len().saturating_sub(3)..]
+        .iter()
+        .map(|spread| format!("{spread:.2e}"))
+        .collect();
+    format!(
+        "the flight-time grid did not settle within {MAX_POINTS} points: its last halvings, to \
+         {step_us:.3e} µs, gave grid-change spreads of {} against a bound of {bound:.2e}",
+        last.join(", ")
+    )
 }
 
 pub(crate) struct Recorded<'a, M> {
@@ -1455,14 +1465,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_grid_change_that_cannot_reach_the_bound_within_the_point_cap_ends_unsettled() {
+    fn a_grid_change_that_does_not_reach_the_bound_within_the_point_cap_ends_unsettled() {
         // Spreads shrink by 2^(-2 power) a halving: 0.87 here.
         let slow = fit_with_offset_power(40.0, 0.1);
-        assert!(!slow.converged);
-        assert_eq!(slow.halvings, 3);
+        assert!(!slow.converged && slow.capped);
+        assert!(slow.points <= MAX_POINTS && 2 * slow.points > MAX_POINTS, "{}", slow.points);
         let rule = slow.unconverged.expect("rule");
         assert!(
-            rule.starts_with("the flight-time grid would not settle within"),
+            rule.starts_with("the flight-time grid did not settle within"),
             "{rule}"
         );
         let fast = fit_with_offset_power(40.0, 2.0);
@@ -1478,16 +1488,39 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_grid_change_that_cannot_reach_a_region_s_share_of_the_bound_ends_unsettled() {
+    fn a_grid_change_that_does_not_reach_a_region_s_share_of_the_bound_ends_unsettled() {
         // A map region's bound is its share of the counts times BOUND.
         let slow = fit_with_offset_power_to(5.0, 0.25, 1e-4 * BOUND);
         assert!(!slow.converged);
-        assert_eq!(slow.halvings, 3);
         let rule = slow.unconverged.expect("rule");
-        assert!(
-            rule.starts_with("the flight-time grid would not settle within"),
-            "{rule}"
-        );
+        assert!(rule.ends_with("against a bound of 1.00e-6"), "{rule}");
+    }
+
+    #[test]
+    fn a_grid_change_that_stalls_then_drops_settles() {
+        // Offsets 3.1, 2.1, 1.1, 0.1, 0: spreads 0.04 three times, then 0.0004.
+        let first = grid(None);
+        let step = first.step_us();
+        let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 90.0)]);
+        let fit = fit_on_halved_grids(
+            &first,
+            GridStart {
+                parameters: &mut level,
+                fallback: &[],
+            },
+            &[CountObservation::poisson(100.0).unwrap(); 4],
+            &[1.0; 4],
+            &[],
+            BOUND,
+            |grid| {
+                let halvings = (step / grid.step_us()).log2().round() as usize;
+                Ok(Offset([3.1, 2.1, 1.1, 0.1, 0.0][halvings.min(4)]))
+            },
+            |spread, _, _| Ok(spread <= BOUND),
+        )
+        .expect("fit");
+        assert!(fit.converged, "{:?}", fit.unconverged);
+        assert_eq!(fit.halvings, 4);
     }
 
     #[test]
