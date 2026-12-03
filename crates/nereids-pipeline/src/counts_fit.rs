@@ -4418,6 +4418,23 @@ impl RegionsModel {
                     }
                 }
             }
+            if !arrival[0].is_empty() && pulse.iter().any(|channel| !channel.is_empty()) {
+                let ([timing], [a, b, c, d]) = (arrival, pulse);
+                arrival = [Vec::new()];
+                pulse = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+                project(
+                    [timing, a, b, c, d],
+                    |inputs| {
+                        self.grid.project_instrument_slopes_at(
+                            scale.t0_us,
+                            flight_path_m,
+                            &scale.pulse,
+                            inputs,
+                        )
+                    },
+                    &mut projected,
+                )?;
+            }
             project(
                 pulse,
                 |inputs| {

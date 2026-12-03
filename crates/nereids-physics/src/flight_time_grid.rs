@@ -700,6 +700,23 @@ impl FlightTimeGrid {
         })
     }
 
+    /// [`Self::project_arrival_slopes_at`] as channel 0 and the four of
+    /// [`Self::project_pulse_slopes_at`] after it, from one pass over the points.
+    ///
+    /// # Errors
+    /// As [`Self::project_pulse_slopes_at`].
+    pub fn project_instrument_slopes_at(
+        &self,
+        t0_us: f64,
+        flight_path_m: f64,
+        params: &IkedaCarpenterParams,
+        inputs: [&[&[f64]]; 5],
+    ) -> Result<[Vec<Vec<f64>>; 5], FlightTimeGridError> {
+        self.project_with(t0_us, flight_path_m, inputs, |energy, arrival| {
+            params.bin_instrument_slopes_at(energy, arrival, &self.time_edges_us)
+        })
+    }
+
     /// Project the two channels of [`Self::tail_slopes_at`] onto incident
     /// spectra. Input and output ordering and accumulation match
     /// [`Self::project_pulse_slopes_at`].
@@ -1137,6 +1154,20 @@ mod storage_tests {
                 .project_arrival_slopes_at(t0, path, params, inputs)
                 .unwrap(),
         );
+        let joint = grid
+            .project_instrument_slopes_at(t0, path, params, [inputs, inputs, &[], inputs, inputs])
+            .unwrap();
+        let alone = grid
+            .project_arrival_slopes_at(t0, path, params, inputs)
+            .unwrap();
+        let pulse_alone = grid
+            .project_pulse_slopes_at(t0, path, params, [inputs; 4])
+            .unwrap();
+        assert_eq!(joint[0], alone);
+        for n in [0, 2, 3] {
+            assert_eq!(joint[n + 1], pulse_alone[n]);
+        }
+        assert!(joint[2].is_empty());
         assert!(
             grid.project_arrival_slopes_at(t0, path, params, &[])
                 .unwrap()

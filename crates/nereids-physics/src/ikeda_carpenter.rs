@@ -495,6 +495,25 @@ fn folded_slopes(pulse: &Recorded, fwhm_us: f64, delay_us: f64) -> [f64; 4] {
     slopes
 }
 
+/// The density folded as [`triangle_fold`] folds it, then [`folded_slopes`],
+/// in one pass over the nodes.
+fn folded_density_and_slopes(pulse: &Recorded, fwhm_us: f64, delay_us: f64) -> [f64; 5] {
+    let mut sums = [0.0; 5];
+    fold_nodes(pulse.alpha, fwhm_us, delay_us, |s, weight| {
+        let x = delay_us - s;
+        sums[0] += weight * (fwhm_us - s.abs()) / (fwhm_us * fwhm_us) * pulse.density(x);
+        let t = (s / fwhm_us).abs();
+        let triangle = weight * (1.0 - t) / fwhm_us;
+        let values = pulse.slopes(x);
+        for (slope, value) in sums[1..4].iter_mut().zip(&values[..3]) {
+            *slope += triangle * value;
+        }
+        let moment = (1.0 / 6.0 - 0.5 * t * t + t.powi(3) / 3.0) / (2.0 * fwhm_us);
+        sums[4] += weight * moment * values[3];
+    });
+    sums
+}
+
 /// The pulse at one energy as the detector records it: rates `α` and `β`,
 /// storage fraction `R`, and the detector tail's fraction `f` and rate
 /// `1/τ_D`.
@@ -1046,6 +1065,44 @@ impl IkedaCarpenterParams {
             }
         };
         Ok(bin_differences(detector_time_edges_us, arrival_us, slopes))
+    }
+
+    /// [`Self::bin_arrival_slopes_at`] then the four of
+    /// [`Self::bin_pulse_slopes_at`], from one evaluation of the pulse per bin edge.
+    ///
+    /// # Errors
+    /// As [`Self::bin_probabilities_at`].
+    pub fn bin_instrument_slopes_at(
+        &self,
+        true_energy_ev: f64,
+        arrival_us: f64,
+        detector_time_edges_us: &[f64],
+    ) -> Result<[Vec<f64>; 5], ResolutionParseError> {
+        let (pulse, h) = self.at_arrival(true_energy_ev, arrival_us, detector_time_edges_us)?;
+        let at_edges: Vec<[f64; 5]> = detector_time_edges_us
+            .iter()
+            .map(|edge| {
+                let x = edge - arrival_us;
+                if h == 0.0 {
+                    let [a, b, c, d] = pulse.slopes(x);
+                    [pulse.density(x), a, b, c, d / 12.0]
+                } else {
+                    folded_density_and_slopes(&pulse, h, x)
+                }
+            })
+            .collect();
+        Ok(std::array::from_fn(|n| {
+            at_edges
+                .windows(2)
+                .map(|w| {
+                    if n == 0 {
+                        w[0][0] - w[1][0]
+                    } else {
+                        w[1][n] - w[0][n]
+                    }
+                })
+                .collect()
+        }))
     }
 
     /// The derivatives of each of [`Self::bin_probabilities_at`] with
@@ -1960,6 +2017,39 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn instrument_slopes_equal_the_arrival_and_pulse_slopes_bit_for_bit() {
+        let edges: Vec<f64> = (0..=1500).map(|k| -20.0 + 0.16 * f64::from(k)).collect();
+        for (alpha, beta, r) in [(110.0, 1.05, 0.28), (0.73, 0.046, 0.19), (2.0, 2.001, 0.9)] {
+            for h in [0.0, 0.3, 0.79, 3.0] {
+                for tail in [None, Some((0.1, 2.0))] {
+                    let params = IkedaCarpenterParams {
+                        channel_fwhm_us: Some(h),
+                        detector_tail: tail
+                            .map(|(fraction, decay_us)| DetectorTail { fraction, decay_us }),
+                        ..IkedaCarpenterParams::constant(alpha, beta, r)
+                    };
+                    for arrival in [-30.0, 0.0, 0.05, 11.3, 200.0] {
+                        let joint = params
+                            .bin_instrument_slopes_at(5.0, arrival, &edges)
+                            .unwrap();
+                        let alone = params.bin_arrival_slopes_at(5.0, arrival, &edges).unwrap();
+                        let pulse = params.bin_pulse_slopes_at(5.0, arrival, &edges).unwrap();
+                        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                        assert_eq!(
+                            bits(&joint[0]),
+                            bits(&alone),
+                            "α {alpha} h {h} {tail:?} {arrival}"
+                        );
+                        for n in 0..4 {
+                            assert_eq!(bits(&joint[n + 1]), bits(&pulse[n]), "α {alpha} h {h} {n}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
