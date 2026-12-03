@@ -279,8 +279,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - A count fit whose grid-change spread has not met its bound (a map region's
   share of the bound in `fit_map`) when a further halving would pass the point
-  cap is reported unconverged on its last grid, naming the last three spreads
-  and the bound, where the point-cap error stopped it.
+  cap is reported unconverged on its last grid, naming up to the last three
+  spreads and the bound. A map patch that does not converge names its fit's
+  reason. The one-interval open beam still ends with the point-cap error.
 - The zero-gap search keeps any trial within 0.1 of its own sd, once a second
   trial has read. Inside a bracket it also keeps a trial within the root sd (or
   the search's resolution) of the root of the straight line through five or

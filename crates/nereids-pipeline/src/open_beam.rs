@@ -470,7 +470,9 @@ pub(crate) fn open_beam_with_intervals(
         .above(negligible);
     let fit_beam =
         |start: &BeamSpline| fit_beam(&grid, start, &observations, &live, &known, filter);
-    let mut ladder = vec![fit_beam(&ladder_start)?];
+    let first = fit_beam(&ladder_start)?;
+    first_rung(&first.fit)?;
+    let mut ladder = vec![first];
     let unconverged = |candidate: &Candidate| LadderEnd::Unconverged {
         intervals: candidate.beam.intervals(),
         rule: candidate.fit.unconverged.clone().unwrap_or_default(),
@@ -486,9 +488,10 @@ pub(crate) fn open_beam_with_intervals(
         }
         // A richer beam bends before the first knot as the one-interval beam does.
         match fit_beam(&last.beam.with_held_curvature().refined()) {
-            Ok(candidate) if candidate.fit.converged => ladder.push(candidate),
-            Ok(candidate) if candidate.fit.capped => break LadderEnd::PointCap { intervals },
-            Ok(candidate) => break unconverged(&candidate),
+            Ok(candidate) => match richer_end(&candidate.fit, intervals) {
+                None => ladder.push(candidate),
+                Some(end) => break end,
+            },
             Err(PipelineError::FlightTimeGrid(FlightTimeGridError::TooManyPoints { .. })) => {
                 break LadderEnd::PointCap { intervals };
             }
@@ -688,6 +691,31 @@ struct Candidate {
     fit: GridFit,
 }
 
+/// The point-cap error when the one-interval beam's grid reached the cap unsettled.
+fn first_rung(fit: &GridFit) -> Result<(), PipelineError> {
+    if fit.capped {
+        return Err(FlightTimeGridError::TooManyPoints {
+            step_us: fit.step_us / 2.0,
+        }
+        .into());
+    }
+    Ok(())
+}
+
+/// How the fit of a richer beam of `intervals` intervals ends the ladder; `None` if it converged.
+fn richer_end(fit: &GridFit, intervals: usize) -> Option<LadderEnd> {
+    if fit.converged {
+        None
+    } else if fit.capped {
+        Some(LadderEnd::PointCap { intervals })
+    } else {
+        Some(LadderEnd::Unconverged {
+            intervals,
+            rule: fit.unconverged.clone().unwrap_or_default(),
+        })
+    }
+}
+
 /// A constant incident beam of `exp(theta)` neutrons/us. Pulse folding and a
 /// filter are linear in that level: mu_k = unit_k*exp(theta) + known_k.
 /// `Recorded` applies any known live efficiency after these physical arrivals.
@@ -825,8 +853,8 @@ impl GridStart<'_> {
 
 /// Fits on a grid halved until `done` accepts its grid-change spread.
 ///
-/// `bound` is the spread `done` accepts at most. A halving past [`MAX_POINTS`] ends the
-/// fit unconverged on its last grid, naming the last spreads and `bound`.
+/// A halving past [`MAX_POINTS`] ends the fit unconverged on its last grid, naming up to
+/// the last three spreads and `bound`, the spread a converging fit must reach.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fit_on_halved_grids<M: FitModel>(
     first_grid: &Arc<FlightTimeGrid>,
@@ -1494,6 +1522,23 @@ pub(crate) mod tests {
         assert!(!slow.converged);
         let rule = slow.unconverged.expect("rule");
         assert!(rule.ends_with("against a bound of 1.00e-6"), "{rule}");
+    }
+
+    #[test]
+    fn a_first_rung_whose_grid_reaches_the_point_cap_unsettled_is_the_point_cap_error() {
+        let slow = fit_with_offset_power(40.0, 0.1);
+        match first_rung(&slow) {
+            Err(PipelineError::FlightTimeGrid(FlightTimeGridError::TooManyPoints { .. })) => {}
+            other => panic!("{other:?}"),
+        }
+        assert!(first_rung(&fit_with_offset_power(40.0, 2.0)).is_ok());
+    }
+
+    #[test]
+    fn a_richer_rung_whose_grid_reaches_the_point_cap_unsettled_ends_the_ladder_at_the_cap() {
+        let slow = fit_with_offset_power(40.0, 0.1);
+        assert_eq!(richer_end(&slow, 2), Some(LadderEnd::PointCap { intervals: 2 }));
+        assert_eq!(richer_end(&fit_with_offset_power(40.0, 2.0), 2), None);
     }
 
     #[test]
