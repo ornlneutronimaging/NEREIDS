@@ -453,6 +453,20 @@ independently. The material's excluded_ranges give the sample bins left out
 of the likelihood. A tabulated instrument resolution is not part of this
 engine: the pulse is the moderator model.
 
+### Energy span of the fit grid
+
+grid_energy_span(time_edges_us, calibration) returns the lowest and highest
+energy in eV of the grid fit_counts starts from for these time edges. The grid
+is taken at the calibration's starting t0, flight path and pulse, without a
+region's timing offset, and includes the earlier times the pulse reaches. It
+raises ValueError if the calibration or the time edges are invalid. The
+thermometry workflow uses it to choose the energy window of the File 32
+resonance covariances.
+
+```python
+lowest_ev, highest_ev = nereids.grid_energy_span(edges, calibration)
+```
+
 ### Expected counts without a fit
 
 expected_counts(measurement, calibration, beams) returns the counts the count
