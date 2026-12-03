@@ -1085,6 +1085,18 @@ pub(crate) struct BeamStart {
     pub(crate) ladder_end: LadderEnd,
 }
 
+/// The starting beams a counts fit uses, each with its curvature before the
+/// first knot held.
+fn held_before_knots(opens: Vec<BeamStart>) -> Vec<BeamStart> {
+    opens
+        .into_iter()
+        .map(|open| BeamStart {
+            beam: open.beam.with_held_curvature(),
+            ..open
+        })
+        .collect()
+}
+
 impl From<OpenBeamStart> for BeamStart {
     fn from(open: OpenBeamStart) -> Self {
         Self {
@@ -2063,6 +2075,7 @@ pub(crate) fn fit_counts_answer(
             })
             .collect::<Result<_, PipelineError>>()?,
     };
+    let opens = held_before_knots(opens);
     let beams: Vec<BeamSpline> = opens.iter().map(|open| open.beam.clone()).collect();
     let sizes: Vec<usize> = beams.iter().map(|beam| beam.coefficients().len()).collect();
     let pixels: Vec<f64> = regions.iter().map(|region| region.pixels).collect();
@@ -4769,6 +4782,36 @@ mod tests {
     use super::*;
     use crate::open_beam::Pulse;
     use crate::open_beam::tests::{ALPHA, BETA, EDGES_US, FLIGHT_PATH_M, R, T0_US, grid};
+
+    #[test]
+    fn loose_last_coefficients_leave_the_beam_before_the_knots_alone() {
+        let spline = BeamSpline::constant(280.0, 470.0, 1.0).refined().refined().refined();
+        let wavy: Vec<f64> = (0..spline.coefficients().len())
+            .map(|i| 9.0 + (i as f64 * 0.7).sin())
+            .collect();
+        let start = |beam: BeamSpline| BeamStart {
+            beam,
+            log_level: 9.0,
+            overdispersion: None,
+            at_limit: true,
+            ladder_end: LadderEnd::Admission,
+        };
+        let [held] = <[BeamStart; 1]>::try_from(held_before_knots(vec![start(
+            spline.with_coefficients(&wavy),
+        )]))
+        .expect("one beam");
+        let mut loose = wavy.clone();
+        let last = loose.len() - 1;
+        (loose[last - 2], loose[last]) = (loose[last - 2] + 40.0, loose[last] - 40.0);
+        let moved = held.beam.with_coefficients(&loose);
+        for u in [150.0, 220.0, 279.0] {
+            let (before, after) = (held.beam.per_us(u).ln(), moved.per_us(u).ln());
+            assert!(
+                (before - after).abs() < 1e-12,
+                "at {u} µs the last coefficients moved ln φ from {before} to {after}"
+            );
+        }
+    }
 
     #[test]
     fn a_fitted_temperature_starts_its_second_fit_hot_within_its_bounds() {
