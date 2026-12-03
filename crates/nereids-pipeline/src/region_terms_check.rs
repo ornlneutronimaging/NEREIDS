@@ -1,5 +1,6 @@
 //! Finite-difference checks of one region's shared-quantity slopes and information.
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 
 use nereids_endf::resonance::test_support::synthetic_isotope_multi;
@@ -16,6 +17,9 @@ use crate::counts_fit::{
 use crate::open_beam::{
     Acquisition, AtCap, BOUND, Calibration, LadderEnd, Pulse, open_beam_with_intervals,
 };
+
+/// A held fit's grid with its halvings, and each run's overdispersion.
+type HeldGrid<'a> = (&'a (Arc<FlightTimeGrid>, usize), [Option<f64>; 2]);
 
 const ROLES: [Role; 7] = [
     Role::Normalization,
@@ -131,7 +135,7 @@ fn fit(
     measurement: &Measurement,
     calibration: &Calibration,
     beam: &BeamStart,
-    held: Option<(&(Arc<FlightTimeGrid>, usize), [Option<f64>; 2])>,
+    held: Option<HeldGrid<'_>>,
 ) -> (CountsFit, Answer) {
     let numbers: Vec<f64> = calibration
         .instrument()
@@ -460,7 +464,7 @@ fn check(
     };
     let halved = |i: usize| [STEPS[i], STEPS[i] / 2.0, STEPS[i] / 4.0];
 
-    for i in 0..ROLES.len() {
+    for (i, name) in NAMES.iter().enumerate() {
         let curvature: Vec<f64> = halved(i)
             .iter()
             .map(|&h| {
@@ -471,7 +475,7 @@ fn check(
             .collect();
         let analytic = truth_terms.information.get(i, i);
         report(
-            format!("information {0}–{0}", NAMES[i]),
+            format!("information {name}–{name}"),
             analytic,
             analytic,
             &curvature,
@@ -492,7 +496,7 @@ fn check(
     let scale = (truth_terms.information.get(t, t) * truth_terms.information.get(l, l)).sqrt();
     report("information t0–flight path".into(), analytic, scale, &cross);
 
-    for i in 0..ROLES.len() {
+    for (i, name) in NAMES.iter().enumerate() {
         let slope_estimates: Vec<f64> = halved(i)
             .iter()
             .map(|&h| {
@@ -503,7 +507,7 @@ fn check(
         let analytic = off_terms.gradient[i];
         let scale = analytic.abs().max(slope_estimates[2].abs());
         report(
-            format!("slope {}", NAMES[i]),
+            format!("slope {name}"),
             analytic,
             scale,
             &slope_estimates,
@@ -729,7 +733,7 @@ fn trial_slopes_match_region_terms_under_measured_dispersions() {
         weighted(&centre, weights)
     );
     let mut lines = Vec::new();
-    for i in 0..ROLES.len() {
+    for (i, name) in NAMES.iter().enumerate() {
         let estimates: Vec<f64> = [STEPS[i], STEPS[i] / 2.0, STEPS[i] / 4.0]
             .iter()
             .map(|&h| {
@@ -752,14 +756,14 @@ fn trial_slopes_match_region_terms_under_measured_dispersions() {
         lines.push(format!(
             "measured dispersions slope {}: analytic {analytic:.9e} extrapolated {previous:.9e} \
              {best:.9e} relative {error:+.3e} spread {spread:+.1e}",
-            NAMES[i]
+            name
         ));
         if !(scale > 0.0 && error.is_finite() && spread.is_finite())
             || spread.abs() > TOLERANCE / 3.0
         {
-            lines.push(format!("{}: unstable reference", NAMES[i]));
+            lines.push(format!("{name}: unstable reference"));
         } else if error.abs() > TOLERANCE {
-            lines.push(format!("{}: analytic off by {error:+.3e}", NAMES[i]));
+            lines.push(format!("{name}: analytic off by {error:+.3e}"));
         }
     }
     for line in &lines {
@@ -874,15 +878,15 @@ fn trial_refits_follow_a_shared_step_below_the_decrement_test() {
     let mut lines = Vec::new();
     let mut failures = Vec::new();
     let mut checked = 0;
-    for i in 0..ROLES.len() {
+    for (i, name) in NAMES.iter().enumerate() {
         let (diagonal, profiled) = (truth_terms.diagonal[i], truth_terms.information.get(i, i));
         // The own parameters' share of this quantity's information: a shared move Δ leaves them
         // the decrement ½Δ²(diagonal − profiled).
         let induced = diagonal - profiled;
-        if !(induced > TOLERANCE * profiled.abs()) {
+        if induced.partial_cmp(&(TOLERANCE * profiled.abs())) != Some(Ordering::Greater) {
             lines.push(format!(
                 "{}: own share {induced:.3e} of {diagonal:.3e}, not checked",
-                NAMES[i]
+                name
             ));
             continue;
         }
@@ -903,17 +907,17 @@ fn trial_refits_follow_a_shared_step_below_the_decrement_test() {
             lines.push(format!(
                 "{} Δ {delta:.3e} t {t}: difference {difference:.9e} analytic {analytic:.9e} \
                  relative {error:+.3e}, own share {:.3e}, refits unmoved {frozen:?}",
-                NAMES[i],
+                name,
                 induced / diagonal
             ));
             if frozen.contains(&true) {
                 failures.push(format!(
                     "{} t {t}: a refit kept its seed's own parameters",
-                    NAMES[i]
+                    name
                 ));
             }
-            if !(error.abs() <= TOLERANCE) {
-                failures.push(format!("{} t {t}: analytic off by {error:+.3e}", NAMES[i]));
+            if !matches!(error.abs().partial_cmp(&TOLERANCE), Some(Ordering::Less | Ordering::Equal)) {
+                failures.push(format!("{name} t {t}: analytic off by {error:+.3e}"));
             }
         }
     }
