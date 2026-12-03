@@ -382,6 +382,28 @@ def _gap_line(
     }
 
 
+def _curved(line: dict[str, float]) -> bool:
+    """Whether a parabola fits `line`'s trials better than the line, at the 0.90 quantile of F."""
+    n = int(line["trials"])
+    return n > 3 and line["curvature_f"] > GAP_CURVATURE_F[min(n, 10) - 4]
+
+
+def _gap_slope(trials: list[tuple[float, float, float]], chosen: int, line: dict[str, float] | None) -> float:
+    """The gap's slope at the kept trial, in K/m, for the flight path's sd.
+
+    The flattest of `line` and the line through every read trial; the secant to the
+    nearest other read trial joins them only when `line` is None, holds under three
+    trials, or is curved.
+    """
+    length, gap, _ = trials[chosen]
+    every = _gap_line(trials, length, math.inf)
+    slopes = [x["slope_k_per_m"] for x in (line, every) if x is not None]
+    if line is None or line["trials"] < 3 or _curved(line):
+        other = min((t for i, t in enumerate(trials) if i != chosen and math.isfinite(t[1])), key=lambda t: abs(t[0] - length))
+        slopes.append((other[1] - gap) / (other[0] - length))
+    return min(slopes, key=abs)
+
+
 def _zero_gap(
     gap_of: Callable[[float], tuple[float, float] | str], start_m: float
 ) -> tuple[list[tuple[float, float, float]], int | None, str | None, dict[str, float] | None]:
@@ -441,10 +463,6 @@ def _zero_gap(
             return None
         return line
 
-    def curved(line: dict[str, float]) -> bool:
-        n = int(line["trials"])
-        return n > 3 and line["curvature_f"] > GAP_CURVATURE_F[min(n, 10) - 4]
-
     def finish(
         index: int, line: dict[str, float] | None = None
     ) -> tuple[list[tuple[float, float, float]], int, None, dict[str, float] | None]:
@@ -466,7 +484,7 @@ def _zero_gap(
         root, center = line["root_m"], trials[anchor(pair)][0]
         if not llo <= root <= lhi:
             return False
-        if line["trials"] < GAP_NOISE_TRIALS or curved(line):
+        if line["trials"] < GAP_NOISE_TRIALS or _curved(line):
             return False
         reach = max(resolution, line["root_sd_m"])
         tolerance = GAP_NOISE_FACTOR * line["noise_k"]
@@ -579,11 +597,15 @@ def _zero_gap(
                 line = _gap_line(trials, lb)
                 if line is not None:
                     slope = line["slope_k_per_m"]
+                    newton, to_root = -gb / slope, line["root_m"] - lb
+                    # The farther of the Newton point and the line's root when both lie ahead, to cross the root.
+                    aim = max(newton, to_root, key=abs) if newton * to_root > 0 else newton
                 else:
                     nearest = min((i for i in read() if i != b), key=lambda i: abs(trials[i][0] - lb))
                     slope = (trials[nearest][1] - gb) / (trials[nearest][0] - lb)
+                    aim = -gb / slope if math.isfinite(slope) and slope != 0 else math.nan
                 if math.isfinite(slope) and slope != 0:
-                    step = max(-LENGTH_STEP * start_m, min(LENGTH_STEP * start_m, -gb / slope))
+                    step = max(-LENGTH_STEP * start_m, min(LENGTH_STEP * start_m, aim))
                     length = min(high, max(low, lb + step))
                     if any(abs(t[0] - length) <= resolution and math.isnan(t[1]) for t in trials):
                         length += 0.25 * (lb - length)
@@ -844,10 +866,7 @@ def calibrate_pooled(
     length, gap, sigma = trials[chosen]
     trial, reading = found[length]
     other = min((t for i, t in enumerate(trials) if i != chosen and math.isfinite(t[1])), key=lambda t: abs(t[0] - length))
-    every = _gap_line(trials, length, math.inf)
-    # The flattest of the gap's line, the secant to the nearest read trial and the line through every read trial.
-    slopes = [(other[1] - gap) / (other[0] - length)] + [x["slope_k_per_m"] for x in (line, every) if x is not None]
-    slope = min(slopes, key=abs)
+    slope = _gap_slope(trials, chosen, line)
     # The line's root sd and the kept trial's distance from that root.
     root_sd, offset = (line["root_sd_m"], length - line["root_m"]) if line is not None else (0.0, 0.0)
     sd = {

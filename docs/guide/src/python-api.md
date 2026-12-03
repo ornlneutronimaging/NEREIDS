@@ -642,15 +642,17 @@ reading.temperature_k, reading.sigma_k
   (15 mm) of it. When that line holds `GAP_NOISE_TRIALS` (5) or more trials,
   slopes as the bracket does, reaches 0 inside it, and its trials' scatter is
   not explained better by a parabola (F at most the 0.90 quantile,
-  `GAP_CURVATURE_F`), a read trial within the root's sd (or the search's
-  resolution) of that root is kept when its gap is at most `GAP_NOISE_FACTOR`
-  (2) times the scatter; with no read trial there, the reference is read at the
-  root. The search starts at the fitted flight path and reads steps to either
+  `GAP_CURVATURE_F`), a read trial inside the bracket and within the root's sd
+  (or the search's resolution) of that root is kept when its gap is at most
+  `GAP_NOISE_FACTOR` (2) times the scatter; with no read trial there, the
+  reference is read at the root. The search starts at the fitted flight path and reads steps to either
   side; when only the start reads, up to two reads halfway to the nearest
   failure come before the larger steps and the ends of the reach, while trials
-  remain. With two trials read it takes Newton steps, clamped
-  to 0.16 % of the start until a bracket exists; a Newton point that failed
-  before moves a quarter of the way to the trial it steps from. Inside a
+  remain. With two trials read, until a bracket exists, it steps from the trial
+  with the smallest gap to the farther of its Newton point on the line's slope
+  and the line's root, when both lie ahead, else to the Newton point, clamped to
+  0.16 % of the start; a Newton point that failed before moves a quarter of the
+  way to the trial it steps from. Inside a
   bracket every step stays in it and within 15 mm of the anchor: a Newton step
   on the line's slope (three or more trials, sloping as the bracket does), else
   on the slope across the bracket unless that point lies within the gap's
@@ -666,9 +668,10 @@ reading.temperature_k, reading.sigma_k
   is not converged and `unconverged` says why, naming every failed trial. `gap_trials` lists every flight path tried with the
   reference's gap and sd there, and `reference` is the reading kept. The flight
   path's sd adds in quadrature (σ_ref² + σ_TC²)^½ over the size of the
-  flattest of three slopes (of `gap_line`, of the secant to the kept trial's
-  nearest read trial, and of the line through every read trial), `gap_line`'s
-  root sd, and the kept trial's distance from its root. `gap_line` is the line
+  flattest of the slopes of `gap_line` and of the line through every read
+  trial, `gap_line`'s root sd, and the kept trial's distance from its root. The
+  secant to the kept trial's nearest read trial joins those slopes only when
+  `gap_line` is None, holds under three trials, or is curved (`GAP_CURVATURE_F`). `gap_line` is the line
   that kept the trial on the gap's scatter, else the line about the kept trial,
   or None with no other read trial within 15 mm (then the last two terms are
   0). Here
