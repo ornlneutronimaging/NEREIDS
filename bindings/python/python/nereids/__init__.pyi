@@ -1408,7 +1408,16 @@ class Pulse:
     in microseconds squared, and an optional detector tail (f, tau_D): the detector records a
     fraction f of the counts late by an exponential delay of mean tau_D
     microseconds. exponents is (p_alpha, p_beta), each within 0 to 1; None
-    is a known 1/2."""
+    is a known 1/2.
+
+    References
+    ----------
+    S. Ikeda and J. M. Carpenter, Nucl. Instrum. Methods A 239 (1985) 536,
+    Eq. 10': the pulse. alpha = alpha0*sqrt(E) is the high-energy limit of its
+    Eqs. 11-12. Its Eqs. 13-14, a constant beta and R = exp(-E/E0), were fitted
+    for IPNS moderators below 1 eV. beta = beta0*E^p_beta and a constant R,
+    fitted per instrument, are empirical. The references give no form for the
+    proton pulse; the triangle is assumed."""
 
     def __init__(
         self,

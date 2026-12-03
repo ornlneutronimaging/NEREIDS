@@ -91,6 +91,16 @@ impl Calibration {
 /// smooth down to `h = 0`, and an optional detector tail.  `α` and `β` must be
 /// at least 1e-9 µs⁻¹ across the span, `β` even where the storage fraction is
 /// 0.
+///
+/// # References
+/// S. Ikeda and J. M. Carpenter, Nucl. Instrum. Methods A 239 (1985) 536,
+/// Eq. 10′: the pulse. `α = α₀·√E` is the high-energy limit of its Eqs. 11–12.
+///
+/// Its Eqs. 13–14, a constant `β` and `R = exp(−E/E₀)`, were fitted for IPNS
+/// moderators below 1 eV. `β = β₀·E^p_β` and a constant `R`, fitted per
+/// instrument, are empirical.
+///
+/// The references give no form for the proton pulse; the triangle is assumed.
 #[derive(Debug, Clone)]
 pub struct Pulse {
     /// `[α₀, α₁]`, in 1/(µs·eV^p_α) and 1/µs, each 0 or more.
