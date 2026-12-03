@@ -460,9 +460,42 @@ const GAUSS_LEGENDRE_16: [(f64, f64); 8] = [
     (0.989_400_934_991_649_9, 0.027_152_459_411_754_055),
 ];
 
-fn fold_nodes(alpha: f64, fwhm_us: f64, delay_us: f64, mut node: impl FnMut(f64, f64)) {
+const GAUSS_LEGENDRE_6: [(f64, f64); 3] = [
+    (0.238_619_186_083_196_9, 0.467_913_934_572_691),
+    (0.661_209_386_466_264_5, 0.360_761_573_048_138_6),
+    (0.932_469_514_203_152_1, 0.171_324_492_379_170_4),
+];
+
+/// The prompt part's largest share of the storage part, as a logarithm, below
+/// which a fold past the triangle takes the 6-point rule.
+const PROMPT_NEGLIGIBLE: f64 = -46.0;
+
+#[cfg(test)]
+thread_local! {
+    static PANELS_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn fold_nodes(pulse: &Recorded, fwhm_us: f64, delay_us: f64, mut node: impl FnMut(f64, f64)) {
+    #[cfg(test)]
+    let smooth_allowed = !PANELS_ONLY.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    let smooth_allowed = true;
+    if smooth_allowed
+        && delay_us >= fwhm_us
+        && pulse.smooth_between(delay_us - fwhm_us, delay_us + fwhm_us, fwhm_us)
+    {
+        for (lo, hi) in [(-fwhm_us, 0.0), (0.0, fwhm_us)] {
+            let (centre, half) = (0.5 * (lo + hi), 0.5 * (hi - lo));
+            for &(position, weight) in &GAUSS_LEGENDRE_6 {
+                for s in [centre - half * position, centre + half * position] {
+                    node(s, half * weight);
+                }
+            }
+        }
+        return;
+    }
     let end = delay_us.min(fwhm_us);
-    let finest = 2.0 / alpha.max(MIN_RATE);
+    let finest = 2.0 / pulse.alpha.max(MIN_RATE);
     for (lo, hi) in [(-fwhm_us, end.min(0.0)), (0.0, end)] {
         let (mut right, mut width) = (hi, finest);
         while right > lo {
@@ -480,13 +513,13 @@ fn fold_nodes(alpha: f64, fwhm_us: f64, delay_us: f64, mut node: impl FnMut(f64,
 }
 
 fn triangle_fold<const N: usize>(
-    alpha: f64,
+    pulse: &Recorded,
     fwhm_us: f64,
     delay_us: f64,
     g: impl Fn(f64) -> [f64; N],
 ) -> [f64; N] {
     let mut total = [0.0; N];
-    fold_nodes(alpha, fwhm_us, delay_us, |s, weight| {
+    fold_nodes(pulse, fwhm_us, delay_us, |s, weight| {
         for (sum, value) in total.iter_mut().zip(g(delay_us - s)) {
             *sum += weight * (fwhm_us - s.abs()) / (fwhm_us * fwhm_us) * value;
         }
@@ -508,7 +541,7 @@ fn triangle_mass_above(fwhm_us: f64, delay_us: f64) -> f64 {
 
 fn folded_slopes(pulse: &Recorded, fwhm_us: f64, delay_us: f64) -> [f64; 4] {
     let mut slopes = [0.0; 4];
-    fold_nodes(pulse.alpha, fwhm_us, delay_us, |s, weight| {
+    fold_nodes(pulse, fwhm_us, delay_us, |s, weight| {
         let x = delay_us - s;
         let t = (s / fwhm_us).abs();
         let triangle = weight * (1.0 - t) / fwhm_us;
@@ -526,7 +559,7 @@ fn folded_slopes(pulse: &Recorded, fwhm_us: f64, delay_us: f64) -> [f64; 4] {
 /// in one pass over the nodes.
 fn folded_density_and_slopes(pulse: &Recorded, fwhm_us: f64, delay_us: f64) -> [f64; 5] {
     let mut sums = [0.0; 5];
-    fold_nodes(pulse.alpha, fwhm_us, delay_us, |s, weight| {
+    fold_nodes(pulse, fwhm_us, delay_us, |s, weight| {
         let x = delay_us - s;
         sums[0] += weight * (fwhm_us - s.abs()) / (fwhm_us * fwhm_us) * pulse.density(x);
         let t = (s / fwhm_us).abs();
@@ -555,6 +588,24 @@ struct Recorded {
 impl Recorded {
     fn delayed(&self) -> Option<(f64, f64)> {
         self.tail.filter(|&(fraction, _)| fraction != 0.0)
+    }
+
+    /// Whether, at every delay in `[tau_lo, tau_hi]` µs, the prompt part is
+    /// below `e^PROMPT_NEGLIGIBLE` of the storage part and the rest decays by
+    /// under a factor `e` over `width_us`.
+    fn smooth_between(&self, tau_lo: f64, tau_hi: f64, width_us: f64) -> bool {
+        let (alpha, beta) = (self.alpha.max(MIN_RATE), self.beta.max(MIN_RATE));
+        let rate = self.tail.map_or(beta, |(_, rate)| beta.max(rate));
+        if !(self.r > 0.0 && alpha.is_finite() && rate.is_finite() && rate * width_us <= 1.0) {
+            return false;
+        }
+        // Prompt parts are at most α²τ³·e^(−ατ) up to a factor of order one.
+        let prompt = -alpha * tau_lo
+            + 3.0 * (1.0 + alpha * tau_hi).ln()
+            + (1.0 + tau_hi).ln()
+            + (1.0 + alpha).ln();
+        let storage = (self.r * beta.min(1.0)).ln() - beta * tau_hi;
+        prompt - storage < PROMPT_NEGLIGIBLE
     }
 
     fn cdf(&self, tau: f64) -> f64 {
@@ -1000,7 +1051,7 @@ impl IkedaCarpenterParams {
             if h == 0.0 {
                 pulse.cdf(x)
             } else {
-                triangle_fold(pulse.alpha, h, x, |tau| [pulse.cdf(tau)])[0].clamp(0.0, 1.0)
+                triangle_fold(&pulse, h, x, |tau| [pulse.cdf(tau)])[0].clamp(0.0, 1.0)
             }
         };
         // Past the median a bin is the difference of survivals, so a far tail
@@ -1009,7 +1060,7 @@ impl IkedaCarpenterParams {
             if h == 0.0 {
                 pulse.survival(x)
             } else {
-                (triangle_fold(pulse.alpha, h, x, |tau| [pulse.survival(tau)])[0]
+                (triangle_fold(&pulse, h, x, |tau| [pulse.survival(tau)])[0]
                     + triangle_mass_above(h, x))
                 .clamp(0.0, 1.0)
             }
@@ -1066,7 +1117,7 @@ impl IkedaCarpenterParams {
             if h == 0.0 {
                 pulse.density(x)
             } else {
-                triangle_fold(pulse.alpha, h, x, |tau| [pulse.density(tau)])[0]
+                triangle_fold(&pulse, h, x, |tau| [pulse.density(tau)])[0]
             }
         };
         let densities: Vec<f64> = detector_time_edges_us
@@ -1164,7 +1215,7 @@ impl IkedaCarpenterParams {
             if h == 0.0 {
                 pulse.tail_slopes(x)
             } else {
-                triangle_fold(pulse.alpha, h, x, |tau| pulse.tail_slopes(tau))
+                triangle_fold(&pulse, h, x, |tau| pulse.tail_slopes(tau))
             }
         };
         Ok(bin_differences(detector_time_edges_us, arrival_us, slopes))
@@ -1967,7 +2018,7 @@ mod tests {
                     let density = if h == 0.0 {
                         pulse.density(s)
                     } else {
-                        triangle_fold(pulse.alpha, h, s, |tau| [pulse.density(tau)])[0]
+                        triangle_fold(&pulse, h, s, |tau| [pulse.density(tau)])[0]
                     };
                     total += half * weight * density;
                 }
@@ -2027,14 +2078,14 @@ mod tests {
             if h == 0.0 {
                 pulse.cdf(x)
             } else {
-                triangle_fold(pulse.alpha, h, x, |tau| [pulse.cdf(tau)])[0].clamp(0.0, 1.0)
+                triangle_fold(&pulse, h, x, |tau| [pulse.cdf(tau)])[0].clamp(0.0, 1.0)
             }
         };
         let survival = |x: f64| {
             if h == 0.0 {
                 pulse.survival(x)
             } else {
-                (triangle_fold(pulse.alpha, h, x, |tau| [pulse.survival(tau)])[0]
+                (triangle_fold(&pulse, h, x, |tau| [pulse.survival(tau)])[0]
                     + triangle_mass_above(h, x))
                 .clamp(0.0, 1.0)
             }
@@ -2058,6 +2109,75 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    fn worst_change(fast: &[Vec<f64>], full: &[Vec<f64>]) -> f64 {
+        let mut worst = 0.0_f64;
+        for (a, b) in fast.iter().zip(full) {
+            let largest = b.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+            for (x, y) in a.iter().zip(b) {
+                let scale = y.abs().max(1e-2 * largest);
+                if scale > 0.0 {
+                    worst = worst.max((x - y).abs() / scale);
+                }
+            }
+        }
+        worst
+    }
+
+    #[test]
+    fn six_point_folds_past_the_triangle_match_the_panel_folds_within_1e_12() {
+        let edges: Vec<f64> = (0..=4060).map(|k| 0.16 * f64::from(k)).collect();
+        let mut worst = 0.0_f64;
+        for energy in [8.0_f64, 20.0, 50.0, 100.0, 200.0, 2000.0] {
+            let (alpha, beta) = (0.737 * energy.sqrt(), 0.0496 * energy.sqrt());
+            let arrival = 72.298 * 25.0 / energy.sqrt();
+            for (r, h, tail) in [
+                (0.196, 0.6, None),
+                (0.02, 0.6, None),
+                (0.9, 0.3, None),
+                (0.196, 0.6, Some((0.1, 1.2))),
+            ] {
+                let params = IkedaCarpenterParams {
+                    channel_fwhm_us: Some(h),
+                    detector_tail: tail
+                        .map(|(fraction, decay_us)| DetectorTail { fraction, decay_us }),
+                    ..IkedaCarpenterParams::constant(alpha, beta, r)
+                };
+                let rows = |panels: bool| {
+                    PANELS_ONLY.with(|p| p.set(panels));
+                    let mut rows = vec![
+                        params
+                            .bin_probabilities_at(energy, arrival, &edges)
+                            .unwrap(),
+                        params
+                            .bin_arrival_slopes_at(energy, arrival, &edges)
+                            .unwrap(),
+                    ];
+                    rows.extend(params.bin_pulse_slopes_at(energy, arrival, &edges).unwrap());
+                    rows.extend(
+                        params
+                            .bin_instrument_slopes_at(energy, arrival, &edges)
+                            .unwrap(),
+                    );
+                    if tail.is_some() {
+                        rows.extend(params.bin_tail_slopes_at(energy, arrival, &edges).unwrap());
+                    }
+                    PANELS_ONLY.with(|p| p.set(false));
+                    rows
+                };
+                let (fast, full) = (rows(false), rows(true));
+                let change = worst_change(&fast, &full);
+                // A tail's terms divide by λ − β, which raises both folds' rounding.
+                let bound = if tail.is_some() { 2e-12 } else { 1e-12 };
+                assert!(
+                    change <= bound,
+                    "E {energy} R {r} h {h} {tail:?}: {change:e}"
+                );
+                worst = worst.max(change);
+            }
+        }
+        eprintln!("largest relative change {worst:e}");
     }
 
     #[test]
