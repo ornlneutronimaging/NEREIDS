@@ -262,11 +262,10 @@ class TestPooling:
         ):
             each = nereids.live_fractions(counts, edges, shutters)
             whole = np.asarray(nereids.region_live(counts, each, cells))
-            # Each live pixel records q = 1 − e^(−λ) of a bin's triggers at its own λ, and so q/λ of its arrivals.
+            # A pixel recording C of T triggers while L of them are live receives T λ arrivals, q = C/(T L) = 1 − e^(−λ).
             pixel_counts = counts[:, kept]
-            q = pixel_counts / (5000.0 * np.asarray(each)[:, kept])
-            arrived = (pixel_counts * -np.log1p(-q) / np.where(q > 0, q, 1.0)).sum(axis=1)
-            assert live == pytest.approx(whole * pixel_counts.sum(axis=1) / arrived, rel=1e-12)
+            arrivals = -np.log1p(-pixel_counts / (5000.0 * np.asarray(each)[:, kept]))
+            assert live == pytest.approx(pixel_counts.sum(axis=1) / (5000.0 * arrivals.sum(axis=1)), rel=1e-12)
             # Nothing was counted before the first bin of the shutter.
             assert whole[0] == 1.0 and np.all((live > 0) & (live < 1))
 
@@ -317,13 +316,21 @@ class TestPooling:
         pair.sample_counts[:, 0, 1] = busy.sample_counts[:, 0, 1]
         pair.open_counts[:, 0, 1] = busy.open_counts[:, 0, 1]
         pooled = thermometry._pooled(pair, np.ones((1, 2), dtype=bool))
-        edges = [float(v) for v in pair.time_edges_us]
-        each = nereids.live_fractions(pair.open_counts, edges, pair.open_shutters)
-        whole = np.asarray(nereids.region_live(pair.open_counts, each, [(0, 0), (0, 1)]))
-        # A pixel at λ arrivals per trigger keeps e^(−λk) of its triggers live in bin k.
-        bins = np.arange(6)
-        arrived = 500.0 * (0.01 * np.exp(-0.01 * bins) + 0.04 * np.exp(-0.04 * bins))
-        assert pooled.open_counts == pytest.approx(arrived * pooled.open_live / whole, rel=1e-12)
+        # Each pixel receives 500 λ arrivals in every bin, live or not.
+        assert pooled.open_counts == pytest.approx(500.0 * (0.01 + 0.04) * pooled.open_live, rel=1e-12)
+
+    def test_pixels_whose_live_fractions_and_rates_both_differ_pool_to_counts_over_arrivals(self):
+        rates = np.array([[0.002, 0.007, 0.012], [0.02, 0.03, 0.045]])
+        pair = self._first_hit_pair(0.0, shape=(8, 2, 3))
+        for counts, scale in ((pair.sample_counts, 0.6), (pair.open_counts, 1.0)):
+            for (row, col), rate in np.ndenumerate(rates):
+                counts[:, row, col] = self._first_hit_pair(scale * rate, shape=(8, 1, 1)).open_counts[:, 0, 0]
+        pooled = thermometry._pooled(pair, np.ones((2, 3), dtype=bool))
+        for counts, live, scale in (
+            (pooled.sample_counts, pooled.sample_live, 0.6),
+            (pooled.open_counts, pooled.open_live, 1.0),
+        ):
+            assert live == pytest.approx(counts / (500.0 * scale * rates.sum()), rel=1e-12)
 
     def test_a_bin_straddling_the_shutter_s_close_takes_its_triggers(self):
         pair = self._first_hit_pair(0.02)

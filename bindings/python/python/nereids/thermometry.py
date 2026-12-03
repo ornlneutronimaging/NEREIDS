@@ -1336,14 +1336,14 @@ def _bin_triggers(edges: list[float], shutters: Any) -> NDArray[np.float64]:
     return triggers
 
 
-def _first_hit_factor(
+def _first_hit_live(
     counts: NDArray[np.float64], live: NDArray[np.float64], triggers: NDArray[np.float64]
 ) -> NDArray[np.float64]:
-    """Each bin's recorded over arrived counts, summed over pixels, from each pixel's own rate.
+    """Each pixel's live fraction times the share q/λ of its arrivals that it records.
 
-    A live pixel records a bin with chance q = 1 − e^(−λ) for λ mean arrivals per trigger, so it
-    records q/λ of its arrivals. `counts` and `live` are in (bin, pixel). Raises ValueError when a
-    pixel's λ in a bin exceeds MAX_ARRIVALS_PER_TRIGGER.
+    A live pixel records a bin with chance q = 1 − e^(−λ) for λ mean arrivals per trigger.
+    `counts` and `live` are in (bin, pixel). Raises ValueError when a pixel's λ in a bin exceeds
+    MAX_ARRIVALS_PER_TRIGGER.
     """
     exposed = triggers[:, None] * live
     q = np.minimum(np.divide(counts, exposed, out=np.zeros_like(counts), where=exposed > 0), 1.0)
@@ -1355,8 +1355,7 @@ def _first_hit_factor(
             f"pixel {pixel} of the region holds {float(arrivals[bin_index, pixel]):.3g} mean arrivals per trigger in "
             f"bin {bin_index}, above the {MAX_ARRIVALS_PER_TRIGGER} that pooled first-hit counts represent; fit its pixels singly"
         )
-    arrived = (counts * np.divide(arrivals, q, out=np.ones_like(q), where=q > 0)).sum(axis=1)
-    return np.divide(counts.sum(axis=1), arrived, out=np.ones_like(arrived), where=arrived > 0)
+    return live * np.divide(q, arrivals, out=np.ones_like(q), where=arrivals > 0)
 
 
 def _pooled(pair: _Pair, mask: NDArray[np.bool_]) -> Pooled:
@@ -1377,11 +1376,10 @@ def _pooled(pair: _Pair, mask: NDArray[np.bool_]) -> Pooled:
         cut = counts[(slice(None),) + box].copy()
         # A pixel outside the region gets no counts, so it cannot fail the live fractions.
         cut[:, ~inside] = 0.0
-        live = nereids.live_fractions(cut, edges, shutters)
-        summed = cut[:, inside].sum(axis=1)
-        region_live = np.asarray(nereids.region_live(cut, live, cells), dtype=float)
-        factor = _first_hit_factor(cut[:, inside], np.asarray(live)[:, inside], _bin_triggers(edges, shutters))
-        return summed, region_live * factor
+        live = np.array(nereids.live_fractions(cut, edges, shutters), dtype=float)
+        live[:, inside] = _first_hit_live(cut[:, inside], live[:, inside], _bin_triggers(edges, shutters))
+        # Σ C / Σ (C / (L q/λ)) is the region's counts over its arrivals.
+        return cut[:, inside].sum(axis=1), np.asarray(nereids.region_live(cut, live, cells), dtype=float)
 
     sample_sum, sample_live = pooled(pair.sample_counts, pair.sample_shutters)
     open_sum, open_live = pooled(pair.open_counts, pair.open_shutters)
