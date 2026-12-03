@@ -160,9 +160,11 @@ def test_the_calibration_recovers_the_instrument(calibration):
 
 
 @pytest.mark.parametrize("name", list(SAMPLES))
-def test_each_temperature_is_read_back(calibration, rng, name):
+def test_each_temperature_is_read_back(calibration, name):
     temperature_k, density_ratio, normalization = SAMPLES[name]
-    reading = thermometry.read_pooled(calibration, _draw(rng, temperature_k, density_ratio, normalization))
+    # Each case draws from its own stream, so it sees the same counts run alone or with the others.
+    own = np.random.default_rng([SEED, round(temperature_k)])
+    reading = thermometry.read_pooled(calibration, _draw(own, temperature_k, density_ratio, normalization))
     residual = reading.temperature_k - temperature_k
     print(
         f"{name}: {reading.temperature_k:.2f} ± {reading.sigma_k:.2f} K, residual {residual:+.2f} K, "
