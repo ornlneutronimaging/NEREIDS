@@ -639,8 +639,11 @@ reading.temperature_k, reading.sigma_k
   path, steps until a trial is within tolerance or the gap changes sign, closes
   that bracket by regula falsi,
   and stays within `LENGTH_REACH` (0.4 %) of the start in at most `MAX_TRIALS`
-  (10) trials. With no such flight path the calibration is not converged and
-  `unconverged` says why. `gap_trials` lists every flight path tried with the
+  (10) trials. A trial whose calibration or reading fails is kept with a NaN
+  gap and stepped past: steps to either side of the start until two trials
+  read, a halved step after a failed secant step, and the wider side of the
+  bracket after a failure inside it. With no such flight path the calibration
+  is not converged and `unconverged` says why, naming every failed trial. `gap_trials` lists every flight path tried with the
   reference's gap and sd there, and `reference` is the reading kept. The flight
   path's sd is (σ_ref² + σ_TC²)^½ over the size of the gap's slope in the flight path, with
   σ_ref that reading's sd and σ_TC the reference temperature's sd: by default

@@ -469,13 +469,47 @@ class TestZeroGap:
         calls, trials, chosen, reason = self._search(gap)
         assert abs(self._found(trials, chosen, reason) - 25.0) < 1e-3
 
-    def test_a_trial_that_cannot_be_read_ends_the_search(self):
+    def test_a_start_that_cannot_be_read_is_stepped_past(self):
+        root = 25.01016
+
         def gap(length):
-            return "the calibration ended with r on a bound" if length > self.START else -30.0
+            return "the reference reading failed: a step needs more grid points" if length == self.START else 1000.0 * (length - root)
 
         calls, trials, chosen, reason = self._search(gap)
-        assert chosen is None and len(calls) == 2
-        assert "r on a bound" in reason and f"{calls[1]:.6f} m" in reason
+        assert abs(self._found(trials, chosen, reason) - root) <= thermometry.GAP_TOLERANCE * self.SD / 1000.0
+        assert calls[0] == self.START and math.isnan(trials[0][1])
+
+    def test_reads_that_fail_on_one_side_of_the_start_are_stepped_past(self):
+        root = 24.97
+
+        def gap(length):
+            return "the calibration ended with r on a bound" if length > self.START else 1000.0 * (length - root)
+
+        calls, trials, chosen, reason = self._search(gap)
+        assert abs(self._found(trials, chosen, reason) - root) <= thermometry.GAP_TOLERANCE * self.SD / 1000.0
+        assert math.isnan(trials[1][1]) and calls[2] == pytest.approx(self.START * (1 - thermometry.LENGTH_PROBE))
+
+    def test_a_read_that_fails_inside_the_bracket_is_stepped_past(self):
+        root = 25.01016
+        refused = []
+
+        def gap(length):
+            # The first trial between the bracket's ends cannot be read.
+            if self.START * (1 + thermometry.LENGTH_PROBE) < length < self.START * (1 + thermometry.LENGTH_REACH) and not refused:
+                refused.append(length)
+                return "the reference reading did not converge off its bounds"
+            return 26.0 * math.tanh((length - root) / 0.03)
+
+        calls, trials, chosen, reason = self._search(gap)
+        assert refused and refused[0] in calls
+        assert abs(26.0 * math.tanh((self._found(trials, chosen, reason) - root) / 0.03)) <= thermometry.GAP_TOLERANCE * self.SD
+
+    def test_a_search_whose_reads_all_fail_names_every_failure(self):
+        calls, trials, chosen, reason = self._search(lambda length: f"refused at {length:.6f}")
+        assert chosen is None and len(calls) > 2 and len(set(calls)) == len(calls)
+        assert all(math.isnan(trial[1]) for trial in trials)
+        assert f"0 of {len(calls)} trials read the reference" in reason
+        assert all(f"refused at {length:.6f}" in reason for length in calls)
 
 
 class TestZeroGapCalibration:
@@ -645,7 +679,7 @@ class TestZeroGapCalibration:
         result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79)
         assert not result.converged
         assert "the reference reading failed" in result.unconverged and "no standard deviation" in result.unconverged
-        assert len(result.gap_trials) == 1 and math.isnan(result.gap_trials[0][1])
+        assert len(result.gap_trials) > 2 and all(math.isnan(trial[1]) for trial in result.gap_trials)
 
     def test_a_trial_calibration_that_the_fitter_refuses_is_a_failed_trial(self, fitted, foil):
         self._respond(fitted, lambda length: 301.79 + 1000.0 * (length - self.ROOT))

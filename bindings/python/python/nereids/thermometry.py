@@ -320,8 +320,9 @@ def _zero_gap(
 ) -> tuple[list[tuple[float, float, float]], int | None, str | None]:
     """Search the flight path at which the reference's reading equals its temperature.
 
-    `gap_of(L)` gives the gap and its sd in K, or why it cannot read. Every trial
-    lies within `LENGTH_REACH` of `start_m`; at most `MAX_TRIALS` are made.
+    `gap_of(L)` gives the gap and its sd in K, or why it cannot read; a trial that
+    cannot read is kept with a NaN gap and stepped past. Every trial lies within
+    `LENGTH_REACH` of `start_m`; at most `MAX_TRIALS` are made.
 
     Returns
     -------
@@ -330,62 +331,80 @@ def _zero_gap(
         tolerance or None, and why none is.
     """
     trials: list[tuple[float, float, float]] = []
+    failures: list[str] = []
     low, high = start_m * (1 - LENGTH_REACH), start_m * (1 + LENGTH_REACH)
 
-    def run(length: float) -> str | None:
+    def run(length: float) -> bool:
         result = gap_of(length)
         if isinstance(result, str):
             trials.append((length, math.nan, math.nan))
-            return f"the trial at {length:.6f} m: {result}"
+            failures.append(f"at {length:.6f} m {result}")
+            return False
         trials.append((length, float(result[0]), float(result[1])))
-        return None
+        return True
 
     def within(index: int) -> bool:
         _, gap, sd = trials[index]
         return abs(gap) <= GAP_TOLERANCE * sd
 
+    def tried(length: float) -> bool:
+        return any(trial[0] == length for trial in trials)
+
+    def read() -> list[int]:
+        return [i for i, trial in enumerate(trials) if math.isfinite(trial[1])]
+
     def bracket() -> tuple[int, int] | None:
-        ordered = sorted(range(len(trials)), key=lambda i: trials[i][0])
+        ordered = sorted(read(), key=lambda i: trials[i][0])
         pairs = [(i, j) for i, j in zip(ordered, ordered[1:]) if trials[i][1] * trials[j][1] <= 0]
         return min(pairs, key=lambda p: abs(trials[p[0]][0] + trials[p[1]][0] - 2 * start_m), default=None)
 
-    for length in (start_m, start_m * (1 + LENGTH_PROBE)):
-        reason = run(length)
-        if reason is not None:
-            return trials, None, reason
-    if within(0):
-        return trials, 0, None
-    if within(1):
-        return trials, 1, None
-    a, b = 0, 1
-    pair = bracket()
-    while pair is None and len(trials) < MAX_TRIALS:
-        untried = [end for end in (low, high) if all(t[0] != end for t in trials)]
-        if not untried:
+    def ended(reason: str) -> tuple[list[tuple[float, float, float]], None, str]:
+        return trials, None, reason + ("; trials that could not read: " + "; ".join(failures) if failures else "")
+
+    # The start, then steps to either side until two trials read.
+    for offset in (0.0, LENGTH_PROBE, -LENGTH_PROBE, LENGTH_STEP, -LENGTH_STEP, 2 * LENGTH_STEP, -2 * LENGTH_STEP):
+        length = start_m * (1 + offset)
+        if len(read()) == 2 or len(trials) == MAX_TRIALS:
             break
+        if not tried(length) and run(length) and within(len(trials) - 1):
+            return trials, len(trials) - 1, None
+    if len(read()) < 2:
+        return ended(f"{len(read())} of {len(trials)} trials read the reference")
+    a, b = read()
+    pair = bracket()
+    failed: float | None = None
+    while pair is None and len(trials) < MAX_TRIALS:
+        untried = [end for end in (low, high) if not tried(end)]
         (la, ga, _), (lb, gb, _) = trials[a], trials[b]
-        slope = (gb - ga) / (lb - la)
         length = None
-        if math.isfinite(slope) and slope != 0:
-            step = max(-LENGTH_STEP * start_m, min(LENGTH_STEP * start_m, -gb / slope))
-            length = min(high, max(low, lb + step))
-        if length is None or any(t[0] == length for t in trials):
+        if failed is not None:
+            # A step that could not read is halved toward the last trial that did.
+            length = 0.5 * (lb + failed)
+        else:
+            slope = (gb - ga) / (lb - la)
+            if math.isfinite(slope) and slope != 0:
+                step = max(-LENGTH_STEP * start_m, min(LENGTH_STEP * start_m, -gb / slope))
+                length = min(high, max(low, lb + step))
+        if length is None or tried(length) or abs(length - lb) <= LENGTH_RESOLUTION * start_m:
+            if not untried:
+                break
             length = untried[0]
-        reason = run(length)
-        if reason is not None:
-            return trials, None, reason
+        if not run(length):
+            failed = length
+            continue
+        failed = None
         if within(len(trials) - 1):
             return trials, len(trials) - 1, None
         a, b = b, len(trials) - 1
         pair = bracket()
     if pair is None:
-        values = [gap for _, gap, _ in trials]
+        values = [trials[i][1] for i in read()]
         if max(values) == min(values):
-            return trials, None, f"the gap did not change across {len(trials)} trials ({values[0]:+.2f} K)"
-        lengths = [length for length, _, _ in trials]
+            return ended(f"the gap did not change across {len(values)} trials ({values[0]:+.2f} K)")
+        lengths = [trials[i][0] for i in read()]
         both = low in lengths and high in lengths
-        return trials, None, (
-            f"the gap kept its sign in {len(trials)} trials from {min(lengths):.6f} to {max(lengths):.6f} m"
+        return ended(
+            f"the gap kept its sign in {len(values)} trials from {min(lengths):.6f} to {max(lengths):.6f} m"
             + (", both ends of the reach" if both else "")
             + f" (gaps {min(values):+.2f} to {max(values):+.2f} K)"
         )
@@ -393,15 +412,21 @@ def _zero_gap(
     lo, hi = pair
     weight = {lo: trials[lo][1], hi: trials[hi][1]}
     kept = None
+    failed = None
     while len(trials) < MAX_TRIALS:
         (llo, _, _), (lhi, _, _) = trials[lo], trials[hi]
         if lhi - llo <= LENGTH_RESOLUTION * start_m:
-            return trials, None, f"the gap changes sign between {llo:.6f} and {lhi:.6f} m without nearing 0"
-        glo, ghi = weight[lo], weight[hi]
-        length = (llo * ghi - lhi * glo) / (ghi - glo)
-        reason = run(length)
-        if reason is not None:
-            return trials, None, reason
+            return ended(f"the gap changes sign between {llo:.6f} and {lhi:.6f} m without nearing 0")
+        if failed is None:
+            glo, ghi = weight[lo], weight[hi]
+            length = (llo * ghi - lhi * glo) / (ghi - glo)
+        else:
+            # A trial that could not read leaves the bracket; the wider side is halved.
+            length = 0.5 * (llo + failed) if failed - llo >= lhi - failed else 0.5 * (failed + lhi)
+        if not run(length):
+            failed = length
+            continue
+        failed = None
         new = len(trials) - 1
         if within(new):
             return trials, new, None
@@ -415,7 +440,7 @@ def _zero_gap(
             if kept == lo:
                 weight[lo] /= 2
             kept = lo
-    return trials, None, f"no trial came within {GAP_TOLERANCE:g} sd of the temperature in {MAX_TRIALS} trials"
+    return ended(f"no trial came within {GAP_TOLERANCE:g} sd of the temperature in {MAX_TRIALS} trials")
 
 
 def _calibration(
