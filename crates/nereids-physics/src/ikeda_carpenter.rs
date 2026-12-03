@@ -98,6 +98,10 @@
 //!   energy scale by default — a pure shape/width fit. It can optionally fit a
 //!   SHARED `(t0, L_scale)` under a metrology prior (`with_position_prior`) for
 //!   joint energy-scale / identifiability work. A *free, per-family* position knob
+//!   has no *free, per-family* position knob: the lag shares the basis of `L_scale`,
+//!   so a free position would allow a wrong (symmetric) family to imitate the asymmetric
+//!   shift and erode the model-selection χ² (the discriminator would then be only the
+//!   position-independent skew/tail). See `nereids-fitting`'s
 //!   `free_l_scale_absorbs_asymmetric_lag_and_erodes_discrimination`.
 //!
 //! `ic_centering_shifts_broadened_symmetric_dip_with_alpha` quantifies the bare
@@ -190,14 +194,33 @@ const FAST_REACH_E_FOLDS: f64 = 18.0;
 const SLOW_REACH_E_FOLDS: f64 = 16.0;
 
 /// Storage fractions below this are treated as "no storage tail" when sizing
+/// the τ-grid. Set two decades below [`TRIM_REL`], not computed from
 /// it: whether a slow tail actually survives the [`TRIM_REL`] trim depends on
 /// the α/β contrast (the trim threshold is relative to the prompt-dominated
 /// peak, and the slow term's peak weight scales with both R and β/α), so no
+/// single constant set by [`TRIM_REL`] is exact for every admitted
+/// (α, β) — treating a larger R as absent would be a hidden approximation.
+/// The margin's only consequence is conservatism: for R ∈ (1e-9, ~1e-7) the
+/// τ-grid is sized — and the [`MAX_TAU_SAMPLES`] cap gate applied — for a
+/// slow tail whose weight the trim then discards anyway, spending samples
+/// (or rejecting a configuration) for physics that cannot appear in the
+/// kernel. It can never drop tail weight the trim would have kept.
 const R_NEGLIGIBLE: f64 = 1e-9;
 
 /// Cap on the τ-sample count spanning the PULSE BODY (`[0, τ_max]`) of one
 /// synthesized kernel. The τ-step is anchored to the prompt core and refined
 /// to resolve active folds (see [`tau_geometry`]), so a long storage tail
+/// (β ≪ α with R > 0) grows the sample COUNT, not the step; this cap
+/// bounds that growth (CPU/memory) by widening the step to
+/// `tau_max / (MAX_TAU_SAMPLES − 1)` — but never past the resolution floor
+/// (prompt core: `fast_reach / (MIN_N_TAU − 1)`; triangle: FWHM /
+/// [`TRI_MIN_SAMPLES_PER_SIDE`]; burst: σ). A parameter/grid combination
+/// whose floor cannot be met within the cap is REJECTED loudly by
+/// [`IkedaCarpenter::new`] and never silently under-sampled. The actual
+/// guarantee is on the pulse body only: the symmetric burst/channel fold
+/// margin (± `GAUSS_REACH_SIGMAS·σ + FWHM` at the resolved step) adds its
+/// samples ON TOP of the cap, so the final grid can exceed
+/// `MAX_TAU_SAMPLES` by the margin sample count.
 const MAX_TAU_SAMPLES: usize = 8192;
 
 /// An exponent under which `e^x` is below half the least subnormal, so rounds to +0.
@@ -241,6 +264,7 @@ fn exponential_tail_series(u: f64, shift: u32) -> f64 {
 #[must_use]
 pub fn ic_pulse(alpha: f64, beta: f64, r: f64, tau: f64) -> f64 {
     // Same domain contract as ic_cdf: non-finite parameters return NaN so
+    // garbage in stays visible and is not floored into a plausible pulse.
     if !alpha.is_finite() || !beta.is_finite() || !r.is_finite() {
         return f64::NAN;
     }
@@ -296,6 +320,7 @@ fn ic_pulse_slope(alpha: f64, beta: f64, r: f64, tau: f64) -> f64 {
 /// independent exponential delay with rate β.
 ///
 /// The expression is evaluated without subtracting nearly equal exponentials
+/// when `α ≈ β`. It is the bin-integral companion to [`ic_pulse`].
 ///
 /// Domain contract: non-finite `alpha`, `beta`, or `r` returns NaN so garbage
 /// in stays visible; finite non-positive rates are floored to `MIN_RATE`
@@ -323,6 +348,8 @@ pub fn ic_cdf(alpha: f64, beta: f64, r: f64, tau: f64) -> f64 {
         return fast;
     }
 
+    // Past 1e100 `at³` or `u³` overflow to NaN; the limits are exact there: correction
+    // e^(−βτ) with relative error ≤ 3βτ/at for large at, and 0 for large βτ.
     if at >= CDF_TAIL_LIMIT {
         return (1.0 - r * decay(-beta * tau)).clamp(0.0, 1.0);
     }
@@ -589,6 +616,8 @@ impl Recorded {
     }
 }
 
+/// The relative distance to `β` within which [`delayed`] interpolates in
+/// the tail's rate.
 const NEAR_RATE: f64 = 1e-3;
 
 /// A survival under which its edge's cumulative value is above 1/2 past rounding.
@@ -706,6 +735,8 @@ fn gamma3_cdf(x: f64) -> f64 {
     if x <= 0.0 {
         return 0.0;
     }
+    // Past x ≈ 750, exp(−x)·(1+x+x²/2) underflows to exactly 0, long before x² can overflow
+    // (at x ~ 1.3e154, where 0·inf would be NaN).
     if x >= 750.0 {
         return 1.0;
     }
@@ -744,6 +775,8 @@ fn gamma3_survival(x: f64) -> f64 {
 /// Energy-dependence law for an Ikeda–Carpenter parameter.
 ///
 /// A small closed set so the *fixed-or-fit* cases share one representation:
+/// constant ⇒ [`Const`](EnergyLaw::Const); fitted ⇒ a parametric law whose
+/// coefficients are the fit variables.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EnergyLaw {
     /// Energy-independent constant.
@@ -757,6 +790,8 @@ pub enum EnergyLaw {
     InverseLambda { a0: f64, a1: f64 },
     /// `exp(−E[meV]/kappa)` — storage fraction `R(E)`, → 0 in the eV regime.
     ExpMilliEv { kappa: f64 },
+    /// Linear in `√E` between `low` at `span_ev.0` and `high` at `span_ev.1` eV,
+    /// and between `low` and `high` at every energy.
     SqrtEBetween {
         low: f64,
         high: f64,
@@ -1304,6 +1339,8 @@ impl IkedaCarpenter {
             .map(|i| (ln_lo + (i as f64 / denom) * (ln_hi - ln_lo)).exp())
             .collect();
 
+        // Reject singular rate laws first: a near-zero InverseLambda denominator is undefined, and
+        // eval's floor would make it a huge positive rate the α, β > 0 checks below cannot catch.
         for (name, law) in [("α", &params.alpha), ("β", &params.beta), ("R", &params.r)] {
             if let Some(&bad) = ref_energies.iter().find(|&&e| law.is_singular_at(e)) {
                 return Err(ResolutionParseError::InvalidFormat(format!(
@@ -1322,6 +1359,8 @@ impl IkedaCarpenter {
                 params.alpha.eval(bad)
             )));
         }
+        // β is a rate: every reference energy must give a positive finite value; an invalid
+        // law is refused, not clamped into a different pulse.
         if let Some(&bad) = ref_energies.iter().find(|&&e| {
             let beta = params.beta.eval(e);
             !beta.is_finite() || beta < MIN_RATE
@@ -1362,6 +1401,8 @@ impl IkedaCarpenter {
             ));
         }
 
+        // Synthesis can fail: a τ-grid that cannot resolve the physics within MAX_TAU_SAMPLES
+        // (long slow tail against a fine fold or fast core) errs loudly; see `tau_geometry`.
         let kernels: Vec<(Vec<f64>, Vec<f64>)> = ref_energies
             .iter()
             .map(|&e| synth_kernel(&params, grid.n_tau, e))
@@ -2431,6 +2472,8 @@ mod tests {
 
     #[test]
     fn ic_centering_shifts_broadened_symmetric_dip_with_alpha() {
+        // The IC kernel's mode sits at offset 0 and its centroid lags ~1/α in TOF, so a broadened
+        // symmetric dip moves off E0 by an α-dependent amount; this pins that documented bias.
         const E0: f64 = 20.0;
         // Absorption-weighted centroid of the broadened dip — a robust position
         // estimator (the bare minimum is fragile under the wide low-α kernel).
@@ -2458,6 +2501,8 @@ mod tests {
         }
         let signed_small_alpha = dip_centroid_energy(0.8) - E0;
         let signed_large_alpha = dip_centroid_energy(2.0) - E0;
+        // The shift is toward lower apparent energy (the delayed tail gathers theory at earlier TOF,
+        // higher E); a positive shift means the kernel was applied time-mirrored.
         assert!(
             signed_small_alpha < 0.0 && signed_large_alpha < 0.0,
             "centering shift must be toward lower energy: \
@@ -2500,6 +2545,8 @@ mod tests {
 
     #[test]
     fn tau_step_anchors_to_prompt_core_not_storage_tail() {
+        // With a slow storage tail (β ≪ α, R > 0) the τ-step stays anchored to the prompt core,
+        // so the 0.35 µs channel triangle does not collapse toward a delta.
         let n_tau = 600;
         let alpha = 2.0; // fast_reach = 18/α = 9 µs
         let prompt_step = (18.0 / alpha) / (n_tau as f64 - 1.0);
@@ -2525,9 +2572,8 @@ mod tests {
             nonzero_per_side >= 3,
             "triangle degenerated: {nonzero_per_side} nonzero samples per side"
         );
-        // The tail is still reached: for β = 0.25 the slow tail crosses the
-        // TRIM_REL = 1e-7 trim level near τ ≈ 63 µs (e^{−βτ}·slow-amplitude ÷
-        // peak = 1e-7 at τ ≈ 62.6 µs), so the trimmed kernel must still span
+        // For β = 0.25 the slow tail crosses the 1e-7 trim near τ ≈ 62.6 µs, so the trimmed
+        // kernel must span well past 40 µs; a grid stopping short of the storage tail fails here.
         let span = offs.last().unwrap() - offs.first().unwrap();
         let peak = wts.iter().cloned().fold(f64::MIN, f64::max);
         assert!((peak - 1.0).abs() < 1e-12, "weights not peak-normalized");
@@ -2602,6 +2648,8 @@ mod tests {
 
     #[test]
     fn unresolvable_tau_grid_is_rejected_loudly() {
+        // β = 0.005 ⇒ slow reach 3200 µs ⇒ capped step 3200/8191 ≈ 0.39 µs > the 0.35 µs FWHM:
+        // the sampled triangle would be the delta [0, 1, 0], so construction must fail loudly.
         let p1 = IkedaCarpenterParams {
             channel_fwhm_us: Some(0.35),
             ..IkedaCarpenterParams::constant(2.0, 0.005, 0.5)
@@ -2652,6 +2700,8 @@ mod tests {
 
     #[test]
     fn boundary_step_fwhm_over_3_is_admitted_and_fold_survives() {
+        // dtau = FWHM/3 is admitted (rejection is strict): each side samples {FWHM/3, 2FWHM/3, FWHM},
+        // weights {2/3, 1/3, 0}. n_tau = 8, α = 1, R = 0 pin dtau at fwhm / TRI_MIN_SAMPLES_PER_SIDE.
         let fwhm = 1.0;
         let p = IkedaCarpenterParams {
             channel_fwhm_us: Some(fwhm),
@@ -2686,6 +2736,8 @@ mod tests {
             "center weight {center} — boundary triangle degenerated toward a delta"
         );
 
+        // The discrete triangle's variance is 4·FWHM²/27, about 89 % of the analytic FWHM²/6,
+        // so the fold survives the 2-interior-sample discretization.
         let tri_offs: Vec<f64> = (0..tri.len())
             .map(|i| (i as f64 - (tri.len() / 2) as f64) * dtau)
             .collect();
@@ -2704,6 +2756,8 @@ mod tests {
 
     #[test]
     fn fold_variance_matches_analytic_oracle() {
+        // Convolution adds second central moments: the kernel's variance grows by exactly FWHM²/6
+        // (triangle, half-base FWHM) or σ² (burst); R = 0 keeps trim error far below the increments.
         let base = IkedaCarpenterParams::constant(2.0, 0.1, 0.0);
         let (o0, w0) = synth_kernel(&base, 600, 10.0).unwrap();
         let v0 = kernel_variance(&o0, &w0);
