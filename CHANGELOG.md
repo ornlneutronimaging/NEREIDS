@@ -15,10 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   reference foil, read as a sample, reads its own temperature, and refits t0
   and the pulse there (`flight_path_rule="zero_gap"`). A reading fits neutron
   energies below 44 eV; the calibration still fits below 200 eV.
-  `flight_path_rule="fitted"` keeps the fitted flight path. The flight path's sd
-  takes in the spread of the reference run's foil thermocouples, and each
-  reading's `sigma_k` takes in the flight path's sd through the reading's own
-  slope in the flight path.
+  `flight_path_rule="fitted"` keeps the fitted flight path. Under the zero-gap
+  rule the flight path's sd takes in the spread of the reference run's foil
+  thermocouples, and each reading's `sigma_k` takes in the flight path's sd
+  through the reading's own slope in the flight path.
 - `Calibration.from_pulse_calibration_file(path, held=True)` reads a calibration
   with t0, the flight path and every pulse number known, for holding the
   instrument on a sample run.
@@ -29,7 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   of known temperature, and `read_temperature` reads the temperature of a
   sample pair with that instrument held. `calibrate_pooled` and `read_pooled`
   take pooled counts. The pixels behind the foil alone are found from each pair
-  unless a mask is given. The reported sd is the fit's.
+  unless a mask is given. A reading's `sigma_fit_k` is the fit's sd alone;
+  its `sigma_k` adds, where available, the evaluation's resonance covariance,
+  the calibration's instrument covariance and, under the zero-gap rule, the
+  flight path's sd. Model uncertainty is not included.
 - Bulk constants of the elements: `bulk_density`, `atomic_weight` and
   `foil_areal_density` (NIST Standard Reference Database 126, Table 1), and
   `debye_temperature`, tabulated for tantalum (Lynn, Trela and Meggers 2002).

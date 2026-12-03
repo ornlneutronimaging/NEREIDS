@@ -473,7 +473,7 @@ curvature.
 
 ```python
 # An open run without a filter; pass open_live and known when it has them.
-open_fit = nereids.fit_open_beam(edges, open_counts, calibration, open_live=live)
+open_fit = nereids.fit_open_beam(edges, open_counts, calibration)
 expected = nereids.expected_counts(measurement, calibration, [open_fit.beam])
 ratio = expected.sample[0] / expected.open[0]
 ```
