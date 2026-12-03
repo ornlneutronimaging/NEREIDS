@@ -1028,6 +1028,29 @@ pub(crate) fn piecewise_linear_bin_probabilities(
     )
 }
 
+/// A mode arrival that is finite and at least two finite, strictly increasing
+/// detector-time edges, which the bin methods that take an arrival require.
+fn check_arrival_and_edges(
+    mode_arrival_us: f64,
+    detector_time_edges_us: &[f64],
+) -> Result<(), ResolutionParseError> {
+    if !mode_arrival_us.is_finite() {
+        return Err(ResolutionParseError::InvalidFormat(format!(
+            "the mode arrival must be finite, got {mode_arrival_us}"
+        )));
+    }
+    if detector_time_edges_us.len() < 2
+        || detector_time_edges_us.iter().any(|edge| !edge.is_finite())
+        || detector_time_edges_us.windows(2).any(|w| w[0] >= w[1])
+    {
+        return Err(ResolutionParseError::InvalidFormat(
+            "detector time edges must contain at least two finite, strictly increasing values"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// The derivative of [`piecewise_linear_bin_probabilities`] with respect to
 /// a shift of the density by `a`, per unit of `a`: for each adjacent edge
 /// pair, the normalized density at the lower edge minus that at the upper
@@ -1182,6 +1205,7 @@ impl TabulatedResolution {
         mode_arrival_us: f64,
         detector_time_edges_us: &[f64],
     ) -> Result<Vec<f64>, ResolutionParseError> {
+        check_arrival_and_edges(mode_arrival_us, detector_time_edges_us)?;
         let relative_edges: Vec<f64> = detector_time_edges_us
             .iter()
             .map(|edge| edge - mode_arrival_us)
@@ -1210,6 +1234,7 @@ impl TabulatedResolution {
         mode_arrival_us: f64,
         detector_time_edges_us: &[f64],
     ) -> Result<Vec<f64>, ResolutionParseError> {
+        check_arrival_and_edges(mode_arrival_us, detector_time_edges_us)?;
         let relative_edges: Vec<f64> = detector_time_edges_us
             .iter()
             .map(|edge| edge - mode_arrival_us)
