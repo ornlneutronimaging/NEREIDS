@@ -1502,7 +1502,12 @@ pub(crate) mod tests {
             assert!(high > energy(300.0 - t0_us), "{t0_us}: {high}");
         }
         // A 20 µs offset moves the first edge's energy up 15 %, past a 10 % margin.
-        assert!(at(20.0).1 > 1.14 * at(0.0).1, "{:?} {:?}", at(20.0), at(0.0));
+        assert!(
+            at(20.0).1 > 1.14 * at(0.0).1,
+            "{:?} {:?}",
+            at(20.0),
+            at(0.0)
+        );
     }
 
     pub(crate) const FLIGHT_PATH_M: f64 = 25.0;
