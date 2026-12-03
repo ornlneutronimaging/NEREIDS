@@ -277,9 +277,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- A count fit whose flight-time grid change shrinks by less than half on two
-  halvings running is reported unconverged, naming the last three changes,
-  instead of halving on until the grid passes its point cap.
+- A count fit whose grid-change spread, shrinking at the faster of its last two
+  rates, would stay above the bound until the grid passes its point cap is
+  reported unconverged after three halvings, naming the last three spreads,
+  instead of halving on until the cap stops it.
 - The zero-gap search keeps any trial within 0.1 of its own sd, once a second
   trial has read. Inside a bracket it also keeps a trial within the root sd (or
   the search's resolution) of the root of the straight line through five or

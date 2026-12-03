@@ -10,7 +10,7 @@ use nereids_fitting::likelihood::CountObservation;
 use nereids_fitting::lm::{FitModel, FlatMatrix};
 use nereids_fitting::parameters::{FitParameter, ParameterSet};
 use nereids_fitting::poisson::{PoissonConfig, PoissonResult, Prior, Rejected, Stop, fit_counts};
-use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError, Rows};
+use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError, MAX_POINTS, Rows};
 use nereids_physics::ikeda_carpenter::{
     DETECTOR_TAIL_DECAY_US, DetectorPulse, DetectorTail, EnergyLaw, IkedaCarpenterParams,
 };
@@ -25,9 +25,6 @@ use crate::pulse_calibration::PulsePrior;
 /// First-hit uses the per-bin maximum of Fisher distance and absolute observed
 /// likelihood change, so both sums must fit this budget without cancellation.
 pub const BOUND: f64 = 0.01;
-
-/// A grid change shrinking by less than this factor on two halvings running ends a fit unsettled.
-pub const SETTLING: f64 = 0.5;
 
 pub(crate) const PULSE_NUMBERS: [&str; 11] = [
     "α₀", "α₁", "β₀", "β₁", "R", "h²", "R_high", "f", "τ_D", "p_α", "p_β",
@@ -946,7 +943,7 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
         spreads.push(spread);
         let settled = unconverged.is_none() && done(spread, &coarse_grid, &result.params)?;
         let unconverged = match unconverged {
-            None if !settled => unsettled(&spreads, grid.step_us()),
+            None if !settled => unsettled(&spreads, grid.step_us(), grid.flight_times_us().len()),
             rule => rule,
         };
         let converged = unconverged.is_none();
@@ -966,16 +963,20 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
     }
 }
 
-/// Why the halvings end unsettled, when the last two each shrank the grid change
-/// by less than [`SETTLING`]; None otherwise.
-fn unsettled(spreads: &[f64], step_us: f64) -> Option<String> {
+/// Why the halvings end unsettled, when the last grid-change spread, shrinking at the
+/// faster of its last two rates, stays above [`BOUND`] up to [`MAX_POINTS`]; None otherwise.
+fn unsettled(spreads: &[f64], step_us: f64, points: usize) -> Option<String> {
     let [a, b, c] = spreads.get(spreads.len().checked_sub(3)?..)? else {
         return None;
     };
-    (*b > SETTLING * a && *c > SETTLING * b).then(|| {
+    // Halvings left before a grid passes the point cap.
+    let left = (MAX_POINTS as f64 / points as f64).log2().floor().max(0.0);
+    let rate = (b / a).min(c / b).min(1.0);
+    (c * rate.powf(left) > BOUND).then(|| {
         format!(
-            "the flight-time grid did not settle: its last three halvings, to {step_us:.3e} µs, \
-             changed the counts by {a:.2e}, {b:.2e} and {c:.2e}"
+            "the flight-time grid would not settle within {MAX_POINTS} points: its last three \
+             halvings, to {step_us:.3e} µs, gave grid-change spreads of {a:.2e}, {b:.2e} and \
+             {c:.2e}"
         )
     })
 }
@@ -1422,7 +1423,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn fit_with_offset_power(power: f64) -> GridFit {
+    fn fit_with_offset_power(size: f64, power: f64) -> GridFit {
         let first = grid(None);
         let step = first.step_us();
         let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 90.0)]);
@@ -1435,24 +1436,33 @@ pub(crate) mod tests {
             &[CountObservation::poisson(100.0).unwrap(); 4],
             &[1.0; 4],
             &[],
-            |grid| Ok(Offset(40.0 * (grid.step_us() / step).powf(power))),
+            |grid| Ok(Offset(size * (grid.step_us() / step).powf(power))),
             |spread, _, _| Ok(spread <= BOUND),
         )
         .expect("fit")
     }
 
     #[test]
-    fn a_grid_change_that_shrinks_too_slowly_ends_the_halvings_unsettled() {
-        let slow = fit_with_offset_power(0.5);
+    fn a_grid_change_that_cannot_reach_the_bound_within_the_point_cap_ends_unsettled() {
+        // Spreads shrink by 2^(-2 power) a halving: 0.87 here.
+        let slow = fit_with_offset_power(40.0, 0.1);
         assert!(!slow.converged);
         assert_eq!(slow.halvings, 3);
         let rule = slow.unconverged.expect("rule");
         assert!(
-            rule.starts_with("the flight-time grid did not settle"),
+            rule.starts_with("the flight-time grid would not settle within"),
             "{rule}"
         );
-        let fast = fit_with_offset_power(2.0);
+        let fast = fit_with_offset_power(40.0, 2.0);
         assert!(fast.converged, "{:?}", fast.unconverged);
+    }
+
+    #[test]
+    fn a_slow_grid_change_that_reaches_the_bound_before_the_point_cap_settles() {
+        // Spreads 0.0253, 0.0179, 0.0127, then 0.0090 within the bound.
+        let slow = fit_with_offset_power(5.0, 0.25);
+        assert!(slow.converged, "{:?}", slow.unconverged);
+        assert_eq!(slow.halvings, 4);
     }
 
     #[test]
