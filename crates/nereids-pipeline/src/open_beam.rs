@@ -26,6 +26,9 @@ use crate::pulse_calibration::PulsePrior;
 /// likelihood change, so both sums must fit this budget without cancellation.
 pub const BOUND: f64 = 0.01;
 
+/// A grid change shrinking by less than this factor on two halvings running ends a fit unsettled.
+pub const SETTLING: f64 = 0.5;
+
 pub(crate) const PULSE_NUMBERS: [&str; 11] = [
     "α₀", "α₁", "β₀", "β₁", "R", "h²", "R_high", "f", "τ_D", "p_α", "p_β",
 ];
@@ -841,6 +844,7 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
     let mut grid = Arc::clone(first_grid);
     let mut coarse = model_on(&grid)?;
     let mut halvings = 0;
+    let mut spreads: Vec<f64> = Vec::new();
     loop {
         let finer = grid.halved_shared()?;
         let fine = model_on(&finer)?;
@@ -933,14 +937,20 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
                 Some(rule)
             }
         };
-        let converged = unconverged.is_none();
         let predicted = fine.evaluate(&result.params)?;
         let spread =
             grid_change_spread(observations, &predicted, &coarse.evaluate(&result.params)?);
         let coarse_grid = std::mem::replace(&mut grid, finer);
         coarse = fine;
         halvings += 1;
-        if !converged || done(spread, &coarse_grid, &result.params)? {
+        spreads.push(spread);
+        let settled = unconverged.is_none() && done(spread, &coarse_grid, &result.params)?;
+        let unconverged = match unconverged {
+            None if !settled => unsettled(&spreads, grid.step_us()),
+            rule => rule,
+        };
+        let converged = unconverged.is_none();
+        if !converged || settled {
             return Ok(GridFit {
                 result,
                 converged,
@@ -954,6 +964,20 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
             });
         }
     }
+}
+
+/// Why the halvings end unsettled, when the last two each shrank the grid change
+/// by less than [`SETTLING`]; None otherwise.
+fn unsettled(spreads: &[f64], step_us: f64) -> Option<String> {
+    let [a, b, c] = spreads.get(spreads.len().checked_sub(3)?..)? else {
+        return None;
+    };
+    (*b > SETTLING * a && *c > SETTLING * b).then(|| {
+        format!(
+            "the flight-time grid did not settle: its last three halvings, to {step_us:.3e} µs, \
+             changed the counts by {a:.2e}, {b:.2e} and {c:.2e}"
+        )
+    })
 }
 
 pub(crate) struct Recorded<'a, M> {
@@ -1379,6 +1403,56 @@ pub(crate) mod tests {
             }
             Some(slopes)
         }
+    }
+
+    /// Counts of one free level plus an offset that a grid's step sets.
+    struct Offset(f64);
+
+    impl FitModel for Offset {
+        fn evaluate(&self, params: &[f64]) -> Result<Vec<f64>, FittingError> {
+            Ok(vec![params[0] + self.0; 4])
+        }
+
+        fn analytical_jacobian(&self, _: &[f64], free: &[usize], _: &[f64]) -> Option<FlatMatrix> {
+            let mut slopes = FlatMatrix::zeros(4, free.len());
+            for row in 0..4 {
+                *slopes.get_mut(row, 0) = 1.0;
+            }
+            Some(slopes)
+        }
+    }
+
+    fn fit_with_offset_power(power: f64) -> GridFit {
+        let first = grid(None);
+        let step = first.step_us();
+        let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 90.0)]);
+        fit_on_halved_grids(
+            &first,
+            GridStart {
+                parameters: &mut level,
+                fallback: &[],
+            },
+            &[CountObservation::poisson(100.0).unwrap(); 4],
+            &[1.0; 4],
+            &[],
+            |grid| Ok(Offset(40.0 * (grid.step_us() / step).powf(power))),
+            |spread, _, _| Ok(spread <= BOUND),
+        )
+        .expect("fit")
+    }
+
+    #[test]
+    fn a_grid_change_that_shrinks_too_slowly_ends_the_halvings_unsettled() {
+        let slow = fit_with_offset_power(0.5);
+        assert!(!slow.converged);
+        assert_eq!(slow.halvings, 3);
+        let rule = slow.unconverged.expect("rule");
+        assert!(
+            rule.starts_with("the flight-time grid did not settle"),
+            "{rule}"
+        );
+        let fast = fit_with_offset_power(2.0);
+        assert!(fast.converged, "{:?}", fast.unconverged);
     }
 
     #[test]
