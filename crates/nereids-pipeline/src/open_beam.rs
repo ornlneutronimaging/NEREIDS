@@ -872,6 +872,34 @@ impl GridStart<'_> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fit_on_halved_grids<M: FitModel>(
     first_grid: &Arc<FlightTimeGrid>,
+    start: GridStart<'_>,
+    observations: &[CountObservation],
+    dispersion: &[f64],
+    priors: &[Prior],
+    bound: f64,
+    at_cap: AtCap,
+    model_on: impl Fn(&Arc<FlightTimeGrid>) -> Result<M, PipelineError>,
+    done: impl Fn(f64, &FlightTimeGrid, &[f64]) -> Result<bool, PipelineError>,
+) -> Result<GridFit, PipelineError> {
+    fit_on_halved_grids_with(
+        &PoissonConfig::default(),
+        first_grid,
+        start,
+        observations,
+        dispersion,
+        priors,
+        bound,
+        at_cap,
+        model_on,
+        done,
+    )
+}
+
+/// As [`fit_on_halved_grids`], with each grid's fit under `config`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fit_on_halved_grids_with<M: FitModel>(
+    config: &PoissonConfig,
+    first_grid: &Arc<FlightTimeGrid>,
     mut start: GridStart<'_>,
     observations: &[CountObservation],
     dispersion: &[f64],
@@ -917,7 +945,7 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
             Err(error) => return Err(error.into()),
         };
         let fine = model_on(&finer)?;
-        let result = start.fit(&fine, &weighted, priors, &PoissonConfig::default())?;
+        let result = start.fit(&fine, &weighted, priors, config)?;
         let parameters = &start.parameters;
         let unconverged = match result.stop {
             Stop::Minimum if result.params.iter().all(|p| p.is_finite()) => None,
