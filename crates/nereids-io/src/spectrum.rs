@@ -57,7 +57,7 @@ pub fn read_tof_sidecar(path: &Path, n_frames: Option<usize>) -> Result<Vec<f64>
 ///    the *last* frame width (`last + (last − prev)`), yielding N+1
 ///    ascending edges for N rows.
 ///
-/// Bin **uniformity is deliberately not enforced**: VENUS MCP shutter
+/// Bin **uniformity is not enforced**: VENUS MCP shutter
 /// segments change the frame width mid-run, so a sidecar with several
 /// distinct widths is valid.  The last-segment-width extrapolation is
 /// exact whenever the final two frames belong to the same shutter segment
@@ -65,7 +65,7 @@ pub fn read_tof_sidecar(path: &Path, n_frames: Option<usize>) -> Result<Vec<f64>
 ///
 /// ## `shutter_time` is the frame START (left bin edge) — evidence
 ///
-/// Verified on measured IPTS-37432 VENUS autoreduce output (OB run 19385,
+/// Verified on measured VENUS autoreduce output (OB run 19385,
 /// chunk id 116): the sidecar holds 4053 rows (exactly one per TIFF
 /// frame), starting at 1.12 µs — *not* zero; the autoreduce already drops
 /// the pre-trigger bins — in uniform 160 ns steps, and **every time value
@@ -388,7 +388,7 @@ TOF_us, intensity
     }
 
     /// T23 (primary fixture): evidence-shaped VENUS sidecar mirroring the
-    /// structure of measured IPTS-37432 autoreduce output (OB run 19385):
+    /// structure of measured VENUS autoreduce output:
     /// header `shutter_time,counts`, first start time 1.12e-6 s — NOT
     /// zero; the autoreduce drops the pre-trigger bins — and uniform
     /// 1.6e-7 s (160 ns) steps, every value an exact integer multiple of

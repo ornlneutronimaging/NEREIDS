@@ -55,7 +55,7 @@
 //!
 //! The chunk heuristic assumes the folder holds **one acquisition** — the
 //! VENUS autoreduce layout, where each run gets its own directory (verified
-//! on IPTS-37432 output; note the `<chunk>` field in real names is a
+//! on VENUS output; the `<chunk>` field in real names is a
 //! run-ish id, e.g. `..._ob_0_116_00000.tif`).  The heuristic cannot
 //! distinguish same-prefix sibling *runs* co-located in one folder from DAQ
 //! chunks of a single run: such siblings would be summed.  When a folder
@@ -72,7 +72,7 @@
 //! - [`PixelValuePolicy::ClipToZero`] clamps negative values to `0.0`
 //!   (counted in [`TiffLoadInfo::n_clipped_pixels`]); non-finite values
 //!   still error, because clipping a NaN would invent data;
-//! - [`PixelValuePolicy::Allow`] accepts all values verbatim — required for
+//! - [`PixelValuePolicy::Allow`] accepts all values unchanged — required for
 //!   pre-normalized transmission stacks, where noise around zero can
 //!   legitimately produce small negative values.
 //!
@@ -106,7 +106,7 @@ pub enum PixelValuePolicy {
     /// [`TiffLoadInfo::n_clipped_pixels`].  Non-finite values still error —
     /// clipping a NaN would invent data.
     ClipToZero,
-    /// Accept all values verbatim.  Needed for pre-normalized transmission
+    /// Accept all values unchanged.  Needed for pre-normalized transmission
     /// stacks, where noise around zero legitimately produces small negative
     /// values.
     Allow,
@@ -130,7 +130,7 @@ pub struct TiffFolderOptions {
     /// silently corrupt counts.  With summing off, the legacy lexicographic
     /// concatenation loads even for inconsistent chunks (there is nothing to
     /// corrupt), and the irregularity is reported via
-    /// [`TiffLoadInfo::chunk_inconsistent`] rather than raised — inspecting
+    /// [`TiffLoadInfo::chunk_inconsistent`], not raised — inspecting
     /// raw frames of a ragged folder is exactly when `sum_chunks = false` is
     /// reached for.
     pub sum_chunks: bool,
@@ -490,7 +490,7 @@ pub fn load_tiff_directory(dir: &Path) -> Result<Array3<f64>, IoError> {
 /// * [`IoError::ChunkMismatch`] if a chunked folder is internally
 ///   inconsistent *and* chunk summing is enabled (the default); with
 ///   `sum_chunks = false` the inconsistency is reported via
-///   [`TiffLoadInfo::chunk_inconsistent`] instead of raised.
+///   [`TiffLoadInfo::chunk_inconsistent`], not raised.
 pub fn load_tiff_folder(dir: &Path, pattern: Option<&str>) -> Result<Array3<f64>, IoError> {
     load_tiff_folder_with_options(dir, pattern, &TiffFolderOptions::default()).map(|(arr, _)| arr)
 }
@@ -527,26 +527,15 @@ pub fn load_tiff_folder_with_options(
     pattern: Option<&str>,
     options: &TiffFolderOptions,
 ) -> Result<(Array3<f64>, TiffLoadInfo), IoError> {
-    // Distinguish "does not exist" from "exists but is not a directory":
-    // the Python binding maps `FileNotFound` *whose source kind is
-    // `NotFound`* to `FileNotFoundError` and `NotADirectory` to
-    // `NotADirectoryError`, and its docstring promises exactly that split.
-    //
-    // A single `metadata` probe (mirroring `load_tiff_auto_with_options`) is
-    // the honest test: `Path::exists()`/`is_dir()` collapse *every* metadata
-    // failure to `false`, so a permission-denied parent (EACCES) would be
-    // mislabeled `FileNotFound(NotFound)` → Python `FileNotFoundError` — the
-    // exact confusion `is_genuine_not_found` exists to prevent.  Wrapping the
-    // real `io::Error` preserves its true kind, so only a genuine `NotFound`
-    // reaches `FileNotFoundError` while EACCES falls through to `OSError`.
+    // One `metadata` probe keeps the real io::Error kind: only a genuine NotFound
+    // becomes Python FileNotFoundError; exists()/is_dir() would mislabel EACCES.
     match std::fs::metadata(dir) {
         Ok(meta) if meta.is_dir() => {}
         Ok(_) => return Err(IoError::NotADirectory(dir.to_string_lossy().into_owned())),
         Err(e) => return Err(IoError::FileNotFound(dir.to_string_lossy().into_owned(), e)),
     }
 
-    // Collect directory entries, propagating per-entry read errors instead of
-    // silently dropping them (which could produce incomplete stacks).
+    // Per-entry read errors propagate; dropping them could give incomplete stacks.
     let entries: Vec<_> = std::fs::read_dir(dir)
         .map_err(|e| IoError::FileNotFound(dir.to_string_lossy().into_owned(), e))?
         .collect::<Result<Vec<_>, _>>()
@@ -615,14 +604,8 @@ pub fn load_tiff_folder_with_options(
             ))
         }
         ChunkLayout::InconsistentChunks { chunk_ids } => {
-            // Only reachable with `sum_chunks == false` (detect_chunk_layout
-            // yields this variant *instead of* a hard `ChunkMismatch` exactly
-            // when summing was opted out).  There is nothing to corrupt when
-            // we are not summing, so honor the documented `sum_chunks=false`
-            // contract: load every matching file as the legacy lexicographic
-            // concatenation (frame count = sum of all files) and surface the
-            // irregularity through `chunk_inconsistent` — the chunk ids are
-            // still reported so consumers can name what was inconsistent.
+            // Only with `sum_chunks == false`: load the lexicographic concatenation
+            // of all files and report the chunk ids through `chunk_inconsistent`.
             let n_chunks = chunk_ids.len();
             paths.sort();
             let arr = load_frames_from_paths(&paths, options.pixel_policy, &mut n_clipped_pixels)?;
@@ -716,7 +699,7 @@ enum ChunkLayout {
 
 /// Parse a numeric filename field: non-empty, all ASCII digits, within `u64`
 /// range.  Overflow (or any non-digit) yields `None` so the caller falls back
-/// to legacy lexicographic loading rather than guessing.
+/// to legacy lexicographic loading.
 fn parse_ascii_digits(s: &str) -> Option<u64> {
     if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -759,7 +742,7 @@ fn parse_chunked_stem(stem: &str) -> Option<(&str, u64, u64)> {
 ///   — the only path that ever *sums* rejects inconsistency before a single
 ///   frame is added.
 /// - `sum_chunks == false` (the opt-out): [`ChunkLayout::InconsistentChunks`]
-///   instead of an error.  Nothing is summed, so nothing can be corrupted;
+///   (no error).  Nothing is summed, so nothing can be corrupted;
 ///   the caller loads the documented legacy lexicographic concatenation and
 ///   flags [`TiffLoadInfo::chunk_inconsistent`].
 ///
@@ -791,10 +774,8 @@ fn detect_chunk_layout(
     }
 
     if parsed.is_empty() || !unrecognized.is_empty() {
-        // Mixed folders (some stems parsed, some did not) must be loud:
-        // without the count, ONE stray overview TIFF silently reinstates
-        // the doubled-stack load — n_chunks reports 0 and neither the
-        // Python warning nor the GUI provenance ever mentions chunks.
+        // Mixed folders must be loud: one stray overview TIFF would otherwise
+        // bring back the doubled-stack load with n_chunks = 0.
         let (n_unrecognized_files, unrecognized_examples) = if parsed.is_empty() {
             (0, Vec::new())
         } else {
@@ -825,10 +806,8 @@ fn detect_chunk_layout(
         chunks.entry(chunk).or_default().push((frame, path.clone()));
     }
 
-    // One source of truth for "what makes chunks inconsistent"; the caller
-    // decides whether that inconsistency is fatal (summing) or a soft
-    // fall-back (opt-out).  Keeping the check in one place stops the two
-    // paths from ever drifting apart.
+    // One consistency check; the caller decides whether a failure is fatal
+    // (summing) or a soft fall-back (opt-out).
     match validate_chunk_consistency(&mut chunks) {
         Ok(()) => Ok(ChunkLayout::Chunked(chunks)),
         Err(details) if sum_chunks => Err(IoError::ChunkMismatch {
@@ -918,15 +897,8 @@ fn load_chunked_sum(
     let mut acc = load_frames_from_paths(&first_paths, pixel_policy, n_clipped_pixels)?;
     let (_, height, width) = acc.dim();
 
-    // Duplicate-chunk guard. On real VENUS data every observed
-    // multi-chunk folder is a *duplicate write* of one
-    // exposure, not sequential DAQ segments — summing them (the default)
-    // silently doubles every count.  We fingerprint each chunk with an
-    // FNV-1a hash over the raw f64 bits (O(1) extra memory — the stacks run
-    // to several GB, so a second copy for an equality check is not an
-    // option) and refuse to sum a chunk that is identical to ANY earlier
-    // chunk (not just the first — otherwise a duplicate pair that excludes
-    // the first chunk, e.g. [A, B, B], would still be double-summed).
+    // Every multi-chunk VENUS folder seen is a duplicate write of one exposure; an FNV-1a
+    // hash of the f64 bits (O(1) memory) refuses a chunk equal to any earlier one.
     const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
     let fnv_step = |h: u64, bits: u64| (h ^ bits).wrapping_mul(FNV_PRIME);
@@ -1022,7 +994,7 @@ fn load_frames_from_paths(
         }
 
         // read_single_frame validated pixels.len() == w × h, so this shape
-        // check cannot fail in practice; map it anyway rather than unwrap.
+        // check cannot fail in practice; it is mapped, not unwrapped.
         let view = ArrayView2::from_shape((h as usize, w as usize), &pixels)
             .map_err(|e| IoError::TiffDecode(format!("Shape error: {}", e)))?;
         arr.slice_mut(s![i, .., ..]).assign(&view);
@@ -1558,7 +1530,6 @@ mod tests {
         assert_eq!(info.n_clipped_pixels, 1);
     }
 
-    /// T17: Allow passes the negative value through verbatim.
     #[test]
     fn test_pixel_policy_allow_negative() {
         let dir = tempfile::tempdir().unwrap();
@@ -1609,7 +1580,6 @@ mod tests {
         );
     }
 
-    /// T20: Allow passes NaN and negative floats through verbatim.
     #[test]
     fn test_pixel_policy_allow_nan_and_negative() {
         let dir = tempfile::tempdir().unwrap();
@@ -1771,9 +1741,6 @@ mod tests {
                 .unwrap();
         assert!(info2.chunks_summed);
 
-        // A duplicate pair that does NOT include the first chunk ([A, B, B])
-        // must also be caught — the guard compares against ALL earlier
-        // chunks, not just the first.
         let dir3 = tempfile::tempdir().unwrap();
         write_chunk_files(dir3.path(), "run", 764, 100, &[0, 1, 2, 3]); // A
         write_chunk_files(dir3.path(), "run", 765, 200, &[0, 1, 2, 3]); // B
@@ -1997,7 +1964,6 @@ mod tests {
         };
         let (arr, info) = load_tiff_folder_with_options(dir.path(), None, &options).unwrap();
         // A single chunk (764) with a duplicated frame 1 — three files load
-        // verbatim in lexicographic order (`.tif` before `.tiff`).
         assert_eq!(arr.shape(), &[3, 2, 2]);
         assert_eq!(
             info,
@@ -2100,7 +2066,6 @@ mod tests {
     /// `std::fs::metadata` error, not a synthesized sentinel, so a
     /// permission-denied parent (EACCES — not portably reproducible in a unit
     /// test) surfaces as its true `PermissionDenied` kind and falls through
-    /// to `OSError` rather than being mislabeled `FileNotFoundError`.
     #[test]
     fn test_load_tiff_folder_missing_dir_file_not_found() {
         let dir = tempfile::tempdir().unwrap();

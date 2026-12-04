@@ -184,10 +184,7 @@ mod tests {
             e_high,
         );
 
-        // Energies should be monotonically decreasing (since TOF edges
-        // were linspaced from low TOF to high TOF → energies go high to low,
-        // then reversed → ascending)
-        // Actually after reverse they should be ascending
+        // Edges are linspaced in TOF, so energies fall; the reverse makes them ascend.
         for i in 1..energy_edges.len() {
             assert!(
                 energy_edges[i] >= energy_edges[i - 1],

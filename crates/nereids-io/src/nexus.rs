@@ -56,13 +56,10 @@
 //! | (missing)               | `× 1e-3` (assume ns — rustpix legacy default) |
 //! | anything else           | hard error    |
 //!
-//! The "missing → assume ns" fallback preserves backward compatibility
-//! with the rustpix producer and the maintainers' VENUS fixture
-//! extraction tooling, which write nanoseconds without a `units`
-//! attribute.  Any file
-//! that *does* set `units` is parsed strictly: an unrecognised value
-//! is rejected rather than silently mis-scaled.  This closes a
-//! 1000× silent-rescale bug on `units = "us"`.
+//! The "missing → assume ns" fallback serves rustpix and the VENUS
+//! fixture tooling, which write nanoseconds without a `units`
+//! attribute.  Any file that *does* set `units` is parsed strictly:
+//! an unrecognised value is an error, never a guessed scale.
 
 use std::path::Path;
 
@@ -79,25 +76,17 @@ use crate::error::IoError;
 /// back to the rustpix legacy assumption of nanoseconds.  Any
 /// recognised unit is matched case-insensitively after trimming
 /// surrounding whitespace.  An unrecognised non-empty string returns
-/// an error rather than silently mis-scaling.
+/// an error.
 fn tof_scale_to_us(units: Option<&str>) -> Result<f64, IoError> {
     match units {
-        // Absent attribute — rustpix legacy default.  The project's own
-        // fixture producers (the maintainers' VENUS extraction tooling)
-        // write nanoseconds without a `units` attribute, so we
-        // preserve that contract for backward compatibility.
+        // Absent attribute: rustpix and the VENUS fixture tooling write ns without `units`.
         None => Ok(1e-3),
         Some(raw) => {
             let normalised = raw.trim().to_ascii_lowercase();
             match normalised.as_str() {
                 "ns" | "nanosecond" | "nanoseconds" => Ok(1e-3),
-                // "µs" lowercases to "µs" — the only non-ASCII form we
-                // accept.  The MICRO SIGN U+00B5 (the literal "µ"
-                // appearing in source above) and the Greek small
-                // letter MU U+03BC are visually identical but are
-                // distinct Unicode codepoints; both are written
-                // verbatim by various NeXus producers, so we accept
-                // both.
+                // NeXus producers write both MICRO SIGN U+00B5 and Greek MU U+03BC;
+                // to_ascii_lowercase leaves either unchanged.
                 "us" | "µs" | "\u{03bc}s" | "microsecond" | "microseconds" => Ok(1.0),
                 "ms" | "millisecond" | "milliseconds" => Ok(1e3),
                 "s" | "sec" | "second" | "seconds" => Ok(1e6),
@@ -119,22 +108,15 @@ fn tof_scale_to_us(units: Option<&str>) -> Result<f64, IoError> {
 /// but is not a string, is a fixed string longer than the 1024-byte read
 /// buffer, or cannot be read/decoded.
 ///
-/// Absence is detected via [`Location::attr_names`] (rather than
-/// catching any error from [`Location::attr`]) so that genuine HDF5
-/// errors — corrupt file, permission denied, internal failure —
-/// surface as [`IoError::InvalidParameter`] instead of silently
-/// becoming "attribute missing".  This was a latent bug:
-/// the previous implementation mapped *every* `attr()` failure to
-/// `Ok(None)`, including non-"not found" errors.
+/// Absence is detected via [`Location::attr_names`], so genuine HDF5
+/// errors (corrupt file, permission denied, internal failure) surface
+/// as [`IoError::InvalidParameter`], not as a missing attribute.
 pub(crate) fn read_string_attr(
     loc: &hdf5::Location,
     name: &str,
 ) -> Result<Option<String>, IoError> {
-    // Probe the attribute table first.  `attr_names()` is the only
-    // discriminator the hdf5-metno 0.12 `Error` enum exposes for
-    // "absent vs. other failure" — its `Error` is a flat
-    // `HDF5(ErrorStack) | Internal(String)` with no typed
-    // "attribute not found" variant.
+    // hdf5-metno 0.12 has no typed "attribute not found" error; the
+    // attribute table is the only way to tell absence from failure.
     let names = loc.attr_names().map_err(|e| {
         IoError::InvalidParameter(format!(
             "Failed to list attributes while looking for {name:?}: {e}"
@@ -148,10 +130,8 @@ pub(crate) fn read_string_attr(
             "Failed to open attribute {name:?} (listed but unreadable): {e}"
         ))
     })?;
-    // Producers disagree on string storage: rustpix writes variable-length
-    // UTF-8, while SNS/ADARA facility files write fixed-length ASCII
-    // (e.g. the 35-byte ISO timestamp on `event_time_zero@offset`).
-    // Dispatch on the stored type descriptor instead of assuming one
+    // rustpix writes variable-length UTF-8; SNS/ADARA files write fixed-length
+    // ASCII (e.g. the 35-byte ISO timestamp on `event_time_zero@offset`).
     use hdf5::types::{FixedAscii, FixedUnicode, TypeDescriptor, VarLenAscii};
     let td = attr.dtype().and_then(|d| d.to_descriptor()).map_err(|e| {
         IoError::InvalidParameter(format!("Failed to inspect type of attribute {name:?}: {e}"))
@@ -172,9 +152,8 @@ pub(crate) fn read_string_attr(
             .map_err(read_err)?
             .as_str()
             .to_string(),
-        // Fixed-length strings: HDF5's string-to-string soft conversion
-        // repacks any length into this generous fixed buffer; trim the
-        // NUL/space padding it leaves behind.
+        // HDF5 soft conversion repacks any fixed length into this buffer;
+        // the NUL/space padding it leaves is trimmed.
         TypeDescriptor::FixedAscii(n) | TypeDescriptor::FixedUnicode(n) if n <= 1024 => match td {
             TypeDescriptor::FixedAscii(_) => attr
                 .read_scalar::<FixedAscii<1024>>()
@@ -252,7 +231,7 @@ pub struct NexusHistogramData {
     pub tof_edges_us: Vec<f64>,
     /// Flight path in meters, if available from the file.
     pub flight_path_m: Option<f64>,
-    /// Dead pixel mask from `/entry/pixel_masks/dead`, if present.
+    /// Dead pixel mask at `/entry/pixel_masks/dead`, if present.
     pub dead_pixels: Option<ndarray::Array2<bool>>,
     /// Number of rotation angles summed (D-5). 1 means no collapse occurred.
     pub n_rotation_angles: usize,
@@ -326,15 +305,13 @@ pub fn probe_nexus(path: &Path) -> Result<NexusMetadata, IoError> {
 pub enum MultiAngleMode {
     /// Reject files with more than one rotation angle with a clear
     /// [`IoError::InvalidParameter`].  Single-angle files (`n_rot == 1`)
-    /// load normally.  This is the default — it prevents silent data
-    /// loss for callers that aren't multi-angle-aware.
+    /// load normally.  Default, so callers that are not multi-angle-aware
+    /// never lose data silently.
     #[default]
     Error,
     /// Sum across all rotation angles into a single `(tof, y, x)`
-    /// volume.  This is the legacy auto-sum behaviour, preserved as an
-    /// **explicit opt-in** so that callers can't invoke it by
-    /// accident.  Multi-angle analysis information is irreversibly
-    /// lost on this path.
+    /// volume, as an **explicit opt-in**.  Multi-angle analysis
+    /// information is irreversibly lost on this path.
     Sum,
     /// Extract a single rotation angle by index.  Returns an error if
     /// the index is out of range.
@@ -350,12 +327,8 @@ pub enum MultiAngleMode {
 ///
 /// If the file has more than one rotation angle (`n_rot > 1`), the
 /// call returns [`IoError::InvalidParameter`] pointing at
-/// [`load_nexus_histogram_with_mode`] — silent sum-over-angles
-/// was the pre- behaviour and has been removed because it lost
-/// projection-resolved information without the caller's knowledge.
-///
-/// Single-angle files (`n_rot == 1`) load normally and reach the same
-/// output as before.
+/// [`load_nexus_histogram_with_mode`].  Single-angle files
+/// (`n_rot == 1`) load normally.
 pub fn load_nexus_histogram(path: &Path) -> Result<NexusHistogramData, IoError> {
     load_nexus_histogram_with_mode(path, MultiAngleMode::Error)
 }
@@ -363,10 +336,8 @@ pub fn load_nexus_histogram(path: &Path) -> Result<NexusHistogramData, IoError> 
 /// Load histogram data from a NeXus file with an explicit multi-angle
 /// handling policy.  See [`MultiAngleMode`] for the options.
 ///
-/// This is the explicit-opt-in variant behind
-/// [`load_nexus_histogram`].  Use it when you know the file may have
-/// multiple rotation angles and you have made a deliberate choice
-/// about how to combine them.
+/// The explicit-opt-in variant of [`load_nexus_histogram`], for files
+/// that may hold several rotation angles.
 pub fn load_nexus_histogram_with_mode(
     path: &Path,
     mode: MultiAngleMode,
@@ -399,27 +370,18 @@ pub fn load_nexus_histogram_with_mode(
         )));
     }
 
-    // Validate the rotation-angle policy BEFORE reading the full 4D
-    // counts dataset: the check is purely metadata-driven and the
-    // rejection paths should be cheap.  Reading the full u64 cube just
-    // to error out is wasteful on production multi-angle NeXus files
-    // the default "refuse" code path.
+    // The rotation-angle policy needs only metadata, so it runs before
+    // the multi-GB counts read.
     let n_rot = shape[0];
     if n_rot == 0 {
-        // Degenerate file with a zero-sized rotation-angle axis.
-        // Reject rather than produce an all-zero output (which would
-        // look like a valid-but-empty measurement).
+        // An all-zero output would look like a valid but empty measurement.
         return Err(IoError::InvalidParameter(
             "NeXus histogram has zero rotation angles; /entry/histogram/counts axis 0 must \
              be >= 1"
                 .into(),
         ));
     }
-    // Mirror the rotation-angle guard for the sibling y / x / tof axes
-    // (counts layout is [rot_angle, y, x, tof]).  A zero-sized y, x, or tof
-    // axis is just as degenerate: it would produce an empty detector plane or
-    // an empty energy series that looks like a valid-but-empty measurement
-    // downstream instead of a clear load error.
+    // Same guard for the y, x and tof axes of [rot_angle, y, x, tof].
     for (axis, name) in [(1usize, "y"), (2, "x"), (3, "tof")] {
         if shape[axis] == 0 {
             return Err(IoError::InvalidParameter(format!(
@@ -448,21 +410,8 @@ pub fn load_nexus_histogram_with_mode(
         _ => {}
     }
 
-    // Read only the rotation-angle slice(s) the caller actually needs.
-    // Reading the full 4D cube when the caller wants one projection is
-    // wasteful on production multi-angle files (multi-GB per
-    // acquisition).
-    //
-    // - `Error` is guaranteed to have `n_rot == 1` (validated above),
-    //   so we hyperslab-read the single projection.
-    // - `Sum` on a single-angle file is identity with `Error`.
-    // - `Sum` on a multi-angle file needs every angle; the full read
-    //   is unavoidable and the legacy opt-in carries its memory cost.
-    // - `SelectAngle(idx)` hyperslab-reads only the selected
-    //   projection — the other angles' bytes never enter memory.
-    //
-    // All paths produce a `[y, x, tof]` 3D `u64` array ready for the
-    // f64 conversion + transpose below.
+    // Hyperslab-read one projection unless `Sum` needs every angle;
+    // multi-angle files are multi-GB per acquisition.
     let combined_yxtof: ndarray::Array3<u64> = match mode {
         MultiAngleMode::Error | MultiAngleMode::Sum if n_rot == 1 => {
             counts_ds.read_slice(s![0, .., .., ..]).map_err(|e| {
@@ -557,8 +506,7 @@ pub struct EventBinningParams {
 /// table for the recognised values.  If the `units` attribute is
 /// absent, the loader falls back to the rustpix legacy assumption of
 /// nanoseconds (`× 1e-3`); if it is present but unrecognised, the
-/// call returns [`IoError::InvalidParameter`] rather than silently
-/// guessing a scale factor.
+/// call returns [`IoError::InvalidParameter`].
 ///
 /// # Binning behaviour (D-8)
 ///
@@ -658,10 +606,6 @@ pub fn load_nexus_events(
     let mut dropped_spatial = 0usize;
 
     for i in 0..tof_raw.len() {
-        // Convert raw TOF to canonical µs via the units-attribute scale
-        // factor. For the default rustpix case (`units`
-        // absent → ns assumed), `tof_scale` is `1e-3`, recovering the
-        // pre-fix expression `tof_raw[i] / 1000.0`.
         let tof_us = tof_raw[i] as f64 * tof_scale;
         if !tof_us.is_finite() {
             dropped_non_finite += 1;
@@ -729,13 +673,8 @@ pub fn load_nexus_events(
 /// The returned TOF edges are in **microseconds**, rescaled from the
 /// dataset's NeXus `units` attribute via [`tof_scale_to_us`] — the
 /// same logic the full [`load_nexus_histogram`] uses.  If the `units`
-/// attribute is unparseable, the TOF axis is dropped entirely
-/// (returned as `None`) rather than silently propagated at the wrong
-/// scale, matching the function's "any failure → no data for that
-/// field" contract.  The previous implementation returned the raw
-/// values verbatim — a silent 1000× error for any file written with
-/// `units = "us"`, symmetric with the load-path bug closed by issue
-///.
+/// attribute is unparseable, the TOF axis is `None`, matching the
+/// function's "any failure → no data for that field" contract.
 fn probe_histogram_group(entry: &hdf5::Group) -> (bool, Option<[usize; 4]>, Option<Vec<f64>>) {
     let hist = match entry.group("histogram") {
         Ok(g) => g,
@@ -754,16 +693,10 @@ fn probe_histogram_group(entry: &hdf5::Group) -> (bool, Option<[usize; 4]>, Opti
 
     let histogram_shape = Some([shape[0], shape[1], shape[2], shape[3]]);
 
-    // Try reading TOF axis and rescaling to µs via the `units`
-    // attribute.  Any failure (missing dataset, read error,
-    // unparseable units attr) collapses to `None` — the probe is
-    // best-effort and must never poison the rest of the metadata.
+    // Best effort: any failure gives `None` and leaves the rest of the
+    // metadata intact.
     let tof_edges_us = hist.dataset("time_of_flight").ok().and_then(|ds| {
         let raw = ds.read_1d::<f64>().ok()?.to_vec();
-        // `read_string_attr` returns Ok(None) for absent and Err for
-        // genuine HDF5 failures; either should propagate to "no TOF
-        // axis" rather than fall through to the wrong-scale raw
-        // values.
         let units = read_string_attr(&ds, "units").ok()?;
         let scale = tof_scale_to_us(units.as_deref()).ok()?;
         Some(raw.into_iter().map(|v| v * scale).collect())
@@ -809,19 +742,8 @@ fn read_tof_axis(hist_group: &hdf5::Group) -> Result<Vec<f64>, IoError> {
 
     let edges: Vec<f64> = raw.iter().map(|&v| v * scale).collect();
 
-    // Validate the TOF axis is finite, strictly positive, and strictly
-    // increasing, mirroring the spectrum-file load path (`guided::load` runs
-    // `validate_monotonic` on the parsed spectrum before use).  A non-finite,
-    // non-positive, or non-increasing TOF edge produces a `tof_to_energy` NaN /
-    // negative-energy downstream; reject it here at the I/O boundary instead.
-    //
-    // `validate_monotonic` alone is *not* sufficient for the finite/positive
-    // half: a trailing `+∞` satisfies `prev < +∞` (so monotonicity passes), a
-    // single-edge axis never enters `windows(2)` at all, and `first <= 0.0` is
-    // bypassed by `NaN` (`NaN <= 0.0` is `false`).  Check every scaled edge
-    // explicitly with `is_finite() && > 0.0` (the `is_finite()` half is what
-    // catches `NaN` / `±∞`, which order comparisons silently pass), then defer
-    // the strictly-increasing requirement to `validate_monotonic`.
+    // A non-finite or non-positive edge gives NaN or negative energy downstream.
+    // Order comparisons pass NaN and a trailing +∞, so each edge is checked here.
     for (i, &edge) in edges.iter().enumerate() {
         if !edge.is_finite() || edge <= 0.0 {
             return Err(IoError::InvalidParameter(format!(
@@ -842,16 +764,15 @@ fn read_f64_attr(group: &hdf5::Group, name: &str) -> Option<f64> {
         .and_then(|a| a.read_scalar::<f64>().ok())
 }
 
-/// Read the dead-pixel mask from `/entry/pixel_masks/dead`, validating its
+/// Read the dead-pixel mask at `/entry/pixel_masks/dead`, validating its
 /// shape against the detector's `(height, width)`.
 ///
 /// Returns `Ok(None)` when the mask group / dataset is simply *absent* (a file
 /// without a dead-pixel mask is valid).  Returns `Err` when the mask is
 /// *present but malformed*:
 /// * `pixel_masks` exists but is not a group, or `dead` exists but is not a
-///   readable dataset — surfaced as `InvalidParameter` rather than silently
-///   treated as absence (a malformed mask is an upstream-writer bug, and
-///   silently dropping it would mask the wrong pixels or none at all);
+///   readable dataset — surfaced as `InvalidParameter`, since dropping it
+///   would mask the wrong pixels or none at all;
 /// * the mask shape does not match the counts' spatial dimensions — surfaced
 ///   as `ShapeMismatch`.
 ///
@@ -1039,7 +960,6 @@ mod tests {
     /// `probe_nexus` must respect the `units`
     /// attribute on `time_of_flight` the same way `load_nexus_histogram`
     /// does.  A file written with `units = "us"` must surface µs
-    /// values verbatim through the probe (no 1000× silent rescale).
     #[test]
     fn test_probe_nexus_histogram_units_us_no_rescale() {
         let dir = tempfile::tempdir().unwrap();
@@ -1091,7 +1011,6 @@ mod tests {
     }
 
     /// default `load_nexus_histogram` must refuse multi-angle
-    /// files rather than silently collapse the rotation dimension.
     #[test]
     fn test_load_nexus_histogram_multi_angle_errors_by_default() {
         let dir = tempfile::tempdir().unwrap();
@@ -1213,8 +1132,6 @@ mod tests {
     }
 
     /// A zero-sized y / x / tof axis is just as degenerate as a zero-angle
-    /// axis and must be rejected the same way, rather than producing an empty
-    /// detector plane / energy series downstream.
     #[test]
     fn test_load_nexus_histogram_zero_sibling_axes_rejected() {
         for (shape, axis_name) in [
@@ -1937,11 +1854,6 @@ mod tests {
         assert!((data.tof_edges_us[2] - 3000.0).abs() < 1e-9);
     }
 
-    /// Histogram path: unknown `units` must hard-error rather than
-    /// silently default to ns.  Without this check, a typo
-    /// (e.g. `"microsecond"` vs `"microseconds"`) could be mis-scaled
-    /// — and worse, an exotic-but-real unit (`"ticks"`) would be
-    /// silently dropped on the floor.
     #[test]
     fn test_load_nexus_histogram_units_unknown_rejected() {
         let dir = tempfile::tempdir().unwrap();
@@ -1959,10 +1871,6 @@ mod tests {
     }
 
     /// Histogram path: missing `units` attribute is allowed and
-    /// preserves the rustpix-legacy ns assumption.  This is the
-    /// backward-compatibility guarantee for files produced by the
-    /// rustpix-era extraction tooling, which writes nanoseconds
-    /// without a `units` attribute.
     #[test]
     fn test_load_nexus_histogram_units_missing_legacy_ns() {
         let dir = tempfile::tempdir().unwrap();
@@ -2071,7 +1979,7 @@ mod tests {
 /// NXevent_data banks (facility NeXus convention: `/entry/<bank>/` with
 /// `event_time_offset`, `event_index`, `event_time_zero`) have no per-event
 /// pixel coordinates in the general case (monitors never do), so the result
-/// is a 1-D TOF spectrum rather than a `(tof, y, x)` cube.
+/// is a 1-D TOF spectrum, not a `(tof, y, x)` cube.
 #[derive(Debug, Clone, Copy)]
 pub struct BankBinningParams {
     /// Number of TOF bins.
@@ -2185,10 +2093,8 @@ pub fn load_nexus_bank_spectrum(
     let etz_ds = group.dataset("event_time_zero").map_err(|e| {
         IoError::InvalidParameter(format!("Missing /entry/{bank}/event_time_zero: {e}"))
     })?;
-    // NXevent_data specifies only the unit CATEGORY (NX_TIME) with no
-    // default, so a missing attribute is an error, not a guess — the same
-    // policy established for event_time_offset. Every surveyed SNS
-    // file writes units="second" here.
+    // NXevent_data gives only the unit category (NX_TIME) and no default;
+    // surveyed SNS files write units="second".
     let etz_to_s = match read_string_attr(&etz_ds, "units")? {
         None => {
             return Err(IoError::InvalidParameter(format!(
@@ -2205,10 +2111,8 @@ pub fn load_nexus_bank_spectrum(
         .into_iter()
         .map(|t| t * etz_to_s)
         .collect();
-    // Retention accounting must be exact (same policy as the
-    // event_index guards below): a pulse with a non-finite wall-clock
-    // time can never match a keep-interval, so its events would vanish
-    // from the counts without being tallied — fail loud instead.
+    // A pulse with a non-finite time matches no keep-interval, so its
+    // events would leave the counts without being tallied.
     if let Some(i) = event_time_zero.iter().position(|t| !t.is_finite()) {
         return Err(IoError::InvalidParameter(format!(
             "{bank}/event_time_zero[{i}] is not finite ({}); corrupt pulse \
@@ -2262,10 +2166,8 @@ pub fn load_nexus_bank_spectrum(
             "{bank}/event_index last entry ({last}) exceeds total event count ({events_total})"
         )));
     }
-    // Retention accounting must be exact: every event belongs to a pulse
-    // slice or a drop counter.  A first index > 0 (events preceding the
-    // first pulse) or events without any pulse record would vanish
-    // silently — fail loud instead.
+    // Every event belongs to a pulse slice or a drop counter; events
+    // before the first pulse or after the last would go untallied.
     match event_index.first() {
         Some(&first) if first != 0 => {
             return Err(IoError::InvalidParameter(format!(

@@ -14,7 +14,7 @@
 //! entries is therefore wrong (a run paused for 90 % of its duration may
 //! contain just two pause entries).  All statistics here use
 //! **last-value-held** time-weighted integration instead: `value[0]` holds
-//! from `t = 0`, each `value[i]` holds until the next log entry, and the
+//! starting at `t = 0`, each `value[i]` holds until the next log entry, and the
 //! final value holds to the end of the run.  Intervals are clamped to
 //! `[0, duration]` (DASlogs timestamps can precede the run start).
 //!
@@ -91,8 +91,8 @@ pub struct RunHealth {
     /// check [`median_power`](Self::median_power), which is co-reported.
     pub beam_dip_fraction: Option<f64>,
     /// Sample median of the power PV entries (median of the logged
-    /// values, *not* time-weighted — documented deliberately: it is the
-    /// threshold anchor, not an exposure estimate).
+    /// values, *not* time-weighted: it is the threshold anchor, not an
+    /// exposure estimate).
     pub median_power: Option<f64>,
     /// Run duration in seconds: `/entry/duration` when present, else the
     /// latest log timestamp across the PVs read (a lower bound).
@@ -103,7 +103,7 @@ pub struct RunHealth {
     pub n_power_entries: usize,
 }
 
-/// Compute a run-health summary from `/entry/DASlogs` of a NeXus file.
+/// Compute a run-health summary of `/entry/DASlogs` in a NeXus file.
 ///
 /// See the [module docs](self) for the last-value-held semantics, the
 /// duration fallback, and the SNS PV-name defaults.
@@ -175,9 +175,8 @@ pub fn run_health(path: &Path, options: &RunHealthOptions) -> Result<RunHealth, 
         None
     };
 
-    // The pause PV is a state flag (any nonzero value means "paused", sign
-    // included), but beam power is physically non-negative — a negative
-    // entry is malformed data, not a dip, so it takes the hard-error path.
+    // Any nonzero pause value (either sign) means paused; a negative beam power
+    // is malformed data, not a dip, and is a hard error.
     let pause = match &daslogs {
         Some(group) => read_pv_series(group, &options.pause_pv, false)?,
         None => None,
@@ -296,7 +295,7 @@ type PvSeries = (Vec<f64>, Vec<f64>);
 /// Returns `Ok(None)` when the PV link is absent (valid file without that
 /// log) **or** when the PV is present but both series are empty — "no
 /// entries logged" carries no integrable information, so it is treated
-/// like absence rather than corruption (a hard error here would discard
+/// like absence, not corruption (a hard error here would discard
 /// the other PV's summary).  Returns `Err` when the PV is present but
 /// malformed: unreadable group/datasets, length-mismatched series,
 /// non-finite entries, negative values when `require_non_negative` is set
@@ -333,11 +332,8 @@ fn read_pv_series(
     let time = read_series("time")?;
     let value = read_series("value")?;
 
-    // Present-but-empty (zero entries in BOTH series) is "no entries
-    // logged", semantically closer to an absent PV than to corruption —
-    // map to Ok(None) so the other PV's summary survives.  An empty time
-    // with a non-empty value (or vice versa) still falls through to the
-    // length-mismatch error below: that IS corruption.
+    // Both series empty means nothing logged: Ok(None) keeps the other PV's summary.
+    // Only one empty is corruption and hits the length-mismatch error below.
     if time.is_empty() && value.is_empty() {
         return Ok(None);
     }
@@ -349,22 +345,8 @@ fn read_pv_series(
         )));
     }
 
-    // Drop corrupt device-reconnect records (B12). Real SNS
-    // files — furnace channels BL10:SE:ND1:* on runs 19383/19386/19392 —
-    // contain reconnect entries with the exact signature `time == 0.0` AND
-    // a subnormal uninitialized-memory value (~6.9e-310).  A subnormal is
-    // `is_finite() == true`, so without this guard the leading such record
-    // would silently enter the power median and the time-weighted
-    // integration.  These are also the records that produce the backward
-    // `time = 0.0` jump mid-log, so dropping them ALSO removes the spurious
-    // non-ascending step — `run_health` then works on the very furnace PV
-    // a user asked about, instead of failing the ascending-time check
-    // below.  Both parts of the signature are required so a legitimate
-    // (if physically implausible) subnormal reading at a NORMAL timestamp
-    // is not silently discarded; and a genuine non-subnormal backward jump
-    // is still NOT dropped — it trips the ascending-time hard error, so
-    // real scrambled logs stay loud.  Matches `read_run_log`'s policy on
-    // the leading-record case.
+    // Reconnect records (SNS furnace PVs) have time == 0.0 and a subnormal value (~6.9e-310);
+    // both are required to drop one, and other backward jumps still fail the ascending check.
     let (time, value): (Vec<f64>, Vec<f64>) = time
         .iter()
         .zip(&value)
@@ -412,7 +394,7 @@ fn read_pv_series(
 /// Last-value-held time-weighted fraction of `[0, duration]` where
 /// `pred(value)` holds.
 ///
-/// `value[0]` holds from `t = 0` (the value before the first logged
+/// `value[0]` holds starting at `t = 0` (the value before the first logged
 /// transition is taken to be the first logged value), `value[i]` holds
 /// over `[time[i], time[i+1])`, and the final value holds to `duration`.
 /// Interior interval bounds are clamped to `[0, duration]`, so the
@@ -442,7 +424,7 @@ fn lvh_fraction(time: &[f64], value: &[f64], duration: f64, pred: impl Fn(f64) -
 }
 
 /// Sample median of the logged values (mean of the two middle order
-/// statistics for even counts).  This is the median of the log *entries*,
+/// statistics for even counts).  It is the median of the log *entries*,
 /// not a time-weighted median — it anchors the dip threshold and must not
 /// be read as an exposure-weighted average.
 fn sample_median(values: &[f64]) -> f64 {
@@ -608,9 +590,6 @@ mod tests {
 
     /// (B12): corrupt device-reconnect records — `time = 0.0`
     /// with a subnormal (~6.9e-310) value — are dropped, so `run_health`
-    /// works on furnace-style PVs instead of ingesting the subnormal into
-    /// its median or failing the ascending-time check.  Mirrors the real
-    /// VENUS run-19383 furnace channel, both leading and mid-log records.
     #[test]
     fn test_subnormal_reconnect_records_dropped() {
         let dir = tempfile::tempdir().unwrap();

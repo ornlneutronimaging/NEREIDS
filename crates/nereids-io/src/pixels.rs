@@ -175,7 +175,7 @@ pub const HOT_LOCAL_FACTOR: f64 = 10.0;
 /// Every-bin predicates are vacuously true over zero bins: an empty stack
 /// would mark the whole detector dead (and gives the hot screen an all-zero
 /// totals image) with no error.  Called up front by the validating detector
-/// entry points; [`detect_dead_pixels`] deliberately stays non-validating
+/// entry points; [`detect_dead_pixels`] stays non-validating
 /// (see its rustdoc).
 fn validate_n_tof(data: &Array3<f64>, field: &str) -> Result<(), IoError> {
     if data.shape()[0] == 0 {
@@ -202,7 +202,7 @@ fn validate_n_tof(data: &Array3<f64>, field: &str) -> Result<(), IoError> {
 /// each live pixel has λ ≥ 20 expected counts per chunk — e^(−20) ≈ 2e-9,
 /// i.e. ~5e-4·m expected false flags on a 512² detector.
 ///
-/// There is deliberately **no** per-TOF-block zero-run variant.  Within one
+/// There is **no** per-TOF-block zero-run variant.  Within one
 /// TOF-summed stack, wall-clock-intermittent deadness is invisible — the
 /// pixel just shows uniformly reduced counts across all TOF bins, with no
 /// zeros to find.  And any within-stack zero-run cut is a statistical screen
@@ -288,7 +288,7 @@ pub fn detect_dead_pixels_chunked(chunks: &[Array3<f64>]) -> Result<Array2<bool>
 /// 5. Stage 1 (global): a pixel is a *candidate* iff `totals > 0 &&
 ///    ln(total) > med + k_mad·sigma` — **upper tail only**.  A stuck-low
 ///    pixel is indistinguishable from a low-count-alive pixel and is
-///    deliberately kept (masking it would be the banned low-count screen).
+///    kept (masking it would be the banned low-count screen).
 ///    Railed/always-max pixels are subsumed by the upper tail: no fixed
 ///    saturation value exists after efficiency correction, so a
 ///    saturation-constant test would be wrong anyway.
@@ -303,8 +303,8 @@ pub fn detect_dead_pixels_chunked(chunks: &[Array3<f64>]) -> Result<Array2<bool>
 ///    dead — isolated live pixel in a dead field) keeps the global verdict;
 ///    a candidate whose neighbors are mostly flagged defects likewise stays
 ///    flagged (its reference median is 0).  After each full pass over the
-///    fixed stage-1 candidate list, newly confirmed flags are applied and
-///    the pass repeats until a pass adds no new flag.
+///    stage-1 candidate list, which stays the same, newly confirmed flags
+///    are applied and the pass repeats until a pass adds no new flag.
 ///
 /// # Fixpoint erosion of railed clusters
 ///
@@ -313,10 +313,10 @@ pub fn detect_dead_pixels_chunked(chunks: &[Array3<f64>]) -> Result<Array2<bool>
 /// median is railed and the ratio test refutes the flag.  Iterating to a
 /// fixpoint erodes such clusters from the boundary inward — once the
 /// cluster's outermost pixels are flagged they stop vouching (each
-/// contributes `0.0` instead of its railed total), the reference median of
+/// contributes `0.0`, not its railed total), the reference median of
 /// the next ring drops back to the background level, and the next pass
-/// flags that ring.  Contributing `0.0` (rather than omitting the flagged
-/// neighbor) is load-bearing: with omission, a 3-background + 3-railed
+/// flags that ring.  Contributing `0.0`, not omitting the flagged
+/// neighbor, is load-bearing: with omission, a 3-background + 3-railed
 /// reference sample has an even-count [`nereids_core::stats::median`]
 /// midpoint mid-gap (≈ railed/2), the ratio test reads ~2× and the erosion
 /// stalls; with the zero contribution the median stays on the background
@@ -347,8 +347,8 @@ pub fn detect_dead_pixels_chunked(chunks: &[Array3<f64>]) -> Result<Array2<bool>
 ///
 /// **Termination bound**: flags are only ever added, and every pass except
 /// the last adds at least one, so at most `height·width` passes can do
-/// work; the loop is additionally capped at `height·width` passes to make
-/// the bound structural rather than reasoned.  In practice the pass count
+/// work; the loop is additionally capped at `height·width` passes so the
+/// bound is structural, not only reasoned.  In practice the pass count
 /// is on the order of the defect-cluster radius (one pass for point
 /// defects and 1-px lines).
 ///
@@ -418,9 +418,8 @@ pub fn detect_dead_pixels_chunked(chunks: &[Array3<f64>]) -> Result<Array2<bool>
 /// is not finite and positive.
 pub fn detect_hot_pixels(data: &Array3<f64>, k_mad: f64) -> Result<Array2<bool>, IoError> {
     validate_counts(data, "data")?;
-    // An empty TOF axis would yield an all-zero totals image (empty live
-    // set → all-false mask) rather than corrupt output, but the validating
-    // entry points reject it uniformly (see validate_n_tof).
+    // An empty TOF axis gives an all-false mask, not corrupt output; it is
+    // rejected for uniformity with the other validating entry points.
     validate_n_tof(data, "data")?;
     // NaN bypasses `>`, so pair the order comparison with is_finite().
     if !(k_mad.is_finite() && k_mad > 0.0) {
@@ -451,8 +450,8 @@ pub fn detect_hot_pixels(data: &Array3<f64>, k_mad: f64) -> Result<Array2<bool>,
     let sigma = f64::max(nereids_core::stats::MAD_TO_SIGMA * mad, (-med / 2.0).exp());
     let threshold = med + k_mad * sigma;
 
-    // Stage 1 (global robust cut), upper tail only: the candidate list is
-    // fixed for the whole stage-2 fixpoint iteration below.
+    // Stage 1 (global robust cut), upper tail only; the candidate list stays
+    // the same through the stage-2 fixpoint.
     let (height, width) = totals.dim();
     let mut candidates: Vec<(usize, usize)> = Vec::new();
     for y in 0..height {
@@ -464,20 +463,8 @@ pub fn detect_hot_pixels(data: &Array3<f64>, k_mad: f64) -> Result<Array2<bool>,
         }
     }
 
-    // Stage 2 (local confirmation): only a spatially ISOLATED excess is a
-    // detector point defect — a contiguous bright region is scene.  This is
-    // what keeps the global cut honest on bimodal images (see rustdoc).
-    //
-    // Iterated to a FIXPOINT to erode railed clusters from their boundary
-    // inward (see rustdoc, "Fixpoint erosion of railed clusters"): each
-    // pass evaluates the not-yet-flagged candidates against the PREVIOUS
-    // pass's mask (batch update — order-independent within a pass), and
-    // the loop ends when a pass adds no new flag.
-    //
-    // Termination bound: flags are only ever added and every pass except
-    // the last adds at least one, so ≤ height·width passes can do work;
-    // the explicit cap makes that bound structural.  Pass 1 sees an
-    // all-false mask and is exactly the pre-fixpoint single pass.
+    // Stage 2: only an isolated excess is a point defect. Each pass tests against the previous
+    // pass's mask (order-independent); at most height·width passes can add a flag.
     let max_passes = height * width;
     let mut neighbor_totals: Vec<f64> = Vec::with_capacity(8);
     for _pass in 0..max_passes {
@@ -495,13 +482,8 @@ pub fn detect_hot_pixels(data: &Array3<f64>, k_mad: f64) -> Result<Array2<bool>,
                         continue;
                     }
                     if mask[[ny, nx]] {
-                        // Already-flagged neighbor: a known defect cannot
-                        // vouch for the candidate.  It contributes the
-                        // lowest possible scene value (zero total) so the
-                        // reference median is not dragged up by the defect
-                        // itself — load-bearing for cluster erosion (see
-                        // rustdoc: an omitted neighbor leaves an even-count
-                        // sample whose midpoint median stalls the erosion).
+                        // A flagged neighbor cannot vouch; zero keeps the
+                        // median off the defect so erosion does not stall.
                         neighbor_totals.push(0.0);
                     } else {
                         // Live (total > 0) unflagged neighbors contribute
@@ -516,11 +498,8 @@ pub fn detect_hot_pixels(data: &Array3<f64>, k_mad: f64) -> Result<Array2<bool>,
             }
             let flagged = match nereids_core::stats::median(&neighbor_totals) {
                 Some(local_med) => total > HOT_LOCAL_FACTOR * local_med,
-                // Empty sample: every neighbor is dead (isolated live pixel
-                // in a dead field) — nothing local can refute the global
-                // verdict.  (A mostly-flagged neighborhood is NOT empty:
-                // the zeros give a reference median of 0 and the candidate
-                // stays flagged, the consistent generalization.)
+                // Every neighbor dead: nothing local refutes the global verdict.
+                // A mostly-flagged neighborhood is not empty; its zeros give median 0.
                 None => true,
             };
             if flagged {
@@ -540,8 +519,8 @@ pub fn detect_hot_pixels(data: &Array3<f64>, k_mad: f64) -> Result<Array2<bool>,
 /// Detect all pipeline-corrupting pixels: dead ∪ hot over sample and
 /// (optionally) open beam.
 ///
-/// This is the validating entry point that the GUI and Python bindings
-/// should use.  Deadness/hotness is per-acquisition — a pixel dead only in
+/// The validating entry point for the GUI and Python bindings.
+/// Deadness/hotness is per-acquisition — a pixel dead only in
 /// the open-beam run still corrupts every transmission ratio computed from
 /// it — so the masks of both stacks are unioned:
 ///
@@ -579,9 +558,8 @@ pub fn detect_bad_pixels(
     open_beam: Option<&Array3<f64>>,
     hot_k_mad: Option<f64>,
 ) -> Result<Array2<bool>, IoError> {
-    // Validate everything up front (house rule), before any detector runs.
-    // The public detectors called below re-validate; that duplication is one
-    // O(n) sweep and keeps each entry point independently safe.
+    // Validate everything before any detector runs; each detector below
+    // re-validates at the cost of one O(n) sweep.
     validate_counts(sample, "sample")?;
     validate_n_tof(sample, "sample")?;
     if let Some(ob) = open_beam {
@@ -802,9 +780,6 @@ mod tests {
 
     #[test]
     fn test_detect_hot_pixels_low_count_alive_not_flagged() {
-        // ACCEPTANCE — the 13%-rejection regression guard: a pixel
-        // with 1 total count amid ~300-count pixels is low-count-ALIVE and
-        // must be kept.  The screen is upper-tail only.
         let mut data = Array3::from_elem((3, 3, 3), 100.0);
         for t in 0..3 {
             data[[t, 0, 2]] = 0.0;
@@ -818,9 +793,6 @@ mod tests {
 
     #[test]
     fn test_detect_hot_pixels_uniform_image_poisson_floor_path() {
-        // Perfectly uniform background → MAD == 0 → the delta-method
-        // Poisson floor exp(-med/2) is the active scale.  The railed pixel
-        // must still be flagged, the uniform background must not.
         let mut data = Array3::from_elem((4, 3, 3), 100.0);
         for t in 0..4 {
             data[[t, 2, 0]] = 65535.0;
@@ -833,9 +805,6 @@ mod tests {
 
     #[test]
     fn test_detect_hot_pixels_quantized_low_counts_none_flagged() {
-        // Worked check from the rustdoc: mostly 1-count totals with some
-        // 2-count totals → mad = 0, floor = 1, threshold = e^6 ≈ 403× the
-        // median — the 2-count pixels are NOT flagged.
         let mut data = Array3::from_elem((1, 3, 3), 1.0);
         data[[0, 0, 0]] = 2.0;
         data[[0, 2, 2]] = 2.0;
@@ -1041,10 +1010,6 @@ mod tests {
 
     #[test]
     fn test_detect_hot_pixels_railed_inside_bright_region_caught() {
-        // Same bimodal scene, but with a genuinely railed pixel INSIDE the
-        // bright region: 1e6 ≈ 200× its bright neighbors.  It must still be
-        // caught (stage 2 compares against the LOCAL median of 5000, not
-        // the global dark median).
         let mut data = Array3::from_elem((1, 10, 10), 50.0);
         for y in 0..10 {
             for x in 6..10 {
@@ -1067,9 +1032,6 @@ mod tests {
 
     #[test]
     fn test_detect_hot_pixels_railed_column_segment_caught() {
-        // Three adjacent railed pixels in a column: each has ≥5 normal
-        // neighbors of 8 (the middle one has 6), so the neighbor MEDIAN
-        // stays at the background level and the whole segment is caught.
         let mut data = Array3::from_elem((4, 7, 7), 100.0);
         for t in 0..4 {
             for y in 2..5 {
@@ -1090,10 +1052,6 @@ mod tests {
 
     #[test]
     fn test_detect_hot_pixels_2x2_railed_cluster_fully_caught() {
-        // Fixpoint acceptance: a 2×2 railed cluster
-        // has no interior — every pixel keeps 5 background neighbors of 8,
-        // so the whole cluster is caught in the first pass.  Regression
-        // guard for the smallest ≥2-px-wide cluster.
         let mut data = Array3::from_elem((4, 7, 7), 100.0);
         for t in 0..4 {
             for y in 2..4 {
@@ -1118,14 +1076,6 @@ mod tests {
 
     #[test]
     fn test_detect_hot_pixels_3x3_railed_blob_fully_caught() {
-        // Fixpoint acceptance — THE erosion proof.
-        // A 3×3 railed blob: pass 1 flags only the 4 corners (5 background
-        // neighbors each); the edge centers (3 bg + 5 railed) and the
-        // interior (8 railed) are refuted by a single pass — the
-        // pre-fixpoint code missed them.  With flagged neighbors
-        // contributing zero totals, pass 2 flags the edge centers
-        // (sample [0, 0, bg, bg, bg, R, R, R] → median bg) and pass 3 the
-        // interior (all-flagged neighborhood → median 0).
         let mut data = Array3::from_elem((4, 9, 9), 100.0);
         for t in 0..4 {
             for y in 3..6 {
@@ -1153,11 +1103,6 @@ mod tests {
 
     #[test]
     fn test_detect_hot_pixels_2px_wide_railed_column_fully_caught() {
-        // Fixpoint acceptance: the interior of a
-        // 2-px-wide railed column (3 bg + 5 railed neighbors per interior
-        // pixel) was invisible to the single pass — only the 4 end pixels
-        // (5 bg neighbors each) flagged.  The fixpoint erodes the column
-        // pairwise from both ends.
         let mut data = Array3::from_elem((4, 9, 9), 100.0);
         for t in 0..4 {
             for y in 2..7 {
@@ -1185,17 +1130,6 @@ mod tests {
 
     #[test]
     fn test_detect_hot_pixels_edge_to_edge_2px_band_not_flagged_by_design() {
-        // Documented-limitation pin: an EDGE-TO-EDGE
-        // railed band ≥2 px wide (both ends off-detector) exposes no end
-        // cap or convex corner, so the erosion has no seed — interior
-        // band pixels keep 3 bg + 5 railed neighbors (median railed) and
-        // even the on-detector-border band ends keep 2 bg + 3 railed
-        // (median railed).  Nothing flags, deliberately: a slit-aperture
-        // open beam produces a genuine full-width bright SCENE band that
-        // is pixel-for-pixel indistinguishable from this defect, and a
-        // full-span row/column screen would mask it (the bimodal
-        // failure).  Such detector pathologies belong in a declared/file
-        // mask (see rustdoc, "Fixpoint erosion of railed clusters").
         let mut data = Array3::from_elem((4, 9, 9), 100.0);
         for t in 0..4 {
             for y in 3..5 {
@@ -1216,12 +1150,6 @@ mod tests {
 
     #[test]
     fn test_detect_hot_pixels_2px_band_one_end_on_detector_fully_caught() {
-        // Companion to the edge-to-edge pin: the
-        // same 2-row railed band, but with ONE end cap inside the
-        // detector.  The two cap pixels keep 5 bg + 3 railed neighbors
-        // (median bg) and seed in pass 1; the fixpoint then erodes the
-        // band column-pair by column-pair all the way to the opposite
-        // (detector-border) end.
         let mut data = Array3::from_elem((4, 9, 9), 100.0);
         for t in 0..4 {
             for y in 3..5 {
@@ -1246,9 +1174,6 @@ mod tests {
 
     #[test]
     fn test_detect_hot_pixels_full_railed_column_caught() {
-        // Regression ( F1 test 3): a full-height 1-px railed
-        // column — every pixel keeps ≥4 background neighbors, so the whole
-        // line is caught in pass 1, exactly as before the fixpoint.
         let mut data = Array3::from_elem((4, 7, 7), 100.0);
         for t in 0..4 {
             for y in 0..7 {
@@ -1269,15 +1194,6 @@ mod tests {
 
     #[test]
     fn test_detect_hot_pixels_large_psf_bright_region_not_eroded() {
-        // Fixpoint safety ( F1 test 5): a LARGE bright scene
-        // region — 20×20 core at 100× background — with the ≥2-px PSF edge
-        // blur that real VENUS scene features have (adjacent-pixel ratios
-        // ≤5× through a 2-px transition ring: 100 → 400 → 2000 → 10000).
-        // Every bright-layer pixel passes the stage-1 global cut (dark
-        // majority: med = ln 100, mad = 0, Poisson-floor sigma = 0.1 →
-        // threshold ≈ 5.21 < ln 400 ≈ 5.99), yet no pixel reaches 10× its
-        // neighbor median, so the erosion never seeds and the fixpoint is
-        // reached with ZERO flags — the region survives intact.
         let mut data = Array3::from_elem((1, 50, 50), 100.0);
         for y in 13..37 {
             for x in 13..37 {
@@ -1304,15 +1220,6 @@ mod tests {
 
     #[test]
     fn test_detect_hot_pixels_hard_edged_bright_rectangle_corners_only() {
-        // Pins the documented convex-corner caveat AND the fixpoint
-        // no-propagation property. A hard-edged (0-px
-        // transition) 20×20 region at 100× background: each sharp convex
-        // corner pixel sees only 3 same-side neighbors (median falls on
-        // the dark side) and flags — pre-existing single-pass behavior,
-        // physically rare in scene (PSF blurs real edges over ≥2 px).
-        // Crucially, the erosion must NOT propagate past the corners: the
-        // corner-adjacent edge pixels keep ≥4 bright unflagged neighbors,
-        // so the fixpoint stops at exactly the 4 corner pixels.
         let mut data = Array3::from_elem((1, 50, 50), 100.0);
         for y in 15..35 {
             for x in 15..35 {
@@ -1336,13 +1243,6 @@ mod tests {
 
     #[test]
     fn test_detect_hot_pixels_1px_bright_line_flagged_by_design() {
-        // Width-1 limitation pin ( F3 — user-decided
-        // document + pin, no connected-component machinery).  A 1-px-wide
-        // bright SCENE line at ≥10× local contrast is spatially
-        // indistinguishable from a railed line and IS masked — the
-        // accepted trade-off for catching railed rows/columns.  Real VENUS
-        // scene features are PSF-blurred over ≥2 px, so this contrast is
-        // physically rare in scene (see HOT_LOCAL_FACTOR rustdoc).
         let mut data = Array3::from_elem((1, 9, 9), 100.0);
         for y in 0..9 {
             data[[0, y, 4]] = 5000.0; // 50× the local background
@@ -1385,7 +1285,6 @@ mod tests {
     #[test]
     fn test_detect_hot_pixels_empty_tof_err() {
         // n_tof == 0: the totals image would be all-zero (vacuous sums) —
-        // validating entry points must reject rather than return all-false.
         let data = Array3::<f64>::zeros((0, 2, 2));
         let err = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap_err();
         assert!(matches!(err, IoError::InvalidParameter(_)));

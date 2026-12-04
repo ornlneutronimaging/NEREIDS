@@ -1038,9 +1038,8 @@ fn write_results(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoErro
         }
     }
 
-    // multiplicative-baseline outputs. The overlay rebuilds
-    // B(E) from these on project load — dropping them would silently render
-    // a different scientific model than the one that was fitted.
+    // The overlay rebuilds B(E) from the multiplicative-baseline outputs on
+    // project load; dropping them would show a model other than the fitted one.
     if let Some(bl) = snap.baseline_global {
         results
             .new_dataset::<f64>()
@@ -1649,12 +1648,8 @@ fn read_intermediate(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<()
         }
     }
 
-    // R4 P1-1: Load the detected mask component (u8 → bool). The
-    // dataset is versioned; a missing or unrecognized `format_version`
-    // leaves the field `None`, as does a dataset whose rank is not 2 —
-    // the same shape gate as the declared-mask reader above
-    // (declared-only restore — the documented fallback for files
-    // predating the dataset, see DETECTED_DEAD_PIXELS_FORMAT_VERSION).
+    // An unknown `format_version` or rank ≠ 2 gives no detected mask (u8 → bool):
+    // a declared-only restore, see DETECTED_DEAD_PIXELS_FORMAT_VERSION.
     if let Ok(det_ds) = inter.dataset("detected_dead_pixels") {
         let version = read_u32_attr_ds_opt(&det_ds, "format_version");
         let shape = det_ds.shape();
@@ -1849,10 +1844,8 @@ fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoE
         }
     }
 
-    // D-11/D-21: Background maps.  FAIL CLOSED on a partial or malformed
-    // so a group that exists with a missing or mis-shaped member is a
-    // truncated / corrupted file — silently loading it as "no background"
-    // would display a different scientific model than the one fitted.
+    // D-11/D-21: background maps fail closed; a missing or mis-shaped member means a
+    // truncated file, and loading it as no background would change the fitted model.
     if let Ok(bg_grp) = results.group("background") {
         let mut maps: [Option<Array2<f64>>; 3] = [None, None, None];
         for (i, &label) in ["back_a", "back_b", "back_c"].iter().enumerate() {
@@ -1888,11 +1881,8 @@ fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoE
         ]);
     }
 
-    // multiplicative-baseline outputs. FAIL CLOSED on
-    // B(E) from these fields, so silently dropping a truncated baseline
-    // would render a different scientific model than the one fitted —
-    // the exact silent-model-change class the persistence fix closed.
-    // ABSENCE stays legal (pre- files, baseline-off fits).
+    // A truncated baseline fails closed, since the overlay rebuilds B(E) from it;
+    // absence stays legal (older files, baseline-off fits).
     if let Ok(ds) = results.dataset("baseline_global") {
         let data: Vec<f64> = ds
             .read_raw()
@@ -2056,13 +2046,8 @@ fn read_endf_cache_into(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result
         }
         let rd: ResonanceData = serde_json::from_value(value)
             .map_err(|e| hdf5_err(&format!("deserialize /endf_cache/{name}"), e))?;
-        // Drop cached data that carries no evaluable range. Legacy project
-        // files (saved before the RML/URR removal) serialized removed-physics
-        // payloads that now deserialize into placeholder ranges with no
-        // evaluable content; restoring them would mark the isotope loaded yet
-        // yield zero cross-section on every fit. Record the symbol so the
-        // caller re-fetches (the fetch path then surfaces the parser's hard
-        // error). Mixed evaluations (≥1 evaluable range) are kept as-is.
+        // An entry with no evaluable range (legacy RML/URR payload) would give zero
+        // cross-section; its symbol is recorded so the caller re-fetches it.
         if rd.has_evaluable_range() {
             snap.endf_cache.push((name.clone(), rd));
         } else {
@@ -2459,7 +2444,6 @@ mod tests {
         let path = dir.path().join("old.nrd.h5");
         let mut snap = minimal_snapshot();
         snap.temperature_map = Some(Array2::from_elem((3, 4), 300.0));
-        // Deliberately do NOT set temperature_uncertainty_map.
         snap.density_maps = Some(vec![Array2::from_elem((3, 4), 0.001)]);
         snap.converged_map = Some(Array2::from_elem((3, 4), true));
         snap.n_converged = Some(12);
@@ -2673,9 +2657,7 @@ mod tests {
         let path = dir.path().join("rt_endf.nrd.h5");
         let mut snap = minimal_snapshot();
         // An evaluable cache entry (resolved SLBW range with one resonance)
-        // must survive save/load. The loader drops entries with no evaluable
-        // range — that path is covered by
-        // `test_load_drops_legacy_non_evaluable_endf_cache`.
+        // must survive save/load.
         let rd = ResonanceData {
             isotope: nereids_core::types::Isotope::new(92, 238).unwrap(),
             za: 92238,
@@ -2724,13 +2706,8 @@ mod tests {
     fn test_load_drops_legacy_non_evaluable_endf_cache() {
         use nereids_endf::resonance::{LGroup, Resonance, ResonanceFormalism, ResonanceRange};
 
-        // A legacy project (saved before the RML/URR removal) persisted an
-        // LRF=7 isotope whose ResonanceData JSON carried `rml`/`urr` payloads
-        // unknown fields, so the entry deserializes as a placeholder range
-        // with empty l_groups — non-evaluable. Prove that (a) serde tolerates
-        // the legacy keys and (b) the loader drops the entry rather than
-        // restoring it as a zero-cross-section "loaded" isotope, while a
-        // sibling evaluable isotope in the same file is kept.
+        // An LRF=7 entry with legacy `rml`/`urr` keys deserializes as non-evaluable;
+        // the loader drops it and keeps the evaluable sibling isotope.
         let non_evaluable = ResonanceData {
             isotope: nereids_core::types::Isotope::new(40, 90).unwrap(),
             za: 40090,
@@ -2751,10 +2728,8 @@ mod tests {
             }],
         };
 
-        // Splice the legacy `rml`/`urr` keys serde now ignores back into the
-        // serialized payload, then round-trip through serde to confirm the
-        // unknown fields do not break deserialization and the entry stays
-        // non-evaluable.
+        // Serde must ignore the spliced legacy `rml`/`urr` keys, and the entry
+        // must stay non-evaluable.
         let mut value = serde_json::to_value(&non_evaluable).unwrap();
         value["ranges"][0]["rml"] = serde_json::json!({
             "spin_groups": [],

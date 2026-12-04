@@ -14,7 +14,7 @@
 //! reconnects write entries with `time = 0.0` and an uninitialized-memory
 //! payload (a subnormal double, ~6.9e-310), observed both mid-log (where
 //! the time jumps backward) and as the leading entry (where it does not)
-//! on VENUS furnace channels `BL10:SE:ND1:*` in 3 of 59 IPTS-37432 runs.
+//! on VENUS furnace channels `BL10:SE:ND1:*` in 3 of 59 surveyed runs.
 //! [`read_run_log`] drops entries whose time jumps backward or whose
 //! value is subnormal and reports the count in
 //! [`RunLog::n_dropped_corrupt`], so the step function is never fed
@@ -29,7 +29,7 @@
 use crate::error::IoError;
 use std::path::Path;
 
-/// One slow-control PV read from `/entry/DASlogs/<pv>` plus the run length.
+/// One slow-control PV at `/entry/DASlogs/<pv>` plus the run length.
 #[derive(Debug, Clone)]
 pub struct RunLog {
     /// Transition times in seconds relative to run start (ascending).
@@ -106,11 +106,8 @@ pub fn read_run_log(path: &Path, pv: &str) -> Result<RunLog, IoError> {
             values.len()
         )));
     }
-    // Drop corrupt reconnect records — see module docs.  Two signatures:
-    // a backward-jumping (or NaN) time, and a subnormal value payload
-    // (0 < |v| < f64::MIN_POSITIVE — uninitialized memory, not a
-    // measurement; observed as the LEADING entry where no backward jump
-    // exists to catch it).  The count is reported, never hidden.
+    // Reconnect records (module docs): a backward or NaN time, or a subnormal value
+    // (0 < |v| < f64::MIN_POSITIVE), which can also lead the log. The count is reported.
     let mut clean_times = Vec::with_capacity(times.len());
     let mut clean_values = Vec::with_capacity(values.len());
     let mut running_max = f64::NEG_INFINITY;
@@ -187,9 +184,8 @@ pub fn intervals_where(
             values.len()
         )));
     }
-    // Explicit finiteness check so a single-entry log gets the same
-    // validation as longer ones (a windows(2)-only check would let a lone
-    // NaN time through, to be silently clamped by max(0.0) below).
+    // A windows(2)-only check would pass a lone NaN time in a single-entry log,
+    // which max(0.0) below would then clamp.
     if let Some(i) = times.iter().position(|t| !t.is_finite()) {
         return Err(IoError::InvalidParameter(format!(
             "times[{i}] is not finite ({})",
@@ -211,11 +207,8 @@ pub fn intervals_where(
     let matches = |v: f64| -> bool {
         v.is_finite() && min_value.is_none_or(|lo| v >= lo) && max_value.is_none_or(|hi| v <= hi)
     };
-    // /entry/duration is float32-quantized in SNS files while pulse times
-    // (event_time_zero) are float64: the final pulse of ~half of surveyed
-    // real runs is time-stamped within one f32 ULP ABOVE the recorded
-    // duration.  Pad the run end by one f32 ULP so the final segment does
-    // not spuriously exclude it.
+    // SNS /entry/duration is f32 but pulse times are f64; the last pulse of about half of
+    // surveyed runs lies within one f32 ULP above it, so the run end is padded by one ULP.
     let run_end = duration_s.max(((duration_s as f32).next_up()) as f64);
     let mut out: Vec<(f64, f64)> = Vec::new();
     for i in 0..times.len() {
@@ -380,10 +373,8 @@ mod tests {
 
     #[test]
     fn corrupt_reconnect_record_dropped_and_counted() {
-        // Mirror of VENUS run 19383 BL10:SE:ND1:CH1:PV — device reconnects
-        // write (time=0.0, value=subnormal garbage) records BOTH as the
-        // leading entry (no backward jump to catch it) and mid-log; the
-        // clock resumes on the run clock immediately after.
+        // Like VENUS run 19383 BL10:SE:ND1:CH1:PV: reconnects write (time=0.0,
+        // subnormal value) records as the leading entry and mid-log.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("reconnect.h5");
         create_test_daslogs(
@@ -400,9 +391,8 @@ mod tests {
         let iv = intervals_where(&log.times, &log.values, log.duration_s, Some(27.0), None)
             .expect("cleaned log must be ascending");
         assert_eq!(iv.len(), 1);
-        // The state on [0, 2) was recorded only by the garbage record, so
-        // it is treated as unrecorded — the interval starts at the first
-        // clean entry.
+        // [0, 2) was recorded only by the garbage record, so the interval
+        // starts at the first clean entry.
         assert_eq!(iv[0].0, 2.0);
     }
 
@@ -435,10 +425,6 @@ mod tests {
 
     #[test]
     fn final_pulse_survives_f32_duration_quantization() {
-        // Real shape (VENUS run 19373): /entry/duration is f32
-        // (10.883509635925293 after promotion) while the last pulse's
-        // event_time_zero is f64 10.88351 — strictly above it.  The final
-        // segment must still contain that pulse.
         let duration_f32 = 10.883_51_f32 as f64; // 10.883509635925293
         let last_pulse = 10.883_51_f64;
         assert!(last_pulse > duration_f32);
