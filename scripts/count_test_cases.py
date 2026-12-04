@@ -13,7 +13,7 @@ import sys
 
 LIBTEST = re.compile(r"test result: \w+\. (\d+) passed; (\d+) failed;")
 PYTEST = re.compile(r"^=+ (.*\d+ (?:passed|failed|xfailed|xpassed).*) in [\d.]+s")
-PYTEST_COUNT = re.compile(r"(\d+) (passed|failed|xfailed|xpassed|errors?)\b")
+PYTEST_COUNT = re.compile(r"(\d+) (passed|failed|xfailed|xpassed)\b")
 
 
 def count(text):
