@@ -313,31 +313,63 @@ mod tests {
     }
 
     #[test]
-    fn last_value_persists_to_duration_and_pre_log_time_excluded() {
+    fn intervals_where_known_answers() {
         // Log starts at t = 100 s: state before that is unrecorded -> excluded.
         let iv = intervals_where(&[100.0], &[1.0], 500.0, Some(0.5), None).unwrap();
         assert_eq!(iv.len(), 1);
         assert_eq!(iv[0].0, 100.0);
         assert!(iv[0].1 >= 500.0 && iv[0].1 < 500.001); // padded run end
-    }
 
-    #[test]
-    fn adjacent_matching_segments_merge() {
         let iv =
             intervals_where(&[0.0, 10.0, 20.0], &[1.0, 2.0, 0.0], 30.0, Some(0.5), None).unwrap();
-        assert_eq!(iv, vec![(0.0, 20.0)]);
+        assert_eq!(iv, vec![(0.0, 20.0)], "adjacent matching segments merge");
+
+        let iv = intervals_where(&[0.0, 10.0], &[f64::NAN, 1.0], 20.0, Some(0.0), None).unwrap();
+        assert_eq!(iv[0].0, 10.0, "NaN values never match");
+        assert!(iv[0].1 >= 20.0);
+
+        // VENUS run 19373: f32 /entry/duration sits below the last pulse's f64 time.
+        let duration_f32 = 10.883_51_f32 as f64; // 10.883509635925293
+        let last_pulse = 10.883_51_f64;
+        assert!(last_pulse > duration_f32);
+        let iv = intervals_where(&[0.0], &[0.0], duration_f32, Some(-0.5), Some(0.5)).unwrap();
+        assert_eq!(iv.len(), 1);
+        assert!(
+            iv[0].1 > last_pulse,
+            "padded end {} <= pulse {last_pulse}",
+            iv[0].1
+        );
     }
 
     #[test]
-    fn nan_values_never_match_and_bounds_validate() {
-        let iv = intervals_where(&[0.0, 10.0], &[f64::NAN, 1.0], 20.0, Some(0.0), None).unwrap();
-        assert_eq!(iv[0].0, 10.0);
-        assert!(iv[0].1 >= 20.0);
-        assert!(intervals_where(&[0.0], &[1.0], 10.0, Some(2.0), Some(1.0)).is_err());
-        assert!(intervals_where(&[0.0], &[1.0], f64::NAN, None, None).is_err());
-        assert!(intervals_where(&[10.0, 5.0], &[1.0, 1.0], 20.0, None, None).is_err());
-        // Single-entry logs get the same finiteness validation.
-        assert!(intervals_where(&[f64::NAN], &[1.0], 10.0, None, None).is_err());
+    fn intervals_where_rejects_invalid_inputs() {
+        type Case<'a> = (&'a str, &'a [f64], &'a [f64], f64, Option<f64>, Option<f64>);
+        let cases: [Case<'_>; 4] = [
+            ("min above max", &[0.0], &[1.0], 10.0, Some(2.0), Some(1.0)),
+            ("NaN duration", &[0.0], &[1.0], f64::NAN, None, None),
+            (
+                "decreasing times",
+                &[10.0, 5.0],
+                &[1.0, 1.0],
+                20.0,
+                None,
+                None,
+            ),
+            (
+                "NaN single-entry time",
+                &[f64::NAN],
+                &[1.0],
+                10.0,
+                None,
+                None,
+            ),
+        ];
+        for (label, times, values, duration, lo, hi) in cases {
+            assert!(
+                intervals_where(times, values, duration, lo, hi).is_err(),
+                "{label}"
+            );
+        }
     }
 
     fn create_test_daslogs(path: &std::path::Path, pv: &str, times: &[f64], values: &[f64]) {
@@ -421,20 +453,6 @@ mod tests {
         assert!(live[1].1 >= 44339.29); // padded run end
         // Missing PV is a clear error.
         assert!(read_run_log(&path, "no_such_pv").is_err());
-    }
-
-    #[test]
-    fn final_pulse_survives_f32_duration_quantization() {
-        let duration_f32 = 10.883_51_f32 as f64; // 10.883509635925293
-        let last_pulse = 10.883_51_f64;
-        assert!(last_pulse > duration_f32);
-        let iv = intervals_where(&[0.0], &[0.0], duration_f32, Some(-0.5), Some(0.5)).unwrap();
-        assert_eq!(iv.len(), 1);
-        assert!(
-            iv[0].1 > last_pulse,
-            "padded end {} <= pulse {last_pulse}",
-            iv[0].1
-        );
     }
 
     #[test]

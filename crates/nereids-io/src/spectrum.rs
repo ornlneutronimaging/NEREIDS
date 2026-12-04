@@ -262,138 +262,92 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_single_column() {
-        let text = "1000.0\n2000.0\n3000.0\n4000.0\n";
-        let values = parse_spectrum_text(text).unwrap();
-        assert_eq!(values, vec![1000.0, 2000.0, 3000.0, 4000.0]);
+    fn test_parse_spectrum_text_formats() {
+        let cases = [
+            (
+                "single column",
+                "1000.0\n2000.0\n3000.0\n4000.0\n",
+                vec![1000.0, 2000.0, 3000.0, 4000.0],
+            ),
+            (
+                "two-column CSV",
+                "1000.0,0.5\n2000.0,0.6\n3000.0,0.7\n",
+                vec![1000.0, 2000.0, 3000.0],
+            ),
+            (
+                "whitespace separated",
+                "1000.0  0.5\n2000.0  0.6\n3000.0  0.7\n",
+                vec![1000.0, 2000.0, 3000.0],
+            ),
+            (
+                "comments and header",
+                "# This is a comment\n# Another comment\nTOF_us, intensity\n\
+                 1000.0, 0.5\n2000.0, 0.6\n3000.0, 0.7\n",
+                vec![1000.0, 2000.0, 3000.0],
+            ),
+            (
+                "tab separated",
+                "1000.0\t0.5\n2000.0\t0.6\n3000.0\t0.7\n",
+                vec![1000.0, 2000.0, 3000.0],
+            ),
+            (
+                "empty lines ignored",
+                "\n1000.0\n\n2000.0\n\n3000.0\n\n",
+                vec![1000.0, 2000.0, 3000.0],
+            ),
+        ];
+        for (label, text, expected) in cases {
+            assert_eq!(parse_spectrum_text(text).unwrap(), expected, "{label}");
+        }
     }
 
     #[test]
-    fn test_parse_two_column_csv() {
-        let text = "1000.0,0.5\n2000.0,0.6\n3000.0,0.7\n";
-        let values = parse_spectrum_text(text).unwrap();
-        assert_eq!(values, vec![1000.0, 2000.0, 3000.0]);
+    fn test_parse_spectrum_rejects() {
+        let cases = [
+            ("too few values", "1000.0\n", "at least 2"),
+            ("non-finite value", "1000.0\nNaN\n3000.0\n", "Non-finite"),
+            (
+                "unparseable after data",
+                "1000.0\n2000.0\nbad_value\n",
+                "Unparseable",
+            ),
+        ];
+        for (label, text, message) in cases {
+            let err = parse_spectrum_text(text).unwrap_err();
+            assert!(format!("{err}").contains(message), "{label}: {err}");
+        }
+        assert!(parse_spectrum_file(Path::new("/nonexistent/spectrum.csv")).is_err());
     }
 
     #[test]
-    fn test_parse_whitespace_separated() {
-        let text = "1000.0  0.5\n2000.0  0.6\n3000.0  0.7\n";
-        let values = parse_spectrum_text(text).unwrap();
-        assert_eq!(values, vec![1000.0, 2000.0, 3000.0]);
+    fn test_validate_frame_count_and_monotonic() {
+        let counts = [
+            (6, 5, SpectrumValueKind::BinEdges, true),
+            (5, 5, SpectrumValueKind::BinEdges, false),
+            (7, 5, SpectrumValueKind::BinEdges, false),
+            (5, 5, SpectrumValueKind::BinCenters, true),
+            (6, 5, SpectrumValueKind::BinCenters, false),
+        ];
+        for (n_values, n_frames, kind, ok) in counts {
+            assert_eq!(
+                validate_spectrum_frame_count(n_values, n_frames, kind).is_ok(),
+                ok,
+                "{n_values} values, {n_frames} frames, {kind:?}"
+            );
+        }
+        let sequences: [(&str, &[f64], bool); 4] = [
+            ("increasing", &[1.0, 2.0, 3.0, 4.0], true),
+            ("equal", &[1.0, 2.0, 2.0, 4.0], false),
+            ("decreasing", &[1.0, 3.0, 2.0, 4.0], false),
+            ("NaN", &[1.0, f64::NAN, 3.0], false),
+        ];
+        for (label, values, ok) in sequences {
+            assert_eq!(validate_monotonic(values).is_ok(), ok, "{label}");
+        }
     }
 
-    #[test]
-    fn test_parse_comments_and_header() {
-        let text = "\
-# This is a comment
-# Another comment
-TOF_us, intensity
-1000.0, 0.5
-2000.0, 0.6
-3000.0, 0.7
-";
-        let values = parse_spectrum_text(text).unwrap();
-        assert_eq!(values, vec![1000.0, 2000.0, 3000.0]);
-    }
-
-    #[test]
-    fn test_parse_tab_separated() {
-        let text = "1000.0\t0.5\n2000.0\t0.6\n3000.0\t0.7\n";
-        let values = parse_spectrum_text(text).unwrap();
-        assert_eq!(values, vec![1000.0, 2000.0, 3000.0]);
-    }
-
-    #[test]
-    fn test_parse_empty_lines_ignored() {
-        let text = "\n1000.0\n\n2000.0\n\n3000.0\n\n";
-        let values = parse_spectrum_text(text).unwrap();
-        assert_eq!(values, vec![1000.0, 2000.0, 3000.0]);
-    }
-
-    #[test]
-    fn test_parse_too_few_values() {
-        let text = "1000.0\n";
-        let result = parse_spectrum_text(text);
-        assert!(result.is_err());
-        assert!(
-            format!("{}", result.unwrap_err()).contains("at least 2"),
-            "Expected 'at least 2' error"
-        );
-    }
-
-    #[test]
-    fn test_parse_non_finite_value() {
-        let text = "1000.0\nNaN\n3000.0\n";
-        let result = parse_spectrum_text(text);
-        assert!(result.is_err());
-        assert!(
-            format!("{}", result.unwrap_err()).contains("Non-finite"),
-            "Expected non-finite error"
-        );
-    }
-
-    #[test]
-    fn test_parse_unparseable_after_data() {
-        let text = "1000.0\n2000.0\nbad_value\n";
-        let result = parse_spectrum_text(text);
-        assert!(result.is_err());
-        assert!(
-            format!("{}", result.unwrap_err()).contains("Unparseable"),
-            "Expected unparseable error"
-        );
-    }
-
-    #[test]
-    fn test_validate_frame_count_edges() {
-        // 5 frames need 6 edges
-        assert!(validate_spectrum_frame_count(6, 5, SpectrumValueKind::BinEdges).is_ok());
-        assert!(validate_spectrum_frame_count(5, 5, SpectrumValueKind::BinEdges).is_err());
-        assert!(validate_spectrum_frame_count(7, 5, SpectrumValueKind::BinEdges).is_err());
-    }
-
-    #[test]
-    fn test_validate_frame_count_centers() {
-        // 5 frames need 5 centers
-        assert!(validate_spectrum_frame_count(5, 5, SpectrumValueKind::BinCenters).is_ok());
-        assert!(validate_spectrum_frame_count(6, 5, SpectrumValueKind::BinCenters).is_err());
-    }
-
-    #[test]
-    fn test_validate_monotonic_ok() {
-        assert!(validate_monotonic(&[1.0, 2.0, 3.0, 4.0]).is_ok());
-    }
-
-    #[test]
-    fn test_validate_monotonic_equal() {
-        let result = validate_monotonic(&[1.0, 2.0, 2.0, 4.0]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_validate_monotonic_decreasing() {
-        let result = validate_monotonic(&[1.0, 3.0, 2.0, 4.0]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_validate_monotonic_nan() {
-        let result = validate_monotonic(&[1.0, f64::NAN, 3.0]);
-        assert!(result.is_err(), "NaN should fail monotonicity check");
-    }
-
-    #[test]
-    fn test_parse_spectrum_file_not_found() {
-        let result = parse_spectrum_file(Path::new("/nonexistent/spectrum.csv"));
-        assert!(result.is_err());
-    }
-
-    /// T23 (primary fixture): evidence-shaped VENUS sidecar mirroring the
-    /// structure of measured VENUS autoreduce output:
-    /// header `shutter_time,counts`, first start time 1.12e-6 s — NOT
-    /// zero; the autoreduce drops the pre-trigger bins — and uniform
-    /// 1.6e-7 s (160 ns) steps, every value an exact integer multiple of
-    /// the bin width (1.12 µs = 7 × 0.16 µs).  Counts are synthetic.
-    /// 3 rows become 4 ascending µs edges.
+    /// Evidence-shaped VENUS open-beam sidecar: first start 1.12 µs,
+    /// uniform 160 ns steps, header row; counts are synthetic.
     #[test]
     fn test_sidecar_evidence_shaped_edges() {
         let text = "shutter_time,counts\n1.12e-6,100\n1.28e-6,200\n1.44e-6,300\n";
@@ -413,100 +367,33 @@ TOF_us, intensity
         }
     }
 
-    /// T23b: binary-exact start times convert to bit-exact µs edges
-    /// (pins the conversion constant and the synthesized closing edge).
     #[test]
-    fn test_sidecar_three_rows_exact_edges() {
-        let text = "0.5,100\n1.0,200\n1.5,300\n";
-        let edges = parse_tof_sidecar_text(text, None).unwrap();
-        assert_eq!(
-            edges,
-            vec![500_000.0, 1_000_000.0, 1_500_000.0, 2_000_000.0]
-        );
-        assert_eq!(edges.len(), 3 + 1);
-    }
-
-    /// T24: a header row is tolerated (one non-numeric first line).
-    #[test]
-    fn test_sidecar_header_row_tolerated() {
-        let text = "shutter_time,counts\n0.5,100\n1.0,200\n1.5,300\n";
-        let edges = parse_tof_sidecar_text(text, None).unwrap();
-        assert_eq!(edges.len(), 4);
-        assert_eq!(edges[0], 500_000.0);
-    }
-
-    /// T25: n_frames validation — matching count passes, mismatch errors.
-    #[test]
-    fn test_sidecar_frame_count_validation() {
-        let text = "0.5,100\n1.0,200\n1.5,300\n";
-        assert!(parse_tof_sidecar_text(text, Some(3)).is_ok());
-        let err = parse_tof_sidecar_text(text, Some(4)).unwrap_err();
-        assert!(
-            matches!(err, IoError::InvalidParameter(_)),
-            "Expected InvalidParameter, got: {:?}",
-            err,
-        );
-    }
-
-    /// T26: non-monotonic start times are rejected.
-    #[test]
-    fn test_sidecar_non_monotonic_rejected() {
-        let text = "0.5,100\n1.5,200\n1.0,300\n";
-        assert!(parse_tof_sidecar_text(text, None).is_err());
-    }
-
-    /// T27: a NaN row is rejected.
-    #[test]
-    fn test_sidecar_nan_rejected() {
-        let text = "0.5,100\nNaN,200\n1.5,300\n";
-        assert!(parse_tof_sidecar_text(text, None).is_err());
-    }
-
-    #[test]
-    fn sidecar_rejects_invalid_edges_after_unit_conversion_and_extension() {
-        for text in ["1e302\n2e302\n", "1e302\n1.5e302\n"] {
-            assert!(parse_tof_sidecar_text(text, None).is_err(), "{text}");
+    fn test_sidecar_exact_edges() {
+        let cases = [
+            ("three rows", "0.5,100\n1.0,200\n1.5,300\n"),
+            (
+                "header row tolerated",
+                "shutter_time,counts\n0.5,100\n1.0,200\n1.5,300\n",
+            ),
+        ];
+        for (label, text) in cases {
+            let edges = parse_tof_sidecar_text(text, None).unwrap();
+            assert_eq!(
+                edges,
+                vec![500_000.0, 1_000_000.0, 1_500_000.0, 2_000_000.0],
+                "{label}"
+            );
         }
+        assert!(parse_tof_sidecar_text("0.5,100\n1.0,200\n1.5,300\n", Some(3)).is_ok());
     }
 
-    /// T28: a single row cannot define a bin width — rejected.
-    #[test]
-    fn test_sidecar_single_row_rejected() {
-        let text = "0.5,100\n";
-        assert!(parse_tof_sidecar_text(text, None).is_err());
-    }
-
-    /// T29: a negative first start time is rejected.
-    #[test]
-    fn test_sidecar_negative_first_start_rejected() {
-        let text = "-0.5,100\n0.5,200\n1.0,300\n";
-        let err = parse_tof_sidecar_text(text, None).unwrap_err();
-        assert!(
-            format!("{}", err).contains(">= 0"),
-            "Expected >= 0 message, got: {}",
-            err,
-        );
-    }
-
-    /// T30: non-uniform shutter segments (64 µs then 128 µs frames) are
-    /// accepted, and the synthesized final edge extrapolates the *last*
-    /// segment's width.
-    ///
-    /// This fixture also pins that a first start time of exactly 0 s
-    /// *parses successfully* — 0 is a valid TOF edge.  Callers must crop
-    /// the first frame from both the stack and the edges (`stack[1:]`,
-    /// `edges[1:]`) before energy conversion, since E is undefined at
-    /// t = 0 (see [`parse_tof_sidecar_text`]).  Real autoreduce sidecars
-    /// start after the pre-trigger bins (T23), so 0-start files are
-    /// hand-made.
+    /// Non-uniform shutter segments (64 µs then 128 µs frames) are accepted; the closing
+    /// edge extrapolates the last width, and a 0 s first start parses.
     #[test]
     fn test_sidecar_shutter_segments_last_width_extrapolation() {
-        // Starts (s): 0, 64 µs, 192 µs — widths 64 µs then 128 µs.
         let text = "0.0,10\n0.000064,20\n0.000192,30\n";
         let edges = parse_tof_sidecar_text(text, None).unwrap();
         assert_eq!(edges.len(), 4);
-        // The synthesized edge uses exactly the last frame width
-        // (edges[2] - edges[1]), not the first segment's 64 µs.
         assert_eq!(edges[3], edges[2] + (edges[2] - edges[1]));
         let expected = [0.0, 64.0, 192.0, 320.0];
         for (edge, want) in edges.iter().zip(expected.iter()) {
@@ -519,9 +406,35 @@ TOF_us, intensity
         }
     }
 
-    /// T31: a missing sidecar file surfaces as FileNotFound.
     #[test]
-    fn test_sidecar_missing_file() {
+    fn test_sidecar_rejects() {
+        let cases = [
+            (
+                "frame count mismatch",
+                "0.5,100\n1.0,200\n1.5,300\n",
+                Some(4),
+                "",
+            ),
+            ("non-monotonic", "0.5,100\n1.5,200\n1.0,300\n", None, ""),
+            ("NaN row", "0.5,100\nNaN,200\n1.5,300\n", None, ""),
+            ("overflow after µs conversion", "1e302\n2e302\n", None, ""),
+            ("closing edge overflows", "1e302\n1.5e302\n", None, ""),
+            ("single row", "0.5,100\n", None, ""),
+            (
+                "negative first start",
+                "-0.5,100\n0.5,200\n1.0,300\n",
+                None,
+                ">= 0",
+            ),
+        ];
+        for (label, text, n_frames, message) in cases {
+            let err = parse_tof_sidecar_text(text, n_frames).unwrap_err();
+            assert!(
+                matches!(err, IoError::InvalidParameter(_)),
+                "{label}: expected InvalidParameter, got {err:?}"
+            );
+            assert!(format!("{err}").contains(message), "{label}: {err}");
+        }
         let err = read_tof_sidecar(Path::new("/nonexistent/run_Spectra.txt"), None).unwrap_err();
         assert!(
             matches!(err, IoError::FileNotFound(..)),

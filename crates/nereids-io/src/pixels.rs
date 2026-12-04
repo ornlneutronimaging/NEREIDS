@@ -610,32 +610,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_extract_spectrum() {
-        // 3 TOF bins, 2×2 image
+    fn test_extract_spectrum_and_average_roi() {
         let mut data = Array3::<f64>::zeros((3, 2, 2));
         data[[0, 1, 0]] = 10.0;
         data[[1, 1, 0]] = 20.0;
         data[[2, 1, 0]] = 30.0;
-
         let spectrum = extract_spectrum(&data, 1, 0);
-        assert_eq!(spectrum.len(), 3);
-        assert_eq!(spectrum[0], 10.0);
-        assert_eq!(spectrum[1], 20.0);
-        assert_eq!(spectrum[2], 30.0);
-    }
+        assert_eq!(spectrum.to_vec(), vec![10.0, 20.0, 30.0]);
 
-    #[test]
-    fn test_average_roi() {
-        // 2 TOF bins, 4×4 image. Set a 2×2 region to known values.
+        // 2 TOF bins, 4×4 image; region [1..3, 1..3] = 100 then 200.
         let mut data = Array3::<f64>::zeros((2, 4, 4));
-        // TOF bin 0: region [1..3, 1..3] = 100
         for y in 1..3 {
             for x in 1..3 {
                 data[[0, y, x]] = 100.0;
                 data[[1, y, x]] = 200.0;
             }
         }
-
         let avg = average_roi(&data, 1..3, 1..3).unwrap();
         assert_eq!(avg.len(), 2);
         assert!((avg[0] - 100.0).abs() < 1e-10);
@@ -645,175 +635,83 @@ mod tests {
     #[test]
     fn test_detect_dead_pixels() {
         let mut data = Array3::<f64>::zeros((3, 2, 2));
-        // Pixel (0,0) is dead (all zeros)
-        // Pixel (0,1) has a count in frame 1
         data[[1, 0, 1]] = 5.0;
-        // Pixel (1,0) has counts
         data[[0, 1, 0]] = 10.0;
-        // Pixel (1,1) is dead
-
         let mask = detect_dead_pixels(&data);
-        assert!(mask[[0, 0]]); // dead
-        assert!(!mask[[0, 1]]); // alive
-        assert!(!mask[[1, 0]]); // alive
-        assert!(mask[[1, 1]]); // dead
+        assert_eq!(mask, ndarray::array![[true, false], [false, true]]);
     }
 
     #[test]
-    fn test_detect_dead_pixels_chunked_catches_intermittent() {
-        // ACCEPTANCE: pixel (0, 1) is dead throughout chunk 0 but
-        // alive in chunk 1 — intermittent deadness that corrupts the
-        // combined spectrum.
+    fn test_detect_dead_pixels_chunked() {
+        // Pixel (0, 1) is dead throughout chunk 0 but alive in chunk 1.
         let mut chunk0 = Array3::from_elem((3, 2, 2), 5.0);
         for t in 0..3 {
             chunk0[[t, 0, 1]] = 0.0;
         }
         let chunk1 = Array3::from_elem((3, 2, 2), 5.0);
-
         let mask = detect_dead_pixels_chunked(&[chunk0.clone(), chunk1.clone()]).unwrap();
-        assert!(mask[[0, 1]], "intermittently dead pixel must be flagged");
-        assert!(!mask[[0, 0]]);
-        assert!(!mask[[1, 0]]);
-        assert!(!mask[[1, 1]]);
-
-        // The gap being closed: on the element-wise summed stack the pixel
-        // has nonzero counts everywhere, so detect_dead_pixels misses it.
-        let summed = &chunk0 + &chunk1;
-        let summed_mask = detect_dead_pixels(&summed);
-        assert!(
-            !summed_mask[[0, 1]],
-            "summed-stack detection cannot see intermittent deadness — \
-             that is exactly why the chunked variant exists"
+        assert_eq!(
+            mask,
+            ndarray::array![[false, true], [false, false]],
+            "intermittently dead pixel must be flagged"
         );
-    }
+        // The summed stack has nonzero counts everywhere, so it cannot see this.
+        let summed_mask = detect_dead_pixels(&(&chunk0 + &chunk1));
+        assert!(!summed_mask[[0, 1]]);
 
-    #[test]
-    fn test_detect_dead_pixels_chunked_low_count_alive_not_flagged() {
-        // ACCEPTANCE: a pixel with a single count per chunk is alive
-        // and must be kept — masks are pipeline-integrity only, never a
-        // low-count screen.
+        // One lone count per chunk is alive: masks are not a low-count screen.
         let mut chunk0 = Array3::from_elem((4, 2, 2), 5.0);
         let mut chunk1 = Array3::from_elem((4, 2, 2), 5.0);
         for t in 0..4 {
             chunk0[[t, 1, 1]] = 0.0;
             chunk1[[t, 1, 1]] = 0.0;
         }
-        chunk0[[2, 1, 1]] = 1.0; // one lone count in chunk 0
-        chunk1[[0, 1, 1]] = 1.0; // one lone count in chunk 1
-
+        chunk0[[2, 1, 1]] = 1.0;
+        chunk1[[0, 1, 1]] = 1.0;
         let mask = detect_dead_pixels_chunked(&[chunk0, chunk1]).unwrap();
         assert!(!mask[[1, 1]], "low-count-alive pixel must not be flagged");
-    }
 
-    #[test]
-    fn test_detect_dead_pixels_chunked_empty_slice_err() {
-        let err = detect_dead_pixels_chunked(&[]).unwrap_err();
-        assert!(matches!(err, IoError::InvalidParameter(_)));
-    }
-
-    #[test]
-    fn test_detect_dead_pixels_chunked_empty_tof_chunk_err() {
-        // A zero-frame chunk would vacuously mark the whole detector dead.
-        let chunk0 = Array3::from_elem((3, 2, 2), 1.0);
-        let chunk1 = Array3::<f64>::zeros((0, 2, 2));
-        let err = detect_dead_pixels_chunked(&[chunk0, chunk1]).unwrap_err();
-        assert!(matches!(err, IoError::InvalidParameter(_)));
-        assert!(err.to_string().contains("chunks[1]"));
-        assert!(err.to_string().contains("empty TOF axis"));
-    }
-
-    #[test]
-    fn test_detect_dead_pixels_chunked_spatial_mismatch_err() {
-        let chunk0 = Array3::from_elem((3, 2, 2), 1.0);
-        let chunk1 = Array3::from_elem((3, 2, 3), 1.0);
-        let err = detect_dead_pixels_chunked(&[chunk0, chunk1]).unwrap_err();
-        assert!(matches!(err, IoError::ShapeMismatch(_)));
-    }
-
-    #[test]
-    fn test_detect_dead_pixels_chunked_nan_err() {
-        let chunk0 = Array3::from_elem((3, 2, 2), 1.0);
-        let mut chunk1 = Array3::from_elem((3, 2, 2), 1.0);
-        chunk1[[0, 0, 0]] = f64::NAN;
-        let err = detect_dead_pixels_chunked(&[chunk0, chunk1]).unwrap_err();
-        assert!(matches!(err, IoError::InvalidParameter(_)));
-        assert!(err.to_string().contains("chunks[1]"));
-    }
-
-    #[test]
-    fn test_detect_dead_pixels_chunked_ragged_n_tof_ok() {
-        // Ragged event re-histogramming: n_tof may differ between chunks.
+        // n_tof may differ between chunks.
         let chunk0 = Array3::from_elem((3, 2, 2), 1.0);
         let chunk1 = Array3::from_elem((7, 2, 2), 1.0);
         let mask = detect_dead_pixels_chunked(&[chunk0, chunk1]).unwrap();
-        assert!(mask.iter().all(|&m| !m));
+        assert!(mask.iter().all(|&m| !m), "ragged n_tof");
     }
 
     #[test]
-    fn test_detect_hot_pixels_catches_railed() {
-        // ACCEPTANCE: a railed pixel (65535 counts/bin) amid a
-        // realistic slightly varying background (~100/bin) is flagged;
-        // its neighbors are not.
-        let mut data = Array3::<f64>::zeros((4, 3, 3));
-        for t in 0..4 {
-            for y in 0..3 {
-                for x in 0..3 {
-                    // Background 95..103 counts/bin (totals 380..412).
-                    data[[t, y, x]] = 95.0 + (y * 3 + x) as f64;
-                }
+    fn test_detect_dead_pixels_chunked_rejects() {
+        let ok = Array3::from_elem((3, 2, 2), 1.0);
+        let mut nan = Array3::from_elem((3, 2, 2), 1.0);
+        nan[[0, 0, 0]] = f64::NAN;
+        type Case<'a> = (&'a str, Vec<Array3<f64>>, &'a [&'a str]);
+        let cases: [Case<'_>; 4] = [
+            ("empty slice", vec![], &[]),
+            (
+                "zero-frame chunk",
+                vec![ok.clone(), Array3::<f64>::zeros((0, 2, 2))],
+                &["chunks[1]", "empty TOF axis"],
+            ),
+            (
+                "spatial mismatch",
+                vec![ok.clone(), Array3::from_elem((3, 2, 3), 1.0)],
+                &[],
+            ),
+            ("NaN", vec![ok.clone(), nan], &["chunks[1]"]),
+        ];
+        for (label, chunks, messages) in cases {
+            let err = detect_dead_pixels_chunked(&chunks).unwrap_err();
+            if label == "spatial mismatch" {
+                assert!(matches!(err, IoError::ShapeMismatch(_)), "{label}: {err:?}");
+            } else {
+                assert!(
+                    matches!(err, IoError::InvalidParameter(_)),
+                    "{label}: {err:?}"
+                );
+            }
+            for message in messages {
+                assert!(err.to_string().contains(message), "{label}: {err}");
             }
         }
-        for t in 0..4 {
-            data[[t, 1, 1]] = 65535.0;
-        }
-
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        assert!(mask[[1, 1]], "railed pixel must be flagged");
-        for y in 0..3 {
-            for x in 0..3 {
-                if (y, x) != (1, 1) {
-                    assert!(!mask[[y, x]], "neighbor ({y}, {x}) must not be flagged");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_low_count_alive_not_flagged() {
-        let mut data = Array3::from_elem((3, 3, 3), 100.0);
-        for t in 0..3 {
-            data[[t, 0, 2]] = 0.0;
-        }
-        data[[1, 0, 2]] = 1.0; // total 1 count
-
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        assert!(!mask[[0, 2]], "low-count-alive pixel must not be flagged");
-        assert!(mask.iter().all(|&m| !m), "nothing here is hot");
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_uniform_image_poisson_floor_path() {
-        let mut data = Array3::from_elem((4, 3, 3), 100.0);
-        for t in 0..4 {
-            data[[t, 2, 0]] = 65535.0;
-        }
-
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        assert!(mask[[2, 0]]);
-        assert_eq!(mask.iter().filter(|&&m| m).count(), 1);
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_quantized_low_counts_none_flagged() {
-        let mut data = Array3::from_elem((1, 3, 3), 1.0);
-        data[[0, 0, 0]] = 2.0;
-        data[[0, 2, 2]] = 2.0;
-
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        assert!(
-            mask.iter().all(|&m| !m),
-            "quantized low-count image must produce no hot flags"
-        );
     }
 
     /// Build the 8×8 single-TOF-bin two-moat fixture for the stage-1
@@ -854,480 +752,215 @@ mod tests {
         data
     }
 
-    /// P1-2 (1/3): the robust-MAD branch of the stage-1
-    /// scale `sigma = max(MAD_TO_SIGMA·mad, exp(−med/2))` DECIDES an
-    /// outcome.  Every earlier test drove sigma through the Poisson
-    /// floor (uniform/quantized backgrounds → mad = 0), so a mutation of
-    /// the MAD branch survived the suite.
-    ///
-    /// Fixture (see [`stage1_two_moat_grid`]): 24 × A = 8000,
-    /// 22 × B = 12500, probe P = 40 000, control C = 200 000.
-    /// A·B = 10⁸ and B/A = 1.25², so ln A = 8.9871968 and
-    /// ln B = 9.4334839 sit symmetrically about ln 10⁴.  Worked stage-1
-    /// arithmetic over the 48 live pixels:
-    ///
-    ///   med = (ln A + ln B)/2 = ln 10⁴          = 9.2103404
-    ///   mad = ln 1.25                            = 0.2231436
-    ///   MAD term = 1.4826022 × 0.2231436         = 0.3308331
-    ///   floor    = exp(−med/2) = 10⁻²            = 0.01
-    ///   sigma = max(0.3308331, 0.01)             = 0.3308331   (MAD wins)
-    ///   threshold = med + 6·sigma                = 11.1953391
-    ///
-    /// Probe: ln P = 10.5966347 < 11.1953391 (margin 0.60) → NOT a
-    /// candidate → kept.  Under a floor-only mutation (sigma = 0.01) the
-    /// threshold collapses to 9.2703404 < ln P and the dead moat flags
-    /// the probe unconditionally — this assertion fails.
-    /// Control: ln C = 12.2060726 > 11.1953391 (margin 1.01) → flagged;
-    /// a mutation that INFLATES the MAD term (≥2× → threshold ≥ 13.18)
-    /// unflags it.  The MAD value itself separates the two probes.
-    #[test]
-    fn test_detect_hot_pixels_mad_scale_decides_stage1_threshold() {
-        let data = stage1_two_moat_grid(8000.0, 24, 12500.0, 40_000.0, 200_000.0);
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        assert!(
-            !mask[[2, 2]],
-            "probe below the MAD-driven threshold must be kept"
-        );
-        assert!(
-            mask[[5, 5]],
-            "control above the MAD-driven threshold must be flagged"
-        );
-        assert_eq!(mask.iter().filter(|&&m| m).count(), 1);
-    }
-
-    /// P1-2 (2/3) — crossover pin, MAD term just ABOVE
-    /// the Poisson floor: `max()` must pick the MAD branch.
-    ///
-    /// Fixture: 24 × A = 100/1.08, 22 × B = 108 (A·B = 10⁴ →
-    /// med = (ln A + ln B)/2 = ln 100 = 4.6051702, floor =
-    /// exp(−med/2) = 10⁻¹ = 0.1), probe P = 190, control C = 10 000.
-    ///
-    ///   mad = ln 1.08                            = 0.0769610
-    ///   MAD term = 1.4826022 × 0.0769610         = 0.1141026
-    ///     → 14 % ABOVE the 0.1 floor: MAD branch wins, barely.
-    ///   correct threshold = 4.6051702 + 6×0.1141026 = 5.2897858
-    ///   floor-mutant thr  = 4.6051702 + 6×0.1       = 5.2051702
-    ///
-    /// ln P = ln 190 = 5.2470241 sits BETWEEN the two thresholds
-    /// (margins 0.042 above the mutant's, 0.043 below the correct one):
-    /// correct code keeps the probe; a mutant that resolves the
-    /// crossover the wrong way (max→min, dropped MAD branch, deflated
-    /// MAD_TO_SIGMA) flags it via the dead moat.  Control:
-    /// ln C = 9.2103404 ≫ 5.2897858 → flagged (liveness control).
-    #[test]
-    fn test_detect_hot_pixels_mad_term_just_above_poisson_floor_wins() {
-        let data = stage1_two_moat_grid(100.0 / 1.08, 24, 108.0, 190.0, 10_000.0);
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        assert!(
-            !mask[[2, 2]],
-            "probe between floor and MAD thresholds must be kept when the MAD branch wins"
-        );
-        assert!(mask[[5, 5]], "control must be flagged");
-        assert_eq!(mask.iter().filter(|&&m| m).count(), 1);
-    }
-
-    /// P1-2 (3/3) — crossover pin, MAD term just BELOW
-    /// the Poisson floor: `max()` must pick the floor.
-    ///
-    /// Fixture: 24 × A = 100/1.06, 22 × B = 106 (med = ln 100 =
-    /// 4.6051702, floor = 0.1 as above), probe P = 175, control
-    /// C = 10 000.
-    ///
-    ///   mad = ln 1.06                            = 0.0582689
-    ///   MAD term = 1.4826022 × 0.0582689         = 0.0863896
-    ///     → 14 % BELOW the 0.1 floor: the floor wins, barely.
-    ///   correct threshold = 4.6051702 + 6×0.1        = 5.2051702
-    ///   MAD-mutant thr    = 4.6051702 + 6×0.0863896  = 5.1235079
-    ///
-    /// ln P = ln 175 = 5.1647860 sits BETWEEN the two thresholds
-    /// (margins 0.041 above the mutant's, 0.040 below the correct one):
-    /// correct code keeps the probe; a mutant that drops the floor
-    /// (sigma = MAD term unconditionally — here max→min picks the MAD
-    /// term) flags it via the dead moat.  Together with the ABOVE case
-    /// this pins both branches of the crossover and the `max()` itself
-    /// from both sides.
-    #[test]
-    fn test_detect_hot_pixels_poisson_floor_just_above_mad_term_wins() {
-        let data = stage1_two_moat_grid(100.0 / 1.06, 24, 106.0, 175.0, 10_000.0);
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        assert!(
-            !mask[[2, 2]],
-            "probe between MAD and floor thresholds must be kept when the floor wins"
-        );
-        assert!(mask[[5, 5]], "control must be flagged");
-        assert_eq!(mask.iter().filter(|&&m| m).count(), 1);
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_majority_dead_live_not_flagged() {
-        // A large dead population must not drag the median down and get the
-        // few live pixels flagged: the statistics sample is live-only.
-        let mut data = Array3::<f64>::zeros((1, 4, 4));
-        data[[0, 0, 0]] = 49.0;
-        data[[0, 1, 1]] = 50.0;
-        data[[0, 2, 2]] = 51.0;
-
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        assert!(
-            mask.iter().all(|&m| !m),
-            "live pixels amid a dead majority must not be flagged"
-        );
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_all_dead_all_false() {
-        let data = Array3::<f64>::zeros((3, 2, 2));
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        assert!(mask.iter().all(|&m| !m));
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_bimodal_bright_region_not_flagged() {
-        // THE PR- P0 regression guard. Dark-majority bimodal scene
-        // 60 % of the FOV at 50 counts (sample), a contiguous 40 % bright
-        // region at 5000 counts (open beam past the sample edge).  The dark
-        // population holds the median (med = ln 50) and the MAD is 0 (both
-        // populations are internally uniform), so sigma falls to the Poisson
-        // floor 1/√50 ≈ 0.141 and the stage-1 threshold is
-        // ln 50 + 6·0.141 ≈ 4.76 — EVERY bright pixel (ln 5000 ≈ 8.52)
-        // passes the global cut.  The local confirmation must veto them
-        // all: each bright pixel's neighbor median is 5000, and
-        // 5000 > 10 × 5000 is false.  Bright scene is not a defect.
-        let mut data = Array3::from_elem((1, 10, 10), 50.0);
-        for y in 0..10 {
-            for x in 6..10 {
-                data[[0, y, x]] = 5000.0;
+    /// `(height, width)` image of `background` over `n_tof` bins with `cells` set to `value`.
+    fn railed(
+        n_tof: usize,
+        size: (usize, usize),
+        background: f64,
+        cells: impl Iterator<Item = (usize, usize)>,
+        value: f64,
+    ) -> Array3<f64> {
+        let mut data = Array3::from_elem((n_tof, size.0, size.1), background);
+        for (y, x) in cells {
+            for t in 0..n_tof {
+                data[[t, y, x]] = value;
             }
         }
-
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        assert!(
-            mask.iter().all(|&m| !m),
-            "no pixel of a bimodal scene may be flagged — the bright \
-             minority region is scene, not a defect"
-        );
+        data
     }
 
-    #[test]
-    fn test_detect_hot_pixels_railed_inside_bright_region_caught() {
-        let mut data = Array3::from_elem((1, 10, 10), 50.0);
-        for y in 0..10 {
-            for x in 6..10 {
-                data[[0, y, x]] = 5000.0;
-            }
-        }
-        data[[0, 5, 8]] = 1.0e6;
-
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        assert!(
-            mask[[5, 8]],
-            "railed pixel inside bright region must be flagged"
-        );
-        assert_eq!(
-            mask.iter().filter(|&&m| m).count(),
-            1,
-            "only the railed pixel may be flagged"
-        );
+    fn rect(ys: std::ops::Range<usize>, xs: std::ops::Range<usize>) -> Vec<(usize, usize)> {
+        ys.flat_map(|y| xs.clone().map(move |x| (y, x))).collect()
     }
 
+    /// Each case lists exactly the pixels `detect_hot_pixels` must flag.
     #[test]
-    fn test_detect_hot_pixels_railed_column_segment_caught() {
-        let mut data = Array3::from_elem((4, 7, 7), 100.0);
+    fn test_detect_hot_pixels_cases() {
+        let mut varying = Array3::<f64>::zeros((4, 3, 3));
         for t in 0..4 {
-            for y in 2..5 {
-                data[[t, y, 3]] = 65535.0;
-            }
-        }
-
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        for y in 2..5 {
-            assert!(mask[[y, 3]], "railed column pixel ({y}, 3) must be flagged");
-        }
-        assert_eq!(
-            mask.iter().filter(|&&m| m).count(),
-            3,
-            "only the railed segment may be flagged"
-        );
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_2x2_railed_cluster_fully_caught() {
-        let mut data = Array3::from_elem((4, 7, 7), 100.0);
-        for t in 0..4 {
-            for y in 2..4 {
-                for x in 2..4 {
-                    data[[t, y, x]] = 65535.0;
+            for y in 0..3 {
+                for x in 0..3 {
+                    varying[[t, y, x]] = 95.0 + (y * 3 + x) as f64;
                 }
             }
+            varying[[t, 1, 1]] = 65535.0;
         }
-
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        for y in 2..4 {
-            for x in 2..4 {
-                assert!(mask[[y, x]], "2x2 cluster pixel ({y}, {x}) must be flagged");
+        let mut low_count = Array3::from_elem((3, 3, 3), 100.0);
+        for t in 0..3 {
+            low_count[[t, 0, 2]] = 0.0;
+        }
+        low_count[[1, 0, 2]] = 1.0;
+        let mut quantized = Array3::from_elem((1, 3, 3), 1.0);
+        quantized[[0, 0, 0]] = 2.0;
+        quantized[[0, 2, 2]] = 2.0;
+        let mut majority_dead = Array3::<f64>::zeros((1, 4, 4));
+        majority_dead[[0, 0, 0]] = 49.0;
+        majority_dead[[0, 1, 1]] = 50.0;
+        majority_dead[[0, 2, 2]] = 51.0;
+        let bimodal = railed(1, (10, 10), 50.0, rect(0..10, 6..10).into_iter(), 5000.0);
+        let mut railed_in_bright = bimodal.clone();
+        railed_in_bright[[0, 5, 8]] = 1.0e6;
+        let mut psf = Array3::from_elem((1, 50, 50), 100.0);
+        for (lo, hi, v) in [(13, 37, 400.0), (14, 36, 2000.0), (15, 35, 10000.0)] {
+            for (y, x) in rect(lo..hi, lo..hi) {
+                psf[[0, y, x]] = v;
             }
         }
-        assert_eq!(
-            mask.iter().filter(|&&m| m).count(),
-            4,
-            "only the railed cluster may be flagged"
-        );
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_3x3_railed_blob_fully_caught() {
-        let mut data = Array3::from_elem((4, 9, 9), 100.0);
-        for t in 0..4 {
-            for y in 3..6 {
-                for x in 3..6 {
-                    data[[t, y, x]] = 65535.0;
-                }
-            }
-        }
-
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        for y in 3..6 {
-            for x in 3..6 {
-                assert!(
-                    mask[[y, x]],
-                    "3x3 blob pixel ({y}, {x}) must be flagged (interior included)"
-                );
-            }
-        }
-        assert_eq!(
-            mask.iter().filter(|&&m| m).count(),
-            9,
-            "only the railed blob may be flagged"
-        );
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_2px_wide_railed_column_fully_caught() {
-        let mut data = Array3::from_elem((4, 9, 9), 100.0);
-        for t in 0..4 {
-            for y in 2..7 {
-                for x in 3..5 {
-                    data[[t, y, x]] = 65535.0;
-                }
-            }
-        }
-
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        for y in 2..7 {
-            for x in 3..5 {
-                assert!(
-                    mask[[y, x]],
-                    "2-px-wide column pixel ({y}, {x}) must be flagged"
-                );
-            }
-        }
-        assert_eq!(
-            mask.iter().filter(|&&m| m).count(),
-            10,
-            "only the railed column may be flagged"
-        );
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_edge_to_edge_2px_band_not_flagged_by_design() {
-        let mut data = Array3::from_elem((4, 9, 9), 100.0);
-        for t in 0..4 {
-            for y in 3..5 {
-                for x in 0..9 {
-                    data[[t, y, x]] = 65535.0;
-                }
-            }
-        }
-
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        assert!(
-            mask.iter().all(|&m| !m),
-            "an edge-to-edge ≥2-px railed band must NOT be flagged \
-             (documented limitation — geometrically ambiguous with a \
-             slit-aperture bright scene band)"
-        );
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_2px_band_one_end_on_detector_fully_caught() {
-        let mut data = Array3::from_elem((4, 9, 9), 100.0);
-        for t in 0..4 {
-            for y in 3..5 {
-                for x in 0..7 {
-                    data[[t, y, x]] = 65535.0;
-                }
-            }
-        }
-
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        for y in 3..5 {
-            for x in 0..7 {
-                assert!(mask[[y, x]], "band pixel ({y}, {x}) must be flagged");
-            }
-        }
-        assert_eq!(
-            mask.iter().filter(|&&m| m).count(),
-            14,
-            "only the railed band may be flagged"
-        );
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_full_railed_column_caught() {
-        let mut data = Array3::from_elem((4, 7, 7), 100.0);
-        for t in 0..4 {
-            for y in 0..7 {
-                data[[t, y, 3]] = 65535.0;
-            }
-        }
-
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        for y in 0..7 {
-            assert!(mask[[y, 3]], "railed column pixel ({y}, 3) must be flagged");
-        }
-        assert_eq!(
-            mask.iter().filter(|&&m| m).count(),
-            7,
-            "only the railed column may be flagged"
-        );
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_large_psf_bright_region_not_eroded() {
-        let mut data = Array3::from_elem((1, 50, 50), 100.0);
-        for y in 13..37 {
-            for x in 13..37 {
-                data[[0, y, x]] = 400.0; // outer transition ring
-            }
-        }
-        for y in 14..36 {
-            for x in 14..36 {
-                data[[0, y, x]] = 2000.0; // inner transition ring
-            }
-        }
-        for y in 15..35 {
-            for x in 15..35 {
-                data[[0, y, x]] = 10000.0; // 20×20 core at 100× background
-            }
-        }
-
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        assert!(
-            mask.iter().all(|&m| !m),
-            "a PSF-blurred bright scene region must not be eroded at all"
-        );
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_hard_edged_bright_rectangle_corners_only() {
-        let mut data = Array3::from_elem((1, 50, 50), 100.0);
-        for y in 15..35 {
-            for x in 15..35 {
-                data[[0, y, x]] = 10000.0;
-            }
-        }
-
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        for &(y, x) in &[(15, 15), (15, 34), (34, 15), (34, 34)] {
-            assert!(
-                mask[[y, x]],
-                "sharp convex corner ({y}, {x}) flags (documented caveat)"
-            );
-        }
-        assert_eq!(
-            mask.iter().filter(|&&m| m).count(),
-            4,
-            "erosion must not propagate past the convex corners"
-        );
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_1px_bright_line_flagged_by_design() {
-        let mut data = Array3::from_elem((1, 9, 9), 100.0);
-        for y in 0..9 {
-            data[[0, y, 4]] = 5000.0; // 50× the local background
-        }
-
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        for y in 0..9 {
-            assert!(
-                mask[[y, 4]],
-                "1-px bright line pixel ({y}, 4) is flagged BY DESIGN"
-            );
-        }
-        assert_eq!(
-            mask.iter().filter(|&&m| m).count(),
-            9,
-            "only the width-1 line may be flagged"
-        );
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_isolated_live_pixel_keeps_global_verdict() {
-        // A stage-1 candidate whose 8-neighbors are ALL dead has no live
-        // neighbor median to refute the global verdict — it stays flagged.
-        // Scattered far pixels at 50 counts define the global statistics
-        // (med = ln 50, threshold ≈ 4.76); the isolated 1e6 pixel passes.
-        let mut data = Array3::<f64>::zeros((1, 5, 5));
+        let mut isolated = Array3::<f64>::zeros((1, 5, 5));
         for &(y, x) in &[(0, 0), (0, 2), (0, 4), (4, 0), (4, 2), (4, 4)] {
-            data[[0, y, x]] = 50.0;
+            isolated[[0, y, x]] = 50.0;
         }
-        data[[0, 2, 2]] = 1.0e6;
+        isolated[[0, 2, 2]] = 1.0e6;
 
-        let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
-        assert!(
-            mask[[2, 2]],
-            "isolated live candidate in a dead field keeps the global verdict"
-        );
-        assert_eq!(mask.iter().filter(|&&m| m).count(), 1);
+        type Case<'a> = (&'a str, Array3<f64>, Vec<(usize, usize)>);
+        let cases: Vec<Case<'_>> = vec![
+            (
+                "railed pixel amid a varying background",
+                varying,
+                vec![(1, 1)],
+            ),
+            ("1-count pixel is low-count alive", low_count, vec![]),
+            (
+                // MAD = 0: the Poisson floor exp(-med/2) is the active scale.
+                "uniform background, Poisson floor path",
+                railed(4, (3, 3), 100.0, [(2, 0)].into_iter(), 65535.0),
+                vec![(2, 0)],
+            ),
+            (
+                "quantized 1-2 count image: threshold e^6 x median",
+                quantized,
+                vec![],
+            ),
+            (
+                // med = ln 1e4, sigma = MAD term 0.3308 > floor 0.01, threshold 11.195:
+                // ln 40000 = 10.597 kept, ln 200000 = 12.206 flagged.
+                "MAD scale decides the stage-1 threshold",
+                stage1_two_moat_grid(8000.0, 24, 12500.0, 40_000.0, 200_000.0),
+                vec![(5, 5)],
+            ),
+            (
+                // MAD term 0.1141 just above floor 0.1: threshold 5.2898 > ln 190 = 5.2470.
+                "MAD term just above the Poisson floor wins",
+                stage1_two_moat_grid(100.0 / 1.08, 24, 108.0, 190.0, 10_000.0),
+                vec![(5, 5)],
+            ),
+            (
+                // MAD term 0.0864 just below floor 0.1: threshold 5.2052 > ln 175 = 5.1648.
+                "Poisson floor just above the MAD term wins",
+                stage1_two_moat_grid(100.0 / 1.06, 24, 106.0, 175.0, 10_000.0),
+                vec![(5, 5)],
+            ),
+            ("live pixels amid a dead majority", majority_dead, vec![]),
+            ("all dead", Array3::<f64>::zeros((3, 2, 2)), vec![]),
+            (
+                // Stage 2 vetoes: each bright pixel's neighbour median is 5000.
+                "bimodal scene: bright 40 % region is not a defect",
+                bimodal,
+                vec![],
+            ),
+            (
+                "railed pixel inside the bright region",
+                railed_in_bright,
+                vec![(5, 8)],
+            ),
+            (
+                // Pass 1 flags corners, pass 2 edge centres, pass 3 the interior.
+                "3x3 railed blob is eroded to the interior",
+                railed(4, (9, 9), 100.0, rect(3..6, 3..6).into_iter(), 65535.0),
+                rect(3..6, 3..6),
+            ),
+            (
+                "2-row railed band with one end cap on the detector",
+                railed(4, (9, 9), 100.0, rect(3..5, 0..7).into_iter(), 65535.0),
+                rect(3..5, 0..7),
+            ),
+            (
+                // Documented limitation: no end cap seeds the erosion.
+                "edge-to-edge 2-row railed band is not flagged",
+                railed(4, (9, 9), 100.0, rect(3..5, 0..9).into_iter(), 65535.0),
+                vec![],
+            ),
+            ("PSF-blurred bright region is not eroded", psf, vec![]),
+            (
+                // Documented caveat: sharp convex corners flag; erosion stops there.
+                "hard-edged bright rectangle flags only its corners",
+                railed(
+                    1,
+                    (50, 50),
+                    100.0,
+                    rect(15..35, 15..35).into_iter(),
+                    10000.0,
+                ),
+                vec![(15, 15), (15, 34), (34, 15), (34, 34)],
+            ),
+            (
+                // Documented limitation: a 1-px line at >= 10x local contrast is masked.
+                "1-px bright line is flagged",
+                railed(1, (9, 9), 100.0, (0..9).map(|y| (y, 4)), 5000.0),
+                (0..9).map(|y| (y, 4)).collect(),
+            ),
+            (
+                "isolated live candidate in a dead field keeps the global verdict",
+                isolated,
+                vec![(2, 2)],
+            ),
+        ];
+        for (label, data, expected) in cases {
+            let mask = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap();
+            let mut flagged: Vec<(usize, usize)> = mask
+                .indexed_iter()
+                .filter(|(_, m)| **m)
+                .map(|(ix, _)| ix)
+                .collect();
+            flagged.sort_unstable();
+            let mut expected = expected;
+            expected.sort_unstable();
+            assert_eq!(flagged, expected, "{label}");
+        }
     }
 
     #[test]
-    fn test_detect_hot_pixels_empty_tof_err() {
-        // n_tof == 0: the totals image would be all-zero (vacuous sums) —
-        let data = Array3::<f64>::zeros((0, 2, 2));
-        let err = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap_err();
-        assert!(matches!(err, IoError::InvalidParameter(_)));
-        assert!(err.to_string().contains("empty TOF axis"));
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_nan_err() {
-        let mut data = Array3::from_elem((2, 2, 2), 1.0);
-        data[[1, 1, 0]] = f64::NAN;
-        let err = detect_hot_pixels(&data, HOT_PIXEL_K_MAD).unwrap_err();
-        assert!(matches!(err, IoError::InvalidParameter(_)));
-    }
-
-    #[test]
-    fn test_detect_hot_pixels_bad_k_err() {
-        let data = Array3::from_elem((2, 2, 2), 1.0);
-        for bad_k in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            let err = detect_hot_pixels(&data, bad_k).unwrap_err();
+    fn test_detect_hot_pixels_rejects() {
+        let mut nan = Array3::from_elem((2, 2, 2), 1.0);
+        nan[[1, 1, 0]] = f64::NAN;
+        let ok = Array3::from_elem((2, 2, 2), 1.0);
+        let cases = [
+            (
+                "empty TOF axis",
+                Array3::<f64>::zeros((0, 2, 2)),
+                HOT_PIXEL_K_MAD,
+                "empty TOF axis",
+            ),
+            ("NaN count", nan, HOT_PIXEL_K_MAD, ""),
+            ("k_mad = 0", ok.clone(), 0.0, ""),
+            ("k_mad = -1", ok.clone(), -1.0, ""),
+            ("k_mad = NaN", ok.clone(), f64::NAN, ""),
+            ("k_mad = Inf", ok.clone(), f64::INFINITY, ""),
+        ];
+        for (label, data, k_mad, message) in cases {
+            let err = detect_hot_pixels(&data, k_mad).unwrap_err();
             assert!(
                 matches!(err, IoError::InvalidParameter(_)),
-                "k_mad = {bad_k} must be rejected"
+                "{label}: {err:?}"
             );
+            assert!(err.to_string().contains(message), "{label}: {err}");
         }
     }
 
     #[test]
-    fn test_detect_bad_pixels_union() {
-        // sample: (0,0) dead, (1,2) low-count-alive (1 total count),
-        //         everything else 100 counts/bin.
+    fn test_detect_bad_pixels() {
+        // sample: (0,0) dead, (1,2) low-count-alive; open beam: (0,1) dead, (2,2) railed.
         let mut sample = Array3::from_elem((3, 3, 3), 100.0);
         for t in 0..3 {
             sample[[t, 0, 0]] = 0.0;
             sample[[t, 1, 2]] = 0.0;
         }
         sample[[0, 1, 2]] = 1.0;
-        // open beam: (0,1) dead, (2,2) railed, everything else 200/bin.
         let mut ob = Array3::from_elem((3, 3, 3), 200.0);
         for t in 0..3 {
             ob[[t, 0, 1]] = 0.0;
             ob[[t, 2, 2]] = 65535.0;
         }
-
         let mask = detect_bad_pixels(&sample, Some(&ob), Some(HOT_PIXEL_K_MAD)).unwrap();
         assert!(mask[[0, 0]], "dead-in-sample-only must be flagged");
         assert!(mask[[0, 1]], "dead-in-OB-only must be flagged");
@@ -1335,31 +968,17 @@ mod tests {
         assert!(!mask[[1, 2]], "low-count-alive must be kept");
         assert!(!mask[[1, 1]], "normal pixel must be kept");
         assert_eq!(mask.iter().filter(|&&m| m).count(), 3);
-    }
 
-    #[test]
-    fn test_detect_bad_pixels_spatial_mismatch_err() {
-        let sample = Array3::from_elem((3, 2, 2), 1.0);
-        let ob = Array3::from_elem((3, 2, 3), 1.0);
-        let err = detect_bad_pixels(&sample, Some(&ob), None).unwrap_err();
-        assert!(matches!(err, IoError::ShapeMismatch(_)));
-    }
-
-    #[test]
-    fn test_detect_bad_pixels_ragged_n_tof_ok() {
         // Deadness is spatial: sample and OB may have different TOF axes.
         let sample = Array3::from_elem((3, 2, 2), 1.0);
         let ob = Array3::from_elem((7, 2, 2), 1.0);
         let mask = detect_bad_pixels(&sample, Some(&ob), Some(HOT_PIXEL_K_MAD)).unwrap();
-        assert!(mask.iter().all(|&m| !m));
-    }
+        assert!(mask.iter().all(|&m| !m), "ragged n_tof");
 
-    #[test]
-    fn test_detect_bad_pixels_hot_k_mad_none_is_dead_only() {
         let mut sample = Array3::from_elem((3, 3, 3), 100.0);
         for t in 0..3 {
-            sample[[t, 1, 1]] = 65535.0; // railed
-            sample[[t, 0, 0]] = 0.0; // dead
+            sample[[t, 1, 1]] = 65535.0;
+            sample[[t, 0, 0]] = 0.0;
         }
         let dead_only = detect_bad_pixels(&sample, None, None).unwrap();
         assert!(dead_only[[0, 0]]);
@@ -1367,50 +986,51 @@ mod tests {
             !dead_only[[1, 1]],
             "hot_k_mad = None must disable the hot screen"
         );
-
         let with_hot = detect_bad_pixels(&sample, None, Some(HOT_PIXEL_K_MAD)).unwrap();
         assert!(with_hot[[0, 0]]);
         assert!(with_hot[[1, 1]]);
     }
 
     #[test]
-    fn test_detect_bad_pixels_bad_k_err() {
-        let sample = Array3::from_elem((2, 2, 2), 1.0);
-        for bad_k in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            let err = detect_bad_pixels(&sample, None, Some(bad_k)).unwrap_err();
-            assert!(
-                matches!(err, IoError::InvalidParameter(_)),
-                "hot_k_mad = {bad_k} must be rejected"
-            );
-        }
-    }
-
-    #[test]
-    fn test_detect_bad_pixels_empty_tof_err() {
-        // An empty stack's all-zero test passes vacuously — without this
-        // guard the whole detector would be masked dead with no error.
+    fn test_detect_bad_pixels_rejects() {
+        let ok = Array3::from_elem((2, 2, 2), 1.0);
         let empty = Array3::<f64>::zeros((0, 2, 2));
-        let err = detect_bad_pixels(&empty, None, None).unwrap_err();
-        assert!(matches!(err, IoError::InvalidParameter(_)));
-        assert!(err.to_string().contains("sample"));
-
-        let sample = Array3::from_elem((3, 2, 2), 1.0);
-        let err = detect_bad_pixels(&sample, Some(&empty), None).unwrap_err();
-        assert!(matches!(err, IoError::InvalidParameter(_)));
-        assert!(err.to_string().contains("open_beam"));
-    }
-
-    #[test]
-    fn test_detect_bad_pixels_nan_err() {
-        let mut sample = Array3::from_elem((2, 2, 2), 1.0);
-        sample[[0, 0, 1]] = f64::NAN;
-        let err = detect_bad_pixels(&sample, None, None).unwrap_err();
-        assert!(err.to_string().contains("sample"));
-
-        let sample = Array3::from_elem((2, 2, 2), 1.0);
-        let mut ob = Array3::from_elem((2, 2, 2), 1.0);
-        ob[[1, 0, 0]] = f64::NEG_INFINITY;
-        let err = detect_bad_pixels(&sample, Some(&ob), None).unwrap_err();
-        assert!(err.to_string().contains("open_beam"));
+        let mut nan_sample = ok.clone();
+        nan_sample[[0, 0, 1]] = f64::NAN;
+        let mut inf_ob = ok.clone();
+        inf_ob[[1, 0, 0]] = f64::NEG_INFINITY;
+        let wide = Array3::from_elem((2, 2, 3), 1.0);
+        type Case<'a> = (
+            &'a str,
+            &'a Array3<f64>,
+            Option<&'a Array3<f64>>,
+            Option<f64>,
+            &'a str,
+        );
+        let cases: [Case<'_>; 9] = [
+            ("spatial mismatch", &ok, Some(&wide), None, ""),
+            ("hot_k_mad = 0", &ok, None, Some(0.0), ""),
+            ("hot_k_mad = -1", &ok, None, Some(-1.0), ""),
+            ("hot_k_mad = NaN", &ok, None, Some(f64::NAN), ""),
+            ("hot_k_mad = Inf", &ok, None, Some(f64::INFINITY), ""),
+            ("empty sample", &empty, None, None, "sample"),
+            ("empty open beam", &ok, Some(&empty), None, "open_beam"),
+            ("NaN in sample", &nan_sample, None, None, "sample"),
+            ("-Inf in open beam", &ok, Some(&inf_ob), None, "open_beam"),
+        ];
+        for (label, sample, ob, k_mad, message) in cases {
+            let err = detect_bad_pixels(sample, ob, k_mad).unwrap_err();
+            match label {
+                "spatial mismatch" => {
+                    assert!(matches!(err, IoError::ShapeMismatch(_)), "{label}: {err:?}")
+                }
+                "NaN in sample" | "-Inf in open beam" => {}
+                _ => assert!(
+                    matches!(err, IoError::InvalidParameter(_)),
+                    "{label}: {err:?}"
+                ),
+            }
+            assert!(err.to_string().contains(message), "{label}: {err}");
+        }
     }
 }

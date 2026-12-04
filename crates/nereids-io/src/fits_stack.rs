@@ -669,7 +669,7 @@ mod tests {
     }
 
     #[test]
-    fn a_last_frame_ending_at_the_close_is_left_out_and_two_shutters_are_refused() {
+    fn a_last_frame_ending_at_the_close_is_left_out_and_bad_shutters_are_refused() {
         let dir = tempfile::tempdir().unwrap();
         write_run(dir.path(), "114", &[[1, 2], [3, 4], [5, 6], [7, 8]]);
         let times = dir.path().join("run_0_114_ShutterTimes.txt");
@@ -687,6 +687,17 @@ mod tests {
         std::fs::write(&times, "0\t1e-06\t2.5e-06\r\n1\t5e-07\t2e-06\r\n").unwrap();
         let count = dir.path().join("run_0_114_ShutterCount.txt");
         std::fs::write(&count, "0\t100\r\n1\t90\r\n").unwrap();
+        assert!(load_fits_run(dir.path(), None).is_err());
+
+        // Shutter rows need whole trigger counts and every index.
+        let dir = tempfile::tempdir().unwrap();
+        write_run(dir.path(), "114", &[[1, 2], [3, 4], [5, 6], [7, 8]]);
+        let count = dir.path().join("run_0_114_ShutterCount.txt");
+        let times = dir.path().join("run_0_114_ShutterTimes.txt");
+        std::fs::write(&count, "0\t100.5\r\n1\t0\r\n").unwrap();
+        assert!(load_fits_run(dir.path(), None).is_err());
+        std::fs::write(&count, "0\t100\r\n2\t90\r\n").unwrap();
+        std::fs::write(&times, "0\t1e-06\t2.5e-06\r\n2\t5e-07\t2e-06\r\n").unwrap();
         assert!(load_fits_run(dir.path(), None).is_err());
     }
 
@@ -792,18 +803,5 @@ mod tests {
         )
         .unwrap();
         assert!(load_fits_run(dir.path(), Some("118")).is_err());
-    }
-
-    #[test]
-    fn shutter_rows_need_every_index_and_whole_triggers() {
-        let dir = tempfile::tempdir().unwrap();
-        write_run(dir.path(), "114", &[[1, 2], [3, 4], [5, 6], [7, 8]]);
-        let count = dir.path().join("run_0_114_ShutterCount.txt");
-        let times = dir.path().join("run_0_114_ShutterTimes.txt");
-        std::fs::write(&count, "0\t100.5\r\n1\t0\r\n").unwrap();
-        assert!(load_fits_run(dir.path(), None).is_err());
-        std::fs::write(&count, "0\t100\r\n2\t90\r\n").unwrap();
-        std::fs::write(&times, "0\t1e-06\t2.5e-06\r\n2\t5e-07\t2e-06\r\n").unwrap();
-        assert!(load_fits_run(dir.path(), None).is_err());
     }
 }
