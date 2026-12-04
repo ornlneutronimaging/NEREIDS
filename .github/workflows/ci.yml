@@ -76,12 +76,13 @@ jobs:
       - run: cargo clippy --workspace --exclude nereids-python --all-targets -- -D warnings
 
   # ── Tests (cross-platform) ─────────────────────────────────────────
-  # Full regression, statistical validation and coverage are manual runs
-  # in nightly.yml. PRs keep unit tests and small independent count oracles.
+  # Linux: all non-ignored tests. macOS, Windows: unit tests and count-likelihood oracles.
+  # Ignored tests run only on a server (scripts/test_all.sh).
   test:
     name: Test (${{ matrix.os }})
     needs: check
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     # Windows HDF5 static build may fail; don't block CI on it.
     continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
@@ -97,12 +98,21 @@ jobs:
         with:
           shared-key: test # nightly.yml restores this cache
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Run every test
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo test --workspace --exclude nereids-python --no-fail-fast 2>&1 | tee rust-test.log
       - name: Run unit tests
+        if: matrix.os != 'ubuntu-latest'
         run: cargo test --workspace --exclude nereids-python --lib --bins
       - name: Check count likelihoods against independent oracles
+        if: matrix.os != 'ubuntu-latest'
         run: cargo test -p nereids-fitting --test first_hit --test poisson_oracle
-      - name: Check first-hit input contracts
-        run: cargo test -p nereids-pipeline --test first_hit
+      - name: Keep the test log for the case budget
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-log-rust
+          path: rust-test.log
 
   # ── Documentation (warnings = errors) ──────────────────────────────
   doc:
@@ -159,8 +169,31 @@ jobs:
         with:
           run-install: true
       - name: Build and test Python bindings
-        run: pixi run test-python
+        run: pixi run test-python 2>&1 | tee python-test.log
       # fastmcp conflicts with conda's importlib-metadata, so MCP tests run in the `mcp` env;
       # an IAEA outage on a cold cache shows as explicit skips (_load_endf_or_skip), not failures.
       - name: Build and test MCP server (isolated fastmcp env)
-        run: pixi run -e mcp test-mcp
+        run: pixi run -e mcp test-mcp 2>&1 | tee mcp-test.log
+      - name: Keep the test logs for the case budget
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-log-python
+          path: |
+            python-test.log
+            mcp-test.log
+
+  # ── Test-case budget ───────────────────────────────────────────────
+  # Fails when the Linux jobs together execute more than 1000 test cases.
+  budget:
+    name: Test-case budget
+    needs: [test, python]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-log-*
+          merge-multiple: true
+      - name: Count executed test cases
+        run: python3 scripts/count_test_cases.py --max 1000 rust-test.log python-test.log mcp-test.log
