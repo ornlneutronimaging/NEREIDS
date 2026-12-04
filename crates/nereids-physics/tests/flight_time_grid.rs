@@ -353,7 +353,6 @@ fn flight_time_grid_refuses_invalid_inputs() {
 }
 
 #[test]
-#[ignore = "fails until tail_delay bisects on the pulse survival instead of 1 - cdf"]
 fn a_neutron_arrives_between_its_delays_but_for_a_negligible_chance() {
     let (c, sqrt_e) = (EnergyLaw::Const, |a0, a1| EnergyLaw::SqrtE { a0, a1 });
     let witnesses = [
