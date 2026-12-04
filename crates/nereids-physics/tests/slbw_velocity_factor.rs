@@ -10,58 +10,48 @@
 //! already supplies the full √E low-energy velocity factor. Multiplying
 //! by a separate √(E/E_r) would yield Γ_n ∝ E (and σ_capture ≈ constant
 //! in the 1/v limit), not Γ_n ∝ √E (and σ_capture ∝ 1/v).
-//!
-//! These tests pin the corrected formula and would have caught the
-//! double-counted velocity factor on day one of the SLBW evaluator's
-//! existence.
 
 use nereids_endf::resonance::ResonanceFormalism;
 use nereids_endf::resonance::test_support::u238_with_formalism_wide_range;
 use nereids_physics::reich_moore;
 use nereids_physics::slbw::slbw_cross_sections;
 
-/// At E = E_r the penetrability ratio is 1 by construction, so Γ_n(E_r) = GN.
-/// Below the resonance, in the 1/v regime, capture must scale as 1/√E for an
-/// s-wave neutron width Γ_n ∝ √E. With the buggy formula Γ_n ∝ E, the
-/// 1/v slope is wiped out and capture becomes ~constant below the peak.
-///
-/// Test: σ_cap(E/4) / σ_cap(E) ≈ 2 at energies well below the resonance.
-/// Buggy formula would give a ratio ≈ 1.
+/// SLBW and MLBW capture fall as 1/v below the 6.674 eV resonance.
 #[test]
-fn slbw_capture_scales_as_one_over_v_below_resonance() {
-    let data = u238_with_formalism_wide_range(ResonanceFormalism::SLBW);
-
+fn breit_wigner_capture_scales_as_one_over_v_below_resonance() {
+    // Far below E_r the denominator is ≈ E_r², so σ_cap ∝ Γ_n(E)·(π/k²) ∝ √E/E:
+    // σ_cap(E_lo)/σ_cap(4·E_lo) = 2, and 1 if Γ_n ∝ E.
     let e_lo = 0.001_f64; // 1 meV
     let e_hi = 4.0 * e_lo; // 4 meV
 
-    let xs_lo = slbw_cross_sections(&data, e_lo);
-    let xs_hi = slbw_cross_sections(&data, e_hi);
-
-    let ratio = xs_lo.capture / xs_hi.capture;
+    let slbw_data = u238_with_formalism_wide_range(ResonanceFormalism::SLBW);
+    let ratio = slbw_cross_sections(&slbw_data, e_lo).capture
+        / slbw_cross_sections(&slbw_data, e_hi).capture;
     assert!(
         (ratio - 2.0).abs() < 0.02,
         "σ_cap(E/4)/σ_cap(E) = {ratio:.4} (expected ≈ 2.0 for 1/v); \
          a ratio near 1 indicates the double-counted velocity factor \
          (Γ_n ∝ E) is back."
     );
+
+    // MLBW is dispatched via reich_moore::cross_sections_at_energy.
+    let mlbw = u238_with_formalism_wide_range(ResonanceFormalism::MLBW);
+    let ratio = reich_moore::cross_sections_at_energy(&mlbw, e_lo).capture
+        / reich_moore::cross_sections_at_energy(&mlbw, e_hi).capture;
+    assert!(
+        (ratio - 2.0).abs() < 0.02,
+        "MLBW σ_cap(E/4)/σ_cap(E) = {ratio:.4} (expected ≈ 2.0 for 1/v); \
+         a ratio near 1 indicates the double-counted velocity factor \
+         (Γ_n ∝ E) is back in the MLBW path."
+    );
 }
 
-/// Γ_n(E) at E = E_r/4 must equal Γ_n(E_r)/2 for an s-wave resonance,
-/// not Γ_n(E_r)/4. The capture cross-section is proportional to Γ_n at
-///
-///   σ_cap(E_r/4) × (E_r/4) / [σ_cap(E_r) × E_r]  · ratio of denominators
-///
-/// gives a direct probe of Γ_n's energy scaling.
-///
-///
-/// With the buggy double-counted velocity factor, SLBW capture was off
-/// by a factor of √(E/E_r) below the peak.
+/// SLBW capture equals Reich-Moore's below one isolated s-wave resonance,
+/// where the formalisms differ only by resonance-mixing terms, which vanish.
 #[test]
 fn slbw_matches_reich_moore_capture_below_resonance() {
     let slbw_data = u238_with_formalism_wide_range(ResonanceFormalism::SLBW);
     let rm_data = u238_with_formalism_wide_range(ResonanceFormalism::ReichMoore);
-
-    // Probe at thermal energies (well below the 6.674 eV peak).
     for &e in &[0.0253, 0.1, 0.5, 1.0, 3.0] {
         let slbw = slbw_cross_sections(&slbw_data, e);
         let rm = reich_moore::cross_sections_at_energy(&rm_data, e);
@@ -78,25 +68,4 @@ fn slbw_matches_reich_moore_capture_below_resonance() {
             rel
         );
     }
-}
-
-/// MLBW formalism: same width formula as SLBW. Use a synthetic single
-/// s-wave resonance and verify 1/v capture below the peak.
-#[test]
-fn mlbw_capture_scales_as_one_over_v_below_resonance() {
-    let data = u238_with_formalism_wide_range(ResonanceFormalism::MLBW);
-    let e_lo = 0.001_f64;
-    let e_hi = 4.0 * e_lo;
-
-    // MLBW is dispatched via reich_moore::cross_sections_at_energy.
-    let xs_lo = reich_moore::cross_sections_at_energy(&data, e_lo);
-    let xs_hi = reich_moore::cross_sections_at_energy(&data, e_hi);
-
-    let ratio = xs_lo.capture / xs_hi.capture;
-    assert!(
-        (ratio - 2.0).abs() < 0.02,
-        "MLBW σ_cap(E/4)/σ_cap(E) = {ratio:.4} (expected ≈ 2.0 for 1/v); \
-         a ratio near 1 indicates the double-counted velocity factor \
-         (Γ_n ∝ E) is back in the MLBW path."
-    );
 }

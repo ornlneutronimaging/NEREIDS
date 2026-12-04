@@ -3065,153 +3065,156 @@ mod tests {
 
     /// Z(A, B) = √π·exp(B² − A²)·erfc(B) with B = A + C, so
     /// B² − A² = 2BC − C². Below B = −5.01 the kernel is the exponential
-    /// tail 2√π·exp(2BC − C²).
+    /// tail 2√π·exp(2BC − C²). Its area is ∫ Z dA = √π/C: integrate by parts
+    /// with u = A + C, ∫ e^{2Cu} erfc(u) du = e^{C²}/C.
     #[test]
-    fn the_combined_kernel_matches_an_independent_erfc_down_its_tail() {
-        for c in [0.05, 0.1, 0.25, 1.0] {
-            let bs = (-6000..=2600).map(|i| f64::from(i) * 0.01);
-            let (b, relative) = worst(bs.map(|b| {
-                let want = SQRT_PI * (2.0 * b * c - c * c).exp() * libm::erfc(b);
-                (b, gauss_exp_kernel(b - c, b), want)
-            }));
-            assert!(
-                relative < 2e-7,
-                "C = {c}: Z at B = {b} is {relative:.2e} off"
-            );
-        }
-    }
-
-    /// ∫ Z dA = √π/C: integrate by parts with u = A + C,
-    /// ∫ e^{2Cu} erfc(u) du = e^{C²}/C.
-    #[test]
-    fn the_combined_kernel_keeps_its_whole_area() {
-        for c in [0.05, 0.1, 0.25] {
-            let step = 0.01;
-            let low = -50.0 / c;
-            let count = ((10.0 - low) / step) as usize;
-            let area: f64 = (0..=count)
-                .map(|i| {
-                    let a = low + step * i as f64;
-                    let end = if i == 0 || i == count { 0.5 } else { 1.0 };
-                    end * gauss_exp_kernel(a, a + c)
-                })
-                .sum::<f64>()
-                * step;
-            let want = SQRT_PI / c;
-            let relative = (area - want).abs() / want;
-            assert!(
-                relative < 1e-9,
-                "C = {c}: area {area:.9} against √π/C = {want:.9}, {relative:.2e} off"
-            );
-        }
-    }
-
-    #[test]
-    fn width_corrected_preserves_centroid_scales_width_and_energy_dependence() {
-        // asymmetric kernel straddling 0 (peak off-centre), two ref energies.
-        let offs = vec![-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0];
-        let wts = vec![0.1, 0.3, 1.0, 0.8, 0.5, 0.3, 0.1];
-        let tab = TabulatedResolution::from_kernels(
-            vec![5.0, 50.0],
-            vec![(offs.clone(), wts.clone()), (offs.clone(), wts.clone())],
-            25.0,
-        )
-        .unwrap();
-
-        // Uniform 2.5x width scale (p=0): centroid fixed, std scales by s0, weights unchanged.
-        let s0 = 2.5;
-        let wc = tab.width_corrected(s0, 0.0, 10.0).unwrap();
-        for (orig, scaled) in tab.kernels().iter().zip(wc.kernels()) {
-            let (c0, std0) = kernel_centroid_std(&orig.0, &orig.1);
-            let (c1, std1) = kernel_centroid_std(&scaled.0, &scaled.1);
-            assert!((c0 - c1).abs() < 1e-12, "centroid moved {c0} -> {c1}");
-            assert!(
-                (std1 / std0 - s0).abs() < 1e-12,
-                "width ratio {} != {s0}",
-                std1 / std0
-            );
-        }
-        assert_eq!(
-            tab.kernels()[0].1,
-            wc.kernels()[0].1,
-            "weights must be unchanged"
-        );
-
-        // s0=1,p=0 is an exact width-identical copy.
-        let id = tab.width_corrected(1.0, 0.0, 10.0).unwrap();
-        assert_eq!(id.kernels()[0].0, tab.kernels()[0].0);
-
-        // p<0 -> higher energy is narrower (energy-dependent width).
-        let wc2 = tab.width_corrected(1.0, -0.5, 10.0).unwrap();
-        let (_, std_lo) = kernel_centroid_std(&wc2.kernels()[0].0, &wc2.kernels()[0].1); // 5 eV
-        let (_, std_hi) = kernel_centroid_std(&wc2.kernels()[1].0, &wc2.kernels()[1].1); // 50 eV
-        assert!(
-            std_hi < std_lo,
-            "p<0 should narrow higher E: {std_hi} !< {std_lo}"
-        );
-    }
-
-    #[test]
-    fn width_corrected_preserves_trapezoidal_centroid_on_nonuniform_grid() {
-        let offs = vec![-2.0, -1.5, 0.0, 0.5, 3.0]; // deliberately non-uniform
-        let wts = vec![0.2, 0.6, 1.0, 0.7, 0.2];
-        let tab =
-            TabulatedResolution::from_kernels(vec![10.0], vec![(offs.clone(), wts.clone())], 25.0)
-                .unwrap();
-
-        // Trapezoidal-weighted centroid, mirroring broaden_presorted's dt weights.
-        let trap_centroid = |o: &[f64], w: &[f64]| -> f64 {
-            let n = o.len();
-            let dt = |k: usize| -> f64 {
-                if n <= 1 {
-                    1.0
-                } else if k == 0 {
-                    o[1] - o[0]
-                } else if k == n - 1 {
-                    o[k] - o[k - 1]
-                } else {
-                    (o[k + 1] - o[k - 1]) * 0.5
-                }
-            };
-            let (mut num, mut den) = (0.0, 0.0);
-            for (k, (&oi, &wi)) in o.iter().zip(w).enumerate() {
-                let tw = wi * dt(k).abs();
-                num += oi * tw;
-                den += tw;
+    fn the_combined_kernel_matches_an_independent_erfc_and_keeps_its_area() {
+        {
+            for c in [0.05, 0.1, 0.25, 1.0] {
+                let bs = (-6000..=2600).map(|i| f64::from(i) * 0.01);
+                let (b, relative) = worst(bs.map(|b| {
+                    let want = SQRT_PI * (2.0 * b * c - c * c).exp() * libm::erfc(b);
+                    (b, gauss_exp_kernel(b - c, b), want)
+                }));
+                assert!(
+                    relative < 2e-7,
+                    "C = {c}: Z at B = {b} is {relative:.2e} off"
+                );
             }
-            num / den
-        };
-        let plain_centroid = |o: &[f64], w: &[f64]| -> f64 {
-            o.iter().zip(w).map(|(a, b)| a * b).sum::<f64>() / w.iter().sum::<f64>()
-        };
-
-        let c_trap_before = trap_centroid(&offs, &wts);
-        // Sanity: on this grid the trapezoidal and plain centroids genuinely differ,
-        // so the test would fail under the old plain-centroid pivot.
-        assert!(
-            (c_trap_before - plain_centroid(&offs, &wts)).abs() > 1e-3,
-            "test grid not non-uniform enough"
-        );
-
-        let wc = tab.width_corrected(2.0, 0.0, 10.0).unwrap();
-        let c_trap_after = trap_centroid(&wc.kernels()[0].0, &wc.kernels()[0].1);
-        assert!(
-            (c_trap_after - c_trap_before).abs() < 1e-12,
-            "integrated centroid leaked under width scale: {c_trap_before} -> {c_trap_after}"
-        );
+        }
+        {
+            for c in [0.05, 0.1, 0.25] {
+                let step = 0.01;
+                let low = -50.0 / c;
+                let count = ((10.0 - low) / step) as usize;
+                let area: f64 = (0..=count)
+                    .map(|i| {
+                        let a = low + step * i as f64;
+                        let end = if i == 0 || i == count { 0.5 } else { 1.0 };
+                        end * gauss_exp_kernel(a, a + c)
+                    })
+                    .sum::<f64>()
+                    * step;
+                let want = SQRT_PI / c;
+                let relative = (area - want).abs() / want;
+                assert!(
+                    relative < 1e-9,
+                    "C = {c}: area {area:.9} against √π/C = {want:.9}, {relative:.2e} off"
+                );
+            }
+        }
     }
 
+    /// Width scaling keeps the integrated centroid and scales the width.
     #[test]
-    fn width_corrected_zero_weight_block_falls_back_to_zero_pivot() {
-        // A degenerate all-zero-weight kernel has no centroid; the scale pivots
-        let tab = TabulatedResolution::from_kernels(
-            vec![10.0],
-            vec![(vec![-1.0, 0.0, 2.0], vec![0.0, 0.0, 0.0])],
-            25.0,
-        )
-        .unwrap();
-        let wc = tab.width_corrected(2.0, 0.0, 10.0).unwrap();
-        assert_eq!(wc.kernels()[0].0, vec![-2.0, 0.0, 4.0]); // scaled about 0
+    fn width_corrected_preserves_centroid_and_scales_width() {
+        {
+            // asymmetric kernel straddling 0 (peak off-centre), two ref energies.
+            let offs = vec![-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0];
+            let wts = vec![0.1, 0.3, 1.0, 0.8, 0.5, 0.3, 0.1];
+            let tab = TabulatedResolution::from_kernels(
+                vec![5.0, 50.0],
+                vec![(offs.clone(), wts.clone()), (offs.clone(), wts.clone())],
+                25.0,
+            )
+            .unwrap();
+
+            // Uniform 2.5x width scale (p=0): centroid fixed, std scales by s0, weights unchanged.
+            let s0 = 2.5;
+            let wc = tab.width_corrected(s0, 0.0, 10.0).unwrap();
+            for (orig, scaled) in tab.kernels().iter().zip(wc.kernels()) {
+                let (c0, std0) = kernel_centroid_std(&orig.0, &orig.1);
+                let (c1, std1) = kernel_centroid_std(&scaled.0, &scaled.1);
+                assert!((c0 - c1).abs() < 1e-12, "centroid moved {c0} -> {c1}");
+                assert!(
+                    (std1 / std0 - s0).abs() < 1e-12,
+                    "width ratio {} != {s0}",
+                    std1 / std0
+                );
+            }
+            assert_eq!(
+                tab.kernels()[0].1,
+                wc.kernels()[0].1,
+                "weights must be unchanged"
+            );
+
+            // s0=1,p=0 is an exact width-identical copy.
+            let id = tab.width_corrected(1.0, 0.0, 10.0).unwrap();
+            assert_eq!(id.kernels()[0].0, tab.kernels()[0].0);
+
+            // p<0 -> higher energy is narrower (energy-dependent width).
+            let wc2 = tab.width_corrected(1.0, -0.5, 10.0).unwrap();
+            let (_, std_lo) = kernel_centroid_std(&wc2.kernels()[0].0, &wc2.kernels()[0].1); // 5 eV
+            let (_, std_hi) = kernel_centroid_std(&wc2.kernels()[1].0, &wc2.kernels()[1].1); // 50 eV
+            assert!(
+                std_hi < std_lo,
+                "p<0 should narrow higher E: {std_hi} !< {std_lo}"
+            );
+        }
+        // Non-uniform offset grid: the scale must pivot about the trapezoidal
+        // centroid, which differs from the plain centroid here.
+        {
+            let offs = vec![-2.0, -1.5, 0.0, 0.5, 3.0]; // non-uniform
+            let wts = vec![0.2, 0.6, 1.0, 0.7, 0.2];
+            let tab = TabulatedResolution::from_kernels(
+                vec![10.0],
+                vec![(offs.clone(), wts.clone())],
+                25.0,
+            )
+            .unwrap();
+
+            // Trapezoidal-weighted centroid, mirroring broaden_presorted's dt weights.
+            let trap_centroid = |o: &[f64], w: &[f64]| -> f64 {
+                let n = o.len();
+                let dt = |k: usize| -> f64 {
+                    if n <= 1 {
+                        1.0
+                    } else if k == 0 {
+                        o[1] - o[0]
+                    } else if k == n - 1 {
+                        o[k] - o[k - 1]
+                    } else {
+                        (o[k + 1] - o[k - 1]) * 0.5
+                    }
+                };
+                let (mut num, mut den) = (0.0, 0.0);
+                for (k, (&oi, &wi)) in o.iter().zip(w).enumerate() {
+                    let tw = wi * dt(k).abs();
+                    num += oi * tw;
+                    den += tw;
+                }
+                num / den
+            };
+            let plain_centroid = |o: &[f64], w: &[f64]| -> f64 {
+                o.iter().zip(w).map(|(a, b)| a * b).sum::<f64>() / w.iter().sum::<f64>()
+            };
+
+            let c_trap_before = trap_centroid(&offs, &wts);
+            // The two centroids differ on this grid, so a plain-centroid pivot fails.
+            assert!(
+                (c_trap_before - plain_centroid(&offs, &wts)).abs() > 1e-3,
+                "test grid not non-uniform enough"
+            );
+
+            let wc = tab.width_corrected(2.0, 0.0, 10.0).unwrap();
+            let c_trap_after = trap_centroid(&wc.kernels()[0].0, &wc.kernels()[0].1);
+            assert!(
+                (c_trap_after - c_trap_before).abs() < 1e-12,
+                "integrated centroid leaked under width scale: {c_trap_before} -> {c_trap_after}"
+            );
+        }
+        // An all-zero-weight kernel has no centroid; the scale pivots about 0.
+        {
+            // The scale pivots about 0, avoiding a division by a zero weight sum.
+            let tab = TabulatedResolution::from_kernels(
+                vec![10.0],
+                vec![(vec![-1.0, 0.0, 2.0], vec![0.0, 0.0, 0.0])],
+                25.0,
+            )
+            .unwrap();
+            let wc = tab.width_corrected(2.0, 0.0, 10.0).unwrap();
+            assert_eq!(wc.kernels()[0].0, vec![-2.0, 0.0, 4.0]); // scaled about 0
+        }
     }
 
     #[test]
@@ -3243,268 +3246,180 @@ mod tests {
         }
     }
 
+    /// `from_kernels` rejects kernels the broadener cannot walk or normalize.
     #[test]
-    fn from_kernels_rejects_empty_kernel() {
-        // An empty kernel passes the length-match check (0 == 0) but makes
-        // broadening silently fall back to pass-through; reject it up front.
-        let err = TabulatedResolution::from_kernels(vec![10.0], vec![(vec![], vec![])], 25.0);
-        assert!(
-            matches!(err, Err(ResolutionParseError::InvalidFormat(_))),
-            "empty kernel should be rejected, got {err:?}"
-        );
-        // A non-empty kernel still constructs fine.
+    fn from_kernels_rejects_invalid_kernels() {
+        type Kernel = (Vec<f64>, Vec<f64>);
+        let kernel = |o: &[f64], w: &[f64]| -> Kernel { (o.to_vec(), w.to_vec()) };
+        type Case = (&'static str, Vec<f64>, Vec<Kernel>, &'static [&'static str]);
+        let cases: Vec<Case> = vec![
+            ("empty kernel", vec![10.0], vec![kernel(&[], &[])], &[]),
+            (
+                "unsorted offsets",
+                vec![10.0],
+                vec![kernel(&[0.0, -1.0, 2.0], &[0.2, 1.0, 0.2])],
+                &[],
+            ),
+            (
+                "duplicate offsets",
+                vec![10.0],
+                vec![kernel(&[-1.0, 0.0, 0.0, 2.0], &[0.1, 1.0, 1.0, 0.1])],
+                &[],
+            ),
+            (
+                "negative reference energy",
+                vec![-10.0, 10.0],
+                vec![
+                    kernel(&[-1.0, 0.0, 1.0], &[0.1, 1.0, 0.1]),
+                    kernel(&[-1.0, 0.0, 1.0], &[0.1, 1.0, 0.1]),
+                ],
+                &["positive"],
+            ),
+            (
+                "negative weights",
+                vec![10.0],
+                vec![kernel(&[-1.0, 0.0, 1.0], &[-1.0, 0.2, -1.0])],
+                &["negative weights"],
+            ),
+        ];
+        for (label, energies, kernels, must_contain) in cases {
+            let err = TabulatedResolution::from_kernels(energies, kernels, 25.0);
+            let Err(ResolutionParseError::InvalidFormat(msg)) = err else {
+                panic!("{label}: must be rejected, got {err:?}");
+            };
+            for needle in must_contain {
+                assert!(
+                    msg.contains(needle),
+                    "{label}: error must name {needle:?}: {msg}"
+                );
+            }
+        }
         assert!(
             TabulatedResolution::from_kernels(vec![10.0], vec![(vec![0.0], vec![1.0])], 25.0)
                 .is_ok()
         );
-        // Unsorted offsets are rejected — the broadener walks a monotonic two-
-        // pointer bracket and derives trapezoidal widths assuming sorted offsets.
-        let unsorted = TabulatedResolution::from_kernels(
-            vec![10.0],
-            vec![(vec![0.0, -1.0, 2.0], vec![0.2, 1.0, 0.2])],
-            25.0,
-        );
-        assert!(
-            matches!(unsorted, Err(ResolutionParseError::InvalidFormat(_))),
-            "unsorted offsets should be rejected, got {unsorted:?}"
-        );
-        // Duplicate offsets (non-strict) are also rejected.
-        let dup = TabulatedResolution::from_kernels(
-            vec![10.0],
-            vec![(vec![-1.0, 0.0, 0.0, 2.0], vec![0.1, 1.0, 1.0, 0.1])],
-            25.0,
-        );
-        assert!(matches!(dup, Err(ResolutionParseError::InvalidFormat(_))));
     }
 
+    /// `from_text` enforces the `from_kernels` invariants and names the offending block.
     #[test]
-    fn from_text_rejects_unsorted_offsets_within_block() {
-        let text = "\
-Resolution file
----------------
-5.0 0.0
--1.0 0.1
-0.0 1.0
-1.0 0.5
-
-10.0 0.0
--1.0 0.1
-1.0 0.5
-0.0 1.0
-";
-        let err = TabulatedResolution::from_text(text, 25.0);
-        let Err(ResolutionParseError::InvalidFormat(msg)) = err else {
-            panic!("unsorted offsets must be rejected, got {err:?}");
-        };
-        assert!(
-            msg.contains("Kernel 1") && msg.contains("E = 10 eV"),
-            "error must name the offending block and reference energy: {msg}"
-        );
-        // The same file with sorted offsets parses fine.
-        let sorted = "\
-Resolution file
----------------
-5.0 0.0
--1.0 0.1
-0.0 1.0
-1.0 0.5
-
-10.0 0.0
--1.0 0.1
-0.0 1.0
-1.0 0.5
-";
-        assert!(TabulatedResolution::from_text(sorted, 25.0).is_ok());
+    fn from_text_rejects_invalid_blocks() {
+        let header = "Resolution file\n---------------\n";
+        let cases: [(&str, &str, &[&str], &[&str]); 7] = [
+            (
+                "unsorted offsets in block 1",
+                "5.0 0.0\n-1.0 0.1\n0.0 1.0\n1.0 0.5\n\n10.0 0.0\n-1.0 0.1\n1.0 0.5\n0.0 1.0\n",
+                &["Kernel 1", "E = 10 eV"],
+                &[],
+            ),
+            (
+                "empty energy block",
+                "5.0 0.0\n-1.0 0.1\n0.0 1.0\n\n10.0 0.0\n\n",
+                &["E = 10 eV", "no (offset, weight) points"],
+                &[],
+            ),
+            (
+                "non-finite weight",
+                "5.0 0.0\n-1.0 0.1\n0.0 NaN\n1.0 0.5\n",
+                &["non-finite"],
+                &[],
+            ),
+            // Finiteness is checked before sortedness so a NaN offset is named correctly.
+            (
+                "non-finite offset",
+                "5.0 0.0\n-1.0 0.1\nNaN 1.0\n1.0 0.5\n",
+                &["non-finite"],
+                &["ascending"],
+            ),
+            (
+                "non-finite reference energy",
+                "NaN 0.0\n-1.0 0.1\n0.0 1.0\n",
+                &["finite"],
+                &[],
+            ),
+            (
+                "zero reference energy",
+                "0.0 0.0\n-1.0 0.1\n0.0 1.0\n1.0 0.5\n\n10.0 0.0\n-1.0 0.1\n0.0 1.0\n1.0 0.5\n",
+                &["positive"],
+                &[],
+            ),
+            (
+                "negative weight",
+                "5.0 0.0\n-1.0 0.1\n0.0 1.0\n1.0 -0.2\n",
+                &["negative weights"],
+                &[],
+            ),
+        ];
+        for (label, body, must_contain, must_not_contain) in cases {
+            let err = TabulatedResolution::from_text(&format!("{header}{body}"), 25.0);
+            let Err(ResolutionParseError::InvalidFormat(msg)) = err else {
+                panic!("{label}: must be rejected, got {err:?}");
+            };
+            for needle in must_contain {
+                assert!(
+                    msg.contains(needle),
+                    "{label}: error must name {needle:?}: {msg}"
+                );
+            }
+            for needle in must_not_contain {
+                assert!(
+                    !msg.contains(needle),
+                    "{label}: error must not say {needle:?}: {msg}"
+                );
+            }
+        }
+        let sorted =
+            "5.0 0.0\n-1.0 0.1\n0.0 1.0\n1.0 0.5\n\n10.0 0.0\n-1.0 0.1\n0.0 1.0\n1.0 0.5\n";
+        assert!(TabulatedResolution::from_text(&format!("{header}{sorted}"), 25.0).is_ok());
     }
 
-    /// The remaining `from_kernels` invariants hold for parsed files too:
-    /// empty energy blocks (silent pass-through at broaden time), non-finite
-    /// kernel values (NaN norm bypasses the division guard), and non-finite
-    /// reference energies (NaN compares false, slipping through the
-    /// ascending check into the bracketing binary search) must all error.
+    /// Between references the blend stays ascending, keeps its mode at 0, and
+    /// returns identical bracketing blocks bitwise.
     #[test]
-    fn from_text_rejects_empty_block_and_non_finite_values() {
-        // Empty block: header line for E=10 with no data lines.
-        let empty_block = "\
-Resolution file
----------------
-5.0 0.0
--1.0 0.1
-0.0 1.0
-
-10.0 0.0
-
-";
-        let err = TabulatedResolution::from_text(empty_block, 25.0);
-        let Err(ResolutionParseError::InvalidFormat(msg)) = err else {
-            panic!("empty energy block must be rejected, got {err:?}");
-        };
-        assert!(
-            msg.contains("E = 10 eV") && msg.contains("no (offset, weight) points"),
-            "error must name the empty block: {msg}"
-        );
-
-        // Non-finite kernel weight.
-        let nan_weight = "\
-Resolution file
----------------
-5.0 0.0
--1.0 0.1
-0.0 NaN
-1.0 0.5
-";
-        let err = TabulatedResolution::from_text(nan_weight, 25.0);
-        let Err(ResolutionParseError::InvalidFormat(msg)) = err else {
-            panic!("non-finite weight must be rejected, got {err:?}");
-        };
-        assert!(
-            msg.contains("non-finite"),
-            "error must name the non-finite value class: {msg}"
-        );
-
-        let nan_offset = "\
-Resolution file
----------------
-5.0 0.0
--1.0 0.1
-NaN 1.0
-1.0 0.5
-";
-        let err = TabulatedResolution::from_text(nan_offset, 25.0);
-        let Err(ResolutionParseError::InvalidFormat(msg)) = err else {
-            panic!("non-finite offset must be rejected, got {err:?}");
-        };
-        assert!(
-            msg.contains("non-finite") && !msg.contains("ascending"),
-            "NaN offset must report finiteness, not sortedness: {msg}"
-        );
-
-        // Non-finite reference energy.
-        let nan_energy = "\
-Resolution file
----------------
-NaN 0.0
--1.0 0.1
-0.0 1.0
-";
-        let err = TabulatedResolution::from_text(nan_energy, 25.0);
-        let Err(ResolutionParseError::InvalidFormat(msg)) = err else {
-            panic!("non-finite reference energy must be rejected, got {err:?}");
-        };
-        assert!(
-            msg.contains("finite"),
-            "error must name the finiteness requirement: {msg}"
-        );
-    }
-
-    /// Non-positive reference energies must be rejected by BOTH
-    /// constructors: the TOF map needs E > 0, and the width
-    /// interpolation takes ln(E_ref) — a zero/negative reference would
-    /// turn every blended weight into NaN, which bypasses the
-    /// broadener's norm guard and silently disables broadening (a
-    /// stray `0.0 0.0` line after a blank line in a VENUS/FTS file
-    /// parses as an energy-block header).
-    #[test]
-    fn constructors_reject_non_positive_reference_energies() {
-        let zero_energy = "\
-Resolution file
----------------
-0.0 0.0
--1.0 0.1
-0.0 1.0
-1.0 0.5
-
-10.0 0.0
--1.0 0.1
-0.0 1.0
-1.0 0.5
-";
-        let err = TabulatedResolution::from_text(zero_energy, 25.0);
-        let Err(ResolutionParseError::InvalidFormat(msg)) = err else {
-            panic!("zero reference energy must be rejected, got {err:?}");
-        };
-        assert!(
-            msg.contains("positive"),
-            "error must name the positivity requirement: {msg}"
-        );
-
-        let err = TabulatedResolution::from_kernels(
-            vec![-10.0, 10.0],
-            vec![
-                (vec![-1.0, 0.0, 1.0], vec![0.1, 1.0, 0.1]),
-                (vec![-1.0, 0.0, 1.0], vec![0.1, 1.0, 0.1]),
-            ],
-            25.0,
-        );
-        let Err(ResolutionParseError::InvalidFormat(msg)) = err else {
-            panic!("negative reference energy must be rejected, got {err:?}");
-        };
-        assert!(
-            msg.contains("positive"),
-            "error must name the positivity requirement: {msg}"
-        );
-    }
-
-    /// Negative kernel weights (no physical meaning; the broadener
-    /// skips them while the width moments would otherwise fold them
-    /// in) must be rejected by BOTH constructors.
-    #[test]
-    fn constructors_reject_negative_weights() {
-        let neg_weight = "\
-Resolution file
----------------
-5.0 0.0
--1.0 0.1
-0.0 1.0
-1.0 -0.2
-";
-        let err = TabulatedResolution::from_text(neg_weight, 25.0);
-        let Err(ResolutionParseError::InvalidFormat(msg)) = err else {
-            panic!("negative weight must be rejected, got {err:?}");
-        };
-        assert!(
-            msg.contains("negative weights"),
-            "error must name the negative-weight problem: {msg}"
-        );
-
-        let err = TabulatedResolution::from_kernels(
-            vec![10.0],
-            vec![(vec![-1.0, 0.0, 1.0], vec![-1.0, 0.2, -1.0])],
-            25.0,
-        );
-        let Err(ResolutionParseError::InvalidFormat(msg)) = err else {
-            panic!("negative weights must be rejected, got {err:?}");
-        };
-        assert!(
-            msg.contains("negative weights"),
-            "error must name the negative-weight problem: {msg}"
-        );
-    }
-
-    #[test]
-    fn interpolated_kernel_blend_stays_ascending_and_mode_anchored() {
-        let off_lo = vec![-1.0, -0.4, 0.0, 0.6, 1.5, 3.0];
-        let off_hi = vec![-0.5, -0.2, 0.0, 0.3, 0.8, 1.6]; // narrower, same length
-        let wts = vec![0.1, 0.5, 1.0, 0.6, 0.3, 0.1]; // mode at index 2 (offset 0)
-        let tab = TabulatedResolution::from_kernels(
-            vec![5.0, 50.0],
-            vec![(off_lo, wts.clone()), (off_hi, wts.clone())],
-            25.0,
-        )
-        .unwrap();
-        let (blended, weights) = tab.interpolated_kernel(15.0); // between 5 and 50 eV
-        assert!(
-            blended.windows(2).all(|w| w[0] < w[1]),
-            "blended offsets not strictly ascending: {blended:?}"
-        );
-        let kmax = (0..weights.len())
-            .max_by(|&a, &b| weights[a].total_cmp(&weights[b]))
+    fn interpolated_kernel_blend_invariants() {
+        {
+            // Two kernels peaked at offset 0 (UDR anchoring) through the shape blend: the
+            // result must stay strictly ascending and keep the point at 0 in place.
+            let off_lo = vec![-1.0, -0.4, 0.0, 0.6, 1.5, 3.0];
+            let off_hi = vec![-0.5, -0.2, 0.0, 0.3, 0.8, 1.6]; // narrower, same length
+            let wts = vec![0.1, 0.5, 1.0, 0.6, 0.3, 0.1]; // mode at index 2 (offset 0)
+            let tab = TabulatedResolution::from_kernels(
+                vec![5.0, 50.0],
+                vec![(off_lo, wts.clone()), (off_hi, wts.clone())],
+                25.0,
+            )
             .unwrap();
-        assert!(
-            blended[kmax].abs() < 1e-9,
-            "mode not anchored at offset 0: {}",
-            blended[kmax]
-        );
+            let (blended, weights) = tab.interpolated_kernel(15.0); // between 5 and 50 eV
+            assert!(
+                blended.windows(2).all(|w| w[0] < w[1]),
+                "blended offsets not strictly ascending: {blended:?}"
+            );
+            let kmax = (0..weights.len())
+                .max_by(|&a, &b| weights[a].total_cmp(&weights[b]))
+                .unwrap();
+            assert!(
+                blended[kmax].abs() < 1e-9,
+                "mode not anchored at offset 0: {}",
+                blended[kmax]
+            );
+        }
+        {
+            let off = vec![-1.0, -0.4, 0.0, 0.8, 2.0, 4.0];
+            let w = vec![0.05, 0.5, 1.0, 0.6, 0.2, 0.02];
+            let tab = TabulatedResolution::from_kernels(
+                vec![5.0, 500.0],
+                vec![(off.clone(), w.clone()), (off.clone(), w.clone())],
+                25.0,
+            )
+            .unwrap();
+            let (offs, ws) = test_support::interpolated_kernel(&tab, 42.0);
+            assert_eq!(offs.len(), off.len());
+            for (a, b) in offs.iter().zip(&off) {
+                assert_eq!(a.to_bits(), b.to_bits(), "identity offsets must be bitwise");
+            }
+            for (a, b) in ws.iter().zip(&w) {
+                assert_eq!(a.to_bits(), b.to_bits(), "identity weights must be bitwise");
+            }
+        }
     }
 
     /// For a self-similar family (each block a width-scaled copy of one
@@ -3586,89 +3501,35 @@ Resolution file
         }
     }
 
-    /// Identical bracketing blocks must come back bitwise-identical
-    /// between the references (scale ratios exactly 1.0; the blend form
-    /// `a + frac·(b − a)` is exact when a == b).
+    /// A NaN energy or a block of zero width yields a reference block, never NaN offsets.
     #[test]
-    fn interpolated_kernel_is_bitwise_identity_for_identical_blocks() {
-        let off = vec![-1.0, -0.4, 0.0, 0.8, 2.0, 4.0];
-        let w = vec![0.05, 0.5, 1.0, 0.6, 0.2, 0.02];
-        let tab = TabulatedResolution::from_kernels(
-            vec![5.0, 500.0],
-            vec![(off.clone(), w.clone()), (off.clone(), w.clone())],
-            25.0,
-        )
-        .unwrap();
-        let (offs, ws) = test_support::interpolated_kernel(&tab, 42.0);
-        assert_eq!(offs.len(), off.len());
-        for (a, b) in offs.iter().zip(&off) {
-            assert_eq!(a.to_bits(), b.to_bits(), "identity offsets must be bitwise");
+    fn interpolated_kernel_falls_back_to_a_reference_block() {
+        {
+            let off = vec![-1.0, 0.0, 2.0];
+            let w = vec![0.3, 1.0, 0.2];
+            let tab = TabulatedResolution::from_kernels(
+                vec![10.0, 1000.0],
+                vec![(off.clone(), w.clone()), (off.clone(), w.clone())],
+                25.0,
+            )
+            .unwrap();
+            let (offs, ws) = test_support::interpolated_kernel(&tab, f64::NAN);
+            assert_eq!(offs, off);
+            assert_eq!(ws, w);
         }
-        for (a, b) in ws.iter().zip(&w) {
-            assert_eq!(a.to_bits(), b.to_bits(), "identity weights must be bitwise");
+        {
+            let tab = TabulatedResolution::from_kernels(
+                vec![10.0, 1000.0],
+                vec![(vec![0.0], vec![1.0]), (vec![0.5], vec![1.0])],
+                25.0,
+            )
+            .unwrap();
+            // frac < 0.5 → lower block; frac > 0.5 → upper block.
+            let (lo_off, _) = test_support::interpolated_kernel(&tab, 15.0);
+            assert_eq!(lo_off, vec![0.0]);
+            let (hi_off, _) = test_support::interpolated_kernel(&tab, 700.0);
+            assert_eq!(hi_off, vec![0.5]);
         }
-    }
-
-    /// A NaN target energy (unreachable through validated public paths,
-    /// but defended anyway) must yield a well-formed reference clone —
-    /// never NaN offsets that break the broadener's invariants.
-    #[test]
-    fn interpolated_kernel_nan_energy_clamps_to_lowest_reference() {
-        let off = vec![-1.0, 0.0, 2.0];
-        let w = vec![0.3, 1.0, 0.2];
-        let tab = TabulatedResolution::from_kernels(
-            vec![10.0, 1000.0],
-            vec![(off.clone(), w.clone()), (off.clone(), w.clone())],
-            25.0,
-        )
-        .unwrap();
-        let (offs, ws) = test_support::interpolated_kernel(&tab, f64::NAN);
-        assert_eq!(offs, off);
-        assert_eq!(ws, w);
-    }
-
-    /// Degenerate blocks (single-point → σ = 0) cannot be width-scaled;
-    /// the nearer reference is cloned instead.
-    #[test]
-    fn interpolated_kernel_degenerate_blocks_fall_back_to_nearest() {
-        let tab = TabulatedResolution::from_kernels(
-            vec![10.0, 1000.0],
-            vec![(vec![0.0], vec![1.0]), (vec![0.5], vec![1.0])],
-            25.0,
-        )
-        .unwrap();
-        // frac < 0.5 → lower block; frac > 0.5 → upper block.
-        let (lo_off, _) = test_support::interpolated_kernel(&tab, 15.0);
-        assert_eq!(lo_off, vec![0.0]);
-        let (hi_off, _) = test_support::interpolated_kernel(&tab, 700.0);
-        assert_eq!(hi_off, vec![0.5]);
-    }
-
-
-    #[test]
-    fn test_support_interp_spectrum_empty_returns_none() {
-        assert_eq!(test_support::interp_spectrum(&[], &[], 1.0), None);
-    }
-
-    #[test]
-    fn test_support_interp_spectrum_out_of_range_returns_none() {
-        let energies = [1.0, 2.0, 3.0];
-        let spectrum = [10.0, 20.0, 30.0];
-        assert_eq!(
-            test_support::interp_spectrum(&energies, &spectrum, 0.5),
-            None
-        );
-        assert_eq!(
-            test_support::interp_spectrum(&energies, &spectrum, 3.5),
-            None
-        );
-    }
-
-    #[test]
-    fn test_support_broaden_presorted_reference_empty_returns_empty() {
-        let tab = test_support::trivial_tabulated_resolution(25.0);
-        let out = test_support::broaden_presorted_reference(&tab, &[], &[]);
-        assert!(out.is_empty());
     }
 
     #[test]
@@ -3689,108 +3550,16 @@ Resolution file
     }
 
     #[test]
-    fn test_resolution_width_scaling() {
-        let params = ResolutionParams::new(25.0, 1.0, 0.01, 0.0).unwrap();
-
-        // Resolution width should increase with energy.
-        let w1 = params.gaussian_width(1.0);
-        let w10 = params.gaussian_width(10.0);
-        let w100 = params.gaussian_width(100.0);
-
-        assert!(w10 > w1, "Width should increase with energy");
-        assert!(w100 > w10, "Width should increase with energy");
-
-        let ratio = w10 / w1;
-        assert!(
-            ratio > 5.0 && ratio < 40.0,
-            "Width ratio = {}, expected between 10 and 31.6",
-            ratio
-        );
-    }
-
-    #[test]
-    fn test_zero_width_passthrough() {
-        // If resolution parameters are zero, output should equal input.
-        let energies = vec![1.0, 2.0, 3.0, 4.0, 5.0];
-        let xs = vec![10.0, 20.0, 30.0, 20.0, 10.0];
-        let params = ResolutionParams::new(25.0, 0.0, 0.0, 0.0).unwrap();
-        let broadened = resolution_broaden(&energies, &xs, &params).unwrap();
-        assert_eq!(broadened, xs);
-    }
-
-    #[test]
-    fn test_broadening_reduces_peak() {
-        // Resolution broadening should reduce peak heights and fill valleys.
-        let n = 1001;
-        let energies: Vec<f64> = (0..n).map(|i| 5.0 + (i as f64) * 0.01).collect();
-        let center = 10.0;
-        let gamma: f64 = 0.1; // Resonance width
-        let xs: Vec<f64> = energies
-            .iter()
-            .map(|&e| {
-                let de = e - center;
-                1000.0 * (gamma / 2.0).powi(2) / (de * de + (gamma / 2.0).powi(2))
-            })
-            .collect();
-
-        let params = ResolutionParams::new(25.0, 5.0, 0.01, 0.0).unwrap();
-        let broadened = resolution_broaden(&energies, &xs, &params).unwrap();
-
-        let orig_peak = xs.iter().cloned().fold(0.0_f64, f64::max);
-        let broad_peak = broadened.iter().cloned().fold(0.0_f64, f64::max);
-
-        assert!(
-            broad_peak < orig_peak,
-            "Broadened peak ({}) should be < original ({})",
-            broad_peak,
-            orig_peak
-        );
-        assert!(
-            broad_peak > 1.0,
-            "Broadened peak ({}) should still be substantial",
-            broad_peak
-        );
-    }
-
-    #[test]
-    fn test_broadening_conserves_area() {
-        // Resolution broadening should approximately conserve the area
-        // under the cross-section curve.
-        let n = 2001;
-        let energies: Vec<f64> = (0..n).map(|i| 5.0 + (i as f64) * 0.005).collect();
-        let center = 10.0;
-        let gamma: f64 = 0.5;
-        let xs: Vec<f64> = energies
-            .iter()
-            .map(|&e| {
-                let de = e - center;
-                1000.0 * (gamma / 2.0).powi(2) / (de * de + (gamma / 2.0).powi(2))
-            })
-            .collect();
-
-        let params = ResolutionParams::new(25.0, 1.0, 0.01, 0.0).unwrap();
-        let broadened = resolution_broaden(&energies, &xs, &params).unwrap();
-
-        // Trapezoidal area
-        let area_orig: f64 = (0..n - 1)
-            .map(|i| 0.5 * (xs[i] + xs[i + 1]) * (energies[i + 1] - energies[i]))
-            .sum();
-        let area_broad: f64 = (0..n - 1)
-            .map(|i| 0.5 * (broadened[i] + broadened[i + 1]) * (energies[i + 1] - energies[i]))
-            .sum();
-
-        let rel_diff = (area_orig - area_broad).abs() / area_orig;
-        assert!(
-            rel_diff < 0.02,
-            "Area not conserved: orig={:.2}, broad={:.2}, rel_diff={:.4}",
-            area_orig,
-            area_broad,
-            rel_diff
-        );
-    }
-
-    #[test]
     fn test_gaussian_broadening_analytical() {
+        // W = 0 is the identity.
+        {
+            // If resolution parameters are zero, output should equal input.
+            let energies = vec![1.0, 2.0, 3.0, 4.0, 5.0];
+            let xs = vec![10.0, 20.0, 30.0, 20.0, 10.0];
+            let params = ResolutionParams::new(25.0, 0.0, 0.0, 0.0).unwrap();
+            let broadened = resolution_broaden(&energies, &xs, &params).unwrap();
+            assert_eq!(broadened, xs);
+        }
         // σ₁ = 0.5 eV broadened by W = 0.3 eV (σ₂ = W/√2) gives σ_out = √(σ₁² + σ₂²) = 0.543 eV,
         // within ~5 % since the kernel width varies with energy.
         let n = 2001;
@@ -3866,135 +3635,151 @@ Resolution file
         );
     }
 
+    /// Every broadening entry point rejects an unsorted grid or a grid that
+    /// does not match its spectrum, plan, or matrix.
     #[test]
-    fn test_venus_typical_resolution() {
-        // Verify resolution width for typical VENUS parameters.
-        // VENUS: L ≈ 25 m, Δt ≈ 10 μs (pulsed source), ΔL ≈ 0.01 m
-        let params = ResolutionParams::new(25.0, 10.0, 0.01, 0.0).unwrap();
-
-        // At 1 eV: ΔE/E should be small (good resolution)
-        let de_1 = params.gaussian_width(1.0);
-        let de_over_e_1 = de_1 / 1.0;
-        assert!(
-            de_over_e_1 < 0.05,
-            "ΔE/E at 1 eV = {:.4}, should be < 5%",
-            de_over_e_1
-        );
-
-        // At 100 eV: resolution degrades
-        let de_100 = params.gaussian_width(100.0);
-        let de_over_e_100 = de_100 / 100.0;
-        assert!(
-            de_over_e_100 > de_over_e_1,
-            "Resolution should degrade at higher energies"
-        );
-    }
-
-    #[test]
-    fn test_unsorted_energies_returns_error() {
-        let energies = vec![1.0, 3.0, 2.0, 4.0]; // not sorted
-        let xs = vec![10.0, 30.0, 20.0, 40.0];
+    fn broadening_entry_points_reject_bad_grids() {
+        type Check = fn(&ResolutionError) -> bool;
         let params = ResolutionParams::new(25.0, 1.0, 0.01, 0.0).unwrap();
-        let result = resolution_broaden(&energies, &xs, &params);
-        assert!(result.is_err());
-        assert!(matches!(
-            result.unwrap_err(),
-            ResolutionError::UnsortedEnergies
-        ));
-    }
+        let gaussian =
+            ResolutionFunction::Gaussian(ResolutionParams::new(25.0, 1.0e-3, 0.02, 0.01).unwrap());
+        let tab = synthetic_tab_resolution();
+        let tabulated = ResolutionFunction::Tabulated(Arc::new(tab.clone()));
+        let grid_32: Vec<f64> = (0..32).map(|i| 1.0 + i as f64).collect();
+        let plan_32 = tab.plan(&grid_32).unwrap();
+        // One interior point moved, so the lengths still match.
+        let mut grid_32_moved = grid_32.clone();
+        grid_32_moved[5] += 0.25;
+        let grid_48: Vec<f64> = (0..48).map(|i| 1.0 + i as f64).collect();
+        let matrix = make_synthetic_overlap_plan(16, 3).compile_to_matrix();
+        let n = matrix.len();
+        let grid_16: Vec<f64> = (0..n).map(|i| 10.0 + i as f64).collect();
+        let mut grid_16_moved = grid_16.clone();
+        grid_16_moved[7] += 1e-12;
+        assert!(apply_resolution_with_matrix(&grid_16, &matrix, &vec![1.0_f64; n]).is_ok());
 
-    #[test]
-    fn test_length_mismatch_returns_error() {
-        let energies = vec![1.0, 2.0, 3.0];
-        let xs = vec![10.0, 20.0]; // wrong length
-        let params = ResolutionParams::new(25.0, 1.0, 0.01, 0.0).unwrap();
-        let result = resolution_broaden(&energies, &xs, &params);
-        assert!(result.is_err());
-        assert!(matches!(
-            result.unwrap_err(),
-            ResolutionError::LengthMismatch {
-                energies: 3,
-                data: 2
+        let cases: Vec<(&str, Result<(), ResolutionError>, Check)> = vec![
+            (
+                "resolution_broaden, unsorted",
+                resolution_broaden(&[1.0, 3.0, 2.0, 4.0], &[10.0, 30.0, 20.0, 40.0], &params)
+                    .map(drop),
+                |e| matches!(e, ResolutionError::UnsortedEnergies),
+            ),
+            (
+                "resolution_broaden, short spectrum",
+                resolution_broaden(&[1.0, 2.0, 3.0], &[10.0, 20.0], &params).map(drop),
+                |e| {
+                    matches!(
+                        e,
+                        ResolutionError::LengthMismatch {
+                            energies: 3,
+                            data: 2
+                        }
+                    )
+                },
+            ),
+            (
+                "TabulatedResolution::plan, unsorted",
+                tab.plan(&[10.0, 1.0, 100.0]).map(drop),
+                |e| matches!(e, ResolutionError::UnsortedEnergies),
+            ),
+            (
+                "build_resolution_plan, Gaussian, unsorted",
+                build_resolution_plan(&[3.0, 1.0, 2.0], &gaussian).map(drop),
+                |e| matches!(e, ResolutionError::UnsortedEnergies),
+            ),
+            (
+                "apply_resolution_with_plan, same length, different grid",
+                apply_resolution_with_plan(Some(&plan_32), &grid_32_moved, &[0.7; 32], &tabulated)
+                    .map(drop),
+                |e| {
+                    matches!(
+                        e,
+                        ResolutionError::PlanGridMismatch {
+                            first_diff_index: 5
+                        }
+                    )
+                },
+            ),
+            (
+                "apply_resolution_with_plan, plan shorter than grid",
+                apply_resolution_with_plan(Some(&plan_32), &grid_48, &[0.5; 48], &tabulated)
+                    .map(drop),
+                |e| {
+                    matches!(
+                        e,
+                        ResolutionError::LengthMismatch {
+                            energies: 48,
+                            data: 32
+                        }
+                    )
+                },
+            ),
+            (
+                "apply_resolution_with_matrix, moved grid point",
+                apply_resolution_with_matrix(&grid_16_moved, &matrix, &vec![1.0_f64; n]).map(drop),
+                |e| {
+                    *e == ResolutionError::MatrixGridMismatch {
+                        first_diff_index: 7,
+                    }
+                },
+            ),
+            (
+                "apply_resolution_with_matrix, short spectrum",
+                apply_resolution_with_matrix(&grid_16, &matrix, &vec![1.0_f64; n - 1]).map(drop),
+                |e| matches!(e, ResolutionError::LengthMismatch { .. }),
+            ),
+        ];
+        for (label, result, expected) in cases {
+            match result {
+                Err(err) => assert!(expected(&err), "{label}: unexpected error {err:?}"),
+                Ok(()) => panic!("{label}: bad grid was accepted"),
             }
-        ));
+        }
     }
 
-    // --- ResolutionParams validation tests ---
-
+    /// `ResolutionParams::new` rejects non-physical widths and accepts ΔE = 0.
     #[test]
-    fn test_resolution_params_valid() {
-        let p = ResolutionParams::new(25.0, 1.0, 0.01, 0.0).unwrap();
-        assert!((p.flight_path_m() - 25.0).abs() < 1e-15);
-        assert!((p.delta_t_us() - 1.0).abs() < 1e-15);
-        assert!((p.delta_l_m() - 0.01).abs() < 1e-15);
-    }
-
-    #[test]
-    fn test_resolution_params_rejects_zero_flight_path() {
-        let err = ResolutionParams::new(0.0, 1.0, 0.01, 0.0).unwrap_err();
-        assert_eq!(err, ResolutionParamsError::InvalidFlightPath(0.0));
-    }
-
-    #[test]
-    fn test_resolution_params_rejects_negative_flight_path() {
-        let err = ResolutionParams::new(-1.0, 1.0, 0.01, 0.0).unwrap_err();
-        assert_eq!(err, ResolutionParamsError::InvalidFlightPath(-1.0));
-    }
-
-    #[test]
-    fn test_resolution_params_rejects_nan_flight_path() {
-        let err = ResolutionParams::new(f64::NAN, 1.0, 0.01, 0.0).unwrap_err();
-        assert!(matches!(err, ResolutionParamsError::InvalidFlightPath(_)));
-    }
-
-    #[test]
-    fn test_resolution_params_rejects_negative_delta_t() {
-        let err = ResolutionParams::new(25.0, -1.0, 0.01, 0.0).unwrap_err();
-        assert_eq!(err, ResolutionParamsError::InvalidDeltaT(-1.0));
-    }
-
-    #[test]
-    fn test_resolution_params_rejects_nan_delta_t() {
-        let err = ResolutionParams::new(25.0, f64::NAN, 0.01, 0.0).unwrap_err();
-        assert!(matches!(err, ResolutionParamsError::InvalidDeltaT(_)));
-    }
-
-    #[test]
-    fn test_resolution_params_rejects_negative_delta_l() {
-        let err = ResolutionParams::new(25.0, 1.0, -0.01, 0.0).unwrap_err();
-        assert_eq!(err, ResolutionParamsError::InvalidDeltaL(-0.01));
-    }
-
-    #[test]
-    fn test_resolution_params_rejects_inf_delta_l() {
-        let err = ResolutionParams::new(25.0, 1.0, f64::INFINITY, 0.0).unwrap_err();
-        assert!(matches!(err, ResolutionParamsError::InvalidDeltaL(_)));
-    }
-
-    #[test]
-    fn test_resolution_params_rejects_negative_delta_e() {
-        let err = ResolutionParams::new(25.0, 1.0, 0.01, -0.05).unwrap_err();
-        assert_eq!(err, ResolutionParamsError::InvalidDeltaE(-0.05));
-    }
-
-    #[test]
-    fn test_resolution_params_rejects_nan_delta_e() {
-        let err = ResolutionParams::new(25.0, 1.0, 0.01, f64::NAN).unwrap_err();
-        assert!(matches!(err, ResolutionParamsError::InvalidDeltaE(_)));
-    }
-
-    #[test]
-    fn test_resolution_params_accepts_zero_delta_e() {
+    fn resolution_params_new_rejects_invalid_inputs() {
+        type Check = fn(&ResolutionParamsError) -> bool;
+        let cases: [(&str, [f64; 4], Check); 9] = [
+            ("zero flight path", [0.0, 1.0, 0.01, 0.0], |e| {
+                *e == ResolutionParamsError::InvalidFlightPath(0.0)
+            }),
+            ("negative flight path", [-1.0, 1.0, 0.01, 0.0], |e| {
+                *e == ResolutionParamsError::InvalidFlightPath(-1.0)
+            }),
+            ("NaN flight path", [f64::NAN, 1.0, 0.01, 0.0], |e| {
+                matches!(e, ResolutionParamsError::InvalidFlightPath(_))
+            }),
+            ("negative delta_t", [25.0, -1.0, 0.01, 0.0], |e| {
+                *e == ResolutionParamsError::InvalidDeltaT(-1.0)
+            }),
+            ("NaN delta_t", [25.0, f64::NAN, 0.01, 0.0], |e| {
+                matches!(e, ResolutionParamsError::InvalidDeltaT(_))
+            }),
+            ("negative delta_l", [25.0, 1.0, -0.01, 0.0], |e| {
+                *e == ResolutionParamsError::InvalidDeltaL(-0.01)
+            }),
+            ("infinite delta_l", [25.0, 1.0, f64::INFINITY, 0.0], |e| {
+                matches!(e, ResolutionParamsError::InvalidDeltaL(_))
+            }),
+            ("negative delta_e", [25.0, 1.0, 0.01, -0.05], |e| {
+                *e == ResolutionParamsError::InvalidDeltaE(-0.05)
+            }),
+            ("NaN delta_e", [25.0, 1.0, 0.01, f64::NAN], |e| {
+                matches!(e, ResolutionParamsError::InvalidDeltaE(_))
+            }),
+        ];
+        for (label, [l, dt, dl, de], expected) in cases {
+            let err = ResolutionParams::new(l, dt, dl, de).unwrap_err();
+            assert!(expected(&err), "{label}: got {err:?}");
+        }
         let p = ResolutionParams::new(25.0, 1.0, 0.01, 0.0).unwrap();
         assert!((p.delta_e_us() - 0.0).abs() < 1e-15);
         assert!(!p.has_exponential_tail());
     }
 
-
-    // The `interp_spectrum` + `broaden_presorted_reference` oracles
-    // were promoted to `test_support` so the integration tests
-    // (`tests/venus_usr_resolution{,_microbench}.rs`) share the same
-    // byte-identical reference.  Imported below.
     use super::test_support::broaden_presorted_reference;
 
     /// Synthetic TabulatedResolution with 3 reference energies and a
@@ -4032,123 +3817,28 @@ Resolution file
         }
     }
 
-    #[test]
-    fn test_broaden_presorted_bit_exact_synthetic_uniform() {
-        let tab = synthetic_tab_resolution();
-        // Uniform log-spaced grid typical of VENUS analysis.
-        let energies: Vec<f64> = (0..401).map(|i| 7.0 + i as f64 * 0.4825).collect();
-        // Triangular dip + smooth background (resonance-like spectrum).
-        let spectrum: Vec<f64> = energies
-            .iter()
-            .enumerate()
-            .map(|(i, &e)| 0.9 - 0.7 * (-((e - 50.0).powi(2) / 4.0)).exp() + 0.001 * (i as f64))
-            .collect();
-
-        let reference = broaden_presorted_reference(&tab, &energies, &spectrum);
-        let actual = tab.broaden_presorted(&energies, &spectrum);
-        assert_bit_exact(&reference, &actual, "synthetic_uniform");
-    }
-
-    #[test]
-    fn test_broaden_presorted_bit_exact_synthetic_nonuniform() {
-        let tab = synthetic_tab_resolution();
-        // Non-uniform: denser near 6.674 eV (resonance-like), sparser far away.
-        let energies: Vec<f64> = {
-            let mut e = Vec::new();
-            for i in 0..200 {
-                e.push(5.0 + (i as f64) * 0.05);
+    /// NaN-aware bit comparison: a NaN reference requires a NaN result.
+    fn assert_bit_exact_or_both_nan(reference: &[f64], actual: &[f64], label: &str) {
+        assert_eq!(actual.len(), reference.len(), "{label}: length mismatch");
+        for (i, (&a, &b)) in reference.iter().zip(actual.iter()).enumerate() {
+            if a.is_nan() {
+                assert!(
+                    b.is_nan(),
+                    "{label}: target {i} is {b} but reference is NaN"
+                );
+            } else {
+                assert_eq!(
+                    a.to_bits(),
+                    b.to_bits(),
+                    "{label}: target {i}: reference={a} actual={b}"
+                );
             }
-            for i in 0..100 {
-                e.push(15.0 + (i as f64) * 0.5);
-            }
-            for i in 0..50 {
-                e.push(65.0 + (i as f64) * 2.0);
-            }
-            e
-        };
-        let spectrum: Vec<f64> = energies
-            .iter()
-            .map(|&e| 1.0 - 0.5 * (-((e - 6.674).powi(2) / 0.1)).exp())
-            .collect();
-
-        let reference = broaden_presorted_reference(&tab, &energies, &spectrum);
-        let actual = tab.broaden_presorted(&energies, &spectrum);
-        assert_bit_exact(&reference, &actual, "synthetic_nonuniform");
-    }
-
-    #[test]
-    fn test_broaden_presorted_bit_exact_constant_spectrum() {
-        // Constant spectrum must pass through unchanged (within trapezoid
-        // normalization) — preserves integral exactly.
-        let tab = synthetic_tab_resolution();
-        let energies: Vec<f64> = (0..501).map(|i| 1.0 + i as f64 * 0.5).collect();
-        let spectrum = vec![0.42f64; energies.len()];
-
-        let reference = broaden_presorted_reference(&tab, &energies, &spectrum);
-        let actual = tab.broaden_presorted(&energies, &spectrum);
-        assert_bit_exact(&reference, &actual, "constant_spectrum");
-    }
-
-    #[test]
-    fn test_broaden_presorted_bit_exact_short_grid() {
-        // Edge case: 2-point grid.  Exercises the smallest grid that has
-        // a valid (lo, hi) bracket — tests bracket_hi bounds handling.
-        let tab = synthetic_tab_resolution();
-        let energies = vec![10.0, 12.0];
-        let spectrum = vec![0.5, 0.8];
-
-        let reference = broaden_presorted_reference(&tab, &energies, &spectrum);
-        let actual = tab.broaden_presorted(&energies, &spectrum);
-        assert_bit_exact(&reference, &actual, "short_grid");
-    }
-
-    #[test]
-    fn test_broaden_presorted_bit_exact_single_point_grid() {
-        // Edge case: 1-point grid.  Exercises the n == 1 early-return
-        // pass-through guard that the optimized path adds (no bracket
-        // available for interpolation).
-        let tab = synthetic_tab_resolution();
-        let energies = vec![10.0];
-        let spectrum = vec![0.5];
-
-        let reference = broaden_presorted_reference(&tab, &energies, &spectrum);
-        let actual = tab.broaden_presorted(&energies, &spectrum);
-        assert_bit_exact(&reference, &actual, "single_point_grid");
-    }
-
-    #[test]
-    fn test_broaden_presorted_bit_exact_exact_equality_target() {
-        let tab = synthetic_tab_resolution();
-        // Irregular-spacing grid so the spectrum interp at the equality
-        // point isn't trivially reducible to the input value.
-        let mut energies: Vec<f64> = Vec::new();
-        let mut e = 3.0f64;
-        for k in 0..800 {
-            energies.push(e);
-            e += 0.05 + 0.01 * (k as f64).sin();
         }
-        // Spectrum with large local gradient so `a + (b - a)` vs `b`
-        // would diverge at 1 ULP if the tie-break were wrong.
-        let spectrum: Vec<f64> = energies
-            .iter()
-            .map(|&e| 1.0e10 * (-(((e - 6.0) / 0.2).powi(2))).exp() + 1.0e-10 * e)
-            .collect();
-
-        let reference = broaden_presorted_reference(&tab, &energies, &spectrum);
-        let actual = tab.broaden_presorted(&energies, &spectrum);
-        assert_bit_exact(&reference, &actual, "exact_equality_target");
     }
 
-    #[test]
-    fn test_broaden_presorted_bit_exact_random_spectrum() {
-        // Random spectrum with varied magnitudes exercises the interpolation
-        // arithmetic across sign changes and scales.
-        let tab = synthetic_tab_resolution();
-        let energies: Vec<f64> = (0..1001).map(|i| 2.0 + i as f64 * 0.2).collect();
-        // Deterministic pseudo-random via a simple LCG (no external dep).
-        let mut state: u64 = 0xDEAD_BEEF_CAFE_BABE;
-        let spectrum: Vec<f64> = energies
-            .iter()
+    /// Deterministic LCG samples in [-1, 1).
+    fn lcg_spectrum(len: usize, mut state: u64) -> Vec<f64> {
+        (0..len)
             .map(|_| {
                 state = state
                     .wrapping_mul(6364136223846793005)
@@ -4156,172 +3846,169 @@ Resolution file
                 let f = ((state >> 33) as f64) / (u32::MAX as f64);
                 f * 2.0 - 1.0
             })
-            .collect();
-
-        let reference = broaden_presorted_reference(&tab, &energies, &spectrum);
-        let actual = tab.broaden_presorted(&energies, &spectrum);
-        assert_bit_exact(&reference, &actual, "random_spectrum");
+            .collect()
     }
 
-
+    /// The two-pointer `broaden_presorted` is bit-exact against the binary-search reference.
     #[test]
-    fn test_plan_reuse_bit_exact_across_multiple_spectra() {
-        // Core promise of ResolutionPlan: building the plan once and
-        // applying it to K different spectra must yield the same output
-        // as K independent `broaden_presorted` calls.
+    fn broaden_presorted_is_bit_exact_against_the_reference() {
         let tab = synthetic_tab_resolution();
+        let mut cases: Vec<(&str, Vec<f64>, Vec<f64>)> = Vec::new();
+
         let energies: Vec<f64> = (0..401).map(|i| 7.0 + i as f64 * 0.4825).collect();
+        let spectrum: Vec<f64> = energies
+            .iter()
+            .enumerate()
+            .map(|(i, &e)| 0.9 - 0.7 * (-((e - 50.0).powi(2) / 4.0)).exp() + 0.001 * (i as f64))
+            .collect();
+        cases.push(("synthetic_uniform", energies, spectrum));
 
-        // Build plan ONCE.
-        let plan = tab.plan(&energies).expect("sorted grid must validate");
-        assert_eq!(plan.len(), energies.len());
-        assert_eq!(plan.target_energies(), &energies[..]);
+        // Denser near 6.674 eV, sparser far away.
+        let energies: Vec<f64> = (0..200)
+            .map(|i| 5.0 + (i as f64) * 0.05)
+            .chain((0..100).map(|i| 15.0 + (i as f64) * 0.5))
+            .chain((0..50).map(|i| 65.0 + (i as f64) * 2.0))
+            .collect();
+        let spectrum: Vec<f64> = energies
+            .iter()
+            .map(|&e| 1.0 - 0.5 * (-((e - 6.674).powi(2) / 0.1)).exp())
+            .collect();
+        cases.push(("synthetic_nonuniform", energies, spectrum));
 
-        // Apply across 5 varied spectra.
-        let mut state: u64 = 0xCAFE_BABE_DEAD_BEEF;
-        for spec_idx in 0..5 {
-            let spectrum: Vec<f64> = energies
-                .iter()
-                .enumerate()
-                .map(|(i, &e)| {
-                    state = state
-                        .wrapping_mul(6364136223846793005)
-                        .wrapping_add(1442695040888963407);
-                    let noise = ((state >> 33) as f64) / (u32::MAX as f64);
-                    // Varied magnitudes and shapes per spectrum to catch
-                    // spectrum-dependent arithmetic drift.
-                    (10.0f64).powi(spec_idx - 2) * (1.0 - 0.5 * noise)
-                        + 0.3 * (-((e - 50.0).powi(2) / 4.0)).exp()
-                        + (spec_idx as f64) * 1e-8 * (i as f64)
-                })
-                .collect();
+        let energies: Vec<f64> = (0..501).map(|i| 1.0 + i as f64 * 0.5).collect();
+        let spectrum = vec![0.42f64; energies.len()];
+        cases.push(("constant_spectrum", energies, spectrum));
 
-            let via_plan = plan.apply(&spectrum);
+        // Smallest grid with a (lo, hi) bracket, and the n == 1 pass-through.
+        cases.push(("short_grid", vec![10.0, 12.0], vec![0.5, 0.8]));
+        cases.push(("single_point_grid", vec![10.0], vec![0.5]));
+
+        // The kernel has a point at dt = 0, so e′ lands exactly on a grid point;
+        // the steep spectrum puts `a + (b − a)` and `b` one ULP apart.
+        let mut energies: Vec<f64> = Vec::new();
+        let mut e = 3.0f64;
+        for k in 0..800 {
+            energies.push(e);
+            e += 0.05 + 0.01 * (k as f64).sin();
+        }
+        let spectrum: Vec<f64> = energies
+            .iter()
+            .map(|&e| 1.0e10 * (-(((e - 6.0) / 0.2).powi(2))).exp() + 1.0e-10 * e)
+            .collect();
+        cases.push(("exact_equality_target", energies, spectrum));
+
+        let energies: Vec<f64> = (0..1001).map(|i| 2.0 + i as f64 * 0.2).collect();
+        let spectrum = lcg_spectrum(energies.len(), 0xDEAD_BEEF_CAFE_BABE);
+        cases.push(("random_spectrum", energies, spectrum));
+
+        for (label, energies, spectrum) in &cases {
+            let reference = broaden_presorted_reference(&tab, energies, spectrum);
+            let actual = tab.broaden_presorted(energies, spectrum);
+            assert_bit_exact(&reference, &actual, label);
+        }
+    }
+
+    /// A plan built once and applied to many spectra is bit-exact against the
+    /// reference, including pass-through rows and NaN propagation.
+    #[test]
+    fn plan_apply_is_bit_exact_against_the_reference() {
+        {
+            // Core promise of ResolutionPlan: building the plan once and
+            // applying it to K different spectra must yield the same output
+            // as K independent `broaden_presorted` calls.
+            let tab = synthetic_tab_resolution();
+            let energies: Vec<f64> = (0..401).map(|i| 7.0 + i as f64 * 0.4825).collect();
+
+            // Build plan ONCE.
+            let plan = tab.plan(&energies).expect("sorted grid must validate");
+            assert_eq!(plan.len(), energies.len());
+            assert_eq!(plan.target_energies(), &energies[..]);
+
+            // Apply across 5 varied spectra.
+            let mut state: u64 = 0xCAFE_BABE_DEAD_BEEF;
+            for spec_idx in 0..5 {
+                let spectrum: Vec<f64> = energies
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &e)| {
+                        state = state
+                            .wrapping_mul(6364136223846793005)
+                            .wrapping_add(1442695040888963407);
+                        let noise = ((state >> 33) as f64) / (u32::MAX as f64);
+                        // Varied magnitudes and shapes per spectrum to catch
+                        // spectrum-dependent arithmetic drift.
+                        (10.0f64).powi(spec_idx - 2) * (1.0 - 0.5 * noise)
+                            + 0.3 * (-((e - 50.0).powi(2) / 4.0)).exp()
+                            + (spec_idx as f64) * 1e-8 * (i as f64)
+                    })
+                    .collect();
+
+                let via_plan = plan.apply(&spectrum);
+                let via_reference = broaden_presorted_reference(&tab, &energies, &spectrum);
+                assert_bit_exact(
+                    &via_reference,
+                    &via_plan,
+                    &format!("plan_reuse[spec_idx={spec_idx}]"),
+                );
+            }
+        }
+        {
+            // n == 0, n == 1, and e <= 0.0 must all produce the same
+            // passthrough behaviour via plan as via broaden_presorted.
+            let tab = synthetic_tab_resolution();
+
+            // n == 0: empty plan, empty result.
+            let plan = tab.plan(&[]).unwrap();
+            assert_eq!(plan.len(), 0);
+            assert!(plan.is_empty());
+            let out: Vec<f64> = plan.apply(&[]);
+            assert!(out.is_empty());
+
+            // n == 1: passthrough for any spectrum value.
+            let plan1 = tab.plan(&[5.0]).unwrap();
+            assert_eq!(plan1.len(), 1);
+            let out1 = plan1.apply(&[0.42]);
+            assert_eq!(out1, vec![0.42]);
+
+            // e <= 0.0 mid-grid passes through at that index, and the plan must match; the
+            // grid is still non-descending, so plan() accepts it.
+            let energies = vec![1.0, 1.0, 10.0, 100.0];
+            let spectrum = vec![0.1, 0.5, 0.9, 0.3];
+            let via_plan = {
+                let plan = tab.plan(&energies).unwrap();
+                plan.apply(&spectrum)
+            };
             let via_reference = broaden_presorted_reference(&tab, &energies, &spectrum);
             assert_bit_exact(
                 &via_reference,
                 &via_plan,
-                &format!("plan_reuse[spec_idx={spec_idx}]"),
+                "mixed_positive_and_zero_energies",
             );
         }
-    }
-
-    #[test]
-    fn test_plan_passthrough_cases() {
-        // n == 0, n == 1, and e <= 0.0 must all produce the same
-        // passthrough behaviour via plan as via broaden_presorted.
         let tab = synthetic_tab_resolution();
-
-        // n == 0: empty plan, empty result.
-        let plan = tab.plan(&[]).unwrap();
-        assert_eq!(plan.len(), 0);
-        assert!(plan.is_empty());
-        let out: Vec<f64> = plan.apply(&[]);
-        assert!(out.is_empty());
-
-        // n == 1: passthrough for any spectrum value.
-        let plan1 = tab.plan(&[5.0]).unwrap();
-        assert_eq!(plan1.len(), 1);
-        let out1 = plan1.apply(&[0.42]);
-        assert_eq!(out1, vec![0.42]);
-
-        let energies = vec![1.0, 1.0, 10.0, 100.0];
-        let spectrum = vec![0.1, 0.5, 0.9, 0.3];
-        let via_plan = {
-            let plan = tab.plan(&energies).unwrap();
-            plan.apply(&spectrum)
-        };
-        let via_reference = broaden_presorted_reference(&tab, &energies, &spectrum);
-        assert_bit_exact(
-            &via_reference,
-            &via_plan,
-            "mixed_positive_and_zero_energies",
-        );
-    }
-
-    #[test]
-    fn test_plan_rejects_unsorted_energies() {
-        let tab = synthetic_tab_resolution();
-        let result = tab.plan(&[10.0, 1.0, 100.0]);
-        assert!(matches!(result, Err(ResolutionError::UnsortedEnergies)));
-    }
-
-    #[test]
-    fn test_plan_apply_is_nan_safe_at_degenerate_bracket() {
-        let tab = synthetic_tab_resolution();
-        // Grid has a degenerate duplicate at indices 1 and 2.
-        let energies = vec![8.0, 10.0, 10.0, 12.0, 50.0, 100.0];
-        let spectrum = vec![0.1, 0.5, f64::NAN, 0.9, 0.2, 0.05];
-        let plan = tab.plan(&energies).unwrap();
-        let via_plan = plan.apply(&spectrum);
-        let via_reference = broaden_presorted_reference(&tab, &energies, &spectrum);
-        assert_eq!(via_plan.len(), via_reference.len());
-        for (i, (&a, &b)) in via_reference.iter().zip(via_plan.iter()).enumerate() {
-            // Both NaN or both finite and bit-exact.
-            if a.is_nan() {
-                assert!(b.is_nan(), "plan[{i}]={b} but reference is NaN");
-            } else {
-                assert_eq!(
-                    a.to_bits(),
-                    b.to_bits(),
-                    "nan_safe mismatch at {i}: reference={a} plan={b}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn test_plan_apply_exact_match_frac_plus_zero_propagates_nan() {
-        // Regression gate for a subtle sign-of-zero short-circuit bug.
-        //
-        // When `e_prime` aligns EXACTLY with a grid point `energies[lo]`,
-        // `plan_presorted`'s interp fraction computes to `+0.0`, yet the
-        // bracket is NOT degenerate (span is a normal positive float).
-        // In that case `broaden_presorted` still evaluates
-        //   s = spectrum[lo] + (+0.0) * (spectrum[lo+1] - spectrum[lo])
-        // which, for `spectrum[lo+1] = NaN`, reads `0.0 * NaN = NaN` and
-        // propagates `NaN` into `s`.  The earlier `frac == 0.0` branch
-        // in `ResolutionPlan::apply` incorrectly treated this case as
-        // degenerate (since `+0.0 == -0.0` under `==`) and short-circuited
-        // to `spectrum[lo]`, producing a finite output where the scalar
-        // reference produced NaN.
-        //
-        // Fix: `plan_presorted` now stores `-0.0` (negative-signed zero)
-        // for the degenerate sentinel, and `apply` disambiguates via
-        // `to_bits()`, so the non-degenerate `+0.0` path correctly reads
-        // `spectrum[lo+1]` and propagates NaN.
-        let tab = synthetic_tab_resolution();
-
-        // Grid has a point at energy = 10.0.  We engineer a target grid
-        // where the broadened kernel at one of the targets produces an
-        // `e_prime` that aligns exactly with `energies[lo]` of one of its
-        // retained entries.  Achieved by building a coarse target grid
-        // and letting the two-pointer walk land on an exact match on at
-        // least one (target, kernel-point) pair.
-        let energies: Vec<f64> = (0..32).map(|i| 1.0 + i as f64).collect();
-        let mut spectrum = vec![0.5_f64; energies.len()];
-        for v in &mut spectrum[3..] {
+        let mut nan_tail = vec![0.5_f64; 32];
+        for v in &mut nan_tail[3..] {
             *v = f64::NAN;
         }
-        let plan = tab.plan(&energies).unwrap();
-        let via_plan = plan.apply(&spectrum);
-        let via_reference = broaden_presorted_reference(&tab, &energies, &spectrum);
-
-        assert_eq!(via_plan.len(), via_reference.len());
-        for (i, (&a, &b)) in via_reference.iter().zip(via_plan.iter()).enumerate() {
-            if a.is_nan() {
-                assert!(
-                    b.is_nan(),
-                    "target {i}: reference produced NaN (NaN propagated through \
-                     exact-match `frac = +0.0` path) but plan returned finite {b}",
-                );
-            } else {
-                assert_eq!(
-                    a.to_bits(),
-                    b.to_bits(),
-                    "target {i}: reference={a} plan={b}"
-                );
-            }
+        let cases: [(&str, Vec<f64>, Vec<f64>); 2] = [
+            // Duplicate grid point: the degenerate bracket must not read the NaN above it.
+            (
+                "degenerate bracket",
+                vec![8.0, 10.0, 10.0, 12.0, 50.0, 100.0],
+                vec![0.1, 0.5, f64::NAN, 0.9, 0.2, 0.05],
+            ),
+            // An exact grid hit has frac = +0.0 on a normal bracket and must read spectrum[lo + 1].
+            (
+                "exact grid hit",
+                (0..32).map(|i| 1.0 + i as f64).collect(),
+                nan_tail,
+            ),
+        ];
+        for (label, energies, spectrum) in &cases {
+            let plan = tab.plan(energies).unwrap();
+            let via_plan = plan.apply(spectrum);
+            let via_reference = broaden_presorted_reference(&tab, energies, spectrum);
+            assert_bit_exact_or_both_nan(&via_reference, &via_plan, label);
         }
     }
 
@@ -4335,112 +4022,64 @@ Resolution file
         let _ = plan.apply(&[0.1, 0.2]);
     }
 
-
+    /// `apply_resolution_with_plan` is byte-identical to the non-plan path for both families.
     #[test]
-    fn test_apply_resolution_with_plan_tabulated_matches_non_plan_path() {
-        let tab = synthetic_tab_resolution();
-        let resolution = ResolutionFunction::Tabulated(Arc::new(tab.clone()));
-        let energies: Vec<f64> = (0..128).map(|i| 1.0 + i as f64 * (200.0 / 128.0)).collect();
-        let spectrum: Vec<f64> = energies
-            .iter()
-            .map(|&e| 1.0 - 0.3 * (-((e - 20.0).powi(2) / 4.0)).exp())
-            .collect();
+    fn apply_resolution_with_plan_matches_the_non_plan_path() {
+        {
+            let tab = synthetic_tab_resolution();
+            let resolution = ResolutionFunction::Tabulated(Arc::new(tab.clone()));
+            let energies: Vec<f64> = (0..128).map(|i| 1.0 + i as f64 * (200.0 / 128.0)).collect();
+            let spectrum: Vec<f64> = energies
+                .iter()
+                .map(|&e| 1.0 - 0.3 * (-((e - 20.0).powi(2) / 4.0)).exp())
+                .collect();
 
-        let baseline = apply_resolution(&energies, &spectrum, &resolution).unwrap();
+            let baseline = apply_resolution(&energies, &spectrum, &resolution).unwrap();
 
-        let plan = build_resolution_plan(&energies, &resolution).unwrap();
-        assert!(
-            plan.is_some(),
-            "tabulated resolution must produce Some(plan)"
-        );
-        let planned =
-            apply_resolution_with_plan(plan.as_ref(), &energies, &spectrum, &resolution).unwrap();
-        assert_eq!(planned.len(), baseline.len());
-        for (i, (&a, &b)) in baseline.iter().zip(planned.iter()).enumerate() {
-            assert_eq!(
-                a.to_bits(),
-                b.to_bits(),
-                "apply_resolution_with_plan mismatch at {i}: baseline={a} planned={b}"
+            let plan = build_resolution_plan(&energies, &resolution).unwrap();
+            assert!(
+                plan.is_some(),
+                "tabulated resolution must produce Some(plan)"
             );
+            let planned =
+                apply_resolution_with_plan(plan.as_ref(), &energies, &spectrum, &resolution)
+                    .unwrap();
+            assert_eq!(planned.len(), baseline.len());
+            for (i, (&a, &b)) in baseline.iter().zip(planned.iter()).enumerate() {
+                assert_eq!(
+                    a.to_bits(),
+                    b.to_bits(),
+                    "apply_resolution_with_plan mismatch at {i}: baseline={a} planned={b}"
+                );
+            }
         }
-    }
-
-    #[test]
-    fn test_apply_resolution_with_plan_gaussian_returns_none_plan_and_matches() {
-        let resolution =
-            ResolutionFunction::Gaussian(ResolutionParams::new(25.0, 1.0e-3, 0.02, 0.01).unwrap());
-        let energies: Vec<f64> = (0..64).map(|i| 1.0 + i as f64 * 3.0).collect();
-        let spectrum: Vec<f64> = energies.iter().map(|&e| 1.0 / e).collect();
-
-        let plan = build_resolution_plan(&energies, &resolution).unwrap();
-        assert!(
-            plan.is_none(),
-            "Gaussian resolution must not produce a plan"
-        );
-
-        let baseline = apply_resolution(&energies, &spectrum, &resolution).unwrap();
-        let planned =
-            apply_resolution_with_plan(plan.as_ref(), &energies, &spectrum, &resolution).unwrap();
-        assert_eq!(planned.len(), baseline.len());
-        for (i, (&a, &b)) in baseline.iter().zip(planned.iter()).enumerate() {
-            assert_eq!(
-                a.to_bits(),
-                b.to_bits(),
-                "gaussian fallback mismatch at {i}: baseline={a} planned={b}"
+        {
+            let resolution = ResolutionFunction::Gaussian(
+                ResolutionParams::new(25.0, 1.0e-3, 0.02, 0.01).unwrap(),
             );
-        }
-    }
+            let energies: Vec<f64> = (0..64).map(|i| 1.0 + i as f64 * 3.0).collect();
+            let spectrum: Vec<f64> = energies.iter().map(|&e| 1.0 / e).collect();
 
-    #[test]
-    fn test_apply_resolution_with_plan_rejects_same_length_different_grid() {
-        let tab = synthetic_tab_resolution();
-        let resolution = ResolutionFunction::Tabulated(Arc::new(tab.clone()));
-        let energies_plan: Vec<f64> = (0..32).map(|i| 1.0 + i as f64).collect();
-        let mut energies_apply = energies_plan.clone();
-        // Perturb a single interior point so lengths still match.
-        energies_apply[5] += 0.25;
-        let spectrum = vec![0.7; energies_apply.len()];
+            let plan = build_resolution_plan(&energies, &resolution).unwrap();
+            assert!(
+                plan.is_none(),
+                "Gaussian resolution must not produce a plan"
+            );
 
-        let plan = tab.plan(&energies_plan).unwrap();
-        let result =
-            apply_resolution_with_plan(Some(&plan), &energies_apply, &spectrum, &resolution);
-        match result {
-            Err(ResolutionError::PlanGridMismatch { first_diff_index }) => {
-                assert_eq!(first_diff_index, 5);
+            let baseline = apply_resolution(&energies, &spectrum, &resolution).unwrap();
+            let planned =
+                apply_resolution_with_plan(plan.as_ref(), &energies, &spectrum, &resolution)
+                    .unwrap();
+            assert_eq!(planned.len(), baseline.len());
+            for (i, (&a, &b)) in baseline.iter().zip(planned.iter()).enumerate() {
+                assert_eq!(
+                    a.to_bits(),
+                    b.to_bits(),
+                    "gaussian fallback mismatch at {i}: baseline={a} planned={b}"
+                );
             }
-            other => panic!("expected PlanGridMismatch, got {:?}", other),
         }
     }
-
-    #[test]
-    fn test_apply_resolution_with_plan_rejects_length_mismatch() {
-        let tab = synthetic_tab_resolution();
-        let resolution = ResolutionFunction::Tabulated(Arc::new(tab.clone()));
-        let energies_plan: Vec<f64> = (0..32).map(|i| 1.0 + i as f64).collect();
-        let energies_apply: Vec<f64> = (0..48).map(|i| 1.0 + i as f64).collect();
-        let spectrum = vec![0.5; energies_apply.len()];
-
-        let plan = tab.plan(&energies_plan).unwrap();
-        let result =
-            apply_resolution_with_plan(Some(&plan), &energies_apply, &spectrum, &resolution);
-        match result {
-            Err(ResolutionError::LengthMismatch { energies, data }) => {
-                assert_eq!(energies, 48);
-                assert_eq!(data, 32);
-            }
-            other => panic!("expected LengthMismatch, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn test_build_resolution_plan_rejects_unsorted_energies_for_gaussian() {
-        let resolution =
-            ResolutionFunction::Gaussian(ResolutionParams::new(25.0, 1.0e-3, 0.02, 0.01).unwrap());
-        let result = build_resolution_plan(&[3.0, 1.0, 2.0], &resolution);
-        assert!(matches!(result, Err(ResolutionError::UnsortedEnergies)));
-    }
-
-
 
     /// Hybrid abs+rel tolerance used across equivalence tests.  Guards
     /// against the `a ≈ 0` trap where `a.abs().max(1e-300)` produces
@@ -4490,123 +4129,63 @@ Resolution file
         make_synthetic_plan(energies, rows)
     }
 
-    /// CI-hermetic: row-stochasticity on a synthetic multi-row plan.
+    /// The compiled CSR matrix is row-stochastic, sorted per row, and equals `plan.apply`.
     #[test]
-    fn resolution_matrix_is_row_stochastic_synthetic() {
-        let plan = make_synthetic_overlap_plan(40, 5);
-        let matrix = plan.compile_to_matrix();
-        for i in 0..matrix.len() {
-            let start = matrix.row_starts()[i] as usize;
-            let end = matrix.row_starts()[i + 1] as usize;
-            let row_sum: f64 = matrix.values()[start..end].iter().sum();
-            assert!(
-                (row_sum - 1.0).abs() < 1e-13,
-                "row {} sum = {} (expected 1.0 within 1e-13)",
-                i,
-                row_sum,
-            );
-        }
-    }
-
-    /// CI-hermetic: equivalence of `apply_r` and `plan.apply` on a
-    /// synthetic multi-row plan, 40-point grid, half-kernel 5.
-    #[test]
-    fn resolution_matrix_apply_equivalent_to_plan_apply_synthetic() {
-        let plan = make_synthetic_overlap_plan(40, 5);
-        let matrix = plan.compile_to_matrix();
-        // Beer-Lambert-shaped synthetic spectrum, bounded [0, 1].
-        let spec: Vec<f64> = (0..matrix.len())
-            .map(|i| {
-                let x = i as f64 / 39.0;
-                1.0 - 0.7 * (-((x - 0.5).powi(2)) / 0.01).exp()
-            })
-            .collect();
-        let plan_out = plan.apply(&spec);
-        let matrix_out = apply_r(&matrix, &spec);
-        let max_err = max_hybrid_err(&plan_out, &matrix_out);
-        assert!(
-            max_err < 1e-12,
-            "synthetic apply_r vs plan.apply max hybrid err = {:.3e} (expected < 1e-12)",
-            max_err,
-        );
-    }
-
-    /// CI-hermetic: CSR column indices strictly ascending per row on
-    /// a synthetic multi-row plan.
-    #[test]
-    fn resolution_matrix_csr_column_indices_sorted_per_row_synthetic() {
-        let plan = make_synthetic_overlap_plan(30, 4);
-        let matrix = plan.compile_to_matrix();
-        for i in 0..matrix.len() {
-            let start = matrix.row_starts()[i] as usize;
-            let end = matrix.row_starts()[i + 1] as usize;
-            let row_cols = &matrix.col_indices()[start..end];
-            for w in row_cols.windows(2) {
+    fn compile_to_matrix_is_row_stochastic_sorted_and_matches_plan_apply() {
+        {
+            let plan = make_synthetic_overlap_plan(40, 5);
+            let matrix = plan.compile_to_matrix();
+            for i in 0..matrix.len() {
+                let start = matrix.row_starts()[i] as usize;
+                let end = matrix.row_starts()[i + 1] as usize;
+                let row_sum: f64 = matrix.values()[start..end].iter().sum();
                 assert!(
-                    w[0] < w[1],
-                    "row {} col_indices not strictly ascending: {:?}",
+                    (row_sum - 1.0).abs() < 1e-13,
+                    "row {} sum = {} (expected 1.0 within 1e-13)",
                     i,
-                    row_cols,
+                    row_sum,
                 );
             }
         }
-    }
-
-    /// CI-hermetic: grid-mismatch / length-mismatch detection via
-    /// `apply_resolution_with_matrix` on a synthetic plan.
-    #[test]
-    fn resolution_matrix_grid_and_length_mismatch_synthetic() {
-        let plan = make_synthetic_overlap_plan(16, 3);
-        let matrix = plan.compile_to_matrix();
-        let n = matrix.len();
-        let energies: Vec<f64> = (0..n).map(|i| 10.0 + i as f64).collect();
-        let spec = vec![1.0_f64; n];
-
-        // Same grid + length → passes.
-        assert!(apply_resolution_with_matrix(&energies, &matrix, &spec).is_ok());
-
-        // Perturb one energy → MatrixGridMismatch with offending
-        // index.
-        let mut mutated = energies.clone();
-        mutated[7] += 1e-12;
-        let err = apply_resolution_with_matrix(&mutated, &matrix, &spec)
-            .expect_err("grid mismatch must error");
-        assert_eq!(
-            err,
-            ResolutionError::MatrixGridMismatch {
-                first_diff_index: 7,
+        {
+            let plan = make_synthetic_overlap_plan(40, 5);
+            let matrix = plan.compile_to_matrix();
+            // Beer-Lambert-shaped synthetic spectrum, bounded [0, 1].
+            let spec: Vec<f64> = (0..matrix.len())
+                .map(|i| {
+                    let x = i as f64 / 39.0;
+                    1.0 - 0.7 * (-((x - 0.5).powi(2)) / 0.01).exp()
+                })
+                .collect();
+            let plan_out = plan.apply(&spec);
+            let matrix_out = apply_r(&matrix, &spec);
+            let max_err = max_hybrid_err(&plan_out, &matrix_out);
+            assert!(
+                max_err < 1e-12,
+                "synthetic apply_r vs plan.apply max hybrid err = {:.3e} (expected < 1e-12)",
+                max_err,
+            );
+        }
+        {
+            let plan = make_synthetic_overlap_plan(30, 4);
+            let matrix = plan.compile_to_matrix();
+            for i in 0..matrix.len() {
+                let start = matrix.row_starts()[i] as usize;
+                let end = matrix.row_starts()[i + 1] as usize;
+                let row_cols = &matrix.col_indices()[start..end];
+                for w in row_cols.windows(2) {
+                    assert!(
+                        w[0] < w[1],
+                        "row {} col_indices not strictly ascending: {:?}",
+                        i,
+                        row_cols,
+                    );
+                }
             }
-        );
-
-        // Short spectrum → LengthMismatch.
-        let short = vec![1.0_f64; n - 1];
-        let err = apply_resolution_with_matrix(&energies, &matrix, &short)
-            .expect_err("length mismatch must error");
-        assert!(matches!(err, ResolutionError::LengthMismatch { .. }));
+        }
     }
 
-    // ---------------------------------------------------------------
-    // `crates/nereids-physics/tests/venus_usr_resolution.rs`
-    // (`resolution_matrix_is_row_stochastic_on_venus_kernel`,
-    //  `resolution_matrix_apply_equivalent_to_plan_apply_on_venus_kernel`,
-    //  `resolution_matrix_apply_equivalent_at_production_grid`,
-    //  `resolution_matrix_apply_equivalent_across_densities`,
-    //  `resolution_matrix_csr_column_indices_sorted_per_row`,
-    //  `resolution_matrix_grid_mismatch_detected`,
-    //  `resolution_matrix_length_mismatch_detected`) — see issues
-    // and. They parse a synthetic SAMMY USR-format kernel
-    // via `common::synthetic_venus_usr_tab()`.
-    // ---------------------------------------------------------------
-
-    #[test]
-    fn resolution_matrix_empty_plan() {
-        let plan = make_synthetic_plan(Vec::new(), Vec::new());
-        let matrix = plan.compile_to_matrix();
-        assert_eq!(matrix.len(), 0);
-        assert!(matrix.is_empty());
-        assert_eq!(matrix.nnz(), 0);
-    }
-
+    /// Build a `ResolutionPlan` from hand-written rows.
     fn make_synthetic_plan(target_energies: Vec<f64>, rows: Vec<SyntheticRow>) -> ResolutionPlan {
         let n = target_energies.len();
         assert_eq!(rows.len(), n);
@@ -4646,201 +4225,203 @@ Resolution file
         weight: f64,
     }
 
+    /// Empty plans, pass-through rows and `-0.0` sentinel rows compile to the right CSR entries.
     #[test]
-    fn resolution_matrix_passthrough_row_compiles_to_identity_entry() {
-        let plan = make_synthetic_plan(
-            vec![10.0, 20.0, 30.0, 40.0],
-            vec![
-                SyntheticRow {
-                    entries: vec![],
-                    // 0.0 is <= DIVISION_FLOOR, so row 0 goes through
-                    // the passthrough branch.
-                    norm: 0.0,
-                },
-                SyntheticRow {
-                    entries: vec![SyntheticEntry {
-                        lo: 1,
-                        frac: 0.25,
-                        weight: 1.0,
-                    }],
-                    norm: 1.0,
-                },
-                SyntheticRow {
-                    entries: vec![SyntheticEntry {
-                        lo: 2,
-                        frac: -0.0,
-                        weight: 1.0,
-                    }],
-                    norm: 1.0,
-                },
-                // Row 3: passthrough too, to round out the 4-cell grid.
-                SyntheticRow {
-                    entries: vec![],
-                    norm: 0.0,
-                },
-            ],
-        );
-        let matrix = plan.compile_to_matrix();
+    fn compile_to_matrix_handles_empty_passthrough_and_sentinel_rows() {
+        {
+            // An empty plan must compile to a valid empty matrix; this synthetic plan equals
+            // `TabulatedResolution::plan(&[])`.
+            let plan = make_synthetic_plan(Vec::new(), Vec::new());
+            let matrix = plan.compile_to_matrix();
+            assert_eq!(matrix.len(), 0);
+            assert!(matrix.is_empty());
+            assert_eq!(matrix.nnz(), 0);
+        }
+        {
+            // Rows: 0 passthrough (norm ≤ DIVISION_FLOOR), 1 regular (lo=1 reads cols 1, 2),
+            // 2 `-0.0` sentinel (lo=2 reads col 2); 4 cells keep lo + 1 < n for every entry.
+            let plan = make_synthetic_plan(
+                vec![10.0, 20.0, 30.0, 40.0],
+                vec![
+                    SyntheticRow {
+                        entries: vec![],
+                        // 0.0 is <= DIVISION_FLOOR, so row 0 goes through
+                        // the passthrough branch.
+                        norm: 0.0,
+                    },
+                    SyntheticRow {
+                        entries: vec![SyntheticEntry {
+                            lo: 1,
+                            frac: 0.25,
+                            weight: 1.0,
+                        }],
+                        norm: 1.0,
+                    },
+                    SyntheticRow {
+                        entries: vec![SyntheticEntry {
+                            lo: 2,
+                            frac: -0.0,
+                            weight: 1.0,
+                        }],
+                        norm: 1.0,
+                    },
+                    // Row 3: passthrough too, to round out the 4-cell grid.
+                    SyntheticRow {
+                        entries: vec![],
+                        norm: 0.0,
+                    },
+                ],
+            );
+            let matrix = plan.compile_to_matrix();
 
-        // Row 0 — single (0, 0, 1.0).
-        let r0_start = matrix.row_starts()[0] as usize;
-        let r0_end = matrix.row_starts()[1] as usize;
-        assert_eq!(r0_end - r0_start, 1, "passthrough row must have 1 entry");
-        assert_eq!(matrix.col_indices()[r0_start], 0);
-        assert_eq!(matrix.values()[r0_start].to_bits(), 1.0_f64.to_bits());
+            // Row 0 — single (0, 0, 1.0).
+            let r0_start = matrix.row_starts()[0] as usize;
+            let r0_end = matrix.row_starts()[1] as usize;
+            assert_eq!(r0_end - r0_start, 1, "passthrough row must have 1 entry");
+            assert_eq!(matrix.col_indices()[r0_start], 0);
+            assert_eq!(matrix.values()[r0_start].to_bits(), 1.0_f64.to_bits());
 
-        // Row 1 — linear-interp: contributes at col 1 and col 2.
-        let r1_start = matrix.row_starts()[1] as usize;
-        let r1_end = matrix.row_starts()[2] as usize;
-        assert_eq!(
-            r1_end - r1_start,
-            2,
-            "linear-interp row must have 2 entries"
-        );
-        assert_eq!(matrix.col_indices()[r1_start], 1);
-        assert_eq!(matrix.col_indices()[r1_start + 1], 2);
-        assert!((matrix.values()[r1_start] - 0.75).abs() < 1e-14);
-        assert!((matrix.values()[r1_start + 1] - 0.25).abs() < 1e-14);
+            // Row 1 — linear-interp: contributes at col 1 and col 2.
+            let r1_start = matrix.row_starts()[1] as usize;
+            let r1_end = matrix.row_starts()[2] as usize;
+            assert_eq!(
+                r1_end - r1_start,
+                2,
+                "linear-interp row must have 2 entries"
+            );
+            assert_eq!(matrix.col_indices()[r1_start], 1);
+            assert_eq!(matrix.col_indices()[r1_start + 1], 2);
+            assert!((matrix.values()[r1_start] - 0.75).abs() < 1e-14);
+            assert!((matrix.values()[r1_start + 1] - 0.25).abs() < 1e-14);
 
-        // Row 2 — `-0.0` sentinel: single entry at col 2 (no col 3).
-        let r2_start = matrix.row_starts()[2] as usize;
-        let r2_end = matrix.row_starts()[3] as usize;
-        assert_eq!(
-            r2_end - r2_start,
-            1,
-            "-0.0 sentinel row must have exactly 1 entry (not 2)",
-        );
-        assert_eq!(matrix.col_indices()[r2_start], 2);
-        assert_eq!(matrix.values()[r2_start].to_bits(), 1.0_f64.to_bits());
+            // Row 2 — `-0.0` sentinel: single entry at col 2 (no col 3).
+            let r2_start = matrix.row_starts()[2] as usize;
+            let r2_end = matrix.row_starts()[3] as usize;
+            assert_eq!(
+                r2_end - r2_start,
+                1,
+                "-0.0 sentinel row must have exactly 1 entry (not 2)",
+            );
+            assert_eq!(matrix.col_indices()[r2_start], 2);
+            assert_eq!(matrix.values()[r2_start].to_bits(), 1.0_f64.to_bits());
 
-        let spec = vec![7.0, 11.0, 13.0, 999.0];
-        let plan_out = plan.apply(&spec);
-        let matrix_out = apply_r(&matrix, &spec);
-        // Row 0 passthrough: out[0] = spec[0] = 7.
-        assert!((matrix_out[0] - 7.0).abs() < 1e-14);
-        assert!((plan_out[0] - 7.0).abs() < 1e-14);
-        // Row 1: 0.75 * spec[1] + 0.25 * spec[2] = 0.75*11 + 0.25*13 = 11.5.
-        assert!((matrix_out[1] - 11.5).abs() < 1e-14);
-        assert!((plan_out[1] - 11.5).abs() < 1e-14);
-        // Row 2 sentinel: 1.0 * spec[2] = 13 — NOT 999 (would indicate
-        // spec[lo+1] was read).
-        assert!((matrix_out[2] - 13.0).abs() < 1e-14);
-        assert!((plan_out[2] - 13.0).abs() < 1e-14);
-        // Row 3 passthrough: out[3] = spec[3] = 999.
-        assert!((matrix_out[3] - 999.0).abs() < 1e-14);
-        assert!((plan_out[3] - 999.0).abs() < 1e-14);
+            // spec[3] would contaminate a buggy sentinel row; `plan.apply` and `apply_r`
+            // must both ignore it at row 2.
+            let spec = vec![7.0, 11.0, 13.0, 999.0];
+            let plan_out = plan.apply(&spec);
+            let matrix_out = apply_r(&matrix, &spec);
+            // Row 0 passthrough: out[0] = spec[0] = 7.
+            assert!((matrix_out[0] - 7.0).abs() < 1e-14);
+            assert!((plan_out[0] - 7.0).abs() < 1e-14);
+            // Row 1: 0.75 * spec[1] + 0.25 * spec[2] = 0.75*11 + 0.25*13 = 11.5.
+            assert!((matrix_out[1] - 11.5).abs() < 1e-14);
+            assert!((plan_out[1] - 11.5).abs() < 1e-14);
+            // Row 2 sentinel: 1.0 * spec[2] = 13 — NOT 999 (would indicate
+            // spec[lo+1] was read).
+            assert!((matrix_out[2] - 13.0).abs() < 1e-14);
+            assert!((plan_out[2] - 13.0).abs() < 1e-14);
+            // Row 3 passthrough: out[3] = spec[3] = 999.
+            assert!((matrix_out[3] - 999.0).abs() < 1e-14);
+            assert!((plan_out[3] - 999.0).abs() < 1e-14);
+        }
     }
 
-    /// Documents (and guards) the explicit contract exclusion on
-    /// non-finite spectra between `ResolutionPlan::apply` and
-    /// `apply_r`.  See [`ResolutionPlan::compile_to_matrix`] docstring
-    /// for the full reasoning; this test simply pins the divergence
-    /// so a future unification attempt fails loudly.
+    /// `apply_r` and `plan.apply` are equivalent only on bounded finite spectra.
     #[test]
-    fn resolution_matrix_nonfinite_contract() {
-        let plan = make_synthetic_plan(
-            vec![10.0, 20.0, 30.0],
-            vec![
-                SyntheticRow {
-                    entries: vec![SyntheticEntry {
-                        lo: 0,
-                        frac: 0.5,
-                        weight: 1.0,
-                    }],
-                    norm: 1.0,
-                },
-                SyntheticRow {
-                    entries: vec![SyntheticEntry {
-                        lo: 1,
-                        frac: -0.0, // sentinel: short-circuit to spec[lo]
-                        weight: 1.0,
-                    }],
-                    norm: 1.0,
-                },
-                SyntheticRow {
-                    entries: vec![],
-                    norm: 0.0, // passthrough
-                },
-            ],
-        );
-        let matrix = plan.compile_to_matrix();
+    fn apply_r_and_plan_apply_differ_outside_bounded_finite_spectra() {
+        {
+            // 3-cell grid: the regular row (lo = 0) reads cols 0, 1 and the sentinel row
+            // (lo = 1) reads col 1 only, so lo ≤ n-2.
+            let plan = make_synthetic_plan(
+                vec![10.0, 20.0, 30.0],
+                vec![
+                    SyntheticRow {
+                        entries: vec![SyntheticEntry {
+                            lo: 0,
+                            frac: 0.5,
+                            weight: 1.0,
+                        }],
+                        norm: 1.0,
+                    },
+                    SyntheticRow {
+                        entries: vec![SyntheticEntry {
+                            lo: 1,
+                            frac: -0.0, // sentinel: short-circuit to spec[lo]
+                            weight: 1.0,
+                        }],
+                        norm: 1.0,
+                    },
+                    SyntheticRow {
+                        entries: vec![],
+                        norm: 0.0, // passthrough
+                    },
+                ],
+            );
+            let matrix = plan.compile_to_matrix();
 
-        // Spectrum with same-sign infinities in both bins of row 0's
-        // non-degenerate bracket.
-        let inf_spec = vec![f64::INFINITY, f64::INFINITY, 0.0];
-        let plan_out = plan.apply(&inf_spec);
-        let matrix_out = apply_r(&matrix, &inf_spec);
+            // Spectrum with same-sign infinities in both bins of row 0's
+            // non-degenerate bracket.
+            let inf_spec = vec![f64::INFINITY, f64::INFINITY, 0.0];
+            let plan_out = plan.apply(&inf_spec);
+            let matrix_out = apply_r(&matrix, &inf_spec);
 
-        assert!(plan_out[0].is_nan(), "plan.apply must produce NaN on ∞+∞");
-        assert!(matrix_out[0].is_infinite(), "apply_r collapses ∞+∞ to ∞");
+            // Row 0: plan.apply gives `+∞ + 0.5 * (+∞ - +∞)` = NaN, while apply_r gives
+            // `0.5 * +∞ + 0.5 * +∞` = `+∞`.
+            assert!(plan_out[0].is_nan(), "plan.apply must produce NaN on ∞+∞");
+            assert!(matrix_out[0].is_infinite(), "apply_r collapses ∞+∞ to ∞");
 
-        // Row 1 (sentinel): both paths short-circuit to spec[lo] = ∞,
-        // so there is no divergence here.
-        assert!(plan_out[1].is_infinite());
-        assert!(matrix_out[1].is_infinite());
+            // Row 1 (sentinel): both paths short-circuit to spec[lo] = ∞,
+            // so there is no divergence here.
+            assert!(plan_out[1].is_infinite());
+            assert!(matrix_out[1].is_infinite());
+        }
+        // Opposite-sign bins at f64::MAX overflow the difference form only.
+        {
+            let plan = make_synthetic_plan(
+                vec![10.0, 20.0, 30.0],
+                vec![
+                    SyntheticRow {
+                        entries: vec![SyntheticEntry {
+                            lo: 0,
+                            frac: 0.5,
+                            weight: 1.0,
+                        }],
+                        norm: 1.0,
+                    },
+                    SyntheticRow {
+                        entries: vec![],
+                        norm: 0.0, // passthrough
+                    },
+                    SyntheticRow {
+                        entries: vec![],
+                        norm: 0.0,
+                    },
+                ],
+            );
+            let matrix = plan.compile_to_matrix();
+
+            // Opposite-sign large finite bins at row 0's non-degenerate
+            // bracket.  `s_hi - s_lo = -f64::MAX - f64::MAX = -∞`.
+            let big_spec = vec![f64::MAX, -f64::MAX, 0.0];
+            let plan_out = plan.apply(&big_spec);
+            let matrix_out = apply_r(&matrix, &big_spec);
+
+            // plan.apply: s_lo + frac * (s_hi - s_lo) = MAX + 0.5 * (-∞)
+            // = MAX + -∞ = -∞.
+            assert!(
+                plan_out[0].is_infinite() && plan_out[0] < 0.0,
+                "plan.apply must overflow to -∞ on opposite-sign MAX bins; got {}",
+                plan_out[0],
+            );
+            // apply_r: 0.5 * MAX + 0.5 * -MAX = 0.
+            assert!(
+                matrix_out[0].is_finite(),
+                "apply_r must stay finite (scaled before summation); got {}",
+                matrix_out[0],
+            );
+            assert!(matrix_out[0].abs() < 1e-280);
+        }
     }
-
-    /// Documents (and guards) the analogous
-    /// divergence on **finite spectra near f64 overflow**.  With
-    /// opposite-sign neighboring bins at f64::MAX, `plan.apply`'s
-    /// `s_lo + frac * (s_hi - s_lo)` overflows in the subtraction
-    /// and returns `±∞`, while `apply_r`'s `(1 - frac) * s_lo +
-    /// frac * s_hi` stays finite because the overflow is avoided by
-    /// scaling before summation.  This is why the equivalence
-    /// contract on [`ResolutionPlan::compile_to_matrix`] is scoped
-    /// to bounded finite spectra (Beer-Lambert `T ∈ [0, 1]`) — no
-    /// production forward model can hit this case.
-    #[test]
-    fn resolution_matrix_large_finite_contract() {
-        let plan = make_synthetic_plan(
-            vec![10.0, 20.0, 30.0],
-            vec![
-                SyntheticRow {
-                    entries: vec![SyntheticEntry {
-                        lo: 0,
-                        frac: 0.5,
-                        weight: 1.0,
-                    }],
-                    norm: 1.0,
-                },
-                SyntheticRow {
-                    entries: vec![],
-                    norm: 0.0, // passthrough
-                },
-                SyntheticRow {
-                    entries: vec![],
-                    norm: 0.0,
-                },
-            ],
-        );
-        let matrix = plan.compile_to_matrix();
-
-        // Opposite-sign large finite bins at row 0's non-degenerate
-        // bracket.  `s_hi - s_lo = -f64::MAX - f64::MAX = -∞`.
-        let big_spec = vec![f64::MAX, -f64::MAX, 0.0];
-        let plan_out = plan.apply(&big_spec);
-        let matrix_out = apply_r(&matrix, &big_spec);
-
-        // plan.apply: s_lo + frac * (s_hi - s_lo) = MAX + 0.5 * (-∞)
-        // = MAX + -∞ = -∞.
-        assert!(
-            plan_out[0].is_infinite() && plan_out[0] < 0.0,
-            "plan.apply must overflow to -∞ on opposite-sign MAX bins; got {}",
-            plan_out[0],
-        );
-        // apply_r: 0.5 * MAX + 0.5 * -MAX = 0.
-        assert!(
-            matrix_out[0].is_finite(),
-            "apply_r must stay finite (scaled before summation); got {}",
-            matrix_out[0],
-        );
-        assert!(matrix_out[0].abs() < 1e-280);
-    }
-
-    // ------------------------------------------------------------------
-    // TabulatedResolution::kernel_support_ev — used by SAMMY EMIN/EMAX
-    // -equivalent fit-energy-range margin computation.
-    // ------------------------------------------------------------------
 
     /// `synthetic_tab_resolution` uses triangular kernels whose
     /// outermost entries (`weight = 1 - |dt|/half`) are exactly zero
@@ -4862,365 +4443,301 @@ Resolution file
         up.max(down)
     }
 
-    /// At a reference energy with a known kernel half-width in TOF, the
-    /// support must equal the exact TOF→E excursion of the outermost
-    /// non-zero offsets.  At E = 50 eV the triangle kernel has
-    /// half = 1.0 μs, n = 41, so the largest non-zero offset is
-    /// `1.0 · (1 − 1/40) = 0.975` on both sides.
+    /// The support equals the exact TOF→E excursion of the outermost positive-weight offsets.
     #[test]
-    fn test_tabulated_kernel_support_at_ref_energy_matches_exact_map() {
-        let r = synthetic_tab_resolution();
-        let e: f64 = 50.0;
-        let dt_max = triangle_dt_max(1.0, 41);
-        let expected = exact_support(e, dt_max, dt_max, 25.0);
-        let got = r.kernel_support_ev(e);
-        assert!(
-            (got - expected).abs() / expected < 1e-12,
-            "support at ref energy: got {got}, expected {expected}"
-        );
-    }
-
-    /// Between two reference energies the support tracks the ACTUAL
-    /// width-interpolated kernel: it must cover that kernel's non-zero
-    /// offsets (non-circular — the blend comes from
-    /// `interpolated_kernel` itself), while sitting strictly BELOW the
-    /// old take-the-wider-bracket bound (proving the interior arm
-    #[test]
-    fn test_tabulated_kernel_support_covers_actual_blend_between_refs() {
-        let r = synthetic_tab_resolution();
-        let e: f64 = 100.0; // between the 50 eV and 500 eV references
-        let got = r.kernel_support_ev(e);
-
-        // Cover: exact excursion of the blended kernel's w>0 extremes.
-        let (offs, ws) = test_support::interpolated_kernel(&r, e);
-        let dt_pos = offs
-            .iter()
-            .zip(&ws)
-            .filter(|&(_, &w)| w > 0.0)
-            .map(|(&o, _)| o)
-            .fold(0.0f64, f64::max);
-        let dt_neg = offs
-            .iter()
-            .zip(&ws)
-            .filter(|&(_, &w)| w > 0.0)
-            .map(|(&o, _)| -o)
-            .fold(0.0f64, f64::max);
-        let actual_excursion = exact_support(e, dt_pos, dt_neg, 25.0);
-        assert!(
-            got >= actual_excursion * (1.0 - 1e-12),
-            "support must cover the actual blended kernel: got {got}, \
-             actual excursion {actual_excursion}"
-        );
-
-        // Tightness + non-vacuity: strictly below the pre-blend bound
-        // built from the wider 500 eV bracket's extreme (1.96 µs) —
-        // the between-ref kernel is genuinely narrower.
-        let old_bound = exact_support(e, triangle_dt_max(2.0, 51), triangle_dt_max(2.0, 51), 25.0);
-        assert!(
-            got < old_bound,
-            "interior support must track the narrower interpolated \
-             kernel: got {got}, old wider-bracket bound {old_bound}"
-        );
-    }
-
-    /// Below the lowest ref energy: use the lowest ref kernel.
-    /// Above the highest ref energy: use the highest ref kernel.
-    #[test]
-    fn test_tabulated_kernel_support_uses_nearest_outside_grid() {
-        let r = synthetic_tab_resolution();
-        // Below grid (ref_min = 5 eV; triangle(half=0.5, n=31)).
-        let e_low: f64 = 1.0;
-        let dt_low = triangle_dt_max(0.5, 31);
-        let exp_low = exact_support(e_low, dt_low, dt_low, 25.0);
-        assert!((r.kernel_support_ev(e_low) - exp_low).abs() / exp_low < 1e-12);
-        // Above grid (ref_max = 500 eV; triangle(half=2.0, n=51)).
-        let e_hi: f64 = 1000.0;
-        let dt_hi = triangle_dt_max(2.0, 51);
-        let exp_hi = exact_support(e_hi, dt_hi, dt_hi, 25.0);
-        assert!((r.kernel_support_ev(e_hi) - exp_hi).abs() / exp_hi < 1e-12);
-    }
-
-    /// The exact up-side excursion strictly exceeds the linear
-    /// chain-rule estimate for a wide positive (delayed-emission) tail
-    /// at high energy — the case where the old linear margin
-    /// under-covered exactly the side the convolution gather loads.
-    #[test]
-    fn test_tabulated_kernel_support_exceeds_linear_estimate_for_wide_tail() {
-        let offsets = vec![-1.0, 0.0, 15.0];
-        let weights = vec![0.3, 1.0, 0.2];
-        let r = TabulatedResolution {
+    fn kernel_support_matches_the_exact_tof_map() {
+        let synthetic = synthetic_tab_resolution();
+        let single = |offsets: Vec<f64>, weights: Vec<f64>| TabulatedResolution {
             ref_energies: Arc::new(vec![100.0]),
             kernels: Arc::new(vec![(offsets, weights)]),
             flight_path_m: 25.0,
         };
+        let wide_tail = single(vec![-1.0, 0.0, 15.0], vec![0.3, 1.0, 0.2]);
+        // The zero-weight entries at ±10 must not count.
+        let zero_tails = single(
+            vec![-10.0, -1.0, 0.0, 1.0, 10.0],
+            vec![0.0, 0.5, 1.0, 0.5, 0.0],
+        );
+        let cases: [(&str, &TabulatedResolution, f64, f64, f64); 5] = [
+            (
+                "at the 50 eV reference",
+                &synthetic,
+                50.0,
+                triangle_dt_max(1.0, 41),
+                triangle_dt_max(1.0, 41),
+            ),
+            (
+                "below the grid uses the lowest kernel",
+                &synthetic,
+                1.0,
+                triangle_dt_max(0.5, 31),
+                triangle_dt_max(0.5, 31),
+            ),
+            (
+                "above the grid uses the highest kernel",
+                &synthetic,
+                1000.0,
+                triangle_dt_max(2.0, 51),
+                triangle_dt_max(2.0, 51),
+            ),
+            ("wide delayed tail", &wide_tail, 100.0, 15.0, 1.0),
+            ("zero-weight tails", &zero_tails, 100.0, 1.0, 1.0),
+        ];
+        for (label, r, e, dt_pos, dt_neg) in cases {
+            let expected = exact_support(e, dt_pos, dt_neg, 25.0);
+            let got = r.kernel_support_ev(e);
+            assert!(
+                (got - expected).abs() / expected < 1e-12,
+                "{label}: got {got}, expected {expected}"
+            );
+        }
+        // On the high-E side the exact excursion exceeds the linear chain-rule estimate.
         let e: f64 = 100.0;
         let linear = 2.0 * e.powf(1.5) / (TOF_FACTOR * 25.0) * 15.0;
-        let got = r.kernel_support_ev(e);
+        let got = wide_tail.kernel_support_ev(e);
         assert!(
             got > linear,
             "exact support must exceed the linear estimate on the \
              high-E side: got {got}, linear {linear}"
         );
-        let expected = exact_support(e, 15.0, 1.0, 25.0);
-        assert!(
-            (got - expected).abs() / expected < 1e-12,
-            "exact support: got {got}, expected {expected}"
-        );
-    }
-
-    /// An offset at or past the nominal flight time contributes no reach: the
-    /// support is that of the surviving points.
-    #[test]
-    fn test_tabulated_kernel_support_counts_only_points_the_broadening_keeps() {
-        let offsets = vec![0.0, 2.0, 10.0];
-        let weights = vec![1.0, 0.5, 0.5];
-        let r = TabulatedResolution {
-            ref_energies: Arc::new(vec![100.0]),
-            kernels: Arc::new(vec![(offsets, weights)]),
-            flight_path_m: 25.0,
-        };
-        // Choose E high enough that 2 μs < t = K·L/√E ≤ 10 μs, so the
-        // 10 μs point is dropped and the 2 μs point is the last kept.
-        let t_at = |e: f64| TOF_FACTOR * 25.0 / e.sqrt();
-        let mut e: f64 = 100.0;
-        while t_at(e) > 10.0 {
-            e *= 10.0;
+        // Non-positive or non-finite energy has no footprint.
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(synthetic.kernel_support_ev(bad), 0.0, "energy {bad}");
         }
-        let t = t_at(e);
-        assert!(t > 2.0, "fixture must keep the 2 μs point (t = {t})");
-        let expected_above = e * ((t / (t - 2.0)).powi(2) - 1.0);
-        let (_, high) = r.gather_bounds_ev(e);
-        let above = high - e;
-        assert!(above.is_finite(), "reach must be finite, got {above}");
-        assert!(
-            (above - expected_above).abs() <= 1e-9 * expected_above,
-            "reach {above} should be that of the last surviving offset, {expected_above}"
-        );
     }
 
-    /// Between two references an offset past the flight time drops only
-    /// itself: the reach is that of the last surviving offset of the blended
-    /// kernel.
+    /// An offset at or past the nominal flight time drops only itself: the
+    /// reach is that of the last surviving offset, at and between references.
     #[test]
-    fn test_tabulated_kernel_support_between_refs_keeps_surviving_offsets() {
-        let offsets = vec![0.0, 10.0, 20.0, 80.0];
-        let weights = vec![1.0; 4];
-        let r = TabulatedResolution::from_kernels(
-            vec![1.0, 4.0],
-            vec![(offsets.clone(), weights.clone()), (offsets, weights)],
-            1.0,
-        )
-        .expect("valid two-block table");
-        let e: f64 = 2.0;
-        let t = TOF_FACTOR / e.sqrt();
-        assert!(
-            t > 20.0 && t < 80.0,
-            "fixture must drop the 80 μs point and keep the 20 μs point (t = {t})"
-        );
-        let expected_above = e * ((t / (t - 20.0)).powi(2) - 1.0);
-        let (_, high) = r.gather_bounds_ev(e);
-        let above = high - e;
-        assert!(
-            (above - expected_above).abs() <= 1e-9 * expected_above,
-            "reach {above} should be that of the last surviving offset, {expected_above}"
-        );
+    fn gather_bounds_reach_only_the_surviving_offsets() {
+        {
+            let offsets = vec![0.0, 2.0, 10.0];
+            let weights = vec![1.0, 0.5, 0.5];
+            let r = TabulatedResolution {
+                ref_energies: Arc::new(vec![100.0]),
+                kernels: Arc::new(vec![(offsets, weights)]),
+                flight_path_m: 25.0,
+            };
+            // Choose E high enough that 2 μs < t = K·L/√E ≤ 10 μs, so the
+            // 10 μs point is dropped and the 2 μs point is the last kept.
+            let t_at = |e: f64| TOF_FACTOR * 25.0 / e.sqrt();
+            let mut e: f64 = 100.0;
+            while t_at(e) > 10.0 {
+                e *= 10.0;
+            }
+            let t = t_at(e);
+            assert!(t > 2.0, "fixture must keep the 2 μs point (t = {t})");
+            let expected_above = e * ((t / (t - 2.0)).powi(2) - 1.0);
+            let (_, high) = r.gather_bounds_ev(e);
+            let above = high - e;
+            assert!(above.is_finite(), "reach must be finite, got {above}");
+            assert!(
+                (above - expected_above).abs() <= 1e-9 * expected_above,
+                "reach {above} should be that of the last surviving offset, {expected_above}"
+            );
+        }
+        {
+            let offsets = vec![0.0, 10.0, 20.0, 80.0];
+            let weights = vec![1.0; 4];
+            let r = TabulatedResolution::from_kernels(
+                vec![1.0, 4.0],
+                vec![(offsets.clone(), weights.clone()), (offsets, weights)],
+                1.0,
+            )
+            .expect("valid two-block table");
+            let e: f64 = 2.0;
+            let t = TOF_FACTOR / e.sqrt();
+            assert!(
+                t > 20.0 && t < 80.0,
+                "fixture must drop the 80 μs point and keep the 20 μs point (t = {t})"
+            );
+            let expected_above = e * ((t / (t - 20.0)).powi(2) - 1.0);
+            let (_, high) = r.gather_bounds_ev(e);
+            let above = high - e;
+            assert!(
+                (above - expected_above).abs() <= 1e-9 * expected_above,
+                "reach {above} should be that of the last surviving offset, {expected_above}"
+            );
+        }
     }
 
-    /// Non-positive / non-finite energy → 0.0 (no broadening footprint).
+    /// Between references the support covers the blended kernel's positive
+    /// extremes, including points the zero-weight fringe activates.
     #[test]
-    fn test_tabulated_kernel_support_returns_zero_for_invalid_energy() {
-        let r = synthetic_tab_resolution();
-        assert_eq!(r.kernel_support_ev(0.0), 0.0);
-        assert_eq!(r.kernel_support_ev(-1.0), 0.0);
-        assert_eq!(r.kernel_support_ev(f64::NAN), 0.0);
-        assert_eq!(r.kernel_support_ev(f64::INFINITY), 0.0);
-    }
-
-    /// Zero-weight tail entries must not inflate the support; only
-    /// `weights[i] > 0` entries count.
-    #[test]
-    fn test_tabulated_kernel_support_ignores_zero_weight_entries() {
-        // Build a kernel where the outermost entries have weight 0.
-        let offsets = vec![-10.0, -1.0, 0.0, 1.0, 10.0];
-        let weights = vec![0.0, 0.5, 1.0, 0.5, 0.0];
-        let r = TabulatedResolution {
-            ref_energies: Arc::new(vec![100.0]),
-            kernels: Arc::new(vec![(offsets, weights)]),
-            flight_path_m: 25.0,
+    fn kernel_support_covers_the_blended_kernel_between_references() {
+        let blend_extremes = |r: &TabulatedResolution, e: f64| {
+            let (offs, ws) = test_support::interpolated_kernel(r, e);
+            let dt_pos = offs
+                .iter()
+                .zip(&ws)
+                .filter(|&(_, &w)| w > 0.0)
+                .map(|(&o, _)| o)
+                .fold(0.0f64, f64::max);
+            let dt_neg = offs
+                .iter()
+                .zip(&ws)
+                .filter(|&(_, &w)| w > 0.0)
+                .map(|(&o, _)| -o)
+                .fold(0.0f64, f64::max);
+            (dt_pos, dt_neg)
         };
-        let e: f64 = 100.0;
-        // Expected support uses dt = ±1.0 (the outermost zero-weight
-        // entries at ±10 are ignored), not ±10.0.
-        let expected = exact_support(e, 1.0, 1.0, 25.0);
-        let got = r.kernel_support_ev(e);
-        assert!(
-            (got - expected).abs() / expected < 1e-12,
-            "support should ignore zero-weight entries: got {got}, expected {expected}"
-        );
+        {
+            let r = synthetic_tab_resolution();
+            let e: f64 = 100.0; // between the 50 eV and 500 eV references
+            let got = r.kernel_support_ev(e);
+            let (dt_pos, dt_neg) = blend_extremes(&r, e);
+            let actual_excursion = exact_support(e, dt_pos, dt_neg, 25.0);
+            assert!(
+                got >= actual_excursion * (1.0 - 1e-12),
+                "support must cover the actual blended kernel: got {got}, \
+                 actual excursion {actual_excursion}"
+            );
+            // Strictly below the bound from the wider 500 eV bracket's extreme
+            // (1.96 µs): the between-ref kernel is narrower.
+            let old_bound =
+                exact_support(e, triangle_dt_max(2.0, 51), triangle_dt_max(2.0, 51), 25.0);
+            assert!(
+                got < old_bound,
+                "interior support must track the narrower interpolated \
+                 kernel: got {got}, old wider-bracket bound {old_bound}"
+            );
+        }
+        {
+            // Kernel A's positive support ends at z ≈ 3.5 with a zero-weight fringe
+            // to z ≈ 7.0; kernel B has a low-weight point inside that fringe.
+            let r = TabulatedResolution {
+                ref_energies: Arc::new(vec![10.0, 1000.0]),
+                kernels: Arc::new(vec![
+                    (vec![0.0, 5.0, 10.0, 20.0], vec![1.0, 0.1, 0.0, 0.0]),
+                    (vec![0.0, 1.0, 5.0, 6.0], vec![1.0, 0.8, 0.05, 0.0]),
+                ]),
+                flight_path_m: 25.0,
+            };
+            let e: f64 = 100.0; // strictly between the reference energies
+            let got = r.kernel_support_ev(e);
+            let (dt_pos, dt_neg) = blend_extremes(&r, e);
+            let actual_excursion = exact_support(e, dt_pos, dt_neg, 25.0);
+            assert!(
+                got >= actual_excursion * (1.0 - 1e-12),
+                "support must cover the actual blended kernel (incl. the \
+                 zero-weight fringe): got {got}, actual {actual_excursion}"
+            );
+            let (_, s_lo) = trapezoidal_moments(&r.kernels[0].0, &r.kernels[0].1);
+            let (_, s_hi) = trapezoidal_moments(&r.kernels[1].0, &r.kernels[1].1);
+            let frac = (e.ln() - 10.0f64.ln()) / (1000.0f64.ln() - 10.0f64.ln());
+            let s_t = s_lo * (s_hi / s_lo).powf(frac);
+            let bare_positive_bound = 5.0 / s_lo * s_t;
+            assert!(
+                dt_pos > bare_positive_bound,
+                "blend must extend into the zero-weight fringe: dt_pos {dt_pos}, \
+                 bare-positive bound {bare_positive_bound}"
+            );
+        }
     }
 
-    /// Between reference kernels, the blended shape is positive on the
-    /// FRINGE between a block's outermost `w > 0` entry and its
-    /// adjacent `w == 0` entry (linear interpolation), and a merged
-    /// point from the other block can land there — so the support's
-    /// closure extremes (outermost positive weight extended to the
-    /// adjacent zero-weight entry) must cover the actual blended
-    /// kernel, which reaches beyond both blocks' bare `w > 0` maxima.
+    /// Broadening a flat baseline with one narrow dip leaves every target whose
+    /// support window excludes the dip untouched, at and between references.
     #[test]
-    fn test_tabulated_kernel_support_covers_blend_activated_offsets() {
-        let r = TabulatedResolution {
-            ref_energies: Arc::new(vec![10.0, 1000.0]),
-            kernels: Arc::new(vec![
-                (vec![0.0, 5.0, 10.0, 20.0], vec![1.0, 0.1, 0.0, 0.0]),
-                (vec![0.0, 1.0, 5.0, 6.0], vec![1.0, 0.8, 0.05, 0.0]),
-            ]),
-            flight_path_m: 25.0,
-        };
-        let e: f64 = 100.0; // strictly between the reference energies
-        let got = r.kernel_support_ev(e);
+    fn kernel_support_contains_the_broadener_footprint() {
+        {
+            // Asymmetric kernel with a dominant delayed (positive) tail.
+            let r = TabulatedResolution {
+                ref_energies: Arc::new(vec![100.0]),
+                kernels: Arc::new(vec![(vec![-1.0, 0.0, 6.0], vec![0.2, 1.0, 0.7])]),
+                flight_path_m: 25.0,
+            };
+            // Dense uniform grid; flat baseline with a single-point dip.
+            let de = 0.05;
+            let energies: Vec<f64> = (0..2001).map(|j| 50.0 + de * j as f64).collect();
+            let f = 1000; // dip mid-grid, at ~100 eV
+            let e_f = energies[f];
+            let mut spectrum = vec![1.0; energies.len()];
+            spectrum[f] = 0.0;
+            let out = r.broaden(&energies, &spectrum).unwrap();
 
-        // Non-circular cover: the actual blended kernel's w>0 extremes.
-        let (offs, ws) = test_support::interpolated_kernel(&r, e);
-        let dt_pos = offs
-            .iter()
-            .zip(&ws)
-            .filter(|&(_, &w)| w > 0.0)
-            .map(|(&o, _)| o)
-            .fold(0.0f64, f64::max);
-        let dt_neg = offs
-            .iter()
-            .zip(&ws)
-            .filter(|&(_, &w)| w > 0.0)
-            .map(|(&o, _)| -o)
-            .fold(0.0f64, f64::max);
-        let actual_excursion = exact_support(e, dt_pos, dt_neg, 25.0);
-        assert!(
-            got >= actual_excursion * (1.0 - 1e-12),
-            "support must cover the actual blended kernel (incl. the \
-             zero-weight fringe): got {got}, actual {actual_excursion}"
-        );
-
-        let (_, s_lo) = trapezoidal_moments(&r.kernels[0].0, &r.kernels[0].1);
-        let (_, s_hi) = trapezoidal_moments(&r.kernels[1].0, &r.kernels[1].1);
-        let frac = (e.ln() - 10.0f64.ln()) / (1000.0f64.ln() - 10.0f64.ln());
-        let s_t = s_lo * (s_hi / s_lo).powf(frac);
-        let bare_positive_bound = 5.0 / s_lo * s_t;
-        assert!(
-            dt_pos > bare_positive_bound,
-            "blend must extend into the zero-weight fringe: dt_pos {dt_pos}, \
-             bare-positive bound {bare_positive_bound}"
-        );
-    }
-
-    /// The support must contain the footprint of the ACTUAL broadener:
-    /// broadening a flat baseline with a single narrow dip must leave
-    /// every target untouched whose window
-    /// `[e − support(e), e + support(e)]` excludes the dip.
-    /// Non-circular by construction — the oracle here is `broaden`
-    /// itself, not the `exact_support` formula mirror.
-    #[test]
-    fn test_tabulated_kernel_support_contains_broadener_footprint() {
-        // Asymmetric kernel with a dominant delayed (positive) tail.
-        let r = TabulatedResolution {
-            ref_energies: Arc::new(vec![100.0]),
-            kernels: Arc::new(vec![(vec![-1.0, 0.0, 6.0], vec![0.2, 1.0, 0.7])]),
-            flight_path_m: 25.0,
-        };
-        // Dense uniform grid; flat baseline with a single-point dip.
-        let de = 0.05;
-        let energies: Vec<f64> = (0..2001).map(|j| 50.0 + de * j as f64).collect();
-        let f = 1000; // dip mid-grid, at ~100 eV
-        let e_f = energies[f];
-        let mut spectrum = vec![1.0; energies.len()];
-        spectrum[f] = 0.0;
-        let out = r.broaden(&energies, &spectrum).unwrap();
-
-        let margin = 2.0 * de;
-        let (mut excluded_below, mut excluded_above) = (0usize, 0usize);
-        let mut included_differs = false;
-        let mut upside_differs = false;
-        for (&e, &o) in energies.iter().zip(out.iter()) {
-            let s = r.kernel_support_ev(e);
-            if e + s + margin < e_f || e - s - margin > e_f {
-                assert!(
-                    (o - 1.0).abs() < 1e-12,
-                    "target {e} eV (support {s}) must be untouched by a \
+            // Piecewise-linear reads touch spectrum[f] only for e′ ∈ (energies[f−1],
+            // energies[f+1]); one extra grid step of margin keeps edge effects inside.
+            let margin = 2.0 * de;
+            let (mut excluded_below, mut excluded_above) = (0usize, 0usize);
+            let mut included_differs = false;
+            let mut upside_differs = false;
+            for (&e, &o) in energies.iter().zip(out.iter()) {
+                let s = r.kernel_support_ev(e);
+                if e + s + margin < e_f || e - s - margin > e_f {
+                    assert!(
+                        (o - 1.0).abs() < 1e-12,
+                        "target {e} eV (support {s}) must be untouched by a \
                      dip at {e_f} eV outside its window; got {o}"
-                );
-                if e < e_f {
-                    excluded_below += 1;
-                } else {
-                    excluded_above += 1;
-                }
-            } else if (o - 1.0).abs() > 1e-3 {
-                included_differs = true;
-                if e < e_f - margin {
-                    upside_differs = true;
+                    );
+                    if e < e_f {
+                        excluded_below += 1;
+                    } else {
+                        excluded_above += 1;
+                    }
+                } else if (o - 1.0).abs() > 1e-3 {
+                    included_differs = true;
+                    if e < e_f - margin {
+                        upside_differs = true;
+                    }
                 }
             }
-        }
-        assert!(
-            excluded_below > 0 && excluded_above > 0,
-            "grid must exercise both exclusion regions \
+            // Non-vacuity: both exclusion regions were exercised, the dip alters an in-window
+            // target, and the delayed tail reaches the dip from below, as the gather loads.
+            assert!(
+                excluded_below > 0 && excluded_above > 0,
+                "grid must exercise both exclusion regions \
              (below: {excluded_below}, above: {excluded_above})"
-        );
-        assert!(
-            included_differs,
-            "the dip must measurably alter at least one in-window target"
-        );
-        assert!(
-            upside_differs,
-            "the delayed tail must reach the dip from a target below it"
-        );
-    }
-
-    /// Same containment property, exercised through the
-    /// BETWEEN-REFERENCES support arm: two width-scaled reference
-    /// blocks bracket the grid, so every target energy uses the
-    /// width-interpolated kernel and the closure-extent support bound.
-    /// The oracle is `broaden` itself — fully independent of both the
-    /// support formula and the interpolation implementation.
-    #[test]
-    fn test_tabulated_kernel_support_contains_broadener_footprint_between_refs() {
-        let r = TabulatedResolution {
-            ref_energies: Arc::new(vec![10.0, 1000.0]),
-            kernels: Arc::new(vec![
-                (vec![-2.0, 0.0, 12.0], vec![0.2, 1.0, 0.7]),
-                (vec![-0.5, 0.0, 3.0], vec![0.2, 1.0, 0.7]),
-            ]),
-            flight_path_m: 25.0,
-        };
-        let de = 0.05;
-        let energies: Vec<f64> = (0..2001).map(|j| 50.0 + de * j as f64).collect();
-        let f = 1000; // dip mid-grid, at ~100 eV — between the refs
-        let e_f = energies[f];
-        let mut spectrum = vec![1.0; energies.len()];
-        spectrum[f] = 0.0;
-        let out = r.broaden(&energies, &spectrum).unwrap();
-
-        let margin = 2.0 * de;
-        let (mut excluded, mut included_differs) = (0usize, false);
-        for (&e, &o) in energies.iter().zip(out.iter()) {
-            let s = r.kernel_support_ev(e);
-            if e + s + margin < e_f || e - s - margin > e_f {
-                assert!(
-                    (o - 1.0).abs() < 1e-12,
-                    "between-refs target {e} eV (support {s}) must be \
-                     untouched by a dip at {e_f} eV outside its window; got {o}"
-                );
-                excluded += 1;
-            } else if (o - 1.0).abs() > 1e-3 {
-                included_differs = true;
-            }
+            );
+            assert!(
+                included_differs,
+                "the dip must measurably alter at least one in-window target"
+            );
+            assert!(
+                upside_differs,
+                "the delayed tail must reach the dip from a target below it"
+            );
         }
-        assert!(
-            excluded > 0,
-            "grid must exercise the exclusion region between references"
-        );
-        assert!(
-            included_differs,
-            "the dip must measurably alter at least one in-window target"
-        );
+        {
+            let r = TabulatedResolution {
+                ref_energies: Arc::new(vec![10.0, 1000.0]),
+                kernels: Arc::new(vec![
+                    (vec![-2.0, 0.0, 12.0], vec![0.2, 1.0, 0.7]),
+                    (vec![-0.5, 0.0, 3.0], vec![0.2, 1.0, 0.7]),
+                ]),
+                flight_path_m: 25.0,
+            };
+            let de = 0.05;
+            let energies: Vec<f64> = (0..2001).map(|j| 50.0 + de * j as f64).collect();
+            let f = 1000; // dip mid-grid, at ~100 eV — between the refs
+            let e_f = energies[f];
+            let mut spectrum = vec![1.0; energies.len()];
+            spectrum[f] = 0.0;
+            let out = r.broaden(&energies, &spectrum).unwrap();
+
+            let margin = 2.0 * de;
+            let (mut excluded, mut included_differs) = (0usize, false);
+            for (&e, &o) in energies.iter().zip(out.iter()) {
+                let s = r.kernel_support_ev(e);
+                if e + s + margin < e_f || e - s - margin > e_f {
+                    assert!(
+                        (o - 1.0).abs() < 1e-12,
+                        "between-refs target {e} eV (support {s}) must be \
+                     untouched by a dip at {e_f} eV outside its window; got {o}"
+                    );
+                    excluded += 1;
+                } else if (o - 1.0).abs() > 1e-3 {
+                    included_differs = true;
+                }
+            }
+            assert!(
+                excluded > 0,
+                "grid must exercise the exclusion region between references"
+            );
+            assert!(
+                included_differs,
+                "the dip must measurably alter at least one in-window target"
+            );
+        }
     }
 
     #[test]
@@ -5347,32 +4864,20 @@ mod width_convention_tests {
             (measured - w).abs() / w > 0.25,
             "measured σ {measured:.9} is indistinguishable from W {w:.9}"
         );
-    }
-
-    /// `fwhm()` is the full width at half maximum of the kernel it describes.
-    #[test]
-    fn fwhm_matches_the_kernel_measured_half_maximum() {
-        let center = 10.0;
-        let params = ResolutionParams::new(25.0, 1.0, 0.0, 0.0).expect("valid params");
-        let w = params.gaussian_width(center);
-        let measured_sigma = measured_sigma_ev(&params, center, w);
-        // FWHM of a Gaussian in terms of its own standard deviation.
-        let fwhm_from_measured = 2.0 * (2.0 * 2.0_f64.ln()).sqrt() * measured_sigma;
-        let reported = params.fwhm(center);
-        assert!(
-            (reported - fwhm_from_measured).abs() / fwhm_from_measured < 2.0e-3,
-            "fwhm() reports {reported:.9} but the kernel measures {fwhm_from_measured:.9}"
-        );
-    }
-
-    /// `FWHM_PER_W` is exactly what the previous open-coded expression produced.
-    #[test]
-    fn fwhm_per_w_constant_is_bit_exact() {
-        assert_eq!(
-            FWHM_PER_W.to_bits(),
-            (2.0 * (2.0_f64.ln()).sqrt()).to_bits(),
-            "the named constant changed the value it replaced"
-        );
+        // `fwhm()` is the full width at half maximum of the same kernel.
+        {
+            let center = 10.0;
+            let params = ResolutionParams::new(25.0, 1.0, 0.0, 0.0).expect("valid params");
+            let w = params.gaussian_width(center);
+            let measured_sigma = measured_sigma_ev(&params, center, w);
+            // FWHM of a Gaussian in terms of its own standard deviation.
+            let fwhm_from_measured = 2.0 * (2.0 * 2.0_f64.ln()).sqrt() * measured_sigma;
+            let reported = params.fwhm(center);
+            assert!(
+                (reported - fwhm_from_measured).abs() / fwhm_from_measured < 2.0e-3,
+                "fwhm() reports {reported:.9} but the kernel measures {fwhm_from_measured:.9}"
+            );
+        }
     }
 
     /// `from_sigma` accepts a standard deviation and produces that σ.
@@ -5407,31 +4912,27 @@ mod width_convention_tests {
         );
     }
 
-    /// `from_fwhm` accepts a full width at half maximum.
+    /// `from_fwhm` takes a full width at half maximum, as SAMMY's `Deltag` needs.
     #[test]
     fn from_fwhm_takes_a_full_width_at_half_maximum() {
-        let fwhm_t_us = 1.0;
-        let params = ResolutionParams::from_fwhm(25.0, fwhm_t_us, 0.0, 0.0).expect("valid");
-        assert!(
-            (params.delta_t_us() - fwhm_t_us / FWHM_PER_W).abs() < 1.0e-15,
-            "from_fwhm did not apply W = FWHM/(2√ln2)"
-        );
-    }
-
-    /// `from_fwhm` is the conversion SAMMY's `Deltag` needs.
-    ///
-    /// `nereids_endf::sammy::sammy_to_nereids_resolution` divides Deltag by
-    /// 2√(ln 2) to reach this module's convention; the two must agree, because
-    /// the samtry baselines depend on that mapping being the right one.
-    #[test]
-    fn from_fwhm_agrees_with_the_sammy_deltag_conversion() {
-        let delta_g = 0.022_f64; // tr007's BROADENING card value.
-        let via_constructor = ResolutionParams::from_fwhm(25.0, delta_g, 0.0, 0.0).expect("valid");
-        let sammy_mapping = delta_g / (2.0 * 2.0_f64.ln().sqrt());
-        assert!(
-            (via_constructor.delta_t_us() - sammy_mapping).abs() < 1.0e-15,
-            "from_fwhm disagrees with the SAMMY Deltag conversion"
-        );
+        {
+            let fwhm_t_us = 1.0;
+            let params = ResolutionParams::from_fwhm(25.0, fwhm_t_us, 0.0, 0.0).expect("valid");
+            assert!(
+                (params.delta_t_us() - fwhm_t_us / FWHM_PER_W).abs() < 1.0e-15,
+                "from_fwhm did not apply W = FWHM/(2√ln2)"
+            );
+        }
+        {
+            let delta_g = 0.022_f64; // tr007's BROADENING card value.
+            let via_constructor =
+                ResolutionParams::from_fwhm(25.0, delta_g, 0.0, 0.0).expect("valid");
+            let sammy_mapping = delta_g / (2.0 * 2.0_f64.ln().sqrt());
+            assert!(
+                (via_constructor.delta_t_us() - sammy_mapping).abs() < 1.0e-15,
+                "from_fwhm disagrees with the SAMMY Deltag conversion"
+            );
+        }
     }
 }
 

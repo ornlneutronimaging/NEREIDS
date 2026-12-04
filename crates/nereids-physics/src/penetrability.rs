@@ -371,133 +371,62 @@ fn bessel_fg(l: u32, rho: f64) -> (f64, f64) {
 mod tests {
     use super::*;
 
+    /// Blatt–Weisskopf closed forms; the general recursion agrees with them.
     #[test]
-    fn test_penetrability_l0() {
+    fn penetrability_matches_blatt_weisskopf_closed_forms() {
         // P_0(ρ) = ρ
         assert!((penetrability(0, 0.5) - 0.5).abs() < 1e-15);
         assert!((penetrability(0, 1.0) - 1.0).abs() < 1e-15);
         assert!((penetrability(0, 0.001) - 0.001).abs() < 1e-15);
-    }
 
-    #[test]
-    fn test_penetrability_l1() {
         // P_1(ρ) = ρ³/(1 + ρ²)
         let rho = 0.5;
         let expected = 0.5_f64.powi(3) / (1.0 + 0.25);
         assert!((penetrability(1, rho) - expected).abs() < 1e-15);
-
         let rho = 1.0;
         let expected = 1.0 / 2.0;
         assert!((penetrability(1, rho) - expected).abs() < 1e-15);
-    }
 
-    #[test]
-    fn test_penetrability_l2() {
         // P_2(ρ) = ρ⁵/(9 + 3ρ² + ρ⁴)
         let rho = 1.0;
         let expected = 1.0 / (9.0 + 3.0 + 1.0);
         assert!((penetrability(2, rho) - expected).abs() < 1e-15);
+
+        for (l, rho) in [(2u32, 2.0), (3u32, 1.5)] {
+            let p_explicit = penetrability(l, rho);
+            let p_general = penetrability_general(l, rho);
+            assert!(
+                (p_explicit - p_general).abs() < 1e-10,
+                "l={l}: explicit={}, general={}",
+                p_explicit,
+                p_general
+            );
+        }
     }
 
+    /// Shift factors at real ρ and at imaginary ρ = iκ (closed channels).
     #[test]
-    fn test_shift_factor_l0() {
+    fn shift_factors_match_closed_forms() {
         // S_0 = 0 always
         assert!((shift_factor(0, 0.5)).abs() < 1e-15);
         assert!((shift_factor(0, 5.0)).abs() < 1e-15);
-    }
-
-    #[test]
-    fn test_shift_factor_l1() {
         // S_1(ρ) = -1/(1 + ρ²)
-        let rho = 1.0;
-        assert!((shift_factor(1, rho) - (-0.5)).abs() < 1e-15);
-        let rho = 0.0;
-        assert!((shift_factor(1, rho) - (-1.0)).abs() < 1e-15);
-    }
+        assert!((shift_factor(1, 1.0) - (-0.5)).abs() < 1e-15);
+        assert!((shift_factor(1, 0.0) - (-1.0)).abs() < 1e-15);
 
-    #[test]
-    fn test_phase_shift_l0() {
-        // φ_0(ρ) = ρ
-        assert!((phase_shift(0, 0.5) - 0.5).abs() < 1e-15);
-        assert!((phase_shift(0, 1.0) - 1.0).abs() < 1e-15);
-    }
-
-    #[test]
-    fn test_phase_shift_l1() {
-        // φ_1(ρ) = ρ - arctan(ρ)
-        let rho = 1.0;
-        let expected = 1.0 - 1.0_f64.atan();
-        assert!((phase_shift(1, rho) - expected).abs() < 1e-14);
-    }
-
-    #[test]
-    fn test_phase_shift_small_rho() {
-        // For small ρ, φ_l ≈ ρ^(2l+1) / (1·3·5···(2l+1))²
-        // φ_0(0.01) ≈ 0.01
-        assert!((phase_shift(0, 0.01) - 0.01).abs() < 1e-10);
-        // φ_1(0.01) ≈ 0.01 - arctan(0.01) ≈ 3.33e-7
-        let expected = 0.01 - 0.01_f64.atan();
-        assert!((phase_shift(1, 0.01) - expected).abs() < 1e-15);
-    }
-
-    #[test]
-    fn test_general_matches_explicit_l2() {
-        // Verify that the general recursion gives the same result as explicit l=2
-        let rho = 2.0;
-        let p_explicit = penetrability(2, rho);
-        let p_general = penetrability_general(2, rho);
-        assert!(
-            (p_explicit - p_general).abs() < 1e-10,
-            "explicit={}, general={}",
-            p_explicit,
-            p_general
-        );
-    }
-
-    // ── shift_factor_closed tests ─────────────────────────────────────────────
-
-    #[test]
-    fn test_shift_factor_closed_l0() {
-        // S_0 = 0 regardless of κ
         assert_eq!(shift_factor_closed(0, 0.0), 0.0);
         assert_eq!(shift_factor_closed(0, 2.0), 0.0);
-    }
-
-    #[test]
-    fn test_shift_factor_closed_l1_continuity() {
         // At κ → 0: S_1(iκ) = −1/(1−κ²) → −1 = S_1(0) from the real-ρ formula.
-        // Continuity: S_1(ρ=0) = −1/(1+0) = −1; S_1(i·0) = −1/(1−0) = −1.
         let s = shift_factor_closed(1, 1e-10);
         assert!((s - (-1.0)).abs() < 1e-8, "got {s}");
-    }
-
-    #[test]
-    fn test_shift_factor_closed_l1_exact() {
-        // S_1(i·0.5) = −1/(1−0.25) = −4/3
-        let expected = -4.0 / 3.0;
-        let got = shift_factor_closed(1, 0.5);
-        assert!(
-            (got - expected).abs() < 1e-12,
-            "got {got}, expected {expected}"
-        );
-    }
-
-    #[test]
-    fn test_shift_factor_closed_l2_exact() {
-        // S_2(i·0.5): k2=0.25, k4=0.0625
-        // num = -(18−3·0.25) = -(18−0.75) = −17.25
-        // den = 9−3·0.25+0.0625 = 9−0.75+0.0625 = 8.3125
-        let expected = -17.25 / 8.3125;
-        let got = shift_factor_closed(2, 0.5);
-        assert!(
-            (got - expected).abs() < 1e-12,
-            "got {got}, expected {expected}"
-        );
-    }
-
-    #[test]
-    fn test_shift_factor_closed_general_matches_explicit_l4() {
-        // Verify general recursion against closed-form for l=4.
+        // S_1(i·0.5) = −1/(1−0.25); S_2(i·0.5) = −(18−3κ²)/(9−3κ²+κ⁴).
+        for (l, expected) in [(1u32, -4.0 / 3.0), (2u32, -17.25 / 8.3125)] {
+            let got = shift_factor_closed(l, 0.5);
+            assert!(
+                (got - expected).abs() < 1e-12,
+                "l={l}: got {got}, expected {expected}"
+            );
+        }
         let kappa = 0.3;
         let explicit = shift_factor_closed(4, kappa);
         let general = shift_factor_closed_general(4, kappa);
@@ -507,20 +436,17 @@ mod tests {
         );
     }
 
+    /// Hard-sphere phase shifts φ_0 = ρ and φ_1 = ρ − arctan ρ.
     #[test]
-    fn test_general_matches_explicit_l3() {
-        let rho = 1.5;
-        let p_explicit = penetrability(3, rho);
-        let p_general = penetrability_general(3, rho);
-        assert!(
-            (p_explicit - p_general).abs() < 1e-10,
-            "explicit={}, general={}",
-            p_explicit,
-            p_general
-        );
+    fn phase_shift_matches_closed_forms() {
+        assert!((phase_shift(0, 0.5) - 0.5).abs() < 1e-15);
+        assert!((phase_shift(0, 1.0) - 1.0).abs() < 1e-15);
+        assert!((phase_shift(0, 0.01) - 0.01).abs() < 1e-10);
+        let expected = 1.0 - 1.0_f64.atan();
+        assert!((phase_shift(1, 1.0) - expected).abs() < 1e-14);
+        let expected = 0.01 - 0.01_f64.atan();
+        assert!((phase_shift(1, 0.01) - expected).abs() < 1e-15);
     }
-
-    // ── Fix #4: phase_shift continuity across the rational-form pole ──────────
 
     /// The old one-argument `ρ − atan(X/Y)` form jumps by −π whenever the
     /// rational denominator Y crosses zero.  The Sinsix `atan2` form must be

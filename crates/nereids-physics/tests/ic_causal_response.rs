@@ -86,118 +86,291 @@ fn prompt_only_bins_match_closed_form_and_keep_physical_time() {
     );
 }
 
+/// Energy laws are evaluated at the true energy, and speed-scaled rates keep the
+/// pulse shape in scaled time.
 #[test]
 fn energy_law_is_evaluated_at_true_energy() {
-    let flight_path_m = 25.0;
-    let params = IkedaCarpenterParams {
-        alpha: EnergyLaw::SqrtE { a0: 1.0, a1: 0.0 },
-        beta: EnergyLaw::Const(0.1),
-        r: EnergyLaw::Const(0.0),
-        burst_sigma_us: None,
-        channel_fwhm_us: None,
-        detector_tail: None,
-    };
-    let model = IkedaCarpenter::new(params, flight_path_m, &SynthesisGrid::new(1.0, 100.0))
-        .expect("valid energy-dependent IC model");
+    {
+        let flight_path_m = 25.0;
+        let params = IkedaCarpenterParams {
+            alpha: EnergyLaw::SqrtE { a0: 1.0, a1: 0.0 },
+            beta: EnergyLaw::Const(0.1),
+            r: EnergyLaw::Const(0.0),
+            burst_sigma_us: None,
+            channel_fwhm_us: None,
+            detector_tail: None,
+        };
+        let model = IkedaCarpenter::new(params, flight_path_m, &SynthesisGrid::new(1.0, 100.0))
+            .expect("valid energy-dependent IC model");
 
-    for true_energy_ev in [1.0_f64, 4.0] {
-        let nominal_arrival = TOF_FACTOR * flight_path_m / true_energy_ev.sqrt();
-        let edges = [nominal_arrival, nominal_arrival + 1.0];
-        let got = model
-            .detector_bin_probabilities(true_energy_ev, &edges, 0.0)
-            .expect("valid detector bin")[0];
-        let alpha = true_energy_ev.sqrt();
-        let want = gamma3_cdf(alpha);
-        assert!(
-            (got - want).abs() < 2e-12,
-            "E={true_energy_ev} eV used the wrong pulse: {got:.16e} != {want:.16e}"
-        );
+        for true_energy_ev in [1.0_f64, 4.0] {
+            let nominal_arrival = TOF_FACTOR * flight_path_m / true_energy_ev.sqrt();
+            let edges = [nominal_arrival, nominal_arrival + 1.0];
+            let got = model
+                .detector_bin_probabilities(true_energy_ev, &edges, 0.0)
+                .expect("valid detector bin")[0];
+            let alpha = true_energy_ev.sqrt();
+            let want = gamma3_cdf(alpha);
+            assert!(
+                (got - want).abs() < 2e-12,
+                "E={true_energy_ev} eV used the wrong pulse: {got:.16e} != {want:.16e}"
+            );
+        }
     }
-}
 
-#[test]
-fn moderator_rates_that_follow_neutron_speed_preserve_scaled_pulse_time() {
-    let flight_path_m = 25.0;
-    let params = IkedaCarpenterParams {
-        alpha: EnergyLaw::SqrtE { a0: 2.0, a1: 0.0 },
-        beta: EnergyLaw::SqrtE { a0: 0.5, a1: 0.0 },
-        r: EnergyLaw::Const(0.3),
-        burst_sigma_us: None,
-        channel_fwhm_us: None,
-        detector_tail: None,
-    };
-    let model = IkedaCarpenter::new(params, flight_path_m, &SynthesisGrid::new(1.0, 4.0))
-        .expect("valid speed-scaled IC model");
-
-    let probability_to_scaled_delay = |energy_ev: f64, delay_us: f64| {
-        let arrival = TOF_FACTOR * flight_path_m / energy_ev.sqrt();
-        model
-            .detector_bin_probabilities(energy_ev, &[arrival, arrival + delay_us], 0.0)
-            .expect("valid detector bin")[0]
-    };
-
-    let at_one_ev = probability_to_scaled_delay(1.0, 2.0);
-    let at_four_ev = probability_to_scaled_delay(4.0, 1.0);
-    assert!(
-        (at_one_ev - at_four_ev).abs() < 2e-12,
-        "speed-scaled moderator pulse changed shape: {at_one_ev:.16e} != {at_four_ev:.16e}"
-    );
-}
-
-#[test]
-fn probe_outside_synthesis_range_rejects_nonphysical_beta_law() {
-    let model = IkedaCarpenter::new(
-        IkedaCarpenterParams {
-            alpha: EnergyLaw::Const(1.0),
-            beta: EnergyLaw::SqrtE { a0: -1.0, a1: 2.0 },
+    {
+        let flight_path_m = 25.0;
+        let params = IkedaCarpenterParams {
+            alpha: EnergyLaw::SqrtE { a0: 2.0, a1: 0.0 },
+            beta: EnergyLaw::SqrtE { a0: 0.5, a1: 0.0 },
             r: EnergyLaw::Const(0.3),
             burst_sigma_us: None,
             channel_fwhm_us: None,
             detector_tail: None,
-        },
-        25.0,
-        &SynthesisGrid::new(1.0, 2.0),
-    )
-    .expect("beta law is physical inside the synthesis range");
+        };
+        let model = IkedaCarpenter::new(params, flight_path_m, &SynthesisGrid::new(1.0, 4.0))
+            .expect("valid speed-scaled IC model");
 
-    let legacy_error = model
-        .kernel_at(9.0)
-        .expect_err("legacy kernel probe must reject a negative beta law")
-        .to_string();
-    assert!(
-        legacy_error.contains("beta(9)"),
-        "legacy kernel probe hid the invalid beta law behind: {legacy_error}"
-    );
-    assert!(
-        model.source_pulse_at(9.0).is_err(),
-        "physical source probe must reject a negative beta law"
-    );
+        let probability_to_scaled_delay = |energy_ev: f64, delay_us: f64| {
+            let arrival = TOF_FACTOR * flight_path_m / energy_ev.sqrt();
+            model
+                .detector_bin_probabilities(energy_ev, &[arrival, arrival + delay_us], 0.0)
+                .expect("valid detector bin")[0]
+        };
+
+        let at_one_ev = probability_to_scaled_delay(1.0, 2.0);
+        let at_four_ev = probability_to_scaled_delay(4.0, 1.0);
+        assert!(
+            (at_one_ev - at_four_ev).abs() < 2e-12,
+            "speed-scaled moderator pulse changed shape: {at_one_ev:.16e} != {at_four_ev:.16e}"
+        );
+    }
 }
 
+/// Construction and probes reject singular or nonphysical rate laws.
 #[test]
-fn invalid_detector_edges_fail_instead_of_being_reordered() {
-    let model = IkedaCarpenter::new(
-        IkedaCarpenterParams::constant(1.0, 0.1, 0.0),
-        25.0,
-        &SynthesisGrid::new(1.0, 100.0),
-    )
-    .expect("valid IC model");
+fn ikeda_carpenter_rejects_singular_and_nonphysical_laws() {
+    {
+        let model = IkedaCarpenter::new(
+            IkedaCarpenterParams {
+                alpha: EnergyLaw::Const(1.0),
+                beta: EnergyLaw::SqrtE { a0: -1.0, a1: 2.0 },
+                r: EnergyLaw::Const(0.3),
+                burst_sigma_us: None,
+                channel_fwhm_us: None,
+                detector_tail: None,
+            },
+            25.0,
+            &SynthesisGrid::new(1.0, 2.0),
+        )
+        .expect("beta law is physical inside the synthesis range");
 
-    assert!(
-        model
-            .detector_bin_probabilities(10.0, &[100.0, 99.0], 0.0)
-            .is_err()
-    );
-    assert!(
-        model
-            .detector_bin_probabilities(10.0, &[100.0, f64::NAN], 0.0)
-            .is_err()
-    );
-    assert!(
-        model
-            .detector_bin_probabilities(0.0, &[100.0, 101.0], 0.0)
-            .is_err()
-    );
+        let legacy_error = model
+            .kernel_at(9.0)
+            .expect_err("legacy kernel probe must reject a negative beta law")
+            .to_string();
+        assert!(
+            legacy_error.contains("beta(9)"),
+            "legacy kernel probe hid the invalid beta law behind: {legacy_error}"
+        );
+        assert!(
+            model.source_pulse_at(9.0).is_err(),
+            "physical source probe must reject a negative beta law"
+        );
+    }
+
+    {
+        let grid = SynthesisGrid::new(5.0, 50.0);
+        // Construction: an all-zero (undefined at every energy) rate law must be
+        // rejected loudly, not floored into a plausible ~1e9 µs⁻¹ rate.
+        for (name, params) in [
+            (
+                "alpha",
+                IkedaCarpenterParams {
+                    alpha: EnergyLaw::InverseLambda { a0: 0.0, a1: 0.0 },
+                    beta: EnergyLaw::Const(0.1),
+                    r: EnergyLaw::Const(0.0),
+                    burst_sigma_us: None,
+                    channel_fwhm_us: None,
+                    detector_tail: None,
+                },
+            ),
+            (
+                "beta",
+                IkedaCarpenterParams {
+                    alpha: EnergyLaw::Const(2.0),
+                    beta: EnergyLaw::InverseLambda { a0: 0.0, a1: 0.0 },
+                    r: EnergyLaw::Const(0.5),
+                    burst_sigma_us: None,
+                    channel_fwhm_us: None,
+                    detector_tail: None,
+                },
+            ),
+            (
+                "tiny-negative beta",
+                IkedaCarpenterParams {
+                    alpha: EnergyLaw::Const(2.0),
+                    beta: EnergyLaw::InverseLambda {
+                        a0: -5.0e-10,
+                        a1: 0.0,
+                    },
+                    r: EnergyLaw::Const(0.5),
+                    burst_sigma_us: None,
+                    channel_fwhm_us: None,
+                    detector_tail: None,
+                },
+            ),
+        ] {
+            let err = IkedaCarpenter::new(params, 25.0, &grid)
+                .expect_err("singular law must not construct")
+                .to_string();
+            assert!(
+                err.contains("singular"),
+                "{name}: error must name the singularity, got: {err}"
+            );
+        }
+
+        // Probe-time: a law regular over the synthesis range whose denominator crosses
+        // zero at a probe energy outside it must fail at that probe.
+        let lambda_at_4 = 1.0 / EnergyLaw::InverseLambda { a0: 0.0, a1: 1.0 }.eval(4.0);
+        let crossing = EnergyLaw::InverseLambda {
+            a0: 1.0,
+            a1: -1.0 / lambda_at_4,
+        };
+        let model = IkedaCarpenter::new(
+            IkedaCarpenterParams {
+                alpha: EnergyLaw::Const(2.0),
+                beta: crossing,
+                r: EnergyLaw::Const(0.2),
+                burst_sigma_us: None,
+                channel_fwhm_us: None,
+                detector_tail: None,
+            },
+            25.0,
+            &grid,
+        )
+        .expect("regular over the synthesis range");
+        let err = model
+            .kernel_at(4.0)
+            .expect_err("singular probe energy must be rejected")
+            .to_string();
+        assert!(
+            err.contains("singular"),
+            "probe error must name the singularity, got: {err}"
+        );
+    }
+
+    {
+        // κ = 0 (undefined) and tiny-negative κ (divergent law) must not be
+        // silently mapped to R = 0 by eval's floor.
+        for kappa in [0.0, -5.0e-10] {
+            let err = IkedaCarpenter::new(
+                IkedaCarpenterParams {
+                    alpha: EnergyLaw::Const(2.0),
+                    beta: EnergyLaw::Const(0.5),
+                    r: EnergyLaw::ExpMilliEv { kappa },
+                    burst_sigma_us: None,
+                    channel_fwhm_us: None,
+                    detector_tail: None,
+                },
+                25.0,
+                &SynthesisGrid::new(1.0, 100.0),
+            )
+            .expect_err("singular R law must not construct")
+            .to_string();
+            assert!(
+                err.contains("singular"),
+                "κ = {kappa}: error must name the singularity, got: {err}"
+            );
+        }
+        // A small POSITIVE κ is the legitimate κ → 0⁺ limit (R → 0) and stays valid.
+        IkedaCarpenter::new(
+            IkedaCarpenterParams {
+                alpha: EnergyLaw::Const(2.0),
+                beta: EnergyLaw::Const(0.5),
+                r: EnergyLaw::ExpMilliEv { kappa: 5.0e-10 },
+                burst_sigma_us: None,
+                channel_fwhm_us: None,
+                detector_tail: None,
+            },
+            25.0,
+            &SynthesisGrid::new(1.0, 100.0),
+        )
+        .expect("positive tiny κ is the valid R → 0 limit");
+    }
+}
+
+/// Detector-time evaluation refuses bad edges, a Gaussian burst, invalid triangles
+/// and vanishing rates.
+#[test]
+fn detector_time_refuses_invalid_inputs() {
+    {
+        let model = IkedaCarpenter::new(
+            IkedaCarpenterParams::constant(1.0, 0.1, 0.0),
+            25.0,
+            &SynthesisGrid::new(1.0, 100.0),
+        )
+        .expect("valid IC model");
+
+        assert!(
+            model
+                .detector_bin_probabilities(10.0, &[100.0, 99.0], 0.0)
+                .is_err()
+        );
+        assert!(
+            model
+                .detector_bin_probabilities(10.0, &[100.0, f64::NAN], 0.0)
+                .is_err()
+        );
+        assert!(
+            model
+                .detector_bin_probabilities(0.0, &[100.0, 101.0], 0.0)
+                .is_err()
+        );
+    }
+
+    {
+        let nominal = TOF_FACTOR * 25.0 / 25.0_f64.sqrt();
+        for channel_fwhm_us in [None, Some(0.35)] {
+            let model = IkedaCarpenter::new(
+                IkedaCarpenterParams {
+                    burst_sigma_us: Some(0.5),
+                    channel_fwhm_us,
+                    ..IkedaCarpenterParams::constant(2.0, 0.1, 0.0)
+                },
+                25.0,
+                &SynthesisGrid::new(1.0, 100.0),
+            )
+            .expect("the synthesized kernel still accepts a burst");
+            for err in [
+                model
+                    .detector_bin_probabilities(25.0, &[nominal, nominal + 1.0], 0.0)
+                    .expect_err("detector bins must refuse a burst")
+                    .to_string(),
+                model
+                    .params()
+                    .delays_us(25.0)
+                    .expect_err("delays must refuse a burst")
+                    .to_string(),
+            ] {
+                assert!(err.contains("Gaussian burst"), "got: {err}");
+            }
+        }
+    }
+
+    {
+        let edges = [360.0, 361.0, 362.0];
+        for fwhm_us in [-0.35, f64::NAN, f64::INFINITY] {
+            let pulse = constant_pulse(1.7, 0.25, 0.3, fwhm_us);
+            assert!(pulse.bin_probabilities_at(25.0, 359.0, &edges).is_err());
+            assert!(DetectorPulse::new(pulse, (1.0, 100.0), 64).is_err());
+        }
+        for (alpha, beta) in [(5e-10, 0.25), (1.7, 5e-10)] {
+            let pulse = constant_pulse(alpha, beta, 0.3, 0.0);
+            assert!(pulse.bin_pulse_slopes_at(25.0, 359.0, &edges).is_err());
+            assert!(DetectorPulse::new(pulse, (1.0, 100.0), 64).is_err());
+        }
+    }
 }
 
 #[test]
@@ -320,68 +493,74 @@ fn symmetric_sns_pulse_fold_keeps_source_clock_and_preserves_missing_tail_mass()
     assert!(probabilities.iter().all(|p| p.is_finite() && *p >= 0.0));
 }
 
+/// Extreme rates and far windows stay probabilities; non-finite rates return NaN.
 #[test]
-fn a_gaussian_burst_is_refused_in_detector_time() {
-    let nominal = TOF_FACTOR * 25.0 / 25.0_f64.sqrt();
-    for channel_fwhm_us in [None, Some(0.35)] {
+fn extreme_limits_stay_probabilities_or_visible_nan() {
+    {
+        let (alpha, beta, r, fwhm) = (1.0_f64, 1.0e-9, 1.0e-9, 0.35);
+        let flight_path_m = 25.0_f64;
+        let true_energy_ev = 25.0_f64;
         let model = IkedaCarpenter::new(
             IkedaCarpenterParams {
-                burst_sigma_us: Some(0.5),
-                channel_fwhm_us,
-                ..IkedaCarpenterParams::constant(2.0, 0.1, 0.0)
+                channel_fwhm_us: Some(fwhm),
+                ..IkedaCarpenterParams::constant(alpha, beta, r)
             },
-            25.0,
-            &SynthesisGrid::new(1.0, 100.0),
+            flight_path_m,
+            &SynthesisGrid::new(24.0, 26.0),
         )
-        .expect("the synthesized kernel still accepts a burst");
-        for err in [
-            model
-                .detector_bin_probabilities(25.0, &[nominal, nominal + 1.0], 0.0)
-                .expect_err("detector bins must refuse a burst")
-                .to_string(),
-            model
-                .params()
-                .delays_us(25.0)
-                .expect_err("delays must refuse a burst")
-                .to_string(),
-        ] {
-            assert!(err.contains("Gaussian burst"), "got: {err}");
-        }
+        .expect("valid folded IC model");
+        let nominal = TOF_FACTOR * flight_path_m / true_energy_ev.sqrt();
+        let edges: Vec<f64> = (0..=21_000)
+            .map(|k| nominal - fwhm + 0.001 * f64::from(k))
+            .collect();
+        let bins = model
+            .detector_bin_probabilities(true_energy_ev, &edges, 0.0)
+            .expect("valid detector bins");
+        let total: f64 = bins.iter().sum();
+        assert!(total <= 1.0 + 1.0e-12, "bins sum to {total}");
+
+        let far = model
+            .detector_bin_probabilities(true_energy_ev, &[nominal - 1.0, nominal + 1.0e103], 0.0)
+            .expect("valid detector bins");
+        assert!(
+            (far[0] - 1.0).abs() < 1.0e-12,
+            "far window holds {}",
+            far[0]
+        );
     }
-}
 
-#[test]
-fn a_folded_pulse_with_slow_storage_stays_a_probability() {
-    let (alpha, beta, r, fwhm) = (1.0_f64, 1.0e-9, 1.0e-9, 0.35);
-    let flight_path_m = 25.0_f64;
-    let true_energy_ev = 25.0_f64;
-    let model = IkedaCarpenter::new(
-        IkedaCarpenterParams {
-            channel_fwhm_us: Some(fwhm),
-            ..IkedaCarpenterParams::constant(alpha, beta, r)
-        },
-        flight_path_m,
-        &SynthesisGrid::new(24.0, 26.0),
-    )
-    .expect("valid folded IC model");
-    let nominal = TOF_FACTOR * flight_path_m / true_energy_ev.sqrt();
-    let edges: Vec<f64> = (0..=21_000)
-        .map(|k| nominal - fwhm + 0.001 * f64::from(k))
-        .collect();
-    let bins = model
-        .detector_bin_probabilities(true_energy_ev, &edges, 0.0)
-        .expect("valid detector bins");
-    let total: f64 = bins.iter().sum();
-    assert!(total <= 1.0 + 1.0e-12, "bins sum to {total}");
+    {
+        let deep_prompt = ic_cdf(1.0, 1.0e-6, 0.5, 1.0e103);
+        assert_eq!(deep_prompt, 1.0, "deep prompt tail must saturate at 1");
 
-    let far = model
-        .detector_bin_probabilities(true_energy_ev, &[nominal - 1.0, nominal + 1.0e103], 0.0)
-        .expect("valid detector bins");
-    assert!(
-        (far[0] - 1.0).abs() < 1.0e-12,
-        "far window holds {}",
-        far[0]
-    );
+        let instant_storage = ic_cdf(1.0, 1.0e101, 0.5, 1.0);
+        assert!(
+            instant_storage.is_finite() && (0.0..=1.0).contains(&instant_storage),
+            "instant-storage limit must stay finite, got {instant_storage}"
+        );
+        assert!(
+            (instant_storage - gamma3_cdf(1.0)).abs() < 1.0e-15,
+            "instant storage decays to the prompt CDF"
+        );
+
+        let overflow_prompt = ic_cdf(1.0e155, 1.0, 0.0, 1.0);
+        assert_eq!(overflow_prompt, 1.0, "Γ₃ far tail must saturate at 1");
+    }
+
+    {
+        // Domain contract: garbage in stays visible. A NaN rate must not be
+        // floored into a plausible CDF or pulse value.
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(ic_cdf(bad, 0.5, 0.3, 2.0).is_nan());
+            assert!(ic_cdf(2.0, bad, 0.3, 2.0).is_nan());
+            assert!(ic_cdf(2.0, 0.5, bad, 2.0).is_nan());
+            assert!(ic_pulse(bad, 0.5, 0.3, 2.0).is_nan());
+            assert!(ic_pulse(2.0, bad, 0.3, 2.0).is_nan());
+            assert!(ic_pulse(2.0, 0.5, bad, 2.0).is_nan());
+        }
+        // Finite non-positive rates keep the documented floor semantics.
+        assert!(ic_cdf(-1.0, 0.5, 0.0, 2.0).is_finite());
+    }
 }
 
 #[test]
@@ -430,75 +609,6 @@ fn storage_cdf_matches_its_convolution_at_the_series_switch() {
         assert!(
             (cdf - oracle).abs() < 5.0e-12,
             "ic_cdf({alpha}, {beta}, {r}, {tau}) = {cdf:.16e} vs convolution {oracle:.16e}"
-        );
-    }
-}
-
-#[test]
-fn an_inactive_storage_rate_does_not_drive_the_fold() {
-    let (fwhm, flight_path_m, true_energy_ev) = (0.35_f64, 25.0_f64, 25.0_f64);
-    let nominal = TOF_FACTOR * flight_path_m / true_energy_ev.sqrt();
-    let model = |alpha: f64, beta: f64| {
-        IkedaCarpenter::new(
-            IkedaCarpenterParams {
-                channel_fwhm_us: Some(fwhm),
-                ..IkedaCarpenterParams::constant(alpha, beta, 0.0)
-            },
-            flight_path_m,
-            &SynthesisGrid::new(24.0, 26.0),
-        )
-        .expect("valid folded IC model")
-    };
-    let delay_edges = [-fwhm, -0.2, 0.0, 0.2, fwhm, 10.0];
-    let edges: Vec<f64> = delay_edges.iter().map(|d| nominal + d).collect();
-    let bins = |m: &IkedaCarpenter| {
-        m.detector_bin_probabilities(true_energy_ev, &edges, 0.0)
-            .expect("valid detector bins")
-    };
-
-    let (fast_storage, slow_storage) = (bins(&model(1.0, 1.0e12)), bins(&model(1.0, 0.1)));
-    for (a, b) in fast_storage.iter().zip(&slow_storage) {
-        assert!((a - b).abs() < 1.0e-14, "{a} vs {b}");
-    }
-}
-
-#[test]
-fn a_fast_pulse_folds_across_many_panels() {
-    let (alpha, fwhm) = (200.0_f64, 0.35_f64);
-    let flight_path_m = 25.0_f64;
-    let true_energy_ev = 25.0_f64;
-    let nominal = TOF_FACTOR * flight_path_m / true_energy_ev.sqrt();
-    let delay_edges: Vec<f64> = (0..=17).map(|k| -fwhm + 0.05 * f64::from(k)).collect();
-    let detector_edges: Vec<f64> = delay_edges.iter().map(|d| nominal + d).collect();
-    let model = IkedaCarpenter::new(
-        IkedaCarpenterParams {
-            channel_fwhm_us: Some(fwhm),
-            ..IkedaCarpenterParams::constant(alpha, 0.1, 0.0)
-        },
-        flight_path_m,
-        &SynthesisGrid::new(24.0, 26.0),
-    )
-    .expect("valid folded IC model");
-    let got = model
-        .detector_bin_probabilities(true_energy_ev, &detector_edges, 0.0)
-        .expect("valid folded detector bins");
-    let triangle = |c: f64| (1.0 - c.abs() / fwhm) / fwhm;
-    for (bin, edge) in delay_edges.windows(2).enumerate() {
-        let want = simpson(
-            |c| {
-                triangle(c)
-                    * (gamma3_cdf(alpha * (edge[1] - c)) - gamma3_cdf(alpha * (edge[0] - c)))
-            },
-            -fwhm,
-            fwhm,
-            20_000,
-        );
-        assert!(
-            (got[bin] - want).abs() < 1.0e-10,
-            "bin [{}, {}] µs: folded {:.12e} vs integral {want:.12e}",
-            edge[0],
-            edge[1],
-            got[bin]
         );
     }
 }
@@ -567,140 +677,131 @@ fn storage_with_channel_fold_preserves_missing_tail_mass() {
     );
 }
 
-#[test]
-fn singular_inverse_lambda_laws_are_rejected() {
-    let grid = SynthesisGrid::new(5.0, 50.0);
-    // Construction: an all-zero (undefined at every energy) rate law must be
-    // rejected loudly, not floored into a plausible ~1e9 µs⁻¹ rate.
-    for (name, params) in [
-        (
-            "alpha",
-            IkedaCarpenterParams {
-                alpha: EnergyLaw::InverseLambda { a0: 0.0, a1: 0.0 },
-                beta: EnergyLaw::Const(0.1),
-                r: EnergyLaw::Const(0.0),
-                burst_sigma_us: None,
-                channel_fwhm_us: None,
-                detector_tail: None,
-            },
-        ),
-        (
-            "beta",
-            IkedaCarpenterParams {
-                alpha: EnergyLaw::Const(2.0),
-                beta: EnergyLaw::InverseLambda { a0: 0.0, a1: 0.0 },
-                r: EnergyLaw::Const(0.5),
-                burst_sigma_us: None,
-                channel_fwhm_us: None,
-                detector_tail: None,
-            },
-        ),
-        (
-            "tiny-negative beta",
-            IkedaCarpenterParams {
-                alpha: EnergyLaw::Const(2.0),
-                beta: EnergyLaw::InverseLambda {
-                    a0: -5.0e-10,
-                    a1: 0.0,
-                },
-                r: EnergyLaw::Const(0.5),
-                burst_sigma_us: None,
-                channel_fwhm_us: None,
-                detector_tail: None,
-            },
-        ),
-    ] {
-        let err = IkedaCarpenter::new(params, 25.0, &grid)
-            .expect_err("singular law must not construct")
-            .to_string();
-        assert!(
-            err.contains("singular"),
-            "{name}: error must name the singularity, got: {err}"
-        );
-    }
-
-    let lambda_at_4 = 1.0 / EnergyLaw::InverseLambda { a0: 0.0, a1: 1.0 }.eval(4.0);
-    let crossing = EnergyLaw::InverseLambda {
-        a0: 1.0,
-        a1: -1.0 / lambda_at_4,
-    };
-    let model = IkedaCarpenter::new(
-        IkedaCarpenterParams {
-            alpha: EnergyLaw::Const(2.0),
-            beta: crossing,
-            r: EnergyLaw::Const(0.2),
-            burst_sigma_us: None,
-            channel_fwhm_us: None,
-            detector_tail: None,
-        },
-        25.0,
-        &grid,
-    )
-    .expect("regular over the synthesis range");
-    let err = model
-        .kernel_at(4.0)
-        .expect_err("singular probe energy must be rejected")
-        .to_string();
-    assert!(
-        err.contains("singular"),
-        "probe error must name the singularity, got: {err}"
-    );
-}
-
+/// Folded prompt bins match the triangle-fold integral for fast and wide pulses, and
+/// an inactive storage rate leaves them unchanged.
 #[test]
 fn folded_bins_match_the_triangle_fold_integral() {
-    let (alpha, fwhm) = (1.0_f64, 10.0_f64);
-    let flight_path_m = 25.0_f64;
-    let true_energy_ev = 25.0_f64;
-    let nominal = TOF_FACTOR * flight_path_m / true_energy_ev.sqrt();
-    let delay_edges: Vec<f64> = (0..=13).map(|k| -10.0 + 3.0 * k as f64).collect();
-    let detector_edges: Vec<f64> = delay_edges.iter().map(|d| nominal + d).collect();
-    let model = IkedaCarpenter::new(
-        IkedaCarpenterParams {
-            channel_fwhm_us: Some(fwhm),
-            ..IkedaCarpenterParams::constant(alpha, 0.1, 0.0)
-        },
-        flight_path_m,
-        &SynthesisGrid::new(24.0, 26.0),
-    )
-    .expect("valid folded IC model");
-    let got = model
-        .detector_bin_probabilities(true_energy_ev, &detector_edges, 0.0)
-        .expect("valid folded detector bins");
-
-    let triangle = |c: f64| {
-        if c.abs() >= fwhm {
-            0.0
-        } else {
-            (1.0 - c.abs() / fwhm) / fwhm
-        }
-    };
-    let bin_oracle = |lo: f64, hi: f64| {
-        simpson(
-            |c| triangle(c) * (gamma3_cdf(alpha * (hi - c)) - gamma3_cdf(alpha * (lo - c))),
-            -fwhm,
-            fwhm,
-            20_000,
+    {
+        let (alpha, fwhm) = (1.0_f64, 10.0_f64);
+        let flight_path_m = 25.0_f64;
+        let true_energy_ev = 25.0_f64;
+        let nominal = TOF_FACTOR * flight_path_m / true_energy_ev.sqrt();
+        let delay_edges: Vec<f64> = (0..=13).map(|k| -10.0 + 3.0 * k as f64).collect();
+        let detector_edges: Vec<f64> = delay_edges.iter().map(|d| nominal + d).collect();
+        let model = IkedaCarpenter::new(
+            IkedaCarpenterParams {
+                channel_fwhm_us: Some(fwhm),
+                ..IkedaCarpenterParams::constant(alpha, 0.1, 0.0)
+            },
+            flight_path_m,
+            &SynthesisGrid::new(24.0, 26.0),
         )
-    };
-    let mut leading_edge_mass = 0.0;
-    for (bin, edge) in delay_edges.windows(2).enumerate() {
-        let want = bin_oracle(edge[0], edge[1]);
+        .expect("valid folded IC model");
+        let got = model
+            .detector_bin_probabilities(true_energy_ev, &detector_edges, 0.0)
+            .expect("valid folded detector bins");
+
+        let triangle = |c: f64| {
+            if c.abs() >= fwhm {
+                0.0
+            } else {
+                (1.0 - c.abs() / fwhm) / fwhm
+            }
+        };
+        let bin_oracle = |lo: f64, hi: f64| {
+            simpson(
+                |c| triangle(c) * (gamma3_cdf(alpha * (hi - c)) - gamma3_cdf(alpha * (lo - c))),
+                -fwhm,
+                fwhm,
+                20_000,
+            )
+        };
+        let mut leading_edge_mass = 0.0;
+        for (bin, edge) in delay_edges.windows(2).enumerate() {
+            let want = bin_oracle(edge[0], edge[1]);
+            assert!(
+                (got[bin] - want).abs() < 1.0e-10,
+                "bin {bin} [{}, {}] µs: folded {:.12e} vs integral {want:.12e}",
+                edge[0],
+                edge[1],
+                got[bin]
+            );
+            if edge[1] <= -6.0 {
+                leading_edge_mass += got[bin];
+            }
+        }
         assert!(
-            (got[bin] - want).abs() < 1.0e-10,
-            "bin {bin} [{}, {}] µs: folded {:.12e} vs integral {want:.12e}",
-            edge[0],
-            edge[1],
-            got[bin]
+            leading_edge_mass > 5.0e-4,
+            "leading-edge bins must carry their mass, got {leading_edge_mass:.3e}"
         );
-        if edge[1] <= -6.0 {
-            leading_edge_mass += got[bin];
+    }
+
+    {
+        let (alpha, fwhm) = (200.0_f64, 0.35_f64);
+        let flight_path_m = 25.0_f64;
+        let true_energy_ev = 25.0_f64;
+        let nominal = TOF_FACTOR * flight_path_m / true_energy_ev.sqrt();
+        let delay_edges: Vec<f64> = (0..=17).map(|k| -fwhm + 0.05 * f64::from(k)).collect();
+        let detector_edges: Vec<f64> = delay_edges.iter().map(|d| nominal + d).collect();
+        let model = IkedaCarpenter::new(
+            IkedaCarpenterParams {
+                channel_fwhm_us: Some(fwhm),
+                ..IkedaCarpenterParams::constant(alpha, 0.1, 0.0)
+            },
+            flight_path_m,
+            &SynthesisGrid::new(24.0, 26.0),
+        )
+        .expect("valid folded IC model");
+        let got = model
+            .detector_bin_probabilities(true_energy_ev, &detector_edges, 0.0)
+            .expect("valid folded detector bins");
+        let triangle = |c: f64| (1.0 - c.abs() / fwhm) / fwhm;
+        for (bin, edge) in delay_edges.windows(2).enumerate() {
+            let want = simpson(
+                |c| {
+                    triangle(c)
+                        * (gamma3_cdf(alpha * (edge[1] - c)) - gamma3_cdf(alpha * (edge[0] - c)))
+                },
+                -fwhm,
+                fwhm,
+                20_000,
+            );
+            assert!(
+                (got[bin] - want).abs() < 1.0e-10,
+                "bin [{}, {}] µs: folded {:.12e} vs integral {want:.12e}",
+                edge[0],
+                edge[1],
+                got[bin]
+            );
         }
     }
-    assert!(
-        leading_edge_mass > 5.0e-4,
-        "leading-edge bins must carry their mass, got {leading_edge_mass:.3e}"
-    );
+
+    {
+        let (fwhm, flight_path_m, true_energy_ev) = (0.35_f64, 25.0_f64, 25.0_f64);
+        let nominal = TOF_FACTOR * flight_path_m / true_energy_ev.sqrt();
+        let model = |alpha: f64, beta: f64| {
+            IkedaCarpenter::new(
+                IkedaCarpenterParams {
+                    channel_fwhm_us: Some(fwhm),
+                    ..IkedaCarpenterParams::constant(alpha, beta, 0.0)
+                },
+                flight_path_m,
+                &SynthesisGrid::new(24.0, 26.0),
+            )
+            .expect("valid folded IC model")
+        };
+        let delay_edges = [-fwhm, -0.2, 0.0, 0.2, fwhm, 10.0];
+        let edges: Vec<f64> = delay_edges.iter().map(|d| nominal + d).collect();
+        let bins = |m: &IkedaCarpenter| {
+            m.detector_bin_probabilities(true_energy_ev, &edges, 0.0)
+                .expect("valid detector bins")
+        };
+
+        let (fast_storage, slow_storage) = (bins(&model(1.0, 1.0e12)), bins(&model(1.0, 0.1)));
+        for (a, b) in fast_storage.iter().zip(&slow_storage) {
+            assert!((a - b).abs() < 1.0e-14, "{a} vs {b}");
+        }
+    }
 }
 
 #[test]
@@ -720,82 +821,6 @@ fn storage_cdf_matches_arbitrary_precision_convolution_reference() {
             "ic_cdf({alpha}, {beta}, {r}, {tau}) = {cdf:.16e} vs external reference {reference:.16e}"
         );
     }
-}
-
-#[test]
-fn non_finite_rate_parameters_return_visible_nan() {
-    // Domain contract: garbage in stays visible. A NaN rate must not be
-    // floored into a plausible CDF or pulse value.
-    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        assert!(ic_cdf(bad, 0.5, 0.3, 2.0).is_nan());
-        assert!(ic_cdf(2.0, bad, 0.3, 2.0).is_nan());
-        assert!(ic_cdf(2.0, 0.5, bad, 2.0).is_nan());
-        assert!(ic_pulse(bad, 0.5, 0.3, 2.0).is_nan());
-        assert!(ic_pulse(2.0, bad, 0.3, 2.0).is_nan());
-        assert!(ic_pulse(2.0, 0.5, bad, 2.0).is_nan());
-    }
-    // Finite non-positive rates keep the documented floor semantics.
-    assert!(ic_cdf(-1.0, 0.5, 0.0, 2.0).is_finite());
-}
-
-#[test]
-fn singular_exp_milli_ev_r_law_is_rejected() {
-    // κ = 0 (undefined) and tiny-negative κ (divergent law) must not be
-    // silently mapped to R = 0 by eval's floor.
-    for kappa in [0.0, -5.0e-10] {
-        let err = IkedaCarpenter::new(
-            IkedaCarpenterParams {
-                alpha: EnergyLaw::Const(2.0),
-                beta: EnergyLaw::Const(0.5),
-                r: EnergyLaw::ExpMilliEv { kappa },
-                burst_sigma_us: None,
-                channel_fwhm_us: None,
-                detector_tail: None,
-            },
-            25.0,
-            &SynthesisGrid::new(1.0, 100.0),
-        )
-        .expect_err("singular R law must not construct")
-        .to_string();
-        assert!(
-            err.contains("singular"),
-            "κ = {kappa}: error must name the singularity, got: {err}"
-        );
-    }
-    // A small POSITIVE κ is the legitimate κ → 0⁺ limit (R → 0) and stays valid.
-    IkedaCarpenter::new(
-        IkedaCarpenterParams {
-            alpha: EnergyLaw::Const(2.0),
-            beta: EnergyLaw::Const(0.5),
-            r: EnergyLaw::ExpMilliEv { kappa: 5.0e-10 },
-            burst_sigma_us: None,
-            channel_fwhm_us: None,
-            detector_tail: None,
-        },
-        25.0,
-        &SynthesisGrid::new(1.0, 100.0),
-    )
-    .expect("positive tiny κ is the valid R → 0 limit");
-}
-
-#[test]
-fn cdf_far_tail_values_are_exact_not_nan() {
-    // which detector-bin differencing then silently converted to zero mass.
-    let deep_prompt = ic_cdf(1.0, 1.0e-6, 0.5, 1.0e103);
-    assert_eq!(deep_prompt, 1.0, "deep prompt tail must saturate at 1");
-
-    let instant_storage = ic_cdf(1.0, 1.0e101, 0.5, 1.0);
-    assert!(
-        instant_storage.is_finite() && (0.0..=1.0).contains(&instant_storage),
-        "instant-storage limit must stay finite, got {instant_storage}"
-    );
-    assert!(
-        (instant_storage - gamma3_cdf(1.0)).abs() < 1.0e-15,
-        "instant storage decays to the prompt CDF"
-    );
-
-    let overflow_prompt = ic_cdf(1.0e155, 1.0, 0.0, 1.0);
-    assert_eq!(overflow_prompt, 1.0, "Γ₃ far tail must saturate at 1");
 }
 
 #[test]
@@ -950,21 +975,6 @@ fn pulse_slopes_are_the_derivatives_of_the_bin_probabilities() {
             unfolded[3][0],
             narrow[3][0]
         );
-    }
-}
-
-#[test]
-fn invalid_triangles_and_vanishing_rates_are_refused_in_detector_time() {
-    let edges = [360.0, 361.0, 362.0];
-    for fwhm_us in [-0.35, f64::NAN, f64::INFINITY] {
-        let pulse = constant_pulse(1.7, 0.25, 0.3, fwhm_us);
-        assert!(pulse.bin_probabilities_at(25.0, 359.0, &edges).is_err());
-        assert!(DetectorPulse::new(pulse, (1.0, 100.0), 64).is_err());
-    }
-    for (alpha, beta) in [(5e-10, 0.25), (1.7, 5e-10)] {
-        let pulse = constant_pulse(alpha, beta, 0.3, 0.0);
-        assert!(pulse.bin_pulse_slopes_at(25.0, 359.0, &edges).is_err());
-        assert!(DetectorPulse::new(pulse, (1.0, 100.0), 64).is_err());
     }
 }
 

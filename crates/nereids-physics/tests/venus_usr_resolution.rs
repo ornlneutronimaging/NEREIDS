@@ -25,7 +25,6 @@ use nereids_physics::resolution::{
     test_support,
 };
 
-
 fn assert_bit_exact(reference: &[f64], actual: &[f64], label: &str) {
     assert_eq!(reference.len(), actual.len(), "{label}: length mismatch");
     for (i, (&a, &b)) in reference.iter().zip(actual.iter()).enumerate() {
@@ -58,11 +57,11 @@ fn max_hybrid_err(a: &[f64], b: &[f64]) -> f64 {
 /// pre-check is meaningless at small grid sizes (the synthetic
 /// kernel's energy-space FWHM is sub-bin once the grid coarsens to
 /// `n_grid ≤ 128` on the 7 – 200 eV range), and small-grid callers
-/// like `resolution_matrix_grid_mismatch_detected` only need a valid
+/// like `apply_resolution_with_matrix_rejects_mismatched_inputs` only need a valid
 /// matrix to test validation-path errors. Tests that exercise the
 /// actual broadening math must call
 /// [`common::assert_kernel_broadens`] themselves; see the equivalence
-/// tests below for the pattern.
+/// test below for the pattern.
 fn build_fixture_plan_and_matrix(n_grid: usize) -> (Vec<f64>, ResolutionPlan, ResolutionMatrix) {
     let res = common::synthetic_venus_usr_tab();
     let energies: Vec<f64> = (0..n_grid)
@@ -75,11 +74,11 @@ fn build_fixture_plan_and_matrix(n_grid: usize) -> (Vec<f64>, ResolutionPlan, Re
 
 // ── Tests ─────────────────────────────────────────────────────────
 
-/// VENUS-like USR resolution kernel (synthetic SAMMY-format
-/// triangular kernel, see `common::synthetic_venus_usr_text`) on a
-/// Hf-like resonance-dip spectrum over a production-scale analysis
+/// The fast broadening paths agree with their references on the synthetic
+/// VENUS-like USR kernel: two-pointer presorted walk bit-exact against the
+/// binary-search reference, and CSR `apply_r` within 1e-12 of `plan.apply`.
 #[test]
-fn test_broaden_presorted_bit_exact_on_venus_usr() {
+fn venus_usr_fast_paths_match_reference() {
     let tab = common::synthetic_venus_usr_tab();
 
     // Production-like grid: uniform 7..200 eV with ~3500 bins
@@ -103,12 +102,41 @@ fn test_broaden_presorted_bit_exact_on_venus_usr() {
     let reference = test_support::broaden_presorted_reference(&tab, &energies, &spectrum);
     let actual = test_support::broaden_presorted(&tab, &energies, &spectrum);
     assert_bit_exact(&reference, &actual, "venus_usr_synthetic_resolution");
+
+    // CSR matvec vs plan apply on Beer-Lambert spectra; the 3471-bin grid
+    // has many entries per row, so it bounds summation-order error at scale.
+    let beer_lambert = |n_grid: usize, n_density: f64| -> Vec<f64> {
+        (0..n_grid)
+            .map(|i| {
+                let e = 7.0 + (200.0 - 7.0) * (i as f64) / ((n_grid - 1) as f64);
+                let sigma = 50.0 * (-((e - 80.0).powi(2)) / 8.0).exp()
+                    + 10.0 * (-((e - 150.0).powi(2)) / 4.0).exp();
+                (-n_density * sigma).exp()
+            })
+            .collect()
+    };
+    let cases: [(usize, &[f64]); 2] = [(512, &[1e-5, 1e-4, 1.6e-4, 1e-3]), (3471, &[1.6e-4])];
+    for (n_grid, densities) in cases {
+        let (energies, plan, matrix) = build_fixture_plan_and_matrix(n_grid);
+        common::assert_kernel_broadens(&plan, &energies);
+        for &n_density in densities {
+            let spec = beer_lambert(matrix.len(), n_density);
+            let plan_out = plan.apply(&spec);
+            let matrix_out = apply_r(&matrix, &spec);
+            let max_err = max_hybrid_err(&plan_out, &matrix_out);
+            assert!(
+                max_err < 1e-12,
+                "grid {n_grid}, density n={n_density:.1e}: apply_r vs plan.apply \
+                 max hybrid err {max_err:.3e} (expected < 1e-12)",
+            );
+        }
+    }
 }
 
-/// End-to-end row-stochasticity on the synthetic VENUS-like kernel,
-/// 512-point grid.
+/// CSR structure on the synthetic VENUS-like kernel: rows sum to one and
+/// column indices are strictly ascending within each row.
 #[test]
-fn resolution_matrix_is_row_stochastic_on_venus_kernel() {
+fn resolution_matrix_structure_on_venus_kernel() {
     let (energies, plan, matrix) = build_fixture_plan_and_matrix(512);
     common::assert_kernel_broadens(&plan, &energies);
     for i in 0..matrix.len() {
@@ -122,97 +150,7 @@ fn resolution_matrix_is_row_stochastic_on_venus_kernel() {
             row_sum,
         );
     }
-}
 
-#[test]
-fn resolution_matrix_apply_equivalent_to_plan_apply_on_venus_kernel() {
-    let (energies, plan, matrix) = build_fixture_plan_and_matrix(512);
-    common::assert_kernel_broadens(&plan, &energies);
-    let n_grid = matrix.len();
-    let spec: Vec<f64> = (0..n_grid)
-        .map(|i| {
-            let e = 7.0 + (200.0 - 7.0) * (i as f64) / ((n_grid - 1) as f64);
-            let sigma = 50.0 * (-((e - 80.0).powi(2)) / 8.0).exp()
-                + 10.0 * (-((e - 150.0).powi(2)) / 4.0).exp();
-            (-1.6e-4 * sigma).exp()
-        })
-        .collect();
-    let plan_out = plan.apply(&spec);
-    let matrix_out = apply_r(&matrix, &spec);
-    let max_err = max_hybrid_err(&plan_out, &matrix_out);
-    assert!(
-        max_err < 1e-12,
-        "apply_r vs plan.apply max hybrid err = {:.3e} (expected < 1e-12)",
-        max_err,
-    );
-}
-
-/// Production-grid guardrail for the `1e-12` tolerance documented
-/// on `ResolutionPlan::compile_to_matrix`.  The 3471-bin grid has
-/// many entries per row, so accumulation error is an order of
-/// magnitude larger than on the small multi-row tests in
-/// `src/resolution.rs`; this test pins the equivalence bound at
-/// production scale so a future regression in either `apply` or
-/// `apply_r` summation order fails loudly.  Logs the observed
-/// `max_hybrid_err` via `eprintln!` so `-- --nocapture` runs surface
-/// the actual headroom against the 1e-12 ceiling.
-#[test]
-fn resolution_matrix_apply_equivalent_at_production_grid() {
-    let (energies, plan, matrix) = build_fixture_plan_and_matrix(3471);
-    common::assert_kernel_broadens(&plan, &energies);
-    let n_grid = matrix.len();
-    // Same Beer-Lambert test spectrum as the 512-point test.
-    let spec: Vec<f64> = (0..n_grid)
-        .map(|i| {
-            let e = 7.0 + (200.0 - 7.0) * (i as f64) / ((n_grid - 1) as f64);
-            let sigma = 50.0 * (-((e - 80.0).powi(2)) / 8.0).exp()
-                + 10.0 * (-((e - 150.0).powi(2)) / 4.0).exp();
-            (-1.6e-4 * sigma).exp()
-        })
-        .collect();
-    let plan_out = plan.apply(&spec);
-    let matrix_out = apply_r(&matrix, &spec);
-    let max_err = max_hybrid_err(&plan_out, &matrix_out);
-    eprintln!(
-        "3471-grid apply_r vs plan.apply observed max_hybrid_err = {:.3e} \
-         (ceiling 1e-12; theoretical bound ~1e-13 per row × NNZ/entry)",
-        max_err,
-    );
-    assert!(
-        max_err < 1e-12,
-        "3471-grid apply_r vs plan.apply max hybrid err = {:.3e} (expected < 1e-12)",
-        max_err,
-    );
-}
-
-#[test]
-fn resolution_matrix_apply_equivalent_across_densities() {
-    let (energies, plan, matrix) = build_fixture_plan_and_matrix(512);
-    common::assert_kernel_broadens(&plan, &energies);
-    let n_grid = matrix.len();
-    for &n_density in &[1e-5_f64, 1e-4, 1.6e-4, 1e-3] {
-        let spec: Vec<f64> = (0..n_grid)
-            .map(|i| {
-                let e = 7.0 + (200.0 - 7.0) * (i as f64) / ((n_grid - 1) as f64);
-                let sigma = 50.0 * (-((e - 80.0).powi(2)) / 8.0).exp()
-                    + 10.0 * (-((e - 150.0).powi(2)) / 4.0).exp();
-                (-n_density * sigma).exp()
-            })
-            .collect();
-        let plan_out = plan.apply(&spec);
-        let matrix_out = apply_r(&matrix, &spec);
-        let max_err = max_hybrid_err(&plan_out, &matrix_out);
-        assert!(
-            max_err < 1e-12,
-            "density n={:.1e}: max hybrid err {:.3e} (expected < 1e-12)",
-            n_density,
-            max_err,
-        );
-    }
-}
-
-#[test]
-fn resolution_matrix_csr_column_indices_sorted_per_row() {
     let (_energies, _plan, matrix) = build_fixture_plan_and_matrix(256);
     for i in 0..matrix.len() {
         let start = matrix.row_starts()[i] as usize;
@@ -230,7 +168,7 @@ fn resolution_matrix_csr_column_indices_sorted_per_row() {
 }
 
 #[test]
-fn resolution_matrix_grid_mismatch_detected() {
+fn apply_resolution_with_matrix_rejects_mismatched_inputs() {
     let (energies, _plan, matrix) = build_fixture_plan_and_matrix(128);
     let spec = vec![1.0_f64; matrix.len()];
 
@@ -249,10 +187,7 @@ fn resolution_matrix_grid_mismatch_detected() {
             first_diff_index: 37,
         }
     );
-}
 
-#[test]
-fn resolution_matrix_length_mismatch_detected() {
     let (energies, _plan, matrix) = build_fixture_plan_and_matrix(64);
     let short_spec = vec![1.0_f64; matrix.len() - 1];
     let err = apply_resolution_with_matrix(&energies, &matrix, &short_spec)

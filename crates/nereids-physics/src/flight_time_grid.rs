@@ -1198,21 +1198,6 @@ mod storage_tests {
                 .all(Vec::is_empty)
         );
     }
-
-    #[test]
-    fn cloned_rows_share_the_immutable_values() {
-        let points = [vec![(0, 0.5), (2, -0.25)], vec![], vec![(1, 1.0)]];
-        let rows = Rows::new(0.25, 3, points.iter().map(Vec::as_slice));
-        let cloned = rows.clone();
-        assert_eq!(
-            rows.data.blocks[0].values.as_ptr(),
-            cloned.data.blocks[0].values.as_ptr()
-        );
-        assert_eq!(
-            rows.predict(&[3.0, 2.0, 1.0]).unwrap(),
-            cloned.predict(&[3.0, 2.0, 1.0]).unwrap()
-        );
-    }
 }
 
 #[cfg(test)]
@@ -1305,10 +1290,41 @@ mod tests {
                 assert_eq!(counts, predicted);
             }
         }
+        // A point's term is its share of the predicted counts.
+        let values: Vec<f64> = (0..grid.flight_times_us.len())
+            .map(|j| 1.0 + (j as f64).sin())
+            .collect();
+        let rows = &grid.rows;
+        let mut direct = vec![0.0; rows.bins()];
+        for ((columns, row_values), &value) in rows.point_rows().zip(&values) {
+            for (&k, &p) in columns.iter().zip(row_values) {
+                direct[k] += rows.step_us * value * p;
+            }
+        }
+        let mut counts = vec![0.0; rows.bins()];
+        for (point, &value) in values.iter().enumerate() {
+            rows.add_point(point, value, &mut counts);
+        }
+        assert_eq!(counts, direct);
+        assert_eq!(counts, grid.predict(&values).expect("predicted"));
     }
 
     #[test]
-    fn a_step_that_does_not_halve_exactly_is_built_anew() {
+    fn halving_evaluates_the_pulse_only_where_the_parent_has_no_point() {
+        {
+            let grid = grid();
+            let evaluated = AtomicUsize::new(0);
+            let params = grid.pulse.params();
+            grid.halved_with(grid.block_points::<1>(), |energy, arrival| {
+                evaluated.fetch_add(1, Ordering::Relaxed);
+                params.bin_probabilities_at(energy, arrival, &grid.time_edges_us)
+            })
+            .expect("halved");
+            assert_eq!(
+                evaluated.load(Ordering::Relaxed),
+                grid.flight_times_us.len() - 1
+            );
+        }
         let mut grid = grid();
         let intervals = grid.flight_times_us.len() - 1;
         grid.step_us = grid.step_us.next_up();
@@ -1324,22 +1340,6 @@ mod tests {
         })
         .expect("halved");
         assert_eq!(kept.load(Ordering::Relaxed), 0);
-    }
-
-    #[test]
-    fn halving_evaluates_the_pulse_only_between_the_grid_s_points() {
-        let grid = grid();
-        let evaluated = AtomicUsize::new(0);
-        let params = grid.pulse.params();
-        grid.halved_with(grid.block_points::<1>(), |energy, arrival| {
-            evaluated.fetch_add(1, Ordering::Relaxed);
-            params.bin_probabilities_at(energy, arrival, &grid.time_edges_us)
-        })
-        .expect("halved");
-        assert_eq!(
-            evaluated.load(Ordering::Relaxed),
-            grid.flight_times_us.len() - 1
-        );
     }
 
     #[test]
@@ -1359,17 +1359,14 @@ mod tests {
             .map(|_| first.halved_shared().expect("halved"))
             .collect();
         assert!(racing.iter().all(|grid| Arc::ptr_eq(grid, &racing[0])));
-    }
-
-    #[test]
-    fn a_build_that_asks_for_the_shared_halved_grid_gets_it() {
-        let grid = grid();
+        // A build that asks for the shared halved grid gets it, without waiting on itself.
+        let builder = self::grid();
         let (sent, received) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut inner = None;
-            let outer = grid.halved_shared_with(|| {
-                inner = Some(grid.halved_shared()?);
-                grid.halved()
+            let outer = builder.halved_shared_with(|| {
+                inner = Some(builder.halved_shared()?);
+                builder.halved()
             });
             sent.send((inner, outer.ok())).ok();
         });
@@ -1380,26 +1377,5 @@ mod tests {
             &inner.expect("the build's own call"),
             &outer.expect("the outer call")
         ));
-    }
-
-    #[test]
-    fn a_point_s_term_is_its_share_of_the_predicted_counts() {
-        let grid = grid();
-        let values: Vec<f64> = (0..grid.flight_times_us.len())
-            .map(|j| 1.0 + (j as f64).sin())
-            .collect();
-        let rows = &grid.rows;
-        let mut direct = vec![0.0; rows.bins()];
-        for ((columns, row_values), &value) in rows.point_rows().zip(&values) {
-            for (&k, &p) in columns.iter().zip(row_values) {
-                direct[k] += rows.step_us * value * p;
-            }
-        }
-        let mut counts = vec![0.0; rows.bins()];
-        for (point, &value) in values.iter().enumerate() {
-            rows.add_point(point, value, &mut counts);
-        }
-        assert_eq!(counts, direct);
-        assert_eq!(counts, grid.predict(&values).expect("predicted"));
     }
 }

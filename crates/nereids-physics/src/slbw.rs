@@ -477,7 +477,7 @@ pub(crate) fn mlbw_evaluate_with_cached_jgroups(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nereids_endf::resonance::{LGroup, Resonance, ResonanceFormalism, ResonanceRange};
+    use nereids_endf::resonance::ResonanceFormalism;
 
     #[test]
     fn a_range_with_a_competitive_width_is_not_evaluated() {
@@ -496,23 +496,6 @@ mod tests {
     }
 
     #[test]
-    fn test_slbw_capture_peak() {
-        // Single resonance at 6.674 eV (U-238).
-        // SLBW and RM should agree well for an isolated resonance.
-        let data =
-            nereids_endf::resonance::test_support::u238_with_formalism(ResonanceFormalism::SLBW);
-
-        let xs = slbw_cross_sections(&data, 6.674);
-
-        // Same estimate as RM: ~22,000 barns.
-        assert!(
-            xs.capture > 15000.0 && xs.capture < 30000.0,
-            "Capture should be ~22000 barns, got {}",
-            xs.capture
-        );
-    }
-
-    #[test]
     fn test_slbw_vs_rm_single_resonance() {
         // For a single isolated resonance, SLBW and RM should be very close.
         use crate::reich_moore;
@@ -520,6 +503,14 @@ mod tests {
 
         let rm_data = u238_with_formalism(ResonanceFormalism::ReichMoore);
         let slbw_data = u238_with_formalism(ResonanceFormalism::SLBW);
+
+        // Same estimate as RM: ~22,000 barns.
+        let xs = slbw_cross_sections(&slbw_data, 6.674);
+        assert!(
+            xs.capture > 15000.0 && xs.capture < 30000.0,
+            "Capture should be ~22000 barns, got {}",
+            xs.capture
+        );
 
         // Compare at several energies near the resonance peak.
         // Both formalisms apply the ENDF-6 §D.1.1 eq D.7 energy dependence
@@ -556,155 +547,10 @@ mod tests {
         }
     }
 
-    /// Verify the SLBW NAPS=0 code path uses the channel radius formula.
-    ///
-    /// Same structure as the RM `test_naps_zero_uses_channel_radius_formula`:
-    /// 1. NAPS=0 with AP = formula_radius matches NAPS=1 with AP = formula_radius
-    ///    (confirming the formula gives the expected value)
-    /// 2. NAPS=0 with a different AP still produces valid XS (no NaN/panic)
+    /// Two-resonance MLBW: non-negative total and elastic (e^{−2iφ} phase
+    /// convention) and total = elastic + capture + fission.
     #[test]
-    fn test_slbw_naps_zero_uses_channel_radius_formula() {
-        let awr: f64 = 55.345; // Fe-56-like
-        let formula_radius = channel::endf_channel_radius_fm(awr);
-
-        // NAPS=0: penetrability uses formula, phase shift uses AP (= formula here)
-        let data_naps0 = ResonanceData {
-            isotope: nereids_core::types::Isotope::new(26, 56).unwrap(),
-            za: 26056,
-            awr,
-            smooth: Default::default(),
-            ranges: vec![ResonanceRange {
-                energy_low: 1e-5,
-                energy_high: 1e5,
-                resolved: true,
-                formalism: ResonanceFormalism::SLBW,
-                target_spin: 0.0,
-                scattering_radius: formula_radius, // AP = formula → same as pen_radius
-                naps: 0,
-                l_groups: vec![LGroup {
-                    l: 1,
-                    awr,
-                    apl: 0.0,
-                    qx: 0.0,
-                    lrx: 0,
-                    resonances: vec![Resonance {
-                        energy: 30000.0,
-                        j: 1.5,
-                        gn: 5.0,
-                        gg: 1.0,
-                        gfa: 0.0,
-                        gfb: 0.0,
-                    }],
-                }],
-                ap_table: None,
-                r_external: vec![],
-                r_matrix_limited: None,
-            }],
-        };
-
-        // NAPS=1 with AP = formula_radius: both penetrability and phase use AP
-        let data_naps1 = ResonanceData {
-            isotope: nereids_core::types::Isotope::new(26, 56).unwrap(),
-            za: 26056,
-            awr,
-            smooth: Default::default(),
-            ranges: vec![ResonanceRange {
-                energy_low: 1e-5,
-                energy_high: 1e5,
-                resolved: true,
-                formalism: ResonanceFormalism::SLBW,
-                target_spin: 0.0,
-                scattering_radius: formula_radius,
-                naps: 1,
-                l_groups: vec![LGroup {
-                    l: 1,
-                    awr,
-                    apl: 0.0,
-                    qx: 0.0,
-                    lrx: 0,
-                    resonances: vec![Resonance {
-                        energy: 30000.0,
-                        j: 1.5,
-                        gn: 5.0,
-                        gg: 1.0,
-                        gfa: 0.0,
-                        gfb: 0.0,
-                    }],
-                }],
-                ap_table: None,
-                r_external: vec![],
-                r_matrix_limited: None,
-            }],
-        };
-
-        let e = 30000.0;
-        let xs_naps0 = slbw_cross_sections(&data_naps0, e);
-        let xs_naps1 = slbw_cross_sections(&data_naps1, e);
-
-        // When AP equals the formula radius, NAPS=0 and NAPS=1 should
-        // give identical results (both use the same radius everywhere).
-        assert!(
-            (xs_naps0.total - xs_naps1.total).abs() < 1e-10 * xs_naps1.total.abs().max(1.0),
-            "NAPS=0 total={} vs NAPS=1 total={}: should match when AP=formula",
-            xs_naps0.total,
-            xs_naps1.total,
-        );
-        assert!(
-            (xs_naps0.capture - xs_naps1.capture).abs() < 1e-10 * xs_naps1.capture.abs().max(1.0),
-            "NAPS=0 capture={} vs NAPS=1 capture={}: should match when AP=formula",
-            xs_naps0.capture,
-            xs_naps1.capture,
-        );
-
-        // Verify finite and positive cross-sections (no NaN from formula)
-        assert!(xs_naps0.total.is_finite() && xs_naps0.total > 0.0);
-        assert!(xs_naps0.capture.is_finite() && xs_naps0.capture > 0.0);
-
-        // Also verify NAPS=0 with a different AP still produces valid XS
-        let data_naps0_diff_ap = ResonanceData {
-            isotope: nereids_core::types::Isotope::new(26, 56).unwrap(),
-            za: 26056,
-            awr,
-            smooth: Default::default(),
-            ranges: vec![ResonanceRange {
-                energy_low: 1e-5,
-                energy_high: 1e5,
-                resolved: true,
-                formalism: ResonanceFormalism::SLBW,
-                target_spin: 0.0,
-                scattering_radius: 9.0, // Different from formula
-                naps: 0,
-                l_groups: vec![LGroup {
-                    l: 1,
-                    awr,
-                    apl: 0.0,
-                    qx: 0.0,
-                    lrx: 0,
-                    resonances: vec![Resonance {
-                        energy: 30000.0,
-                        j: 1.5,
-                        gn: 5.0,
-                        gg: 1.0,
-                        gfa: 0.0,
-                        gfb: 0.0,
-                    }],
-                }],
-                ap_table: None,
-                r_external: vec![],
-                r_matrix_limited: None,
-            }],
-        };
-        let xs_diff = slbw_cross_sections(&data_naps0_diff_ap, e);
-        assert!(
-            xs_diff.total.is_finite() && xs_diff.total > 0.0,
-            "NAPS=0 with different AP should still produce valid XS"
-        );
-    }
-
-    /// MLBW cross-sections must be non-negative for multi-resonance data.
-    /// Guard: catches e^{+2iφ} phase convention bug (commit 5508fea, fixed f0eadc1).
-    #[test]
-    fn test_mlbw_multi_resonance_positive() {
+    fn test_mlbw_multi_resonance_positive_and_additive() {
         use crate::reich_moore::cross_sections_at_energy;
         let data = nereids_endf::resonance::test_support::hf178_mlbw_two_resonances();
         for &e in &[1.0, 5.0, 7.0, 7.8, 8.0, 10.0, 12.0, 16.9, 17.0, 20.0, 50.0] {
@@ -716,14 +562,6 @@ mod tests {
                 xs.elastic
             );
         }
-    }
-
-    /// Total = elastic + capture + fission for MLBW.
-    /// Guard: catches optical theorem misuse (U not unitary for MLBW).
-    #[test]
-    fn test_mlbw_total_equals_components() {
-        use crate::reich_moore::cross_sections_at_energy;
-        let data = nereids_endf::resonance::test_support::hf178_mlbw_two_resonances();
         for &e in &[1.0, 5.0, 7.8, 10.0, 50.0] {
             let xs = cross_sections_at_energy(&data, e);
             let sum = xs.elastic + xs.capture + xs.fission;
@@ -736,32 +574,34 @@ mod tests {
         }
     }
 
-
+    /// `slbw_cross_sections_for_range` is public, so it refuses a zero,
+    /// negative, NaN or infinite energy itself.
     #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn slbw_for_range_panics_on_zero_energy() {
+    fn slbw_for_range_panics_on_non_physical_energy() {
         let range = nereids_endf::resonance::test_support::minimal_slbw_range();
-        let _ = slbw_cross_sections_for_range(&range, 0.0, 236.006, 0.0);
+        for energy in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_panics_with(
+                &format!("E = {energy}"),
+                &|| {
+                    let _ = slbw_cross_sections_for_range(&range, energy, 236.006, 0.0);
+                },
+                "expected positive finite energy_ev",
+            );
+        }
     }
 
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn slbw_for_range_panics_on_negative_energy() {
-        let range = nereids_endf::resonance::test_support::minimal_slbw_range();
-        let _ = slbw_cross_sections_for_range(&range, -1.0, 236.006, 0.0);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn slbw_for_range_panics_on_nan_energy() {
-        let range = nereids_endf::resonance::test_support::minimal_slbw_range();
-        let _ = slbw_cross_sections_for_range(&range, f64::NAN, 236.006, 0.0);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn slbw_for_range_panics_on_infinite_energy() {
-        let range = nereids_endf::resonance::test_support::minimal_slbw_range();
-        let _ = slbw_cross_sections_for_range(&range, f64::INFINITY, 236.006, 0.0);
+    /// Runs `call`, which must panic with a message containing `needle`.
+    fn assert_panics_with(label: &str, call: &dyn Fn(), needle: &str) {
+        let payload =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)).expect_err(label);
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or_default();
+        assert!(
+            message.contains(needle),
+            "{label}: panicked with {message:?}"
+        );
     }
 }

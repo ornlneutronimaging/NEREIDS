@@ -246,34 +246,90 @@ fn the_temperature_slope_is_that_of_the_broadened_cross_section() {
     }
 }
 
+/// Spectra, temperatures, grids, masses, tables and spans the lattice kernel cannot
+/// handle are refused; a scaled or band spectrum still broadens.
 #[test]
-fn spectra_temperatures_and_reaches_below_zero_are_refused() {
-    for (step, density) in [
-        (0.0, vec![0.0, 1.0]),
-        (1e-3, vec![0.5, 1.0]),
-        (1e-3, vec![0.0, -1.0, 1.0]),
-        (1e-3, vec![0.0, 0.0]),
-        (1e-3, vec![0.0]),
-    ] {
+fn invalid_spectra_inputs_and_unresolvable_spans_are_refused() {
+    {
+        for (step, density) in [
+            (0.0, vec![0.0, 1.0]),
+            (1e-3, vec![0.5, 1.0]),
+            (1e-3, vec![0.0, -1.0, 1.0]),
+            (1e-3, vec![0.0, 0.0]),
+            (1e-3, vec![0.0]),
+        ] {
+            assert!(matches!(
+                PhononSpectrum::new(step, density),
+                Err(LatticeError::InvalidSpectrum(_))
+            ));
+        }
+        assert!(PhononSpectrum::debye(0.0, 100).is_err());
+        let isotope = synthetic_isotope(73, 181, 20.0, 0.01, 0.06);
+        let broaden = |energies: &[f64], kelvin: f64| {
+            broaden_in_lattice(energies, &isotope, kelvin, &spectrum(), Channel::Total)
+        };
         assert!(matches!(
-            PhononSpectrum::new(step, density),
-            Err(LatticeError::InvalidSpectrum(_))
+            broaden(&[20.0], 0.0),
+            Err(LatticeError::InvalidTemperature(_))
         ));
+        assert!(matches!(
+            broaden(&[0.05, 20.0], KELVIN),
+            Err(LatticeError::BelowZero(_))
+        ));
+        assert!(matches!(broaden(&[], KELVIN), Err(LatticeError::Grid(_))));
     }
-    assert!(PhononSpectrum::debye(0.0, 100).is_err());
-    let isotope = synthetic_isotope(73, 181, 20.0, 0.01, 0.06);
-    let broaden = |energies: &[f64], kelvin: f64| {
-        broaden_in_lattice(energies, &isotope, kelvin, &spectrum(), Channel::Total)
-    };
-    assert!(matches!(
-        broaden(&[20.0], 0.0),
-        Err(LatticeError::InvalidTemperature(_))
-    ));
-    assert!(matches!(
-        broaden(&[0.05, 20.0], KELVIN),
-        Err(LatticeError::BelowZero(_))
-    ));
-    assert!(matches!(broaden(&[], KELVIN), Err(LatticeError::Grid(_))));
+
+    {
+        let scaled = PhononSpectrum::new(1e-3, vec![0.0, 1e308, 1e308]).expect("scaled");
+        assert_eq!(
+            scaled,
+            PhononSpectrum::new(1e-3, vec![0.0, 1.0, 1.0]).expect("unit")
+        );
+        assert!(PhononSpectrum::new(1e-320, vec![0.0, 1.0]).is_err());
+        let one = power(0.0);
+        let broaden = |data: &ResonanceData, energies: &[f64], kelvin: f64, s: &PhononSpectrum| {
+            broaden_in_lattice(energies, data, kelvin, s, Channel::Total)
+        };
+        let massless = ResonanceData {
+            awr: f64::NAN,
+            ..one.clone()
+        };
+        assert!(matches!(
+            broaden(&massless, &[20.0], KELVIN, &spectrum()),
+            Err(LatticeError::Grid(_))
+        ));
+        let mut band = vec![0.0; 301];
+        band[200] = 1.0;
+        let band = PhononSpectrum::new(1e-4, band).expect("band");
+        // A band narrower than the time span resolves keeps its weight over a constant.
+        let lines = broaden(&one, &[2.0], 1.0, &band).expect("a band spectrum");
+        assert!((lines.values[0] - 1.0).abs() <= 1e-7, "{}", lines.values[0]);
+        let jump = constant_with(vec![(1e-3, 1.0), (20.0, 1.0), (20.0, 2.0), (1e3, 2.0)]);
+        assert!(matches!(
+            broaden(&jump, &[20.1], KELVIN, &spectrum()),
+            Err(LatticeError::Jump(_))
+        ));
+        let narrow = synthetic_isotope(73, 181, 20.0, 5e-6, 5e-6);
+        let many: Vec<f64> = (0..2000).map(|k| 19.0 + 1e-3 * k as f64).collect();
+        assert!(matches!(
+            broaden(&narrow, &many, KELVIN, &spectrum()),
+            Err(LatticeError::TooMuchWork(_))
+        ));
+        let soft = PhononSpectrum::debye(1e-16, 2).expect("soft");
+        assert!(matches!(
+            broaden(&one, &[20.0], KELVIN, &soft),
+            Err(LatticeError::TooManyPoints(_))
+        ));
+        // σ = E stays E at every temperature, and at 1 eV the zero-phonon line
+        // weighs e^{−2W} ≈ 0.05.
+        let energies = [1.0, 100.0];
+        let wide = broaden(&power(1.0), &energies, KELVIN, &spectrum()).expect("each in reach");
+        for (k, &e) in energies.iter().enumerate() {
+            let (value, slope) = (wide.values[k], wide.derivatives[k]);
+            assert!((value / e - 1.0).abs() <= 1e-7, "{e}: {value}");
+            assert!(slope.abs() <= 1e-9 * value, "{e}: {slope}");
+        }
+    }
 }
 
 /// The text of the SAMMY case's file `name`.
@@ -381,59 +437,6 @@ fn constant_with(table: Vec<(f64, f64)>) -> ResonanceData {
             ..SmoothCrossSections::default()
         },
         ..power(0.0)
-    }
-}
-
-#[test]
-fn spectra_masses_tables_and_spans_the_kernel_cannot_resolve_are_refused() {
-    let scaled = PhononSpectrum::new(1e-3, vec![0.0, 1e308, 1e308]).expect("scaled");
-    assert_eq!(
-        scaled,
-        PhononSpectrum::new(1e-3, vec![0.0, 1.0, 1.0]).expect("unit")
-    );
-    assert!(PhononSpectrum::new(1e-320, vec![0.0, 1.0]).is_err());
-    let one = power(0.0);
-    let broaden = |data: &ResonanceData, energies: &[f64], kelvin: f64, s: &PhononSpectrum| {
-        broaden_in_lattice(energies, data, kelvin, s, Channel::Total)
-    };
-    let massless = ResonanceData {
-        awr: f64::NAN,
-        ..one.clone()
-    };
-    assert!(matches!(
-        broaden(&massless, &[20.0], KELVIN, &spectrum()),
-        Err(LatticeError::Grid(_))
-    ));
-    let mut band = vec![0.0; 301];
-    band[200] = 1.0;
-    let band = PhononSpectrum::new(1e-4, band).expect("band");
-    // A band narrower than the time span resolves keeps its weight over a constant.
-    let lines = broaden(&one, &[2.0], 1.0, &band).expect("a band spectrum");
-    assert!((lines.values[0] - 1.0).abs() <= 1e-7, "{}", lines.values[0]);
-    let jump = constant_with(vec![(1e-3, 1.0), (20.0, 1.0), (20.0, 2.0), (1e3, 2.0)]);
-    assert!(matches!(
-        broaden(&jump, &[20.1], KELVIN, &spectrum()),
-        Err(LatticeError::Jump(_))
-    ));
-    let narrow = synthetic_isotope(73, 181, 20.0, 5e-6, 5e-6);
-    let many: Vec<f64> = (0..2000).map(|k| 19.0 + 1e-3 * k as f64).collect();
-    assert!(matches!(
-        broaden(&narrow, &many, KELVIN, &spectrum()),
-        Err(LatticeError::TooMuchWork(_))
-    ));
-    let soft = PhononSpectrum::debye(1e-16, 2).expect("soft");
-    assert!(matches!(
-        broaden(&one, &[20.0], KELVIN, &soft),
-        Err(LatticeError::TooManyPoints(_))
-    ));
-    // σ = E stays E at every temperature, and at 1 eV the zero-phonon line
-    // weighs e^{−2W} ≈ 0.05.
-    let energies = [1.0, 100.0];
-    let wide = broaden(&power(1.0), &energies, KELVIN, &spectrum()).expect("each in reach");
-    for (k, &e) in energies.iter().enumerate() {
-        let (value, slope) = (wide.values[k], wide.derivatives[k]);
-        assert!((value / e - 1.0).abs() <= 1e-7, "{e}: {value}");
-        assert!(slope.abs() <= 1e-9 * value, "{e}: {slope}");
     }
 }
 

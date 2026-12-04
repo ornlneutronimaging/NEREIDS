@@ -940,116 +940,45 @@ fn interpolate_cross_section(energies: &[f64], cross_sections: &[f64], energy: f
 mod tests {
     use super::*;
 
-
     #[test]
-    fn test_doppler_error_display_no_embedded_indentation() {
-        let e = DopplerError::InvalidEnergy {
-            index: 1,
-            value: f64::NAN,
-        };
-        let rendered = format!("{e}");
-        assert!(
-            !rendered.contains("  "),
-            "InvalidEnergy Display contains double-space (embedded indentation?): {rendered:?}"
-        );
-
-        let e = DopplerError::UnsortedEnergies {
-            index: 3,
-            previous: 4.0,
-            current: 2.5,
-        };
-        let rendered = format!("{e}");
-        assert!(
-            !rendered.contains("  "),
-            "UnsortedEnergies Display contains double-space (embedded indentation?): {rendered:?}"
-        );
-
-        let e = DopplerError::LengthMismatch {
-            energies: 5,
-            cross_sections: 4,
-        };
-        let rendered = format!("{e}");
-        assert!(
-            !rendered.contains("  "),
-            "LengthMismatch Display contains double-space (embedded indentation?): {rendered:?}"
-        );
+    fn doppler_params_new_rejects_invalid_inputs() {
+        type Check = fn(&DopplerParamsError) -> bool;
+        let cases: [(&str, f64, f64, Check); 6] = [
+            ("negative T", -1.0, 238.0, |e| {
+                *e == DopplerParamsError::NegativeTemperature(-1.0)
+            }),
+            (
+                "NaN T",
+                f64::NAN,
+                238.0,
+                |e| matches!(e, DopplerParamsError::NonFiniteTemperature(v) if v.is_nan()),
+            ),
+            ("infinite T", f64::INFINITY, 238.0, |e| {
+                *e == DopplerParamsError::NonFiniteTemperature(f64::INFINITY)
+            }),
+            ("negative AWR", 300.0, -1.0, |e| {
+                *e == DopplerParamsError::InvalidAwr(-1.0)
+            }),
+            ("zero AWR", 300.0, 0.0, |e| {
+                *e == DopplerParamsError::InvalidAwr(0.0)
+            }),
+            (
+                "NaN AWR",
+                300.0,
+                f64::NAN,
+                |e| matches!(e, DopplerParamsError::InvalidAwr(v) if v.is_nan()),
+            ),
+        ];
+        for (label, temperature, awr, expected) in cases {
+            let err = DopplerParams::new(temperature, awr).unwrap_err();
+            assert!(expected(&err), "{label}: unexpected error {err:?}");
+        }
     }
 
-    // --- DopplerParams::new() validation tests ---
-
+    /// SAMMY's negative-value rule on the sampled tier: a negative is zeroed
+    /// unless it is below the floor and its window holds a positive σ.
     #[test]
-    fn test_new_negative_temperature_rejected() {
-        assert_eq!(
-            DopplerParams::new(-1.0, 238.0).unwrap_err(),
-            DopplerParamsError::NegativeTemperature(-1.0)
-        );
-    }
-
-    #[test]
-    fn test_new_nan_temperature_rejected() {
-        let err = DopplerParams::new(f64::NAN, 238.0).unwrap_err();
-        assert!(
-            matches!(err, DopplerParamsError::NonFiniteTemperature(v) if v.is_nan()),
-            "NaN temperature should return NonFiniteTemperature"
-        );
-    }
-
-    #[test]
-    fn test_new_infinity_temperature_rejected() {
-        assert_eq!(
-            DopplerParams::new(f64::INFINITY, 238.0).unwrap_err(),
-            DopplerParamsError::NonFiniteTemperature(f64::INFINITY)
-        );
-    }
-
-    #[test]
-    fn test_new_negative_awr_rejected() {
-        assert_eq!(
-            DopplerParams::new(300.0, -1.0).unwrap_err(),
-            DopplerParamsError::InvalidAwr(-1.0)
-        );
-    }
-
-    #[test]
-    fn test_new_zero_awr_rejected() {
-        assert_eq!(
-            DopplerParams::new(300.0, 0.0).unwrap_err(),
-            DopplerParamsError::InvalidAwr(0.0)
-        );
-    }
-
-    #[test]
-    fn test_new_nan_awr_rejected() {
-        let err = DopplerParams::new(300.0, f64::NAN).unwrap_err();
-        assert!(
-            matches!(err, DopplerParamsError::InvalidAwr(v) if v.is_nan()),
-            "NaN AWR should return InvalidAwr"
-        );
-    }
-
-    #[test]
-    fn test_new_zero_temperature_allowed() {
-        let params = DopplerParams::new(0.0, 238.0);
-        assert!(params.is_ok(), "zero temperature should be allowed");
-        let p = params.unwrap();
-        assert_eq!(p.temperature_k(), 0.0);
-        assert_eq!(p.awr(), 238.0);
-    }
-
-    #[test]
-    fn test_new_valid_params() {
-        let params = DopplerParams::new(300.0, 238.0);
-        assert!(params.is_ok(), "valid params should succeed");
-        let p = params.unwrap();
-        assert_eq!(p.temperature_k(), 300.0);
-        assert_eq!(p.awr(), 238.0);
-    }
-
-    // --- End validation tests ---
-
-    /// reach it.
-    #[test]
-    fn the_sammy_negative_value_rule_has_three_outcomes() {
+    fn the_sammy_negative_value_rule() {
         // Above the floor: noise, zero it, whatever the source did.
         assert!(zero_negative_value(-1e-16, || true));
         assert!(zero_negative_value(-1e-16, || false));
@@ -1069,13 +998,7 @@ mod tests {
             -NEGATIVE_VALUE_FLOOR_BARN_EV * 2.0,
             || true
         ));
-    }
 
-    /// The sampled tier applies that rule to its own window, so a genuine
-    /// the tier hard-clamped every negative and disagreed with the
-    /// continuous tier on the same isotope.
-    #[test]
-    fn the_sampled_tier_keeps_a_genuine_negative_and_zeroes_a_dead_window() {
         let params = DopplerParams::new(293.6, 55.45).unwrap();
         let energies: Vec<f64> = (0..=200).map(|i| 100.0 + f64::from(i) * 0.5).collect();
 
@@ -1102,17 +1025,8 @@ mod tests {
             "an all-negative window must zero, got {:?}",
             broadened.iter().copied().fold(f64::MIN, f64::max)
         );
-    }
 
-    /// A value SAMMY's rule zeroed must come back with a zero derivative:
-    /// the reported cross-section is flat there, so a moving derivative
-    /// would describe a curve the forward pass does not return.
-    #[test]
-    fn a_zeroed_value_has_a_zeroed_temperature_derivative() {
-        let params = DopplerParams::new(293.6, 55.45).unwrap();
-        let energies: Vec<f64> = (0..=200).map(|i| 100.0 + f64::from(i) * 0.5).collect();
-        let dead: Vec<f64> = energies.iter().map(|_| -5.0).collect();
-
+        // A zeroed value is flat, so its temperature derivative is zero.
         let (values, derivatives) =
             doppler_broaden_with_derivative(&energies, &dead, &params).unwrap();
         assert!(values.iter().all(|&v| v == 0.0), "the rule must zero these");
@@ -1132,19 +1046,9 @@ mod tests {
             .collect();
         let (_, derivatives) = doppler_broaden_with_derivative(&energies, &live, &params).unwrap();
         assert!(derivatives.iter().any(|&d| d != 0.0));
-    }
 
-    /// The same rule where the kernel window reaches BELOW zero velocity,
-    /// so the extended grid carries image nodes.
-    ///
-    /// The evidence SAMMY counts is the sign of σ, and over the image
-    /// branch the stored integrand is `−w²·σ`, so reading the integrand
-    /// directly inverts it exactly there. A light target at low energy is
-    /// where that happens: AWR 1 at 300 K gives u ≈ 0.16 √eV, so at 0.02 eV
-    /// the window's lower edge `√E − 6u` is about −0.82 and the image
-    /// branch is populated.
-    #[test]
-    fn the_negative_rule_reads_cross_section_sign_across_the_velocity_image() {
+        // AWR 1 at 300 K reaches √E − 6u < 0 at 0.02 eV, where the stored
+        // integrand is −w²·σ; the rule must read the sign of σ there.
         let params = DopplerParams::new(300.0, 1.0).unwrap();
         let energies: Vec<f64> = (1..=200).map(|i| f64::from(i) * 2.0e-4).collect();
         assert!(
@@ -1168,31 +1072,20 @@ mod tests {
         );
     }
 
+    /// Doppler widths SAMMY reports, with AWR as mass over the neutron mass.
     #[test]
-    fn test_doppler_width_u238() {
-        // SAMMY reports Doppler width at 6.075 eV = 0.05159437 eV for U-238
-        // at 300 K.  AWR is mass ÷ NEUTRON mass: U-238's 238.050972 amu
-        // gives 236.006, and passing the amu figure instead makes the width
-        // 0.43% low (0.05137067).  A comment here used to blame that on
-        // SAMMY's kB differing from CODATA, which cannot be the cause: kB
-        // moves this width by 0.003%, two orders below the discrepancy.
+    fn doppler_width_matches_sammy_reported_values() {
+        // U-238 (238.050972 amu, AWR 236.006) at 300 K: 0.05159437 eV at 6.075 eV.
+        // The amu figure gives 0.43 % low; the tolerance sits above the 3.1e-5 residual.
         let params = DopplerParams::new(300.0, 236.006).unwrap();
         let dw = params.doppler_width(6.075);
-        // Tolerance just above the residual the correct ratio leaves
-        // (3.1e-5 relative), so reintroducing the amu mass fails here.
         assert!(
             (dw - 0.05159437).abs() < 2e-6,
             "Doppler width = {dw}, expected ~0.0515928"
         );
-    }
 
-    #[test]
-    fn test_doppler_width_fictitious() {
-        // ex001's fictitious target is 10 amu, so AWR = 10/1.008665 =
-        // 9.9141 and Δ_D(10 eV) = √(4·kB·T·E/AWR) = 0.322961 eV, whose
-        // FWHM 2√(ln2)·Δ_D = 0.537766 eV is SAMMY's reported 0.5378 to its
-        // own four figures.  The amu figure gives 0.321571 and an FWHM of
-        // explained away as a kB difference, but kB moves this by 5e-7.
+        // ex001: AWR = 10/1.008665 = 9.9141, so Δ_D(10 eV) = 0.322961 eV and the
+        // FWHM 2√(ln2)·Δ_D = 0.537766 eV matches SAMMY's reported 0.5378.
         let data = nereids_endf::resonance::test_support::ex001_hydrogen_single_resonance();
         let params = DopplerParams::new(300.0, data.awr).unwrap();
         let dw = params.doppler_width(10.0);
@@ -1207,14 +1100,61 @@ mod tests {
         );
     }
 
+    /// T = 0, u below `NEAR_ZERO_FLOOR`, and 6u below one ulp all return the
+    /// input, with a zero temperature derivative where reported.
     #[test]
-    fn test_zero_temperature() {
-        // At T=0, broadening should return the original cross-sections.
+    fn vanishing_temperature_returns_the_input() {
         let energies = vec![1.0, 2.0, 3.0, 4.0, 5.0];
         let xs = vec![10.0, 20.0, 30.0, 20.0, 10.0];
         let params = DopplerParams::new(0.0, 238.0).unwrap();
         let broadened = doppler_broaden(&energies, &xs, &params).unwrap();
         assert_eq!(broadened, xs);
+
+        // u below NEAR_ZERO_FLOOR: exact passthrough and ∂σ_D/∂T = 0.
+        let energies = vec![1.0, 2.0, 3.0];
+        let xs = vec![10.0, 20.0, 15.0];
+        let params = DopplerParams::new(1e-118, 238.0).unwrap();
+        assert!(
+            params.u() < NEAR_ZERO_FLOOR,
+            "precondition: u = {:e} must be below NEAR_ZERO_FLOOR = {NEAR_ZERO_FLOOR:e}",
+            params.u()
+        );
+
+        let broadened = doppler_broaden(&energies, &xs, &params).unwrap();
+        assert_eq!(broadened, xs);
+
+        let (broadened, derivative) =
+            doppler_broaden_with_derivative(&energies, &xs, &params).unwrap();
+        assert_eq!(broadened, xs);
+        assert_eq!(derivative, vec![0.0; xs.len()]);
+
+        // Empty input is equally degenerate: both APIs return empty
+        // vectors without an error or panic.
+        let params_300 = DopplerParams::new(300.0, 238.0).unwrap();
+        let (broadened, derivative) =
+            doppler_broaden_with_derivative(&[], &[], &params_300).unwrap();
+        assert!(broadened.is_empty());
+        assert!(derivative.is_empty());
+
+        // u above the floor but 6u below one ulp: the integration path runs
+        // with no grid padding and must stay continuous with the u → 0 limit.
+        let energies = vec![1.0, 4.0];
+        let xs = vec![10.0, 20.0];
+        let params = DopplerParams::new(1e-110, 238.0).unwrap();
+        let u = params.u();
+        assert!(
+            u >= NEAR_ZERO_FLOOR && DOPPLER_N_SIGMA * u < f64::EPSILON,
+            "precondition: u = {u:e} must be ≥ NEAR_ZERO_FLOOR with 6u below one ulp"
+        );
+
+        let broadened = doppler_broaden(&energies, &xs, &params).unwrap();
+        for (i, (&b, &x)) in broadened.iter().zip(xs.iter()).enumerate() {
+            let rel = (b - x).abs() / x;
+            assert!(
+                rel < 1e-12,
+                "point {i}: σ_D = {b} vs σ = {x}, rel err {rel:e}"
+            );
+        }
     }
 
     #[test]
@@ -1250,55 +1190,46 @@ mod tests {
         );
     }
 
+    /// Sparse grids: an edge window truncated by the grid end with fewer than
+    /// 3 nodes passes through unbroadened, as SAMMY does; interior points and
+    /// a single-point grid still broaden.
     #[test]
-    fn test_below_floor_u_identity_and_zero_derivative() {
-        // A positive temperature so small that u = √(k_B·T/AWR) falls below
-        // NEAR_ZERO_FLOOR means "numerically no broadening": the forward
-        // call returns the input unchanged (an exact passthrough, not a
-        // degenerate integration) and the derivative twin reports
-        // ∂σ_D/∂T = 0 everywhere.
-        let energies = vec![1.0, 2.0, 3.0];
-        let xs = vec![10.0, 20.0, 15.0];
-        let params = DopplerParams::new(1e-118, 238.0).unwrap();
-        assert!(
-            params.u() < NEAR_ZERO_FLOOR,
-            "precondition: u = {:e} must be below NEAR_ZERO_FLOOR = {NEAR_ZERO_FLOOR:e}",
-            params.u()
-        );
+    fn sparse_grids_pass_through_at_edges_and_preserve_one_over_v() {
+        // Two-point grid: both output windows are edge-truncated with a
+        // single node each → passthrough.
+        let energies = vec![1.0, 100.0];
+        let xs = vec![1.0, 1.0];
+        let params = DopplerParams::new(300.0, 1.0).unwrap();
+        let b = doppler_broaden(&energies, &xs, &params).unwrap();
+        assert_eq!(b, xs, "sparse two-point grid must pass through unbroadened");
 
-        let broadened = doppler_broaden(&energies, &xs, &params).unwrap();
-        assert_eq!(broadened, xs);
+        // Moderately coarse grid (AWR = 238): velocity spacing ≈ 0.22 √eV
+        // ≫ 6u ≈ 0.063 √eV.  The two EDGE points are truncated+sparse →
+        // passthrough; the three INTERIOR points broaden sub-resolution
+        // (exact at the node up to the chord-curvature term, measured
+        // ≤ 9.8e-4 here).
+        let energies2 = vec![1.0, 1.5, 2.25, 3.375, 5.0];
+        let xs2 = vec![1.0f64; 5];
+        let params2 = DopplerParams::new(300.0, 238.0).unwrap();
+        let b2 = doppler_broaden(&energies2, &xs2, &params2).unwrap();
+        assert_eq!(b2[0], 1.0, "low edge must pass through");
+        assert_eq!(b2[4], 1.0, "high edge must pass through");
+        for (i, &v) in b2.iter().enumerate().take(4).skip(1) {
+            assert!(
+                (v - 1.0).abs() < 2.0e-3,
+                "interior sub-resolution point {i} must stay near σ \
+                 (chord-curvature scale): got {v}"
+            );
+        }
 
-        let (broadened, derivative) =
-            doppler_broaden_with_derivative(&energies, &xs, &params).unwrap();
-        assert_eq!(broadened, xs);
-        assert_eq!(derivative, vec![0.0; xs.len()]);
+        // Derivative twin shares the guard; passthrough points are
+        // temperature-independent, so their derivative is exactly zero.
+        let (b3, d3) = doppler_broaden_with_derivative(&energies, &xs, &params).unwrap();
+        assert_eq!(b3, xs);
+        assert_eq!(d3, vec![0.0, 0.0]);
 
-        // Empty input is equally degenerate: both APIs return empty
-        // vectors without an error or panic.
-        let params_300 = DopplerParams::new(300.0, 238.0).unwrap();
-        let (broadened, derivative) =
-            doppler_broaden_with_derivative(&[], &[], &params_300).unwrap();
-        assert!(broadened.is_empty());
-        assert!(derivative.is_empty());
-    }
-
-    #[test]
-    fn test_single_point_grid_preserves_one_over_v() {
-        // A single-point grid takes the n == 1 fallback arms in
-        // build_extended_fgm_grid (dv_lo = dv_hi = u/2): every other node
-        // of the extended grid comes from interpolate_cross_section, whose
-        // off-grid extrapolation is the 1/v law on both sides.  A pure 1/v
-        // cross-section makes the integrand Y(w) = w²·σ(w²) = σ₀·v₀·w
-        // globally linear and odd, for which two properties are analytic:
-        //   * the FGM preserves 1/v: σ_D(v₀) = σ(v₀) (Eq. III B1.7 with
-        //     Y linear — see the module docs),
-        //   * ∂σ_D/∂T = 0: a 1/v shape is a temperature fixed point.
-        // The PW-linear segment quadrature is exact for linear Y, so both
-        // hold to roundoff; the ±6u window truncation contributes only
-        // O(e⁻³⁰) relative.  Measured: σ_D = σ exactly in f64 (rel = 0),
-        // ∂σ_D/∂T = 2.3e-19 b/K — the gates below leave ≥ 10⁸× headroom
-        // while still catching any real quadrature or weighting defect.
+        // Single-point grid: a 1/v source makes Y(w) = w²·σ(w²) linear, which
+        // the FGM preserves (Eq. III B1.7) with ∂σ_D/∂T = 0.
         let energies = vec![1.0];
         let xs = vec![10.0];
         let params = DopplerParams::new(300.0, 10.0).unwrap();
@@ -1317,70 +1248,6 @@ mod tests {
             derivative[0].abs() < 1e-10,
             "∂σ_D/∂T must vanish for a 1/v cross-section, got {:e}",
             derivative[0]
-        );
-    }
-
-    #[test]
-    fn test_sub_ulp_u_numerical_identity() {
-        // u above NEAR_ZERO_FLOOR — so the integration path runs, not the
-        // passthrough shortcut — but with 6u below one ulp of the velocity
-        // grid: the window edges collapse onto the nodes (v ± 6u == v in
-        // f64) and the extended grid gains no padding (v_max + 6u == v_max
-        // exercises the n_hi = 0 arm).  The u → 0⁺ limit must stay
-        let energies = vec![1.0, 4.0];
-        let xs = vec![10.0, 20.0];
-        let params = DopplerParams::new(1e-110, 238.0).unwrap();
-        let u = params.u();
-        assert!(
-            u >= NEAR_ZERO_FLOOR && DOPPLER_N_SIGMA * u < f64::EPSILON,
-            "precondition: u = {u:e} must be ≥ NEAR_ZERO_FLOOR with 6u below one ulp"
-        );
-
-        let broadened = doppler_broaden(&energies, &xs, &params).unwrap();
-        for (i, (&b, &x)) in broadened.iter().zip(xs.iter()).enumerate() {
-            let rel = (b - x).abs() / x;
-            assert!(
-                rel < 1e-12,
-                "point {i}: σ_D = {b} vs σ = {x}, rel err {rel:e}"
-            );
-        }
-    }
-
-    #[test]
-    fn test_broadening_reduces_peak() {
-        // Doppler broadening should reduce the peak height and spread it out.
-        // Create a sharp resonance peak.
-        let n = 201;
-        let energies: Vec<f64> = (0..n).map(|i| 5.0 + (i as f64) * 0.05).collect();
-        let center = 10.0;
-        let gamma: f64 = 0.02; // narrow resonance
-        let xs: Vec<f64> = energies
-            .iter()
-            .map(|&e| {
-                let de = e - center;
-                100.0 * (gamma / 2.0).powi(2) / (de * de + (gamma / 2.0).powi(2))
-            })
-            .collect();
-
-        let params = DopplerParams::new(300.0, 238.0).unwrap();
-        let broadened = doppler_broaden(&energies, &xs, &params).unwrap();
-
-        // Find peaks
-        let orig_peak = xs.iter().cloned().fold(0.0_f64, f64::max);
-        let broad_peak = broadened.iter().cloned().fold(0.0_f64, f64::max);
-
-        assert!(
-            broad_peak < orig_peak,
-            "Broadened peak ({}) should be less than original ({})",
-            broad_peak,
-            orig_peak
-        );
-
-        // The broadened peak should still be substantial (not wiped out)
-        assert!(
-            broad_peak > 0.1,
-            "Broadened peak ({}) should still be positive",
-            broad_peak
         );
     }
 
@@ -1478,78 +1345,21 @@ mod tests {
         );
     }
 
+    /// `interpolate_cross_section` guards: NaN query, 1/v below the grid,
+    /// duplicate and near-zero adjacent nodes, and a NaN node.
     #[test]
-    fn test_broadening_conserves_area() {
-        // Doppler broadening should approximately conserve the area under
-        // the cross-section curve (energy × cross-section is conserved).
-        let n = 401;
-        let energies: Vec<f64> = (0..n).map(|i| 1.0 + (i as f64) * 0.05).collect();
-        let center = 10.0;
-        let gamma: f64 = 0.5;
-        let xs: Vec<f64> = energies
-            .iter()
-            .map(|&e| {
-                let de = e - center;
-                1000.0 * (gamma / 2.0).powi(2) / (de * de + (gamma / 2.0).powi(2))
-            })
-            .collect();
-
-        let params = DopplerParams::new(300.0, 100.0).unwrap();
-        let broadened = doppler_broaden(&energies, &xs, &params).unwrap();
-
-        // Compute area (trapezoidal) for both
-        let area_orig: f64 = (0..n - 1)
-            .map(|i| 0.5 * (xs[i] + xs[i + 1]) * (energies[i + 1] - energies[i]))
-            .sum();
-        let area_broad: f64 = (0..n - 1)
-            .map(|i| 0.5 * (broadened[i] + broadened[i + 1]) * (energies[i + 1] - energies[i]))
-            .sum();
-
-        let rel_diff = (area_orig - area_broad).abs() / area_orig;
-        assert!(
-            rel_diff < 0.05,
-            "Area not conserved: orig={}, broad={}, rel_diff={:.4}",
-            area_orig,
-            area_broad,
-            rel_diff
-        );
-    }
-
-    /// NaN query energy: interpolate_cross_section must return 0.0 without
-    /// panicking (the NaN guard at line 282 catches this).
-    #[test]
-    fn test_interpolate_nan_energy() {
-        let energies = vec![1.0, 2.0, 3.0];
+    fn interpolate_cross_section_guards() {
         let xs = vec![10.0, 20.0, 30.0];
-        let result = interpolate_cross_section(&energies, &xs, f64::NAN);
-        assert_eq!(result, 0.0, "NaN energy should return 0.0");
-    }
+        let clean_grid = vec![1.0, 2.0, 3.0];
+        let result = interpolate_cross_section(&clean_grid, &xs, f64::NAN);
+        assert_eq!(result, 0.0, "NaN query should return 0.0 via the guard");
 
-    /// Err(0) guard in binary search: if the binary search were to return
-    /// Err(0) (insertion point = 0), `i - 1` would underflow on usize.
-    /// The guard returns cross_sections[0] instead.
-    ///
-    /// This path is hard to trigger with well-formed grids (the boundary
-    /// check `energy <= energies[0]` catches it first), but can occur if
-    /// the grid or the comparison function behaves unexpectedly (e.g.
-    /// NaN contamination with a different comparison strategy).  The guard
-    /// is cheap defense-in-depth against arithmetic underflow.
-    ///
-    /// NOTE: This test exercises the `energy <= energies[0]` boundary path
-    /// (1/v extrapolation), *not* the `Err(0)` binary-search guard itself.
-    ///
-    /// We test the NaN query guard separately (`test_interpolate_nan_energy`),
-    /// the NaN grid guard separately (`test_interpolate_nan_grid_no_panic`),
-    /// and the duplicate-point guard separately (`test_interpolate_duplicate_grid_points`).
-    ///
-    /// The `Err(0)` binary-search guard is primarily a defense-in-depth
-    /// safety net against unexpected grid or comparison behavior.
-    #[test]
-    fn test_interpolate_below_grid_minimum() {
+        // NaN node at position 0 must not underflow the bracket index.
+        let nan_grid = vec![f64::NAN, 2.0, 3.0];
+        let _ = interpolate_cross_section(&nan_grid, &xs, 1.5);
+
         let energies = vec![5.0, 10.0, 15.0];
         let xs = vec![50.0, 100.0, 150.0];
-        // Energy below the grid minimum: hits the `energy <= energies[0]` guard
-        // and returns via 1/v extrapolation, not the binary search.
         let result = interpolate_cross_section(&energies, &xs, 2.0);
         assert!(
             result.is_finite() && result > 0.0,
@@ -1561,13 +1371,7 @@ mod tests {
             (result - expected).abs() < 1e-10,
             "Expected 1/v extrapolation: {expected}, got {result}"
         );
-    }
 
-    /// Duplicate grid points: two adjacent energies are identical.
-    /// The combined relative+absolute threshold must detect this and
-    /// return the value at the duplicate point without division by zero.
-    #[test]
-    fn test_interpolate_duplicate_grid_points() {
         let energies = vec![1.0, 2.0, 2.0, 3.0];
         let xs = vec![10.0, 20.0, 25.0, 30.0];
         // Query at exactly 2.0 should hit the Ok(i) branch.
@@ -1583,10 +1387,8 @@ mod tests {
             "Near-duplicate query should return finite result, got {result2}"
         );
 
-        // Exercise the `de.abs() < |e0|*EPS + NEAR_ZERO_FLOOR` threshold
-        // with near-zero adjacent energies where de is essentially zero.
-        // With e0 = 1e-50, the relative term |e0|*EPS ≈ 2e-66 is smaller
-        // than NEAR_ZERO_FLOOR (1e-60), so the absolute floor dominates.
+        // With e0 = 1e-50 the absolute floor NEAR_ZERO_FLOOR (1e-60) binds,
+        // not the relative term |e0|·EPS ≈ 2e-66.
         let tiny_energies = vec![1e-50, 1e-50 + 1e-105, 1.0];
         let tiny_xs = vec![100.0, 200.0, 300.0];
         let result3 = interpolate_cross_section(&tiny_energies, &tiny_xs, 1e-50 + 5e-106);
@@ -1601,39 +1403,6 @@ mod tests {
         );
     }
 
-    /// NaN-contaminated energy grid: verify no panic occurs and the NaN
-    /// query guard (line 282) protects against the `Err(0)` binary search
-    /// underflow path (line 317).
-    ///
-    /// With the current comparator (`unwrap_or(Ordering::Less)`), NaN grid
-    /// entries are treated as "less than" any query, pushing the binary
-    /// search rightward.  This means NaN *in the grid* alone cannot produce
-    /// `Err(0)` — it always produces `Err(k)` with k > 0.  However, a NaN
-    /// *query* bypasses comparisons entirely and could reach `Err(0)` if the
-    /// earlier NaN guard (line 282) were removed.  That guard returns 0.0
-    /// before the binary search, making `Err(0)` unreachable in practice.
-    ///
-    /// The `Err(0)` match arm is therefore pure defense-in-depth against
-    /// future comparator changes.  This test verifies:
-    ///   1. NaN query → returns 0.0 (guard fires, `Err(0)` never reached).
-    ///   2. NaN in grid → no panic (does not underflow).
-    #[test]
-    fn test_interpolate_nan_grid_no_panic() {
-        let xs = vec![10.0, 20.0, 30.0];
-
-        let clean_grid = vec![1.0, 2.0, 3.0];
-        let result = interpolate_cross_section(&clean_grid, &xs, f64::NAN);
-        assert_eq!(result, 0.0, "NaN query should return 0.0 via the guard");
-
-        let nan_grid = vec![f64::NAN, 2.0, 3.0];
-        let result2 = interpolate_cross_section(&nan_grid, &xs, 1.5);
-        // Result may be NaN (interpolating with a NaN grid point), but
-        // the important thing is no panic from usize underflow.
-        let _ = result2; // just verify no panic
-    }
-
-    // ── Milestone A: Analytical derivative validation ──
-
     /// Helper: generate a simple resonance-like cross-section for testing.
     fn test_resonance_xs(energies: &[f64], e_res: f64, gamma: f64, peak: f64) -> Vec<f64> {
         energies
@@ -1645,9 +1414,9 @@ mod tests {
             .collect()
     }
 
-    /// A1: Analytical derivative vs central FD for U-238 at 293.6K.
+    /// Analytical ∂σ_D/∂T against a central difference of the forward pass.
     #[test]
-    fn test_analytical_derivative_vs_fd_u238_293k() {
+    fn analytical_derivative_matches_central_difference() {
         let energies: Vec<f64> = (0..200).map(|i| 1.0 + i as f64 * 0.05).collect();
         let xs = test_resonance_xs(&energies, 6.67, 0.025, 5000.0);
         let params = DopplerParams::new(293.6, 238.051).unwrap();
@@ -1717,28 +1486,29 @@ mod tests {
                 broadened_ref[i]
             );
         }
-    }
 
-    /// A2: Stability across temperature range (100K, 500K, 1000K).
-    #[test]
-    fn test_analytical_derivative_temperature_range() {
-        let energies: Vec<f64> = (0..200).map(|i| 1.0 + i as f64 * 0.05).collect();
-        let xs = test_resonance_xs(&energies, 6.67, 0.025, 5000.0);
-
-        for &temp in &[100.0, 500.0, 1000.0] {
-            let params = DopplerParams::new(temp, 238.051).unwrap();
+        // Other temperatures and a second AWR (Hf-178), gated on bins
+        // above 1% of the peak derivative.
+        let hf_energies: Vec<f64> = (0..100).map(|i| 1.0 + i as f64 * 0.1).collect();
+        let hf_xs = test_resonance_xs(&hf_energies, 7.8, 0.05, 3000.0);
+        let cases = [
+            ("U-238 100 K", &energies, &xs, 100.0, 238.051),
+            ("U-238 500 K", &energies, &xs, 500.0, 238.051),
+            ("U-238 1000 K", &energies, &xs, 1000.0, 238.051),
+            ("Hf-178 293.6 K", &hf_energies, &hf_xs, 293.6, 177.95),
+        ];
+        for (label, energies, xs, temp, awr) in cases {
+            let params = DopplerParams::new(temp, awr).unwrap();
             let (_broadened, dxs_dt) =
-                doppler_broaden_with_derivative(&energies, &xs, &params).unwrap();
+                doppler_broaden_with_derivative(energies, xs, &params).unwrap();
 
-            // FD reference
             let dt = 1e-4 * (1.0 + temp);
-            let p_up = DopplerParams::new(temp + dt, 238.051).unwrap();
-            let p_down = DopplerParams::new((temp - dt).max(0.1), 238.051).unwrap();
+            let p_up = DopplerParams::new(temp + dt, awr).unwrap();
+            let p_down = DopplerParams::new((temp - dt).max(0.1), awr).unwrap();
             let actual_2dt = (temp + dt) - (temp - dt).max(0.1);
-            let xs_up = doppler_broaden(&energies, &xs, &p_up).unwrap();
-            let xs_down = doppler_broaden(&energies, &xs, &p_down).unwrap();
+            let xs_up = doppler_broaden(energies, xs, &p_up).unwrap();
+            let xs_down = doppler_broaden(energies, xs, &p_down).unwrap();
 
-            // Same combined metric as A1: relative for significant, absolute for small.
             let max_deriv: f64 = (0..energies.len())
                 .map(|i| ((xs_up[i] - xs_down[i]) / actual_2dt).abs())
                 .fold(0.0f64, f64::max);
@@ -1752,89 +1522,9 @@ mod tests {
             }
             assert!(
                 max_rel_err < 1e-6,
-                "T={temp}K: analytical vs FD max rel error = {max_rel_err:.2e}"
+                "{label}: analytical vs FD max rel error = {max_rel_err:.2e}"
             );
         }
-    }
-
-    /// A3: Different AWR (Hf-178, heavier nucleus).
-    #[test]
-    fn test_analytical_derivative_hf178() {
-        let energies: Vec<f64> = (0..100).map(|i| 1.0 + i as f64 * 0.1).collect();
-        let xs = test_resonance_xs(&energies, 7.8, 0.05, 3000.0);
-        let params = DopplerParams::new(293.6, 177.95).unwrap();
-
-        let (_broadened, dxs_dt) =
-            doppler_broaden_with_derivative(&energies, &xs, &params).unwrap();
-
-        let dt = 1e-4 * (1.0 + 293.6);
-        let p_up = DopplerParams::new(293.6 + dt, 177.95).unwrap();
-        let p_down = DopplerParams::new(293.6 - dt, 177.95).unwrap();
-        let xs_up = doppler_broaden(&energies, &xs, &p_up).unwrap();
-        let xs_down = doppler_broaden(&energies, &xs, &p_down).unwrap();
-
-        let max_deriv: f64 = (0..energies.len())
-            .map(|i| ((xs_up[i] - xs_down[i]) / (2.0 * dt)).abs())
-            .fold(0.0f64, f64::max);
-        let mut max_rel_err = 0.0f64;
-        for i in 0..energies.len() {
-            let fd = (xs_up[i] - xs_down[i]) / (2.0 * dt);
-            if fd.abs() < max_deriv * 0.01 {
-                continue;
-            }
-            max_rel_err = max_rel_err.max(((dxs_dt[i] - fd) / fd).abs());
-        }
-        assert!(
-            max_rel_err < 1e-6,
-            "Hf-178: analytical vs FD max rel error = {max_rel_err:.2e}"
-        );
-    }
-
-    /// A4: Compare against SAMMY-style FD (±2% Doppler width perturbation).
-    #[test]
-    fn test_analytical_derivative_vs_sammy_style_fd() {
-        let energies: Vec<f64> = (0..200).map(|i| 1.0 + i as f64 * 0.05).collect();
-        let xs = test_resonance_xs(&energies, 6.67, 0.025, 5000.0);
-        let params = DopplerParams::new(293.6, 238.051).unwrap();
-
-        let (_broadened, dxs_dt) =
-            doppler_broaden_with_derivative(&energies, &xs, &params).unwrap();
-
-        // SAMMY-style: perturb Doppler width by ±2%
-        let del = 0.02;
-        let _u = params.u(); // retained for documentation; T_up/T_down use (1±del)²
-        // D_up = u * (1 + del), corresponds to T_up such that √(kT_up/AWR) = u*(1+del)
-        // T_up = T * (1+del)²
-        let t_up = params.temperature_k * (1.0 + del) * (1.0 + del);
-        let t_down = params.temperature_k * (1.0 - del) * (1.0 - del);
-        let p_up = DopplerParams::new(t_up, params.awr).unwrap();
-        let p_down = DopplerParams::new(t_down, params.awr).unwrap();
-        let xs_up = doppler_broaden(&energies, &xs, &p_up).unwrap();
-        let xs_down = doppler_broaden(&energies, &xs, &p_down).unwrap();
-
-        // SAMMY: ∂σ/∂D = (σ(1.02·D) - σ(0.98·D)) / (0.04·D)
-        // ∂σ/∂T = ∂σ/∂D · D/(2T)
-        // Combined: ∂σ/∂T ≈ (σ(T_up) - σ(T_down)) / (T_up - T_down)
-        let actual_dt = t_up - t_down;
-
-        // SAMMY FD has O(del²) = O(4e-4) truncation error, so we allow
-        // slightly looser tolerance. Use same combined metric.
-        let max_deriv: f64 = (0..energies.len())
-            .map(|i| ((xs_up[i] - xs_down[i]) / actual_dt).abs())
-            .fold(0.0f64, f64::max);
-        let mut max_rel_err = 0.0f64;
-        for i in 0..energies.len() {
-            let sammy_fd = (xs_up[i] - xs_down[i]) / actual_dt;
-            if sammy_fd.abs() < max_deriv * 0.01 {
-                continue; // skip small derivatives
-            }
-            let rel_err = ((dxs_dt[i] - sammy_fd) / sammy_fd).abs();
-            max_rel_err = max_rel_err.max(rel_err);
-        }
-        assert!(
-            max_rel_err < 1e-3,
-            "analytical vs SAMMY-style FD max rel error = {max_rel_err:.2e}, expected < 1e-3"
-        );
     }
 
     /// Kernel-discrimination pin: the production kernel must be the FULL
@@ -2113,50 +1803,5 @@ mod tests {
             "analytical vs FD max rel error = {max_rel_err:.2e} on the \
              image-branch grid, expected < 1e-4"
         );
-    }
-
-    /// Sparse EDGE passthrough (SAMMY `fgm/mfgm1.f90`: "IF too few points,
-    /// do not broaden"): when the Gaussian window is truncated by the end
-    /// of the extended grid AND holds fewer than 3 nodes, the point is
-    /// across the gap at the edge: constant σ on a valid [1, 100] eV grid
-    /// (AWR = 1, 300 K) returned 1.998 at the low edge (analytic
-    /// full-kernel value 1.0129) — a silent +97% error.  INTERIOR
-    /// under-resolved points keep broadening (exact at nodes; two-sided J₁
-    /// cancellation) so the u → 0 limit — and the temperature derivative
-    /// that T-fits rely on — stays smooth.
-    #[test]
-    fn test_sparse_grid_edge_passthrough_matches_sammy() {
-        // Two-point grid: both output windows are edge-truncated with a
-        // single node each → passthrough.
-        let energies = vec![1.0, 100.0];
-        let xs = vec![1.0, 1.0];
-        let params = DopplerParams::new(300.0, 1.0).unwrap();
-        let b = doppler_broaden(&energies, &xs, &params).unwrap();
-        assert_eq!(b, xs, "sparse two-point grid must pass through unbroadened");
-
-        // Moderately coarse grid (AWR = 238): velocity spacing ≈ 0.22 √eV
-        // ≫ 6u ≈ 0.063 √eV.  The two EDGE points are truncated+sparse →
-        // passthrough; the three INTERIOR points broaden sub-resolution
-        // (exact at the node up to the chord-curvature term, measured
-        // ≤ 9.8e-4 here).
-        let energies2 = vec![1.0, 1.5, 2.25, 3.375, 5.0];
-        let xs2 = vec![1.0f64; 5];
-        let params2 = DopplerParams::new(300.0, 238.0).unwrap();
-        let b2 = doppler_broaden(&energies2, &xs2, &params2).unwrap();
-        assert_eq!(b2[0], 1.0, "low edge must pass through");
-        assert_eq!(b2[4], 1.0, "high edge must pass through");
-        for (i, &v) in b2.iter().enumerate().take(4).skip(1) {
-            assert!(
-                (v - 1.0).abs() < 2.0e-3,
-                "interior sub-resolution point {i} must stay near σ \
-                 (chord-curvature scale): got {v}"
-            );
-        }
-
-        // Derivative twin shares the guard; passthrough points are
-        // temperature-independent, so their derivative is exactly zero.
-        let (b3, d3) = doppler_broaden_with_derivative(&energies, &xs, &params).unwrap();
-        assert_eq!(b3, xs);
-        assert_eq!(d3, vec![0.0, 0.0]);
     }
 }

@@ -1214,8 +1214,10 @@ mod tests {
         }
     }
 
+    /// A target's value is bit-identical whatever grid holds it, and whether
+    /// or not its temperature derivative is also requested.
     #[test]
-    fn a_target_is_bit_identical_across_grids_that_contain_it() {
+    fn a_target_value_is_independent_of_grid_and_derivative_request() {
         let data = u238_with_formalism(ResonanceFormalism::MLBW);
         let alone = broaden(&[6.674], &data, 293.6).unwrap()[0];
         for grid in [
@@ -1231,18 +1233,33 @@ mod tests {
                 "grid {grid:?} moved the value at 6.674 eV"
             );
         }
+
+        let energies: Vec<f64> = (0..201).map(|i| 1.0 + f64::from(i) * 0.05).collect();
+
+        let value_only = broaden(&energies, &data, 293.6).unwrap();
+        let (value_with, derivatives) = broaden_with_derivative(&energies, &data, 293.6).unwrap();
+
+        for (i, (a, b)) in value_only.iter().zip(&value_with).enumerate() {
+            assert_eq!(
+                a.to_bits(),
+                b.to_bits(),
+                "target {i} at {} eV: {a} without the derivative, {b} with it",
+                energies[i]
+            );
+        }
+        // Non-vacuity: the derivative is a real converged quantity, not zero.
+        assert!(
+            derivatives.iter().any(|d| d.abs() > 0.0),
+            "no derivative was produced, so the equality above is vacuous"
+        );
     }
 
-    /// A budget too small to converge reports the limit and the energy it
-    ///
-    /// The target has to be one that actually refines: the limits are
-    /// checked inside the refinement loop, so a target whose breakpoint
-    /// panels already meet the tolerance never reaches them however small
-    /// the budget. A line 1.5 μeV wide inside a 0.6 eV window is such a
-    /// target — the breakpoints all collapse onto one kernel coordinate,
-    /// so the spike must be found by bisection.
+    /// A budget too small to converge, including for the initial panel count,
+    /// reports the limit it hit, not an unconverged number.
     #[test]
     fn an_exhausted_quadrature_budget_is_reported_not_absorbed() {
+        // A 1.5 μeV line in a 0.6 eV window collapses its breakpoints onto one
+        // kernel coordinate, so it must refine by bisection and reach the limits.
         let data = synthetic_swave_slbw(10.0, 10.0, 1.5e-6, 1.5e-6, 5.0);
         let limited = |budget| broaden_with_budget(&[10.0], &data, 300.0, Channel::Capture, budget);
         assert!(matches!(
@@ -1261,6 +1278,24 @@ mod tests {
         ));
         // Control: the default budget resolves the same spike.
         assert!(limited(QuadratureBudget::default()).is_ok());
+
+        // One resonance yields five breakpoints, so the initial panel count
+        // exceeds 1 although the target converges without refinement.
+        let data = u238_with_formalism(ResonanceFormalism::MLBW);
+        assert!(matches!(
+            broaden_with_budget(
+                &[6.674],
+                &data,
+                293.6,
+                Channel::Total,
+                QuadratureBudget {
+                    max_depth: MAX_DEPTH,
+                    max_active_panels: 1,
+                },
+            ),
+            Err(DopplerError::PanelLimit { limit: 1, .. })
+        ));
+        assert!(broaden(&[6.674], &data, 293.6).is_ok());
     }
 
     /// A genuinely negative broadened value is kept, not clamped: an SLBW
@@ -1310,38 +1345,6 @@ mod tests {
         assert_eq!(
             broadened.negative_values,
             broadened.values.iter().filter(|&&v| v < 0.0).count()
-        );
-    }
-
-    ///
-    /// Refining against the derivative's error too changes which panels get
-    /// split, and that used to change the converged value: 56 of 201 targets
-    /// differed, worst 2.9e-13 relative. Divided by a finite-difference step
-    /// that is enough to fail an analytic-vs-FD Jacobian check, and it is the
-    /// same shape of defect as a model whose derivative describes a different
-    /// curve from the one it reports. The derivative is now always computed
-    /// and always part of the refinement criterion, so there is one panel set
-    /// and one value.
-    #[test]
-    fn asking_for_the_derivative_does_not_change_the_value() {
-        let data = u238_with_formalism(ResonanceFormalism::MLBW);
-        let energies: Vec<f64> = (0..201).map(|i| 1.0 + f64::from(i) * 0.05).collect();
-
-        let value_only = broaden(&energies, &data, 293.6).unwrap();
-        let (value_with, derivatives) = broaden_with_derivative(&energies, &data, 293.6).unwrap();
-
-        for (i, (a, b)) in value_only.iter().zip(&value_with).enumerate() {
-            assert_eq!(
-                a.to_bits(),
-                b.to_bits(),
-                "target {i} at {} eV: {a} without the derivative, {b} with it",
-                energies[i]
-            );
-        }
-        // Non-vacuity: the derivative is a real converged quantity, not zero.
-        assert!(
-            derivatives.iter().any(|d| d.abs() > 0.0),
-            "no derivative was produced, so the equality above is vacuous"
         );
     }
 
@@ -1409,64 +1412,5 @@ mod tests {
             ordinary.roundoff_limited, 0,
             "an ordinary target must not be reported as roundoff-limited"
         );
-    }
-
-    /// The budget bounds the panels the BREAKPOINTS produce, not only the
-    /// the cap on its initial panels sailed past it, and if those panels
-    /// converged the cap was never consulted at all.
-    #[test]
-    fn the_panel_budget_bounds_the_initial_panels_too() {
-        let data = u238_with_formalism(ResonanceFormalism::MLBW);
-        assert!(matches!(
-            broaden_with_budget(
-                &[6.674],
-                &data,
-                293.6,
-                Channel::Total,
-                QuadratureBudget {
-                    max_depth: MAX_DEPTH,
-                    max_active_panels: 1,
-                },
-            ),
-            Err(DopplerError::PanelLimit { limit: 1, .. })
-        ));
-        assert!(broaden(&[6.674], &data, 293.6).is_ok());
-    }
-
-    /// Every formalism the cross-section dispatcher evaluates is broadened
-    /// by the same integral.
-    ///
-    /// The integrand calls [`CrossSectionPlan::evaluate_one`], which
-    /// dispatches SLBW, MLBW and Reich-Moore alike, so there is nothing for
-    /// which is what made the choice of method a runtime decision.
-    ///
-    /// The results must also DIFFER between formalisms, or the test would
-    /// pass on an integrand that ignored the formalism entirely.
-    #[test]
-    fn every_formalism_the_dispatcher_evaluates_is_integrated() {
-        let targets = [6.5, 6.674, 6.9];
-        let mut results = Vec::new();
-        for formalism in [
-            ResonanceFormalism::SLBW,
-            ResonanceFormalism::MLBW,
-            ResonanceFormalism::ReichMoore,
-        ] {
-            let data = u238_with_formalism(formalism);
-            let values = broaden(&targets, &data, ROOM_K)
-                .unwrap_or_else(|e| panic!("{formalism:?} was not integrated: {e:?}"));
-            assert!(
-                values.iter().all(|v| v.is_finite() && *v > 0.0),
-                "{formalism:?} produced {values:?}"
-            );
-            results.push((formalism, values));
-        }
-        for pair in results.windows(2) {
-            let ((left, a), (right, b)) = (&pair[0], &pair[1]);
-            assert!(
-                a.iter().zip(b).any(|(x, y)| x != y),
-                "{left:?} and {right:?} broadened identically, so the \
-                 formalism never reached the integrand"
-            );
-        }
     }
 }

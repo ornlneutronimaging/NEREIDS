@@ -192,7 +192,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_channel_together_weighs_two_l_plus_one() {
+    fn uncovered_channel_weight_sums_to_two_l_plus_one_and_splits_by_j() {
         for twice_i in 0..=9 {
             let target_spin = f64::from(twice_i) / 2.0;
             for l in 0..=3 {
@@ -203,10 +203,7 @@ mod tests {
                 );
             }
         }
-    }
 
-    #[test]
-    fn a_j_group_holds_one_channel_of_its_j() {
         // I = 1/2, l = 1: s = 0 gives J = 1; s = 1 gives J = 0, 1, 2.
         let g = |j: f64| statistical_weight(j, 0.5);
         assert_eq!(uncovered_channel_weight(1, 0.5, [1.0]), 3.0 - g(1.0));
@@ -220,8 +217,9 @@ mod tests {
         assert_eq!(uncovered_channel_weight(0, 3.5, [5.0]), 1.0);
     }
 
+    /// Hand-computed U-238 and Ta-181 kinematics.
     #[test]
-    fn test_wave_number_u238() {
+    fn kinematics_match_hand_values() {
         // U-238: AWR ≈ 236.006
         // k = sqrt(2 m_n / (ℏc)²) × AWR/(1+AWR) × sqrt(E)
         // At E = 1 eV: k_free = 2.197e-4 fm⁻¹, mass_ratio = 236.006/237.006 = 0.99578
@@ -233,19 +231,20 @@ mod tests {
             "k = {} fm⁻¹, expected ~2.188e-4",
             k
         );
-    }
 
-    #[test]
-    fn test_rho_u238() {
         // U-238 at 6.674 eV, channel radius 9.4285 fm
         // ρ = k·a ≈ 2.188e-4 × √6.674 × 9.4285 ≈ 5.33e-3
-        let awr = 236.006;
         let r = rho(6.674, awr, 9.4285);
         assert!((r - 5.33e-3).abs() < 1e-4, "ρ = {}, expected ~5.33e-3", r);
-    }
 
-    #[test]
-    fn test_statistical_weight() {
+        // π/k² ≈ 9.86e4 barns at 6.674 eV, with the (1+AWR)/AWR reduced-mass factor.
+        let val = pi_over_k_squared_barns(6.674, 236.006);
+        assert!(
+            (val - 9.86e4).abs() < 1e3,
+            "π/k² = {} barns, expected ~9.86e4",
+            val
+        );
+
         // U-238: I=0, s=1/2, J=1/2 → g = 2/2 = 1.0
         assert!((statistical_weight(0.5, 0.0) - 1.0).abs() < 1e-15);
         // J=3/2, I=0 → g = 4/2 = 2.0
@@ -254,39 +253,15 @@ mod tests {
         assert!((statistical_weight(3.0, 3.5) - 7.0 / 16.0).abs() < 1e-15);
     }
 
+    /// Non-positive energies give a zero wave number, never NaN from sqrt.
     #[test]
-    fn test_pi_over_k2_u238() {
-        // At 6.674 eV for U-238:
-        // k² = 2·m_n·(AWR/(1+AWR))²·E / (ℏc)²
-        // With corrected formula: π/k² ≈ 9.86e4 barns
-        // (factor of (1+AWR)/AWR = 1.0042 larger than uncorrected)
-        let val = pi_over_k_squared_barns(6.674, 236.006);
-        assert!(
-            (val - 9.86e4).abs() < 1e3,
-            "π/k² = {} barns, expected ~9.86e4",
-            val
-        );
-    }
-
-    /// k_squared must return 0.0 for negative energies (guard path).
-    /// Negative E_r can appear for bound-state resonances in ENDF; the guard
-    /// prevents a negative k² from propagating NaN through sqrt downstream.
-    #[test]
-    fn test_k_squared_negative_energy() {
+    fn non_positive_energy_gives_zero_wave_number() {
         assert_eq!(k_squared(-1.0, 236.006), 0.0);
         assert_eq!(k_squared(-100.0, 10.0), 0.0);
         assert_eq!(k_squared(0.0, 236.006), 0.0);
-    }
-
-    /// wave_number_from_cm must return 0.0 for negative CM energies.
-    /// Negative E_cm arises near threshold energies from numerical noise.
-    #[test]
-    fn test_wave_number_from_cm_negative_energy() {
         assert_eq!(wave_number_from_cm(-1.0, 0.5), 0.0);
         assert_eq!(wave_number_from_cm(-1e-10, 0.9412), 0.0);
-        // Zero CM energy → zero wave number
         assert_eq!(wave_number_from_cm(0.0, 0.5), 0.0);
-        // Positive CM energy → positive wave number
         assert!(wave_number_from_cm(1.0, 0.5) > 0.0);
     }
 }

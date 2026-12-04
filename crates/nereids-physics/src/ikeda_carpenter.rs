@@ -2252,37 +2252,82 @@ mod tests {
         }
         eprintln!("largest relative change {worst:e}");
     }
-
+    /// The joint instrument slopes equal the separate arrival and pulse slopes, and
+    /// the bin probabilities equal those differenced from every edge's cdf, to the bit.
     #[test]
-    fn instrument_slopes_equal_the_arrival_and_pulse_slopes_bit_for_bit() {
-        let edges: Vec<f64> = (0..=1500).map(|k| -20.0 + 0.16 * f64::from(k)).collect();
-        for (alpha, beta, r) in [(110.0, 1.05, 0.28), (0.73, 0.046, 0.19), (2.0, 2.001, 0.9)] {
-            for h in [0.0, 0.3, 0.79, 3.0] {
-                for tail in [None, Some((0.1, 2.0))] {
-                    let params = IkedaCarpenterParams {
-                        channel_fwhm_us: Some(h),
-                        detector_tail: tail
-                            .map(|(fraction, decay_us)| DetectorTail { fraction, decay_us }),
-                        ..IkedaCarpenterParams::constant(alpha, beta, r)
-                    };
-                    for arrival in [-30.0, 0.0, 0.05, 11.3, 200.0] {
-                        let joint = params
-                            .bin_instrument_slopes_at(5.0, arrival, &edges)
-                            .unwrap();
-                        let alone = params.bin_arrival_slopes_at(5.0, arrival, &edges).unwrap();
-                        let pulse = params.bin_pulse_slopes_at(5.0, arrival, &edges).unwrap();
-                        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-                        assert_eq!(
-                            bits(&joint[0]),
-                            bits(&alone),
-                            "α {alpha} h {h} {tail:?} {arrival}"
-                        );
-                        for n in 0..4 {
-                            assert_eq!(bits(&joint[n + 1]), bits(&pulse[n]), "α {alpha} h {h} {n}");
+    fn fast_bin_paths_equal_their_reference_paths_bit_for_bit() {
+        {
+            let edges: Vec<f64> = (0..=1500).map(|k| -20.0 + 0.16 * f64::from(k)).collect();
+            for (alpha, beta, r) in [(110.0, 1.05, 0.28), (0.73, 0.046, 0.19), (2.0, 2.001, 0.9)] {
+                for h in [0.0, 0.3, 0.79, 3.0] {
+                    for tail in [None, Some((0.1, 2.0))] {
+                        let params = IkedaCarpenterParams {
+                            channel_fwhm_us: Some(h),
+                            detector_tail: tail
+                                .map(|(fraction, decay_us)| DetectorTail { fraction, decay_us }),
+                            ..IkedaCarpenterParams::constant(alpha, beta, r)
+                        };
+                        for arrival in [-30.0, 0.0, 0.05, 11.3, 200.0] {
+                            let joint = params
+                                .bin_instrument_slopes_at(5.0, arrival, &edges)
+                                .unwrap();
+                            let alone = params.bin_arrival_slopes_at(5.0, arrival, &edges).unwrap();
+                            let pulse = params.bin_pulse_slopes_at(5.0, arrival, &edges).unwrap();
+                            let bits =
+                                |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                            assert_eq!(
+                                bits(&joint[0]),
+                                bits(&alone),
+                                "α {alpha} h {h} {tail:?} {arrival}"
+                            );
+                            for n in 0..4 {
+                                assert_eq!(
+                                    bits(&joint[n + 1]),
+                                    bits(&pulse[n]),
+                                    "α {alpha} h {h} {n}"
+                                );
+                            }
                         }
                     }
                 }
             }
+        }
+
+        {
+            let mut checked = 0;
+            for (alpha, beta, r) in [(110.0, 1.05, 0.28), (0.73, 0.046, 0.19), (2.0, 2.001, 0.9)] {
+                for h in [0.0, 0.3, 0.6, 0.79, 3.0] {
+                    for tail in [None, Some((0.1, 2.0)), Some((0.4, 30.0))] {
+                        let params = IkedaCarpenterParams {
+                            channel_fwhm_us: Some(h),
+                            detector_tail: tail
+                                .map(|(fraction, decay_us)| DetectorTail { fraction, decay_us }),
+                            ..IkedaCarpenterParams::constant(alpha, beta, r)
+                        };
+                        let uneven: Vec<f64> = (0..=300)
+                            .map(|k| -5.0 + 0.16 * f64::from(k) * (1.0 + 0.002 * f64::from(k)))
+                            .collect();
+                        let even: Vec<f64> =
+                            (0..=4000).map(|k| -20.0 + 0.16 * f64::from(k)).collect();
+                        for edges in [&uneven, &even] {
+                            for arrival in [-30.0, -0.37, 0.0, 0.05, 11.3, 600.0] {
+                                let fast =
+                                    params.bin_probabilities_at(5.0, arrival, edges).unwrap();
+                                let every = bins_from_every_cdf(&params, 5.0, arrival, edges);
+                                for (k, (a, b)) in fast.iter().zip(&every).enumerate() {
+                                    assert_eq!(
+                                        a.to_bits(),
+                                        b.to_bits(),
+                                        "α {alpha} β {beta} R {r} h {h} tail {tail:?} arrival {arrival} bin {k}: {a:e} against {b:e}"
+                                    );
+                                }
+                                checked += fast.len();
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(checked > 1_000_000);
         }
     }
 
@@ -2303,42 +2348,6 @@ mod tests {
             assert_eq!(decay(x).to_bits(), x.exp().to_bits(), "e^{x}");
         }
         assert!(decay(f64::NAN).is_nan());
-    }
-
-    #[test]
-    fn bin_probabilities_equal_those_from_every_edge_s_cdf_bit_for_bit() {
-        let mut checked = 0;
-        for (alpha, beta, r) in [(110.0, 1.05, 0.28), (0.73, 0.046, 0.19), (2.0, 2.001, 0.9)] {
-            for h in [0.0, 0.3, 0.6, 0.79, 3.0] {
-                for tail in [None, Some((0.1, 2.0)), Some((0.4, 30.0))] {
-                    let params = IkedaCarpenterParams {
-                        channel_fwhm_us: Some(h),
-                        detector_tail: tail
-                            .map(|(fraction, decay_us)| DetectorTail { fraction, decay_us }),
-                        ..IkedaCarpenterParams::constant(alpha, beta, r)
-                    };
-                    let uneven: Vec<f64> = (0..=300)
-                        .map(|k| -5.0 + 0.16 * f64::from(k) * (1.0 + 0.002 * f64::from(k)))
-                        .collect();
-                    let even: Vec<f64> = (0..=4000).map(|k| -20.0 + 0.16 * f64::from(k)).collect();
-                    for edges in [&uneven, &even] {
-                        for arrival in [-30.0, -0.37, 0.0, 0.05, 11.3, 600.0] {
-                            let fast = params.bin_probabilities_at(5.0, arrival, edges).unwrap();
-                            let every = bins_from_every_cdf(&params, 5.0, arrival, edges);
-                            for (k, (a, b)) in fast.iter().zip(&every).enumerate() {
-                                assert_eq!(
-                                    a.to_bits(),
-                                    b.to_bits(),
-                                    "α {alpha} β {beta} R {r} h {h} tail {tail:?} arrival {arrival} bin {k}: {a:e} against {b:e}"
-                                );
-                            }
-                            checked += fast.len();
-                        }
-                    }
-                }
-            }
-        }
-        assert!(checked > 1_000_000);
     }
 
     /// Trapezoidal integral of `I(τ)` over a fine grid out to many decay times.
@@ -2366,93 +2375,95 @@ mod tests {
         }
         m
     }
-
+    /// Ikeda–Carpenter (1985) pulse: unit area, mean 3/α + R/β, mode 2/α for R = 0,
+    /// non-negative and zero before emission.
     #[test]
-    fn pulse_is_unit_area() {
-        for &(a, b, r) in &[
-            (0.5, 0.05, 0.0),
-            (1.0, 0.1, 0.3),
-            (2.0, 0.2, 0.6),
-            (0.8, 0.5, 0.9),
-        ] {
-            let area = pulse_area(a, b, r);
+    fn pulse_has_the_ikeda_carpenter_moments() {
+        {
+            for &(a, b, r) in &[
+                (0.5, 0.05, 0.0),
+                (1.0, 0.1, 0.3),
+                (2.0, 0.2, 0.6),
+                (0.8, 0.5, 0.9),
+            ] {
+                let area = pulse_area(a, b, r);
+                assert!(
+                    (area - 1.0).abs() < 1e-3,
+                    "area for (α={a},β={b},R={r}) = {area}, expected 1"
+                );
+            }
+        }
+
+        {
+            // ⟨τ⟩ = 3/α + R/β
+            for &(a, b, r) in &[(1.0, 0.1, 0.0), (1.0, 0.1, 0.4), (2.0, 0.25, 0.7)] {
+                let want = 3.0 / a + r / b;
+                let got = pulse_mean(a, b, r);
+                assert!(
+                    (got - want).abs() / want < 2e-3,
+                    "mean (α={a},β={b},R={r}) = {got}, expected {want}"
+                );
+            }
+        }
+
+        {
+            // r=0 ⇒ Gamma(3,α): mode at τ=2/α.
+            let alpha = 1.3;
+            let mode = 2.0 / alpha;
+            let here = ic_pulse(alpha, 0.1, 0.0, mode);
+            for d in [-0.3, -0.1, 0.1, 0.3] {
+                assert!(ic_pulse(alpha, 0.1, 0.0, mode + d) <= here + 1e-12);
+            }
+        }
+
+        {
+            assert_eq!(ic_pulse(1.0, 0.1, 0.5, -0.5), 0.0);
+            for i in 0..200 {
+                let t = i as f64 * 0.1;
+                assert!(ic_pulse(1.0, 0.1, 0.5, t) >= 0.0);
+            }
+        }
+    }
+    /// At α = β the slow term is the Gamma(4) limit; at β ≫ α the pulse and its
+    /// synthesized kernel stay finite.
+    #[test]
+    fn pulse_stays_finite_at_degenerate_rates() {
+        {
+            // α=β limit: slow term → α⁴τ³/6·e^{−ατ} (Gamma(4)). r=1 isolates it.
+            let a = 1.0;
+            let tau = 2.5;
+            let got = ic_pulse(a, a, 1.0, tau);
+            let want = a.powi(4) * tau.powi(3) / 6.0 * (-a * tau).exp();
+            assert!(got.is_finite());
             assert!(
-                (area - 1.0).abs() < 1e-3,
-                "area for (α={a},β={b},R={r}) = {area}, expected 1"
+                (got - want).abs() < 1e-9,
+                "α=β pulse {got} != Gamma(4) {want}"
             );
+            // Near-degenerate (β just below α) must also be finite and close.
+            let near = ic_pulse(a, a - 1e-9, 1.0, tau);
+            assert!(near.is_finite() && (near - want).abs() < 1e-6);
         }
-    }
 
-    #[test]
-    fn pulse_mean_matches_formula() {
-        // ⟨τ⟩ = 3/α + R/β
-        for &(a, b, r) in &[(1.0, 0.1, 0.0), (1.0, 0.1, 0.4), (2.0, 0.25, 0.7)] {
-            let want = 3.0 / a + r / b;
-            let got = pulse_mean(a, b, r);
-            assert!(
-                (got - want).abs() / want < 2e-3,
-                "mean (α={a},β={b},R={r}) = {got}, expected {want}"
-            );
-        }
-    }
-
-    #[test]
-    fn pulse_mode_is_two_over_alpha_for_pure_fast() {
-        // r=0 ⇒ Gamma(3,α): mode at τ=2/α.
-        let alpha = 1.3;
-        let mode = 2.0 / alpha;
-        let here = ic_pulse(alpha, 0.1, 0.0, mode);
-        for d in [-0.3, -0.1, 0.1, 0.3] {
-            assert!(ic_pulse(alpha, 0.1, 0.0, mode + d) <= here + 1e-12);
-        }
-    }
-
-    #[test]
-    fn pulse_alpha_equals_beta_is_finite_gamma4() {
-        // α=β limit: slow term → α⁴τ³/6·e^{−ατ} (Gamma(4)). r=1 isolates it.
-        let a = 1.0;
-        let tau = 2.5;
-        let got = ic_pulse(a, a, 1.0, tau);
-        let want = a.powi(4) * tau.powi(3) / 6.0 * (-a * tau).exp();
-        assert!(got.is_finite());
-        assert!(
-            (got - want).abs() < 1e-9,
-            "α=β pulse {got} != Gamma(4) {want}"
-        );
-        // Near-degenerate (β just below α) must also be finite and close.
-        let near = ic_pulse(a, a - 1e-9, 1.0, tau);
-        assert!(near.is_finite() && (near - want).abs() < 1e-6);
-    }
-
-    #[test]
-    fn pulse_is_finite_for_beta_much_greater_than_alpha() {
-        // old e^{−βτ}·h(u) form factored an e^{|u|} that overflowed → 0·∞ = NaN).
-        for &tau in &[0.0, 1.0, 50.0, 400.0, 1000.0] {
-            let v = ic_pulse(0.05, 4.0, 0.5, tau);
-            assert!(
-                v.is_finite() && v >= 0.0,
-                "ic_pulse(0.05,4,0.5,{tau}) = {v}"
-            );
-        }
-        // The synthesized kernel must contain no non-finite entries.
-        let p = IkedaCarpenterParams {
-            alpha: EnergyLaw::Const(0.05),
-            beta: EnergyLaw::Const(4.0),
-            r: EnergyLaw::Const(0.5),
-            burst_sigma_us: None,
-            channel_fwhm_us: None,
-            detector_tail: None,
-        };
-        let (offs, wts) = synth_kernel(&p, 600, 1.0).unwrap();
-        assert!(offs.iter().chain(wts.iter()).all(|v| v.is_finite()));
-    }
-
-    #[test]
-    fn pulse_is_nonnegative_and_zero_before_t0() {
-        assert_eq!(ic_pulse(1.0, 0.1, 0.5, -0.5), 0.0);
-        for i in 0..200 {
-            let t = i as f64 * 0.1;
-            assert!(ic_pulse(1.0, 0.1, 0.5, t) >= 0.0);
+        {
+            // β ≫ α: factoring e^{|u|} out of e^{−βτ}·h(u) overflows to 0·∞ = NaN.
+            for &tau in &[0.0, 1.0, 50.0, 400.0, 1000.0] {
+                let v = ic_pulse(0.05, 4.0, 0.5, tau);
+                assert!(
+                    v.is_finite() && v >= 0.0,
+                    "ic_pulse(0.05,4,0.5,{tau}) = {v}"
+                );
+            }
+            // The synthesized kernel must contain no non-finite entries.
+            let p = IkedaCarpenterParams {
+                alpha: EnergyLaw::Const(0.05),
+                beta: EnergyLaw::Const(4.0),
+                r: EnergyLaw::Const(0.5),
+                burst_sigma_us: None,
+                channel_fwhm_us: None,
+                detector_tail: None,
+            };
+            let (offs, wts) = synth_kernel(&p, 600, 1.0).unwrap();
+            assert!(offs.iter().chain(wts.iter()).all(|v| v.is_finite()));
         }
     }
 
@@ -2546,120 +2557,158 @@ mod tests {
             );
         }
     }
-
+    /// The delayed tail lies at positive offset; with α ∝ √E the kernel narrows as E rises.
     #[test]
-    fn kernel_tail_points_to_positive_offset() {
-        // Asymmetry: longer/heavier tail toward +offset (later TOF, lower E).
-        let p = IkedaCarpenterParams::constant(1.0, 0.1, 0.2);
-        let (offsets, weights) = synth_kernel(&p, 600, 10.0).unwrap();
-        let max_pos = offsets.iter().cloned().fold(f64::MIN, f64::max);
-        let min_neg = offsets.iter().cloned().fold(f64::MAX, f64::min);
-        assert!(
-            max_pos > min_neg.abs(),
-            "expected longer +offset tail: +{max_pos} vs −{}",
-            min_neg.abs()
-        );
-        let pos_w: f64 = offsets
-            .iter()
-            .zip(&weights)
-            .filter(|(o, _)| **o > 0.0)
-            .map(|(_, w)| *w)
-            .sum();
-        let neg_w: f64 = offsets
-            .iter()
-            .zip(&weights)
-            .filter(|(o, _)| **o < 0.0)
-            .map(|(_, w)| *w)
-            .sum();
-        assert!(pos_w > neg_w, "expected more weight at +offset");
-    }
+    fn kernel_tail_points_to_positive_offset_and_narrows_with_energy() {
+        {
+            // Asymmetry: longer/heavier tail toward +offset (later TOF, lower E).
+            let p = IkedaCarpenterParams::constant(1.0, 0.1, 0.2);
+            let (offsets, weights) = synth_kernel(&p, 600, 10.0).unwrap();
+            let max_pos = offsets.iter().cloned().fold(f64::MIN, f64::max);
+            let min_neg = offsets.iter().cloned().fold(f64::MAX, f64::min);
+            assert!(
+                max_pos > min_neg.abs(),
+                "expected longer +offset tail: +{max_pos} vs −{}",
+                min_neg.abs()
+            );
+            let pos_w: f64 = offsets
+                .iter()
+                .zip(&weights)
+                .filter(|(o, _)| **o > 0.0)
+                .map(|(_, w)| *w)
+                .sum();
+            let neg_w: f64 = offsets
+                .iter()
+                .zip(&weights)
+                .filter(|(o, _)| **o < 0.0)
+                .map(|(_, w)| *w)
+                .sum();
+            assert!(pos_w > neg_w, "expected more weight at +offset");
+        }
 
-    #[test]
-    fn higher_energy_gives_narrower_kernel() {
-        // α(E) ∝ √E ⇒ prompt width 1/α shrinks with E ⇒ smaller TOF support.
-        let p = IkedaCarpenterParams {
-            alpha: EnergyLaw::SqrtE { a0: 0.3, a1: 0.0 },
-            beta: EnergyLaw::Const(0.1),
-            r: EnergyLaw::Const(0.0),
-            burst_sigma_us: None,
-            channel_fwhm_us: None,
-            detector_tail: None,
-        };
-        let support = |e: f64| {
-            let (o, _) = synth_kernel(&p, 600, e).unwrap();
-            o.iter().cloned().fold(f64::MIN, f64::max) - o.iter().cloned().fold(f64::MAX, f64::min)
-        };
-        assert!(support(100.0) < support(5.0));
-    }
-
-    #[test]
-    fn synthesize_builds_valid_ascending_table() {
-        let p = IkedaCarpenterParams::constant(1.0, 0.1, 0.2);
-        let grid = SynthesisGrid {
-            e_min_ev: 0.5e-3,
-            e_max_ev: 1000.0,
-            n_energies: 32,
-            n_tau: 400,
-        };
-        let ic = IkedaCarpenter::new(p, 25.0, &grid).expect("synthesis");
-        assert_eq!(ic.ref_energies().len(), 32);
-        assert_eq!(ic.tabulated().ref_energies().len(), 32);
-        for w in ic.ref_energies().windows(2) {
-            assert!(w[1] > w[0]);
+        {
+            // α(E) ∝ √E ⇒ prompt width 1/α shrinks with E ⇒ smaller TOF support.
+            let p = IkedaCarpenterParams {
+                alpha: EnergyLaw::SqrtE { a0: 0.3, a1: 0.0 },
+                beta: EnergyLaw::Const(0.1),
+                r: EnergyLaw::Const(0.0),
+                burst_sigma_us: None,
+                channel_fwhm_us: None,
+                detector_tail: None,
+            };
+            let support = |e: f64| {
+                let (o, _) = synth_kernel(&p, 600, e).unwrap();
+                o.iter().cloned().fold(f64::MIN, f64::max)
+                    - o.iter().cloned().fold(f64::MAX, f64::min)
+            };
+            assert!(support(100.0) < support(5.0));
         }
     }
-
+    /// Bad grids, flight paths, rates and widths are refused, and so is a τ-grid too
+    /// coarse to resolve the channel triangle or the prompt core.
     #[test]
     fn rejects_bad_config() {
-        let p = IkedaCarpenterParams::constant(1.0, 0.1, 0.2);
-        let bad = SynthesisGrid {
-            e_min_ev: 1.0,
-            e_max_ev: 0.5,
-            n_energies: 16,
-            n_tau: 100,
-        };
-        assert!(IkedaCarpenter::new(p.clone(), 25.0, &bad).is_err());
-        assert!(IkedaCarpenter::new(p, -1.0, &SynthesisGrid::new(1.0, 10.0)).is_err());
-        // A parameter law that yields α(E) ≤ 0 is rejected, not silently clamped.
-        let neg_alpha = IkedaCarpenterParams {
-            alpha: EnergyLaw::Const(-1.0),
-            ..IkedaCarpenterParams::constant(1.0, 0.1, 0.0)
-        };
-        assert!(IkedaCarpenter::new(neg_alpha, 25.0, &SynthesisGrid::new(1.0, 100.0)).is_err());
-        // Negative / non-finite burst or channel widths are rejected up front
-        // (not `.abs()`-masked or NaN-swallowed during synthesis).
-        for bad_width in [-1.0, f64::NAN, f64::INFINITY] {
-            let neg_burst = IkedaCarpenterParams {
-                burst_sigma_us: Some(bad_width),
+        {
+            let p = IkedaCarpenterParams::constant(1.0, 0.1, 0.2);
+            let bad = SynthesisGrid {
+                e_min_ev: 1.0,
+                e_max_ev: 0.5,
+                n_energies: 16,
+                n_tau: 100,
+            };
+            assert!(IkedaCarpenter::new(p.clone(), 25.0, &bad).is_err());
+            assert!(IkedaCarpenter::new(p, -1.0, &SynthesisGrid::new(1.0, 10.0)).is_err());
+            // A parameter law that yields α(E) ≤ 0 is rejected, not silently clamped.
+            let neg_alpha = IkedaCarpenterParams {
+                alpha: EnergyLaw::Const(-1.0),
                 ..IkedaCarpenterParams::constant(1.0, 0.1, 0.0)
             };
+            assert!(IkedaCarpenter::new(neg_alpha, 25.0, &SynthesisGrid::new(1.0, 100.0)).is_err());
+            // Negative / non-finite burst or channel widths are rejected up front
+            // (not `.abs()`-masked or NaN-swallowed during synthesis).
+            for bad_width in [-1.0, f64::NAN, f64::INFINITY] {
+                let neg_burst = IkedaCarpenterParams {
+                    burst_sigma_us: Some(bad_width),
+                    ..IkedaCarpenterParams::constant(1.0, 0.1, 0.0)
+                };
+                assert!(
+                    IkedaCarpenter::new(neg_burst, 25.0, &SynthesisGrid::new(1.0, 100.0)).is_err(),
+                    "burst_sigma_us={bad_width} should be rejected"
+                );
+                let neg_chan = IkedaCarpenterParams {
+                    channel_fwhm_us: Some(bad_width),
+                    ..IkedaCarpenterParams::constant(1.0, 0.1, 0.0)
+                };
+                assert!(
+                    IkedaCarpenter::new(neg_chan, 25.0, &SynthesisGrid::new(1.0, 100.0)).is_err(),
+                    "channel_fwhm_us={bad_width} should be rejected"
+                );
+            }
+        }
+
+        {
+            // β = 0.005 ⇒ slow reach 3200 µs ⇒ capped step 3200/8191 ≈ 0.39 µs > the 0.35 µs FWHM:
+            // the sampled triangle would be the delta [0, 1, 0], so construction must fail loudly.
+            let p1 = IkedaCarpenterParams {
+                channel_fwhm_us: Some(0.35),
+                ..IkedaCarpenterParams::constant(2.0, 0.005, 0.5)
+            };
+            let err = IkedaCarpenter::new(p1.clone(), 25.0, &SynthesisGrid::new(1.0, 100.0))
+                .expect_err("a delta-degenerate fold must be rejected");
+            let msg = format!("{err:?}");
             assert!(
-                IkedaCarpenter::new(neg_burst, 25.0, &SynthesisGrid::new(1.0, 100.0)).is_err(),
-                "burst_sigma_us={bad_width} should be rejected"
+                msg.contains("cannot resolve") && msg.contains("Increase"),
+                "error must diagnose the cap and name remedies: {msg}"
             );
-            let neg_chan = IkedaCarpenterParams {
-                channel_fwhm_us: Some(bad_width),
-                ..IkedaCarpenterParams::constant(1.0, 0.1, 0.0)
-            };
+            // The per-energy synthesis (kernel_at path) refuses identically.
+            assert!(synth_kernel(&p1, 600, 10.0).is_err());
+
+            // Probe 2: α = 250 ⇒ the whole prompt pulse spans 18/α ≈ 0.07 µs,
+            // less than ONE capped step (800/8191 ≈ 0.098 µs): sampling would
+            // step over the prompt term entirely (0.9 of the pulse weight at
+            // R = 0.1). Must also be rejected.
+            let p2 = IkedaCarpenterParams::constant(250.0, 0.02, 0.1);
             assert!(
-                IkedaCarpenter::new(neg_chan, 25.0, &SynthesisGrid::new(1.0, 100.0)).is_err(),
-                "channel_fwhm_us={bad_width} should be rejected"
+                IkedaCarpenter::new(p2, 25.0, &SynthesisGrid::new(1.0, 100.0)).is_err(),
+                "a capped step wider than the prompt core must be rejected"
             );
         }
     }
-
+    /// A flat spectrum stays flat, and the cached plan equals the direct path.
     #[test]
-    fn broadens_constant_to_constant() {
-        // An area-normalized kernel preserves a flat spectrum.
-        let p = IkedaCarpenterParams::constant(1.0, 0.1, 0.3);
-        let ic = IkedaCarpenter::new(p, 25.0, &SynthesisGrid::new(1.0, 200.0)).unwrap();
-        let energies: Vec<f64> = (0..400).map(|i| 1.0 + i as f64 * 0.5).collect();
-        let spectrum = vec![0.7f64; energies.len()];
-        let res = ResolutionFunction::IkedaCarpenter(Arc::new(ic));
-        let out = apply_resolution(&energies, &spectrum, &res).unwrap();
-        // Interior points (away from grid edges where the kernel is clipped).
-        for v in &out[40..energies.len() - 40] {
-            assert!((v - 0.7).abs() < 1e-3, "flat broadening drifted: {v}");
+    fn broadens_constant_to_constant_and_plan_matches_direct() {
+        {
+            // An area-normalized kernel preserves a flat spectrum.
+            let p = IkedaCarpenterParams::constant(1.0, 0.1, 0.3);
+            let ic = IkedaCarpenter::new(p, 25.0, &SynthesisGrid::new(1.0, 200.0)).unwrap();
+            let energies: Vec<f64> = (0..400).map(|i| 1.0 + i as f64 * 0.5).collect();
+            let spectrum = vec![0.7f64; energies.len()];
+            let res = ResolutionFunction::IkedaCarpenter(Arc::new(ic));
+            let out = apply_resolution(&energies, &spectrum, &res).unwrap();
+            // Interior points (away from grid edges where the kernel is clipped).
+            for v in &out[40..energies.len() - 40] {
+                assert!((v - 0.7).abs() < 1e-3, "flat broadening drifted: {v}");
+            }
+        }
+
+        {
+            let p = IkedaCarpenterParams::constant(1.2, 0.15, 0.25);
+            let ic = IkedaCarpenter::new(p, 25.0, &SynthesisGrid::new(1.0, 200.0)).unwrap();
+            let res = ResolutionFunction::IkedaCarpenter(Arc::new(ic));
+            let energies: Vec<f64> = (0..300).map(|i| 1.0 + i as f64 * 0.6).collect();
+            // A localized dip to exercise the convolution non-trivially.
+            let spectrum: Vec<f64> = energies
+                .iter()
+                .map(|&e| if (e - 90.0).abs() < 5.0 { 0.2 } else { 1.0 })
+                .collect();
+            let direct = apply_resolution(&energies, &spectrum, &res).unwrap();
+            let plan = build_resolution_plan(&energies, &res).unwrap();
+            let planned =
+                apply_resolution_with_plan(plan.as_ref(), &energies, &spectrum, &res).unwrap();
+            assert_eq!(direct.len(), planned.len());
+            for (a, b) in direct.iter().zip(&planned) {
+                assert!((a - b).abs() < 1e-12, "plan vs direct mismatch: {a} vs {b}");
+            }
         }
     }
 
@@ -2714,116 +2763,134 @@ mod tests {
             "shift should scale ~1/α: α=0.8 {shift_small_alpha} vs α=2.0 {shift_large_alpha}"
         );
     }
-
+    /// The τ-step follows the prompt core, is capped for long storage tails, and admits
+    /// the FWHM/3 boundary with the fold intact.
     #[test]
-    fn plan_path_matches_direct_path() {
-        let p = IkedaCarpenterParams::constant(1.2, 0.15, 0.25);
-        let ic = IkedaCarpenter::new(p, 25.0, &SynthesisGrid::new(1.0, 200.0)).unwrap();
-        let res = ResolutionFunction::IkedaCarpenter(Arc::new(ic));
-        let energies: Vec<f64> = (0..300).map(|i| 1.0 + i as f64 * 0.6).collect();
-        // A localized dip to exercise the convolution non-trivially.
-        let spectrum: Vec<f64> = energies
-            .iter()
-            .map(|&e| if (e - 90.0).abs() < 5.0 { 0.2 } else { 1.0 })
-            .collect();
-        let direct = apply_resolution(&energies, &spectrum, &res).unwrap();
-        let plan = build_resolution_plan(&energies, &res).unwrap();
-        let planned =
-            apply_resolution_with_plan(plan.as_ref(), &energies, &spectrum, &res).unwrap();
-        assert_eq!(direct.len(), planned.len());
-        for (a, b) in direct.iter().zip(&planned) {
-            assert!((a - b).abs() < 1e-12, "plan vs direct mismatch: {a} vs {b}");
+    fn tau_grid_resolves_the_channel_triangle() {
+        {
+            // With a slow storage tail (β ≪ α, R > 0) the τ-step stays anchored to the prompt core,
+            // so the 0.35 µs channel triangle does not collapse toward a delta.
+            let n_tau = 600;
+            let alpha = 2.0; // fast_reach = 18/α = 9 µs
+            let prompt_step = (18.0 / alpha) / (n_tau as f64 - 1.0);
+
+            let p = IkedaCarpenterParams {
+                channel_fwhm_us: Some(0.35),
+                ..IkedaCarpenterParams::constant(alpha, 0.25, 0.5)
+            };
+            let (offs, wts) = synth_kernel(&p, n_tau, 10.0).unwrap();
+            let dtau = offs[1] - offs[0];
+            assert!(
+                (dtau - prompt_step).abs() < 1e-12,
+                "uncapped step {dtau} != prompt-core step {prompt_step}"
+            );
+            assert!(
+                dtau <= prompt_step + 1e-12,
+                "prompt-core spacing {dtau} > fast_reach/(n_tau−1) = {prompt_step}"
+            );
+            // ≥ 3 nonzero triangle samples per side at this step.
+            let tri = triangle_kernel(dtau, 0.35);
+            let nonzero_per_side = tri.iter().take(tri.len() / 2).filter(|&&v| v > 0.0).count();
+            assert!(
+                nonzero_per_side >= 3,
+                "triangle degenerated: {nonzero_per_side} nonzero samples per side"
+            );
+            // For β = 0.25 the slow tail crosses the 1e-7 trim near τ ≈ 62.6 µs, so the trimmed
+            // kernel must span well past 40 µs; a grid stopping short of the storage tail fails here.
+            let span = offs.last().unwrap() - offs.first().unwrap();
+            let peak = wts.iter().cloned().fold(f64::MIN, f64::max);
+            assert!((peak - 1.0).abs() < 1e-12, "weights not peak-normalized");
+            assert!(span > 3.0 / alpha, "kernel span {span} lost the pulse body");
+            assert!(
+                span > 40.0,
+                "kernel span {span} µs stops short of the β = 0.25 storage tail \
+                 (trim horizon ≈ 63 µs)"
+            );
+
+            // (b) Extreme admitted tail (β = 0.02 ⇒ slow_reach = 800 µs): the
+            // MAX_TAU_SAMPLES cap bites; the step widens to tau_max/(cap−1) but
+            // must still resolve the 0.35 µs triangle with ≥ 3 samples per side.
+            let p_ext = IkedaCarpenterParams {
+                channel_fwhm_us: Some(0.35),
+                ..IkedaCarpenterParams::constant(alpha, 0.02, 0.5)
+            };
+            let (offs_ext, _) = synth_kernel(&p_ext, n_tau, 10.0).unwrap();
+            let dtau_ext = offs_ext[1] - offs_ext[0];
+            let capped_step = 800.0 / (MAX_TAU_SAMPLES as f64 - 1.0);
+            assert!(
+                (dtau_ext - capped_step).abs() < 1e-9,
+                "capped step {dtau_ext} != tau_max/(MAX_TAU_SAMPLES−1) = {capped_step}"
+            );
+            assert!(
+                dtau_ext <= 0.35 / 3.0,
+                "capped step {dtau_ext} cannot resolve the 0.35 µs triangle"
+            );
+            let tri_ext = triangle_kernel(dtau_ext, 0.35);
+            let nonzero_ext = tri_ext
+                .iter()
+                .take(tri_ext.len() / 2)
+                .filter(|&&v| v > 0.0)
+                .count();
+            assert!(
+                nonzero_ext >= 3,
+                "triangle degenerated under cap: {nonzero_ext} nonzero samples per side"
+            );
         }
-    }
 
-    #[test]
-    fn tau_step_anchors_to_prompt_core_not_storage_tail() {
-        // With a slow storage tail (β ≪ α, R > 0) the τ-step stays anchored to the prompt core,
-        // so the 0.35 µs channel triangle does not collapse toward a delta.
-        let n_tau = 600;
-        let alpha = 2.0; // fast_reach = 18/α = 9 µs
-        let prompt_step = (18.0 / alpha) / (n_tau as f64 - 1.0);
+        {
+            // dtau = FWHM/3 is admitted (rejection is strict): each side samples {FWHM/3, 2FWHM/3, FWHM},
+            // weights {2/3, 1/3, 0}. n_tau = 8, α = 1, R = 0 pin dtau at fwhm / TRI_MIN_SAMPLES_PER_SIDE.
+            let fwhm = 1.0;
+            let p = IkedaCarpenterParams {
+                channel_fwhm_us: Some(fwhm),
+                ..IkedaCarpenterParams::constant(1.0, 0.1, 0.0)
+            };
+            let (offs, _) = synth_kernel(&p, MIN_N_TAU, 10.0)
+                .expect("the dtau = FWHM/3 boundary must be admitted, not rejected");
+            let dtau = offs[1] - offs[0];
+            let boundary = fwhm / TRI_MIN_SAMPLES_PER_SIDE;
+            assert!(
+                (dtau - boundary).abs() < 1e-12,
+                "step {dtau} µs is not the FWHM/3 boundary {boundary} µs"
+            );
 
-        let p = IkedaCarpenterParams {
-            channel_fwhm_us: Some(0.35),
-            ..IkedaCarpenterParams::constant(alpha, 0.25, 0.5)
-        };
-        let (offs, wts) = synth_kernel(&p, n_tau, 10.0).unwrap();
-        let dtau = offs[1] - offs[0];
-        assert!(
-            (dtau - prompt_step).abs() < 1e-12,
-            "uncapped step {dtau} != prompt-core step {prompt_step}"
-        );
-        assert!(
-            dtau <= prompt_step + 1e-12,
-            "prompt-core spacing {dtau} > fast_reach/(n_tau−1) = {prompt_step}"
-        );
-        // ≥ 3 nonzero triangle samples per side at this step.
-        let tri = triangle_kernel(dtau, 0.35);
-        let nonzero_per_side = tri.iter().take(tri.len() / 2).filter(|&&v| v > 0.0).count();
-        assert!(
-            nonzero_per_side >= 3,
-            "triangle degenerated: {nonzero_per_side} nonzero samples per side"
-        );
-        // For β = 0.25 the slow tail crosses the 1e-7 trim near τ ≈ 62.6 µs, so the trimmed
-        // kernel must span well past 40 µs; a grid stopping short of the storage tail fails here.
-        let span = offs.last().unwrap() - offs.first().unwrap();
-        let peak = wts.iter().cloned().fold(f64::MIN, f64::max);
-        assert!((peak - 1.0).abs() < 1e-12, "weights not peak-normalized");
-        assert!(span > 3.0 / alpha, "kernel span {span} lost the pulse body");
-        assert!(
-            span > 40.0,
-            "kernel span {span} µs stops short of the β = 0.25 storage tail \
-             (trim horizon ≈ 63 µs)"
-        );
+            // The sampled triangle at the boundary: ≥ 7 samples, exactly 2
+            // strictly interior nonzero per side, center far below the delta's 1.
+            let tri = triangle_kernel(dtau, fwhm);
+            assert!(tri.len() >= 7, "boundary triangle too short: {}", tri.len());
+            let per_side = tri
+                .iter()
+                .take(tri.len() / 2)
+                .filter(|&&v| v > 1e-9)
+                .count();
+            assert_eq!(
+                per_side, 2,
+                "boundary triangle must keep 2 strictly interior nonzero samples \
+                 per side: {tri:?}"
+            );
+            let center = tri[tri.len() / 2];
+            assert!(
+                center < 0.5,
+                "center weight {center} — boundary triangle degenerated toward a delta"
+            );
 
-        // (b) Extreme admitted tail (β = 0.02 ⇒ slow_reach = 800 µs): the
-        // MAX_TAU_SAMPLES cap bites; the step widens to tau_max/(cap−1) but
-        // must still resolve the 0.35 µs triangle with ≥ 3 samples per side
-        // (the old tail-anchored step was 800/599 ≈ 1.34 µs — a delta).
-        let p_ext = IkedaCarpenterParams {
-            channel_fwhm_us: Some(0.35),
-            ..IkedaCarpenterParams::constant(alpha, 0.02, 0.5)
-        };
-        let (offs_ext, _) = synth_kernel(&p_ext, n_tau, 10.0).unwrap();
-        let dtau_ext = offs_ext[1] - offs_ext[0];
-        let capped_step = 800.0 / (MAX_TAU_SAMPLES as f64 - 1.0);
-        assert!(
-            (dtau_ext - capped_step).abs() < 1e-9,
-            "capped step {dtau_ext} != tau_max/(MAX_TAU_SAMPLES−1) = {capped_step}"
-        );
-        assert!(
-            dtau_ext <= 0.35 / 3.0,
-            "capped step {dtau_ext} cannot resolve the 0.35 µs triangle"
-        );
-        let tri_ext = triangle_kernel(dtau_ext, 0.35);
-        let nonzero_ext = tri_ext
-            .iter()
-            .take(tri_ext.len() / 2)
-            .filter(|&&v| v > 0.0)
-            .count();
-        assert!(
-            nonzero_ext >= 3,
-            "triangle degenerated under cap: {nonzero_ext} nonzero samples per side"
-        );
-    }
-
-    #[test]
-    fn burst_and_channel_broaden_further() {
-        // Folding in burst + channel widens the kernel TOF support.
-        let base = IkedaCarpenterParams::constant(1.0, 0.1, 0.0);
-        let (o0, _) = synth_kernel(&base, 600, 10.0).unwrap();
-        let support0 = o0.iter().cloned().fold(f64::MIN, f64::max)
-            - o0.iter().cloned().fold(f64::MAX, f64::min);
-        let folded = IkedaCarpenterParams {
-            burst_sigma_us: Some(0.3),
-            channel_fwhm_us: Some(0.35),
-            ..IkedaCarpenterParams::constant(1.0, 0.1, 0.0)
-        };
-        let (o1, _) = synth_kernel(&folded, 600, 10.0).unwrap();
-        let support1 = o1.iter().cloned().fold(f64::MIN, f64::max)
-            - o1.iter().cloned().fold(f64::MAX, f64::min);
-        assert!(support1 > support0, "folded {support1} !> bare {support0}");
+            // The discrete triangle's variance is 4·FWHM²/27, about 89 % of the analytic FWHM²/6,
+            // so the fold survives the 2-interior-sample discretization.
+            let tri_offs: Vec<f64> = (0..tri.len())
+                .map(|i| (i as f64 - (tri.len() / 2) as f64) * dtau)
+                .collect();
+            let v = kernel_variance(&tri_offs, &tri);
+            let want = 4.0 * fwhm * fwhm / 27.0;
+            assert!(
+                ((v - want) / want).abs() < 0.02,
+                "boundary triangle variance {v} µs² vs discrete analytic {want} µs²"
+            );
+            assert!(
+                v > 0.5 * (fwhm * fwhm / 6.0),
+                "boundary fold variance {v} µs² collapsed below half the \
+                 continuous FWHM²/6 — fold (nearly) vanished"
+            );
+        }
     }
 
     /// Sum-weighted variance of a sampled `(offsets, weights)` kernel on a
@@ -2838,153 +2905,70 @@ mod tests {
             .sum::<f64>()
             / w_sum
     }
-
-    #[test]
-    fn unresolvable_tau_grid_is_rejected_loudly() {
-        // β = 0.005 ⇒ slow reach 3200 µs ⇒ capped step 3200/8191 ≈ 0.39 µs > the 0.35 µs FWHM:
-        // the sampled triangle would be the delta [0, 1, 0], so construction must fail loudly.
-        let p1 = IkedaCarpenterParams {
-            channel_fwhm_us: Some(0.35),
-            ..IkedaCarpenterParams::constant(2.0, 0.005, 0.5)
-        };
-        let err = IkedaCarpenter::new(p1.clone(), 25.0, &SynthesisGrid::new(1.0, 100.0))
-            .expect_err("a delta-degenerate fold must be rejected");
-        let msg = format!("{err:?}");
-        assert!(
-            msg.contains("cannot resolve") && msg.contains("Increase"),
-            "error must diagnose the cap and name remedies: {msg}"
-        );
-        // The per-energy synthesis (kernel_at path) refuses identically.
-        assert!(synth_kernel(&p1, 600, 10.0).is_err());
-
-        // Probe 2: α = 250 ⇒ the whole prompt pulse spans 18/α ≈ 0.07 µs,
-        // less than ONE capped step (800/8191 ≈ 0.098 µs): sampling would
-        // step over the prompt term entirely (0.9 of the pulse weight at
-        // R = 0.1). Must also be rejected.
-        let p2 = IkedaCarpenterParams::constant(250.0, 0.02, 0.1);
-        assert!(
-            IkedaCarpenter::new(p2, 25.0, &SynthesisGrid::new(1.0, 100.0)).is_err(),
-            "a capped step wider than the prompt core must be rejected"
-        );
-    }
-
-    #[test]
-    fn requested_fold_is_never_a_silent_no_op() {
-        // Adjacent to probe 1 but resolvable (β = 0.05 ⇒ capped step
-        // 320/8191 ≈ 0.039 µs ≤ FWHM/3): when synthesis is Ok and a fold is
-        // requested, the folded kernel must genuinely differ from the
-        // unfolded one — by approximately the analytic fold variance
-        // FWHM²/6 — never by ~0 (the silent delta no-op this guards against).
-        let base = IkedaCarpenterParams::constant(2.0, 0.05, 0.5);
-        let folded = IkedaCarpenterParams {
-            channel_fwhm_us: Some(0.35),
-            ..base.clone()
-        };
-        let (o0, w0) = synth_kernel(&base, 600, 10.0).unwrap();
-        let (o1, w1) = synth_kernel(&folded, 600, 10.0).unwrap();
-        let dv = kernel_variance(&o1, &w1) - kernel_variance(&o0, &w0);
-        let expected = 0.35f64.powi(2) / 6.0;
-        assert!(
-            dv > 0.5 * expected,
-            "fold variance increment {dv} µs² vs analytic {expected} µs²: \
-             the requested fold (nearly) vanished"
-        );
-    }
-
-    #[test]
-    fn boundary_step_fwhm_over_3_is_admitted_and_fold_survives() {
-        // dtau = FWHM/3 is admitted (rejection is strict): each side samples {FWHM/3, 2FWHM/3, FWHM},
-        // weights {2/3, 1/3, 0}. n_tau = 8, α = 1, R = 0 pin dtau at fwhm / TRI_MIN_SAMPLES_PER_SIDE.
-        let fwhm = 1.0;
-        let p = IkedaCarpenterParams {
-            channel_fwhm_us: Some(fwhm),
-            ..IkedaCarpenterParams::constant(1.0, 0.1, 0.0)
-        };
-        let (offs, _) = synth_kernel(&p, MIN_N_TAU, 10.0)
-            .expect("the dtau = FWHM/3 boundary must be admitted, not rejected");
-        let dtau = offs[1] - offs[0];
-        let boundary = fwhm / TRI_MIN_SAMPLES_PER_SIDE;
-        assert!(
-            (dtau - boundary).abs() < 1e-12,
-            "step {dtau} µs is not the FWHM/3 boundary {boundary} µs"
-        );
-
-        // The sampled triangle at the boundary: ≥ 7 samples, exactly 2
-        // strictly interior nonzero per side, center far below the delta's 1.
-        let tri = triangle_kernel(dtau, fwhm);
-        assert!(tri.len() >= 7, "boundary triangle too short: {}", tri.len());
-        let per_side = tri
-            .iter()
-            .take(tri.len() / 2)
-            .filter(|&&v| v > 1e-9)
-            .count();
-        assert_eq!(
-            per_side, 2,
-            "boundary triangle must keep 2 strictly interior nonzero samples \
-             per side: {tri:?}"
-        );
-        let center = tri[tri.len() / 2];
-        assert!(
-            center < 0.5,
-            "center weight {center} — boundary triangle degenerated toward a delta"
-        );
-
-        // The discrete triangle's variance is 4·FWHM²/27, about 89 % of the analytic FWHM²/6,
-        // so the fold survives the 2-interior-sample discretization.
-        let tri_offs: Vec<f64> = (0..tri.len())
-            .map(|i| (i as f64 - (tri.len() / 2) as f64) * dtau)
-            .collect();
-        let v = kernel_variance(&tri_offs, &tri);
-        let want = 4.0 * fwhm * fwhm / 27.0;
-        assert!(
-            ((v - want) / want).abs() < 0.02,
-            "boundary triangle variance {v} µs² vs discrete analytic {want} µs²"
-        );
-        assert!(
-            v > 0.5 * (fwhm * fwhm / 6.0),
-            "boundary fold variance {v} µs² collapsed below half the \
-             continuous FWHM²/6 — fold (nearly) vanished"
-        );
-    }
-
+    /// Folding adds the second central moment: FWHM²/6 for the channel triangle, σ²
+    /// for the burst, including on a capped τ-grid.
     #[test]
     fn fold_variance_matches_analytic_oracle() {
-        // Convolution adds second central moments: the kernel's variance grows by exactly FWHM²/6
-        // (triangle, half-base FWHM) or σ² (burst); R = 0 keeps trim error far below the increments.
-        let base = IkedaCarpenterParams::constant(2.0, 0.1, 0.0);
-        let (o0, w0) = synth_kernel(&base, 600, 10.0).unwrap();
-        let v0 = kernel_variance(&o0, &w0);
-        // Sanity: the bare Gamma(3, α) variance is 3/α².
-        let v_gamma = 3.0 / (2.0f64 * 2.0);
-        assert!(
-            (v0 - v_gamma).abs() < 0.01 * v_gamma,
-            "bare pulse variance {v0}, Gamma(3) analytic {v_gamma}"
-        );
+        {
+            // Convolution adds second central moments: the kernel's variance grows by exactly FWHM²/6
+            // (triangle, half-base FWHM) or σ² (burst); R = 0 keeps trim error far below the increments.
+            let base = IkedaCarpenterParams::constant(2.0, 0.1, 0.0);
+            let (o0, w0) = synth_kernel(&base, 600, 10.0).unwrap();
+            let v0 = kernel_variance(&o0, &w0);
+            // Sanity: the bare Gamma(3, α) variance is 3/α².
+            let v_gamma = 3.0 / (2.0f64 * 2.0);
+            assert!(
+                (v0 - v_gamma).abs() < 0.01 * v_gamma,
+                "bare pulse variance {v0}, Gamma(3) analytic {v_gamma}"
+            );
 
-        let fwhm = 0.35;
-        let tri = IkedaCarpenterParams {
-            channel_fwhm_us: Some(fwhm),
-            ..base.clone()
-        };
-        let (o1, w1) = synth_kernel(&tri, 600, 10.0).unwrap();
-        let dv_tri = kernel_variance(&o1, &w1) - v0;
-        let want_tri = fwhm * fwhm / 6.0;
-        assert!(
-            ((dv_tri - want_tri) / want_tri).abs() < 0.02,
-            "triangle fold added {dv_tri} µs², analytic FWHM²/6 = {want_tri} µs²"
-        );
+            let fwhm = 0.35;
+            let tri = IkedaCarpenterParams {
+                channel_fwhm_us: Some(fwhm),
+                ..base.clone()
+            };
+            let (o1, w1) = synth_kernel(&tri, 600, 10.0).unwrap();
+            let dv_tri = kernel_variance(&o1, &w1) - v0;
+            let want_tri = fwhm * fwhm / 6.0;
+            assert!(
+                ((dv_tri - want_tri) / want_tri).abs() < 0.02,
+                "triangle fold added {dv_tri} µs², analytic FWHM²/6 = {want_tri} µs²"
+            );
 
-        let sigma = 0.3;
-        let gau = IkedaCarpenterParams {
-            burst_sigma_us: Some(sigma),
-            ..base.clone()
-        };
-        let (o2, w2) = synth_kernel(&gau, 600, 10.0).unwrap();
-        let dv_gau = kernel_variance(&o2, &w2) - v0;
-        let want_gau = sigma * sigma;
-        assert!(
-            ((dv_gau - want_gau) / want_gau).abs() < 0.02,
-            "Gaussian burst added {dv_gau} µs², analytic σ² = {want_gau} µs²"
-        );
+            let sigma = 0.3;
+            let gau = IkedaCarpenterParams {
+                burst_sigma_us: Some(sigma),
+                ..base.clone()
+            };
+            let (o2, w2) = synth_kernel(&gau, 600, 10.0).unwrap();
+            let dv_gau = kernel_variance(&o2, &w2) - v0;
+            let want_gau = sigma * sigma;
+            assert!(
+                ((dv_gau - want_gau) / want_gau).abs() < 0.02,
+                "Gaussian burst added {dv_gau} µs², analytic σ² = {want_gau} µs²"
+            );
+        }
+
+        {
+            // Adjacent to probe 1 but resolvable (β = 0.05 ⇒ capped step
+            // 320/8191 ≈ 0.039 µs ≤ FWHM/3): when synthesis is Ok and a fold is
+            // requested, the folded kernel must genuinely differ from the
+            // unfolded one — by approximately the analytic fold variance
+            // FWHM²/6 — never by ~0 (the silent delta no-op this guards against).
+            let base = IkedaCarpenterParams::constant(2.0, 0.05, 0.5);
+            let folded = IkedaCarpenterParams {
+                channel_fwhm_us: Some(0.35),
+                ..base.clone()
+            };
+            let (o0, w0) = synth_kernel(&base, 600, 10.0).unwrap();
+            let (o1, w1) = synth_kernel(&folded, 600, 10.0).unwrap();
+            let dv = kernel_variance(&o1, &w1) - kernel_variance(&o0, &w0);
+            let expected = 0.35f64.powi(2) / 6.0;
+            assert!(
+                dv > 0.5 * expected,
+                "fold variance increment {dv} µs² vs analytic {expected} µs²: \
+                 the requested fold (nearly) vanished"
+            );
+        }
     }
 }

@@ -455,7 +455,8 @@ mod tests {
             .collect()
     }
 
-    /// No levels: σ_t = (4π/k²) Σ g_J sin²φ_c, all of it elastic.
+    /// No levels: σ_t = (4π/k²) Σ g_J sin²φ_c, all of it elastic. At the energy of
+    /// a level with zero photon width the level drops out, leaving the same form.
     #[test]
     fn hard_sphere_limit() {
         let radius = 7.0;
@@ -486,6 +487,28 @@ mod tests {
                 "{e}: {xs:?}"
             );
             assert_eq!((xs.capture, xs.reaction, xs.fission), (0.0, 0.0, 0.0));
+        }
+
+        {
+            let (e0, radius) = (21.1, 7.64);
+            let rml = RmlRange {
+                pairs: vec![photon(), neutron()],
+                incident_pair: 1,
+                photon_pair: 0,
+                spin_groups: vec![group(
+                    0.5,
+                    vec![channel(0, 0, 0.0), channel(1, 0, radius)],
+                    vec![RmlResonance {
+                        energy: e0,
+                        widths: vec![0.0, 0.04],
+                    }],
+                )],
+            };
+            let xs = RmlPlan::new(&rml).evaluate(e0);
+            let phi = penetrability::phase_shift(0, channel::wave_number(e0, A) * radius);
+            let expected = 4.0 * channel::pi_over_k_squared_barns(e0, A) * phi.sin().powi(2);
+            assert!((xs.total - expected).abs() <= 1e-13 * expected, "{xs:?}");
+            assert_eq!(xs.capture, 0.0);
         }
     }
 
@@ -530,197 +553,167 @@ mod tests {
             ..neutron()
         }
     }
-
-    /// Two levels over an elastic and an inelastic channel: the parts sum to
-    /// the total, and below the threshold the inelastic channel decouples.
+    /// Elastic, inelastic, two-channel-spin with background, and charged
+    /// exit channels: the parts sum to the total; tiny penetrabilities stay finite.
     #[test]
-    fn open_inelastic_channel_conserves_flux_and_closes_below_threshold() {
-        let threshold = 30.0 * (A + 1.0) / A;
-        let levels = vec![
-            RmlResonance {
-                energy: 25.0,
-                widths: vec![0.04, 0.3, 0.2],
-            },
-            RmlResonance {
-                energy: 60.0,
-                widths: vec![0.05, -0.5, 0.4],
-            },
-        ];
-        let two_channels = RmlRange {
-            pairs: vec![photon(), neutron(), inelastic(-30.0)],
-            incident_pair: 1,
-            photon_pair: 0,
-            spin_groups: vec![group(
-                0.5,
-                vec![channel(0, 0, 0.0), channel(1, 0, 7.0), channel(2, 0, 7.0)],
-                levels.clone(),
-            )],
-        };
-        let elastic_only = RmlRange {
-            pairs: vec![photon(), neutron()],
-            incident_pair: 1,
-            photon_pair: 0,
-            spin_groups: vec![group(
-                0.5,
-                vec![channel(0, 0, 0.0), channel(1, 0, 7.0)],
-                levels
-                    .iter()
-                    .map(|r| RmlResonance {
-                        energy: r.energy,
-                        widths: r.widths[..2].to_vec(),
-                    })
-                    .collect(),
-            )],
-        };
-        let (open, closed) = (RmlPlan::new(&two_channels), RmlPlan::new(&elastic_only));
-        for e in [1.0, 20.0, 25.0, 30.0, threshold * (1.0 - 1e-9)] {
-            let (a, b) = (open.evaluate(e), closed.evaluate(e));
-            assert_eq!(a.reaction, 0.0, "{e}");
-            assert!((a.total - b.total).abs() <= 1e-14 * b.total, "{e}");
-            assert!((a.capture - b.capture).abs() <= 1e-14 * b.capture, "{e}");
-        }
-        for e in [threshold * (1.0 + 1e-9), 40.0, 59.9, 60.0, 61.0, 150.0] {
-            let xs = open.evaluate(e);
-            assert!(xs.reaction > 0.0, "{e}");
-            let parts = xs.elastic + xs.capture + xs.reaction;
-            assert!((xs.total - parts).abs() <= 1e-12 * xs.total, "{e}: {xs:?}");
-        }
-    }
-
-    /// Two entrance channels (two channel spins) and a background term: the
-    /// parts still sum to the total.
-    #[test]
-    fn two_entrance_channels_with_background_conserve_flux() {
-        let mut target = neutron();
-        target.spin_b = 0.5;
-        let mut g = group(
-            1.0,
-            vec![
-                channel(0, 0, 0.0),
-                RmlChannel {
-                    channel_spin: 0.0,
-                    ..channel(1, 1, 7.6)
+    fn channel_kinds_conserve_flux() {
+        // Two levels, elastic and inelastic channels: below the threshold the
+        // inelastic channel decouples.
+        {
+            let threshold = 30.0 * (A + 1.0) / A;
+            let levels = vec![
+                RmlResonance {
+                    energy: 25.0,
+                    widths: vec![0.04, 0.3, 0.2],
                 },
-                RmlChannel {
-                    channel_spin: 1.0,
-                    ..channel(1, 1, 7.6)
+                RmlResonance {
+                    energy: 60.0,
+                    widths: vec![0.05, -0.5, 0.4],
                 },
-            ],
-            vec![RmlResonance {
-                energy: 8.0,
-                widths: vec![0.06, 0.003, -0.002],
-            }],
-        );
-        g.background = vec![RmlBackground {
-            channel: 2,
-            e_down: 0.0,
-            e_up: 1e4,
-            r_con: 0.2,
-            r_lin: 1e-5,
-            r_quad: 0.0,
-            s_con: 0.05,
-            s_lin: 1e-6,
-        }];
-        let rml = RmlRange {
-            pairs: vec![photon(), target],
-            incident_pair: 1,
-            photon_pair: 0,
-            spin_groups: vec![g],
-        };
-        let plan = RmlPlan::new(&rml);
-        for e in log_grid(0.5, 200.0, 400) {
-            let xs = plan.evaluate(e);
-            assert_eq!(xs.reaction, 0.0);
-            let parts = xs.elastic + xs.capture;
-            assert!((xs.total - parts).abs() <= 1e-12 * xs.total, "{e}: {xs:?}");
-            assert!(xs.capture >= 0.0 && xs.elastic > 0.0, "{e}: {xs:?}");
+            ];
+            let two_channels = RmlRange {
+                pairs: vec![photon(), neutron(), inelastic(-30.0)],
+                incident_pair: 1,
+                photon_pair: 0,
+                spin_groups: vec![group(
+                    0.5,
+                    vec![channel(0, 0, 0.0), channel(1, 0, 7.0), channel(2, 0, 7.0)],
+                    levels.clone(),
+                )],
+            };
+            let elastic_only = RmlRange {
+                pairs: vec![photon(), neutron()],
+                incident_pair: 1,
+                photon_pair: 0,
+                spin_groups: vec![group(
+                    0.5,
+                    vec![channel(0, 0, 0.0), channel(1, 0, 7.0)],
+                    levels
+                        .iter()
+                        .map(|r| RmlResonance {
+                            energy: r.energy,
+                            widths: r.widths[..2].to_vec(),
+                        })
+                        .collect(),
+                )],
+            };
+            let (open, closed) = (RmlPlan::new(&two_channels), RmlPlan::new(&elastic_only));
+            for e in [1.0, 20.0, 25.0, 30.0, threshold * (1.0 - 1e-9)] {
+                let (a, b) = (open.evaluate(e), closed.evaluate(e));
+                assert_eq!(a.reaction, 0.0, "{e}");
+                assert!((a.total - b.total).abs() <= 1e-14 * b.total, "{e}");
+                assert!((a.capture - b.capture).abs() <= 1e-14 * b.capture, "{e}");
+            }
+            for e in [threshold * (1.0 + 1e-9), 40.0, 59.9, 60.0, 61.0, 150.0] {
+                let xs = open.evaluate(e);
+                assert!(xs.reaction > 0.0, "{e}");
+                let parts = xs.elastic + xs.capture + xs.reaction;
+                assert!((xs.total - parts).abs() <= 1e-12 * xs.total, "{e}: {xs:?}");
+            }
         }
-    }
-
-    /// An open (n,p) channel takes the Coulomb penetrability: the parts sum to
-    /// the total and the proton channel carries flux.
-    #[test]
-    fn charged_exit_channel_conserves_flux() {
-        let proton = ParticlePair {
-            mass_a: 0.9986,
-            mass_b: A,
-            charge_a: 1.0,
-            charge_b: 73.0,
-            q_value: 6.0e5,
-            mt: 600,
-            ..neutron()
-        };
-        let rml = RmlRange {
-            pairs: vec![photon(), neutron(), proton],
-            incident_pair: 1,
-            photon_pair: 0,
-            spin_groups: vec![group(
-                0.5,
-                vec![channel(0, 0, 0.0), channel(1, 0, 7.0), channel(2, 0, 6.0)],
+        // Two entrance channels (two channel spins) and a background term.
+        {
+            let mut target = neutron();
+            target.spin_b = 0.5;
+            let mut g = group(
+                1.0,
+                vec![
+                    channel(0, 0, 0.0),
+                    RmlChannel {
+                        channel_spin: 0.0,
+                        ..channel(1, 1, 7.6)
+                    },
+                    RmlChannel {
+                        channel_spin: 1.0,
+                        ..channel(1, 1, 7.6)
+                    },
+                ],
                 vec![RmlResonance {
-                    energy: 30.0,
-                    widths: vec![0.05, 0.01, 1e-4],
+                    energy: 8.0,
+                    widths: vec![0.06, 0.003, -0.002],
                 }],
-            )],
-        };
-        let plan = RmlPlan::new(&rml);
-        for e in [0.5, 29.9, 30.0, 30.1, 200.0] {
-            let xs = plan.evaluate(e);
-            assert!(xs.reaction > 0.0, "{e}: {xs:?}");
-            let parts = xs.elastic + xs.capture + xs.reaction;
-            assert!((xs.total - parts).abs() <= 1e-12 * xs.total, "{e}: {xs:?}");
+            );
+            g.background = vec![RmlBackground {
+                channel: 2,
+                e_down: 0.0,
+                e_up: 1e4,
+                r_con: 0.2,
+                r_lin: 1e-5,
+                r_quad: 0.0,
+                s_con: 0.05,
+                s_lin: 1e-6,
+            }];
+            let rml = RmlRange {
+                pairs: vec![photon(), target],
+                incident_pair: 1,
+                photon_pair: 0,
+                spin_groups: vec![g],
+            };
+            let plan = RmlPlan::new(&rml);
+            for e in log_grid(0.5, 200.0, 400) {
+                let xs = plan.evaluate(e);
+                assert_eq!(xs.reaction, 0.0);
+                let parts = xs.elastic + xs.capture;
+                assert!((xs.total - parts).abs() <= 1e-12 * xs.total, "{e}: {xs:?}");
+                assert!(xs.capture >= 0.0 && xs.elastic > 0.0, "{e}: {xs:?}");
+            }
         }
-        // At the peak the (n,p) to capture ratio is Γ_p(E)/Γ_γ = 1e-4/0.05.
-        let peak = plan.evaluate(30.0);
-        assert!(
-            (peak.reaction / peak.capture / 2e-3 - 1.0).abs() < 1e-9,
-            "{peak:?}"
-        );
-    }
-
-    /// An l = 3 channel at 0.5 eV has P ≈ 1e-20; the result stays finite.
-    #[test]
-    fn tiny_penetrability_stays_finite() {
-        let rml = RmlRange {
-            pairs: vec![photon(), neutron()],
-            incident_pair: 1,
-            photon_pair: 0,
-            spin_groups: vec![group(
-                2.5,
-                vec![channel(0, 0, 0.0), channel(1, 3, 6.0)],
-                vec![RmlResonance {
-                    energy: 3.0e4,
-                    widths: vec![0.3, 2.0],
-                }],
-            )],
-        };
-        let xs = RmlPlan::new(&rml).evaluate(0.5);
-        assert!(xs.total.is_finite() && xs.capture.is_finite() && xs.total > 0.0);
-    }
-
-    /// At the energy of a level with zero photon width the level drops out,
-    /// as in the LRF=3 path, leaving hard-sphere scattering.
-    #[test]
-    fn zero_photon_width_at_the_level_energy_is_hard_sphere() {
-        let (e0, radius) = (21.1, 7.64);
-        let rml = RmlRange {
-            pairs: vec![photon(), neutron()],
-            incident_pair: 1,
-            photon_pair: 0,
-            spin_groups: vec![group(
-                0.5,
-                vec![channel(0, 0, 0.0), channel(1, 0, radius)],
-                vec![RmlResonance {
-                    energy: e0,
-                    widths: vec![0.0, 0.04],
-                }],
-            )],
-        };
-        let xs = RmlPlan::new(&rml).evaluate(e0);
-        let phi = penetrability::phase_shift(0, channel::wave_number(e0, A) * radius);
-        let expected = 4.0 * channel::pi_over_k_squared_barns(e0, A) * phi.sin().powi(2);
-        assert!((xs.total - expected).abs() <= 1e-13 * expected, "{xs:?}");
-        assert_eq!(xs.capture, 0.0);
+        // An open (n,p) channel takes the Coulomb penetrability and carries flux.
+        {
+            let proton = ParticlePair {
+                mass_a: 0.9986,
+                mass_b: A,
+                charge_a: 1.0,
+                charge_b: 73.0,
+                q_value: 6.0e5,
+                mt: 600,
+                ..neutron()
+            };
+            let rml = RmlRange {
+                pairs: vec![photon(), neutron(), proton],
+                incident_pair: 1,
+                photon_pair: 0,
+                spin_groups: vec![group(
+                    0.5,
+                    vec![channel(0, 0, 0.0), channel(1, 0, 7.0), channel(2, 0, 6.0)],
+                    vec![RmlResonance {
+                        energy: 30.0,
+                        widths: vec![0.05, 0.01, 1e-4],
+                    }],
+                )],
+            };
+            let plan = RmlPlan::new(&rml);
+            for e in [0.5, 29.9, 30.0, 30.1, 200.0] {
+                let xs = plan.evaluate(e);
+                assert!(xs.reaction > 0.0, "{e}: {xs:?}");
+                let parts = xs.elastic + xs.capture + xs.reaction;
+                assert!((xs.total - parts).abs() <= 1e-12 * xs.total, "{e}: {xs:?}");
+            }
+            // At the peak the (n,p) to capture ratio is Γ_p(E)/Γ_γ = 1e-4/0.05.
+            let peak = plan.evaluate(30.0);
+            assert!(
+                (peak.reaction / peak.capture / 2e-3 - 1.0).abs() < 1e-9,
+                "{peak:?}"
+            );
+        }
+        // An l = 3 channel at 0.5 eV has P ≈ 1e-20; the result stays finite.
+        {
+            let rml = RmlRange {
+                pairs: vec![photon(), neutron()],
+                incident_pair: 1,
+                photon_pair: 0,
+                spin_groups: vec![group(
+                    2.5,
+                    vec![channel(0, 0, 0.0), channel(1, 3, 6.0)],
+                    vec![RmlResonance {
+                        energy: 3.0e4,
+                        widths: vec![0.3, 2.0],
+                    }],
+                )],
+            };
+            let xs = RmlPlan::new(&rml).evaluate(0.5);
+            assert!(xs.total.is_finite() && xs.capture.is_finite() && xs.total > 0.0);
+        }
     }
 
     fn mf2_fixture(name: &str) -> ResonanceData {
