@@ -531,47 +531,20 @@ fn check(
 }
 
 #[test]
-fn shared_slopes_and_information_match_differences_under_a_flat_beam() {
-    check(
-        0.0,
-        &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06)],
-        0.0,
-        None,
-        false,
-    );
-}
-
-#[test]
-fn shared_slopes_and_information_match_differences_under_a_sloped_beam() {
-    check(
-        4.0,
-        &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06)],
-        0.0,
-        None,
-        false,
-    );
-}
-
-#[test]
-fn shared_slopes_and_information_match_differences_with_a_line_before_the_window() {
-    check(
-        4.0,
-        &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06), (28.5, 0.01, 0.06)],
-        0.0,
-        None,
-        false,
-    );
-}
-
-#[test]
-fn shared_slopes_and_information_match_differences_with_the_richest_beam() {
-    check(
-        4.0,
-        &[(17.0, 0.01, 0.06), (22.0, 0.005, 0.06)],
-        0.01,
-        Some(true),
-        false,
-    );
+fn shared_slopes_and_information_match_differences() {
+    let two = [(17.0, 0.01, 0.06), (22.0, 0.005, 0.06)];
+    let three = [(17.0, 0.01, 0.06), (22.0, 0.005, 0.06), (28.5, 0.01, 0.06)];
+    type Case<'a> = (&'a str, f64, &'a [(f64, f64, f64)], f64, Option<bool>);
+    let cases: [Case; 4] = [
+        ("flat beam", 0.0, &two, 0.0, None),
+        ("sloped beam", 4.0, &two, 0.0, None),
+        ("line before the window", 4.0, &three, 0.0, None),
+        ("richest beam", 4.0, &two, 0.01, Some(true)),
+    ];
+    for (label, slope, resonances, ripple, at_limit) in cases {
+        eprintln!("case: {label}");
+        check(slope, resonances, ripple, at_limit, false);
+    }
 }
 
 #[test]

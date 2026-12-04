@@ -1294,68 +1294,68 @@ pub(crate) mod tests {
     use super::*;
 
     #[test]
-    fn a_constant_level_keeps_background_and_live_in_their_physical_order() {
-        let unit = [1.0, 2.0, 3.0, 4.0];
-        let known = [0.0, 10.0, 40.0, 20.0];
-        let live = [1.0, 0.5, 0.25, 1.0];
-        let observed = [100.0, 105.0, 85.0, 420.0];
-        let model = Recorded {
-            model: BeamLevel {
+    fn a_constant_level_matches_its_analytic_minimum() {
+        {
+            let unit = [1.0, 2.0, 3.0, 4.0];
+            let known = [0.0, 10.0, 40.0, 20.0];
+            let live = [1.0, 0.5, 0.25, 1.0];
+            let observed = [100.0, 105.0, 85.0, 420.0];
+            let model = Recorded {
+                model: BeamLevel {
+                    unit: &unit,
+                    known: &known,
+                },
+                live: &live,
+            };
+            let observations: Vec<_> = observed
+                .into_iter()
+                .map(|c| CountObservation::poisson(c).unwrap())
+                .collect();
+            let mut level =
+                ParameterSet::new(vec![FitParameter::unbounded("log level", 50.0_f64.ln())]);
+            let fit = fit_counts(
+                &model,
+                &observations,
+                &[],
+                &mut level,
+                &PoissonConfig::default(),
+            )
+            .unwrap();
+            // These independent integer counts are exactly (100*unit + known)*live.
+            // Their saturated optimum has zero deviance at a level of 100.
+            assert!(fit.converged && fit.deviance <= 1e-6, "{fit:?}");
+            assert!((fit.params[0].exp() / 100.0 - 1.0).abs() < 0.001);
+        }
+        {
+            let unit = [1.0; 3];
+            let known = [0.0; 3];
+            let model = BeamLevel {
                 unit: &unit,
                 known: &known,
-            },
-            live: &live,
-        };
-        let observations: Vec<_> = observed
-            .into_iter()
-            .map(|c| CountObservation::poisson(c).unwrap())
-            .collect();
-        let mut level =
-            ParameterSet::new(vec![FitParameter::unbounded("log level", 50.0_f64.ln())]);
-        let fit = fit_counts(
-            &model,
-            &observations,
-            &[],
-            &mut level,
-            &PoissonConfig::default(),
-        )
-        .unwrap();
-        // These independent integer counts are exactly (100*unit + known)*live.
-        // Their saturated optimum has zero deviance at a level of 100.
-        assert!(fit.converged && fit.deviance <= 1e-6, "{fit:?}");
-        assert!((fit.params[0].exp() / 100.0 - 1.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn a_constant_first_hit_level_matches_its_analytic_minimum() {
-        let unit = [1.0; 3];
-        let known = [0.0; 3];
-        let model = BeamLevel {
-            unit: &unit,
-            known: &known,
-        };
-        let observations: Vec<_> = [(1000, 200.0), (800, 160.0), (640, 128.0)]
-            .into_iter()
-            .map(|(risk, count)| CountObservation::first_hit(count, 1000, risk).unwrap())
-            .collect();
-        let mut level = ParameterSet::new(vec![FitParameter::unbounded(
-            "log level",
-            (488.0_f64 / 3.0).ln(),
-        )]);
-        let fit = fit_counts(
-            &model,
-            &observations,
-            &[],
-            &mut level,
-            &PoissonConfig::default(),
-        )
-        .unwrap();
-        // Sum C=488, sum R=2440. Thus p=0.2 and mu=-1000*ln(0.8).
-        let lambda = fit.params[0].exp() / 1000.0;
-        let p = -(-lambda).exp_m1();
-        let gap = 488.0 * (0.2 / p).ln() + 1952.0 * (0.8_f64.ln() + lambda);
-        assert!(fit.converged && gap <= 1e-6, "{fit:?}");
-        assert!((p - 0.2).abs() < 0.001);
+            };
+            let observations: Vec<_> = [(1000, 200.0), (800, 160.0), (640, 128.0)]
+                .into_iter()
+                .map(|(risk, count)| CountObservation::first_hit(count, 1000, risk).unwrap())
+                .collect();
+            let mut level = ParameterSet::new(vec![FitParameter::unbounded(
+                "log level",
+                (488.0_f64 / 3.0).ln(),
+            )]);
+            let fit = fit_counts(
+                &model,
+                &observations,
+                &[],
+                &mut level,
+                &PoissonConfig::default(),
+            )
+            .unwrap();
+            // Sum C=488, sum R=2440. Thus p=0.2 and mu=-1000*ln(0.8).
+            let lambda = fit.params[0].exp() / 1000.0;
+            let p = -(-lambda).exp_m1();
+            let gap = 488.0 * (0.2 / p).ln() + 1952.0 * (0.8_f64.ln() + lambda);
+            assert!(fit.converged && gap <= 1e-6, "{fit:?}");
+            assert!((p - 0.2).abs() < 0.001);
+        }
     }
 
     #[test]
@@ -1621,116 +1621,112 @@ pub(crate) mod tests {
 
     #[test]
     fn a_grid_change_that_does_not_reach_the_bound_within_the_point_cap_ends_unsettled() {
-        // Spreads shrink by 2^(-2 power) a halving: 0.87 here.
-        let slow = fit_with_offset_power(40.0, 0.1);
-        assert!(!slow.converged && slow.capped);
-        assert!(
-            slow.points <= MAX_POINTS && 2 * slow.points > MAX_POINTS,
-            "{}",
-            slow.points
-        );
-        let rule = slow.unconverged.expect("rule");
-        assert!(
-            rule.starts_with("the flight-time grid did not settle within"),
-            "{rule}"
-        );
-        let fast = fit_with_offset_power(40.0, 2.0);
-        assert!(fast.converged, "{:?}", fast.unconverged);
-    }
-
-    #[test]
-    fn a_slow_grid_change_that_reaches_the_bound_before_the_point_cap_settles() {
-        // Spreads 0.0253, 0.0179, 0.0127, then 0.0090 within the bound.
-        let slow = fit_with_offset_power(5.0, 0.25);
-        assert!(slow.converged, "{:?}", slow.unconverged);
-        assert_eq!(slow.halvings, 4);
-    }
-
-    #[test]
-    fn a_fit_that_keeps_its_grid_at_the_point_cap_converges_there_with_its_last_spread() {
-        let first = grid(None);
-        let step = first.step_us();
-        let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 90.0)]);
-        let bound = 1e-4 * BOUND;
-        let kept = fit_on_halved_grids(
-            &first,
-            GridStart {
-                parameters: &mut level,
-                fallback: &[],
-            },
-            &[CountObservation::poisson(100.0).unwrap(); 4],
-            &[1.0; 4],
-            &[],
-            bound,
-            AtCap::Kept,
-            |grid| Ok(Offset(5.0 * (grid.step_us() / step).powf(0.25))),
-            |spread, _, _| Ok(spread <= bound),
-        )
-        .expect("fit");
-        assert!(kept.converged && kept.capped, "{:?}", kept.unconverged);
-        assert!(kept.spread > bound);
-        let refused = fit_with_offset_power_to(5.0, 0.25, bound);
-        assert_eq!(
-            (kept.halvings, kept.spread),
-            (refused.halvings, refused.spread)
-        );
-    }
-
-    #[test]
-    fn a_grid_change_that_does_not_reach_a_region_s_share_of_the_bound_ends_unsettled() {
-        // A map region's bound is its share of the counts times BOUND.
-        let slow = fit_with_offset_power_to(5.0, 0.25, 1e-4 * BOUND);
-        assert!(!slow.converged);
-        let rule = slow.unconverged.expect("rule");
-        assert!(rule.ends_with("against a bound of 1.00e-6"), "{rule}");
-    }
-
-    #[test]
-    fn a_first_rung_whose_grid_reaches_the_point_cap_unsettled_is_the_point_cap_error() {
-        let slow = fit_with_offset_power(40.0, 0.1);
-        match first_rung(&slow) {
-            Err(PipelineError::FlightTimeGrid(FlightTimeGridError::TooManyPoints { .. })) => {}
-            other => panic!("{other:?}"),
+        {
+            // Spreads shrink by 2^(-2 power) a halving: 0.87 here.
+            let slow = fit_with_offset_power(40.0, 0.1);
+            assert!(!slow.converged && slow.capped);
+            assert!(
+                slow.points <= MAX_POINTS && 2 * slow.points > MAX_POINTS,
+                "{}",
+                slow.points
+            );
+            let rule = slow.unconverged.expect("rule");
+            assert!(
+                rule.starts_with("the flight-time grid did not settle within"),
+                "{rule}"
+            );
+            let fast = fit_with_offset_power(40.0, 2.0);
+            assert!(fast.converged, "{:?}", fast.unconverged);
         }
-        assert!(first_rung(&fit_with_offset_power(40.0, 2.0)).is_ok());
+        {
+            let slow = fit_with_offset_power(40.0, 0.1);
+            match first_rung(&slow) {
+                Err(PipelineError::FlightTimeGrid(FlightTimeGridError::TooManyPoints {
+                    ..
+                })) => {}
+                other => panic!("{other:?}"),
+            }
+            assert!(first_rung(&fit_with_offset_power(40.0, 2.0)).is_ok());
+        }
+        {
+            let slow = fit_with_offset_power(40.0, 0.1);
+            assert_eq!(
+                richer_end(&slow, 2),
+                Some(LadderEnd::PointCap { intervals: 2 })
+            );
+            assert_eq!(richer_end(&fit_with_offset_power(40.0, 2.0), 2), None);
+        }
     }
 
     #[test]
-    fn a_richer_rung_whose_grid_reaches_the_point_cap_unsettled_ends_the_ladder_at_the_cap() {
-        let slow = fit_with_offset_power(40.0, 0.1);
-        assert_eq!(
-            richer_end(&slow, 2),
-            Some(LadderEnd::PointCap { intervals: 2 })
-        );
-        assert_eq!(richer_end(&fit_with_offset_power(40.0, 2.0), 2), None);
-    }
-
-    #[test]
-    fn a_grid_change_that_stalls_then_drops_settles() {
-        // Offsets 3.1, 2.1, 1.1, 0.1, 0: spreads 0.04 three times, then 0.0004.
-        let first = grid(None);
-        let step = first.step_us();
-        let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 90.0)]);
-        let fit = fit_on_halved_grids(
-            &first,
-            GridStart {
-                parameters: &mut level,
-                fallback: &[],
-            },
-            &[CountObservation::poisson(100.0).unwrap(); 4],
-            &[1.0; 4],
-            &[],
-            BOUND,
-            AtCap::Unconverged,
-            |grid| {
-                let halvings = (step / grid.step_us()).log2().round() as usize;
-                Ok(Offset([3.1, 2.1, 1.1, 0.1, 0.0][halvings.min(4)]))
-            },
-            |spread, _, _| Ok(spread <= BOUND),
-        )
-        .expect("fit");
-        assert!(fit.converged, "{:?}", fit.unconverged);
-        assert_eq!(fit.halvings, 4);
+    fn a_grid_change_settles_when_it_reaches_the_bound_or_its_cap_keeps_the_grid() {
+        {
+            // Spreads 0.0253, 0.0179, 0.0127, then 0.0090 within the bound.
+            let slow = fit_with_offset_power(5.0, 0.25);
+            assert!(slow.converged, "{:?}", slow.unconverged);
+            assert_eq!(slow.halvings, 4);
+        }
+        {
+            // Offsets 3.1, 2.1, 1.1, 0.1, 0: spreads 0.04 three times, then 0.0004.
+            let first = grid(None);
+            let step = first.step_us();
+            let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 90.0)]);
+            let fit = fit_on_halved_grids(
+                &first,
+                GridStart {
+                    parameters: &mut level,
+                    fallback: &[],
+                },
+                &[CountObservation::poisson(100.0).unwrap(); 4],
+                &[1.0; 4],
+                &[],
+                BOUND,
+                AtCap::Unconverged,
+                |grid| {
+                    let halvings = (step / grid.step_us()).log2().round() as usize;
+                    Ok(Offset([3.1, 2.1, 1.1, 0.1, 0.0][halvings.min(4)]))
+                },
+                |spread, _, _| Ok(spread <= BOUND),
+            )
+            .expect("fit");
+            assert!(fit.converged, "{:?}", fit.unconverged);
+            assert_eq!(fit.halvings, 4);
+        }
+        {
+            let first = grid(None);
+            let step = first.step_us();
+            let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 90.0)]);
+            let bound = 1e-4 * BOUND;
+            let kept = fit_on_halved_grids(
+                &first,
+                GridStart {
+                    parameters: &mut level,
+                    fallback: &[],
+                },
+                &[CountObservation::poisson(100.0).unwrap(); 4],
+                &[1.0; 4],
+                &[],
+                bound,
+                AtCap::Kept,
+                |grid| Ok(Offset(5.0 * (grid.step_us() / step).powf(0.25))),
+                |spread, _, _| Ok(spread <= bound),
+            )
+            .expect("fit");
+            assert!(kept.converged && kept.capped, "{:?}", kept.unconverged);
+            assert!(kept.spread > bound);
+            let refused = fit_with_offset_power_to(5.0, 0.25, bound);
+            assert_eq!(
+                (kept.halvings, kept.spread),
+                (refused.halvings, refused.spread)
+            );
+        }
+        {
+            // A map region's bound is its share of the counts times BOUND.
+            let slow = fit_with_offset_power_to(5.0, 0.25, 1e-4 * BOUND);
+            assert!(!slow.converged);
+            let rule = slow.unconverged.expect("rule");
+            assert!(rule.ends_with("against a bound of 1.00e-6"), "{rule}");
+        }
     }
 
     #[test]
@@ -1767,48 +1763,105 @@ pub(crate) mod tests {
 
     #[test]
     fn the_jacobian_is_the_slope_of_the_counts() {
-        for channel_fwhm_us in [None, Some(2.0)] {
-            let grid = grid(channel_fwhm_us);
-            let (_, u_hi) = grid.range_us();
-            for beam in [
-                BeamSpline::constant(347.0, u_hi, 1.0e4),
-                BeamSpline::constant(347.0, u_hi, 1.0e4).refined().refined(),
-            ] {
-                let model = OpenBeamModel::new(&grid, &beam, &[]);
-                let coefficients: Vec<f64> = (0..beam.coefficients().len())
-                    .map(|i| 9.0 + 0.3 * (i as f64).sin())
-                    .collect();
-                let counts = model.evaluate(&coefficients).expect("counts");
-                let indices: Vec<usize> = (0..coefficients.len()).collect();
-                let jacobian = model
-                    .analytical_jacobian(&coefficients, &indices, &counts)
-                    .expect("jacobian");
-                for index in indices {
-                    let h = 1e-4;
-                    let shifted = |d: f64| {
-                        let mut c = coefficients.clone();
-                        c[index] += d;
-                        model.evaluate(&c).expect("counts")
-                    };
-                    let (up, down) = (shifted(h), shifted(-h));
-                    let slopes: Vec<f64> = up
-                        .iter()
-                        .zip(&down)
-                        .map(|(u, d)| (u - d) / (2.0 * h))
+        {
+            for channel_fwhm_us in [None, Some(2.0)] {
+                let grid = grid(channel_fwhm_us);
+                let (_, u_hi) = grid.range_us();
+                for beam in [
+                    BeamSpline::constant(347.0, u_hi, 1.0e4),
+                    BeamSpline::constant(347.0, u_hi, 1.0e4).refined().refined(),
+                ] {
+                    let model = OpenBeamModel::new(&grid, &beam, &[]);
+                    let coefficients: Vec<f64> = (0..beam.coefficients().len())
+                        .map(|i| 9.0 + 0.3 * (i as f64).sin())
                         .collect();
-                    let column = slopes.iter().fold(0.0_f64, |m, s| m.max(s.abs()));
-                    for (row, &slope) in slopes.iter().enumerate() {
-                        let analytic = jacobian.get(row, index);
-                        assert!(
-                            (analytic - slope).abs() <= 1e-6 * column,
-                            "{channel_fwhm_us:?} {} {index} {row}: {analytic} vs {slope}",
-                            beam.intervals()
-                        );
+                    let counts = model.evaluate(&coefficients).expect("counts");
+                    let indices: Vec<usize> = (0..coefficients.len()).collect();
+                    let jacobian = model
+                        .analytical_jacobian(&coefficients, &indices, &counts)
+                        .expect("jacobian");
+                    for index in indices {
+                        let h = 1e-4;
+                        let shifted = |d: f64| {
+                            let mut c = coefficients.clone();
+                            c[index] += d;
+                            model.evaluate(&c).expect("counts")
+                        };
+                        let (up, down) = (shifted(h), shifted(-h));
+                        let slopes: Vec<f64> = up
+                            .iter()
+                            .zip(&down)
+                            .map(|(u, d)| (u - d) / (2.0 * h))
+                            .collect();
+                        let column = slopes.iter().fold(0.0_f64, |m, s| m.max(s.abs()));
+                        for (row, &slope) in slopes.iter().enumerate() {
+                            let analytic = jacobian.get(row, index);
+                            assert!(
+                                (analytic - slope).abs() <= 1e-6 * column,
+                                "{channel_fwhm_us:?} {} {index} {row}: {analytic} vs {slope}",
+                                beam.intervals()
+                            );
+                        }
                     }
                 }
             }
         }
+        {
+            let grid = grid(Some(0.35));
+            let (u_lo, u_hi) = grid.range_us();
+            let wide = BeamSpline::constant(u_lo.max(1.0), u_hi, 3.0e4)
+                .refined()
+                .refined()
+                .refined();
+            let coefficients: Vec<f64> = wide
+                .coefficients()
+                .iter()
+                .enumerate()
+                .map(|(i, c)| c + 0.3 * (1.7 * i as f64).sin())
+                .collect();
+            let beam = wide.with_coefficients(&coefficients);
+            let model = OpenBeamModel::new(&grid, &beam, &[]);
+            let free: Vec<usize> = (0..coefficients.len()).collect();
+            let bins = grid.time_edges_us().len() - 1;
+            let jacobian = model
+                .analytical_jacobian(&coefficients, &free, &vec![0.0; bins])
+                .expect("a Jacobian");
+            let phi = model.beam(&coefficients);
+            let twice = model
+                .analytical_jacobian(&coefficients, &[2, 2], &vec![0.0; bins])
+                .expect("a Jacobian");
+            for row in 0..bins {
+                assert_eq!(twice.get(row, 0).to_bits(), jacobian.get(row, 2).to_bits());
+                assert_eq!(twice.get(row, 1).to_bits(), jacobian.get(row, 2).to_bits());
+            }
+            let halved: Vec<f64> = phi.iter().map(|phi| 0.5 * phi).collect();
+            let both = beam_columns(
+                grid.rows(),
+                &model.basis,
+                coefficients.len(),
+                &[&phi, &halved],
+            );
+            for &index in &free {
+                let slope = weights_of(&model.basis, index);
+                for (run, values) in [&phi, &halved].into_iter().enumerate() {
+                    let values: Vec<f64> = slope.iter().zip(values).map(|(s, v)| s * v).collect();
+                    assert_eq!(both[run][index], grid.predict(&values).expect("predicted"));
+                }
+            }
+            for &index in &free {
+                let values: Vec<f64> = weights_of(&model.basis, index)
+                    .iter()
+                    .zip(&phi)
+                    .map(|(slope, phi)| slope * phi)
+                    .collect();
+                let column = grid.predict(&values).expect("predicted");
+                for (row, value) in column.iter().enumerate() {
+                    assert_eq!(jacobian.get(row, index).to_bits(), value.to_bits());
+                }
+            }
+        }
     }
+
     struct ArrivalLevel;
     impl FitModel for ArrivalLevel {
         fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
@@ -1875,58 +1928,77 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn usable_joint_starts_and_step_limits_do_not_retry() {
-        for max_iter in [0, 1, 200] {
-            let config = PoissonConfig {
-                max_iter,
-                ..PoissonConfig::default()
-            };
-            let mut expected_parameters = arrival_start(100.0);
-            let expected = fit_counts(
-                &ArrivalLevel,
-                &arrival_observations(),
-                &[],
-                &mut expected_parameters,
-                &config,
-            )
-            .unwrap();
-            let mut parameters = arrival_start(100.0);
-            let actual = GridStart {
-                parameters: &mut parameters,
-                fallback: &[(0, 1e6)],
-            }
-            .fit(&ArrivalLevel, &arrival_observations(), &[], &config)
-            .unwrap();
-            assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
-            assert_eq!(parameters.all_values(), expected_parameters.all_values());
-            if max_iter == 1 {
-                assert_eq!(actual.iterations, 1);
-                assert_eq!(actual.stop, Stop::StepLimit);
+    fn usable_starts_do_not_retry_and_failed_endpoints_restore_parameters() {
+        {
+            for max_iter in [0, 1, 200] {
+                let config = PoissonConfig {
+                    max_iter,
+                    ..PoissonConfig::default()
+                };
+                let mut expected_parameters = arrival_start(100.0);
+                let expected = fit_counts(
+                    &ArrivalLevel,
+                    &arrival_observations(),
+                    &[],
+                    &mut expected_parameters,
+                    &config,
+                )
+                .unwrap();
+                let mut parameters = arrival_start(100.0);
+                let actual = GridStart {
+                    parameters: &mut parameters,
+                    fallback: &[(0, 1e6)],
+                }
+                .fit(&ArrivalLevel, &arrival_observations(), &[], &config)
+                .unwrap();
+                assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+                assert_eq!(parameters.all_values(), expected_parameters.all_values());
+                if max_iter == 1 {
+                    assert_eq!(actual.iterations, 1);
+                    assert_eq!(actual.stop, Stop::StepLimit);
+                }
             }
         }
-    }
-
-    #[test]
-    fn unusable_and_identical_endpoints_remain_failures() {
-        for endpoint in [1e6, 2e6] {
-            let mut parameters = arrival_start(1e6);
-            let actual = GridStart {
-                parameters: &mut parameters,
-                fallback: &[(0, endpoint)],
+        {
+            for endpoint in [1e6, 2e6] {
+                let mut parameters = arrival_start(1e6);
+                let actual = GridStart {
+                    parameters: &mut parameters,
+                    fallback: &[(0, endpoint)],
+                }
+                .fit(
+                    &ArrivalLevel,
+                    &arrival_observations(),
+                    &[],
+                    &PoissonConfig::default(),
+                )
+                .unwrap();
+                assert!(!actual.converged);
+                assert_eq!(actual.stop, Stop::Slope);
+                assert_eq!(actual.iterations, 0);
+                assert!(actual.covariance.is_none());
+                assert_eq!(actual.params[0], endpoint);
+                assert_eq!(actual.params, parameters.all_values());
             }
-            .fit(
-                &ArrivalLevel,
-                &arrival_observations(),
-                &[],
-                &PoissonConfig::default(),
-            )
-            .unwrap();
-            assert!(!actual.converged);
-            assert_eq!(actual.stop, Stop::Slope);
-            assert_eq!(actual.iterations, 0);
-            assert!(actual.covariance.is_none());
-            assert_eq!(actual.params[0], endpoint);
-            assert_eq!(actual.params, parameters.all_values());
+        }
+        {
+            for start in [100.0, 1e6] {
+                let mut parameters = arrival_start(start);
+                let before = parameters.all_values();
+                let error = GridStart {
+                    parameters: &mut parameters,
+                    fallback: &[(0, 100.0)],
+                }
+                .fit(
+                    &EndpointError,
+                    &arrival_observations(),
+                    &[],
+                    &PoissonConfig::default(),
+                )
+                .unwrap_err();
+                assert!(error.to_string().contains("endpoint error"));
+                assert_eq!(parameters.all_values(), before);
+            }
         }
     }
 
@@ -1940,83 +2012,6 @@ pub(crate) mod tests {
         }
         fn analytical_jacobian(&self, p: &[f64], free: &[usize], y: &[f64]) -> Option<FlatMatrix> {
             ArrivalLevel.analytical_jacobian(p, free, y)
-        }
-    }
-
-    #[test]
-    fn initial_and_endpoint_errors_restore_parameters() {
-        for start in [100.0, 1e6] {
-            let mut parameters = arrival_start(start);
-            let before = parameters.all_values();
-            let error = GridStart {
-                parameters: &mut parameters,
-                fallback: &[(0, 100.0)],
-            }
-            .fit(
-                &EndpointError,
-                &arrival_observations(),
-                &[],
-                &PoissonConfig::default(),
-            )
-            .unwrap_err();
-            assert!(error.to_string().contains("endpoint error"));
-            assert_eq!(parameters.all_values(), before);
-        }
-    }
-
-    #[test]
-    fn the_beam_s_jacobian_is_each_coefficient_s_predicted_slope_to_the_bit() {
-        let grid = grid(Some(0.35));
-        let (u_lo, u_hi) = grid.range_us();
-        let wide = BeamSpline::constant(u_lo.max(1.0), u_hi, 3.0e4)
-            .refined()
-            .refined()
-            .refined();
-        let coefficients: Vec<f64> = wide
-            .coefficients()
-            .iter()
-            .enumerate()
-            .map(|(i, c)| c + 0.3 * (1.7 * i as f64).sin())
-            .collect();
-        let beam = wide.with_coefficients(&coefficients);
-        let model = OpenBeamModel::new(&grid, &beam, &[]);
-        let free: Vec<usize> = (0..coefficients.len()).collect();
-        let bins = grid.time_edges_us().len() - 1;
-        let jacobian = model
-            .analytical_jacobian(&coefficients, &free, &vec![0.0; bins])
-            .expect("a Jacobian");
-        let phi = model.beam(&coefficients);
-        let twice = model
-            .analytical_jacobian(&coefficients, &[2, 2], &vec![0.0; bins])
-            .expect("a Jacobian");
-        for row in 0..bins {
-            assert_eq!(twice.get(row, 0).to_bits(), jacobian.get(row, 2).to_bits());
-            assert_eq!(twice.get(row, 1).to_bits(), jacobian.get(row, 2).to_bits());
-        }
-        let halved: Vec<f64> = phi.iter().map(|phi| 0.5 * phi).collect();
-        let both = beam_columns(
-            grid.rows(),
-            &model.basis,
-            coefficients.len(),
-            &[&phi, &halved],
-        );
-        for &index in &free {
-            let slope = weights_of(&model.basis, index);
-            for (run, values) in [&phi, &halved].into_iter().enumerate() {
-                let values: Vec<f64> = slope.iter().zip(values).map(|(s, v)| s * v).collect();
-                assert_eq!(both[run][index], grid.predict(&values).expect("predicted"));
-            }
-        }
-        for &index in &free {
-            let values: Vec<f64> = weights_of(&model.basis, index)
-                .iter()
-                .zip(&phi)
-                .map(|(slope, phi)| slope * phi)
-                .collect();
-            let column = grid.predict(&values).expect("predicted");
-            for (row, value) in column.iter().enumerate() {
-                assert_eq!(jacobian.get(row, index).to_bits(), value.to_bits());
-            }
         }
     }
 

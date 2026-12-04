@@ -260,142 +260,162 @@ fn the_fitted_beam_is_the_beam_before_the_blur() {
 
 #[test]
 fn the_fit_is_on_the_finer_grid_of_the_first_pair_halving_leaves_unchanged() {
-    let pulse = &pulses()[0].1;
-    let mut halvings = Vec::new();
-    for level in [1.0e6, 1.0e8] {
-        let counts = open_counts(pulse, &true_beam(level));
-        let fit = fit_open_beam(&edges(), &counts, &calibration(pulse)).expect("fit");
-        let beam = |u: f64| fit.beam.per_us(T0_US + u);
-        let chain: Vec<FlightTimeGrid> = std::iter::successors(
-            Some(
-                FlightTimeGrid::new(&edges(), T0_US, FLIGHT_PATH_M, &pulse.detector_pulse())
-                    .expect("grid"),
-            ),
-            |g| g.halved().ok(),
-        )
-        .collect();
-        let accepted = 1 + chain
-            .windows(2)
-            .position(|pair| {
-                let (coarse, fine) = (predicted(&pair[0], &beam), predicted(&pair[1], &beam));
-                fine.iter()
-                    .zip(&coarse)
-                    .map(|(f, c)| (f - c).powi(2) / f)
-                    .sum::<f64>()
-                    <= BOUND
-            })
-            .expect("a pair within the bound");
-        assert_eq!(fit.halvings, accepted, "{level:e}");
-        assert_eq!(
-            fit.points,
-            chain[accepted].flight_times_us().len(),
-            "{level:e}"
-        );
-        assert_eq!(fit.step_us, chain[accepted].step_us(), "{level:e}");
-        let distance: f64 = predicted(&chain[accepted], &beam)
-            .iter()
-            .zip(simulated(pulse, &beam))
-            .map(|(p, s)| (p - s).powi(2) / s)
-            .sum();
-        assert!(distance <= BOUND, "{level:e}: {distance}");
-        let (knot_low, knot_high) = fit.beam.knot_span_us();
-        let (u_low, u_high) = (edges()[0], edges()[edges().len() - 1]);
-        assert!(
-            (knot_low / u_low - 1.0).abs() <= 1e-12 && (knot_high / u_high - 1.0).abs() <= 1e-12,
-            "{level:e}"
-        );
-        let deviance: f64 = predicted(&chain[accepted], &beam)
-            .iter()
-            .zip(&counts)
-            .map(|(&mu, &y)| {
-                let d = (y - mu) / mu;
-                mu * d * d * (0.5 - d / 6.0 + d * d / 12.0)
-            })
-            .sum();
-        assert!(
-            (fit.deviance - deviance).abs() <= 1e-2 * deviance,
-            "{level:e}: {} vs {deviance}",
-            fit.deviance
-        );
-        halvings.push(fit.halvings);
+    {
+        let pulse = &pulses()[0].1;
+        let mut halvings = Vec::new();
+        for level in [1.0e6, 1.0e8] {
+            let counts = open_counts(pulse, &true_beam(level));
+            let fit = fit_open_beam(&edges(), &counts, &calibration(pulse)).expect("fit");
+            let beam = |u: f64| fit.beam.per_us(T0_US + u);
+            let chain: Vec<FlightTimeGrid> = std::iter::successors(
+                Some(
+                    FlightTimeGrid::new(&edges(), T0_US, FLIGHT_PATH_M, &pulse.detector_pulse())
+                        .expect("grid"),
+                ),
+                |g| g.halved().ok(),
+            )
+            .collect();
+            let accepted = 1 + chain
+                .windows(2)
+                .position(|pair| {
+                    let (coarse, fine) = (predicted(&pair[0], &beam), predicted(&pair[1], &beam));
+                    fine.iter()
+                        .zip(&coarse)
+                        .map(|(f, c)| (f - c).powi(2) / f)
+                        .sum::<f64>()
+                        <= BOUND
+                })
+                .expect("a pair within the bound");
+            assert_eq!(fit.halvings, accepted, "{level:e}");
+            assert_eq!(
+                fit.points,
+                chain[accepted].flight_times_us().len(),
+                "{level:e}"
+            );
+            assert_eq!(fit.step_us, chain[accepted].step_us(), "{level:e}");
+            let distance: f64 = predicted(&chain[accepted], &beam)
+                .iter()
+                .zip(simulated(pulse, &beam))
+                .map(|(p, s)| (p - s).powi(2) / s)
+                .sum();
+            assert!(distance <= BOUND, "{level:e}: {distance}");
+            let (knot_low, knot_high) = fit.beam.knot_span_us();
+            let (u_low, u_high) = (edges()[0], edges()[edges().len() - 1]);
+            assert!(
+                (knot_low / u_low - 1.0).abs() <= 1e-12
+                    && (knot_high / u_high - 1.0).abs() <= 1e-12,
+                "{level:e}"
+            );
+            let deviance: f64 = predicted(&chain[accepted], &beam)
+                .iter()
+                .zip(&counts)
+                .map(|(&mu, &y)| {
+                    let d = (y - mu) / mu;
+                    mu * d * d * (0.5 - d / 6.0 + d * d / 12.0)
+                })
+                .sum();
+            assert!(
+                (fit.deviance - deviance).abs() <= 1e-2 * deviance,
+                "{level:e}: {} vs {deviance}",
+                fit.deviance
+            );
+            halvings.push(fit.halvings);
+        }
+        assert!(halvings[1] > halvings[0], "{halvings:?}");
     }
-    assert!(halvings[1] > halvings[0], "{halvings:?}");
-}
-
-#[test]
-fn the_knots_do_not_move_with_the_starting_t0() {
-    let pulse = &pulses()[0].1;
-    let counts = open_counts(pulse, &true_beam(1.0e6));
-    let span = |t0_us: f64| {
-        let calibration = Calibration {
-            t0_us: Value::Fitted(t0_us),
-            ..calibration(pulse)
+    {
+        let pulse = &pulses()[0].1;
+        let counts = open_counts(pulse, &true_beam(1.0e6));
+        let span = |t0_us: f64| {
+            let calibration = Calibration {
+                t0_us: Value::Fitted(t0_us),
+                ..calibration(pulse)
+            };
+            let fit = fit_open_beam(&edges(), &counts, &calibration).expect("fit");
+            fit.beam.knot_span_us()
         };
-        let fit = fit_open_beam(&edges(), &counts, &calibration).expect("fit");
-        fit.beam.knot_span_us()
-    };
-    assert_eq!(span(T0_US), span(T0_US + 0.7));
+        assert_eq!(span(T0_US), span(T0_US + 0.7));
+    }
 }
 
 #[test]
-fn counts_that_are_not_an_open_beam_are_refused() {
-    let pulse = &pulses()[0].1;
-    let counts = open_counts(pulse, &true_beam(1.0e6));
-    let with = |bin: usize, value: f64| {
-        let mut c = counts.clone();
-        c[bin] = value;
-        c
-    };
-    for bad in [
-        with(5, counts[5] + 0.5),
-        with(5, -1.0),
-        with(5, f64::NAN),
-        vec![0.0; counts.len()],
-    ] {
+fn counts_or_grids_that_cannot_make_an_open_beam_are_refused() {
+    {
+        let pulse = &pulses()[0].1;
+        let counts = open_counts(pulse, &true_beam(1.0e6));
+        let with = |bin: usize, value: f64| {
+            let mut c = counts.clone();
+            c[bin] = value;
+            c
+        };
+        for bad in [
+            with(5, counts[5] + 0.5),
+            with(5, -1.0),
+            with(5, f64::NAN),
+            vec![0.0; counts.len()],
+        ] {
+            assert!(matches!(
+                fit_open_beam(&edges(), &bad, &calibration(pulse)),
+                Err(PipelineError::InvalidParameter(_))
+            ));
+        }
         assert!(matches!(
-            fit_open_beam(&edges(), &bad, &calibration(pulse)),
+            fit_open_beam(&edges(), &counts[1..], &calibration(pulse)),
+            Err(PipelineError::ShapeMismatch(_))
+        ));
+        let live = |fraction: f64, bins: usize| {
+            let mut live = vec![1.0; bins];
+            live[5] = fraction;
+            open_beam::fit_open_beam(&edges(), &counts, &calibration(pulse), Some(&live), None)
+        };
+        assert!(matches!(
+            live(1.0, counts.len() - 1),
+            Err(PipelineError::ShapeMismatch(_))
+        ));
+        let known = |count: f64, bins: usize| {
+            let mut known = vec![0.0; bins];
+            known[5] = count;
+            open_beam::fit_open_beam(&edges(), &counts, &calibration(pulse), None, Some(&known))
+        };
+        assert!(matches!(
+            known(0.0, counts.len() - 1),
+            Err(PipelineError::ShapeMismatch(_))
+        ));
+        for count in [-1.0, f64::NAN] {
+            assert!(matches!(
+                known(count, counts.len()),
+                Err(PipelineError::InvalidParameter(_))
+            ));
+        }
+        for fraction in [0.0, 1.5, f64::NAN] {
+            assert!(matches!(
+                live(fraction, counts.len()),
+                Err(PipelineError::InvalidParameter(_))
+            ));
+        }
+        assert!(matches!(
+            fit_open_beam(&edges()[..8], &counts[..7], &calibration(pulse)),
             Err(PipelineError::InvalidParameter(_))
         ));
+        assert!(fit_open_beam(&edges()[..9], &counts[..8], &calibration(pulse)).is_ok());
     }
-    assert!(matches!(
-        fit_open_beam(&edges(), &counts[1..], &calibration(pulse)),
-        Err(PipelineError::ShapeMismatch(_))
-    ));
-    let live = |fraction: f64, bins: usize| {
-        let mut live = vec![1.0; bins];
-        live[5] = fraction;
-        open_beam::fit_open_beam(&edges(), &counts, &calibration(pulse), Some(&live), None)
-    };
-    assert!(matches!(
-        live(1.0, counts.len() - 1),
-        Err(PipelineError::ShapeMismatch(_))
-    ));
-    let known = |count: f64, bins: usize| {
-        let mut known = vec![0.0; bins];
-        known[5] = count;
-        open_beam::fit_open_beam(&edges(), &counts, &calibration(pulse), None, Some(&known))
-    };
-    assert!(matches!(
-        known(0.0, counts.len() - 1),
-        Err(PipelineError::ShapeMismatch(_))
-    ));
-    for count in [-1.0, f64::NAN] {
+    {
+        let counts = open_counts(&pulses()[0].1, &true_beam(1.0e6));
         assert!(matches!(
-            known(count, counts.len()),
-            Err(PipelineError::InvalidParameter(_))
+            fit_open_beam(&[350.0], &[], &calibration(&pulses()[0].1)),
+            Err(PipelineError::FlightTimeGrid(
+                FlightTimeGridError::InvalidTimeEdges
+            ))
+        ));
+        let c = EnergyLaw::Const;
+        let near_the_point_cap = pulse(c(700.0), c(0.25), c(0.0), None, None);
+        assert!(matches!(
+            fit_open_beam(&edges(), &counts, &calibration(&near_the_point_cap)),
+            Err(PipelineError::FlightTimeGrid(
+                FlightTimeGridError::TooManyPoints { .. }
+            ))
         ));
     }
-    for fraction in [0.0, 1.5, f64::NAN] {
-        assert!(matches!(
-            live(fraction, counts.len()),
-            Err(PipelineError::InvalidParameter(_))
-        ));
-    }
-    assert!(matches!(
-        fit_open_beam(&edges()[..8], &counts[..7], &calibration(pulse)),
-        Err(PipelineError::InvalidParameter(_))
-    ));
-    assert!(fit_open_beam(&edges()[..9], &counts[..8], &calibration(pulse)).is_ok());
 }
 
 #[test]
@@ -416,120 +436,149 @@ fn a_smooth_beam_keeps_one_interval_in_most_poisson_draws() {
 
 #[test]
 fn the_overdispersion_is_the_variance_over_the_poisson_variance() {
-    let pulse = &pulses()[0].1;
-    let counts_per_neutron = 7.0;
-    let expected = simulated(pulse, &true_beam(1.0e6));
-    let fits: Vec<OpenBeamFit> = (100..110)
-        .map(|seed| {
-            fit_open_beam(
-                &edges(),
-                &draw(&expected, seed, counts_per_neutron),
-                &calibration(pulse),
-            )
-            .expect("fit")
-        })
-        .collect();
-    let draws = fits.len() as f64;
-    let mean = fits
-        .iter()
-        .map(|fit| fit.overdispersion.expect("converged") / counts_per_neutron)
-        .sum::<f64>()
-        / draws;
-    let freedom = (expected.len() - richest_coefficients(expected.len())) as f64;
-    let bound = 3.0 * (2.0 / freedom).sqrt() / draws.sqrt();
-    assert!((mean - 1.0).abs() <= bound, "{mean} vs 1 ± {bound}");
-    let at_limit = fits.iter().filter(|fit| fit.at_limit).count();
-    assert!(at_limit <= 3, "{at_limit} of 10 at the limit");
-}
-
-#[test]
-fn a_low_count_open_beam_is_fitted_and_its_overdispersion_measured() {
-    let pulse = &pulses()[0].1;
-    let counts_per_neutron = 3.0;
-    let expected = simulated(pulse, &true_beam(5.0));
-    let ratios: Vec<f64> = (1000..1020)
-        .map(|seed| {
-            fit_open_beam(
-                &edges(),
-                &draw(&expected, seed, counts_per_neutron),
-                &calibration(pulse),
-            )
-            .expect("fit")
-            .overdispersion
-            .expect("converged")
-                / counts_per_neutron
-        })
-        .collect();
-    let draws = ratios.len() as f64;
-    let mean = ratios.iter().sum::<f64>() / draws;
-    let freedom = (expected.len() - richest_coefficients(expected.len())) as f64;
-    let bound = 3.0 * (2.0 / freedom).sqrt() / draws.sqrt();
-    assert!((mean - 1.0).abs() <= bound, "{mean} vs 1 ± {bound}");
-}
-
-#[test]
-fn counting_every_neutron_seven_times_scales_the_overdispersion_not_the_error_bars() {
-    let pulse = &pulses()[0].1;
-    let once = draw(&simulated(pulse, &true_beam(1.0e6)), 300, 3.0);
-    let seven: Vec<f64> = once.iter().map(|c| 7.0 * c).collect();
-    let fit = |counts: &[f64]| fit_open_beam(&edges(), counts, &calibration(pulse)).expect("fit");
-    let (a, b) = (fit(&once), fit(&seven));
-    assert_eq!(a.beam.intervals(), b.beam.intervals());
-    let ratio = b.overdispersion.expect("converged") / a.overdispersion.expect("converged");
-    assert!((ratio / 7.0 - 1.0).abs() <= 1e-3, "{ratio}");
-    let (a, b) = (
-        a.covariance.expect("covariance"),
-        b.covariance.expect("covariance"),
-    );
-    for (x, y) in a.data.iter().zip(&b.data) {
-        assert!((y - x).abs() <= 1e-3 * x.abs(), "{x} vs {y}");
+    {
+        let pulse = &pulses()[0].1;
+        let counts_per_neutron = 7.0;
+        let expected = simulated(pulse, &true_beam(1.0e6));
+        let fits: Vec<OpenBeamFit> = (100..110)
+            .map(|seed| {
+                fit_open_beam(
+                    &edges(),
+                    &draw(&expected, seed, counts_per_neutron),
+                    &calibration(pulse),
+                )
+                .expect("fit")
+            })
+            .collect();
+        let draws = fits.len() as f64;
+        let mean = fits
+            .iter()
+            .map(|fit| fit.overdispersion.expect("converged") / counts_per_neutron)
+            .sum::<f64>()
+            / draws;
+        let freedom = (expected.len() - richest_coefficients(expected.len())) as f64;
+        let bound = 3.0 * (2.0 / freedom).sqrt() / draws.sqrt();
+        assert!((mean - 1.0).abs() <= bound, "{mean} vs 1 ± {bound}");
+        let at_limit = fits.iter().filter(|fit| fit.at_limit).count();
+        assert!(at_limit <= 3, "{at_limit} of 10 at the limit");
+    }
+    {
+        let pulse = &pulses()[0].1;
+        let counts_per_neutron = 3.0;
+        let expected = simulated(pulse, &true_beam(5.0));
+        let ratios: Vec<f64> = (1000..1020)
+            .map(|seed| {
+                fit_open_beam(
+                    &edges(),
+                    &draw(&expected, seed, counts_per_neutron),
+                    &calibration(pulse),
+                )
+                .expect("fit")
+                .overdispersion
+                .expect("converged")
+                    / counts_per_neutron
+            })
+            .collect();
+        let draws = ratios.len() as f64;
+        let mean = ratios.iter().sum::<f64>() / draws;
+        let freedom = (expected.len() - richest_coefficients(expected.len())) as f64;
+        let bound = 3.0 * (2.0 / freedom).sqrt() / draws.sqrt();
+        assert!((mean - 1.0).abs() <= bound, "{mean} vs 1 ± {bound}");
+    }
+    {
+        let pulse = &pulses()[0].1;
+        let once = draw(&simulated(pulse, &true_beam(1.0e6)), 300, 3.0);
+        let seven: Vec<f64> = once.iter().map(|c| 7.0 * c).collect();
+        let fit =
+            |counts: &[f64]| fit_open_beam(&edges(), counts, &calibration(pulse)).expect("fit");
+        let (a, b) = (fit(&once), fit(&seven));
+        assert_eq!(a.beam.intervals(), b.beam.intervals());
+        let ratio = b.overdispersion.expect("converged") / a.overdispersion.expect("converged");
+        assert!((ratio / 7.0 - 1.0).abs() <= 1e-3, "{ratio}");
+        let (a, b) = (
+            a.covariance.expect("covariance"),
+            b.covariance.expect("covariance"),
+        );
+        for (x, y) in a.data.iter().zip(&b.data) {
+            assert!((y - x).abs() <= 1e-3 * x.abs(), "{x} vs {y}");
+        }
     }
 }
 
 #[test]
 fn a_dip_the_candidates_can_follow_is_followed() {
-    let c = EnergyLaw::Const;
-    let folded = pulse(c(0.565), c(0.25), c(0.15), None, Some(5.0));
-    let pulse = &pulses()[0].1;
-    for (ic, centre_us, fwhm_us) in [(pulse, 407.0, 40.0), (&folded, 380.0, 30.0)] {
-        let expected = simulated(ic, &dipped(centre_us, fwhm_us));
-        let rounded: Vec<f64> = expected.iter().map(|mu| mu.round()).collect();
-        let noiseless = fit_open_beam(&edges(), &rounded, &calibration(ic)).expect("fit");
-        assert!(
-            noiseless.beam.intervals() > 1 && !noiseless.at_limit,
-            "{centre_us}"
-        );
-        let k = noiseless.beam.coefficients().len() as f64;
-        let within = distance_from(ic, &noiseless.beam, &expected);
-        assert!(
-            within <= k + 4.0 * (2.0 * k).sqrt(),
-            "{centre_us}: {within}"
-        );
-        assert_eq!(noiseless.overdispersion, Some(1.0), "{centre_us}");
-        let truth = dipped(centre_us, fwhm_us);
-        let covariance = noiseless.covariance.as_ref().expect("covariance");
-        for u in bin_centres() {
-            let pairs = noiseless.beam.basis(T0_US + u);
-            let variance: f64 = pairs
-                .iter()
-                .flat_map(|&(i, a)| {
-                    pairs
-                        .iter()
-                        .map(move |&(j, b)| a * b * covariance.get(i, j))
-                })
-                .sum();
-            let z = (noiseless.beam.per_us(T0_US + u) / truth(u)).ln() / variance.sqrt();
-            assert!(z.abs() <= 4.0, "{centre_us} at {u} µs: {z}");
+    {
+        let c = EnergyLaw::Const;
+        let folded = pulse(c(0.565), c(0.25), c(0.15), None, Some(5.0));
+        let pulse = &pulses()[0].1;
+        for (ic, centre_us, fwhm_us) in [(pulse, 407.0, 40.0), (&folded, 380.0, 30.0)] {
+            let expected = simulated(ic, &dipped(centre_us, fwhm_us));
+            let rounded: Vec<f64> = expected.iter().map(|mu| mu.round()).collect();
+            let noiseless = fit_open_beam(&edges(), &rounded, &calibration(ic)).expect("fit");
+            assert!(
+                noiseless.beam.intervals() > 1 && !noiseless.at_limit,
+                "{centre_us}"
+            );
+            let k = noiseless.beam.coefficients().len() as f64;
+            let within = distance_from(ic, &noiseless.beam, &expected);
+            assert!(
+                within <= k + 4.0 * (2.0 * k).sqrt(),
+                "{centre_us}: {within}"
+            );
+            assert_eq!(noiseless.overdispersion, Some(1.0), "{centre_us}");
+            let truth = dipped(centre_us, fwhm_us);
+            let covariance = noiseless.covariance.as_ref().expect("covariance");
+            for u in bin_centres() {
+                let pairs = noiseless.beam.basis(T0_US + u);
+                let variance: f64 = pairs
+                    .iter()
+                    .flat_map(|&(i, a)| {
+                        pairs
+                            .iter()
+                            .map(move |&(j, b)| a * b * covariance.get(i, j))
+                    })
+                    .sum();
+                let z = (noiseless.beam.per_us(T0_US + u) / truth(u)).ln() / variance.sqrt();
+                assert!(z.abs() <= 4.0, "{centre_us} at {u} µs: {z}");
+            }
+        }
+        let expected = simulated(pulse, &dipped(407.0, 40.0));
+        for seed in 200..206 {
+            let fit = fit_open_beam(&edges(), &draw(&expected, seed, 1.0), &calibration(pulse))
+                .expect("fit");
+            assert!(fit.beam.intervals() > 1 && !fit.at_limit, "{seed}");
+            let k = fit.beam.coefficients().len() as f64;
+            let within = distance_from(pulse, &fit.beam, &expected);
+            assert!(within <= k + 4.0 * (2.0 * k).sqrt(), "{seed}: {within}");
         }
     }
-    let expected = simulated(pulse, &dipped(407.0, 40.0));
-    for seed in 200..206 {
-        let fit =
-            fit_open_beam(&edges(), &draw(&expected, seed, 1.0), &calibration(pulse)).expect("fit");
-        assert!(fit.beam.intervals() > 1 && !fit.at_limit, "{seed}");
-        let k = fit.beam.coefficients().len() as f64;
-        let within = distance_from(pulse, &fit.beam, &expected);
-        assert!(within <= k + 4.0 * (2.0 * k).sqrt(), "{seed}: {within}");
+    {
+        let c = EnergyLaw::Const;
+        for ic in [
+            Arc::clone(&pulses()[0].1),
+            pulse(c(0.565), c(0.25), c(0.0), None, None),
+        ] {
+            for (centre_us, fwhm_us) in [(347.0, 20.0), (360.0, 15.0)] {
+                let expected = simulated(&ic, &dipped(centre_us, fwhm_us));
+                let rounded: Vec<f64> = expected.iter().map(|mu| mu.round()).collect();
+                let fit = fit_open_beam(&edges(), &rounded, &calibration(&ic)).expect("fit");
+                let k = fit.beam.coefficients().len() as f64;
+                let within = distance_from(&ic, &fit.beam, &expected);
+                assert!(
+                    within <= k + 4.0 * (2.0 * k).sqrt(),
+                    "{centre_us}: {within}"
+                );
+            }
+        }
+        let ic = &pulses()[0].1;
+        let expected = simulated(ic, &dipped(347.0, 20.0));
+        for seed in 200..206 {
+            let fit = fit_open_beam(&edges(), &draw(&expected, seed, 1.0), &calibration(ic))
+                .expect("fit");
+            let k = fit.beam.coefficients().len() as f64;
+            let within = distance_from(ic, &fit.beam, &expected);
+            assert!(within <= k + 4.0 * (2.0 * k).sqrt(), "{seed}: {within}");
+        }
     }
 }
 
@@ -562,156 +611,105 @@ fn a_black_line_is_followed_with_every_coefficient_above_a_negligible_beam() {
 }
 
 #[test]
-fn a_dip_at_the_first_edge_still_matches_the_counts() {
-    let c = EnergyLaw::Const;
-    for ic in [
-        Arc::clone(&pulses()[0].1),
-        pulse(c(0.565), c(0.25), c(0.0), None, None),
-    ] {
-        for (centre_us, fwhm_us) in [(347.0, 20.0), (360.0, 15.0)] {
-            let expected = simulated(&ic, &dipped(centre_us, fwhm_us));
-            let rounded: Vec<f64> = expected.iter().map(|mu| mu.round()).collect();
-            let fit = fit_open_beam(&edges(), &rounded, &calibration(&ic)).expect("fit");
-            let k = fit.beam.coefficients().len() as f64;
-            let within = distance_from(&ic, &fit.beam, &expected);
-            assert!(
-                within <= k + 4.0 * (2.0 * k).sqrt(),
-                "{centre_us}: {within}"
-            );
-        }
+fn a_dip_the_candidates_cannot_follow_is_reported_at_the_limit() {
+    {
+        let pulse = &pulses()[0].1;
+        let rounded: Vec<f64> = simulated(pulse, &dipped(343.0, 10.0))
+            .iter()
+            .map(|mu| mu.round())
+            .collect();
+        let fit = fit_open_beam(&edges(), &rounded, &calibration(pulse)).expect("fit");
+        let freedom = (rounded.len() - fit.beam.coefficients().len()) as f64;
+        let poisson_spread = 1.0 + 3.0 * (2.0 / freedom).sqrt();
+        let overdispersion = fit.overdispersion.expect("converged");
+        assert!(
+            fit.at_limit && overdispersion > poisson_spread,
+            "{overdispersion}"
+        );
     }
-    let ic = &pulses()[0].1;
-    let expected = simulated(ic, &dipped(347.0, 20.0));
-    for seed in 200..206 {
+    {
+        let pulse = &pulses()[0].1;
+        let expected = simulated(pulse, &dipped(407.0, 4.7));
         let fit =
-            fit_open_beam(&edges(), &draw(&expected, seed, 1.0), &calibration(ic)).expect("fit");
+            fit_open_beam(&edges(), &draw(&expected, 200, 1.0), &calibration(pulse)).expect("fit");
+        assert!(fit.at_limit);
         let k = fit.beam.coefficients().len() as f64;
-        let within = distance_from(ic, &fit.beam, &expected);
-        assert!(within <= k + 4.0 * (2.0 * k).sqrt(), "{seed}: {within}");
+        let distance = distance_from(pulse, &fit.beam, &expected);
+        assert!(distance > k + 4.0 * (2.0 * k).sqrt(), "{distance}");
     }
-}
-
-#[test]
-fn a_dip_just_before_the_first_edge_is_reported_at_the_limit() {
-    let pulse = &pulses()[0].1;
-    let rounded: Vec<f64> = simulated(pulse, &dipped(343.0, 10.0))
-        .iter()
-        .map(|mu| mu.round())
-        .collect();
-    let fit = fit_open_beam(&edges(), &rounded, &calibration(pulse)).expect("fit");
-    let freedom = (rounded.len() - fit.beam.coefficients().len()) as f64;
-    let poisson_spread = 1.0 + 3.0 * (2.0 / freedom).sqrt();
-    let overdispersion = fit.overdispersion.expect("converged");
-    assert!(
-        fit.at_limit && overdispersion > poisson_spread,
-        "{overdispersion}"
-    );
-}
-
-#[test]
-fn a_dip_finer_than_every_candidate_is_reported_at_the_limit() {
-    let pulse = &pulses()[0].1;
-    let expected = simulated(pulse, &dipped(407.0, 4.7));
-    let fit =
-        fit_open_beam(&edges(), &draw(&expected, 200, 1.0), &calibration(pulse)).expect("fit");
-    assert!(fit.at_limit);
-    let k = fit.beam.coefficients().len() as f64;
-    let distance = distance_from(pulse, &fit.beam, &expected);
-    assert!(distance > k + 4.0 * (2.0 * k).sqrt(), "{distance}");
-}
-
-#[test]
-fn the_richest_beam_has_two_bins_in_each_interval() {
-    let pulse = &pulses()[0].1;
-    // 64 bins over a fivefold range of flight time: 16 intervals would start 1.6 bins long.
-    let edges: Vec<f64> = (0..=64)
-        .map(|i| T0_US + 250.0 + 15.625 * f64::from(i))
-        .collect();
-    let mut grid =
-        FlightTimeGrid::new(&edges, T0_US, FLIGHT_PATH_M, &pulse.detector_pulse()).expect("grid");
-    for _ in 0..4 {
-        grid = grid.halved().expect("halved");
-    }
-    let counts: Vec<f64> = (predicted(&grid, &dipped(290.0, 20.0)).iter())
-        .map(|mu| mu.round())
-        .collect();
-    let fit = fit_open_beam(&edges, &counts, &calibration(pulse)).expect("fit");
-    assert!(
-        fit.beam.intervals() == 8 && fit.at_limit,
-        "{} intervals",
-        fit.beam.intervals()
-    );
-    assert_eq!(fit.ladder_end, LadderEnd::Admission);
-}
-
-#[test]
-fn counts_that_cannot_determine_the_beam_are_reported_undetermined() {
-    let pulse = &pulses()[0].1;
-    for sparse in [&[(60, 1.0)][..], &[(119, 3.0)]] {
-        let mut counts = vec![0.0; edges().len() - 1];
-        for &(bin, count) in sparse {
-            counts[bin] = count;
+    {
+        let pulse = &pulses()[0].1;
+        // 64 bins over a fivefold range of flight time: 16 intervals would start 1.6 bins long.
+        let edges: Vec<f64> = (0..=64)
+            .map(|i| T0_US + 250.0 + 15.625 * f64::from(i))
+            .collect();
+        let mut grid = FlightTimeGrid::new(&edges, T0_US, FLIGHT_PATH_M, &pulse.detector_pulse())
+            .expect("grid");
+        for _ in 0..4 {
+            grid = grid.halved().expect("halved");
         }
-        let fit = fit_open_beam(&edges(), &counts, &calibration(pulse)).expect("a fit");
-        let determined = fit.converged
-            && fit
-                .covariance
-                .is_some_and(|c| (0..4).all(|i| c.get(i, i).is_finite()));
-        assert!(!determined, "{sparse:?}");
-        assert!(fit.overdispersion.is_none_or(f64::is_finite), "{sparse:?}");
+        let counts: Vec<f64> = (predicted(&grid, &dipped(290.0, 20.0)).iter())
+            .map(|mu| mu.round())
+            .collect();
+        let fit = fit_open_beam(&edges, &counts, &calibration(pulse)).expect("fit");
+        assert!(
+            fit.beam.intervals() == 8 && fit.at_limit,
+            "{} intervals",
+            fit.beam.intervals()
+        );
+        assert_eq!(fit.ladder_end, LadderEnd::Admission);
     }
 }
 
 #[test]
-fn a_richer_beam_whose_fit_does_not_converge_ends_the_ladder() {
-    let pulse = &pulses()[0].1;
-    let sparse = |bins: &[(usize, f64)]| {
-        let mut counts = vec![0.0; edges().len() - 1];
-        for &(bin, count) in bins {
-            counts[bin] = count;
+fn sparse_counts_are_reported_undetermined_or_end_the_ladder() {
+    {
+        let pulse = &pulses()[0].1;
+        for sparse in [&[(60, 1.0)][..], &[(119, 3.0)]] {
+            let mut counts = vec![0.0; edges().len() - 1];
+            for &(bin, count) in sparse {
+                counts[bin] = count;
+            }
+            let fit = fit_open_beam(&edges(), &counts, &calibration(pulse)).expect("a fit");
+            let determined = fit.converged
+                && fit
+                    .covariance
+                    .is_some_and(|c| (0..4).all(|i| c.get(i, i).is_finite()));
+            assert!(!determined, "{sparse:?}");
+            assert!(fit.overdispersion.is_none_or(f64::is_finite), "{sparse:?}");
         }
-        fit_open_beam(&edges(), &counts, &calibration(pulse)).expect("fit")
-    };
-    assert!(sparse(&[(30, 2.0), (90, 2.0), (100, 1.0)]).converged);
-    assert!(sparse(&[(0, 1.0), (30, 1.0), (60, 1.0)]).converged);
-    let infinite_next = draw(&simulated(pulse, &true_beam(0.5)), 20069, 1.0);
-    let kept = fit_open_beam(&edges(), &infinite_next, &calibration(pulse)).expect("fit");
-    assert!(kept.converged);
-    assert!(
-        matches!(&kept.ladder_end, LadderEnd::Unconverged { intervals: 32, rule }
+    }
+    {
+        let pulse = &pulses()[0].1;
+        let sparse = |bins: &[(usize, f64)]| {
+            let mut counts = vec![0.0; edges().len() - 1];
+            for &(bin, count) in bins {
+                counts[bin] = count;
+            }
+            fit_open_beam(&edges(), &counts, &calibration(pulse)).expect("fit")
+        };
+        assert!(sparse(&[(30, 2.0), (90, 2.0), (100, 1.0)]).converged);
+        assert!(sparse(&[(0, 1.0), (30, 1.0), (60, 1.0)]).converged);
+        let infinite_next = draw(&simulated(pulse, &true_beam(0.5)), 20069, 1.0);
+        let kept = fit_open_beam(&edges(), &infinite_next, &calibration(pulse)).expect("fit");
+        assert!(kept.converged);
+        assert!(
+            matches!(&kept.ladder_end, LadderEnd::Unconverged { intervals: 32, rule }
             if rule.starts_with("the fitter reached its step limit")),
-        "{:?}",
-        kept.ladder_end
-    );
-    // A dip 10 µs wide at 50 counts per µs, in a draw whose 32-interval beam is not fitted.
-    let (smooth, dip, unit) = (true_beam(50.0), dipped(407.0, 10.0), true_beam(1.0e6));
-    let sparse_dip = simulated(pulse, &|u| smooth(u) * dip(u) / unit(u));
-    let kept =
-        fit_open_beam(&edges(), &draw(&sparse_dip, 33, 1.0), &calibration(pulse)).expect("fit");
-    assert!(kept.beam.intervals() == 16 && kept.at_limit);
-    assert!(
-        matches!(&kept.ladder_end, LadderEnd::Unconverged { intervals: 32, rule }
+            "{:?}",
+            kept.ladder_end
+        );
+        // A dip 10 µs wide at 50 counts per µs, in a draw whose 32-interval beam is not fitted.
+        let (smooth, dip, unit) = (true_beam(50.0), dipped(407.0, 10.0), true_beam(1.0e6));
+        let sparse_dip = simulated(pulse, &|u| smooth(u) * dip(u) / unit(u));
+        let kept =
+            fit_open_beam(&edges(), &draw(&sparse_dip, 33, 1.0), &calibration(pulse)).expect("fit");
+        assert!(kept.beam.intervals() == 16 && kept.at_limit);
+        assert!(
+            matches!(&kept.ladder_end, LadderEnd::Unconverged { intervals: 32, rule }
             if rule.starts_with("the fitter reached its step limit")),
-        "{:?}",
-        kept.ladder_end
-    );
-}
-
-#[test]
-fn the_grid_s_refusals_reach_the_caller() {
-    let counts = open_counts(&pulses()[0].1, &true_beam(1.0e6));
-    assert!(matches!(
-        fit_open_beam(&[350.0], &[], &calibration(&pulses()[0].1)),
-        Err(PipelineError::FlightTimeGrid(
-            FlightTimeGridError::InvalidTimeEdges
-        ))
-    ));
-    let c = EnergyLaw::Const;
-    let near_the_point_cap = pulse(c(700.0), c(0.25), c(0.0), None, None);
-    assert!(matches!(
-        fit_open_beam(&edges(), &counts, &calibration(&near_the_point_cap)),
-        Err(PipelineError::FlightTimeGrid(
-            FlightTimeGridError::TooManyPoints { .. }
-        ))
-    ));
+            "{:?}",
+            kept.ladder_end
+        );
+    }
 }

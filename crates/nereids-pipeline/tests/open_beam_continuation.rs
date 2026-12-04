@@ -110,23 +110,16 @@ fn fitted() -> OpenBeamFit {
 
 // ln of the fitted beam over its value at the first knot, and the true beam's, `before_us` earlier.
 fn fitted_and_true(before_us: f64) -> (f64, f64, usize) {
-    let fit = fitted();
+    ln_from_first_knot(&fitted(), before_us)
+}
+
+fn ln_from_first_knot(fit: &OpenBeamFit, before_us: f64) -> (f64, f64, usize) {
     let (first, _) = fit.beam.knot_span_us();
     let u = first - before_us;
     let fitted = (fit.beam.per_us(u) / fit.beam.per_us(first)).ln();
     // The fitted beam is in the edges' clock time, the true one in flight time.
     let expected = (rippled(u - T0_US) / rippled(first - T0_US)).ln();
     (fitted, expected, fit.beam.intervals())
-}
-
-#[test]
-fn an_open_beam_fit_s_beam_ten_us_before_its_knots_follows_the_true_beam() {
-    let (fitted, expected, intervals) = fitted_and_true(10.0);
-    assert_eq!(intervals, 128);
-    assert!(
-        (fitted - expected).abs() <= 3.0_f64.ln(),
-        "{fitted} for {expected}, at {intervals} intervals"
-    );
 }
 
 #[test]
@@ -144,8 +137,17 @@ fn an_open_beam_fit_s_beam_before_its_knots_follows_the_true_beam() {
 }
 
 #[test]
-fn an_open_beam_fit_s_beam_rebuilt_from_its_coefficients_and_held_curvature_is_the_same_beam() {
-    let beam = fitted().beam;
+fn an_open_beam_fit_s_beam_before_its_knots_follows_the_true_beam_and_rebuilds_from_its_coefficients()
+ {
+    let fit = fitted();
+    let (fitted, expected, intervals) = ln_from_first_knot(&fit, 10.0);
+    assert_eq!(intervals, 128);
+    assert!(
+        (fitted - expected).abs() <= 3.0_f64.ln(),
+        "{fitted} for {expected}, at {intervals} intervals"
+    );
+
+    let beam = fit.beam;
     let rebuilt = BeamSpline::new(
         beam.knot_span_us(),
         beam.coefficients().to_vec(),

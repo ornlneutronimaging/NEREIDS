@@ -289,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn a_held_curvature_keeps_the_curve_and_the_last_coefficients_do_not_move_it_before_the_knots()
+    fn refining_or_holding_the_curvature_keeps_the_curve_and_the_last_coefficients_do_not_move_it()
     {
         let spline = wavy();
         let held = spline.with_held_curvature();
@@ -315,6 +315,14 @@ mod tests {
         let refined = held.refined();
         assert_eq!(refined.held_curvature(), held.held_curvature());
         assert!((ln_beam(&refined, 200.0) - ln_beam(&held, 200.0)).abs() < 1e-12);
+
+        let refined = spline.refined();
+        assert_eq!(refined.intervals(), 2 * spline.intervals());
+        for k in 0..400 {
+            let u = 150.0 * (600.0_f64 / 150.0).powf(f64::from(k) / 399.0);
+            let (a, b) = (ln_beam(&spline, u), ln_beam(&refined, u));
+            assert!((a - b).abs() < 1e-12, "at {u} µs: {a} became {b}");
+        }
     }
 
     #[test]
@@ -370,18 +378,6 @@ mod tests {
             let t = (u / u_low).ln() / (u_high / u_low).ln();
             let expected = a + b * t + c * t * t + d * t.powi(3);
             assert!((ln_beam(&beam, u) - expected).abs() < 1e-12, "{u}");
-        }
-    }
-
-    #[test]
-    fn refining_keeps_the_curve_inside_and_below_the_knots() {
-        let spline = wavy();
-        let refined = spline.refined();
-        assert_eq!(refined.intervals(), 2 * spline.intervals());
-        for k in 0..400 {
-            let u = 150.0 * (600.0_f64 / 150.0).powf(f64::from(k) / 399.0);
-            let (a, b) = (ln_beam(&spline, u), ln_beam(&refined, u));
-            assert!((a - b).abs() < 1e-12, "at {u} µs: {a} became {b}");
         }
     }
 

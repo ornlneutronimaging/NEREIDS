@@ -144,30 +144,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sensitivity_scaling_cannot_falsely_qualify_or_erase_bias_precision() {
-        // True eps/RMS(D) is 0.1 K, above the unchanged 0.005 K budget.
-        let large = Judgeable::new(&[1e155], &[1e155], Some([0.0, 0.0, 1e154, 0.0, 0.0]), 0.05);
-        assert!(!large.bias);
-        // The sensitivity is nonzero, and zero reference error resolves it.
-        // Reconstructing the tiny RMS before division would underflow.
-        let d = [f64::from_bits(1), 0.0, 0.0, 0.0, 0.0];
-        assert!(Judgeable::new(&d, &d, Some([0.0; 5]), 0.05).bias);
-    }
-
-    #[test]
-    fn a_measured_reference_must_resolve_the_temperature_criteria() {
-        assert_eq!(
-            Judgeable::new(&[0.001], &[0.001], Some([1e-9; 5]), 0.05).marks(),
-            [true; 3]
-        );
-        assert_eq!(
-            Judgeable::new(&[0.001], &[0.001], Some([0.1; 5]), 0.05).marks(),
-            [false; 3]
-        );
-        assert_eq!(
-            Judgeable::new(&[0.0], &[0.0], Some([0.0; 5]), 0.05).marks(),
-            [false; 3]
-        );
+    fn a_measured_reference_must_resolve_the_temperature_criteria_at_any_scale() {
+        {
+            assert_eq!(
+                Judgeable::new(&[0.001], &[0.001], Some([1e-9; 5]), 0.05).marks(),
+                [true; 3]
+            );
+            assert_eq!(
+                Judgeable::new(&[0.001], &[0.001], Some([0.1; 5]), 0.05).marks(),
+                [false; 3]
+            );
+            assert_eq!(
+                Judgeable::new(&[0.0], &[0.0], Some([0.0; 5]), 0.05).marks(),
+                [false; 3]
+            );
+        }
+        {
+            // True eps/RMS(D) is 0.1 K, above the unchanged 0.005 K budget.
+            let large = Judgeable::new(&[1e155], &[1e155], Some([0.0, 0.0, 1e154, 0.0, 0.0]), 0.05);
+            assert!(!large.bias);
+            // The sensitivity is nonzero, and zero reference error resolves it.
+            // Reconstructing the tiny RMS before division would underflow.
+            let d = [f64::from_bits(1), 0.0, 0.0, 0.0, 0.0];
+            assert!(Judgeable::new(&d, &d, Some([0.0; 5]), 0.05).bias);
+        }
     }
 
     #[test]

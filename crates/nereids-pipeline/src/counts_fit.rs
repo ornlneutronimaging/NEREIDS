@@ -4802,168 +4802,91 @@ mod tests {
     use crate::open_beam::tests::{ALPHA, BETA, EDGES_US, FLIGHT_PATH_M, R, T0_US, grid};
 
     #[test]
-    fn a_restart_is_compared_with_the_first_fit_as_it_is_reported() {
-        use crate::open_beam::LadderEnd;
-        let counts = vec![100.0, 120.0, 90.0];
-        let fit = |arrivals: Vec<f64>, ladder_end: LadderEnd| {
-            let observed: Vec<CountObservation> = counts
-                .iter()
-                .map(|&n| CountObservation::poisson(n).expect("count"))
-                .collect();
-            CountsFit {
-                regions: vec![RegionFit {
-                    likelihood_weights: [1.0, 1.0],
-                    arrivals: [arrivals.clone(), arrivals.clone()],
-                    observations: [observed.clone(), observed],
-                    densities: vec![],
-                    temperature_k: None,
-                    thickness_variance: None,
-                    background: [0.0; 5],
-                    gamma_transmission: 1.0,
-                    capture_gammas: 0.0,
-                    in_scatter: 0.0,
-                    timing_offset_us: 0.0,
-                    beam: BeamSpline::constant(280.0, 470.0, 1.0),
-                    beam_at_limit: true,
-                    beam_ladder_end: ladder_end,
-                    predicted: [arrivals.clone(), arrivals],
-                    overdispersion: [None, None],
-                    excluded_bins: vec![],
-                }],
-                normalization: 1.0,
-                t0_us: 0.0,
-                flight_path_m: 25.0,
-                alpha: [1.0, 0.0],
-                beta: [0.05, 0.0],
-                exponents: [0.5, 0.5],
-                r: 0.2,
-                fwhm_squared_us2: 0.5,
-                r_high: None,
-                detector_tail: None,
-                time_background: [0.0; 4],
-                room_background: 0.0,
-                spread_share: 0.0,
-                scatter_fraction: 0.0,
-                filter_density: 0.0,
-                covariance: Some(FlatMatrix {
-                    data: vec![1.0],
-                    nrows: 1,
-                    ncols: 1,
-                }),
-                unbounded: None,
-                nuclear_covariance: None,
-                on_bound: vec![false],
-                deviance: 0.0,
-                converged: true,
-                unconverged: None,
-                measured_pulls: None,
-                pulse_consistency: None,
-                step_us: 0.16,
-                points: 10,
-                halvings: 0,
-            }
-        };
-        // The first fit matches the counts exactly but keeps a beam whose richer
-        // successor did not fit; the restart's beam was refused only by admission.
-        let first = fit(counts.clone(), LadderEnd::PointCap { intervals: 8 });
-        let second = fit(
-            counts.iter().map(|n| 1.01 * n).collect(),
-            LadderEnd::Admission,
-        );
-        let region = Region {
-            open_counts: counts.clone(),
-            sample_counts: counts.clone(),
-            first_hit: [None, None],
-            open_live: None,
-            sample_live: None,
-            background: [Value::Known(0.0); 5],
-            pixels: 1.0,
-            gamma_transmission: Value::Known(1.0),
-            capture_gammas: Value::Known(0.0),
-            in_scatter: Value::Known(0.0),
-            timing_offset_us: Value::Known(0.0),
-            material: None,
-        };
-        let measurement = Measurement {
-            time_edges_us: vec![300.0, 300.16, 300.32, 300.48],
-            charge_ratio: 1.0,
-            normalization: Value::Known(1.0),
-            time_background: NO_TIME_BACKGROUND,
-            room_background: None,
-            spread: None,
-            environment_scatter: None,
-            filter: None,
-            regions: vec![region],
-        };
-        let kept = chosen(&measurement, first, Some(second));
-        assert!(kept.converged, "{:?}", kept.unconverged);
-        assert!(kept.covariance.is_some());
-        assert_eq!(kept.regions[0].beam_ladder_end, LadderEnd::Admission);
-    }
-
-    #[test]
-    fn loose_last_coefficients_leave_the_beam_before_the_knots_alone() {
-        let spline = BeamSpline::constant(280.0, 470.0, 1.0)
-            .refined()
-            .refined()
-            .refined();
-        let wavy: Vec<f64> = (0..spline.coefficients().len())
-            .map(|i| 9.0 + (i as f64 * 0.7).sin())
-            .collect();
-        let start = |beam: BeamSpline| BeamStart {
-            beam,
-            log_level: 9.0,
-            overdispersion: None,
-            at_limit: true,
-            ladder_end: LadderEnd::Admission,
-        };
-        let [held] = <[BeamStart; 1]>::try_from(held_before_knots(vec![start(
-            spline.with_coefficients(&wavy),
-        )]))
-        .expect("one beam");
-        let mut loose = wavy.clone();
-        let last = loose.len() - 1;
-        (loose[last - 2], loose[last]) = (loose[last - 2] + 40.0, loose[last] - 40.0);
-        let moved = held.beam.with_coefficients(&loose);
-        for u in [150.0, 220.0, 279.0] {
-            let (before, after) = (held.beam.per_us(u).ln(), moved.per_us(u).ln());
-            assert!(
-                (before - after).abs() < 1e-12,
-                "at {u} µs the last coefficients moved ln φ from {before} to {after}"
+    fn a_restart_starts_hot_and_is_compared_with_the_first_fit_as_it_is_reported() {
+        {
+            use crate::open_beam::LadderEnd;
+            let counts = vec![100.0, 120.0, 90.0];
+            let fit = |arrivals: Vec<f64>, ladder_end: LadderEnd| {
+                let observed: Vec<CountObservation> = counts
+                    .iter()
+                    .map(|&n| CountObservation::poisson(n).expect("count"))
+                    .collect();
+                CountsFit {
+                    regions: vec![RegionFit {
+                        likelihood_weights: [1.0, 1.0],
+                        arrivals: [arrivals.clone(), arrivals.clone()],
+                        observations: [observed.clone(), observed],
+                        densities: vec![],
+                        temperature_k: None,
+                        thickness_variance: None,
+                        background: [0.0; 5],
+                        gamma_transmission: 1.0,
+                        capture_gammas: 0.0,
+                        in_scatter: 0.0,
+                        timing_offset_us: 0.0,
+                        beam: BeamSpline::constant(280.0, 470.0, 1.0),
+                        beam_at_limit: true,
+                        beam_ladder_end: ladder_end,
+                        predicted: [arrivals.clone(), arrivals],
+                        overdispersion: [None, None],
+                        excluded_bins: vec![],
+                    }],
+                    normalization: 1.0,
+                    t0_us: 0.0,
+                    flight_path_m: 25.0,
+                    alpha: [1.0, 0.0],
+                    beta: [0.05, 0.0],
+                    exponents: [0.5, 0.5],
+                    r: 0.2,
+                    fwhm_squared_us2: 0.5,
+                    r_high: None,
+                    detector_tail: None,
+                    time_background: [0.0; 4],
+                    room_background: 0.0,
+                    spread_share: 0.0,
+                    scatter_fraction: 0.0,
+                    filter_density: 0.0,
+                    covariance: Some(FlatMatrix {
+                        data: vec![1.0],
+                        nrows: 1,
+                        ncols: 1,
+                    }),
+                    unbounded: None,
+                    nuclear_covariance: None,
+                    on_bound: vec![false],
+                    deviance: 0.0,
+                    converged: true,
+                    unconverged: None,
+                    measured_pulls: None,
+                    pulse_consistency: None,
+                    step_us: 0.16,
+                    points: 10,
+                    halvings: 0,
+                }
+            };
+            // The first fit matches the counts exactly but keeps a beam whose richer
+            // successor did not fit; the restart's beam was refused only by admission.
+            let first = fit(counts.clone(), LadderEnd::PointCap { intervals: 8 });
+            let second = fit(
+                counts.iter().map(|n| 1.01 * n).collect(),
+                LadderEnd::Admission,
             );
-        }
-    }
-
-    #[test]
-    fn a_fitted_temperature_starts_its_second_fit_hot_within_its_bounds() {
-        let region = |temperature_k| Region {
-            open_counts: Vec::new(),
-            sample_counts: Vec::new(),
-            first_hit: [None, None],
-            open_live: None,
-            sample_live: None,
-            background: [Value::Known(0.0); 5],
-            pixels: 1.0,
-            gamma_transmission: Value::Known(1.0),
-            capture_gammas: Value::Known(0.0),
-            in_scatter: Value::Known(0.0),
-            timing_offset_us: Value::Known(0.0),
-            material: Some(Material {
-                covariances: Vec::new(),
-                library: EndfLibrary::EndfB8_0,
-                excluded_ranges: Vec::new(),
-                isotopes: vec![(
-                    synthetic_isotope(72, 180, 20.0, 0.01, 0.06),
-                    Value::Fitted(1e-4),
-                )],
-                temperature_k,
-                thickness_variance: Value::Known(0.0),
-                lattice: None,
-            }),
-        };
-        let started = |temperatures: &[Value]| {
+            let region = Region {
+                open_counts: counts.clone(),
+                sample_counts: counts.clone(),
+                first_hit: [None, None],
+                open_live: None,
+                sample_live: None,
+                background: [Value::Known(0.0); 5],
+                pixels: 1.0,
+                gamma_transmission: Value::Known(1.0),
+                capture_gammas: Value::Known(0.0),
+                in_scatter: Value::Known(0.0),
+                timing_offset_us: Value::Known(0.0),
+                material: None,
+            };
             let measurement = Measurement {
-                time_edges_us: Vec::new(),
+                time_edges_us: vec![300.0, 300.16, 300.32, 300.48],
                 charge_ratio: 1.0,
                 normalization: Value::Known(1.0),
                 time_background: NO_TIME_BACKGROUND,
@@ -4971,78 +4894,222 @@ mod tests {
                 spread: None,
                 environment_scatter: None,
                 filter: None,
-                regions: temperatures.iter().map(|&t| region(t)).collect(),
+                regions: vec![region],
             };
-            started_hot(&measurement).map(|hot| {
-                hot.regions
-                    .iter()
-                    .map(|r| r.material.as_ref().expect("material").temperature_k)
-                    .collect::<Vec<_>>()
-            })
-        };
-        let within = |start| Value::Within {
-            start,
-            lower: 250.0,
-            upper: 400.0,
-        };
-        assert_eq!(
-            started(&[Value::Fitted(300.0), Value::Known(300.0), within(300.0)]),
-            Some(vec![
-                Value::Fitted(2500.0),
-                Value::Known(300.0),
-                within(400.0)
-            ])
-        );
-        let measured = Value::Measured {
-            value: 300.0,
-            sd: 3.0,
-        };
-        assert_eq!(
-            started(&[Value::Fitted(2500.0), within(400.0), measured]),
-            None
-        );
+            let kept = chosen(&measurement, first, Some(second));
+            assert!(kept.converged, "{:?}", kept.unconverged);
+            assert!(kept.covariance.is_some());
+            assert_eq!(kept.regions[0].beam_ladder_end, LadderEnd::Admission);
+        }
+        {
+            let region = |temperature_k| Region {
+                open_counts: Vec::new(),
+                sample_counts: Vec::new(),
+                first_hit: [None, None],
+                open_live: None,
+                sample_live: None,
+                background: [Value::Known(0.0); 5],
+                pixels: 1.0,
+                gamma_transmission: Value::Known(1.0),
+                capture_gammas: Value::Known(0.0),
+                in_scatter: Value::Known(0.0),
+                timing_offset_us: Value::Known(0.0),
+                material: Some(Material {
+                    covariances: Vec::new(),
+                    library: EndfLibrary::EndfB8_0,
+                    excluded_ranges: Vec::new(),
+                    isotopes: vec![(
+                        synthetic_isotope(72, 180, 20.0, 0.01, 0.06),
+                        Value::Fitted(1e-4),
+                    )],
+                    temperature_k,
+                    thickness_variance: Value::Known(0.0),
+                    lattice: None,
+                }),
+            };
+            let started = |temperatures: &[Value]| {
+                let measurement = Measurement {
+                    time_edges_us: Vec::new(),
+                    charge_ratio: 1.0,
+                    normalization: Value::Known(1.0),
+                    time_background: NO_TIME_BACKGROUND,
+                    room_background: None,
+                    spread: None,
+                    environment_scatter: None,
+                    filter: None,
+                    regions: temperatures.iter().map(|&t| region(t)).collect(),
+                };
+                started_hot(&measurement).map(|hot| {
+                    hot.regions
+                        .iter()
+                        .map(|r| r.material.as_ref().expect("material").temperature_k)
+                        .collect::<Vec<_>>()
+                })
+            };
+            let within = |start| Value::Within {
+                start,
+                lower: 250.0,
+                upper: 400.0,
+            };
+            assert_eq!(
+                started(&[Value::Fitted(300.0), Value::Known(300.0), within(300.0)]),
+                Some(vec![
+                    Value::Fitted(2500.0),
+                    Value::Known(300.0),
+                    within(400.0)
+                ])
+            );
+            let measured = Value::Measured {
+                value: 300.0,
+                sd: 3.0,
+            };
+            assert_eq!(
+                started(&[Value::Fitted(2500.0), within(400.0), measured]),
+                None
+            );
+        }
     }
 
     #[test]
-    fn the_jacobian_is_the_slope_of_every_region_s_counts() {
-        for channel_fwhm_us in [None, Some(0.35)] {
-            let lattice = channel_fwhm_us
-                .is_none()
-                .then(|| PhononSpectrum::debye(240.0, 200).expect("Debye"));
-            let grid = grid(channel_fwhm_us);
-            if channel_fwhm_us.is_some() {
-                let rows = 2 * (grid.time_edges_us().len() - 1);
-                let measured = (0..rows)
-                    .map(|k| 1000.0 + 5.0 * (0.7 * k as f64).cos())
-                    .collect();
-                for source in [
-                    NeutronSource::Measured(measured),
-                    NeutronSource::AreaFractions(vec![4.0 / 15.0, 9.0 / 15.0, 2.0 / 15.0]),
-                ] {
-                    jacobian_against_central_differences(&grid, None, Some(source));
+    fn the_jacobian_and_resonance_slopes_are_the_slopes_of_every_region_s_counts() {
+        {
+            for channel_fwhm_us in [None, Some(0.35)] {
+                let lattice = channel_fwhm_us
+                    .is_none()
+                    .then(|| PhononSpectrum::debye(240.0, 200).expect("Debye"));
+                let grid = grid(channel_fwhm_us);
+                if channel_fwhm_us.is_some() {
+                    let rows = 2 * (grid.time_edges_us().len() - 1);
+                    let measured = (0..rows)
+                        .map(|k| 1000.0 + 5.0 * (0.7 * k as f64).cos())
+                        .collect();
+                    for source in [
+                        NeutronSource::Measured(measured),
+                        NeutronSource::AreaFractions(vec![4.0 / 15.0, 9.0 / 15.0, 2.0 / 15.0]),
+                    ] {
+                        jacobian_against_central_differences(&grid, None, Some(source));
+                    }
+                } else {
+                    jacobian_against_central_differences(&grid, lattice, None);
                 }
-            } else {
-                jacobian_against_central_differences(&grid, lattice, None);
+            }
+            let bins = starts_and_widths_us(&[350.0, 351.0, 400.0, 470.0]);
+            let span = span_us(&bins);
+            let ramp = Bypass {
+                time: [0.0, 0.0, 1.0, 20.0],
+                room: 0.0,
+            };
+            let shifted = ramp.open_counts_per_pixel(&bins, 2.0, 0.0);
+            let (start, width) = bins[bins.len() - 1];
+            let exact = 20.0 * width * (start - 2.0 + 0.5 * width) / span;
+            assert!(
+                (shifted[bins.len() - 1] / exact - 1.0).abs() <= 1e-12,
+                "{shifted:?}"
+            );
+            let (_, slopes) =
+                time_counts_per_pixel(&bins, [1.0, 2.0, f64::MIN_POSITIVE, 0.0], span);
+            assert!(slopes.iter().flatten().all(|s| s.is_finite()), "{slopes:?}");
+            let (counts, _) = time_counts_per_pixel(&bins, [1.0, 2.0, f64::MAX, 0.0], span);
+            for (count, (_, width)) in counts.iter().zip(&bins) {
+                assert!((count / (3.0 * width) - 1.0).abs() <= 1e-12, "{counts:?}");
             }
         }
-        let bins = starts_and_widths_us(&[350.0, 351.0, 400.0, 470.0]);
-        let span = span_us(&bins);
-        let ramp = Bypass {
-            time: [0.0, 0.0, 1.0, 20.0],
-            room: 0.0,
-        };
-        let shifted = ramp.open_counts_per_pixel(&bins, 2.0, 0.0);
-        let (start, width) = bins[bins.len() - 1];
-        let exact = 20.0 * width * (start - 2.0 + 0.5 * width) / span;
-        assert!(
-            (shifted[bins.len() - 1] / exact - 1.0).abs() <= 1e-12,
-            "{shifted:?}"
-        );
-        let (_, slopes) = time_counts_per_pixel(&bins, [1.0, 2.0, f64::MIN_POSITIVE, 0.0], span);
-        assert!(slopes.iter().flatten().all(|s| s.is_finite()), "{slopes:?}");
-        let (counts, _) = time_counts_per_pixel(&bins, [1.0, 2.0, f64::MAX, 0.0], span);
-        for (count, (_, width)) in counts.iter().zip(&bins) {
-            assert!((count / (3.0 * width) - 1.0).abs() <= 1e-12, "{counts:?}");
+        {
+            let grid = grid(None);
+            let (_, u_hi) = grid.range_us();
+            let beams = [
+                BeamSpline::constant(347.0, u_hi, 1.0e4),
+                BeamSpline::constant(347.0, u_hi, 2.0e4),
+            ];
+            let layout = Arc::new(Layout::new(
+                roles(&[beams[0].coefficients().len(); 2], &[Some(1), None]),
+                &[4.0, 9.0],
+                &[[true; 2], [false; 2]],
+            ));
+            let params: Vec<f64> = layout
+                .roles
+                .iter()
+                .enumerate()
+                .map(|(i, role)| match *role {
+                    Role::Beam { .. } => 9.0 + 0.3 * (i as f64).sin(),
+                    Role::Density { .. } => 3.0e-4,
+                    Role::Temperature { .. } => 300.0,
+                    Role::ThicknessVariance { .. } => 0.02,
+                    Role::Normalization => 0.93,
+                    Role::Background { term, .. } => [0.05, 0.5, -0.01, 0.03, 4.0][term],
+                    Role::GammaTransmission { region } => [0.8, 1.0][region],
+                    Role::CaptureGammas { region } => [0.05, 0.0][region],
+                    Role::InScatter { region } => [0.3, 0.0][region],
+                    Role::TimingOffset { .. } => 0.02,
+                    Role::TimeBackground(term) => [50.0, 300.0, 40.0, -20.0][term],
+                    Role::RoomBackground => 2.0e-3,
+                    Role::SpreadShare => 0.15,
+                    Role::ScatterFraction => 0.25,
+                    Role::Filter => 0.0,
+                    Role::T0 => T0_US + 0.05,
+                    Role::FlightPath => FLIGHT_PATH_M + 0.003,
+                    Role::Pulse(n) => {
+                        [0.37, 0.06, 0.01, 0.24, 0.16, 0.3, 0.0, 0.0, 1.0, 0.5, 0.5][n]
+                    }
+                })
+                .collect();
+            let data = synthetic_isotope(72, 180, 20.0, 0.01, 0.06);
+            let model = |data: &ResonanceData, furnace: Option<&Arc<Furnace>>| {
+                let isotopes: [Arc<[ResonanceData]>; 2] = [Arc::new([data.clone()]), Arc::new([])];
+                let model = RegionsModel::new(
+                    &grid,
+                    &beams,
+                    &isotopes,
+                    (1.2, [3.0e4, 2.5e4]),
+                    T0_US,
+                    &layout,
+                );
+                match furnace {
+                    Some(f) => model.environment(Some(f.clone())),
+                    None => model.spread(Some(Arc::new(vec![vec![0.9, 0.1], vec![0.2, 0.8]]))),
+                }
+            };
+            let h = 1e-4 * data.ranges[0].l_groups[0].resonances[0].gg;
+            let moved = |by: f64| {
+                let mut copy = data.clone();
+                copy.ranges[0].l_groups[0].resonances[0].gg += by;
+                copy
+            };
+            let (up, down) = (moved(h), moved(-h));
+            let bins = grid.time_edges_us().len() - 1;
+            let measured = vec![2000.0; 2 * bins];
+            for source in [
+                None,
+                Some(NeutronSource::AreaFractions(vec![4.0 / 13.0, 9.0 / 13.0])),
+                Some(NeutronSource::Measured(measured)),
+            ] {
+                let furnace = source.map(|source| {
+                    Arc::new(Furnace {
+                        source,
+                        local_photons: true,
+                    })
+                });
+                let slope = model(&data, furnace.as_ref())
+                    .resonance_slope(&params, 0, 0, [&up, &down], h)
+                    .expect("slope");
+                let counts = |data| {
+                    model(data, furnace.as_ref())
+                        .evaluate(&params)
+                        .expect("counts")
+                };
+                let differences: Vec<f64> = counts(&up)
+                    .iter()
+                    .zip(&counts(&down))
+                    .map(|(u, d)| (u - d) / (2.0 * h))
+                    .collect();
+                let column = differences.iter().fold(0.0_f64, |m, s| m.max(s.abs()));
+                for (k, (&analytic, &difference)) in slope.iter().zip(&differences).enumerate() {
+                    assert!(
+                        (analytic - difference).abs() <= 1e-6 * column,
+                        "{k}: {analytic} vs {difference}"
+                    );
+                }
+            }
         }
     }
 
@@ -5142,103 +5209,6 @@ mod tests {
         assert!(!negative.is_empty());
         for k in negative {
             assert_eq!(recorded[k], arriving[k], "{k}");
-        }
-    }
-
-    #[test]
-    fn a_resonance_slope_is_the_slope_of_the_sample_counts() {
-        let grid = grid(None);
-        let (_, u_hi) = grid.range_us();
-        let beams = [
-            BeamSpline::constant(347.0, u_hi, 1.0e4),
-            BeamSpline::constant(347.0, u_hi, 2.0e4),
-        ];
-        let layout = Arc::new(Layout::new(
-            roles(&[beams[0].coefficients().len(); 2], &[Some(1), None]),
-            &[4.0, 9.0],
-            &[[true; 2], [false; 2]],
-        ));
-        let params: Vec<f64> = layout
-            .roles
-            .iter()
-            .enumerate()
-            .map(|(i, role)| match *role {
-                Role::Beam { .. } => 9.0 + 0.3 * (i as f64).sin(),
-                Role::Density { .. } => 3.0e-4,
-                Role::Temperature { .. } => 300.0,
-                Role::ThicknessVariance { .. } => 0.02,
-                Role::Normalization => 0.93,
-                Role::Background { term, .. } => [0.05, 0.5, -0.01, 0.03, 4.0][term],
-                Role::GammaTransmission { region } => [0.8, 1.0][region],
-                Role::CaptureGammas { region } => [0.05, 0.0][region],
-                Role::InScatter { region } => [0.3, 0.0][region],
-                Role::TimingOffset { .. } => 0.02,
-                Role::TimeBackground(term) => [50.0, 300.0, 40.0, -20.0][term],
-                Role::RoomBackground => 2.0e-3,
-                Role::SpreadShare => 0.15,
-                Role::ScatterFraction => 0.25,
-                Role::Filter => 0.0,
-                Role::T0 => T0_US + 0.05,
-                Role::FlightPath => FLIGHT_PATH_M + 0.003,
-                Role::Pulse(n) => [0.37, 0.06, 0.01, 0.24, 0.16, 0.3, 0.0, 0.0, 1.0, 0.5, 0.5][n],
-            })
-            .collect();
-        let data = synthetic_isotope(72, 180, 20.0, 0.01, 0.06);
-        let model = |data: &ResonanceData, furnace: Option<&Arc<Furnace>>| {
-            let isotopes: [Arc<[ResonanceData]>; 2] = [Arc::new([data.clone()]), Arc::new([])];
-            let model = RegionsModel::new(
-                &grid,
-                &beams,
-                &isotopes,
-                (1.2, [3.0e4, 2.5e4]),
-                T0_US,
-                &layout,
-            );
-            match furnace {
-                Some(f) => model.environment(Some(f.clone())),
-                None => model.spread(Some(Arc::new(vec![vec![0.9, 0.1], vec![0.2, 0.8]]))),
-            }
-        };
-        let h = 1e-4 * data.ranges[0].l_groups[0].resonances[0].gg;
-        let moved = |by: f64| {
-            let mut copy = data.clone();
-            copy.ranges[0].l_groups[0].resonances[0].gg += by;
-            copy
-        };
-        let (up, down) = (moved(h), moved(-h));
-        let bins = grid.time_edges_us().len() - 1;
-        let measured = vec![2000.0; 2 * bins];
-        for source in [
-            None,
-            Some(NeutronSource::AreaFractions(vec![4.0 / 13.0, 9.0 / 13.0])),
-            Some(NeutronSource::Measured(measured)),
-        ] {
-            let furnace = source.map(|source| {
-                Arc::new(Furnace {
-                    source,
-                    local_photons: true,
-                })
-            });
-            let slope = model(&data, furnace.as_ref())
-                .resonance_slope(&params, 0, 0, [&up, &down], h)
-                .expect("slope");
-            let counts = |data| {
-                model(data, furnace.as_ref())
-                    .evaluate(&params)
-                    .expect("counts")
-            };
-            let differences: Vec<f64> = counts(&up)
-                .iter()
-                .zip(&counts(&down))
-                .map(|(u, d)| (u - d) / (2.0 * h))
-                .collect();
-            let column = differences.iter().fold(0.0_f64, |m, s| m.max(s.abs()));
-            for (k, (&analytic, &difference)) in slope.iter().zip(&differences).enumerate() {
-                assert!(
-                    (analytic - difference).abs() <= 1e-6 * column,
-                    "{k}: {analytic} vs {difference}"
-                );
-            }
         }
     }
 
@@ -5692,13 +5662,11 @@ mod tests {
     }
 
     #[test]
-    fn a_map_under_a_pulse_calibration_is_the_joint_fit() {
-        map_under_pulse_calibration(false);
-    }
-
-    #[test]
-    fn a_first_hit_map_restarts_under_a_shared_pulse_calibration() {
-        map_under_pulse_calibration(true);
+    fn a_map_under_a_pulse_calibration_is_the_joint_fit_and_a_first_hit_map_restarts_under_it() {
+        for (label, first_hit) in [("poisson", false), ("first hit", true)] {
+            eprintln!("case: {label}");
+            map_under_pulse_calibration(first_hit);
+        }
     }
 
     fn map_under_pulse_calibration(first_hit: bool) {
