@@ -1647,6 +1647,17 @@ class CountsFit:
     def deviance(self) -> float:
         """Sum of half deviances with each run's observation law and weight."""
         ...
+    def half_deviances(self, other: CountsFit) -> list[tuple[float, float]]:
+        """Each region's open-beam and sample half count deviances, without dispersion weights.
+
+        Bins that this fit or `other` leaves out of the sample run are left out.
+
+        Raises
+        ------
+        ValueError
+            If `other` holds another number of regions.
+        """
+        ...
     @property
     def converged(self) -> bool: ...
     @property

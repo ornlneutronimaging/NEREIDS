@@ -55,6 +55,9 @@ FLIGHT_PATH_M = 25.0
 PULSE_START = (0.35, 0.25, 0.15, 0.1225)
 # Energy span of the pulse's storage fraction, in eV.
 PULSE_SPAN_EV = (1.0, 2400.0)
+# Half-deviance rise allowed when a fit with R on a bound drops the storage term:
+# half the 0.90 quantile of chi-squared with 2 degrees of freedom, those of R and beta0.
+STORAGE_HALF_DEVIANCE = math.log(10.0)
 # Relative sd of the areal density: an assumed 10 % thickness tolerance, taken as uniform.
 DENSITY_SD = 0.1 / math.sqrt(3.0)
 # Least natural abundance of an isotope that is fitted.
@@ -738,10 +741,58 @@ def _zero_gap(
     return ended(f"no trial came within tolerance of the temperature in {MAX_TRIALS} trials")
 
 
+def _instrument_fit(
+    measurement: Any,
+    t0_us: float,
+    flight_path_m: float,
+    fit_length: bool,
+    starts: tuple[float, float, float, float],
+    storage: bool,
+) -> tuple[Any, bool]:
+    """The counts fit of the instrument from t0, the flight path and the pulse's `starts`, and whether it fits R and beta0.
+
+    Without the storage term R is 0 and beta0, which then moves no count, stays at its start. A fit ending with R on a
+    bound is refitted without it, kept if converged within `STORAGE_HALF_DEVIANCE` of the first's half count
+    deviance, each run weighted as in the first.
+    """
+    value = nereids.Value
+
+    def fit(t0: float, length: float, pulse: tuple[Any, Any, Any, Any]) -> Any:
+        flight_path = value.fitted(length) if fit_length else value.known(length)
+        calibration = nereids.Calibration(t0_us=value.fitted(t0), flight_path_m=flight_path, pulse=_pulse(pulse))
+        return nereids.fit_counts(measurement, calibration)
+
+    def prompt(t0: float, length: float, alpha0: float, fwhm_squared_us2: float) -> Any:
+        pulse = (value.fitted(alpha0), value.known(PULSE_START[1]), value.known(0.0), value.fitted(fwhm_squared_us2))
+        return fit(t0, length, pulse)
+
+    if not storage:
+        return prompt(t0_us, flight_path_m, starts[0], starts[3]), False
+    full = fit(t0_us, flight_path_m, tuple(value.fitted(start) for start in starts))
+    if float(full.r) not in (0.0, 1.0):
+        return full, True
+    without = prompt(float(full.t0_us), float(full.flight_path_m), float(full.alpha[0]), float(full.fwhm_squared_us2))
+    if without.converged and _half_deviance_rise(without, full) <= STORAGE_HALF_DEVIANCE:
+        return without, False
+    return full, True
+
+
+def _half_deviance_rise(fit: Any, nesting: Any) -> float:
+    """How far `fit`'s half count deviance lies above that of `nesting`, the fit it is nested in."""
+    # Each run is weighted with the nesting fit's dispersion, the larger model's, as in a quasi-likelihood test.
+    rise = 0.0
+    for region, at, beside in zip(nesting.regions, fit.half_deviances(nesting), nesting.half_deviances(fit)):
+        rise += sum(w * (a - b) for w, a, b in zip(region.likelihood_weights, at, beside))
+    return rise
+
+
 def _calibration(
     fit: Any, foil: dict[str, Any], temperature_k: float, density_sd: float, bins: int, warn: bool, **kept: Any
 ) -> FoilCalibration:
-    """The calibration that `fit` gives, its flight path fitted or known; `warn` warns of pulled densities."""
+    """The calibration that `fit` gives, its flight path fitted or known, its storage term fitted or left out.
+
+    `warn` warns of pulled densities.
+    """
     fitted = fit.regions[0]
     densities = tuple(float(n) for n in fitted.densities)
     values = {
@@ -753,7 +804,10 @@ def _calibration(
         "r": float(fit.r),
         "fwhm_squared_us2": float(fit.fwhm_squared_us2),
     }
-    quantities = [name for name in values if name != "flight_path_m" or kept["defaults"]["fitted_flight_path"]]
+    held = set() if kept["defaults"]["storage_term"] else {"beta0", "r"}
+    if not kept["defaults"]["fitted_flight_path"]:
+        held.add("flight_path_m")
+    quantities = [name for name in values if name not in held]
     names = [f"density[{name}]" for name in foil["names"]] + quantities
     sd, on_bound = _read_fit(fit, names)
     scale = _density_scale(foil["names"], float(temperature_k)) or 1.0
@@ -893,10 +947,8 @@ def calibrate_pooled(
             pulse=_pulse(tuple(value.known(start) for start in PULSE_START)),
         ),
     )
-    instrument = nereids.Calibration(
-        t0_us=value.fitted(float(aligned.t0_us)),
-        flight_path_m=value.fitted(float(aligned.flight_path_m)),
-        pulse=_pulse(tuple(value.fitted(start) for start in PULSE_START)),
+    free_fit, storage = _instrument_fit(
+        measurement, float(aligned.t0_us), float(aligned.flight_path_m), True, PULSE_START, True
     )
     defaults = {
         "library": LIBRARY,
@@ -912,6 +964,7 @@ def calibrate_pooled(
         "flight_path_start_m": flight_path_m,
         "flight_path_rule": flight_path_rule,
         "fitted_flight_path": True,
+        "storage_term": storage,
         "pulse_start": PULSE_START,
         "aligned_start": {
             "t0_us": float(aligned.t0_us),
@@ -926,7 +979,7 @@ def calibrate_pooled(
     bins = window.stop - window.start
     fitted_rule = flight_path_rule == "fitted"
     free = _calibration(
-        nereids.fit_counts(measurement, instrument),
+        free_fit,
         foil,
         temperature_k,
         density_sd,
@@ -961,17 +1014,16 @@ def calibrate_pooled(
     found: dict[float, tuple[FoilCalibration, Reading]] = {}
 
     def gap_of(length: float) -> tuple[float, float] | str:
-        trial_instrument = nereids.Calibration(
-            t0_us=value.fitted(free.values["t0_us"]),
-            flight_path_m=value.known(float(length)),
-            pulse=_pulse(tuple(value.fitted(free.values[name]) for name in _INSTRUMENT[2:])),
-        )
+        starts = tuple(free.values[name] for name in _INSTRUMENT[2:])
         # The free fit has fitted every bin of both windows, so a ValueError here is the fit's, not the data's.
         try:
-            held_fit = nereids.fit_counts(measurement, trial_instrument)
+            held_fit, held_storage = _instrument_fit(
+                measurement, free.values["t0_us"], float(length), False, starts, storage
+            )
         except ValueError as error:
             return f"the calibration failed: {error}"
-        trial = _calibration(held_fit, foil, temperature_k, density_sd, bins, False, defaults=held_defaults, **kept)
+        trial_defaults = {**held_defaults, "storage_term": held_storage}
+        trial = _calibration(held_fit, foil, temperature_k, density_sd, bins, False, defaults=trial_defaults, **kept)
         if not trial.usable:
             return "the calibration does not fix the instrument:" + _unusable(trial)
         try:

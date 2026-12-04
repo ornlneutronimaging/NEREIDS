@@ -465,13 +465,35 @@ class TestCalibration:
         fitted["fits"] = [self._fit(1.02, 24.93), self._fit(0.99, 24.98)]
         assert thermometry.calibrate_pooled(short, "Ta", 0.127, 300.0, flight_path_rule="fitted").usable
 
-    def test_a_calibration_with_a_quantity_on_a_bound_is_not_usable(self, fitted, foil):
+    def test_r_on_a_bound_drops_the_storage_term_where_that_fits_as_well_and_is_not_usable_otherwise(self, fitted, foil):
         on_bound = [False] * 8
         on_bound[6] = True
-        fitted["fits"] = [self._fit(1.02, 24.93), self._fit(0.99, 24.98, on_bound)]
+
+        def counted(fit, half_deviances, weights=(1.0, 1.0)):
+            fit.regions[0].likelihood_weights = list(weights)
+            fit.deviance = sum(w * d for w, d in zip(weights, half_deviances))
+            fit.half_deviances = lambda other: [tuple(half_deviances)]
+            return fit
+
+        full = counted(self._fit(0.99, 24.98, on_bound), (190.0, 200.0))
+        full.r = 0.0
+        prompt = counted(self._fit(0.99, 24.98, (False,) * 6), (190.0, 202.0))
+        prompt.covariance = np.diag([1e-12, 1e-8, 1e-4, 1e-6, 4e-4, 9e-4])
+        prompt.r = 0.0
+        fitted["fits"] = [self._fit(1.02, 24.93), full, prompt]
         result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 300.0, flight_path_rule="fitted")
-        assert result.converged and not result.usable
-        assert result.on_bound == ("r",)
+        held = [call[2] for call in fitted["calls"] if call[0] == "Pulse"][-1]
+        assert (held["r"], held["beta0"]) == (("known", 0.0), ("known", thermometry.PULSE_START[1]))
+        assert result.usable and result.on_bound == () and not result.defaults["storage_term"]
+        assert result.values["r"] == 0.0 and "r" not in result.sd and "beta0" not in result.sd
+        assert result.instrument_names == ("t0_us", "flight_path_m", "alpha0", "fwhm_squared_us2")
+        # Over the threshold, also where the prompt fit's own larger dispersion would hide it.
+        for half_deviances, weights in (((190.0, 202.5), (1.0, 1.0)), ((190.0, 220.0), (1.0, 1 / 1.1))):
+            counted(prompt, half_deviances, weights)
+            fitted["fits"] = [self._fit(1.02, 24.93), full, prompt]
+            result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 300.0, flight_path_rule="fitted")
+            assert result.converged and not result.usable
+            assert result.on_bound == ("r",) and result.defaults["storage_term"]
 
 
 class SearchNotClosed(Exception):
