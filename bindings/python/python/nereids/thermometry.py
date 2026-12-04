@@ -752,7 +752,8 @@ def _instrument_fit(
     """The counts fit of the instrument from t0, the flight path and the pulse's `starts`, and whether it fits R and beta0.
 
     Without the storage term R is 0 and beta0, which then moves no count, stays at its start. A fit ending with R on a
-    bound is refitted without it, kept if converged within `STORAGE_HALF_DEVIANCE` of the first's half deviance.
+    bound is refitted without it, kept if converged within `STORAGE_HALF_DEVIANCE` of the first's half count
+    deviance, each run weighted as in the first.
     """
     value = nereids.Value
 
@@ -771,9 +772,18 @@ def _instrument_fit(
     if float(full.r) not in (0.0, 1.0):
         return full, True
     without = prompt(float(full.t0_us), float(full.flight_path_m), float(full.alpha[0]), float(full.fwhm_squared_us2))
-    if without.converged and without.deviance <= full.deviance + STORAGE_HALF_DEVIANCE:
+    if without.converged and _half_deviance_rise(without, full) <= STORAGE_HALF_DEVIANCE:
         return without, False
     return full, True
+
+
+def _half_deviance_rise(fit: Any, nesting: Any) -> float:
+    """How far `fit`'s half count deviance lies above that of `nesting`, the fit it is nested in."""
+    # Each run is weighted with the nesting fit's dispersion, the larger model's, as in a quasi-likelihood test.
+    rise = 0.0
+    for region, at, beside in zip(nesting.regions, fit.half_deviances(nesting), nesting.half_deviances(fit)):
+        rise += sum(w * (a - b) for w, a, b in zip(region.likelihood_weights, at, beside))
+    return rise
 
 
 def _calibration(

@@ -845,15 +845,15 @@ pub fn fit_counts(
         return Ok(with_fitted_beams(first));
     };
     let second = fit_settled(&started_hot, calibration, MOST_PASSES).ok();
-    Ok(chosen(measurement, first, second))
+    Ok(chosen(first, second))
 }
 
 /// `second` when it beats `first`, else `first`, each compared as
 /// [`with_fitted_beams`] reports it.
-fn chosen(measurement: &Measurement, first: CountsFit, second: Option<CountsFit>) -> CountsFit {
+fn chosen(first: CountsFit, second: Option<CountsFit>) -> CountsFit {
     let first = with_fitted_beams(first);
     match second.map(with_fitted_beams) {
-        Some(second) if better(measurement, &second, &first) => second,
+        Some(second) if better(&second, &first) => second,
         _ => first,
     }
 }
@@ -920,39 +920,53 @@ fn started_hot(measurement: &Measurement) -> Option<Measurement> {
     moved.then_some(hot)
 }
 
-/// Whether `fit` beats `other` on `measurement`'s counts, as
-/// [`fit_counts`] chooses.
-fn better(measurement: &Measurement, fit: &CountsFit, other: &CountsFit) -> bool {
+/// Whether `fit` beats `other` on their counts, as [`fit_counts`] chooses.
+fn better(fit: &CountsFit, other: &CountsFit) -> bool {
     if fit.converged != other.converged {
         return fit.converged;
     }
-    counts_deviance(measurement, fit, other) + NEWTON_DECREMENT_TOL
-        < counts_deviance(measurement, other, fit)
+    counts_deviance(fit, other) + NEWTON_DECREMENT_TOL < counts_deviance(other, fit)
 }
 
 /// The half count deviance of every run's counts at `fit`, outside the
 /// sample bins `fit` or `other` leaves out.
-fn counts_deviance(measurement: &Measurement, fit: &CountsFit, other: &CountsFit) -> f64 {
-    let runs = measurement
-        .regions
+fn counts_deviance(fit: &CountsFit, other: &CountsFit) -> f64 {
+    fit.half_deviances(other)
         .iter()
-        .zip(&fit.regions)
-        .zip(&other.regions);
-    runs.map(|((_region, at), beside)| {
-        let kept = |k: &usize| {
-            at.excluded_bins.binary_search(k).is_err()
-                && beside.excluded_bins.binary_search(k).is_err()
-        };
-        let open: f64 = (at.observations[0].iter().zip(&at.arrivals[0]))
-            .map(|(&o, &mu)| o.half_deviance(mu))
-            .sum();
-        let sample: f64 = (at.observations[1].iter().zip(&at.arrivals[1]).enumerate())
-            .filter(|(k, _)| kept(k))
-            .map(|(_, (&o, &mu))| o.half_deviance(mu))
-            .sum();
-        open + sample
-    })
-    .sum()
+        .map(|[open, sample]| open + sample)
+        .sum()
+}
+
+impl CountsFit {
+    /// Each region's half count deviances of its open-beam and sample runs at
+    /// this fit, with each run's count law and no dispersion weight, outside
+    /// the sample bins this fit or `other` leaves out.
+    ///
+    /// # Panics
+    /// If `other` does not hold one region per region of this fit.
+    pub fn half_deviances(&self, other: &CountsFit) -> Vec<[f64; 2]> {
+        assert_eq!(
+            self.regions.len(),
+            other.regions.len(),
+            "fits of different measurements"
+        );
+        (self.regions.iter().zip(&other.regions))
+            .map(|(at, beside)| {
+                let kept = |k: &usize| {
+                    at.excluded_bins.binary_search(k).is_err()
+                        && beside.excluded_bins.binary_search(k).is_err()
+                };
+                let open: f64 = (at.observations[0].iter().zip(&at.arrivals[0]))
+                    .map(|(&o, &mu)| o.half_deviance(mu))
+                    .sum();
+                let sample: f64 = (at.observations[1].iter().zip(&at.arrivals[1]).enumerate())
+                    .filter(|(k, _)| kept(k))
+                    .map(|(_, (&o, &mu))| o.half_deviance(mu))
+                    .sum();
+                [open, sample]
+            })
+            .collect()
+    }
 }
 
 fn fit_settled(
@@ -4871,32 +4885,7 @@ mod tests {
                 counts.iter().map(|n| 1.01 * n).collect(),
                 LadderEnd::Admission,
             );
-            let region = Region {
-                open_counts: counts.clone(),
-                sample_counts: counts.clone(),
-                first_hit: [None, None],
-                open_live: None,
-                sample_live: None,
-                background: [Value::Known(0.0); 5],
-                pixels: 1.0,
-                gamma_transmission: Value::Known(1.0),
-                capture_gammas: Value::Known(0.0),
-                in_scatter: Value::Known(0.0),
-                timing_offset_us: Value::Known(0.0),
-                material: None,
-            };
-            let measurement = Measurement {
-                time_edges_us: vec![300.0, 300.16, 300.32, 300.48],
-                charge_ratio: 1.0,
-                normalization: Value::Known(1.0),
-                time_background: NO_TIME_BACKGROUND,
-                room_background: None,
-                spread: None,
-                environment_scatter: None,
-                filter: None,
-                regions: vec![region],
-            };
-            let kept = chosen(&measurement, first, Some(second));
+            let kept = chosen(first, Some(second));
             assert!(kept.converged, "{:?}", kept.unconverged);
             assert!(kept.covariance.is_some());
             assert_eq!(kept.regions[0].beam_ladder_end, LadderEnd::Admission);

@@ -4940,6 +4940,22 @@ impl PyCountsFit {
         self.inner.deviance
     }
 
+    /// Each region's half count deviances of its open-beam and sample runs at
+    /// this fit, with each run's count law and no dispersion weight, outside
+    /// the sample bins this fit or `other` leaves out.
+    ///
+    /// Raises ValueError when `other` holds another number of regions.
+    fn half_deviances(&self, other: PyRef<'_, PyCountsFit>) -> PyResult<Vec<[f64; 2]>> {
+        if self.inner.regions.len() != other.inner.regions.len() {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "the fits hold {} and {} regions",
+                self.inner.regions.len(),
+                other.inner.regions.len()
+            )));
+        }
+        Ok(self.inner.half_deviances(&other.inner))
+    }
+
     /// Whether the fit converged.
     #[getter]
     fn converged(&self) -> bool {
