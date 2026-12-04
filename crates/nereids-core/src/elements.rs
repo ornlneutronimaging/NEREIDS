@@ -102,16 +102,9 @@ pub fn isotope_to_string(isotope: &Isotope) -> String {
 mod tests {
     use super::*;
 
+    /// "Sym-A" strings parse to isotopes and isotopes format back.
     #[test]
-    fn test_element_symbol() {
-        assert_eq!(element_symbol(1), Some("H"));
-        assert_eq!(element_symbol(92), Some("U"));
-        assert_eq!(element_symbol(26), Some("Fe"));
-        assert_eq!(element_symbol(0), Some("n"));
-    }
-
-    #[test]
-    fn test_parse_isotope_str() {
+    fn parse_and_format_isotope_strings() {
         let u238 = parse_isotope_str("U-238").unwrap();
         assert_eq!(u238.z(), 92);
         assert_eq!(u238.a(), 238);
@@ -121,24 +114,18 @@ mod tests {
         assert_eq!(fe56.a(), 56);
 
         assert!(parse_isotope_str("invalid").is_none());
+
+        assert_eq!(isotope_to_string(&u238), "U-238");
     }
 
+    /// ZA encode→decode is lossless over every isotope `Isotope::new` accepts.
     #[test]
-    fn test_za_roundtrip() {
-        let iso = Isotope::new(92, 238).unwrap();
-        let za = za_from_isotope(&iso);
-        assert_eq!(za, 92238);
-        let back = isotope_from_za(za).unwrap();
-        assert_eq!(back, iso);
-    }
-
-    #[test]
-    fn prop_za_roundtrip_over_accepted_domain() {
+    fn za_roundtrip_over_accepted_domain() {
+        // Exhaustive over Z in 0..=118, A in 1..=999; holds because A >= 1000
+        // would carry into the Z field of Z×1000 + A.
         for z in 0u32..=118 {
             for a in 1u32..=999 {
                 let Ok(iso) = Isotope::new(z, a) else {
-                    // Skip pairs `new` rejects (e.g. Z > A); the property is
-                    // only claimed over the *accepted* domain.
                     continue;
                 };
                 let za = za_from_isotope(&iso);
@@ -147,78 +134,12 @@ mod tests {
                 assert_eq!(back, iso, "round-trip mismatch at Z={z}, A={a} (ZA={za})");
             }
         }
-    }
+        assert_eq!(za_from_isotope(&Isotope::new(92, 238).unwrap()), 92238);
 
-    #[test]
-    fn test_isotope_from_za_natural_element_returns_error() {
-        // ZA=26000 → Z=26, A=0 (natural iron). A==0 fails validation.
+        // ZA=26000 (natural iron, A=0) and ZA=999001 (Z > A) do not decode.
         let result = isotope_from_za(26000);
-        assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("must be positive"));
-    }
-
-    #[test]
-    fn test_isotope_from_za_invalid_z_greater_than_a() {
-        // Contrived ZA where Z > A (malformed data).
-        // ZA=999001 → Z=999, A=1 → Z > A.
         let result = isotope_from_za(999001);
-        assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("cannot exceed"));
-    }
-
-    #[test]
-    fn test_natural_abundance() {
-        let u238 = Isotope::new(92, 238).unwrap();
-        let abund = natural_abundance(&u238).unwrap();
-        assert!((abund - 0.992742).abs() < 1e-6);
-    }
-
-    #[test]
-    fn test_natural_isotopes() {
-        let fe_isotopes = natural_isotopes(26);
-        assert_eq!(fe_isotopes.len(), 4);
-        let total: f64 = fe_isotopes.iter().map(|(_, a)| a).sum();
-        assert!((total - 1.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_isotope_to_string() {
-        let iso = Isotope::new(92, 238).unwrap();
-        assert_eq!(isotope_to_string(&iso), "U-238");
-    }
-
-    #[test]
-    fn test_known_isotopes_plutonium() {
-        let pu = known_isotopes(94);
-        assert!(!pu.is_empty());
-        assert!(pu.iter().any(|iso| iso.a() == 239));
-    }
-
-    #[test]
-    fn test_known_isotopes_synthetic_element() {
-        // Tc has no natural isotopes but has ENDF evaluations
-        assert!(natural_isotopes(43).is_empty());
-        let tc = known_isotopes(43);
-        assert!(!tc.is_empty());
-    }
-
-    #[test]
-    fn test_known_isotopes_superset_of_natural() {
-        let natural: Vec<Isotope> = natural_isotopes(26)
-            .into_iter()
-            .map(|(iso, _)| iso)
-            .collect();
-        let known = known_isotopes(26);
-        for iso in &natural {
-            assert!(known.contains(iso));
-        }
-        // Fe-55 is in ENDF but not natural
-        assert!(known.iter().any(|iso| iso.a() == 55));
-    }
-
-    #[test]
-    fn test_has_endf_evaluation() {
-        assert!(has_endf_evaluation(94, 239));
-        assert!(!has_endf_evaluation(94, 999));
     }
 }

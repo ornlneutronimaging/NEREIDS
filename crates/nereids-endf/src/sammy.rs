@@ -1956,23 +1956,6 @@ EXPLICIT
     }
 
     #[test]
-    fn a_broadening_card_gives_temperature_and_thickness_unless_flagged_minus_two() {
-        let card = "6.00      329.00    0.2179    0.025     0.022     0.022      1 1 1 1 1 1";
-        let given = "6.00      173.20354 .017766765 .025     0.022     0.022      0 3 3 0 0 0";
-        let inp = parse_sammy_inp(&FE56_TR007_INP.replace(card, given)).unwrap();
-        assert_eq!(inp.temperature_k, 173.20354);
-        assert_eq!(inp.thickness_atoms_barn, 0.017766765);
-        assert_eq!(inp.broadening_delta_l, Some(0.025));
-
-        let held = "6.00      173.20354 .017766765 .025     0.022     0.022      0 -2 -2 -2 0 0";
-        let inp = parse_sammy_inp(&FE56_TR007_INP.replace(card, held)).unwrap();
-        assert_eq!(inp.temperature_k, 329.0);
-        assert_eq!(inp.thickness_atoms_barn, 0.2179);
-        assert_eq!(inp.broadening_delta_l, None);
-        assert_eq!(inp.broadening_delta_g, Some(0.022));
-    }
-
-    #[test]
     fn test_parse_inp_tr007() {
         let inp = parse_sammy_inp(FE56_TR007_INP).unwrap();
         assert_eq!(inp.isotope_symbol, "FE56");
@@ -2008,10 +1991,25 @@ EXPLICIT
         // SG2 has J=-0.5 (L=1, s=1/2, J=|L-S|=1/2). Card 10.1 holds L at cols 18-19,
         // field[3] of a whitespace split (field[2] is ishift=0).
         assert_eq!(inp.spin_groups[1].l, 1);
+
+        // A BROADENING card gives temperature and thickness unless flagged -2.
+        let card = "6.00      329.00    0.2179    0.025     0.022     0.022      1 1 1 1 1 1";
+        let given = "6.00      173.20354 .017766765 .025     0.022     0.022      0 3 3 0 0 0";
+        let inp = parse_sammy_inp(&FE56_TR007_INP.replace(card, given)).unwrap();
+        assert_eq!(inp.temperature_k, 173.20354);
+        assert_eq!(inp.thickness_atoms_barn, 0.017766765);
+        assert_eq!(inp.broadening_delta_l, Some(0.025));
+
+        let held = "6.00      173.20354 .017766765 .025     0.022     0.022      0 -2 -2 -2 0 0";
+        let inp = parse_sammy_inp(&FE56_TR007_INP.replace(card, held)).unwrap();
+        assert_eq!(inp.temperature_k, 329.0);
+        assert_eq!(inp.thickness_atoms_barn, 0.2179);
+        assert_eq!(inp.broadening_delta_l, None);
+        assert_eq!(inp.broadening_delta_g, Some(0.022));
     }
 
     #[test]
-    fn test_parse_isotope_symbol() {
+    fn test_parse_isotope_symbol_and_fortran_float() {
         assert_eq!(parse_isotope_symbol("60NI").unwrap(), (28, 60));
         assert_eq!(parse_isotope_symbol("FE56").unwrap(), (26, 56));
         assert_eq!(parse_isotope_symbol("58NI").unwrap(), (28, 58));
@@ -2023,6 +2021,11 @@ EXPLICIT
         // Natural-element prefix.
         assert_eq!(parse_isotope_symbol("NatFE").unwrap(), (26, 0));
         assert_eq!(parse_isotope_symbol("NatFe").unwrap(), (26, 0));
+        // Fortran D exponents.
+        assert!((parse_fortran_float("1.23D-5").unwrap() - 1.23e-5).abs() < 1e-20);
+        assert!((parse_fortran_float("1.23d-5").unwrap() - 1.23e-5).abs() < 1e-20);
+        assert!((parse_fortran_float("5.4D+3").unwrap() - 5.4e3).abs() < 1e-6);
+        assert!((parse_fortran_float("1.0D0").unwrap() - 1.0).abs() < 1e-15);
     }
 
     #[test]
@@ -2154,69 +2157,33 @@ EXPLICIT
             (delta_e - 0.022).abs() < 1e-12,
             "delta_e={delta_e}, expected=0.022"
         );
-    }
 
-    #[test]
-    fn test_sammy_to_nereids_resolution_zero_params() {
-        let inp = SammyInpConfig {
-            title: String::new(),
-            isotope_symbol: "FE56".to_string(),
-            awr: 55.9,
-            energy_min_ev: 1133.0,
-            energy_max_ev: 1170.0,
-            temperature_k: 329.0,
-            flight_path_m: 80.263,
+        let zero = SammyInpConfig {
             delta_l_sammy: 0.0,
-            delta_e_sammy: 0.0,
             delta_g_sammy: 0.0,
-            no_broadening: false,
             broadening_delta_l: None,
             broadening_delta_g: None,
             broadening_delta_e: None,
-            scattering_radius_fm: 6.0,
-            thickness_atoms_barn: 0.2179,
-            target_spin: 0.0,
-            observation_type: SammyObservationType::default(),
-            spin_groups: vec![],
+            ..inp
         };
-
         assert!(
-            sammy_to_nereids_resolution(&inp).is_none(),
+            sammy_to_nereids_resolution(&zero).is_none(),
             "should return None when both Deltal and Deltag are zero"
         );
     }
 
+    /// Observation types other than TRANSMISSION are rejected, naming the type.
     #[test]
-    fn test_parse_fortran_d_exponent() {
-        assert!((parse_fortran_float("1.23D-5").unwrap() - 1.23e-5).abs() < 1e-20);
-        assert!((parse_fortran_float("1.23d-5").unwrap() - 1.23e-5).abs() < 1e-20);
-        assert!((parse_fortran_float("5.4D+3").unwrap() - 5.4e3).abs() < 1e-6);
-        assert!((parse_fortran_float("1.0D0").unwrap() - 1.0).abs() < 1e-15);
-    }
-
-    /// Verify that CAPTURE observation type is rejected with an error.
-    #[test]
-    fn test_capture_observation_type_rejected() {
-        let content = tr007_with_observation_type("CAPTURE CROSS SECTION");
-        let result = parse_sammy_inp(&content);
-        assert!(result.is_err(), "CAPTURE should be rejected");
-        let msg = result.unwrap_err().message;
-        assert!(
-            msg.contains("CAPTURE"),
-            "Error message should mention CAPTURE, got: {msg}"
-        );
-    }
-
-    /// Verify that DIRAC observation type is rejected with an error.
-    #[test]
-    fn test_dirac_observation_type_rejected() {
-        let content = tr007_with_observation_type("DIRAC CROSS SECTION");
-        let result = parse_sammy_inp(&content);
-        assert!(result.is_err(), "DIRAC should be rejected");
-        let msg = result.unwrap_err().message;
-        assert!(
-            msg.contains("DIRAC"),
-            "Error message should mention DIRAC, got: {msg}"
-        );
+    fn non_transmission_observation_types_rejected() {
+        for kind in ["CAPTURE", "DIRAC"] {
+            let content = tr007_with_observation_type(&format!("{kind} CROSS SECTION"));
+            let result = parse_sammy_inp(&content);
+            assert!(result.is_err(), "{kind} should be rejected");
+            let msg = result.unwrap_err().message;
+            assert!(
+                msg.contains(kind),
+                "Error message should mention {kind}, got: {msg}"
+            );
+        }
     }
 }

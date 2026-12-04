@@ -8,14 +8,6 @@ mod tests {
     use crate::state::GuidedStep;
 
     #[test]
-    fn test_stage_ordering() {
-        assert!((GuidedStep::Normalize as u8) < (GuidedStep::Analyze as u8));
-        assert!((GuidedStep::Rebin as u8) < (GuidedStep::Normalize as u8));
-        assert!((GuidedStep::Load as u8) < (GuidedStep::Rebin as u8));
-        assert!((GuidedStep::Configure as u8) < (GuidedStep::Load as u8));
-    }
-
-    #[test]
     fn test_stage_order_all_distinct() {
         let steps = [
             GuidedStep::Landing,

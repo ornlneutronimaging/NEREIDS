@@ -348,80 +348,44 @@ mod tests {
     use log::Log;
     use tempfile::tempdir;
 
+    /// `compute_log_dir` creates `NEREIDS/logs` or reports the path it could not create.
     #[test]
-    fn compute_log_dir_tail_is_nereids_logs() {
-        let tmp = tempdir().expect("tempdir");
-        let dir = compute_log_dir(tmp.path()).expect("create log dir");
-        let tail: Vec<String> = dir
-            .components()
-            .rev()
-            .take(2)
-            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(tail, vec!["logs".to_string(), "NEREIDS".to_string()]);
-    }
-
-    #[test]
-    fn compute_log_dir_creates_the_directory() {
-        let tmp = tempdir().expect("tempdir");
-        let dir = compute_log_dir(tmp.path()).expect("create log dir");
-        assert!(
-            dir.exists(),
-            "compute_log_dir should create the directory: {}",
-            dir.display()
-        );
-        assert!(dir.is_dir(), "expected a directory");
-    }
-
-    #[test]
-    fn compute_log_dir_surfaces_creation_error() {
-        let tmp = tempdir().expect("tempdir");
-        let blocker = tmp.path().join("blocker");
-        std::fs::write(&blocker, b"not a directory").expect("write blocker file");
-        let result = compute_log_dir(&blocker);
-        let Err((path, _err)) = result else {
-            panic!("expected Err, got {result:?}");
-        };
-        // The reported path is still the would-be log dir, useful for
-        // post-init diagnostics.
-        assert!(path.ends_with("NEREIDS/logs"));
-    }
-
-    #[test]
-    fn log_file_path_uses_dated_filename() {
-        // Match the appender's `<prefix>.<UTC-date>.<suffix>` shape.
-        let p = log_file_path();
-        let name = p
-            .file_name()
-            .and_then(|s| s.to_str())
-            .expect("file name str");
-        assert!(
-            name.starts_with("nereids-gui."),
-            "expected dated filename, got {name:?}"
-        );
-        assert!(name.ends_with(".log"), "expected .log suffix, got {name:?}");
-        // Middle segment is YYYY-MM-DD (10 chars).
-        let middle = &name["nereids-gui.".len()..name.len() - ".log".len()];
-        assert_eq!(
-            middle.len(),
-            10,
-            "expected YYYY-MM-DD between prefix and suffix, got {middle:?}"
-        );
-        assert!(
-            middle
-                .chars()
-                .enumerate()
-                .all(|(i, c)| matches!((i, c), (4, '-') | (7, '-') | (_, '0'..='9'))),
-            "expected YYYY-MM-DD digits + dashes, got {middle:?}"
-        );
-    }
-
-    #[test]
-    fn current_utc_date_is_yyyy_mm_dd() {
-        let s = current_utc_date();
-        assert_eq!(s.len(), 10, "got {s:?}");
-        assert_eq!(s.as_bytes()[4], b'-');
-        assert_eq!(s.as_bytes()[7], b'-');
+    fn compute_log_dir_creates_nereids_logs_or_reports_the_path() {
+        {
+            let tmp = tempdir().expect("tempdir");
+            let dir = compute_log_dir(tmp.path()).expect("create log dir");
+            let tail: Vec<String> = dir
+                .components()
+                .rev()
+                .take(2)
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(tail, vec!["logs".to_string(), "NEREIDS".to_string()]);
+        }
+        {
+            let tmp = tempdir().expect("tempdir");
+            let dir = compute_log_dir(tmp.path()).expect("create log dir");
+            assert!(
+                dir.exists(),
+                "compute_log_dir should create the directory: {}",
+                dir.display()
+            );
+            assert!(dir.is_dir(), "expected a directory");
+        }
+        {
+            // A regular file at the would-be parent path: mkdir -p cannot create
+            // children under a non-directory.
+            let tmp = tempdir().expect("tempdir");
+            let blocker = tmp.path().join("blocker");
+            std::fs::write(&blocker, b"not a directory").expect("write blocker file");
+            let result = compute_log_dir(&blocker);
+            let Err((path, _err)) = result else {
+                panic!("expected Err, got {result:?}");
+            };
+            // The reported path is still the would-be log dir, useful for
+            // post-init diagnostics.
+            assert!(path.ends_with("NEREIDS/logs"));
+        }
     }
 
     #[test]

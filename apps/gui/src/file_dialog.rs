@@ -767,50 +767,51 @@ pub fn dispatch_results(state: &mut AppState) {
 mod tests {
     use super::*;
 
+    /// A picked path is consumed once and routed to the state its intent names.
     #[test]
-    fn take_any_is_consume_once() {
-        let mut dialogs = FileDialogs::default();
-        dialogs.inject(DialogIntent::OpenProject, PathBuf::from("/tmp/x"));
-        assert!(dialogs.take_any().is_some());
-        assert!(dialogs.take_any().is_none());
-    }
-
-    #[test]
-    fn dispatch_without_pending_is_noop() {
-        let mut state = AppState::default();
-        dispatch_results(&mut state);
-        assert!(state.sample_path.is_none());
-    }
-
-    #[test]
-    fn dispatch_tiff_sample_sets_path_and_invalidates() {
-        let mut state = AppState {
-            load_error: true,
-            ..Default::default()
-        };
-        state
-            .file_dialogs
-            .inject(DialogIntent::TiffSample, PathBuf::from("/data/sample.tif"));
-        dispatch_results(&mut state);
-        assert_eq!(state.sample_path, Some(PathBuf::from("/data/sample.tif")));
-        assert!(!state.load_error);
-        assert!(state.sample_data.is_none());
-    }
-
-    #[test]
-    fn dispatch_spectrum_clears_derived_data() {
-        let mut state = AppState {
-            load_error: true,
-            ..Default::default()
-        };
-        state
-            .file_dialogs
-            .inject(DialogIntent::SpectrumFile, PathBuf::from("/data/spec.csv"));
-        dispatch_results(&mut state);
-        assert_eq!(state.spectrum_path, Some(PathBuf::from("/data/spec.csv")));
-        assert!(state.spectrum_values.is_none());
-        assert!(state.energies.is_none());
-        assert!(!state.load_error);
+    fn dialog_results_are_consumed_once_and_routed_by_intent() {
+        // A result is consumed once.
+        {
+            let mut dialogs = FileDialogs::default();
+            dialogs.inject(DialogIntent::OpenProject, PathBuf::from("/tmp/x"));
+            assert!(dialogs.take_any().is_some());
+            assert!(dialogs.take_any().is_none());
+        }
+        // No pending result changes nothing.
+        {
+            let mut state = AppState::default();
+            dispatch_results(&mut state);
+            assert!(state.sample_path.is_none());
+        }
+        // A TIFF sample sets the path and drops stale data.
+        {
+            let mut state = AppState {
+                load_error: true,
+                ..Default::default()
+            };
+            state
+                .file_dialogs
+                .inject(DialogIntent::TiffSample, PathBuf::from("/data/sample.tif"));
+            dispatch_results(&mut state);
+            assert_eq!(state.sample_path, Some(PathBuf::from("/data/sample.tif")));
+            assert!(!state.load_error);
+            assert!(state.sample_data.is_none());
+        }
+        // A spectrum file clears derived data.
+        {
+            let mut state = AppState {
+                load_error: true,
+                ..Default::default()
+            };
+            state
+                .file_dialogs
+                .inject(DialogIntent::SpectrumFile, PathBuf::from("/data/spec.csv"));
+            dispatch_results(&mut state);
+            assert_eq!(state.spectrum_path, Some(PathBuf::from("/data/spec.csv")));
+            assert!(state.spectrum_values.is_none());
+            assert!(state.energies.is_none());
+            assert!(!state.load_error);
+        }
     }
 
     #[cfg(target_os = "linux")]

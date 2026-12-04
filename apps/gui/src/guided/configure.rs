@@ -738,56 +738,59 @@ mod tests {
         }
     }
 
+    /// Failed keys come from enabled entries and active group members, deduplicated in order.
     #[test]
-    fn failed_keys_collect_failed_entries_only() {
-        let state = AppState {
-            isotope_entries: vec![
-                entry(73, 181, "Ta-181", true, EndfStatus::Failed),
-                entry(72, 180, "Hf-180", true, EndfStatus::Loaded),
-                entry(74, 184, "W-184", true, EndfStatus::Pending),
-                entry(56, 138, "Ba-138", false, EndfStatus::Failed), // disabled, ignored
-            ],
-            ..Default::default()
-        };
-        let keys = failed_isotope_keys(&state);
-        assert_eq!(keys, vec![(73, 181)]);
-    }
-
-    #[test]
-    fn failed_keys_include_failed_group_members_and_dedup_across_lists() {
-        let state = AppState {
-            isotope_entries: vec![entry(73, 181, "Ta-181", true, EndfStatus::Failed)],
-            isotope_groups: vec![
-                group(
-                    74,
-                    "W natural",
-                    true,
-                    vec![
-                        member(182, "W-182", EndfStatus::Loaded),
-                        member(184, "W-184", EndfStatus::Failed),
-                    ],
-                ),
-                // Disabled group: members ignored even if Failed.
-                group(
-                    72,
-                    "Hf natural",
-                    false,
-                    vec![member(180, "Hf-180", EndfStatus::Failed)],
-                ),
-                // Duplicate of an individual entry — should be deduplicated.
-                group(
-                    73,
-                    "Ta dup",
-                    true,
-                    vec![member(181, "Ta-181", EndfStatus::Failed)],
-                ),
-            ],
-            ..Default::default()
-        };
-        let keys = failed_isotope_keys(&state);
-        // Ta-181 from individual entries first, then W-184 from active group;
-        // Hf-180 ignored (disabled group); Ta-181 dedup'd from second group.
-        assert_eq!(keys, vec![(73, 181), (74, 184)]);
+    fn failed_keys_collect_failed_entries_and_active_group_members_once() {
+        // Entries: failed and enabled only.
+        {
+            let state = AppState {
+                isotope_entries: vec![
+                    entry(73, 181, "Ta-181", true, EndfStatus::Failed),
+                    entry(72, 180, "Hf-180", true, EndfStatus::Loaded),
+                    entry(74, 184, "W-184", true, EndfStatus::Pending),
+                    entry(56, 138, "Ba-138", false, EndfStatus::Failed), // disabled, ignored
+                ],
+                ..Default::default()
+            };
+            let keys = failed_isotope_keys(&state);
+            assert_eq!(keys, vec![(73, 181)]);
+        }
+        // Group members, deduplicated against entries.
+        {
+            let state = AppState {
+                isotope_entries: vec![entry(73, 181, "Ta-181", true, EndfStatus::Failed)],
+                isotope_groups: vec![
+                    group(
+                        74,
+                        "W natural",
+                        true,
+                        vec![
+                            member(182, "W-182", EndfStatus::Loaded),
+                            member(184, "W-184", EndfStatus::Failed),
+                        ],
+                    ),
+                    // Disabled group: members ignored even if Failed.
+                    group(
+                        72,
+                        "Hf natural",
+                        false,
+                        vec![member(180, "Hf-180", EndfStatus::Failed)],
+                    ),
+                    // Duplicate of an individual entry — should be deduplicated.
+                    group(
+                        73,
+                        "Ta dup",
+                        true,
+                        vec![member(181, "Ta-181", EndfStatus::Failed)],
+                    ),
+                ],
+                ..Default::default()
+            };
+            let keys = failed_isotope_keys(&state);
+            // Ta-181 from individual entries first, then W-184 from active group;
+            // Hf-180 ignored (disabled group); Ta-181 dedup'd from second group.
+            assert_eq!(keys, vec![(73, 181), (74, 184)]);
+        }
     }
 
     #[test]
@@ -812,50 +815,53 @@ mod tests {
         assert!(!isotope_in_selection(&state, 74, 200), "missing A in group");
     }
 
+    /// Marking pending resets only the matching entry or group member.
     #[test]
-    fn mark_pending_resets_status_and_data_for_entries() {
-        let mut state = AppState {
-            isotope_entries: vec![entry(73, 181, "Ta-181", true, EndfStatus::Failed)],
-            ..Default::default()
-        };
+    fn mark_pending_resets_the_matching_entry_or_group_member() {
+        // Entries.
+        {
+            let mut state = AppState {
+                isotope_entries: vec![entry(73, 181, "Ta-181", true, EndfStatus::Failed)],
+                ..Default::default()
+            };
 
-        mark_isotope_pending(&mut state, 73, 181);
-        assert_eq!(state.isotope_entries[0].endf_status, EndfStatus::Pending);
-        assert!(state.isotope_entries[0].resonance_data.is_none());
+            mark_isotope_pending(&mut state, 73, 181);
+            assert_eq!(state.isotope_entries[0].endf_status, EndfStatus::Pending);
+            assert!(state.isotope_entries[0].resonance_data.is_none());
 
-        // Mismatched (z, a) leaves entry alone.
-        let mut state2 = AppState {
-            isotope_entries: vec![entry(73, 181, "Ta-181", true, EndfStatus::Failed)],
-            ..Default::default()
-        };
-        mark_isotope_pending(&mut state2, 73, 180);
-        assert_eq!(state2.isotope_entries[0].endf_status, EndfStatus::Failed);
-    }
-
-    #[test]
-    fn mark_pending_resets_group_member_status_too() {
-        let mut state = AppState {
-            isotope_groups: vec![group(
-                74,
-                "W natural",
-                true,
-                vec![
-                    member(182, "W-182", EndfStatus::Loaded),
-                    member(184, "W-184", EndfStatus::Failed),
-                ],
-            )],
-            ..Default::default()
-        };
-        mark_isotope_pending(&mut state, 74, 184);
-        assert_eq!(
-            state.isotope_groups[0].members[0].endf_status,
-            EndfStatus::Loaded,
-            "W-182 untouched"
-        );
-        assert_eq!(
-            state.isotope_groups[0].members[1].endf_status,
-            EndfStatus::Pending,
-            "W-184 reset"
-        );
+            // Mismatched (z, a) leaves entry alone.
+            let mut state2 = AppState {
+                isotope_entries: vec![entry(73, 181, "Ta-181", true, EndfStatus::Failed)],
+                ..Default::default()
+            };
+            mark_isotope_pending(&mut state2, 73, 180);
+            assert_eq!(state2.isotope_entries[0].endf_status, EndfStatus::Failed);
+        }
+        // Group members.
+        {
+            let mut state = AppState {
+                isotope_groups: vec![group(
+                    74,
+                    "W natural",
+                    true,
+                    vec![
+                        member(182, "W-182", EndfStatus::Loaded),
+                        member(184, "W-184", EndfStatus::Failed),
+                    ],
+                )],
+                ..Default::default()
+            };
+            mark_isotope_pending(&mut state, 74, 184);
+            assert_eq!(
+                state.isotope_groups[0].members[0].endf_status,
+                EndfStatus::Loaded,
+                "W-182 untouched"
+            );
+            assert_eq!(
+                state.isotope_groups[0].members[1].endf_status,
+                EndfStatus::Pending,
+                "W-184 reset"
+            );
+        }
     }
 }

@@ -164,19 +164,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parameter_set_free_values() {
-        let params = ParameterSet::new(vec![
-            FitParameter::non_negative("a", 1.0),
-            FitParameter::fixed("b", 2.0),
-            FitParameter::non_negative("c", 3.0),
-        ]);
-
-        assert_eq!(params.n_free(), 2);
-        assert_eq!(params.free_values(), vec![1.0, 3.0]);
-        assert_eq!(params.all_values(), vec![1.0, 2.0, 3.0]);
-    }
-
-    #[test]
     #[should_panic(expected = "set_free_values: values length")]
     fn test_set_free_values_length_mismatch() {
         let mut params = ParameterSet::new(vec![
@@ -188,12 +175,16 @@ mod tests {
     }
 
     #[test]
-    fn test_set_free_values_with_clamping() {
+    fn free_values_skip_fixed_parameters_and_clamp_to_bounds() {
         let mut params = ParameterSet::new(vec![
             FitParameter::non_negative("a", 1.0),
             FitParameter::fixed("b", 2.0),
             FitParameter::non_negative("c", 3.0),
         ]);
+
+        assert_eq!(params.n_free(), 2);
+        assert_eq!(params.free_values(), vec![1.0, 3.0]);
+        assert_eq!(params.all_values(), vec![1.0, 2.0, 3.0]);
 
         // Set a to -0.5 (should clamp to 0.0) and c to 5.0
         params.set_free_values(&[-0.5, 5.0]);
