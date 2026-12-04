@@ -1,9 +1,11 @@
 """Numerical-reference generation must measure precision, not assume it."""
 from pathlib import Path
+import copy
 import importlib
 
 import numpy as np
 import pytest
+from _fixtures import _refused
 
 
 @pytest.fixture
@@ -87,11 +89,10 @@ def test_derivative_refinement_rejects_an_unresolved_smooth_response(reference, 
         reference.jacobian([grid, grid], np.array([0.0, 1.0]))
 
 
-@pytest.mark.parametrize('left,right', [([], []), ([float('nan')], [0.0]), ([0.0], [float('inf')]), ([1.0], [])])
-def test_invalid_refinement_cannot_supply_a_precision_estimate(reference, left, right):
+def test_invalid_refinement_cannot_supply_a_precision_estimate(reference):
     import generate_phase1 as g
-    with pytest.raises((ValueError, SystemExit)):
-        g.largest(left, right)
+    for left, right in [([], []), ([float('nan')], [0.0]), ([0.0], [float('inf')]), ([1.0], [])]:
+        _refused(f'{left} {right}', lambda: g.largest(left, right), (ValueError, SystemExit))
 
 
 def valid_precision(reference):
@@ -105,12 +106,11 @@ def valid_precision(reference):
     }
 
 
-@pytest.mark.parametrize('value', [None, -1.0, float('nan'), float('inf')])
-def test_unmeasured_or_invalid_precision_is_not_publishable(reference, value):
-    document = valid_precision(reference)
-    document['counts']['300']['grid'] = value
-    with pytest.raises(ValueError):
-        reference.validate_precision(document)
+def test_unmeasured_or_invalid_precision_is_not_publishable(reference):
+    for value in [None, -1.0, float('nan'), float('inf')]:
+        document = valid_precision(reference)
+        document['counts']['300']['grid'] = value
+        _refused(f'grid {value}', lambda: reference.validate_precision(document))
 
 
 def test_precision_columns_must_match_the_reference(reference):
@@ -195,9 +195,8 @@ def test_derivative_steps_resolve_a_weak_signal_above_evaluation_roundoff(refere
     slope = 0.0123456789
 
     def counts(e, w, t, edges, p):
-        # A linear oracle with a known evaluation precision, as for a small
-        # derivative of a large count prediction. Halving below the precision
-        # floor can give a false zero derivative.
+        # Linear oracle with a known evaluation precision: halving below the
+        # precision floor can give a false zero derivative.
         return np.array([np.round(1000.0 + slope*p.sum(), 10)])
 
     monkeypatch.setattr(reference, 'counts', counts)
@@ -285,11 +284,19 @@ def test_binary_reader_preserves_values_below_lst_precision(reference, binary_ca
     assert set(record['files_sha256']) >= {'SAMMY.H5', 'SAMMY.LST', 'case.inp', 'sammy.md5'}
 
 
-@pytest.mark.parametrize('kind', ['energy', 'data', 'temperature', 'radius', 'thickness',
-                                   'nan', 'bound', 'lst', 'dtype', 'shape', 'size',
-                                   'reaction', 'column', 'points', 'length', 'changed'])
-def test_binary_reader_rejects_incompatible_or_changed_case(reference, binary_case, kind):
+def test_binary_reader_rejects_incompatible_or_changed_case(reference, binary_case):
     _, _, state = binary_case
+    pristine = copy.deepcopy(state)
+    # 'changed' rewrites SAMMY.H5, so it runs last.
+    for kind in ['energy', 'data', 'temperature', 'radius', 'thickness',
+                 'nan', 'bound', 'lst', 'dtype', 'shape', 'size',
+                 'reaction', 'column', 'points', 'length', 'changed']:
+        state.clear()
+        state.update(copy.deepcopy(pristine))
+        _reject_binary_case(reference, binary_case, state, kind)
+
+
+def _reject_binary_case(reference, binary_case, state, kind):
     if kind == 'energy':
         state['experimental_data'][0] = 1.001
     elif kind == 'data':
@@ -312,8 +319,7 @@ def test_binary_reader_rejects_incompatible_or_changed_case(reference, binary_ca
                        'column': ('data_column', 2), 'points': ('num_points_per_energy', 2),
                        'length': ('num_data_points', 3)}[kind]
         state['attribute'][name] = value
-    with pytest.raises(ValueError):
-        read_binary_case(reference, binary_case)
+    _refused(kind, lambda: read_binary_case(reference, binary_case))
 
 
 def test_binary_reader_requires_hdf5_and_unchanged_tool(reference, binary_case):
@@ -326,13 +332,13 @@ def test_binary_reader_requires_hdf5_and_unchanged_tool(reference, binary_case):
         read_binary_case(reference, binary_case)
 
 
-@pytest.mark.parametrize('energy,lst,temperature', [([], [], 300.), ([1., 4.], [.5, .5], 300.),
-    ([4., 1.], [.5], 300.), ([[4., 1.]], [[.5, .5]], 300.), ([4., float('nan')], [.5, .5], 300.),
-    ([4., 0.], [.5, .5], 300.), ([4., 1.], [.5, float('inf')], 300.), ([4., 1.], [.5, .5], float('nan'))])
-def test_binary_reader_validates_public_inputs(reference, binary_case, energy, lst, temperature):
+def test_binary_reader_validates_public_inputs(reference, binary_case):
     case, reader, _ = binary_case
-    with pytest.raises(ValueError, match='inputs'):
-        reference.read_binary_transmission(case, energy, lst, temperature, reader)
+    for energy, lst, temperature in [([], [], 300.), ([1., 4.], [.5, .5], 300.),
+            ([4., 1.], [.5], 300.), ([[4., 1.]], [[.5, .5]], 300.), ([4., float('nan')], [.5, .5], 300.),
+            ([4., 0.], [.5, .5], 300.), ([4., 1.], [.5, float('inf')], 300.), ([4., 1.], [.5, .5], float('nan'))]:
+        _refused(f'{energy} {lst} {temperature}',
+                 lambda: reference.read_binary_transmission(case, energy, lst, temperature, reader), match='inputs')
 
 
 def test_missing_binary_reader_stops_before_sammy(reference, monkeypatch, tmp_path):
@@ -388,13 +394,12 @@ def test_actual_node_weights_integrate_unequal_lagrange_panels(reference, transf
     np.testing.assert_allclose(actual, expected, rtol=32*np.finfo(float).eps, atol=0.)
 
 
-@pytest.mark.parametrize('energies', [[], [1.], [2., 1.], [[3., 2., 1.]],
-                                    [3., 2., 2.], [3., float('nan'), 1.],
-                                    [3., float('inf'), 1.], [3., 0., -1.],
-                                    [1., 2., 3.], [1000., 999.9999, .4]])
-def test_actual_node_weights_reject_invalid_grids(reference, energies):
-    with pytest.raises(ValueError):
-        reference._actual_node_weights(energies)
+def test_actual_node_weights_reject_invalid_grids(reference):
+    for energies in [[], [1.], [2., 1.], [[3., 2., 1.]],
+                     [3., 2., 2.], [3., float('nan'), 1.],
+                     [3., float('inf'), 1.], [3., 0., -1.],
+                     [1., 2., 3.], [1000., 999.9999, .4]]:
+        _refused(f'{energies}', lambda: reference._actual_node_weights(energies))
 
 
 def test_transmission_api_preserves_binary_digits(reference, monkeypatch, tmp_path):

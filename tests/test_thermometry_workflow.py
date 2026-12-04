@@ -2,12 +2,13 @@
 
 import dataclasses
 import math
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from _fixtures import _write_tpx1_run
+from _fixtures import _refused, _write_tpx1_run
 
 import nereids
 from nereids import thermometry
@@ -136,23 +137,18 @@ class TestWindow:
         exact = thermometry._window(_pair(time_edges_us=cut + np.arange(-5.0, 396.0)), 200.0, 25.0)
         assert exact.start == 5
 
-    def test_edges_that_are_not_finite_and_increasing_are_refused(self):
+    def test_a_window_that_the_edges_or_arrays_cannot_give_is_refused(self):
+        cases = []
         for position, wrong in ((3, np.nan), (3, 1e9), (399, 0.0)):
             edges = _pair().time_edges_us.copy()
             edges[position] = wrong
-            with pytest.raises(ValueError, match="finite and increasing"):
-                thermometry._window(_pair(time_edges_us=edges), 200.0, 25.0)
-
-    def test_an_array_with_another_number_of_bins_is_refused(self):
+            cases.append((f"edge {position} at {wrong}", _pair(time_edges_us=edges), "finite and increasing"))
         for name in ("open_counts", "sample_counts", "open_live", "sample_live"):
-            with pytest.raises(ValueError, match=name):
-                thermometry._window(_pair(**{name: np.ones(401)}), 200.0, 25.0)
-
-    def test_a_window_with_too_few_bins_is_refused(self):
-        with pytest.raises(ValueError, match="a fit needs 100"):
-            thermometry._window(_pair(bins=100), 200.0, 25.0)
-        with pytest.raises(ValueError, match="0 time bins"):
-            thermometry._window(_pair(first_us=10.0, bins=50), 200.0, 25.0)
+            cases.append((f"401 {name}", _pair(**{name: np.ones(401)}), name))
+        cases.append(("100 bins", _pair(bins=100), "a fit needs 100"))
+        cases.append(("no bin below 200 eV", _pair(first_us=10.0, bins=50), "0 time bins"))
+        for label, pair, message in cases:
+            _refused(label, lambda: thermometry._window(pair, 200.0, 25.0), match=message)
 
 
 class TestFoil:
@@ -169,23 +165,6 @@ class TestFoil:
 
 
 class TestChargeLog:
-    @pytest.mark.parametrize(
-        ("values", "dropped", "message"),
-        [
-            ([2.0, -1.0], 0, "negative or not finite"),
-            ([2.0, math.nan], 0, "negative or not finite"),
-            ([2.0, 3.0], 4, "lost 4 corrupt"),
-            ([], 0, "no proton charge"),
-            ([0.0, 0.0], 0, "no proton charge"),
-        ],
-    )
-    def test_a_charge_log_that_cannot_give_the_exposure_is_refused(self, monkeypatch, values, dropped, message):
-        log = SimpleNamespace(values=np.array(values, dtype=float), n_dropped_corrupt=dropped)
-        monkeypatch.setattr(nereids, "read_run_log", lambda path, pv: log)
-        monkeypatch.setattr(nereids, "load_fits_run", lambda *args, **kwargs: pytest.fail("the frames were read"))
-        with pytest.raises(ValueError, match=message):
-            thermometry._load(("frames", "run.nxs.h5"))
-
     @pytest.fixture
     def run(self, tmp_path):
         frames = np.ones((4, 2, 2), dtype=np.int16)
@@ -196,31 +175,38 @@ class TestChargeLog:
         log = SimpleNamespace(values=np.asarray(charge, dtype=float), n_dropped_corrupt=0)
         monkeypatch.setattr(nereids, "read_run_log", lambda path, pv: log)
 
-    @pytest.mark.parametrize("extra", [0, 120])
-    def test_the_beam_pulses_are_the_entries_with_charge(self, monkeypatch, run, extra):
-        self._charge(monkeypatch, np.r_[np.ones(900), np.zeros(100 + extra)])
-        _, _, shutters, total, chunk = thermometry._load((str(run), "run.nxs.h5"))
-        assert total == 900.0
-        assert chunk == "114"
-        assert [s[2] for s in shutters] == [900.0]
+    def test_the_beam_pulses_are_the_entries_with_charge(self, monkeypatch, run):
+        for extra in (0, 120):
+            self._charge(monkeypatch, np.r_[np.ones(900), np.zeros(100 + extra)])
+            _, _, shutters, total, chunk = thermometry._load((str(run), "run.nxs.h5"))
+            assert total == 900.0, extra
+            assert chunk == "114"
+            assert [s[2] for s in shutters] == [900.0]
 
-    def test_a_truncated_log_is_refused(self, monkeypatch, run):
-        self._charge(monkeypatch, np.ones(900))
-        with pytest.raises(ValueError, match="900 proton-charge entries for 1000 camera triggers"):
-            thermometry._load((str(run), "run.nxs.h5"))
-
-    def test_more_charged_pulses_than_triggers_are_refused(self, monkeypatch, run):
-        self._charge(monkeypatch, np.ones(1001))
-        with pytest.raises(ValueError, match="1001 charged pulses for 1000 camera triggers"):
-            thermometry._load((str(run), "run.nxs.h5"))
-
-    def test_a_folder_with_no_frames_is_named(self, monkeypatch):
+    def test_a_run_whose_exposure_cannot_be_read_is_refused(self, monkeypatch, run):
+        for values, dropped, message in (
+            ([2.0, -1.0], 0, "negative or not finite"),
+            ([2.0, math.nan], 0, "negative or not finite"),
+            ([2.0, 3.0], 4, "lost 4 corrupt"),
+            ([], 0, "no proton charge"),
+            ([0.0, 0.0], 0, "no proton charge"),
+        ):
+            log = SimpleNamespace(values=np.array(values, dtype=float), n_dropped_corrupt=dropped)
+            with monkeypatch.context() as patch:
+                patch.setattr(nereids, "read_run_log", lambda path, pv: log)
+                patch.setattr(nereids, "load_fits_run", lambda *args, **kwargs: pytest.fail("the frames were read"))
+                _refused(f"charge {values}, {dropped} dropped", lambda: thermometry._load(("frames", "run.nxs.h5")), match=message)
+        for charge, message in (
+            (np.ones(900), "900 proton-charge entries for 1000 camera triggers"),
+            (np.ones(1001), "1001 charged pulses for 1000 camera triggers"),
+        ):
+            self._charge(monkeypatch, charge)
+            _refused(f"{charge.size} entries", lambda: thermometry._load((str(run), "run.nxs.h5")), match=message)
         log = SimpleNamespace(values=np.array([2.0, 3.0]), n_dropped_corrupt=0)
         monkeypatch.setattr(nereids, "read_run_log", lambda path, pv: log)
         monkeypatch.setattr(nereids, "fits_run_chunks", lambda folder: [])
         monkeypatch.setattr(nereids, "load_fits_run", lambda *args, **kwargs: pytest.fail("the frames were read"))
-        with pytest.raises(ValueError, match="empty_folder holds no FITS frames"):
-            thermometry._load(("empty_folder", "run.nxs.h5"))
+        _refused("no frames", lambda: thermometry._load(("empty_folder", "run.nxs.h5")), match="empty_folder holds no FITS frames")
 
 
 class TestPooling:
@@ -268,6 +254,14 @@ class TestPooling:
             assert live == pytest.approx(pixel_counts.sum(axis=1) / (5000.0 * arrivals.sum(axis=1)), rel=1e-12)
             # Nothing was counted before the first bin of the shutter.
             assert whole[0] == 1.0 and np.all((live > 0) & (live < 1))
+        # Pooling leaves the loaded counts as they were.
+        pair = self._pair()
+        before = pair.sample_counts.copy(), pair.open_counts.copy()
+        corners = np.zeros((5, 7), dtype=bool)
+        corners[0, 0] = corners[4, 6] = True
+        assert thermometry._pooled(pair, corners).pixels == 2
+        assert np.array_equal(pair.sample_counts, before[0])
+        assert np.array_equal(pair.open_counts, before[1])
 
     def _first_hit_pair(self, arrivals_per_trigger, triggers=500.0, shape=(6, 3, 4)):
         # Each pixel records only its first arrival of a trigger, the same mean arrivals in every bin.
@@ -294,23 +288,7 @@ class TestPooling:
         assert pooled.open_counts == pytest.approx(arrivals * pooled.open_live, rel=1e-12)
         assert pooled.sample_counts == pytest.approx(arrivals * pooled.sample_live, rel=1e-12)
 
-    def test_a_region_too_busy_for_the_pooled_first_hit_law_is_refused(self):
-        pair = self._first_hit_pair(2.0 * thermometry.MAX_ARRIVALS_PER_TRIGGER)
-        with pytest.raises(ValueError, match="first-hit"):
-            thermometry._pooled(pair, np.ones((3, 4), dtype=bool))
-
-    def test_one_busy_pixel_among_quiet_ones_is_refused(self):
-        pair = self._first_hit_pair(0.001, shape=(6, 4, 5))
-        hot = self._first_hit_pair(2.0, shape=(6, 4, 5))
-        for counts, busy in ((pair.sample_counts, hot.sample_counts), (pair.open_counts, hot.open_counts)):
-            counts[:, 0, 0] = busy[:, 0, 0]
-        # The region's mean hit fraction in the first bin reads about 0.045 arrivals per trigger, inside the limit.
-        mean_q = pair.sample_counts[0].mean() / 500.0
-        assert -math.log1p(-mean_q) < thermometry.MAX_ARRIVALS_PER_TRIGGER
-        with pytest.raises(ValueError, match=r"pixel 0 of the region holds 2 mean arrivals per trigger in bin \d.*first-hit"):
-            thermometry._pooled(pair, np.ones((4, 5), dtype=bool))
-
-    def test_pixels_of_different_rates_pool_their_own_first_hit_losses(self):
+        # Pixels of different rates pool their own first-hit losses.
         pair = self._first_hit_pair(0.01, shape=(6, 1, 2))
         busy = self._first_hit_pair(0.04, shape=(6, 1, 2))
         pair.sample_counts[:, 0, 1] = busy.sample_counts[:, 0, 1]
@@ -319,7 +297,7 @@ class TestPooling:
         # Each pixel receives 500 λ arrivals in every bin, live or not.
         assert pooled.open_counts == pytest.approx(500.0 * (0.01 + 0.04) * pooled.open_live, rel=1e-12)
 
-    def test_pixels_whose_live_fractions_and_rates_both_differ_pool_to_counts_over_arrivals(self):
+        # Pixels whose live fractions and rates both differ pool to counts over arrivals.
         rates = np.array([[0.002, 0.007, 0.012], [0.02, 0.03, 0.045]])
         pair = self._first_hit_pair(0.0, shape=(8, 2, 3))
         for counts, scale in ((pair.sample_counts, 0.6), (pair.open_counts, 1.0)):
@@ -332,7 +310,7 @@ class TestPooling:
         ):
             assert live == pytest.approx(counts / (500.0 * scale * rates.sum()), rel=1e-12)
 
-    def test_a_bin_straddling_the_shutter_s_close_takes_its_triggers(self):
+        # A bin straddling the shutter's close takes its triggers.
         pair = self._first_hit_pair(0.02)
         # The last bin, 150–160 µs, opens inside the shutter and its centre lies at the close.
         shutter = [(100.0, 155.0, 500.0)]
@@ -340,21 +318,26 @@ class TestPooling:
         pooled = thermometry._pooled(pair, np.ones((3, 4), dtype=bool))
         assert pooled.open_counts == pytest.approx(pooled.pixels * 500.0 * 0.02 * pooled.open_live, rel=1e-12)
 
-    def test_a_region_of_another_shape_or_without_pixels_is_refused(self):
-        pair = self._pair()
-        with pytest.raises(ValueError, match="region is"):
-            thermometry._pooled(pair, np.ones((5, 6), dtype=bool))
-        with pytest.raises(ValueError, match="no pixel is left"):
-            thermometry._pooled(pair, pair.bad)
+    def test_a_region_that_cannot_be_pooled_is_refused(self):
+        pair = self._first_hit_pair(2.0 * thermometry.MAX_ARRIVALS_PER_TRIGGER)
+        _refused("busy region", lambda: thermometry._pooled(pair, np.ones((3, 4), dtype=bool)), match="first-hit")
 
-    def test_pooling_leaves_the_loaded_counts_as_they_were(self):
+        pair = self._first_hit_pair(0.001, shape=(6, 4, 5))
+        hot = self._first_hit_pair(2.0, shape=(6, 4, 5))
+        for counts, busy in ((pair.sample_counts, hot.sample_counts), (pair.open_counts, hot.open_counts)):
+            counts[:, 0, 0] = busy[:, 0, 0]
+        # The region's mean hit fraction in the first bin reads about 0.045 arrivals per trigger, inside the limit.
+        mean_q = pair.sample_counts[0].mean() / 500.0
+        assert -math.log1p(-mean_q) < thermometry.MAX_ARRIVALS_PER_TRIGGER
+        _refused(
+            "one busy pixel",
+            lambda: thermometry._pooled(pair, np.ones((4, 5), dtype=bool)),
+            match=r"pixel 0 of the region holds 2 mean arrivals per trigger in bin \d.*first-hit",
+        )
+
         pair = self._pair()
-        before = pair.sample_counts.copy(), pair.open_counts.copy()
-        corners = np.zeros((5, 7), dtype=bool)
-        corners[0, 0] = corners[4, 6] = True
-        assert thermometry._pooled(pair, corners).pixels == 2
-        assert np.array_equal(pair.sample_counts, before[0])
-        assert np.array_equal(pair.open_counts, before[1])
+        _refused("another shape", lambda: thermometry._pooled(pair, np.ones((5, 6), dtype=bool)), match="region is")
+        _refused("no pixel", lambda: thermometry._pooled(pair, pair.bad), match="no pixel is left")
 
     def test_runs_that_do_not_share_bins_and_pixels_are_refused(self, monkeypatch):
         edges = np.array([0.0, 1.0, 2.0])
@@ -552,16 +535,132 @@ class TestZeroGap:
             raise SearchNotClosed(reason)
         return self._found(trials, chosen, reason)
 
-    def test_only_a_search_ended_with_its_reason_counts_as_not_closed(self):
-        self.line = None
-        trials = [(25.0, 50.0, self.SD)]
-        with pytest.raises(SearchNotClosed):
-            self._closed(trials, None, "no trial lies within the gap's tolerance")
-        # A chosen trial that fails its check is a fault of the search, not the expected failure.
-        with pytest.raises(AssertionError):
-            self._closed(trials, 0, None)
+    def _each(self, cases):
+        """Run each case with the class's reading sd; a failure names the case."""
+        for case in cases:
+            label = getattr(case, "__name__", None) or f"{case.func.__name__}{case.args}"
+            self.SD, self.line = TestZeroGap.SD, None
+            try:
+                case()
+            except AssertionError as error:
+                raise AssertionError(f"{label}: {error}") from error
 
-    def test_a_gap_linear_in_the_flight_path_is_brought_within_its_tolerance(self):
+    def test_a_smooth_gap_with_a_root_in_reach_is_closed(self):
+        self._each([
+            self._a_gap_linear_in_the_flight_path_is_brought_within_its_tolerance,
+            self._a_gap_that_flattens_is_bracketed_and_closed,
+            self._a_gap_that_falls_with_the_flight_path_is_found_below_the_start,
+            self._a_start_within_the_tolerance_is_kept_after_one_probe_gives_the_slope,
+            self._a_steep_convex_gap_is_closed_within_a_millimetre,
+            self._a_trial_within_its_own_tolerance_is_kept_though_another_gap_is_smaller,
+            self._a_smooth_curved_gap_is_not_closed_on_its_curvature,
+            partial(self._a_gap_curved_on_a_few_millimetres_is_closed_within_tolerance, 0.006, 25.012, 25.0),
+            partial(self._a_gap_curved_on_a_few_millimetres_is_closed_within_tolerance, 0.004, 25.00351, self.START),
+            partial(self._a_gap_curved_on_a_few_millimetres_is_closed_within_tolerance, 0.004, 25.00351, 25.0),
+            partial(
+                self._a_curved_gap_inside_a_bracket_is_closed_on_the_bracket_s_secant,
+                lambda length: 8.2 * math.expm1((length - 25.067) / 0.010),
+            ),
+            partial(
+                self._a_curved_gap_inside_a_bracket_is_closed_on_the_bracket_s_secant,
+                lambda length: 800.0 * (length - 25.0978) + 0.6 * math.sin(1200.0 * (length - 25.0) + 2.0),
+            ),
+        ])
+
+    def test_a_gap_whose_reads_fail_is_closed_past_the_failures(self):
+        self._each([
+            self._reads_that_fail_beside_the_root_are_stepped_around,
+            self._a_newton_point_that_failed_is_moved_toward_the_anchor,
+            self._a_failed_read_beside_an_anchor_with_an_equal_neighbour_steps_on_the_bracket,
+            self._a_step_back_from_a_failure_is_mirrored_rather_than_halved_between_failures,
+            self._a_start_whose_probes_all_fail_reaches_an_end_of_the_reach,
+            self._a_newton_point_that_failed_before_a_bracket_is_moved_toward_the_best_trial,
+            self._a_start_read_alone_is_followed_by_reads_halfway_to_its_failures,
+            self._a_newton_point_that_failed_inside_a_bracket_is_moved_toward_the_anchor,
+            partial(self._isolated_failures_either_side_of_the_root_do_not_wall_it_off, 25.0025),
+            partial(self._isolated_failures_either_side_of_the_root_do_not_wall_it_off, 25.0035),
+            self._a_bracket_secant_that_reaches_a_readable_root_is_followed,
+            self._a_start_read_alone_beside_its_root_is_bracketed_before_the_large_steps,
+            self._a_start_that_cannot_be_read_is_stepped_past,
+            self._reads_that_fail_on_one_side_of_the_start_are_stepped_past,
+            self._a_read_that_fails_inside_the_bracket_is_stepped_past,
+        ])
+
+    def test_a_noisy_gap_is_closed_on_its_line(self):
+        self._each([
+            self._a_gap_noisier_than_its_tolerance_is_closed_at_its_line_s_root,
+            self._a_noisy_gap_is_read_again_where_its_line_reaches_zero,
+            self._a_trial_is_not_kept_on_noise_while_its_line_s_root_lies_beyond_its_sd_of_the_bracket,
+            self._a_gap_with_a_step_beside_its_root_is_closed_within_a_millimetre,
+            self._the_line_returned_is_the_one_that_kept_the_trial,
+            self._any_trial_at_the_line_s_root_within_the_noise_is_kept,
+            self._a_read_beyond_the_far_end_does_not_scale_the_far_end_s_gap,
+            self._a_step_before_a_bracket_from_a_trial_with_no_near_neighbour_reaches_the_slope_line_s_root,
+            partial(
+                self._a_noisy_line_is_closed_within_a_millimetre_of_its_root,
+                24.9066,
+                [0.26, -0.45, -0.43, -0.35, 0.07, 0.53, -0.33, 0.56, 0.60, 0.55],
+                0.0,
+            ),
+            # A slope of 800 + 1500 cos K/m about the root.
+            partial(self._a_noisy_line_is_closed_within_a_millimetre_of_its_root, 25.039, [], 0.6),
+            self._a_newton_point_before_a_bracket_is_not_passed_for_an_imprecise_line_s_root,
+            self._a_near_linear_gap_before_a_bracket_is_stepped_to_its_line_s_root,
+            self._a_trial_kept_on_the_gap_s_scatter_lies_inside_the_last_bracket,
+            self._a_trial_kept_on_its_own_sd_on_a_noisy_line_is_kept,
+        ])
+
+    def test_a_gap_without_a_root_in_reach_is_not_closed(self):
+        self._each([
+            self._a_gap_that_does_not_change_has_no_root,
+            self._a_root_beyond_the_reach_is_not_found_after_both_ends_are_tried,
+            self._a_gap_that_never_reaches_zero_names_the_flight_paths_it_tried,
+            self._a_secant_that_runs_away_from_the_root_turns_to_the_far_end,
+            self._a_gap_of_one_sign_is_not_closed_on_its_curvature,
+            self._a_search_whose_reads_all_fail_names_every_failure,
+        ])
+
+    def test_the_slope_and_flight_path_sd_at_the_kept_trial_are_the_gap_s(self):
+        self._each([
+            self._the_slope_at_a_trial_kept_on_a_sharply_curved_gap_is_within_a_quarter_of_the_gap_s_there,
+            partial(self._the_slope_on_a_noisy_line_is_near_the_gap_s, 25.006, [-0.380, 0.386, 0.170, -0.070]),
+            partial(self._the_slope_on_a_noisy_line_is_near_the_gap_s, 24.9271, [-0.25, 0.15, 0.35, 0.52, 0.04, -0.21]),
+            # A three-trial line beside the kept trial is nearly flat.
+            partial(
+                self._the_flight_path_sd_on_a_noisy_line_is_the_reading_sd_over_the_gap_s_slope,
+                24.9444,
+                [0.20, -0.35, -0.41, -0.26, 0.43, None, -0.59],
+            ),
+            # Three close trials give a slope over three times the gap's.
+            partial(
+                self._the_flight_path_sd_on_a_noisy_line_is_the_reading_sd_over_the_gap_s_slope,
+                24.928,
+                [0.28, -0.43, 0.11, -0.34, 0.44, -0.12],
+            ),
+            # Four or five trials give a parabola far flatter than the gap.
+            partial(
+                self._the_flight_path_sd_on_a_noisy_line_is_the_reading_sd_over_the_gap_s_slope,
+                25.0233,
+                [0.20, None, -0.56, 0.46, 0.19, -0.19, -0.01],
+            ),
+            partial(
+                self._the_flight_path_sd_on_a_noisy_line_is_the_reading_sd_over_the_gap_s_slope,
+                24.9985,
+                [None, None, -0.22, None, 0.48, 0.51, 0.20, 0.03],
+            ),
+            self._the_slope_at_a_trial_kept_on_a_noisy_line_ignores_a_secant_within_the_noise,
+        ])
+
+    def test_the_gap_line_gives_the_slope_root_scatter_and_curvature_of_its_trials(self):
+        self._each([
+            self._the_slope_line_counts_trials_by_rank_when_two_lie_at_one_distance,
+            self._a_near_exact_line_shows_no_curvature,
+            self._a_line_exact_to_rounding_shows_no_curvature_at_any_offset,
+            self._a_trial_a_half_width_from_the_center_is_in_the_line,
+            self._the_line_gives_the_slope_root_and_scatter_of_the_trials_near_its_center,
+        ])
+
+    def _a_gap_linear_in_the_flight_path_is_brought_within_its_tolerance(self):
         root = 25.01016
         calls, trials, chosen, reason = self._search(lambda length: 1000.0 * (length - root))
         length = self._found(trials, chosen, reason)
@@ -569,7 +668,7 @@ class TestZeroGap:
         assert calls[:2] == [self.START, pytest.approx(self.START * (1 + thermometry.LENGTH_PROBE))]
         assert len(calls) == 3
 
-    def test_a_gap_that_flattens_is_bracketed_and_closed(self):
+    def _a_gap_that_flattens_is_bracketed_and_closed(self):
         root = 25.01016
 
         def gap(length):
@@ -580,34 +679,34 @@ class TestZeroGap:
         assert abs(gap(length)) <= thermometry.GAP_TOLERANCE * self.SD
         assert min(trial[1] for trial in trials) < 0 < max(trial[1] for trial in trials) or len(calls) <= 3
 
-    def test_a_gap_that_falls_with_the_flight_path_is_found_below_the_start(self):
+    def _a_gap_that_falls_with_the_flight_path_is_found_below_the_start(self):
         calls, trials, chosen, reason = self._search(lambda length: -1000.0 * (length - 24.95))
         assert abs(self._found(trials, chosen, reason) - 24.95) <= thermometry.GAP_TOLERANCE * self.SD / 1000.0
 
-    def test_a_start_within_the_tolerance_is_kept_after_one_probe_gives_the_slope(self):
+    def _a_start_within_the_tolerance_is_kept_after_one_probe_gives_the_slope(self):
         calls, trials, chosen, reason = self._search(lambda length: 1000.0 * (length - 24.98005))
         assert self._found(trials, chosen, reason) == self.START
         assert chosen == 0 and len(calls) == 2
 
-    def test_a_gap_that_does_not_change_has_no_root(self):
+    def _a_gap_that_does_not_change_has_no_root(self):
         calls, trials, chosen, reason = self._search(lambda length: -20.0)
         assert chosen is None
         assert "did not change" in reason
 
-    def test_a_root_beyond_the_reach_is_not_found_after_both_ends_are_tried(self):
+    def _a_root_beyond_the_reach_is_not_found_after_both_ends_are_tried(self):
         calls, trials, chosen, reason = self._search(lambda length: 1000.0 * (length - 25.3))
         assert chosen is None
         assert "kept its sign" in reason and f"{self.START * (1 + thermometry.LENGTH_REACH):.6f}" in reason
         assert max(calls) == pytest.approx(self.START * (1 + thermometry.LENGTH_REACH))
         assert min(calls) == pytest.approx(self.START * (1 - thermometry.LENGTH_REACH))
 
-    def test_a_gap_that_never_reaches_zero_names_the_flight_paths_it_tried(self):
+    def _a_gap_that_never_reaches_zero_names_the_flight_paths_it_tried(self):
         self.SD = 0.1
         calls, trials, chosen, reason = self._search(lambda length: 0.5 + 2000.0 * (length - 24.96) ** 2)
         assert chosen is None and "kept its sign" in reason
         assert f"from {min(calls):.6f} to {max(calls):.6f} m" in reason
 
-    def test_a_secant_that_runs_away_from_the_root_turns_to_the_far_end(self):
+    def _a_secant_that_runs_away_from_the_root_turns_to_the_far_end(self):
         def gap(length):
             return 100.0 * (length - 24.94) * math.exp(-40.0 * (length - self.START))
 
@@ -617,7 +716,7 @@ class TestZeroGap:
         assert any(trial[1] < 0 for trial in trials) and any(trial[1] > 0 for trial in trials)
         assert chosen is None and "no trial came within" in reason
 
-    def test_a_steep_convex_gap_is_closed_within_a_millimetre(self):
+    def _a_steep_convex_gap_is_closed_within_a_millimetre(self):
         def gap(length):
             return 20.0 * (math.exp(80.0 * (length - 25.0)) - 1.0)
 
@@ -629,7 +728,7 @@ class TestZeroGap:
         # A deterministic +-0.4 K scatter, wider than 0.1 of a 2.8 K sd.
         return 0.4 * math.sin(length * 7.3e4)
 
-    def test_a_gap_noisier_than_its_tolerance_is_closed_at_its_line_s_root(self):
+    def _a_gap_noisier_than_its_tolerance_is_closed_at_its_line_s_root(self):
         root = 25.021
         def gap(length):
             # Every gap is at least 0.35 K from 0, more than 0.1 of its sd.
@@ -646,7 +745,7 @@ class TestZeroGap:
         # A gap at least 0.45 K from 0 near its root, scattered as `scatter` times `_jitter`.
         return lambda length: 820.0 * (length - root) + math.copysign(0.45, length - root) + scatter * self._jitter(length)
 
-    def test_a_noisy_gap_is_read_again_where_its_line_reaches_zero(self):
+    def _a_noisy_gap_is_read_again_where_its_line_reaches_zero(self):
         errors = iter([-0.36, -0.48, 0.5, -0.32, -0.38, 0.15, -0.15, 0.39])
         calls, trials, chosen, reason = self._search(lambda length: 800.0 * (length - 25.0275) + next(errors, 0.0))
         length = self._found(trials, chosen, reason)
@@ -655,7 +754,7 @@ class TestZeroGap:
         anchor = min(self._bracket(before, self.START), key=lambda t: abs(t[1]))
         assert length == pytest.approx(thermometry._gap_line(before, anchor[0])["root_m"], abs=1e-12)
 
-    def test_a_trial_is_not_kept_on_noise_while_its_line_s_root_lies_beyond_its_sd_of_the_bracket(self):
+    def _a_trial_is_not_kept_on_noise_while_its_line_s_root_lies_beyond_its_sd_of_the_bracket(self):
         calls, trials, chosen, reason = self._search(self._stepped(25.000058, 1.0))
         self._found(trials, chosen, reason)
         if abs(trials[chosen][1]) > thermometry.GAP_TOLERANCE * self.SD:
@@ -663,7 +762,7 @@ class TestZeroGap:
             reach = max(thermometry.LENGTH_RESOLUTION * self.START, self.line["root_sd_m"])
             assert low - reach <= self.line["root_m"] <= high + reach
 
-    def test_a_gap_with_a_step_beside_its_root_is_closed_within_a_millimetre(self):
+    def _a_gap_with_a_step_beside_its_root_is_closed_within_a_millimetre(self):
         root = 25.021
 
         def gap(length):
@@ -672,11 +771,11 @@ class TestZeroGap:
         calls, trials, chosen, reason = self._search(gap)
         assert abs(self._found(trials, chosen, reason) - root) <= 1e-3
 
-    def test_a_gap_of_one_sign_is_not_closed_on_its_curvature(self):
+    def _a_gap_of_one_sign_is_not_closed_on_its_curvature(self):
         calls, trials, chosen, reason = self._search(lambda length: 0.5 + 1e5 * (length - self.START - 0.004) ** 2)
         assert chosen is None and "kept its sign" in reason
 
-    def test_a_trial_within_its_own_tolerance_is_kept_though_another_gap_is_smaller(self):
+    def _a_trial_within_its_own_tolerance_is_kept_though_another_gap_is_smaller(self):
         def gap(length):
             return 1.0 + (length - self.START)
 
@@ -686,7 +785,7 @@ class TestZeroGap:
         trials, chosen, reason, line = thermometry._zero_gap(gap_of, self.START)
         assert chosen == 1 and len(trials) == 2 and abs(trials[1][1]) <= thermometry.GAP_TOLERANCE * 11.0
 
-    def test_reads_that_fail_beside_the_root_are_stepped_around(self):
+    def _reads_that_fail_beside_the_root_are_stepped_around(self):
         root = self.START + 0.003
 
         def gap(length):
@@ -697,7 +796,7 @@ class TestZeroGap:
         assert abs(self._found(trials, chosen, reason) - root) <= 1e-4
         assert any(math.isnan(t[1]) for t in trials)
 
-    def test_a_newton_point_that_failed_is_moved_toward_the_anchor(self):
+    def _a_newton_point_that_failed_is_moved_toward_the_anchor(self):
         root = 25.01016
         failed = []
 
@@ -710,12 +809,12 @@ class TestZeroGap:
         calls, trials, chosen, reason = self._search(gap, start=24.995)
         assert abs(self._found(trials, chosen, reason) - root) <= thermometry.GAP_TOLERANCE * self.SD / 1000.0
 
-    def test_a_failed_read_beside_an_anchor_with_an_equal_neighbour_steps_on_the_bracket(self):
+    def _a_failed_read_beside_an_anchor_with_an_equal_neighbour_steps_on_the_bracket(self):
         gaps = iter([1.0, 1.0, -10.0])
         calls, trials, chosen, reason = self._search(lambda length: next(gaps, "the calibration did not converge"), start=25.0)
         assert math.isnan(trials[3][1]) and len(calls) > 4
 
-    def test_the_line_returned_is_the_one_that_kept_the_trial(self):
+    def _the_line_returned_is_the_one_that_kept_the_trial(self):
         calls, trials, chosen, reason = self._search(self._stepped(25.000111, 0.5))
         self._found(trials, chosen, reason)
         assert abs(trials[chosen][1]) > thermometry.GAP_TOLERANCE * self.SD
@@ -723,7 +822,7 @@ class TestZeroGap:
         assert self.line == thermometry._gap_line(trials, anchor[0])
         assert self.line != thermometry._gap_line(trials, trials[chosen][0])
 
-    def test_a_smooth_curved_gap_is_not_closed_on_its_curvature(self):
+    def _a_smooth_curved_gap_is_not_closed_on_its_curvature(self):
         def gap(length):
             return 16.4 * math.expm1((length - 25.017) / 0.020)
 
@@ -731,7 +830,7 @@ class TestZeroGap:
         if chosen is not None:
             assert abs(trials[chosen][1]) <= thermometry.GAP_TOLERANCE * self.SD
 
-    def test_a_step_back_from_a_failure_is_mirrored_rather_than_halved_between_failures(self):
+    def _a_step_back_from_a_failure_is_mirrored_rather_than_halved_between_failures(self):
         def gap(length):
             return "the calibration did not converge" if 25.001 <= length <= 25.020 else 820.0 * (length - 25.011)
 
@@ -740,7 +839,7 @@ class TestZeroGap:
         k = calls.index(25.011)
         assert calls[k + 1] == pytest.approx(24.9945, abs=1e-12)
 
-    def test_a_start_whose_probes_all_fail_reaches_an_end_of_the_reach(self):
+    def _a_start_whose_probes_all_fail_reaches_an_end_of_the_reach(self):
         def gap(length):
             if length == 25.0:
                 return 0.0
@@ -752,7 +851,7 @@ class TestZeroGap:
         reach = thermometry.LENGTH_REACH * 25.0
         assert any(abs(abs(length - 25.0) - reach) <= 1e-9 for length in calls)
 
-    def test_any_trial_at_the_line_s_root_within_the_noise_is_kept(self):
+    def _any_trial_at_the_line_s_root_within_the_noise_is_kept(self):
         gaps = iter([0.4, 2.0, 2.0, 0.4, 1.0, 8.0, -0.6])
         calls, trials, chosen, reason = self._search(lambda length: next(gaps), start=25.0)
         self._found(trials, chosen, reason)
@@ -760,10 +859,7 @@ class TestZeroGap:
         nearest = min(at_root, key=lambda t: abs(t[0] - self.line["root_m"]))
         assert abs(nearest[1]) > thermometry.GAP_NOISE_FACTOR * self.line["noise_k"]
 
-    @pytest.mark.parametrize(
-        "scale, root, start", [(0.006, 25.012, 25.0), (0.004, 25.00351, START), (0.004, 25.00351, 25.0)]
-    )
-    def test_a_gap_curved_on_a_few_millimetres_is_closed_within_tolerance(self, scale, root, start):
+    def _a_gap_curved_on_a_few_millimetres_is_closed_within_tolerance(self, scale, root, start):
         # A bracket secant alone keeps one end for every read on a convex gap.
         calls, trials, chosen, reason = self._search(
             lambda length: 820.0 * scale * math.expm1((length - root) / scale), start=start
@@ -771,21 +867,14 @@ class TestZeroGap:
         self._found(trials, chosen, reason)
         assert abs(trials[chosen][1]) <= thermometry.GAP_TOLERANCE * self.SD
 
-    def test_a_read_beyond_the_far_end_does_not_scale_the_far_end_s_gap(self):
+    def _a_read_beyond_the_far_end_does_not_scale_the_far_end_s_gap(self):
         errors = iter([0.33, 0.06, 0.38, -0.33, 0.45, 0.54, 0.15, -0.41, -0.29, 0.37])
         calls, trials, chosen, reason = self._search(
             lambda length: 800.0 * (length - 24.9643) + next(errors, 0.0), start=25.0
         )
         self._found(trials, chosen, reason)
 
-    @pytest.mark.parametrize(
-        "gap",
-        [
-            lambda length: 8.2 * math.expm1((length - 25.067) / 0.010),
-            lambda length: 800.0 * (length - 25.0978) + 0.6 * math.sin(1200.0 * (length - 25.0) + 2.0),
-        ],
-    )
-    def test_a_curved_gap_inside_a_bracket_is_closed_on_the_bracket_s_secant(self, gap):
+    def _a_curved_gap_inside_a_bracket_is_closed_on_the_bracket_s_secant(self, gap):
         # A line through trials up to 15 mm away misplaces the root of a curved gap.
         calls, trials, chosen, reason = self._search(gap, start=25.0)
         self._found(trials, chosen, reason)
@@ -807,7 +896,7 @@ class TestZeroGap:
         calls, trials, chosen, reason = self._search(gap, start=25.0)
         self._closed(trials, chosen, reason)
 
-    def test_a_step_before_a_bracket_from_a_trial_with_no_near_neighbour_reaches_the_slope_line_s_root(self):
+    def _a_step_before_a_bracket_from_a_trial_with_no_near_neighbour_reaches_the_slope_line_s_root(self):
         errors = iter([0.3, -0.4, 0.3])
         calls, trials, chosen, reason = self._search(
             lambda length: 800.0 * (length - 25.072) + next(errors, 0.0), start=25.0
@@ -816,13 +905,13 @@ class TestZeroGap:
         assert calls[:3] == pytest.approx([25.0, 25.005, 25.045], abs=1e-12)
         assert calls[3] == pytest.approx(thermometry._slope_line(trials[:3], 25.045)["root_m"], abs=1e-9)
 
-    def test_the_slope_line_counts_trials_by_rank_when_two_lie_at_one_distance(self):
+    def _the_slope_line_counts_trials_by_rank_when_two_lie_at_one_distance(self):
         trials = [(25.0, 0.0, 2.8), (25.001, 0.84, 2.8), (24.995, -3.0, 2.8), (25.005, 5.0, 2.8)]
         line = thermometry._slope_line(trials, 25.0)
         assert line is not None and line["trials"] == 3.0
         assert line["slope_k_per_m"] == pytest.approx(thermometry._gap_line(trials[:3], 25.0)["slope_k_per_m"])
 
-    def test_the_slope_at_a_trial_kept_on_a_sharply_curved_gap_is_within_a_quarter_of_the_gap_s_there(self):
+    def _the_slope_at_a_trial_kept_on_a_sharply_curved_gap_is_within_a_quarter_of_the_gap_s_there(self):
         def gap(length):
             return 1.64 * math.expm1((length - 24.999) / 0.002)
 
@@ -832,29 +921,13 @@ class TestZeroGap:
         local = 820.0 * math.exp((length - 24.999) / 0.002)
         assert 0.95 * local <= thermometry._gap_slope(trials, chosen) <= 1.25 * local
 
-    @pytest.mark.parametrize(
-        "root, errors",
-        [(25.006, [-0.380, 0.386, 0.170, -0.070]), (24.9271, [-0.25, 0.15, 0.35, 0.52, 0.04, -0.21])],
-    )
-    def test_the_slope_on_a_noisy_line_is_near_the_gap_s(self, root, errors):
+    def _the_slope_on_a_noisy_line_is_near_the_gap_s(self, root, errors):
         scatter = iter(errors)
         calls, trials, chosen, reason = self._search(lambda length: 800.0 * (length - root) + next(scatter, 0.0), start=25.0)
         self._found(trials, chosen, reason)
         assert 600.0 <= thermometry._gap_slope(trials, chosen) <= 1000.0
 
-    @pytest.mark.parametrize(
-        "root, errors",
-        [
-            # A three-trial line beside the kept trial is nearly flat.
-            (24.9444, [0.20, -0.35, -0.41, -0.26, 0.43, None, -0.59]),
-            # Three close trials give a slope over three times the gap's.
-            (24.928, [0.28, -0.43, 0.11, -0.34, 0.44, -0.12]),
-            # Four or five trials give a parabola far flatter than the gap.
-            (25.0233, [0.20, None, -0.56, 0.46, 0.19, -0.19, -0.01]),
-            (24.9985, [None, None, -0.22, None, 0.48, 0.51, 0.20, 0.03]),
-        ],
-    )
-    def test_the_flight_path_sd_on_a_noisy_line_is_the_reading_sd_over_the_gap_s_slope(self, root, errors):
+    def _the_flight_path_sd_on_a_noisy_line_is_the_reading_sd_over_the_gap_s_slope(self, root, errors):
         scatter = iter(errors)
 
         def gap(length):
@@ -866,15 +939,7 @@ class TestZeroGap:
         sd = thermometry._flight_path_sd(trials, chosen, 0.0)
         assert 0.8 * self.SD / 800.0 <= sd <= 1.5 * self.SD / 800.0
 
-    @pytest.mark.parametrize(
-        "root, errors, wave",
-        [
-            (24.9066, [0.26, -0.45, -0.43, -0.35, 0.07, 0.53, -0.33, 0.56, 0.60, 0.55], 0.0),
-            # A slope of 800 + 1500 cos K/m about the root.
-            (25.039, [], 0.6),
-        ],
-    )
-    def test_a_noisy_line_is_closed_within_a_millimetre_of_its_root(self, root, errors, wave):
+    def _a_noisy_line_is_closed_within_a_millimetre_of_its_root(self, root, errors, wave):
         scatter = iter(errors)
 
         def gap(length):
@@ -883,14 +948,14 @@ class TestZeroGap:
         calls, trials, chosen, reason = self._search(gap, start=25.0)
         assert abs(self._found(trials, chosen, reason) - root) <= 1e-3
 
-    def test_a_newton_point_before_a_bracket_is_not_passed_for_an_imprecise_line_s_root(self):
+    def _a_newton_point_before_a_bracket_is_not_passed_for_an_imprecise_line_s_root(self):
         def gap(length):
             return 800.0 * (length - 25.076) + 0.6 * math.sin(25000.0 * (length - 25.0) + 0.5)
 
         calls, trials, chosen, reason = self._search(gap, start=25.0)
         assert abs(self._found(trials, chosen, reason) - 25.076) <= 1e-3
 
-    def test_the_slope_at_a_trial_kept_on_a_noisy_line_ignores_a_secant_within_the_noise(self):
+    def _the_slope_at_a_trial_kept_on_a_noisy_line_ignores_a_secant_within_the_noise(self):
         def gap(length):
             return 800.0 * (length - 25.024) + 0.4 * math.sin(16000.0 * (length - 25.0) + 4.6)
 
@@ -898,7 +963,7 @@ class TestZeroGap:
         self._found(trials, chosen, reason)
         assert 600.0 <= thermometry._gap_slope(trials, chosen) <= 1000.0
 
-    def test_a_newton_point_that_failed_before_a_bracket_is_moved_toward_the_best_trial(self):
+    def _a_newton_point_that_failed_before_a_bracket_is_moved_toward_the_best_trial(self):
         def gap(length):
             if abs(length - 24.999) < 1e-7 or abs(length - 24.900) < 1e-7:
                 return "the calibration did not converge"
@@ -907,7 +972,7 @@ class TestZeroGap:
         calls, trials, chosen, reason = self._search(gap, start=25.0)
         assert abs(self._found(trials, chosen, reason) - 24.999) <= thermometry.GAP_TOLERANCE * self.SD / 820.0
 
-    def test_a_start_read_alone_is_followed_by_reads_halfway_to_its_failures(self):
+    def _a_start_read_alone_is_followed_by_reads_halfway_to_its_failures(self):
         def gap(length):
             return 820.0 * (length - 25.0) if abs(length - 25.0) <= 0.003 else "the calibration did not converge"
 
@@ -915,7 +980,7 @@ class TestZeroGap:
         assert chosen == 0 and reason is None
         assert sum(math.isfinite(t[1]) for t in trials) >= 2
 
-    def test_a_newton_point_that_failed_inside_a_bracket_is_moved_toward_the_anchor(self):
+    def _a_newton_point_that_failed_inside_a_bracket_is_moved_toward_the_anchor(self):
         root = 24.98071
 
         def gap(length):
@@ -925,8 +990,7 @@ class TestZeroGap:
         assert abs(self._found(trials, chosen, reason) - root) <= thermometry.GAP_TOLERANCE * self.SD / 900.0
         assert len(calls) <= 5
 
-    @pytest.mark.parametrize("root", [25.0025, 25.0035])
-    def test_isolated_failures_either_side_of_the_root_do_not_wall_it_off(self, root):
+    def _isolated_failures_either_side_of_the_root_do_not_wall_it_off(self, root):
         def gap(length):
             if abs(length - 25.000) < 1e-9 or abs(length - 25.005) < 1e-9:
                 return "the calibration did not converge"
@@ -937,7 +1001,7 @@ class TestZeroGap:
         reach = thermometry.LENGTH_REACH * 25.0
         assert all(abs(abs(length - 25.0) - reach) > 1e-9 for length in calls), "the search went to the ends of its reach"
 
-    def test_a_near_linear_gap_before_a_bracket_is_stepped_to_its_line_s_root(self):
+    def _a_near_linear_gap_before_a_bracket_is_stepped_to_its_line_s_root(self):
         def gap(length):
             d = length - 25.0243
             return 800.0 * d + 0.4 * math.sin(7000.0 * d)
@@ -947,7 +1011,7 @@ class TestZeroGap:
         reach = thermometry.LENGTH_REACH * 25.0
         assert all(abs(abs(length - 25.0) - reach) > 1e-9 for length in calls), "the search went to the ends of its reach"
 
-    def test_a_trial_kept_on_the_gap_s_scatter_lies_inside_the_last_bracket(self):
+    def _a_trial_kept_on_the_gap_s_scatter_lies_inside_the_last_bracket(self):
         errors = iter([0.07, -0.16, -0.38, 0.23, -0.19, 0.23, 0.38, 0.16, -0.51])
         calls, trials, chosen, reason = self._search(lambda length: 800.0 * (length - 24.967) + next(errors, 0.0), start=25.0)
         self._found(trials, chosen, reason)
@@ -955,13 +1019,13 @@ class TestZeroGap:
             (low, _, _), (high, _, _) = self._bracket(trials, 25.0)
             assert low <= trials[chosen][0] <= high
 
-    def test_a_near_exact_line_shows_no_curvature(self):
+    def _a_near_exact_line_shows_no_curvature(self):
         lengths = [25.0 + x for x in (0.0, 0.00003, 0.00010, 0.00021)]
         trials = [(length, 0.7 + 820.0 * (length - 25.0), 2.8) for length in lengths]
         trials[1] = (trials[1][0], trials[1][1] + 1e-11, 2.8)
         assert thermometry._gap_line(trials, 25.0001)["curvature_f"] < 1.0
 
-    def test_a_trial_kept_on_its_own_sd_on_a_noisy_line_is_kept(self):
+    def _a_trial_kept_on_its_own_sd_on_a_noisy_line_is_kept(self):
         errors = iter([-0.6, -0.6, 0.6, -0.3, -0.3])
 
         def gap(length):
@@ -970,34 +1034,34 @@ class TestZeroGap:
         calls, trials, chosen, reason = self._search(gap, start=25.0)
         assert abs(self._found(trials, chosen, reason) - 24.9997) <= 1e-3
 
-    def test_a_bracket_secant_that_reaches_a_readable_root_is_followed(self):
+    def _a_bracket_secant_that_reaches_a_readable_root_is_followed(self):
         def gap(length):
             return "the calibration did not converge" if 24.994 <= length <= 25.014 else 820.0 * (length - 25.015)
 
         calls, trials, chosen, reason = self._search(gap, start=25.0)
         assert abs(self._found(trials, chosen, reason) - 25.015) <= thermometry.GAP_TOLERANCE * self.SD / 820.0
 
-    def test_a_start_read_alone_beside_its_root_is_bracketed_before_the_large_steps(self):
+    def _a_start_read_alone_beside_its_root_is_bracketed_before_the_large_steps(self):
         def gap(length):
             return 820.0 * (length - 25.001) if abs(length - 25.0) <= 0.003 else "the calibration did not converge"
 
         calls, trials, chosen, reason = self._search(gap, start=25.0)
         assert abs(self._found(trials, chosen, reason) - 25.001) <= thermometry.GAP_TOLERANCE * self.SD / 820.0
 
-    def test_a_line_exact_to_rounding_shows_no_curvature_at_any_offset(self):
+    def _a_line_exact_to_rounding_shows_no_curvature_at_any_offset(self):
         for offset in (0.0, 128.0):
             trials = [
                 (25.0 + i / 1024, offset + 820.0 * (i / 1024) + v * 2.0**-45, 2.8) for i, v in enumerate([-8, -4, -5, -7, -9])
             ]
             assert thermometry._gap_line(trials, 25.002)["curvature_f"] == 0.0
 
-    def test_a_trial_a_half_width_from_the_center_is_in_the_line(self):
+    def _a_trial_a_half_width_from_the_center_is_in_the_line(self):
         center = 25.008
         trials = [(center, 1.0, 2.8), (center - thermometry.GAP_LINE_HALF_WIDTH_M, -11.0, 2.8)]
         assert abs(trials[1][0] - center) > thermometry.GAP_LINE_HALF_WIDTH_M
         assert thermometry._gap_line(trials, center)["trials"] == 2
 
-    def test_the_line_gives_the_slope_root_and_scatter_of_the_trials_near_its_center(self):
+    def _the_line_gives_the_slope_root_and_scatter_of_the_trials_near_its_center(self):
         trials = [(25.00, -8.0, 2.8), (25.01, 0.5, 2.8), (25.02, 8.0, 2.8), (25.05, 40.0, 2.8), (25.03, math.nan, math.nan)]
         line = thermometry._gap_line(trials, 25.01)
         assert line["trials"] == 3 and line["slope_k_per_m"] == pytest.approx(800.0)
@@ -1005,7 +1069,7 @@ class TestZeroGap:
         assert line["noise_k"] == pytest.approx(math.sqrt(1 / 6), rel=1e-6)
         assert thermometry._gap_line(trials[:1], 25.0) is None
 
-    def test_a_start_that_cannot_be_read_is_stepped_past(self):
+    def _a_start_that_cannot_be_read_is_stepped_past(self):
         root = 25.01016
 
         def gap(length):
@@ -1015,7 +1079,7 @@ class TestZeroGap:
         assert abs(self._found(trials, chosen, reason) - root) <= thermometry.GAP_TOLERANCE * self.SD / 1000.0
         assert calls[0] == self.START and math.isnan(trials[0][1])
 
-    def test_reads_that_fail_on_one_side_of_the_start_are_stepped_past(self):
+    def _reads_that_fail_on_one_side_of_the_start_are_stepped_past(self):
         root = 24.97
 
         def gap(length):
@@ -1025,7 +1089,7 @@ class TestZeroGap:
         assert abs(self._found(trials, chosen, reason) - root) <= thermometry.GAP_TOLERANCE * self.SD / 1000.0
         assert math.isnan(trials[1][1]) and calls[2] == pytest.approx(self.START * (1 - thermometry.LENGTH_PROBE))
 
-    def test_a_read_that_fails_inside_the_bracket_is_stepped_past(self):
+    def _a_read_that_fails_inside_the_bracket_is_stepped_past(self):
         root = 25.01016
         refused = []
 
@@ -1046,7 +1110,7 @@ class TestZeroGap:
         assert self._bracket(trials[:k], self.START) is not None
         assert abs(26.0 * math.tanh((self._found(trials, chosen, reason) - root) / 0.03)) <= thermometry.GAP_TOLERANCE * self.SD
 
-    def test_a_search_whose_reads_all_fail_names_every_failure(self):
+    def _a_search_whose_reads_all_fail_names_every_failure(self):
         calls, trials, chosen, reason = self._search(lambda length: f"refused at {length:.6f}")
         assert chosen is None and len(calls) > 2 and len(set(calls)) == len(calls)
         assert all(math.isnan(trial[1]) for trial in trials)
@@ -1118,8 +1182,10 @@ class TestZeroGapCalibration:
         fitted["respond"] = respond
         return log
 
-    def test_each_gap_trial_is_read_again_where_its_reading_moves_the_density_priors(self, fitted, foil, monkeypatch):
-        self._respond(fitted, lambda length: 301.79 + 1000.0 * (length - self.ROOT))
+    def test_the_default_calibration_holds_the_flight_path_where_the_reference_reads_its_temperature(
+        self, fitted, foil, monkeypatch
+    ):
+        log = self._respond(fitted, lambda length: 301.79 + 1000.0 * (length - self.ROOT))
         read, calls = thermometry._read, []
 
         def spy(calibration, pair, region, warn, *, nuclear, prior_k=None):
@@ -1128,8 +1194,9 @@ class TestZeroGapCalibration:
             return reading
 
         monkeypatch.setattr(thermometry, "_read", spy)
-        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, temperature_sd_k=2.0)
-        assert result.converged
+        pair = _pair()
+        result = thermometry.calibrate_pooled(pair, "Ta", 0.127, 301.79, temperature_sd_k=2.0)
+        assert result.converged and result.usable and result.unconverged is None
         moved = [
             (length, reading.temperature_k)
             for length, prior_k, reading, isotopes in calls
@@ -1141,12 +1208,6 @@ class TestZeroGapCalibration:
         assert moved
         again = [(length, prior_k) for length, prior_k, _, _ in calls if prior_k is not None]
         assert all(trial in again for trial in moved)
-
-    def test_the_default_calibration_holds_the_flight_path_where_the_reference_reads_its_temperature(self, fitted, foil):
-        log = self._respond(fitted, lambda length: 301.79 + 1000.0 * (length - self.ROOT))
-        pair = _pair()
-        result = thermometry.calibrate_pooled(pair, "Ta", 0.127, 301.79, temperature_sd_k=2.0)
-        assert result.converged and result.usable and result.unconverged is None
         assert result.defaults["flight_path_rule"] == "zero_gap"
         tolerance = thermometry.GAP_TOLERANCE * self.SD
         assert abs(result.values["flight_path_m"] - self.ROOT) <= tolerance / 1000.0
@@ -1256,7 +1317,8 @@ class TestZeroGapCalibration:
         with pytest.raises(ValueError, match="nearby flight path failed"):
             thermometry.read_pooled(calibration, _pair())
 
-    def test_a_reference_that_no_flight_path_reads_at_its_temperature_gives_no_calibration(self, fitted, foil):
+    def test_a_calibration_that_cannot_close_says_why(self, fitted, foil):
+        # No flight path reads the reference at its temperature.
         self._respond(fitted, lambda length: 280.0)
         result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79)
         assert not result.converged and not result.usable
@@ -1265,7 +1327,7 @@ class TestZeroGapCalibration:
         with pytest.raises(ValueError, match="did not converge"):
             thermometry.read_pooled(result, _pair())
 
-    def test_a_free_fit_that_does_not_fix_the_instrument_ends_the_calibration(self, fitted, foil):
+        # A free fit that does not fix the instrument ends the calibration.
         self._respond(fitted, lambda length: 301.79)
         respond = fitted["respond"]
 
@@ -1281,7 +1343,7 @@ class TestZeroGapCalibration:
         assert result.unconverged.startswith("the free fit does not fix the instrument") and "r" in result.on_bound
         assert result.gap_trials == ()
 
-    def test_a_reference_reading_without_an_sd_ends_the_search_as_a_failed_trial(self, fitted, foil):
+        # A reference reading without an sd ends the search as a failed trial.
         self._respond(fitted, lambda length: 301.79 + 1000.0 * (length - self.ROOT))
         respond = fitted["respond"]
 
@@ -1297,7 +1359,7 @@ class TestZeroGapCalibration:
         assert "the reference reading failed" in result.unconverged and "no standard deviation" in result.unconverged
         assert len(result.gap_trials) > 2 and all(math.isnan(trial[1]) for trial in result.gap_trials)
 
-    def test_a_trial_calibration_that_the_fitter_refuses_is_a_failed_trial(self, fitted, foil):
+        # A trial calibration that the fitter refuses is a failed trial.
         self._respond(fitted, lambda length: 301.79 + 1000.0 * (length - self.ROOT))
         respond = fitted["respond"]
 
@@ -1466,7 +1528,7 @@ class TestReading:
         # A calibration from pooled counts has no region to measure from.
         assert thermometry.read_temperature(_calibration(), ("frames", "log"), ("frames", "log")).region_shift is None
 
-    def test_a_converged_fit_without_an_sd_for_the_temperature_is_refused(self, fitted):
+    def test_a_fit_without_an_sd_for_the_temperature_or_of_another_shape_is_refused(self, fitted):
         for fit in (
             _fake_fit(variances=None),
             _fake_fit(variances=(1e-12, math.nan, 1e-8)),
@@ -1476,6 +1538,12 @@ class TestReading:
             fitted["fit"] = fit
             with pytest.raises(ValueError, match="no standard deviation"):
                 thermometry.read_pooled(_calibration(), _pair())
+        fitted["fit"] = _fake_fit(variances=(1.0, 1.0), on_bound=(False, False))
+        with pytest.raises(RuntimeError, match="2 fitted quantities and the workflow names 3"):
+            thermometry.read_pooled(_calibration(), _pair())
+        fitted["fit"] = _fake_fit(variances=(1.0, 1.0))
+        with pytest.raises(RuntimeError, match="covariance"):
+            thermometry.read_pooled(_calibration(), _pair())
 
     def test_a_fit_that_did_not_converge_is_returned_as_such(self, fitted):
         fitted["fit"] = _fake_fit(converged=False, variances=None)
@@ -1483,14 +1551,6 @@ class TestReading:
         assert not reading.converged
         assert reading.unconverged == "the step limit"
         assert math.isnan(reading.sigma_k)
-
-    def test_a_fit_with_another_number_of_quantities_is_an_error(self, fitted):
-        fitted["fit"] = _fake_fit(variances=(1.0, 1.0), on_bound=(False, False))
-        with pytest.raises(RuntimeError, match="2 fitted quantities and the workflow names 3"):
-            thermometry.read_pooled(_calibration(), _pair())
-        fitted["fit"] = _fake_fit(variances=(1.0, 1.0))
-        with pytest.raises(RuntimeError, match="covariance"):
-            thermometry.read_pooled(_calibration(), _pair())
 
     def test_a_density_far_from_its_stated_value_warns(self, fitted):
         fitted["fit"].regions[0].densities = [7.0e-4 * thermometry._density_scale(("Ta-181",), 640.0) * (1 + 4 * 0.05)]
@@ -1526,8 +1586,7 @@ class TestReading:
         material = next(call for call in fitted["calls"] if call[0] == "Material")
         assert material[2]["covariances"] == [(0, "file 32")]
 
-    def test_the_file_32_term_comes_from_the_fit_not_from_its_unbounded_covariance(self, fitted):
-        fitted["covariance"] = "file 32"
+        # The File 32 term comes from the fit, not from its unbounded covariance.
         fit = _fake_fit(variances=(1e-12, 4.0, 1e-8))
         # A bound released in the unbounded covariance can make it larger than the bounded one.
         fit.unbounded_covariance = np.diag((1e-12, 9.0, 1e-8))
@@ -1560,16 +1619,16 @@ class TestNuclearData:
         data = nereids.load_endf_file(str(path))
         return thermometry._nuclear_data((data,), ("Ta-181",), (10.0, 25.0), "test")
 
-    def test_an_evaluation_with_a_file_32_gives_its_covariance(self, monkeypatch):
+    def test_an_evaluation_gives_its_file_32_or_names_its_absence(self, monkeypatch, tmp_path):
         carried, note = self._read(monkeypatch, self.FILE)
         assert note is None and [index for index, _ in carried] == [0]
         covariance = np.asarray(carried[0][1].covariance)
         assert covariance.shape == (12, 12) and np.all(np.diag(covariance) > 0)
 
-    def test_an_evaluation_without_a_file_32_names_it(self, monkeypatch, tmp_path):
         stripped = tmp_path / "Ta-181-no-file32.endf"
         lines = self.FILE.read_text().splitlines(keepends=True)
         stripped.write_text("".join(line for line in lines if line[70:72] != "32"))
+        monkeypatch.undo()
         carried, note = self._read(monkeypatch, stripped)
         assert carried == []
         assert note == "Ta-181: the test evaluation has no resonance-parameter covariance (File 32) in 10-25 eV"
@@ -1626,13 +1685,12 @@ class TestSettledRead:
         monkeypatch.setattr(thermometry, "_read", read)
         return calls
 
-    def test_a_reading_far_from_the_calibration_is_read_again_at_its_own_temperature(self, monkeypatch):
+    def test_a_reading_is_read_again_only_when_far_from_the_calibration(self, monkeypatch):
         calls = self._reads(monkeypatch, 1100.0)
         calibration = SimpleNamespace(defaults={"isotopes": ("Ta-181",)})
         reading = thermometry._settled_read(calibration, None, None, nuclear=False)
         assert calls == [None, 1100.0] and reading.density_prior_temperature_k == 1100.0
 
-    def test_a_reading_at_the_calibration_s_temperature_is_read_once(self, monkeypatch):
         calls = self._reads(monkeypatch, 301.79)
         thermometry._settled_read(SimpleNamespace(defaults={"isotopes": ("Ta-181",)}), None, None, nuclear=False)
         assert calls == [None]

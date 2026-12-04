@@ -9,14 +9,8 @@
 //!
 //! SLBW elastic Γ_tot·sin²φ interference sign error.
 //!
-//! ## SAMMY reference
-//! - `mlb/mmlb3.f90:56` — `Elastc_Mlb` SLBW branch:
-//!   `Sum += ((1 − Cs)·A + Si·B + Aaathr) · D`
-//! - `xxx/mxxx9.f90:68-71` — `Cs2sn2`: confirms `Cs = cos(2φ)`, `Si = sin(2φ)`.
-//!
 //! ## U-matrix convention
-//! Per `nereids-physics/src/slbw.rs:347-349` (the MLBW evaluator's own
-//! docstring), NEREIDS uses
+//! NEREIDS uses
 //!
 //!   U_nn = e^{−2iφ} · [1 + iΓ_n / (E_r − E − iΓ_tot/2)]
 //!   σ_el = (π/k²) · g_J · |1 − U_nn|²
@@ -58,9 +52,8 @@ fn oracle_elastic_swave_single_resonance(data: &ResonanceData, energy_ev: f64) -
     let de = energy_ev - res.energy;
     let den = de * de + (gamma_total / 2.0).powi(2);
 
-    // Inner factor: 1 + iΓ_n / (E_r − E − iΓ_tot/2)
-    //             = 1 + iΓ_n · (E_r − E + iΓ_tot/2) / Den
-    //             = (1 − Γ_n·Γ_tot/(2·Den)) + i · (Γ_n·(E_r − E)/Den)
+    // Inner factor 1 + iΓ_n / (E_r − E − iΓ_tot/2)
+    // = (1 − Γ_n·Γ_tot/(2·Den)) + i · (Γ_n·(E_r − E)/Den).
     let inner_re = 1.0 - gamma_n * gamma_total / (2.0 * den);
     let inner_im = -gamma_n * de / den;
 
@@ -87,89 +80,44 @@ fn oracle_elastic_swave_single_resonance(data: &ResonanceData, energy_ev: f64) -
 /// so any remaining disagreement is floating-point noise.
 const REL_TOL: f64 = 1e-10;
 
-/// High-ρ s-wave at the resonance peak.
-///
-/// E_r = 25 keV, U-238 mass + 9.43 fm radius gives ρ ≈ 0.33 at peak,
-/// so sin²φ ≈ 0.11 and the Γ_tot·sin²φ interference bias is large.
-/// With the buggy sign (slbw.rs:309 = `+`), NEREIDS disagrees with the
-/// oracle by several percent. With the corrected sign (`-`), agreement
-/// is bit-noise.
+/// SLBW elastic against the `|1 − U_nn|²` oracle at high and low ρ.
 #[test]
-fn slbw_elastic_matches_u_matrix_oracle_high_rho_at_peak() {
-    let data = synthetic_swave_slbw(236.006, 25_000.0, 1.0, 1.0, 9.4285);
-    let energy_ev = 25_000.0;
+fn slbw_elastic_matches_u_matrix_oracle() {
+    // (label, AWR, E_r eV, Γ_n eV, Γ_γ eV, radius fm, probe energy eV)
+    let cases = [
+        // E_r = 25 keV with U-238 mass and 9.43 fm gives ρ ≈ 0.33, sin²φ ≈ 0.11:
+        // the Γ_tot·sin²φ interference term is large.
+        ("high ρ peak", 236.006, 25_000.0, 1.0, 1.0, 9.4285, 25_000.0),
+        // About 5·Γ_tot off peak, where interference is a larger share of σ_el.
+        (
+            "high ρ off peak",
+            236.006,
+            25_000.0,
+            1.0,
+            1.0,
+            9.4285,
+            25_010.0,
+        ),
+        // Low-energy s-wave with ρ ≪ 1.
+        ("low ρ", 236.006, 6.674, 0.001, 0.025, 9.4285, 6.674),
+    ];
+    for (label, awr, e_r, gamma_n, gamma_g, radius, energy_ev) in cases {
+        let data = synthetic_swave_slbw(awr, e_r, gamma_n, gamma_g, radius);
+        let nereids = slbw_cross_sections(&data, energy_ev);
+        let oracle = oracle_elastic_swave_single_resonance(&data, energy_ev);
 
-    let nereids = slbw_cross_sections(&data, energy_ev);
-    let oracle = oracle_elastic_swave_single_resonance(&data, energy_ev);
-
-    let rel_err = (nereids.elastic - oracle).abs() / oracle.abs();
-    assert!(
-        rel_err < REL_TOL,
-        "SLBW elastic disagrees with |1 − U_nn|² oracle at high ρ peak:\n  \
-             E       = {} eV\n  \
-             NEREIDS = {} barns\n  \
-             Oracle  = {} barns\n  \
-             abs Δ   = {:.6e}\n  \
-             rel err = {:.6e}",
-        energy_ev,
-        nereids.elastic,
-        oracle,
-        (nereids.elastic - oracle).abs(),
-        rel_err
-    );
-}
-
-/// High-ρ s-wave off-peak (a few Γ_tot away).
-///
-/// Off-peak the interference term contributes a larger fraction of the
-/// total elastic cross-section than at peak, so this point amplifies the
-/// sign-error visibility.
-#[test]
-fn slbw_elastic_matches_u_matrix_oracle_high_rho_off_peak() {
-    let data = synthetic_swave_slbw(236.006, 25_000.0, 1.0, 1.0, 9.4285);
-    let energy_ev = 25_010.0; // 10 eV off-peak ≈ 5·Γ_tot
-
-    let nereids = slbw_cross_sections(&data, energy_ev);
-    let oracle = oracle_elastic_swave_single_resonance(&data, energy_ev);
-
-    let rel_err = (nereids.elastic - oracle).abs() / oracle.abs();
-    assert!(
-        rel_err < REL_TOL,
-        "SLBW elastic disagrees with |1 − U_nn|² oracle off-peak, high ρ:\n  \
-             E       = {} eV\n  \
-             NEREIDS = {} barns\n  \
-             Oracle  = {} barns\n  \
-             rel err = {:.6e}",
-        energy_ev,
-        nereids.elastic,
-        oracle,
-        rel_err
-    );
-}
-
-/// Existing `samtry` regime: low-energy s-wave where ρ ≪ 1.
-///
-/// Pinned BEFORE the sign fix as a guard that the fix does not regress
-/// the regime the samtry suite already validates. Should pass both
-/// before and after the fix (the sign bias is below 1e-10 at these
-/// energies, well within REL_TOL).
-#[test]
-fn slbw_elastic_matches_u_matrix_oracle_low_rho_swave() {
-    let data = synthetic_swave_slbw(236.006, 6.674, 0.001, 0.025, 9.4285);
-    let energy_ev = 6.674;
-
-    let nereids = slbw_cross_sections(&data, energy_ev);
-    let oracle = oracle_elastic_swave_single_resonance(&data, energy_ev);
-
-    let rel_err = (nereids.elastic - oracle).abs() / oracle.abs();
-    assert!(
-        rel_err < REL_TOL,
-        "SLBW elastic disagrees with |1 − U_nn|² oracle at low ρ:\n  \
-             NEREIDS = {} barns\n  \
-             Oracle  = {} barns\n  \
-             rel err = {:.6e}",
-        nereids.elastic,
-        oracle,
-        rel_err
-    );
+        let rel_err = (nereids.elastic - oracle).abs() / oracle.abs();
+        assert!(
+            rel_err < REL_TOL,
+            "SLBW elastic disagrees with |1 − U_nn|² oracle ({label}):\n  \
+                 E       = {} eV\n  \
+                 NEREIDS = {} barns\n  \
+                 Oracle  = {} barns\n  \
+                 rel err = {:.6e}",
+            energy_ev,
+            nereids.elastic,
+            oracle,
+            rel_err
+        );
+    }
 }

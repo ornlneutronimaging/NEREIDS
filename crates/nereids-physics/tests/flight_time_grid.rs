@@ -129,16 +129,40 @@ fn largest_outside(pulse: &IkedaCarpenter, grid: &FlightTimeGrid) -> f64 {
         .fold(0.0, f64::max)
 }
 
+/// No flight time outside the grid's range reaches a bin, and an unfolded pulse
+/// reaches the bins just inside both ends.
 #[test]
-fn no_flight_time_outside_the_range_reaches_a_bin() {
-    for (name, pulse) in unfolded().into_iter().chain(folded()) {
-        let grid = FlightTimeGrid::new(&edges(), T0_US, FLIGHT_PATH_M, &pulse.detector_pulse())
-            .expect(name);
-        let largest = largest_outside(&pulse, &grid);
-        assert!(
-            largest < NEGLIGIBLE_ARRIVAL_PROBABILITY,
-            "{name}: {largest}"
+fn the_range_holds_every_arrival_and_no_more() {
+    {
+        for (name, pulse) in unfolded().into_iter().chain(folded()) {
+            let grid = FlightTimeGrid::new(&edges(), T0_US, FLIGHT_PATH_M, &pulse.detector_pulse())
+                .expect(name);
+            let largest = largest_outside(&pulse, &grid);
+            assert!(
+                largest < NEGLIGIBLE_ARRIVAL_PROBABILITY,
+                "{name}: {largest}"
+            );
+        }
+    }
+
+    {
+        let rising = pulse(
+            EnergyLaw::SqrtE { a0: 0.35, a1: 0.05 },
+            EnergyLaw::Const(0.1),
+            EnergyLaw::SqrtE { a0: 0.05, a1: 0.1 },
+            None,
+            Some(0.5),
         );
+        let grid = FlightTimeGrid::new(&edges(), T0_US, FLIGHT_PATH_M, &rising.detector_pulse())
+            .expect("grid");
+        let largest = largest_outside(&rising, &grid);
+        assert!(largest < NEGLIGIBLE_ARRIVAL_PROBABILITY, "{largest}");
+    }
+
+    {
+        for (name, pulse) in unfolded() {
+            assert_tight(name, &pulse, &edges(), T0_US);
+        }
     }
 }
 
@@ -182,108 +206,150 @@ fn a_grid_spanning_two_timing_offsets_covers_every_one_between() {
     assert_eq!(spanning.t0_us(), first);
 }
 
+/// Uncovered windows, invalid inputs, unaffordable grids and arrivals that fall
+/// with flight time are refused; a falling β without storage is accepted.
 #[test]
-fn an_unfolded_pulse_reaches_the_bins_just_inside_both_ends() {
-    for (name, pulse) in unfolded() {
-        assert_tight(name, &pulse, &edges(), T0_US);
+fn flight_time_grid_refuses_invalid_inputs() {
+    {
+        let constant = &unfolded()[0].1;
+        let slow_tail = pulse(
+            EnergyLaw::Const(0.565),
+            EnergyLaw::Const(0.02),
+            EnergyLaw::Const(0.05),
+            None,
+            None,
+        );
+        let past_slowest: Vec<f64> = (350..=2000).map(f64::from).collect();
+        for (edges, t0, pulse) in [
+            (edges(), T0_US, &slow_tail),
+            (past_slowest, T0_US, constant),
+            (edges(), 350.0, constant),
+        ] {
+            assert!(matches!(
+                FlightTimeGrid::new(&edges, t0, FLIGHT_PATH_M, &pulse.detector_pulse()),
+                Err(FlightTimeGridError::OutsideCalibration { .. })
+            ));
+        }
     }
-}
 
-#[test]
-fn windows_the_synthesis_grid_does_not_cover_are_refused() {
-    let constant = &unfolded()[0].1;
-    let slow_tail = pulse(
-        EnergyLaw::Const(0.565),
-        EnergyLaw::Const(0.02),
-        EnergyLaw::Const(0.05),
-        None,
-        None,
-    );
-    let past_slowest: Vec<f64> = (350..=2000).map(f64::from).collect();
-    for (edges, t0, pulse) in [
-        (edges(), T0_US, &slow_tail),
-        (past_slowest, T0_US, constant),
-        (edges(), 350.0, constant),
-    ] {
+    {
+        let constant = &unfolded()[0].1;
         assert!(matches!(
-            FlightTimeGrid::new(&edges, t0, FLIGHT_PATH_M, &pulse.detector_pulse()),
-            Err(FlightTimeGridError::OutsideCalibration { .. })
+            FlightTimeGrid::new(
+                &edges(),
+                f64::NAN,
+                FLIGHT_PATH_M,
+                &constant.detector_pulse()
+            ),
+            Err(FlightTimeGridError::InvalidTimingOffset(_))
         ));
-    }
-}
-
-#[test]
-fn invalid_windows_and_unaffordable_grids_are_refused() {
-    let constant = &unfolded()[0].1;
-    assert!(matches!(
-        FlightTimeGrid::new(
+        let grid = FlightTimeGrid::new(&edges(), T0_US, FLIGHT_PATH_M, &constant.detector_pulse())
+            .expect("grid");
+        for flight_path_m in [0.0, -FLIGHT_PATH_M, f64::NAN] {
+            assert!(matches!(
+                FlightTimeGrid::new(&edges(), T0_US, flight_path_m, &constant.detector_pulse()),
+                Err(FlightTimeGridError::InvalidFlightPath(_))
+            ));
+            assert!(matches!(
+                grid.covers(T0_US, flight_path_m, constant.params()),
+                Err(FlightTimeGridError::InvalidFlightPath(_))
+            ));
+            assert!(matches!(
+                grid.rows_at(T0_US, flight_path_m, constant.params()),
+                Err(FlightTimeGridError::InvalidFlightPath(_))
+            ));
+        }
+        assert!(matches!(
+            FlightTimeGrid::new(
+                &[350.0, 349.0],
+                T0_US,
+                FLIGHT_PATH_M,
+                &constant.detector_pulse()
+            ),
+            Err(FlightTimeGridError::InvalidTimeEdges)
+        ));
+        let sharp = |alpha: f64| {
+            pulse(
+                EnergyLaw::Const(alpha),
+                EnergyLaw::Const(0.25),
+                EnergyLaw::Const(0.0),
+                None,
+                None,
+            )
+        };
+        assert!(matches!(
+            FlightTimeGrid::new(
+                &edges(),
+                T0_US,
+                FLIGHT_PATH_M,
+                &sharp(2000.0).detector_pulse()
+            ),
+            Err(FlightTimeGridError::TooManyPoints { .. })
+        ));
+        let grid = FlightTimeGrid::new(&edges(), T0_US, FLIGHT_PATH_M, &constant.detector_pulse())
+            .expect("grid");
+        assert!(matches!(
+            grid.predict(&[1.0]),
+            Err(FlightTimeGridError::ValuesLength { found: 1, .. })
+        ));
+        let near_cap = FlightTimeGrid::new(
             &edges(),
-            f64::NAN,
-            FLIGHT_PATH_M,
-            &constant.detector_pulse()
-        ),
-        Err(FlightTimeGridError::InvalidTimingOffset(_))
-    ));
-    let grid = FlightTimeGrid::new(&edges(), T0_US, FLIGHT_PATH_M, &constant.detector_pulse())
-        .expect("grid");
-    for flight_path_m in [0.0, -FLIGHT_PATH_M, f64::NAN] {
-        assert!(matches!(
-            FlightTimeGrid::new(&edges(), T0_US, flight_path_m, &constant.detector_pulse()),
-            Err(FlightTimeGridError::InvalidFlightPath(_))
-        ));
-        assert!(matches!(
-            grid.covers(T0_US, flight_path_m, constant.params()),
-            Err(FlightTimeGridError::InvalidFlightPath(_))
-        ));
-        assert!(matches!(
-            grid.rows_at(T0_US, flight_path_m, constant.params()),
-            Err(FlightTimeGridError::InvalidFlightPath(_))
-        ));
-    }
-    assert!(matches!(
-        FlightTimeGrid::new(
-            &[350.0, 349.0],
             T0_US,
             FLIGHT_PATH_M,
-            &constant.detector_pulse()
-        ),
-        Err(FlightTimeGridError::InvalidTimeEdges)
-    ));
-    let sharp = |alpha: f64| {
-        pulse(
-            EnergyLaw::Const(alpha),
-            EnergyLaw::Const(0.25),
+            &sharp(700.0).detector_pulse(),
+        )
+        .expect("near the cap");
+        assert!(matches!(
+            near_cap.halved(),
+            Err(FlightTimeGridError::TooManyPoints { .. })
+        ));
+    }
+
+    {
+        let (c, sqrt_e) = (EnergyLaw::Const, |a0, a1| EnergyLaw::SqrtE { a0, a1 });
+        for (parameter, pulse) in [
+            ("α", pulse(sqrt_e(-0.05, 1.0), c(0.25), c(0.0), None, None)),
+            (
+                "β",
+                pulse(c(0.565), sqrt_e(-0.02, 0.3), c(0.15), None, None),
+            ),
+        ] {
+            let latest = |u: f64| {
+                u + pulse
+                    .params()
+                    .delays_us((CLOCK / u).powi(2))
+                    .expect("delays")
+                    .1
+            };
+            let fastest = CLOCK / E_MAX_EV.sqrt();
+            let falls = (0..1000)
+                .map(|i| fastest + 0.5 * f64::from(i))
+                .any(|u| latest(u + 0.5) < latest(u));
+            assert!(falls, "{parameter}");
+            match FlightTimeGrid::new(&edges(), T0_US, FLIGHT_PATH_M, &pulse.detector_pulse()) {
+                Err(FlightTimeGridError::LengthensWithEnergy { parameter: found }) => {
+                    assert_eq!(found, parameter);
+                }
+                other => panic!("{parameter}: {other:?}"),
+            }
+        }
+    }
+
+    {
+        let pulse = pulse(
+            EnergyLaw::Const(0.565),
+            EnergyLaw::SqrtE {
+                a0: -0.001,
+                a1: 0.3,
+            },
             EnergyLaw::Const(0.0),
             None,
             None,
-        )
-    };
-    assert!(matches!(
-        FlightTimeGrid::new(
-            &edges(),
-            T0_US,
-            FLIGHT_PATH_M,
-            &sharp(2000.0).detector_pulse()
-        ),
-        Err(FlightTimeGridError::TooManyPoints { .. })
-    ));
-    let grid = FlightTimeGrid::new(&edges(), T0_US, FLIGHT_PATH_M, &constant.detector_pulse())
-        .expect("grid");
-    assert!(matches!(
-        grid.predict(&[1.0]),
-        Err(FlightTimeGridError::ValuesLength { found: 1, .. })
-    ));
-    let near_cap = FlightTimeGrid::new(
-        &edges(),
-        T0_US,
-        FLIGHT_PATH_M,
-        &sharp(700.0).detector_pulse(),
-    )
-    .expect("near the cap");
-    assert!(matches!(
-        near_cap.halved(),
-        Err(FlightTimeGridError::TooManyPoints { .. })
-    ));
+        );
+        assert!(
+            FlightTimeGrid::new(&edges(), T0_US, FLIGHT_PATH_M, &pulse.detector_pulse()).is_ok()
+        );
+    }
 }
 
 #[test]
@@ -342,65 +408,4 @@ fn a_neutron_arrives_between_its_delays_but_for_a_negligible_chance() {
             assert!(after > 0.0, "{w} {e}");
         }
     }
-}
-
-#[test]
-fn pulses_whose_arrival_can_fall_with_flight_time_are_refused() {
-    let (c, sqrt_e) = (EnergyLaw::Const, |a0, a1| EnergyLaw::SqrtE { a0, a1 });
-    for (parameter, pulse) in [
-        ("α", pulse(sqrt_e(-0.05, 1.0), c(0.25), c(0.0), None, None)),
-        (
-            "β",
-            pulse(c(0.565), sqrt_e(-0.02, 0.3), c(0.15), None, None),
-        ),
-    ] {
-        let latest = |u: f64| {
-            u + pulse
-                .params()
-                .delays_us((CLOCK / u).powi(2))
-                .expect("delays")
-                .1
-        };
-        let fastest = CLOCK / E_MAX_EV.sqrt();
-        let falls = (0..1000)
-            .map(|i| fastest + 0.5 * f64::from(i))
-            .any(|u| latest(u + 0.5) < latest(u));
-        assert!(falls, "{parameter}");
-        match FlightTimeGrid::new(&edges(), T0_US, FLIGHT_PATH_M, &pulse.detector_pulse()) {
-            Err(FlightTimeGridError::LengthensWithEnergy { parameter: found }) => {
-                assert_eq!(found, parameter);
-            }
-            other => panic!("{parameter}: {other:?}"),
-        }
-    }
-}
-
-#[test]
-fn a_storage_fraction_rising_with_energy_leaves_no_neutron_outside_the_range() {
-    let rising = pulse(
-        EnergyLaw::SqrtE { a0: 0.35, a1: 0.05 },
-        EnergyLaw::Const(0.1),
-        EnergyLaw::SqrtE { a0: 0.05, a1: 0.1 },
-        None,
-        Some(0.5),
-    );
-    let grid = FlightTimeGrid::new(&edges(), T0_US, FLIGHT_PATH_M, &rising.detector_pulse())
-        .expect("grid");
-    let largest = largest_outside(&rising, &grid);
-    assert!(largest < NEGLIGIBLE_ARRIVAL_PROBABILITY, "{largest}");
-}
-
-#[test]
-fn a_falling_beta_without_storage_is_accepted() {
-    let pulse = pulse(
-        EnergyLaw::Const(0.565),
-        EnergyLaw::SqrtE {
-            a0: -0.001,
-            a1: 0.3,
-        },
-        EnergyLaw::Const(0.0),
-        None,
-        None,
-    );
-    assert!(FlightTimeGrid::new(&edges(), T0_US, FLIGHT_PATH_M, &pulse.detector_pulse()).is_ok());
 }

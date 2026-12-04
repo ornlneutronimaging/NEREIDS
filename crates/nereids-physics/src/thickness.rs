@@ -158,10 +158,7 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn a_large_variance_over_a_small_depth_keeps_the_interacting_fraction() {
+        // A large variance over a small depth keeps the closed form.
         for (depth, variance) in [(5e-6, 1e6), (9e-6, 2e3)] {
             let (q, per_depth, per_variance) = interacting_per_depth(depth, variance);
             let exact = -(-(variance * depth).ln_1p() / variance).exp_m1() / depth;

@@ -2136,108 +2136,109 @@ mod tests {
     use super::*;
 
     #[test]
-    fn patches_over_their_share_settle_while_the_summed_spread_is_within_the_bound() {
-        // The 800C patches (0,12) and (5,9) at the point cap beside 154 at their share.
-        let met = 154.0 * 0.5 * BOUND / 156.0;
-        assert_eq!(summed_unsettled([6.70e-5, 2.33e-4, met], BOUND), None);
-        let over = summed_unsettled([6.70e-5, 2.33e-4, BOUND], BOUND).expect("over the bound");
-        assert_eq!(
-            over,
-            "the patches' summed grid-change spread is 1.03e-2 against a bound of 1.00e-2"
-        );
-        assert!(summed_unsettled([f64::NAN, 1e-6], BOUND).is_some());
-    }
-
-    #[test]
-    fn a_patch_on_a_temperature_bound_whose_fit_did_not_converge_names_both() {
-        let grid = "the flight-time grid did not settle within 100000 points";
-        assert_eq!(
-            refused("patch (0, 12)", Some((1.0, 5000.0)), Some(grid)).as_deref(),
-            Some(
-                "patch (0, 12): its temperature ended at 1 K or 5000 K, and its fit did not \
-                 converge (the flight-time grid did not settle within 100000 points)"
-            )
-        );
-        assert_eq!(
-            refused("p", None, Some(grid)).as_deref(),
-            Some(
-                "p: its fit did not converge (the flight-time grid did not settle within 100000 points)"
-            )
-        );
-        assert_eq!(
-            refused("p", Some((1.0, 5000.0)), None).as_deref(),
-            Some("p: its temperature ended at 1 K or 5000 K")
-        );
-        assert_eq!(refused("p", None, None), None);
-    }
-
-    #[test]
-    fn a_patch_quantity_has_the_joint_fits_variance_under_an_oblique_shared_degeneracy() {
-        let own = [1.0, 2.0, 0.0, 1.0, 3.0];
-        let first = [1.0, 0.0, 1.0, 2.0, 1.0];
-        for (column, resolved) in [(own, true), (first, false)] {
-            let jacobian: Vec<[f64; 3]> = (0..5)
-                .map(|row| [column[row], first[row], 2.0 * first[row]])
-                .collect();
-            let information =
-                |a: usize, b: usize| -> f64 { jacobian.iter().map(|row| row[a] * row[b]).sum() };
-            let joint = FlatMatrix {
-                data: (0..9).map(|e| information(e / 3, e % 3)).collect(),
-                nrows: 3,
-                ncols: 3,
-            };
-            let diagonal: Vec<f64> = (0..3).map(|a| information(a, a)).collect();
-            let oracle = information_inverse(&joint, &diagonal, 5).unwrap();
-            let sensitivity = FlatMatrix {
-                data: (1..3)
-                    .map(|s| -information(0, s) / information(0, 0))
-                    .collect(),
-                nrows: 1,
-                ncols: 2,
-            };
-            let profiled = FlatMatrix {
-                data: (0..4)
-                    .map(|e| {
-                        let (s, t) = (1 + e / 2, 1 + e % 2);
-                        information(s, t)
-                            - information(s, 0) * information(0, t) / information(0, 0)
-                    })
-                    .collect(),
-                nrows: 2,
-                ncols: 2,
-            };
-            let shared = information_inverse(&profiled, &diagonal[1..], 5).unwrap();
-            let own_covariance = FlatMatrix {
-                data: vec![1.0 / information(0, 0)],
-                nrows: 1,
-                ncols: 1,
-            };
-            let variance = marginal_entry(
-                &own_covariance,
-                &sensitivity,
-                &propagated(2, &[0, 1], &shared),
-                &shared.undetermined,
-                (0, 0),
+    fn unsettled_or_refused_patches_are_named_with_their_reasons() {
+        {
+            // The 800C patches (0,12) and (5,9) at the point cap beside 154 at their share.
+            let met = 154.0 * 0.5 * BOUND / 156.0;
+            assert_eq!(summed_unsettled([6.70e-5, 2.33e-4, met], BOUND), None);
+            let over = summed_unsettled([6.70e-5, 2.33e-4, BOUND], BOUND).expect("over the bound");
+            assert_eq!(
+                over,
+                "the patches' summed grid-change spread is 1.03e-2 against a bound of 1.00e-2"
             );
-            assert_eq!(oracle.resolved[0], resolved);
-            if resolved {
-                let expected = oracle.determined.get(0, 0);
-                assert!(
-                    (variance / expected - 1.0).abs() <= 1e-9,
-                    "{variance} vs {expected}"
-                );
-            } else {
-                assert!(variance.is_nan(), "{variance}");
-            }
+            assert!(summed_unsettled([f64::NAN, 1e-6], BOUND).is_some());
+        }
+        {
+            let grid = "the flight-time grid did not settle within 100000 points";
+            assert_eq!(
+                refused("patch (0, 12)", Some((1.0, 5000.0)), Some(grid)).as_deref(),
+                Some(
+                    "patch (0, 12): its temperature ended at 1 K or 5000 K, and its fit did not \
+                 converge (the flight-time grid did not settle within 100000 points)"
+                )
+            );
+            assert_eq!(
+                refused("p", None, Some(grid)).as_deref(),
+                Some(
+                    "p: its fit did not converge (the flight-time grid did not settle within 100000 points)"
+                )
+            );
+            assert_eq!(
+                refused("p", Some((1.0, 5000.0)), None).as_deref(),
+                Some("p: its temperature ended at 1 K or 5000 K")
+            );
+            assert_eq!(refused("p", None, None), None);
         }
     }
 
     #[test]
-    fn a_quantity_moves_along_a_null_direction_unless_its_slopes_cancel_on_it() {
-        let null = vec![vec![1.0, -2.0]];
-        assert!(moves_along(|s| [1.0, 0.0][s], &null));
-        assert!(!moves_along(|s| [2.0, 1.0][s], &null));
-        assert!(!moves_along(|_| 0.0, &null));
+    fn a_patch_quantity_has_the_joint_fits_variance_under_an_oblique_shared_degeneracy() {
+        {
+            let own = [1.0, 2.0, 0.0, 1.0, 3.0];
+            let first = [1.0, 0.0, 1.0, 2.0, 1.0];
+            for (column, resolved) in [(own, true), (first, false)] {
+                let jacobian: Vec<[f64; 3]> = (0..5)
+                    .map(|row| [column[row], first[row], 2.0 * first[row]])
+                    .collect();
+                let information = |a: usize, b: usize| -> f64 {
+                    jacobian.iter().map(|row| row[a] * row[b]).sum()
+                };
+                let joint = FlatMatrix {
+                    data: (0..9).map(|e| information(e / 3, e % 3)).collect(),
+                    nrows: 3,
+                    ncols: 3,
+                };
+                let diagonal: Vec<f64> = (0..3).map(|a| information(a, a)).collect();
+                let oracle = information_inverse(&joint, &diagonal, 5).unwrap();
+                let sensitivity = FlatMatrix {
+                    data: (1..3)
+                        .map(|s| -information(0, s) / information(0, 0))
+                        .collect(),
+                    nrows: 1,
+                    ncols: 2,
+                };
+                let profiled = FlatMatrix {
+                    data: (0..4)
+                        .map(|e| {
+                            let (s, t) = (1 + e / 2, 1 + e % 2);
+                            information(s, t)
+                                - information(s, 0) * information(0, t) / information(0, 0)
+                        })
+                        .collect(),
+                    nrows: 2,
+                    ncols: 2,
+                };
+                let shared = information_inverse(&profiled, &diagonal[1..], 5).unwrap();
+                let own_covariance = FlatMatrix {
+                    data: vec![1.0 / information(0, 0)],
+                    nrows: 1,
+                    ncols: 1,
+                };
+                let variance = marginal_entry(
+                    &own_covariance,
+                    &sensitivity,
+                    &propagated(2, &[0, 1], &shared),
+                    &shared.undetermined,
+                    (0, 0),
+                );
+                assert_eq!(oracle.resolved[0], resolved);
+                if resolved {
+                    let expected = oracle.determined.get(0, 0);
+                    assert!(
+                        (variance / expected - 1.0).abs() <= 1e-9,
+                        "{variance} vs {expected}"
+                    );
+                } else {
+                    assert!(variance.is_nan(), "{variance}");
+                }
+            }
+        }
+        {
+            let null = vec![vec![1.0, -2.0]];
+            assert!(moves_along(|s| [1.0, 0.0][s], &null));
+            assert!(!moves_along(|s| [2.0, 1.0][s], &null));
+            assert!(!moves_along(|_| 0.0, &null));
+        }
     }
 }
 

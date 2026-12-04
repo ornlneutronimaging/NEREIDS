@@ -6,6 +6,16 @@ fixes the historical Python ``6.67`` vs Rust ``6.674`` drift).
 """
 
 import nereids
+import pytest
+
+
+def _refused(label, call, error=ValueError, match=None):
+    """Assert that `call()` raises `error` matching `match`; a failure names `label`."""
+    try:
+        with pytest.raises(error, match=match):
+            call()
+    except (AssertionError, pytest.fail.Exception) as failure:
+        raise AssertionError(f"{label}: {failure}") from None
 
 
 def _make_single_resonance(

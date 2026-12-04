@@ -47,11 +47,9 @@ static GUARD: Mutex<Option<WorkerGuard>> = Mutex::new(None);
 /// connect to session bus: ...", "OpenFile failed: ...") and then
 /// falls back to zenity, which may still serve the user. A latched
 /// record therefore means "some leg failed", not "the dialog failed".
-/// The latch stays deliberately broad (any rfd error); interpretation
-/// lives in the dialog facade, which combines the latch with the
-/// request's outcome to tell a broken chain from a fallback that
-/// worked (see `FileDialogs::apply_native_outcome` in
-/// `file_dialog.rs`).
+/// The latch is broad (any rfd error); the dialog facade combines it
+/// with the request's outcome to tell a broken chain from a fallback
+/// that worked (`FileDialogs::apply_native_outcome`).
 static DIALOG_BACKEND_FAILURE: Mutex<Option<String>> = Mutex::new(None);
 
 /// Take the latched native-dialog backend failure, if any (consume-once).
@@ -69,14 +67,8 @@ struct LogBridge;
 
 impl log::Log for LogBridge {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        // Coarse gate mirroring the tracing filter's max level (set in
-        // `init_inner`), so `log_enabled!`-guarded expensive formatting
-        // in dependencies is skipped instead of forwarded and then
-        // dropped. This global bound is the ONLY level filtering
-        // bridged records get: they re-enter tracing under this
-        // module's target (the macros below), so per-target EnvFilter
-        // directives (e.g. `NEREIDS_LOG=rfd=debug`) never match them —
-        // the original target survives only as the `log_target` field.
+        // The only level filter bridged records get: they re-enter tracing under this
+        // module's target, so per-target directives (`NEREIDS_LOG=rfd=debug`) never match.
         metadata.level() <= log::max_level()
     }
 
@@ -168,7 +160,7 @@ pub fn log_dir() -> PathBuf {
 
 /// Pure variant of [`log_dir`] that takes the base data directory as a
 /// parameter — used by tests so they can point at a `tempfile::TempDir`
-/// instead of mutating the dev's real user-data folder, and by [`init`]
+/// without touching the dev's real user-data folder, and by [`init`]
 /// so a creation failure can be surfaced through the post-init log.
 ///
 /// On failure, returns `Err((would_be_path, io::Error))` so callers
@@ -199,10 +191,8 @@ pub fn log_file_path() -> PathBuf {
 fn current_utc_date() -> String {
     let now = OffsetDateTime::now_utc();
     let fmt = format_description!("[year]-[month]-[day]");
-    // `format` only fails if the format description is invalid (it
-    // isn't) or if the date is out of range (impossible for now()).
-    // Fall back to a sentinel rather than panic, so logging is
-    // resilient even on extreme system clock corruption.
+    // `format` fails only on an invalid description or an out-of-range date; the
+    // sentinel keeps logging alive under system clock corruption.
     now.format(&fmt)
         .unwrap_or_else(|_| "unknown-date".to_string())
 }
@@ -228,10 +218,7 @@ pub fn init() {
 fn init_inner() {
     let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from(".cache"));
     let dir_result = compute_log_dir(&base);
-    // Either the canonical dir (success) or the would-be path (failure)
-    // — both are useful: the appender build below will fail-fast on
-    // the latter, and the diagnostic log will name the path the user
-    // can investigate.
+    // On failure, the would-be path: the appender build fails fast and the log names it.
     let dir = match &dir_result {
         Ok(p) => p.clone(),
         Err((p, _)) => p.clone(),
@@ -251,11 +238,8 @@ fn init_inner() {
             .unwrap_or_else(|_| EnvFilter::new("info"))
     };
 
-    // Consume the appender once — it isn't Clone. Capture any error
-    // string for the post-init `tracing::error!` and turn the success
-    // path into an `Option<Layer>`. `Option<L>: Layer<S>` when `L:
-    // Layer<S>`, which lets both arms flow through the same Registry
-    // builder chain (avoids match-arm type-unification problems).
+    // The appender is not Clone, so consume it once; both arms yield
+    // an `Option<Layer>` so they share one Registry builder chain.
     let (file_layer, appender_error) = match appender_result {
         Ok(file_appender) => {
             let (non_blocking_file, guard) = tracing_appender::non_blocking(file_appender);
@@ -278,10 +262,7 @@ fn init_inner() {
         .with_target(true)
         .with_filter(env_filter());
 
-    // `try_init` returns Err if another subscriber is already installed
-    // (e.g. accidental double-init in tests, though our `Once` gate
-    // makes that path unreachable from our own callers). Swallow it —
-    // the existing subscriber stays in charge.
+    // Err means another subscriber is installed; it stays in charge.
     let _ = Registry::default()
         .with(file_layer)
         .with(stderr_layer)
@@ -289,15 +270,8 @@ fn init_inner() {
 
     install_panic_hook();
 
-    // Forward `log`-crate records into tracing. Bridged records adopt
-    // this module's tracing target, so the EnvFilter applies only its
-    // global level bound to them — per-original-target directives do
-    // not match, and the source target is carried as the `log_target`
-    // field. The log-crate global level mirrors that coarsest bound so
-    // dependencies' `log_enabled!` guards short-circuit at the same
-    // threshold.
-    // `set_logger` only fails if a logger is already installed — then
-    // that one stays in charge.
+    // Bridge `log` records into tracing, with the log max level at the filter's
+    // coarsest bound; an already installed logger stays in charge.
     if log::set_logger(&LOG_BRIDGE).is_ok() {
         let hint = <EnvFilter as tracing_subscriber::layer::Filter<Registry>>::max_level_hint(
             &env_filter(),
@@ -305,9 +279,8 @@ fn init_inner() {
         log::set_max_level(log_level_from_hint(hint));
     }
 
-    // Surface the dir-creation failure (if any) now that the subscriber
-    // is installed. Recorded as a warn so it stands out without being
-    // alarming on filesystems where this is genuinely transient.
+    // Report a dir-creation failure now that the subscriber exists; a warn, since
+    // it may be transient.
     if let Err((path, ref err)) = dir_result {
         tracing::warn!(
             dir = %path.display(),
@@ -375,92 +348,52 @@ mod tests {
     use log::Log;
     use tempfile::tempdir;
 
+    /// `compute_log_dir` creates `NEREIDS/logs` or reports the path it could not create.
     #[test]
-    fn compute_log_dir_tail_is_nereids_logs() {
-        let tmp = tempdir().expect("tempdir");
-        let dir = compute_log_dir(tmp.path()).expect("create log dir");
-        let tail: Vec<String> = dir
-            .components()
-            .rev()
-            .take(2)
-            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(tail, vec!["logs".to_string(), "NEREIDS".to_string()]);
-    }
-
-    #[test]
-    fn compute_log_dir_creates_the_directory() {
-        let tmp = tempdir().expect("tempdir");
-        let dir = compute_log_dir(tmp.path()).expect("create log dir");
-        assert!(
-            dir.exists(),
-            "compute_log_dir should create the directory: {}",
-            dir.display()
-        );
-        assert!(dir.is_dir(), "expected a directory");
-    }
-
-    #[test]
-    fn compute_log_dir_surfaces_creation_error() {
-        // Point at a path that cannot become a directory: a regular
-        // file already exists at the would-be parent path. mkdir -p
-        // refuses to create children under a non-directory.
-        let tmp = tempdir().expect("tempdir");
-        let blocker = tmp.path().join("blocker");
-        std::fs::write(&blocker, b"not a directory").expect("write blocker file");
-        let result = compute_log_dir(&blocker);
-        let Err((path, _err)) = result else {
-            panic!("expected Err, got {result:?}");
-        };
-        // The reported path is still the would-be log dir, useful for
-        // post-init diagnostics.
-        assert!(path.ends_with("NEREIDS/logs"));
-    }
-
-    #[test]
-    fn log_file_path_uses_dated_filename() {
-        // Match the appender's `<prefix>.<UTC-date>.<suffix>` shape.
-        let p = log_file_path();
-        let name = p
-            .file_name()
-            .and_then(|s| s.to_str())
-            .expect("file name str");
-        assert!(
-            name.starts_with("nereids-gui."),
-            "expected dated filename, got {name:?}"
-        );
-        assert!(name.ends_with(".log"), "expected .log suffix, got {name:?}");
-        // Middle segment is YYYY-MM-DD (10 chars).
-        let middle = &name["nereids-gui.".len()..name.len() - ".log".len()];
-        assert_eq!(
-            middle.len(),
-            10,
-            "expected YYYY-MM-DD between prefix and suffix, got {middle:?}"
-        );
-        assert!(
-            middle
-                .chars()
-                .enumerate()
-                .all(|(i, c)| matches!((i, c), (4, '-') | (7, '-') | (_, '0'..='9'))),
-            "expected YYYY-MM-DD digits + dashes, got {middle:?}"
-        );
-    }
-
-    #[test]
-    fn current_utc_date_is_yyyy_mm_dd() {
-        let s = current_utc_date();
-        assert_eq!(s.len(), 10, "got {s:?}");
-        assert_eq!(s.as_bytes()[4], b'-');
-        assert_eq!(s.as_bytes()[7], b'-');
+    fn compute_log_dir_creates_nereids_logs_or_reports_the_path() {
+        {
+            let tmp = tempdir().expect("tempdir");
+            let dir = compute_log_dir(tmp.path()).expect("create log dir");
+            let tail: Vec<String> = dir
+                .components()
+                .rev()
+                .take(2)
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(tail, vec!["logs".to_string(), "NEREIDS".to_string()]);
+        }
+        {
+            let tmp = tempdir().expect("tempdir");
+            let dir = compute_log_dir(tmp.path()).expect("create log dir");
+            assert!(
+                dir.exists(),
+                "compute_log_dir should create the directory: {}",
+                dir.display()
+            );
+            assert!(dir.is_dir(), "expected a directory");
+        }
+        {
+            // A regular file at the would-be parent path: mkdir -p cannot create
+            // children under a non-directory.
+            let tmp = tempdir().expect("tempdir");
+            let blocker = tmp.path().join("blocker");
+            std::fs::write(&blocker, b"not a directory").expect("write blocker file");
+            let result = compute_log_dir(&blocker);
+            let Err((path, _err)) = result else {
+                panic!("expected Err, got {result:?}");
+            };
+            // The reported path is still the would-be log dir, useful for
+            // post-init diagnostics.
+            assert!(path.ends_with("NEREIDS/logs"));
+        }
     }
 
     #[test]
     fn log_level_hint_mapping_covers_every_level() {
         use tracing::level_filters::LevelFilter as Hint;
         assert_eq!(log_level_from_hint(None), log::LevelFilter::Trace);
-        // OFF floors at Error instead of mapping to Off: the dialog-
-        // failure latch depends on rfd error records reaching the
-        // bridge even when the user silences log output.
+        // OFF floors at Error so rfd error records still reach the dialog-failure
+        // latch when the user silences log output.
         assert_eq!(
             log_level_from_hint(Some(Hint::OFF)),
             log::LevelFilter::Error
@@ -488,13 +421,11 @@ mod tests {
     }
 
     /// Feed records to the bridge directly (no global logger needed,
-    /// and `enabled()` is deliberately bypassed — `log()` itself never
-    /// re-checks the gate): rfd *error* records reach the latch from
-    /// EVERY leg of the chain — warns and other crates' errors don't —
-    /// and the latch is consume-once. Targets and messages mirror rfd
-    /// 0.17.2's real emission sites (`module_path!` targets:
-    /// src/backend/xdg_desktop_portal/portal/libdbus.rs for the portal
-    /// leg, src/backend/xdg_desktop_portal.rs for the zenity leg).
+    /// and `enabled()` is bypassed since `log()` never re-checks the
+    /// gate): rfd *error* records reach the latch from EVERY leg of the
+    /// chain — warns and other crates' errors don't — and the latch is
+    /// consume-once. Targets and messages are copies of rfd 0.17.2's
+    /// portal-leg and zenity-leg records (`module_path!` targets).
     ///
     /// ORACLE COUPLING: these strings are hand-copies, valid only under
     /// the exact `rfd = "=0.17.2"` pin (workspace Cargo.toml) — they

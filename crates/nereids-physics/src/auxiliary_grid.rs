@@ -24,9 +24,6 @@ use crate::resolution::{ResolutionFunction, ResolutionParams};
 use nereids_core::constants::NEAR_ZERO_FLOOR;
 
 /// Number of boundary data points used to compute extension spacing.
-///
-/// SAMMY Ref: `dat/mdat4.f90` Escale lines 56-97 for the spacing; the
-/// amounts come from `rsl/mrsl4.f90` Wdsint
 const N_BOUNDARY_REF: usize = 5;
 
 /// Relative tolerance for duplicate detection during grid merge.
@@ -139,9 +136,9 @@ impl Spacing {
     }
 }
 
-/// The points stepping outward from `e_edge` to `target_e`, evenly spaced in
-/// `spacing` at the average spacing of the `n_ref` data points from `e_edge`
-/// to `e_ref`, ending at `target_e` itself; a lattice point within the merge
+/// The points stepping outward to `target_e` beyond `e_edge`, evenly spaced in
+/// `spacing` at the average spacing of the `n_ref` data points between `e_edge`
+/// and `e_ref`, ending at `target_e` itself; a lattice point within the merge
 /// tolerance of the target is left out.
 fn step_outward(
     spacing: Spacing,
@@ -223,20 +220,8 @@ fn build_extended_grid_inner(
     let (low, high) = ResolutionFunction::Gaussian(*res).grid_bounds_ev(data_energies);
     let (mut grid, _) = extend_boundaries(data_energies, low, high, Spacing::SqrtEnergy);
 
-    // ── Step 2: Adaptive intermediate points ────────────────────────────
-    // Insert intermediate points where the grid spacing exceeds a fraction
-    // of the local resolution width.  This ensures the resolution broadening
-    // integral has enough quadrature points even on coarse grids.
-    //
-    // Target: spacing ≤ W/4 (at least ~20 points per 5σ window).
-    //
-    // W/4 is sufficient: the PW-linear Gaussian integration is exact for
-    // linear cross-section segments, so the error depends on the cross-section
-    // curvature × h², not on quadrature point count.  Fine-structure points
-    // (Step 3) densify around narrow resonances where curvature is high.
-    //
-    // SAMMY analogue: dat/mdata.f90 Eqxtra (with nxtra=0 default, but
-    // SAMMY's fine-structure + Xcoef quadrature compensates).
+    // ── Step 2: Spacing ≤ W/4; PW-linear Gaussian integration is exact on linear
+    // segments, so the error scales as curvature × h², which Step 3 handles.
     if add_intermediate {
         let mut extra: Vec<f64> = Vec::new();
         for k in 0..grid.len() - 1 {
@@ -265,12 +250,8 @@ fn build_extended_grid_inner(
         }
     }
 
-    // ── Step 3: Resonance fine-structure (Fspken) ───────────────────────
-    // For each resonance within the grid range, check if the grid has at
-    // least MIN_POINTS_PER_WIDTH points across [E_res-Gd, E_res+Gd].
-    // If not, add uniformly-spaced points with spacing Eg = FRACTN * Gd,
-    // plus exponentially-graded tail/transition points.
-    // SAMMY Ref: dat/mdat4.f90 Fspken lines 243-284, Add_Pnts lines 333-532
+    // ── Step 3: Resonances with too few points across [E_res-Gd, E_res+Gd] get
+    // points at Eg = FRACTN * Gd plus exponentially graded transition points.
     if !resonances.is_empty() {
         let mut fine_pts: Vec<f64> = Vec::new();
         for &(eres, gd) in resonances {
@@ -345,11 +326,8 @@ fn fine_structure_points(grid: &[f64], eres: f64, gd: f64) -> Vec<f64> {
         }
     }
 
-    // Exponentially graded transition points beyond ±Gd.
-    // Bridge from fine-structure spacing to the surrounding grid spacing
-    // with doubling steps, preventing the abrupt spacing jumps that cause
-    // Xcoef quadrature weight instability.
-    // SAMMY Ref: Add_Pnts — DgradV/UgradV calls at lines 551-553, 659-661
+    // Beyond ±Gd, spacing doubles out to the surrounding grid; abrupt spacing
+    // jumps make the Xcoef quadrature weights unstable.
 
     // Down-side: bridge from xmin to the nearest grid point below.
     let idx_below = lo; // lo is the first grid index >= xmin
@@ -440,110 +418,128 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_empty_grid() {
-        let (ext, indices) = build_extended_grid(&[], None, &[]);
-        assert!(ext.is_empty());
-        assert!(indices.is_empty());
+    fn degenerate_inputs_return_the_data_grid() {
+        let cases: [(&str, Vec<f64>); 3] = [
+            ("empty", vec![]),
+            ("single point", vec![100.0]),
+            ("no resolution", vec![1.0, 5.0, 10.0]),
+        ];
+        for (label, data) in cases {
+            let (ext, indices) = build_extended_grid(&data, None, &[]);
+            assert_eq!(ext, data, "{label}");
+            assert_eq!(indices, (0..data.len()).collect::<Vec<_>>(), "{label}");
+        }
     }
 
+    /// Each case: label, data, resolution, resonances `(E, Γ_D)`, and whether
+    /// the grid must extend beyond both data ends.
     #[test]
-    fn test_single_point() {
-        let energies = vec![100.0];
-        let (ext, indices) = build_extended_grid(&energies, None, &[]);
-        assert_eq!(ext, vec![100.0]);
-        assert_eq!(indices, vec![0]);
+    fn extended_grid_is_sorted_positive_and_keeps_every_data_point() {
+        type Case = (
+            &'static str,
+            Vec<f64>,
+            ResolutionParams,
+            Vec<(f64, f64)>,
+            bool,
+        );
+        let cases: [Case; 4] = [
+            (
+                "four decades",
+                vec![1.0, 5.0, 10.0, 100.0],
+                ResolutionParams::new(10.0, 0.01, 0.001, 0.0).unwrap(),
+                vec![],
+                false,
+            ),
+            (
+                "extension covers 5 sigma",
+                (0..20).map(|i| 100.0 + i as f64 * 5.0).collect(),
+                ResolutionParams::new(10.0, 0.1, 0.01, 0.0).unwrap(),
+                vec![],
+                true,
+            ),
+            (
+                "keV grid",
+                (0..10).map(|i| 1000.0 + i as f64 * 100.0).collect(),
+                ResolutionParams::new(50.0, 0.05, 0.01, 0.0).unwrap(),
+                vec![],
+                false,
+            ),
+            (
+                "low-energy grid stays positive",
+                vec![1.0, 2.0, 3.0],
+                ResolutionParams::new(10.0, 0.1, 0.01, 0.0).unwrap(),
+                vec![],
+                false,
+            ),
+        ];
+        let fine_structure_case = (
+            "after fine-structure insertion",
+            (0..20)
+                .map(|i| 490.0 + i as f64 * 5.0)
+                .collect::<Vec<f64>>(),
+            ResolutionParams::new(10.0, 0.01, 0.001, 0.0).unwrap(),
+            vec![(500.0, 1.0), (520.0, 0.5)],
+            false,
+        );
+        for (label, data, res, resonances, extends) in cases
+            .into_iter()
+            .chain(std::iter::once(fine_structure_case))
+        {
+            let (ext, indices) = build_extended_grid(&data, Some(&res), &resonances);
+            assert!(ext.len() >= data.len(), "{label}");
+            assert_eq!(indices.len(), data.len(), "{label}");
+            for (i, &e) in data.iter().enumerate() {
+                assert!(
+                    (ext[indices[i]] - e).abs() < 1e-10,
+                    "{label}: data[{i}]={e} not at ext[{}]={}",
+                    indices[i],
+                    ext[indices[i]]
+                );
+            }
+            for pair in ext.windows(2) {
+                assert!(
+                    pair[0] < pair[1],
+                    "{label}: grid not sorted: {} >= {}",
+                    pair[0],
+                    pair[1]
+                );
+            }
+            for &e in &ext {
+                assert!(e > 0.0, "{label}: non-positive energy: {e}");
+            }
+            if extends {
+                assert!(
+                    ext[0] < data[0],
+                    "{label}: expected extension below data[0]={}, got ext[0]={}",
+                    data[0],
+                    ext[0]
+                );
+                assert!(
+                    *ext.last().unwrap() > *data.last().unwrap(),
+                    "{label}: expected extension above data max"
+                );
+            }
+        }
     }
 
+    /// Fine structure fills a resonance the grid under-samples, and adds
+    /// nothing to a dense grid or for a resonance outside the data range.
     #[test]
-    fn test_no_resolution_identity() {
-        let data = vec![1.0, 5.0, 10.0];
-        let (ext, indices) = build_extended_grid(&data, None, &[]);
-        assert_eq!(ext, data);
-        assert_eq!(indices, vec![0, 1, 2]);
-    }
-
-    #[test]
-    fn test_data_indices_roundtrip() {
-        let data = vec![1.0, 5.0, 10.0, 100.0];
+    fn fine_structure_adds_points_only_where_the_grid_is_sparse() {
         let res = ResolutionParams::new(10.0, 0.01, 0.001, 0.0).unwrap();
-        let (ext, indices) = build_extended_grid(&data, Some(&res), &[]);
-        assert!(ext.len() >= data.len());
-        for (i, &e) in data.iter().enumerate() {
-            assert!(
-                (ext[indices[i]] - e).abs() < 1e-10,
-                "data[{i}]={e} not at ext[{}]={}",
-                indices[i],
-                ext[indices[i]]
-            );
-        }
-    }
 
-    #[test]
-    fn test_extension_covers_5sigma() {
-        let data: Vec<f64> = (0..20).map(|i| 100.0 + i as f64 * 5.0).collect();
-        let res = ResolutionParams::new(10.0, 0.1, 0.01, 0.0).unwrap();
-        let (ext, _) = build_extended_grid(&data, Some(&res), &[]);
-
-        assert!(
-            ext[0] < data[0],
-            "expected extension below data[0]={}, got ext[0]={}",
-            data[0],
-            ext[0]
-        );
-        assert!(
-            *ext.last().unwrap() > *data.last().unwrap(),
-            "expected extension above data max"
-        );
-    }
-
-    #[test]
-    fn test_grid_is_sorted() {
-        let data: Vec<f64> = (0..10).map(|i| 1000.0 + i as f64 * 100.0).collect();
-        let res = ResolutionParams::new(50.0, 0.05, 0.01, 0.0).unwrap();
-        let (ext, _) = build_extended_grid(&data, Some(&res), &[]);
-        for pair in ext.windows(2) {
-            assert!(
-                pair[0] < pair[1],
-                "grid not sorted: {} >= {}",
-                pair[0],
-                pair[1]
-            );
-        }
-    }
-
-    #[test]
-    fn test_grid_all_positive() {
-        let data = vec![1.0, 2.0, 3.0];
-        let res = ResolutionParams::new(10.0, 0.1, 0.01, 0.0).unwrap();
-        let (ext, _) = build_extended_grid(&data, Some(&res), &[]);
-        for &e in &ext {
-            assert!(e > 0.0, "non-positive energy: {e}");
-        }
-    }
-
-    #[test]
-    fn test_fine_structure_adds_points() {
-        // Test fine-structure in isolation (no intermediate points) by calling
-        // build_extended_grid_inner directly.
-        // Sparse grid with a narrow resonance at 500 eV, Gd = 1 eV.
-        // Grid has ~5 eV spacing → only ~0-1 point in [499, 501].
+        // ~5 eV spacing leaves at most one point in [499, 501] for Γ_D = 1 eV;
+        // the inner builder isolates fine structure from intermediate points.
         let data: Vec<f64> = (0..20).map(|i| 490.0 + i as f64 * 5.0).collect();
-        let res = ResolutionParams::new(10.0, 0.01, 0.001, 0.0).unwrap();
-        let resonances = vec![(500.0, 1.0)]; // E_res=500 eV, Gd=1 eV
-
-        // Without fine-structure, boundary-only:
+        let resonances = vec![(500.0, 1.0)];
         let (ext_without, _) = build_extended_grid_inner(&data, Some(&res), &[], false);
-        // With fine-structure, still no intermediates:
         let (ext_with, _) = build_extended_grid_inner(&data, Some(&res), &resonances, false);
-
         assert!(
             ext_with.len() > ext_without.len(),
             "fine-structure should add points: {} vs {}",
             ext_with.len(),
             ext_without.len()
         );
-
-        // Check that there are now ≥10 points in [499, 501].
         let lo = ext_with.partition_point(|&e| e < 499.0);
         let hi = ext_with.partition_point(|&e| e <= 501.0);
         assert!(
@@ -551,74 +547,42 @@ mod tests {
             "expected ≥{MIN_POINTS_PER_WIDTH} points in resonance width, got {}",
             hi - lo
         );
-    }
 
-    #[test]
-    fn test_fine_structure_skips_dense_grid() {
-        // Dense grid: 0.1 eV spacing around a resonance with Gd=1.0 eV.
-        // Already has ~20 points in [499, 501] → no fine-structure needed.
-        let data: Vec<f64> = (0..100).map(|i| 495.0 + i as f64 * 0.1).collect();
-        let res = ResolutionParams::new(10.0, 0.01, 0.001, 0.0).unwrap();
-        let resonances = vec![(500.0, 1.0)];
-
-        let (ext_without, _) = build_extended_grid(&data, Some(&res), &[]);
-        let (ext_with, _) = build_extended_grid(&data, Some(&res), &resonances);
-
-        assert_eq!(
-            ext_without.len(),
-            ext_with.len(),
-            "dense grid should not get extra fine-structure points"
-        );
-    }
-
-    #[test]
-    fn test_fine_structure_data_indices_valid() {
-        // Verify data points are still found correctly after fine-structure insertion.
-        let data: Vec<f64> = (0..20).map(|i| 490.0 + i as f64 * 5.0).collect();
-        let res = ResolutionParams::new(10.0, 0.01, 0.001, 0.0).unwrap();
-        let resonances = vec![(500.0, 1.0), (520.0, 0.5)];
-
-        let (ext, indices) = build_extended_grid(&data, Some(&res), &resonances);
-        assert_eq!(indices.len(), data.len());
-        for (i, &e) in data.iter().enumerate() {
-            assert!(
-                (ext[indices[i]] - e).abs() < 1e-10,
-                "data[{i}]={e} not at ext[{}]={}",
-                indices[i],
-                ext[indices[i]]
+        type Case = (&'static str, Vec<f64>, Vec<(f64, f64)>);
+        let cases: [Case; 2] = [
+            (
+                "dense grid",
+                (0..100).map(|i| 495.0 + i as f64 * 0.1).collect(),
+                vec![(500.0, 1.0)],
+            ),
+            (
+                "resonances outside the data range",
+                (0..10).map(|i| 100.0 + i as f64 * 10.0).collect(),
+                vec![(50.0, 1.0), (300.0, 1.0)],
+            ),
+        ];
+        for (label, data, resonances) in cases {
+            let (ext_without, _) = build_extended_grid(&data, Some(&res), &[]);
+            let (ext_with, _) = build_extended_grid(&data, Some(&res), &resonances);
+            assert_eq!(
+                ext_without.len(),
+                ext_with.len(),
+                "{label}: no extra fine-structure points expected"
             );
+            for pair in ext_with.windows(2) {
+                assert!(
+                    pair[0] < pair[1],
+                    "{label}: grid not sorted: {} >= {}",
+                    pair[0],
+                    pair[1]
+                );
+            }
         }
     }
 
-    #[test]
-    fn test_fine_structure_outside_range_ignored() {
-        // Resonance outside data range should not add points.
-        let data: Vec<f64> = (0..10).map(|i| 100.0 + i as f64 * 10.0).collect();
-        let res = ResolutionParams::new(10.0, 0.01, 0.001, 0.0).unwrap();
-        let resonances = vec![(50.0, 1.0), (300.0, 1.0)]; // Both outside [100, 190]
-
-        let (ext_without, _) = build_extended_grid(&data, Some(&res), &[]);
-        let (ext_with, _) = build_extended_grid(&data, Some(&res), &resonances);
-
-        // May differ slightly due to boundary extension, but the resonance
-        // outside the extended range should not add fine-structure.
-        // Just verify the grid is valid.
-        assert!(ext_with.len() >= data.len());
-        for pair in ext_with.windows(2) {
-            assert!(
-                pair[0] < pair[1],
-                "grid not sorted: {} >= {}",
-                pair[0],
-                pair[1]
-            );
-        }
-        // Both resonances are far outside data range, should have same grid.
-        assert_eq!(ext_without.len(), ext_with.len());
-    }
-
-    /// The grid ends exactly at the bounds it was asked to span and keeps
-    /// every data point, even when a bound lies within the merge tolerance of
-    /// a lattice point or of the data's own end.
+    /// The grid ends exactly at the bounds it is given and keeps every data
+    /// point, even when a bound lies within the merge tolerance of a lattice
+    /// point or of the data's own end.
     #[test]
     fn grid_ends_exactly_at_its_bounds_through_the_merge() {
         let data: Vec<f64> = (0..5).map(|i| 100.0 + f64::from(i)).collect();

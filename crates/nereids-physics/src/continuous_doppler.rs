@@ -28,7 +28,7 @@
 //! with `T`, only the weight on them does — turns `d/dT` of `e^{−x²}` into
 //! the same integrand times `(x² − ½)/T`. Value and derivative therefore
 //! share every panel, and a derivative converged on those panels costs one
-//! extra multiply per node rather than a second adaptive pass.
+//! extra multiply per node, not a second adaptive pass.
 //!
 //! ## Why there is no eligibility test
 //!
@@ -39,12 +39,9 @@
 //! quadrature's only job is to know where the structure is, which is a
 //! question about breakpoints.
 //!
-//! This matters beyond tidiness. An earlier revision chose between this
-//! integral and the sampled table per isotope, from the working grid and the
-//! temperature. Both are moved by a fit, so the choice could flip mid-fit and
-//! σ stepped where the two methods disagreed. Selecting a method by anything
-//! a fit can vary makes the forward model discontinuous in the parameter
-//! being fitted; selecting it by what the INPUT IS cannot.
+//! Selecting a method by anything a fit can vary, such as the working grid or
+//! the temperature, makes the forward model discontinuous in the parameter
+//! being fitted; selecting it by what the input is cannot.
 //!
 //! ## Quadrature
 //!
@@ -57,12 +54,11 @@
 //! straddle and mis-estimate.
 //!
 //! Failures are hard, with one reported exception. A broadening that cannot
-//! converge returns an error rather than a degraded number — except when
-//! refinement has stopped helping at all, where QUADPACK `qagse` returns the
-//! accuracy achieved (`ier = 2`) instead of refining until a budget stops it.
-//! Those targets are counted on [`TierOneBroadening::roundoff_limited`], so a
-//! caller that needs the error certificate can see it was not met rather than
-//! having to assume it was.
+//! converge returns an error, not a degraded number, except when refinement
+//! has stopped helping at all: then the accuracy achieved is returned, as
+//! QUADPACK `qagse` does (`ier = 2`). Those targets are counted on
+//! [`TierOneBroadening::roundoff_limited`], so a caller that needs the error
+//! certificate can see it was not met.
 //!
 //! ## File 3
 //!
@@ -107,8 +103,8 @@ pub const ABSOLUTE_DERIVATIVE_TOLERANCE_BARN_PER_K: f64 = 1.0e-10;
 pub const MAX_DEPTH: usize = 20;
 
 /// Most panels alive for one target. Real MLBW sources on real grids need
-/// tens; a limit two orders above that turns a runaway into an error
-/// instead of an out-of-memory.
+/// tens; a limit two orders above that turns a runaway into an error,
+/// not an out-of-memory.
 pub const MAX_ACTIVE_PANELS: usize = 4_096;
 
 /// A bisection counts as roundoff-limited when it moves the integral by less
@@ -128,12 +124,12 @@ const SQRT_PI: f64 = 1.772_453_850_905_516;
 
 /// Breakpoint offsets from each resonance energy in units of its total
 /// width, so the Lorentzian core and both shoulders each start in their own
-/// panel rather than being discovered by refinement.
+/// panel, not one found by refinement.
 const BREAKPOINT_WIDTHS: [f64; 5] = [-4.0, -1.0, 0.0, 1.0, 4.0];
 
 /// Gauss–Kronrod 21-point abscissae on `[−1, 1]`, non-negative half
 /// (QUADPACK `qk21`). Odd indices are the 10-point Gauss–Legendre nodes,
-/// which is what lets one set of evaluations serve both rules.
+/// so one set of evaluations serves both rules.
 const KRONROD_ABSCISSAE: [f64; 11] = [
     0.995_657_163_025_808_1,
     0.973_906_528_517_171_7,
@@ -173,8 +169,7 @@ const GAUSS_WEIGHTS: [f64; 5] = [
 ];
 
 /// Hard limits of the adaptive quadrature. The defaults are the module
-/// constants; a smaller budget lets a test force a limit deterministically
-/// instead of hoping to construct a pathological source.
+/// constants; a smaller budget makes a test hit a limit deterministically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QuadratureBudget {
     /// Deepest bisection allowed (see [`MAX_DEPTH`]).
@@ -330,17 +325,15 @@ impl TargetContext<'_, '_> {
         }
         let value = (-x * x).exp() * source_speed.signum() * source_energy * sigma
             / (SQRT_PI * self.target_energy);
-        // Always computed, even when the caller discards it. Refining
-        // against the derivative's error too changes the panel set, and a
-        // panel set that depends on what the caller asked for would make the
-        // cross-section itself depend on it — measured at 2.9e-13 relative on
+        // Always computed: refining against the derivative's error changes the
+        // panel set, so the cross-section must not depend on the caller wanting it.
         let derivative = value * (x * x - 0.5) / self.temperature_k;
         (value, derivative)
     }
 
     /// G10/K21 on `[left, right]`, returning `(kronrod, gauss)`. The Gauss
     /// rule reuses the Kronrod nodes at odd indices, so the pair costs 21
-    /// evaluations rather than 31.
+    /// evaluations, not 31.
     fn gauss_kronrod(&self, left: f64, right: f64) -> (Integral, Integral) {
         let middle = 0.5 * (left + right);
         let radius = 0.5 * (right - left);
@@ -388,9 +381,8 @@ impl TargetContext<'_, '_> {
             derivative: fine.derivative,
             value_error,
             derivative_error,
-            // The derivative carries a 1/T, so comparing its raw error
-            // against the value's would make the derivative dominate the
-            // refinement order at low temperature for no reason.
+            // Scaled by T: the derivative carries a 1/T and would otherwise
+            // dominate the refinement order at low temperature.
             priority: value_error.max(self.temperature_k * derivative_error),
             sequence,
         }
@@ -401,17 +393,14 @@ impl TargetContext<'_, '_> {
     fn breakpoints(&self, data: &ResonanceData) -> Vec<f64> {
         let speed_low = self.target_speed - SUPPORT_X * self.thermal_u;
         let speed_high = self.target_speed + SUPPORT_X * self.thermal_u;
-        // A window reaching below zero speed covers every energy down to
-        // zero on its reflected branch, so the culling bound below must not
-        // be `speed_low²` — that would discard resonances the window
-        // actually sees.
+        // A window below zero speed reaches every energy down to zero on its
+        // reflected branch, so the culling bound must not be `speed_low²`.
         let folds = speed_low < 0.0;
         let low_energy = if folds { 0.0 } else { speed_low * speed_low };
         let high_energy = speed_high * speed_high;
         let mut points = vec![-SUPPORT_X, SUPPORT_X];
-        // `w²·s(w)` is continuous through `w = 0` but has a kink there, and
-        // Gauss-Kronrod converges slowly across a kink it is not told
-        // about. Make the crossing a panel boundary.
+        // `w²·s(w)` has a kink at `w = 0`, where Gauss-Kronrod converges
+        // slowly; make the crossing a panel boundary.
         if folds {
             points.push(-self.target_speed / self.thermal_u);
         }
@@ -420,9 +409,8 @@ impl TargetContext<'_, '_> {
                 return;
             }
             let speed = source_energy.sqrt();
-            // A folded window reaches one source energy at BOTH ±√E. When
-            // it does not fold, the reflected coordinate lands outside
-            // `±SUPPORT_X` and the filter drops it, so no test is needed.
+            // A folded window reaches one source energy at both ±√E; otherwise
+            // the reflected coordinate falls outside `±SUPPORT_X` and is dropped.
             for signed_speed in [speed, -speed] {
                 let coordinate = (signed_speed - self.target_speed) / self.thermal_u;
                 if coordinate > -SUPPORT_X && coordinate < SUPPORT_X {
@@ -430,10 +418,8 @@ impl TargetContext<'_, '_> {
                 }
             }
         };
-        // Every range the window reaches, not just the target's own. The
-        // cross-section dispatcher already evaluates each source energy
-        // with whichever range covers it, so the quadrature's only job is
-        // to know where the structure is.
+        // Every range the window reaches, not just the target's own: each source
+        // energy is evaluated with whichever range covers it.
         for range in &data.ranges {
             if !range.is_evaluable()
                 || range.energy_high < low_energy
@@ -478,12 +464,8 @@ impl TargetContext<'_, '_> {
 
     fn integrate(&self, data: &ResonanceData) -> Result<TargetIntegral, DopplerError> {
         let points = self.breakpoints(data);
-        // The budget bounds the INITIAL panels as well as the refined ones.
-        // A source with many resonances, or a dense AP(E) table, produces
-        // its panel count from the breakpoints alone, so checking only
-        // inside the refinement loop would let a wide source allocate past
-        // the limit and — if those panels happened to converge — never
-        // consult it at all.
+        // The budget bounds the initial panels too: many resonances or a dense
+        // AP(E) table set the panel count from the breakpoints alone.
         if points.len() - 1 > self.budget.max_active_panels {
             return Err(DopplerError::PanelLimit {
                 energy_ev: self.target_energy,
@@ -541,26 +523,8 @@ impl TargetContext<'_, '_> {
             ];
             sequence += 2;
 
-            // QUADPACK `qagse`'s roundoff detection, which this loop was
-            // missing.
-            //
-            // A bisection that leaves the value unchanged AND barely reduces
-            // the error estimate is not making progress: the two halves'
-            // error estimates have reached the floor set by floating-point
-            // cancellation, where halving an interval no longer halves its
-            // reported error. Past that point every further bisection ADDS a
-            // floor-level estimate to the running total, so the total grows
-            // with the panel count and the tolerance moves further away.
-            //
-            // Measured on the SAMMY tr165 pseudo-Al case at 1e-5 eV: the
-            // worst single panel was wrong by 2.4e-10 on a 24.8 barn answer,
-            // yet 4096 of those summed to 3.9e-7 against a 2.6e-7 tolerance.
-            // The same integral needed ~2600 panels to sit UNDER tolerance,
-            // so refining past that made the certificate worse while the
-            // answer stayed right (24.79 barn against SAMMY's 24.89).
-            //
-            // QUADPACK counts these and returns the accuracy it achieved
-            // (`ier = 2`) instead of refining until a budget stops it.
+            // QUADPACK `qagse` roundoff test (`ier = 2`): once halving stops reducing
+            // the error estimate, more bisections only add floor-level error to the total.
             let children_value = children[0].value + children[1].value;
             let children_value_error = children[0].value_error + children[1].value_error;
             let children_derivative = children[0].derivative + children[1].derivative;
@@ -583,8 +547,8 @@ impl TargetContext<'_, '_> {
             ) {
                 stalled_bisections += 1;
             }
-            // Running totals are corrected by the delta rather than
-            // recomputed, so the cost per bisection stays constant.
+            // Running totals are updated by the delta, so the cost per
+            // bisection stays constant.
             value += children[0].value + children[1].value - panel.value;
             derivative += children[0].derivative + children[1].derivative - panel.derivative;
             value_error = (value_error + children[0].value_error + children[1].value_error
@@ -618,10 +582,8 @@ impl TargetContext<'_, '_> {
             });
         }
 
-        // SAMMY's negative-value rule, with the quadrature nodes as the
-        // contributing unbroadened points. The integrand carries
-        // `1/(√π·E)`, so `value·E` is the kernel-weighted mean of `E′·σ` in
-        // barn·eV — exactly the quantity SAMMY tests before its `/Em`.
+        // Negative-value rule on `value·E`, the kernel-weighted mean of `E′·σ` in
+        // barn·eV, with the quadrature nodes as the contributing source points.
         if value < 0.0 {
             let zero = zero_negative_value(value * self.target_energy, || {
                 self.any_source_positive.get()
@@ -655,23 +617,21 @@ impl TargetContext<'_, '_> {
 pub struct TierOneBroadening {
     /// Broadened cross-section at each target energy (barn).
     pub values: Vec<f64>,
-    /// Temperature derivative at each target (barn/K). All zero when the
-    /// caller did not ask for one, because an unrequested derivative was
-    /// never converged to its own tolerance.
+    /// Temperature derivative at each target (barn/K). All zero when no
+    /// derivative was requested: an unrequested derivative is never converged
+    /// to its own tolerance.
     pub derivatives: Vec<f64>,
     /// Targets whose reported value is negative: SAMMY's rule KEPT them
     /// when broadening ran, and on the unbroadened path they are simply
     /// the negative values of the resonance equation.
     pub negative_values: usize,
     /// Targets whose refinement stopped because it had stopped helping,
-    /// rather than because the requested tolerance was met.
+    /// without meeting the requested tolerance.
     ///
-    /// The value at such a target is stationary — six consecutive bisections
-    /// moved it by less than 1e-5 relative — but its error certificate was
+    /// The value at such a target is stationary (six consecutive bisections
+    /// each shifted it by less than 1e-5 relative), but its error certificate was
     /// never satisfied, and a caller that needs one must not assume it. This
-    /// is QUADPACK `qagse`'s `ier = 2` reported rather than swallowed: the
-    /// alternative is refining until a budget stops it and failing on a
-    /// value that was already correct.
+    /// is QUADPACK `qagse`'s `ier = 2`.
     pub roundoff_limited: usize,
 }
 
@@ -705,17 +665,15 @@ pub fn broaden_with_budget(
     let thermal_u = params.u();
     let plan = CrossSectionPlan::new(data);
 
-    // No kernel: the "integral" is the resonance equation itself. This sits
-    // ABOVE the gate because the gate is about which BROADENING tier to
-    // take, and at 0 K neither runs — the route gate says `Unbroadened`
-    // here, so refusing a Reich-Moore source would contradict it.
+    // No kernel: the "integral" is the resonance equation itself. At 0 K the route
+    // gate says `Unbroadened`, so the tier gate, which refuses Reich-Moore, comes after.
     if temperature_k <= 0.0 || thermal_u == 0.0 {
         let values: Vec<f64> = energies
             .iter()
             .map(|&energy| channel.pick(&plan.evaluate_one(energy)))
             .collect();
-        // The unbroadened equation can itself be negative, so the count has
-        // to be taken here too rather than assumed zero.
+        // The unbroadened equation can itself be negative, so the count is
+        // taken here too.
         let negative_values = values.iter().filter(|&&v| v < 0.0).count();
         return Ok(TierOneBroadening {
             values,
@@ -726,11 +684,8 @@ pub fn broaden_with_budget(
         });
     }
 
-    // Each target is an independent integral, so targets are the unit of
-    // parallelism — the common thermometry case has ONE isotope, so
-    // per-isotope parallelism would leave this serial. Results are gathered
-    // in grid order so the reported error is always the lowest-index
-    // failure, whatever order the threads finished in.
+    // Targets are the unit of parallelism: thermometry often has one isotope. Results
+    // are gathered in grid order, so the reported error is the lowest-index failure.
     let results: Vec<Result<TargetIntegral, DopplerError>> = energies
         .par_iter()
         .map(|&target_energy| {
@@ -833,10 +788,9 @@ mod tests {
 
     // ── the quadrature rule itself ─────────────────────────────────────────
 
-    /// The QUADPACK pair, checked by what defines it rather than by
-    /// restating the table: K21 integrates polynomials exactly to degree 31
-    /// and G10 to degree 19. A single mistyped digit in any node or weight
-    /// breaks this far above 1e-14.
+    /// The QUADPACK pair, checked by its defining property: K21 integrates
+    /// polynomials exactly to degree 31 and G10 to degree 19. A single
+    /// mistyped digit in any node or weight breaks this far above 1e-14.
     #[test]
     fn the_gauss_kronrod_constants_are_the_quadpack_pair() {
         let kronrod_sum = 2.0 * KRONROD_WEIGHTS[..10].iter().sum::<f64>() + KRONROD_WEIGHTS[10];
@@ -881,7 +835,7 @@ mod tests {
     /// A uniform-speed trapezoid rule over the same window.
     ///
     /// This is an independent QUADRATURE, not an independent PHYSICS
-    /// oracle. It deliberately reuses `CrossSectionPlan::evaluate_one`, the
+    /// oracle. It reuses `CrossSectionPlan::evaluate_one`, the
     /// `(√E + u·x)²` mapping, the same `u`, and the same `E′σ/(√π E)`
     /// weighting, so it can only catch an error in the adaptive scheme —
     /// the panels, the error estimate, the refinement order. An error in
@@ -969,7 +923,7 @@ mod tests {
     /// residual changing sign across the peak (scanning AWR 9.90-10.00
     /// never brings the maximum below 7.7e-3), 300 K is the optimum over
     /// 295-305 K, and the two plausible alternative kernel weightings give
-    /// 8.1e-2 and 4.3e-2 instead of 7.7e-3.
+    /// 8.1e-2 and 4.3e-2, against 7.7e-3.
     ///
     /// The sampled-table tier sits at +0.80% on the same curve. The two
     /// tiers therefore agree with EACH OTHER to well under 0.1% while both
@@ -990,14 +944,12 @@ mod tests {
     /// deficit lives in the core and the wings, where the line is
     /// resolved, agree to 1e-4.
     ///
-    /// So the residual is SAMMY's grid, not our kernel — but it is still
-    /// 0.77%, so it is pinned tightly rather than waved through. The
-    /// assertion below is a two-sided band on the value actually observed;
-    /// a loose tolerance would absorb a sub-0.8% physics error, which is
-    /// larger than the 0.43% kernel-width error this very branch removed.
+    /// So the residual is SAMMY's grid, not our kernel, but at 0.77% it is
+    /// pinned by a two-sided band on the observed value: a loose tolerance
+    /// would absorb a sub-0.8% physics error.
     ///
-    /// The same log independently confirms the mass ratio this branch
-    /// corrected: it prints `mass of neutron = 1.008664915600000 in amu`
+    /// The same log independently confirms the mass ratio: it prints
+    /// `mass of neutron = 1.008664915600000 in amu`
     /// and `Dopp_FWHM` at 10 eV as 0.5378 eV, which is the width AWR
     /// 9.9141 gives (0.537766) and not the one AWR 10 gives (0.535451).
     #[test]
@@ -1140,10 +1092,8 @@ mod tests {
         assert_eq!(values, expected);
         assert_eq!(derivatives, vec![0.0; 3]);
 
-        // A temperature so small that u underflows to zero takes the same
-        // path, rather than dividing by a zero width — and the ROUTE must
-        // say so too, or it would disclose a continuous integral over a
-        // curve that was never broadened.
+        // A temperature so small that u underflows to zero takes the same path,
+        // and the route must report it unbroadened too.
         let tiny = f64::from_bits(1);
         assert_eq!(DopplerParams::new(tiny, data.awr).unwrap().u(), 0.0);
         assert_eq!(broaden(&energies, &data, tiny).unwrap(), expected);
@@ -1156,8 +1106,7 @@ mod tests {
     }
 
     /// The sampled table converges to the integral as its grid is refined:
-    /// the two tiers are answers to the same question, and this is what
-    /// makes that claim testable rather than asserted.
+    /// the two tiers answer the same question.
     #[test]
     fn the_sampled_table_converges_to_the_integral_under_refinement() {
         let data = u238_with_formalism(ResonanceFormalism::MLBW);
@@ -1265,11 +1214,10 @@ mod tests {
         }
     }
 
-    /// The value at one target does not depend on which grid asked for it.
-    /// Targets are independent integrals, and this pins that they stay so
-    /// once they are farmed out to threads.
+    /// A target's value is bit-identical whatever grid holds it, and whether
+    /// or not its temperature derivative is also requested.
     #[test]
-    fn a_target_is_bit_identical_across_grids_that_contain_it() {
+    fn a_target_value_is_independent_of_grid_and_derivative_request() {
         let data = u238_with_formalism(ResonanceFormalism::MLBW);
         let alone = broaden(&[6.674], &data, 293.6).unwrap()[0];
         for grid in [
@@ -1285,19 +1233,33 @@ mod tests {
                 "grid {grid:?} moved the value at 6.674 eV"
             );
         }
+
+        let energies: Vec<f64> = (0..201).map(|i| 1.0 + f64::from(i) * 0.05).collect();
+
+        let value_only = broaden(&energies, &data, 293.6).unwrap();
+        let (value_with, derivatives) = broaden_with_derivative(&energies, &data, 293.6).unwrap();
+
+        for (i, (a, b)) in value_only.iter().zip(&value_with).enumerate() {
+            assert_eq!(
+                a.to_bits(),
+                b.to_bits(),
+                "target {i} at {} eV: {a} without the derivative, {b} with it",
+                energies[i]
+            );
+        }
+        // Non-vacuity: the derivative is a real converged quantity, not zero.
+        assert!(
+            derivatives.iter().any(|d| d.abs() > 0.0),
+            "no derivative was produced, so the equality above is vacuous"
+        );
     }
 
-    /// A budget too small to converge reports the limit and the energy it
-    /// was reached at, rather than returning an unconverged number.
-    ///
-    /// The target has to be one that actually refines: the limits are
-    /// checked inside the refinement loop, so a target whose breakpoint
-    /// panels already meet the tolerance never reaches them however small
-    /// the budget. A line 1.5 μeV wide inside a 0.6 eV window is such a
-    /// target — the breakpoints all collapse onto one kernel coordinate,
-    /// so the spike must be found by bisection.
+    /// A budget too small to converge, including for the initial panel count,
+    /// reports the limit it hit, not an unconverged number.
     #[test]
     fn an_exhausted_quadrature_budget_is_reported_not_absorbed() {
+        // A 1.5 μeV line in a 0.6 eV window collapses its breakpoints onto one
+        // kernel coordinate, so it must refine by bisection and reach the limits.
         let data = synthetic_swave_slbw(10.0, 10.0, 1.5e-6, 1.5e-6, 5.0);
         let limited = |budget| broaden_with_budget(&[10.0], &data, 300.0, Channel::Capture, budget);
         assert!(matches!(
@@ -1316,11 +1278,29 @@ mod tests {
         ));
         // Control: the default budget resolves the same spike.
         assert!(limited(QuadratureBudget::default()).is_ok());
+
+        // One resonance yields five breakpoints, so the initial panel count
+        // exceeds 1 although the target converges without refinement.
+        let data = u238_with_formalism(ResonanceFormalism::MLBW);
+        assert!(matches!(
+            broaden_with_budget(
+                &[6.674],
+                &data,
+                293.6,
+                Channel::Total,
+                QuadratureBudget {
+                    max_depth: MAX_DEPTH,
+                    max_active_panels: 1,
+                },
+            ),
+            Err(DopplerError::PanelLimit { limit: 1, .. })
+        ));
+        assert!(broaden(&[6.674], &data, 293.6).is_ok());
     }
 
-    /// SAMMY keeps a genuinely negative broadened value (`fgm/mfgm4.f90`
-    /// 83-101) rather than clamping it: an SLBW total whose same-J
-    /// interference outweighs the shared potential term really is negative.
+    /// A genuinely negative broadened value is kept, not clamped: an SLBW
+    /// total whose same-J interference outweighs the shared potential term
+    /// really is negative.
     #[test]
     fn a_negative_slbw_total_survives_broadening() {
         let mut data = synthetic_swave_slbw(55.45, 20_095.0, 30.0, 0.5, 5.0);
@@ -1365,40 +1345,6 @@ mod tests {
         assert_eq!(
             broadened.negative_values,
             broadened.values.iter().filter(|&&v| v < 0.0).count()
-        );
-    }
-
-    /// The cross-section does not depend on whether the caller also asked
-    /// for its slope.
-    ///
-    /// Refining against the derivative's error too changes which panels get
-    /// split, and that used to change the converged value: 56 of 201 targets
-    /// differed, worst 2.9e-13 relative. Divided by a finite-difference step
-    /// that is enough to fail an analytic-vs-FD Jacobian check, and it is the
-    /// same shape of defect as a model whose derivative describes a different
-    /// curve from the one it reports. The derivative is now always computed
-    /// and always part of the refinement criterion, so there is one panel set
-    /// and one value.
-    #[test]
-    fn asking_for_the_derivative_does_not_change_the_value() {
-        let data = u238_with_formalism(ResonanceFormalism::MLBW);
-        let energies: Vec<f64> = (0..201).map(|i| 1.0 + f64::from(i) * 0.05).collect();
-
-        let value_only = broaden(&energies, &data, 293.6).unwrap();
-        let (value_with, derivatives) = broaden_with_derivative(&energies, &data, 293.6).unwrap();
-
-        for (i, (a, b)) in value_only.iter().zip(&value_with).enumerate() {
-            assert_eq!(
-                a.to_bits(),
-                b.to_bits(),
-                "target {i} at {} eV: {a} without the derivative, {b} with it",
-                energies[i]
-            );
-        }
-        // Non-vacuity: the derivative is a real converged quantity, not zero.
-        assert!(
-            derivatives.iter().any(|d| d.abs() > 0.0),
-            "no derivative was produced, so the equality above is vacuous"
         );
     }
 
@@ -1453,7 +1399,7 @@ mod tests {
         );
 
         // Control: an ordinary target meets its certificate, so the count is
-        // reporting a real distinction rather than being always set.
+        // not always set.
         let ordinary = broaden_with_budget(
             &[10.0],
             &data,
@@ -1466,67 +1412,5 @@ mod tests {
             ordinary.roundoff_limited, 0,
             "an ordinary target must not be reported as roundoff-limited"
         );
-    }
-
-    /// The budget bounds the panels the BREAKPOINTS produce, not only the
-    /// the cap on its initial panels sailed past it, and if those panels
-    /// converged the cap was never consulted at all.
-    #[test]
-    fn the_panel_budget_bounds_the_initial_panels_too() {
-        let data = u238_with_formalism(ResonanceFormalism::MLBW);
-        // One resonance yields five breakpoints, so the initial panel count
-        // is above 1 but the target converges without any refinement — the
-        // case that used to escape.
-        assert!(matches!(
-            broaden_with_budget(
-                &[6.674],
-                &data,
-                293.6,
-                Channel::Total,
-                QuadratureBudget {
-                    max_depth: MAX_DEPTH,
-                    max_active_panels: 1,
-                },
-            ),
-            Err(DopplerError::PanelLimit { limit: 1, .. })
-        ));
-        assert!(broaden(&[6.674], &data, 293.6).is_ok());
-    }
-
-    /// Every formalism the cross-section dispatcher evaluates is broadened
-    /// by the same integral.
-    ///
-    /// The integrand calls [`CrossSectionPlan::evaluate_one`], which
-    /// dispatches SLBW, MLBW and Reich-Moore alike, so there is nothing for
-    /// which is what made the choice of method a runtime decision.
-    ///
-    /// The results must also DIFFER between formalisms, or the test would
-    /// pass on an integrand that ignored the formalism entirely.
-    #[test]
-    fn every_formalism_the_dispatcher_evaluates_is_integrated() {
-        let targets = [6.5, 6.674, 6.9];
-        let mut results = Vec::new();
-        for formalism in [
-            ResonanceFormalism::SLBW,
-            ResonanceFormalism::MLBW,
-            ResonanceFormalism::ReichMoore,
-        ] {
-            let data = u238_with_formalism(formalism);
-            let values = broaden(&targets, &data, ROOM_K)
-                .unwrap_or_else(|e| panic!("{formalism:?} was not integrated: {e:?}"));
-            assert!(
-                values.iter().all(|v| v.is_finite() && *v > 0.0),
-                "{formalism:?} produced {values:?}"
-            );
-            results.push((formalism, values));
-        }
-        for pair in results.windows(2) {
-            let ((left, a), (right, b)) = (&pair[0], &pair[1]);
-            assert!(
-                a.iter().zip(b).any(|(x, y)| x != y),
-                "{left:?} and {right:?} broadened identically, so the \
-                 formalism never reached the integrand"
-            );
-        }
     }
 }

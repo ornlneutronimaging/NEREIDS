@@ -2,8 +2,8 @@
 //!
 //! Parses SAMMY `.par` (resonance parameters), `.inp` (input configuration),
 //! and `.plt` (plot reference output) files from the `samtry/` test suite.
-//! These parsers are intentionally minimal — they cover the subset of SAMMY's
-//! format needed for Phase 1 transmission validation.
+//! They cover only the subset of SAMMY's format needed for transmission
+//! validation.
 //!
 //! ## SAMMY Reference
 //! - SAMMY Manual, Section 2 (input file format)
@@ -125,7 +125,7 @@ impl Tzero {
 
 // ─── .inp file types ───────────────────────────────────────────────────────────
 
-/// Spin group definition from `.inp` Card Set 10.
+/// Spin group definition in `.inp` Card Set 10.
 #[derive(Debug, Clone)]
 pub struct SammySpinGroup {
     /// 1-based group index.
@@ -448,13 +448,8 @@ pub fn parse_sammy_par(content: &str) -> Result<SammyParFile, SammyParseError> {
         let gamma_f1_mev = parse_col(33, 44, "Γ_f1")?;
         let gamma_f2_mev = parse_col(44, 55, "Γ_f2")?;
 
-        // Spin group index at cols 65-66 (I2).
-        // The standard .par resonance line is FORMAT(5E11.4, 5I2, I2) = 67 columns.
-        // Optional trailing data (e.g., energy uncertainties) starts at position 67.
-        //
-        // SAMMY convention (ResonanceParameterIO.cpp:217-220): negative spin group
-        // means "exclude this resonance from the calculation" (setIncludeInCalc(false)).
-        // We skip excluded resonances entirely.
+        // Spin group at cols 65-66 (I2) of the FORMAT(5E11.4, 5I2, I2) line; later columns are
+        // ignored. A negative spin group excludes the resonance, so it is skipped.
         let spin_group_signed: i32 = if line.len() > 65 {
             let end = line.len().min(67);
             let sg_str = line[65..end].trim();
@@ -492,16 +487,8 @@ pub fn parse_sammy_par(content: &str) -> Result<SammyParFile, SammyParseError> {
         return Err(SammyParseError::new("no resonances found in .par file"));
     }
 
-    // Continue scanning for "RADIUS PARAMETERS FOLLOW" section after the
-    // resonance block.  SAMMY par file layout:
-    //   <resonances>
-    //   <blank>
-    //   <uncertainties/other sections>
-    //   RADIUS PARAMETERS FOLLOW
-    //   <radius lines>
-    //   <blank>
-    //
-    // Ref: SAMMY AdjustedRadiusData.cpp readOldStyle
+    // After the resonance block, scan for "RADIUS PARAMETERS FOLLOW"; it comes after a blank
+    // line and any other sections, and its radius lines end at a blank line.
     let mut radius_overrides = std::collections::HashMap::new();
     let lines_vec: Vec<&str> = content.lines().collect();
     if let Some(rad_idx) = lines_vec
@@ -514,13 +501,8 @@ pub fn parse_sammy_par(content: &str) -> Result<SammyParFile, SammyParseError> {
                 break; // End of radius section.
             }
 
-            // Old-style format (AdjustedRadiusData.cpp readOldStyle):
-            //   Positions 0-9:   effective radius (F10)
-            //   Positions 10-19: true radius (F10)
-            //   Position  20:    chanOpt (I1) — ignored
-            //   Position  21:    ifleff  (I1) — ignored
-            //   Positions 22-23: ifltrue (I2) — ignored
-            //   Positions 24+:   spin group indices (I2 each, 0 = terminator)
+            // Old-style radius line: cols 0-9 effective radius (F10), 10-19 true radius (F10),
+            // 20-23 flags (ignored), 24+ spin groups (I2 each, 0 ends the list).
             if rad_line.len() < 20 {
                 continue;
             }
@@ -638,23 +620,14 @@ pub fn parse_sammy_par(content: &str) -> Result<SammyParFile, SammyParseError> {
                 }
             }
 
-            // Keep the FIRST entry per spin group (channel 1 = elastic).
-            // Subsequent channels (fission, etc.) are intentionally ignored
-            // since only the elastic R-external contribution is currently used.
+            // Keep the first entry per spin group (channel 1, elastic); only the elastic
+            // R-external term is used.
             r_external.entry(sg).or_insert(params);
         }
     }
 
-    // Scan for "ISOTOPIC MASSES AND ABUNDANCES FOLLOW" section.
-    //
-    // Format per line (fixed-width, same I2 spin group convention as RADIUS):
-    //   cols  0- 9: AWR (F10)
-    //   cols 10-19: abundance (F10)
-    //   cols 20-29: uncertainty on abundance (F10, ignored)
-    //   cols 30-31: flag (I2, ignored)
-    //   cols 32+ : spin group indices (I2 each, 0 = terminator)
-    //
-    // SAMMY Ref: IsotopicMassesAndAbundances.cpp
+    // "ISOTOPIC MASSES AND ABUNDANCES FOLLOW": cols 0-9 AWR (F10), 10-19 abundance (F10),
+    // 20-31 uncertainty and flag (ignored), 32+ spin groups (I2 each, 0 ends the list).
     let mut isotopic_masses = Vec::new();
     if let Some(iso_idx) = lines_vec
         .iter()
@@ -777,15 +750,8 @@ pub fn parse_sammy_inp(content: &str) -> Result<SammyInpConfig, SammyParseError>
     // Line 1: title.
     let title = lines[0].trim().to_string();
 
-    // Line 2: isotope definition (Fortran FORMAT A10, F10.5, 2F10.1, I5, I5).
-    //
-    // Fixed-width columns:
-    //   [0:10]  isotope symbol (may contain spaces, e.g. "CU 65")
-    //   [10:20] AWR (atomic weight ratio)
-    //   [20:30] Emin (lower energy bound, eV)
-    //   [30:40] Emax (upper energy bound, eV)
-    //
-    // SAMMY Ref: `minp01.f90` Card Set 2 format.
+    // Line 2, Card Set 2 (A10, F10.5, 2F10.1, I5, I5): [0:10] isotope symbol (may hold spaces,
+    // e.g. "CU 65"), [10:20] AWR, [20:30] Emin (eV), [30:40] Emax (eV).
     let iso_line = lines[1];
     if iso_line.len() < 30 {
         return Err(SammyParseError::new(format!(
@@ -841,37 +807,13 @@ pub fn parse_sammy_inp(content: &str) -> Result<SammyInpConfig, SammyParseError>
         if upper.starts_with("BROADENING IS NOT") || upper.contains("NO LOW-ENERGY BROADENING") {
             no_broadening = true;
         }
-        // "INPUT IS ENDF/B FILE" and similar keywords are informational only.
-        // NEREIDS uses its own ENDF parser; such keywords (and any optional
-        // Mat= parameter on the same line) are ignored here.
+        // "INPUT IS ENDF/B FILE" and similar keywords (with any Mat= on the line) are
+        // informational and ignored.
         idx += 1;
     }
 
-    // Card 5: broadening parameters (first numeric line after blank).
-    //
-    // SAMMY format (minp06.f90 line 226):
-    //   READ (Iu22,10100) Temp, Dist, Deltal, Deltae, Deltag, ...
-    //
-    // - Temp: sample temperature (K)
-    // - Dist: flight path length (m)
-    // - Deltal: flight path uncertainty → rslRes param 1 → Bo2
-    // - Deltae: exponential tail → rslRes param 3 → Co2
-    // - Deltag: timing uncertainty → rslRes param 2 → Ao2
-    //
-    // When `no_broadening` is set AND the first numeric line has exactly 2
-    // fields, Card 5 is absent — the line is Card 6 (scattering_radius,
-    // thickness).  Example: tr034c.inp.
-    // Card 5 (broadening params) is always present when broadening is active.
-    // When "BROADENING IS NOT WANTED", Card 5 may or may not be present:
-    // - tr028: no_broadening + Card 5 present (7 fields, next line is Card 6)
-    // - tr018/tr034: no_broadening + Card 5 absent (2 fields, next is TRANSMISSION)
-    // - tr037: no_broadening + Card 5 absent (4 fields, next is TRANSMISSION)
-    //
-    // Heuristic: when no_broadening, peek at the line AFTER the current one.
-    // If that next line is also numeric (starts with digit/sign/dot), then
-    // the current line is Card 5 (and the next is Card 6).  If the next
-    // line is a keyword (starts with alpha), the current line is Card 6
-    // (Card 5 was skipped).
+    // Card 5: Temp (K), Dist (m), Deltal (→ Bo2), Deltae (→ Co2), Deltag (→ Ao2). With
+    // "BROADENING IS NOT WANTED" it is present only if the following line is also numeric.
     let card5_present = if idx < lines.len() {
         if no_broadening {
             // Look ahead to determine if Card 5 is present.
@@ -939,10 +881,8 @@ pub fn parse_sammy_inp(content: &str) -> Result<SammyInpConfig, SammyParseError>
 
     while idx < lines.len() {
         let trimmed = lines[idx].trim().to_uppercase();
-        // SAMMY allows keyword abbreviations: "TRANS" matches "TRANSMISSION",
-        // "TOTAL" matches "TOTAL CROSS SECTION", "FISSI" matches "FISSION".
-        // Reject unsupported observation types early instead of silently
-        // defaulting to Transmission.
+        // SAMMY accepts abbreviations ("TRANS", "TOTAL", "FISSI"); unsupported
+        // observation types are rejected, not defaulted to Transmission.
         if trimmed.starts_with("CAPTU") {
             return Err(SammyParseError::new(
                 "unsupported observation type: CAPTURE (not yet implemented in NEREIDS)",
@@ -963,11 +903,8 @@ pub fn parse_sammy_inp(content: &str) -> Result<SammyInpConfig, SammyParseError>
                 observation_type = SammyObservationType::Fission;
             }
             idx += 1;
-            // Skip data-reduction parameter lines (SAMMY Card 8) that can
-            // appear between the TRANSMISSION keyword and spin group
-            // definitions.  Spin group headers have a positive integer in
-            // columns 0-4; Card 8 lines have floats (e.g. "0.0 0.0 0 1"
-            // in tr025).
+            // Skip Card 8 data-reduction lines between TRANSMISSION and the spin groups:
+            // headers have a positive integer in cols 0-4, Card 8 lines have floats.
             while idx < lines.len() {
                 let l = lines[idx];
                 let field = if l.len() >= 5 {
@@ -1057,8 +994,7 @@ pub fn parse_sammy_inp(content: &str) -> Result<SammyInpConfig, SammyParseError>
 ///     1    1    0    1      .500
 /// ```
 ///
-/// Header columns (unified for old and new format, verified against
-/// SAMMY ResonanceParameterIO.cpp:931-938):
+/// Header columns (old/new format where they differ):
 ///   [0:5/0:3]   KKK   — spin group index
 ///   [5:10/7:10] NENT  — number of entrance channels
 ///   [10:15/12:15] NEXT — number of exit-only channels
@@ -1092,7 +1028,7 @@ fn parse_spin_groups(lines: &[&str]) -> Result<(Vec<SammySpinGroup>, f64), Sammy
 
         let line = lines[i];
 
-        // Spin group header line (see doc comment above for old/new layouts).
+        // Spin group header line; the function doc gives the old/new layouts.
         //
         // Fields common to both formats: index, n_ent, n_exit occupy cols 0-14
         // (I5 in old, I3+gaps in new — but cols 0-14 parse identically by
@@ -1100,7 +1036,6 @@ fn parse_spin_groups(lines: &[&str]) -> Result<(Vec<SammySpinGroup>, f64), Sammy
         //
         // Abundance: F10.0 at cols 20-29 (unified, both formats).
         // Target spin: F5.1 at cols 30-34 (unified, both formats).
-        // SAMMY Ref: ResonanceParameterIO.cpp:931-938.
         //
         // Total channel lines following = n_ent + n_exit.
         let index: u32 = col(line, 0, 5)
@@ -1127,12 +1062,8 @@ fn parse_spin_groups(lines: &[&str]) -> Result<(Vec<SammySpinGroup>, f64), Sammy
         let j: f64 = col(line, 15, 20)
             .parse()
             .map_err(|e| SammyParseError::new(format!("spin group J: {e}")))?;
-        // Preserve the sign: SAMMY uses negative J to distinguish spin
-        // groups with the same |J|.  The sign keeps them in separate
-        // J-groups during cross-section evaluation.
-        // Abundance: 10 chars at cols 20-29 (F10.0) in both formats.
-        // SAMMY Ref: ResonanceParameterIO.cpp:931 "10 spaces for abundance (21-30)"
-        // (SAMMY uses 1-based column numbering; 0-based = 20-29).
+        // J keeps its sign: SAMMY uses negative J to keep groups of equal |J| apart.
+        // Abundance: F10.0 at cols 20-29 (1-based 21-30) in both formats.
         let abund_end = 30;
         let abundance: f64 = {
             let s = col(line, 20, abund_end);
@@ -1145,8 +1076,7 @@ fn parse_spin_groups(lines: &[&str]) -> Result<(Vec<SammySpinGroup>, f64), Sammy
             }
         };
 
-        // Target spin: 5 chars at cols 30-34 in both formats.
-        // SAMMY Ref: ResonanceParameterIO.cpp:938 "5 spaces for target spin (31-35)"
+        // Target spin: 5 chars at cols 30-34 (1-based 31-35) in both formats.
         let tspin_start = 30;
         let group_target_spin = {
             let s = col(line, tspin_start, tspin_start + 5);
@@ -1176,23 +1106,8 @@ fn parse_spin_groups(lines: &[&str]) -> Result<(Vec<SammySpinGroup>, f64), Sammy
             None
         };
 
-        // Extract L from the first channel line following this header.
-        //
-        // SAMMY Card Set 10.1 (old format) channel card columns
-        // (from ResonanceParameterIO.cpp:readOldChannelData):
-        //   cols  0-2: spin group index (I3)
-        //   cols  3-4: channel ID (I2)
-        //   cols  5-7: kz1 (charge, usually blank)
-        //   cols  8-9: lpent
-        //   cols 10-12: kz2 (charge, usually blank)
-        //   cols 13-14: ishift
-        //   cols 15-17: ifexcl (usually blank)
-        //   cols 18-19: L (orbital angular momentum)  ← this is what we need
-        //   cols 20-29: channel spin
-        //
-        // Use fixed-width column extraction (cols 18-20) instead of
-        // whitespace split, which breaks when blank fields (kz1, kz2,
-        // ifexcl) are present or absent.
+        // L from the first channel line (Card Set 10.1): cols 0-2 group, 3-4 channel, 18-19 L.
+        // Columns are read by position: blank kz1/kz2/ifexcl fields break a whitespace split.
         let n_channels = n_ent + n_exit;
         let mut l = 0u32;
         if i + 1 < lines.len() {
@@ -1277,9 +1192,8 @@ pub fn sammy_to_resonance_data(
     let mut l_group_map: std::collections::BTreeMap<u32, Vec<Resonance>> =
         std::collections::BTreeMap::new();
 
-    // Multi-channel J offset: for targets with I > 0, perturb duplicate
-    // (L, |J|) spin groups so each entrance channel gets its own J-group.
-    // See `compute_j_offsets` doc comment for full explanation.
+    // For targets with I > 0, duplicate (L, |J|) spin groups get J offsets so each entrance
+    // channel has its own J-group (see `compute_j_offsets`).
     let sg_j_offset = compute_j_offsets(&inp.spin_groups, inp.target_spin);
 
     for res in &par.resonances {
@@ -1301,11 +1215,8 @@ pub fn sammy_to_resonance_data(
         });
     }
 
-    // Inject zero-width sentinel resonances for spin groups that have no
-    // resonances in the .par file.  These spin groups still contribute
-    // potential scattering: R=0 → U = e^{-2iφ_L} → σ_pot ≠ 0.
-    // Without sentinels, the L-group (or J-group within it) is never
-    // created, and the potential scattering is silently lost.
+    // Zero-width sentinels for spin groups with no .par resonances keep their potential
+    // scattering (R=0 → U = e^{-2iφ_L} → σ_pot ≠ 0); without them the group is never built.
     let sg_indices_with_resonances: std::collections::HashSet<u32> =
         par.resonances.iter().map(|r| r.spin_group).collect();
     for sg in &inp.spin_groups {
@@ -1322,13 +1233,8 @@ pub fn sammy_to_resonance_data(
         }
     }
 
-    // Build per-L-group radius from par file "RADIUS PARAMETERS FOLLOW".
-    // SAMMY assigns radii per spin group; NEREIDS uses per-L-group (apl).
-    // Map: L → radius by looking up each spin group's L value and its
-    // assigned radius.  All spin groups with the same L should have the
-    // same radius (verified in SAMMY test cases).
-    //
-    // Ref: SAMMY AdjustedRadiusData.cpp readOldStyle
+    // Per-L radius (apl) from "RADIUS PARAMETERS FOLLOW", which assigns radii per spin group;
+    // spin groups sharing an L share a radius in the SAMMY test cases.
     let mut l_radius_map: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
     for sg in &inp.spin_groups {
         if let Some(&r) = par.radius_overrides.get(&sg.index) {
@@ -1367,21 +1273,11 @@ pub fn sammy_to_resonance_data(
     }
     let za = z * 1000 + a;
 
-    // Use a wide energy range so that cross-sections can be evaluated at any
-    // energy in the .plt reference file, which may extend beyond the .inp
-    // analysis window.  SAMMY's .inp energy limits define the fitting region,
-    // not the physics validity bounds of the resonance parameters.
-    // R-external is NOT included in the single-isotope path.
-    //
-    // The single-isotope path merges ALL spin groups (including minor isotopes)
-    // into one ResonanceRange.  R-external entries from one isotope's spin groups
-    // could erroneously match another isotope's (L, J) group, corrupting the
-    // cross section.  Use sammy_to_resonance_data_multi() for cases with R-ext.
+    // Wide energy range: the .plt grid may extend past the .inp fitting window. No R-external
+    // here (one range mixes isotopes); use sammy_to_resonance_data_multi() for R-ext cases.
 
-    // Same no-inert-data invariant as the ENDF load path and the Python
-    // constructor: a range with no resonances in any L-group evaluates to
-    // zero cross-section everywhere. A valid .par always carries resonances
-    // (or spin groups, which inject zero-width sentinels above).
+    // A range with no resonances in any L-group gives zero cross section and is rejected; a
+    // valid .par carries resonances or spin groups (which get sentinels above).
     if l_groups.iter().all(|lg| lg.resonances.is_empty()) {
         return Err(SammyParseError::new(
             "SAMMY .par produced no resonances in any L-group; cross-sections \
@@ -1431,9 +1327,8 @@ pub fn sammy_to_resonance_data_multi(
         return Err(SammyParseError::new("no spin groups defined in .inp file"));
     }
 
-    // Determine grouping key for each spin group.
-    // If ANY spin group has an isotope_label, group by label.
-    // Otherwise, group by (abundance, target_spin) using a string key.
+    // Group spin groups by isotope_label if any has one, otherwise by
+    // (abundance, target_spin) as a string key.
     let has_labels = inp.spin_groups.iter().any(|sg| sg.isotope_label.is_some());
 
     // Build grouping: key → (spin_group_indices, abundance, target_spin).
@@ -1701,9 +1596,8 @@ pub(crate) fn parse_isotope_symbol(symbol: &str) -> Result<(u32, u32), SammyPars
         return Ok((z, 0));
     }
 
-    // Try format: "60NI" (mass number first, then element symbol).
-    // Extract just the leading alphabetic chars as element symbol to handle
-    // labels with trailing comments (e.g. "94Zr ... FAKES" → "ZR").
+    // Format "60NI": mass number, then the leading letters as the symbol, so trailing
+    // comments drop ("94Zr ... FAKES" → "ZR").
     if let Some(split_pos) = s.find(|c: char| c.is_ascii_alphabetic()) {
         let mass_str = &s[..split_pos];
         let remaining = &s[split_pos..];
@@ -1862,7 +1756,7 @@ fn element_symbol_to_z(symbol: &str) -> Option<u32> {
 /// Map full element name (uppercase) to atomic number Z.
 ///
 /// Handles SAMMY inp files that use full element names on Card 2
-/// (e.g. "ZIRCONIUM" instead of "ZR").
+/// (e.g. "ZIRCONIUM" for "ZR").
 fn element_name_to_z(name: &str) -> Option<u32> {
     match name {
         "HYDROGEN" => Some(1),
@@ -2062,23 +1956,6 @@ EXPLICIT
     }
 
     #[test]
-    fn a_broadening_card_gives_temperature_and_thickness_unless_flagged_minus_two() {
-        let card = "6.00      329.00    0.2179    0.025     0.022     0.022      1 1 1 1 1 1";
-        let given = "6.00      173.20354 .017766765 .025     0.022     0.022      0 3 3 0 0 0";
-        let inp = parse_sammy_inp(&FE56_TR007_INP.replace(card, given)).unwrap();
-        assert_eq!(inp.temperature_k, 173.20354);
-        assert_eq!(inp.thickness_atoms_barn, 0.017766765);
-        assert_eq!(inp.broadening_delta_l, Some(0.025));
-
-        let held = "6.00      173.20354 .017766765 .025     0.022     0.022      0 -2 -2 -2 0 0";
-        let inp = parse_sammy_inp(&FE56_TR007_INP.replace(card, held)).unwrap();
-        assert_eq!(inp.temperature_k, 329.0);
-        assert_eq!(inp.thickness_atoms_barn, 0.2179);
-        assert_eq!(inp.broadening_delta_l, None);
-        assert_eq!(inp.broadening_delta_g, Some(0.022));
-    }
-
-    #[test]
     fn test_parse_inp_tr007() {
         let inp = parse_sammy_inp(FE56_TR007_INP).unwrap();
         assert_eq!(inp.isotope_symbol, "FE56");
@@ -2111,14 +1988,28 @@ EXPLICIT
         assert_eq!(inp.spin_groups[0].l, 0);
         assert_eq!(inp.spin_groups[1].index, 2);
         assert!((inp.spin_groups[1].j - (-0.5)).abs() < 1e-6); // SAMMY sign preserved
-        // SG2 has J=-0.5 which couples as L=1, s=1/2, J=|L-S|=1/2.
-        // SAMMY Card 10.1 stores L at column 18-19, which is field[3] in
-        // whitespace split (field[2] is ishift=0, not L).
+        // SG2 has J=-0.5 (L=1, s=1/2, J=|L-S|=1/2). Card 10.1 holds L at cols 18-19,
+        // field[3] of a whitespace split (field[2] is ishift=0).
         assert_eq!(inp.spin_groups[1].l, 1);
+
+        // A BROADENING card gives temperature and thickness unless flagged -2.
+        let card = "6.00      329.00    0.2179    0.025     0.022     0.022      1 1 1 1 1 1";
+        let given = "6.00      173.20354 .017766765 .025     0.022     0.022      0 3 3 0 0 0";
+        let inp = parse_sammy_inp(&FE56_TR007_INP.replace(card, given)).unwrap();
+        assert_eq!(inp.temperature_k, 173.20354);
+        assert_eq!(inp.thickness_atoms_barn, 0.017766765);
+        assert_eq!(inp.broadening_delta_l, Some(0.025));
+
+        let held = "6.00      173.20354 .017766765 .025     0.022     0.022      0 -2 -2 -2 0 0";
+        let inp = parse_sammy_inp(&FE56_TR007_INP.replace(card, held)).unwrap();
+        assert_eq!(inp.temperature_k, 329.0);
+        assert_eq!(inp.thickness_atoms_barn, 0.2179);
+        assert_eq!(inp.broadening_delta_l, None);
+        assert_eq!(inp.broadening_delta_g, Some(0.022));
     }
 
     #[test]
-    fn test_parse_isotope_symbol() {
+    fn test_parse_isotope_symbol_and_fortran_float() {
         assert_eq!(parse_isotope_symbol("60NI").unwrap(), (28, 60));
         assert_eq!(parse_isotope_symbol("FE56").unwrap(), (26, 56));
         assert_eq!(parse_isotope_symbol("58NI").unwrap(), (28, 58));
@@ -2130,6 +2021,11 @@ EXPLICIT
         // Natural-element prefix.
         assert_eq!(parse_isotope_symbol("NatFE").unwrap(), (26, 0));
         assert_eq!(parse_isotope_symbol("NatFe").unwrap(), (26, 0));
+        // Fortran D exponents.
+        assert!((parse_fortran_float("1.23D-5").unwrap() - 1.23e-5).abs() < 1e-20);
+        assert!((parse_fortran_float("1.23d-5").unwrap() - 1.23e-5).abs() < 1e-20);
+        assert!((parse_fortran_float("5.4D+3").unwrap() - 5.4e3).abs() < 1e-6);
+        assert!((parse_fortran_float("1.0D0").unwrap() - 1.0).abs() < 1e-15);
     }
 
     #[test]
@@ -2261,69 +2157,33 @@ EXPLICIT
             (delta_e - 0.022).abs() < 1e-12,
             "delta_e={delta_e}, expected=0.022"
         );
-    }
 
-    #[test]
-    fn test_sammy_to_nereids_resolution_zero_params() {
-        let inp = SammyInpConfig {
-            title: String::new(),
-            isotope_symbol: "FE56".to_string(),
-            awr: 55.9,
-            energy_min_ev: 1133.0,
-            energy_max_ev: 1170.0,
-            temperature_k: 329.0,
-            flight_path_m: 80.263,
+        let zero = SammyInpConfig {
             delta_l_sammy: 0.0,
-            delta_e_sammy: 0.0,
             delta_g_sammy: 0.0,
-            no_broadening: false,
             broadening_delta_l: None,
             broadening_delta_g: None,
             broadening_delta_e: None,
-            scattering_radius_fm: 6.0,
-            thickness_atoms_barn: 0.2179,
-            target_spin: 0.0,
-            observation_type: SammyObservationType::default(),
-            spin_groups: vec![],
+            ..inp
         };
-
         assert!(
-            sammy_to_nereids_resolution(&inp).is_none(),
+            sammy_to_nereids_resolution(&zero).is_none(),
             "should return None when both Deltal and Deltag are zero"
         );
     }
 
+    /// Observation types other than TRANSMISSION are rejected, naming the type.
     #[test]
-    fn test_parse_fortran_d_exponent() {
-        assert!((parse_fortran_float("1.23D-5").unwrap() - 1.23e-5).abs() < 1e-20);
-        assert!((parse_fortran_float("1.23d-5").unwrap() - 1.23e-5).abs() < 1e-20);
-        assert!((parse_fortran_float("5.4D+3").unwrap() - 5.4e3).abs() < 1e-6);
-        assert!((parse_fortran_float("1.0D0").unwrap() - 1.0).abs() < 1e-15);
-    }
-
-    /// Verify that CAPTURE observation type is rejected with an error.
-    #[test]
-    fn test_capture_observation_type_rejected() {
-        let content = tr007_with_observation_type("CAPTURE CROSS SECTION");
-        let result = parse_sammy_inp(&content);
-        assert!(result.is_err(), "CAPTURE should be rejected");
-        let msg = result.unwrap_err().message;
-        assert!(
-            msg.contains("CAPTURE"),
-            "Error message should mention CAPTURE, got: {msg}"
-        );
-    }
-
-    /// Verify that DIRAC observation type is rejected with an error.
-    #[test]
-    fn test_dirac_observation_type_rejected() {
-        let content = tr007_with_observation_type("DIRAC CROSS SECTION");
-        let result = parse_sammy_inp(&content);
-        assert!(result.is_err(), "DIRAC should be rejected");
-        let msg = result.unwrap_err().message;
-        assert!(
-            msg.contains("DIRAC"),
-            "Error message should mention DIRAC, got: {msg}"
-        );
+    fn non_transmission_observation_types_rejected() {
+        for kind in ["CAPTURE", "DIRAC"] {
+            let content = tr007_with_observation_type(&format!("{kind} CROSS SECTION"));
+            let result = parse_sammy_inp(&content);
+            assert!(result.is_err(), "{kind} should be rejected");
+            let msg = result.unwrap_err().message;
+            assert!(
+                msg.contains(kind),
+                "Error message should mention {kind}, got: {msg}"
+            );
+        }
     }
 }

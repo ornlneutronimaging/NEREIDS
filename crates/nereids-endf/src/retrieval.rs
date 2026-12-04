@@ -17,10 +17,8 @@ use std::time::{Duration, Instant};
 
 const IAEA_BASE_URL: &str = "https://www-nds.iaea.org/public/download-endf";
 const NNDC_ENDF_BASE_URL: &str = "https://www.nndc.bnl.gov/endf-data/ENDF";
-// Polite, identifiable UA: many nuclear-data servers either require a non-default
-// UA or treat default `reqwest` traffic as a bot (IAEA returning
-// HTTP 403 to v0.1.8 batch fetches). Version is derived from `CARGO_PKG_VERSION`
-// so it never drifts from `Cargo.toml`.
+// Identifiable user agent: some nuclear-data servers block default `reqwest` traffic
+// (IAEA answers HTTP 403). The version is `CARGO_PKG_VERSION`, so it tracks `Cargo.toml`.
 const ENDF_USER_AGENT: &str = concat!(
     "NEREIDS/",
     env!("CARGO_PKG_VERSION"),
@@ -122,7 +120,7 @@ pub fn default_cache_file_path(isotope: &Isotope, library: EndfLibrary) -> PathB
     default_cache_dir(library).join(format!("{}-{}.endf", sym, isotope.a()))
 }
 
-// Lets a site share one pre-filled folder where downloads are blocked.
+// Allows a site to share one pre-filled folder where downloads are blocked.
 const ENDF_CACHE_ENV: &str = "NEREIDS_ENDF_CACHE";
 
 fn default_cache_root() -> PathBuf {
@@ -147,7 +145,7 @@ pub struct EndfRetriever {
     /// NNDC as raw ENDF-6 files.
     base_url: String,
     /// Shared HTTP client with explicit connect/total timeouts so a transport
-    /// stall surfaces as a clear error instead of hanging the GUI worker.
+    /// stall surfaces as a clear error, not a hung GUI worker.
     client: reqwest::blocking::Client,
 }
 
@@ -296,7 +294,7 @@ impl EndfRetriever {
             .map_err(|e| EndfRetrievalError::Parse(format!("Invalid UTF-8 ENDF response: {e}")))
     }
 
-    /// Peek a user-supplied ENDF source: decode the body and parse the HEAD
+    /// Peek a user-supplied ENDF file: decode the body and parse the HEAD
     /// record so the caller can route the upload to the correct isotope entry.
     ///
     /// Accepts the same input forms as [`Self::install_local_endf`] — a raw
@@ -349,8 +347,8 @@ impl EndfRetriever {
     /// returned. Subsequent calls to [`Self::get_endf_file`] will then hit the
     /// cache without any network access.
     ///
-    /// This is the GUI's manual-upload escape hatch for users on networks
-    /// where IAEA/NNDC is blocked.
+    /// The GUI's manual-upload path for users on networks where IAEA/NNDC is
+    /// blocked.
     pub fn install_local_endf(
         &self,
         isotope: &Isotope,
@@ -677,44 +675,16 @@ fn format_error_chain(err: &dyn std::error::Error) -> String {
 mod tests {
     use super::*;
 
+    /// Upstream file names and URLs follow each server's published naming.
     #[test]
-    fn cendl_neutron_uses_upstream_nn_filename() {
+    fn remote_file_names_follow_each_library() {
         let neutron = Isotope::new(0, 1).unwrap();
         assert_eq!(
             EndfLibrary::Cendl3_2.zip_filename(&neutron, 25),
             "n_000-nn-1_0025.zip"
         );
-    }
-
-    #[test]
-    fn cendl_neutron_has_library_aware_mat_lookup() {
-        let neutron = Isotope::new(0, 1).unwrap();
         assert_eq!(mat_number(&neutron, EndfLibrary::Cendl3_2), Some(25));
-    }
 
-    #[test]
-    fn nndc_fallback_url_uses_raw_endf_naming() {
-        let ba138 = Isotope::new(56, 138).unwrap();
-        assert_eq!(
-            nndc_endf_url(&ba138, EndfLibrary::EndfB8_1).as_deref(),
-            Some("https://www.nndc.bnl.gov/endf-data/ENDF/ENDF-B-VIII.1/n-056_Ba_138.endf")
-        );
-        assert!(nndc_endf_url(&ba138, EndfLibrary::Cendl3_2).is_none());
-
-        let fe56 = Isotope::new(26, 56).unwrap();
-        assert_eq!(
-            nndc_endf_url(&fe56, EndfLibrary::EndfB8_1).as_deref(),
-            Some("https://www.nndc.bnl.gov/endf-data/ENDF/ENDF-B-VIII.1/n-026_Fe_056.endf")
-        );
-        let h1 = Isotope::new(1, 1).unwrap();
-        assert_eq!(
-            nndc_endf_url(&h1, EndfLibrary::EndfB8_0).as_deref(),
-            Some("https://www.nndc.bnl.gov/endf-data/ENDF/ENDF-B-VIII.0/n-001_H_001.endf")
-        );
-    }
-
-    #[test]
-    fn iaea_zip_filename_keeps_mass_unpadded() {
         let fe56 = Isotope::new(26, 56).unwrap();
         assert_eq!(
             EndfLibrary::EndfB8_1.zip_filename(&fe56, 2631),
@@ -723,6 +693,22 @@ mod tests {
         assert_eq!(
             EndfLibrary::EndfB8_0.zip_filename(&fe56, 2631),
             "n_2631_26-Fe-56.zip"
+        );
+
+        let ba138 = Isotope::new(56, 138).unwrap();
+        assert_eq!(
+            nndc_endf_url(&ba138, EndfLibrary::EndfB8_1).as_deref(),
+            Some("https://www.nndc.bnl.gov/endf-data/ENDF/ENDF-B-VIII.1/n-056_Ba_138.endf")
+        );
+        assert!(nndc_endf_url(&ba138, EndfLibrary::Cendl3_2).is_none());
+        assert_eq!(
+            nndc_endf_url(&fe56, EndfLibrary::EndfB8_1).as_deref(),
+            Some("https://www.nndc.bnl.gov/endf-data/ENDF/ENDF-B-VIII.1/n-026_Fe_056.endf")
+        );
+        let h1 = Isotope::new(1, 1).unwrap();
+        assert_eq!(
+            nndc_endf_url(&h1, EndfLibrary::EndfB8_0).as_deref(),
+            Some("https://www.nndc.bnl.gov/endf-data/ENDF/ENDF-B-VIII.0/n-001_H_001.endf")
         );
     }
 
@@ -766,15 +752,8 @@ mod tests {
         );
     }
 
-    // Minimal valid ENDF MF=2/MT=151 fixture tagged W-184 (ZA=74184), kept
-    // inline so retrieval tests stay self-contained. These tests exercise
-    // install/zip/peek mechanics only, so the body is a synthetic evaluable
-    // MLBW (LRF=2) range — the real W-184 evaluation is LRF=7-only, which
-    // the parser now rejects as carrying no evaluable ranges, and a fixture
-    // that cannot parse would fail isotope extraction here.
-    // Layout: HEAD, isotope CONT (NER=1), range CONT (LRU=1/LRF=2),
-    // SPI/AP CONT (NLS=1), L CONT (L=0, NRS=1), one resonance LIST row
-    // [ER, AJ, GT, GN, GG, GF].
+    // Synthetic MLBW fixture tagged W-184 (ZA=74184) for install/zip/peek tests; the real
+    // W-184 file is LRF=7 only, which the parser rejects. One row [ER, AJ, GT, GN, GG, GF].
     const W184_FIXTURE: &str = concat!(
         " 7.418400+4 1.820000+2          0          0          1          07437 2151    1\n",
         " 7.418400+4 1.000000+0          0          0          1          07437 2151    2\n",
@@ -795,46 +774,48 @@ mod tests {
         Ok(())
     }
 
+    /// Raw files, `.zip` archives and zips without the extension (detected by
+    /// the `PK\x03\x04` magic bytes) install into the cache and peek to W-184.
     #[test]
-    fn install_local_endf_accepts_raw_endf_with_matching_isotope() {
-        let cache = tempfile::tempdir().expect("tempdir");
-        let src = tempfile::NamedTempFile::new().expect("src file");
-        std::fs::write(src.path(), W184_FIXTURE).unwrap();
+    fn install_and_peek_accept_raw_and_zip_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let raw_path = dir.path().join("W-184.endf");
+        std::fs::write(&raw_path, W184_FIXTURE).unwrap();
+        let zip_path = dir.path().join("upload.zip");
+        write_zip_with_endf(&zip_path, "n_7437_74-W-184.endf", W184_FIXTURE).expect("zip");
+        let bare_zip = dir.path().join("upload-no-extension");
+        write_zip_with_endf(&bare_zip, "inner.endf", W184_FIXTURE).expect("write zip");
+        assert!(bare_zip.extension().is_none());
+        assert_eq!(&std::fs::read(&bare_zip).unwrap()[..4], b"PK\x03\x04");
 
-        let retriever = EndfRetriever::with_cache_dir(cache.path());
         let w184 = Isotope::new(74, 184).unwrap();
-        let (cache_path, text) = retriever
-            .install_local_endf(&w184, EndfLibrary::EndfB8_0, src.path())
-            .expect("install must succeed");
+        for (label, path) in [
+            ("raw", &raw_path),
+            ("zip", &zip_path),
+            ("bare zip", &bare_zip),
+        ] {
+            let retriever = EndfRetriever::with_cache_dir(dir.path().join(label));
+            let (cache_path, text) = retriever
+                .install_local_endf(&w184, EndfLibrary::EndfB8_0, path)
+                .unwrap_or_else(|e| panic!("{label}: install must succeed: {e}"));
+            assert!(cache_path.exists(), "{label}: cache file must be written");
+            assert_eq!(
+                fs::read_to_string(&cache_path).unwrap(),
+                W184_FIXTURE,
+                "{label}: cache must hold the ENDF body, not the zip"
+            );
+            assert_eq!(text, W184_FIXTURE, "{label}");
+            // A later fetch reads the cache, with no network.
+            let (cached_path, cached_text) = retriever
+                .get_endf_file(&w184, EndfLibrary::EndfB8_0, 7437)
+                .expect("cache hit must succeed offline");
+            assert_eq!(cached_path, cache_path, "{label}");
+            assert_eq!(cached_text, text, "{label}");
 
-        assert!(cache_path.exists(), "cache file must be written");
-        assert!(text.contains("7.418400+4"), "returned text matches input");
-        // Subsequent get_endf_file calls must read from cache (no network).
-        let (cached_path, cached_text) = retriever
-            .get_endf_file(&w184, EndfLibrary::EndfB8_0, 7437)
-            .expect("cache hit must succeed offline");
-        assert_eq!(cached_path, cache_path);
-        assert_eq!(cached_text, text);
-    }
-
-    #[test]
-    fn install_local_endf_accepts_zip_archive() {
-        let cache = tempfile::tempdir().expect("tempdir");
-        let zip_path = cache.path().join("upload.zip");
-        write_zip_with_endf(&zip_path, "n_7437_74-W-184.endf", W184_FIXTURE)
-            .expect("write zip fixture");
-
-        let retriever = EndfRetriever::with_cache_dir(cache.path());
-        let w184 = Isotope::new(74, 184).unwrap();
-        let (cache_path, _) = retriever
-            .install_local_endf(&w184, EndfLibrary::EndfB8_0, &zip_path)
-            .expect("zip install must succeed");
-        assert!(cache_path.exists());
-        assert_eq!(
-            fs::read_to_string(&cache_path).unwrap(),
-            W184_FIXTURE,
-            "cache must hold the extracted body, not the zip"
-        );
+            let (iso, peeked) = EndfRetriever::peek_local_endf(path).expect("peek");
+            assert_eq!(iso, w184, "{label}");
+            assert_eq!(peeked, W184_FIXTURE, "{label}");
+        }
     }
 
     /// `default_cache_dir` / `default_cache_file_path` must agree with the
@@ -858,10 +839,7 @@ mod tests {
                 retriever.cache_file_path(&w184, lib)
             );
         }
-    }
-
-    #[test]
-    fn cache_root_follows_env_value_unless_empty() {
+        // The env value sets the cache root unless it is empty.
         assert_eq!(
             cache_root_from(Some("/site/endf".into())),
             PathBuf::from("/site/endf")
@@ -869,55 +847,6 @@ mod tests {
         let user_root = cache_root_from(None);
         assert!(user_root.ends_with("nereids/endf"));
         assert_eq!(cache_root_from(Some("".into())), user_root);
-    }
-
-    #[test]
-    fn peek_local_endf_extracts_isotope_from_zip_and_raw() {
-        let dir = tempfile::tempdir().expect("tempdir");
-
-        // Raw .endf path
-        let raw_path = dir.path().join("W-184.endf");
-        std::fs::write(&raw_path, W184_FIXTURE).unwrap();
-        let (iso, text) = EndfRetriever::peek_local_endf(&raw_path).expect("raw peek");
-        assert_eq!(iso, Isotope::new(74, 184).unwrap());
-        assert_eq!(text, W184_FIXTURE);
-
-        // Zip path
-        let zip_path = dir.path().join("upload.zip");
-        write_zip_with_endf(&zip_path, "inner.endf", W184_FIXTURE).expect("zip");
-        let (iso_z, text_z) = EndfRetriever::peek_local_endf(&zip_path).expect("zip peek");
-        assert_eq!(iso_z, Isotope::new(74, 184).unwrap());
-        assert_eq!(text_z, W184_FIXTURE);
-    }
-
-    /// Regression for the `looks_like_zip` magic-byte branch: an upload whose
-    /// path has no `.zip` extension must still be detected via `PK\x03\x04`
-    /// and routed through the zip extractor. Without this test, the magic-byte
-    /// branch could silently regress to extension-only detection.
-    #[test]
-    fn install_local_endf_accepts_extensionless_zip_via_magic_bytes() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let zip_path = dir.path().join("upload-no-extension"); // no .zip suffix
-        write_zip_with_endf(&zip_path, "inner.endf", W184_FIXTURE).expect("write zip");
-
-        // Sanity-check we really did create a zip without the .zip extension.
-        assert!(zip_path.extension().is_none());
-        let head = std::fs::read(&zip_path).unwrap();
-        assert_eq!(&head[..4], b"PK\x03\x04");
-
-        let retriever = EndfRetriever::with_cache_dir(dir.path().join("cache"));
-        let w184 = Isotope::new(74, 184).unwrap();
-        let (cache_path, text) = retriever
-            .install_local_endf(&w184, EndfLibrary::EndfB8_0, &zip_path)
-            .expect("extensionless zip must still install");
-        assert!(cache_path.exists());
-        assert_eq!(text, W184_FIXTURE);
-
-        // peek_local_endf must also handle the extensionless zip.
-        let (iso, peeked_text) =
-            EndfRetriever::peek_local_endf(&zip_path).expect("peek must also work");
-        assert_eq!(iso, w184);
-        assert_eq!(peeked_text, W184_FIXTURE);
     }
 
     #[test]

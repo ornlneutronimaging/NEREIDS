@@ -321,175 +321,177 @@ fn binary_equivalence(doc: &serde_json::Value) -> Result<(), String> {
 }
 
 #[test]
-fn counts_precision_requires_complete_measured_columns_and_matching_files() {
-    use sha2::{Digest, Sha256};
-    let source_names = [
-        "counts_reference.py",
-        "counts_kernel.py",
-        "generate_phase1.py",
-        "generate.py",
-        "Ta-181-mf2.endf",
-    ];
-    let output_names = ["p1b_counts.txt", "p1b_counts_eps.txt", "p1b_jacobian.txt"];
-    let sources: HashMap<String, String> = source_names
-        .iter()
-        .chain(&output_names)
-        .map(|name| ((*name).to_owned(), format!("test content for {name}")))
-        .collect();
-    let hashes = |names: &[&str]| -> serde_json::Value {
-        names
+fn counts_precision_requires_complete_columns_matching_files_bound_refinement_and_binary_identity()
+{
+    {
+        use sha2::{Digest, Sha256};
+        let source_names = [
+            "counts_reference.py",
+            "counts_kernel.py",
+            "generate_phase1.py",
+            "generate.py",
+            "Ta-181-mf2.endf",
+        ];
+        let output_names = ["p1b_counts.txt", "p1b_counts_eps.txt", "p1b_jacobian.txt"];
+        let sources: HashMap<String, String> = source_names
             .iter()
-            .map(|name| {
-                let hash: String = Sha256::digest(sources[*name].as_bytes())
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect();
-                ((*name).to_owned(), serde_json::Value::String(hash))
-            })
-            .collect::<serde_json::Map<_, _>>()
-            .into()
-    };
-    let error = serde_json::json!({"grid": 0.001, "sammy": 0.002, "step": 0.0, "tail": 0.0, "total": 0.003});
-    let counts: serde_json::Map<_, _> = std::iter::once("open".to_owned())
-        .chain(
-            TEMPERATURE_CENTRES_K
+            .chain(&output_names)
+            .map(|name| ((*name).to_owned(), format!("test content for {name}")))
+            .collect();
+        let hashes = |names: &[&str]| -> serde_json::Value {
+            names
                 .iter()
-                .flat_map(|k| [-1.0, -0.5, 0.0, 0.5, 1.0].map(|d| format!("{}", k + d))),
-        )
-        .map(|name| (name, error.clone()))
-        .collect();
-    let derivatives: serde_json::Map<_, _> = ["open", "300", "1100"]
-        .into_iter()
-        .flat_map(|run| PARAMETERS.map(|name| format!("{run}_{name}")))
-        .map(|name| (name, error.clone()))
-        .collect();
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/data/sammy-ta181/p1b_precision.json");
-    let mut doc: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    doc["counts"] = counts.into();
-    doc["derivatives"] = derivatives.into();
-    doc["sources_sha256"] = hashes(&source_names);
-    doc["outputs_sha256"] = hashes(&output_names);
-    doc["third_level_counts"]["outputs_sha256"] = hashes(&output_names);
-    assert!(CountsPrecision::parse(&doc.to_string(), &sources).is_ok());
-    for value in [
-        serde_json::Value::Null,
-        serde_json::json!(-1.0),
-        serde_json::json!("NaN"),
-    ] {
-        let mut bad = doc.clone();
-        bad["counts"]["300"]["grid"] = value;
-        assert!(CountsPrecision::parse(&bad.to_string(), &sources).is_err());
-    }
-    let mut bad = doc.clone();
-    bad["derivatives"].as_object_mut().unwrap().remove("300_t0");
-    assert!(CountsPrecision::parse(&bad.to_string(), &sources).is_err());
-    let mut bad = doc.clone();
-    bad["counts"]["300"]["total"] = serde_json::json!(0.0);
-    assert!(CountsPrecision::parse(&bad.to_string(), &sources).is_err());
-    let mut changed = sources.clone();
-    changed.insert("p1b_counts.txt".into(), "changed reference".into());
-    assert!(CountsPrecision::parse(&doc.to_string(), &changed).is_err());
-}
-
-#[test]
-fn published_precision_requires_bound_refinement_and_binary_identity() {
-    let root =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/sammy-ta181");
-    let doc: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(root.join("p1b_precision.json")).unwrap())
-            .unwrap();
-    let sources: HashMap<String, String> = [
-        "counts_reference.py",
-        "counts_kernel.py",
-        "generate_phase1.py",
-        "generate.py",
-        "Ta-181-mf2.endf",
-        "p1b_counts.txt",
-        "p1b_counts_eps.txt",
-        "p1b_jacobian.txt",
-    ]
-    .map(|name| {
-        (
-            name.to_owned(),
-            std::fs::read_to_string(root.join(name)).unwrap(),
-        )
-    })
-    .into_iter()
-    .collect();
-    assert!(CountsPrecision::parse(&doc.to_string(), &sources).is_ok());
-    let indices: Vec<usize> = sources["p1b_counts.txt"]
-        .lines()
-        .filter(|l| !l.starts_with('#') && !l.is_empty())
-        .enumerate()
-        .filter_map(|(i, line)| {
-            let e: f64 = line.split_whitespace().next().unwrap().parse().unwrap();
-            (0.5..=7.313616).contains(&e).then_some(i)
-        })
-        .collect();
-    let precision = CountsPrecision::parse(&doc.to_string(), &sources).unwrap();
-    assert!(precision.qualifies_required_window(&indices));
-    let mut wrong = indices.clone();
-    wrong[0] += 1;
-    assert!(!precision.qualifies_required_window(&wrong));
-    let mut wrong_hash = doc.clone();
-    wrong_hash["third_level_counts"]["window"]["bin_indices_sha256"] =
-        serde_json::json!("0".repeat(64));
-    assert!(
-        !CountsPrecision::parse(&wrong_hash.to_string(), &sources)
-            .unwrap()
-            .qualifies_required_window(&indices)
-    );
-    for (pointer, value) in [
-        ("/third_level_counts", serde_json::Value::Null),
-        (
-            "/third_level_counts/temperatures/300",
+                .map(|name| {
+                    let hash: String = Sha256::digest(sources[*name].as_bytes())
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect();
+                    ((*name).to_owned(), serde_json::Value::String(hash))
+                })
+                .collect::<serde_json::Map<_, _>>()
+                .into()
+        };
+        let error = serde_json::json!({"grid": 0.001, "sammy": 0.002, "step": 0.0, "tail": 0.0, "total": 0.003});
+        let counts: serde_json::Map<_, _> = std::iter::once("open".to_owned())
+            .chain(
+                TEMPERATURE_CENTRES_K
+                    .iter()
+                    .flat_map(|k| [-1.0, -0.5, 0.0, 0.5, 1.0].map(|d| format!("{}", k + d))),
+            )
+            .map(|name| (name, error.clone()))
+            .collect();
+        let derivatives: serde_json::Map<_, _> = ["open", "300", "1100"]
+            .into_iter()
+            .flat_map(|run| PARAMETERS.map(|name| format!("{run}_{name}")))
+            .map(|name| (name, error.clone()))
+            .collect();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/data/sammy-ta181/p1b_precision.json");
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        doc["counts"] = counts.into();
+        doc["derivatives"] = derivatives.into();
+        doc["sources_sha256"] = hashes(&source_names);
+        doc["outputs_sha256"] = hashes(&output_names);
+        doc["third_level_counts"]["outputs_sha256"] = hashes(&output_names);
+        assert!(CountsPrecision::parse(&doc.to_string(), &sources).is_ok());
+        for value in [
             serde_json::Value::Null,
-        ),
-        (
-            "/third_level_counts/outputs_sha256/p1b_counts.txt",
-            serde_json::json!("0".repeat(64)),
-        ),
-        ("/third_level_counts/window/bin_count", serde_json::json!(1)),
-        (
-            "/third_level_counts/window/energy_bounds_ev",
-            serde_json::json!([0.5, 8.0]),
-        ),
-        (
-            "/third_level_counts/temperatures/300/grid/levels",
-            serde_json::json!([0, 1, 3]),
-        ),
-        (
-            "/third_level_counts/temperatures/1100/sammy/next_change",
-            serde_json::json!(1e10),
-        ),
-        (
-            "/third_level_counts/temperatures/300/grid/next_change",
             serde_json::json!(-1.0),
-        ),
-        (
-            "/cache_assembly/coarse_equivalence",
-            serde_json::Value::Null,
-        ),
-        (
-            "/cache_assembly/coarse_equivalence/cases/300/patched/energy_grid_sha256",
-            serde_json::json!("0".repeat(64)),
-        ),
-        (
-            "/cache_assembly/coarse_equivalence/cases/1100/original/files_sha256/SAMMY.H5",
-            serde_json::json!("0".repeat(64)),
-        ),
-        (
-            "/cache_assembly/coarse_equivalence/cases/300/patched/executable_sha256",
-            serde_json::json!("0".repeat(64)),
-        ),
-    ] {
+            serde_json::json!("NaN"),
+        ] {
+            let mut bad = doc.clone();
+            bad["counts"]["300"]["grid"] = value;
+            assert!(CountsPrecision::parse(&bad.to_string(), &sources).is_err());
+        }
         let mut bad = doc.clone();
-        *bad.pointer_mut(pointer).unwrap() = value;
+        bad["derivatives"].as_object_mut().unwrap().remove("300_t0");
+        assert!(CountsPrecision::parse(&bad.to_string(), &sources).is_err());
+        let mut bad = doc.clone();
+        bad["counts"]["300"]["total"] = serde_json::json!(0.0);
+        assert!(CountsPrecision::parse(&bad.to_string(), &sources).is_err());
+        let mut changed = sources.clone();
+        changed.insert("p1b_counts.txt".into(), "changed reference".into());
+        assert!(CountsPrecision::parse(&doc.to_string(), &changed).is_err());
+    }
+    {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/sammy-ta181");
+        let doc: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("p1b_precision.json")).unwrap(),
+        )
+        .unwrap();
+        let sources: HashMap<String, String> = [
+            "counts_reference.py",
+            "counts_kernel.py",
+            "generate_phase1.py",
+            "generate.py",
+            "Ta-181-mf2.endf",
+            "p1b_counts.txt",
+            "p1b_counts_eps.txt",
+            "p1b_jacobian.txt",
+        ]
+        .map(|name| {
+            (
+                name.to_owned(),
+                std::fs::read_to_string(root.join(name)).unwrap(),
+            )
+        })
+        .into_iter()
+        .collect();
+        assert!(CountsPrecision::parse(&doc.to_string(), &sources).is_ok());
+        let indices: Vec<usize> = sources["p1b_counts.txt"]
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .enumerate()
+            .filter_map(|(i, line)| {
+                let e: f64 = line.split_whitespace().next().unwrap().parse().unwrap();
+                (0.5..=7.313616).contains(&e).then_some(i)
+            })
+            .collect();
+        let precision = CountsPrecision::parse(&doc.to_string(), &sources).unwrap();
+        assert!(precision.qualifies_required_window(&indices));
+        let mut wrong = indices.clone();
+        wrong[0] += 1;
+        assert!(!precision.qualifies_required_window(&wrong));
+        let mut wrong_hash = doc.clone();
+        wrong_hash["third_level_counts"]["window"]["bin_indices_sha256"] =
+            serde_json::json!("0".repeat(64));
         assert!(
-            CountsPrecision::parse(&bad.to_string(), &sources).is_err(),
-            "accepted {pointer}"
+            !CountsPrecision::parse(&wrong_hash.to_string(), &sources)
+                .unwrap()
+                .qualifies_required_window(&indices)
         );
+        for (pointer, value) in [
+            ("/third_level_counts", serde_json::Value::Null),
+            (
+                "/third_level_counts/temperatures/300",
+                serde_json::Value::Null,
+            ),
+            (
+                "/third_level_counts/outputs_sha256/p1b_counts.txt",
+                serde_json::json!("0".repeat(64)),
+            ),
+            ("/third_level_counts/window/bin_count", serde_json::json!(1)),
+            (
+                "/third_level_counts/window/energy_bounds_ev",
+                serde_json::json!([0.5, 8.0]),
+            ),
+            (
+                "/third_level_counts/temperatures/300/grid/levels",
+                serde_json::json!([0, 1, 3]),
+            ),
+            (
+                "/third_level_counts/temperatures/1100/sammy/next_change",
+                serde_json::json!(1e10),
+            ),
+            (
+                "/third_level_counts/temperatures/300/grid/next_change",
+                serde_json::json!(-1.0),
+            ),
+            (
+                "/cache_assembly/coarse_equivalence",
+                serde_json::Value::Null,
+            ),
+            (
+                "/cache_assembly/coarse_equivalence/cases/300/patched/energy_grid_sha256",
+                serde_json::json!("0".repeat(64)),
+            ),
+            (
+                "/cache_assembly/coarse_equivalence/cases/1100/original/files_sha256/SAMMY.H5",
+                serde_json::json!("0".repeat(64)),
+            ),
+            (
+                "/cache_assembly/coarse_equivalence/cases/300/patched/executable_sha256",
+                serde_json::json!("0".repeat(64)),
+            ),
+        ] {
+            let mut bad = doc.clone();
+            *bad.pointer_mut(pointer).unwrap() = value;
+            assert!(
+                CountsPrecision::parse(&bad.to_string(), &sources).is_err(),
+                "accepted {pointer}"
+            );
+        }
     }
 }

@@ -288,6 +288,13 @@ mod tests {
                 );
             }
         }
+        // Every spread count lands somewhere on the plane.
+        let kernel = [(0.3, 0.4), (0.7, 2.0)];
+        let total: f64 = (-60..=60)
+            .flat_map(|dy| (-60..=60).map(move |dx| [dx, dy]))
+            .map(|offset| transfer(&kernel, offset))
+            .sum();
+        assert!((total - 1.0).abs() <= 1e-9, "{total}");
     }
 
     #[test]
@@ -320,15 +327,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn every_spread_count_lands_somewhere_on_the_plane() {
-        let kernel = [(0.3, 0.4), (0.7, 2.0)];
-        let total: f64 = (-60..=60)
-            .flat_map(|dy| (-60..=60).map(move |dx| [dx, dy]))
-            .map(|offset| transfer(&kernel, offset))
-            .sum();
-        assert!((total - 1.0).abs() <= 1e-9, "{total}");
     }
 }

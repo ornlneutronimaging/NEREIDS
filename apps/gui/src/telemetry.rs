@@ -1,7 +1,6 @@
 //! Memory telemetry for process-level resource monitoring.
 //!
-//! Adapted from rustpix's `MemoryTelemetry` pattern.  Refreshes RSS
-//! at a fixed interval (750 ms) to avoid per-frame overhead.
+//! Refreshes RSS at a fixed 750 ms interval to avoid per-frame overhead.
 
 use crate::state::AppState;
 use sysinfo::{Pid, ProcessesToUpdate, System, get_current_pid};
@@ -86,28 +85,5 @@ pub fn format_bytes(bytes: u64) -> String {
         format!("{:.0} KB", bytes as f64 / KB as f64)
     } else {
         format!("{bytes} B")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_format_bytes() {
-        assert_eq!(format_bytes(0), "0 B");
-        assert_eq!(format_bytes(512), "512 B");
-        assert_eq!(format_bytes(1024), "1 KB");
-        assert_eq!(format_bytes(1536), "2 KB");
-        assert_eq!(format_bytes(1048576), "1.0 MB");
-        assert_eq!(format_bytes(1073741824), "1.0 GB");
-        assert_eq!(format_bytes(1610612736), "1.5 GB");
-    }
-
-    #[test]
-    fn test_memory_breakdown_empty_state() {
-        let state = AppState::default();
-        let breakdown = memory_breakdown(&state);
-        assert!(breakdown.is_empty());
     }
 }

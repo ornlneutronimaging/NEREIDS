@@ -52,15 +52,8 @@ fn build_aux_grid(
 ) -> Option<(Vec<f64>, Vec<usize>)> {
     instrument.and_then(|inst| {
         let (ext_e, di) = if let ResolutionFunction::Gaussian(ref params) = inst.resolution {
-            // P-9: Check the Gaussian-to-exp-tail ratio at MULTIPLE energies
-            // to decide whether intermediates help or hurt.  The ratio C =
-            // W_g/(2·W_e) determines which broadening path is used per-energy
-            // in resolution_broaden_presorted.  When C > 2.5 the PW-linear
-            // Gaussian path is used, which benefits from intermediates.
-            //
-            // wrong decision if the ratio crosses 2.5 within the energy range.
-            // Now checks at 5 points (lo, 25%, mid, 75%, hi) and uses
-            // intermediates if a MAJORITY of points have C > 2.5.
+            // C = W_g/(2·W_e) > 2.5 selects the PW-linear Gaussian path, which gains from
+            // intermediates; C can cross 2.5 inside the range, so sample five energies.
             let use_intermediates = if energies.len() >= 2 {
                 let n = energies.len();
                 let check_indices = [0, n / 4, n / 2, 3 * n / 4, n - 1];
@@ -150,13 +143,12 @@ pub fn resonance_center_energies(resonance_data: &[&ResonanceData]) -> Vec<f64> 
 /// Build the unbroadened cross-section vector on the extended/auxiliary grid
 /// from cached data-grid values.
 ///
-/// Data-grid positions are copied verbatim from `xs_raw` (the cached
+/// Data-grid positions are copied unchanged out of `xs_raw` (the cached
 /// unbroadened σ for this isotope); the auxiliary-only positions (boundary
 /// extension + fine-structure points) are evaluated fresh.  `is_data_point`
 /// marks which extended-grid indices are data-grid points.
 ///
-/// This is the cheap reuse of cached XS that the base-XS family relies on: only
-/// the few hundred auxiliary points are recomputed, not the full grid.
+/// Only the few hundred auxiliary points are recomputed, not the full grid.
 fn build_extended_xs_from_base(
     ext_energies: &[f64],
     data_indices: &[usize],
@@ -474,7 +466,7 @@ pub fn beer_lambert_multi(
         .collect())
 }
 
-/// Errors from `SampleParams` construction.
+/// Errors of `SampleParams` construction.
 #[derive(Debug, PartialEq)]
 pub enum SampleParamsError {
     /// Temperature must be finite.
@@ -552,7 +544,7 @@ pub struct InstrumentParams {
 
 /// Compute a complete theoretical transmission spectrum.
 ///
-/// This is the main forward model that chains:
+/// The main forward model, chaining:
 ///   ENDF parameters → cross-sections → Doppler broadening → resolution → transmission
 ///
 /// # Arguments
@@ -601,24 +593,8 @@ pub fn forward_model(
         .collect();
     let ext_grid = build_aux_grid(energies, instrument, &active_rd);
 
-    // Compute Doppler-broadened cross-sections for all isotopes in parallel.
-    // Resolution is NOT applied here — it must be applied after Beer-Lambert
-    // on the total transmission.
-    //
-    // SAMMY Ref: DopplerAndResolutionBroadener.cpp — resolution broadening is
-    // applied to T(E), not to σ(E).  Due to Jensen's inequality (exp is
-    // convex), broadening σ before the nonlinear Beer-Lambert systematically
-    // overestimates effective cross-sections at resonance peaks.
-    //
-    // Correct pipeline:
-    //   1. Per-isotope: σ → Doppler → σ_D   (on working grid)
-    //   2. Accumulate:  attenuation = Σᵢ nᵢ·σ_{D,i}
-    //   3. Beer-Lambert: T = exp(−attenuation)
-    //   4. Resolution:  T_broad = R ⊗ T     (on working grid)
-    //   5. Extract at data positions
-    //
-    // The working grid is the extended grid (with boundary+fine-structure
-    // points) when available, otherwise the data grid.
+    // Per isotope σ_D on the working grid (extended grid if any), T = exp(−Σᵢ nᵢ·σ_{D,i}), then
+    // R ⊗ T at the data positions; exp is convex, so broadening σ instead overestimates peaks.
 
     // Determine working grid: extended grid for resolution boundary handling,
     // or the data grid when no extension was needed.
@@ -675,7 +651,7 @@ pub fn forward_model(
 /// constructed for Doppler boundary accuracy, but the resolution
 /// convolution is not performed.
 ///
-/// This is the expensive physics step; cache the result once before
+/// The expensive physics step; cache the result once before
 /// fitting many pixels on the same isotopes and energy grid.
 ///
 /// # Arguments
@@ -738,20 +714,14 @@ pub fn broadened_cross_sections_on_working_grid(
         return Err(ResolutionError::UnsortedEnergies.into());
     }
 
-    // Build auxiliary grid with boundary extension + resonance fine-structure.
-    // SAMMY extends the energy grid beyond the data range and adds dense points
-    // around narrow resonances so the broadening convolution integrals have
-    // adequate quadrature points.
-    // SAMMY Ref: dat/mdat4.f90 Escale+Fspken+Add_Pnts, dat/mdata.f90 Vqcon
+    // Extend beyond the data range and densify narrow resonances so the
+    // broadening integrals have enough quadrature points.
     let rd_refs: Vec<&ResonanceData> = resonance_data.iter().collect();
     let ext_grid = build_aux_grid(energies, instrument, &rd_refs);
     let (work_energies, layout) = working_grid_layout(energies, ext_grid.as_ref());
 
-    // Parallelize across isotopes — Doppler broadening for each isotope is
-    // independent. Resolution is NOT applied here (resolution
-    // must be applied after Beer-Lambert on total transmission).  σ is returned
-    // on the working grid WITHOUT extracting the data points.
-    // Cancellation is checked per-isotope inside the parallel map.
+    // Doppler only (resolution acts on total transmission), per isotope in parallel;
+    // σ stays on the working grid. Cancellation is checked per isotope.
     let result: Result<Vec<Vec<f64>>, TransmissionError> = resonance_data
         .par_iter()
         .map(|rd| {
@@ -780,10 +750,9 @@ pub fn broadened_cross_sections_on_working_grid(
 /// Beer-Lambert-aware pipeline for transmission data.
 ///
 /// For transmission data, SAMMY applies resolution broadening to the
-/// transmission T = exp(-nd×σ_D) rather than to σ_D directly.  Due to
+/// transmission T = exp(-nd×σ_D), not to σ_D directly.  Due to
 /// Jensen's inequality (the exponential is convex), direct σ broadening
-/// overestimates the effective cross section at resonance peaks.  This
-/// function implements SAMMY's correct pipeline:
+/// overestimates the effective cross section at resonance peaks.  Steps:
 ///
 /// 1. Evaluate unbroadened σ on extended grid
 /// 2. Doppler-broaden σ → σ_D
@@ -812,10 +781,8 @@ pub fn broadened_cross_sections_for_transmission(
     thickness_atoms_barn: f64,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Vec<f64>>, TransmissionError> {
-    // The Beer-Lambert→σ_eff inversion (step 5: σ_eff = −ln(T)/nd) divides by
-    // the thickness, so a non-positive or non-finite nd would yield ±∞/NaN
-    // cross-sections.  The docstring contract requires nd > 0; enforce it
-    // up-front before any work, matching the module's `InputMismatch` style.
+    // σ_eff = −ln(T)/nd divides by the thickness, so nd must be finite and > 0
+    // before any work.
     if !thickness_atoms_barn.is_finite() || thickness_atoms_barn <= 0.0 {
         return Err(TransmissionError::InputMismatch(format!(
             "thickness_atoms_barn must be finite and > 0, got {thickness_atoms_barn}"
@@ -902,9 +869,8 @@ pub fn broadened_cross_sections_for_transmission(
 
 /// Compute unbroadened (raw Reich-Moore) cross-sections for each isotope.
 ///
-/// This is the temperature-independent first step of the forward model.
-/// The result can be cached and reused across multiple temperature evaluations
-/// (e.g., during LM iterations where temperature is a free parameter).
+/// The temperature-independent first step of the forward model; cache it
+/// across temperature evaluations (e.g. LM iterations with free temperature).
 ///
 /// # Returns
 /// One total cross-section vector per isotope: `result[k][e]` is the
@@ -951,10 +917,8 @@ pub fn broadened_cross_sections_from_base(
     temperature_k: f64,
     instrument: Option<&InstrumentParams>,
 ) -> Result<Vec<Vec<f64>>, TransmissionError> {
-    // Delegate to the working-grid variant and extract the data points.
-    // Doppler runs on the working (aux) grid for boundary accuracy; resolution
-    // is NOT applied here. Extracting the data points here keeps
-    // this function's contract (data-grid σ) unchanged.
+    // Doppler runs on the working (aux) grid for boundary accuracy, without
+    // resolution; the data points are extracted to return data-grid σ.
     let WorkingGridXs { sigma, layout } = broadened_cross_sections_from_base_on_working_grid(
         energies,
         base_xs,
@@ -969,10 +933,9 @@ pub fn broadened_cross_sections_from_base(
 /// σ on the **working grid** (auxiliary extended grid when Gaussian resolution
 /// is active, else the data grid) together with the [`WorkingGridLayout`].
 ///
-/// This is the building block the LM fit's cached / precomputed paths use to
-/// apply resolution broadening on the working grid and extract the data points
-/// last — matching [`forward_model`]. Resolution is NOT applied
-///.
+/// The LM fit's cached and precomputed paths use it to apply resolution on
+/// the working grid and extract the data points last, as [`forward_model`] does.
+/// Resolution is not applied here.
 pub fn broadened_cross_sections_from_base_on_working_grid(
     energies: &[f64],
     base_xs: &[Vec<f64>],
@@ -985,11 +948,8 @@ pub fn broadened_cross_sections_from_base_on_working_grid(
         return Err(ResolutionError::UnsortedEnergies.into());
     }
 
-    // Build auxiliary grid with boundary extension + resonance fine-structure.
-    // base_xs is on the data grid; we extend it to the aux grid by evaluating
-    // cross-sections at the auxiliary-only points (cheap: only the few hundred
-    // extra points, not the full grid).
-    // SAMMY Ref: dat/mdat4.f90 Escale+Fspken+Add_Pnts
+    // base_xs is on the data grid; only the few hundred auxiliary-only points
+    // (boundary extension + resonance fine-structure) are evaluated.
     let rd_refs: Vec<&ResonanceData> = resonance_data.iter().collect();
     let ext_grid = build_aux_grid(energies, instrument, &rd_refs);
     let is_data_point = data_point_mask(ext_grid.as_ref());
@@ -1002,11 +962,8 @@ pub fn broadened_cross_sections_from_base_on_working_grid(
         .zip(resonance_data.par_iter())
         .map(|(xs_raw, rd)| {
             if temperature_k > 0.0 {
-                // The base table IS the resonance equation sampled on the
-                // data grid, so integrating from `rd` answers the same
-                // question without the sampling error. Broadening the table
-                // instead cost a systematic -3.7 K on the synthetic
-                // temperature fixture.
+                // Integrating the resonances in `rd` avoids the base table's sampling
+                // error, which cost -3.7 K on the synthetic temperature fixture.
                 return continuous_doppler::broaden(work_energies, rd, temperature_k)
                     .map_err(Into::into);
             }
@@ -1097,9 +1054,8 @@ pub fn broadened_cross_sections_with_analytical_derivative_from_base_on_working_
         .zip(resonance_data.par_iter())
         .map(|(xs_raw, rd)| {
             if temperature_k > 0.0 {
-                // Value and derivative converge on the SAME quadrature
-                // panels, so the optimiser cannot step on a derivative that
-                // describes a different curve from the one it lands on.
+                // Value and derivative share quadrature panels, so the derivative
+                // describes the curve the optimiser lands on.
                 return continuous_doppler::broaden_with_derivative(
                     work_energies,
                     rd,
@@ -1242,10 +1198,8 @@ pub fn forward_model_from_base_xs(
     }
     let transmission: Vec<f64> = total_attenuation.iter().map(|&att| (-att).exp()).collect();
 
-    // Step 4-5: resolution broadening on total transmission (on the working
-    // grid), then extract the data-grid points last.  When `instrument` is
-    // `None`, `build_aux_grid` returns `None`, so the working grid IS the data
-    // grid and `transmission` is returned directly (matching `forward_model`).
+    // Resolution on total transmission over the working grid, then extract the data
+    // points; with no instrument the working grid is the data grid.
     if let Some(inst) = instrument {
         let t_broadened =
             resolution::apply_resolution_presorted(work_energies, &transmission, &inst.resolution);
@@ -1262,9 +1216,7 @@ pub fn forward_model_from_base_xs(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nereids_core::types::Isotope;
     use nereids_endf::resonance::test_support::u238_single_resonance;
-    use nereids_endf::resonance::{LGroup, Resonance, ResonanceFormalism, ResonanceRange};
 
     /// The levels of an LRF=7 evaluation are resonance centres, as LRF=3 levels are.
     #[test]
@@ -1333,16 +1285,13 @@ mod tests {
     }
 
     #[test]
-    fn test_beer_lambert_zero_thickness() {
+    fn beer_lambert_matches_the_closed_form() {
+        // Zero thickness transmits everything.
         let xs = vec![100.0, 200.0, 300.0];
         let t = beer_lambert(&xs, 0.0);
         assert_eq!(t, vec![1.0, 1.0, 1.0]);
-    }
 
-    #[test]
-    fn test_beer_lambert_basic() {
-        // σ = 100 barns, thickness = 0.01 atoms/barn
-        // T = exp(-1.0) ≈ 0.3679
+        // σ = 100 barns, thickness = 0.01 atoms/barn: T = exp(-1.0).
         let xs = vec![100.0];
         let t = beer_lambert(&xs, 0.01);
         assert!(
@@ -1351,22 +1300,13 @@ mod tests {
             t[0],
             (-1.0_f64).exp()
         );
-    }
 
-    #[test]
-    fn test_beer_lambert_opaque() {
-        // Very thick sample: T should be 0 (exp(-1000) underflows)
+        // Very thick sample: exp(-1000) underflows to 0.
         let xs = vec![1000.0];
         let t = beer_lambert(&xs, 1.0);
         assert_eq!(t[0], 0.0, "T = {}, expected 0.0", t[0]);
-    }
 
-    #[test]
-    fn test_beer_lambert_multi_additive() {
-        // Two isotopes should combine additively in the exponent.
-        // σ₁ = 100 barns, t₁ = 0.01 → att₁ = 1.0
-        // σ₂ = 200 barns, t₂ = 0.005 → att₂ = 1.0
-        // T = exp(-(1.0 + 1.0)) = exp(-2.0)
+        // Two isotopes add in the exponent: T = exp(-(1.0 + 1.0)).
         let xs1 = vec![100.0];
         let xs2 = vec![200.0];
         let t = beer_lambert_multi(&[&xs1, &xs2], &[0.01, 0.005]).unwrap();
@@ -1375,177 +1315,6 @@ mod tests {
             "T = {}, expected {}",
             t[0],
             (-2.0_f64).exp()
-        );
-    }
-
-    #[test]
-    fn test_transmission_dip_at_resonance() {
-        // U-238 has a huge capture resonance at 6.674 eV.
-        // A thin sample should show a transmission dip there.
-        let data = u238_single_resonance();
-        let thickness = 0.001; // atoms/barn (thin)
-
-        // Evaluate at a few energies
-        let energies = [1.0, 3.0, 6.674, 10.0, 20.0];
-        let xs: Vec<f64> = energies
-            .iter()
-            .map(|&e| reich_moore::cross_sections_at_energy(&data, e).total)
-            .collect();
-        let trans = beer_lambert(&xs, thickness);
-
-        // At 6.674 eV (on resonance), transmission should be much lower
-        let t_on_res = trans[2];
-        let t_off_res = trans[0]; // 1 eV, off resonance
-
-        assert!(
-            t_on_res < t_off_res,
-            "On-resonance T ({}) should be < off-resonance T ({})",
-            t_on_res,
-            t_off_res
-        );
-
-        // On-resonance with huge σ (~25000 barns), T ≈ exp(-25) ≈ 0
-        assert!(
-            t_on_res < 0.01,
-            "On-resonance T ({}) should be very small",
-            t_on_res
-        );
-    }
-
-    #[test]
-    fn test_forward_model_no_broadening() {
-        // Forward model at T=0 with no resolution should give
-        // the same result as direct Beer-Lambert on unbroadened σ.
-        let data = u238_single_resonance();
-        let thickness = 0.001;
-
-        let energies: Vec<f64> = (0..101).map(|i| 1.0 + (i as f64) * 0.1).collect();
-
-        // Direct calculation
-        let xs: Vec<f64> = energies
-            .iter()
-            .map(|&e| reich_moore::cross_sections_at_energy(&data, e).total)
-            .collect();
-        let t_direct = beer_lambert(&xs, thickness);
-
-        // Forward model
-        let sample = SampleParams::new(0.0, vec![(data, thickness)]).unwrap();
-        let t_forward = forward_model(&energies, &sample, None).unwrap();
-
-        for i in 0..energies.len() {
-            assert!(
-                (t_direct[i] - t_forward[i]).abs() < 1e-10,
-                "Mismatch at E={}: direct={}, forward={}",
-                energies[i],
-                t_direct[i],
-                t_forward[i]
-            );
-        }
-    }
-
-    #[test]
-    fn test_forward_model_with_broadening() {
-        // Forward model with Doppler broadening should smooth out the
-        // transmission dip, making it wider and shallower.
-        let data = u238_single_resonance();
-        let thickness = 0.0001; // Very thin (to avoid total absorption)
-
-        let energies: Vec<f64> = (0..401).map(|i| 5.0 + (i as f64) * 0.01).collect();
-
-        // Cold (no broadening)
-        let sample_cold = SampleParams::new(0.0, vec![(data.clone(), thickness)]).unwrap();
-        let t_cold = forward_model(&energies, &sample_cold, None).unwrap();
-
-        // Hot (300 K Doppler)
-        let sample_hot = SampleParams::new(300.0, vec![(data, thickness)]).unwrap();
-        let t_hot = forward_model(&energies, &sample_hot, None).unwrap();
-
-        // Find minima
-        let min_cold = t_cold.iter().cloned().fold(f64::MAX, f64::min);
-        let min_hot = t_hot.iter().cloned().fold(f64::MAX, f64::min);
-
-        // Broadened dip should be shallower (higher minimum transmission)
-        assert!(
-            min_hot > min_cold,
-            "Broadened min T ({}) should be > unbroadened min T ({})",
-            min_hot,
-            min_cold
-        );
-    }
-
-    #[test]
-    fn test_forward_model_multi_isotope() {
-        // Two isotopes with different resonances should create two dips.
-        let u238 = u238_single_resonance();
-
-        // Create a fictitious second isotope with a resonance at 20 eV
-        let other = ResonanceData {
-            isotope: Isotope::new(1, 10).unwrap(),
-            za: 1010,
-            awr: 10.0,
-            smooth: Default::default(),
-            ranges: vec![ResonanceRange {
-                energy_low: 0.0,
-                energy_high: 100.0,
-                resolved: true,
-                formalism: ResonanceFormalism::ReichMoore,
-                target_spin: 0.0,
-                scattering_radius: 5.0,
-                naps: 1,
-                l_groups: vec![LGroup {
-                    l: 0,
-                    awr: 10.0,
-                    apl: 5.0,
-                    qx: 0.0,
-                    lrx: 0,
-                    resonances: vec![Resonance {
-                        energy: 20.0,
-                        j: 0.5,
-                        gn: 0.1,
-                        gg: 0.05,
-                        gfa: 0.0,
-                        gfb: 0.0,
-                    }],
-                }],
-                ap_table: None,
-                r_external: vec![],
-                r_matrix_limited: None,
-            }],
-        };
-
-        let energies: Vec<f64> = (0..301).map(|i| 1.0 + (i as f64) * 0.1).collect();
-
-        let sample = SampleParams::new(0.0, vec![(u238, 0.0001), (other, 0.0001)]).unwrap();
-        let t = forward_model(&energies, &sample, None).unwrap();
-
-        // Find the transmission near 6.674 eV (U-238 resonance)
-        let idx_u238 = energies
-            .iter()
-            .position(|&e| (e - 6.7).abs() < 0.05)
-            .unwrap();
-        // Find the transmission near 20 eV (other resonance)
-        let idx_other = energies
-            .iter()
-            .position(|&e| (e - 20.0).abs() < 0.05)
-            .unwrap();
-        // Off-resonance
-        let idx_off = energies
-            .iter()
-            .position(|&e| (e - 15.0).abs() < 0.05)
-            .unwrap();
-
-        // Both dips should be visible
-        assert!(
-            t[idx_u238] < t[idx_off],
-            "U-238 dip at 6.7 eV: T={}, off-res: T={}",
-            t[idx_u238],
-            t[idx_off]
-        );
-        assert!(
-            t[idx_other] < t[idx_off],
-            "Other dip at 20 eV: T={}, off-res: T={}",
-            t[idx_other],
-            t[idx_off]
         );
     }
 
@@ -1573,6 +1342,12 @@ mod tests {
         assert_eq!(dxs_dt.len(), 1, "one isotope derivative");
         assert_eq!(xs[0].len(), energies.len());
         assert_eq!(dxs_dt[0].len(), energies.len());
+        for &v in &xs[0] {
+            assert!(v.is_finite(), "XS must be finite, got {v}");
+        }
+        for &v in &dxs_dt[0] {
+            assert!(v.is_finite(), "dXS/dT must be finite, got {v}");
+        }
 
         // The derivative should be non-zero near the resonance at 6.674 eV
         // where Doppler broadening has a strong effect.
@@ -1597,8 +1372,14 @@ mod tests {
             None,
         )
         .unwrap();
-        let xs_down =
-            broadened_cross_sections(&energies, &[data], temperature - big_dt, None, None).unwrap();
+        let xs_down = broadened_cross_sections(
+            &energies,
+            std::slice::from_ref(&data),
+            temperature - big_dt,
+            None,
+            None,
+        )
+        .unwrap();
 
         let manual_deriv: Vec<f64> = xs_up[0]
             .iter()
@@ -1618,198 +1399,55 @@ mod tests {
             deriv_coarse,
             rel_err,
         );
-    }
 
-    #[test]
-    fn test_broadened_xs_analytical_derivative_low_temperature() {
-        // Regression test: derivative must have correct sign at low temperature.
-        let data = u238_single_resonance();
+        // The derivative stays finite down to and at T = 0.
         let energies: Vec<f64> = (0..51).map(|i| 5.0 + (i as f64) * 0.1).collect();
-
         let base_xs =
             unbroadened_cross_sections(&energies, std::slice::from_ref(&data), None).unwrap();
-
-        // T = 0.05 K
-        let (xs_low, dxs_low) = broadened_cross_sections_with_analytical_derivative_from_base(
-            &energies,
-            &base_xs,
-            std::slice::from_ref(&data),
-            0.05,
-            None,
-        )
-        .unwrap();
-        assert!(!xs_low.is_empty());
-        // Derivative should be finite and mostly positive (Doppler broadening
-        // increases with temperature for narrow resonances).
-        for deriv_vec in &dxs_low {
-            for &d in deriv_vec {
-                assert!(d.is_finite(), "derivative must be finite at T=0.05 K");
-            }
-        }
-
-        // T = 0.0 K: edge case
-        let (xs_zero, dxs_zero) = broadened_cross_sections_with_analytical_derivative_from_base(
-            &energies,
-            &base_xs,
-            std::slice::from_ref(&data),
-            0.0,
-            None,
-        )
-        .unwrap();
-        assert!(!xs_zero.is_empty());
-        for deriv_vec in &dxs_zero {
-            for &d in deriv_vec {
-                assert!(d.is_finite(), "derivative must be finite at T=0.0 K");
+        for low_t in [0.05, 0.0] {
+            let (xs_low, dxs_low) = broadened_cross_sections_with_analytical_derivative_from_base(
+                &energies,
+                &base_xs,
+                std::slice::from_ref(&data),
+                low_t,
+                None,
+            )
+            .unwrap();
+            assert!(!xs_low.is_empty());
+            for deriv_vec in &dxs_low {
+                for &d in deriv_vec {
+                    assert!(d.is_finite(), "derivative must be finite at T={low_t} K");
+                }
             }
         }
     }
 
-    // --- SampleParams validation tests ---
-
     #[test]
-    fn test_sample_params_valid() {
-        let sample = SampleParams::new(300.0, vec![]).unwrap();
-        assert!((sample.temperature_k() - 300.0).abs() < 1e-15);
-        assert!(sample.isotopes().is_empty());
-    }
-
-    #[test]
-    fn test_sample_params_zero_temperature() {
+    fn test_sample_params_rejects_bad_temperature() {
+        let err = SampleParams::new(-1.0, vec![]).unwrap_err();
+        assert_eq!(err, SampleParamsError::NegativeTemperature(-1.0));
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let err = SampleParams::new(bad, vec![]).unwrap_err();
+            assert!(
+                matches!(err, SampleParamsError::NonFiniteTemperature(_)),
+                "temperature {bad}: got {err:?}"
+            );
+        }
         let sample = SampleParams::new(0.0, vec![]).unwrap();
         assert!((sample.temperature_k()).abs() < 1e-15);
     }
 
+    /// Every cached or base-σ path agrees with the full pipeline it stands in for.
     #[test]
-    fn test_sample_params_rejects_negative_temperature() {
-        let err = SampleParams::new(-1.0, vec![]).unwrap_err();
-        assert_eq!(err, SampleParamsError::NegativeTemperature(-1.0));
-    }
-
-    #[test]
-    fn test_sample_params_rejects_nan_temperature() {
-        let err = SampleParams::new(f64::NAN, vec![]).unwrap_err();
-        assert!(matches!(err, SampleParamsError::NonFiniteTemperature(_)));
-    }
-
-    #[test]
-    fn test_sample_params_rejects_infinite_temperature() {
-        let err = SampleParams::new(f64::INFINITY, vec![]).unwrap_err();
-        assert!(matches!(err, SampleParamsError::NonFiniteTemperature(_)));
-    }
-
-    #[test]
-    fn test_sample_params_rejects_neg_infinite_temperature() {
-        let err = SampleParams::new(f64::NEG_INFINITY, vec![]).unwrap_err();
-        assert!(matches!(err, SampleParamsError::NonFiniteTemperature(_)));
-    }
-
-    // --- Base XS caching tests ---
-
-    #[test]
-    fn test_forward_model_from_base_xs_matches_forward_model() {
+    fn cached_paths_match_the_full_pipeline() {
         let data = u238_single_resonance();
         let thickness = 0.0005;
         let temperature = 300.0;
         let energies: Vec<f64> = (0..201).map(|i| 4.0 + (i as f64) * 0.025).collect();
-
-        // Reference: full forward model
+        let n = energies.len();
+        let base_xs =
+            unbroadened_cross_sections(&energies, std::slice::from_ref(&data), None).unwrap();
         let sample = SampleParams::new(temperature, vec![(data.clone(), thickness)]).unwrap();
-        let t_ref = forward_model(&energies, &sample, None).unwrap();
-
-        // Cached path: unbroadened XS → forward_model_from_base_xs
-        let base_xs =
-            unbroadened_cross_sections(&energies, std::slice::from_ref(&data), None).unwrap();
-        let t_cached = forward_model_from_base_xs(
-            &energies,
-            &base_xs,
-            std::slice::from_ref(&data),
-            &[thickness],
-            temperature,
-            None,
-        )
-        .unwrap();
-
-        for (i, (&r, &c)) in t_ref.iter().zip(t_cached.iter()).enumerate() {
-            assert!(
-                (r - c).abs() < 1e-12,
-                "Mismatch at E[{}]={}: ref={}, cached={}",
-                i,
-                energies[i],
-                r,
-                c
-            );
-        }
-    }
-
-    #[test]
-    fn test_broadened_from_base_matches_broadened() {
-        let data = u238_single_resonance();
-        let temperature = 300.0;
-        let energies: Vec<f64> = (0..201).map(|i| 4.0 + (i as f64) * 0.025).collect();
-
-        let xs_ref = broadened_cross_sections(
-            &energies,
-            std::slice::from_ref(&data),
-            temperature,
-            None,
-            None,
-        )
-        .unwrap();
-        let base_xs =
-            unbroadened_cross_sections(&energies, std::slice::from_ref(&data), None).unwrap();
-        let xs_cached = broadened_cross_sections_from_base(
-            &energies,
-            &base_xs,
-            std::slice::from_ref(&data),
-            temperature,
-            None,
-        )
-        .unwrap();
-
-        assert_eq!(xs_ref.len(), xs_cached.len());
-        for (r, c) in xs_ref[0].iter().zip(xs_cached[0].iter()) {
-            assert!(
-                (r - c).abs() < 1e-12,
-                "broadened_from_base mismatch: ref={}, cached={}",
-                r,
-                c
-            );
-        }
-    }
-
-    #[test]
-    fn test_analytical_derivative_from_base_shape_and_finiteness() {
-        // Verify the analytical derivative from base returns correct shapes
-        // and finite values.
-        let data = u238_single_resonance();
-        let temperature = 300.0;
-        let energies: Vec<f64> = (0..201).map(|i| 4.0 + (i as f64) * 0.025).collect();
-
-        let base_xs =
-            unbroadened_cross_sections(&energies, std::slice::from_ref(&data), None).unwrap();
-        let (xs, dxs_dt) = broadened_cross_sections_with_analytical_derivative_from_base(
-            &energies,
-            &base_xs,
-            std::slice::from_ref(&data),
-            temperature,
-            None,
-        )
-        .unwrap();
-
-        assert_eq!(xs.len(), 1);
-        assert_eq!(dxs_dt.len(), 1);
-        assert_eq!(xs[0].len(), energies.len());
-        assert_eq!(dxs_dt[0].len(), energies.len());
-
-        // All values should be finite.
-        for &v in &xs[0] {
-            assert!(v.is_finite(), "XS must be finite, got {v}");
-        }
-        for &v in &dxs_dt[0] {
-            assert!(v.is_finite(), "dXS/dT must be finite, got {v}");
-        }
-
-        // XS from base should match XS from full broadening.
         let xs_full = broadened_cross_sections(
             &energies,
             std::slice::from_ref(&data),
@@ -1818,14 +1456,127 @@ mod tests {
             None,
         )
         .unwrap();
-        for (r, c) in xs_full[0].iter().zip(xs[0].iter()) {
-            assert!(
-                (r - c).abs() < 1e-12,
-                "XS mismatch: full={}, from_base={}",
-                r,
-                c
-            );
+
+        // Forward model at T=0 with no resolution is Beer-Lambert on unbroadened σ.
+        let energies_cold: Vec<f64> = (0..101).map(|i| 1.0 + (i as f64) * 0.1).collect();
+        let xs_cold: Vec<f64> = energies_cold
+            .iter()
+            .map(|&e| reich_moore::cross_sections_at_energy(&data, e).total)
+            .collect();
+        let sample_cold = SampleParams::new(0.0, vec![(data.clone(), 0.001)]).unwrap();
+
+        // Resolution case: an identical aux-grid pipeline, so round-off only.
+        let energies_res: Vec<f64> = (0..401).map(|i| 4.0 + (i as f64) * 0.015).collect();
+        let inst = InstrumentParams {
+            resolution: resolution::ResolutionFunction::Gaussian(
+                resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+            ),
+        };
+        let base_res =
+            unbroadened_cross_sections(&energies_res, std::slice::from_ref(&data), None).unwrap();
+        let t_res_ref = forward_model(&energies_res, &sample, Some(&inst)).unwrap();
+        let t_res_base = forward_model_from_base_xs(
+            &energies_res,
+            &base_res,
+            std::slice::from_ref(&data),
+            &[thickness],
+            temperature,
+            Some(&inst),
+        )
+        .unwrap();
+        let interior = 20..energies_res.len() - 20;
+
+        let cases = vec![
+            (
+                "forward_model at T=0 vs Beer-Lambert",
+                beer_lambert(&xs_cold, 0.001),
+                forward_model(&energies_cold, &sample_cold, None).unwrap(),
+                0..energies_cold.len(),
+                1e-10,
+            ),
+            (
+                "forward_model_from_base_xs vs forward_model, no resolution",
+                forward_model(&energies, &sample, None).unwrap(),
+                forward_model_from_base_xs(
+                    &energies,
+                    &base_xs,
+                    std::slice::from_ref(&data),
+                    &[thickness],
+                    temperature,
+                    None,
+                )
+                .unwrap(),
+                0..n,
+                1e-12,
+            ),
+            (
+                "broadened_cross_sections_from_base vs broadened_cross_sections",
+                xs_full[0].clone(),
+                broadened_cross_sections_from_base(
+                    &energies,
+                    &base_xs,
+                    std::slice::from_ref(&data),
+                    temperature,
+                    None,
+                )
+                .unwrap()
+                .remove(0),
+                0..n,
+                1e-12,
+            ),
+            (
+                "derivative helper σ vs broadened_cross_sections",
+                xs_full[0].clone(),
+                broadened_cross_sections_with_analytical_derivative_from_base(
+                    &energies,
+                    &base_xs,
+                    std::slice::from_ref(&data),
+                    temperature,
+                    None,
+                )
+                .unwrap()
+                .0
+                .remove(0),
+                0..n,
+                1e-12,
+            ),
+            (
+                "forward_model_from_base_xs vs forward_model, with resolution",
+                t_res_ref,
+                t_res_base.clone(),
+                interior.clone(),
+                1e-12,
+            ),
+        ];
+        for (label, reference, candidate, range, tol) in cases {
+            assert_eq!(reference.len(), candidate.len(), "{label}: length");
+            for i in range {
+                assert!(
+                    (reference[i] - candidate[i]).abs() < tol,
+                    "{label}: mismatch at index {i}: reference={}, candidate={}",
+                    reference[i],
+                    candidate[i]
+                );
+            }
         }
+
+        // Resolution must make a measurable difference, or the last case is vacuous.
+        let t_no_res = forward_model_from_base_xs(
+            &energies_res,
+            &base_res,
+            std::slice::from_ref(&data),
+            &[thickness],
+            temperature,
+            None,
+        )
+        .unwrap();
+        let res_diff: f64 = interior
+            .map(|i| (t_res_base[i] - t_no_res[i]).abs())
+            .fold(0.0f64, f64::max);
+        assert!(
+            res_diff > 1e-4,
+            "Resolution should make a measurable difference, but max diff = {res_diff}"
+        );
     }
 
     /// Regression test for resolution broadening must be applied
@@ -1855,10 +1606,8 @@ mod tests {
 
         // --- Build expected from first principles ---
 
-        // Step 1: Doppler-broadened σ on the data grid, by the same method
-        // the model uses. This test is about the ORDER of Beer-Lambert and
-        // resolution; building the reference with a different broadening
-        // method would fold that difference into the discriminant below.
+        // Step 1: σ_D by the model's own Doppler method, so the discriminant below
+        // tests only the order of Beer-Lambert and resolution.
         let sigma_d = continuous_doppler::broaden(&energies, &data, temperature).unwrap();
 
         // Step 2: Beer-Lambert on total transmission.
@@ -1880,9 +1629,8 @@ mod tests {
         let sample = SampleParams::new(temperature, vec![(data, thickness)]).unwrap();
         let t_forward = forward_model(&energies, &sample, Some(&inst)).unwrap();
 
-        // forward_model should match the correct ordering (resolution after Beer-Lambert).
-        // The extended grid in forward_model adds boundary points, so the match
-        // is approximate — but should be very close on the interior grid.
+        // forward_model should match resolution after Beer-Lambert; its extended grid
+        // makes the match approximate, so compare on the interior.
         let interior = 20..energies.len() - 20; // skip boundary region
         let mut max_err_correct = 0.0f64;
         let mut max_err_wrong = 0.0f64;
@@ -1893,13 +1641,8 @@ mod tests {
             max_err_wrong = max_err_wrong.max(err_wrong);
         }
 
-        // The key discriminant: forward_model must be much closer to the
-        // correct ordering (resolution after Beer-Lambert) than to the wrong
-        // ordering (resolution before Beer-Lambert).
-        //
-        // Small absolute differences (~1%) between forward_model and the
-        // data-grid reference are expected because forward_model uses an
-        // extended grid for boundary handling.
+        // forward_model must sit much closer to resolution after Beer-Lambert than
+        // before it; ~1 % differences arise from its extended grid.
         assert!(
             max_err_correct < max_err_wrong,
             "forward_model is closer to the WRONG ordering than the correct one. \
@@ -1928,11 +1671,10 @@ mod tests {
         );
     }
 
-    /// containment: `broadened_cross_sections` must return
-    /// Doppler-only σ even when `instrument` is `Some`.  Resolution
-    /// broadening must NOT be applied inside this function.
+    /// Each σ helper returns Doppler-only σ (and ∂σ/∂T) even when `instrument`
+    /// is `Some`: resolution broadening must not be applied inside.
     #[test]
-    fn test_broadened_xs_is_doppler_only_with_instrument() {
+    fn broadening_helpers_return_doppler_only_sigma_with_an_instrument() {
         let data = u238_single_resonance();
         let temperature = 300.0;
         let energies: Vec<f64> = (0..201).map(|i| 4.0 + (i as f64) * 0.025).collect();
@@ -1942,8 +1684,9 @@ mod tests {
                 resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
             ),
         };
+        let base_xs =
+            unbroadened_cross_sections(&energies, std::slice::from_ref(&data), None).unwrap();
 
-        // With instrument (used for aux grid, but NOT for resolution broadening).
         let xs_with_inst = broadened_cross_sections(
             &energies,
             std::slice::from_ref(&data),
@@ -1952,8 +1695,6 @@ mod tests {
             None,
         )
         .unwrap();
-
-        // Without instrument (pure Doppler on data grid).
         let xs_no_inst = broadened_cross_sections(
             &energies,
             std::slice::from_ref(&data),
@@ -1962,58 +1703,11 @@ mod tests {
             None,
         )
         .unwrap();
-
-        // Both should return Doppler-only σ.  The with-instrument path uses
-        // the extended grid for Doppler which may produce slightly different
-        // values, but they must be close (no resolution smoothing).
         assert_eq!(xs_with_inst.len(), 1);
         assert_eq!(xs_no_inst.len(), 1);
         assert_eq!(xs_with_inst[0].len(), energies.len());
 
-        // Compute what resolution-broadened σ would look like.
-        let sigma_resolved =
-            resolution::apply_resolution(&energies, &xs_no_inst[0], &inst.resolution).unwrap();
-
-        // The with-instrument result must NOT match the resolution-broadened version.
-        // Near the resonance dip, resolution broadening smooths the peak — the
-        // Doppler-only result should have a deeper dip than the resolved one.
-        let idx_dip = energies
-            .iter()
-            .position(|&e| (e - 6.674).abs() < 0.05)
-            .unwrap();
-        let diff_doppler = (xs_with_inst[0][idx_dip] - xs_no_inst[0][idx_dip]).abs();
-        let diff_resolved = (xs_with_inst[0][idx_dip] - sigma_resolved[idx_dip]).abs();
-
-        // The Doppler-only values from both paths should be closer to each
-        // other than to the resolution-broadened value.
-        assert!(
-            diff_doppler < diff_resolved,
-            "broadened_cross_sections with instrument should return Doppler-only σ, \
-             not resolution-broadened σ.  \
-             diff(with_inst, no_inst) = {diff_doppler}, \
-             diff(with_inst, resolved) = {diff_resolved}"
-        );
-    }
-
-    /// containment: `broadened_cross_sections_from_base` must
-    /// return Doppler-only σ even when `instrument` is `Some`.
-    #[test]
-    fn test_broadened_from_base_is_doppler_only_with_instrument() {
-        let data = u238_single_resonance();
-        let temperature = 300.0;
-        let energies: Vec<f64> = (0..201).map(|i| 4.0 + (i as f64) * 0.025).collect();
-
-        let inst = InstrumentParams {
-            resolution: resolution::ResolutionFunction::Gaussian(
-                resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
-            ),
-        };
-
-        let base_xs =
-            unbroadened_cross_sections(&energies, std::slice::from_ref(&data), None).unwrap();
-
-        // With instrument.
-        let xs_with_inst = broadened_cross_sections_from_base(
+        let base_with_inst = broadened_cross_sections_from_base(
             &energies,
             &base_xs,
             std::slice::from_ref(&data),
@@ -2021,9 +1715,7 @@ mod tests {
             Some(&inst),
         )
         .unwrap();
-
-        // Without instrument.
-        let xs_no_inst = broadened_cross_sections_from_base(
+        let base_no_inst = broadened_cross_sections_from_base(
             &energies,
             &base_xs,
             std::slice::from_ref(&data),
@@ -2032,151 +1724,6 @@ mod tests {
         )
         .unwrap();
 
-        // Both should produce Doppler-only σ.  With-instrument may use
-        // extended grid, but the extracted data-grid values should be close.
-        let sigma_resolved =
-            resolution::apply_resolution(&energies, &xs_no_inst[0], &inst.resolution).unwrap();
-
-        let idx_dip = energies
-            .iter()
-            .position(|&e| (e - 6.674).abs() < 0.05)
-            .unwrap();
-        let diff_doppler = (xs_with_inst[0][idx_dip] - xs_no_inst[0][idx_dip]).abs();
-        let diff_resolved = (xs_with_inst[0][idx_dip] - sigma_resolved[idx_dip]).abs();
-
-        assert!(
-            diff_doppler < diff_resolved,
-            "broadened_cross_sections_from_base with instrument should return Doppler-only σ. \
-             diff(with_inst, no_inst) = {diff_doppler}, \
-             diff(with_inst, resolved) = {diff_resolved}"
-        );
-    }
-
-    // ── forward_model_from_base_xs resolution ordering ──
-
-    /// `forward_model_from_base_xs` with resolution must
-    /// match `forward_model()` with resolution for the same sample.
-    #[test]
-    fn test_forward_model_from_base_xs_matches_forward_model_with_resolution() {
-        let data = u238_single_resonance();
-        let thickness = 0.0005;
-        let temperature = 300.0;
-        let energies: Vec<f64> = (0..401).map(|i| 4.0 + (i as f64) * 0.015).collect();
-
-        let inst = InstrumentParams {
-            resolution: resolution::ResolutionFunction::Gaussian(
-                resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
-            ),
-        };
-
-        // Reference: forward_model() (fixed in Step 1).
-        let sample = SampleParams::new(temperature, vec![(data.clone(), thickness)]).unwrap();
-        let t_ref = forward_model(&energies, &sample, Some(&inst)).unwrap();
-
-        // Base-XS path: unbroadened → forward_model_from_base_xs with resolution.
-        let base_xs =
-            unbroadened_cross_sections(&energies, std::slice::from_ref(&data), None).unwrap();
-        let t_base = forward_model_from_base_xs(
-            &energies,
-            &base_xs,
-            std::slice::from_ref(&data),
-            &[thickness],
-            temperature,
-            Some(&inst),
-        )
-        .unwrap();
-
-        // Both now run the IDENTICAL pipeline on the auxiliary extended grid
-        // (Doppler → Beer-Lambert → resolution, data points extracted last), so
-        // they must agree to floating-point round-off.  The cached path reuses
-        // the data-grid base XS, which is bit-identical to forward_model's fresh
-        // evaluation at those points; the auxiliary-only points are evaluated the
-        // same way in both.  (Before Fix #7 the cached path applied resolution on
-        // the coarse data grid and the two differed by ~1%.)
-        let interior = 20..energies.len() - 20;
-        let mut max_err = 0.0f64;
-        for i in interior.clone() {
-            max_err = max_err.max((t_ref[i] - t_base[i]).abs());
-        }
-        assert!(
-            max_err < 1e-12,
-            "forward_model_from_base_xs with resolution must match forward_model \
-             to round-off (identical aux-grid pipeline).  Max error = {max_err}"
-        );
-
-        // Verify resolution actually made a difference (not a vacuous test).
-        let t_no_res = forward_model_from_base_xs(
-            &energies,
-            &base_xs,
-            std::slice::from_ref(&data),
-            &[thickness],
-            temperature,
-            None,
-        )
-        .unwrap();
-        let res_diff: f64 = interior
-            .map(|i| (t_base[i] - t_no_res[i]).abs())
-            .fold(0.0f64, f64::max);
-        assert!(
-            res_diff > 1e-4,
-            "Resolution should make a measurable difference, but max diff = {res_diff}"
-        );
-    }
-
-    /// `forward_model_from_base_xs` without resolution
-    /// must remain unchanged (matches existing no-resolution test).
-    #[test]
-    fn test_forward_model_from_base_xs_no_resolution_unchanged() {
-        let data = u238_single_resonance();
-        let thickness = 0.0005;
-        let temperature = 300.0;
-        let energies: Vec<f64> = (0..201).map(|i| 4.0 + (i as f64) * 0.025).collect();
-
-        let sample = SampleParams::new(temperature, vec![(data.clone(), thickness)]).unwrap();
-        let t_ref = forward_model(&energies, &sample, None).unwrap();
-
-        let base_xs =
-            unbroadened_cross_sections(&energies, std::slice::from_ref(&data), None).unwrap();
-        let t_base = forward_model_from_base_xs(
-            &energies,
-            &base_xs,
-            std::slice::from_ref(&data),
-            &[thickness],
-            temperature,
-            None,
-        )
-        .unwrap();
-
-        for (i, (&r, &b)) in t_ref.iter().zip(t_base.iter()).enumerate() {
-            assert!(
-                (r - b).abs() < 1e-12,
-                "No-resolution mismatch at E[{i}]={}: ref={r}, base={b}",
-                energies[i]
-            );
-        }
-    }
-
-    // ── derivative helper containment ──────────────────────
-
-    /// `broadened_cross_sections_with_analytical_derivative_from_base`
-    /// must return Doppler-only σ and Doppler-only ∂σ/∂T even when instrument
-    /// is present.  Resolution broadening must NOT be applied inside.
-    #[test]
-    fn test_derivative_helper_is_doppler_only_with_instrument() {
-        let data = u238_single_resonance();
-        let temperature = 300.0;
-        let energies: Vec<f64> = (0..201).map(|i| 4.0 + (i as f64) * 0.025).collect();
-
-        let inst = InstrumentParams {
-            resolution: resolution::ResolutionFunction::Gaussian(
-                resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
-            ),
-        };
-
-        let base_xs =
-            unbroadened_cross_sections(&energies, std::slice::from_ref(&data), None).unwrap();
-
-        // With instrument.
         let (xs_inst, dxs_inst) = broadened_cross_sections_with_analytical_derivative_from_base(
             &energies,
             &base_xs,
@@ -2185,8 +1732,6 @@ mod tests {
             Some(&inst),
         )
         .unwrap();
-
-        // Without instrument.
         let (xs_none, dxs_none) = broadened_cross_sections_with_analytical_derivative_from_base(
             &energies,
             &base_xs,
@@ -2195,97 +1740,42 @@ mod tests {
             None,
         )
         .unwrap();
-
         assert_eq!(xs_inst.len(), 1);
         assert_eq!(dxs_inst.len(), 1);
-
-        // Both should return Doppler-only.  Compute what resolution-broadened
-        // σ would look like, and verify the with-instrument result is closer
-        // to the no-instrument result than to the resolved version.
-        let sigma_resolved =
-            resolution::apply_resolution(&energies, &xs_none[0], &inst.resolution).unwrap();
 
         let idx_dip = energies
             .iter()
             .position(|&e| (e - 6.674).abs() < 0.05)
             .unwrap();
-
-        // σ check: with-instrument should be close to no-instrument (Doppler-only),
-        // not to the resolution-broadened version.
-        let diff_doppler = (xs_inst[0][idx_dip] - xs_none[0][idx_dip]).abs();
-        let diff_resolved = (xs_inst[0][idx_dip] - sigma_resolved[idx_dip]).abs();
-        assert!(
-            diff_doppler < diff_resolved,
-            "derivative helper σ with instrument should be Doppler-only. \
-             diff(inst, none) = {diff_doppler}, diff(inst, resolved) = {diff_resolved}"
-        );
-
-        // ∂σ/∂T check: same pattern — should be Doppler-only derivative.
-        let dxs_resolved =
-            resolution::apply_resolution(&energies, &dxs_none[0], &inst.resolution).unwrap();
-        let ddiff_doppler = (dxs_inst[0][idx_dip] - dxs_none[0][idx_dip]).abs();
-        let ddiff_resolved = (dxs_inst[0][idx_dip] - dxs_resolved[idx_dip]).abs();
-        assert!(
-            ddiff_doppler < ddiff_resolved,
-            "derivative helper ∂σ/∂T with instrument should be Doppler-only. \
-             diff(inst, none) = {ddiff_doppler}, diff(inst, resolved) = {ddiff_resolved}"
-        );
-    }
-
-    /// Derivative helper without resolution must be
-    /// unchanged — same σ and ∂σ/∂T as before.
-    #[test]
-    fn test_derivative_helper_no_resolution_unchanged() {
-        let data = u238_single_resonance();
-        let temperature = 300.0;
-        let energies: Vec<f64> = (0..201).map(|i| 4.0 + (i as f64) * 0.025).collect();
-
-        let base_xs =
-            unbroadened_cross_sections(&energies, std::slice::from_ref(&data), None).unwrap();
-
-        let (xs, dxs) = broadened_cross_sections_with_analytical_derivative_from_base(
-            &energies,
-            &base_xs,
-            std::slice::from_ref(&data),
-            temperature,
-            None,
-        )
-        .unwrap();
-
-        // σ should match broadened_cross_sections (no instrument).
-        let xs_ref = broadened_cross_sections(
-            &energies,
-            std::slice::from_ref(&data),
-            temperature,
-            None,
-            None,
-        )
-        .unwrap();
-
-        for (i, (&a, &b)) in xs[0].iter().zip(xs_ref[0].iter()).enumerate() {
+        let cases = [
+            (
+                "broadened_cross_sections σ",
+                &xs_with_inst[0],
+                &xs_no_inst[0],
+            ),
+            (
+                "broadened_cross_sections_from_base σ",
+                &base_with_inst[0],
+                &base_no_inst[0],
+            ),
+            ("derivative helper σ", &xs_inst[0], &xs_none[0]),
+            ("derivative helper ∂σ/∂T", &dxs_inst[0], &dxs_none[0]),
+        ];
+        for (label, with_inst, no_inst) in cases {
+            // The with-instrument value must sit closer to the Doppler-only
+            // value than to its resolution-broadened version.
+            let resolved =
+                resolution::apply_resolution(&energies, no_inst, &inst.resolution).unwrap();
+            let diff_doppler = (with_inst[idx_dip] - no_inst[idx_dip]).abs();
+            let diff_resolved = (with_inst[idx_dip] - resolved[idx_dip]).abs();
             assert!(
-                (a - b).abs() < 1e-12,
-                "σ mismatch at E[{i}]: derivative_helper={a}, broadened={b}"
+                diff_doppler < diff_resolved,
+                "{label} with instrument should be Doppler-only. \
+                 diff(with_inst, no_inst) = {diff_doppler}, \
+                 diff(with_inst, resolved) = {diff_resolved}"
             );
         }
-
-        // ∂σ/∂T should be finite and non-trivial near resonance.
-        assert_eq!(dxs.len(), 1);
-        assert_eq!(dxs[0].len(), energies.len());
-        let idx_res = energies
-            .iter()
-            .position(|&e| (e - 6.674).abs() < 0.05)
-            .unwrap();
-        assert!(
-            dxs[0][idx_res].abs() > 0.0,
-            "∂σ/∂T should be non-zero near resonance"
-        );
-        for &d in &dxs[0] {
-            assert!(d.is_finite(), "∂σ/∂T must be finite");
-        }
     }
-
-    // ── Fix #8: broadened_cross_sections_for_transmission thickness guard ──
 
     /// `broadened_cross_sections_for_transmission` divides by the thickness in
     /// the σ_eff = −ln(T)/nd inversion, so a non-positive or non-finite

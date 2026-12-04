@@ -1754,40 +1754,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_fit_stopped_at_a_jump_of_the_counts_names_the_quantity_that_jumps() {
-        let observed: Vec<f64> = (0..10)
-            .map(|i| 1e6 + 2e3 * (i as f64 / 9.0 - 0.5))
-            .collect();
-        let config = PoissonConfig::default();
-        let fit = poisson_fit(&Jump, &observed, &[], &mut two_free(), &config).unwrap();
-        assert_eq!(fit.stop, Stop::NoStep, "{fit:?}");
-        let (predicted, rise) = fit.rejected.tested.unwrap();
-        let (alone, moved, risen) = fit.rejected.alone.unwrap();
-        assert!(
-            rise > 1e3 && predicted < 1e-3 && alone == 1 && moved > 0.0 && risen > 1e3,
-            "{fit:?}"
-        );
-        assert_eq!(fit.rejected.again, Some(0.0));
-        let [half, opposite] = fit.rejected.around.unwrap();
-        let (most, before, after, changed) = fit.rejected.most.unwrap();
-        assert!(
-            half > 1e3 && opposite.abs() < 1.0 && (most, changed) == (0, 1) && after - before > 4e4,
-            "{fit:?}"
-        );
-        // On a lower bound just under the jump, the opposite move cannot be made.
-        let under = f64::from_bits(1.0_f64.to_bits() - 1);
-        let mut bounded = two_free();
-        bounded.params[1].value = under;
-        bounded.params[1].lower = under;
-        let fit = poisson_fit(&Jump, &observed, &[], &mut bounded, &config).unwrap();
-        assert_eq!(fit.stop, Stop::NoStep, "{fit:?}");
-        assert!(
-            fit.rejected.alone.is_some() && fit.rejected.around.is_none(),
-            "{fit:?}"
-        );
-    }
-
     /// Two bins `1e6 ± 1e3·a`, halfway to 1.005e6 the first time they are evaluated.
     struct Fickle(std::cell::Cell<bool>);
 
@@ -1805,16 +1771,6 @@ mod tests {
             jacobian.data = vec![1e3, -1e3];
             Some(jacobian)
         }
-    }
-
-    #[test]
-    fn a_model_that_changes_its_counts_at_the_same_parameters_is_reported() {
-        let mut params = ParameterSet::new(vec![FitParameter::unbounded("a", 3.0)]);
-        let model = Fickle(std::cell::Cell::new(true));
-        let config = PoissonConfig::default();
-        let fit = poisson_fit(&model, &[1.005e6; 2], &[], &mut params, &config).unwrap();
-        assert_eq!(fit.stop, Stop::NoStep, "{fit:?}");
-        assert!(fit.rejected.again.unwrap() > 20.0, "{fit:?}");
     }
 
     /// Two bins near 1e6 counts, half deviance about `½[(k(v − u²))² + (1 − u)²]`.
@@ -1901,68 +1857,194 @@ mod tests {
         }
     }
 
+    /// Inputs outside the solver contract are refused before any step.
     #[test]
-    fn inputs_that_are_not_counts_for_this_model_are_refused() {
-        let model = decay(1.0);
-        let observed = model.evaluate(&[100.0, 1.5]).unwrap();
-        let fit = |model: &dyn FitModel, observed: &[f64]| {
-            poisson_fit(
-                model,
-                observed,
+    fn inputs_outside_the_contract_are_refused() {
+        // Observed values that are not counts for this model.
+        {
+            let model = decay(1.0);
+            let observed = model.evaluate(&[100.0, 1.5]).unwrap();
+            let fit = |model: &dyn FitModel, observed: &[f64]| {
+                poisson_fit(
+                    model,
+                    observed,
+                    &[],
+                    &mut decay_params(50.0, 1.0, f64::INFINITY),
+                    &PoissonConfig::default(),
+                )
+            };
+            let mut bad = observed.clone();
+            bad[3] = f64::NAN;
+            assert!(fit(&model, &bad).is_err());
+            bad[3] = -1.0;
+            assert!(fit(&model, &bad).is_err());
+            assert!(fit(&model, &observed[1..]).is_err());
+            let empty = Decay {
+                t: vec![],
+                jacobian_factor: 1.0,
+            };
+            assert!(fit(&empty, &[]).is_err());
+            let no_jacobian = ExponentialModel {
+                x: model.t.clone(),
+                flux: vec![100.0; model.t.len()],
+            };
+            assert!(fit(&no_jacobian, &observed).is_err());
+        }
+        // A Jacobian of the wrong shape.
+        {
+            let mut params = ParameterSet::new(vec![FitParameter::non_negative("a", 1.0)]);
+            let result = poisson_fit(
+                &WrongShape,
+                &[1.0; 3],
                 &[],
-                &mut decay_params(50.0, 1.0, f64::INFINITY),
+                &mut params,
                 &PoissonConfig::default(),
-            )
-        };
-        let mut bad = observed.clone();
-        bad[3] = f64::NAN;
-        assert!(fit(&model, &bad).is_err());
-        bad[3] = -1.0;
-        assert!(fit(&model, &bad).is_err());
-        assert!(fit(&model, &observed[1..]).is_err());
-        let empty = Decay {
-            t: vec![],
-            jacobian_factor: 1.0,
-        };
-        assert!(fit(&empty, &[]).is_err());
-        let no_jacobian = ExponentialModel {
-            x: model.t.clone(),
-            flux: vec![100.0; model.t.len()],
-        };
-        assert!(fit(&no_jacobian, &observed).is_err());
+            );
+            assert!(
+                matches!(result, Err(FittingError::LengthMismatch { .. })),
+                "{result:?}"
+            );
+        }
+        // Inverted or NaN bounds.
+        {
+            let model = decay(1.0);
+            let observed = model.evaluate(&[100.0, 1.5]).unwrap();
+            for (lower, upper) in [
+                (1.0, 0.0),
+                (f64::NAN, 1.0),
+                (0.0, f64::NAN),
+                (f64::INFINITY, f64::INFINITY),
+                (f64::NEG_INFINITY, f64::NEG_INFINITY),
+            ] {
+                let mut params = ParameterSet::new(vec![
+                    FitParameter {
+                        name: "a".into(),
+                        value: 50.0,
+                        lower,
+                        upper,
+                        fixed: false,
+                    },
+                    FitParameter::non_negative("b", 1.0),
+                ]);
+                let result = poisson_fit(
+                    &model,
+                    &observed,
+                    &[],
+                    &mut params,
+                    &PoissonConfig::default(),
+                );
+                assert!(
+                    matches!(result, Err(FittingError::InvalidConfig(_))),
+                    "{lower}, {upper}"
+                );
+            }
+        }
+        // Non-finite parameter values.
+        {
+            let model = decay(1.0);
+            let observed = model.evaluate(&[100.0, 1.5]).unwrap();
+            for (a, b) in [(f64::NAN, 1.0), (50.0, f64::INFINITY)] {
+                let mut params = ParameterSet::new(vec![
+                    FitParameter::non_negative("a", a),
+                    FitParameter::fixed("b", b),
+                ]);
+                let result = poisson_fit(
+                    &model,
+                    &observed,
+                    &[],
+                    &mut params,
+                    &PoissonConfig::default(),
+                );
+                assert!(
+                    matches!(result, Err(FittingError::InvalidConfig(_))),
+                    "{a}, {b}"
+                );
+            }
+        }
+        // Priors that are not measurements of one free parameter.
+        {
+            let model = decay(1.0);
+            let observed = model.evaluate(&[100.0, 1.5]).unwrap();
+            let fit = |priors: &[Prior], fixed: bool| {
+                let mut params = decay_params(50.0, 1.0, f64::INFINITY);
+                params.params[1].fixed = fixed;
+                poisson_fit(
+                    &model,
+                    &observed,
+                    priors,
+                    &mut params,
+                    &PoissonConfig::default(),
+                )
+            };
+            let prior = Prior::measured;
+            assert!(fit(&[prior(1, 1.5, 0.1)], false).is_ok());
+            for priors in [
+                vec![prior(2, 1.5, 0.1)],
+                vec![prior(1, 1.5, 0.1), prior(1, 1.4, 0.1)],
+                vec![prior(1, f64::NAN, 0.1)],
+                vec![prior(1, 1.5, 0.0)],
+                vec![prior(1, 1.5, f64::INFINITY)],
+                vec![block(&[0, 1]), prior(1, 1.5, 0.1)],
+            ] {
+                assert!(fit(&priors, false).is_err(), "{priors:?}");
+            }
+            assert!(fit(&[prior(1, 1.5, 0.1)], true).is_err());
+            assert!(fit(&[block(&[0, 1])], false).is_ok());
+        }
     }
 
+    /// Fits that cannot take a first step end unconverged and say why.
     #[test]
-    fn a_start_with_a_zero_prediction_is_not_converged() {
-        let model = decay(1.0);
-        let observed = model.evaluate(&[100.0, 1.5]).unwrap();
-        let result = fit_decay(&model, &observed, (0.0, 1.0), 200);
-        assert!(!result.converged && result.iterations == 0, "{result:?}");
-        assert_eq!(result.stop, Stop::Start);
-    }
-
-    #[test]
-    fn a_non_finite_slope_ends_the_fit_unconverged() {
-        let model = decay(f64::NAN);
+    fn fits_that_cannot_step_end_unconverged() {
         let observed = decay(1.0).evaluate(&[100.0, 1.5]).unwrap();
-        let result = fit_decay(&model, &observed, (50.0, 1.0), 200);
-        assert!(
-            !result.converged && result.uncertainties.is_none(),
-            "{result:?}"
-        );
-        assert_eq!(result.stop, Stop::Slope);
-    }
-
-    #[test]
-    fn a_fit_whose_step_cannot_lower_the_deviance_is_not_converged() {
-        let model = decay(-1.0);
-        let observed = decay(1.0).evaluate(&[100.0, 1.5]).unwrap();
-        let result = fit_decay(&model, &observed, (50.0, 1.0), 200);
-        assert!(
-            !result.converged && result.iterations == 0 && result.uncertainties.is_none(),
-            "{result:?}"
-        );
-        assert_eq!(result.stop, Stop::NoStep);
+        let mut zero_bin = ParameterSet::new(vec![FitParameter::unbounded("theta", 0.0)]);
+        let silent = poisson_fit(
+            &SilentZeroBin,
+            &[0.0],
+            &[],
+            &mut zero_bin,
+            &PoissonConfig::default(),
+        )
+        .unwrap();
+        // (label, result, stop, no iterations, no uncertainties)
+        let cases = [
+            (
+                "zero prediction at the start",
+                fit_decay(&decay(1.0), &observed, (0.0, 1.0), 200),
+                Some(Stop::Start),
+                true,
+                false,
+            ),
+            (
+                "non-finite slope",
+                fit_decay(&decay(f64::NAN), &observed, (50.0, 1.0), 200),
+                Some(Stop::Slope),
+                false,
+                true,
+            ),
+            (
+                "step cannot lower the deviance",
+                fit_decay(&decay(-1.0), &observed, (50.0, 1.0), 200),
+                Some(Stop::NoStep),
+                true,
+                true,
+            ),
+            ("non-finite slope in a zero bin", silent, None, false, false),
+        ];
+        for (label, result, stop, no_iterations, no_uncertainties) in cases {
+            assert!(!result.converged, "{label}: {result:?}");
+            assert!(
+                !no_iterations || result.iterations == 0,
+                "{label}: {result:?}"
+            );
+            assert!(
+                !no_uncertainties || result.uncertainties.is_none(),
+                "{label}: {result:?}"
+            );
+            if let Some(stop) = stop {
+                assert_eq!(result.stop, stop, "{label}");
+            }
+        }
     }
 
     #[test]
@@ -2054,22 +2136,25 @@ mod tests {
         .unwrap()
     }
 
+    /// Slopes whose squares overflow or underflow are fitted, never falsely converged.
     #[test]
-    fn a_slope_too_large_to_square_is_fitted() {
-        let result = fit_scaled(1.0e160, 1.0);
-        assert!(
-            result.converged && result.deviance < NEWTON_DECREMENT_TOL,
-            "{result:?}"
-        );
-    }
-
-    #[test]
-    fn a_slope_too_small_to_square_does_not_fake_convergence() {
-        let result = fit_scaled(1.0, 1.0e-310);
-        assert!(
-            !result.converged || result.deviance < NEWTON_DECREMENT_TOL,
-            "{result:?}"
-        );
+    fn slopes_beyond_the_square_range_are_fitted_without_faking_convergence() {
+        // A slope too large to square is fitted.
+        {
+            let result = fit_scaled(1.0e160, 1.0);
+            assert!(
+                result.converged && result.deviance < NEWTON_DECREMENT_TOL,
+                "{result:?}"
+            );
+        }
+        // A slope too small to square does not fake convergence.
+        {
+            let result = fit_scaled(1.0, 1.0e-310);
+            assert!(
+                !result.converged || result.deviance < NEWTON_DECREMENT_TOL,
+                "{result:?}"
+            );
+        }
     }
 
     struct Line {
@@ -2159,37 +2244,6 @@ mod tests {
         assert!((unmeasured.iter().sum::<f64>() - 1.0).abs() <= 1e-12);
     }
 
-    #[test]
-    fn priors_that_are_not_measurements_of_one_free_parameter_are_refused() {
-        let model = decay(1.0);
-        let observed = model.evaluate(&[100.0, 1.5]).unwrap();
-        let fit = |priors: &[Prior], fixed: bool| {
-            let mut params = decay_params(50.0, 1.0, f64::INFINITY);
-            params.params[1].fixed = fixed;
-            poisson_fit(
-                &model,
-                &observed,
-                priors,
-                &mut params,
-                &PoissonConfig::default(),
-            )
-        };
-        let prior = Prior::measured;
-        assert!(fit(&[prior(1, 1.5, 0.1)], false).is_ok());
-        for priors in [
-            vec![prior(2, 1.5, 0.1)],
-            vec![prior(1, 1.5, 0.1), prior(1, 1.4, 0.1)],
-            vec![prior(1, f64::NAN, 0.1)],
-            vec![prior(1, 1.5, 0.0)],
-            vec![prior(1, 1.5, f64::INFINITY)],
-            vec![block(&[0, 1]), prior(1, 1.5, 0.1)],
-        ] {
-            assert!(fit(&priors, false).is_err(), "{priors:?}");
-        }
-        assert!(fit(&[prior(1, 1.5, 0.1)], true).is_err());
-        assert!(fit(&[block(&[0, 1])], false).is_ok());
-    }
-
     fn two_by_two(data: [f64; 4]) -> FlatMatrix {
         FlatMatrix {
             data: data.to_vec(),
@@ -2238,19 +2292,44 @@ mod tests {
         }
     }
 
+    /// A measured prior divides by its sd and a diagonal correlated prior equals two measured ones.
     #[test]
-    fn a_measured_prior_divides_by_its_sd() {
-        for (value, mean, sd) in [
-            (1.234_567, 0.987_654_3, 0.031_4),
-            (1e-7, -3.3e5, 7.0e3),
-            (2.0, 2.0, 0.3),
-        ] {
-            let prior = Prior::measured(0, mean, sd);
+    fn prior_forms_reduce_to_measured_priors() {
+        {
+            for (value, mean, sd) in [
+                (1.234_567, 0.987_654_3, 0.031_4),
+                (1e-7, -3.3e5, 7.0e3),
+                (2.0, 2.0, 0.3),
+            ] {
+                let prior = Prior::measured(0, mean, sd);
+                assert_eq!(
+                    prior.residual(&[value])[0].to_bits(),
+                    ((value - mean) / sd).to_bits()
+                );
+                assert_eq!(prior.inverse_factor()[0].to_bits(), (1.0 / sd).to_bits());
+            }
+        }
+        {
+            let (mean, sd) = ([3.0, 4.0], [0.5, 0.6]);
+            let diagonal = two_by_two([sd[0] * sd[0], 0.0, 0.0, sd[1] * sd[1]]);
+            let bits = |result: PoissonResult| -> Vec<u64> {
+                result
+                    .params
+                    .iter()
+                    .chain(&result.covariance.expect("covariance").data)
+                    .chain([&result.deviance])
+                    .map(|v| v.to_bits())
+                    .collect()
+            };
             assert_eq!(
-                prior.residual(&[value])[0].to_bits(),
-                ((value - mean) / sd).to_bits()
+                bits(fit_mixture(&[
+                    Prior::correlated(&[0, 1], &mean, &diagonal).unwrap()
+                ])),
+                bits(fit_mixture(&[
+                    Prior::measured(0, mean[0], sd[0]),
+                    Prior::measured(1, mean[1], sd[1]),
+                ]))
             );
-            assert_eq!(prior.inverse_factor()[0].to_bits(), (1.0 / sd).to_bits());
         }
     }
 
@@ -2504,30 +2583,6 @@ mod tests {
     }
 
     #[test]
-    fn a_correlated_prior_with_a_diagonal_covariance_is_two_measured_priors() {
-        let (mean, sd) = ([3.0, 4.0], [0.5, 0.6]);
-        let diagonal = two_by_two([sd[0] * sd[0], 0.0, 0.0, sd[1] * sd[1]]);
-        let bits = |result: PoissonResult| -> Vec<u64> {
-            result
-                .params
-                .iter()
-                .chain(&result.covariance.expect("covariance").data)
-                .chain([&result.deviance])
-                .map(|v| v.to_bits())
-                .collect()
-        };
-        assert_eq!(
-            bits(fit_mixture(&[
-                Prior::correlated(&[0, 1], &mean, &diagonal).unwrap()
-            ])),
-            bits(fit_mixture(&[
-                Prior::measured(0, mean[0], sd[0]),
-                Prior::measured(1, mean[1], sd[1]),
-            ]))
-        );
-    }
-
-    #[test]
     fn predictions_stay_positive_where_nothing_was_counted() {
         let model = Line {
             x: vec![1.0, 2.0, 3.0],
@@ -2547,109 +2602,79 @@ mod tests {
 
     struct WrongShape;
 
+    /// Rows of weight zero add no slope and no rounding to the fit.
     #[test]
-    fn excluded_rows_do_not_use_non_finite_slopes() {
-        let model = Affine {
-            offset: vec![1.0; 2],
-            jacobian: vec![vec![1.0, 0.0], vec![f64::NAN, f64::INFINITY]],
-        };
-        for excluded in [
-            CountObservation::poisson(9.0)
-                .unwrap()
-                .with_weight(0.0)
-                .unwrap(),
-            CountObservation::first_hit(0.0, 10, 0).unwrap(),
-        ] {
-            let rows = [CountObservation::poisson(1.0).unwrap(), excluded];
-            let linear = linearize(&model, &two_free(), &[0, 1], &[], &rows, &[1.0; 2]).unwrap();
-            assert!(linear.is_finite());
-            assert_eq!(linear.weighted.data, [1.0, 0.0, 0.0, 0.0]);
-        }
-    }
-
-    #[test]
-    fn malformed_trial_predictions_record_the_refusal_reason() {
-        struct TrialShape;
-        impl FitModel for TrialShape {
-            fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
-                Ok(if p[0] == 50.0 { vec![50.0] } else { vec![] })
-            }
-            fn analytical_jacobian(&self, _: &[f64], _: &[usize], _: &[f64]) -> Option<FlatMatrix> {
-                Some(FlatMatrix {
-                    nrows: 1,
-                    ncols: 1,
-                    data: vec![1.0],
-                })
-            }
-        }
-        let mut p = ParameterSet::new(vec![FitParameter::unbounded("level", 50.0)]);
-        let result = poisson_fit(
-            &TrialShape,
-            &[100.0],
-            &[],
-            &mut p,
-            &PoissonConfig::default(),
-        )
-        .unwrap();
-        assert!(!result.converged);
-        assert!(result.rejected.refused > 0);
-        assert_eq!(
-            result.rejected.reason,
-            Some(
-                FittingError::LengthMismatch {
-                    expected: 1,
-                    actual: 0,
-                    field: "model predictions"
-                }
-                .to_string()
-            )
-        );
-    }
-
-    #[test]
-    fn excluded_counts_do_not_change_the_rounding_bound() {
-        struct ExcludedTail;
-        impl FitModel for ExcludedTail {
-            fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
-                let mut values = Reversed {
-                    slope: 0.4,
-                    floor: 45.0,
-                }
-                .evaluate(p)?;
-                values.push(1.0);
-                Ok(values)
-            }
-            fn analytical_jacobian(&self, _: &[f64], _: &[usize], _: &[f64]) -> Option<FlatMatrix> {
-                Some(FlatMatrix {
-                    nrows: 5,
-                    ncols: 1,
-                    data: vec![-0.4, -0.4, -0.4, -0.4, 0.0],
-                })
-            }
-        }
-        let fit = |excluded| {
-            let mut observations = vec![CountObservation::poisson(100.0).unwrap(); 4];
-            observations.push(
-                CountObservation::poisson(excluded)
+    fn excluded_rows_do_not_enter_the_fit() {
+        // Excluded rows do not use non-finite slopes.
+        {
+            let model = Affine {
+                offset: vec![1.0; 2],
+                jacobian: vec![vec![1.0, 0.0], vec![f64::NAN, f64::INFINITY]],
+            };
+            for excluded in [
+                CountObservation::poisson(9.0)
                     .unwrap()
                     .with_weight(0.0)
                     .unwrap(),
-            );
-            let mut p = ParameterSet::new(vec![FitParameter::unbounded("level", 50.0)]);
-            fit_counts(
-                &ExcludedTail,
-                &observations,
-                &[],
-                &mut p,
-                &PoissonConfig::default(),
-            )
-            .unwrap()
-        };
-        let baseline = fit(1.0);
-        let large = fit(1e30);
-        assert_eq!(baseline.rejected, large.rejected);
-        assert_eq!(baseline.stop, large.stop);
-        assert_eq!(baseline.params, large.params);
+                CountObservation::first_hit(0.0, 10, 0).unwrap(),
+            ] {
+                let rows = [CountObservation::poisson(1.0).unwrap(), excluded];
+                let linear =
+                    linearize(&model, &two_free(), &[0, 1], &[], &rows, &[1.0; 2]).unwrap();
+                assert!(linear.is_finite());
+                assert_eq!(linear.weighted.data, [1.0, 0.0, 0.0, 0.0]);
+            }
+        }
+        // Excluded counts do not change the rounding bound.
+        {
+            struct ExcludedTail;
+            impl FitModel for ExcludedTail {
+                fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
+                    let mut values = Reversed {
+                        slope: 0.4,
+                        floor: 45.0,
+                    }
+                    .evaluate(p)?;
+                    values.push(1.0);
+                    Ok(values)
+                }
+                fn analytical_jacobian(
+                    &self,
+                    _: &[f64],
+                    _: &[usize],
+                    _: &[f64],
+                ) -> Option<FlatMatrix> {
+                    Some(FlatMatrix {
+                        nrows: 5,
+                        ncols: 1,
+                        data: vec![-0.4, -0.4, -0.4, -0.4, 0.0],
+                    })
+                }
+            }
+            let fit = |excluded| {
+                let mut observations = vec![CountObservation::poisson(100.0).unwrap(); 4];
+                observations.push(
+                    CountObservation::poisson(excluded)
+                        .unwrap()
+                        .with_weight(0.0)
+                        .unwrap(),
+                );
+                let mut p = ParameterSet::new(vec![FitParameter::unbounded("level", 50.0)]);
+                fit_counts(
+                    &ExcludedTail,
+                    &observations,
+                    &[],
+                    &mut p,
+                    &PoissonConfig::default(),
+                )
+                .unwrap()
+            };
+            let baseline = fit(1.0);
+            let large = fit(1e30);
+            assert_eq!(baseline.rejected, large.rejected);
+            assert_eq!(baseline.stop, large.stop);
+            assert_eq!(baseline.params, large.params);
+        }
     }
 
     impl FitModel for WrongShape {
@@ -2664,57 +2689,6 @@ mod tests {
             _y_current: &[f64],
         ) -> Option<FlatMatrix> {
             Some(FlatMatrix::zeros(2, free_param_indices.len()))
-        }
-    }
-
-    #[test]
-    fn a_jacobian_of_the_wrong_shape_is_refused() {
-        let mut params = ParameterSet::new(vec![FitParameter::non_negative("a", 1.0)]);
-        let result = poisson_fit(
-            &WrongShape,
-            &[1.0; 3],
-            &[],
-            &mut params,
-            &PoissonConfig::default(),
-        );
-        assert!(
-            matches!(result, Err(FittingError::LengthMismatch { .. })),
-            "{result:?}"
-        );
-    }
-
-    #[test]
-    fn inverted_or_nan_bounds_are_refused() {
-        let model = decay(1.0);
-        let observed = model.evaluate(&[100.0, 1.5]).unwrap();
-        for (lower, upper) in [
-            (1.0, 0.0),
-            (f64::NAN, 1.0),
-            (0.0, f64::NAN),
-            (f64::INFINITY, f64::INFINITY),
-            (f64::NEG_INFINITY, f64::NEG_INFINITY),
-        ] {
-            let mut params = ParameterSet::new(vec![
-                FitParameter {
-                    name: "a".into(),
-                    value: 50.0,
-                    lower,
-                    upper,
-                    fixed: false,
-                },
-                FitParameter::non_negative("b", 1.0),
-            ]);
-            let result = poisson_fit(
-                &model,
-                &observed,
-                &[],
-                &mut params,
-                &PoissonConfig::default(),
-            );
-            assert!(
-                matches!(result, Err(FittingError::InvalidConfig(_))),
-                "{lower}, {upper}"
-            );
         }
     }
 
@@ -2737,30 +2711,51 @@ mod tests {
         }
     }
 
+    /// A bin predicted zero keeps its slope in the gradient and the convergence test.
     #[test]
-    fn a_bin_predicted_zero_keeps_its_slope_in_the_gradient() {
-        let mut params = ParameterSet::new(vec![FitParameter {
-            name: "theta".into(),
-            value: 0.0,
-            lower: 0.0,
-            upper: 1.0,
-            fixed: false,
-        }]);
-        let result = poisson_fit(
-            &Additive,
-            &[0.0, 0.0],
-            &[],
-            &mut params,
-            &PoissonConfig::default(),
-        )
-        .unwrap();
-        assert!(
-            result.converged
-                && result.params[0] == 0.0
-                && result.on_bound == vec![true]
-                && result.unbounded.is_none(),
-            "{result:?}"
-        );
+    fn a_bin_predicted_zero_keeps_its_slope() {
+        {
+            let mut params = ParameterSet::new(vec![FitParameter {
+                name: "theta".into(),
+                value: 0.0,
+                lower: 0.0,
+                upper: 1.0,
+                fixed: false,
+            }]);
+            let result = poisson_fit(
+                &Additive,
+                &[0.0, 0.0],
+                &[],
+                &mut params,
+                &PoissonConfig::default(),
+            )
+            .unwrap();
+            assert!(
+                result.converged
+                    && result.params[0] == 0.0
+                    && result.on_bound == vec![true]
+                    && result.unbounded.is_none(),
+                "{result:?}"
+            );
+        }
+        {
+            let model = Line2 {
+                offset: [0.0, 4.0],
+                slope: [1.0, -4.0],
+            };
+            let result = poisson_fit(
+                &model,
+                &[0.0, 3.0],
+                &[],
+                &mut bounded(0.0, 1.5),
+                &PoissonConfig::default(),
+            )
+            .unwrap();
+            assert!(
+                result.converged && result.iterations == 0 && result.params[0] == 0.0,
+                "{result:?}"
+            );
+        }
     }
 
     struct Line2 {
@@ -2795,26 +2790,6 @@ mod tests {
             upper,
             fixed: false,
         }])
-    }
-
-    #[test]
-    fn a_zero_bin_slope_enters_the_convergence_test() {
-        let model = Line2 {
-            offset: [0.0, 4.0],
-            slope: [1.0, -4.0],
-        };
-        let result = poisson_fit(
-            &model,
-            &[0.0, 3.0],
-            &[],
-            &mut bounded(0.0, 1.5),
-            &PoissonConfig::default(),
-        )
-        .unwrap();
-        assert!(
-            result.converged && result.iterations == 0 && result.params[0] == 0.0,
-            "{result:?}"
-        );
     }
 
     struct Affine {
@@ -2860,25 +2835,146 @@ mod tests {
         }
     }
 
+    /// A stalled fit names the parameters, quantities and trial failures behind the stop.
     #[test]
-    fn a_fit_stopped_at_its_step_limit_names_the_parameters_it_was_moving() {
-        let model = Affine {
-            offset: vec![1.0; 2],
-            jacobian: vec![vec![1.0, 0.0], vec![0.0, 1.0e-3]],
-        };
-        for (observed, moving) in [([0.9, 1.0], [0]), ([1.0, 0.9], [1])] {
+    fn a_stalled_fit_reports_why() {
+        // Step limit: the parameters it was moving.
+        {
+            let model = Affine {
+                offset: vec![1.0; 2],
+                jacobian: vec![vec![1.0, 0.0], vec![0.0, 1.0e-3]],
+            };
+            for (observed, moving) in [([0.9, 1.0], [0]), ([1.0, 0.9], [1])] {
+                let result =
+                    poisson_fit(&model, &observed, &[], &mut two_free(), &at_the_start()).unwrap();
+                assert_eq!(result.stop, Stop::StepLimit);
+                assert_eq!(result.moving, moving);
+            }
+            let both = Affine {
+                offset: vec![1.0; 2],
+                jacobian: vec![vec![1.0, 1.0], vec![0.0, 1.0e-3]],
+            };
             let result =
-                poisson_fit(&model, &observed, &[], &mut two_free(), &at_the_start()).unwrap();
-            assert_eq!(result.stop, Stop::StepLimit);
-            assert_eq!(result.moving, moving);
+                poisson_fit(&both, &[1.0, 0.9], &[], &mut two_free(), &at_the_start()).unwrap();
+            assert_eq!(result.moving, [0, 1]);
         }
-        let both = Affine {
-            offset: vec![1.0; 2],
-            jacobian: vec![vec![1.0, 1.0], vec![0.0, 1.0e-3]],
-        };
-        let result =
-            poisson_fit(&both, &[1.0, 0.9], &[], &mut two_free(), &at_the_start()).unwrap();
-        assert_eq!(result.moving, [0, 1]);
+        // A jump in the counts: the quantity that jumps.
+        {
+            let observed: Vec<f64> = (0..10)
+                .map(|i| 1e6 + 2e3 * (i as f64 / 9.0 - 0.5))
+                .collect();
+            let config = PoissonConfig::default();
+            let fit = poisson_fit(&Jump, &observed, &[], &mut two_free(), &config).unwrap();
+            assert_eq!(fit.stop, Stop::NoStep, "{fit:?}");
+            let (predicted, rise) = fit.rejected.tested.unwrap();
+            let (alone, moved, risen) = fit.rejected.alone.unwrap();
+            assert!(
+                rise > 1e3 && predicted < 1e-3 && alone == 1 && moved > 0.0 && risen > 1e3,
+                "{fit:?}"
+            );
+            assert_eq!(fit.rejected.again, Some(0.0));
+            let [half, opposite] = fit.rejected.around.unwrap();
+            let (most, before, after, changed) = fit.rejected.most.unwrap();
+            assert!(
+                half > 1e3
+                    && opposite.abs() < 1.0
+                    && (most, changed) == (0, 1)
+                    && after - before > 4e4,
+                "{fit:?}"
+            );
+            // On a lower bound just under the jump, the opposite move cannot be made.
+            let under = f64::from_bits(1.0_f64.to_bits() - 1);
+            let mut bounded = two_free();
+            bounded.params[1].value = under;
+            bounded.params[1].lower = under;
+            let fit = poisson_fit(&Jump, &observed, &[], &mut bounded, &config).unwrap();
+            assert_eq!(fit.stop, Stop::NoStep, "{fit:?}");
+            assert!(
+                fit.rejected.alone.is_some() && fit.rejected.around.is_none(),
+                "{fit:?}"
+            );
+        }
+        // Counts that change at the same parameters.
+        {
+            let mut params = ParameterSet::new(vec![FitParameter::unbounded("a", 3.0)]);
+            let model = Fickle(std::cell::Cell::new(true));
+            let config = PoissonConfig::default();
+            let fit = poisson_fit(&model, &[1.005e6; 2], &[], &mut params, &config).unwrap();
+            assert_eq!(fit.stop, Stop::NoStep, "{fit:?}");
+            assert!(fit.rejected.again.unwrap() > 20.0, "{fit:?}");
+        }
+        // A malformed trial prediction: the refusal reason.
+        {
+            struct TrialShape;
+            impl FitModel for TrialShape {
+                fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
+                    Ok(if p[0] == 50.0 { vec![50.0] } else { vec![] })
+                }
+                fn analytical_jacobian(
+                    &self,
+                    _: &[f64],
+                    _: &[usize],
+                    _: &[f64],
+                ) -> Option<FlatMatrix> {
+                    Some(FlatMatrix {
+                        nrows: 1,
+                        ncols: 1,
+                        data: vec![1.0],
+                    })
+                }
+            }
+            let mut p = ParameterSet::new(vec![FitParameter::unbounded("level", 50.0)]);
+            let result = poisson_fit(
+                &TrialShape,
+                &[100.0],
+                &[],
+                &mut p,
+                &PoissonConfig::default(),
+            )
+            .unwrap();
+            assert!(!result.converged);
+            assert!(result.rejected.refused > 0);
+            assert_eq!(
+                result.rejected.reason,
+                Some(
+                    FittingError::LengthMismatch {
+                        expected: 1,
+                        actual: 0,
+                        field: "model predictions"
+                    }
+                    .to_string()
+                )
+            );
+        }
+        // Rejected trial steps, counted by reason.
+        {
+            let fit = |slope: f64, floor: f64| {
+                let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 50.0)]);
+                let model = Reversed { slope, floor };
+                let config = PoissonConfig::default();
+                poisson_fit(&model, &[100.0; 4], &[], &mut level, &config).unwrap()
+            };
+            let impossible = |r: &PoissonResult| (r.rejected.refused, r.rejected.impossible);
+            let uphill = fit(1.0, f64::NEG_INFINITY);
+            assert_eq!(uphill.stop, Stop::NoStep);
+            assert_eq!(impossible(&uphill), (0, 0));
+            assert!(uphill.rejected.not_lower >= 60, "{uphill:?}");
+            assert!(
+                (uphill.decrement.unwrap() - 100.0).abs() < 1e-9,
+                "{uphill:?}"
+            );
+            assert_eq!(impossible(&fit(0.4, f64::NEG_INFINITY)), (0, 1));
+            let refused = fit(0.4, 45.0);
+            assert_eq!(impossible(&refused), (3, 0));
+            assert_eq!(
+                refused.rejected.reason.as_deref(),
+                Some("model evaluation failed: below the floor")
+            );
+            let observed = decay(1.0).evaluate(&[100.0, 1.5]).unwrap();
+            let unstarted = fit_decay(&decay(1.0), &observed, (0.0, 1.0), 200);
+            assert_eq!(unstarted.decrement, None);
+            assert_eq!(unstarted.rejected, Rejected::default());
+        }
     }
 
     struct Reversed {
@@ -2899,36 +2995,6 @@ mod tests {
             slopes.data.fill(-self.slope);
             Some(slopes)
         }
-    }
-
-    #[test]
-    fn a_fit_counts_the_trial_steps_it_rejected_by_the_reason() {
-        let fit = |slope: f64, floor: f64| {
-            let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 50.0)]);
-            let model = Reversed { slope, floor };
-            let config = PoissonConfig::default();
-            poisson_fit(&model, &[100.0; 4], &[], &mut level, &config).unwrap()
-        };
-        let impossible = |r: &PoissonResult| (r.rejected.refused, r.rejected.impossible);
-        let uphill = fit(1.0, f64::NEG_INFINITY);
-        assert_eq!(uphill.stop, Stop::NoStep);
-        assert_eq!(impossible(&uphill), (0, 0));
-        assert!(uphill.rejected.not_lower >= 60, "{uphill:?}");
-        assert!(
-            (uphill.decrement.unwrap() - 100.0).abs() < 1e-9,
-            "{uphill:?}"
-        );
-        assert_eq!(impossible(&fit(0.4, f64::NEG_INFINITY)), (0, 1));
-        let refused = fit(0.4, 45.0);
-        assert_eq!(impossible(&refused), (3, 0));
-        assert_eq!(
-            refused.rejected.reason.as_deref(),
-            Some("model evaluation failed: below the floor")
-        );
-        let observed = decay(1.0).evaluate(&[100.0, 1.5]).unwrap();
-        let unstarted = fit_decay(&decay(1.0), &observed, (0.0, 1.0), 200);
-        assert_eq!(unstarted.decrement, None);
-        assert_eq!(unstarted.rejected, Rejected::default());
     }
 
     #[test]
@@ -3006,32 +3072,33 @@ mod tests {
         }
     }
 
+    /// Undetermined directions of the information invert to zero and carry no error bar.
     #[test]
-    fn an_information_with_nothing_determined_inverts_to_zero() {
-        let inverse = information_inverse(&FlatMatrix::zeros(2, 2), &[0.0; 2], 4).unwrap();
-        assert!(inverse.spanned.data.iter().all(|&x| x == 0.0));
-        assert!(inverse.determined.data.iter().all(|&x| x == 0.0));
-        assert_eq!(inverse.resolved, [false; 2]);
-        let empty = information_inverse(&FlatMatrix::zeros(0, 0), &[], 4).unwrap();
-        assert!(empty.resolved.is_empty());
-    }
-
-    #[test]
-    fn a_direction_the_steps_leave_out_has_no_error_bar() {
-        let weak = 2.0e-12;
-        let information = FlatMatrix {
-            data: vec![1.0, 1.0 - weak, 1.0 - weak, 1.0],
-            nrows: 2,
-            ncols: 2,
-        };
-        for (rows, determined) in [(4, true), (100_000, false)] {
-            let inverse = information_inverse(&information, &[1.0; 2], rows).unwrap();
-            assert_eq!(inverse.resolved, [determined; 2], "{rows}");
-            assert_eq!(
-                inverse.undetermined.len(),
-                usize::from(!determined),
-                "{rows}"
-            );
+    fn information_inverse_leaves_undetermined_directions_without_error_bars() {
+        {
+            let inverse = information_inverse(&FlatMatrix::zeros(2, 2), &[0.0; 2], 4).unwrap();
+            assert!(inverse.spanned.data.iter().all(|&x| x == 0.0));
+            assert!(inverse.determined.data.iter().all(|&x| x == 0.0));
+            assert_eq!(inverse.resolved, [false; 2]);
+            let empty = information_inverse(&FlatMatrix::zeros(0, 0), &[], 4).unwrap();
+            assert!(empty.resolved.is_empty());
+        }
+        {
+            let weak = 2.0e-12;
+            let information = FlatMatrix {
+                data: vec![1.0, 1.0 - weak, 1.0 - weak, 1.0],
+                nrows: 2,
+                ncols: 2,
+            };
+            for (rows, determined) in [(4, true), (100_000, false)] {
+                let inverse = information_inverse(&information, &[1.0; 2], rows).unwrap();
+                assert_eq!(inverse.resolved, [determined; 2], "{rows}");
+                assert_eq!(
+                    inverse.undetermined.len(),
+                    usize::from(!determined),
+                    "{rows}"
+                );
+            }
         }
     }
 
@@ -3154,20 +3221,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_non_finite_slope_in_a_zero_bin_ends_the_fit_unconverged() {
-        let mut params = ParameterSet::new(vec![FitParameter::unbounded("theta", 0.0)]);
-        let result = poisson_fit(
-            &SilentZeroBin,
-            &[0.0],
-            &[],
-            &mut params,
-            &PoissonConfig::default(),
-        )
-        .unwrap();
-        assert!(!result.converged, "{result:?}");
-    }
-
     struct Wall;
 
     impl FitModel for Wall {
@@ -3196,29 +3249,6 @@ mod tests {
         let result =
             poisson_fit(&Wall, &[0.0], &[], &mut params, &PoissonConfig::default()).unwrap();
         assert!((result.params[0] - 80.5).abs() < 1e-3, "{result:?}");
-    }
-
-    #[test]
-    fn non_finite_parameter_values_are_refused() {
-        let model = decay(1.0);
-        let observed = model.evaluate(&[100.0, 1.5]).unwrap();
-        for (a, b) in [(f64::NAN, 1.0), (50.0, f64::INFINITY)] {
-            let mut params = ParameterSet::new(vec![
-                FitParameter::non_negative("a", a),
-                FitParameter::fixed("b", b),
-            ]);
-            let result = poisson_fit(
-                &model,
-                &observed,
-                &[],
-                &mut params,
-                &PoissonConfig::default(),
-            );
-            assert!(
-                matches!(result, Err(FittingError::InvalidConfig(_))),
-                "{a}, {b}"
-            );
-        }
     }
 
     /// Counts that follow `script` call by call whatever the parameters, with slopes nearly parallel in bins 0–2.
@@ -3545,32 +3575,33 @@ mod tests {
         scores
     }
 
+    /// The score check skips zero singular values and keeps NaN products out.
     #[test]
-    fn the_score_check_skips_a_direction_whose_singular_value_is_zero() {
-        // With unit right vectors and no left vectors, every product is taken.
-        let entries = [[1e-3, 0.5], [0.25, -0.5], [0.5, 0.25]];
-        let scaled = Mat::from_fn(3, 2, |row, col| entries[row][col]);
-        let v = Mat::from_fn(2, 2, |i, j| if i == j { 1.0 } else { 0.0 });
-        let left = Mat::<f64>::zeros(3, 2);
-        for singular in [[0.0, 1.0], [-0.0, 1.0], [1.0, 1.0]] {
-            let scores = pinned_products(&scaled, &v, &singular, &left);
-            assert_eq!(scores[0].is_empty(), singular[0] == 0.0);
-            assert_eq!(scores[1].len(), 3);
+    fn the_score_check_handles_zero_singular_values_and_non_finite_weights() {
+        {
+            // With unit right vectors and no left vectors, every product is taken.
+            let entries = [[1e-3, 0.5], [0.25, -0.5], [0.5, 0.25]];
+            let scaled = Mat::from_fn(3, 2, |row, col| entries[row][col]);
+            let v = Mat::from_fn(2, 2, |i, j| if i == j { 1.0 } else { 0.0 });
+            let left = Mat::<f64>::zeros(3, 2);
+            for singular in [[0.0, 1.0], [-0.0, 1.0], [1.0, 1.0]] {
+                let scores = pinned_products(&scaled, &v, &singular, &left);
+                assert_eq!(scores[0].is_empty(), singular[0] == 0.0);
+                assert_eq!(scores[1].len(), 3);
+            }
         }
-    }
-
-    #[test]
-    fn the_score_check_keeps_the_nan_of_a_zero_entry_times_a_weight_that_is_not_finite() {
-        let entries = [[0.0, 0.5], [0.25, 0.0], [0.0, 0.0]];
-        let scaled = Mat::from_fn(3, 2, |row, col| entries[row][col]);
-        let left = Mat::<f64>::zeros(3, 2);
-        for odd in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
-            let weights = [[odd, 0.0], [1.0, 1.0]];
-            let v = Mat::from_fn(2, 2, |col, direction| weights[col][direction]);
-            let scores = pinned_products(&scaled, &v, &[1.0, 1.0], &left);
-            // 0·∞ is NaN and 0.25·∞ has an infinite bound: neither sum is taken.
-            assert!(scores[0].is_empty());
-            assert_eq!(score_bits(&scores[1..]), vec![vec![(0, 0.5_f64.to_bits())]]);
+        {
+            let entries = [[0.0, 0.5], [0.25, 0.0], [0.0, 0.0]];
+            let scaled = Mat::from_fn(3, 2, |row, col| entries[row][col]);
+            let left = Mat::<f64>::zeros(3, 2);
+            for odd in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+                let weights = [[odd, 0.0], [1.0, 1.0]];
+                let v = Mat::from_fn(2, 2, |col, direction| weights[col][direction]);
+                let scores = pinned_products(&scaled, &v, &[1.0, 1.0], &left);
+                // 0·∞ is NaN and 0.25·∞ has an infinite bound: neither sum is taken.
+                assert!(scores[0].is_empty());
+                assert_eq!(score_bits(&scores[1..]), vec![vec![(0, 0.5_f64.to_bits())]]);
+            }
         }
     }
 

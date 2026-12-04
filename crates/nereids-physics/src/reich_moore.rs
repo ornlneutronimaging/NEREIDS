@@ -50,13 +50,7 @@ use crate::rmatrix_limited::RmlPlan;
 use crate::slbw;
 
 // ─── Per-resonance precomputed invariants ─────────────────────────────────────
-//
-// These quantities depend only on the resonance parameters and the channel
-// radius at the resonance energy — both are energy-independent constants.
-// Pre-computing them once (outside the energy loop) eliminates redundant
-// `penetrability(l, rho_r)` and `group_by_j()` calls per energy point.
-//
-// "Perf: Pre-cache J-groups and per-resonance quantities"
+// Energy-independent: computed once outside the energy loop.
 
 /// Per-resonance invariants for the single-channel (non-fissile) Reich-Moore path.
 ///
@@ -152,7 +146,7 @@ fn penetrability_at_resonance(
 /// Group resonances by total angular momentum J, building per-resonance
 /// precomputed invariants via a caller-supplied closure.
 ///
-/// This is the shared core of all `precompute_jgroups_*` functions (RM single,
+/// The shared core of all `precompute_jgroups_*` functions (RM single,
 /// 2ch, 3ch) and SLBW's `precompute_slbw_jgroups`.  The closure `build_resonance`
 /// receives each ENDF resonance and returns the per-resonance struct `R` that
 /// differs between formalisms and channel counts.
@@ -378,10 +372,7 @@ pub fn cross_sections_at_energy(data: &ResonanceData, energy_ev: f64) -> CrossSe
     let mut resonances = CrossSections::default();
 
     for (range_idx, range) in data.ranges.iter().enumerate() {
-        // Cheap interval check FIRST — precompute is O(n_resonances) per range,
-        // so building a plan for a range that doesn't cover `energy_ev` wastes
-        // meaningful work on multi-range isotopes or energies outside the
-        // resolved band.
+        // Interval check first: precompute is O(n_resonances) per range.
         if !covers(
             range.energy_low,
             range.energy_high,
@@ -434,12 +425,9 @@ fn with_smooth(
 ///
 /// # Panics
 /// Panics if any element of `energies` is non-finite or non-positive.
-/// Validating the entire grid up-front (O(n) branch, one pass) means a
-/// single bad energy fails fast with a clear message instead of being
-/// hidden inside the inner loop, matches the symmetric contract on
-/// `cross_sections_at_energy`, and protects direct Rust callers from
-/// the same release-mode silent-zero footgun that the SLBW / Reich-Moore
-/// leaf asserts guard against per-point.
+/// Validating the entire grid up-front (O(n), one pass) fails fast on a
+/// single bad energy, as `cross_sections_at_energy` does, and guards direct
+/// Rust callers against a release-mode silent zero.
 pub fn cross_sections_on_grid(data: &ResonanceData, energies: &[f64]) -> Vec<CrossSections> {
     if energies.is_empty() {
         return Vec::new();
@@ -453,10 +441,9 @@ pub fn cross_sections_on_grid(data: &ResonanceData, energies: &[f64]) -> Vec<Cro
 /// evaluable, the shared boundary energy belongs to the next range only,
 /// so a point on the boundary is never evaluated with both formalisms.
 /// The per-point dispatcher, the plan and the Doppler route gate all use
-/// this one convention. [`crate::slbw::slbw_cross_sections`] deliberately
-/// does not: it closes both ends so that a point on a resolved/unresolved
-/// boundary is not dropped by both ranges, which its own comment explains.
-/// Treat that as the documented exception rather than a site left behind.
+/// this one convention. [`crate::slbw::slbw_cross_sections`] is the
+/// exception: it closes both ends so that a point on a resolved/unresolved
+/// boundary is not dropped by both ranges.
 pub(crate) fn upper_bound_is_half_open(data: &ResonanceData, range_idx: usize) -> bool {
     let range = &data.ranges[range_idx];
     data.ranges
@@ -480,11 +467,10 @@ pub(crate) fn covers(low: f64, high: f64, half_open_upper: bool, energy_ev: f64)
 ///
 /// The formalism-specific resonance caches (J-groups, reduced width
 /// amplitudes, penetrability at each resonance energy) are built once by
-/// [`CrossSectionPlan::new`] and reused by every evaluation. This is the
-/// primitive that lets the continuous Doppler integral evaluate the same
-/// ENDF equation on many adaptively chosen energies without rebuilding the
-/// caches per quadrature panel; [`cross_sections_on_grid`] is the plan
-/// applied to one grid.
+/// [`CrossSectionPlan::new`] and reused by every evaluation, so the
+/// continuous Doppler integral evaluates the ENDF equation on many
+/// adaptively chosen energies without rebuilding the caches per quadrature
+/// panel; [`cross_sections_on_grid`] is the plan applied to one grid.
 pub struct CrossSectionPlan<'a> {
     awr: f64,
     smooth: &'a SmoothCrossSections,
@@ -537,9 +523,8 @@ impl<'a> CrossSectionPlan<'a> {
     ///
     /// # Panics
     /// Panics if any element of `energies` is non-finite or non-positive.
-    /// Validating the entire grid up-front (O(n) branch, one pass) means a
-    /// single bad energy fails fast with a clear message instead of being
-    /// hidden inside the inner loop.
+    /// Validating the entire grid up-front (O(n), one pass) fails fast on a
+    /// single bad energy with a clear message.
     pub fn evaluate(&self, energies: &[f64]) -> Vec<CrossSections> {
         for &energy_ev in energies {
             assert!(
@@ -555,10 +540,7 @@ impl<'a> CrossSectionPlan<'a> {
 }
 
 // ─── Precomputed range data for batch grid evaluation ────────────────────────
-//
-// These types hold energy-independent invariants for a single resonance range,
-// precomputed once by `precompute_range_data` and reused for every energy point
-// in `cross_sections_on_grid`.
+// Energy-independent per-range invariants, built once by `precompute_range_data`.
 
 /// Precomputed data for a single L-group within a Reich-Moore range.
 ///
@@ -630,12 +612,9 @@ struct PrecomputedRangeData<'a> {
 ///
 /// `Slbw` and `Mlbw` share the same precomputed J-group layout but
 /// dispatch to different evaluators — SLBW's incoherent per-resonance
-/// elastic sum vs MLBW's coherent-sum elastic.  Keeping them as
-/// distinct variants (instead of a single variant with a formalism
-/// tag) is deliberate: it makes the "pick the right evaluator" step a
-/// `match` arm that the compiler checks exhaustively, which is what
-/// prevents the class of bug (MLBW being silently routed through
-/// the SLBW evaluator) from reappearing.
+/// elastic sum vs MLBW's coherent-sum elastic.  Distinct variants make
+/// the evaluator choice a `match` arm the compiler checks exhaustively,
+/// so MLBW cannot be routed through the SLBW evaluator.
 enum PrecomputedRangeKind<'a> {
     /// Reich-Moore (LRF=3): precomputed J-groups per L-group.
     /// The range reference is kept for `scattering_radius_at(energy_ev)`.
@@ -680,12 +659,8 @@ fn precompute_range_data<'a>(
         kind,
     };
 
-    // Literal sync with `ResonanceRange::is_evaluable` (see
-    // `range_is_evaluable` below): every non-evaluable shape — parse-and-skip
-    // placeholders AND accepted-but-inert resolved ranges whose L-groups are
-    // all empty — takes the Skip arm. The inert-resolved shape is unreachable
-    // from the parser and the Python constructor (both guard it) but can
-    // arrive via legacy serialized caches or direct Rust construction.
+    // Every shape `ResonanceRange::is_evaluable` rejects takes the Skip arm, including
+    // inert resolved ranges from serialized caches or direct Rust construction.
     if !range.is_evaluable() {
         return make(PrecomputedRangeKind::Skip);
     }
@@ -694,10 +669,8 @@ fn precompute_range_data<'a>(
         return make(PrecomputedRangeKind::RMatrixLimited(RmlPlan::new(rml)));
     }
 
-    // SLBW and MLBW share the precomputed-J-group layout but evaluate
-    // with different math (see `PrecomputedRangeKind` doc).  Build the
-    // shared precomputed data first, then wrap in the formalism-specific
-    // variant so the evaluator dispatch is exhaustive.
+    // SLBW and MLBW share the J-group layout but evaluate with different math;
+    // the formalism-specific variant keeps evaluator dispatch exhaustive.
     if matches!(
         range.formalism,
         ResonanceFormalism::SLBW | ResonanceFormalism::MLBW
@@ -763,12 +736,8 @@ fn precompute_range_data<'a>(
                 } else {
                     0.0
                 };
-                // Channel radius for precompute: when a penetrability radius
-                // override is available (APL > 0 or NAPS=0), use that
-                // precomputed radius; otherwise fall back to the constant
-                // scattering_radius. The ap_table (NRO=1) case is handled
-                // inside penetrability_at_resonance, which evaluates the
-                // table at E_r for each resonance.
+                // A penetrability radius override (APL > 0 or NAPS=0) wins over the
+                // scattering radius; an AP table (NRO=1) is evaluated at each E_r later.
                 let channel_radius = if pen_radius_override > 0.0 {
                     pen_radius_override
                 } else {
@@ -1191,8 +1160,7 @@ fn reich_moore_spin_group_precomputed(
 ) -> (f64, f64, f64, f64) {
     let pi_over_k2 = channel::pi_over_k_squared_barns(energy_ev, awr);
 
-    // Single-channel case (neutron only, capture eliminated).
-    // This is the common case for non-fissile isotopes.
+    // Single-channel case (neutron only, capture eliminated), common for non-fissile isotopes.
 
     // Boundary condition B = S_l(E): the shift factor and boundary cancel.
     //
@@ -1275,7 +1243,6 @@ fn reich_moore_spin_group_precomputed(
     // For single channel: X = √P · Y⁻¹ · R · √P / L
     //                       = P · Y⁻¹ · R / (S-B+iP)
     //
-    // Let's compute step by step:
     // 1. q = Y⁻¹ · R (complex multiply)
     let q_real = y_inv_real * r_real - y_inv_imag * r_imag;
     let q_imag = y_inv_real * r_imag + y_inv_imag * r_real;
@@ -1295,7 +1262,7 @@ fn reich_moore_spin_group_precomputed(
     // and the Total subroutine (src/cro/mcro4.f90 line 232) combines them
     // as:  Re(U) = cos(2φ)·Wr + sin(2φ)·Wi = Re(e^{-2iφ} · W)
     //
-    // This is the Ω² factor in Lane & Thomas: Ω = e^{-iφ}.
+    // The Ω² factor in Lane & Thomas: Ω = e^{-iφ}.
     //
     // Reference: ENDF-102 Section 2, Lane & Thomas R-matrix theory
     let x = Complex64::new(x_real, x_imag);
@@ -1643,6 +1610,7 @@ mod tests {
         }
     }
 
+    /// U-238 6.674 eV: Breit–Wigner peak estimate, 1/v tail, non-negative channels.
     #[test]
     fn test_capture_peak_single_resonance() {
         // U-238 6.674 eV resonance.
@@ -1665,30 +1633,16 @@ mod tests {
         assert!(xs.total > xs.capture, "Total > capture");
         assert!(xs.elastic > 0.0, "Elastic should be positive");
         assert!(xs.fission.abs() < 1e-10, "No fission for U-238");
-    }
-
-    #[test]
-    fn test_1_over_v_behavior() {
-        // Far from resonances, capture cross-section should follow 1/v ∝ 1/√E.
-        // The 6.674 eV resonance tail should dominate at low energies.
-        let data = u238_single_resonance();
-
-        let xs_01 = cross_sections_at_energy(&data, 0.1);
-        let xs_04 = cross_sections_at_energy(&data, 0.4);
 
         // At low E, σ ∝ 1/√E, so σ(0.1)/σ(0.4) ≈ √(0.4/0.1) = 2.0
+        let xs_01 = cross_sections_at_energy(&data, 0.1);
+        let xs_04 = cross_sections_at_energy(&data, 0.4);
         let ratio = xs_01.capture / xs_04.capture;
         assert!(
             (ratio - 2.0).abs() < 0.3,
             "Expected ~2.0 for 1/v behavior, got {}",
             ratio
         );
-    }
-
-    #[test]
-    fn test_cross_sections_positive() {
-        // All cross-sections must be non-negative at all energies.
-        let data = u238_single_resonance();
 
         for &e in &[0.01, 0.1, 1.0, 5.0, 6.0, 6.674, 7.0, 10.0, 100.0, 1000.0] {
             let xs = cross_sections_at_energy(&data, e);
@@ -1761,46 +1715,12 @@ mod tests {
             xs_20.capture
         );
 
-        // SAMMY ex027 broadened output at ~6.674 eV gives ~339 barns capture.
-        // Our UNBROADENED result should be MUCH larger (since Doppler broadening
-        // spreads the peak). This confirms we're computing the correct physics.
+        // SAMMY ex027 broadened capture at ~6.674 eV is ~339 b; the unbroadened
+        // peak must exceed it.
         assert!(
             xs_peak.capture > 339.0,
             "Unbroadened peak must exceed SAMMY broadened value"
         );
-    }
-
-    /// `cross_sections_at_energy` with an SLBW-formalism range must give
-    /// the same result as `slbw::slbw_cross_sections`.
-    #[test]
-    fn test_dispatcher_slbw_matches_slbw_module() {
-        let data = u238_with_formalism(ResonanceFormalism::SLBW);
-
-        let test_energies = [0.1, 1.0, 5.0, 6.0, 6.674, 7.0, 10.0, 100.0];
-        for &e in &test_energies {
-            let via_dispatcher = cross_sections_at_energy(&data, e);
-            let via_slbw = crate::slbw::slbw_cross_sections(&data, e);
-
-            let eps = 1e-10;
-            assert!(
-                (via_dispatcher.total - via_slbw.total).abs() < eps,
-                "total mismatch at {e} eV: dispatcher={} slbw={}",
-                via_dispatcher.total,
-                via_slbw.total
-            );
-            assert!(
-                (via_dispatcher.capture - via_slbw.capture).abs() < eps,
-                "capture mismatch at {e} eV: dispatcher={} slbw={}",
-                via_dispatcher.capture,
-                via_slbw.capture
-            );
-            assert!(
-                (via_dispatcher.elastic - via_slbw.elastic).abs() < eps,
-                "elastic mismatch at {e} eV: dispatcher={} slbw={}",
-                via_dispatcher.elastic,
-                via_slbw.elastic
-            );
-        }
     }
 
     /// For a **single isolated resonance**, MLBW and SLBW should produce
@@ -1851,33 +1771,25 @@ mod tests {
         );
     }
 
-    /// Singular Y-matrix guard: when the R-matrix contribution nearly
-    /// cancels the L⁻¹ diagonal at a resonance energy, Y ≈ 0 and
-    /// Y⁻¹ diverges.  The cross-sections must remain finite and
-    /// non-negative (no NaN or Inf propagation).
-    ///
-    /// We construct a scenario where evaluation occurs exactly at E_r,
-    /// maximizing the R-matrix contribution.  With an extremely narrow
-    /// resonance (Γ_γ = 1e-15 eV), the imaginary denominator is tiny
-    /// and the R-matrix peak is enormous, stressing the Y inversion.
+    /// Near-singular resonances stay finite: Γ_γ = 1e-15 eV and Γ_γ = 0 at
+    /// E = E_r (Y-matrix and R-denominator guards), and a 2×2 fission Y-matrix
+    /// with all widths at 1e-8 eV.
     #[test]
-    fn test_reich_moore_singular_y_matrix_guard() {
-        // Extremely narrow resonance: Γ_γ = 1e-15 eV forces R-matrix
-        // contribution to be enormous at E = E_r, pushing Y toward
-        // singularity and exercising the y_denom < LOG_FLOOR guard.
-        let data = single_resonance(SingleResonanceParams {
-            energy: 10.0,     // E_r
-            gamma_n: 1.0e-3,  // Γ_n (eV)
-            gamma_g: 1.0e-15, // Γ_γ (extremely small → near-singular Y)
-            j: 0.5,
-            l: 0,
-            awr: 236.006,
-            target_spin: 0.0,
-            scattering_radius: 9.4285,
-        });
+    fn near_singular_resonances_stay_finite() {
+        let single_at_10 = |gamma_g: f64| {
+            single_resonance(SingleResonanceParams {
+                energy: 10.0,
+                gamma_n: 1.0e-3,
+                gamma_g,
+                j: 0.5,
+                l: 0,
+                awr: 236.006,
+                target_spin: 0.0,
+                scattering_radius: 9.4285,
+            })
+        };
 
-        // Evaluate exactly at E_r where R is maximized.
-        let xs = cross_sections_at_energy(&data, 10.0);
+        let xs = cross_sections_at_energy(&single_at_10(1.0e-15), 10.0);
         assert!(
             xs.total.is_finite() && xs.total >= 0.0,
             "Total must be finite and non-negative at resonance peak, got {}",
@@ -1893,29 +1805,8 @@ mod tests {
             "Capture must be finite, got {}",
             xs.capture
         );
-    }
 
-    /// Zero capture width definitively triggers the y_denom guard:
-    /// with Γ_γ = 0, the R-matrix denominator at E = E_r is zero,
-    /// making R infinite.  The singularity guard must return zeros
-    /// rather than NaN/Inf.
-    #[test]
-    fn test_reich_moore_zero_capture_width_guard() {
-        let data = single_resonance(SingleResonanceParams {
-            energy: 10.0,    // E_r
-            gamma_n: 1.0e-3, // Γ_n (eV)
-            gamma_g: 0.0,    // Γ_γ = 0 → guaranteed singularity
-            j: 0.5,
-            l: 0,
-            awr: 236.006,
-            target_spin: 0.0,
-            scattering_radius: 9.4285,
-        });
-
-        // At E = E_r with Γ_γ = 0, the denominator (E_r - E)² + (Γ_γ/2)² = 0,
-        // so the DIVISION_FLOOR guard on the R-matrix denom fires, but even if
-        // it didn't, the y_denom guard would catch it downstream.
-        let xs = cross_sections_at_energy(&data, 10.0);
+        let xs = cross_sections_at_energy(&single_at_10(0.0), 10.0);
         assert!(
             xs.total.is_finite() && xs.total >= 0.0,
             "Total must be finite and non-negative with zero capture width, got {}",
@@ -1926,21 +1817,13 @@ mod tests {
             "Elastic must be finite and non-negative, got {}",
             xs.elastic
         );
-        // With Γ_γ = 0 the true capture is exactly zero, but floating-point
-        // arithmetic at this singularity can produce a tiny negative value
-        // (machine-epsilon level).  Accept values > -1e-10 barns.
+        // Γ_γ = 0 gives exactly zero capture; rounding at the pole leaves ~1e-16.
         assert!(
             xs.capture.is_finite() && xs.capture > -1e-10,
             "Capture must be finite and nearly non-negative, got {}",
             xs.capture
         );
-    }
 
-    /// Reich-Moore 2-channel (fission) with a singular det guard:
-    /// when both fission and neutron widths are tiny, the 2x2 Y-matrix
-    /// determinant can be near zero.  Results must be finite.
-    #[test]
-    fn test_reich_moore_fission_near_singular() {
         let data = ResonanceData {
             isotope: nereids_core::types::Isotope::new(94, 239).unwrap(),
             za: 94239,
@@ -1963,9 +1846,9 @@ mod tests {
                     resonances: vec![Resonance {
                         energy: 10.0,
                         j: 1.0,
-                        gn: 1.0e-8,  // very small neutron width
-                        gg: 1.0e-8,  // very small capture width
-                        gfa: 1.0e-8, // very small fission width
+                        gn: 1.0e-8,
+                        gg: 1.0e-8,
+                        gfa: 1.0e-8,
                         gfb: 0.0,
                     }],
                 }],
@@ -1974,8 +1857,6 @@ mod tests {
                 r_matrix_limited: None,
             }],
         };
-
-        // Evaluate at the resonance energy.
         let xs = cross_sections_at_energy(&data, 10.0);
         assert!(
             xs.total.is_finite() && xs.total >= 0.0,
@@ -2086,9 +1967,8 @@ mod tests {
             );
         }
 
-        // (4) Boundary: the placeholder is non-evaluable, so the resolved range
-        // owns its inclusive upper edge 1e4. At exactly 1e4 the placeholder adds
-        // zero — the value must equal the resolved-range-only value there.
+        // (4) Boundary: the resolved range owns its inclusive upper edge 1e4, where
+        // the non-evaluable placeholder adds zero.
         let e_edge = 1e4;
         let edge = cross_sections_at_energy(&data, e_edge);
         let mut resolved_only = data.clone();
@@ -2103,16 +1983,106 @@ mod tests {
         assert_eq!(edge.fission, edge_resolved.fission);
     }
 
-    /// `cross_sections_on_grid` (batch, precompute hoisted) must produce
-    /// identical results to `cross_sections_at_energy` (per-point) for
-    /// Reich-Moore data.
+    /// NAPS=0 takes the ENDF-6 §2.2.1 channel radius (0.123·A^(1/3) + 0.08)·10 fm
+    /// for P_l and S_l and AP for the phase shift; with AP set to that radius,
+    /// NAPS=0 and NAPS=1 agree, in the Reich–Moore and SLBW evaluators.
     #[test]
-    fn test_grid_matches_per_point_reich_moore() {
-        let data = u238_single_resonance();
+    fn test_naps_zero_uses_channel_radius_formula() {
+        let awr: f64 = 55.345; // Fe-56-like
+        let formula_radius = channel::endf_channel_radius_fm(awr);
+        let fe56 =
+            |formalism: ResonanceFormalism, scattering_radius: f64, naps: i32| ResonanceData {
+                isotope: nereids_core::types::Isotope::new(26, 56).unwrap(),
+                za: 26056,
+                awr,
+                smooth: Default::default(),
+                ranges: vec![ResonanceRange {
+                    energy_low: 1e-5,
+                    energy_high: 1e5,
+                    resolved: true,
+                    formalism,
+                    target_spin: 0.0,
+                    scattering_radius,
+                    naps,
+                    l_groups: vec![LGroup {
+                        l: 1,
+                        awr,
+                        apl: 0.0,
+                        qx: 0.0,
+                        lrx: 0,
+                        resonances: vec![Resonance {
+                            energy: 30000.0,
+                            j: 1.5,
+                            gn: 5.0,
+                            gg: 1.0,
+                            gfa: 0.0,
+                            gfb: 0.0,
+                        }],
+                    }],
+                    ap_table: None,
+                    r_external: vec![],
+                    r_matrix_limited: None,
+                }],
+            };
 
+        let e = 30000.0;
+        for formalism in [ResonanceFormalism::ReichMoore, ResonanceFormalism::SLBW] {
+            let evaluate = |data: &ResonanceData| match formalism {
+                ResonanceFormalism::SLBW => crate::slbw::slbw_cross_sections(data, e),
+                _ => cross_sections_at_energy(data, e),
+            };
+            let xs_naps0 = evaluate(&fe56(formalism, formula_radius, 0));
+            let xs_naps1 = evaluate(&fe56(formalism, formula_radius, 1));
+
+            assert!(
+                (xs_naps0.total - xs_naps1.total).abs() < 1e-10 * xs_naps1.total.abs().max(1.0),
+                "{formalism:?}: NAPS=0 total={} vs NAPS=1 total={}: should match when AP=formula",
+                xs_naps0.total,
+                xs_naps1.total,
+            );
+            assert!(
+                (xs_naps0.capture - xs_naps1.capture).abs()
+                    < 1e-10 * xs_naps1.capture.abs().max(1.0),
+                "{formalism:?}: NAPS=0 capture={} vs NAPS=1 capture={}: should match when AP=formula",
+                xs_naps0.capture,
+                xs_naps1.capture,
+            );
+            assert!(xs_naps0.total.is_finite() && xs_naps0.total > 0.0);
+            assert!(xs_naps0.capture.is_finite() && xs_naps0.capture > 0.0);
+
+            if formalism == ResonanceFormalism::SLBW {
+                let xs_diff = evaluate(&fe56(formalism, 9.0, 0));
+                assert!(
+                    xs_diff.total.is_finite() && xs_diff.total > 0.0,
+                    "NAPS=0 with different AP should still produce valid XS"
+                );
+            }
+        }
+
+        assert!(
+            (formula_radius - 5.49).abs() < 0.1,
+            "Expected ~5.49 fm for Fe-56-like, got {formula_radius}"
+        );
+    }
+
+    /// The plan, the grid function and the per-point function are one
+    /// evaluator: bit for bit on the U-238 formalisms and on MLBW Hf-177, within
+    /// round-off on the wide U-238 grids; the SLBW dispatch equals the SLBW module.
+    #[test]
+    fn plan_grid_and_per_point_evaluators_agree() {
+        let energies: Vec<f64> = (1..=400).map(|i| 5.0 + 0.01 * f64::from(i)).collect();
+        for formalism in [
+            ResonanceFormalism::SLBW,
+            ResonanceFormalism::MLBW,
+            ResonanceFormalism::ReichMoore,
+        ] {
+            let data = u238_with_formalism(formalism);
+            assert_bit_identical(&data, &energies, formalism);
+        }
+
+        let data = u238_single_resonance();
         let energies = [0.01, 0.1, 1.0, 5.0, 6.0, 6.674, 7.0, 10.0, 100.0, 1000.0];
         let grid_results = cross_sections_on_grid(&data, &energies);
-
         for (i, &e) in energies.iter().enumerate() {
             let point = cross_sections_at_energy(&data, e);
             let grid = &grid_results[i];
@@ -2142,417 +2112,101 @@ mod tests {
                 grid.fission
             );
         }
-    }
 
-    /// `cross_sections_on_grid` must match `cross_sections_at_energy` for
-    /// SLBW-formalism data too (the batch path precomputes SLBW J-groups).
-    #[test]
-    fn test_grid_matches_per_point_slbw() {
         let data = u238_with_formalism(ResonanceFormalism::SLBW);
-
         let energies = [0.1, 1.0, 5.0, 6.0, 6.674, 7.0, 10.0, 100.0];
         let grid_results = cross_sections_on_grid(&data, &energies);
-
         for (i, &e) in energies.iter().enumerate() {
             let point = cross_sections_at_energy(&data, e);
             let grid = &grid_results[i];
             let eps = 1e-12;
             assert!(
                 (point.total - grid.total).abs() < eps,
-                "total mismatch at E={e}: per_point={} grid={}",
+                "SLBW total mismatch at E={e}: per_point={} grid={}",
                 point.total,
                 grid.total
             );
             assert!(
                 (point.capture - grid.capture).abs() < eps,
-                "capture mismatch at E={e}: per_point={} grid={}",
+                "SLBW capture mismatch at E={e}: per_point={} grid={}",
                 point.capture,
                 grid.capture
             );
         }
-    }
 
-    /// `cross_sections_on_grid` must match per-point for the full U-238
-    /// ENDF file (many resonances, L-groups, J-groups). Fixture is the
-    /// crate-local `tests/data/u238_ex027.endf`, so the gate runs
-    /// unconditionally on CI even when the crate is built standalone
-    /// (outside the workspace, where `examples/data/` is not packaged).
-    #[test]
-    fn test_grid_matches_per_point_u238_full() {
+        // Two s-wave resonances in one J group: the coherent MLBW sum.
+        let hf177 = nereids_endf::resonance::test_support::hf177_mlbw_two_resonances_high_j();
+        let energies: Vec<f64> = (0..101).map(|i| 0.5 + (i as f64) * 0.1).collect();
+        assert_bit_identical(&hf177, &energies, ResonanceFormalism::MLBW);
+
         let endf_path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/u238_ex027.endf");
-
         let endf_text = std::fs::read_to_string(&endf_path)
             .unwrap_or_else(|e| panic!("vendored U-238 fixture missing at {endf_path:?}: {e}"));
-        let data = nereids_endf::parser::parse_endf_file2(&endf_text).unwrap();
-
+        let u238 = nereids_endf::parser::parse_endf_file2(&endf_text).unwrap();
         let energies: Vec<f64> = (0..100).map(|i| 1.0 + i as f64 * 0.5).collect();
-        let grid_results = cross_sections_on_grid(&data, &energies);
-
+        let grid_results = cross_sections_on_grid(&u238, &energies);
         for (i, &e) in energies.iter().enumerate() {
-            let point = cross_sections_at_energy(&data, e);
+            let point = cross_sections_at_energy(&u238, e);
             let grid = &grid_results[i];
             let eps = 1e-10;
             assert!(
                 (point.total - grid.total).abs() < eps * point.total.abs().max(1.0),
-                "total mismatch at E={e}: per_point={} grid={}",
+                "U-238 ENDF total mismatch at E={e}: per_point={} grid={}",
                 point.total,
                 grid.total
             );
             assert!(
                 (point.capture - grid.capture).abs() < eps * point.capture.abs().max(1.0),
-                "capture mismatch at E={e}: per_point={} grid={}",
+                "U-238 ENDF capture mismatch at E={e}: per_point={} grid={}",
                 point.capture,
                 grid.capture
             );
         }
-    }
 
-    /// Verify that NAPS=0 uses the channel radius formula for penetrability
-    /// while still using AP for phase shifts.
-    ///
-    /// The NAPS flag controls which radius is used for penetrability
-    /// and shift factor calculations (ENDF-6 §2.2.1):
-    /// - NAPS=0: channel radius = (0.123·A^(1/3) + 0.08) × 10  (fm)
-    /// - NAPS=1: scattering radius AP (or AP(E))
-    ///
-    /// Note: for L=0, P_0(rho) = 1 regardless of radius, so NAPS only
-    /// affects L>=1.  Even for L>=1, the neutron width uses the RATIO
-    /// P_l(E)/P_l(E_r), so the radius effect largely cancels.  The main
-    /// observable impact of NAPS is through the penetrability and
-    /// shift-factor terms (P_l, S_l) for L>=1; the phase shift itself
-    /// always uses the scattering radius AP regardless of NAPS.
-    ///
-    /// This test verifies the code path is wired correctly by checking:
-    /// 1. NAPS=0 with AP = formula_radius matches NAPS=1 with AP = formula_radius
-    ///    (confirming the formula gives the expected value)
-    /// 2. NAPS=0 with a different AP still produces valid XS (no NaN/panic)
-    #[test]
-    fn test_naps_zero_uses_channel_radius_formula() {
-        let awr: f64 = 55.345; // Fe-56-like
-        let formula_radius = channel::endf_channel_radius_fm(awr);
-
-        // NAPS=0: penetrability uses formula, phase shift uses AP (= formula here)
-        let data_naps0 = ResonanceData {
-            isotope: nereids_core::types::Isotope::new(26, 56).unwrap(),
-            za: 26056,
-            awr,
-            smooth: Default::default(),
-            ranges: vec![ResonanceRange {
-                energy_low: 1e-5,
-                energy_high: 1e5,
-                resolved: true,
-                formalism: ResonanceFormalism::ReichMoore,
-                target_spin: 0.0,
-                scattering_radius: formula_radius, // AP = formula → same as pen_radius
-                naps: 0,
-                l_groups: vec![LGroup {
-                    l: 1,
-                    awr,
-                    apl: 0.0,
-                    qx: 0.0,
-                    lrx: 0,
-                    resonances: vec![Resonance {
-                        energy: 30000.0,
-                        j: 1.5,
-                        gn: 5.0,
-                        gg: 1.0,
-                        gfa: 0.0,
-                        gfb: 0.0,
-                    }],
-                }],
-                ap_table: None,
-                r_external: vec![],
-                r_matrix_limited: None,
-            }],
-        };
-
-        // NAPS=1 with AP = formula_radius: both penetrability and phase use AP
-        let data_naps1 = ResonanceData {
-            isotope: nereids_core::types::Isotope::new(26, 56).unwrap(),
-            za: 26056,
-            awr,
-            smooth: Default::default(),
-            ranges: vec![ResonanceRange {
-                energy_low: 1e-5,
-                energy_high: 1e5,
-                resolved: true,
-                formalism: ResonanceFormalism::ReichMoore,
-                target_spin: 0.0,
-                scattering_radius: formula_radius,
-                naps: 1,
-                l_groups: vec![LGroup {
-                    l: 1,
-                    awr,
-                    apl: 0.0,
-                    qx: 0.0,
-                    lrx: 0,
-                    resonances: vec![Resonance {
-                        energy: 30000.0,
-                        j: 1.5,
-                        gn: 5.0,
-                        gg: 1.0,
-                        gfa: 0.0,
-                        gfb: 0.0,
-                    }],
-                }],
-                ap_table: None,
-                r_external: vec![],
-                r_matrix_limited: None,
-            }],
-        };
-
-        let e = 30000.0;
-        let xs_naps0 = cross_sections_at_energy(&data_naps0, e);
-        let xs_naps1 = cross_sections_at_energy(&data_naps1, e);
-
-        // When AP equals the formula radius, NAPS=0 and NAPS=1 should
-        // give identical results (both use the same radius everywhere).
-        assert!(
-            (xs_naps0.total - xs_naps1.total).abs() < 1e-10 * xs_naps1.total.abs().max(1.0),
-            "NAPS=0 total={} vs NAPS=1 total={}: should match when AP=formula",
-            xs_naps0.total,
-            xs_naps1.total,
-        );
-        assert!(
-            (xs_naps0.capture - xs_naps1.capture).abs() < 1e-10 * xs_naps1.capture.abs().max(1.0),
-            "NAPS=0 capture={} vs NAPS=1 capture={}: should match when AP=formula",
-            xs_naps0.capture,
-            xs_naps1.capture,
-        );
-
-        // Verify finite and positive cross-sections (no NaN from formula)
-        assert!(xs_naps0.total.is_finite() && xs_naps0.total > 0.0);
-        assert!(xs_naps0.capture.is_finite() && xs_naps0.capture > 0.0);
-
-        // Also verify the formula value is sane
-        assert!(
-            (formula_radius - 5.49).abs() < 0.1,
-            "Expected ~5.49 fm for Fe-56-like, got {formula_radius}"
-        );
-    }
-
-    // ─── batch vs per-point equivalence across formalisms ────────
-    //
-    // These tests lock the contract that `cross_sections_on_grid` must
-    // produce element-wise bit-exact output matching
-    // `cross_sections_at_energy` on the same grid, for every formalism
-    // that has a distinct evaluator.
-    //
-    // The synthetic MLBW test below uses the smallest configuration that
-    // exercises the coherent-vs-incoherent divergence (a single J-group
-    // with ≥2 resonances).  The Hf-177 test provides a real-world anchor
-    // against ENDF-B-VIII.1 data committed under `tests/data/endf/`.
-
-    /// Synthetic MLBW fixture: the batch API and per-point API MUST agree
-    /// bit-exactly. This is the root cause of — the batch
-    /// dispatcher lumped MLBW into the SLBW evaluator (incoherent sum)
-    /// while the per-point dispatcher correctly routed through the
-    /// coherent-sum MLBW evaluator.  Both paths now share
-    /// `slbw::mlbw_evaluate_with_cached_jgroups`.
-    ///
-    /// Uses the Hf-177 high-J fixture from `test_support`: two s-wave
-    /// resonances at 2.386 eV and 5.89 eV in the same J = 4.0 group
-    /// (`hf177_mlbw_two_resonances_high_j`).
-    #[test]
-    fn test_batch_matches_per_point_mlbw_synthetic() {
-        let data = nereids_endf::resonance::test_support::hf177_mlbw_two_resonances_high_j();
-        // Sample densely across the 2.386 eV and 5.89 eV resonances and
-        // their interference region; also cover tail behaviour.
-        let energies: Vec<f64> = (0..101).map(|i| 0.5 + (i as f64) * 0.1).collect();
-
-        let per_point: Vec<CrossSections> = energies
-            .iter()
-            .map(|&e| cross_sections_at_energy(&data, e))
-            .collect();
-        let batch = cross_sections_on_grid(&data, &energies);
-
-        assert_eq!(per_point.len(), batch.len());
-        for (i, (pp, b)) in per_point.iter().zip(batch.iter()).enumerate() {
-            // Bit-exact equality — same math, same inputs, same
-            // accumulation order, so f64::to_bits() must match.
-            assert_eq!(
-                pp.total.to_bits(),
-                b.total.to_bits(),
-                "total mismatch at E[{i}]={}: per_point={:.17e}  batch={:.17e}  rel_diff={:.3e}",
-                energies[i],
-                pp.total,
-                b.total,
-                if pp.total != 0.0 {
-                    (pp.total - b.total).abs() / pp.total.abs()
-                } else {
-                    (pp.total - b.total).abs()
-                },
-            );
-            assert_eq!(
-                pp.elastic.to_bits(),
-                b.elastic.to_bits(),
-                "elastic mismatch at E[{i}]={}: per_point={:.17e}  batch={:.17e}",
-                energies[i],
-                pp.elastic,
-                b.elastic,
-            );
-            assert_eq!(pp.capture.to_bits(), b.capture.to_bits());
-            assert_eq!(pp.fission.to_bits(), b.fission.to_bits());
-        }
-    }
-
-    /// Real-world anchor: ENDF-B-VIII.1 Hf-177 is MLBW (LRF=2) with 180
-    /// resonances. Locks the production symptom (up to 55 %
-    /// relative divergence on the VENUS analysis grid).
-    ///
-    /// The ENDF file is committed under `tests/data/endf/Hf-177.endf`
-    /// at the workspace root (~2.8 MB, public domain, see the README
-    /// there).  The fixture lives outside `crates/nereids-physics/` so
-    /// it is not included by `cargo package` when this crate is
-    /// published in isolation.  When the fixture is absent the test
-    /// skips with a note rather than panicking, so standalone crate
-    /// checkouts still see a clean `cargo test` run.  In the full
-    /// workspace (where the fixture is always present) the gate runs
-    /// as normal.
-    #[test]
-    fn test_batch_matches_per_point_hf177_real_endf() {
-        use nereids_endf::parser::parse_endf_file2;
+        // ENDF/B-VIII.1 Hf-177, MLBW with 180 resonances; outside the crate,
+        // so absent in a standalone checkout.
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
             .parent()
             .unwrap()
             .join("tests/data/endf/Hf-177.endf");
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(e) => {
-                eprintln!(
-                    "skipping test_batch_matches_per_point_hf177_real_endf: \
-                     fixture not available at {path:?}: {e}. \
-                     Run from the full NEREIDS workspace to exercise this regression gate."
-                );
-                return;
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                let data = nereids_endf::parser::parse_endf_file2(&text).unwrap();
+                let n = 500;
+                let energies: Vec<f64> = (0..n)
+                    .map(|i| 0.5 + (i as f64) * ((200.0 - 0.5) / (n - 1) as f64))
+                    .collect();
+                assert_bit_identical(&data, &energies, ResonanceFormalism::MLBW);
             }
-        };
-        let data = parse_endf_file2(&text).unwrap();
-
-        // 500 points spanning the resolved MLBW range (up to 250 eV).
-        // Focuses coverage on the analysis-relevant VENUS grid segment.
-        let n = 500;
-        let energies: Vec<f64> = (0..n)
-            .map(|i| 0.5 + (i as f64) * ((200.0 - 0.5) / (n - 1) as f64))
-            .collect();
-
-        let per_point: Vec<f64> = energies
-            .iter()
-            .map(|&e| cross_sections_at_energy(&data, e).total)
-            .collect();
-        let batch: Vec<f64> = cross_sections_on_grid(&data, &energies)
-            .into_iter()
-            .map(|cs| cs.total)
-            .collect();
-
-        // On MLBW data the legacy batch path differs by up to 55 %.  The
-        // fix must bring this to bit-exact.  To keep the assertion
-        // focused (and avoid cascade failures that hide other issues),
-        // count mismatches and report the worst offender before asserting.
-        let mut max_rel = 0.0f64;
-        let mut worst_idx = 0usize;
-        let mut mismatches = 0usize;
-        for (i, (&a, &b)) in per_point.iter().zip(batch.iter()).enumerate() {
-            if a.to_bits() != b.to_bits() {
-                mismatches += 1;
-            }
-            let rel = if a != 0.0 {
-                (a - b).abs() / a.abs()
-            } else {
-                (a - b).abs()
-            };
-            if rel > max_rel {
-                max_rel = rel;
-                worst_idx = i;
-            }
+            Err(e) => eprintln!("skipping Hf-177: fixture not available at {path:?}: {e}"),
         }
-        assert_eq!(
-            mismatches, 0,
-            "{mismatches}/{n} points differ; worst at E[{worst_idx}]={} — \
-             per_point={:.6e}  batch={:.6e}  rel_diff={max_rel:.3e}",
-            energies[worst_idx], per_point[worst_idx], batch[worst_idx],
-        );
-    }
 
-    // ─── Top-level pub-fn energy-validation guards ─────────────────────────
-    //
-    // Mirrors the SLBW / Reich-Moore test patterns: NaN, ±Inf, 0, and -1 must
-    // each panic with the canonical "expected positive finite energy_ev"
-    // message.  These tests gate the symmetric defense-in-depth contract on
-    // both Reich-Moore top-level pub fns so a future refactor cannot
-    // silently drop the assert.
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn cross_sections_at_energy_panics_on_nan() {
-        let data = u238_single_resonance();
-        let _ = cross_sections_at_energy(&data, f64::NAN);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn cross_sections_at_energy_panics_on_infinity() {
-        let data = u238_single_resonance();
-        let _ = cross_sections_at_energy(&data, f64::INFINITY);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn cross_sections_at_energy_panics_on_zero() {
-        let data = u238_single_resonance();
-        let _ = cross_sections_at_energy(&data, 0.0);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn cross_sections_at_energy_panics_on_negative() {
-        let data = u238_single_resonance();
-        let _ = cross_sections_at_energy(&data, -1.0);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn cross_sections_on_grid_panics_on_nan() {
-        let data = u238_single_resonance();
-        let _ = cross_sections_on_grid(&data, &[1.0, f64::NAN, 2.0]);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn cross_sections_on_grid_panics_on_infinity() {
-        let data = u238_single_resonance();
-        let _ = cross_sections_on_grid(&data, &[1.0, f64::INFINITY]);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn cross_sections_on_grid_panics_on_zero() {
-        let data = u238_single_resonance();
-        let _ = cross_sections_on_grid(&data, &[1.0, 0.0, 2.0]);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn cross_sections_on_grid_panics_on_negative() {
-        let data = u238_single_resonance();
-        let _ = cross_sections_on_grid(&data, &[-1.0, 1.0, 2.0]);
-    }
-
-    /// The plan, the grid function and the per-point function are one
-    /// evaluator: every channel agrees bit for bit, for every formalism.
-    #[test]
-    fn plan_grid_and_per_point_evaluators_are_bit_identical() {
-        let energies: Vec<f64> = (1..=400).map(|i| 5.0 + 0.01 * f64::from(i)).collect();
-        for formalism in [
-            ResonanceFormalism::SLBW,
-            ResonanceFormalism::MLBW,
-            ResonanceFormalism::ReichMoore,
-        ] {
-            let data = u238_with_formalism(formalism);
-            assert_bit_identical(&data, &energies, formalism);
+        let data = u238_with_formalism(ResonanceFormalism::SLBW);
+        for &e in &[0.1, 1.0, 5.0, 6.0, 6.674, 7.0, 10.0, 100.0] {
+            let via_dispatcher = cross_sections_at_energy(&data, e);
+            let via_slbw = crate::slbw::slbw_cross_sections(&data, e);
+            let eps = 1e-10;
+            assert!(
+                (via_dispatcher.total - via_slbw.total).abs() < eps,
+                "total mismatch at {e} eV: dispatcher={} slbw={}",
+                via_dispatcher.total,
+                via_slbw.total
+            );
+            assert!(
+                (via_dispatcher.capture - via_slbw.capture).abs() < eps,
+                "capture mismatch at {e} eV: dispatcher={} slbw={}",
+                via_dispatcher.capture,
+                via_slbw.capture
+            );
+            assert!(
+                (via_dispatcher.elastic - via_slbw.elastic).abs() < eps,
+                "elastic mismatch at {e} eV: dispatcher={} slbw={}",
+                via_dispatcher.elastic,
+                via_slbw.elastic
+            );
         }
     }
 
@@ -2575,9 +2229,8 @@ mod tests {
             "the fixture must share a bound"
         );
 
-        // Non-vacuity: the two ranges must disagree at the shared bound, or
-        // agreeing on which one owns it would prove nothing. Each is asked
-        // alone, with its own bound widened so that it does cover 100 eV.
+        // Non-vacuity: the two ranges must disagree at the shared bound. Each is
+        // evaluated alone, with its own bound widened to cover 100 eV.
         let alone = |index: usize| {
             let mut one = data.clone();
             one.ranges = vec![one.ranges[index].clone()];
@@ -2616,5 +2269,55 @@ mod tests {
                 assert_eq!(a.to_bits(), c.to_bits(), "{label:?} at {energy} eV");
             }
         }
+    }
+
+    /// Both public entry points refuse a zero, negative, NaN or infinite energy.
+    #[test]
+    fn evaluators_panic_on_non_physical_energy() {
+        let data = u238_single_resonance();
+        let cases: [(&str, &dyn Fn()); 8] = [
+            ("at_energy NaN", &|| {
+                let _ = cross_sections_at_energy(&data, f64::NAN);
+            }),
+            ("at_energy inf", &|| {
+                let _ = cross_sections_at_energy(&data, f64::INFINITY);
+            }),
+            ("at_energy zero", &|| {
+                let _ = cross_sections_at_energy(&data, 0.0);
+            }),
+            ("at_energy negative", &|| {
+                let _ = cross_sections_at_energy(&data, -1.0);
+            }),
+            ("on_grid NaN", &|| {
+                let _ = cross_sections_on_grid(&data, &[1.0, f64::NAN, 2.0]);
+            }),
+            ("on_grid inf", &|| {
+                let _ = cross_sections_on_grid(&data, &[1.0, f64::INFINITY]);
+            }),
+            ("on_grid zero", &|| {
+                let _ = cross_sections_on_grid(&data, &[1.0, 0.0, 2.0]);
+            }),
+            ("on_grid negative", &|| {
+                let _ = cross_sections_on_grid(&data, &[-1.0, 1.0, 2.0]);
+            }),
+        ];
+        for (label, call) in cases {
+            assert_panics_with(label, call, "expected positive finite energy_ev");
+        }
+    }
+
+    /// Runs `call`, which must panic with a message containing `needle`.
+    fn assert_panics_with(label: &str, call: &dyn Fn(), needle: &str) {
+        let payload =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)).expect_err(label);
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or_default();
+        assert!(
+            message.contains(needle),
+            "{label}: panicked with {message:?}"
+        );
     }
 }

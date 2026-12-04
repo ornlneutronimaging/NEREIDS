@@ -352,224 +352,261 @@ fn time_background(edges: &[f64], [c, a, tau, d]: [f64; 4]) -> Vec<f64> {
 
 #[test]
 fn the_time_background_is_in_both_runs_of_every_region_by_its_pixels_and_gamma_transmission() {
-    let setup = standard();
-    let numbers = [2000.0, 30000.0, 10.0, -300.0];
-    let span = setup.edges[setup.edges.len() - 1] - setup.edges[0];
-    let (a, pixels, gammas) = (0.93, [4.0, 9.0], [0.8, 0.6]);
-    let lines: Vec<(ResonanceData, f64)> = [(72, 180, 16.0), (74, 182, 20.0), (76, 186, 25.0)]
-        .map(|(z, n, e)| (synthetic_isotope(z, n, e, 0.01, 0.06), SATURATED))
-        .to_vec();
-    let simulated = |numbers: [f64; 4], dip: f64| -> Vec<[(Vec<f64>, Vec<f64>); 2]> {
-        let per_pixel = time_background(&setup.edges, numbers);
-        (0..2)
-            .map(|r| {
-                let sample = if r == 0 { lines.as_slice() } else { &[] };
-                let smooth = beam([1.0e6, 2.0e6][r]);
-                let shape = |u: f64| smooth(u) * (1.0 - dip * (-(u - 407.0).powi(2) / 578.0).exp());
-                let (open, transmitted) = expected(&setup, &shape, sample);
-                let term = |scale: f64| per_pixel.iter().map(move |g| scale * pixels[r] * g);
-                let open: Vec<f64> = open.iter().zip(term(1.0)).map(|(o, g)| o + g).collect();
-                let sample: Vec<f64> = transmitted
-                    .iter()
-                    .zip(term(CHARGE_RATIO * a * gammas[r]))
-                    .map(|(t, g)| a * t + g)
-                    .collect();
-                [open, sample].map(|mu| {
-                    let most = mu.iter().fold(0.0_f64, |m, &c| m.max(c));
-                    let live: Vec<f64> = mu.iter().map(|c| 1.0 / (1.0 + 0.25 * c / most)).collect();
-                    (mu.iter().zip(&live).map(|(c, l)| l * c).collect(), live)
+    {
+        let setup = standard();
+        let numbers = [2000.0, 30000.0, 10.0, -300.0];
+        let span = setup.edges[setup.edges.len() - 1] - setup.edges[0];
+        let (a, pixels, gammas) = (0.93, [4.0, 9.0], [0.8, 0.6]);
+        let lines: Vec<(ResonanceData, f64)> = [(72, 180, 16.0), (74, 182, 20.0), (76, 186, 25.0)]
+            .map(|(z, n, e)| (synthetic_isotope(z, n, e, 0.01, 0.06), SATURATED))
+            .to_vec();
+        let simulated = |numbers: [f64; 4], dip: f64| -> Vec<[(Vec<f64>, Vec<f64>); 2]> {
+            let per_pixel = time_background(&setup.edges, numbers);
+            (0..2)
+                .map(|r| {
+                    let sample = if r == 0 { lines.as_slice() } else { &[] };
+                    let smooth = beam([1.0e6, 2.0e6][r]);
+                    let shape =
+                        |u: f64| smooth(u) * (1.0 - dip * (-(u - 407.0).powi(2) / 578.0).exp());
+                    let (open, transmitted) = expected(&setup, &shape, sample);
+                    let term = |scale: f64| per_pixel.iter().map(move |g| scale * pixels[r] * g);
+                    let open: Vec<f64> = open.iter().zip(term(1.0)).map(|(o, g)| o + g).collect();
+                    let sample: Vec<f64> = transmitted
+                        .iter()
+                        .zip(term(CHARGE_RATIO * a * gammas[r]))
+                        .map(|(t, g)| a * t + g)
+                        .collect();
+                    [open, sample].map(|mu| {
+                        let most = mu.iter().fold(0.0_f64, |m, &c| m.max(c));
+                        let live: Vec<f64> =
+                            mu.iter().map(|c| 1.0 / (1.0 + 0.25 * c / most)).collect();
+                        (mu.iter().zip(&live).map(|(c, l)| l * c).collect(), live)
+                    })
                 })
-            })
-            .collect()
-    };
-    let runs = simulated(numbers, 0.0);
-    let measurement = |runs: &[[(Vec<f64>, Vec<f64>); 2]],
-                       numbers: [Value; 4],
-                       gamma: Value,
-                       sample: fn(f64) -> Value| Measurement {
-        time_edges_us: setup.edges.clone(),
-        charge_ratio: CHARGE_RATIO,
-        normalization: sample(a),
-        time_background: numbers,
-        room_background: None,
-        spread: None,
-        environment_scatter: None,
-        filter: None,
-        regions: (0..2)
-            .map(|r| Region {
-                open_counts: rounded(&runs[r][0].0),
-                sample_counts: rounded(&runs[r][1].0),
-                first_hit: [None, None],
-                open_live: Some(runs[r][0].1.clone()),
-                sample_live: Some(runs[r][1].1.clone()),
-                background: padded([
-                    if r == 0 {
-                        sample(0.0)
+                .collect()
+        };
+        let runs = simulated(numbers, 0.0);
+        let measurement = |runs: &[[(Vec<f64>, Vec<f64>); 2]],
+                           numbers: [Value; 4],
+                           gamma: Value,
+                           sample: fn(f64) -> Value| Measurement {
+            time_edges_us: setup.edges.clone(),
+            charge_ratio: CHARGE_RATIO,
+            normalization: sample(a),
+            time_background: numbers,
+            room_background: None,
+            spread: None,
+            environment_scatter: None,
+            filter: None,
+            regions: (0..2)
+                .map(|r| Region {
+                    open_counts: rounded(&runs[r][0].0),
+                    sample_counts: rounded(&runs[r][1].0),
+                    first_hit: [None, None],
+                    open_live: Some(runs[r][0].1.clone()),
+                    sample_live: Some(runs[r][1].1.clone()),
+                    background: padded([
+                        if r == 0 {
+                            sample(0.0)
+                        } else {
+                            Value::Known(0.0)
+                        },
+                        Value::Known(0.0),
+                        Value::Known(0.0),
+                    ]),
+                    pixels: pixels[r],
+                    gamma_transmission: if r == 0 {
+                        gamma
                     } else {
-                        Value::Known(0.0)
+                        Value::Known(gammas[1])
                     },
-                    Value::Known(0.0),
-                    Value::Known(0.0),
-                ]),
-                pixels: pixels[r],
-                gamma_transmission: if r == 0 {
-                    gamma
-                } else {
-                    Value::Known(gammas[1])
-                },
-                capture_gammas: Value::Known(0.0),
-                in_scatter: Value::Known(0.0),
-                timing_offset_us: Value::Known(0.0),
-                material: (r == 0).then(|| Material {
-                    covariances: Vec::new(),
-                    library: EndfLibrary::EndfB8_0,
-                    excluded_ranges: Vec::new(),
-                    isotopes: lines.iter().map(|(d, n)| (d.clone(), sample(*n))).collect(),
-                    temperature_k: sample(TEMPERATURE_K),
-                    thickness_variance: Value::Known(0.0),
-                    lattice: None,
-                }),
-            })
-            .collect(),
-    };
-    let known = measurement(
-        &runs,
-        numbers.map(Value::Known),
-        Value::Known(gammas[0]),
-        Value::Known,
-    );
-    let fit = fit_counts(&known, &calibration(&setup)).expect("fit");
-    assert!(fit.converged);
-    for (r, region) in fit.regions.iter().enumerate() {
-        assert_eq!(region.beam.intervals(), 1, "region {r}");
-        assert_eq!(region.overdispersion[0], Some(1.0), "region {r}");
-        for (run, (mu, _)) in region.predicted.iter().zip(&runs[r]) {
-            let spread: f64 = run.iter().zip(mu).map(|(p, m)| (p - m).powi(2) / m).sum();
-            assert!(spread <= BOUND, "region {r}: {spread}");
-        }
-    }
-
-    let dipped = simulated(numbers, 0.6);
-    for (runs, dip, within) in [(&runs, false, BOUND.sqrt()), (&dipped, true, 1.0)] {
-        let free = measurement(
-            runs,
-            std::array::from_fn(|i| match i {
-                2 => Value::Within {
-                    start: 0.7 * numbers[2],
-                    lower: 1.0,
-                    upper: 0.5 * span,
-                },
-                _ => Value::Fitted([0.5, 2.0, 0.7, 0.5][i] * numbers[i]),
-            }),
-            Value::Fitted(0.5),
-            |x| Value::Fitted(1.1 * x),
-        );
-        let fit = fit_counts(&free, &calibration(&setup)).expect("fit");
-        assert!(fit.converged);
-        for region in &fit.regions {
-            assert_eq!(region.beam.intervals() > 1, dip);
-            assert_eq!(region.overdispersion[0], Some(1.0));
-        }
-        let sample = &fit.regions[0];
-        let estimates = sample.densities.iter().chain(&sample.temperature_k).chain(
-            [
-                &fit.normalization,
-                &sample.background[0],
-                &sample.gamma_transmission,
-            ]
-            .into_iter()
-            .chain(&fit.time_background),
-        );
-        let truths = lines
-            .iter()
-            .map(|(_, n)| *n)
-            .chain([TEMPERATURE_K, a, 0.0, gammas[0]])
-            .chain(numbers);
-        for (i, (x, t)) in estimates.zip(truths).enumerate() {
-            let pull = (x - t) / error_bar(&fit, i);
-            assert!(pull.abs() <= within, "{dip} {i}: {x} vs {t}, pull {pull}");
-        }
-    }
-
-    let no_tail = simulated([numbers[0], 0.0, numbers[2], numbers[3]], 0.0);
-    let fits = [
-        [numbers[0], 0.0, numbers[2], numbers[3]],
-        [numbers[0], 10.0 * numbers[1], 40.0, numbers[3]],
-    ]
-    .map(|start| {
-        let m = measurement(
-            &no_tail,
-            std::array::from_fn(|i| match i {
-                2 => Value::Within {
-                    start: start[2],
-                    lower: 1.0,
-                    upper: 0.5 * span,
-                },
-                _ => Value::Fitted(start[i]),
-            }),
-            Value::Known(gammas[0]),
-            |x| Value::Fitted(1.1 * x),
-        );
-        let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
-        assert!(fit.converged);
-        for region in &fit.regions {
-            // A start with a tail the counts lack may end on a richer beam.
-            if start[1] == 0.0 {
-                assert_eq!(region.beam.intervals(), 1);
-            }
-            assert_eq!(region.overdispersion[0], Some(1.0));
-        }
-        let sample = &fit.regions[0];
-        let values: Vec<f64> = sample
-            .densities
-            .iter()
-            .chain(&sample.temperature_k)
-            .copied()
-            .collect();
-        (
-            values,
-            (0..4).map(|i| error_bar(&fit, i)).collect::<Vec<f64>>(),
-        )
-    });
-    let [(near, sd), (far, _)] = &fits;
-    for (i, (x, y)) in near.iter().zip(far).enumerate() {
-        assert!((x - y).abs() <= BOUND.sqrt() * sd[i], "{i}: {x} vs {y}");
-    }
-
-    let mut empty = known.clone();
-    empty.regions[1].pixels = 0.0;
-    let refused = [
-        ([-1.0, 0.0, 1.0, 0.0], 1.0),
-        ([0.0, -1.0, 1.0, 0.0], 1.0),
-        ([0.0, 0.0, 0.0, 0.0], 1.0),
-        ([f64::NAN, 0.0, 1.0, 0.0], 1.0),
-        ([0.0, 0.0, 1.0, f64::NAN], 1.0),
-        (numbers, 1.5),
-    ]
-    .map(|(bad, gamma)| {
-        measurement(
+                    capture_gammas: Value::Known(0.0),
+                    in_scatter: Value::Known(0.0),
+                    timing_offset_us: Value::Known(0.0),
+                    material: (r == 0).then(|| Material {
+                        covariances: Vec::new(),
+                        library: EndfLibrary::EndfB8_0,
+                        excluded_ranges: Vec::new(),
+                        isotopes: lines.iter().map(|(d, n)| (d.clone(), sample(*n))).collect(),
+                        temperature_k: sample(TEMPERATURE_K),
+                        thickness_variance: Value::Known(0.0),
+                        lattice: None,
+                    }),
+                })
+                .collect(),
+        };
+        let known = measurement(
             &runs,
-            bad.map(Value::Known),
-            Value::Known(gamma),
+            numbers.map(Value::Known),
+            Value::Known(gammas[0]),
             Value::Known,
-        )
-    });
-    for m in refused.iter().chain([&empty]) {
+        );
+        let fit = fit_counts(&known, &calibration(&setup)).expect("fit");
+        assert!(fit.converged);
+        for (r, region) in fit.regions.iter().enumerate() {
+            assert_eq!(region.beam.intervals(), 1, "region {r}");
+            assert_eq!(region.overdispersion[0], Some(1.0), "region {r}");
+            for (run, (mu, _)) in region.predicted.iter().zip(&runs[r]) {
+                let spread: f64 = run.iter().zip(mu).map(|(p, m)| (p - m).powi(2) / m).sum();
+                assert!(spread <= BOUND, "region {r}: {spread}");
+            }
+        }
+
+        let dipped = simulated(numbers, 0.6);
+        for (runs, dip, within) in [(&runs, false, BOUND.sqrt()), (&dipped, true, 1.0)] {
+            let free = measurement(
+                runs,
+                std::array::from_fn(|i| match i {
+                    2 => Value::Within {
+                        start: 0.7 * numbers[2],
+                        lower: 1.0,
+                        upper: 0.5 * span,
+                    },
+                    _ => Value::Fitted([0.5, 2.0, 0.7, 0.5][i] * numbers[i]),
+                }),
+                Value::Fitted(0.5),
+                |x| Value::Fitted(1.1 * x),
+            );
+            let fit = fit_counts(&free, &calibration(&setup)).expect("fit");
+            assert!(fit.converged);
+            for region in &fit.regions {
+                assert_eq!(region.beam.intervals() > 1, dip);
+                assert_eq!(region.overdispersion[0], Some(1.0));
+            }
+            let sample = &fit.regions[0];
+            let estimates = sample.densities.iter().chain(&sample.temperature_k).chain(
+                [
+                    &fit.normalization,
+                    &sample.background[0],
+                    &sample.gamma_transmission,
+                ]
+                .into_iter()
+                .chain(&fit.time_background),
+            );
+            let truths = lines
+                .iter()
+                .map(|(_, n)| *n)
+                .chain([TEMPERATURE_K, a, 0.0, gammas[0]])
+                .chain(numbers);
+            for (i, (x, t)) in estimates.zip(truths).enumerate() {
+                let pull = (x - t) / error_bar(&fit, i);
+                assert!(pull.abs() <= within, "{dip} {i}: {x} vs {t}, pull {pull}");
+            }
+        }
+
+        let no_tail = simulated([numbers[0], 0.0, numbers[2], numbers[3]], 0.0);
+        let fits = [
+            [numbers[0], 0.0, numbers[2], numbers[3]],
+            [numbers[0], 10.0 * numbers[1], 40.0, numbers[3]],
+        ]
+        .map(|start| {
+            let m = measurement(
+                &no_tail,
+                std::array::from_fn(|i| match i {
+                    2 => Value::Within {
+                        start: start[2],
+                        lower: 1.0,
+                        upper: 0.5 * span,
+                    },
+                    _ => Value::Fitted(start[i]),
+                }),
+                Value::Known(gammas[0]),
+                |x| Value::Fitted(1.1 * x),
+            );
+            let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
+            assert!(fit.converged);
+            for region in &fit.regions {
+                // A start with a tail the counts lack may end on a richer beam.
+                if start[1] == 0.0 {
+                    assert_eq!(region.beam.intervals(), 1);
+                }
+                assert_eq!(region.overdispersion[0], Some(1.0));
+            }
+            let sample = &fit.regions[0];
+            let values: Vec<f64> = sample
+                .densities
+                .iter()
+                .chain(&sample.temperature_k)
+                .copied()
+                .collect();
+            (
+                values,
+                (0..4).map(|i| error_bar(&fit, i)).collect::<Vec<f64>>(),
+            )
+        });
+        let [(near, sd), (far, _)] = &fits;
+        for (i, (x, y)) in near.iter().zip(far).enumerate() {
+            assert!((x - y).abs() <= BOUND.sqrt() * sd[i], "{i}: {x} vs {y}");
+        }
+
+        let mut empty = known.clone();
+        empty.regions[1].pixels = 0.0;
+        let refused = [
+            ([-1.0, 0.0, 1.0, 0.0], 1.0),
+            ([0.0, -1.0, 1.0, 0.0], 1.0),
+            ([0.0, 0.0, 0.0, 0.0], 1.0),
+            ([f64::NAN, 0.0, 1.0, 0.0], 1.0),
+            ([0.0, 0.0, 1.0, f64::NAN], 1.0),
+            (numbers, 1.5),
+        ]
+        .map(|(bad, gamma)| {
+            measurement(
+                &runs,
+                bad.map(Value::Known),
+                Value::Known(gamma),
+                Value::Known,
+            )
+        });
+        for m in refused.iter().chain([&empty]) {
+            assert!(matches!(
+                fit_counts(m, &calibration(&setup)),
+                Err(PipelineError::InvalidParameter(_))
+            ));
+        }
+        let slow = measurement(
+            &runs,
+            numbers.map(Value::Fitted),
+            Value::Known(gammas[0]),
+            Value::Known,
+        );
         assert!(matches!(
-            fit_counts(m, &calibration(&setup)),
-            Err(PipelineError::InvalidParameter(_))
+            fit_counts(&slow, &calibration(&setup)),
+            Err(PipelineError::InvalidParameter(message)) if message.contains("trade")
         ));
     }
-    let slow = measurement(
-        &runs,
-        numbers.map(Value::Fitted),
-        Value::Known(gammas[0]),
-        Value::Known,
-    );
-    assert!(matches!(
-        fit_counts(&slow, &calibration(&setup)),
-        Err(PipelineError::InvalidParameter(message)) if message.contains("trade")
-    ));
+    {
+        let setup = standard();
+        let [a, tau] = [3.0e4, 10.0];
+        let sample = [(hafnium_like(20.0), 5.0e-3)];
+        let background = time_background(&setup.edges, [0.0, a, tau, 0.0]);
+        let plus = |counts: &[f64], scale: f64| -> Vec<f64> {
+            let counts = counts.iter().zip(&background);
+            counts.map(|(n, g)| (n + scale * g).round()).collect()
+        };
+        let (open, transmitted) = expected(&setup, &beam(1.0e5), &sample);
+        let runs = (plus(&open, 1.0), plus(&transmitted, CHARGE_RATIO));
+        let mut m = measurement(&setup, runs, &sample);
+        m.normalization = Value::Fitted(1.3);
+        m.time_background = [
+            Value::Known(0.0),
+            Value::Fitted(1.0e3),
+            Value::Fitted(10.0 * tau),
+            Value::Known(0.0),
+        ];
+        let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
+        assert_eq!(fit.unconverged, None);
+        let truths = [sample[0].1, 1.0, a, tau];
+        let fitted = [
+            fit.regions[0].densities[0],
+            fit.normalization,
+            fit.time_background[1],
+            fit.time_background[2],
+        ];
+        for (i, (x, t)) in fitted.into_iter().zip(truths).enumerate() {
+            let pull = (x - t) / error_bar(&fit, i);
+            assert!(pull.abs() <= BOUND.sqrt(), "{i}: {x} vs {t}, pull {pull}");
+        }
+    }
 }
 
 #[test]
@@ -2199,43 +2236,162 @@ fn a_filter_in_the_beam_is_recovered_with_the_density_and_temperature() {
 }
 
 #[test]
-fn furnace_scatter_requires_spectra_on_a_common_region_clock() {
-    let setup = standard();
-    let bins = setup.edges.len() - 1;
-    let mut m = measurement(
-        &setup,
-        (vec![100.0; bins], vec![100.0; bins]),
-        &[(hafnium_like(20.0), 0.0)],
-    );
-    m.regions.push(m.regions[0].clone());
-    for source in [
-        ScatterSource::Measured {
-            total: [vec![100.0; bins], vec![100.0; bins]],
-            photons: None,
-        },
-        ScatterSource::FullDetector,
-    ] {
-        m.environment_scatter = Some(EnvironmentScatter {
-            fraction: Value::Known(0.1),
-            source,
+fn environment_scatter_the_fit_cannot_use_is_refused() {
+    {
+        let setup = standard();
+        let bins = setup.edges.len() - 1;
+        let mut m = measurement(
+            &setup,
+            (vec![100.0; bins], vec![100.0; bins]),
+            &[(hafnium_like(20.0), 0.0)],
+        );
+        m.regions.push(m.regions[0].clone());
+        for source in [
+            ScatterSource::Measured {
+                total: [vec![100.0; bins], vec![100.0; bins]],
+                photons: None,
+            },
+            ScatterSource::FullDetector,
+        ] {
+            m.environment_scatter = Some(EnvironmentScatter {
+                fraction: Value::Known(0.1),
+                source,
+            });
+            for offset in [Value::Known(1.0), Value::Fitted(0.0)] {
+                m.regions[1].timing_offset_us = offset;
+                let error = fit_counts(&m, &calibration(&setup)).expect_err("region clocks");
+                assert!(
+                    error
+                        .to_string()
+                        .contains("common known region timing offset"),
+                    "{error}"
+                );
+            }
+        }
+        m.regions[1].timing_offset_us = Value::Known(0.0);
+        for r in &mut m.regions {
+            r.pixels = f64::MAX;
+        }
+        let error = fit_counts(&m, &calibration(&setup)).expect_err("area overflow");
+        assert!(error.to_string().contains("area must be finite"), "{error}");
+    }
+    {
+        let setup = standard();
+        let bins = setup.edges.len() - 1;
+        for photon_rate in [0.0, 100.0] {
+            let mut m = measurement(
+                &setup,
+                (vec![200.0; bins], vec![87.0; bins]),
+                &[(hafnium_like(20.0), 0.0)],
+            );
+            m.charge_ratio = 1.0;
+            m.material_mut().isotopes[0].1 = Value::Known(0.0);
+            m.time_background[0] = Value::Known(photon_rate);
+            m.room_background = Some(RoomBackground {
+                rate: Value::Known(100.0 - photon_rate),
+                frames: [1.0; 2],
+            });
+            m.regions.push(Region {
+                sample_counts: vec![163.0; bins],
+                material: None,
+                ..m.regions[0].clone()
+            });
+            for source in [
+                ScatterSource::FullDetector,
+                ScatterSource::Measured {
+                    total: [vec![200.0; bins], vec![125.0; bins]],
+                    photons: Some([vec![photon_rate; bins], vec![photon_rate; bins]]),
+                },
+            ] {
+                m.environment_scatter = Some(EnvironmentScatter {
+                    fraction: Value::Known(0.5),
+                    source,
+                });
+                m.regions[0].background[0] = Value::Known(-1.5);
+                let err = fit_counts(&m, &calibration(&setup)).unwrap_err();
+                assert!(err.to_string().contains("local neutron"), "{err}");
+                m.regions[0].background[0] = Value::Known(-1.0);
+                fit_counts(&m, &calibration(&setup)).expect("zero local neutron source");
+            }
+        }
+    }
+    {
+        let setup = standard();
+        let bins = setup.edges.len() - 1;
+        let mut m = measurement(
+            &setup,
+            (vec![200.0; bins], vec![225.0; bins]),
+            &[(hafnium_like(20.0), 0.0)],
+        );
+        m.charge_ratio = 1.0;
+        m.material_mut().isotopes[0].1 = Value::Known(0.0);
+        m.time_background[0] = Value::Known(75.0);
+        m.room_background = Some(RoomBackground {
+            rate: Value::Known(25.0),
+            frames: [1.0, 2.0],
         });
-        for offset in [Value::Known(1.0), Value::Fitted(0.0)] {
-            m.regions[1].timing_offset_us = offset;
-            let error = fit_counts(&m, &calibration(&setup)).expect_err("region clocks");
+        for (sample_mean, valid) in [(125.0, true), (124.0, false)] {
+            m.environment_scatter = Some(EnvironmentScatter {
+                fraction: Value::Known(0.25),
+                source: ScatterSource::Measured {
+                    total: [vec![100.0; bins], vec![sample_mean; bins]],
+                    photons: Some([vec![75.0; bins], vec![75.0; bins]]),
+                },
+            });
+            let fit = fit_counts(&m, &calibration(&setup));
+            if valid {
+                fit.expect("zero measured neutron source");
+            } else {
+                let err = fit.unwrap_err();
+                assert!(err.to_string().contains("detector neutron"), "{err}");
+            }
+        }
+    }
+    {
+        let setup = standard();
+        let bins = setup.edges.len() - 1;
+        let mut m = measurement(
+            &setup,
+            (vec![100.0; bins], vec![100.0; bins]),
+            &[(hafnium_like(20.0), 0.0)],
+        );
+        m.charge_ratio = 1.0;
+        m.material_mut().isotopes[0].1 = Value::Known(0.0);
+        let mut fit = |fraction| {
+            m.environment_scatter = Some(EnvironmentScatter {
+                fraction,
+                source: ScatterSource::FullDetector,
+            });
+            fit_counts(&m, &calibration(&setup))
+        };
+        for fraction in [
+            Value::Fitted(0.2),
+            Value::Within {
+                start: 0.8,
+                lower: 0.1,
+                upper: 1.0,
+            },
+        ] {
+            let error = fit(fraction).expect_err("unidentifiable fraction");
             assert!(
                 error
                     .to_string()
-                    .contains("common known region timing offset"),
+                    .contains("cannot measure the scatter fraction"),
                 "{error}"
             );
         }
+        for fraction in [
+            Value::Known(0.2),
+            Value::Measured {
+                value: 0.2,
+                sd: 0.05,
+            },
+        ] {
+            let result = fit(fraction).expect("independent fraction");
+            assert!(result.converged);
+            assert!((result.scatter_fraction - 0.2).abs() < 1e-12);
+        }
     }
-    m.regions[1].timing_offset_us = Value::Known(0.0);
-    for r in &mut m.regions {
-        r.pixels = f64::MAX;
-    }
-    let error = fit_counts(&m, &calibration(&setup)).expect_err("area overflow");
-    assert!(error.to_string().contains("area must be finite"), "{error}");
 }
 
 #[test]
@@ -2297,383 +2453,224 @@ fn furnace_neutron_scatter_preserves_the_local_photon_background() {
 }
 
 #[test]
-fn furnace_scatter_requires_nonnegative_local_neutrons_before_backgrounds() {
-    let setup = standard();
-    let bins = setup.edges.len() - 1;
-    for photon_rate in [0.0, 100.0] {
-        let mut m = measurement(
-            &setup,
-            (vec![200.0; bins], vec![87.0; bins]),
-            &[(hafnium_like(20.0), 0.0)],
-        );
-        m.charge_ratio = 1.0;
-        m.material_mut().isotopes[0].1 = Value::Known(0.0);
-        m.time_background[0] = Value::Known(photon_rate);
-        m.room_background = Some(RoomBackground {
-            rate: Value::Known(100.0 - photon_rate),
-            frames: [1.0; 2],
-        });
-        m.regions.push(Region {
-            sample_counts: vec![163.0; bins],
-            material: None,
-            ..m.regions[0].clone()
-        });
-        for source in [
-            ScatterSource::FullDetector,
-            ScatterSource::Measured {
-                total: [vec![200.0; bins], vec![125.0; bins]],
-                photons: Some([vec![photon_rate; bins], vec![photon_rate; bins]]),
-            },
-        ] {
-            m.environment_scatter = Some(EnvironmentScatter {
-                fraction: Value::Known(0.5),
-                source,
-            });
-            m.regions[0].background[0] = Value::Known(-1.5);
-            let err = fit_counts(&m, &calibration(&setup)).unwrap_err();
-            assert!(err.to_string().contains("local neutron"), "{err}");
-            m.regions[0].background[0] = Value::Known(-1.0);
-            fit_counts(&m, &calibration(&setup)).expect("zero local neutron source");
-        }
-    }
-}
-
-#[test]
-fn furnace_scatter_requires_nonnegative_measured_neutrons_after_room_subtraction() {
-    let setup = standard();
-    let bins = setup.edges.len() - 1;
-    let mut m = measurement(
-        &setup,
-        (vec![200.0; bins], vec![225.0; bins]),
-        &[(hafnium_like(20.0), 0.0)],
-    );
-    m.charge_ratio = 1.0;
-    m.material_mut().isotopes[0].1 = Value::Known(0.0);
-    m.time_background[0] = Value::Known(75.0);
-    m.room_background = Some(RoomBackground {
-        rate: Value::Known(25.0),
-        frames: [1.0, 2.0],
-    });
-    for (sample_mean, valid) in [(125.0, true), (124.0, false)] {
-        m.environment_scatter = Some(EnvironmentScatter {
-            fraction: Value::Known(0.25),
-            source: ScatterSource::Measured {
-                total: [vec![100.0; bins], vec![sample_mean; bins]],
-                photons: Some([vec![75.0; bins], vec![75.0; bins]]),
-            },
-        });
-        let fit = fit_counts(&m, &calibration(&setup));
-        if valid {
-            fit.expect("zero measured neutron source");
-        } else {
-            let err = fit.unwrap_err();
-            assert!(err.to_string().contains("detector neutron"), "{err}");
-        }
-    }
-}
-
-#[test]
 fn the_environment_scatter_is_recovered_with_the_density_and_temperature() {
-    let setup = standard();
-    let isotope = hafnium_like(20.0);
-    let (density, fraction) = (5.0e-3, 0.09);
-    let (recorded, detector_mean) = scattered(&setup, &isotope, density, fraction);
-    let fit_with = |environment_scatter: Option<EnvironmentScatter>| {
-        let mut m = fitted_from(
-            measurement(
-                &setup,
-                (Vec::new(), Vec::new()),
-                &[(isotope.clone(), density)],
-            ),
-            330.0,
-        );
-        let foil = m.regions.remove(0);
-        m.regions = (0..2)
-            .map(|r| Region {
-                open_counts: recorded[r].1[0].clone(),
-                sample_counts: recorded[r].1[1].clone(),
-                pixels: recorded[r].0,
-                material: foil.material.clone().filter(|_| r == 0),
-                ..foil.clone()
+    {
+        let setup = standard();
+        let isotope = hafnium_like(20.0);
+        let (density, fraction) = (5.0e-3, 0.09);
+        let (recorded, detector_mean) = scattered(&setup, &isotope, density, fraction);
+        let fit_with = |environment_scatter: Option<EnvironmentScatter>| {
+            let mut m = fitted_from(
+                measurement(
+                    &setup,
+                    (Vec::new(), Vec::new()),
+                    &[(isotope.clone(), density)],
+                ),
+                330.0,
+            );
+            let foil = m.regions.remove(0);
+            m.regions = (0..2)
+                .map(|r| Region {
+                    open_counts: recorded[r].1[0].clone(),
+                    sample_counts: recorded[r].1[1].clone(),
+                    pixels: recorded[r].0,
+                    material: foil.material.clone().filter(|_| r == 0),
+                    ..foil.clone()
+                })
+                .collect();
+            m.environment_scatter = environment_scatter;
+            fit_counts(&m, &calibration(&setup)).expect("fit")
+        };
+        let scatter = |fraction| EnvironmentScatter {
+            fraction,
+            source: ScatterSource::Measured {
+                total: detector_mean.clone(),
+                photons: None,
+            },
+        };
+        let fit = fit_with(Some(scatter(Value::Fitted(0.02))));
+        assert!(fit.converged);
+        let estimates = [
+            fit.regions[0].densities[0],
+            fit.temperature(),
+            fit.scatter_fraction,
+        ];
+        let truths = [density, TEMPERATURE_K, fraction];
+        let pulls: Vec<f64> = (0..3)
+            .map(|i| (estimates[i] - truths[i]) / error_bar(&fit, i))
+            .collect();
+        assert!(pulls.iter().all(|p| p.abs() <= BOUND.sqrt()), "{pulls:?}");
+
+        let without = fit_with(None);
+        let (t, sd) = (without.temperature(), error_bar(&without, 1));
+        let recovered = without.converged && (t - TEMPERATURE_K).abs() <= 5.0 * sd;
+        assert!(!recovered, "{t} ± {sd}");
+        let none = fit_with(Some(scatter(Value::Known(0.0))));
+        assert_eq!((none.temperature(), none.deviance), (t, without.deviance));
+    }
+    {
+        let setup = standard();
+        let isotope = hafnium_like(20.0);
+        let density = 5.0e-3;
+        let fraction = 0.09;
+        let (recorded, _) = scattered(&setup, &isotope, density, fraction);
+        let mut m = measurement(&setup, (Vec::new(), Vec::new()), &[(isotope, density)]);
+        let template = m.regions.pop().unwrap();
+        m.regions = recorded
+            .into_iter()
+            .zip([Some(density), None, Some(SATURATED), None])
+            .map(|((pixels, [open_counts, sample_counts]), n)| {
+                let material = n.map(|d| {
+                    let mut material = template.material.clone().unwrap();
+                    material.isotopes[0].1 = Value::Known(d);
+                    material
+                });
+                Region {
+                    pixels,
+                    open_counts,
+                    sample_counts,
+                    material,
+                    ..template.clone()
+                }
             })
             .collect();
-        m.environment_scatter = environment_scatter;
-        fit_counts(&m, &calibration(&setup)).expect("fit")
-    };
-    let scatter = |fraction| EnvironmentScatter {
-        fraction,
-        source: ScatterSource::Measured {
-            total: detector_mean.clone(),
-            photons: None,
-        },
-    };
-    let fit = fit_with(Some(scatter(Value::Fitted(0.02))));
-    assert!(fit.converged);
-    let estimates = [
-        fit.regions[0].densities[0],
-        fit.temperature(),
-        fit.scatter_fraction,
-    ];
-    let truths = [density, TEMPERATURE_K, fraction];
-    let pulls: Vec<f64> = (0..3)
-        .map(|i| (estimates[i] - truths[i]) / error_bar(&fit, i))
-        .collect();
-    assert!(pulls.iter().all(|p| p.abs() <= BOUND.sqrt()), "{pulls:?}");
-
-    let without = fit_with(None);
-    let (t, sd) = (without.temperature(), error_bar(&without, 1));
-    let recovered = without.converged && (t - TEMPERATURE_K).abs() <= 5.0 * sd;
-    assert!(!recovered, "{t} ± {sd}");
-    let none = fit_with(Some(scatter(Value::Known(0.0))));
-    assert_eq!((none.temperature(), none.deviance), (t, without.deviance));
-}
-
-#[test]
-fn a_single_full_detector_region_cannot_measure_the_scatter_fraction() {
-    let setup = standard();
-    let bins = setup.edges.len() - 1;
-    let mut m = measurement(
-        &setup,
-        (vec![100.0; bins], vec![100.0; bins]),
-        &[(hafnium_like(20.0), 0.0)],
-    );
-    m.charge_ratio = 1.0;
-    m.material_mut().isotopes[0].1 = Value::Known(0.0);
-    let mut fit = |fraction| {
         m.environment_scatter = Some(EnvironmentScatter {
-            fraction,
+            fraction: Value::Fitted(0.02),
             source: ScatterSource::FullDetector,
         });
-        fit_counts(&m, &calibration(&setup))
-    };
-    for fraction in [
-        Value::Fitted(0.2),
-        Value::Within {
-            start: 0.8,
-            lower: 0.1,
-            upper: 1.0,
-        },
-    ] {
-        let error = fit(fraction).expect_err("unidentifiable fraction");
-        assert!(
-            error
-                .to_string()
-                .contains("cannot measure the scatter fraction"),
-            "{error}"
+        let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
+        assert!(fit.converged, "{:?}", fit.unconverged);
+        assert!((fit.scatter_fraction - fraction).abs() <= BOUND.sqrt() * error_bar(&fit, 0));
+    }
+    {
+        let setup = standard();
+        let fraction = 0.09;
+        let (recorded, detector_mean) = scattered(&setup, &hafnium_like(20.0), 5.0e-3, fraction);
+        let (pixels, [open, sample]) = recorded[1].clone();
+        let mut m = measurement(&setup, (open, sample), &[]);
+        m.regions[0].pixels = pixels;
+        m.regions[0].material = None;
+        m.normalization = Value::Fitted(0.9);
+        m.environment_scatter = Some(EnvironmentScatter {
+            fraction: Value::Fitted(0.02),
+            source: ScatterSource::Measured {
+                total: detector_mean,
+                photons: None,
+            },
+        });
+        let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
+        assert!(fit.converged);
+        // Fitted quantities: the normalization, then the fraction.
+        let pulls = [
+            (fit.normalization - 1.0) / error_bar(&fit, 0),
+            (fit.scatter_fraction - fraction) / error_bar(&fit, 1),
+        ];
+        assert!(pulls.iter().all(|p| p.abs() <= BOUND.sqrt()), "{pulls:?}");
+
+        m.environment_scatter = None;
+        assert!(matches!(
+            fit_counts(&m, &calibration(&setup)),
+            Err(PipelineError::InvalidParameter(message)) if message.contains("holds a material")
+        ));
+    }
+}
+
+#[test]
+fn a_region_recording_late_or_early_is_recovered_on_its_own_clock() {
+    {
+        let late_us = 0.3;
+        let (setup, late) = (
+            standard(),
+            Setup {
+                t0_us: T0_US + late_us,
+                ..standard()
+            },
         );
+        let sample = [(hafnium_like(20.0), 5.0e-3)];
+        let regions: Vec<Region> = [&setup, &late]
+            .map(|setup| {
+                let (open, transmitted) = expected(setup, &beam(1.0e5), &sample);
+                measurement(setup, (rounded(&open), rounded(&transmitted)), &sample)
+                    .regions
+                    .remove(0)
+            })
+            .into();
+        let fit_with = |offset: Value, spread: Option<Spread>, regions: &[Region]| {
+            let mut m = measurement(&setup, (Vec::new(), Vec::new()), &sample);
+            m.regions = regions.to_vec();
+            m.regions[regions.len() - 1].timing_offset_us = offset;
+            m.spread = spread;
+            let calibration = Calibration {
+                t0_us: Value::Fitted(T0_US + 0.05),
+                ..calibration(&setup)
+            };
+            fit_counts(&m, &calibration)
+        };
+        let fit = fit_with(Value::Fitted(0.0), None, &regions).expect("fit");
+        assert!(fit.converged);
+        let pulls = [
+            (fit.regions[1].timing_offset_us, late_us, 2),
+            (fit.t0_us, T0_US, 3),
+        ]
+        .map(|(estimate, truth, i)| (estimate - truth) / error_bar(&fit, i));
+        assert!(pulls.iter().all(|p| p.abs() <= BOUND.sqrt()), "{pulls:?}");
+        let without = fit_with(Value::Known(0.0), None, &regions).expect("fit");
+        let noise = (2.0 * (4 * (setup.edges.len() - 1)) as f64).sqrt();
+        assert!(
+            without.deviance - fit.deviance > 3.0 * noise,
+            "{} {}",
+            without.deviance,
+            fit.deviance
+        );
+        let spread = Spread {
+            share: Value::Fitted(0.05),
+            kernel: vec![(1.0, 1.0)],
+            grid: [1, 2],
+            cells: vec![vec![[0, 0]], vec![[0, 1]]],
+        };
+        for refused in [
+            fit_with(Value::Fitted(0.0), None, &regions[..1]),
+            fit_with(Value::Fitted(0.0), Some(spread), &regions),
+        ] {
+            let message = refused.expect_err("refused").to_string();
+            assert!(message.contains("timing offset"), "{message}");
+        }
     }
-    for fraction in [
-        Value::Known(0.2),
-        Value::Measured {
-            value: 0.2,
-            sd: 0.05,
-        },
-    ] {
-        let result = fit(fraction).expect("independent fraction");
-        assert!(result.converged);
-        assert!((result.scatter_fraction - 0.2).abs() < 1e-12);
-    }
-}
-
-#[test]
-fn the_full_detector_measures_scatter_from_all_its_regions() {
-    let setup = standard();
-    let isotope = hafnium_like(20.0);
-    let density = 5.0e-3;
-    let fraction = 0.09;
-    let (recorded, _) = scattered(&setup, &isotope, density, fraction);
-    let mut m = measurement(&setup, (Vec::new(), Vec::new()), &[(isotope, density)]);
-    let template = m.regions.pop().unwrap();
-    m.regions = recorded
-        .into_iter()
-        .zip([Some(density), None, Some(SATURATED), None])
-        .map(|((pixels, [open_counts, sample_counts]), n)| {
-            let material = n.map(|d| {
-                let mut material = template.material.clone().unwrap();
-                material.isotopes[0].1 = Value::Known(d);
-                material
-            });
-            Region {
-                pixels,
-                open_counts,
-                sample_counts,
-                material,
-                ..template.clone()
-            }
-        })
-        .collect();
-    m.environment_scatter = Some(EnvironmentScatter {
-        fraction: Value::Fitted(0.02),
-        source: ScatterSource::FullDetector,
-    });
-    let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
-    assert!(fit.converged, "{:?}", fit.unconverged);
-    assert!((fit.scatter_fraction - fraction).abs() <= BOUND.sqrt() * error_bar(&fit, 0));
-}
-
-#[test]
-fn open_pixels_alone_measure_the_environment_scatter() {
-    let setup = standard();
-    let fraction = 0.09;
-    let (recorded, detector_mean) = scattered(&setup, &hafnium_like(20.0), 5.0e-3, fraction);
-    let (pixels, [open, sample]) = recorded[1].clone();
-    let mut m = measurement(&setup, (open, sample), &[]);
-    m.regions[0].pixels = pixels;
-    m.regions[0].material = None;
-    m.normalization = Value::Fitted(0.9);
-    m.environment_scatter = Some(EnvironmentScatter {
-        fraction: Value::Fitted(0.02),
-        source: ScatterSource::Measured {
-            total: detector_mean,
-            photons: None,
-        },
-    });
-    let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
-    assert!(fit.converged);
-    // Fitted quantities: the normalization, then the fraction.
-    let pulls = [
-        (fit.normalization - 1.0) / error_bar(&fit, 0),
-        (fit.scatter_fraction - fraction) / error_bar(&fit, 1),
-    ];
-    assert!(pulls.iter().all(|p| p.abs() <= BOUND.sqrt()), "{pulls:?}");
-
-    m.environment_scatter = None;
-    assert!(matches!(
-        fit_counts(&m, &calibration(&setup)),
-        Err(PipelineError::InvalidParameter(message)) if message.contains("holds a material")
-    ));
-}
-
-#[test]
-fn a_region_recording_late_is_recovered_with_t0() {
-    let late_us = 0.3;
-    let (setup, late) = (
-        standard(),
-        Setup {
-            t0_us: T0_US + late_us,
-            ..standard()
-        },
-    );
-    let sample = [(hafnium_like(20.0), 5.0e-3)];
-    let regions: Vec<Region> = [&setup, &late]
-        .map(|setup| {
+    {
+        let early_us = -3.0;
+        let [c, a, tau] = [0.0, 1.0e6, 10.0];
+        let sample = [(hafnium_like(20.0), 5.0e-3)];
+        let region = |setup: &Setup, late_us: f64| {
+            let background =
+                time_background(&setup.edges, [c, a * (late_us / tau).exp(), tau, 0.0]);
+            let plus = |counts: &[f64], scale: f64| -> Vec<f64> {
+                let counts = counts.iter().zip(&background);
+                counts.map(|(n, g)| (n + scale * g).round()).collect()
+            };
             let (open, transmitted) = expected(setup, &beam(1.0e5), &sample);
-            measurement(setup, (rounded(&open), rounded(&transmitted)), &sample)
-                .regions
-                .remove(0)
-        })
-        .into();
-    let fit_with = |offset: Value, spread: Option<Spread>, regions: &[Region]| {
+            let runs = (plus(&open, 1.0), plus(&transmitted, CHARGE_RATIO));
+            measurement(setup, runs, &sample).regions.remove(0)
+        };
+        let (setup, early) = (
+            standard(),
+            Setup {
+                t0_us: T0_US + early_us,
+                ..standard()
+            },
+        );
         let mut m = measurement(&setup, (Vec::new(), Vec::new()), &sample);
-        m.regions = regions.to_vec();
-        m.regions[regions.len() - 1].timing_offset_us = offset;
-        m.spread = spread;
-        let calibration = Calibration {
-            t0_us: Value::Fitted(T0_US + 0.05),
-            ..calibration(&setup)
-        };
-        fit_counts(&m, &calibration)
-    };
-    let fit = fit_with(Value::Fitted(0.0), None, &regions).expect("fit");
-    assert!(fit.converged);
-    let pulls = [
-        (fit.regions[1].timing_offset_us, late_us, 2),
-        (fit.t0_us, T0_US, 3),
-    ]
-    .map(|(estimate, truth, i)| (estimate - truth) / error_bar(&fit, i));
-    assert!(pulls.iter().all(|p| p.abs() <= BOUND.sqrt()), "{pulls:?}");
-    let without = fit_with(Value::Known(0.0), None, &regions).expect("fit");
-    let noise = (2.0 * (4 * (setup.edges.len() - 1)) as f64).sqrt();
-    assert!(
-        without.deviance - fit.deviance > 3.0 * noise,
-        "{} {}",
-        without.deviance,
-        fit.deviance
-    );
-    let spread = Spread {
-        share: Value::Fitted(0.05),
-        kernel: vec![(1.0, 1.0)],
-        grid: [1, 2],
-        cells: vec![vec![[0, 0]], vec![[0, 1]]],
-    };
-    for refused in [
-        fit_with(Value::Fitted(0.0), None, &regions[..1]),
-        fit_with(Value::Fitted(0.0), Some(spread), &regions),
-    ] {
-        let message = refused.expect_err("refused").to_string();
-        assert!(message.contains("timing offset"), "{message}");
-    }
-}
-
-#[test]
-fn a_region_recording_early_meets_a_decaying_time_background_on_its_own_clock() {
-    let early_us = -3.0;
-    let [c, a, tau] = [0.0, 1.0e6, 10.0];
-    let sample = [(hafnium_like(20.0), 5.0e-3)];
-    let region = |setup: &Setup, late_us: f64| {
-        let background = time_background(&setup.edges, [c, a * (late_us / tau).exp(), tau, 0.0]);
-        let plus = |counts: &[f64], scale: f64| -> Vec<f64> {
-            let counts = counts.iter().zip(&background);
-            counts.map(|(n, g)| (n + scale * g).round()).collect()
-        };
-        let (open, transmitted) = expected(setup, &beam(1.0e5), &sample);
-        let runs = (plus(&open, 1.0), plus(&transmitted, CHARGE_RATIO));
-        measurement(setup, runs, &sample).regions.remove(0)
-    };
-    let (setup, early) = (
-        standard(),
-        Setup {
-            t0_us: T0_US + early_us,
-            ..standard()
-        },
-    );
-    let mut m = measurement(&setup, (Vec::new(), Vec::new()), &sample);
-    m.time_background = [c, a, tau, 0.0].map(Value::Known);
-    m.regions = vec![region(&setup, 0.0), region(&early, early_us)];
-    m.regions[1].timing_offset_us = Value::Known(early_us);
-    let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
-    assert!(fit.converged);
-    for region in &fit.regions {
-        assert_eq!(region.overdispersion[0], Some(1.0));
-    }
-    let pulls: Vec<f64> = (0..2)
-        .map(|r| (fit.regions[r].densities[0] - sample[0].1) / error_bar(&fit, r))
-        .collect();
-    assert!(pulls.iter().all(|p| p.abs() <= BOUND.sqrt()), "{pulls:?}");
-}
-
-#[test]
-fn a_decay_time_started_ten_times_too_long_is_found() {
-    let setup = standard();
-    let [a, tau] = [3.0e4, 10.0];
-    let sample = [(hafnium_like(20.0), 5.0e-3)];
-    let background = time_background(&setup.edges, [0.0, a, tau, 0.0]);
-    let plus = |counts: &[f64], scale: f64| -> Vec<f64> {
-        let counts = counts.iter().zip(&background);
-        counts.map(|(n, g)| (n + scale * g).round()).collect()
-    };
-    let (open, transmitted) = expected(&setup, &beam(1.0e5), &sample);
-    let runs = (plus(&open, 1.0), plus(&transmitted, CHARGE_RATIO));
-    let mut m = measurement(&setup, runs, &sample);
-    m.normalization = Value::Fitted(1.3);
-    m.time_background = [
-        Value::Known(0.0),
-        Value::Fitted(1.0e3),
-        Value::Fitted(10.0 * tau),
-        Value::Known(0.0),
-    ];
-    let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
-    assert_eq!(fit.unconverged, None);
-    let truths = [sample[0].1, 1.0, a, tau];
-    let fitted = [
-        fit.regions[0].densities[0],
-        fit.normalization,
-        fit.time_background[1],
-        fit.time_background[2],
-    ];
-    for (i, (x, t)) in fitted.into_iter().zip(truths).enumerate() {
-        let pull = (x - t) / error_bar(&fit, i);
-        assert!(pull.abs() <= BOUND.sqrt(), "{i}: {x} vs {t}, pull {pull}");
+        m.time_background = [c, a, tau, 0.0].map(Value::Known);
+        m.regions = vec![region(&setup, 0.0), region(&early, early_us)];
+        m.regions[1].timing_offset_us = Value::Known(early_us);
+        let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
+        assert!(fit.converged);
+        for region in &fit.regions {
+            assert_eq!(region.overdispersion[0], Some(1.0));
+        }
+        let pulls: Vec<f64> = (0..2)
+            .map(|r| (fit.regions[r].densities[0] - sample[0].1) / error_bar(&fit, r))
+            .collect();
+        assert!(pulls.iter().all(|p| p.abs() <= BOUND.sqrt()), "{pulls:?}");
     }
 }
 
@@ -2722,113 +2719,6 @@ fn a_crystal_s_temperature_is_read_through_its_lattice() {
         "{}",
         free.temperature()
     );
-}
-
-#[test]
-fn maps_the_fit_does_not_describe_are_refused() {
-    let setup = standard();
-    let edges: Vec<f64> = (0..=577).map(|k| 350.0 + 0.2 * f64::from(k)).collect();
-    let counts = Array3::zeros((577, 1, 7));
-    let mut broken = counts.clone();
-    broken[[3, 0, 1]] = f64::NAN;
-    let none = Array2::from_elem((1, 7), false);
-    let all = Array2::from_elem((1, 7), true);
-    let six = Array2::from_shape_fn((1, 7), |(_, x)| x < 6);
-    let base = MapMeasurement {
-        time_edges_us: edges,
-        charge_ratio: CHARGE_RATIO,
-        normalization: Value::Fitted(1.0),
-        time_background: NO_TIME_BACKGROUND,
-        room_background: None,
-        open_counts: counts.view(),
-        sample_counts: counts.view(),
-        first_hit: [None, None],
-        open_live: None,
-        sample_live: None,
-        excluded: none.view(),
-        sample: all.view(),
-        empty: none.view(),
-        binning: 1,
-        material: Material {
-            covariances: Vec::new(),
-            library: EndfLibrary::EndfB8_0,
-            excluded_ranges: Vec::new(),
-            isotopes: vec![(hafnium_like(20.0), Value::Fitted(THIN))],
-            temperature_k: Value::Known(TEMPERATURE_K),
-            thickness_variance: Value::Known(0.0),
-            lattice: None,
-        },
-        background: [Value::Known(0.0); 5],
-        gamma_transmission: Value::Known(1.0),
-        capture_gammas: Value::Known(0.0),
-        in_scatter: Value::Known(0.0),
-        empty_background: [Value::Known(0.0); 5],
-    };
-    let refused =
-        |map: &MapMeasurement<'_>, expected: &str| match fit_map(map, &calibration(&setup)) {
-            Err(
-                PipelineError::InvalidParameter(message) | PipelineError::ShapeMismatch(message),
-            ) => {
-                assert!(message.contains(expected), "{message}")
-            }
-            other => panic!("{other:?}"),
-        };
-    refused(&base, "patch (0, 0): the open-beam run has no counts");
-    let mut map = base.clone();
-    map.sample = six.view();
-    refused(&map, "patch (0, 0): the open-beam run has no counts");
-    map.sample_counts = broken.view();
-    refused(&map, "got NaN in bin 3 of pixel (0, 1)");
-    map.sample = none.view();
-    refused(&map, "no patch");
-    map.sample = six.view();
-    map.empty = all.view();
-    refused(&map, "both behind the sample and empty");
-    map.binning = 0;
-    refused(&map, "at least one pixel");
-    map.empty = all.slice(s![.., 1..]);
-    refused(&map, "the empty mask has shape");
-    let mut narrow = base.clone();
-    narrow.excluded = none.slice(s![.., 1..]);
-    narrow.empty = all.view();
-    refused(&narrow, "the excluded mask has shape");
-    map.sample_counts = counts.slice(s![1.., .., ..]);
-    refused(&map, "sample counts of shape");
-    let no_bins = Array3::zeros((0, 1, 7));
-    let mut map = base.clone();
-    map.time_edges_us.clear();
-    map.open_counts = no_bins.view();
-    map.sample_counts = no_bins.view();
-    assert!(matches!(
-        fit_map(&map, &calibration(&setup)),
-        Err(PipelineError::FlightTimeGrid(_))
-    ));
-    let mut measured_empty = base.clone();
-    measured_empty.empty_background[0] = Value::Measured {
-        value: 0.0,
-        sd: 0.1,
-    };
-    refused(&measured_empty, "empty pixels is not supported");
-    let mut carrying = base.clone();
-    carrying.material.covariances = vec![(0, synthetic_covariance(&hafnium_like(20.0), 0.01))];
-    refused(&carrying, "does not yet carry");
-    let short = Array3::from_elem((2, 1, 7), 1.0);
-    let mut short_live = base.clone();
-    short_live.sample_live = Some(short.view());
-    assert!(matches!(
-        fit_map(&short_live, &calibration(&setup)),
-        Err(PipelineError::ShapeMismatch(message)) if message.starts_with("sample live fractions of shape")
-    ));
-    let dead = Array3::zeros((577, 1, 7));
-    let mut dead_live = base.clone();
-    dead_live.open_live = Some(dead.view());
-    refused(&dead_live, "count 0 and live fraction 0");
-    let mut measured = base.clone();
-    measured.background[0] = Value::Measured {
-        value: 0.0,
-        sd: 0.1,
-    };
-    refused(&measured, "once per patch");
 }
 
 fn chain(setup: &Setup) -> Vec<FlightTimeGrid> {
@@ -2902,42 +2792,116 @@ fn first_accepted(grids: &[FlightTimeGrid], counts: impl Fn(&FlightTimeGrid) -> 
 
 #[test]
 fn the_fit_is_on_the_finer_grid_of_the_first_pair_both_runs_leave_unchanged() {
-    let setup = standard();
-    let isotope = hafnium_like(20.0);
-    let counts = expected(&setup, &beam(1.0e8), &[(isotope.clone(), THIN)]);
-    let observed: Vec<f64> = rounded(&counts.0)
-        .into_iter()
-        .chain(rounded(&counts.1))
-        .collect();
-    let (open, sample) = observed.split_at(counts.0.len());
-    let fit = fit_counts(
-        &measurement(
-            &setup,
-            (open.to_vec(), sample.to_vec()),
-            &[(isotope.clone(), THIN)],
-        ),
-        &calibration(&setup),
-    )
-    .expect("fit");
-    let fitted = [(isotope, fit.regions[0].densities[0])];
-    let beam = |u: f64| fit.regions[0].beam.per_us(setup.t0_us + u);
-    let grids = chain(&setup);
-    let accepted = first_accepted(&grids, |grid| predicted(grid, &beam, &fitted));
-    assert_eq!(fit.halvings, accepted);
-    assert_eq!(fit.points, grids[accepted].flight_times_us().len());
-    assert_eq!(fit.step_us, grids[accepted].step_us());
-    let rebuilt = predicted(&grids[accepted], &beam, &fitted);
-    for (run, rebuilt) in fit.regions[0]
-        .predicted
-        .iter()
-        .zip(rebuilt.chunks(counts.0.len()))
     {
-        assert_eq!(run.len(), rebuilt.len());
-        assert!(
-            run.iter()
-                .zip(rebuilt)
-                .all(|(f, r)| (f - r).abs() <= 1e-12 * r)
+        let setup = standard();
+        let isotope = hafnium_like(20.0);
+        let counts = expected(&setup, &beam(1.0e8), &[(isotope.clone(), THIN)]);
+        let observed: Vec<f64> = rounded(&counts.0)
+            .into_iter()
+            .chain(rounded(&counts.1))
+            .collect();
+        let (open, sample) = observed.split_at(counts.0.len());
+        let fit = fit_counts(
+            &measurement(
+                &setup,
+                (open.to_vec(), sample.to_vec()),
+                &[(isotope.clone(), THIN)],
+            ),
+            &calibration(&setup),
+        )
+        .expect("fit");
+        let fitted = [(isotope, fit.regions[0].densities[0])];
+        let beam = |u: f64| fit.regions[0].beam.per_us(setup.t0_us + u);
+        let grids = chain(&setup);
+        let accepted = first_accepted(&grids, |grid| predicted(grid, &beam, &fitted));
+        assert_eq!(fit.halvings, accepted);
+        assert_eq!(fit.points, grids[accepted].flight_times_us().len());
+        assert_eq!(fit.step_us, grids[accepted].step_us());
+        let rebuilt = predicted(&grids[accepted], &beam, &fitted);
+        for (run, rebuilt) in fit.regions[0]
+            .predicted
+            .iter()
+            .zip(rebuilt.chunks(counts.0.len()))
+        {
+            assert_eq!(run.len(), rebuilt.len());
+            assert!(
+                run.iter()
+                    .zip(rebuilt)
+                    .all(|(f, r)| (f - r).abs() <= 1e-12 * r)
+            );
+        }
+    }
+    {
+        let setup = kev_window();
+        let first = FlightTimeGrid::new(
+            &setup.edges,
+            T0_US,
+            FLIGHT_PATH_M,
+            &setup.pulse.detector_pulse(),
+        )
+        .expect("grid");
+        let j = first
+            .flight_times_us()
+            .iter()
+            .position(|&u| u > 57.2)
+            .expect("a point");
+        let level = 1.0e4;
+        let beam = move |u: f64| {
+            let x = (u / 57.2).ln();
+            level * (0.5 * x - 2.0 * x * x).exp()
+        };
+        let u_r = first.flight_times_us()[j] + 0.198 * first.step_us();
+        let isotope = hafnium_like((CLOCK / u_r).powi(2));
+        let sample = [(isotope.clone(), 0.17767)];
+        let simulated = expected(&setup, &beam, &sample);
+        let fit = fit_counts(
+            &measurement(
+                &setup,
+                (rounded(&simulated.0), rounded(&simulated.1)),
+                &sample,
+            ),
+            &calibration(&setup),
+        )
+        .expect("fit");
+        let simulated: Vec<f64> = simulated.0.into_iter().chain(simulated.1).collect();
+        let grids = chain(&setup);
+        let halving_alone = first_accepted(&grids, |grid| predicted(grid, &beam, &sample));
+        let missed = distance(
+            &predicted(&grids[halving_alone], &beam, &sample),
+            &simulated,
         );
+        assert!(missed > BOUND, "the halving check alone misses {missed}");
+        let resolved = distance(&predicted(&grids[fit.halvings], &beam, &sample), &simulated);
+        assert!(resolved <= BOUND, "{resolved}");
+    }
+    {
+        let setup = kev_window();
+        let beam = kev_beam(1.0e4);
+        let resonance_ev = kev_resonance_ev(&setup, 0.24);
+        let isotope = hafnium_like(resonance_ev);
+        let sample = [(isotope.clone(), 0.17767)];
+        assert_eq!(rule_halvings(&setup, &isotope, resonance_ev, 5000.0), 0);
+        let simulated = expected(&setup, &beam, &sample);
+        let fit = fit_counts(
+            &fitted_from(
+                measurement(
+                    &setup,
+                    (rounded(&simulated.0), rounded(&simulated.1)),
+                    &sample,
+                ),
+                5000.0,
+            ),
+            &calibration(&setup),
+        )
+        .expect("fit");
+        let pull = (fit.temperature() - TEMPERATURE_K) / error_bar(&fit, 1);
+        assert!(pull.abs() <= BOUND.sqrt(), "{pull}");
+        let simulated: Vec<f64> = simulated.0.into_iter().chain(simulated.1).collect();
+        let resolved = distance(
+            &predicted(&chain(&setup)[fit.halvings], &beam, &sample),
+            &simulated,
+        );
+        assert!(resolved <= BOUND, "{resolved}");
     }
 }
 
@@ -2947,51 +2911,6 @@ fn distance(fitted: &[f64], simulated: &[f64]) -> f64 {
         .zip(simulated)
         .map(|(f, s)| (f - s).powi(2) / s)
         .sum()
-}
-
-#[test]
-fn a_resonance_between_the_first_grid_s_points_is_resolved() {
-    let setup = kev_window();
-    let first = FlightTimeGrid::new(
-        &setup.edges,
-        T0_US,
-        FLIGHT_PATH_M,
-        &setup.pulse.detector_pulse(),
-    )
-    .expect("grid");
-    let j = first
-        .flight_times_us()
-        .iter()
-        .position(|&u| u > 57.2)
-        .expect("a point");
-    let level = 1.0e4;
-    let beam = move |u: f64| {
-        let x = (u / 57.2).ln();
-        level * (0.5 * x - 2.0 * x * x).exp()
-    };
-    let u_r = first.flight_times_us()[j] + 0.198 * first.step_us();
-    let isotope = hafnium_like((CLOCK / u_r).powi(2));
-    let sample = [(isotope.clone(), 0.17767)];
-    let simulated = expected(&setup, &beam, &sample);
-    let fit = fit_counts(
-        &measurement(
-            &setup,
-            (rounded(&simulated.0), rounded(&simulated.1)),
-            &sample,
-        ),
-        &calibration(&setup),
-    )
-    .expect("fit");
-    let simulated: Vec<f64> = simulated.0.into_iter().chain(simulated.1).collect();
-    let grids = chain(&setup);
-    let halving_alone = first_accepted(&grids, |grid| predicted(grid, &beam, &sample));
-    let missed = distance(
-        &predicted(&grids[halving_alone], &beam, &sample),
-        &simulated,
-    );
-    assert!(missed > BOUND, "the halving check alone misses {missed}");
-    let resolved = distance(&predicted(&grids[fit.halvings], &beam, &sample), &simulated);
-    assert!(resolved <= BOUND, "{resolved}");
 }
 
 fn draw(expected: &[f64], seed: u64, counts_per_neutron: f64) -> Vec<f64> {
@@ -3604,366 +3523,391 @@ fn synthetic_covariance(data: &ResonanceData, energy_sd: f64) -> ResonanceCovari
 
 #[test]
 fn measurements_the_fit_does_not_describe_are_refused() {
-    let setup = standard();
-    let isotope = hafnium_like(20.0);
-    let counts = expected(&setup, &beam(1.0e4), &[(isotope.clone(), THIN)]);
-    let good = measurement(
-        &setup,
-        (rounded(&counts.0), rounded(&counts.1)),
-        &[(isotope.clone(), THIN)],
-    );
-    let refused = |change: &dyn Fn(&mut Measurement)| {
-        let mut m = good.clone();
-        change(&mut m);
-        fit_counts(&m, &calibration(&setup)).expect_err("refused")
-    };
-    let invalid = |change: &dyn Fn(&mut Measurement)| {
+    {
+        let setup = standard();
+        let isotope = hafnium_like(20.0);
+        let counts = expected(&setup, &beam(1.0e4), &[(isotope.clone(), THIN)]);
+        let good = measurement(
+            &setup,
+            (rounded(&counts.0), rounded(&counts.1)),
+            &[(isotope.clone(), THIN)],
+        );
+        let refused = |change: &dyn Fn(&mut Measurement)| {
+            let mut m = good.clone();
+            change(&mut m);
+            fit_counts(&m, &calibration(&setup)).expect_err("refused")
+        };
+        let invalid = |change: &dyn Fn(&mut Measurement)| {
+            assert!(matches!(
+                refused(change),
+                PipelineError::InvalidParameter(_)
+            ));
+        };
         assert!(matches!(
-            refused(change),
-            PipelineError::InvalidParameter(_)
+            refused(&|m| {
+                m.regions[0].sample_counts.pop();
+            }),
+            PipelineError::ShapeMismatch(_)
         ));
-    };
-    assert!(matches!(
-        refused(&|m| {
-            m.regions[0].sample_counts.pop();
-        }),
-        PipelineError::ShapeMismatch(_)
-    ));
-    assert!(matches!(
-        refused(&|m| m.regions[0].sample_live = Some(vec![1.0; 3])),
-        PipelineError::ShapeMismatch(_)
-    ));
-    invalid(&|m| m.regions[0].sample_live = Some(vec![0.0; m.regions[0].sample_counts.len()]));
-    invalid(&|m| m.regions[0].open_live = Some(vec![f64::NAN; m.regions[0].open_counts.len()]));
-    invalid(&|m| m.regions[0].sample_counts[5] += 0.5);
-    invalid(&|m| m.regions[0].sample_counts[5] = -1.0);
-    invalid(&|m| m.regions[0].sample_counts.iter_mut().for_each(|c| *c = 0.0));
-    invalid(&|m| m.charge_ratio = 0.0);
-    invalid(&|m| m.charge_ratio = f64::NAN);
-    invalid(&|m| m.normalization = Value::Fitted(0.0));
-    invalid(&|m| m.normalization = Value::Known(0.0));
-    invalid(&|m| m.normalization = Value::Known(f64::INFINITY));
-    invalid(&|m| m.regions[0].background[1] = Value::Fitted(f64::NAN));
-    let half_a_bin = 0.5 * (setup.edges[1] - setup.edges[0]);
-    invalid(&|m| {
-        m.time_background[1] = Value::Fitted(1.0e3);
-        m.time_background[2] = Value::Fitted(half_a_bin);
-    });
-    for sd in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-        invalid(&|m| m.material_mut().temperature_k = Value::Measured { value: 300.0, sd });
-    }
-    let filter = |isotopes: Vec<(ResonanceData, f64)>| Filter {
-        isotopes,
-        areal_density: Value::Fitted(1.0e-4),
-        temperature_k: TEMPERATURE_K,
-    };
-    let mut short = synthetic_isotope(48, 113, 24.0, 0.01, 0.06);
-    short.ranges[0].energy_high = 15.0;
-    invalid(&|m| m.filter = Some(filter(vec![(short.clone(), 1.0)])));
-    invalid(&|m| {
-        m.material_mut().covariances = vec![(0, synthetic_covariance(&isotope, 0.01))];
-        m.filter = Some(filter(vec![(isotope.clone(), 1.0)]));
-    });
-    let covariance = synthetic_covariance(&isotope, 0.01);
-    let listing = |resonances: Vec<[usize; 3]>, covariance: &[f64]| {
-        let covariance = covariance.into();
-        vec![(
-            0,
-            ResonanceCovariance {
-                resonances,
-                covariance,
-            },
-        )]
-    };
-    let one = |covariance: &[f64]| listing(vec![[0, 0, 0]], covariance);
-    let mut asymmetric = covariance.covariance.to_vec();
-    asymmetric[1] *= 0.5;
-    for listed in [
-        vec![(1, covariance.clone())],
-        vec![(0, covariance.clone()), (0, covariance.clone())],
-        listing(vec![[0, 0, 1]], &covariance.covariance),
-        one(&covariance.covariance[..8]),
-        listing(Vec::new(), &[]),
-        listing(vec![[0, 0, 0]; 2], &[0.0; 36]),
-        one(&asymmetric),
-        one(&[0.0, 1e-8, 0.0, 1e-8, 1e-6, 0.0, 0.0, 0.0, 1e-8]),
-        one(&[1e-2, 0.0, 0.0, 0.0, 1e-18, -3e-18, 0.0, -3e-18, 1e-18]),
-        one(&[1e308, 1e308, 0.0, 0.0, 1e308, 0.0, 0.0, 0.0, 1e308]),
-        one(&[1e308, 1.5e308, 0.0, 1.5e308, 1e308, 0.0, 0.0, 0.0, 1e308]),
-    ] {
-        invalid(&|m| m.material_mut().covariances = listed.clone());
-    }
-    invalid(&|m| {
-        m.material_mut().covariances = vec![(0, covariance.clone())];
-        m.regions.push(m.regions[0].clone());
-    });
-    invalid(&|m| {
-        m.regions.push(m.regions[0].clone());
-        m.material_mut().covariances = vec![(0, covariance.clone())];
-    });
-    for (capture_gammas, in_scatter) in [
-        (Value::Fitted(0.01), Value::Known(0.0)),
-        (Value::Known(0.01), Value::Known(0.0)),
-        (Value::Known(0.0), Value::Fitted(0.01)),
-        (Value::Known(0.0), Value::Known(0.01)),
-    ] {
-        let message = match refused(&|m| {
+        assert!(matches!(
+            refused(&|m| m.regions[0].sample_live = Some(vec![1.0; 3])),
+            PipelineError::ShapeMismatch(_)
+        ));
+        invalid(&|m| m.regions[0].sample_live = Some(vec![0.0; m.regions[0].sample_counts.len()]));
+        invalid(&|m| m.regions[0].open_live = Some(vec![f64::NAN; m.regions[0].open_counts.len()]));
+        invalid(&|m| m.regions[0].sample_counts[5] += 0.5);
+        invalid(&|m| m.regions[0].sample_counts[5] = -1.0);
+        invalid(&|m| m.regions[0].sample_counts.iter_mut().for_each(|c| *c = 0.0));
+        invalid(&|m| m.charge_ratio = 0.0);
+        invalid(&|m| m.charge_ratio = f64::NAN);
+        invalid(&|m| m.normalization = Value::Fitted(0.0));
+        invalid(&|m| m.normalization = Value::Known(0.0));
+        invalid(&|m| m.normalization = Value::Known(f64::INFINITY));
+        invalid(&|m| m.regions[0].background[1] = Value::Fitted(f64::NAN));
+        let half_a_bin = 0.5 * (setup.edges[1] - setup.edges[0]);
+        invalid(&|m| {
+            m.time_background[1] = Value::Fitted(1.0e3);
+            m.time_background[2] = Value::Fitted(half_a_bin);
+        });
+        for sd in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            invalid(&|m| m.material_mut().temperature_k = Value::Measured { value: 300.0, sd });
+        }
+        let filter = |isotopes: Vec<(ResonanceData, f64)>| Filter {
+            isotopes,
+            areal_density: Value::Fitted(1.0e-4),
+            temperature_k: TEMPERATURE_K,
+        };
+        let mut short = synthetic_isotope(48, 113, 24.0, 0.01, 0.06);
+        short.ranges[0].energy_high = 15.0;
+        invalid(&|m| m.filter = Some(filter(vec![(short.clone(), 1.0)])));
+        invalid(&|m| {
+            m.material_mut().covariances = vec![(0, synthetic_covariance(&isotope, 0.01))];
+            m.filter = Some(filter(vec![(isotope.clone(), 1.0)]));
+        });
+        let covariance = synthetic_covariance(&isotope, 0.01);
+        let listing = |resonances: Vec<[usize; 3]>, covariance: &[f64]| {
+            let covariance = covariance.into();
+            vec![(
+                0,
+                ResonanceCovariance {
+                    resonances,
+                    covariance,
+                },
+            )]
+        };
+        let one = |covariance: &[f64]| listing(vec![[0, 0, 0]], covariance);
+        let mut asymmetric = covariance.covariance.to_vec();
+        asymmetric[1] *= 0.5;
+        for listed in [
+            vec![(1, covariance.clone())],
+            vec![(0, covariance.clone()), (0, covariance.clone())],
+            listing(vec![[0, 0, 1]], &covariance.covariance),
+            one(&covariance.covariance[..8]),
+            listing(Vec::new(), &[]),
+            listing(vec![[0, 0, 0]; 2], &[0.0; 36]),
+            one(&asymmetric),
+            one(&[0.0, 1e-8, 0.0, 1e-8, 1e-6, 0.0, 0.0, 0.0, 1e-8]),
+            one(&[1e-2, 0.0, 0.0, 0.0, 1e-18, -3e-18, 0.0, -3e-18, 1e-18]),
+            one(&[1e308, 1e308, 0.0, 0.0, 1e308, 0.0, 0.0, 0.0, 1e308]),
+            one(&[1e308, 1.5e308, 0.0, 1.5e308, 1e308, 0.0, 0.0, 0.0, 1e308]),
+        ] {
+            invalid(&|m| m.material_mut().covariances = listed.clone());
+        }
+        invalid(&|m| {
+            m.material_mut().covariances = vec![(0, covariance.clone())];
             m.regions.push(m.regions[0].clone());
-            m.regions[1].material = None;
-            m.regions[1].capture_gammas = capture_gammas;
-            m.regions[1].in_scatter = in_scatter;
+        });
+        invalid(&|m| {
+            m.regions.push(m.regions[0].clone());
+            m.material_mut().covariances = vec![(0, covariance.clone())];
+        });
+        for (capture_gammas, in_scatter) in [
+            (Value::Fitted(0.01), Value::Known(0.0)),
+            (Value::Known(0.01), Value::Known(0.0)),
+            (Value::Known(0.0), Value::Fitted(0.01)),
+            (Value::Known(0.0), Value::Known(0.01)),
+        ] {
+            let message = match refused(&|m| {
+                m.regions.push(m.regions[0].clone());
+                m.regions[1].material = None;
+                m.regions[1].capture_gammas = capture_gammas;
+                m.regions[1].in_scatter = in_scatter;
+            }) {
+                PipelineError::InvalidParameter(message) => message,
+                other => panic!("{other}"),
+            };
+            assert!(message.contains("in-scatter must be known 0"), "{message}");
+        }
+        let lowest_ev = *chain(&setup)[0].energies_ev().last().expect("a grid");
+        let below = synthetic_isotope(74, 182, 0.995 * lowest_ev, 0.01, 0.06);
+        let message = match refused(&|m| {
+            m.regions[0].in_scatter = Value::Fitted(0.1);
+            m.material_mut()
+                .isotopes
+                .push((below.clone(), Value::Known(1e-4)));
         }) {
             PipelineError::InvalidParameter(message) => message,
             other => panic!("{other}"),
         };
-        assert!(message.contains("in-scatter must be known 0"), "{message}");
-    }
-    let lowest_ev = *chain(&setup)[0].energies_ev().last().expect("a grid");
-    let below = synthetic_isotope(74, 182, 0.995 * lowest_ev, 0.01, 0.06);
-    let message = match refused(&|m| {
-        m.regions[0].in_scatter = Value::Fitted(0.1);
-        m.material_mut()
-            .isotopes
-            .push((below.clone(), Value::Known(1e-4)));
-    }) {
-        PipelineError::InvalidParameter(message) => message,
-        other => panic!("{other}"),
-    };
-    assert!(message.contains("in-scatter of region 0"), "{message}");
-    for grid in [[usize::MAX / 2 + 1, 2], [0, 4], [1025, 1024]] {
+        assert!(message.contains("in-scatter of region 0"), "{message}");
+        for grid in [[usize::MAX / 2 + 1, 2], [0, 4], [1025, 1024]] {
+            invalid(&|m| {
+                m.spread = Some(Spread {
+                    share: Value::Known(0.1),
+                    kernel: vec![(1.0, 1.0)],
+                    grid,
+                    cells: vec![vec![[0, 0]]],
+                });
+            });
+        }
+        let bins = setup.edges.len() - 1;
+        let scatter = |fraction: f64, mean: Vec<f64>| EnvironmentScatter {
+            fraction: Value::Known(fraction),
+            source: ScatterSource::Measured {
+                total: [vec![1.0; bins], mean],
+                photons: None,
+            },
+        };
+        for (fraction, mean) in [
+            (1.5, vec![1.0; bins]),
+            (0.1, vec![1.0; bins - 1]),
+            (0.1, vec![-1.0; bins]),
+            (0.1, vec![f64::NAN; bins]),
+        ] {
+            invalid(&|m| m.environment_scatter = Some(scatter(fraction, mean.clone())));
+        }
+        for photons in [
+            vec![0.0; bins - 1],
+            vec![-1.0; bins],
+            vec![f64::NAN; bins],
+            vec![2.0; bins],
+        ] {
+            invalid(&|m| {
+                m.environment_scatter = Some(EnvironmentScatter {
+                    fraction: Value::Known(0.1),
+                    source: ScatterSource::Measured {
+                        total: [vec![1.0; bins], vec![1.0; bins]],
+                        photons: Some([vec![0.0; bins], photons.clone()]),
+                    },
+                })
+            });
+        }
         invalid(&|m| {
+            m.environment_scatter = Some(scatter(0.1, vec![1.0; bins]));
             m.spread = Some(Spread {
                 share: Value::Known(0.1),
                 kernel: vec![(1.0, 1.0)],
-                grid,
+                grid: [1, 1],
                 cells: vec![vec![[0, 0]]],
             });
         });
-    }
-    let bins = setup.edges.len() - 1;
-    let scatter = |fraction: f64, mean: Vec<f64>| EnvironmentScatter {
-        fraction: Value::Known(fraction),
-        source: ScatterSource::Measured {
-            total: [vec![1.0; bins], mean],
-            photons: None,
-        },
-    };
-    for (fraction, mean) in [
-        (1.5, vec![1.0; bins]),
-        (0.1, vec![1.0; bins - 1]),
-        (0.1, vec![-1.0; bins]),
-        (0.1, vec![f64::NAN; bins]),
-    ] {
-        invalid(&|m| m.environment_scatter = Some(scatter(fraction, mean.clone())));
-    }
-    for photons in [
-        vec![0.0; bins - 1],
-        vec![-1.0; bins],
-        vec![f64::NAN; bins],
-        vec![2.0; bins],
-    ] {
-        invalid(&|m| {
-            m.environment_scatter = Some(EnvironmentScatter {
-                fraction: Value::Known(0.1),
-                source: ScatterSource::Measured {
-                    total: [vec![1.0; bins], vec![1.0; bins]],
-                    photons: Some([vec![0.0; bins], photons.clone()]),
-                },
-            })
-        });
-    }
-    invalid(&|m| {
-        m.environment_scatter = Some(scatter(0.1, vec![1.0; bins]));
-        m.spread = Some(Spread {
-            share: Value::Known(0.1),
-            kernel: vec![(1.0, 1.0)],
-            grid: [1, 1],
-            cells: vec![vec![[0, 0]]],
-        });
-    });
-    let mut trace = good.clone();
-    (trace.regions[0].open_counts, trace.regions[0].sample_counts) = draws(&counts, 0, [1.0; 2]);
-    let tungsten = synthetic_isotope(74, 182, 24.0, 0.01, 0.06);
-    let measured = Value::Measured {
-        value: 0.0,
-        sd: 0.2 * THIN,
-    };
-    trace.material_mut().isotopes.push((tungsten, measured));
-    trace.material_mut().covariances = vec![(0, covariance.clone())];
-    let fit = fit_counts(&trace, &calibration(&setup)).expect("fit");
-    assert!(fit.on_bound[1], "{:?}", fit.on_bound);
-    assert!(fit.measured_pulls.expect("pulls")[0].is_finite());
-    let mut overlapping = covariance.covariance.to_vec();
-    overlapping[5] *= 1.6;
-    overlapping[7] *= 1.6;
-    invalid(&|m| m.material_mut().covariances = one(&overlapping));
-    let pulse = |change: &dyn Fn(&mut Pulse)| {
-        let mut pulse = calibration(&setup).pulse;
-        change(&mut pulse);
-        pulse
-    };
-    for (t0_us, flight_path_m, pulse) in [
-        (
-            Value::Known(f64::NAN),
-            Value::Known(FLIGHT_PATH_M),
-            pulse(&|_| {}),
-        ),
-        (Value::Known(T0_US), Value::Known(0.0), pulse(&|_| {})),
-        (
-            Value::Known(T0_US),
-            Value::Fitted(-FLIGHT_PATH_M),
-            pulse(&|_| {}),
-        ),
-        (
-            Value::Measured {
-                value: T0_US,
-                sd: 0.0,
-            },
-            Value::Known(FLIGHT_PATH_M),
-            pulse(&|_| {}),
-        ),
-        (
-            Value::Known(T0_US),
-            Value::Known(FLIGHT_PATH_M),
-            pulse(&|p| p.alpha[0] = Value::Known(-0.05)),
-        ),
-        (
-            Value::Known(T0_US),
-            Value::Known(FLIGHT_PATH_M),
-            pulse(&|p| p.r = Value::Fitted(1.5)),
-        ),
-        (
-            Value::Known(T0_US),
-            Value::Known(FLIGHT_PATH_M),
-            pulse(&|p| p.fwhm_squared_us2 = Value::Known(f64::NAN)),
-        ),
-        (
-            Value::Known(T0_US),
-            Value::Known(FLIGHT_PATH_M),
-            pulse(&|p| {
-                p.beta = [Value::Known(0.0); 2];
-                p.r = Value::Known(0.0);
-            }),
-        ),
-        (
-            Value::Known(T0_US),
-            Value::Known(FLIGHT_PATH_M),
-            pulse(&|p| p.energy_span_ev = (0.0, 200.0)),
-        ),
-    ] {
-        let calibration = Calibration {
-            t0_us,
-            flight_path_m,
-            pulse,
+        let mut trace = good.clone();
+        (trace.regions[0].open_counts, trace.regions[0].sample_counts) =
+            draws(&counts, 0, [1.0; 2]);
+        let tungsten = synthetic_isotope(74, 182, 24.0, 0.01, 0.06);
+        let measured = Value::Measured {
+            value: 0.0,
+            sd: 0.2 * THIN,
         };
-        assert!(matches!(
-            fit_counts(&good, &calibration),
-            Err(PipelineError::InvalidParameter(_))
-        ));
-        assert!(matches!(
-            fit_open_beam(
-                &good.time_edges_us,
-                &good.regions[0].open_counts,
-                &calibration,
-                None,
-                None
+        trace.material_mut().isotopes.push((tungsten, measured));
+        trace.material_mut().covariances = vec![(0, covariance.clone())];
+        let fit = fit_counts(&trace, &calibration(&setup)).expect("fit");
+        assert!(fit.on_bound[1], "{:?}", fit.on_bound);
+        assert!(fit.measured_pulls.expect("pulls")[0].is_finite());
+        let mut overlapping = covariance.covariance.to_vec();
+        overlapping[5] *= 1.6;
+        overlapping[7] *= 1.6;
+        invalid(&|m| m.material_mut().covariances = one(&overlapping));
+        let pulse = |change: &dyn Fn(&mut Pulse)| {
+            let mut pulse = calibration(&setup).pulse;
+            change(&mut pulse);
+            pulse
+        };
+        for (t0_us, flight_path_m, pulse) in [
+            (
+                Value::Known(f64::NAN),
+                Value::Known(FLIGHT_PATH_M),
+                pulse(&|_| {}),
             ),
-            Err(PipelineError::InvalidParameter(_))
-        ));
-    }
-    let black = [(isotope.clone(), 4.0e3 / 7805.1)];
-    let counts = expected(&setup, &beam(1.0e4), &black);
-    let mut empty = measurement(&setup, (rounded(&counts.0), rounded(&counts.1)), &black);
-    empty.regions[0].background[0] = Value::Fitted(-1e-5);
-    match fit_counts(&empty, &calibration(&setup)) {
-        Err(PipelineError::UnmodelledCounts {
-            run: "sample",
-            counts: 0.0,
-            predicted,
-            ..
-        }) => assert!(predicted < 0.0, "{predicted}"),
-        other => panic!("{other:?}"),
-    }
-    let mut huge = good.clone();
-    huge.normalization = Value::Known(1e308);
-    match fit_counts(&huge, &calibration(&setup)) {
-        Err(PipelineError::UnmodelledCounts {
-            run: "sample",
-            predicted,
-            ..
-        }) => assert!(!predicted.is_finite(), "{predicted}"),
-        other => panic!("{other:?}"),
-    }
-    invalid(&|m| m.material_mut().isotopes.clear());
-    invalid(&|m| m.regions.clear());
-    invalid(&|m| m.regions[0].material = None);
-    invalid(&|m| {
-        m.material_mut()
-            .isotopes
-            .push((isotope.clone(), Value::Fitted(THIN)))
-    });
-    invalid(&|m| m.material_mut().isotopes[0].1 = Value::Known(-1.0));
-    invalid(&|m| m.material_mut().isotopes[0].1 = Value::Fitted(f64::NAN));
-    for (lower, upper) in [(2.0 * THIN, 3.0 * THIN), (THIN, THIN), (-THIN, 2.0 * THIN)] {
+            (Value::Known(T0_US), Value::Known(0.0), pulse(&|_| {})),
+            (
+                Value::Known(T0_US),
+                Value::Fitted(-FLIGHT_PATH_M),
+                pulse(&|_| {}),
+            ),
+            (
+                Value::Measured {
+                    value: T0_US,
+                    sd: 0.0,
+                },
+                Value::Known(FLIGHT_PATH_M),
+                pulse(&|_| {}),
+            ),
+            (
+                Value::Known(T0_US),
+                Value::Known(FLIGHT_PATH_M),
+                pulse(&|p| p.alpha[0] = Value::Known(-0.05)),
+            ),
+            (
+                Value::Known(T0_US),
+                Value::Known(FLIGHT_PATH_M),
+                pulse(&|p| p.r = Value::Fitted(1.5)),
+            ),
+            (
+                Value::Known(T0_US),
+                Value::Known(FLIGHT_PATH_M),
+                pulse(&|p| p.fwhm_squared_us2 = Value::Known(f64::NAN)),
+            ),
+            (
+                Value::Known(T0_US),
+                Value::Known(FLIGHT_PATH_M),
+                pulse(&|p| {
+                    p.beta = [Value::Known(0.0); 2];
+                    p.r = Value::Known(0.0);
+                }),
+            ),
+            (
+                Value::Known(T0_US),
+                Value::Known(FLIGHT_PATH_M),
+                pulse(&|p| p.energy_span_ev = (0.0, 200.0)),
+            ),
+        ] {
+            let calibration = Calibration {
+                t0_us,
+                flight_path_m,
+                pulse,
+            };
+            assert!(matches!(
+                fit_counts(&good, &calibration),
+                Err(PipelineError::InvalidParameter(_))
+            ));
+            assert!(matches!(
+                fit_open_beam(
+                    &good.time_edges_us,
+                    &good.regions[0].open_counts,
+                    &calibration,
+                    None,
+                    None
+                ),
+                Err(PipelineError::InvalidParameter(_))
+            ));
+        }
+        let black = [(isotope.clone(), 4.0e3 / 7805.1)];
+        let counts = expected(&setup, &beam(1.0e4), &black);
+        let mut empty = measurement(&setup, (rounded(&counts.0), rounded(&counts.1)), &black);
+        empty.regions[0].background[0] = Value::Fitted(-1e-5);
+        match fit_counts(&empty, &calibration(&setup)) {
+            Err(PipelineError::UnmodelledCounts {
+                run: "sample",
+                counts: 0.0,
+                predicted,
+                ..
+            }) => assert!(predicted < 0.0, "{predicted}"),
+            other => panic!("{other:?}"),
+        }
+        let mut huge = good.clone();
+        huge.normalization = Value::Known(1e308);
+        match fit_counts(&huge, &calibration(&setup)) {
+            Err(PipelineError::UnmodelledCounts {
+                run: "sample",
+                predicted,
+                ..
+            }) => assert!(!predicted.is_finite(), "{predicted}"),
+            other => panic!("{other:?}"),
+        }
+        invalid(&|m| m.material_mut().isotopes.clear());
+        invalid(&|m| m.regions.clear());
+        invalid(&|m| m.regions[0].material = None);
         invalid(&|m| {
-            m.material_mut().isotopes[0].1 = Value::Within {
-                start: THIN,
-                lower,
-                upper,
-            }
+            m.material_mut()
+                .isotopes
+                .push((isotope.clone(), Value::Fitted(THIN)))
         });
-    }
-    for temperature_k in [0.5, 6000.0, f64::NAN] {
-        invalid(&|m| m.material_mut().temperature_k = Value::Known(temperature_k));
-        invalid(&|m| m.material_mut().temperature_k = Value::Fitted(temperature_k));
-    }
-    invalid(&|m| {
-        m.material_mut().isotopes[0].0.ranges[0].l_groups[0].resonances[0].energy = f64::NAN
-    });
-    invalid(&|m| m.material_mut().isotopes[0].0.ranges[0].l_groups[0].resonances[0].gg = f64::NAN);
-    invalid(&|m| m.material_mut().isotopes[0].0.ranges[0].target_spin = f64::NAN);
-    invalid(&|m| m.material_mut().isotopes[0].0.ranges[0].energy_high = 20.0);
+        invalid(&|m| m.material_mut().isotopes[0].1 = Value::Known(-1.0));
+        invalid(&|m| m.material_mut().isotopes[0].1 = Value::Fitted(f64::NAN));
+        for (lower, upper) in [(2.0 * THIN, 3.0 * THIN), (THIN, THIN), (-THIN, 2.0 * THIN)] {
+            invalid(&|m| {
+                m.material_mut().isotopes[0].1 = Value::Within {
+                    start: THIN,
+                    lower,
+                    upper,
+                }
+            });
+        }
+        for temperature_k in [0.5, 6000.0, f64::NAN] {
+            invalid(&|m| m.material_mut().temperature_k = Value::Known(temperature_k));
+            invalid(&|m| m.material_mut().temperature_k = Value::Fitted(temperature_k));
+        }
+        invalid(&|m| {
+            m.material_mut().isotopes[0].0.ranges[0].l_groups[0].resonances[0].energy = f64::NAN
+        });
+        invalid(&|m| {
+            m.material_mut().isotopes[0].0.ranges[0].l_groups[0].resonances[0].gg = f64::NAN
+        });
+        invalid(&|m| m.material_mut().isotopes[0].0.ranges[0].target_spin = f64::NAN);
+        invalid(&|m| m.material_mut().isotopes[0].0.ranges[0].energy_high = 20.0);
 
-    let top_ev = FlightTimeGrid::new(
-        &setup.edges,
-        T0_US,
-        FLIGHT_PATH_M,
-        &setup.pulse.detector_pulse(),
-    )
-    .expect("grid")
-    .energies_ev()[0];
-    let reach = |temperature_k: f64| {
-        let u = DopplerParams::new(temperature_k, isotope.awr)
-            .expect("doppler")
-            .u();
-        (top_ev.sqrt() + SUPPORT_X * u).powi(2)
-    };
-    let mut between = good.clone();
-    between.material_mut().isotopes[0].0.ranges[0].energy_high =
-        0.5 * (reach(TEMPERATURE_K) + reach(5000.0));
-    assert!(fit_counts(&between, &calibration(&setup)).is_ok());
-    assert!(matches!(
-        fit_counts(&fitted_from(between, TEMPERATURE_K), &calibration(&setup)),
-        Err(PipelineError::InvalidParameter(_))
-    ));
+        let top_ev = FlightTimeGrid::new(
+            &setup.edges,
+            T0_US,
+            FLIGHT_PATH_M,
+            &setup.pulse.detector_pulse(),
+        )
+        .expect("grid")
+        .energies_ev()[0];
+        let reach = |temperature_k: f64| {
+            let u = DopplerParams::new(temperature_k, isotope.awr)
+                .expect("doppler")
+                .u();
+            (top_ev.sqrt() + SUPPORT_X * u).powi(2)
+        };
+        let mut between = good.clone();
+        between.material_mut().isotopes[0].0.ranges[0].energy_high =
+            0.5 * (reach(TEMPERATURE_K) + reach(5000.0));
+        assert!(fit_counts(&between, &calibration(&setup)).is_ok());
+        assert!(matches!(
+            fit_counts(&fitted_from(between, TEMPERATURE_K), &calibration(&setup)),
+            Err(PipelineError::InvalidParameter(_))
+        ));
 
-    let slow = Setup {
-        edges: (1350..=1420).map(f64::from).collect(),
-        ..standard()
-    };
-    let light = synthetic_isotope(1, 1, 1.5, 0.01, 0.06);
-    let bins = slow.edges.len() - 1;
-    assert!(matches!(
-        fit_counts(
-            &measurement(
-                &slow,
-                (vec![100.0; bins], vec![100.0; bins]),
-                &[(light, 1e-3)]
+        let slow = Setup {
+            edges: (1350..=1420).map(f64::from).collect(),
+            ..standard()
+        };
+        let light = synthetic_isotope(1, 1, 1.5, 0.01, 0.06);
+        let bins = slow.edges.len() - 1;
+        assert!(matches!(
+            fit_counts(
+                &measurement(
+                    &slow,
+                    (vec![100.0; bins], vec![100.0; bins]),
+                    &[(light, 1e-3)]
+                ),
+                &calibration(&slow),
             ),
-            &calibration(&slow),
-        ),
-        Err(PipelineError::InvalidParameter(_))
-    ));
+            Err(PipelineError::InvalidParameter(_))
+        ));
+    }
+    {
+        let setup = reaching_the_window(standard());
+        let line = [(synthetic_isotope(73, 181, 13.9, 0.01, 0.06), THIN)];
+        let counts = expected(&setup, &beam(1.0e4), &line);
+        for (energy_ev, reason) in [
+            ((14.2, 13.6), "misplaced"),
+            ((0.0, 14.2), "misplaced"),
+            ((13.6, 14.2), " "),
+        ] {
+            let mut m = measurement(&setup, (rounded(&counts.0), rounded(&counts.1)), &line);
+            m.material_mut().excluded_ranges = vec![ExcludedRange {
+                energy_ev,
+                reason: reason.into(),
+            }];
+            assert!(matches!(
+                fit_counts(&m, &calibration(&setup)),
+                Err(PipelineError::InvalidParameter(_))
+            ));
+        }
+    }
 }
 
 fn two_resonances() -> ResonanceData {
@@ -4001,39 +3945,66 @@ fn kev_window() -> Setup {
 
 #[test]
 fn density_and_temperature_are_recovered_from_starts_on_either_side() {
-    let setup = standard();
-    let cases = [
-        (hafnium_like(20.0), THIN, 300.0, vec![200.0, 1000.0]),
-        (two_resonances(), SATURATED, 300.0, vec![200.0, 1000.0]),
-        (hafnium_like(20.0), THIN, 1500.0, vec![300.0, 3000.0]),
-        (two_resonances(), SATURATED, 1500.0, vec![300.0, 3000.0]),
-    ];
-    for (isotope, density, truth_k, starts_k) in cases {
-        let counts = expected_at(&setup, &beam(1.0e6), &[(isotope.clone(), density)], truth_k);
-        let counts = (rounded(&counts.0), rounded(&counts.1));
-        for start in [0.5 * density, 2.0 * density] {
-            for &start_k in &starts_k {
-                let fit = fit_counts(
-                    &fitted_from(
-                        measurement(&setup, counts.clone(), &[(isotope.clone(), start)]),
-                        start_k,
-                    ),
-                    &calibration(&setup),
-                )
-                .expect("fit");
-                let case = format!("{density} at {truth_k} K from {start}, {start_k} K");
-                assert!(fit.converged, "{case}");
-                assert_eq!(fit.regions[0].overdispersion, [Some(1.0); 2], "{case}");
-                let pulls = [
-                    (fit.regions[0].densities[0] - density) / error_bar(&fit, 0),
-                    (fit.temperature() - truth_k) / error_bar(&fit, 1),
-                ];
-                assert!(
-                    pulls.iter().all(|p| p.abs() <= BOUND.sqrt()),
-                    "{case}: {pulls:?}"
-                );
+    {
+        let setup = standard();
+        let cases = [
+            (hafnium_like(20.0), THIN, 300.0, vec![200.0, 1000.0]),
+            (two_resonances(), SATURATED, 300.0, vec![200.0, 1000.0]),
+            (hafnium_like(20.0), THIN, 1500.0, vec![300.0, 3000.0]),
+            (two_resonances(), SATURATED, 1500.0, vec![300.0, 3000.0]),
+        ];
+        for (isotope, density, truth_k, starts_k) in cases {
+            let counts = expected_at(&setup, &beam(1.0e6), &[(isotope.clone(), density)], truth_k);
+            let counts = (rounded(&counts.0), rounded(&counts.1));
+            for start in [0.5 * density, 2.0 * density] {
+                for &start_k in &starts_k {
+                    let fit = fit_counts(
+                        &fitted_from(
+                            measurement(&setup, counts.clone(), &[(isotope.clone(), start)]),
+                            start_k,
+                        ),
+                        &calibration(&setup),
+                    )
+                    .expect("fit");
+                    let case = format!("{density} at {truth_k} K from {start}, {start_k} K");
+                    assert!(fit.converged, "{case}");
+                    assert_eq!(fit.regions[0].overdispersion, [Some(1.0); 2], "{case}");
+                    let pulls = [
+                        (fit.regions[0].densities[0] - density) / error_bar(&fit, 0),
+                        (fit.temperature() - truth_k) / error_bar(&fit, 1),
+                    ];
+                    assert!(
+                        pulls.iter().all(|p| p.abs() <= BOUND.sqrt()),
+                        "{case}: {pulls:?}"
+                    );
+                }
             }
         }
+    }
+    {
+        let setup = standard();
+        let isotope = hafnium_like(20.0);
+        let counts = expected_at(&setup, &beam(1.0e6), &[(isotope.clone(), THIN)], 2000.0);
+        let fit = fit_counts(
+            &fitted_from(
+                measurement(
+                    &setup,
+                    (rounded(&counts.0), rounded(&counts.1)),
+                    &[(isotope, 2.0 * THIN)],
+                ),
+                TEMPERATURE_K,
+            ),
+            &calibration(&setup),
+        )
+        .expect("fit");
+        assert!(fit.converged);
+        assert!(
+            (fit.temperature() - 2000.0).abs() < 1.0,
+            "{}",
+            fit.temperature()
+        );
+        let overdispersion = fit.regions[0].overdispersion[1].expect("measured");
+        assert!(overdispersion < 1.1, "{overdispersion}");
     }
 }
 
@@ -4093,121 +4064,96 @@ fn edge_fit(
 
 #[test]
 fn only_a_temperature_on_the_box_edge_withholds_the_whole_covariance() {
-    let setup = standard();
-    let (cool, hot) = (
-        [(hafnium_like(20.0), THIN)],
-        [(two_resonances(), SATURATED)],
-    );
-    let counts = expected(&setup, &beam(1.0e6), &cool);
-    let mut m = measurement(&setup, (rounded(&counts.0), rounded(&counts.1)), &cool);
-    let counts = expected_at(&setup, &beam(1.0e6), &hot, 6000.0);
-    let second = measurement(&setup, (rounded(&counts.0), rounded(&counts.1)), &hot);
-    m.regions.extend(fitted_from(second, TEMPERATURE_K).regions);
-    let both = fit_counts(&m, &calibration(&setup)).expect("fit");
-    assert!(both.converged);
-    assert_eq!(both.regions[1].temperature_k, Some(5000.0));
-    let covariance = both.covariance.as_ref().expect("covariance");
-    assert!(covariance.data.iter().all(|v| v.is_nan()));
+    {
+        let setup = standard();
+        let (cool, hot) = (
+            [(hafnium_like(20.0), THIN)],
+            [(two_resonances(), SATURATED)],
+        );
+        let counts = expected(&setup, &beam(1.0e6), &cool);
+        let mut m = measurement(&setup, (rounded(&counts.0), rounded(&counts.1)), &cool);
+        let counts = expected_at(&setup, &beam(1.0e6), &hot, 6000.0);
+        let second = measurement(&setup, (rounded(&counts.0), rounded(&counts.1)), &hot);
+        m.regions.extend(fitted_from(second, TEMPERATURE_K).regions);
+        let both = fit_counts(&m, &calibration(&setup)).expect("fit");
+        assert!(both.converged);
+        assert_eq!(both.regions[1].temperature_k, Some(5000.0));
+        let covariance = both.covariance.as_ref().expect("covariance");
+        assert!(covariance.data.iter().all(|v| v.is_nan()));
 
-    let sample = [(hafnium_like(20.0), THIN)];
-    let counts = expected(&setup, &beam(1.0e6), &sample);
-    let mut m = measurement(&setup, (rounded(&counts.0), rounded(&counts.1)), &sample);
-    m.material_mut().temperature_k = Value::Within {
-        start: 150.0,
-        lower: 100.0,
-        upper: 200.0,
-    };
-    let bounded = fit_counts(&m, &calibration(&setup)).expect("fit");
-    assert!(bounded.converged);
-    assert_eq!(bounded.temperature(), 200.0);
-    assert_eq!(bounded.on_bound, [false, true]);
-    assert!(error_bar(&bounded, 0).is_finite());
+        let sample = [(hafnium_like(20.0), THIN)];
+        let counts = expected(&setup, &beam(1.0e6), &sample);
+        let mut m = measurement(&setup, (rounded(&counts.0), rounded(&counts.1)), &sample);
+        m.material_mut().temperature_k = Value::Within {
+            start: 150.0,
+            lower: 100.0,
+            upper: 200.0,
+        };
+        let bounded = fit_counts(&m, &calibration(&setup)).expect("fit");
+        assert!(bounded.converged);
+        assert_eq!(bounded.temperature(), 200.0);
+        assert_eq!(bounded.on_bound, [false, true]);
+        assert!(error_bar(&bounded, 0).is_finite());
 
-    let setup = Setup {
-        simulator_step_us: 1.0 / 1024.0,
-        ..kev_window()
-    };
-    let beam = kev_beam(1.0e7);
-    let isotope = hafnium_like(kev_resonance_ev(&setup, 0.04));
-    let cold = edge_fit(&setup, &beam, &[(isotope.clone(), 0.17767)], 0.0, 5000.0);
-    assert_eq!(cold.temperature(), 1.0);
-    let fitted = [(isotope, cold.regions[0].densities[0])];
-    let (low, high) = chain(&setup)[0].range_us();
-    let fitted_beam = |u: f64| {
-        if (low..=high).contains(&u) {
-            cold.regions[0].beam.per_us(setup.t0_us + u)
-        } else {
-            0.0
-        }
-    };
-    let reference = expected_at(&setup, &fitted_beam, &fitted, cold.temperature());
-    let reference: Vec<f64> = reference.0.into_iter().chain(reference.1).collect();
-    let on_grid = predicted_at(
-        &chain(&setup)[cold.halvings],
-        &|u| cold.regions[0].beam.per_us(setup.t0_us + u),
-        &fitted,
-        cold.temperature(),
-    );
-    let missed = distance(&on_grid, &reference);
-    assert!(missed <= BOUND, "{missed}");
-}
-
-#[test]
-fn the_grid_is_refined_when_the_fitted_temperature_narrows_the_resonance() {
-    let setup = kev_window();
-    let beam = kev_beam(1.0e4);
-    let resonance_ev = kev_resonance_ev(&setup, 0.24);
-    let isotope = hafnium_like(resonance_ev);
-    let sample = [(isotope.clone(), 0.17767)];
-    assert_eq!(rule_halvings(&setup, &isotope, resonance_ev, 5000.0), 0);
-    let simulated = expected(&setup, &beam, &sample);
-    let fit = fit_counts(
-        &fitted_from(
-            measurement(
-                &setup,
-                (rounded(&simulated.0), rounded(&simulated.1)),
-                &sample,
-            ),
-            5000.0,
-        ),
-        &calibration(&setup),
-    )
-    .expect("fit");
-    let pull = (fit.temperature() - TEMPERATURE_K) / error_bar(&fit, 1);
-    assert!(pull.abs() <= BOUND.sqrt(), "{pull}");
-    let simulated: Vec<f64> = simulated.0.into_iter().chain(simulated.1).collect();
-    let resolved = distance(
-        &predicted(&chain(&setup)[fit.halvings], &beam, &sample),
-        &simulated,
-    );
-    assert!(resolved <= BOUND, "{resolved}");
-}
-
-#[test]
-fn a_hot_sample_fitted_from_room_temperature_reads_its_temperature() {
-    let setup = standard();
-    let isotope = hafnium_like(20.0);
-    let counts = expected_at(&setup, &beam(1.0e6), &[(isotope.clone(), THIN)], 2000.0);
-    let fit = fit_counts(
-        &fitted_from(
-            measurement(
-                &setup,
-                (rounded(&counts.0), rounded(&counts.1)),
-                &[(isotope, 2.0 * THIN)],
-            ),
+        let setup = Setup {
+            simulator_step_us: 1.0 / 1024.0,
+            ..kev_window()
+        };
+        let beam = kev_beam(1.0e7);
+        let isotope = hafnium_like(kev_resonance_ev(&setup, 0.04));
+        let cold = edge_fit(&setup, &beam, &[(isotope.clone(), 0.17767)], 0.0, 5000.0);
+        assert_eq!(cold.temperature(), 1.0);
+        let fitted = [(isotope, cold.regions[0].densities[0])];
+        let (low, high) = chain(&setup)[0].range_us();
+        let fitted_beam = |u: f64| {
+            if (low..=high).contains(&u) {
+                cold.regions[0].beam.per_us(setup.t0_us + u)
+            } else {
+                0.0
+            }
+        };
+        let reference = expected_at(&setup, &fitted_beam, &fitted, cold.temperature());
+        let reference: Vec<f64> = reference.0.into_iter().chain(reference.1).collect();
+        let on_grid = predicted_at(
+            &chain(&setup)[cold.halvings],
+            &|u| cold.regions[0].beam.per_us(setup.t0_us + u),
+            &fitted,
+            cold.temperature(),
+        );
+        let missed = distance(&on_grid, &reference);
+        assert!(missed <= BOUND, "{missed}");
+    }
+    {
+        let setup = standard();
+        let first = hafnium_like(20.0);
+        let mut twin = first.clone();
+        twin.za += 1;
+        let counts = with_background(
+            &setup,
+            &beam(1.0e6),
+            &[(first.clone(), 2.0 * THIN)],
             TEMPERATURE_K,
-        ),
-        &calibration(&setup),
-    )
-    .expect("fit");
-    assert!(fit.converged);
-    assert!(
-        (fit.temperature() - 2000.0).abs() < 1.0,
-        "{}",
-        fit.temperature()
-    );
-    let overdispersion = fit.regions[0].overdispersion[1].expect("measured");
-    assert!(overdispersion < 1.1, "{overdispersion}");
+            [1.0, 0.02, 0.0, 0.0],
+        );
+        let starts = [1.5 * THIN, 0.2 * THIN];
+        let mut m = measurement(
+            &setup,
+            (rounded(&counts.0), rounded(&counts.1)),
+            &[(first, starts[0]), (twin, starts[1])],
+        );
+        m.regions[0].background[0] = Value::Within {
+            start: 0.5,
+            lower: 0.1,
+            upper: 1.0,
+        };
+        let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
+        assert!(fit.converged, "{:?}", fit.unconverged);
+        assert_eq!(fit.on_bound, [false, false, true]);
+        let covariance = fit.covariance.as_ref().expect("covariance");
+        assert!(covariance.get(0, 0).is_nan() && covariance.get(1, 1).is_nan());
+        let sum: f64 = fit.regions[0].densities.iter().sum();
+        assert!((sum - starts[0] - starts[1]).abs() > 0.1 * THIN, "{sum}");
+    }
 }
 
 fn misplaced_line() -> Vec<ExcludedRange> {
@@ -4243,158 +4189,136 @@ fn bins_reached(setup: &Setup, t0_us: f64, flight_path_m: f64) -> Vec<usize> {
 }
 
 #[test]
-fn a_spread_leaves_a_left_out_line_out_of_the_regions_it_reaches() {
-    let setup = reaching_the_window(Setup {
-        pulse: venus_pulse(&CALIBRATION_PULSE),
-        ..standard()
-    });
-    let tantalum = synthetic_isotope_multi(73, 181, &[(13.95, 0.003, 0.06), (20.0, 0.01, 0.06)]);
-    let counts = expected(&setup, &beam(1.0e4), &[(tantalum.clone(), THIN)]);
-    let open = expected(&setup, &beam(1.0e4), &[]);
-    let fit = |share| {
-        let mut m = measurement(
-            &setup,
-            (rounded(&counts.0), rounded(&counts.1)),
-            &[(tantalum.clone(), THIN)],
-        );
-        m.material_mut().excluded_ranges = misplaced_line();
-        let mut empty = m.regions[0].clone();
-        empty.material = None;
-        (empty.open_counts, empty.sample_counts) = (rounded(&open.0), rounded(&open.1));
-        m.regions.push(empty);
-        m.spread = Some(Spread {
-            share,
-            kernel: vec![(1.0, 1.0)],
-            grid: [1, 2],
-            cells: vec![vec![[0, 0]], vec![[0, 1]]],
-        });
-        fit_counts(&m, &calibration(&setup)).expect("fit")
-    };
-    let spread = fit(Value::Known(0.02));
-    assert!(!spread.regions[0].excluded_bins.is_empty());
-    assert_eq!(
-        spread.regions[1].excluded_bins,
-        spread.regions[0].excluded_bins
-    );
-    assert!(fit(Value::Known(0.0)).regions[1].excluded_bins.is_empty());
-}
-
-#[test]
 fn a_stated_range_leaves_a_misplaced_line_out_of_the_fit_from_any_start() {
-    let setup = reaching_the_window(Setup {
-        pulse: venus_pulse(&CALIBRATION_PULSE),
-        ..standard()
-    });
-    let tantalum = |at| synthetic_isotope_multi(73, 181, &[(at, 0.003, 0.06), (20.0, 0.01, 0.06)]);
-    let counts = expected(&setup, &beam(1.0e4), &[(tantalum(13.95), THIN)]);
-    let fit = |excluded: Vec<ExcludedRange>, t0_us, sample: &[f64]| {
-        let model = [(tantalum(13.915), THIN)];
-        let mut m = fitted_from(
-            measurement(&setup, (rounded(&counts.0), sample.to_vec()), &model),
-            280.0,
-        );
-        m.material_mut().excluded_ranges = excluded;
-        let calibration = Calibration {
-            t0_us: Value::Fitted(t0_us),
-            ..calibration(&setup)
+    {
+        let setup = reaching_the_window(Setup {
+            pulse: venus_pulse(&CALIBRATION_PULSE),
+            ..standard()
+        });
+        let tantalum =
+            |at| synthetic_isotope_multi(73, 181, &[(at, 0.003, 0.06), (20.0, 0.01, 0.06)]);
+        let counts = expected(&setup, &beam(1.0e4), &[(tantalum(13.95), THIN)]);
+        let fit = |excluded: Vec<ExcludedRange>, t0_us, sample: &[f64]| {
+            let model = [(tantalum(13.915), THIN)];
+            let mut m = fitted_from(
+                measurement(&setup, (rounded(&counts.0), sample.to_vec()), &model),
+                280.0,
+            );
+            m.material_mut().excluded_ranges = excluded;
+            let calibration = Calibration {
+                t0_us: Value::Fitted(t0_us),
+                ..calibration(&setup)
+            };
+            let fit = fit_counts(&m, &calibration).expect("fit");
+            assert!(fit.converged);
+            fit
         };
-        let fit = fit_counts(&m, &calibration).expect("fit");
-        assert!(fit.converged);
-        fit
-    };
-    let sample = rounded(&counts.1);
-    let left_out = fit(misplaced_line(), T0_US, &sample);
-    let region = &left_out.regions[0];
-    let bins = bins_reached(&setup, left_out.t0_us, left_out.flight_path_m);
-    assert!(!bins.is_empty());
-    assert_eq!(region.excluded_bins, bins);
-    assert_eq!(region.overdispersion[1], Some(1.0));
-    let n = (region.densities[0] - THIN) / error_bar(&left_out, 0);
-    let t = (left_out.temperature() - TEMPERATURE_K) / error_bar(&left_out, 1);
-    assert!(n.abs() <= 1.0 && t.abs() <= 1.0, "{n} sd, {t} sd");
-    let kept = fit(Vec::new(), T0_US, &sample);
-    assert!(kept.regions[0].excluded_bins.is_empty());
-    assert!(kept.regions[0].overdispersion[1].expect("measured") >= 10.0);
+        let sample = rounded(&counts.1);
+        let left_out = fit(misplaced_line(), T0_US, &sample);
+        let region = &left_out.regions[0];
+        let bins = bins_reached(&setup, left_out.t0_us, left_out.flight_path_m);
+        assert!(!bins.is_empty());
+        assert_eq!(region.excluded_bins, bins);
+        assert_eq!(region.overdispersion[1], Some(1.0));
+        let n = (region.densities[0] - THIN) / error_bar(&left_out, 0);
+        let t = (left_out.temperature() - TEMPERATURE_K) / error_bar(&left_out, 1);
+        assert!(n.abs() <= 1.0 && t.abs() <= 1.0, "{n} sd, {t} sd");
+        let kept = fit(Vec::new(), T0_US, &sample);
+        assert!(kept.regions[0].excluded_bins.is_empty());
+        assert!(kept.regions[0].overdispersion[1].expect("measured") >= 10.0);
 
-    let mut altered = sample.clone();
-    for &k in &bins {
-        altered[k] = 3.0 * altered[k] + 7.0;
+        let mut altered = sample.clone();
+        for &k in &bins {
+            altered[k] = 3.0 * altered[k] + 7.0;
+        }
+        let refitted = fit(misplaced_line(), T0_US, &altered);
+        let again = &refitted.regions[0];
+        assert_eq!(
+            (&again.densities, again.temperature_k, again.overdispersion),
+            (
+                &region.densities,
+                region.temperature_k,
+                region.overdispersion
+            )
+        );
+        assert_eq!(
+            (refitted.deviance, format!("{:?}", refitted.covariance)),
+            (left_out.deviance, format!("{:?}", left_out.covariance))
+        );
+        for offset in [-2.0, 2.0] {
+            let off = fit(misplaced_line(), T0_US + offset, &sample);
+            assert_eq!(off.regions[0].excluded_bins, bins);
+            let moved = (off.temperature() - left_out.temperature()) / error_bar(&left_out, 1);
+            assert!(moved.abs() <= 0.05, "{offset} µs: {moved} sd");
+        }
     }
-    let refitted = fit(misplaced_line(), T0_US, &altered);
-    let again = &refitted.regions[0];
-    assert_eq!(
-        (&again.densities, again.temperature_k, again.overdispersion),
-        (
-            &region.densities,
-            region.temperature_k,
-            region.overdispersion
-        )
-    );
-    assert_eq!(
-        (refitted.deviance, format!("{:?}", refitted.covariance)),
-        (left_out.deviance, format!("{:?}", left_out.covariance))
-    );
-    for offset in [-2.0, 2.0] {
-        let off = fit(misplaced_line(), T0_US + offset, &sample);
-        assert_eq!(off.regions[0].excluded_bins, bins);
-        let moved = (off.temperature() - left_out.temperature()) / error_bar(&left_out, 1);
-        assert!(moved.abs() <= 0.05, "{offset} µs: {moved} sd");
+    {
+        let setup = reaching_the_window(Setup {
+            pulse: venus_pulse(&CALIBRATION_PULSE),
+            ..standard()
+        });
+        let tantalum =
+            synthetic_isotope_multi(73, 181, &[(13.95, 0.003, 0.06), (20.0, 0.01, 0.06)]);
+        let counts = expected(&setup, &beam(1.0e4), &[(tantalum.clone(), THIN)]);
+        let open = expected(&setup, &beam(1.0e4), &[]);
+        let fit = |share| {
+            let mut m = measurement(
+                &setup,
+                (rounded(&counts.0), rounded(&counts.1)),
+                &[(tantalum.clone(), THIN)],
+            );
+            m.material_mut().excluded_ranges = misplaced_line();
+            let mut empty = m.regions[0].clone();
+            empty.material = None;
+            (empty.open_counts, empty.sample_counts) = (rounded(&open.0), rounded(&open.1));
+            m.regions.push(empty);
+            m.spread = Some(Spread {
+                share,
+                kernel: vec![(1.0, 1.0)],
+                grid: [1, 2],
+                cells: vec![vec![[0, 0]], vec![[0, 1]]],
+            });
+            fit_counts(&m, &calibration(&setup)).expect("fit")
+        };
+        let spread = fit(Value::Known(0.02));
+        assert!(!spread.regions[0].excluded_bins.is_empty());
+        assert_eq!(
+            spread.regions[1].excluded_bins,
+            spread.regions[0].excluded_bins
+        );
+        assert!(fit(Value::Known(0.0)).regions[1].excluded_bins.is_empty());
     }
-}
-
-#[test]
-fn an_excluded_range_without_ordered_ends_or_a_reason_is_refused() {
-    let setup = reaching_the_window(standard());
-    let line = [(synthetic_isotope(73, 181, 13.9, 0.01, 0.06), THIN)];
-    let counts = expected(&setup, &beam(1.0e4), &line);
-    for (energy_ev, reason) in [
-        ((14.2, 13.6), "misplaced"),
-        ((0.0, 14.2), "misplaced"),
-        ((13.6, 14.2), " "),
-    ] {
-        let mut m = measurement(&setup, (rounded(&counts.0), rounded(&counts.1)), &line);
-        m.material_mut().excluded_ranges = vec![ExcludedRange {
-            energy_ev,
-            reason: reason.into(),
-        }];
+    {
+        let setup = reaching_the_window(Setup {
+            pulse: pulse(0.0, 200.0),
+            ..standard()
+        });
+        let line = synthetic_isotope(73, 181, 13.9, 0.01, 0.06);
+        let black = [(line.clone(), 0.5)];
+        let expected_black = expected(&setup, &beam(1.0e4), &black);
+        let dark = bins_reached(&setup, T0_US, FLIGHT_PATH_M)
+            .into_iter()
+            .find(|&k| expected_black.1[k] < NEGLIGIBLE_PREDICTION)
+            .expect("a dark bin in the window");
+        let mut counts = rounded(&expected_black.1);
+        counts[dark] = 1.0;
+        let mut m = measurement(&setup, (rounded(&expected_black.0), counts), &black);
         assert!(matches!(
             fit_counts(&m, &calibration(&setup)),
-            Err(PipelineError::InvalidParameter(_))
+            Err(PipelineError::UnmodelledCounts { .. })
         ));
+        m.material_mut().excluded_ranges = misplaced_line();
+        let fit = fit_counts(&m, &calibration(&setup)).expect("the window holds the dark bin");
+        assert!(fit.regions[0].excluded_bins.contains(&dark));
+
+        let thin = [(line, 0.01)];
+        let counts = draws(&expected(&setup, &beam(1.0e4), &thin), 0, [1.0, 1.0]);
+        let mut drawn = measurement(&setup, counts, &thin);
+        drawn.regions[0].background[0] = Value::Fitted(0.0);
+        drawn.material_mut().excluded_ranges = misplaced_line();
+        let fit = fit_counts(&drawn, &calibration(&setup)).expect("no negative prediction");
+        assert!(!fit.regions[0].excluded_bins.is_empty());
     }
-}
-
-#[test]
-fn a_black_line_inside_a_stated_range_adds_nothing_and_predicts_no_negative_counts() {
-    let setup = reaching_the_window(Setup {
-        pulse: pulse(0.0, 200.0),
-        ..standard()
-    });
-    let line = synthetic_isotope(73, 181, 13.9, 0.01, 0.06);
-    let black = [(line.clone(), 0.5)];
-    let expected_black = expected(&setup, &beam(1.0e4), &black);
-    let dark = bins_reached(&setup, T0_US, FLIGHT_PATH_M)
-        .into_iter()
-        .find(|&k| expected_black.1[k] < NEGLIGIBLE_PREDICTION)
-        .expect("a dark bin in the window");
-    let mut counts = rounded(&expected_black.1);
-    counts[dark] = 1.0;
-    let mut m = measurement(&setup, (rounded(&expected_black.0), counts), &black);
-    assert!(matches!(
-        fit_counts(&m, &calibration(&setup)),
-        Err(PipelineError::UnmodelledCounts { .. })
-    ));
-    m.material_mut().excluded_ranges = misplaced_line();
-    let fit = fit_counts(&m, &calibration(&setup)).expect("the window holds the dark bin");
-    assert!(fit.regions[0].excluded_bins.contains(&dark));
-
-    let thin = [(line, 0.01)];
-    let counts = draws(&expected(&setup, &beam(1.0e4), &thin), 0, [1.0, 1.0]);
-    let mut drawn = measurement(&setup, counts, &thin);
-    drawn.regions[0].background[0] = Value::Fitted(0.0);
-    drawn.material_mut().excluded_ranges = misplaced_line();
-    let fit = fit_counts(&drawn, &calibration(&setup)).expect("no negative prediction");
-    assert!(!fit.regions[0].excluded_bins.is_empty());
 }
 
 mod error_bar_pulls {
@@ -4993,19 +4917,19 @@ static ONE_FOIL: LazyLock<(PulseCalibration, CountsFit)> = LazyLock::new(|| {
 });
 
 #[test]
-fn a_calibrated_pulse_reads_back_from_its_file_bit_for_bit() {
-    let text = ONE_FOIL.0.to_json();
-    let read = PulseCalibration::from_json(&text).expect("file");
-    assert_eq!(read.to_json(), text);
-    assert_eq!(
-        format!("{:?}", read.calibration()),
-        format!("{:?}", ONE_FOIL.0.calibration())
-    );
-}
-
-#[test]
-fn the_pulse_is_calibrated_on_one_foil() {
-    assert_recovered(&ONE_FOIL.1, &CALIBRATION_PULSE, 8, "start above the truth");
+fn the_pulse_is_calibrated_on_one_foil_and_reads_back_from_its_file_bit_for_bit() {
+    {
+        let text = ONE_FOIL.0.to_json();
+        let read = PulseCalibration::from_json(&text).expect("file");
+        assert_eq!(read.to_json(), text);
+        assert_eq!(
+            format!("{:?}", read.calibration()),
+            format!("{:?}", ONE_FOIL.0.calibration())
+        );
+    }
+    {
+        assert_recovered(&ONE_FOIL.1, &CALIBRATION_PULSE, 8, "start above the truth");
+    }
 }
 
 #[test]
@@ -5090,125 +5014,145 @@ fn experiment(pulse: &[f64]) -> CountsFit {
 }
 
 #[test]
-fn an_experiment_made_with_another_pulse_rejects_the_calibration() {
-    let mut shifted = CALIBRATION_PULSE;
-    shifted[4] += 0.01;
-    let fit = experiment(&shifted);
-    assert!(fit.converged);
-    let consistency = fit.pulse_consistency.expect("consistency");
-    assert!(consistency.p < 0.01, "{consistency:?}");
-    let block = |unbounded: &Unbounded| {
-        let mut covariance = FlatMatrix::zeros(4, 4);
-        for i in 0..4 {
-            for j in 0..4 {
-                *covariance.get_mut(i, j) = unbounded.covariance.get(4 + i, 4 + j);
+fn an_experiment_the_calibration_does_not_cover_is_refused_or_rejected() {
+    {
+        let mut shifted = CALIBRATION_PULSE;
+        shifted[4] += 0.01;
+        let fit = experiment(&shifted);
+        assert!(fit.converged);
+        let consistency = fit.pulse_consistency.expect("consistency");
+        assert!(consistency.p < 0.01, "{consistency:?}");
+        let block = |unbounded: &Unbounded| {
+            let mut covariance = FlatMatrix::zeros(4, 4);
+            for i in 0..4 {
+                for j in 0..4 {
+                    *covariance.get_mut(i, j) = unbounded.covariance.get(4 + i, 4 + j);
+                }
             }
-        }
-        (unbounded.mean[4..8].to_vec(), covariance)
-    };
-    let (mean, covariance) = block(ONE_FOIL.1.unbounded.as_ref().expect("unbounded"));
-    let prior = Prior::correlated(&[0, 1, 2, 3], &mean, &covariance).expect("prior");
-    let (estimate, posterior) = block(fit.unbounded.as_ref().expect("unbounded"));
-    let expected = statistics::consistency(&prior, &estimate, &posterior)
-        .expect("consistency")
-        .expect("statistic");
-    assert!(
-        (consistency.q / expected.q - 1.0).abs() <= 1e-9,
-        "{consistency:?} vs {expected:?}"
-    );
+            (unbounded.mean[4..8].to_vec(), covariance)
+        };
+        let (mean, covariance) = block(ONE_FOIL.1.unbounded.as_ref().expect("unbounded"));
+        let prior = Prior::correlated(&[0, 1, 2, 3], &mean, &covariance).expect("prior");
+        let (estimate, posterior) = block(fit.unbounded.as_ref().expect("unbounded"));
+        let expected = statistics::consistency(&prior, &estimate, &posterior)
+            .expect("consistency")
+            .expect("statistic");
+        assert!(
+            (consistency.q / expected.q - 1.0).abs() <= 1e-9,
+            "{consistency:?} vs {expected:?}"
+        );
+    }
+    {
+        let setup = calibration_foil(&CALIBRATION_PULSE, T0_US, FLIGHT_PATH_M);
+        let bins = setup.edges.len() - 1;
+        let flat = (vec![100.0; bins], vec![100.0; bins]);
+        let refusal = |sample: &[(ResonanceData, f64)], calibration: &Calibration| match fit_counts(
+            &measurement(&setup, flat.clone(), sample),
+            calibration,
+        ) {
+            Err(PipelineError::InvalidParameter(message)) => message,
+            other => panic!("{other:?}"),
+        };
+        let calibrated = ONE_FOIL.0.calibration();
+        let wider = [(hafnium_like(55.0), CALIBRATION_DENSITY)];
+        assert!(refusal(&wider, &calibrated).contains("55 eV, outside the 10–50 eV"));
+        let mut known = calibrated;
+        known.pulse.r = Value::Known(0.2);
+        assert!(refusal(&calibration_sample(CALIBRATION_DENSITY), &known).contains("covers R"));
+    }
 }
 
 #[test]
-fn a_sample_or_pulse_the_calibration_does_not_cover_is_refused() {
-    let setup = calibration_foil(&CALIBRATION_PULSE, T0_US, FLIGHT_PATH_M);
-    let bins = setup.edges.len() - 1;
-    let flat = (vec![100.0; bins], vec![100.0; bins]);
-    let refusal = |sample: &[(ResonanceData, f64)], calibration: &Calibration| match fit_counts(
-        &measurement(&setup, flat.clone(), sample),
-        calibration,
-    ) {
-        Err(PipelineError::InvalidParameter(message)) => message,
-        other => panic!("{other:?}"),
-    };
-    let calibrated = ONE_FOIL.0.calibration();
-    let wider = [(hafnium_like(55.0), CALIBRATION_DENSITY)];
-    assert!(refusal(&wider, &calibrated).contains("55 eV, outside the 10–50 eV"));
-    let mut known = calibrated;
-    known.pulse.r = Value::Known(0.2);
-    assert!(refusal(&calibration_sample(CALIBRATION_DENSITY), &known).contains("covers R"));
-}
-
-#[test]
-fn a_storage_fraction_rising_with_energy_is_recovered() {
-    let (r, slope) = (0.1, 0.02);
-    let mut setup = calibration_foil(&CALIBRATION_PULSE, T0_US, FLIGHT_PATH_M);
-    let laws = setup.pulse.params().clone();
-    setup.pulse = Arc::new(
-        IkedaCarpenter::new(
-            IkedaCarpenterParams {
-                r: EnergyLaw::SqrtE { a0: slope, a1: r },
-                ..laws
-            },
-            FLIGHT_PATH_M,
-            &SynthesisGrid {
-                e_min_ev: 1.0,
-                e_max_ev: 200.0,
-                n_energies: 32,
-                n_tau: 256,
-            },
-        )
-        .expect("valid IC model"),
-    );
-    let counts = expected(
-        &setup,
-        &beam(CALIBRATION_LEVEL),
-        &calibration_sample(CALIBRATION_DENSITY),
-    );
-    let m = calibration_measurement(&setup, (rounded(&counts.0), rounded(&counts.1)));
-    let span = calibration(&setup).pulse.energy_span_ev;
-    let truth = [span.0, span.1].map(|energy| r + slope * energy.sqrt());
-    let fit_with = |high| {
+fn a_storage_fraction_rising_with_energy_or_on_its_bound_is_recovered() {
+    {
+        let (r, slope) = (0.1, 0.02);
+        let mut setup = calibration_foil(&CALIBRATION_PULSE, T0_US, FLIGHT_PATH_M);
+        let laws = setup.pulse.params().clone();
+        setup.pulse = Arc::new(
+            IkedaCarpenter::new(
+                IkedaCarpenterParams {
+                    r: EnergyLaw::SqrtE { a0: slope, a1: r },
+                    ..laws
+                },
+                FLIGHT_PATH_M,
+                &SynthesisGrid {
+                    e_min_ev: 1.0,
+                    e_max_ev: 200.0,
+                    n_energies: 32,
+                    n_tau: 256,
+                },
+            )
+            .expect("valid IC model"),
+        );
+        let counts = expected(
+            &setup,
+            &beam(CALIBRATION_LEVEL),
+            &calibration_sample(CALIBRATION_DENSITY),
+        );
+        let m = calibration_measurement(&setup, (rounded(&counts.0), rounded(&counts.1)));
+        let span = calibration(&setup).pulse.energy_span_ev;
+        let truth = [span.0, span.1].map(|energy| r + slope * energy.sqrt());
+        let fit_with = |high| {
+            let mut calibration = calibration(&setup);
+            calibration.pulse.r = Value::Fitted(0.15);
+            calibration.pulse.r_high = high;
+            fit_counts(&m, &calibration).expect("fit")
+        };
+        let fit = fit_with(Some(Value::Fitted(0.15)));
+        assert!(fit.converged);
+        let pulls: Vec<f64> = [fit.r, fit.r_high.expect("R_high")]
+            .iter()
+            .zip(truth)
+            .enumerate()
+            .map(|(i, (estimate, truth))| (estimate - truth) / error_bar(&fit, 2 + i))
+            .collect();
+        assert!(pulls.iter().all(|p| p.abs() <= BOUND.sqrt()), "{pulls:?}");
+        let constant = fit_with(None);
+        assert!(
+            constant.deviance - fit.deviance >= 10.0,
+            "{} vs {}",
+            constant.deviance,
+            fit.deviance
+        );
+    }
+    {
+        let mut pulse = CALIBRATION_PULSE;
+        pulse[4] = 0.0;
+        let setup = calibration_foil(&pulse, T0_US, FLIGHT_PATH_M);
+        let counts = expected(
+            &setup,
+            &beam(CALIBRATION_LEVEL),
+            &calibration_sample(CALIBRATION_DENSITY),
+        );
+        let m = calibration_measurement(&setup, (rounded(&counts.0), rounded(&counts.1)));
         let mut calibration = calibration(&setup);
         calibration.pulse.r = Value::Fitted(0.15);
-        calibration.pulse.r_high = high;
-        fit_counts(&m, &calibration).expect("fit")
-    };
-    let fit = fit_with(Some(Value::Fitted(0.15)));
-    assert!(fit.converged);
-    let pulls: Vec<f64> = [fit.r, fit.r_high.expect("R_high")]
-        .iter()
-        .zip(truth)
-        .enumerate()
-        .map(|(i, (estimate, truth))| (estimate - truth) / error_bar(&fit, 2 + i))
-        .collect();
-    assert!(pulls.iter().all(|p| p.abs() <= BOUND.sqrt()), "{pulls:?}");
-    let constant = fit_with(None);
-    assert!(
-        constant.deviance - fit.deviance >= 10.0,
-        "{} vs {}",
-        constant.deviance,
-        fit.deviance
-    );
-}
-
-#[test]
-fn a_storage_fraction_on_its_bound_converges_there() {
-    let mut pulse = CALIBRATION_PULSE;
-    pulse[4] = 0.0;
-    let setup = calibration_foil(&pulse, T0_US, FLIGHT_PATH_M);
-    let counts = expected(
-        &setup,
-        &beam(CALIBRATION_LEVEL),
-        &calibration_sample(CALIBRATION_DENSITY),
-    );
-    let m = calibration_measurement(&setup, (rounded(&counts.0), rounded(&counts.1)));
-    let mut calibration = calibration(&setup);
-    calibration.pulse.r = Value::Fitted(0.15);
-    calibration.pulse.r_high = Some(Value::Fitted(0.15));
-    let fit = fit_counts(&m, &calibration).expect("fit");
-    assert!(fit.converged);
-    let ends = [fit.r, fit.r_high.expect("R_high")];
-    assert!(ends.iter().all(|r| (0.0..1e-3).contains(r)), "{ends:?}");
+        calibration.pulse.r_high = Some(Value::Fitted(0.15));
+        let fit = fit_counts(&m, &calibration).expect("fit");
+        assert!(fit.converged);
+        let ends = [fit.r, fit.r_high.expect("R_high")];
+        assert!(ends.iter().all(|r| (0.0..1e-3).contains(r)), "{ends:?}");
+    }
+    {
+        let mut pulse = CALIBRATION_PULSE;
+        pulse[4] = 0.0;
+        let setup = calibration_foil(&pulse, T0_US, FLIGHT_PATH_M);
+        let counts = expected(
+            &setup,
+            &beam(CALIBRATION_LEVEL),
+            &calibration_sample(CALIBRATION_DENSITY),
+        );
+        let m = calibration_measurement(&setup, (rounded(&counts.0), rounded(&counts.1)));
+        let mut calibration = calibration(&setup);
+        calibration.pulse.r = Value::Fitted(0.15);
+        calibration.pulse.beta[0] = Value::Fitted(0.08);
+        let fit = fit_counts(&m, &calibration).expect("fit");
+        assert!(fit.converged, "{:?}", fit.unconverged);
+        assert_eq!(fit.on_bound, [false, false, false, true]);
+        let covariance = fit.covariance.as_ref().expect("covariance");
+        assert!(covariance.get(2, 2).is_nan() && covariance.get(3, 3).is_nan());
+        assert_eq!((fit.r, fit.beta[0]), (0.0, 0.08));
+    }
 }
 
 #[test]
@@ -6048,69 +5992,69 @@ mod pulse_calibration {
     }
 
     #[test]
-    fn a_pulse_with_other_exponents_is_calibrated_with_them() {
-        let setup = power_foil();
-        let counts = expected(&setup, &power_beam(), &power_sample());
-        let m = foil_measurement(
-            &setup,
-            (rounded(&counts.0), rounded(&counts.1)),
-            &power_sample(),
-        );
-        for sign in [1.0, -1.0] {
-            let start = power_start([Value::Fitted(0.5); 2], sign);
-            let (calibrated, fit) =
-                PulseCalibration::new(&m, &start, foil_provenance()).expect("calibration");
-            let text = calibrated.to_json();
-            let read = PulseCalibration::from_json(&text).expect("file");
-            assert_eq!(read.to_json(), text);
-            let carried = read.calibration().pulse;
-            assert!(carried.prior.is_some());
-            for (carried, fitted) in carried.exponents.iter().zip(fit.exponents) {
-                assert!(
-                    matches!(*carried, Value::Fitted(p) if p == fitted),
-                    "{carried:?}"
-                );
-            }
-            let estimates = power_estimates(&fit);
-            for (i, truth) in power_truth().into_iter().enumerate() {
-                let pull = (estimates[i] - truth) / error_bar(&fit, i);
-                assert!(pull.abs() <= BOUND.sqrt(), "{sign} {i}: {pull}");
-            }
-            for (exponent, truth) in fit.exponents.iter().zip(&POWER_PULSE[6..]) {
-                assert!((exponent - truth).abs() <= 1e-3, "{sign}: {exponent}");
-            }
-        }
-    }
-
-    #[test]
-    fn exponents_held_at_one_half_move_the_temperature_of_counts_made_with_others() {
-        let setup = power_foil();
-        let counts = expected(&setup, &power_beam(), &power_sample());
-        let m = fitted_from(
-            foil_measurement(
+    fn a_pulse_with_other_exponents_is_calibrated_with_them_and_not_held_at_one_half() {
+        {
+            let setup = power_foil();
+            let counts = expected(&setup, &power_beam(), &power_sample());
+            let m = foil_measurement(
                 &setup,
                 (rounded(&counts.0), rounded(&counts.1)),
                 &power_sample(),
-            ),
-            250.0,
-        );
-        let fit =
-            |exponents: [Value; 2]| fit_counts(&m, &power_start(exponents, 1.0)).expect("fit");
-        let (fitted, held) = (fit([Value::Fitted(0.5); 2]), fit([Value::Known(0.5); 2]));
-        assert!(fitted.converged && held.converged);
-        let error = |fit: &CountsFit| fit.temperature() - TEMPERATURE_K;
-        assert!(
-            error(&fitted).abs() <= 0.1 && fitted.deviance <= 1.0,
-            "fitted: {} K, deviance {}",
-            error(&fitted),
-            fitted.deviance
-        );
-        assert!(
-            error(&held) <= -2.0 && held.deviance >= 50.0,
-            "held: {} K, deviance {}",
-            error(&held),
-            held.deviance
-        );
+            );
+            for sign in [1.0, -1.0] {
+                let start = power_start([Value::Fitted(0.5); 2], sign);
+                let (calibrated, fit) =
+                    PulseCalibration::new(&m, &start, foil_provenance()).expect("calibration");
+                let text = calibrated.to_json();
+                let read = PulseCalibration::from_json(&text).expect("file");
+                assert_eq!(read.to_json(), text);
+                let carried = read.calibration().pulse;
+                assert!(carried.prior.is_some());
+                for (carried, fitted) in carried.exponents.iter().zip(fit.exponents) {
+                    assert!(
+                        matches!(*carried, Value::Fitted(p) if p == fitted),
+                        "{carried:?}"
+                    );
+                }
+                let estimates = power_estimates(&fit);
+                for (i, truth) in power_truth().into_iter().enumerate() {
+                    let pull = (estimates[i] - truth) / error_bar(&fit, i);
+                    assert!(pull.abs() <= BOUND.sqrt(), "{sign} {i}: {pull}");
+                }
+                for (exponent, truth) in fit.exponents.iter().zip(&POWER_PULSE[6..]) {
+                    assert!((exponent - truth).abs() <= 1e-3, "{sign}: {exponent}");
+                }
+            }
+        }
+        {
+            let setup = power_foil();
+            let counts = expected(&setup, &power_beam(), &power_sample());
+            let m = fitted_from(
+                foil_measurement(
+                    &setup,
+                    (rounded(&counts.0), rounded(&counts.1)),
+                    &power_sample(),
+                ),
+                250.0,
+            );
+            let fit =
+                |exponents: [Value; 2]| fit_counts(&m, &power_start(exponents, 1.0)).expect("fit");
+            let (fitted, held) = (fit([Value::Fitted(0.5); 2]), fit([Value::Known(0.5); 2]));
+            assert!(fitted.converged && held.converged);
+            let error = |fit: &CountsFit| fit.temperature() - TEMPERATURE_K;
+            assert!(
+                error(&fitted).abs() <= 0.1 && fitted.deviance <= 1.0,
+                "fitted: {} K, deviance {}",
+                error(&fitted),
+                fitted.deviance
+            );
+            assert!(
+                error(&held) <= -2.0 && held.deviance >= 50.0,
+                "held: {} K, deviance {}",
+                error(&held),
+                held.deviance
+            );
+        }
     }
 
     #[test]
@@ -6548,123 +6492,123 @@ mod maps {
     }
 
     #[test]
-    fn a_map_of_poisson_counts_converges() {
-        for seed in [4, 22] {
+    fn a_map_of_poisson_counts_converges_and_reports_each_sweep_and_step_against_its_prediction() {
+        {
+            let seed = 22;
             let (tiled, _) = drawn(seed, 1.0e-4);
             let map = tiled.map(Value::Fitted(400.0), [Value::Known(0.0); 5]);
             let result = fit_map_as_started(&map, &tiled.calibration(), &|_| {}).expect("map");
             assert!(result.converged, "seed {seed}: {:?}", result.unconverged);
             assert!(result.identified.slice(s![..2, ..]).iter().all(|&t| t));
         }
-    }
+        {
+            let (tiled, _) = drawn(4, 1.0e-4);
+            let map = tiled.map(Value::Fitted(400.0), [Value::Known(0.0); 5]);
+            let events = Mutex::new(Vec::new());
+            let report = |event: MapProgress| events.lock().expect("the events").push(event);
+            let result = fit_map_as_started(&map, &tiled.calibration(), &report).expect("map");
+            assert!(result.converged, "{:?}", result.unconverged);
+            assert!(result.identified.slice(s![..2, ..]).iter().all(|&t| t));
+            let events = events.into_inner().expect("the events");
+            assert_eq!(events[0], MapProgress::Pass { pass: 1 });
 
-    #[test]
-    fn a_map_reports_each_sweep_and_each_step_s_change_against_its_prediction() {
-        let (tiled, _) = drawn(4, 1.0e-4);
-        let map = tiled.map(Value::Fitted(400.0), [Value::Known(0.0); 5]);
-        let events = Mutex::new(Vec::new());
-        let report = |event: MapProgress| events.lock().expect("the events").push(event);
-        let result = fit_map_as_started(&map, &tiled.calibration(), &report).expect("map");
-        assert!(result.converged, "{:?}", result.unconverged);
-        let events = events.into_inner().expect("the events");
-        assert_eq!(events[0], MapProgress::Pass { pass: 1 });
-
-        // Four patches and the empty pixels: a sweep counts its five fits once each
-        // before the event it leads to; no patch fails, so no step is followed by fits.
-        let mut sweeps = Vec::new();
-        let mut fits: Vec<(Sweep, usize)> = Vec::new();
-        let mut last = events[0];
-        for event in &events[1..] {
-            if let MapProgress::Region { sweep, done, of } = *event {
-                assert_eq!(of, 5, "{event:?}");
-                fits.push((sweep, done));
-                continue;
-            }
-            let kind = fits.first().map(|&(kind, _)| kind);
-            if let Some(kind) = kind {
-                assert!(fits.iter().all(|&(sweep, _)| sweep == kind), "{fits:?}");
-                let mut done: Vec<usize> = fits.iter().map(|&(_, done)| done).collect();
-                done.sort_unstable();
-                assert_eq!(done, [1, 2, 3, 4, 5], "{kind:?}");
-                sweeps.push(kind);
-                fits.clear();
-            }
-            let expected = match (last, *event) {
-                (MapProgress::Pass { .. }, MapProgress::Decrement { .. }) => Some(Sweep::Start),
-                (MapProgress::Trial { change, .. }, MapProgress::Decrement { .. }) => {
-                    assert!(change <= 0.0, "{last:?} was taken");
-                    None
+            // Four patches and the empty pixels: a sweep counts its five fits once each
+            // before the event it leads to; no patch fails, so no step is followed by fits.
+            let mut sweeps = Vec::new();
+            let mut fits: Vec<(Sweep, usize)> = Vec::new();
+            let mut last = events[0];
+            for event in &events[1..] {
+                if let MapProgress::Region { sweep, done, of } = *event {
+                    assert_eq!(of, 5, "{event:?}");
+                    fits.push((sweep, done));
+                    continue;
                 }
-                (MapProgress::Decrement { decrement, .. }, MapProgress::Decrement { .. }) => {
-                    assert!(decrement < 1e-6, "{last:?} called for a step");
-                    Some(Sweep::Weights)
+                let kind = fits.first().map(|&(kind, _)| kind);
+                if let Some(kind) = kind {
+                    assert!(fits.iter().all(|&(sweep, _)| sweep == kind), "{fits:?}");
+                    let mut done: Vec<usize> = fits.iter().map(|&(_, done)| done).collect();
+                    done.sort_unstable();
+                    assert_eq!(done, [1, 2, 3, 4, 5], "{kind:?}");
+                    sweeps.push(kind);
+                    fits.clear();
                 }
-                (MapProgress::Decrement { decrement, .. }, MapProgress::Trial { .. }) => {
-                    assert!(decrement >= 1e-6, "{last:?} called for no step");
-                    Some(Sweep::Trial)
-                }
-                (MapProgress::Trial { change, .. }, MapProgress::Trial { .. }) => {
-                    assert!(change.is_nan() || change > 0.0, "{last:?} was not taken");
-                    Some(Sweep::Trial)
-                }
-                _ => panic!("{event:?} after {last:?}"),
-            };
-            assert_eq!(kind, expected, "{event:?} after {last:?}");
-            last = *event;
-        }
-        assert!(fits.is_empty(), "{fits:?}");
-        assert!(matches!(last, MapProgress::Decrement { .. }), "{last:?}");
-        assert_eq!(sweeps.first(), Some(&Sweep::Start));
-        assert_eq!(sweeps.last(), Some(&Sweep::Weights));
-        assert!(sweeps.contains(&Sweep::Trial), "{sweeps:?}");
-
-        let mut decrement = f64::NAN;
-        let mut steps = 0;
-        let mut full_steps = 0;
-        let mut within_reach = 0;
-        for event in &events {
-            match *event {
-                MapProgress::Decrement { decrement: d, .. } => decrement = d,
-                MapProgress::Trial {
-                    steps: step,
-                    halving,
-                    predicted,
-                    change,
-                } => {
-                    steps = step;
-                    // An unclamped Newton step's quadratic model falls by its decrement.
-                    if halving == 0 {
-                        full_steps += 1;
-                        assert!(
-                            (predicted / -decrement - 1.0).abs() <= 1e-9,
-                            "step {step}: {predicted} predicted at a decrement of {decrement}"
-                        );
+                let expected = match (last, *event) {
+                    (MapProgress::Pass { .. }, MapProgress::Decrement { .. }) => Some(Sweep::Start),
+                    (MapProgress::Trial { change, .. }, MapProgress::Decrement { .. }) => {
+                        assert!(change <= 0.0, "{last:?} was taken");
+                        None
                     }
-                    // Within the quadratic model's reach the change is the predicted one.
-                    if (-1.0..=-1e-4).contains(&predicted) {
-                        within_reach += 1;
-                        assert!(
-                            (change / predicted - 1.0).abs() <= 0.1,
-                            "step {step}: {change} for {predicted} predicted"
-                        );
+                    (MapProgress::Decrement { decrement, .. }, MapProgress::Decrement { .. }) => {
+                        assert!(decrement < 1e-6, "{last:?} called for a step");
+                        Some(Sweep::Weights)
                     }
+                    (MapProgress::Decrement { decrement, .. }, MapProgress::Trial { .. }) => {
+                        assert!(decrement >= 1e-6, "{last:?} called for no step");
+                        Some(Sweep::Trial)
+                    }
+                    (MapProgress::Trial { change, .. }, MapProgress::Trial { .. }) => {
+                        assert!(change.is_nan() || change > 0.0, "{last:?} was not taken");
+                        Some(Sweep::Trial)
+                    }
+                    _ => panic!("{event:?} after {last:?}"),
+                };
+                assert_eq!(kind, expected, "{event:?} after {last:?}");
+                last = *event;
+            }
+            assert!(fits.is_empty(), "{fits:?}");
+            assert!(matches!(last, MapProgress::Decrement { .. }), "{last:?}");
+            assert_eq!(sweeps.first(), Some(&Sweep::Start));
+            assert_eq!(sweeps.last(), Some(&Sweep::Weights));
+            assert!(sweeps.contains(&Sweep::Trial), "{sweeps:?}");
+
+            let mut decrement = f64::NAN;
+            let mut steps = 0;
+            let mut full_steps = 0;
+            let mut within_reach = 0;
+            for event in &events {
+                match *event {
+                    MapProgress::Decrement { decrement: d, .. } => decrement = d,
+                    MapProgress::Trial {
+                        steps: step,
+                        halving,
+                        predicted,
+                        change,
+                    } => {
+                        steps = step;
+                        // An unclamped Newton step's quadratic model falls by its decrement.
+                        if halving == 0 {
+                            full_steps += 1;
+                            assert!(
+                                (predicted / -decrement - 1.0).abs() <= 1e-9,
+                                "step {step}: {predicted} predicted at a decrement of {decrement}"
+                            );
+                        }
+                        // Within the quadratic model's reach the change is the predicted one.
+                        if (-1.0..=-1e-4).contains(&predicted) {
+                            within_reach += 1;
+                            assert!(
+                                (change / predicted - 1.0).abs() <= 0.1,
+                                "step {step}: {change} for {predicted} predicted"
+                            );
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
+            assert_eq!(steps, result.steps);
+            assert!(full_steps >= 1, "no full step was reported");
+            assert!(within_reach >= 2, "{within_reach} trials within reach");
+            assert!(decrement < 1e-6, "{decrement}");
+            assert_eq!(
+                MapProgress::Region {
+                    sweep: Sweep::Trial,
+                    done: 2,
+                    of: 5
+                }
+                .to_string(),
+                "trial step: region 2 of 5"
+            );
         }
-        assert_eq!(steps, result.steps);
-        assert!(full_steps >= 1, "no full step was reported");
-        assert!(within_reach >= 2, "{within_reach} trials within reach");
-        assert!(decrement < 1e-6, "{decrement}");
-        assert_eq!(
-            MapProgress::Region {
-                sweep: Sweep::Trial,
-                done: 2,
-                of: 5
-            }
-            .to_string(),
-            "trial step: region 2 of 5"
-        );
     }
 
     #[test]
@@ -6773,44 +6717,6 @@ mod maps {
     }
 
     #[test]
-    fn a_map_counted_by_the_first_hit_law_is_not_summed() {
-        let (mut tiled, _) = drawn(4, 3.0e-4);
-        // A first-hit map takes single pixels and at most one empty pixel.
-        for x in 1..4 {
-            tiled.excluded[[4, x]] = true;
-        }
-        let first_hit = MapFirstHit {
-            shutters: Vec::new(),
-            preceding_counts: None,
-        };
-        for run in 0..2 {
-            let mut map = MapMeasurement {
-                binning: 1,
-                ..tiled.map(Value::Fitted(400.0), [Value::Known(0.0); 5])
-            };
-            map.first_hit[run] = Some(&first_hit);
-            let patches = map.patches().expect("patches");
-            let fitted = patches.iter().filter(|&&kind| kind == Patch::Sample);
-            assert_eq!(fitted.count(), 16);
-            let events = Mutex::new(Vec::new());
-            let report = |event: MapProgress| events.lock().expect("the events").push(event);
-            // Without shutters the regions' fits are refused, after the start is chosen.
-            let Err(error) = fit_map_reporting(&map, &tiled.calibration(), &report) else {
-                panic!("run {run}: a map without shutters was fitted");
-            };
-            assert!(error.to_string().contains("first-hit shutters"), "{error}");
-            let events = events.into_inner().expect("the events");
-            assert_eq!(events.first(), Some(&MapProgress::Pass { pass: 1 }));
-            assert!(
-                !events
-                    .iter()
-                    .any(|event| matches!(event, MapProgress::Summed { .. })),
-                "run {run}: {events:?}"
-            );
-        }
-    }
-
-    #[test]
     #[ignore = "slow; run scientific validation"]
     fn a_poisson_map_s_temperature_error_bars_cover_the_truth() {
         // Per map: the mean pull, the mean squared pull and the share within one sd.
@@ -6841,46 +6747,229 @@ mod maps {
     }
 
     #[test]
-    fn a_template_fit_counts_would_refuse_is_refused_before_any_patch_is_fitted() {
-        let truths = [([THIN, THIN], 300.0)];
-        let tiled = tiled(&truths, |_, _| 0, (1, 1));
-        let map = tiled.map(Value::Fitted(0.5), [Value::Known(0.0); 5]);
-        match fit_map(&map, &tiled.calibration()) {
-            Err(PipelineError::InvalidParameter(message)) => {
-                assert!(message.starts_with("temperature"), "{message}")
+    fn maps_the_fit_does_not_describe_are_refused() {
+        {
+            let setup = standard();
+            let edges: Vec<f64> = (0..=577).map(|k| 350.0 + 0.2 * f64::from(k)).collect();
+            let counts = Array3::zeros((577, 1, 7));
+            let mut broken = counts.clone();
+            broken[[3, 0, 1]] = f64::NAN;
+            let none = Array2::from_elem((1, 7), false);
+            let all = Array2::from_elem((1, 7), true);
+            let six = Array2::from_shape_fn((1, 7), |(_, x)| x < 6);
+            let base = MapMeasurement {
+                time_edges_us: edges,
+                charge_ratio: CHARGE_RATIO,
+                normalization: Value::Fitted(1.0),
+                time_background: NO_TIME_BACKGROUND,
+                room_background: None,
+                open_counts: counts.view(),
+                sample_counts: counts.view(),
+                first_hit: [None, None],
+                open_live: None,
+                sample_live: None,
+                excluded: none.view(),
+                sample: all.view(),
+                empty: none.view(),
+                binning: 1,
+                material: Material {
+                    covariances: Vec::new(),
+                    library: EndfLibrary::EndfB8_0,
+                    excluded_ranges: Vec::new(),
+                    isotopes: vec![(hafnium_like(20.0), Value::Fitted(THIN))],
+                    temperature_k: Value::Known(TEMPERATURE_K),
+                    thickness_variance: Value::Known(0.0),
+                    lattice: None,
+                },
+                background: [Value::Known(0.0); 5],
+                gamma_transmission: Value::Known(1.0),
+                capture_gammas: Value::Known(0.0),
+                in_scatter: Value::Known(0.0),
+                empty_background: [Value::Known(0.0); 5],
+            };
+            let refused =
+                |map: &MapMeasurement<'_>, expected: &str| match fit_map(map, &calibration(&setup))
+                {
+                    Err(
+                        PipelineError::InvalidParameter(message)
+                        | PipelineError::ShapeMismatch(message),
+                    ) => {
+                        assert!(message.contains(expected), "{message}")
+                    }
+                    other => panic!("{other:?}"),
+                };
+            refused(&base, "patch (0, 0): the open-beam run has no counts");
+            let mut map = base.clone();
+            map.sample = six.view();
+            refused(&map, "patch (0, 0): the open-beam run has no counts");
+            map.sample_counts = broken.view();
+            refused(&map, "got NaN in bin 3 of pixel (0, 1)");
+            map.sample = none.view();
+            refused(&map, "no patch");
+            map.sample = six.view();
+            map.empty = all.view();
+            refused(&map, "both behind the sample and empty");
+            map.binning = 0;
+            refused(&map, "at least one pixel");
+            map.empty = all.slice(s![.., 1..]);
+            refused(&map, "the empty mask has shape");
+            let mut narrow = base.clone();
+            narrow.excluded = none.slice(s![.., 1..]);
+            narrow.empty = all.view();
+            refused(&narrow, "the excluded mask has shape");
+            map.sample_counts = counts.slice(s![1.., .., ..]);
+            refused(&map, "sample counts of shape");
+            let no_bins = Array3::zeros((0, 1, 7));
+            let mut map = base.clone();
+            map.time_edges_us.clear();
+            map.open_counts = no_bins.view();
+            map.sample_counts = no_bins.view();
+            assert!(matches!(
+                fit_map(&map, &calibration(&setup)),
+                Err(PipelineError::FlightTimeGrid(_))
+            ));
+            let mut measured_empty = base.clone();
+            measured_empty.empty_background[0] = Value::Measured {
+                value: 0.0,
+                sd: 0.1,
+            };
+            refused(&measured_empty, "empty pixels is not supported");
+            let mut carrying = base.clone();
+            carrying.material.covariances =
+                vec![(0, synthetic_covariance(&hafnium_like(20.0), 0.01))];
+            refused(&carrying, "does not yet carry");
+            let short = Array3::from_elem((2, 1, 7), 1.0);
+            let mut short_live = base.clone();
+            short_live.sample_live = Some(short.view());
+            assert!(matches!(
+                fit_map(&short_live, &calibration(&setup)),
+                Err(PipelineError::ShapeMismatch(message)) if message.starts_with("sample live fractions of shape")
+            ));
+            let dead = Array3::zeros((577, 1, 7));
+            let mut dead_live = base.clone();
+            dead_live.open_live = Some(dead.view());
+            refused(&dead_live, "count 0 and live fraction 0");
+            let mut measured = base.clone();
+            measured.background[0] = Value::Measured {
+                value: 0.0,
+                sd: 0.1,
+            };
+            refused(&measured, "once per patch");
+        }
+        {
+            let truths = [([THIN, THIN], 300.0)];
+            let tiled = tiled(&truths, |_, _| 0, (1, 1));
+            let map = tiled.map(Value::Fitted(0.5), [Value::Known(0.0); 5]);
+            match fit_map(&map, &tiled.calibration()) {
+                Err(PipelineError::InvalidParameter(message)) => {
+                    assert!(message.starts_with("temperature"), "{message}")
+                }
+                other => panic!("{other:?}"),
             }
-            other => panic!("{other:?}"),
+        }
+        {
+            let (mut tiled, _) = drawn(4, 3.0e-4);
+            // A first-hit map takes single pixels and at most one empty pixel.
+            for x in 1..4 {
+                tiled.excluded[[4, x]] = true;
+            }
+            let first_hit = MapFirstHit {
+                shutters: Vec::new(),
+                preceding_counts: None,
+            };
+            for run in 0..2 {
+                let mut map = MapMeasurement {
+                    binning: 1,
+                    ..tiled.map(Value::Fitted(400.0), [Value::Known(0.0); 5])
+                };
+                map.first_hit[run] = Some(&first_hit);
+                let patches = map.patches().expect("patches");
+                let fitted = patches.iter().filter(|&&kind| kind == Patch::Sample);
+                assert_eq!(fitted.count(), 16);
+                let events = Mutex::new(Vec::new());
+                let report = |event: MapProgress| events.lock().expect("the events").push(event);
+                // Without shutters the regions' fits are refused, after the start is chosen.
+                let Err(error) = fit_map_reporting(&map, &tiled.calibration(), &report) else {
+                    panic!("run {run}: a map without shutters was fitted");
+                };
+                assert!(error.to_string().contains("first-hit shutters"), "{error}");
+                let events = events.into_inner().expect("the events");
+                assert_eq!(events.first(), Some(&MapProgress::Pass { pass: 1 }));
+                assert!(
+                    !events
+                        .iter()
+                        .any(|event| matches!(event, MapProgress::Summed { .. })),
+                    "run {run}: {events:?}"
+                );
+            }
         }
     }
 
     #[test]
-    fn a_patch_at_a_known_5000_k_is_fitted() {
-        let truths = [([THIN, THIN], 5000.0)];
-        let tiled = tiled(&truths, |_, _| 0, (1, 1));
-        let map = tiled.map(Value::Known(5000.0), [Value::Known(0.0); 5]);
-        let result = fit_map(&map, &tiled.calibration()).expect("map");
-        assert!(result.converged);
-        assert!(result.failed[[0, 0]].is_none(), "{:?}", result.failed);
-    }
-
-    #[test]
-    fn a_patch_whose_counts_say_nothing_of_its_temperature_is_fitted() {
-        let truths = [([THIN, THIN], 300.0), ([0.0, 0.0], 300.0)];
-        let mut tiled = tiled(&truths, |_, j| j, (1, 2));
-        tiled.counts[1]
-            .slice_mut(s![.., 0..2, 2..4])
-            .mapv_inplace(|count| (1.1 * count).round());
-        let mut map = tiled.map(Value::Fitted(400.0), [Value::Known(0.0); 5]);
-        map.normalization = Value::Fitted(TERMS[0]);
-        map.background = padded([Value::Known(0.05), Value::Known(0.0), Value::Known(0.0)]);
-        for (_, density) in &mut map.material.isotopes {
-            *density = Value::Fitted(0.0);
+    fn patches_the_counts_say_little_of_are_fitted_with_what_they_leave_undetermined() {
+        {
+            let truths = [([THIN, THIN], 5000.0)];
+            let tiled = tiled(&truths, |_, _| 0, (1, 1));
+            let map = tiled.map(Value::Known(5000.0), [Value::Known(0.0); 5]);
+            let result = fit_map(&map, &tiled.calibration()).expect("map");
+            assert!(result.converged);
+            assert!(result.failed[[0, 0]].is_none(), "{:?}", result.failed);
         }
-        let result = fit_map(&map, &tiled.calibration()).expect("map");
-        assert!(result.converged);
-        assert!(result.failed[[0, 1]].is_none(), "{:?}", result.failed);
-        assert!((0..2).all(|m| result.densities[m][[0, 1]] == 0.0));
-        assert!(result.temperature_sd_k[[0, 1]].is_nan());
+        {
+            let truths = [([THIN, THIN], 300.0), ([0.0, 0.0], 300.0)];
+            let mut tiled = tiled(&truths, |_, j| j, (1, 2));
+            tiled.counts[1]
+                .slice_mut(s![.., 0..2, 2..4])
+                .mapv_inplace(|count| (1.1 * count).round());
+            let mut map = tiled.map(Value::Fitted(400.0), [Value::Known(0.0); 5]);
+            map.normalization = Value::Fitted(TERMS[0]);
+            map.background = padded([Value::Known(0.05), Value::Known(0.0), Value::Known(0.0)]);
+            for (_, density) in &mut map.material.isotopes {
+                *density = Value::Fitted(0.0);
+            }
+            let result = fit_map(&map, &tiled.calibration()).expect("map");
+            assert!(result.converged);
+            assert!(result.failed[[0, 1]].is_none(), "{:?}", result.failed);
+            assert!((0..2).all(|m| result.densities[m][[0, 1]] == 0.0));
+            assert!(result.temperature_sd_k[[0, 1]].is_nan());
+        }
+        {
+            let first = hafnium_like(20.0);
+            let mut twin = first.clone();
+            twin.za += 1;
+            let truths = [([THIN, THIN], 300.0)];
+            let tiled = tiled_from(map_setup(), [first, twin], 0.05, &truths, |_, _| 0, (1, 1));
+            let mut map = tiled.map(Value::Fitted(400.0), [Value::Known(0.0); 5]);
+            map.normalization = Value::Fitted(TERMS[0]);
+            let result = fit_map(&map, &tiled.calibration()).expect("map");
+            assert!(result.converged);
+            assert!(result.failed[[0, 0]].is_none(), "{:?}", result.failed);
+            assert!((0..2).all(|m| result.density_sd[m][[0, 0]].is_nan()));
+            assert!(result.temperature_sd_k[[0, 0]].is_finite());
+        }
+        {
+            let truths = [([0.0, 0.0], 300.0)];
+            let tiled = tiled(&truths, |_, _| 0, (1, 2));
+            let none = Array2::from_elem(tiled.empty.dim(), false);
+            let mut map = tiled.map(Value::Known(300.0), [Value::Known(0.0); 5]);
+            for (_, density) in &mut map.material.isotopes {
+                *density = Value::Known(0.0);
+            }
+            map.empty = none.view();
+            let joint = tiled.joint(&map, &tiled.calibration());
+            let result = fit_map(&map, &tiled.calibration()).expect("map");
+            let joint_covariance = joint.covariance.as_ref().expect("covariance");
+            assert!((0..3).all(|i| joint_covariance.get(i, i).is_nan()));
+            assert!(result.converged);
+            let shared = result.shared_covariance.as_ref().expect("covariance");
+            assert!(shared.get(0, 0).is_nan());
+            for patch in [[0, 0], [0, 1]] {
+                let covariance = result.covariances.covariance[patch]
+                    .as_ref()
+                    .expect("covariance");
+                assert!(covariance.get(0, 0).is_nan(), "{covariance:?}");
+            }
+        }
     }
 
     #[test]
@@ -6989,31 +7078,6 @@ mod maps {
     }
 
     #[test]
-    fn a_quantity_moving_with_an_undetermined_shared_one_is_undetermined() {
-        let truths = [([0.0, 0.0], 300.0)];
-        let tiled = tiled(&truths, |_, _| 0, (1, 2));
-        let none = Array2::from_elem(tiled.empty.dim(), false);
-        let mut map = tiled.map(Value::Known(300.0), [Value::Known(0.0); 5]);
-        for (_, density) in &mut map.material.isotopes {
-            *density = Value::Known(0.0);
-        }
-        map.empty = none.view();
-        let joint = tiled.joint(&map, &tiled.calibration());
-        let result = fit_map(&map, &tiled.calibration()).expect("map");
-        let joint_covariance = joint.covariance.as_ref().expect("covariance");
-        assert!((0..3).all(|i| joint_covariance.get(i, i).is_nan()));
-        assert!(result.converged);
-        let shared = result.shared_covariance.as_ref().expect("covariance");
-        assert!(shared.get(0, 0).is_nan());
-        for patch in [[0, 0], [0, 1]] {
-            let covariance = result.covariances.covariance[patch]
-                .as_ref()
-                .expect("covariance");
-            assert!(covariance.get(0, 0).is_nan(), "{covariance:?}");
-        }
-    }
-
-    #[test]
     fn a_map_with_every_shared_quantity_known_fits_its_patches() {
         let truths = [([THIN, THIN], 300.0), ([1.5 * THIN, 0.5 * THIN], 450.0)];
         let tiled = tiled(&truths, |i, _| i, (2, 1));
@@ -7045,22 +7109,6 @@ mod maps {
                 }
             }
         }
-    }
-
-    #[test]
-    fn densities_the_counts_cannot_tell_apart_are_left_undetermined() {
-        let first = hafnium_like(20.0);
-        let mut twin = first.clone();
-        twin.za += 1;
-        let truths = [([THIN, THIN], 300.0)];
-        let tiled = tiled_from(map_setup(), [first, twin], 0.05, &truths, |_, _| 0, (1, 1));
-        let mut map = tiled.map(Value::Fitted(400.0), [Value::Known(0.0); 5]);
-        map.normalization = Value::Fitted(TERMS[0]);
-        let result = fit_map(&map, &tiled.calibration()).expect("map");
-        assert!(result.converged);
-        assert!(result.failed[[0, 0]].is_none(), "{:?}", result.failed);
-        assert!((0..2).all(|m| result.density_sd[m][[0, 0]].is_nan()));
-        assert!(result.temperature_sd_k[[0, 0]].is_finite());
     }
 
     #[test]
@@ -7228,14 +7276,50 @@ fn fitted_and_expected(measurement: &Measurement, calibration: &Calibration) -> 
 }
 
 #[test]
-fn expected_counts_are_the_all_known_fit_s_predicted_counts() {
+fn expected_counts_are_the_all_known_fit_s_predicted_counts_on_a_grid_halving_changes_within_the_bound()
+ {
     let setup = standard();
     let sample = [(hafnium_like(20.0), THIN)];
     let counts = expected(&setup, &beam(1.0e5), &sample);
     let mut m = measurement(&setup, (rounded(&counts.0), rounded(&counts.1)), &sample);
     m.material_mut().isotopes[0].1 = Value::Known(THIN);
-    let (_, difference) = fitted_and_expected(&m, &calibration(&setup));
+    let calibration = calibration(&setup);
+    let (fit, difference) = fitted_and_expected(&m, &calibration);
     assert!(difference <= 1e-13, "{difference}");
+
+    let beams = [fit.regions[0].beam.clone()];
+    let chosen = expected_counts(&m, &calibration, &beams, None).expect("chosen");
+    assert!(chosen.halvings >= 1);
+    let coarser =
+        expected_counts(&m, &calibration, &beams, Some(chosen.halvings - 1)).expect("coarser");
+    assert_eq!(coarser.points, chosen.points / 2 + 1);
+    let change: f64 = (0..2)
+        .flat_map(|run| chosen.regions[0][run].iter().zip(&coarser.regions[0][run]))
+        .map(|(fine, coarse)| (fine - coarse).powi(2) / fine)
+        .sum();
+    assert!(change <= BOUND, "{change}");
+
+    let refused = expected_counts(&m, &calibration, &[], None).expect_err("no beam");
+    assert!(
+        matches!(refused, PipelineError::ShapeMismatch(_)),
+        "{refused}"
+    );
+
+    let overflowing = BeamSpline::new((300.0, 500.0), vec![800.0; 4], None).expect("a beam");
+    for halvings in [None, Some(0)] {
+        let beams = std::slice::from_ref(&overflowing);
+        let refused = expected_counts(&m, &calibration, beams, halvings)
+            .expect_err("exp(800) is not a count");
+        assert!(
+            matches!(&refused, PipelineError::InvalidParameter(message) if message.contains("open-beam count of region 0")),
+            "{refused}"
+        );
+    }
+    let close = (1000.0_f64, 1000.0_f64.next_up());
+    assert!(BeamSpline::new(close, vec![0.0; 4], None).is_err());
+    for curvature in [f64::NAN, f64::INFINITY] {
+        assert!(BeamSpline::new((300.0, 500.0), vec![0.0; 4], Some(curvature)).is_err());
+    }
 }
 
 #[test]
@@ -7286,34 +7370,6 @@ fn expected_counts_follow_a_lattice_a_background_and_live_fractions() {
         .map(|run| largest_relative_difference(&again.regions[0][run], &without.regions[0][run]))
         .fold(0.0, f64::max);
     assert!(moved <= 1e-12, "{moved}");
-}
-
-#[test]
-fn expected_counts_choose_a_grid_that_halving_changes_within_the_bound() {
-    let setup = standard();
-    let sample = [(hafnium_like(20.0), THIN)];
-    let counts = expected(&setup, &beam(1.0e5), &sample);
-    let mut m = measurement(&setup, (rounded(&counts.0), rounded(&counts.1)), &sample);
-    m.material_mut().isotopes[0].1 = Value::Known(THIN);
-    let calibration = calibration(&setup);
-    let fit = fit_counts(&m, &calibration).expect("fit");
-    let beams = [fit.regions[0].beam.clone()];
-    let chosen = expected_counts(&m, &calibration, &beams, None).expect("chosen");
-    assert!(chosen.halvings >= 1);
-    let coarser =
-        expected_counts(&m, &calibration, &beams, Some(chosen.halvings - 1)).expect("coarser");
-    assert_eq!(coarser.points, chosen.points / 2 + 1);
-    let change: f64 = (0..2)
-        .flat_map(|run| chosen.regions[0][run].iter().zip(&coarser.regions[0][run]))
-        .map(|(fine, coarse)| (fine - coarse).powi(2) / fine)
-        .sum();
-    assert!(change <= BOUND, "{change}");
-
-    let refused = expected_counts(&m, &calibration, &[], None).expect_err("no beam");
-    assert!(
-        matches!(refused, PipelineError::ShapeMismatch(_)),
-        "{refused}"
-    );
 }
 
 #[test]
@@ -7401,30 +7457,6 @@ fn expected_counts_of_a_first_hit_run_are_its_arrivals_before_the_response() {
 }
 
 #[test]
-fn expected_counts_refuse_a_count_that_is_not_finite_on_either_grid_choice() {
-    let setup = standard();
-    let sample = [(hafnium_like(20.0), THIN)];
-    let counts = expected(&setup, &beam(1.0e5), &sample);
-    let mut m = measurement(&setup, (rounded(&counts.0), rounded(&counts.1)), &sample);
-    m.material_mut().isotopes[0].1 = Value::Known(THIN);
-    let overflowing = BeamSpline::new((300.0, 500.0), vec![800.0; 4], None).expect("a beam");
-    for halvings in [None, Some(0)] {
-        let beams = std::slice::from_ref(&overflowing);
-        let refused = expected_counts(&m, &calibration(&setup), beams, halvings)
-            .expect_err("exp(800) is not a count");
-        assert!(
-            matches!(&refused, PipelineError::InvalidParameter(message) if message.contains("open-beam count of region 0")),
-            "{refused}"
-        );
-    }
-    let close = (1000.0_f64, 1000.0_f64.next_up());
-    assert!(BeamSpline::new(close, vec![0.0; 4], None).is_err());
-    for curvature in [f64::NAN, f64::INFINITY] {
-        assert!(BeamSpline::new((300.0, 500.0), vec![0.0; 4], Some(curvature)).is_err());
-    }
-}
-
-#[test]
 fn a_beam_kept_because_a_richer_one_was_not_fitted_is_not_a_converged_fit() {
     let c = EnergyLaw::Const;
     let params = IkedaCarpenterParams {
@@ -7468,60 +7500,4 @@ fn a_beam_kept_because_a_richer_one_was_not_fitted_is_not_a_converged_fit() {
         rule.contains("region 0") && rule.contains("32 intervals") && rule.contains("step limit"),
         "{rule}"
     );
-}
-
-#[test]
-fn a_decay_the_counts_leave_undetermined_beside_a_storage_fraction_on_its_bound_ends_at_its_start()
-{
-    let mut pulse = CALIBRATION_PULSE;
-    pulse[4] = 0.0;
-    let setup = calibration_foil(&pulse, T0_US, FLIGHT_PATH_M);
-    let counts = expected(
-        &setup,
-        &beam(CALIBRATION_LEVEL),
-        &calibration_sample(CALIBRATION_DENSITY),
-    );
-    let m = calibration_measurement(&setup, (rounded(&counts.0), rounded(&counts.1)));
-    let mut calibration = calibration(&setup);
-    calibration.pulse.r = Value::Fitted(0.15);
-    calibration.pulse.beta[0] = Value::Fitted(0.08);
-    let fit = fit_counts(&m, &calibration).expect("fit");
-    assert!(fit.converged, "{:?}", fit.unconverged);
-    assert_eq!(fit.on_bound, [false, false, false, true]);
-    let covariance = fit.covariance.as_ref().expect("covariance");
-    assert!(covariance.get(2, 2).is_nan() && covariance.get(3, 3).is_nan());
-    assert_eq!((fit.r, fit.beta[0]), (0.0, 0.08));
-}
-
-#[test]
-fn densities_the_counts_cannot_tell_apart_are_kept_beside_a_quantity_on_its_bound() {
-    let setup = standard();
-    let first = hafnium_like(20.0);
-    let mut twin = first.clone();
-    twin.za += 1;
-    let counts = with_background(
-        &setup,
-        &beam(1.0e6),
-        &[(first.clone(), 2.0 * THIN)],
-        TEMPERATURE_K,
-        [1.0, 0.02, 0.0, 0.0],
-    );
-    let starts = [1.5 * THIN, 0.2 * THIN];
-    let mut m = measurement(
-        &setup,
-        (rounded(&counts.0), rounded(&counts.1)),
-        &[(first, starts[0]), (twin, starts[1])],
-    );
-    m.regions[0].background[0] = Value::Within {
-        start: 0.5,
-        lower: 0.1,
-        upper: 1.0,
-    };
-    let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
-    assert!(fit.converged, "{:?}", fit.unconverged);
-    assert_eq!(fit.on_bound, [false, false, true]);
-    let covariance = fit.covariance.as_ref().expect("covariance");
-    assert!(covariance.get(0, 0).is_nan() && covariance.get(1, 1).is_nan());
-    let sum: f64 = fit.regions[0].densities.iter().sum();
-    assert!((sum - starts[0] - starts[1]).abs() > 0.1 * THIN, "{sum}");
 }

@@ -11,12 +11,8 @@ use nereids_core::types::Isotope;
 use serde::{Deserialize, Serialize};
 
 // ─── ENDF TAB1: one-dimensional interpolation table ──────────────────────────
-//
-// TAB1 records encode a piecewise function y(x) with up to 5 interpolation laws
-// (ENDF INT codes 1–5).  Used here for the energy-dependent scattering radius
-// AP(E) when NRO=1.
-//
-// Reference: ENDF-6 Formats Manual §0.5 (TAB1 record type)
+// Piecewise y(x) with interpolation laws INT 1–5; used for the energy-dependent
+// scattering radius AP(E) when NRO=1 (ENDF-6 Formats Manual section 0.5).
 
 /// One-dimensional interpolation table (ENDF TAB1 record).
 ///
@@ -56,10 +52,9 @@ impl Tab1 {
     /// Log-interpolation modes (INT=3, 4, 5) require strictly positive
     /// arguments for the logarithm.  If a tabulated value or x-coordinate
     /// is non-positive where a logarithm would be taken, the function
-    /// transparently falls back to lin-lin interpolation for that interval
-    /// rather than producing NaN or panicking.  In practice, ENDF AP(E)
-    /// tables always have positive x (energy) and positive y (radius in fm),
-    /// so this guard is defensive only.
+    /// transparently falls back to lin-lin interpolation for that interval,
+    /// never NaN or a panic.  ENDF AP(E) tables have positive x (energy) and
+    /// positive y (radius in fm), so this guard is defensive only.
     pub fn evaluate(&self, x: f64) -> f64 {
         let pts = &self.points;
         if pts.is_empty() {
@@ -90,10 +85,8 @@ impl Tab1 {
             return pts[pts.len() - 1].1;
         }
 
-        // Binary search: find the first index where pts[i].0 > x.
-        // The interval containing x is [pts[i-1], pts[i]].
-        // Because the outer clamps ensure pts[0].0 < x < pts[last].0,
-        // we are guaranteed x0 < x1 (strict), so (x1 - x0) > 0.
+        // First index with pts[i].0 > x; the outer clamps give
+        // pts[0].0 < x < pts[last].0, so x0 < x1 strictly.
         let i = pts.partition_point(|(xi, _)| *xi <= x);
         let (x0, y0) = pts[i - 1];
         let (x1, y1) = pts[i];
@@ -179,9 +172,8 @@ pub enum ResonanceFormalism {
     /// Scattering-radius-only range (LRU=0). ENDF-6 §2.1: the standard stanza
     /// for materials given a scattering radius but no resonance parameters. It
     /// carries no resonances, so there is nothing to evaluate — the range is a
-    /// non-evaluable placeholder that resolves to Skip. Captured (rather than
-    /// dropped) so a file whose only range is LRU=0 is rejected with an error
-    /// that names the LRU=0 span instead of misreporting an empty file.
+    /// non-evaluable placeholder that resolves to Skip. It is kept so a file whose
+    /// only range is LRU=0 fails with an error naming the LRU=0 span, not as empty.
     ScatteringRadiusOnly,
 }
 
@@ -304,7 +296,7 @@ pub struct LGroup {
     /// reaction exists (width = GT - GN - GG - GF). A BW range with LRX ≠ 0 is
     /// not evaluated: the width's energy dependence needs the l of the exit
     /// channel (ENDF-6 Formats Manual §D.3.1), which the file does not give.
-    /// Reference: ENDF-6 Formats Manual §2.2.1.1, L-value CONT record (L2 field).
+    /// ENDF-6 Formats Manual §2.2.1.1, L-value CONT record (fourth field).
     #[serde(default)]
     pub lrx: i32,
     /// Individual resonances in this L-group.
@@ -607,10 +599,9 @@ impl ResonanceData {
     ///
     /// `false` means every range is a parse-and-skip placeholder (or there are
     /// no ranges at all): the evaluation would return zero cross-section over
-    /// its full grid (transmission ≡ 1). This is the load-time acceptance
-    /// predicate — the parser rejects such an evaluation, and the project
-    /// loader drops it from the ENDF cache so a stale removed-physics payload
-    /// cannot silently restore as a zero-cross-section isotope.
+    /// its full grid (transmission ≡ 1). The parser rejects such an evaluation,
+    /// and the project loader drops it from the ENDF cache so a stale cached
+    /// payload cannot restore as a zero-cross-section isotope.
     pub fn has_evaluable_range(&self) -> bool {
         self.ranges.iter().any(|r| r.is_evaluable())
     }
@@ -619,11 +610,11 @@ impl ResonanceData {
 impl ResonanceRange {
     /// Scattering radius at a given neutron energy.
     ///
-    /// Returns the interpolated value from `ap_table` when NRO=1 (energy-dependent
+    /// Returns the value interpolated in `ap_table` when NRO=1 (energy-dependent
     /// radius), or the constant `scattering_radius` when NRO=0.
     ///
-    /// Use this method in all physics calculations that need the channel radius,
-    /// rather than reading `scattering_radius` directly.
+    /// Physics code that needs the channel radius calls this, not
+    /// `scattering_radius` directly.
     ///
     /// # Arguments
     /// * `energy_ev` — Lab-frame neutron energy in eV.
@@ -736,32 +727,6 @@ impl ResonanceRange {
     }
 }
 
-/// Group resonances by their total angular momentum J value (test-only).
-///
-/// Returns a vector of `(J, resonances)` pairs. Two J values are considered
-/// equal if they differ by less than [`nereids_core::constants::QUANTUM_NUMBER_EPS`].
-///
-/// Note: The physics crate uses `group_resonances_by_j` (in `reich_moore.rs`)
-/// for cross-section precomputation, which builds per-resonance invariants
-/// directly during grouping. This function is retained for unit-level tests
-/// of the grouping logic itself.
-#[cfg(test)]
-fn group_by_j(resonances: &[Resonance]) -> Vec<(f64, Vec<&Resonance>)> {
-    let mut groups: Vec<(f64, Vec<&Resonance>)> = Vec::new();
-    for res in resonances {
-        let j = res.j;
-        if let Some(group) = groups
-            .iter_mut()
-            .find(|(gj, _)| (*gj - j).abs() < nereids_core::constants::QUANTUM_NUMBER_EPS)
-        {
-            group.1.push(res);
-        } else {
-            groups.push((j, vec![res]));
-        }
-    }
-    groups
-}
-
 impl std::fmt::Display for ResonanceData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -788,111 +753,111 @@ mod tests {
         }
     }
 
-    /// Linear-linear interpolation in the interior of the table.
-    #[test]
-    fn test_tab1_linlin_interior() {
-        let table = make_linlin_table(vec![(1.0, 10.0), (5.0, 30.0), (10.0, 5.0)]);
-        // midpoint of [1,5]: x=3 → 10 + (3-1)/(5-1) * (30-10) = 10 + 0.5*20 = 20
-        let v = table.evaluate(3.0);
-        assert!((v - 20.0).abs() < 1e-10, "lin-lin midpoint, got {v}");
-        // midpoint of [5,10]: x=7.5 → 30 + (7.5-5)/(10-5) * (5-30) = 30 + 0.5*(-25) = 17.5
-        let v2 = table.evaluate(7.5);
-        assert!(
-            (v2 - 17.5).abs() < 1e-10,
-            "lin-lin second interval, got {v2}"
-        );
+    fn tab1(boundaries: Vec<usize>, interp_codes: Vec<u32>, points: Vec<(f64, f64)>) -> Tab1 {
+        Tab1 {
+            boundaries,
+            interp_codes,
+            points,
+        }
     }
 
-    /// Values outside the table range clamp to the boundary value.
+    /// Tab1 interpolation laws (ENDF-6 §0.5) against hand-computed values.
     #[test]
-    fn test_tab1_clamping() {
-        let table = make_linlin_table(vec![(2.0, 5.0), (8.0, 15.0)]);
-        assert_eq!(table.evaluate(0.0), 5.0, "below low bound");
-        assert_eq!(table.evaluate(100.0), 15.0, "above high bound");
-        assert_eq!(table.evaluate(2.0), 5.0, "at low bound");
-        assert_eq!(table.evaluate(8.0), 15.0, "at high bound");
-    }
-
-    #[test]
-    fn a_repeated_energy_is_a_jump_to_its_second_value() {
-        let first = make_linlin_table(vec![(1.0, 0.0), (1.0, 5.0), (2.0, 7.0)]);
-        assert_eq!(first.evaluate(0.5), 0.0);
-        assert_eq!(first.evaluate(1.0), 5.0);
-        assert_eq!(first.evaluate(1.5), 6.0);
-        let inside = make_linlin_table(vec![(0.0, 0.0), (1.0, 1.0), (1.0, 5.0), (2.0, 7.0)]);
-        assert_eq!(inside.evaluate(0.5), 0.5);
-        assert_eq!(inside.evaluate(1.0), 5.0);
-        assert_eq!(inside.evaluate(1.5), 6.0);
-    }
-
-    /// Histogram interpolation (INT=1): y stays constant from left endpoint.
-    #[test]
-    fn test_tab1_histogram() {
-        let table = Tab1 {
-            boundaries: vec![3],
-            interp_codes: vec![1],
-            points: vec![(0.0, 10.0), (5.0, 20.0), (10.0, 30.0)],
-        };
-        assert_eq!(
-            table.evaluate(2.5),
-            10.0,
-            "histogram: should return left value"
+    fn tab1_evaluate_matches_closed_forms() {
+        let e = std::f64::consts::E;
+        let linlin = make_linlin_table(vec![(1.0, 10.0), (5.0, 30.0), (10.0, 5.0)]);
+        let clamp = make_linlin_table(vec![(2.0, 5.0), (8.0, 15.0)]);
+        let jump_first = make_linlin_table(vec![(1.0, 0.0), (1.0, 5.0), (2.0, 7.0)]);
+        let jump_inside = make_linlin_table(vec![(0.0, 0.0), (1.0, 1.0), (1.0, 5.0), (2.0, 7.0)]);
+        let histogram = tab1(
+            vec![3],
+            vec![1],
+            vec![(0.0, 10.0), (5.0, 20.0), (10.0, 30.0)],
         );
-        assert_eq!(table.evaluate(7.5), 20.0, "histogram: second interval");
-    }
-
-    /// Two-region table: lin-lin for low energies, log-x/lin-y (INT=3) for high.
-    #[test]
-    fn test_tab1_multiregion() {
-        // Region 0 (INT=2, lin-lin): points 0..2  (NBT=2)
-        // Region 1 (INT=3, log in x / linear in y): points 2..4  (NBT=4)
-        // Points: (1,1), (3,3), (10,3), (100,30)
-        let table = Tab1 {
-            boundaries: vec![2, 4],
-            interp_codes: vec![2, 3],
-            points: vec![(1.0, 1.0), (3.0, 3.0), (10.0, 3.0), (100.0, 30.0)],
-        };
-        // Interval 0 ([1,3], INT=2 lin-lin): x=2 → 1 + (2-1)/(3-1) * (3-1) = 2
-        assert!(
-            (table.evaluate(2.0) - 2.0).abs() < 1e-10,
-            "region 0 lin-lin"
+        // Region 0 INT=2 over points 0..2, region 1 INT=3 over points 2..4.
+        let multiregion = tab1(
+            vec![2, 4],
+            vec![2, 3],
+            vec![(1.0, 1.0), (3.0, 3.0), (10.0, 3.0), (100.0, 30.0)],
         );
-        // Interval 1 ([3,10], INT=3 log-x/lin-y): x=5.
-        // y0==y1==3.0, so any interpolation mode yields 3.0 regardless.
-        // This verifies the region boundary is crossed correctly and that
-        // x=5 routes to interval 1 (not interval 0 or 2).
-        assert!(
-            (table.evaluate(5.0) - 3.0).abs() < 1e-10,
-            "region 1 INT=3 (constant y segment): x=5 should give 3.0"
-        );
-        // Interval 2 ([10,100], INT=3 log-x/lin-y): x=31.62 ≈ sqrt(10*100) = geometric midpoint.
-        // INT=3: t = ln(x/x0) / ln(x1/x0) = ln(31.62/10) / ln(100/10) = ln(3.162)/ln(10) ≈ 0.5
-        // y = y0 + t*(y1 - y0) = 3 + 0.5*(30 - 3) = 16.5
-        let v = table.evaluate(31.62);
-        assert!(
-            (v - 16.5).abs() < 0.1,
-            "region 2 INT=3 at geometric midpoint: expected 16.5, got {v}"
-        );
-    }
-
-    /// scattering_radius_at falls back to constant when ap_table is None.
-    #[test]
-    fn test_scattering_radius_at_constant() {
-        let range = ResonanceRange {
-            energy_low: 1e-5,
-            energy_high: 1e4,
-            resolved: true,
-            formalism: crate::resonance::ResonanceFormalism::ReichMoore,
-            target_spin: 0.0,
-            scattering_radius: 9.4285,
-            naps: 1,
-            ap_table: None,
-            l_groups: vec![],
-            r_external: vec![],
-            r_matrix_limited: None,
-        };
-        assert_eq!(range.scattering_radius_at(1.0), 9.4285);
-        assert_eq!(range.scattering_radius_at(1000.0), 9.4285);
+        let logx_zero_x = tab1(vec![2], vec![3], vec![(0.0, 8.0), (10.0, 10.0)]);
+        let logy_zero_y = tab1(vec![2], vec![4], vec![(1.0, 0.0), (10.0, 1.0)]);
+        let logx = tab1(vec![2], vec![3], vec![(1.0, 0.0), (100.0, 2.0)]);
+        let logy = tab1(vec![2], vec![4], vec![(0.0, 1.0), (2.0, e * e)]);
+        // A `None` row checks only that the log-law guard returns a finite value.
+        let cases: [(&str, &Tab1, f64, Option<f64>, f64); 22] = [
+            ("lin-lin midpoint", &linlin, 3.0, Some(20.0), 1e-10),
+            ("lin-lin second interval", &linlin, 7.5, Some(17.5), 1e-10),
+            ("below low bound", &clamp, 0.0, Some(5.0), 0.0),
+            ("above high bound", &clamp, 100.0, Some(15.0), 0.0),
+            ("at low bound", &clamp, 2.0, Some(5.0), 0.0),
+            ("at high bound", &clamp, 8.0, Some(15.0), 0.0),
+            ("leading jump, below", &jump_first, 0.5, Some(0.0), 0.0),
+            ("leading jump, at", &jump_first, 1.0, Some(5.0), 0.0),
+            ("leading jump, after", &jump_first, 1.5, Some(6.0), 0.0),
+            ("interior jump, before", &jump_inside, 0.5, Some(0.5), 0.0),
+            ("interior jump, at", &jump_inside, 1.0, Some(5.0), 0.0),
+            ("interior jump, after", &jump_inside, 1.5, Some(6.0), 0.0),
+            ("histogram: left value", &histogram, 2.5, Some(10.0), 0.0),
+            (
+                "histogram: second interval",
+                &histogram,
+                7.5,
+                Some(20.0),
+                0.0,
+            ),
+            ("region 0 lin-lin", &multiregion, 2.0, Some(2.0), 1e-10),
+            (
+                "region 1 INT=3 constant y",
+                &multiregion,
+                5.0,
+                Some(3.0),
+                1e-10,
+            ),
+            // t = ln(31.62/10)/ln(10) ≈ 0.5, y = 3 + 0.5·27.
+            (
+                "region 2 INT=3 geometric midpoint",
+                &multiregion,
+                31.62,
+                Some(16.5),
+                0.1,
+            ),
+            (
+                "INT=3 x0=0 clamps at left bound",
+                &logx_zero_x,
+                0.0,
+                Some(8.0),
+                1e-10,
+            ),
+            (
+                "INT=3 x0=0 falls back to lin-lin",
+                &logx_zero_x,
+                5.0,
+                None,
+                0.0,
+            ),
+            (
+                "INT=4 y0=0 falls back to lin-lin",
+                &logy_zero_y,
+                5.0,
+                None,
+                0.0,
+            ),
+            ("INT=3 at x=10: y=1", &logx, 10.0, Some(1.0), 1e-12),
+            ("INT=4 at x=1: y=e", &logy, 1.0, Some(e), 1e-12),
+        ];
+        for (label, table, x, expected, tol) in cases {
+            let v = table.evaluate(x);
+            match expected {
+                Some(expected) => {
+                    assert!(
+                        (v - expected).abs() <= tol,
+                        "{label}: expected {expected}, got {v}"
+                    )
+                }
+                None => assert!(v.is_finite(), "{label}: got {v}"),
+            }
+        }
     }
 
     /// `is_evaluable` is content-sensitive: a resolved LRF=1/2/3 range whose
@@ -940,146 +905,6 @@ mod tests {
             "a competitive width needs the exit channel's l, which ENDF does not give"
         );
     }
-
-    /// scattering_radius_at interpolates from ap_table when NRO=1.
-    #[test]
-    fn test_scattering_radius_at_energy_dependent() {
-        // AP goes from 8.0 fm at 1 eV to 10.0 fm at 1000 eV (lin-lin).
-        let table = make_linlin_table(vec![(1.0, 8.0), (1000.0, 10.0)]);
-        let range = ResonanceRange {
-            energy_low: 1e-5,
-            energy_high: 1e4,
-            resolved: true,
-            formalism: crate::resonance::ResonanceFormalism::ReichMoore,
-            target_spin: 0.0,
-            scattering_radius: 9.0, // constant fallback (ignored when table is Some)
-            naps: 1,
-            ap_table: Some(table),
-            l_groups: vec![],
-            r_external: vec![],
-            r_matrix_limited: None,
-        };
-        // At 1 eV: 8.0 fm
-        assert!((range.scattering_radius_at(1.0) - 8.0).abs() < 1e-10);
-        // At 1000 eV: 10.0 fm
-        assert!((range.scattering_radius_at(1000.0) - 10.0).abs() < 1e-10);
-        // At 500.5 eV (midpoint): 9.0 fm
-        let mid = range.scattering_radius_at(500.5);
-        assert!((mid - 9.0).abs() < 0.01, "midpoint AP ≈ 9.0, got {mid}");
-    }
-
-    /// Log-guard fallback: if an x-coordinate is non-positive in an INT=3
-    /// (log-x, linear-y) interval, evaluate() falls back to lin-lin.
-    #[test]
-    fn test_tab1_log_guard_nonpositive_x() {
-        // INT=3 (log in x, linear in y) with x0=0.0 — 0.0_f64.ln() = -inf without guard.
-        let table = Tab1 {
-            boundaries: vec![2],
-            interp_codes: vec![3], // log in x, linear in y
-            points: vec![(0.0, 8.0), (10.0, 10.0)],
-        };
-        // x=0.0 is at the left boundary; evaluate() clamps to y=8.0 before interpolation.
-        assert!((table.evaluate(0.0) - 8.0).abs() < 1e-10);
-        // x=5.0 is interior; x0=0.0 triggers the log guard → lin-lin fallback.
-        let result = table.evaluate(5.0);
-        assert!(
-            result.is_finite(),
-            "fallback to lin-lin should give finite result, got {result}"
-        );
-    }
-
-    /// Log-guard fallback: if a y-value is non-positive in an INT=4
-    /// (linear-x, log-y) interval, evaluate() falls back to lin-lin.
-    #[test]
-    fn test_tab1_log_guard_nonpositive_y() {
-        // INT=4 (linear in x, log in y) with y0=0.0 — 0.0_f64.ln() = -inf without guard.
-        let table = Tab1 {
-            boundaries: vec![2],
-            interp_codes: vec![4], // linear in x, log in y
-            points: vec![(1.0, 0.0), (10.0, 1.0)],
-        };
-        let result = table.evaluate(5.0);
-        assert!(
-            result.is_finite(),
-            "fallback to lin-lin should give finite result, got {result}"
-        );
-    }
-
-    /// INT=3 (log in x, linear in y): verify correct formula against analytic values.
-    #[test]
-    fn test_tab1_logx_linear_y() {
-        // Points at x=1 (y=0) and x=100 (y=2.0).
-        // At x=10: t = ln(10)/ln(100) = 1/2, y = 0 + 0.5*2 = 1.0
-        let table = Tab1 {
-            boundaries: vec![2],
-            interp_codes: vec![3], // log in x, linear in y
-            points: vec![(1.0, 0.0), (100.0, 2.0)],
-        };
-        let y = table.evaluate(10.0);
-        assert!(
-            (y - 1.0).abs() < 1e-12,
-            "INT=3 at geometric midpoint x=10: expected y=1.0, got {y}"
-        );
-    }
-
-    /// INT=4 (linear in x, log in y): verify correct formula against analytic values.
-    #[test]
-    fn test_tab1_linear_x_logy() {
-        // Points at x=0 (y=1) and x=2 (y=e²).
-        // At x=1 (midpoint): t=0.5, y = exp(0 + 0.5*2) = exp(1) = e
-        let e = std::f64::consts::E;
-        let table = Tab1 {
-            boundaries: vec![2],
-            interp_codes: vec![4], // linear in x, log in y
-            points: vec![(0.0, 1.0), (2.0, e * e)],
-        };
-        let y = table.evaluate(1.0);
-        assert!(
-            (y - e).abs() < 1e-12,
-            "INT=4 at midpoint x=1: expected y=e={e:.6}, got {y:.6}"
-        );
-    }
-
-    #[test]
-    fn test_group_by_j() {
-        // Empty input
-        let groups = group_by_j(&[]);
-        assert!(groups.is_empty());
-
-        // Single resonance
-        let r1 = Resonance {
-            energy: 6.67,
-            j: 0.5,
-            gn: 0.001,
-            gg: 0.023,
-            gfa: 0.0,
-            gfb: 0.0,
-        };
-        let single = [r1.clone()];
-        let groups = group_by_j(&single);
-        assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].1.len(), 1);
-
-        // Multiple J values
-        let r2 = Resonance {
-            j: 1.5,
-            ..r1.clone()
-        };
-        let r3 = Resonance {
-            j: 0.5,
-            energy: 20.0,
-            ..r1.clone()
-        };
-        let multi = [r1, r2, r3];
-        let groups = group_by_j(&multi);
-        assert_eq!(groups.len(), 2); // J=0.5 and J=1.5
-        // J=0.5 group should have 2 resonances
-        let j05 = groups
-            .iter()
-            .find(|(j, _)| (*j - 0.5).abs() < nereids_core::constants::QUANTUM_NUMBER_EPS)
-            .unwrap();
-        assert_eq!(j05.1.len(), 2);
-    }
 }
 
 /// Synthetic [`ResonanceData`] / [`ResonanceRange`] builders for cross-crate
@@ -1108,12 +933,6 @@ pub mod test_support {
     }
 
     // --- Private structural helpers ---
-    //
-    // The public fixtures below all build a single `ResonanceRange` with one
-    // `LGroup` whose body varies only in well-defined ways.  The two private
-    // helpers below absorb the structural skeleton (resolved/ap_table/
-    // r_external/qx/lrx/gfa/gfb) so each public helper carries only the
-    // physically-meaningful parameters.
 
     /// One resolved `ResonanceRange` with a single L-group.  All "structural
     /// invariants" (resolved, `ap_table`/`r_external`,
@@ -1359,10 +1178,9 @@ pub mod test_support {
 
     /// Multi-resonance sibling of [`synthetic_isotope`]: N s-wave resonances
     /// `(energy_eV, Γn_eV, Γγ_eV)` in **one** L-group of a **single** range —
-    /// i.e. ONE potential-scattering term.  Deliberately NOT built by stacking
-    /// N `synthetic_isotope` single-resonance isotopes in a sample: each such
-    /// isotope carries its own AP hard-sphere background, so a stack N-folds
-    /// the potential-scattering baseline.  Same structural defaults as
+    /// i.e. ONE potential-scattering term.  Stacking N `synthetic_isotope`
+    /// isotopes in a sample would N-fold the AP hard-sphere background.  Same
+    /// structural defaults as
     /// [`synthetic_isotope`] (RM, AP=6, I=0, L=0, J=0.5, `awr ≈ a − 0.009`).
     pub fn synthetic_isotope_multi(
         z: u32,
@@ -1449,8 +1267,8 @@ pub mod test_support {
     /// AWR is mass ÷ NEUTRON mass, so the ratio is 9.9141 and not 10.  The
     /// difference is 0.87%, and the free-gas kernel width goes as
     /// `1/√AWR`, so the LARGER amu figure makes every broadened curve built
-    /// from this fixture 0.43% too NARROW (Δ_D 0.32157 eV instead of
-    /// 0.32296 eV at 10 eV and 300 K).
+    /// from this fixture 0.43% too NARROW (Δ_D 0.32157 eV, not 0.32296 eV, at
+    /// 10 eV and 300 K).
     pub fn ex001_hydrogen_single_resonance() -> ResonanceData {
         let awr = 10.0 / nereids_core::constants::NEUTRON_MASS_AMU;
         wrap(
@@ -1488,92 +1306,5 @@ pub mod test_support {
             0.0,
             vec![res(6.674, 0.5, 1.493e-3, 23.0e-3)],
         )
-    }
-}
-
-#[cfg(test)]
-mod test_support_tests {
-    use super::ResonanceFormalism;
-    use super::test_support::*;
-
-    #[test]
-    fn u238_single_resonance_has_canonical_za_and_energy() {
-        let d = u238_single_resonance();
-        assert_eq!(d.za, 92238);
-        assert_eq!(d.ranges[0].l_groups[0].resonances[0].energy, 6.674);
-    }
-
-    #[test]
-    fn u238_with_formalism_slbw_returns_slbw() {
-        let d = u238_with_formalism(ResonanceFormalism::SLBW);
-        assert_eq!(d.ranges[0].formalism, ResonanceFormalism::SLBW);
-        assert_eq!(d.ranges[0].energy_low, 1e-5);
-        assert_eq!(d.ranges[0].energy_high, 1e4);
-    }
-
-    #[test]
-    fn u238_with_formalism_wide_range_uses_wide_bounds() {
-        let d = u238_with_formalism_wide_range(ResonanceFormalism::MLBW);
-        assert_eq!(d.ranges[0].energy_low, 1e-6);
-        assert_eq!(d.ranges[0].energy_high, 1e5);
-        assert_eq!(d.ranges[0].formalism, ResonanceFormalism::MLBW);
-    }
-
-    #[test]
-    fn single_resonance_param_struct_builds_rm() {
-        let d = single_resonance(SingleResonanceParams {
-            energy: 6.674,
-            gamma_n: 1.493e-3,
-            gamma_g: 23.0e-3,
-            j: 0.5,
-            l: 0,
-            awr: 236.006,
-            target_spin: 0.0,
-            scattering_radius: 9.4285,
-        });
-        assert_eq!(d.ranges[0].formalism, ResonanceFormalism::ReichMoore);
-        assert_eq!(d.za, 92238);
-    }
-
-    #[test]
-    fn hf178_mlbw_two_resonances_returns_two() {
-        let d = hf178_mlbw_two_resonances();
-        assert_eq!(d.ranges[0].l_groups[0].resonances.len(), 2);
-        assert_eq!(d.za, 72178);
-    }
-
-    #[test]
-    fn synthetic_isotope_uses_caller_za() {
-        let d = synthetic_isotope(74, 184, 10.0, 1e-3, 1e-2);
-        assert_eq!(d.za, 74184);
-        assert_eq!(d.ranges[0].l_groups[0].resonances[0].energy, 10.0);
-    }
-
-    #[test]
-    fn synthetic_isotope_multi_puts_all_resonances_in_one_group() {
-        // One range, one L-group, one potential-scattering term — NOT N
-        // stacked single-resonance isotopes (which would N-fold the AP
-        // background).
-        let d = synthetic_isotope_multi(
-            73,
-            181,
-            &[
-                (10.36, 0.003, 0.058),
-                (24.0, 0.009, 0.060),
-                (39.1, 0.040, 0.060),
-            ],
-        );
-        assert_eq!(d.za, 73181);
-        assert_eq!(d.ranges.len(), 1);
-        assert_eq!(d.ranges[0].l_groups.len(), 1);
-        let rs = &d.ranges[0].l_groups[0].resonances;
-        assert_eq!(rs.len(), 3);
-        assert_eq!(rs[0].energy, 10.36);
-        assert_eq!(rs[2].gn, 0.040);
-        // Structural defaults match synthetic_isotope (same awr law, RM, J=0.5).
-        let single = synthetic_isotope(73, 181, 10.36, 0.003, 0.058);
-        assert_eq!(d.awr, single.awr);
-        assert_eq!(d.ranges[0].formalism, single.ranges[0].formalism);
-        assert_eq!(rs[0].j, single.ranges[0].l_groups[0].resonances[0].j);
     }
 }

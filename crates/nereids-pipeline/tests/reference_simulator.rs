@@ -134,7 +134,7 @@ fn a_beam_uniform_in_flight_time_fills_every_bin_in_proportion_to_its_width() {
 }
 
 #[test]
-fn a_black_band_removes_the_beam_it_covers_where_it_arrives() {
+fn a_black_band_removes_the_beam_it_covers_where_t0_and_the_flight_path_put_it() {
     let (total, centroid, _) = removed_moments(&instrument(triangle(), FLIGHT_PATH_M, T0_US));
     assert!(
         (total - 10.0 * COUNTS_PER_US).abs() <= 2.0 * STEP_US * COUNTS_PER_US,
@@ -146,10 +146,7 @@ fn a_black_band_removes_the_beam_it_covers_where_it_arrives() {
         (centroid - expected).abs() <= 1.0e-3,
         "the removed counts centre at {centroid} µs, not {expected} µs"
     );
-}
 
-#[test]
-fn t0_delays_every_count_by_the_same_time() {
     let range = (energy(560.0), energy(300.0));
     let early =
         instrument(triangle(), FLIGHT_PATH_M, T0_US).expected_counts(&beam, &band, range, STEP_US);
@@ -164,10 +161,7 @@ fn t0_delays_every_count_by_the_same_time() {
             k - 1
         );
     }
-}
 
-#[test]
-fn the_flight_path_sets_where_the_band_arrives() {
     let longer = 1.01 * FLIGHT_PATH_M;
     let (_, centroid, _) = removed_moments(&instrument(triangle(), longer, T0_US));
     let expected = T0_US + 445.0 * longer / FLIGHT_PATH_M + triangle_mean_us();
@@ -203,20 +197,29 @@ fn transmission_sees_ascending_energies_and_the_low_edge_is_first() {
 }
 
 #[test]
-#[should_panic(expected = "one value per energy")]
-fn a_transmission_of_the_wrong_length_is_refused() {
-    let short = |e: &[f64]| vec![1.0; e.len() / 2];
-    instrument(triangle(), FLIGHT_PATH_M, T0_US).expected_counts(
-        &beam,
-        &short,
-        (energy(560.0), energy(300.0)),
-        STEP_US,
+fn an_ikeda_carpenter_band_centres_at_its_mean_delay_and_spreads_by_its_pulse_variance() {
+    let mut instrument = instrument(ikeda_carpenter(), FLIGHT_PATH_M, T0_US);
+    instrument.time_edges_us = (400..=540).map(f64::from).collect();
+    let (_, centroid, variance) = removed_moments(&instrument);
+    let expected = T0_US + 445.0 + 3.0 / IC_ALPHA + IC_R / IC_BETA;
+    assert!(
+        (centroid - expected).abs() <= 1.0e-3,
+        "the removed counts centre at {centroid} µs, not {expected} µs"
     );
-}
+    let (slow_mean, slow_var) = (3.0 / IC_ALPHA, 3.0 / IC_ALPHA.powi(2));
+    let stored_mean = slow_mean + 1.0 / IC_BETA;
+    let second = (1.0 - IC_R) * (slow_var + slow_mean.powi(2))
+        + IC_R * (slow_var + 1.0 / IC_BETA.powi(2) + stored_mean.powi(2));
+    let pulse_var = second - (slow_mean + IC_R / IC_BETA).powi(2);
+    let band_var = 10.0_f64.powi(2) / 12.0;
+    let bin_var = 1.0 / 12.0;
+    let expected = band_var + pulse_var + bin_var;
+    assert!(
+        (variance - expected).abs() <= 1.0e-2,
+        "the removed counts spread by {variance} µs², not {expected} µs²"
+    );
 
-#[test]
-fn repeated_calls_give_identical_counts() {
-    let instrument = instrument(ikeda_carpenter(), FLIGHT_PATH_M, T0_US);
+    let instrument = self::instrument(ikeda_carpenter(), FLIGHT_PATH_M, T0_US);
     let range = (energy(560.0), energy(250.0));
     let first = instrument.expected_counts(&beam, &band, range, STEP_US);
     for _ in 0..5 {
@@ -233,68 +236,73 @@ fn repeated_calls_give_identical_counts() {
 }
 
 #[test]
-fn an_ikeda_carpenter_band_centres_at_its_mean_delay() {
-    let mut instrument = instrument(ikeda_carpenter(), FLIGHT_PATH_M, T0_US);
-    instrument.time_edges_us = (400..=540).map(f64::from).collect();
-    let (_, centroid, _) = removed_moments(&instrument);
-    let expected = T0_US + 445.0 + 3.0 / IC_ALPHA + IC_R / IC_BETA;
-    assert!(
-        (centroid - expected).abs() <= 1.0e-3,
-        "the removed counts centre at {centroid} µs, not {expected} µs"
-    );
-}
-
-#[test]
-#[should_panic(expected = "must bracket the time window")]
-fn a_range_that_misses_the_window_is_refused() {
-    instrument(triangle(), FLIGHT_PATH_M, T0_US).expected_counts(
-        &beam,
-        &open,
-        (energy(300.0), energy(250.0)),
-        STEP_US,
-    );
-}
-
-#[test]
-#[should_panic(expected = "transmission must lie in [0, 1]")]
-fn a_transmission_above_one_is_refused() {
-    let bright = |e: &[f64]| vec![1.01; e.len()];
-    instrument(triangle(), FLIGHT_PATH_M, T0_US).expected_counts(
-        &beam,
-        &bright,
-        (energy(560.0), energy(300.0)),
-        STEP_US,
-    );
-}
-
-#[test]
-#[should_panic(expected = "the beam must be finite and non-negative")]
-fn a_negative_beam_is_refused() {
-    instrument(triangle(), FLIGHT_PATH_M, T0_US).expected_counts(
-        &|e| -beam(e),
-        &open,
-        (energy(560.0), energy(300.0)),
-        STEP_US,
-    );
-}
-
-#[test]
-fn an_ikeda_carpenter_band_spreads_by_its_pulse_variance() {
-    let mut instrument = instrument(ikeda_carpenter(), FLIGHT_PATH_M, T0_US);
-    instrument.time_edges_us = (400..=540).map(f64::from).collect();
-    let (_, _, variance) = removed_moments(&instrument);
-    let (slow_mean, slow_var) = (3.0 / IC_ALPHA, 3.0 / IC_ALPHA.powi(2));
-    let stored_mean = slow_mean + 1.0 / IC_BETA;
-    let second = (1.0 - IC_R) * (slow_var + slow_mean.powi(2))
-        + IC_R * (slow_var + 1.0 / IC_BETA.powi(2) + stored_mean.powi(2));
-    let pulse_var = second - (slow_mean + IC_R / IC_BETA).powi(2);
-    let band_var = 10.0_f64.powi(2) / 12.0;
-    let bin_var = 1.0 / 12.0;
-    let expected = band_var + pulse_var + bin_var;
-    assert!(
-        (variance - expected).abs() <= 1.0e-2,
-        "the removed counts spread by {variance} µs², not {expected} µs²"
-    );
+fn inputs_the_simulator_cannot_use_are_refused() {
+    type Call = Box<dyn Fn()>;
+    let cases: [(&str, &str, Call); 4] = [
+        (
+            "transmission of the wrong length",
+            "one value per energy",
+            Box::new(|| {
+                let short = |e: &[f64]| vec![1.0; e.len() / 2];
+                instrument(triangle(), FLIGHT_PATH_M, T0_US).expected_counts(
+                    &beam,
+                    &short,
+                    (energy(560.0), energy(300.0)),
+                    STEP_US,
+                );
+            }),
+        ),
+        (
+            "range that misses the window",
+            "must bracket the time window",
+            Box::new(|| {
+                instrument(triangle(), FLIGHT_PATH_M, T0_US).expected_counts(
+                    &beam,
+                    &open,
+                    (energy(300.0), energy(250.0)),
+                    STEP_US,
+                );
+            }),
+        ),
+        (
+            "transmission above one",
+            "transmission must lie in [0, 1]",
+            Box::new(|| {
+                let bright = |e: &[f64]| vec![1.01; e.len()];
+                instrument(triangle(), FLIGHT_PATH_M, T0_US).expected_counts(
+                    &beam,
+                    &bright,
+                    (energy(560.0), energy(300.0)),
+                    STEP_US,
+                );
+            }),
+        ),
+        (
+            "negative beam",
+            "the beam must be finite and non-negative",
+            Box::new(|| {
+                instrument(triangle(), FLIGHT_PATH_M, T0_US).expected_counts(
+                    &|e| -beam(e),
+                    &open,
+                    (energy(560.0), energy(300.0)),
+                    STEP_US,
+                );
+            }),
+        ),
+    ];
+    for (label, expected, call) in cases {
+        let payload =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)).expect_err(label);
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or_default();
+        assert!(
+            message.contains(expected),
+            "{label}: panicked with {message:?}"
+        );
+    }
 }
 
 #[test]

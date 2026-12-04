@@ -14,7 +14,7 @@
 //! entries is therefore wrong (a run paused for 90 % of its duration may
 //! contain just two pause entries).  All statistics here use
 //! **last-value-held** time-weighted integration instead: `value[0]` holds
-//! from `t = 0`, each `value[i]` holds until the next log entry, and the
+//! starting at `t = 0`, each `value[i]` holds until the next log entry, and the
 //! final value holds to the end of the run.  Intervals are clamped to
 //! `[0, duration]` (DASlogs timestamps can precede the run start).
 //!
@@ -91,8 +91,8 @@ pub struct RunHealth {
     /// check [`median_power`](Self::median_power), which is co-reported.
     pub beam_dip_fraction: Option<f64>,
     /// Sample median of the power PV entries (median of the logged
-    /// values, *not* time-weighted — documented deliberately: it is the
-    /// threshold anchor, not an exposure estimate).
+    /// values, *not* time-weighted: it is the threshold anchor, not an
+    /// exposure estimate).
     pub median_power: Option<f64>,
     /// Run duration in seconds: `/entry/duration` when present, else the
     /// latest log timestamp across the PVs read (a lower bound).
@@ -103,7 +103,7 @@ pub struct RunHealth {
     pub n_power_entries: usize,
 }
 
-/// Compute a run-health summary from `/entry/DASlogs` of a NeXus file.
+/// Compute a run-health summary of `/entry/DASlogs` in a NeXus file.
 ///
 /// See the [module docs](self) for the last-value-held semantics, the
 /// duration fallback, and the SNS PV-name defaults.
@@ -175,9 +175,8 @@ pub fn run_health(path: &Path, options: &RunHealthOptions) -> Result<RunHealth, 
         None
     };
 
-    // The pause PV is a state flag (any nonzero value means "paused", sign
-    // included), but beam power is physically non-negative — a negative
-    // entry is malformed data, not a dip, so it takes the hard-error path.
+    // Any nonzero pause value (either sign) means paused; a negative beam power
+    // is malformed data, not a dip, and is a hard error.
     let pause = match &daslogs {
         Some(group) => read_pv_series(group, &options.pause_pv, false)?,
         None => None,
@@ -296,7 +295,7 @@ type PvSeries = (Vec<f64>, Vec<f64>);
 /// Returns `Ok(None)` when the PV link is absent (valid file without that
 /// log) **or** when the PV is present but both series are empty — "no
 /// entries logged" carries no integrable information, so it is treated
-/// like absence rather than corruption (a hard error here would discard
+/// like absence, not corruption (a hard error here would discard
 /// the other PV's summary).  Returns `Err` when the PV is present but
 /// malformed: unreadable group/datasets, length-mismatched series,
 /// non-finite entries, negative values when `require_non_negative` is set
@@ -333,11 +332,8 @@ fn read_pv_series(
     let time = read_series("time")?;
     let value = read_series("value")?;
 
-    // Present-but-empty (zero entries in BOTH series) is "no entries
-    // logged", semantically closer to an absent PV than to corruption —
-    // map to Ok(None) so the other PV's summary survives.  An empty time
-    // with a non-empty value (or vice versa) still falls through to the
-    // length-mismatch error below: that IS corruption.
+    // Both series empty means nothing logged: Ok(None) keeps the other PV's summary.
+    // Only one empty is corruption and hits the length-mismatch error below.
     if time.is_empty() && value.is_empty() {
         return Ok(None);
     }
@@ -349,22 +345,8 @@ fn read_pv_series(
         )));
     }
 
-    // Drop corrupt device-reconnect records (B12). Real SNS
-    // files — furnace channels BL10:SE:ND1:* on runs 19383/19386/19392 —
-    // contain reconnect entries with the exact signature `time == 0.0` AND
-    // a subnormal uninitialized-memory value (~6.9e-310).  A subnormal is
-    // `is_finite() == true`, so without this guard the leading such record
-    // would silently enter the power median and the time-weighted
-    // integration.  These are also the records that produce the backward
-    // `time = 0.0` jump mid-log, so dropping them ALSO removes the spurious
-    // non-ascending step — `run_health` then works on the very furnace PV
-    // a user asked about, instead of failing the ascending-time check
-    // below.  Both parts of the signature are required so a legitimate
-    // (if physically implausible) subnormal reading at a NORMAL timestamp
-    // is not silently discarded; and a genuine non-subnormal backward jump
-    // is still NOT dropped — it trips the ascending-time hard error, so
-    // real scrambled logs stay loud.  Matches `read_run_log`'s policy on
-    // the leading-record case.
+    // Reconnect records (SNS furnace PVs) have time == 0.0 and a subnormal value (~6.9e-310);
+    // both are required to drop one, and other backward jumps still fail the ascending check.
     let (time, value): (Vec<f64>, Vec<f64>) = time
         .iter()
         .zip(&value)
@@ -412,7 +394,7 @@ fn read_pv_series(
 /// Last-value-held time-weighted fraction of `[0, duration]` where
 /// `pred(value)` holds.
 ///
-/// `value[0]` holds from `t = 0` (the value before the first logged
+/// `value[0]` holds starting at `t = 0` (the value before the first logged
 /// transition is taken to be the first logged value), `value[i]` holds
 /// over `[time[i], time[i+1])`, and the final value holds to `duration`.
 /// Interior interval bounds are clamped to `[0, duration]`, so the
@@ -442,7 +424,7 @@ fn lvh_fraction(time: &[f64], value: &[f64], duration: f64, pred: impl Fn(f64) -
 }
 
 /// Sample median of the logged values (mean of the two middle order
-/// statistics for even counts).  This is the median of the log *entries*,
+/// statistics for even counts).  It is the median of the log *entries*,
 /// not a time-weighted median — it anchors the dip threshold and must not
 /// be read as an exposure-weighted average.
 fn sample_median(values: &[f64]) -> f64 {
@@ -461,9 +443,11 @@ fn sample_median(values: &[f64]) -> f64 {
 mod tests {
     use super::*;
 
+    type Pv<'a> = (&'a str, &'a [f64], &'a [f64]);
+
     /// Write a minimal NeXus file with an optional `/entry/duration` and
     /// the given DASlogs PVs as parallel `time`/`value` series.
-    fn write_run(path: &Path, duration: Option<f64>, pvs: &[(&str, &[f64], &[f64])]) {
+    fn write_run(path: &Path, duration: Option<f64>, pvs: &[Pv<'_>]) {
         let file = hdf5::File::create(path).expect("create test file");
         let entry = file.create_group("entry").expect("create entry");
         if let Some(d) = duration {
@@ -474,6 +458,9 @@ mod tests {
                 .expect("create duration")
                 .write_scalar(&d)
                 .expect("write duration");
+        }
+        if pvs.is_empty() {
+            return;
         }
         let das = entry.create_group("DASlogs").expect("create DASlogs");
         for (name, time, value) in pvs {
@@ -495,305 +482,197 @@ mod tests {
         }
     }
 
-    /// T32: pause 0@0 / 1@10 / 0@20 over a 100 s run → 10 % paused.
-    #[test]
-    fn test_pause_fraction_basic() {
+    fn health(
+        duration: Option<f64>,
+        pvs: &[Pv<'_>],
+        options: &RunHealthOptions,
+    ) -> Result<RunHealth, IoError> {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("run.h5");
-        write_run(
-            &path,
-            Some(100.0),
-            &[("pause", &[0.0, 10.0, 20.0], &[0.0, 1.0, 0.0])],
-        );
-
-        let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-        assert_eq!(health.pause_fraction, Some(0.1));
-        assert_eq!(health.duration_s, Some(100.0));
-        assert_eq!(health.n_pause_entries, 3);
-        assert_eq!(health.beam_dip_fraction, None);
-        assert_eq!(health.median_power, None);
-        assert_eq!(health.n_power_entries, 0);
+        write_run(&path, duration, pvs);
+        run_health(&path, options)
     }
 
-    /// T33: absent pause PV → pause fields None, not an error.
-    #[test]
-    fn test_absent_pause_pv_is_none() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("run.h5");
-        write_run(
-            &path,
-            Some(100.0),
-            &[("proton_charge", &[0.0, 50.0], &[10.0, 10.0])],
-        );
-
-        let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-        assert_eq!(health.pause_fraction, None);
-        assert_eq!(health.n_pause_entries, 0);
-        assert!(health.beam_dip_fraction.is_some());
+    fn expect(
+        pause_fraction: Option<f64>,
+        beam_dip_fraction: Option<f64>,
+        median_power: Option<f64>,
+        duration_s: Option<f64>,
+        n_pause_entries: usize,
+        n_power_entries: usize,
+    ) -> RunHealth {
+        RunHealth {
+            pause_fraction,
+            beam_dip_fraction,
+            median_power,
+            duration_s,
+            n_pause_entries,
+            n_power_entries,
+        }
     }
 
-    /// T34: a single pause=1 entry holds over the whole window → 1.0.
+    /// Hand-computed time-weighted fractions with last-value-held semantics.
     #[test]
-    fn test_single_entry_holds_whole_window() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("run.h5");
-        write_run(&path, Some(100.0), &[("pause", &[10.0], &[1.0])]);
-
-        let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-        assert_eq!(health.pause_fraction, Some(1.0));
-        assert_eq!(health.n_pause_entries, 1);
-    }
-
-    /// T35: power dips below half the median are counted, and the sample
-    /// median is reported.
-    #[test]
-    fn test_beam_dip_fraction_and_median() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("run.h5");
-        // 10 → dip to 1 over [10, 20) → back to 10; median of
-        // [10, 1, 10, 10] = 10 (middle two of the sorted values).
-        write_run(
-            &path,
-            Some(40.0),
-            &[(
-                "proton_charge",
-                &[0.0, 10.0, 20.0, 30.0],
-                &[10.0, 1.0, 10.0, 10.0],
-            )],
-        );
-
-        let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-        assert_eq!(health.median_power, Some(10.0));
-        assert_eq!(health.beam_dip_fraction, Some(0.25));
-        assert_eq!(health.n_power_entries, 4);
-    }
-
-    /// T36: time/value length mismatch is malformed, not absent.
-    #[test]
-    fn test_length_mismatch_errors() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("run.h5");
-        write_run(
-            &path,
-            Some(100.0),
-            &[("pause", &[0.0, 10.0, 20.0], &[0.0, 1.0])],
-        );
-
-        let err = run_health(&path, &RunHealthOptions::default()).unwrap_err();
-        assert!(
-            matches!(err, IoError::InvalidParameter(_)),
-            "Expected InvalidParameter, got: {:?}",
-            err,
-        );
-        assert!(format!("{err}").contains("time has 3 entries but value has 2"));
-    }
-
-    /// T37: decreasing timestamps are malformed.
-    #[test]
-    fn test_non_ascending_time_errors() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("run.h5");
-        write_run(
-            &path,
-            Some(100.0),
-            &[("pause", &[0.0, 20.0, 10.0], &[0.0, 1.0, 0.0])],
-        );
-
-        let err = run_health(&path, &RunHealthOptions::default()).unwrap_err();
-        assert!(
-            format!("{err}").contains("ascending"),
-            "Expected ascending-time error, got: {err}",
-        );
-    }
-
-    /// (B12): corrupt device-reconnect records — `time = 0.0`
-    /// with a subnormal (~6.9e-310) value — are dropped, so `run_health`
-    /// works on furnace-style PVs instead of ingesting the subnormal into
-    /// its median or failing the ascending-time check.  Mirrors the real
-    /// VENUS run-19383 furnace channel, both leading and mid-log records.
-    #[test]
-    fn test_subnormal_reconnect_records_dropped() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("run.h5");
+    fn run_health_known_answers() {
         let sub = 6.9e-310_f64;
         assert!(sub.is_finite() && sub != 0.0 && sub.abs() < f64::MIN_POSITIVE);
-        // Leading reconnect record (t=0, subnormal) + a mid-log one (the
-        // spurious backward jump to 0.0); real power values 20 MW elsewhere.
-        write_run(
-            &path,
-            Some(100.0),
-            &[(
-                "proton_charge",
-                &[0.0, 10.0, 30.0, 0.0, 60.0],
-                &[sub, 20.0, 20.0, sub, 20.0],
-            )],
-        );
-        let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-        // Two records dropped → three clean entries, all 20 MW, ascending.
-        assert_eq!(health.n_power_entries, 3);
-        assert_eq!(health.median_power, Some(20.0));
-        // Median is 20 (not dragged toward 0 by the subnormal), so no dip.
-        assert_eq!(health.beam_dip_fraction, Some(0.0));
+        let reconnect_values = [sub, 20.0, 20.0, sub, 20.0];
+        let cases: [(&str, Option<f64>, Vec<Pv<'_>>, RunHealth); 7] = [
+            (
+                "pause 0@0 / 1@10 / 0@20 over 100 s is 10 % paused",
+                Some(100.0),
+                vec![("pause", &[0.0, 10.0, 20.0], &[0.0, 1.0, 0.0])],
+                expect(Some(0.1), None, None, Some(100.0), 3, 0),
+            ),
+            (
+                "a single pause=1 entry holds over the whole window",
+                Some(100.0),
+                vec![("pause", &[10.0], &[1.0])],
+                expect(Some(1.0), None, None, Some(100.0), 1, 0),
+            ),
+            (
+                "no duration: the last timestamp (20 s) is the window",
+                None,
+                vec![("pause", &[0.0, 10.0, 20.0], &[0.0, 1.0, 0.0])],
+                expect(Some(0.5), None, None, Some(20.0), 3, 0),
+            ),
+            (
+                "a negative pause value means paused",
+                Some(100.0),
+                vec![("pause", &[0.0, 10.0, 20.0], &[0.0, -1.0, 0.0])],
+                expect(Some(0.1), None, None, Some(100.0), 3, 0),
+            ),
+            (
+                "dip to 1 over [10, 20) below half the sample median 10",
+                Some(40.0),
+                vec![(
+                    "proton_charge",
+                    &[0.0, 10.0, 20.0, 30.0],
+                    &[10.0, 1.0, 10.0, 10.0],
+                )],
+                expect(None, Some(0.25), Some(10.0), Some(40.0), 0, 4),
+            ),
+            (
+                "median 0 leaves the dip threshold undefined",
+                Some(40.0),
+                vec![(
+                    "proton_charge",
+                    &[0.0, 10.0, 20.0, 30.0],
+                    &[0.0, 0.0, 0.0, 10.0],
+                )],
+                expect(None, None, Some(0.0), Some(40.0), 0, 4),
+            ),
+            (
+                // Device reconnects write (t = 0, subnormal) records, leading and mid-log.
+                "subnormal reconnect records are dropped",
+                Some(100.0),
+                vec![(
+                    "proton_charge",
+                    &[0.0, 10.0, 30.0, 0.0, 60.0],
+                    &reconnect_values,
+                )],
+                expect(None, Some(0.0), Some(20.0), Some(100.0), 0, 3),
+            ),
+        ];
+        for (label, duration, pvs, expected) in cases {
+            let got = health(duration, &pvs, &RunHealthOptions::default())
+                .unwrap_or_else(|e| panic!("{label}: {e}"));
+            assert_eq!(got, expected, "{label}");
+        }
     }
 
-    /// T38: without /entry/duration the window falls back to the latest
-    /// log timestamp; a non-positive fallback window is a hard error.
     #[test]
-    fn test_duration_fallback_and_zero_window() {
-        let dir = tempfile::tempdir().unwrap();
-
-        // Fallback: last timestamp (20 s) becomes the window → pause
-        // fraction 10/20.
-        let path = dir.path().join("fallback.h5");
-        write_run(
-            &path,
-            None,
-            &[("pause", &[0.0, 10.0, 20.0], &[0.0, 1.0, 0.0])],
-        );
-        let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-        assert_eq!(health.duration_s, Some(20.0));
-        assert_eq!(health.pause_fraction, Some(0.5));
-
-        // Zero window: single entry at t = 0 and no duration → error,
-        // never a NaN fraction.
-        let path = dir.path().join("zero.h5");
-        write_run(&path, None, &[("pause", &[0.0], &[1.0])]);
-        let err = run_health(&path, &RunHealthOptions::default()).unwrap_err();
-        assert!(
-            matches!(err, IoError::InvalidParameter(_)),
-            "Expected InvalidParameter, got: {:?}",
-            err,
-        );
+    fn run_health_absent_or_empty_pvs_are_none() {
+        let charge: Pv<'_> = ("proton_charge", &[0.0, 50.0], &[10.0, 10.0]);
+        let cases: [(&str, Vec<Pv<'_>>, RunHealth); 3] = [
+            (
+                "absent pause PV",
+                vec![charge],
+                expect(None, Some(0.0), Some(10.0), Some(100.0), 0, 2),
+            ),
+            (
+                "empty pause PV, power PV survives",
+                vec![("pause", &[], &[]), charge],
+                expect(None, Some(0.0), Some(10.0), Some(100.0), 0, 2),
+            ),
+            (
+                "no DASlogs group",
+                vec![],
+                expect(None, None, None, Some(100.0), 0, 0),
+            ),
+        ];
+        for (label, pvs, expected) in cases {
+            let got = health(Some(100.0), &pvs, &RunHealthOptions::default())
+                .unwrap_or_else(|e| panic!("{label}: {e}"));
+            assert_eq!(got, expected, "{label}");
+        }
     }
 
-    /// T39: a file without a DASlogs group reports all-None health.
     #[test]
-    fn test_missing_daslogs_group_all_none() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("run.h5");
-        let file = hdf5::File::create(&path).unwrap();
-        let entry = file.create_group("entry").unwrap();
-        entry
-            .new_dataset::<f64>()
-            .shape(())
-            .create("duration")
-            .unwrap()
-            .write_scalar(&100.0)
-            .unwrap();
-        drop(file);
-
-        let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-        assert_eq!(health.pause_fraction, None);
-        assert_eq!(health.beam_dip_fraction, None);
-        assert_eq!(health.median_power, None);
-        assert_eq!(health.duration_s, Some(100.0));
-        assert_eq!(health.n_pause_entries, 0);
-        assert_eq!(health.n_power_entries, 0);
-    }
-
-    /// Malformed /entry/duration (non-positive) is a hard error.
-    #[test]
-    fn test_nonpositive_duration_errors() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("run.h5");
-        write_run(&path, Some(0.0), &[("pause", &[0.0], &[0.0])]);
-
-        let err = run_health(&path, &RunHealthOptions::default()).unwrap_err();
-        assert!(format!("{err}").contains("duration"));
-    }
-
-    /// T53: a mostly-zero power log (median 0 — beam off for at least
-    /// half the entries) makes the dip threshold undefined: the strict
-    /// `< 0` predicate could never fire, so beam_dip_fraction must be
-    /// None (not a false 0.0) with median_power still co-reported.
-    #[test]
-    fn test_zero_median_power_dip_is_none() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("run.h5");
-        // Beam off (0) for 3 of 4 entries → sample median 0.
-        write_run(
-            &path,
-            Some(40.0),
-            &[(
-                "proton_charge",
-                &[0.0, 10.0, 20.0, 30.0],
-                &[0.0, 0.0, 0.0, 10.0],
-            )],
-        );
-
-        let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-        assert_eq!(health.median_power, Some(0.0));
-        assert_eq!(health.beam_dip_fraction, None);
-        assert_eq!(health.n_power_entries, 4);
-        assert_eq!(health.duration_s, Some(40.0));
-    }
-
-    /// T54: a negative power value is malformed (beam power is physically
-    /// non-negative) and hard-errors; a negative *pause* value is not an
-    /// error — the pause PV is a state flag where any nonzero value
-    /// (sign included) means "paused".
-    #[test]
-    fn test_negative_power_errors_negative_pause_allowed() {
-        let dir = tempfile::tempdir().unwrap();
-
-        let path = dir.path().join("neg_power.h5");
-        write_run(
-            &path,
-            Some(100.0),
-            &[("proton_charge", &[0.0, 10.0], &[10.0, -1.0])],
-        );
-        let err = run_health(&path, &RunHealthOptions::default()).unwrap_err();
-        assert!(
-            format!("{err}").contains("negative"),
-            "Expected negative-power error, got: {err}",
-        );
-
-        let path = dir.path().join("neg_pause.h5");
-        write_run(
-            &path,
-            Some(100.0),
-            &[("pause", &[0.0, 10.0, 20.0], &[0.0, -1.0, 0.0])],
-        );
-        let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-        assert_eq!(health.pause_fraction, Some(0.1));
-    }
-
-    /// T55: a present-but-EMPTY PV (zero entries logged) is treated like
-    /// an absent PV — None fields, no error — and the other PV's summary
-    /// survives.
-    #[test]
-    fn test_empty_pv_is_none_other_pv_survives() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("run.h5");
-        write_run(
-            &path,
-            Some(100.0),
-            &[
-                ("pause", &[], &[]),
-                ("proton_charge", &[0.0, 50.0], &[10.0, 10.0]),
-            ],
-        );
-
-        let health = run_health(&path, &RunHealthOptions::default()).unwrap();
-        assert_eq!(health.pause_fraction, None);
-        assert_eq!(health.n_pause_entries, 0);
-        assert_eq!(health.median_power, Some(10.0));
-        assert_eq!(health.beam_dip_fraction, Some(0.0));
-        assert_eq!(health.n_power_entries, 2);
-    }
-
-    /// Invalid power_dip_fraction is rejected up-front.
-    #[test]
-    fn test_invalid_dip_fraction_rejected() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("run.h5");
-        write_run(&path, Some(100.0), &[("pause", &[0.0], &[0.0])]);
-
-        let options = RunHealthOptions {
+    fn run_health_rejects_malformed_logs() {
+        let nan_dip = RunHealthOptions {
             power_dip_fraction: f64::NAN,
             ..Default::default()
         };
-        let err = run_health(&path, &options).unwrap_err();
-        assert!(format!("{err}").contains("power_dip_fraction"));
+        let default = RunHealthOptions::default();
+        type Case<'a> = (
+            &'a str,
+            Option<f64>,
+            Vec<Pv<'a>>,
+            &'a RunHealthOptions,
+            &'a str,
+        );
+        let cases: [Case<'_>; 6] = [
+            (
+                "time/value length mismatch",
+                Some(100.0),
+                vec![("pause", &[0.0, 10.0, 20.0], &[0.0, 1.0])],
+                &default,
+                "time has 3 entries but value has 2",
+            ),
+            (
+                "decreasing timestamps",
+                Some(100.0),
+                vec![("pause", &[0.0, 20.0, 10.0], &[0.0, 1.0, 0.0])],
+                &default,
+                "ascending",
+            ),
+            (
+                "zero window: one entry at t = 0 and no duration",
+                None,
+                vec![("pause", &[0.0], &[1.0])],
+                &default,
+                "",
+            ),
+            (
+                "non-positive duration",
+                Some(0.0),
+                vec![("pause", &[0.0], &[0.0])],
+                &default,
+                "duration",
+            ),
+            (
+                "negative power",
+                Some(100.0),
+                vec![("proton_charge", &[0.0, 10.0], &[10.0, -1.0])],
+                &default,
+                "negative",
+            ),
+            (
+                "NaN power_dip_fraction",
+                Some(100.0),
+                vec![("pause", &[0.0], &[0.0])],
+                &nan_dip,
+                "power_dip_fraction",
+            ),
+        ];
+        for (label, duration, pvs, options, message) in cases {
+            let err = health(duration, &pvs, options).unwrap_err();
+            assert!(
+                matches!(err, IoError::InvalidParameter(_)),
+                "{label}: expected InvalidParameter, got {err:?}"
+            );
+            assert!(format!("{err}").contains(message), "{label}: {err}");
+        }
     }
 }

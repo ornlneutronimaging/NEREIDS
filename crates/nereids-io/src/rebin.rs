@@ -57,87 +57,73 @@ mod tests {
 
     #[test]
     fn counts_conservation() {
-        let data = Array3::from_shape_fn((6, 2, 3), |(t, y, x)| (t + y + x) as f64);
-        let original_sum: f64 = data.sum();
-        let rebinned = rebin_counts(&data, 2);
-        assert_eq!(rebinned.shape(), &[3, 2, 3]);
-        assert!((rebinned.sum() - original_sum).abs() < 1e-10);
+        let cases: [(&str, Array3<f64>, usize, [usize; 3]); 4] = [
+            (
+                "even division",
+                Array3::from_shape_fn((6, 2, 3), |(t, y, x)| (t + y + x) as f64),
+                2,
+                [3, 2, 3],
+            ),
+            (
+                "7 bins / 3 keeps the remainder",
+                Array3::from_shape_fn((7, 2, 2), |(t, _y, _x)| t as f64 + 1.0),
+                3,
+                [3, 2, 2],
+            ),
+            (
+                "factor above n_bins gives one bin",
+                Array3::from_shape_fn((4, 2, 2), |(t, _y, _x)| t as f64),
+                100,
+                [1, 2, 2],
+            ),
+            ("empty array", Array3::<f64>::zeros((0, 2, 2)), 3, [0, 2, 2]),
+        ];
+        for (label, data, factor, shape) in cases {
+            let rebinned = rebin_counts(&data, factor);
+            assert_eq!(rebinned.shape(), &shape, "{label}");
+            assert!((rebinned.sum() - data.sum()).abs() < 1e-10, "{label}");
+        }
     }
 
     #[test]
-    fn counts_conservation_remainder() {
-        // 7 bins / 3 = 3 output bins (2+2+3 or ceil division)
-        let data = Array3::from_shape_fn((7, 2, 2), |(t, _y, _x)| t as f64 + 1.0);
-        let original_sum: f64 = data.sum();
-        let rebinned = rebin_counts(&data, 3);
-        assert_eq!(rebinned.shape(), &[3, 2, 2]);
-        assert!((rebinned.sum() - original_sum).abs() < 1e-10);
-    }
-
-    #[test]
-    fn counts_factor_one_is_identity() {
+    fn counts_identity_below_two_and_nan_propagation() {
         let data = Array3::from_shape_fn((5, 2, 2), |(t, y, x)| (t * 10 + y + x) as f64);
-        let rebinned = rebin_counts(&data, 1);
-        assert_eq!(rebinned, data);
-    }
-
-    #[test]
-    fn counts_factor_ge_nbins_single_bin() {
-        let data = Array3::from_shape_fn((4, 2, 2), |(t, _y, _x)| t as f64);
-        let rebinned = rebin_counts(&data, 100);
-        assert_eq!(rebinned.shape(), &[1, 2, 2]);
-        assert!((rebinned.sum() - data.sum()).abs() < 1e-10);
-    }
-
-    #[test]
-    fn edges_even_division() {
-        let edges = vec![0.0, 1.0, 2.0, 3.0, 4.0]; // 4 bins
-        let rebinned = rebin_edges(&edges, 2);
-        assert_eq!(rebinned, vec![0.0, 2.0, 4.0]); // 2 bins
-    }
-
-    #[test]
-    fn edges_remainder() {
-        let edges = vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0]; // 5 bins
-        let rebinned = rebin_edges(&edges, 2);
-        // step_by(2): [0, 2, 4] → last edge 5.0 appended
-        assert_eq!(rebinned, vec![0.0, 2.0, 4.0, 5.0]);
-    }
-
-    #[test]
-    fn edges_factor_one() {
-        let edges = vec![1.0, 2.0, 3.0];
-        assert_eq!(rebin_edges(&edges, 1), edges);
-    }
-
-    #[test]
-    fn counts_empty_array() {
-        let data = Array3::<f64>::zeros((0, 2, 2));
-        let rebinned = rebin_counts(&data, 3);
-        assert_eq!(rebinned.shape(), &[0, 2, 2]);
-    }
-
-    #[test]
-    fn counts_factor_zero_returns_clone() {
+        assert_eq!(rebin_counts(&data, 1), data, "factor 1");
         let data = Array3::from_shape_fn((4, 1, 1), |(t, _, _)| t as f64);
-        let rebinned = rebin_counts(&data, 0);
-        assert_eq!(rebinned, data);
-    }
+        assert_eq!(rebin_counts(&data, 0), data, "factor 0");
 
-    #[test]
-    fn counts_nan_propagation() {
         let mut data = Array3::from_shape_fn((4, 1, 1), |(t, _, _)| t as f64);
-        data[[1, 0, 0]] = f64::NAN; // bin 1 is NaN
+        data[[1, 0, 0]] = f64::NAN;
         let rebinned = rebin_counts(&data, 2);
-        // Group [0, NaN] should produce NaN
         assert!(rebinned[[0, 0, 0]].is_nan());
-        // Group [2, 3] should produce 5.0
         assert!((rebinned[[1, 0, 0]] - 5.0).abs() < 1e-10);
     }
 
     #[test]
-    fn edges_factor_zero_returns_clone() {
-        let edges = vec![0.0, 1.0, 2.0, 3.0];
-        assert_eq!(rebin_edges(&edges, 0), edges);
+    fn edges_keep_every_factor_th_and_the_last() {
+        let cases: [(&str, Vec<f64>, usize, Vec<f64>); 4] = [
+            (
+                "even division",
+                vec![0.0, 1.0, 2.0, 3.0, 4.0],
+                2,
+                vec![0.0, 2.0, 4.0],
+            ),
+            (
+                "remainder appends the last edge",
+                vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0],
+                2,
+                vec![0.0, 2.0, 4.0, 5.0],
+            ),
+            ("factor 1", vec![1.0, 2.0, 3.0], 1, vec![1.0, 2.0, 3.0]),
+            (
+                "factor 0",
+                vec![0.0, 1.0, 2.0, 3.0],
+                0,
+                vec![0.0, 1.0, 2.0, 3.0],
+            ),
+        ];
+        for (label, edges, factor, expected) in cases {
+            assert_eq!(rebin_edges(&edges, factor), expected, "{label}");
+        }
     }
 }

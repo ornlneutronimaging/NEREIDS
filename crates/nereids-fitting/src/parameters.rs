@@ -8,12 +8,8 @@ use std::borrow::Cow;
 
 /// A single fit parameter with value, bounds, and fixed/free flag.
 ///
-/// The `name` field uses `Cow<'static, str>` so that static strings
-/// (e.g. `"U-238"`, `"temperature_k"`) avoid heap allocation entirely,
-/// while dynamic strings from `format!()` still work via the `Owned` variant.
-/// When a `ParameterSet` template is cloned per-pixel, `Cow::Borrowed` names
-/// are copied as a pointer+length (16 bytes, no heap) instead of allocating
-/// a new `String` on the heap.
+/// The `name` field is `Cow<'static, str>`: static names such as `"U-238"`
+/// clone per pixel without heap allocation; `format!()` names use `Owned`.
 #[derive(Debug, Clone)]
 pub struct FitParameter {
     /// Parameter name (for reporting).
@@ -124,9 +120,7 @@ impl ParameterSet {
 
     /// Write all parameter values into the provided buffer, resizing if needed.
     ///
-    /// This is the buffer-reuse counterpart of [`all_values`](Self::all_values).
-    /// Callers that fit many pixels in a loop can allocate one `Vec<f64>` and
-    /// reuse it across iterations to avoid per-pixel allocation churn.
+    /// Buffer-reusing form of [`all_values`](Self::all_values).
     pub fn all_values_into(&self, buf: &mut Vec<f64>) {
         buf.clear();
         buf.extend(self.params.iter().map(|p| p.value));
@@ -134,9 +128,7 @@ impl ParameterSet {
 
     /// Write free parameter values into the provided buffer, resizing if needed.
     ///
-    /// This is the buffer-reuse counterpart of [`free_values`](Self::free_values).
-    /// Callers that fit many pixels in a loop can allocate one `Vec<f64>` and
-    /// reuse it across iterations to avoid per-pixel allocation churn.
+    /// Buffer-reusing form of [`free_values`](Self::free_values).
     pub fn free_values_into(&self, buf: &mut Vec<f64>) {
         buf.clear();
         buf.extend(self.params.iter().filter(|p| !p.fixed).map(|p| p.value));
@@ -154,9 +146,7 @@ impl ParameterSet {
 
     /// Write free parameter indices into the provided buffer, resizing if needed.
     ///
-    /// This is the buffer-reuse counterpart of [`free_indices`](Self::free_indices).
-    /// Callers that compute the Jacobian many times in a loop can allocate one
-    /// `Vec<usize>` and reuse it across iterations to avoid per-call allocation.
+    /// Buffer-reusing form of [`free_indices`](Self::free_indices).
     pub fn free_indices_into(&self, buf: &mut Vec<usize>) {
         buf.clear();
         buf.extend(
@@ -174,19 +164,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parameter_set_free_values() {
-        let params = ParameterSet::new(vec![
-            FitParameter::non_negative("a", 1.0),
-            FitParameter::fixed("b", 2.0),
-            FitParameter::non_negative("c", 3.0),
-        ]);
-
-        assert_eq!(params.n_free(), 2);
-        assert_eq!(params.free_values(), vec![1.0, 3.0]);
-        assert_eq!(params.all_values(), vec![1.0, 2.0, 3.0]);
-    }
-
-    #[test]
     #[should_panic(expected = "set_free_values: values length")]
     fn test_set_free_values_length_mismatch() {
         let mut params = ParameterSet::new(vec![
@@ -198,12 +175,16 @@ mod tests {
     }
 
     #[test]
-    fn test_set_free_values_with_clamping() {
+    fn free_values_skip_fixed_parameters_and_clamp_to_bounds() {
         let mut params = ParameterSet::new(vec![
             FitParameter::non_negative("a", 1.0),
             FitParameter::fixed("b", 2.0),
             FitParameter::non_negative("c", 3.0),
         ]);
+
+        assert_eq!(params.n_free(), 2);
+        assert_eq!(params.free_values(), vec![1.0, 3.0]);
+        assert_eq!(params.all_values(), vec![1.0, 2.0, 3.0]);
 
         // Set a to -0.5 (should clamp to 0.0) and c to 5.0
         params.set_free_values(&[-0.5, 5.0]);

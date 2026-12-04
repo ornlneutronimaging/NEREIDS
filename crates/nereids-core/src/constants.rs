@@ -17,9 +17,8 @@ pub const BOLTZMANN_EV_PER_K: f64 = 8.617_333_262e-5;
 
 /// Planck constant (reduced, ħ) in eV·s.
 ///
-/// Derived from h = 6.626_070_15e-34 J·s (exact, 2019 SI) and
-/// e = 1.602_176_634e-19 C (exact): ħ = h / (2π·e).
-/// Rounded to 10 significant figures.
+/// ħ = h / (2π·e) with h = 6.626_070_15e-34 J·s and e = 1.602_176_634e-19 C
+/// (both exact, 2019 SI), rounded to 10 significant figures.
 pub const HBAR_EV_S: f64 = 6.582_119_569e-16;
 
 /// Speed of light in m/s.
@@ -47,8 +46,8 @@ pub fn energy_to_wavelength_angstrom(energy_ev: f64) -> f64 {
 /// E = ½·m_n·(L/t)²
 ///
 /// # Domain contract
-/// Returns [`f64::NAN`] for out-of-domain input rather than a misleading
-/// value. Both arguments must be finite and strictly positive:
+/// Returns [`f64::NAN`] for out-of-domain input, not a misleading value.
+/// Both arguments must be finite and strictly positive:
 /// * a non-positive `tof_us` is unphysical — the unguarded formula squares
 ///   the velocity, so a *negative* TOF would return a *positive* energy, and
 ///   `tof_us == 0` would return `+∞`;
@@ -83,9 +82,7 @@ pub fn tof_to_energy(tof_us: f64, flight_path_m: f64) -> f64 {
 /// unguarded formula takes `√energy`, so a negative energy would yield a `NaN`
 /// velocity and `energy_ev == 0` would yield `+∞`), and a non-positive or
 /// non-finite `flight_path_m` (which would yield a zero or *negative* TOF — a
-/// physically impossible time), are all rejected. This keeps the two
-/// directions consistent — both refuse out-of-domain input instead of
-/// returning a plausible-looking number.
+/// physically impossible time), are all rejected, as in [`tof_to_energy`].
 pub fn energy_to_tof(energy_ev: f64, flight_path_m: f64) -> f64 {
     if !energy_ev.is_finite()
         || energy_ev <= 0.0
@@ -122,8 +119,8 @@ pub const NEAR_ZERO_FLOOR: f64 = 1e-60;
 pub const PIVOT_FLOOR: f64 = 1e-30;
 
 /// Floor for Levenberg-Marquardt diagonal elements to ensure damping stability.
-/// Intentionally much larger than PIVOT_FLOOR — LM requires a meaningful
-/// minimum curvature for numerical stability of the trust-region step.
+/// Much larger than PIVOT_FLOOR: LM needs a meaningful minimum curvature
+/// for a stable trust-region step.
 pub const LM_DIAGONAL_FLOOR: f64 = 1e-10;
 
 /// Floor for avoiding log(0) or division by zero in general computations.
@@ -133,94 +130,55 @@ pub const LOG_FLOOR: f64 = 1e-300;
 mod tests {
     use super::*;
 
+    /// TOF ↔ energy round-trips and thermal neutrons have λ ≈ 1.8 Å.
     #[test]
-    fn test_tof_energy_roundtrip() {
+    fn tof_energy_and_wavelength_conversions() {
         let energy = 6.67; // eV (first U-238 resonance)
         let flight_path = 25.0; // meters (VENUS)
         let tof = energy_to_tof(energy, flight_path);
         let energy_back = tof_to_energy(tof, flight_path);
         assert!((energy - energy_back).abs() < 1e-10);
-    }
 
-    #[test]
-    fn test_wavelength_thermal() {
-        // Thermal neutrons at 0.0253 eV should have λ ≈ 1.8 Å
         let lambda = energy_to_wavelength_angstrom(0.0253);
         assert!((lambda - 1.8).abs() < 0.1);
     }
 
+    /// Non-positive or non-finite TOF, energy or flight path give NaN, never a sign flip.
     #[test]
-    fn test_tof_to_energy_rejects_non_positive_and_non_finite() {
+    fn conversions_reject_non_positive_and_non_finite_inputs() {
         let l = 25.0;
-        // sign), masking an upstream sign/loader bug.
-        assert!(
-            tof_to_energy(-100.0, l).is_nan(),
-            "negative TOF must be NaN"
-        );
-        assert!(tof_to_energy(0.0, l).is_nan(), "zero TOF must be NaN");
-        assert!(tof_to_energy(f64::NAN, l).is_nan(), "NaN TOF must stay NaN");
-        assert!(
-            tof_to_energy(f64::INFINITY, l).is_nan(),
-            "Inf TOF must be NaN"
-        );
-        assert!(
-            tof_to_energy(100.0, f64::NAN).is_nan(),
-            "NaN flight path must be NaN"
-        );
-        assert!(
-            tof_to_energy(100.0, f64::INFINITY).is_nan(),
-            "Inf flight path must be NaN"
-        );
-        // masking a bad detector geometry.
-        assert!(
-            tof_to_energy(100.0, 0.0).is_nan(),
-            "zero flight path must be NaN"
-        );
-        // the sign), the same trap as a negative TOF.
-        assert!(
-            tof_to_energy(100.0, -25.0).is_nan(),
-            "negative flight path must be NaN"
-        );
-        // Valid input still produces a finite, positive energy.
+        let cases: [(&str, f64, f64); 8] = [
+            ("negative", -100.0, l),
+            ("zero", 0.0, l),
+            ("NaN", f64::NAN, l),
+            ("Inf", f64::INFINITY, l),
+            ("NaN flight path", 100.0, f64::NAN),
+            ("Inf flight path", 100.0, f64::INFINITY),
+            ("zero flight path", 100.0, 0.0),
+            ("negative flight path", 100.0, -25.0),
+        ];
+        for (label, tof, path) in cases {
+            assert!(tof_to_energy(tof, path).is_nan(), "TOF {label} must be NaN");
+        }
         assert!(tof_to_energy(100.0, l).is_finite());
         assert!(tof_to_energy(100.0, l) > 0.0);
-    }
 
-    #[test]
-    fn test_energy_to_tof_rejects_non_positive_and_non_finite() {
-        let l = 25.0;
-        // zero energy returned +∞ — both are now an explicit NaN contract.
-        assert!(
-            energy_to_tof(-1.0, l).is_nan(),
-            "negative energy must be NaN"
-        );
-        assert!(energy_to_tof(0.0, l).is_nan(), "zero energy must be NaN");
-        assert!(
-            energy_to_tof(f64::NAN, l).is_nan(),
-            "NaN energy must stay NaN"
-        );
-        assert!(
-            energy_to_tof(f64::INFINITY, l).is_nan(),
-            "Inf energy must be NaN"
-        );
-        assert!(
-            energy_to_tof(10.0, f64::NAN).is_nan(),
-            "NaN flight path must be NaN"
-        );
-        assert!(
-            energy_to_tof(10.0, f64::INFINITY).is_nan(),
-            "Inf flight path must be NaN"
-        );
-        // a physically impossible time.
-        assert!(
-            energy_to_tof(10.0, 0.0).is_nan(),
-            "zero flight path must be NaN"
-        );
-        assert!(
-            energy_to_tof(10.0, -25.0).is_nan(),
-            "negative flight path must be NaN"
-        );
-        // Valid input still produces a finite, positive TOF.
+        let cases: [(&str, f64, f64); 8] = [
+            ("negative", -1.0, l),
+            ("zero", 0.0, l),
+            ("NaN", f64::NAN, l),
+            ("Inf", f64::INFINITY, l),
+            ("NaN flight path", 10.0, f64::NAN),
+            ("Inf flight path", 10.0, f64::INFINITY),
+            ("zero flight path", 10.0, 0.0),
+            ("negative flight path", 10.0, -25.0),
+        ];
+        for (label, energy, path) in cases {
+            assert!(
+                energy_to_tof(energy, path).is_nan(),
+                "energy {label} must be NaN"
+            );
+        }
         assert!(energy_to_tof(10.0, l).is_finite());
         assert!(energy_to_tof(10.0, l) > 0.0);
     }

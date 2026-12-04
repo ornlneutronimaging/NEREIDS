@@ -72,10 +72,6 @@ impl Worst {
     }
 }
 
-fn compare(name: &str) {
-    compare_with(name, true);
-}
-
 /// Compare with the SAMMY main program, and with SAMRML when `samrml` is set.
 fn compare_with(name: &str, samrml: bool) {
     let path = data_dir().join("endf/mf2").join(format!("{name}.endf"));
@@ -272,94 +268,35 @@ fn w182_continuous_doppler() {
     );
 }
 
+/// Unbroadened File 2 cross sections of each extract against the SAMMY main
+/// program, and against SAMRML where it applies.
 #[test]
-fn w182() {
-    compare("W-182");
-}
-
-#[test]
-fn w183() {
-    compare("W-183");
-}
-
-#[test]
-fn w184() {
-    compare("W-184");
-}
-
-#[test]
-fn w186() {
-    compare("W-186");
-}
-
-#[test]
-fn fe54() {
-    compare("Fe-54");
-}
-
-/// LRF=3 through the Reich-Moore path, the reference for the LRF=7 form.
-/// SAMRML gives the l = 0 and l = 2 groups (APL = 0) the formula radius for
-/// the penetrability although NAPS = 1 calls for AP; above 20 keV its elastic
-/// departs from the SAMMY main program by up to 1.9e-5 of the total.
-#[test]
-fn fe56() {
-    compare_with("Fe-56", false);
-}
-
-#[test]
-fn fe57() {
-    compare("Fe-57");
-}
-
-#[test]
-fn si28() {
-    compare("Si-28");
-}
-
-#[test]
-fn si29() {
-    compare("Si-29");
-}
-
-#[test]
-fn si30() {
-    compare("Si-30");
-}
-
-#[test]
-fn rh103() {
-    compare("Rh-103");
-}
-
-#[test]
-fn cu63() {
-    compare("Cu-63");
-}
-
-#[test]
-fn cu65() {
-    compare("Cu-65");
-}
-
-#[test]
-fn v51() {
-    compare("V-51");
-}
-
-#[test]
-fn sr88() {
-    compare("Sr-88");
-}
-
-/// Coulomb exit channel: (n,p), Q = +615 keV.
-#[test]
-fn cl35() {
-    compare("Cl-35");
-}
-
-/// Coulomb exit channels: (n,α), Q = +1.75 MeV, open; (n,p), Q = −529 keV,
-/// closed below 543 keV.
-#[test]
-fn ca40() {
-    compare("Ca-40");
+fn mf2_extracts_match_sammy() {
+    let cases: [(&str, bool); 17] = [
+        ("W-182", true),
+        ("W-183", true),
+        ("W-184", true),
+        ("W-186", true),
+        ("Fe-54", true),
+        // LRF=3 Reich-Moore reference: SAMRML takes the formula radius for the
+        // APL = 0 groups, so its elastic departs by up to 1.9e-5 above 20 keV.
+        ("Fe-56", false),
+        ("Fe-57", true),
+        ("Si-28", true),
+        ("Si-29", true),
+        ("Si-30", true),
+        ("Rh-103", true),
+        ("Cu-63", true),
+        ("Cu-65", true),
+        ("V-51", true),
+        ("Sr-88", true),
+        // Coulomb exit channel: (n,p), Q = +615 keV.
+        ("Cl-35", true),
+        // Coulomb exit channels: (n,α), Q = +1.75 MeV, open; (n,p), Q = −529 keV,
+        // closed below 543 keV.
+        ("Ca-40", true),
+    ];
+    for (name, samrml) in cases {
+        compare_with(name, samrml);
+    }
 }

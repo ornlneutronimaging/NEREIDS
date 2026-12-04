@@ -4,7 +4,7 @@
 //! from NIST Atomic Weights and Isotopic Compositions database). Covers
 //! 289 naturally occurring isotopes across 85 elements.
 //!
-//! Data source: <https://physics.nist.gov/cgi-bin/Compositions/stand_alone.pl>
+//! Database: <https://physics.nist.gov/cgi-bin/Compositions/stand_alone.pl>
 
 /// Natural isotopic abundance (mole fraction) for a given isotope.
 ///
@@ -45,9 +45,8 @@ pub fn natural_isotopes(z: u32) -> Vec<(u32, f64)> {
         .collect()
 }
 
-// Natural isotopic abundances: (Z, A, fraction)
-// Source: NIST Atomic Weights and Isotopic Compositions (IUPAC 2016)
-// 289 entries covering 85 elements, sorted by (Z, A)
+// Natural isotopic abundances (Z, A, fraction), NIST Atomic Weights and Isotopic Compositions
+// (IUPAC 2016): 289 entries covering 85 elements, sorted by (Z, A).
 #[rustfmt::skip]
 static NATURAL_ABUNDANCES: &[(u32, u32, f64)] = &[
     // Hydrogen (H, Z=1)
@@ -512,64 +511,41 @@ static NATURAL_ABUNDANCES: &[(u32, u32, f64)] = &[
 mod tests {
     use super::*;
 
+    /// Natural abundances match published isotopic compositions.
     #[test]
-    fn test_natural_abundance_uranium() {
+    fn natural_abundances_match_published_values() {
         assert!((natural_abundance(92, 238).unwrap() - 0.992742).abs() < 1e-6);
         assert!((natural_abundance(92, 235).unwrap() - 0.007204).abs() < 1e-6);
         assert!((natural_abundance(92, 234).unwrap() - 0.000054).abs() < 1e-6);
-    }
 
-    #[test]
-    fn test_natural_abundance_iron() {
         assert!((natural_abundance(26, 56).unwrap() - 0.91754).abs() < 1e-5);
         assert!((natural_abundance(26, 54).unwrap() - 0.05845).abs() < 1e-5);
-    }
 
-    #[test]
-    fn test_natural_abundance_synthetic() {
         // Technetium (Z=43) has no stable isotopes
         assert_eq!(natural_abundance(43, 99), None);
         // Promethium (Z=61) has no stable isotopes
         assert_eq!(natural_abundance(61, 147), None);
         // Plutonium: synthetic, no natural abundance (reactor compositions must be supplied explicitly)
         assert_eq!(natural_abundance(94, 239), None);
-    }
 
-    #[test]
-    fn test_natural_abundance_unknown() {
         assert_eq!(natural_abundance(200, 400), None);
-    }
 
-    #[test]
-    fn test_natural_isotopes_iron() {
         let fe = natural_isotopes(26);
         assert_eq!(fe.len(), 4);
         let total: f64 = fe.iter().map(|(_, f)| f).sum();
         assert!((total - 1.0).abs() < 0.001);
-    }
 
-    #[test]
-    fn test_natural_isotopes_tin() {
         let sn = natural_isotopes(50);
         assert_eq!(sn.len(), 10); // 10 stable tin isotopes
         let total: f64 = sn.iter().map(|(_, f)| f).sum();
         assert!((total - 1.0).abs() < 0.001);
-    }
 
-    #[test]
-    fn test_natural_isotopes_tungsten() {
         let w = natural_isotopes(74);
         assert_eq!(w.len(), 5); // W-180, W-182, W-183, W-184, W-186
-    }
 
-    #[test]
-    fn test_natural_isotopes_synthetic() {
         let tc = natural_isotopes(43);
         assert!(tc.is_empty());
-    }
 
-    #[test]
-    fn test_natural_isotopes_mono_isotopic() {
         // Gold: only Au-197
         let au = natural_isotopes(79);
         assert_eq!(au.len(), 1);
@@ -577,13 +553,11 @@ mod tests {
         assert!((au[0].1 - 1.0).abs() < 1e-10);
     }
 
+    /// The abundance table is sorted by (Z, A) and has its listed size.
     #[test]
-    fn test_table_size() {
+    fn abundance_table_is_sorted_with_stated_size() {
         assert_eq!(NATURAL_ABUNDANCES.len(), 288);
-    }
 
-    #[test]
-    fn test_table_sorted() {
         for i in 1..NATURAL_ABUNDANCES.len() {
             let (z1, a1, _) = NATURAL_ABUNDANCES[i - 1];
             let (z2, a2, _) = NATURAL_ABUNDANCES[i];

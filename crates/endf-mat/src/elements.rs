@@ -88,26 +88,21 @@ static ELEMENT_NAMES: &[&str] = &[
 mod tests {
     use super::*;
 
+    /// Element symbols and names match the periodic table and invert.
     #[test]
-    fn test_element_symbol() {
+    fn element_tables_match_the_periodic_table() {
         assert_eq!(element_symbol(0), Some("n"));
         assert_eq!(element_symbol(1), Some("H"));
         assert_eq!(element_symbol(26), Some("Fe"));
         assert_eq!(element_symbol(92), Some("U"));
         assert_eq!(element_symbol(118), Some("Og"));
         assert_eq!(element_symbol(119), None);
-    }
 
-    #[test]
-    fn test_element_name() {
         assert_eq!(element_name(1), Some("Hydrogen"));
         assert_eq!(element_name(92), Some("Uranium"));
         assert_eq!(element_name(26), Some("Iron"));
         assert_eq!(element_name(119), None);
-    }
 
-    #[test]
-    fn test_symbol_to_z() {
         assert_eq!(symbol_to_z("H"), Some(1));
         assert_eq!(symbol_to_z("Fe"), Some(26));
         assert_eq!(symbol_to_z("U"), Some(92));
@@ -116,18 +111,12 @@ mod tests {
         // Neutron: exact lowercase match only
         assert_eq!(symbol_to_z("n"), Some(0));
         assert_eq!(symbol_to_z("N"), Some(7)); // "N" is Nitrogen, not neutron
-    }
 
-    #[test]
-    fn test_symbol_roundtrip() {
         for z in 1..=118 {
             let sym = element_symbol(z).unwrap();
             assert_eq!(symbol_to_z(sym), Some(z));
         }
-    }
 
-    #[test]
-    fn test_table_sizes() {
         assert_eq!(ELEMENT_SYMBOLS.len(), 119); // Z=0..118
         assert_eq!(ELEMENT_NAMES.len(), 119);
     }
