@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   rule the flight path's sd takes in the spread of the reference run's foil
   thermocouples, and each reading's `sigma_k` takes in the flight path's sd
   through the reading's own slope in the flight path.
+  The calibration's sd of each quantity held with the flight path takes in
+  the flight path's sd through that quantity's change between the kept and
+  nearby trials; its instrument covariance holds the flight path.
 - `Calibration.from_pulse_calibration_file(path, held=True)` reads a calibration
   with t0, the flight path and every pulse number known, for holding the
   instrument on a sample run.

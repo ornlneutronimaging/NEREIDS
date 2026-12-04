@@ -116,7 +116,7 @@ class FoilCalibration:
     values: dict[str, float]
     """Calibrated t0_us, flight_path_m, alpha0, beta0, r, fwhm_squared_us2 and normalization."""
     sd: dict[str, float | None]
-    """Standard deviation of each fitted quantity; None where the fit gives none."""
+    """Standard deviation of each fitted quantity, under the zero-gap rule with the flight path's share; None where the fit gives none."""
     on_bound: tuple[str, ...]
     """Fitted quantities that ended on a bound."""
     densities: tuple[float, ...]
@@ -164,7 +164,7 @@ class FoilCalibration:
     instrument_names: tuple[str, ...] = ()
     """Instrument quantities the calibration fitted, in the order of `instrument_covariance`."""
     instrument_covariance: NDArray[np.float64] | None = None
-    """The calibration fit's covariance of `instrument_names`; None where the fit gives none."""
+    """The calibration fit's covariance of `instrument_names`, its flight path held; None where the fit gives none."""
 
 
 @dataclass(frozen=True)
@@ -997,7 +997,8 @@ def calibrate_pooled(
     length, gap, sigma = trials[chosen]
     trial, reading = found[length]
     other = min((t for i, t in enumerate(trials) if i != chosen and math.isfinite(t[1])), key=lambda t: abs(t[0] - length))
-    sd = {**trial.sd, "flight_path_m": _flight_path_sd(trials, chosen, temperature_sd_k)}
+    nearby = found[other[0]][0]
+    sd = _with_flight_path_share(trial, nearby, foil["names"], _flight_path_sd(trials, chosen, temperature_sd_k))
     _warn_pulled("calibration", foil["names"], trial.density_pulls)
     _warn_pulled("reference reading", foil["names"], reading.density_pulls)
     return dataclasses.replace(
@@ -1007,9 +1008,28 @@ def calibrate_pooled(
         gap_k=gap,
         gap_trials=tuple(trials),
         reference=reading,
-        nearby=found[other[0]][0],
+        nearby=nearby,
         gap_line=line,
     )
+
+
+def _with_flight_path_share(
+    trial: FoilCalibration, nearby: FoilCalibration, names: tuple[str, ...], sd_m: float | None
+) -> dict[str, float | None]:
+    """The held trial's sd of each quantity with the flight path's share added, `sd_m` its sd in m.
+
+    Each quantity's change between the two trials over the change of flight path, times `sd_m`, adds in quadrature.
+    """
+    sd: dict[str, float | None] = {**trial.sd, "flight_path_m": sd_m}
+    if sd_m is None:
+        return sd
+    step = nearby.values["flight_path_m"] - trial.values["flight_path_m"]
+    moved = {name: nearby.values[name] - trial.values[name] for name in trial.values if name != "flight_path_m"}
+    moved |= {f"density[{n}]": b - a for n, a, b in zip(names, trial.densities, nearby.densities)}
+    for name, change in moved.items():
+        if sd.get(name) is not None:
+            sd[name] = math.hypot(sd[name], change / step * sd_m)
+    return sd
 
 
 def read_pooled(calibration: FoilCalibration, pair: Pooled, *, region: FoilRegion | None = None) -> Reading:

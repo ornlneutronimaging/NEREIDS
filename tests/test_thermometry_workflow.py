@@ -1212,9 +1212,23 @@ class TestZeroGapCalibration:
         assert result.converged and result.usable
         assert 0.8 * self.SD / 800.0 <= result.sd["flight_path_m"] <= 1.5 * self.SD / 800.0
 
-    def test_a_reading_carries_the_flight_path_s_sd_through_its_own_slope(self, fitted, foil):
+    def test_the_calibration_and_a_reading_carry_the_flight_path_s_sd_through_their_own_slopes(self, fitted, foil):
         self._respond(fitted, lambda length: 301.79 + 1000.0 * (length - self.ROOT))
+        trials = fitted["respond"]
+
+        def moving(measurement, calibration_):
+            fit = trials(measurement, calibration_)
+            kind, length = calibration_[2]["flight_path_m"]
+            if kind == "known" and measurement[2]["regions"][0][2]["material"][2]["temperature_k"][0] == "known":
+                fit.alpha = [1.2 + 30.0 * (length - self.ROOT), 0.0]
+            return fit
+
+        fitted["respond"] = moving
         calibration = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, temperature_sd_k=2.0)
+        sd_m = calibration.sd["flight_path_m"]
+        assert calibration.sd["alpha0"] == pytest.approx(math.hypot(0.02, 30.0 * sd_m))
+        assert calibration.sd["t0_us"] == pytest.approx(0.01)
+        assert calibration.instrument_covariance[1, 1] == pytest.approx(4e-4)
         respond = fitted["respond"]
 
         def hotter(measurement, calibration_):
