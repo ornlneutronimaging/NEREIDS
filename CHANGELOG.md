@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   its `sigma_k` adds, where available, the evaluation's resonance covariance,
   the calibration's instrument covariance and, under the zero-gap rule, the
   flight path's sd. Model uncertainty is not included.
+  A calibration fit that ends with the pulse's storage fraction R on a bound
+  is fitted again without the storage term, R 0 and β₀ held, and that fit is
+  kept when its half deviance is at most ln 10 above the first's; the
+  calibration then gives no sd for R and β₀.
 - Bulk constants of the elements: `bulk_density`, `atomic_weight` and
   `foil_areal_density` (NIST Standard Reference Database 126, Table 1), and
   `debye_temperature`, tabulated for tantalum (Lynn, Trela and Meggers 2002).
