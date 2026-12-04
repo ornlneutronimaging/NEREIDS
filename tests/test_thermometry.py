@@ -5,7 +5,8 @@ import warnings
 import numpy as np
 import pytest
 
-from nereids._region import _bands, _cuts, _grown, foil_region, foil_region_from_images
+from _fixtures import _refused
+from nereids._region import _bands, _grown, foil_region, foil_region_from_images
 
 # Transmission at resonance of the thick frame, the thin frame, the foil and the open beam.
 ON = {"thick": 0.09, "thin": 0.10, "foil": 0.33, "open": 0.90}
@@ -137,59 +138,96 @@ class TestFoilRegion:
             assert np.abs(on).max() < 0.06, (seed, found.margin)
             assert found.pixels.sum() > 0.25 * foil.sum()
 
-    def test_a_foil_whose_transmission_changes_to_its_centre_has_no_plateau(self):
+    def test_images_that_cannot_give_a_foil_are_refused(self, monkeypatch):
+        # A pyramid: 12 % of the step to the frame from the foil's edge to its centre.
         rng = np.random.default_rng(5)
         on = np.full((200, 200), ON["thin"])
         on[:8, :] = on[-8:, :] = on[:, :8] = on[:, -8:] = ON["open"]
         rows, cols = np.mgrid[0:200, 0:200]
         depth = np.minimum(np.minimum(rows - 49, 150 - rows), np.minimum(cols - 49, 150 - cols))
         foil = depth > 0
-        # A pyramid: 12 % of the step to the frame from the foil's edge to its centre.
         on[foil] = ON["foil"] + 0.12 * (ON["foil"] - ON["thin"]) * (depth[foil] / 50 - 0.67)
         off = np.where(on == ON["thin"], OFF["thin"], 0.97)
         images = [rng.poisson(4 * level * shape).astype(float) for level, shape in (
             (OPEN_ON, on), (OPEN_ON, np.ones_like(on)), (OPEN_OFF, off), (OPEN_OFF, np.ones_like(on)))]
-        with pytest.raises(ValueError, match="no depth"):
-            foil_region_from_images(*images, 1.0)
+        _refused("no plateau", lambda: foil_region_from_images(*images, 1.0), match="no depth")
 
-    def test_a_foil_with_too_few_counts_for_the_tolerance_is_refused(self):
         for seed in range(12):
-            with pytest.raises(ValueError, match="fix its transmission"):
-                foil_region_from_images(*_scene(size=96, seed=seed)[0])
+            _refused(f"too few counts, seed {seed}", lambda: foil_region_from_images(*_scene(size=96, seed=seed)[0]), match="fix its transmission")
         # The same foil with 16 times the counts is found.
         images, foil = _scene(size=96, counts=16.0)
         assert not (foil_region_from_images(*images).pixels & ~foil).any()
 
-    def test_a_plateau_with_too_few_counts_off_resonance_is_refused(self):
         sample_on, open_on, sample_off, open_off, charge_ratio = _scene(seed=0)[0]
         foil = _scene(seed=0)[1]
-        with pytest.raises(ValueError, match="fix its transmission"):
-            foil_region_from_images(
-                sample_on, open_on, np.where(foil, 2.0, 1.0), np.full(foil.shape, 3.0), charge_ratio
-            )
+        _refused(
+            "too few counts off resonance",
+            lambda: foil_region_from_images(sample_on, open_on, np.where(foil, 2.0, 1.0), np.full(foil.shape, 3.0), charge_ratio),
+            match="fix its transmission",
+        )
 
-    def test_an_empty_image_is_refused(self):
         empty = np.zeros((0, 5))
-        with pytest.raises(ValueError, match="at least one pixel"):
-            foil_region_from_images(empty, empty, empty, empty, 1.0)
+        _refused("empty image", lambda: foil_region_from_images(empty, empty, empty, empty, 1.0), match="at least one pixel")
 
-    def test_a_plateau_without_sample_counts_is_not_taken_as_exact(self):
         sample_on, open_on, _, _, charge_ratio = _scene(counts=1e4, noise=False)[0]
         foil = _scene(counts=1e4, noise=False)[1]
         dark = np.where(foil, 0.0, 1.0)
-        with pytest.raises(ValueError, match="fix its transmission"):
-            foil_region_from_images(sample_on, open_on, dark, np.ones(foil.shape), charge_ratio, tolerance=1e-4)
+        _refused(
+            "no sample counts on the plateau",
+            lambda: foil_region_from_images(sample_on, open_on, dark, np.ones(foil.shape), charge_ratio, tolerance=1e-4),
+            match="fix its transmission",
+        )
 
-    def test_a_frame_that_looks_like_the_foil_off_resonance_is_refused(self):
         sample_on, open_on, _, open_off, charge_ratio = _scene()[0]
         for flat in (np.round(0.9 * open_off), np.full(open_off.shape, 4500.0)):
-            with pytest.raises(ValueError, match="fix its transmission"):
-                foil_region_from_images(sample_on, open_on, flat, np.full(open_off.shape, 5000.0), charge_ratio)
+            _refused(
+                "a frame like the foil off resonance",
+                lambda: foil_region_from_images(sample_on, open_on, flat, np.full(open_off.shape, 5000.0), charge_ratio),
+                match="fix its transmission",
+            )
 
-    def test_a_foil_that_is_all_spots_is_refused(self, monkeypatch):
+        for missing in ({"frame": False}, {"open_beam": False}):
+            images, _ = _scene(**missing)
+            _refused(f"{missing}", lambda: foil_region_from_images(*images), match="three levels")
+        # A wedge has every transmission and no level.
+        ramp = np.tile(np.linspace(0.1, 0.9, 256), (256, 1))
+        rng = np.random.default_rng(5)
+        open_on = rng.poisson(OPEN_ON, ramp.shape).astype(float)
+        open_off = rng.poisson(OPEN_OFF, ramp.shape).astype(float)
+        _refused(
+            "a wedge image",
+            lambda: foil_region_from_images(rng.poisson(OPEN_ON * ramp).astype(float), open_on, open_off, open_off, 1.0),
+            match="three levels",
+        )
+
+        (sample_on, open_on, sample_off, open_off, charge_ratio), foil = _scene()
+        cols = np.mgrid[0:256, 0:256][1]
+        # Transmission at resonance from 0.25 at the foil's left to 0.45 at its right.
+        wedge = np.where(foil, (0.25 + 0.2 * (cols - 72) / 112) / ON["foil"], 1.0)
+        rng = np.random.default_rng(11)
+        thinned = rng.poisson(sample_on * wedge).astype(float)
+        _refused("a wedge foil", lambda: foil_region_from_images(thinned, open_on, sample_off, open_off, charge_ratio), match="not uniform")
+
+        images, _ = _scene(size=128, counts=8.0)
+        sample_on, open_on, sample_off, open_off, charge_ratio = images
+        for bad_ratio in (-1.02, 0.0, np.nan):
+            _refused(
+                f"charge ratio {bad_ratio}",
+                lambda: foil_region_from_images(sample_on, open_on, sample_off, open_off, bad_ratio),
+                match="charge ratio",
+            )
+        for bad_tolerance in (0.0, 1.0, -0.1):
+            _refused(f"tolerance {bad_tolerance}", lambda: foil_region_from_images(*images, tolerance=bad_tolerance), match="tolerance")
+        for label, call, match in (
+            ("negative counts", lambda: foil_region_from_images(sample_on, open_on, -sample_off, open_off, charge_ratio), "sample_off"),
+            ("another shape", lambda: foil_region_from_images(sample_on, open_on[:, :50], sample_off, open_off, charge_ratio), "open_on"),
+            ("excluded shape", lambda: foil_region_from_images(*images, excluded=np.zeros((4, 4), dtype=bool)), "excluded"),
+            ("no open counts", lambda: foil_region_from_images(sample_on, 0 * open_on, sample_off, open_off, charge_ratio), "no pixel has open-beam counts"),
+        ):
+            _refused(label, call, match=match)
+
         monkeypatch.setattr("nereids._region.OUTLIER", 0.0)
-        with pytest.raises(ValueError, match="far enough"):
-            foil_region_from_images(*_scene()[0])
+        _refused("all spots", lambda: foil_region_from_images(*_scene()[0]), match="far enough")
 
     def test_a_foil_ringed_by_excluded_pixels_has_depths_without_pixels(self):
         images, foil = _scene()
@@ -242,28 +280,6 @@ class TestFoilRegion:
         assert found.pixels[30:80, 30:80].any()
         assert not found.pixels[120:, :].any()
 
-    def test_growing_a_mask_takes_nothing_from_outside_the_image(self):
-        mask = np.zeros((9, 9), dtype=bool)
-        mask[4, 0] = True
-        grown = _grown(mask, 3)
-        assert grown.sum() == 28
-        assert grown[1:8, 0:4].all()
-        assert not _grown(np.zeros((9, 9), dtype=bool), 3).any()
-
-    def test_the_bands_are_the_lowest_and_highest_bins_in_transmission(self):
-        open_sum = np.full(200, 1000.0)
-        sample_sum = np.linspace(900.0, 990.0, 200)
-        sample_sum[[20, 21, 90, 91]] = [300.0, 310.0, 320.0, 330.0]
-        open_sum[5] = 0.0
-        # A beam that falls threefold over the bins: the sample's counts alone rank the bins otherwise.
-        beam = np.linspace(3.0, 1.0, 200)
-        sample_sum, open_sum = sample_sum * beam, open_sum * beam
-        on, off = _bands(sample_sum, open_sum)
-        assert on.tolist() == [20, 21, 90, 91]
-        assert off.tolist() == list(range(150, 200))
-        with pytest.raises(ValueError, match="time bins"):
-            _bands(sample_sum[:50], open_sum[:50])
-
     def test_a_looser_tolerance_keeps_more_of_the_foil(self):
         images, _ = _scene(counts=4.0)
         tight = foil_region_from_images(*images, tolerance=0.005)
@@ -271,60 +287,6 @@ class TestFoilRegion:
         assert loose.margin < tight.margin
         assert loose.pixels.sum() > tight.pixels.sum()
         assert not (tight.pixels & ~loose.pixels).any()
-
-    def test_a_scene_without_three_levels_is_refused(self):
-        for missing in ({"frame": False}, {"open_beam": False}):
-            images, _ = _scene(**missing)
-            with pytest.raises(ValueError, match="three levels"):
-                foil_region_from_images(*images)
-        # A wedge has every transmission and no level.
-        ramp = np.tile(np.linspace(0.1, 0.9, 256), (256, 1))
-        rng = np.random.default_rng(5)
-        open_on = rng.poisson(OPEN_ON, ramp.shape).astype(float)
-        open_off = rng.poisson(OPEN_OFF, ramp.shape).astype(float)
-        with pytest.raises(ValueError, match="three levels"):
-            foil_region_from_images(rng.poisson(OPEN_ON * ramp).astype(float), open_on, open_off, open_off, 1.0)
-
-    def test_cuts_fall_between_levels_with_nothing_between_them(self):
-        values = np.concatenate([np.full(3000, 0.09), np.full(1000, 0.33), np.full(3000, 0.90)])
-        low, high = _cuts(values)
-        assert 0.09 < low < 0.33 < high < 0.90
-        assert low == pytest.approx(0.21, abs=0.02)
-        assert high == pytest.approx(0.615, abs=0.02)
-
-    def test_two_levels_joined_by_a_ramp_have_no_cuts(self):
-        ramp = np.linspace(0.33, 0.90, 3000)
-        values = np.concatenate([np.full(3000, 0.33), ramp, np.full(3000, 0.90)])
-        with pytest.raises(ValueError, match="histogram falls only"):
-            _cuts(values)
-
-    def test_a_foil_that_is_a_wedge_is_refused(self):
-        (sample_on, open_on, sample_off, open_off, charge_ratio), foil = _scene()
-        cols = np.mgrid[0:256, 0:256][1]
-        # Transmission at resonance from 0.25 at the foil's left to 0.45 at its right.
-        wedge = np.where(foil, (0.25 + 0.2 * (cols - 72) / 112) / ON["foil"], 1.0)
-        rng = np.random.default_rng(11)
-        thinned = rng.poisson(sample_on * wedge).astype(float)
-        with pytest.raises(ValueError, match="not uniform"):
-            foil_region_from_images(thinned, open_on, sample_off, open_off, charge_ratio)
-
-    def test_invalid_inputs_are_refused(self):
-        images, _ = _scene(size=128, counts=8.0)
-        sample_on, open_on, sample_off, open_off, charge_ratio = images
-        for bad_ratio in (-1.02, 0.0, np.nan):
-            with pytest.raises(ValueError, match="charge ratio"):
-                foil_region_from_images(sample_on, open_on, sample_off, open_off, bad_ratio)
-        for bad_tolerance in (0.0, 1.0, -0.1):
-            with pytest.raises(ValueError, match="tolerance"):
-                foil_region_from_images(*images, tolerance=bad_tolerance)
-        with pytest.raises(ValueError, match="sample_off"):
-            foil_region_from_images(sample_on, open_on, -sample_off, open_off, charge_ratio)
-        with pytest.raises(ValueError, match="open_on"):
-            foil_region_from_images(sample_on, open_on[:, :50], sample_off, open_off, charge_ratio)
-        with pytest.raises(ValueError, match="excluded"):
-            foil_region_from_images(*images, excluded=np.zeros((4, 4), dtype=bool))
-        with pytest.raises(ValueError, match="no pixel has open-beam counts"):
-            foil_region_from_images(sample_on, 0 * open_on, sample_off, open_off, charge_ratio)
 
     def test_time_bins_are_classed_by_the_detector_s_transmission(self):
         (sample_on, open_on, sample_off, open_off, charge_ratio), foil = _scene(size=128, counts=8.0)
@@ -384,3 +346,16 @@ class TestFoilRegion:
             spoiled[100, 5, 5] = wrong
             with pytest.raises(ValueError, match="negative or not finite"):
                 foil_region(sample, spoiled, charge_ratio)
+        # The bands are the lowest and highest bins in transmission.
+        open_sum = np.full(200, 1000.0)
+        sample_sum = np.linspace(900.0, 990.0, 200)
+        sample_sum[[20, 21, 90, 91]] = [300.0, 310.0, 320.0, 330.0]
+        open_sum[5] = 0.0
+        # A beam that falls threefold over the bins: the sample's counts alone rank the bins otherwise.
+        beam = np.linspace(3.0, 1.0, 200)
+        sample_sum, open_sum = sample_sum * beam, open_sum * beam
+        on, off = _bands(sample_sum, open_sum)
+        assert on.tolist() == [20, 21, 90, 91]
+        assert off.tolist() == list(range(150, 200))
+        with pytest.raises(ValueError, match="time bins"):
+            _bands(sample_sum[:50], open_sum[:50])

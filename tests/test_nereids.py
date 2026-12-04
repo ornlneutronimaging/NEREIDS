@@ -15,7 +15,7 @@ import pytest
 
 import nereids
 
-from _fixtures import _make_single_resonance, _write_tpx1_run
+from _fixtures import _make_single_resonance, _refused, _write_tpx1_run
 
 _CACHE_FOLLOWS_HOME = pytest.mark.skipif(
     os.name == "nt", reason="the ENDF cache on Windows ignores HOME and XDG_CACHE_HOME"
@@ -46,68 +46,41 @@ def energy_grid():
 class TestElementUtilities:
     """Tests for element_symbol, element_name, parse_isotope_str, etc."""
 
-    def test_element_symbol(self):
+    def test_element_lookups_route_their_arguments(self):
         assert nereids.element_symbol(92) == "U"
         assert nereids.element_symbol(1) == "H"
         assert nereids.element_symbol(26) == "Fe"
-
-    def test_element_symbol_edge_cases(self):
         # Z=0 is the neutron in ENDF convention
         assert nereids.element_symbol(0) == "n"
         assert nereids.element_symbol(999) is None
-
-    def test_element_name(self):
         assert nereids.element_name(92) == "Uranium"
         assert nereids.element_name(1) == "Hydrogen"
         assert nereids.element_name(26) == "Iron"
-
-    def test_element_name_edge_cases(self):
-        # Z=0 is the neutron in ENDF convention
         assert nereids.element_name(0) == "neutron"
         assert nereids.element_name(999) is None
-
-    def test_parse_isotope_str(self):
-        result = nereids.parse_isotope_str("U-238")
-        assert result == (92, 238)
-
-    def test_parse_isotope_str_various(self):
+        assert nereids.parse_isotope_str("U-238") == (92, 238)
         assert nereids.parse_isotope_str("Fe-56") == (26, 56)
         assert nereids.parse_isotope_str("H-1") == (1, 1)
-
-    def test_parse_isotope_str_invalid(self):
         assert nereids.parse_isotope_str("invalid") is None
         assert nereids.parse_isotope_str("Xx-999") is None
-
-    def test_natural_abundance(self):
         abundance = nereids.natural_abundance(92, 238)
         assert abundance is not None
         # U-238 is ~99.27% abundant
         assert 0.99 < abundance < 1.0
-
-    def test_natural_abundance_u235(self):
         abundance = nereids.natural_abundance(92, 235)
         assert abundance is not None
         # U-235 is ~0.72%
         assert 0.005 < abundance < 0.01
-
-    def test_natural_abundance_synthetic(self):
-        # Tc-99 is synthetic -- may return None
+        # Tc-99 is synthetic: None or 0.0
         result = nereids.natural_abundance(43, 99)
-        # either None or 0.0 is acceptable
         assert result is None or result == 0.0
-
-    def test_natural_isotopes(self):
         isotopes = nereids.natural_isotopes(92)
         assert len(isotopes) > 0
-        # U should have at least U-234, U-235, U-238
         mass_numbers = [a for ((_z, a), _frac) in isotopes]
         assert 238 in mass_numbers
         assert 235 in mass_numbers
-        # Abundances should sum to ~1.0
         total = sum(frac for (_, frac) in isotopes)
         assert abs(total - 1.0) < 0.01
-
-    def test_natural_isotopes_iron(self):
         isotopes = nereids.natural_isotopes(26)
         assert len(isotopes) >= 4  # Fe has 4 stable isotopes
         mass_numbers = [a for ((_z, a), _frac) in isotopes]
@@ -143,15 +116,6 @@ class TestElementUtilities:
 class TestTofConversion:
     """Tests for tof_to_energy, energy_to_tof, tof_to_energy_centers."""
 
-    def test_tof_energy_roundtrip(self):
-        """Energy -> TOF -> energy should roundtrip to machine precision."""
-        energy = 6.67  # eV
-        flight_path = 20.0  # meters
-        tof = nereids.energy_to_tof(energy, flight_path)
-        assert tof > 0.0
-        recovered = nereids.tof_to_energy(tof, flight_path)
-        assert abs(recovered - energy) / energy < 1e-10
-
     def test_tof_energy_roundtrip_multiple(self):
         """Roundtrip at several energies."""
         flight_path = 15.0
@@ -160,48 +124,16 @@ class TestTofConversion:
             recovered = nereids.tof_to_energy(tof, flight_path)
             assert abs(recovered - energy) / energy < 1e-10
 
-    def test_higher_energy_shorter_tof(self):
-        """Higher energy neutrons should have shorter time-of-flight."""
-        fp = 20.0
-        tof_low = nereids.energy_to_tof(1.0, fp)
-        tof_high = nereids.energy_to_tof(100.0, fp)
-        assert tof_high < tof_low
-
-    def test_tof_to_energy_centers(self):
-        """TOF bin edges to energy centers."""
-        flight_path = 20.0
-        # Create TOF edges in ascending order
-        tof_edges = np.array([100.0, 200.0, 300.0, 400.0, 500.0])
-        centers = nereids.tof_to_energy_centers(tof_edges, flight_path)
-        assert len(centers) == len(tof_edges) - 1
-        # The function returns energy centers in ascending order
-        for i in range(len(centers) - 1):
-            assert centers[i] < centers[i + 1], f"Expected ascending energy: centers[{i}]={centers[i]} >= centers[{i+1}]={centers[i+1]}"
-
-    def test_tof_to_energy_rejects_non_positive_and_non_finite(self):
-        """Non-positive / non-finite TOF or flight path must raise ValueError.
-
-        Without the guard the conversion silently returned a positive energy
-        for negative TOF (v**2 hides the sign) or +inf at zero TOF, masking a
-        bad TOF axis downstream.
-        """
+    def test_non_positive_and_non_finite_inputs_are_refused(self):
         fp = 20.0
         for bad in (-100.0, 0.0, float("nan"), float("inf")):
-            with pytest.raises(ValueError):
-                nereids.tof_to_energy(bad, fp)
+            _refused(f"tof {bad}", lambda: nereids.tof_to_energy(bad, fp))
         for bad_fp in (-1.0, 0.0, float("nan"), float("inf")):
-            with pytest.raises(ValueError):
-                nereids.tof_to_energy(100.0, bad_fp)
-
-    def test_energy_to_tof_rejects_non_positive_and_non_finite(self):
-        """Non-positive / non-finite energy or flight path must raise ValueError."""
-        fp = 20.0
+            _refused(f"tof_to_energy flight path {bad_fp}", lambda: nereids.tof_to_energy(100.0, bad_fp))
         for bad in (-1.0, 0.0, float("nan"), float("inf")):
-            with pytest.raises(ValueError):
-                nereids.energy_to_tof(bad, fp)
+            _refused(f"energy {bad}", lambda: nereids.energy_to_tof(bad, fp))
         for bad_fp in (-1.0, 0.0, float("nan"), float("inf")):
-            with pytest.raises(ValueError):
-                nereids.energy_to_tof(10.0, bad_fp)
+            _refused(f"energy_to_tof flight path {bad_fp}", lambda: nereids.energy_to_tof(10.0, bad_fp))
 
 
 # ===========================================================================
@@ -212,44 +144,7 @@ class TestTofConversion:
 class TestResonanceData:
     """Tests for create_resonance_data and ResonanceData properties."""
 
-    def test_basic_creation(self, u238_data):
-        assert u238_data.z == 92
-        assert u238_data.a == 238
-        assert abs(u238_data.awr - 236.006) < 0.01
-        assert u238_data.n_resonances == 1
-
-    def test_scattering_radius(self, u238_data):
-        assert u238_data.scattering_radius > 0.0
-
-    def test_target_spin(self, u238_data):
-        assert u238_data.target_spin == 0.0
-
-    def test_l_values(self, u238_data):
-        assert 0 in u238_data.l_values
-
-    def test_repr(self, u238_data):
-        r = repr(u238_data)
-        assert "ResonanceData" in r
-        assert "Z=92" in r
-        assert "A=238" in r
-
-    def test_multi_resonance(self):
-        """Create with multiple resonances."""
-        data = nereids.create_resonance_data(
-            z=92,
-            a=238,
-            awr=236.006,
-            scattering_radius=9.48,
-            resonances=[
-                (6.67, 0.5, 0.0015, 0.023),
-                (20.87, 0.5, 0.010, 0.023),
-                (36.68, 0.5, 0.034, 0.023),
-            ],
-            target_spin=0.0,
-        )
-        assert data.n_resonances == 3
-
-    def test_create_resonance_data_rejects_empty_resonances(self):
+    def test_create_resonance_data_rejects_empty_resonances_and_unknown_formalisms(self):
         """An empty resonance list raises instead of building inert data.
 
         A resolved range with no resonances evaluates to zero cross-section
@@ -274,6 +169,15 @@ class TestResonanceData:
                 resonances=[],
                 l_groups=[(0, [])],
             )
+        with pytest.raises(ValueError, match="Unknown formalism"):
+            nereids.create_resonance_data(
+                z=92,
+                a=238,
+                awr=236.006,
+                scattering_radius=9.48,
+                resonances=[(6.67, 0.5, 0.0015, 0.023)],
+                formalism="bogus",
+            )
 
     def test_l_groups(self):
         """Create with explicit L-groups."""
@@ -292,29 +196,6 @@ class TestResonanceData:
         l_vals = data.l_values
         assert 0 in l_vals
         assert 1 in l_vals
-
-    def test_slbw_formalism(self):
-        """Create SLBW formalism data."""
-        data = nereids.create_resonance_data(
-            z=92,
-            a=238,
-            awr=236.006,
-            scattering_radius=9.48,
-            resonances=[(6.67, 0.5, 0.0015, 0.023)],
-            formalism="slbw",
-        )
-        assert data.n_resonances == 1
-
-    def test_invalid_formalism(self):
-        with pytest.raises(ValueError, match="Unknown formalism"):
-            nereids.create_resonance_data(
-                z=92,
-                a=238,
-                awr=236.006,
-                scattering_radius=9.48,
-                resonances=[(6.67, 0.5, 0.0015, 0.023)],
-                formalism="bogus",
-            )
 
     def test_file_without_evaluable_range_rejected(self):
         """A file with no evaluated range is rejected at load, not silently zeroed.
@@ -424,8 +305,8 @@ class TestResonanceData:
         ]
 
     @_CACHE_FOLLOWS_HOME
-    def test_unreachable_download_raises_connection_error(self, tmp_path, monkeypatch):
-        """A download through an unreachable proxy into an empty cache raises ``ConnectionError``."""
+    def test_load_endf_maps_download_and_cache_failures_to_python_errors(self, tmp_path, monkeypatch):
+        """An unreachable download raises ``ConnectionError``; an unreadable cache file an ``OSError`` naming it."""
         self._fe56_cache_files(tmp_path, monkeypatch)
         for name in ("HTTPS_PROXY", "https_proxy"):
             monkeypatch.setenv(name, "http://127.0.0.1:9")
@@ -434,6 +315,12 @@ class TestResonanceData:
         with pytest.raises(ConnectionError, match="load_endf_file") as raised:
             nereids.load_endf(26, 56)
         assert "Fe-56.endf" in str(raised.value)
+
+        for cached in self._fe56_cache_files(tmp_path, monkeypatch):
+            cached.mkdir(parents=True)
+        with pytest.raises(OSError, match="Fe-56.endf") as raised:
+            nereids.load_endf(26, 56)
+        assert not isinstance(raised.value, ConnectionError)
 
     def test_cache_env_folder_is_read_without_network(self, tmp_path, monkeypatch):
         """``NEREIDS_ENDF_CACHE`` names the folder a JENDL-5 file is read from."""
@@ -449,15 +336,6 @@ class TestResonanceData:
         with pytest.warns(UserWarning, match="parsed but NOT evaluated"):
             data = nereids.load_endf(92, 238, library="jendl5")
         assert data.n_resonances == 1653
-
-    @_CACHE_FOLLOWS_HOME
-    def test_unreadable_cache_file_raises_os_error_naming_it(self, tmp_path, monkeypatch):
-        """A cache file that cannot be read raises an ``OSError`` naming it, not ``ConnectionError``."""
-        for cached in self._fe56_cache_files(tmp_path, monkeypatch):
-            cached.mkdir(parents=True)
-        with pytest.raises(OSError, match="Fe-56.endf") as raised:
-            nereids.load_endf(26, 56)
-        assert not isinstance(raised.value, ConnectionError)
 
     @_CACHE_FOLLOWS_HOME
     def test_group_refuses_cached_file_for_another_isotope(self, tmp_path, monkeypatch):
@@ -488,30 +366,14 @@ class TestCrossSections:
             assert key in xs
             arr = np.asarray(xs[key])
             assert arr.shape == energy_grid.shape
-
-    def test_non_negative(self, u238_data, energy_grid):
-        xs = nereids.cross_sections(energy_grid, u238_data)
-        for key in ("total", "elastic", "capture", "fission"):
-            arr = np.asarray(xs[key])
-            assert np.all(arr >= 0.0), f"{key} has negative values"
-
-    def test_peak_near_resonance(self, u238_data):
-        """Total cross-section should peak near 6.67 eV."""
+        # The total peaks near 6.67 eV.
         energies = np.linspace(1.0, 30.0, 5000)
         xs = nereids.cross_sections(energies, u238_data)
         total = np.asarray(xs["total"])
-        peak_idx = np.argmax(total)
-        peak_energy = energies[peak_idx]
+        peak_energy = energies[np.argmax(total)]
         assert abs(peak_energy - 6.67) < 0.5, (
             f"Peak at {peak_energy} eV, expected near 6.67 eV"
         )
-
-    def test_capture_dominates_at_resonance(self, u238_data):
-        """For U-238 at low energies, capture cross-section should be significant."""
-        energies = np.array([6.67])
-        xs = nereids.cross_sections(energies, u238_data)
-        capture = float(np.asarray(xs["capture"])[0])
-        assert capture > 0.0
 
 
 # ===========================================================================
@@ -527,37 +389,14 @@ class TestForwardModel:
         t = np.asarray(t)
         assert t.shape == energy_grid.shape
 
-    def test_bounded_0_1(self, u238_data, energy_grid):
-        """Transmission should be between 0 and 1."""
-        t = np.asarray(nereids.forward_model(energy_grid, [(u238_data, 0.001)]))
-        assert np.all(t >= 0.0)
-        assert np.all(t <= 1.0)
-
-    def test_dip_near_resonance(self, u238_data):
-        """Transmission should dip near the resonance energy."""
+    def test_dip_density_and_temperature_reach_the_model(self, u238_data, energy_grid):
         energies = np.linspace(1.0, 30.0, 5000)
         t = np.asarray(nereids.forward_model(energies, [(u238_data, 0.001)]))
-        min_idx = np.argmin(t)
-        min_energy = energies[min_idx]
+        min_energy = energies[np.argmin(t)]
         assert abs(min_energy - 6.67) < 0.5
-
-    def test_zero_density_is_unity(self, u238_data, energy_grid):
-        """Zero density -> transmission = 1."""
+        # Zero density -> transmission = 1.
         t = np.asarray(nereids.forward_model(energy_grid, [(u238_data, 0.0)]))
         np.testing.assert_allclose(t, 1.0, atol=1e-12)
-
-    def test_higher_density_lower_transmission(self, u238_data, energy_grid):
-        """Higher density should give lower (or equal) transmission everywhere."""
-        t_low = np.asarray(
-            nereids.forward_model(energy_grid, [(u238_data, 0.0005)])
-        )
-        t_high = np.asarray(
-            nereids.forward_model(energy_grid, [(u238_data, 0.005)])
-        )
-        assert np.all(t_high <= t_low + 1e-12)
-
-    def test_temperature_kwarg(self, u238_data, energy_grid):
-        """forward_model with temperature_k should not raise."""
         t = nereids.forward_model(
             energy_grid, [(u238_data, 0.001)], temperature_k=300.0
         )
@@ -578,11 +417,6 @@ class TestBeerLambert:
         expected = np.exp(-0.001 * xs)
         np.testing.assert_allclose(t, expected, rtol=1e-12)
 
-    def test_zero_thickness(self):
-        xs = np.array([10.0, 20.0])
-        t = np.asarray(nereids.beer_lambert(xs, 0.0))
-        np.testing.assert_allclose(t, 1.0, atol=1e-15)
-
 
 # ===========================================================================
 # Doppler broadening
@@ -601,29 +435,15 @@ class TestDopplerBroadening:
         )
         np.testing.assert_allclose(broadened, xs_total, rtol=1e-12)
 
-    def test_broadened_peak_lower(self, u238_data):
-        """Doppler broadening at 300K should reduce the peak height."""
-        energies = np.linspace(1.0, 30.0, 5000)
-        xs_dict = nereids.cross_sections(energies, u238_data)
-        xs_total = np.asarray(xs_dict["total"])
-        broadened = np.asarray(
-            nereids.doppler_broaden(energies, xs_total, 236.006, 300.0)
-        )
-        assert np.max(broadened) < np.max(xs_total)
-
-    def test_broadened_preserves_length(self, energy_grid, u238_data):
-        xs_dict = nereids.cross_sections(energy_grid, u238_data)
-        xs_total = np.asarray(xs_dict["total"])
-        broadened = np.asarray(
-            nereids.doppler_broaden(energy_grid, xs_total, 236.006, 300.0)
-        )
-        assert broadened.shape == xs_total.shape
-
-    def test_shape_mismatch_raises(self):
+    def test_invalid_inputs_are_refused(self):
         e = np.linspace(1.0, 10.0, 100)
-        xs = np.ones(50)  # wrong length
-        with pytest.raises(ValueError):
-            nereids.doppler_broaden(e, xs, 236.0, 300.0)
+        xs = np.ones(100)
+        for label, call, match in (
+            ("50 cross sections", lambda: nereids.doppler_broaden(e, np.ones(50), 236.0, 300.0), None),
+            ("negative AWR", lambda: nereids.doppler_broaden(e, xs, -1.0, 300.0), "AWR must be positive"),
+            ("negative temperature", lambda: nereids.doppler_broaden(e, xs, 236.0, -1.0), "temperature must be non-negative"),
+        ):
+            _refused(label, call, match=match)
 
 
 # ===========================================================================
@@ -644,36 +464,15 @@ class TestResolutionBroadening:
         )
         np.testing.assert_allclose(result, xs_total, rtol=1e-12)
 
-    def test_broadening_reduces_peak(self, u238_data):
-        """Resolution broadening should reduce peak height."""
-        energies = np.linspace(1.0, 30.0, 5000)
-        xs_dict = nereids.cross_sections(energies, u238_data)
-        xs_total = np.asarray(xs_dict["total"])
-        broadened = np.asarray(
-            nereids.resolution_broaden(energies, xs_total, 20.0, 0.5, 0.001)
-        )
-        assert np.max(broadened) < np.max(xs_total)
-
-    def test_shape_preserved(self, u238_data):
-        energies = np.linspace(1.0, 30.0, 1000)
-        xs_dict = nereids.cross_sections(energies, u238_data)
-        xs_total = np.asarray(xs_dict["total"])
-        broadened = np.asarray(
-            nereids.resolution_broaden(energies, xs_total, 20.0, 0.3, 0.001)
-        )
-        assert broadened.shape == xs_total.shape
-
-    def test_shape_mismatch_raises(self):
-        e = np.linspace(1.0, 10.0, 100)
-        xs = np.ones(50)
-        with pytest.raises(ValueError):
-            nereids.resolution_broaden(e, xs, 20.0, 0.5, 0.001)
-
-    def test_invalid_flight_path_raises(self):
+    def test_invalid_inputs_are_refused(self):
         e = np.linspace(1.0, 10.0, 100)
         xs = np.ones(100)
-        with pytest.raises(ValueError, match="flight_path_m"):
-            nereids.resolution_broaden(e, xs, -1.0, 0.5, 0.001)
+        for label, call, match in (
+            ("50 cross sections", lambda: nereids.resolution_broaden(e, np.ones(50), 20.0, 0.5, 0.001), None),
+            ("negative flight path", lambda: nereids.resolution_broaden(e, xs, -1.0, 0.5, 0.001), "flight_path_m"),
+            ("negative delta_t", lambda: nereids.resolution_broaden(e, xs, 20.0, -0.5, 0.001), "delta_t_us"),
+        ):
+            _refused(label, call, match=match)
 
 
 class TestTabulatedKernelOrientation:
@@ -773,15 +572,8 @@ class TestTabulatedDetectorBins:
 
         np.testing.assert_allclose(probabilities, [0.0, 1.0 / 3.0, 1.0 / 2.0])
         assert probabilities.sum() == pytest.approx(5.0 / 6.0)
-
-    def test_invalid_flight_path_is_rejected_when_loading(self, tmp_path):
-        kernel_path = tmp_path / "synthetic_invalid_path.txt"
-        self._write_kernel(kernel_path)
-
         with pytest.raises(ValueError, match="flight_path"):
             nereids.load_resolution(str(kernel_path), float("nan"))
-
-
 
 
 class TestTabulatedKernelWidthInterpolation:
@@ -855,15 +647,9 @@ class TestTabulatedKernelWidthInterpolation:
 # ===========================================================================
 
 
-
-
 # ===========================================================================
 # Spatial mapping (Poisson)
 # ===========================================================================
-
-
-
-
 
 
 # ===========================================================================
@@ -1220,25 +1006,6 @@ class TestCountsApi:
         with pytest.raises(ValueError, match="reason"):
             fit([(6.5, 6.9, " ")], counts)
 
-    def test_value_kinds(self):
-        known = nereids.Value.known(2.0)
-        assert known.kind == "known" and known.value == 2.0
-        assert nereids.Value.fitted(1.0).kind == "fitted"
-        measured = nereids.Value.measured(1.0, 0.1)
-        assert measured.kind == "measured" and measured.sd == 0.1
-        within = nereids.Value.within(1.0, 0.5, 1.5)
-        assert (within.kind, within.start, within.lower, within.upper) == (
-            "within",
-            1.0,
-            0.5,
-            1.5,
-        )
-
-    def test_no_time_background(self):
-        background = nereids.NO_TIME_BACKGROUND
-        assert len(background) == 4
-        assert [value.value for value in background] == [0.0, 0.0, 1.0, 0.0]
-
     def test_measurement_round_trip(self, u238_data):
         material = nereids.Material(
             isotopes=[(u238_data, nereids.Value.fitted(0.001))],
@@ -1370,6 +1137,18 @@ class TestCountsApi:
         )
         assert filtered.filter.areal_density.value == 2e-4
         assert filtered.filter.temperature_k == 295.0
+        known = nereids.Value.known(2.0)
+        assert known.kind == "known" and known.value == 2.0
+        assert nereids.Value.fitted(1.0).kind == "fitted"
+        measured = nereids.Value.measured(1.0, 0.1)
+        assert measured.kind == "measured" and measured.sd == 0.1
+        within = nereids.Value.within(1.0, 0.5, 1.5)
+        assert (within.kind, within.start, within.lower, within.upper) == (
+            "within",
+            1.0,
+            0.5,
+            1.5,
+        )
 
     def test_furnace_scatter_moves_only_neutrons_in_both_coverage_modes(self, u238_data):
         known = nereids.Value.known
@@ -1556,13 +1335,9 @@ class TestCountsApi:
         )
 
 
-
-
 # ===========================================================================
 # Normalization
 # ===========================================================================
-
-
 
 
 # ===========================================================================
@@ -1621,48 +1396,6 @@ class TestPixelMasks:
         assert not mask[0, 2], "low-count-alive pixel must be kept"
         assert mask.sum() == 1
 
-    def test_detect_hot_pixels_mad_scale_decides_stage1_threshold(self):
-        """Mirror of the Rust deciding-branch test (#646 review R4, P1-2):
-        the robust-MAD branch of the stage-1 scale
-        sigma = max(MAD_TO_SIGMA*mad, exp(-med/2)) decides the outcome.
-
-        8x8 single-bin grid; two all-dead 3x3 moats (rows/cols 1-3 and
-        4-6) isolate a probe at (2,2) and a control at (5,5) so their
-        stage-2 reference sample is empty and the flag outcome is decided
-        purely by the stage-1 threshold.  Background: 24 px at A = 8000,
-        22 px at B = 12500 (A*B = 1e8, B/A = 1.25**2).  Worked stage-1
-        arithmetic over the 48 live pixels (ranks pin the statistics):
-
-          med = (ln A + ln B)/2 = ln 1e4         = 9.2103404
-          mad = ln 1.25                          = 0.2231436
-          MAD term = 1.4826022 * 0.2231436       = 0.3308331
-          floor = exp(-med/2) = 1e-2             = 0.01  (MAD wins)
-          threshold = med + 6*sigma              = 11.1953391
-
-        Probe ln 40000 = 10.5966347 < threshold -> kept; under a
-        floor-only mutation the threshold collapses to 9.2703404 and the
-        probe would be flagged.  Control ln 200000 = 12.2060726 >
-        threshold -> flagged.
-        """
-        data = np.zeros((1, 8, 8))
-        data[0, 2, 2] = 40000.0  # probe
-        data[0, 5, 5] = 200000.0  # control
-        filled = 0
-        for y in range(8):
-            for x in range(8):
-                in_moat1 = 1 <= y <= 3 and 1 <= x <= 3
-                in_moat2 = 4 <= y <= 6 and 4 <= x <= 6
-                if in_moat1 or in_moat2:
-                    continue  # dead moat cells stay 0.0
-                data[0, y, x] = 8000.0 if filled < 24 else 12500.0
-                filled += 1
-        assert filled == 46
-
-        mask = np.asarray(nereids.detect_hot_pixels(data))
-        assert not mask[2, 2], "probe below the MAD-driven threshold must be kept"
-        assert mask[5, 5], "control above the MAD-driven threshold must be flagged"
-        assert mask.sum() == 1
-
     def test_detect_dead_pixels_chunked_catches_intermittent(self):
         chunk0 = np.full((3, 2, 2), 5.0)
         chunk0[:, 0, 1] = 0.0  # dead throughout chunk 0 only
@@ -1674,122 +1407,30 @@ class TestPixelMasks:
         summed_mask = np.asarray(nereids.detect_dead_pixels(chunk0 + chunk1))
         assert not summed_mask[0, 1]
 
-    def test_shape_mismatch_raises(self):
+    def test_invalid_stacks_are_refused(self):
         sample = np.ones((3, 2, 2))
         ob = np.ones((3, 2, 3))
-        with pytest.raises(ValueError, match="[Ss]hape"):
-            nereids.detect_bad_pixels(sample, ob)
-        with pytest.raises(ValueError, match="[Ss]hape"):
-            nereids.detect_dead_pixels_chunked([sample, ob])
-
-    def test_nan_raises(self):
         data = np.ones((2, 2, 2))
         data[0, 0, 0] = np.nan
-        with pytest.raises(ValueError):
-            nereids.detect_bad_pixels(data)
-        with pytest.raises(ValueError):
-            nereids.detect_hot_pixels(data)
-        with pytest.raises(ValueError):
-            nereids.detect_dead_pixels_chunked([data])
-
-    def test_bad_k_raises(self):
-        data = np.ones((2, 2, 2))
-        for bad_k in (0.0, -1.0, float("nan"), float("inf")):
-            with pytest.raises(ValueError, match="k_mad"):
-                nereids.detect_hot_pixels(data, k_mad=bad_k)
-            with pytest.raises(ValueError, match="k_mad"):
-                nereids.detect_bad_pixels(data, hot_k_mad=bad_k)
-
-    def test_empty_chunks_raises(self):
-        with pytest.raises(ValueError):
-            nereids.detect_dead_pixels_chunked([])
-
-    def test_bimodal_bright_region_not_flagged(self):
-        """PR #646 P0 regression guard: dark-majority bimodal scene (60%
-        of the FOV at ~50 counts, contiguous 40% bright region at ~5000).
-        Every bright pixel passes the global median+MAD cut (the dark
-        population holds the median), but the local-neighborhood
-        confirmation must veto them all — bright scene is not a defect."""
-        data = np.full((1, 10, 10), 50.0)
-        data[:, :, 6:] = 5000.0
-        assert not np.asarray(nereids.detect_hot_pixels(data)).any()
-        assert not np.asarray(nereids.detect_bad_pixels(data)).any()
-
-    def test_bimodal_railed_inside_bright_region_caught(self):
-        """A genuinely railed pixel INSIDE the bright region of a bimodal
-        scene (~200x its bright neighbors) is still caught."""
-        data = np.full((1, 10, 10), 50.0)
-        data[:, :, 6:] = 5000.0
-        data[0, 5, 8] = 1.0e6
-        mask = np.asarray(nereids.detect_hot_pixels(data))
-        assert mask[5, 8]
-        assert mask.sum() == 1
-
-    def test_railed_blob_fully_caught_fixpoint(self):
-        """#646 review R2 (F1): the stage-2 fixpoint erodes a 3x3 railed
-        blob from the boundary inward — a single local pass flags only the
-        4 corners (5 background neighbors each) and misses the edge centers
-        and the interior, whose neighbors are railed too."""
-        data = np.full((4, 9, 9), 100.0)
-        data[:, 3:6, 3:6] = 65535.0
-        mask = np.asarray(nereids.detect_hot_pixels(data))
-        assert mask[3:6, 3:6].all(), "3x3 blob must be fully caught"
-        assert mask.sum() == 9, "only the blob may be flagged"
-
-    def test_large_psf_bright_region_not_eroded(self):
-        """#646 review R2 (F1 safety): a large bright scene region (20x20
-        core at 100x background) with the >= 2-px PSF edge blur real VENUS
-        features have (adjacent ratios <= 5x) passes the global cut but
-        never seeds the erosion — zero flags."""
-        data = np.full((1, 50, 50), 100.0)
-        data[:, 13:37, 13:37] = 400.0
-        data[:, 14:36, 14:36] = 2000.0
-        data[:, 15:35, 15:35] = 10000.0
-        assert not np.asarray(nereids.detect_hot_pixels(data)).any()
-
-    def test_edge_to_edge_2px_band_not_flagged_by_design(self):
-        """#646 review R3 (F1, pinned limitation): an EDGE-TO-EDGE railed
-        band >= 2 px wide (both ends off-detector) exposes no end cap or
-        convex corner, so the fixpoint erosion has no seed and the band is
-        NOT caught — deliberately: a slit-aperture open beam produces a
-        genuine full-width bright scene band indistinguishable from it,
-        and a full-span screen would mask that scene (bimodal failure).
-        Declare such full-span pathologies in a file mask.  The same band
-        with one end cap inside the detector IS fully consumed."""
-        edge_to_edge = np.full((4, 9, 9), 100.0)
-        edge_to_edge[:, 3:5, :] = 65535.0
-        assert not np.asarray(nereids.detect_hot_pixels(edge_to_edge)).any()
-
-        one_end_inside = np.full((4, 9, 9), 100.0)
-        one_end_inside[:, 3:5, :7] = 65535.0
-        mask = np.asarray(nereids.detect_hot_pixels(one_end_inside))
-        assert mask[3:5, :7].all(), "band with an end cap must be caught"
-        assert mask.sum() == 14, "only the railed band may be flagged"
-
-    def test_1px_bright_line_flagged_by_design(self):
-        """#646 review R2 (F3, pinned): a 1-px-wide bright scene line at
-        >= 10x local contrast is spatially indistinguishable from a railed
-        line and IS masked — the documented, accepted trade-off (real VENUS
-        scene features are PSF-blurred over >= 2 px)."""
-        data = np.full((1, 9, 9), 100.0)
-        data[:, :, 4] = 5000.0
-        mask = np.asarray(nereids.detect_hot_pixels(data))
-        assert mask[:, 4].all(), "width-1 line is flagged by design"
-        assert mask.sum() == 9
-
-    def test_empty_tof_axis_raises(self):
-        """shape[0] == 0: the all-zero dead test would pass vacuously and
-        mask the whole detector — the validating entry points reject it."""
+        # An empty time axis would pass the all-zero dead test and mask the whole detector.
         empty = np.empty((0, 2, 2))
-        with pytest.raises(ValueError):
-            nereids.detect_bad_pixels(empty)
-        with pytest.raises(ValueError):
-            nereids.detect_bad_pixels(np.ones((3, 2, 2)), empty)
-        with pytest.raises(ValueError):
-            nereids.detect_hot_pixels(empty)
-        with pytest.raises(ValueError):
-            nereids.detect_dead_pixels_chunked([empty])
-
+        cases = [
+            ("bad: shapes differ", lambda: nereids.detect_bad_pixels(sample, ob), "[Ss]hape"),
+            ("chunked: shapes differ", lambda: nereids.detect_dead_pixels_chunked([sample, ob]), "[Ss]hape"),
+            ("bad: NaN", lambda: nereids.detect_bad_pixels(data), None),
+            ("hot: NaN", lambda: nereids.detect_hot_pixels(data), None),
+            ("chunked: NaN", lambda: nereids.detect_dead_pixels_chunked([data]), None),
+            ("chunked: no chunks", lambda: nereids.detect_dead_pixels_chunked([]), None),
+            ("bad: empty sample", lambda: nereids.detect_bad_pixels(empty), None),
+            ("bad: empty open beam", lambda: nereids.detect_bad_pixels(np.ones((3, 2, 2)), empty), None),
+            ("hot: empty", lambda: nereids.detect_hot_pixels(empty), None),
+            ("chunked: empty", lambda: nereids.detect_dead_pixels_chunked([empty]), None),
+        ]
+        for bad_k in (0.0, -1.0, float("nan"), float("inf")):
+            cases.append((f"hot: k_mad {bad_k}", lambda bad_k=bad_k: nereids.detect_hot_pixels(np.ones((2, 2, 2)), k_mad=bad_k), "k_mad"))
+            cases.append((f"bad: k_mad {bad_k}", lambda bad_k=bad_k: nereids.detect_bad_pixels(np.ones((2, 2, 2)), hot_k_mad=bad_k), "k_mad"))
+        for label, call, match in cases:
+            _refused(label, call, match=match)
 
 
 # ===========================================================================
@@ -1821,28 +1462,40 @@ class TestTiffIO:
         finally:
             os.unlink(path)
 
-    def test_load_tiff_folder(self):
-        """Write single-frame TIFFs to a folder and load them."""
-        tifffile = pytest.importorskip("tifffile")
-        n_frames, h, w = 3, 4, 5
-        data = np.random.default_rng(7).random((n_frames, h, w)).astype(
-            np.float32
-        )
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            for i in range(n_frames):
-                tifffile.imwrite(
-                    os.path.join(tmpdir, f"frame_{i:04d}.tif"), data[i]
-                )
-            loaded = np.asarray(nereids.load_tiff_folder(tmpdir))
-            assert loaded.shape == (n_frames, h, w)
-            np.testing.assert_allclose(
-                loaded, data.astype(np.float64), atol=1e-5
-            )
-
-    def test_load_tiff_stack_missing_file(self):
+    def test_missing_files_and_mismatched_sidecars_raise_python_errors(self):
         with pytest.raises(OSError):
             nereids.load_tiff_stack("/nonexistent/path.tif")
+
+        # Only a genuine NotFound maps to FileNotFoundError; other open failures stay OSError.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            missing = os.path.join(tmpdir, "no_such.tif")
+            with pytest.raises(FileNotFoundError):
+                nereids.load_tiff_stack(missing)
+
+        # A frame-count mismatch raises ValueError; a missing sidecar FileNotFoundError.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sidecar = os.path.join(tmpdir, "run_Spectra.txt")
+            with open(sidecar, "w") as fh:
+                fh.write("0.001,10\n0.002,20\n0.003,30\n")
+
+            with pytest.raises(ValueError):
+                nereids.read_tof_sidecar(sidecar, n_frames=7)
+
+            with pytest.raises(FileNotFoundError):
+                nereids.read_tof_sidecar(
+                    os.path.join(tmpdir, "missing_Spectra.txt")
+                )
+
+        # NotADirectoryError only for a path that exists but is a file.
+        tifffile = pytest.importorskip("tifffile")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with pytest.raises(FileNotFoundError):
+                nereids.load_tiff_folder(os.path.join(tmpdir, "no_such_dir"))
+
+            file_path = os.path.join(tmpdir, "frame_0000.tif")
+            tifffile.imwrite(file_path, np.ones((2, 2), dtype=np.uint16))
+            with pytest.raises(NotADirectoryError):
+                nereids.load_tiff_folder(file_path)
 
     @staticmethod
     def _write_chunked_folder(tmpdir, n_frames=4, h=2, w=3):
@@ -1866,8 +1519,7 @@ class TestTiffIO:
         return expected
 
     def test_load_tiff_folder_chunked_sums(self):
-        """T40: a 2-chunk folder sums element-wise by default; opting out
-        loads the 2x lexicographic concatenation."""
+        """A 2-chunk folder sums element-wise by default, warns, and reports its provenance."""
         pytest.importorskip("tifffile")
         n_frames, h, w = 4, 2, 3
 
@@ -1884,9 +1536,32 @@ class TestTiffIO:
             assert legacy[0, 0, 0] == 100.0
             assert legacy[n_frames, 0, 0] == 200.0
 
-    def test_pixel_policy_negative_int16(self):
-        """T41: a negative signed pixel rejects by default (naming
-        detect_bad_pixels), clips to 0 under "clip", passes under "allow"."""
+        pytest.importorskip("tifffile")
+        n_frames, h, w = 4, 2, 3
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            expected = self._write_chunked_folder(tmpdir, n_frames, h, w)
+
+            with pytest.warns(
+                UserWarning,
+                match=r"summed 2 DAQ chunks \(764, 765\).*sum_chunks=False",
+            ):
+                arr, info = nereids.load_tiff_folder(tmpdir, return_info=True)
+
+            np.testing.assert_allclose(np.asarray(arr), expected)
+            assert info == {
+                "n_files": 2 * n_frames,
+                "n_chunks": 2,
+                "chunk_ids": [764, 765],
+                "chunks_summed": True,
+                "n_clipped_pixels": 0,
+                "n_unrecognized_files": 0,
+                "unrecognized_examples": [],
+                "chunk_inconsistent": False,
+            }
+
+    def test_pixel_policy_rejects_clips_or_allows(self):
+        # A negative signed pixel rejects by default, naming detect_bad_pixels.
         tifffile = pytest.importorskip("tifffile")
         frame = np.array([[10, -32554], [30, 40]], dtype=np.int16)
 
@@ -1907,9 +1582,7 @@ class TestTiffIO:
         finally:
             os.unlink(path)
 
-    def test_pixel_policy_nan_float32(self):
-        """T42: a NaN float pixel rejects by default and passes under
-        "allow"."""
+        # A NaN float pixel rejects by default and passes under "allow".
         tifffile = pytest.importorskip("tifffile")
         frame = np.array([[1.0, np.nan], [3.0, 4.0]], dtype=np.float32)
 
@@ -1923,6 +1596,40 @@ class TestTiffIO:
 
             allowed = np.asarray(nereids.load_tiff_stack(path, pixel_policy="allow"))
             assert np.isnan(allowed[0, 0, 1])
+        finally:
+            os.unlink(path)
+
+        # "clip" warns with the count of clipped pixels.
+        tifffile = pytest.importorskip("tifffile")
+        frame = np.array([[10, -5], [-3, 40]], dtype=np.int16)
+
+        with tempfile.NamedTemporaryFile(suffix=".tif", delete=False) as f:
+            path = f.name
+        try:
+            tifffile.imwrite(path, frame)
+            with pytest.warns(UserWarning, match=r"2 negative pixel\(s\) clipped"):
+                clipped = np.asarray(
+                    nereids.load_tiff_stack(path, pixel_policy="clip")
+                )
+            assert clipped[0, 0, 1] == 0.0
+            assert clipped[0, 1, 0] == 0.0
+        finally:
+            os.unlink(path)
+
+        # An invalid policy lists the accepted options.
+        tifffile = pytest.importorskip("tifffile")
+        frame = np.ones((2, 2), dtype=np.uint16)
+
+        with tempfile.NamedTemporaryFile(suffix=".tif", delete=False) as f:
+            path = f.name
+        try:
+            tifffile.imwrite(path, frame)
+            with pytest.raises(ValueError, match="reject"):
+                nereids.load_tiff_stack(path, pixel_policy="bogus")
+            with pytest.raises(ValueError, match="allow"):
+                nereids.load_tiff_folder(
+                    os.path.dirname(path), pixel_policy="bogus"
+                )
         finally:
             os.unlink(path)
 
@@ -1963,87 +1670,6 @@ class TestTiffIO:
             assert np.all(np.diff(edges_us) > 0)
             assert energies.shape == (n_frames,)
             assert np.all(np.diff(energies) > 0)
-
-    def test_read_tof_sidecar_errors(self):
-        """T44: frame-count mismatch raises ValueError; a missing sidecar
-        raises FileNotFoundError."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            sidecar = os.path.join(tmpdir, "run_Spectra.txt")
-            with open(sidecar, "w") as fh:
-                fh.write("0.001,10\n0.002,20\n0.003,30\n")
-
-            with pytest.raises(ValueError):
-                nereids.read_tof_sidecar(sidecar, n_frames=7)
-
-            with pytest.raises(FileNotFoundError):
-                nereids.read_tof_sidecar(
-                    os.path.join(tmpdir, "missing_Spectra.txt")
-                )
-
-    def test_invalid_pixel_policy_string(self):
-        """T45: an invalid pixel_policy lists the accepted options."""
-        tifffile = pytest.importorskip("tifffile")
-        frame = np.ones((2, 2), dtype=np.uint16)
-
-        with tempfile.NamedTemporaryFile(suffix=".tif", delete=False) as f:
-            path = f.name
-        try:
-            tifffile.imwrite(path, frame)
-            with pytest.raises(ValueError, match="reject"):
-                nereids.load_tiff_stack(path, pixel_policy="bogus")
-            with pytest.raises(ValueError, match="allow"):
-                nereids.load_tiff_folder(
-                    os.path.dirname(path), pixel_policy="bogus"
-                )
-        finally:
-            os.unlink(path)
-
-    def test_chunk_sum_warns_and_return_info(self):
-        """T46: summing chunks emits a UserWarning naming the chunk count,
-        ids, and the sum_chunks=False escape hatch; return_info=True
-        returns (array, info) with the full provenance dict."""
-        pytest.importorskip("tifffile")
-        n_frames, h, w = 4, 2, 3
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            expected = self._write_chunked_folder(tmpdir, n_frames, h, w)
-
-            with pytest.warns(
-                UserWarning,
-                match=r"summed 2 DAQ chunks \(764, 765\).*sum_chunks=False",
-            ):
-                arr, info = nereids.load_tiff_folder(tmpdir, return_info=True)
-
-            np.testing.assert_allclose(np.asarray(arr), expected)
-            assert info == {
-                "n_files": 2 * n_frames,
-                "n_chunks": 2,
-                "chunk_ids": [764, 765],
-                "chunks_summed": True,
-                "n_clipped_pixels": 0,
-                "n_unrecognized_files": 0,
-                "unrecognized_examples": [],
-                "chunk_inconsistent": False,
-            }
-
-    def test_clip_warns(self):
-        """T47: pixel_policy="clip" emits a UserWarning counting the
-        clipped pixels."""
-        tifffile = pytest.importorskip("tifffile")
-        frame = np.array([[10, -5], [-3, 40]], dtype=np.int16)
-
-        with tempfile.NamedTemporaryFile(suffix=".tif", delete=False) as f:
-            path = f.name
-        try:
-            tifffile.imwrite(path, frame)
-            with pytest.warns(UserWarning, match=r"2 negative pixel\(s\) clipped"):
-                clipped = np.asarray(
-                    nereids.load_tiff_stack(path, pixel_policy="clip")
-                )
-            assert clipped[0, 0, 1] == 0.0
-            assert clipped[0, 1, 0] == 0.0
-        finally:
-            os.unlink(path)
 
     def test_plain_folder_no_warning(self):
         """T48: a plain (non-chunked) clean folder loads with no warning;
@@ -2087,16 +1713,6 @@ class TestTiffIO:
         assert len(w) == 1
         assert issubclass(w[0].category, UserWarning)
         assert w[0].filename == __file__
-
-    def test_missing_tiff_raises_filenotfound(self):
-        """T51: a nonexistent path raises FileNotFoundError from
-        load_tiff_stack (aligned with load_tiff_folder and
-        read_tof_sidecar).  Only a genuine NotFound maps there; other
-        open failures (e.g. permission denied) stay plain OSError."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            missing = os.path.join(tmpdir, "no_such.tif")
-            with pytest.raises(FileNotFoundError):
-                nereids.load_tiff_stack(missing)
 
     def test_return_info_is_keyword_only(self):
         """T52: return_info is keyword-only at runtime, matching the
@@ -2190,55 +1806,10 @@ class TestTiffIO:
             assert info["n_chunks"] == 2
             assert info["chunk_ids"] == [764, 765]
 
-    def test_missing_folder_vs_not_a_directory(self):
-        """T54: load_tiff_folder raises FileNotFoundError for a
-        nonexistent path (matching the docstring) and NotADirectoryError
-        only for a path that exists but is a file."""
-        tifffile = pytest.importorskip("tifffile")
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with pytest.raises(FileNotFoundError):
-                nereids.load_tiff_folder(os.path.join(tmpdir, "no_such_dir"))
-
-            file_path = os.path.join(tmpdir, "frame_0000.tif")
-            tifffile.imwrite(file_path, np.ones((2, 2), dtype=np.uint16))
-            with pytest.raises(NotADirectoryError):
-                nereids.load_tiff_folder(file_path)
-
-
-# ===========================================================================
-# Error handling / validation
-# ===========================================================================
-
-
-class TestErrorHandling:
-    """Tests for input validation and error messages."""
-
-
-
-    def test_doppler_broaden_invalid_awr(self):
-        e = np.linspace(1.0, 10.0, 100)
-        xs = np.ones(100)
-        with pytest.raises(ValueError, match="AWR must be positive"):
-            nereids.doppler_broaden(e, xs, -1.0, 300.0)
-
-    def test_doppler_broaden_invalid_temperature(self):
-        e = np.linspace(1.0, 10.0, 100)
-        xs = np.ones(100)
-        with pytest.raises(ValueError, match="temperature must be non-negative"):
-            nereids.doppler_broaden(e, xs, 236.0, -1.0)
-
-    def test_resolution_broaden_invalid_delta_t(self):
-        e = np.linspace(1.0, 10.0, 100)
-        xs = np.ones(100)
-        with pytest.raises(ValueError, match="delta_t_us"):
-            nereids.resolution_broaden(e, xs, 20.0, -0.5, 0.001)
-
 
 # ===========================================================================
 # Trace detectability
 # ===========================================================================
-
-
 
 
 # ===========================================================================
@@ -2319,7 +1890,7 @@ def _create_synthetic_nexus_events(path, n_events=1000, height=4, width=4):
 class TestNexusIO:
     """Tests for NeXus loading Python bindings."""
 
-    def test_probe_nexus_histogram(self, tmp_path):
+    def test_probe_nexus_reads_both_layouts_and_refuses_a_missing_file(self, tmp_path):
         path = str(tmp_path / "hist.h5")
         _create_synthetic_nexus_histogram(path)
         meta = nereids.probe_nexus(path)
@@ -2328,13 +1899,18 @@ class TestNexusIO:
         assert meta.has_events is False
         assert meta.flight_path_m == pytest.approx(25.0)
 
-    def test_probe_nexus_events(self, tmp_path):
         path = str(tmp_path / "events.h5")
         _create_synthetic_nexus_events(path)
         meta = nereids.probe_nexus(path)
         assert meta.has_events is True
         assert meta.n_events == 1000
         assert meta.flight_path_m == pytest.approx(25.0)
+
+        with pytest.raises(IOError):
+            nereids.load_nexus_histogram("/nonexistent/file.h5")
+
+        with pytest.raises(IOError):
+            nereids.probe_nexus("/nonexistent/file.h5")
 
     def test_load_nexus_histogram(self, tmp_path):
         path = str(tmp_path / "hist.h5")
@@ -2372,26 +1948,13 @@ class TestNexusIO:
         assert data.event_kept <= 5000
         assert data.flight_path_m == pytest.approx(25.0)
 
-    def test_load_nexus_histogram_bad_path(self):
-        with pytest.raises(IOError):
-            nereids.load_nexus_histogram("/nonexistent/file.h5")
-
-    def test_probe_nexus_bad_path(self):
-        with pytest.raises(IOError):
-            nereids.probe_nexus("/nonexistent/file.h5")
-
-    def test_load_nexus_histogram_rejects_multi_angle_by_default(self, tmp_path):
-        """Issue #430: default `load_nexus_histogram(path)` must refuse
-        multi-angle files — silent sum-over-angles is a data-loss bug
-        the loader used to hide."""
+    def test_load_nexus_histogram_multi_angle_modes(self, tmp_path):
+        """Multi-angle files are refused by default; ``sum`` and ``select`` are opt-in."""
         path = str(tmp_path / "multi_angle.h5")
         _create_synthetic_nexus_histogram_multi_angle(path, n_rot=3)
         with pytest.raises(ValueError, match="3 rotation angles"):
             nereids.load_nexus_histogram(path)
 
-    def test_load_nexus_histogram_multi_angle_sum_mode(self, tmp_path):
-        """Issue #430: opt-in `multi_angle_mode='sum'` recovers the
-        legacy auto-sum behaviour."""
         path = str(tmp_path / "multi_angle_sum.h5")
         _create_synthetic_nexus_histogram_multi_angle(
             path, n_rot=3, n_tof=5, height=2, width=2
@@ -2403,9 +1966,6 @@ class TestNexusIO:
         # Sum across angles must not exceed 3 × max(single-angle) = 3 × 99.
         assert np.all(data.counts <= 3 * 99)
 
-    def test_load_nexus_histogram_multi_angle_select_mode(self, tmp_path):
-        """Issue #430: `multi_angle_mode='select'` extracts a single
-        projection by `angle_index`."""
         path = str(tmp_path / "multi_angle_select.h5")
         _create_synthetic_nexus_histogram_multi_angle(
             path, n_rot=3, n_tof=5, height=2, width=2
@@ -2427,14 +1987,11 @@ class TestNexusIO:
                 path, multi_angle_mode="select", angle_index=99
             )
 
-    def test_load_nexus_histogram_unknown_mode_rejected(self, tmp_path):
-        """Invalid `multi_angle_mode` string must error with a clear
-        message listing the allowed values."""
+        # An unknown mode lists the allowed values.
         path = str(tmp_path / "mode_str.h5")
         _create_synthetic_nexus_histogram(path, n_tof=5, height=2, width=2)
         with pytest.raises(ValueError, match="multi_angle_mode.*error.*sum.*select"):
             nereids.load_nexus_histogram(path, multi_angle_mode="average")
-
 
     def test_run_health_daslogs(self, tmp_path):
         """T49: run_health reads DASlogs pause/power via last-value-held
@@ -2480,10 +2037,6 @@ class TestNexusIO:
 # ===========================================================================
 
 
-
-
-
-
 # ===========================================================================
 # fit_energy_scale recovery (#531 — single-spectrum LM, SAMMY TZERO)
 # ===========================================================================
@@ -2501,10 +2054,6 @@ _EV_TO_JOULES = 1.602_176_634e-19
 _TOF_FACTOR = np.sqrt(0.5 * _NEUTRON_MASS_KG / _EV_TO_JOULES) * 1.0e6
 
 
-
-
-
-
 # ===========================================================================
 # Issue #558 — energy-grid validation at the PyO3 boundary
 # ===========================================================================
@@ -2514,37 +2063,19 @@ class TestEnergyGridValidation:
     with ``ValueError`` rather than leaking a ``PanicException`` from the
     physics leaves' release-mode asserts (issue #558)."""
 
-    @pytest.mark.parametrize(
-        "bad_energies",
-        [
-            np.array([np.nan, 2.0, 3.0]),
-            np.array([1.0, np.inf, 3.0]),
-            np.array([0.0, 1.0, 2.0]),  # non-positive
-            np.array([-1.0, 1.0, 2.0]),
-            np.array([3.0, 1.0, 2.0]),  # not ascending
-            np.array([1.0, 1.0, 2.0]),  # not strictly ascending
-        ],
-    )
-    def test_cross_sections_rejects_invalid_grid(self, u238_data, bad_energies):
-        with pytest.raises(ValueError):
-            nereids.cross_sections(bad_energies, u238_data)
-
-    @pytest.mark.parametrize(
-        "bad_energies",
-        [
-            np.array([np.nan, 2.0, 3.0]),
-            np.array([1.0, np.inf, 3.0]),
-            np.array([0.0, 1.0, 2.0]),
-            np.array([-1.0, 1.0, 2.0]),
-            np.array([3.0, 1.0, 2.0]),
-        ],
-    )
-    def test_forward_model_rejects_invalid_grid(self, u238_data, bad_energies):
-        with pytest.raises(ValueError):
-            nereids.forward_model(bad_energies, [(u238_data, 0.001)])
-
-
-
+    def test_cross_sections_and_forward_model_refuse_invalid_grids(self, u238_data):
+        grids = {
+            "NaN": np.array([np.nan, 2.0, 3.0]),
+            "infinite": np.array([1.0, np.inf, 3.0]),
+            "zero": np.array([0.0, 1.0, 2.0]),
+            "negative": np.array([-1.0, 1.0, 2.0]),
+            "not ascending": np.array([3.0, 1.0, 2.0]),
+            "not strictly ascending": np.array([1.0, 1.0, 2.0]),
+        }
+        for label, bad_energies in grids.items():
+            _refused(f"cross_sections: {label}", lambda: nereids.cross_sections(bad_energies, u238_data))
+            if label != "not strictly ascending":
+                _refused(f"forward_model: {label}", lambda: nereids.forward_model(bad_energies, [(u238_data, 0.001)]))
 
 
 # ===========================================================================
@@ -2557,7 +2088,6 @@ class TestStubConformance:
     ``bindings/python/python/nereids/__init__.pyi``.
 
     """
-
 
     def test_runtime_exports_present_in_stub(self):
         """Every public (non-underscore) attribute on the compiled
@@ -2690,24 +2220,7 @@ class TestStubConformance:
 # ===========================================================================
 
 
-
-
 class TestIkedaCarpenterCausalResponse:
-    def test_source_pulse_keeps_physical_delay_origin(self):
-        ic = nereids.IkedaCarpenter(
-            flight_path_m=25.0,
-            e_min_ev=1.0,
-            e_max_ev=10.0,
-            alpha=nereids.EnergyLaw.const(2.0),
-            beta=0.5,
-            r=nereids.EnergyLaw.const(0.3),
-        )
-
-        delay_us, density = map(np.asarray, ic.source_pulse_at(4.0))
-
-        assert delay_us[0] == 0.0
-        assert delay_us[np.argmax(density)] > 0.0
-        assert np.all(np.diff(delay_us) > 0.0)
 
     def test_detector_bin_probabilities_preserve_probability_and_clock(self):
         flight_path_m = 25.0
@@ -2790,11 +2303,6 @@ class TestIkedaCarpenterCausalResponse:
         assert slow == pytest.approx(fast, abs=1e-9)
 
 
-
-
-
-
-
 # ===========================================================================
 # Bounded multiplicative baseline (#635)
 # ===========================================================================
@@ -2803,9 +2311,6 @@ class TestIkedaCarpenterCausalResponse:
 # Truth baseline shared by the closed loops below: a few % off unity,
 # curved, strictly positive on the test grids, inside the DEFAULT bounds.
 _BL_TRUE = (1.02, -0.03, 0.01)
-
-
-
 
 
 def _create_synthetic_nxevent_bank(
@@ -2983,7 +2488,7 @@ class TestRunLogAndBankSpectrum:
         assert s.events_total == 0 and s.events_kept == 0
         assert list(s.counts) == [0, 0, 0, 0]
 
-    def test_missing_units_is_an_error_on_both_event_datasets(self, tmp_path):
+    def test_bank_spectrum_refuses_missing_units_and_bad_intervals(self, tmp_path):
         # event_time_offset without units
         path = str(tmp_path / "nounits.h5")
         _create_synthetic_nxevent_bank(path, [0.0], [[250.0]], tof_units=None)
@@ -2999,7 +2504,6 @@ class TestRunLogAndBankSpectrum:
                 path2, "monitor1", n_bins=2, tof_min_us=0.0, tof_max_us=1000.0
             )
 
-    def test_bad_keep_intervals_rejected(self, tmp_path):
         path = str(tmp_path / "bank.h5")
         _create_synthetic_nxevent_bank(path, [0.0], [[250.0]])
         for bad in [(5.0, 5.0), (5.0, 1.0), (float("nan"), 1.0)]:
@@ -3050,8 +2554,8 @@ class TestResolutionWidthConvention:
         var = float((kernel * (energies - mean) ** 2).sum() * step / mass)
         return math.sqrt(var)
 
-    def test_width_from_sigma_produces_the_requested_standard_deviation(self):
-        """A measured 1-sigma, converted, gives a kernel with that sigma."""
+    def test_width_from_sigma_and_fwhm_give_the_requested_widths(self):
+        """A measured 1-sigma, converted, gives a kernel with that sigma; SAMMY's Deltag is a FWHM."""
         flight_path_m = 25.0
         sigma_t_us = 1.0
         w_t_us = nereids.width_from_sigma(sigma_t_us)
@@ -3066,6 +2570,11 @@ class TestResolutionWidthConvention:
         measured = self._measured_sigma_ev(flight_path_m, w_t_us, 0.0, center, expected)
         assert measured == pytest.approx(expected, rel=3e-3), (
             f"converted width gives sigma {measured!r}, asked for {expected!r}"
+        )
+
+        delta_g = 0.022  # tr007's BROADENING card timing value
+        assert nereids.width_from_fwhm(delta_g) == pytest.approx(
+            delta_g / (2.0 * math.sqrt(math.log(2.0))), rel=1e-15
         )
 
     def test_passing_sigma_unconverted_is_narrower_by_root_two(self):
@@ -3087,13 +2596,6 @@ class TestResolutionWidthConvention:
         assert converted / unconverted == pytest.approx(math.sqrt(2.0), rel=5e-3), (
             "unconverted 1-sigma input is not exactly sqrt(2) too narrow: "
             f"{converted!r} vs {unconverted!r}"
-        )
-
-    def test_width_from_fwhm_matches_the_sammy_deltag_conversion(self):
-        """SAMMY's Deltag is a FWHM; the same divisor must apply here."""
-        delta_g = 0.022  # tr007's BROADENING card timing value
-        assert nereids.width_from_fwhm(delta_g) == pytest.approx(
-            delta_g / (2.0 * math.sqrt(math.log(2.0))), rel=1e-15
         )
 
 

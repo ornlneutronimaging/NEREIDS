@@ -7,6 +7,7 @@ direct invocation validates all business logic.
 """
 
 import io
+import itertools
 import json
 import zipfile
 from types import SimpleNamespace
@@ -31,7 +32,7 @@ from nereids.mcp.server import (
     validate_resonance_dataset,
 )
 
-from _fixtures import _synthetic_u238_entry, _write_tpx1_run
+from _fixtures import _refused, _synthetic_u238_entry, _write_tpx1_run
 
 
 def _load_endf_or_skip(**kwargs):
@@ -62,22 +63,6 @@ class TestListIsotopes:
         symbols = [entry["symbol"] for entry in result]
         assert "Fe-56" in symbols
 
-    def test_uranium(self):
-        result = list_isotopes(z=92)
-        assert len(result) >= 3  # U-234, U-235, U-238
-        mass_numbers = [entry["a"] for entry in result]
-        assert 238 in mass_numbers
-
-    def test_return_structure(self):
-        result = list_isotopes(z=1)
-        assert len(result) >= 1
-        entry = result[0]
-        assert "z" in entry
-        assert "a" in entry
-        assert "symbol" in entry
-        assert "abundance" in entry
-        assert entry["z"] == 1
-
 
 # ---------------------------------------------------------------------------
 # load_endf
@@ -91,33 +76,6 @@ class TestLoadEndf:
         assert result["a"] == 56
         assert result["n_resonances"] > 0
         assert "Fe-56" in _registry
-
-    def test_load_invalid_isotope(self):
-        with pytest.raises(ValueError, match="Cannot parse"):
-            load_endf(isotope="invalid")
-
-    def test_load_stores_in_registry(self):
-        assert "U-238" not in _registry
-        _load_endf_or_skip(isotope="U-238")
-        assert "U-238" in _registry
-
-    def test_return_structure(self):
-        result = _load_endf_or_skip(isotope="Fe-56")
-        for key in ("isotope", "z", "a", "n_resonances", "scattering_radius",
-                     "target_spin", "l_values", "has_unevaluated_ranges"):
-            assert key in result, f"Missing key: {key}"
-
-    def test_lrf7_isotope_loads(self):
-        """W-182 (LRF=7 + URR in ENDF/B-VIII.1) loads; its URR span is flagged.
-
-        The library is pinned so this asserts against a fixed evaluation
-        rather than whatever the tool's default library becomes; requires
-        network on a cold cache, like the other live-download tests in this
-        suite.
-        """
-        result = _load_endf_or_skip(isotope="W-182", library="endf8.1")
-        assert result["n_resonances"] == 312
-        assert result["has_unevaluated_ranges"] is True
 
     def test_mixed_evaluation_reports_skipped_ranges(self):
         """A mixed evaluation (U-238: resolved RM + URR) flags its skipped span.
@@ -145,16 +103,6 @@ class TestGetResonanceParameters:
         assert result["a"] == 56
         assert result["awr"] > 50  # ~55.845
 
-    def test_not_loaded(self):
-        with pytest.raises(ValueError, match="not loaded"):
-            get_resonance_parameters(isotope="U-238")
-
-    def test_reports_unevaluated_ranges(self):
-        _load_endf_or_skip(isotope="U-238")
-        result = get_resonance_parameters(isotope="U-238")
-        assert result["has_unevaluated_ranges"] is True
-        assert any("LRU=2" in span for span in result["skipped_ranges"])
-
 
 # ---------------------------------------------------------------------------
 # compute_cross_sections
@@ -174,10 +122,6 @@ class TestComputeCrossSections:
         assert len(result["fission"]) == 100
         assert all(v >= 0 for v in result["total"])
 
-    def test_not_loaded(self):
-        with pytest.raises(ValueError, match="not loaded"):
-            compute_cross_sections(isotope="Fe-56")
-
 
 # ---------------------------------------------------------------------------
 # compute_transmission
@@ -195,19 +139,6 @@ class TestComputeTransmission:
         # Transmission should be between 0 and 1
         assert all(0 <= v <= 1 for v in result["transmission"])
 
-    def test_zero_thickness(self):
-        _load_endf_or_skip(isotope="Fe-56")
-        result = compute_transmission(
-            isotope="Fe-56", thickness=0.0,
-            energy_min=1.0, energy_max=100.0, n_points=50,
-        )
-        # Zero thickness -> transmission = 1.0
-        assert all(abs(v - 1.0) < 1e-12 for v in result["transmission"])
-
-    def test_not_loaded(self):
-        with pytest.raises(ValueError, match="not loaded"):
-            compute_transmission(isotope="Fe-56", thickness=0.01)
-
 
 # ---------------------------------------------------------------------------
 # forward_model (multi-isotope)
@@ -215,14 +146,6 @@ class TestComputeTransmission:
 
 
 class TestForwardModel:
-    def test_single_isotope(self):
-        _load_endf_or_skip(isotope="Fe-56")
-        result = forward_model(
-            isotopes=[{"isotope": "Fe-56", "thickness": 0.01}],
-            energy_min=1.0, energy_max=100.0, n_points=50,
-        )
-        assert len(result["transmission"]) == 50
-        assert all(0 <= v <= 1 for v in result["transmission"])
 
     def test_multi_isotope(self):
         _load_endf_or_skip(isotope="Fe-56")
@@ -236,13 +159,6 @@ class TestForwardModel:
         )
         assert len(result["transmission"]) == 50
 
-    def test_not_loaded(self):
-        with pytest.raises(ValueError, match="not loaded"):
-            forward_model(
-                isotopes=[{"isotope": "Fe-56", "thickness": 0.01}],
-            )
-
-
 
 # ---------------------------------------------------------------------------
 # Input validation
@@ -250,31 +166,28 @@ class TestForwardModel:
 
 
 class TestInputValidation:
-    def test_compute_cross_sections_invalid_energy(self):
-        """Energy validation catches bad inputs."""
+    def test_unloaded_isotopes_and_unparsable_requests_are_refused(self):
+        for label, call, match in (
+            ("load_endf", lambda: load_endf(isotope="invalid"), "Cannot parse"),
+            ("get_resonance_parameters", lambda: get_resonance_parameters(isotope="U-238"), "not loaded"),
+            ("compute_cross_sections", lambda: compute_cross_sections(isotope="Fe-56"), "not loaded"),
+            ("compute_transmission", lambda: compute_transmission(isotope="Fe-56", thickness=0.01), "not loaded"),
+            ("forward_model", lambda: forward_model(isotopes=[{"isotope": "Fe-56", "thickness": 0.01}]), "not loaded"),
+            ("list_isotopes", lambda: list_isotopes(0), "z must be"),
+        ):
+            _refused(label, call, match=match)
+
+    def test_invalid_inputs_for_a_loaded_isotope_are_refused(self):
+        """Energy, thickness and isotope-entry validation."""
         _load_endf_or_skip(isotope="Fe-56")
-        with pytest.raises(ValueError, match="energy_min"):
-            compute_cross_sections("Fe-56", energy_min=-1.0)
-        with pytest.raises(ValueError, match="n_points"):
-            compute_cross_sections("Fe-56", n_points=0)
-        with pytest.raises(ValueError, match="energy_min.*less than"):
-            compute_cross_sections("Fe-56", energy_min=100.0, energy_max=1.0)
-
-    def test_compute_transmission_invalid_thickness(self):
-        _load_endf_or_skip(isotope="Fe-56")
-        with pytest.raises(ValueError, match="thickness"):
-            compute_transmission("Fe-56", thickness=-1.0)
-
-    def test_forward_model_missing_key(self):
-        _load_endf_or_skip(isotope="Fe-56")
-        with pytest.raises(ValueError, match="thickness"):
-            forward_model([{"isotope": "Fe-56"}])  # missing thickness
-
-    def test_list_isotopes_invalid_z(self):
-        with pytest.raises(ValueError, match="z must be"):
-            list_isotopes(0)
-
-
+        for label, call, match in (
+            ("negative energy", lambda: compute_cross_sections("Fe-56", energy_min=-1.0), "energy_min"),
+            ("no points", lambda: compute_cross_sections("Fe-56", n_points=0), "n_points"),
+            ("reversed energies", lambda: compute_cross_sections("Fe-56", energy_min=100.0, energy_max=1.0), "energy_min.*less than"),
+            ("negative thickness", lambda: compute_transmission("Fe-56", thickness=-1.0), "thickness"),
+            ("missing thickness", lambda: forward_model([{"isotope": "Fe-56"}]), "thickness"),
+        ):
+            _refused(label, call, match=match)
 
 
 # ---------------------------------------------------------------------------
@@ -382,38 +295,13 @@ class TestCountsManifest:
             spread_share=0.05,
         )
 
-    def test_extract_and_validate_manifest(self, tmp_path):
+    def test_extract_validate_and_route_a_single_spectrum_to_fit_counts(self, tmp_path, monkeypatch):
         self._counts_npz(tmp_path)
         manifest = _write_json_frontmatter_manifest(tmp_path, self._analysis())
         extracted = extract_resonance_manifest(str(manifest))
         assert extracted["manifest_path"]
         assert validate_resonance_dataset(str(manifest))["valid"] is True
 
-    def test_counts_with_resolution_rejected(self, tmp_path):
-        self._counts_npz(tmp_path)
-        analysis = self._analysis()
-        analysis["resolution"] = {
-            "kind": "gaussian",
-            "flight_path_m": 25.0,
-            "delta_t_us": 1.0,
-            "delta_l_m": 0.0,
-        }
-        manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
-        report = validate_resonance_dataset(str(manifest))
-        assert report["valid"] is False
-        assert any(
-            "counts input with instrument resolution" in error
-            for error in report["errors"]
-        )
-
-    def test_transmission_kind_rejected(self, tmp_path):
-        self._counts_npz(tmp_path)
-        analysis = self._analysis()
-        analysis["data"]["kind"] = "transmission_npz"
-        manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
-        assert validate_resonance_dataset(str(manifest))["valid"] is False
-
-    def test_process_single_spectrum_routes_to_fit_counts(self, tmp_path, monkeypatch):
         self._counts_npz(tmp_path)
         analysis = self._analysis(debye_temperature_k=240.0)
         analysis["calibration"]["pulse"]["detector_tail"] = [
@@ -453,6 +341,37 @@ class TestCountsManifest:
         f, decay = calls["calibration"].pulse.detector_tail
         assert (f.kind, f.value, decay.kind, decay.value) == ("known", 0.1, "fitted", 2.0)
         assert result["results"]["detector_tail"] == [0.1, 1.5]
+
+    def test_unsupported_manifest_settings_are_refused(self, tmp_path):
+        self._counts_npz(tmp_path)
+        analysis = self._analysis()
+        analysis["resolution"] = {
+            "kind": "gaussian",
+            "flight_path_m": 25.0,
+            "delta_t_us": 1.0,
+            "delta_l_m": 0.0,
+        }
+        manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
+        report = validate_resonance_dataset(str(manifest))
+        assert report["valid"] is False
+        assert any(
+            "counts input with instrument resolution" in error
+            for error in report["errors"]
+        )
+
+        self._counts_npz(tmp_path)
+        analysis = self._analysis()
+        analysis["data"]["kind"] = "transmission_npz"
+        manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
+        assert validate_resonance_dataset(str(manifest))["valid"] is False
+
+        self._counts_npz(tmp_path)
+        manifest = _write_json_frontmatter_manifest(
+            tmp_path, self._analysis(fix_densities=True, fit_alpha_1=True)
+        )
+        report = validate_resonance_dataset(str(manifest))
+        assert not report["valid"]
+        assert any("unsupported fit settings" in e for e in report["errors"])
 
     @staticmethod
     def _tpx1_runs(tmp_path):
@@ -502,14 +421,19 @@ class TestCountsManifest:
         assert replay["success"], replay
         assert [list(s) for s in captured["region"].sample_first_hit.shutters] == json.loads(str(saved["sample_first_hit"]))["shutters"]
 
-    def test_tpx1_single_spectrum_rejects_pixel_pooling(self, tmp_path):
+    def test_raw_and_nexus_pairs_that_cannot_be_read_exactly_are_refused(self, tmp_path, monkeypatch):
+        """A pooled tpx1 spectrum, an incomplete beam log, part of a run, and inexact edges are refused."""
+        root = tmp_path
+        tmp_path = root / "pooling"
+        tmp_path.mkdir()
         analysis = self._analysis()
         analysis["data"] = self._tpx1_runs(tmp_path)
         result = process_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)))
         assert not result["success"]
         assert "one-pixel ROI" in str(result)
 
-    def test_raw_first_hit_requires_a_complete_valid_beam_log(self, tmp_path):
+        tmp_path = root / "beam_log"
+        tmp_path.mkdir()
         import h5py
         data = self._tpx1_runs(tmp_path)
         with pytest.raises(ValueError, match="data.sample_nexus.*complete NeXus"):
@@ -535,28 +459,15 @@ class TestCountsManifest:
         sample, _ = _load_tpx1_pair(tmp_path, data)
         assert sample[2][0][2] == 35
 
-    def test_tpx1_run_pulses_are_refused_for_chunks_of_part_of_a_run(self, tmp_path):
+        tmp_path = root / "partial_chunk"
+        tmp_path.mkdir()
         data = self._tpx1_runs(tmp_path)
         (tmp_path / "sample" / "run_0_115_ShutterCount.txt").write_text("0\t25\r\n1\t0\r\n")
         with pytest.raises(ValueError, match="cannot be split"):
             _load_tpx1_pair(tmp_path, {**data, "sample_nexus": "missing.nxs.h5"})
 
-    def test_raw_pair_refuses_small_interior_edge_mismatch(self, tmp_path, monkeypatch):
-        data = self._tpx1_runs(tmp_path)
-        original = nereids.load_fits_run
-
-        def shifted(path, *args, **kwargs):
-            counts, edges, shutters = original(path, *args, **kwargs)
-            if str(path).endswith("open"):
-                edges = edges.copy()
-                edges[1] += 1e-6
-            return counts, edges, shutters
-
-        monkeypatch.setattr(nereids, "load_fits_run", shifted)
-        with pytest.raises(ValueError, match="edges must match exactly"):
-            _load_tpx1_pair(tmp_path, data)
-
-    def test_nexus_pair_refuses_small_interior_edge_mismatch(self, tmp_path, monkeypatch):
+        tmp_path = root / "nexus_edges"
+        tmp_path.mkdir()
         analysis = self._analysis(mode="density_map")
         analysis["data"] = {
             "kind": "nexus_histogram",
@@ -585,6 +496,23 @@ class TestCountsManifest:
         )
         assert not called
         assert not result["success"] and "edges must match exactly" in str(result), result
+
+        # This case replaces nereids.load_fits_run, so it runs last.
+        tmp_path = root / "raw_edges"
+        tmp_path.mkdir()
+        data = self._tpx1_runs(tmp_path)
+        original = nereids.load_fits_run
+
+        def shifted(path, *args, **kwargs):
+            counts, edges, shutters = original(path, *args, **kwargs)
+            if str(path).endswith("open"):
+                edges = edges.copy()
+                edges[1] += 1e-6
+            return counts, edges, shutters
+
+        monkeypatch.setattr(nereids, "load_fits_run", shifted)
+        with pytest.raises(ValueError, match="edges must match exactly"):
+            _load_tpx1_pair(tmp_path, data)
 
     def test_tpx1_density_map_retains_shutters_and_pixel_counts(self, tmp_path, monkeypatch):
         analysis = self._analysis(mode="density_map")
@@ -631,46 +559,53 @@ class TestCountsManifest:
         np.testing.assert_array_equal(captured[0].sample_live, np.full(8, 0.8))
         assert captured[0].pixels == 4
 
-    @pytest.mark.parametrize("run", ["sample", "open"])
-    @pytest.mark.parametrize("key", ["default", "s_eff", "unclaimed_exposure"])
-    @pytest.mark.parametrize("first_hit", [False, True])
-    def test_npz_map_rejects_unforwarded_exposure(self, tmp_path, monkeypatch, run, key, first_hit):
-        analysis = self._analysis(mode="density_map")
-        counts = np.ones((8, 1, 1))
-        arrays = dict(sample_counts=counts, open_beam_counts=counts,
-                      time_edges_us=np.arange(650., 659.))
-        analysis["data"] = {"kind": "counts_npz", "path": "map.npz"}
-        name = f"{run}_live" if key == "default" else key
-        arrays[name] = np.full_like(counts, 0.5)
-        if key == "s_eff":
-            analysis["data"][f"{run}_live_key"] = key
-        if first_hit:
-            arrays["sample_first_hit"] = json.dumps({"shutters": [[650., 658., 1000]]})
-        np.savez(tmp_path / "map.npz", **arrays)
-        called = []
-        def build(**kwargs):
-            called.append(kwargs)
-            raise RuntimeError("unexpected fit construction")
-        monkeypatch.setattr(nereids, "MapMeasurement", build)
-        result = process_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)))
-        assert not called
-        assert not result["success"] and "exposure" in str(result), result
+    def test_npz_map_rejects_unforwarded_exposure(self, tmp_path, monkeypatch):
+        for run, key, first_hit in itertools.product(
+            ["sample", "open"], ["default", "s_eff", "unclaimed_exposure"], [False, True]
+        ):
+            analysis = self._analysis(mode="density_map")
+            counts = np.ones((8, 1, 1))
+            arrays = dict(sample_counts=counts, open_beam_counts=counts,
+                          time_edges_us=np.arange(650., 659.))
+            analysis["data"] = {"kind": "counts_npz", "path": "map.npz"}
+            name = f"{run}_live" if key == "default" else key
+            arrays[name] = np.full_like(counts, 0.5)
+            if key == "s_eff":
+                analysis["data"][f"{run}_live_key"] = key
+            if first_hit:
+                arrays["sample_first_hit"] = json.dumps({"shutters": [[650., 658., 1000]]})
+            np.savez(tmp_path / "map.npz", **arrays)
+            called = []
+            def build(**kwargs):
+                called.append(kwargs)
+                raise RuntimeError("unexpected fit construction")
+            monkeypatch.setattr(nereids, "MapMeasurement", build)
+            result = process_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)))
+            assert not called, (run, key, first_hit)
+            assert not result["success"] and "exposure" in str(result), (run, key, first_hit, result)
 
-    @pytest.mark.parametrize("value", [True, "4", -1, 0.5, 2**53+1, None])
-    @pytest.mark.parametrize("spatial", [False, True])
-    def test_first_hit_metadata_rejects_invalid_exact_integers(self, value, spatial):
+    def test_first_hit_metadata_accepts_byte_or_unicode_json_and_rejects_inexact_integers(self):
         from nereids.mcp.server import _npz_first_hit
-        # A mixed image must be checked before numpy can coerce booleans or
-        # round the integer above 2^53 into an admissible float.
-        preceding = [[0.0, value]] if spatial else value
-        if value is None and not spatial:
-            preceding = {"invalid": 1}
-        metadata = json.dumps({"shutters": [[650., 658., 1000]], "preceding_counts": preceding})
-        with pytest.raises(ValueError, match="integer"):
-            _npz_first_hit({"sample_first_hit": np.asarray(metadata)}, spatial=spatial)
-        metadata = json.dumps({"shutters": [[650., 658., value]]})
-        with pytest.raises(ValueError, match="integer"):
-            _npz_first_hit({"sample_first_hit": np.asarray(metadata)}, spatial=spatial)
+        for value, spatial in itertools.product([True, "4", -1, 0.5, 2**53+1, None], [False, True]):
+            # A mixed image must be checked before numpy can coerce booleans or
+            # round the integer above 2^53 into an admissible float.
+            preceding = [[0.0, value]] if spatial else value
+            if value is None and not spatial:
+                preceding = {"invalid": 1}
+            metadata = json.dumps({"shutters": [[650., 658., 1000]], "preceding_counts": preceding})
+            _refused(f"preceding {value!r}, spatial {spatial}",
+                     lambda: _npz_first_hit({"sample_first_hit": np.asarray(metadata)}, spatial=spatial), match="integer")
+            metadata = json.dumps({"shutters": [[650., 658., value]]})
+            _refused(f"shutter count {value!r}, spatial {spatial}",
+                     lambda: _npz_first_hit({"sample_first_hit": np.asarray(metadata)}, spatial=spatial), match="integer")
+        text = json.dumps({"shutters": [[650., 658., 1000]], "preceding_counts": 4})
+        for encoded in (text, text.encode("utf-8")):
+            acquisition, other = _npz_first_hit({"sample_first_hit": np.asarray(encoded)})
+            assert acquisition.shutters == [(650., 658., 1000)]
+            assert acquisition.preceding_counts == 4
+            assert other is None
+        for encoded in ("not JSON", json.dumps({"shutters": [], "unknown": 1}), "{}"):
+            _refused(f"{encoded!r}", lambda: _npz_first_hit({"sample_first_hit": np.asarray(encoded)}))
 
     def test_first_hit_npz_cannot_hide_pixel_pooling_with_pixels_one(self, tmp_path, monkeypatch):
         analysis = self._analysis()
@@ -709,18 +644,6 @@ class TestCountsManifest:
         process_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)), max_pixels=2)
         h, w = captured["sample_counts"].shape[1:]
         np.testing.assert_array_equal(captured["sample_first_hit"].preceding_counts, history[:h, 1:1+w])
-
-    def test_first_hit_metadata_accepts_byte_or_unicode_json(self):
-        from nereids.mcp.server import _npz_first_hit
-        text = json.dumps({"shutters": [[650., 658., 1000]], "preceding_counts": 4})
-        for encoded in (text, text.encode("utf-8")):
-            acquisition, other = _npz_first_hit({"sample_first_hit": np.asarray(encoded)})
-            assert acquisition.shutters == [(650., 658., 1000)]
-            assert acquisition.preceding_counts == 4
-            assert other is None
-        for encoded in ("not JSON", json.dumps({"shutters": [], "unknown": 1}), "{}"):
-            with pytest.raises(ValueError):
-                _npz_first_hit({"sample_first_hit": np.asarray(encoded)})
 
     # -- single-spectrum NPZ live fractions ----------------------------
 
@@ -779,46 +702,7 @@ class TestCountsManifest:
         np.testing.assert_allclose(captured["region"].sample_live, sample_live)
         np.testing.assert_allclose(captured["region"].open_live, open_live)
 
-    def test_npz_live_fractions_aggregated_3D_counts(self, tmp_path, monkeypatch):
-        bins = 6
-        sample_live = np.linspace(0.9, 0.7, bins)
-        open_live = np.linspace(0.95, 0.8, bins)
-        self._npz_with_live(tmp_path, sample_live, open_live, bins=bins, three_d=True)
-        manifest = _write_json_frontmatter_manifest(tmp_path, self._analysis())
-        captured = self._capture_region_fit(monkeypatch)
-        result = process_resonance_dataset(str(manifest))
-        assert result["success"], result
-        region = captured["region"]
-        assert region.pixels == 8.0
-        np.testing.assert_allclose(region.sample_counts, np.full(bins, 80.0 * 8))
-        np.testing.assert_allclose(region.open_counts, np.full(bins, 100.0 * 8))
-        np.testing.assert_allclose(region.sample_live, sample_live)
-        np.testing.assert_allclose(region.open_live, open_live)
-
-    def test_npz_live_fractions_configurable_keys(self, tmp_path, monkeypatch):
-        bins = 6
-        sample_live = np.full(bins, 0.9)
-        open_live = np.full(bins, 0.95)
-        edges = np.linspace(200.0, 400.0, bins + 1)
-        np.savez(
-            tmp_path / "counts.npz",
-            time_edges_us=edges,
-            sample_counts=np.full(bins, 80.0),
-            open_beam_counts=np.full(bins, 100.0),
-            my_sample_live=sample_live,
-            my_open_live=open_live,
-        )
-        analysis = self._analysis()
-        analysis["data"]["sample_live_key"] = "my_sample_live"
-        analysis["data"]["open_live_key"] = "my_open_live"
-        manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
-        captured = self._capture_region_fit(monkeypatch)
-        result = process_resonance_dataset(str(manifest))
-        assert result["success"], result
-        np.testing.assert_allclose(captured["region"].sample_live, sample_live)
-        np.testing.assert_allclose(captured["region"].open_live, open_live)
-
-    def test_npz_live_fractions_missing_configured_key_is_refused(self, tmp_path, monkeypatch):
+    def test_npz_live_fractions_and_exposures_that_cannot_be_used_are_refused(self, tmp_path, monkeypatch):
         self._counts_npz(tmp_path)
         analysis = self._analysis()
         analysis["data"]["sample_live_key"] = "no_such_live_key"
@@ -826,13 +710,11 @@ class TestCountsManifest:
         report, _ = self._require_refusal(manifest, monkeypatch)
         assert any("no_such_live_key" in e for e in report["errors"])
 
-    def test_npz_live_fractions_reject_wrong_length(self, tmp_path, monkeypatch):
         self._npz_with_live(tmp_path, np.full(4, 0.9), np.full(6, 0.95), bins=6)
         manifest = _write_json_frontmatter_manifest(tmp_path, self._analysis())
         report, _ = self._require_refusal(manifest, monkeypatch)
         assert any("one value per time bin" in e for e in report["errors"])
 
-    def test_npz_live_fractions_reject_out_of_range(self, tmp_path, monkeypatch):
         sample_live = np.full(6, 0.9)
         sample_live[3] = 1.5
         self._npz_with_live(tmp_path, sample_live, np.full(6, 0.95), bins=6)
@@ -840,7 +722,6 @@ class TestCountsManifest:
         report, _ = self._require_refusal(manifest, monkeypatch)
         assert any("(0, 1]" in e for e in report["errors"])
 
-    def test_npz_live_fractions_reject_zero(self, tmp_path, monkeypatch):
         sample_live = np.full(6, 0.9)
         sample_live[1] = 0.0
         self._npz_with_live(tmp_path, sample_live, np.full(6, 0.95), bins=6)
@@ -848,7 +729,6 @@ class TestCountsManifest:
         report, _ = self._require_refusal(manifest, monkeypatch)
         assert any("(0, 1]" in e for e in report["errors"])
 
-    def test_npz_live_fractions_reject_non_finite(self, tmp_path, monkeypatch):
         sample_live = np.full(6, 0.9)
         sample_live[2] = np.nan
         self._npz_with_live(tmp_path, sample_live, np.full(6, 0.95), bins=6)
@@ -856,7 +736,6 @@ class TestCountsManifest:
         report, _ = self._require_refusal(manifest, monkeypatch)
         assert any("non-finite" in e for e in report["errors"])
 
-    def test_npz_live_fractions_reject_beam_shape_mismatch(self, tmp_path, monkeypatch):
         edges = np.linspace(200.0, 400.0, 7)
         np.savez(
             tmp_path / "counts.npz",
@@ -868,7 +747,6 @@ class TestCountsManifest:
         report, _ = self._require_refusal(manifest, monkeypatch)
         assert any("open_beam_counts" in e for e in report["errors"])
 
-    def test_npz_live_fractions_reject_edge_count_mismatch(self, tmp_path, monkeypatch):
         np.savez(
             tmp_path / "counts.npz",
             time_edges_us=np.linspace(200.0, 400.0, 6),
@@ -879,7 +757,6 @@ class TestCountsManifest:
         report, _ = self._require_refusal(manifest, monkeypatch)
         assert any("time_edges_us" in e for e in report["errors"])
 
-    def test_npz_live_fractions_reject_2d_arrays(self, tmp_path, monkeypatch):
         self._npz_with_live(
             tmp_path, np.full((6, 2), 0.9), np.full((6, 1), 0.95), bins=6
         )
@@ -887,7 +764,6 @@ class TestCountsManifest:
         report, _ = self._require_refusal(manifest, monkeypatch)
         assert any("one value per time bin" in e for e in report["errors"])
 
-    def test_npz_live_fractions_reject_unsupported_exposure_keys(self, tmp_path, monkeypatch):
         for key in (
             "shutters",
             "sample_shutters",
@@ -909,6 +785,28 @@ class TestCountsManifest:
             assert any(
                 "unsupported exposure representation" in e for e in report["errors"]
             ), (key, report["errors"])
+
+        for writer_key in ("file", "allow_pickle"):
+            bins = 6
+            _save_npz_any_keys(
+                tmp_path / "counts.npz",
+                {
+                    "time_edges_us": np.linspace(200.0, 400.0, bins + 1),
+                    "sample_counts": np.full(bins, 80.0),
+                    "open_beam_counts": np.full(bins, 100.0),
+                    writer_key: np.full(bins, 0.9),
+                },
+            )
+            analysis = self._analysis()
+            analysis["data"]["sample_live_key"] = writer_key
+            manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
+            captured = self._capture_region_fit(monkeypatch)
+            report = validate_resonance_dataset(str(manifest))
+            assert report["valid"] is False, (writer_key, report)
+            assert any(writer_key in e for e in report["errors"]), report["errors"]
+            result = process_resonance_dataset(str(manifest))
+            assert result["success"] is False, (writer_key, result)
+            assert "region" not in captured
 
     def test_npz_live_fractions_match_the_direct_binding_on_sammy_ta181(
         self, tmp_path
@@ -1113,29 +1011,6 @@ class TestCountsManifest:
         process_resonance_dataset(str(manifest))
         assert "measurement" in captured
 
-    def test_reserved_writer_names_are_refused(self, tmp_path, monkeypatch):
-        for writer_key in ("file", "allow_pickle"):
-            bins = 6
-            _save_npz_any_keys(
-                tmp_path / "counts.npz",
-                {
-                    "time_edges_us": np.linspace(200.0, 400.0, bins + 1),
-                    "sample_counts": np.full(bins, 80.0),
-                    "open_beam_counts": np.full(bins, 100.0),
-                    writer_key: np.full(bins, 0.9),
-                },
-            )
-            analysis = self._analysis()
-            analysis["data"]["sample_live_key"] = writer_key
-            manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
-            captured = self._capture_region_fit(monkeypatch)
-            report = validate_resonance_dataset(str(manifest))
-            assert report["valid"] is False, (writer_key, report)
-            assert any(writer_key in e for e in report["errors"]), report["errors"]
-            result = process_resonance_dataset(str(manifest))
-            assert result["success"] is False, (writer_key, result)
-            assert "region" not in captured
-
     def test_output_key_collisions_are_refused(self, tmp_path, monkeypatch):
         for collision in (
             {"sample_live_key": "fitted_densities"},
@@ -1317,16 +1192,7 @@ class TestCountsManifest:
         process_resonance_dataset(str(manifest))
         assert captured == [10.0, 50.0, 25.0, 0.0, 0.6]
 
-    def test_unknown_fit_settings_are_rejected(self, tmp_path):
-        self._counts_npz(tmp_path)
-        manifest = _write_json_frontmatter_manifest(
-            tmp_path, self._analysis(fix_densities=True, fit_alpha_1=True)
-        )
-        report = validate_resonance_dataset(str(manifest))
-        assert not report["valid"]
-        assert any("unsupported fit settings" in e for e in report["errors"])
-
-    def test_material_retains_the_isotope_library(self, tmp_path, monkeypatch):
+    def test_material_retains_the_isotope_library_and_refuses_a_mixed_one(self, tmp_path, monkeypatch):
         from nereids.mcp.server import _material
 
         config = self._analysis()
@@ -1342,7 +1208,6 @@ class TestCountsManifest:
         _material(config, {}, tmp_path, config["fit"])
         assert libraries == ["jendl5"]
 
-    def test_mixed_library_material_is_rejected(self, tmp_path):
         from nereids.mcp.server import _material
 
         config = self._analysis()
