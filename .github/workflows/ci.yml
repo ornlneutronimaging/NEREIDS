@@ -100,6 +100,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run every test
         if: matrix.os == 'ubuntu-latest'
+        shell: bash
         run: cargo test --workspace --exclude nereids-python --no-fail-fast 2>&1 | tee rust-test.log
       - name: Run unit tests
         if: matrix.os != 'ubuntu-latest'
@@ -169,10 +170,12 @@ jobs:
         with:
           run-install: true
       - name: Build and test Python bindings
+        shell: bash
         run: pixi run test-python 2>&1 | tee python-test.log
       # fastmcp conflicts with conda's importlib-metadata, so MCP tests run in the `mcp` env;
       # an IAEA outage on a cold cache shows as explicit skips (_load_endf_or_skip), not failures.
       - name: Build and test MCP server (isolated fastmcp env)
+        shell: bash
         run: pixi run -e mcp test-mcp 2>&1 | tee mcp-test.log
       - name: Keep the test logs for the case budget
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
