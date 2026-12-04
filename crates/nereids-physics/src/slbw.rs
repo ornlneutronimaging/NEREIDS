@@ -47,27 +47,17 @@
 //! the neutron width. For s-wave (l=0), P_0(ρ) = ρ ∝ √E, so the ratio
 //! P_0(E)/P_0(E_r) = √(E/E_r) supplies the entire √E low-energy scaling;
 //! multiplying by a separate √(E/E_r) factor double-counts the wave-number
-//! dependence and yields Γ_n ∝ E rather than the physically correct
-//! Γ_n ∝ √E (1/v capture). The reference implementations all use the
-//! penetrability-ratio-only form:
+//! dependence and yields Γ_n ∝ E, not the physically correct
+//! Γ_n ∝ √E (1/v capture). Accumulating `Γ_n(E) = 2·P_l(E)·γ_n²` from
+//! reduced amplitudes `γ_n² = GN/(2·P_l(E_r))` is algebraically identical
+//! to ENDF D.7.
 //!
-//! - NJOY/RECONR `src/reconr.f90` `csslbw`/`csmlbw`/`csmlbw2`:
-//!   `gne = gn*pe*rper` (with `rper = 1/per`).
-//! - SAMMY `mlb/mmlb4.f90` `Abpart_Mlb` (lines 88-100) accumulates
-//!   `Γ_n(E) = 2·P_l(E)·γ_n²` from reduced amplitudes `γ_n` obtained via
-//!   `γ_n² = GN/(2·P_l(E_r))` (SAMMY `new/mnew3.f90:307-339` `Betset`),
-//!   which is algebraically identical to ENDF D.7 after substitution.
-//!
-//! The sign of the `Γ_tot·sin²φ` interference term is negative. This is
-//! equivalent to SAMMY's `(1 − cos2φ)·A + sin2φ·B + Aaathr·D` form at
-//! `mmlb3.f90:56` after substituting `A = 2 − Γ_n·Γ_tot/Den`, and to
-//! `σ_el = g_J · π/k² · |1 − U_nn|²` with
+//! The sign of the `Γ_tot·sin²φ` interference term is negative, equivalent
+//! to `σ_el = g_J · π/k² · |1 − U_nn|²` with
 //! `U_nn = e^{−2iφ} · [1 + iΓ_n / (E_r − E − iΓ_tot/2)]`.
 //!
-//! of `−`). The bias was numerically invisible in the existing `samtry`
-//! validation suite because all SLBW test cases are at ρ ≪ 1 where
-//! sin²φ ≈ ρ². The high-ρ regression test lives at
-//! `crates/nereids-physics/tests/slbw_elastic_oracle.rs`.
+//! The SLBW `samtry` cases all sit at ρ ≪ 1, where sin²φ ≈ ρ²; the high-ρ
+//! check is `crates/nereids-physics/tests/slbw_elastic_oracle.rs`.
 
 use nereids_core::constants::{DIVISION_FLOOR, PIVOT_FLOOR};
 use nereids_endf::resonance::ResonanceData;
@@ -78,8 +68,7 @@ use crate::reich_moore::{CrossSections, PrecomputedJGroup, group_resonances_by_j
 
 // ─── Per-resonance precomputed invariants for SLBW ────────────────────────────
 //
-// In SLBW, the energy-dependent neutron width is (ENDF-6 §D.1.1 eq D.7,
-// matching NJOY/RECONR `csslbw`/`csmlbw` and SAMMY `mlb/mmlb4.f90:88-100`):
+// In SLBW, the energy-dependent neutron width is (ENDF-6 §D.1.1 eq D.7):
 //   Γ_n(E) = Γ_n(E_r) × P_l(E)/P_l(E_r)
 //
 // The quantities that depend only on resonance parameters (not on E):
@@ -126,7 +115,7 @@ pub(crate) fn precompute_slbw_jgroups(
     group_resonances_by_j(resonances, target_spin, |res| {
         let e_r = res.energy;
 
-        // Pre-compute P_l(E_r) — this is the redundant computation eliminates.
+        // P_l(E_r) is energy-independent, so it is computed once here.
         let p_at_er = if e_r.abs() > PIVOT_FLOOR {
             let radius_at_er = if l_group.apl > 0.0 {
                 l_group.apl
@@ -165,16 +154,8 @@ pub fn slbw_cross_sections(data: &ResonanceData, energy_ev: f64) -> CrossSection
     let mut capture = 0.0;
     let mut fission = 0.0;
 
-    // Use simple closed-interval logic: energy_ev must be in [e_low, e_high].
-    //
-    // This function evaluates *only* resolved SLBW/MLBW ranges and skips
-    // everything else (including URR ranges where !range.resolved).  Using
-    // half-open [e_low, e_high) when the next range is a URR range would
-    // exclude the shared boundary energy from the resolved range while still
-    // skipping the URR range, producing zero XS at the boundary — an
-    // artificial dip.  Closed intervals prevent that gap.  A double-count at
-    // a shared boundary between two resolved ranges is a negligibly small
-    // effect compared to the gap that half-open logic would introduce.
+    // Closed intervals: only resolved ranges are evaluated here, so a half-open
+    // range ending at a URR range would give zero at the shared boundary.
     for range in &data.ranges {
         if !range.is_evaluable() || energy_ev < range.energy_low || energy_ev > range.energy_high {
             continue;
@@ -221,12 +202,8 @@ pub fn slbw_cross_sections_for_range(
     awr: f64,
     target_spin: f64,
 ) -> (f64, f64, f64, f64) {
-    // Defensive input validation at the public boundary.
-    // The leaf
-    // `pi_over_k_squared_barns` retains its `debug_assert!`; this entry
-    // guard makes the precondition genuinely enforced in release builds
-    // for direct Rust callers that bypass the Python wrapper's
-    // `validate_energy_grid`.
+    // Enforced in release builds for Rust callers that bypass the Python
+    // wrapper's `validate_energy_grid`.
     assert!(
         energy_ev.is_finite() && energy_ev > 0.0,
         "expected positive finite energy_ev, got {energy_ev}"
@@ -293,9 +270,9 @@ pub fn slbw_cross_sections_for_range(
 
 /// Evaluate SLBW cross-sections for a single L-group using pre-cached J-groups.
 ///
-/// This is the per-energy inner loop extracted from `slbw_cross_sections_for_range`,
-/// used by the batch grid path (`cross_sections_on_grid`) to avoid redundant
-/// J-group precomputation at every energy point.
+/// The per-energy inner loop of `slbw_cross_sections_for_range`, used by the
+/// batch grid path (`cross_sections_on_grid`) to avoid redundant J-group
+/// precomputation at every energy point.
 ///
 /// # Arguments
 /// * `jgroups` — Pre-computed J-groups (energy-independent invariants).
@@ -339,8 +316,6 @@ pub(crate) fn slbw_evaluate_with_cached_jgroups(
             // The penetrability ratio already carries the full √E (s-wave)
             // velocity dependence; an extra √(E/E_r) multiplier would
             // double-count the wave-number factor (see module docstring).
-            // Matches NJOY/RECONR `csslbw` `gne = gn*pe*rper` and SAMMY
-            // `mlb/mmlb4.f90:88-100` after the reduced-amplitude substitution.
             // P_l(E_r) is pre-computed in res.p_at_er.
             let gamma_n = if e_r.abs() > PIVOT_FLOOR && res.p_at_er > PIVOT_FLOOR {
                 res.gn_abs * p_at_e / res.p_at_er
@@ -371,10 +346,8 @@ pub(crate) fn slbw_evaluate_with_cached_jgroups(
             elastic += sigma_e_res;
             total += sigma_e_res;
 
-            // Interference between resonance and potential scattering.
-            // The Γ_tot·sin²φ part is NEGATIVE: resonance attenuates the
-            // near-resonance potential scattering. See module docstring above
-            // for the derivation and SAMMY `mmlb3.f90:56` for the reference.
+            // Resonance-potential interference; the negative Γ_tot·sin²φ part
+            // attenuates near-resonance potential scattering (module docs).
             let interf = pi_over_k2
                 * g_j
                 * 2.0
@@ -392,15 +365,12 @@ pub(crate) fn slbw_evaluate_with_cached_jgroups(
 /// Evaluate **true MLBW** cross-sections for a single L-group using
 /// pre-cached J-groups (resonance-resonance interference in elastic).
 ///
-/// This is the per-energy MLBW inner loop.  The batch grid path
-/// (`reich_moore::cross_sections_on_grid`) precomputes the J-groups
-/// once per range and calls this evaluator at each energy; the
-/// single-energy entry point (`reich_moore::cross_sections_at_energy`)
-/// goes through the same precompute+evaluate pipeline.  Both callers
-/// share exactly this evaluator — which is what prevents the
-/// through `slbw_evaluate_with_cached_jgroups`,
-/// silently computing SLBW's incoherent elastic sum instead of MLBW's
-/// coherent sum).
+/// The per-energy MLBW inner loop. The batch grid path
+/// (`reich_moore::cross_sections_on_grid`) and the single-energy entry
+/// point (`reich_moore::cross_sections_at_energy`) both precompute the
+/// J-groups once per range and call this evaluator, so neither routes
+/// MLBW through `slbw_evaluate_with_cached_jgroups`, SLBW's incoherent
+/// elastic sum.
 ///
 /// # Arguments
 /// * `jgroups` — Pre-computed J-groups (energy-independent invariants).
@@ -433,13 +403,8 @@ pub(crate) fn mlbw_evaluate_with_cached_jgroups(
 ) -> (f64, f64, f64, f64) {
     use num_complex::Complex64;
 
-    // Phase factor: e^{-2iφ} = cos(2φ) - i·sin(2φ).
-    //
-    // TRUTH SOURCE: SAMMY mlb/mmlb3.f90 Elastc_Mlb line 54.
-    // Convention: U = e^{-2iφ} · (1 + iX), NOT e^{+2iφ} · (1 - iX).
-    // The positive exponent was a bug (commit 5508fea) that caused
-    // negative total cross-sections for all MLBW isotopes (Hf-176/177/
-    // 178/179). Fixed in commit f0eadc1.
+    // Phase factor e^{-2iφ} = cos(2φ) - i·sin(2φ), with U = e^{-2iφ} · (1 + iX);
+    // e^{+2iφ} · (1 - iX) gives negative MLBW totals.
     let phase2 = Complex64::new((2.0 * phi).cos(), -(2.0 * phi).sin());
 
     let mut elastic = 0.0;
@@ -479,10 +444,8 @@ pub(crate) fn mlbw_evaluate_with_cached_jgroups(
             let sigma_f = pi_over_k2 * g_j * gamma_n * res.gamma_f / denom;
             fission += sigma_f;
 
-            // Accumulate coherent sum for U-matrix:
-            //   Γ_n / (E_r - E - iΓ_tot/2)
-            //   = Γ_n · (E_r - E + iΓ_tot/2) / [(E_r-E)² + (Γ_tot/2)²]
-            // Note: de = E - E_r, so E_r - E = -de.
+            // Coherent U-matrix sum of Γ_n / (E_r - E - iΓ_tot/2), with E_r - E = -de,
+            // as Γ_n · (E_r - E + iΓ_tot/2) / [(E_r-E)² + (Γ_tot/2)²].
             let x_r = Complex64::new(
                 gamma_n * (-de) / denom,
                 gamma_n * (gamma_total / 2.0) / denom,
@@ -773,14 +736,6 @@ mod tests {
         }
     }
 
-    // ─── Defensive input validation at the public boundary ──────────────────
-    //
-    // `slbw_cross_sections_for_range` is `pub`, so it can be called directly
-    // from any crate without going through the Python wrapper's
-    // `validate_energy_grid`.  The entry assertion turns malformed energies
-    // (zero, negative, NaN, infinity) into a loud panic at the public
-    // boundary, rather than letting them propagate into `pi_over_k_squared`
-    // (whose `debug_assert!` is invisible in release builds). See.
 
     #[test]
     #[should_panic(expected = "expected positive finite energy_ev")]

@@ -580,9 +580,8 @@ mod tests {
         }
 
         for l in 1u32..=4 {
-            // Sample ρ across a range that brackets every pole, skipping a
-            // tiny neighbourhood of each pole (where the OLD form is ill-defined
-            // but the NEW form is fine).
+            // Sample ρ over a range bracketing every pole, skipping a small
+            // neighbourhood of each pole where the old form is ill-defined.
             let poles = [3.0_f64.sqrt(), 2.5_f64.sqrt(), 1.572, 6.52];
             for i in 1..=800 {
                 let rho = i as f64 * 0.01; // 0.01 .. 8.0

@@ -50,13 +50,7 @@ use crate::rmatrix_limited::RmlPlan;
 use crate::slbw;
 
 // ─── Per-resonance precomputed invariants ─────────────────────────────────────
-//
-// These quantities depend only on the resonance parameters and the channel
-// radius at the resonance energy — both are energy-independent constants.
-// Pre-computing them once (outside the energy loop) eliminates redundant
-// `penetrability(l, rho_r)` and `group_by_j()` calls per energy point.
-//
-// "Perf: Pre-cache J-groups and per-resonance quantities"
+// Energy-independent: computed once outside the energy loop.
 
 /// Per-resonance invariants for the single-channel (non-fissile) Reich-Moore path.
 ///
@@ -152,7 +146,7 @@ fn penetrability_at_resonance(
 /// Group resonances by total angular momentum J, building per-resonance
 /// precomputed invariants via a caller-supplied closure.
 ///
-/// This is the shared core of all `precompute_jgroups_*` functions (RM single,
+/// The shared core of all `precompute_jgroups_*` functions (RM single,
 /// 2ch, 3ch) and SLBW's `precompute_slbw_jgroups`.  The closure `build_resonance`
 /// receives each ENDF resonance and returns the per-resonance struct `R` that
 /// differs between formalisms and channel counts.
@@ -378,10 +372,7 @@ pub fn cross_sections_at_energy(data: &ResonanceData, energy_ev: f64) -> CrossSe
     let mut resonances = CrossSections::default();
 
     for (range_idx, range) in data.ranges.iter().enumerate() {
-        // Cheap interval check FIRST — precompute is O(n_resonances) per range,
-        // so building a plan for a range that doesn't cover `energy_ev` wastes
-        // meaningful work on multi-range isotopes or energies outside the
-        // resolved band.
+        // Interval check first: precompute is O(n_resonances) per range.
         if !covers(
             range.energy_low,
             range.energy_high,
@@ -434,12 +425,9 @@ fn with_smooth(
 ///
 /// # Panics
 /// Panics if any element of `energies` is non-finite or non-positive.
-/// Validating the entire grid up-front (O(n) branch, one pass) means a
-/// single bad energy fails fast with a clear message instead of being
-/// hidden inside the inner loop, matches the symmetric contract on
-/// `cross_sections_at_energy`, and protects direct Rust callers from
-/// the same release-mode silent-zero footgun that the SLBW / Reich-Moore
-/// leaf asserts guard against per-point.
+/// Validating the entire grid up-front (O(n), one pass) fails fast on a
+/// single bad energy, as `cross_sections_at_energy` does, and guards direct
+/// Rust callers against a release-mode silent zero.
 pub fn cross_sections_on_grid(data: &ResonanceData, energies: &[f64]) -> Vec<CrossSections> {
     if energies.is_empty() {
         return Vec::new();
@@ -453,10 +441,9 @@ pub fn cross_sections_on_grid(data: &ResonanceData, energies: &[f64]) -> Vec<Cro
 /// evaluable, the shared boundary energy belongs to the next range only,
 /// so a point on the boundary is never evaluated with both formalisms.
 /// The per-point dispatcher, the plan and the Doppler route gate all use
-/// this one convention. [`crate::slbw::slbw_cross_sections`] deliberately
-/// does not: it closes both ends so that a point on a resolved/unresolved
-/// boundary is not dropped by both ranges, which its own comment explains.
-/// Treat that as the documented exception rather than a site left behind.
+/// this one convention. [`crate::slbw::slbw_cross_sections`] is the
+/// exception: it closes both ends so that a point on a resolved/unresolved
+/// boundary is not dropped by both ranges.
 pub(crate) fn upper_bound_is_half_open(data: &ResonanceData, range_idx: usize) -> bool {
     let range = &data.ranges[range_idx];
     data.ranges
@@ -480,11 +467,10 @@ pub(crate) fn covers(low: f64, high: f64, half_open_upper: bool, energy_ev: f64)
 ///
 /// The formalism-specific resonance caches (J-groups, reduced width
 /// amplitudes, penetrability at each resonance energy) are built once by
-/// [`CrossSectionPlan::new`] and reused by every evaluation. This is the
-/// primitive that lets the continuous Doppler integral evaluate the same
-/// ENDF equation on many adaptively chosen energies without rebuilding the
-/// caches per quadrature panel; [`cross_sections_on_grid`] is the plan
-/// applied to one grid.
+/// [`CrossSectionPlan::new`] and reused by every evaluation, so the
+/// continuous Doppler integral evaluates the ENDF equation on many
+/// adaptively chosen energies without rebuilding the caches per quadrature
+/// panel; [`cross_sections_on_grid`] is the plan applied to one grid.
 pub struct CrossSectionPlan<'a> {
     awr: f64,
     smooth: &'a SmoothCrossSections,
@@ -537,9 +523,8 @@ impl<'a> CrossSectionPlan<'a> {
     ///
     /// # Panics
     /// Panics if any element of `energies` is non-finite or non-positive.
-    /// Validating the entire grid up-front (O(n) branch, one pass) means a
-    /// single bad energy fails fast with a clear message instead of being
-    /// hidden inside the inner loop.
+    /// Validating the entire grid up-front (O(n), one pass) fails fast on a
+    /// single bad energy with a clear message.
     pub fn evaluate(&self, energies: &[f64]) -> Vec<CrossSections> {
         for &energy_ev in energies {
             assert!(
@@ -555,10 +540,7 @@ impl<'a> CrossSectionPlan<'a> {
 }
 
 // ─── Precomputed range data for batch grid evaluation ────────────────────────
-//
-// These types hold energy-independent invariants for a single resonance range,
-// precomputed once by `precompute_range_data` and reused for every energy point
-// in `cross_sections_on_grid`.
+// Energy-independent per-range invariants, built once by `precompute_range_data`.
 
 /// Precomputed data for a single L-group within a Reich-Moore range.
 ///
@@ -630,12 +612,9 @@ struct PrecomputedRangeData<'a> {
 ///
 /// `Slbw` and `Mlbw` share the same precomputed J-group layout but
 /// dispatch to different evaluators — SLBW's incoherent per-resonance
-/// elastic sum vs MLBW's coherent-sum elastic.  Keeping them as
-/// distinct variants (instead of a single variant with a formalism
-/// tag) is deliberate: it makes the "pick the right evaluator" step a
-/// `match` arm that the compiler checks exhaustively, which is what
-/// prevents the class of bug (MLBW being silently routed through
-/// the SLBW evaluator) from reappearing.
+/// elastic sum vs MLBW's coherent-sum elastic.  Distinct variants make
+/// the evaluator choice a `match` arm the compiler checks exhaustively,
+/// so MLBW cannot be routed through the SLBW evaluator.
 enum PrecomputedRangeKind<'a> {
     /// Reich-Moore (LRF=3): precomputed J-groups per L-group.
     /// The range reference is kept for `scattering_radius_at(energy_ev)`.
@@ -680,12 +659,8 @@ fn precompute_range_data<'a>(
         kind,
     };
 
-    // Literal sync with `ResonanceRange::is_evaluable` (see
-    // `range_is_evaluable` below): every non-evaluable shape — parse-and-skip
-    // placeholders AND accepted-but-inert resolved ranges whose L-groups are
-    // all empty — takes the Skip arm. The inert-resolved shape is unreachable
-    // from the parser and the Python constructor (both guard it) but can
-    // arrive via legacy serialized caches or direct Rust construction.
+    // Every shape `ResonanceRange::is_evaluable` rejects takes the Skip arm, including
+    // inert resolved ranges from serialized caches or direct Rust construction.
     if !range.is_evaluable() {
         return make(PrecomputedRangeKind::Skip);
     }
@@ -694,10 +669,8 @@ fn precompute_range_data<'a>(
         return make(PrecomputedRangeKind::RMatrixLimited(RmlPlan::new(rml)));
     }
 
-    // SLBW and MLBW share the precomputed-J-group layout but evaluate
-    // with different math (see `PrecomputedRangeKind` doc).  Build the
-    // shared precomputed data first, then wrap in the formalism-specific
-    // variant so the evaluator dispatch is exhaustive.
+    // SLBW and MLBW share the J-group layout but evaluate with different math;
+    // the formalism-specific variant keeps evaluator dispatch exhaustive.
     if matches!(
         range.formalism,
         ResonanceFormalism::SLBW | ResonanceFormalism::MLBW
@@ -763,12 +736,8 @@ fn precompute_range_data<'a>(
                 } else {
                     0.0
                 };
-                // Channel radius for precompute: when a penetrability radius
-                // override is available (APL > 0 or NAPS=0), use that
-                // precomputed radius; otherwise fall back to the constant
-                // scattering_radius. The ap_table (NRO=1) case is handled
-                // inside penetrability_at_resonance, which evaluates the
-                // table at E_r for each resonance.
+                // A penetrability radius override (APL > 0 or NAPS=0) wins over the
+                // scattering radius; an AP table (NRO=1) is evaluated at each E_r later.
                 let channel_radius = if pen_radius_override > 0.0 {
                     pen_radius_override
                 } else {
@@ -1191,8 +1160,7 @@ fn reich_moore_spin_group_precomputed(
 ) -> (f64, f64, f64, f64) {
     let pi_over_k2 = channel::pi_over_k_squared_barns(energy_ev, awr);
 
-    // Single-channel case (neutron only, capture eliminated).
-    // This is the common case for non-fissile isotopes.
+    // Single-channel case (neutron only, capture eliminated), common for non-fissile isotopes.
 
     // Boundary condition B = S_l(E): the shift factor and boundary cancel.
     //
@@ -1275,7 +1243,6 @@ fn reich_moore_spin_group_precomputed(
     // For single channel: X = √P · Y⁻¹ · R · √P / L
     //                       = P · Y⁻¹ · R / (S-B+iP)
     //
-    // Let's compute step by step:
     // 1. q = Y⁻¹ · R (complex multiply)
     let q_real = y_inv_real * r_real - y_inv_imag * r_imag;
     let q_imag = y_inv_real * r_imag + y_inv_imag * r_real;
@@ -1295,7 +1262,7 @@ fn reich_moore_spin_group_precomputed(
     // and the Total subroutine (src/cro/mcro4.f90 line 232) combines them
     // as:  Re(U) = cos(2φ)·Wr + sin(2φ)·Wi = Re(e^{-2iφ} · W)
     //
-    // This is the Ω² factor in Lane & Thomas: Ω = e^{-iφ}.
+    // The Ω² factor in Lane & Thomas: Ω = e^{-iφ}.
     //
     // Reference: ENDF-102 Section 2, Lane & Thomas R-matrix theory
     let x = Complex64::new(x_real, x_imag);
@@ -1761,9 +1728,8 @@ mod tests {
             xs_20.capture
         );
 
-        // SAMMY ex027 broadened output at ~6.674 eV gives ~339 barns capture.
-        // Our UNBROADENED result should be MUCH larger (since Doppler broadening
-        // spreads the peak). This confirms we're computing the correct physics.
+        // SAMMY ex027 broadened capture at ~6.674 eV is ~339 b; the unbroadened
+        // peak must exceed it.
         assert!(
             xs_peak.capture > 339.0,
             "Unbroadened peak must exceed SAMMY broadened value"
@@ -1898,7 +1864,6 @@ mod tests {
     /// Zero capture width definitively triggers the y_denom guard:
     /// with Γ_γ = 0, the R-matrix denominator at E = E_r is zero,
     /// making R infinite.  The singularity guard must return zeros
-    /// rather than NaN/Inf.
     #[test]
     fn test_reich_moore_zero_capture_width_guard() {
         let data = single_resonance(SingleResonanceParams {
@@ -2086,9 +2051,8 @@ mod tests {
             );
         }
 
-        // (4) Boundary: the placeholder is non-evaluable, so the resolved range
-        // owns its inclusive upper edge 1e4. At exactly 1e4 the placeholder adds
-        // zero — the value must equal the resolved-range-only value there.
+        // (4) Boundary: the resolved range owns its inclusive upper edge 1e4, where
+        // the non-evaluable placeholder adds zero.
         let e_edge = 1e4;
         let edge = cross_sections_at_energy(&data, e_edge);
         let mut resolved_only = data.clone();
@@ -2332,27 +2296,10 @@ mod tests {
         );
     }
 
-    // ─── batch vs per-point equivalence across formalisms ────────
-    //
-    // These tests lock the contract that `cross_sections_on_grid` must
-    // produce element-wise bit-exact output matching
-    // `cross_sections_at_energy` on the same grid, for every formalism
-    // that has a distinct evaluator.
-    //
-    // The synthetic MLBW test below uses the smallest configuration that
-    // exercises the coherent-vs-incoherent divergence (a single J-group
-    // with ≥2 resonances).  The Hf-177 test provides a real-world anchor
-    // against ENDF-B-VIII.1 data committed under `tests/data/endf/`.
 
     /// Synthetic MLBW fixture: the batch API and per-point API MUST agree
-    /// bit-exactly. This is the root cause of — the batch
-    /// dispatcher lumped MLBW into the SLBW evaluator (incoherent sum)
-    /// while the per-point dispatcher correctly routed through the
-    /// coherent-sum MLBW evaluator.  Both paths now share
     /// `slbw::mlbw_evaluate_with_cached_jgroups`.
     ///
-    /// Uses the Hf-177 high-J fixture from `test_support`: two s-wave
-    /// resonances at 2.386 eV and 5.89 eV in the same J = 4.0 group
     /// (`hf177_mlbw_two_resonances_high_j`).
     #[test]
     fn test_batch_matches_per_point_mlbw_synthetic() {
@@ -2406,9 +2353,6 @@ mod tests {
     /// there).  The fixture lives outside `crates/nereids-physics/` so
     /// it is not included by `cargo package` when this crate is
     /// published in isolation.  When the fixture is absent the test
-    /// skips with a note rather than panicking, so standalone crate
-    /// checkouts still see a clean `cargo test` run.  In the full
-    /// workspace (where the fixture is always present) the gate runs
     /// as normal.
     #[test]
     fn test_batch_matches_per_point_hf177_real_endf() {
@@ -2448,10 +2392,6 @@ mod tests {
             .map(|cs| cs.total)
             .collect();
 
-        // On MLBW data the legacy batch path differs by up to 55 %.  The
-        // fix must bring this to bit-exact.  To keep the assertion
-        // focused (and avoid cascade failures that hide other issues),
-        // count mismatches and report the worst offender before asserting.
         let mut max_rel = 0.0f64;
         let mut worst_idx = 0usize;
         let mut mismatches = 0usize;
@@ -2477,13 +2417,6 @@ mod tests {
         );
     }
 
-    // ─── Top-level pub-fn energy-validation guards ─────────────────────────
-    //
-    // Mirrors the SLBW / Reich-Moore test patterns: NaN, ±Inf, 0, and -1 must
-    // each panic with the canonical "expected positive finite energy_ev"
-    // message.  These tests gate the symmetric defense-in-depth contract on
-    // both Reich-Moore top-level pub fns so a future refactor cannot
-    // silently drop the assert.
 
     #[test]
     #[should_panic(expected = "expected positive finite energy_ev")]
@@ -2575,9 +2508,8 @@ mod tests {
             "the fixture must share a bound"
         );
 
-        // Non-vacuity: the two ranges must disagree at the shared bound, or
-        // agreeing on which one owns it would prove nothing. Each is asked
-        // alone, with its own bound widened so that it does cover 100 eV.
+        // Non-vacuity: the two ranges must disagree at the shared bound. Each is
+        // evaluated alone, with its own bound widened to cover 100 eV.
         let alone = |index: usize| {
             let mut one = data.clone();
             one.ranges = vec![one.ranges[index].clone()];

@@ -21,20 +21,13 @@
 //!   s(w) =  σ(w²)  for w > 0
 //!   s(w) = -σ(w²)  for w < 0
 //!
-//! This is the same kernel weighting as SAMMY's `Dopfgm`, which multiplies
-//! the normalized Gaussian quadrature weights by w² and divides the
-//! integral by E = v² (`fgm/mfgm2.f90` Modsmp/Modfpl `Wts·Velcty**2`,
-//! `mfgm4.f90` `val/Em`).  The quadrature itself differs: NEREIDS
-//! integrates the Gaussian exactly over piecewise-linear segments of Y,
-//! while SAMMY uses the Modsmp/Modfpl point rules — both discretize the
-//! same Eq. III B1.7 integral.
-//! Two analytic consequences (both pinned by
-//! `kernel_error_scales_pinned_vs_full_fgm_reference`): a constant σ is
-//! broadened to σ·(1 + u²/2v²) — the physical low-energy upturn — and a
-//! 1/v cross-section is preserved exactly.  (An earlier revision omitted
-//! the w/v weight, which skewed Doppler-broadened resonance flanks by a
-//! first-order ~u/v; the pinning test fails loudly on any regression to
-//! that kernel.)
+//! The Gaussian is weighted by w² and the integral divided by E = v².
+//! NEREIDS integrates the Gaussian exactly over piecewise-linear segments
+//! of Y. Two analytic consequences, pinned by
+//! `kernel_error_scales_pinned_vs_full_fgm_reference`: a constant σ is
+//! broadened to σ·(1 + u²/2v²), the physical low-energy upturn, and a
+//! 1/v cross-section is preserved exactly. Without the w/v weight,
+//! broadened resonance flanks skew by a first-order ~u/v.
 //!
 //! The key advantage of the velocity-space formulation is that u is
 //! independent of energy, making it a true convolution.
@@ -59,7 +52,7 @@ const DOPPLER_N_SIGMA: f64 = 6.0;
 /// Floor for distinguishing negative-velocity grid points from zero.
 ///
 /// When building the extended velocity grid for the FGM integral, we
-/// generate points from `v_neg_limit` up to (but not including) zero.
+/// generate points starting at `v_neg_limit` up to (but not including) zero.
 /// This threshold prevents the last negative-velocity point from being
 /// so close to zero that it is numerically indistinguishable, which would
 /// create a near-duplicate of the explicit v = 0 anchor point.
@@ -68,12 +61,9 @@ const NEGATIVE_VELOCITY_FLOOR: f64 = 1e-15;
 /// Magnitude (barn·eV) below which a negative broadened value is noise and
 /// is set to zero.
 ///
-/// SAMMY tests `Sigma = Σ Wts·σ` (`fgm/mfgm4.f90:84`), where the
-/// Modsmp/Modfpl weights carry `Velcty**2 = E′` (`fgm/mfgm2.f90:101`,
-/// `:203`): the quantity tested is the kernel-weighted mean of `E′·σ(E′)`,
-/// in barn·eV, BEFORE the division by `Em` that makes it a cross-section
-/// (`mfgm4.f90:123-136`). Expressed in barn the cutoff would be `1e-15/E`,
-/// which is why the rule is applied to the energy-weighted value.
+/// The tested quantity is the kernel-weighted mean of `E′·σ(E′)`, in
+/// barn·eV, before the division by `E` that makes it a cross-section.
+/// Expressed in barn the cutoff would be `1e-15/E`.
 pub(crate) const NEGATIVE_VALUE_FLOOR_BARN_EV: f64 = 1e-15;
 
 /// SAMMY's rule for a negative broadened cross-section (`fgm/mfgm4.f90`
@@ -101,7 +91,7 @@ pub(crate) fn zero_negative_value(
     weighted > -NEGATIVE_VALUE_FLOOR_BARN_EV || !any_source_positive()
 }
 
-/// Errors from `DopplerParams` construction.
+/// Errors in `DopplerParams` construction.
 #[derive(Debug, PartialEq)]
 pub enum DopplerParamsError {
     /// AWR must be strictly positive.
@@ -148,15 +138,14 @@ pub enum DopplerError {
     /// The energy grid is empty, so there is nothing to answer about.
     EmptyGrid,
     /// A converged tier-1 value or temperature derivative is non-finite.
-    /// A NEGATIVE value is not an error: SAMMY keeps a genuinely negative
-    /// broadened cross-section (`fgm/mfgm4.f90:83-101`) rather than
-    /// clamping it. A NaN or infinity is.
+    /// A negative value is not an error: a genuinely negative broadened
+    /// cross-section is kept, not clamped. A NaN or infinity is.
     NonFiniteIntegral {
         /// Target energy (eV).
         energy_ev: f64,
         /// The offending value.
         value: f64,
-        /// Whether it was the derivative rather than the value.
+        /// Whether the offending value is the derivative.
         derivative: bool,
     },
     /// Tier-1 refinement would exceed the active-panel limit.
@@ -190,7 +179,7 @@ pub enum DopplerError {
     /// through the convolution. Per-point guards in the convolution loop
     /// rely on `v < FLOOR` comparisons which evaluate to `false` for NaN
     /// (see "NaN bypasses guards" project convention), so the function
-    /// would return wrong outputs rather than erroring. The contract is
+    /// would return wrong outputs without an error. The contract is
     /// "every energy is finite and strictly positive."
     InvalidEnergy {
         /// Position in the energy array where the bad value was found.
@@ -201,7 +190,7 @@ pub enum DopplerError {
     /// The energy grid is not strictly increasing at `index`.
     ///
     /// `doppler_broaden` uses `partition_point` over the extended velocity
-    /// grid (built from `energies` via `v = √E`), which has an unspecified
+    /// grid (`v = √E` of `energies`), which has an unspecified
     /// return value on an unsorted slice and therefore would silently
     /// produce garbage indices in release builds. The contract is
     /// "energies are strictly ascending"; duplicate points are also rejected.
@@ -288,7 +277,7 @@ impl From<DopplerParamsError> for DopplerError {
 ///
 /// The check is O(n) and is run unconditionally on every entry to
 /// `doppler_broaden` and `doppler_broaden_with_derivative` so that
-/// malformed grids surface as a typed `Err` rather than silent NaN
+/// malformed grids surface as a typed `Err`, not as silent NaN
 /// propagation or unspecified `partition_point` behaviour.
 pub(crate) fn validate_doppler_grid(energies: &[f64]) -> Result<(), DopplerError> {
     for (i, &e) in energies.iter().enumerate() {
@@ -296,10 +285,7 @@ pub(crate) fn validate_doppler_grid(energies: &[f64]) -> Result<(), DopplerError
             return Err(DopplerError::InvalidEnergy { index: i, value: e });
         }
         if i > 0 {
-            // Safe to use `e <= prev` here: the `is_finite()` check above
-            // already rejected any NaN entries, so the partial-ord comparison
-            // is total. (NaN comparisons returning false would otherwise
-            // silently let NaN through this branch.)
+            // `is_finite()` above rejected NaN, so this comparison is total.
             let prev = energies[i - 1];
             if e <= prev {
                 return Err(DopplerError::UnsortedEnergies {
@@ -358,7 +344,7 @@ impl DopplerParams {
 
     /// Velocity-space Doppler width u = √(k_B·T / AWR).
     ///
-    /// This is the standard deviation of the Gaussian kernel in √eV units.
+    /// The standard deviation of the Gaussian kernel in √eV units.
     #[must_use]
     pub fn u(&self) -> f64 {
         (constants::BOLTZMANN_EV_PER_K * self.temperature_k / self.awr).sqrt()
@@ -366,7 +352,7 @@ impl DopplerParams {
 
     /// Energy-dependent Doppler width Δ_D(E) = √(4·k_B·T·E / AWR).
     ///
-    /// This is the width that SAMMY reports in the .lpt file.
+    /// The width SAMMY reports in its .lpt file.
     #[must_use]
     pub fn doppler_width(&self, energy_ev: f64) -> f64 {
         (4.0 * constants::BOLTZMANN_EV_PER_K * self.temperature_k * energy_ev / self.awr).sqrt()
@@ -550,11 +536,8 @@ pub fn doppler_broaden(
         });
     }
 
-    // Validate the energy-grid contract before any sqrt / partition_point /
-    // interpolation work. Without this guard, NaN energies would silently
-    // produce NaN velocities (and the per-point `v < FLOOR` check evaluates
-    // to false for NaN, allowing NaN to enter the convolution kernel), and
-    // unsorted grids would give unspecified `partition_point` indices.
+    // NaN energies would pass the per-point `v < FLOOR` checks, and unsorted
+    // grids give unspecified `partition_point` indices.
     validate_doppler_grid(energies)?;
 
     if params.temperature_k() <= 0.0 || energies.is_empty() {
@@ -705,22 +688,8 @@ pub fn doppler_broaden(
         // σ_D(E) = Σ(C × J₀ − u × slope × J₁) / (Σ J₀ × E)
         broadened[i] = sum_y / (sum_g * e);
 
-        // SAMMY's negative-value rule (`fgm/mfgm4.f90:83-101`) — the same
-        // rule the continuous tier applies, so one isotope cannot get
-        // different physics from the two tiers.  The quantity SAMMY tests
-        // is `Sigma` BEFORE its `/Em`, which is `sum_y / sum_g` here, in
-        // barn·eV; the contributing unbroadened points are the extended-grid
-        // samples this target's window actually integrated over.
-        //
-        // SAMMY counts points whose CROSS-SECTION is positive
-        // (`mfgm4.f90:89`, on the stored sigma), and `ext_y` is not sigma:
-        // it is the odd-extended integrand `w²·σ(w²)`, built as `−w²·σ`
-        // over the negative-velocity image branch (see
-        // `build_extended_fgm_grid`).  A positive `ext_y` there therefore
-        // means a NEGATIVE cross-section.  Multiplying by `ext_v` undoes
-        // that: `ext_y·ext_v > 0` is `σ > 0` on both branches, and the
-        // `w = 0` anchor gives exactly 0, which is correctly no evidence
-        // either way.
+        // Negative-value rule on `sum_y / sum_g` (barn·eV), as in the continuous tier.
+        // `ext_y` is `−w²·σ` for w < 0, so `ext_y·ext_v > 0` means `σ > 0` on both branches.
         if broadened[i] < 0.0
             && zero_negative_value(sum_y / sum_g, || {
                 ext_y[seg_lo..=seg_hi]
@@ -733,12 +702,8 @@ pub fn doppler_broaden(
         }
     }
 
-    // SAMMY parity diagnostic (`fgm/mfgm1.f90:240`: "No Doppler broadening
-    // occured [sic] N times of a possible M" — spelling verbatim from the
-    // Fortran FORMAT statement): notify when the sparse-edge passthrough
-    // fired, ONCE per process — this function is hot under per-pixel
-    // spatial fits, so a per-call notice could flood stderr.  Dense
-    // production grids never trigger it.
+    // Notify once per process when the sparse-edge passthrough fired: this function
+    // is hot under per-pixel fits, so a per-call notice would flood stderr.
     if n_passthrough > 0 {
         static SPARSE_PASSTHROUGH_NOTICE: std::sync::Once = std::sync::Once::new();
         SPARSE_PASSTHROUGH_NOTICE.call_once(|| {
@@ -808,10 +773,7 @@ pub fn doppler_broaden_with_derivative(
     let u = params.u();
     let temperature_k = params.temperature_k;
 
-    // The same extended grid as doppler_broaden — built by the shared
-    // helper, so the forward and derivative paths cannot diverge.  The
-    // cost is O(n) — negligible compared to the O(n × n_segments)
-    // integration.
+    // Same extended grid as doppler_broaden, from the shared helper.
     let velocities: Vec<f64> = energies.iter().map(|&e| e.sqrt()).collect();
     let (ext_v, ext_y) = build_extended_fgm_grid(energies, cross_sections, &velocities, u);
 
@@ -842,13 +804,8 @@ pub fn doppler_broaden_with_derivative(
             continue;
         }
 
-        // SAMMY's negative-value rule may have zeroed the forward value
-        // (`fgm/mfgm4.f90:83-101`).  The derivative of a value the rule
-        // replaced with zero is zero — reporting a moving derivative for a
-        // flat reported cross-section would be incoherent, and it is what
-        // the continuous tier already does by returning value and
-        // derivative together as zero.  Reading the forward result rather
-        // than re-testing the predicate keeps one decision in one place.
+        // A value the negative-value rule zeroed has zero derivative; reading
+        // the forward result keeps one decision in one place.
         if broadened[i] == 0.0 {
             derivative[i] = 0.0;
             continue;
@@ -924,26 +881,19 @@ pub fn doppler_broaden_with_derivative(
 /// Linear interpolation of cross-section at an arbitrary energy.
 ///
 /// Unlike `resolution::interp_spectrum` (which returns `None` for off-grid
-/// queries), this function extrapolates using the 1/v law.  A future
-/// consolidation could unify both behind a shared trait or closure-based
-/// extrapolation strategy; for now they remain separate to avoid coupling
-/// the two broadening modules.
+/// queries), this function extrapolates using the 1/v law.
 fn interpolate_cross_section(energies: &[f64], cross_sections: &[f64], energy: f64) -> f64 {
     if energies.is_empty() {
         return 0.0;
     }
 
-    // Guard against NaN energy: NaN comparisons are always false, so the
-    // boundary checks below would both be skipped.  The binary search would
-    // then return Err(0), and `idx = 0 - 1` would underflow on usize.
+    // NaN skips both boundary checks below and would reach the binary search.
     if energy.is_nan() {
         return 0.0;
     }
 
     if energy <= energies[0] {
-        // Extrapolate using 1/v law: σ ∝ 1/√E.
-        // Guard: if energy <= 0, the ratio energies[0]/energy would be negative
-        // or infinite, producing NaN from sqrt.  Return the boundary value directly.
+        // 1/v law: σ ∝ 1/√E. For energy <= 0 the square root would be NaN.
         if energy <= 0.0 {
             return cross_sections[0];
         }
@@ -962,14 +912,8 @@ fn interpolate_cross_section(energies: &[f64], cross_sections: &[f64], energy: f
         return cross_sections[last];
     }
 
-    // Binary search for the interval.
-    // Use total_cmp-style fallback to avoid panic on NaN comparisons.
-    // With the current comparator (NaNs treated as Ordering::Less), NaN
-    // values in the energy grid are pushed to the right, so Err(0) should
-    // not occur in normal operation. The Err(0) arm is kept as a
-    // defense-in-depth guard: if the NaN guard on `energy` is ever removed
-    // or the comparator behavior changes and Err(0) becomes possible, we
-    // avoid `0 - 1` underflow on usize by returning the first cross-section.
+    // Binary search for the interval; NaN grid entries compare as Less. The Err(0)
+    // arm avoids `0 - 1` underflow should a NaN `energy` ever reach here.
     let idx = match energies
         .binary_search_by(|e| e.partial_cmp(&energy).unwrap_or(std::cmp::Ordering::Less))
     {
@@ -978,14 +922,8 @@ fn interpolate_cross_section(energies: &[f64], cross_sections: &[f64], energy: f
         Err(i) => i - 1,
     };
 
-    // Linear interpolation.
-    // Guard against duplicate energy grid points: if e0 == e1 (or nearly so),
-    // no interpolation is needed — use the value at that point directly.
-    // Use a combined relative+absolute threshold that works across the full
-    // energy range (meV to MeV): |de| < |e0|·ε_mach + NEAR_ZERO_FLOOR.
-    // The relative part handles large energies where f64::EPSILON alone would
-    // miss near-duplicates; the absolute part handles energies near zero.
-    // This is consistent with resolution.rs interp_spectrum.
+    // Linear interpolation. Near-duplicate points return s0; the threshold is relative
+    // for large energies and absolute near zero.
     let e0 = energies[idx];
     let e1 = energies[idx + 1];
     let s0 = cross_sections[idx];
@@ -1002,13 +940,6 @@ fn interpolate_cross_section(energies: &[f64], cross_sections: &[f64], energy: f
 mod tests {
     use super::*;
 
-    // --- DopplerError Display rendering tests ---
-    //
-    // The Display impls use single-line format-string literals to avoid
-    // embedding indentation into the rendered error messages. These tests
-    // pin that contract: a stray `\<newline>    ` continuation in the
-    // literal would silently inject a run of spaces into the user-facing
-    // string and would only be caught by eyeballing log output.
 
     #[test]
     fn test_doppler_error_display_no_embedded_indentation() {
@@ -1116,9 +1047,6 @@ mod tests {
 
     // --- End validation tests ---
 
-    /// SAMMY's negative-value rule (`fgm/mfgm4.f90:83-101`) has three
-    /// outcomes and one call site per tier, so each outcome is pinned here
-    /// directly rather than only through a broadening that happens to
     /// reach it.
     #[test]
     fn the_sammy_negative_value_rule_has_three_outcomes() {
@@ -1130,7 +1058,7 @@ mod tests {
         // anything else.
         assert!(zero_negative_value(-1.0, || false));
         // Below the floor WITH a positive contributing point: keep it.
-        // This is the "Negative cross section" case SAMMY prints.
+        // SAMMY prints "Negative cross section" in this case.
         assert!(!zero_negative_value(-1.0, || true));
         // The floor is exactly 1e-15 barn·eV and the comparison is strict.
         assert!(zero_negative_value(
@@ -1224,9 +1152,8 @@ mod tests {
             "the fixture must reach below zero velocity, or it cannot see this"
         );
 
-        // Negative everywhere: no positive σ anywhere, image branch or not,
-        // so SAMMY zeroes. Reading the raw integrand would find positive
-        // samples in the mirror region and wrongly KEEP these.
+        // Negative everywhere, so the rule zeroes. The raw integrand is positive
+        // in the mirror region and would wrongly keep these.
         let dead: Vec<f64> = energies.iter().map(|_| -3.0).collect();
         let broadened = doppler_broaden(&energies, &dead, &params).unwrap();
         assert!(
@@ -1292,10 +1219,8 @@ mod tests {
 
     #[test]
     fn test_length_mismatch_error() {
-        // Input-validation contract: mismatched array lengths are rejected
-        // with the actual lengths echoed back — by the forward API and by
-        // the derivative twin (which inherits the check through its
-        // internal doppler_broaden call).
+        // Mismatched lengths are rejected with both lengths echoed back, by the
+        // forward API and by the derivative twin.
         let energies = vec![1.0, 2.0, 3.0];
         let xs = vec![10.0, 20.0];
         let params = DopplerParams::new(300.0, 238.0).unwrap();
@@ -1350,7 +1275,7 @@ mod tests {
         assert_eq!(derivative, vec![0.0; xs.len()]);
 
         // Empty input is equally degenerate: both APIs return empty
-        // vectors rather than erroring or panicking.
+        // vectors without an error or panic.
         let params_300 = DopplerParams::new(300.0, 238.0).unwrap();
         let (broadened, derivative) =
             doppler_broaden_with_derivative(&[], &[], &params_300).unwrap();
@@ -1402,11 +1327,6 @@ mod tests {
         // grid: the window edges collapse onto the nodes (v ± 6u == v in
         // f64) and the extended grid gains no padding (v_max + 6u == v_max
         // exercises the n_hi = 0 arm).  The u → 0⁺ limit must stay
-        // continuous: finite output, σ_D == σ to roundoff.  This is the
-        // regime a fit drives the kernel into when the temperature
-        // parameter runs to a very small bound.  Measured: σ_D = σ exactly
-        // in f64 (rel = 0; the one-sided O(u·slope) residual ~ 1e-57 is
-        // far below one ulp of σ).
         let energies = vec![1.0, 4.0];
         let xs = vec![10.0, 20.0];
         let params = DopplerParams::new(1e-110, 238.0).unwrap();
@@ -1472,11 +1392,8 @@ mod tests {
     /// mass = 10 amu so AWR = 10/1.008665 = 9.9141, radius = 2.908 fm, T = 300 K
     #[test]
     fn test_sammy_ex001_fgm_doppler() {
-        // Build the ex001 resonance data: single SLBW resonance at 10 eV,
-        // ZA=1010, AP=2.908 fm (SAMMY par-file widths in meV are
-        // pre-converted to eV inside `ex001_hydrogen_single_resonance`).
-        // Broadening uses the fixture's OWN awr, so the mass ratio cannot
-        // drift between the cross-section and the kernel.
+        // ex001: single SLBW resonance at 10 eV, ZA=1010, AP=2.908 fm. Broadening uses
+        // the fixture's own awr, so the kernel's mass ratio is the cross-section's.
         let data = nereids_endf::resonance::test_support::ex001_hydrogen_single_resonance();
 
         // Generate unbroadened cross-sections on a non-uniform grid.
@@ -1530,14 +1447,8 @@ mod tests {
             max_rel_err = max_rel_err.max(rel_err);
         }
         eprintln!("ex001 FGM: max_rel_err={max_rel_err:.6}");
-        // PW-linear segment integration differs from SAMMY's quadrature at
-        // grid-spacing transitions (wing region).  Measured with the exact
-        // w²-weighted kernel and the corrected mass ratio: 0.80%.  The same
-        // kernel against the amu figure measured 2.37%, and the legacy w¹
-        // kernel 5.48% (the A=10 target makes u/v large, so the kernel's
-        // first-order term was a visible part of that old error).  The
-        // tolerance sits just above the measured residual so that
-        // reintroducing the amu mass fails here rather than being absorbed.
+        // PW-linear integration differs from SAMMY's quadrature at grid-spacing
+        // transitions: measured 0.80%; the amu mass gives 2.37% and fails here.
         assert!(
             max_rel_err < 0.016,
             "Max relative error = {:.2}% (exceeds 1.6%)",
@@ -1678,10 +1589,6 @@ mod tests {
         // than NEAR_ZERO_FLOOR (1e-60), so the absolute floor dominates.
         let tiny_energies = vec![1e-50, 1e-50 + 1e-105, 1.0];
         let tiny_xs = vec![100.0, 200.0, 300.0];
-        // Query between the two near-zero points: de ≈ 1e-105 which is
-        // far below the absolute threshold NEAR_ZERO_FLOOR (1e-60),
-        // and the relative term (|1e-50| * EPS ≈ 2e-66) is even smaller,
-        // so the absolute floor is the binding constraint.
         let result3 = interpolate_cross_section(&tiny_energies, &tiny_xs, 1e-50 + 5e-106);
         assert!(
             result3.is_finite(),
@@ -1714,18 +1621,10 @@ mod tests {
     fn test_interpolate_nan_grid_no_panic() {
         let xs = vec![10.0, 20.0, 30.0];
 
-        // Case 1: NaN query on a clean grid — the NaN guard at line 282
-        // returns 0.0 before reaching the binary search.  This is the only
-        // code path that *would* hit Err(0) if the guard were absent.
         let clean_grid = vec![1.0, 2.0, 3.0];
         let result = interpolate_cross_section(&clean_grid, &xs, f64::NAN);
         assert_eq!(result, 0.0, "NaN query should return 0.0 via the guard");
 
-        // Case 2: NaN in the grid at position 0 — the boundary check
-        // `energy <= energies[0]` is false (NaN comparison), so we fall
-        // through to the binary search.  The search treats NaN as Less,
-        // returning Err(k>0), so the Err(0) arm is NOT reached.  The
-        // function should not panic.
         let nan_grid = vec![f64::NAN, 2.0, 3.0];
         let result2 = interpolate_cross_section(&nan_grid, &xs, 1.5);
         // Result may be NaN (interpolating with a NaN grid point), but
@@ -1766,10 +1665,8 @@ mod tests {
         let xs_up = doppler_broaden(&energies, &xs, &params_up).unwrap();
         let xs_down = doppler_broaden(&energies, &xs, &params_down).unwrap();
 
-        // Use combined error metric: relative where derivative is significant,
-        // absolute where derivative is small (avoiding catastrophic cancellation
-        // in flat regions far from resonances — a known limitation of the
-        // quotient-rule formulation when sum_y and dsum_g nearly cancel).
+        // Relative error where the derivative is significant, absolute where it is
+        // small: the quotient rule cancels in flat regions far from resonances.
         let max_deriv: f64 = (0..energies.len())
             .map(|i| ((xs_up[i] - xs_down[i]) / actual_2dt).abs())
             .fold(0.0f64, f64::max);
@@ -1970,19 +1867,12 @@ mod tests {
         let params = DopplerParams::new(t_k, awr).unwrap();
         let u = params.u();
 
-        // Reference quadrature of the analytic integrand on [v−12u, v+12u]
-        // (Simpson).  The negative-velocity image branch is omitted: it is
-        // suppressed by exp(−(v/u)²) with v/u ≈ 247 here.  `full` selects
-        // the full FGM kernel (w², divide by v² — the production kernel)
-        // vs the legacy w¹ kernel (divide by v).
+        // Simpson reference on [v−12u, v+12u], image branch omitted (v/u ≈ 247). `full`
+        // selects the w² kernel divided by v² (production), else w¹ divided by v.
         let broadened_ref = |sigma: &dyn Fn(f64) -> f64, e: f64, full: bool| -> f64 {
             let v = e.sqrt();
             let (lo, hi) = (v - 12.0 * u, v + 12.0 * u);
-            // Enforce the image-branch-omission precondition: the window must
-            // stay in positive-w territory, which also bounds the omitted
-            // image term at ≤ exp(−(v/u)²) ≤ exp(−144) — far below quadrature
-            // noise.  If the test parameters (E, T, AWR) ever change such that
-            // this fails, implement the negative-w branch instead.
+            // A window in w > 0 bounds the omitted image term at ≤ exp(−144).
             assert!(
                 lo > 0.0,
                 "reference quadrature window crosses w = 0 (v/u = {:.1} < 12); \
@@ -2050,11 +1940,8 @@ mod tests {
             "peak deviation must be second-order small, got {dev_peak:.3e}"
         );
 
-        // (c) The shipping doppler_broaden matches the FULL-kernel reference
-        // at the same energies (grid fine enough that production quadrature
-        // error ≪ the 0.3% flank signal), and DIFFERS from the legacy w¹
-        // reference by the first-order flank skew with the correct signs —
-        // a silent regression to the legacy kernel trips the second check.
+        // (c) Production matches the full-kernel reference and differs from the w¹
+        // reference by the first-order flank skew, with the correct signs.
         let n_grid = 3001usize;
         let (e_lo, e_hi) = (e_r - 1.2, e_r + 1.2);
         let energies: Vec<f64> = (0..n_grid)
@@ -2105,15 +1992,8 @@ mod tests {
             }
         }
 
-        // (d) Production-level pins on the two analytic full-kernel
-        // signatures stated in the module docs — over the FULL grid
-        // including both edges (the low-side extension keeps the lowest
-        // output windows unpadded-truncation-free; see the grid-construction
-        // comment in doppler_broaden).
-        //
-        // 1/v: Y₂(w) = w²·(c/w) = c·w is linear in w, so the PW-linear
-        // quadrature integrates it exactly, and the grid extensions
-        // extrapolate by exactly 1/v — both edges are exact.
+        // (d) Full-grid pins, edges included. 1/v: Y₂ = c·w is linear in w, so the
+        // quadrature and the 1/v grid extensions are exact.
         let inv_v_xs: Vec<f64> = energies.iter().map(|&e| 3.0 / e.sqrt()).collect();
         let inv_v_broad = doppler_broaden(&energies, &inv_v_xs, &params).unwrap();
         let mut inv_v_max_rel = 0.0f64;
@@ -2130,13 +2010,8 @@ mod tests {
             "1/v cross-section must be preserved exactly over the FULL grid \
              including edges (got max rel dev {inv_v_max_rel:.3e})"
         );
-        // Constant σ: the full kernel produces the physical low-energy
-        // upturn σ·(1 + u²/2v²); at these parameters u²/2E ≈ 8.2e-6.
-        // INTERIOR points match the analytic value at quadrature level; at
-        // the two grid EDGES the extension extrapolates σ by 1/v (the
-        // documented contract), so a constant σ — which violates that
-        // asymptotic — picks up an extrapolation-mismatch deviation there.
-        // Both are pinned at their measured values.
+        // Constant σ: interior points match σ·(1 + u²/2v²) (u²/2E ≈ 8.2e-6); the edges
+        // extrapolate by 1/v and deviate. Both are pinned at measured values.
         let const_xs = vec![2.0f64; n_grid];
         let const_broad = doppler_broaden(&energies, &const_xs, &params).unwrap();
         for i in (n_grid / 10)..(9 * n_grid / 10) {
@@ -2231,15 +2106,8 @@ mod tests {
             }
         }
         assert!(n_significant > 50, "too few significant-derivative points");
-        // Tolerance is the FD noise floor on this grid, not 1e-6 as in the
-        // high-energy tests: the extended velocity grid is itself
-        // u-dependent (v_min − 6u start, u-scaled spacing, ceil()'d node
-        // count), so the two FD evaluations at T ± dt integrate over
-        // slightly different node sets — measured noise 4.0e-5 here, where
-        // u/v reaches ~0.7.  A sign or weight defect in the image branch
-        // would appear at ≥ 1e-3 (the negative-w contribution is
-        // ~1e-3–1e-2 of σ_D on this grid), so the 1e-4 gate still
-        // discriminates by ≥ 10×.
+        // FD noise on this u-dependent grid is 4.0e-5 (u/v ≈ 0.7); an image-branch
+        // sign or weight defect would appear at ≥ 1e-3.
         assert!(
             max_rel_err < 1e-4,
             "analytical vs FD max rel error = {max_rel_err:.2e} on the \

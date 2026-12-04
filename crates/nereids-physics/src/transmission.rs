@@ -52,15 +52,8 @@ fn build_aux_grid(
 ) -> Option<(Vec<f64>, Vec<usize>)> {
     instrument.and_then(|inst| {
         let (ext_e, di) = if let ResolutionFunction::Gaussian(ref params) = inst.resolution {
-            // P-9: Check the Gaussian-to-exp-tail ratio at MULTIPLE energies
-            // to decide whether intermediates help or hurt.  The ratio C =
-            // W_g/(2·W_e) determines which broadening path is used per-energy
-            // in resolution_broaden_presorted.  When C > 2.5 the PW-linear
-            // Gaussian path is used, which benefits from intermediates.
-            //
-            // wrong decision if the ratio crosses 2.5 within the energy range.
-            // Now checks at 5 points (lo, 25%, mid, 75%, hi) and uses
-            // intermediates if a MAJORITY of points have C > 2.5.
+            // C = W_g/(2·W_e) > 2.5 selects the PW-linear Gaussian path, which gains from
+            // intermediates; C can cross 2.5 inside the range, so sample five energies.
             let use_intermediates = if energies.len() >= 2 {
                 let n = energies.len();
                 let check_indices = [0, n / 4, n / 2, 3 * n / 4, n - 1];
@@ -150,13 +143,12 @@ pub fn resonance_center_energies(resonance_data: &[&ResonanceData]) -> Vec<f64> 
 /// Build the unbroadened cross-section vector on the extended/auxiliary grid
 /// from cached data-grid values.
 ///
-/// Data-grid positions are copied verbatim from `xs_raw` (the cached
+/// Data-grid positions are copied unchanged out of `xs_raw` (the cached
 /// unbroadened σ for this isotope); the auxiliary-only positions (boundary
 /// extension + fine-structure points) are evaluated fresh.  `is_data_point`
 /// marks which extended-grid indices are data-grid points.
 ///
-/// This is the cheap reuse of cached XS that the base-XS family relies on: only
-/// the few hundred auxiliary points are recomputed, not the full grid.
+/// Only the few hundred auxiliary points are recomputed, not the full grid.
 fn build_extended_xs_from_base(
     ext_energies: &[f64],
     data_indices: &[usize],
@@ -474,7 +466,7 @@ pub fn beer_lambert_multi(
         .collect())
 }
 
-/// Errors from `SampleParams` construction.
+/// Errors of `SampleParams` construction.
 #[derive(Debug, PartialEq)]
 pub enum SampleParamsError {
     /// Temperature must be finite.
@@ -552,7 +544,7 @@ pub struct InstrumentParams {
 
 /// Compute a complete theoretical transmission spectrum.
 ///
-/// This is the main forward model that chains:
+/// The main forward model, chaining:
 ///   ENDF parameters → cross-sections → Doppler broadening → resolution → transmission
 ///
 /// # Arguments
@@ -601,24 +593,8 @@ pub fn forward_model(
         .collect();
     let ext_grid = build_aux_grid(energies, instrument, &active_rd);
 
-    // Compute Doppler-broadened cross-sections for all isotopes in parallel.
-    // Resolution is NOT applied here — it must be applied after Beer-Lambert
-    // on the total transmission.
-    //
-    // SAMMY Ref: DopplerAndResolutionBroadener.cpp — resolution broadening is
-    // applied to T(E), not to σ(E).  Due to Jensen's inequality (exp is
-    // convex), broadening σ before the nonlinear Beer-Lambert systematically
-    // overestimates effective cross-sections at resonance peaks.
-    //
-    // Correct pipeline:
-    //   1. Per-isotope: σ → Doppler → σ_D   (on working grid)
-    //   2. Accumulate:  attenuation = Σᵢ nᵢ·σ_{D,i}
-    //   3. Beer-Lambert: T = exp(−attenuation)
-    //   4. Resolution:  T_broad = R ⊗ T     (on working grid)
-    //   5. Extract at data positions
-    //
-    // The working grid is the extended grid (with boundary+fine-structure
-    // points) when available, otherwise the data grid.
+    // Per isotope σ_D on the working grid (extended grid if any), T = exp(−Σᵢ nᵢ·σ_{D,i}), then
+    // R ⊗ T at the data positions; exp is convex, so broadening σ instead overestimates peaks.
 
     // Determine working grid: extended grid for resolution boundary handling,
     // or the data grid when no extension was needed.
@@ -675,7 +651,7 @@ pub fn forward_model(
 /// constructed for Doppler boundary accuracy, but the resolution
 /// convolution is not performed.
 ///
-/// This is the expensive physics step; cache the result once before
+/// The expensive physics step; cache the result once before
 /// fitting many pixels on the same isotopes and energy grid.
 ///
 /// # Arguments
@@ -738,20 +714,14 @@ pub fn broadened_cross_sections_on_working_grid(
         return Err(ResolutionError::UnsortedEnergies.into());
     }
 
-    // Build auxiliary grid with boundary extension + resonance fine-structure.
-    // SAMMY extends the energy grid beyond the data range and adds dense points
-    // around narrow resonances so the broadening convolution integrals have
-    // adequate quadrature points.
-    // SAMMY Ref: dat/mdat4.f90 Escale+Fspken+Add_Pnts, dat/mdata.f90 Vqcon
+    // Extend beyond the data range and densify narrow resonances so the
+    // broadening integrals have enough quadrature points.
     let rd_refs: Vec<&ResonanceData> = resonance_data.iter().collect();
     let ext_grid = build_aux_grid(energies, instrument, &rd_refs);
     let (work_energies, layout) = working_grid_layout(energies, ext_grid.as_ref());
 
-    // Parallelize across isotopes — Doppler broadening for each isotope is
-    // independent. Resolution is NOT applied here (resolution
-    // must be applied after Beer-Lambert on total transmission).  σ is returned
-    // on the working grid WITHOUT extracting the data points.
-    // Cancellation is checked per-isotope inside the parallel map.
+    // Doppler only (resolution acts on total transmission), per isotope in parallel;
+    // σ stays on the working grid. Cancellation is checked per isotope.
     let result: Result<Vec<Vec<f64>>, TransmissionError> = resonance_data
         .par_iter()
         .map(|rd| {
@@ -780,10 +750,9 @@ pub fn broadened_cross_sections_on_working_grid(
 /// Beer-Lambert-aware pipeline for transmission data.
 ///
 /// For transmission data, SAMMY applies resolution broadening to the
-/// transmission T = exp(-nd×σ_D) rather than to σ_D directly.  Due to
+/// transmission T = exp(-nd×σ_D), not to σ_D directly.  Due to
 /// Jensen's inequality (the exponential is convex), direct σ broadening
-/// overestimates the effective cross section at resonance peaks.  This
-/// function implements SAMMY's correct pipeline:
+/// overestimates the effective cross section at resonance peaks.  Steps:
 ///
 /// 1. Evaluate unbroadened σ on extended grid
 /// 2. Doppler-broaden σ → σ_D
@@ -812,10 +781,8 @@ pub fn broadened_cross_sections_for_transmission(
     thickness_atoms_barn: f64,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Vec<f64>>, TransmissionError> {
-    // The Beer-Lambert→σ_eff inversion (step 5: σ_eff = −ln(T)/nd) divides by
-    // the thickness, so a non-positive or non-finite nd would yield ±∞/NaN
-    // cross-sections.  The docstring contract requires nd > 0; enforce it
-    // up-front before any work, matching the module's `InputMismatch` style.
+    // σ_eff = −ln(T)/nd divides by the thickness, so nd must be finite and > 0
+    // before any work.
     if !thickness_atoms_barn.is_finite() || thickness_atoms_barn <= 0.0 {
         return Err(TransmissionError::InputMismatch(format!(
             "thickness_atoms_barn must be finite and > 0, got {thickness_atoms_barn}"
@@ -902,9 +869,8 @@ pub fn broadened_cross_sections_for_transmission(
 
 /// Compute unbroadened (raw Reich-Moore) cross-sections for each isotope.
 ///
-/// This is the temperature-independent first step of the forward model.
-/// The result can be cached and reused across multiple temperature evaluations
-/// (e.g., during LM iterations where temperature is a free parameter).
+/// The temperature-independent first step of the forward model; cache it
+/// across temperature evaluations (e.g. LM iterations with free temperature).
 ///
 /// # Returns
 /// One total cross-section vector per isotope: `result[k][e]` is the
@@ -951,10 +917,8 @@ pub fn broadened_cross_sections_from_base(
     temperature_k: f64,
     instrument: Option<&InstrumentParams>,
 ) -> Result<Vec<Vec<f64>>, TransmissionError> {
-    // Delegate to the working-grid variant and extract the data points.
-    // Doppler runs on the working (aux) grid for boundary accuracy; resolution
-    // is NOT applied here. Extracting the data points here keeps
-    // this function's contract (data-grid σ) unchanged.
+    // Doppler runs on the working (aux) grid for boundary accuracy, without
+    // resolution; the data points are extracted to return data-grid σ.
     let WorkingGridXs { sigma, layout } = broadened_cross_sections_from_base_on_working_grid(
         energies,
         base_xs,
@@ -969,10 +933,9 @@ pub fn broadened_cross_sections_from_base(
 /// σ on the **working grid** (auxiliary extended grid when Gaussian resolution
 /// is active, else the data grid) together with the [`WorkingGridLayout`].
 ///
-/// This is the building block the LM fit's cached / precomputed paths use to
-/// apply resolution broadening on the working grid and extract the data points
-/// last — matching [`forward_model`]. Resolution is NOT applied
-///.
+/// The LM fit's cached and precomputed paths use it to apply resolution on
+/// the working grid and extract the data points last, as [`forward_model`] does.
+/// Resolution is not applied here.
 pub fn broadened_cross_sections_from_base_on_working_grid(
     energies: &[f64],
     base_xs: &[Vec<f64>],
@@ -985,11 +948,8 @@ pub fn broadened_cross_sections_from_base_on_working_grid(
         return Err(ResolutionError::UnsortedEnergies.into());
     }
 
-    // Build auxiliary grid with boundary extension + resonance fine-structure.
-    // base_xs is on the data grid; we extend it to the aux grid by evaluating
-    // cross-sections at the auxiliary-only points (cheap: only the few hundred
-    // extra points, not the full grid).
-    // SAMMY Ref: dat/mdat4.f90 Escale+Fspken+Add_Pnts
+    // base_xs is on the data grid; only the few hundred auxiliary-only points
+    // (boundary extension + resonance fine-structure) are evaluated.
     let rd_refs: Vec<&ResonanceData> = resonance_data.iter().collect();
     let ext_grid = build_aux_grid(energies, instrument, &rd_refs);
     let is_data_point = data_point_mask(ext_grid.as_ref());
@@ -1002,11 +962,8 @@ pub fn broadened_cross_sections_from_base_on_working_grid(
         .zip(resonance_data.par_iter())
         .map(|(xs_raw, rd)| {
             if temperature_k > 0.0 {
-                // The base table IS the resonance equation sampled on the
-                // data grid, so integrating from `rd` answers the same
-                // question without the sampling error. Broadening the table
-                // instead cost a systematic -3.7 K on the synthetic
-                // temperature fixture.
+                // Integrating the resonances in `rd` avoids the base table's sampling
+                // error, which cost -3.7 K on the synthetic temperature fixture.
                 return continuous_doppler::broaden(work_energies, rd, temperature_k)
                     .map_err(Into::into);
             }
@@ -1097,9 +1054,8 @@ pub fn broadened_cross_sections_with_analytical_derivative_from_base_on_working_
         .zip(resonance_data.par_iter())
         .map(|(xs_raw, rd)| {
             if temperature_k > 0.0 {
-                // Value and derivative converge on the SAME quadrature
-                // panels, so the optimiser cannot step on a derivative that
-                // describes a different curve from the one it lands on.
+                // Value and derivative share quadrature panels, so the derivative
+                // describes the curve the optimiser lands on.
                 return continuous_doppler::broaden_with_derivative(
                     work_energies,
                     rd,
@@ -1242,10 +1198,8 @@ pub fn forward_model_from_base_xs(
     }
     let transmission: Vec<f64> = total_attenuation.iter().map(|&att| (-att).exp()).collect();
 
-    // Step 4-5: resolution broadening on total transmission (on the working
-    // grid), then extract the data-grid points last.  When `instrument` is
-    // `None`, `build_aux_grid` returns `None`, so the working grid IS the data
-    // grid and `transmission` is returned directly (matching `forward_model`).
+    // Resolution on total transmission over the working grid, then extract the data
+    // points; with no instrument the working grid is the data grid.
     if let Some(inst) = instrument {
         let t_broadened =
             resolution::apply_resolution_presorted(work_energies, &transmission, &inst.resolution);
@@ -1855,10 +1809,8 @@ mod tests {
 
         // --- Build expected from first principles ---
 
-        // Step 1: Doppler-broadened σ on the data grid, by the same method
-        // the model uses. This test is about the ORDER of Beer-Lambert and
-        // resolution; building the reference with a different broadening
-        // method would fold that difference into the discriminant below.
+        // Step 1: σ_D by the model's own Doppler method, so the discriminant below
+        // tests only the order of Beer-Lambert and resolution.
         let sigma_d = continuous_doppler::broaden(&energies, &data, temperature).unwrap();
 
         // Step 2: Beer-Lambert on total transmission.
@@ -1880,9 +1832,8 @@ mod tests {
         let sample = SampleParams::new(temperature, vec![(data, thickness)]).unwrap();
         let t_forward = forward_model(&energies, &sample, Some(&inst)).unwrap();
 
-        // forward_model should match the correct ordering (resolution after Beer-Lambert).
-        // The extended grid in forward_model adds boundary points, so the match
-        // is approximate — but should be very close on the interior grid.
+        // forward_model should match resolution after Beer-Lambert; its extended grid
+        // makes the match approximate, so compare on the interior.
         let interior = 20..energies.len() - 20; // skip boundary region
         let mut max_err_correct = 0.0f64;
         let mut max_err_wrong = 0.0f64;
@@ -1893,13 +1844,8 @@ mod tests {
             max_err_wrong = max_err_wrong.max(err_wrong);
         }
 
-        // The key discriminant: forward_model must be much closer to the
-        // correct ordering (resolution after Beer-Lambert) than to the wrong
-        // ordering (resolution before Beer-Lambert).
-        //
-        // Small absolute differences (~1%) between forward_model and the
-        // data-grid reference are expected because forward_model uses an
-        // extended grid for boundary handling.
+        // forward_model must sit much closer to resolution after Beer-Lambert than
+        // before it; ~1 % differences arise from its extended grid.
         assert!(
             max_err_correct < max_err_wrong,
             "forward_model is closer to the WRONG ordering than the correct one. \
@@ -1963,9 +1909,6 @@ mod tests {
         )
         .unwrap();
 
-        // Both should return Doppler-only σ.  The with-instrument path uses
-        // the extended grid for Doppler which may produce slightly different
-        // values, but they must be close (no resolution smoothing).
         assert_eq!(xs_with_inst.len(), 1);
         assert_eq!(xs_no_inst.len(), 1);
         assert_eq!(xs_with_inst[0].len(), energies.len());
@@ -1974,9 +1917,6 @@ mod tests {
         let sigma_resolved =
             resolution::apply_resolution(&energies, &xs_no_inst[0], &inst.resolution).unwrap();
 
-        // The with-instrument result must NOT match the resolution-broadened version.
-        // Near the resonance dip, resolution broadening smooths the peak — the
-        // Doppler-only result should have a deeper dip than the resolved one.
         let idx_dip = energies
             .iter()
             .position(|&e| (e - 6.674).abs() < 0.05)
@@ -2086,13 +2026,6 @@ mod tests {
         )
         .unwrap();
 
-        // Both now run the IDENTICAL pipeline on the auxiliary extended grid
-        // (Doppler → Beer-Lambert → resolution, data points extracted last), so
-        // they must agree to floating-point round-off.  The cached path reuses
-        // the data-grid base XS, which is bit-identical to forward_model's fresh
-        // evaluation at those points; the auxiliary-only points are evaluated the
-        // same way in both.  (Before Fix #7 the cached path applied resolution on
-        // the coarse data grid and the two differed by ~1%.)
         let interior = 20..energies.len() - 20;
         let mut max_err = 0.0f64;
         for i in interior.clone() {
@@ -2199,9 +2132,6 @@ mod tests {
         assert_eq!(xs_inst.len(), 1);
         assert_eq!(dxs_inst.len(), 1);
 
-        // Both should return Doppler-only.  Compute what resolution-broadened
-        // σ would look like, and verify the with-instrument result is closer
-        // to the no-instrument result than to the resolved version.
         let sigma_resolved =
             resolution::apply_resolution(&energies, &xs_none[0], &inst.resolution).unwrap();
 

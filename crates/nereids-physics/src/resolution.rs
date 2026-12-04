@@ -3,7 +3,7 @@
 //! Convolves theoretical cross-sections (or transmission) with the instrument
 //! resolution function to account for finite energy resolution. The resolution
 //! function is modeled as a Gaussian with energy-dependent width, optionally
-//! combined with an exponential tail, derived from time-of-flight instrument
+//! combined with an exponential tail, computed from time-of-flight instrument
 //! parameters.
 //!
 //! ## SAMMY Reference
@@ -30,7 +30,7 @@
 //! is too high.
 //!
 //! [`ResolutionParams::from_sigma`] and [`ResolutionParams::from_fwhm`] convert
-//! for you. Use them rather than scaling by hand.
+//! for you; do not scale by hand.
 //!
 //! SAMMY's own inputs are in yet other measures — `Deltag` is a FWHM and
 //! `Deltal` is the full width of a rectangular path spread — so reading a
@@ -61,7 +61,7 @@
 //!   R(E, E') ∝ exp(2·C·A + C²) · erfc(C + A)
 //!
 //! where C = Wg/(2·We), A = (E - E')/Wg, Wg = Gaussian width, We = exponential
-//! width. This is the analytical result for convolving exp(-x²/Wg²) with
+//! width. It is the analytical result for convolving exp(-x²/Wg²) with
 //! exp(-x/We)·H(x).
 
 use nereids_core::constants::{DIVISION_FLOOR, NEAR_ZERO_FLOOR};
@@ -78,7 +78,7 @@ const FWHM_PER_W: f64 = 1.665_109_222_315_395_4;
 
 /// TOF conversion factor: `t (μs) = TOF_FACTOR × L (m) / √(E in eV)`.
 ///
-/// Derived from t = L / √(2E/m_n), converting to microseconds:
+/// From t = L / √(2E/m_n), in microseconds:
 ///   TOF_FACTOR = 1e6 / √(2 × EV_TO_JOULES / NEUTRON_MASS_KG)
 ///
 /// Uses CODATA 2018 values (both exact in the 2019 SI).
@@ -153,7 +153,7 @@ impl fmt::Display for ResolutionError {
 
 impl std::error::Error for ResolutionError {}
 
-/// Errors from `ResolutionParams` construction.
+/// Errors of `ResolutionParams` construction.
 #[derive(Debug, PartialEq)]
 pub enum ResolutionParamsError {
     /// Flight path must be positive and finite.
@@ -214,8 +214,8 @@ impl ResolutionParams {
     ///
     /// `delta_t_us` and `delta_l_m` are W-parameters (σ = W/√2), not standard
     /// deviations. If your instrument numbers are 1σ or FWHM, use
-    /// [`from_sigma`](Self::from_sigma) or [`from_fwhm`](Self::from_fwhm)
-    /// instead of converting by hand.
+    /// [`from_sigma`](Self::from_sigma) or [`from_fwhm`](Self::from_fwhm);
+    /// do not convert by hand.
     ///
     /// # Arguments
     /// * `flight_path_m` — Flight path length in meters (must be > 0).
@@ -459,30 +459,10 @@ fn compute_xcoef_weights(energies: &[f64]) -> Vec<f64> {
         return vec![1.0];
     }
 
-    // SAMMY's 4-point quadrature weights (Eq. IV B 3.8, SAMMY Manual R3 p80).
-    //
-    // Uses a sliding window of 5 consecutive energies E[0..4] to compute
-    // coefficients A[0..5] at each grid point k:
-    //
-    //   A[0] = v1  (k >= 2)
-    //   A[1] = 5·v2  (k >= 1)
-    //   A[2] = 5·v3  (k < n-1)
-    //   A[3] = v4  (k < n-2)
-    //   A[4] = (v3² - v1²)/v2   curvature correction  (k >= 2)
-    //   A[5] = -(v4² - v2²)/v3  curvature correction  (k >= 1)
-    //
-    // where v1..v4 are consecutive grid spacings around point k.
-    //
-    // The result is 12× Eq. IV B 3.8; this constant factor cancels during
-    // normalization (sum/norm) in the broadening loop.
-    //
-    // SAMMY Ref: `convolution/DopplerAndResolutionBroadener.cpp` lines 365-457
     let mut weights = vec![0.0f64; n];
 
-    // Sliding window: e[j] holds energies relative to current k.
-    // At loop start for k: e[0]=E[k-2], e[1]=E[k-1], e[2]=E[k],
-    //                       e[3]=E[k+1], e[4]=E[k+2]
-    // Out-of-bounds positions are 0.0 (matching SAMMY's convention).
+    // Sliding window: at step k, e[0..5] holds E[k-2..=k+2]; positions outside
+    // the grid hold 0.0.
     let mut e = [0.0f64; 5];
     e[3] = energies[0];
     if n > 1 {
@@ -730,9 +710,8 @@ pub(crate) fn resolution_broaden_presorted(
         return vec![];
     }
 
-    // Precompute Xcoef weights (used only by the combined kernel path).
-    // Even if some energies take the PW-linear path, we compute weights for
-    // the full grid — cheaper than branching per-energy.
+    // Xcoef weights (combined kernel path only) for the whole grid, which is
+    // cheaper than branching per energy.
     let xcoef = if params.has_exponential_tail() {
         compute_xcoef_weights(energies)
     } else {
@@ -913,8 +892,7 @@ pub struct TabulatedResolution {
 /// effectively applies: zero-weight entries contribute nothing
 /// (`tw = 0`, matching the broadener's `w <= 0` skip) and negative
 /// weights are rejected at construction, so the integration domains
-/// coincide exactly. The centroid pass is byte-identical to the
-/// was factored out. Returns `(centroid, sigma)`; `sigma` is `0.0` for
+/// coincide exactly. Returns `(centroid, sigma)`; `sigma` is `0.0` for
 /// a single-point or zero-mass block — callers treat a non-positive or
 /// non-finite `sigma` as degenerate.
 fn trapezoidal_moments(offsets: &[f64], weights: &[f64]) -> (f64, f64) {
@@ -951,7 +929,7 @@ fn trapezoidal_moments(offsets: &[f64], weights: &[f64]) -> (f64, f64) {
 /// kernels are piecewise-linear densities.
 ///
 /// The density is normalized over its complete supplied support. The result
-/// is deliberately not renormalized to `edges`: a requested detector window
+/// is not renormalized to `edges`: a requested detector window
 /// that covers only part of the supplied pulse therefore sums to less than
 /// one.
 pub(crate) fn piecewise_linear_bin_probabilities(
@@ -962,13 +940,8 @@ pub(crate) fn piecewise_linear_bin_probabilities(
     if times.is_empty() || times.len() != weights.len() {
         return None;
     }
-    // A duplicated (or decreasing) time gives a zero-width segment whose
-    // slope is ±inf/NaN inside the CDF interpolation when an edge lands
-    // there — and a NaN time passes a pure monotonicity check (every NaN
-    // comparison is false) only to underflow `hi - 1` in the CDF closure
-    // (`partition_point` returns 0 when the first predicate is false).
-    // Validate finiteness and strict ordering of BOTH coordinate arrays up
-    // front; NaN weights are caught downstream by the total-mass check.
+    // A repeated time gives an infinite CDF slope, and a NaN time passes a monotonicity
+    // check then underflows `hi - 1`; NaN weights fail the total-mass check below.
     if times.iter().any(|t| !t.is_finite()) || times.windows(2).any(|w| w[1] <= w[0]) {
         return None;
     }
@@ -1135,7 +1108,7 @@ impl TabulatedResolution {
     /// exactly on **any** offset grid (uniform or not) — not just on uniform grids
     /// where the trapezoidal and plain centroids happen to coincide.
     ///
-    /// `s0 = 1, p = 0` returns a width-identical copy. This is the fittable model
+    /// `s0 = 1, p = 0` returns a width-identical copy. It is the fittable model
     /// behind the `udr_corr` resolution-calibration family: it trusts the
     /// Monte-Carlo *shape* and calibrates only its width / energy-dependence.
     ///
@@ -1143,7 +1116,7 @@ impl TabulatedResolution {
     /// Returns [`ResolutionError::InvalidWidthCorrection`] unless `s0` is finite
     /// and `> 0`, `e_ref` is finite and `> 0`, and `p` is finite. A non-positive
     /// `s0` would reverse/collapse the (ascending) offset ordering the broadening
-    /// loop assumes, so it is rejected up front rather than silently clamped.
+    /// loop assumes, so it is rejected up front, not silently clamped.
     pub fn width_corrected(
         &self,
         s0: f64,
@@ -1158,17 +1131,14 @@ impl TabulatedResolution {
             .iter()
             .zip(self.kernels.iter())
             .map(|(&e, (offsets, weights))| {
-                // The power law can overflow `s` to ±∞ for finite-but-extreme `p`;
-                // reject up front rather than build a non-finite kernel directly
-                // (which would bypass `from_kernels`' finiteness check).
+                // The power law can overflow `s` to ±∞ for extreme finite `p`; a kernel
+                // built here would bypass the finiteness check of `from_kernels`.
                 let s = s0 * (e / e_ref).powf(p);
                 if !(s.is_finite() && s > 0.0) {
                     return Err(ResolutionError::InvalidWidthCorrection { s0, p, e_ref });
                 }
-                // Pivot about the trapezoidal-weighted centroid (matching the
-                // `dt`-weighting in `broaden_presorted`), so the *integrated*
-                // centroid is preserved on non-uniform offset grids — not only on
-                // uniform grids where this reduces to the plain centroid.
+                // Pivot about the `dt`-weighted centroid of `broaden_presorted`, so the
+                // integrated centroid is preserved on non-uniform offset grids too.
                 let (centroid, _) = trapezoidal_moments(offsets, weights);
                 let scaled = offsets
                     .iter()
@@ -1381,7 +1351,7 @@ impl ResolutionFunction {
     /// through its legacy synthesized [`TabulatedResolution`] broadening
     /// table, and it refuses a Gaussian burst. The older Gaussian
     /// energy-broadening model has no physical detector-time probability law
-    /// and is therefore rejected rather than silently treated as one.
+    /// and is therefore rejected, not silently treated as one.
     ///
     /// `timing_offset_us` is convention-dependent and NOT transferable
     /// between variants: a mode-centred tabulated (UDR) kernel places its
@@ -1517,26 +1487,8 @@ impl ResolutionPlan {
 
         let mut result = vec![0.0f64; n];
 
-        // Pre-bind plan slices once per call and pre-slice each
-        // target's entry range before the hot loop.  This is a
-        // bounds-check-elimination (BCE) refactor — every per-entry
-        // index is proven in-bounds by the invariants established in
-        // `plan_presorted`, so the inner loop uses `get_unchecked`
-        // with SAFETY comments citing those invariants.  The compiler
-        // then auto-vectorizes the inner compute where profitable.
-        //
-        // We deliberately do NOT use explicit 2-wide SIMD here — an
-        // experiment via the `wide` crate (commit abandoned;
-        // `perf-lessons.md`) showed that 2-wide f64x2 with gather
-        // emulation is net-negative on AArch64 Neon vs the compiler's
-        // scalar auto-vectorization of the BCE'd inner loop.  On
-        // wider targets (x86 AVX2 / AVX-512) a SIMD rewrite could
-        // still pay off but is out of scope here.
-        //
-        // Control flow, accumulation order, and the `frac == 0.0`
-        // NaN-safety short-circuit are all preserved exactly so the
-        // bit-exact contract with `broaden_presorted` holds for
-        // finite AND pathological (NaN, ±∞) spectra.
+        // `plan_presorted`'s invariants allow `get_unchecked`; order and the `-0.0` skip stay
+        // bit-exact with `broaden_presorted`. Explicit f64x2 SIMD measured slower on AArch64 Neon.
         let lo_idx = self.lo_idx.as_slice();
         let frac_all = self.frac.as_slice();
         let weight_all = self.weight.as_slice();
@@ -1544,11 +1496,7 @@ impl ResolutionPlan {
         let norm = self.norm.as_slice();
         let spec = spectrum;
 
-        // Defence-in-depth: debug-only invariant checks right after
-        // slice binding, so a future change to `plan_presorted` that
-        // silently violates the `unsafe { get_unchecked }` SAFETY
-        // claims below fails loudly in debug builds.  Zero release-
-        // build cost.
+        // Debug-only checks of the invariants the `get_unchecked` SAFETY claims below use.
         debug_assert_eq!(starts.len(), n + 1);
         debug_assert_eq!(
             starts.last().copied(),
@@ -1571,9 +1519,8 @@ impl ResolutionPlan {
             }
             let start = starts[i] as usize;
             let end = starts[i + 1] as usize;
-            // Zip-compatible pre-bound slices of exactly `end - start`
-            // elements each — the per-j bounds check is elided by the
-            // compiler because the slice length bounds the loop.
+            // Slices of exactly `end - start` elements; their length bounds the loop,
+            // so the compiler elides per-j bounds checks.
             let los = &lo_idx[start..end];
             let fracs = &frac_all[start..end];
             let ws = &weight_all[start..end];
@@ -1588,26 +1535,8 @@ impl ResolutionPlan {
                 let frac = unsafe { *fracs.get_unchecked(k) };
                 let w = unsafe { *ws.get_unchecked(k) };
 
-                // Degenerate-bracket short-circuit: when the plan
-                // built `frac = -0.0` (span < NEAR_ZERO_FLOOR) we skip
-                // `spectrum[lo+1]` entirely.  Without this branch,
-                // `0.0 * NaN = NaN` would propagate and diverge from
-                // the reference `broaden_presorted`, which returns
-                // `spectrum[lo]` directly for that case.  Branch is
-                // well-predicted (degenerate brackets are rare on
-                // real grids) and preserves bit-exactness under
-                // pathological spectra.
-                //
-                // The check MUST use `to_bits()` because the non-
-                // degenerate path can legitimately produce
-                // `frac == +0.0` when `e_prime == energies[lo]`
-                // exactly.  In that case `broaden_presorted` still
-                // reads `spectrum[lo+1]` (and propagates NaN if
-                // present there), so the short-circuit MUST NOT
-                // trigger.  `+0.0 == -0.0` returns `true` but
-                // `(+0.0).to_bits() != (-0.0).to_bits()`, so the
-                // bit-pattern check disambiguates exactly which
-                // semantic `plan_presorted` meant.
+                // `-0.0` marks a degenerate bracket: skip `spectrum[lo+1]` as `broaden_presorted`
+                // does. Compare bits: a regular `+0.0` frac must still read `lo+1` (NaN included).
                 let s = if frac.to_bits() == (-0.0_f64).to_bits() {
                     // SAFETY: `lo < n` by plan invariant.
                     // `plan_presorted` only pushes `lo = bracket_hi - 1`
@@ -1622,13 +1551,8 @@ impl ResolutionPlan {
                     let s_hi = unsafe { *spec.get_unchecked(lo + 1) };
                     s_lo + frac * (s_hi - s_lo)
                 };
-                // Serial accumulation preserved — no multi-accumulator
-                // reassociation, no SIMD lane-wise tree reduce.
-                // IEEE-754 addition is not associative; changing the
-                // order would break bit-exactness with
-                // `broaden_presorted_reference` (and all
-                // `*_bit_exact_*` unit tests + the maintainers'
-                // real-VENUS bit-exact baseline harness).
+                // Serial accumulation: IEEE-754 addition is not associative, and any reordering
+                // breaks bit-exactness with `broaden_presorted_reference`.
                 sum += w * s;
             }
             result[i] = sum / norm_i;
@@ -1647,7 +1571,7 @@ impl ResolutionPlan {
     /// 's `norm ≤ DIVISION_FLOOR` fallback).
     ///
     /// Degenerate-bracket handling uses the `-0.0` sentinel
-    /// convention from `plan_presorted`: if `plan.frac[e]` has the
+    /// convention of `plan_presorted`: if `plan.frac[e]` has the
     /// bit pattern of `-0.0`, the entry contributes `weight / norm`
     /// at column `lo` only (no `lo+1` bracket).  A regular `+0.0`
     /// frac contributes `weight * 1.0 / norm` at `lo` and
@@ -1684,7 +1608,7 @@ impl ResolutionPlan {
     ///   summing and stays finite in the same case.
     ///
     /// For bounded finite Beer-Lambert transmissions (`T ∈ [0, 1]`)
-    /// neither divergence can arise; callers who deliberately pass
+    /// neither divergence can arise; callers who pass
     /// non-finite or near-overflow spectra (e.g., as debug sentinels
     /// or out-of-range diagnostics) must not rely on cross-API
     /// equivalence.  See `resolution_matrix_nonfinite_contract` and
@@ -1697,11 +1621,8 @@ impl ResolutionPlan {
         let mut col_indices: Vec<u32> = Vec::new();
         let mut values: Vec<f64> = Vec::new();
 
-        // Reusable per-row accumulator.  Columns accumulate into a
-        // BTreeMap keyed by spectrum index so the final CSR row is
-        // emitted in ascending column order — the required CSR
-        // invariant and the condition the `apply_r` equivalence
-        // bound depends on.
+        // Keyed by spectrum index, so each CSR row comes out in ascending column order,
+        // as CSR and the `apply_r` equivalence bound require.
         let mut acc: std::collections::BTreeMap<u32, f64> = std::collections::BTreeMap::new();
 
         for i in 0..n {
@@ -1742,11 +1663,7 @@ impl ResolutionPlan {
                 col_indices.push(col);
                 values.push(val);
             }
-            // Defence-in-depth: a future large-grid caller that
-            // accumulates more than u32::MAX entries would silently
-            // truncate the `as u32` cast below.  The `plan_presorted`
-            // helper already has matching `debug_assert!` guards on
-            // its u32 offsets (resolution.rs, `plan_presorted`).
+            // More than u32::MAX entries would silently truncate the `as u32` cast below.
             debug_assert!(
                 col_indices.len() <= u32::MAX as usize,
                 "CSR row_starts/col_indices u32 overflow: nnz = {}",
@@ -1911,9 +1828,8 @@ pub fn apply_resolution_with_matrix(
         });
     }
     if spectrum.len() != matrix.len() {
-        // Reuse the `LengthMismatch` variant for the spectrum branch:
-        // `energies` = expected length (matrix grid size), `data` =
-        // actual spectrum length.  See docstring above.
+        // `LengthMismatch` here: `energies` is the matrix grid size, `data` the
+        // spectrum length.
         return Err(ResolutionError::LengthMismatch {
             energies: matrix.len(),
             data: spectrum.len(),
@@ -2041,21 +1957,8 @@ impl TabulatedResolution {
             }
         }
 
-        // Per-block kernel invariants — the same set `from_kernels`
-        // enforces, because both constructors feed the same broadener:
-        //
-        // * non-empty: an empty block would make `broaden_presorted`
-        //   accumulate `norm == 0` and silently pass the spectrum
-        //   through;
-        // * all-finite offsets and weights (checked BEFORE sortedness:
-        //   a NaN offset fails the ascending comparison too, and the
-        //   "must be strictly ascending" message would mislead): a NaN
-        //   weight poisons the kernel norm and bypasses the division
-        //   guard;
-        // * strictly ascending offsets: the monotonic two-pointer
-        //   bracket walk and the trapezoidal `dt` widths
-        //   (`offsets[k+1] − offsets[k−1]`) both assume sorted offsets
-        //   — an unsorted block would broaden silently-wrong.
+        // The block invariants of `from_kernels` (same broadener): non-empty, finite (before
+        // order, whose message would mislead on NaN), strictly ascending for the bracket walk.
         for (i, (offsets, weights)) in kernels.iter().enumerate() {
             if offsets.is_empty() {
                 return Err(ResolutionParseError::InvalidFormat(format!(
@@ -2069,11 +1972,8 @@ impl TabulatedResolution {
                     ref_energies[i],
                 )));
             }
-            // Negative weights have no physical meaning (a resolution
-            // kernel is an emission-time density); the broadener skips
-            // w <= 0 entries, and the width machinery's trapezoidal
-            // moments must integrate over the same domain — reject at
-            // the door rather than let the two disagree.
+            // A kernel is an emission-time density; the broadener skips w <= 0, and the
+            // trapezoidal width moments must integrate over the same domain.
             if weights.iter().any(|&v| v < 0.0) {
                 return Err(ResolutionParseError::InvalidFormat(format!(
                     "Kernel {i} (E = {} eV) contains negative weights",
@@ -2133,13 +2033,8 @@ impl TabulatedResolution {
                 kernels.len(),
             )));
         }
-        // Finiteness first: NaN compares false against everything, so a
-        // NaN energy would slip through the ascending check below and
-        // then poison the bracketing binary search.  Positivity is
-        // load-bearing twice over: the TOF map needs E > 0, and the
-        // between-reference width interpolation takes ln(E_ref) — a
-        // non-positive reference would turn every blended weight into
-        // NaN and silently disable broadening.
+        // Finite first: NaN slips past the ascending check. E > 0 for the TOF map and for
+        // ln(E_ref) in the width blend, which would otherwise silently disable broadening.
         if let Some(bad) = ref_energies.iter().find(|e| !(e.is_finite() && **e > 0.0)) {
             return Err(ResolutionParseError::InvalidFormat(format!(
                 "Reference energies must be finite and positive, got {bad}"
@@ -2157,9 +2052,8 @@ impl TabulatedResolution {
             }
         }
         for (i, (offsets, weights)) in kernels.iter().enumerate() {
-            // Reject empty kernels: an empty `(offsets, weights)` passes the
-            // length-match check (0 == 0) but later makes `broaden_presorted`
-            // accumulate `norm == 0` and silently fall back to pass-through.
+            // An empty kernel passes the length check but gives `norm == 0`, which
+            // silently passes the spectrum through.
             if offsets.is_empty() {
                 return Err(ResolutionParseError::InvalidFormat(format!(
                     "Kernel {i} is empty; each kernel needs at least one (offset, weight) point"
@@ -2172,27 +2066,22 @@ impl TabulatedResolution {
                     weights.len(),
                 )));
             }
-            // Reject non-finite synthesized kernels (e.g. a poisoned analytic
-            // pulse) so a NaN table fails loudly here rather than silently
-            // degrading the convolution to pass-through (a NaN norm bypasses the
-            // division guard in `broaden_presorted`).
+            // A non-finite synthesized kernel (e.g. a poisoned analytic pulse) has a NaN norm
+            // that bypasses the division guard and silently passes the spectrum through.
             if offsets.iter().chain(weights.iter()).any(|v| !v.is_finite()) {
                 return Err(ResolutionParseError::InvalidFormat(format!(
                     "Kernel {i} contains non-finite offset/weight values"
                 )));
             }
-            // Negative weights have no physical meaning; the broadener
-            // skips w <= 0 entries and the trapezoidal width moments
-            // must integrate over the same domain (see `from_text`).
+            // Negative weights are unphysical; the broadener skips w <= 0, and the
+            // trapezoidal width moments must integrate over the same domain.
             if weights.iter().any(|&v| v < 0.0) {
                 return Err(ResolutionParseError::InvalidFormat(format!(
                     "Kernel {i} contains negative weights"
                 )));
             }
-            // Offsets must be strictly ascending: `broaden_presorted`/`plan` walk a
-            // monotonic two-pointer bracket and derive trapezoidal `dt` widths from
-            // `offsets[k+1] − offsets[k−1]`, both of which assume sorted offsets.
-            // An unsorted kernel would otherwise broaden silently-wrong, not error.
+            // The two-pointer bracket walk and the trapezoidal `dt` widths need strictly
+            // ascending offsets; an unsorted kernel would broaden wrong without an error.
             if !offsets.windows(2).all(|w| w[0] < w[1]) {
                 return Err(ResolutionParseError::InvalidFormat(format!(
                     "Kernel {i} TOF offsets must be strictly ascending"
@@ -2245,19 +2134,16 @@ impl TabulatedResolution {
     /// by `dt` really flew for `t − dt`, i.e. it is faster than nominal,
     /// so the kernel's positive-offset (delayed-emission) tail pulls
     /// theory from earlier TOF = **higher** energy, and a resonance dip
-    /// acquires its tail toward lower apparent energy. This is the
-    /// convolution ∫R(τ)·S(t−τ)dτ, matching SAMMY's user-defined
-    /// resolution: `sammy/src/udr/mudr4.f90` `Ud_Convolute` (line 288)
-    /// computes `Cc(Tc) = ∫Bb(τ)·Aa(Tc−τ)dτ` (the theory-segment search
-    /// binds `Tc−Ta` to the kernel grid), and `Ud_Mesh_Time` (line 7)
-    /// sizes the needed theory window as `[T0−UdT_last, T0−UdT_first]`.
+    /// acquires its tail toward lower apparent energy. It is the
+    /// convolution ∫R(τ)·S(t−τ)dτ, which needs theory over
+    /// `[t − offsets_last, t − offsets_first]`.
     ///
     /// ## Delayed-tail truncation at short nominal flight times
     ///
     /// A kernel point with `dt ≥ tof_center` would gather at
     /// `tof_prime = tof_center − dt ≤ 0`, i.e. from past infinite
     /// energy where no theory value exists.  Such points are silently
-    /// dropped and the trapezoidal normalisation runs over the
+    /// discarded and the trapezoidal normalisation runs over the
     /// surviving points — the same truncate-and-renormalize treatment
     /// applied when `e_prime` falls outside the target grid
     /// (`[e_min, e_max]`).  This engages when the nominal TOF at the
@@ -2270,17 +2156,16 @@ impl TabulatedResolution {
     /// ## Inner-loop optimization
     ///
     /// The per-kernel-point spectrum interpolation uses a **two-pointer
-    /// walk** instead of a binary search: `e_prime` is monotonically
+    /// walk**, not a binary search: `e_prime` is monotonically
     /// increasing in `k` (since `dt = offsets[k]` is non-decreasing,
     /// `TOF' = tof_center − dt` is non-increasing, and `E' = (L/TOF')²`
     /// is non-decreasing).  We maintain `bracket_hi` as the smallest
     /// index into `energies[]` whose value is `>= e_prime`; the walk is
     /// a bidirectional fixed-point search (first kernel point descends
-    /// from `n−1`, subsequent points walk upward).  Amortized O(1) per
+    /// starting at `n−1`, subsequent points walk upward).  Amortized O(1) per
     /// kernel point within a target.
     ///
-    /// Math is identical to the reference implementation pinned by
-    /// `broaden_presorted_reference` in the test module.
+    /// Bit-exact with `broaden_presorted_reference` in the test module.
     ///
     /// For callers that broaden many spectra on the same target grid —
     /// LM iterations with fixed TZERO, spatial maps with a pre-calibrated
@@ -2328,8 +2213,7 @@ impl TabulatedResolution {
                     continue;
                 }
 
-                // Convolution gather: theory at t − dt (see docstring;
-                // SAMMY mudr4.f90 Ud_Convolute).
+                // Convolution gather: theory at t − dt.
                 let tof_prime = tof_center - dt;
                 if tof_prime <= 0.0 {
                     continue;
@@ -2390,7 +2274,7 @@ impl TabulatedResolution {
     /// `validate_inputs`.  An
     /// unsorted grid would produce a silently-wrong plan (misbracketed
     /// `e_prime` lookups against `e_min` / `e_max`), so it must be
-    /// caught at build time rather than returning garbage from
+    /// caught at build time, not returned as garbage from
     /// [`ResolutionPlan::apply`].
     ///
     /// The plan hoists every quantity that depends only on
@@ -2455,13 +2339,8 @@ impl TabulatedResolution {
         let e_min = energies[0];
         let e_max = energies[n - 1];
 
-        // Preallocate the entry Vecs to ~n × 2·kernel_len: the
-        // width-normalized shape blend merges the two bracketing
-        // blocks, so between-reference targets emit up to
-        // n_lo + n_hi points (~2× a single block; real VENUS grids
-        // push ~n × 998 entries). Over-allocating for at-reference
-        // targets is cheap vs. repeated grow-and-memcpy during the
-        // plan build.
+        // The shape blend merges two blocks, so between-reference targets emit up to
+        // n_lo + n_hi entries; reserve ~n × 2·kernel_len to avoid regrowth.
         let estimated_kernel_len = self.kernels.first().map_or(0, |(off, _)| off.len());
         let estimated_entries = n.saturating_mul(estimated_kernel_len.saturating_mul(2));
 
@@ -2478,10 +2357,7 @@ impl TabulatedResolution {
             if e <= 0.0 {
                 // Passthrough: no entries contribute, norm=0.
                 norm.push(0.0);
-                // Guard the u32 invariant for diagnostic callers; the
-                // headroom is enormous for any realistic grid (VENUS
-                // 3471 × 499 ≈ 1.7M entries, u32::MAX ≈ 4.29B), but
-                // the debug-only assert documents the contract.
+                // Debug-only u32 guard; a VENUS grid needs ~1.7M entries, u32::MAX ≈ 4.29e9.
                 debug_assert!(
                     lo_idx.len() <= u32::MAX as usize,
                     "plan entry count overflows u32"
@@ -2490,14 +2366,11 @@ impl TabulatedResolution {
                 continue;
             }
 
-            // TOF at this energy: t = TOF_FACTOR * L / sqrt(E).
-            // Computed here in the plan build and NOT at apply time — this
-            // is the main invariant we hoist.
+            // t = TOF_FACTOR * L / sqrt(E), hoisted out of apply.
             let tof_center = TOF_FACTOR * self.flight_path_m / e.sqrt();
 
-            // Interpolated kernel at this target energy.  Allocates two
-            // ~N_kernel Vecs; those allocations happen once per plan
-            // build instead of once per broadening call.
+            // Interpolated kernel at this energy; its two ~N_kernel Vecs are allocated
+            // once per plan build, not per broadening call.
             let (offsets, weights) = self.interpolated_kernel(e);
             let n_k = offsets.len();
 
@@ -2513,11 +2386,8 @@ impl TabulatedResolution {
                     continue;
                 }
 
-                // Convolution gather: theory at t − dt (see
-                // broaden_presorted; SAMMY mudr4.f90 Ud_Convolute).
-                // Points with dt ≥ tof_center gather from past infinite
-                // energy and are dropped, renormalizing over the
-                // survivors (see the tail-truncation note there).
+                // Gather theory at t − dt; points with dt ≥ tof_center are discarded and the
+                // survivors renormalized, as in `broaden_presorted`.
                 let tof_prime = tof_center - dt;
                 if tof_prime <= 0.0 {
                     continue;
@@ -2542,22 +2412,8 @@ impl TabulatedResolution {
                 let lo = bracket_hi - 1;
                 let hi = bracket_hi;
                 let span = energies[hi] - energies[lo];
-                // Degenerate-bracket guard: if span < NEAR_ZERO_FLOOR,
-                // broaden_presorted returns `spectrum[lo]` directly
-                // without the interp arithmetic.  Store `frac = -0.0`
-                // — the apply path short-circuits on the exact bit
-                // pattern of `-0.0` and returns `spectrum[lo]` without
-                // touching `spectrum[lo+1]`, so bit-exactness holds
-                // even if `spectrum[lo+1]` is NaN or ±∞.
-                //
-                // `-0.0` (negative-signed zero) is used as the sentinel
-                // because the non-degenerate path can legitimately
-                // produce `frac == +0.0` when `e_prime == energies[lo]`
-                // exactly — in that case `broaden_presorted` still
-                // reads `spectrum[lo+1]` (and propagates NaN if present
-                // there), so the apply path MUST do the same.  `+0.0`
-                // and `-0.0` compare equal under `==` but differ in
-                // `to_bits()`, which is what apply uses to disambiguate.
+                // span < NEAR_ZERO_FLOOR stores the `-0.0` sentinel: apply returns `spectrum[lo]`
+                // without reading `lo+1`, while a regular `+0.0` (exact hit) still reads it.
                 let entry_frac = if span.abs() < NEAR_ZERO_FLOOR {
                     -0.0_f64
                 } else {
@@ -2668,17 +2524,8 @@ impl TabulatedResolution {
         );
         let n_ref = self.ref_energies.len();
 
-        // NaN target energies never reach here through the validated
-        // public paths (a NaN in a multi-point grid fails the sorted
-        // check), but every comparison below is false for NaN, and the
-        // width-scaled merge would then emit NaN offsets — violating
-        // the strictly-ascending, all-finite invariants the broadener
-        // assumes. Clamp to the lowest reference so the output kernel
-        // is well-formed unconditionally (the old element-wise blend
-        // degraded to its nearest-reference fallback here by accident
-        // of its monotonicity guard; this keeps that graceful
-        // behaviour explicit). +∞ needs no guard: the high clamp
-        // below already catches it.
+        // NaN fails every comparison below and would give NaN offsets, so it takes the
+        // lowest reference; validated paths never pass NaN, and +∞ hits the high clamp.
         if energy.is_nan() {
             return self.kernels[0].clone();
         }
@@ -2693,8 +2540,8 @@ impl TabulatedResolution {
 
         // Find bracketing indices
         let pos = self.ref_energies.partition_point(|&e| e < energy);
-        // Interior exact hit: return that reference unchanged rather than
-        // blending it with itself, which reproduces it only up to ULPs.
+        // Interior exact hit: return that reference unchanged; blending it with itself
+        // reproduces it only up to ULPs.
         if self.ref_energies[pos] == energy {
             return self.kernels[pos].clone();
         }
@@ -2724,27 +2571,20 @@ impl TabulatedResolution {
 
         let (_, s_lo) = trapezoidal_moments(off_lo, w_lo);
         let (_, s_hi) = trapezoidal_moments(off_hi, w_hi);
-        // Degenerate blocks (σ ≤ 0) cannot be width-scaled, and a
-        // non-finite fraction (constructors enforce positive reference
-        // energies, so defense-in-depth only) would poison every
-        // blended weight with NaN — both take the nearest-clone
-        // fallback so the output is well-formed unconditionally.
+        // Degenerate blocks (σ ≤ 0) cannot be width-scaled, and a non-finite fraction
+        // would poison every weight; both clone the nearest reference.
         if !(s_lo.is_finite() && s_lo > 0.0 && s_hi.is_finite() && s_hi > 0.0 && frac.is_finite()) {
             return nearest();
         }
 
-        // Geometric width interpolation. This float form (ratio +
-        // powf) is a bitwise no-op when σ_lo == σ_hi: the ratio is
-        // exactly 1.0, powf(1.0, f) == 1.0, so both scale factors are
-        // exactly 1.0 and scaled offsets are the originals.
+        // Geometric width interpolation; a bitwise no-op when σ_lo == σ_hi, since the
+        // ratio and powf(1.0, f) are exactly 1.0.
         let s_t = s_lo * (s_hi / s_lo).powf(frac);
         let r_lo = s_t / s_lo;
         let r_hi = s_t / s_hi;
 
-        // Single-pass sorted merge of the two scaled grids. Each
-        // block's weight at a merged point is its own tabulated value
-        // when the point came from that block, else the linear
-        // interpolation of its shape (zero outside its support).
+        // Sorted merge of the two scaled grids; a block's weight at a merged point is its
+        // tabulated value or the linear interpolation of its shape (zero outside support).
         let n_lo = off_lo.len();
         let n_hi = off_hi.len();
         let mut out_off: Vec<f64> = Vec::with_capacity(n_lo + n_hi);
@@ -2785,9 +2625,8 @@ impl TabulatedResolution {
             } else {
                 f64::INFINITY
             };
-            // Near-duplicate merge (covers the exact 0 == 0 mode point):
-            // emit one point carrying both blocks' exact tabulated
-            // weights, so identical blocks blend to their exact values.
+            // Near-duplicates (including the 0 == 0 mode point) emit one point with both
+            // blocks' tabulated weights, so identical blocks blend exactly.
             let near_dup = i < n_lo
                 && j < n_hi
                 && (xa - xb).abs() <= 4.0 * f64::EPSILON * xa.abs().max(xb.abs());
@@ -2819,10 +2658,8 @@ impl TabulatedResolution {
             out_w.push(wl + frac * (wh - wl));
         }
 
-        // Blended weights inherit the blocks' scale (peak-normalized by
-        // convention); the broadener renormalizes at apply time, so no
-        // re-normalization is done here — preserving the bitwise
-        // identity for identical blocks unconditionally.
+        // No renormalization: the broadener renormalizes at apply time, and identical
+        // blocks stay bitwise identical.
         (out_off, out_w)
     }
 }
@@ -2908,7 +2745,7 @@ pub fn build_resolution_plan(
 /// When `plan` is `Some(p)` and `resolution` is a tabulated kernel,
 /// `p.apply(spectrum)` runs the cached per-target broadening inner
 /// loop — the expensive TOF / kernel-interpolation / bracket work
-/// was already captured at plan build time.
+/// is done at plan build time.
 ///
 /// When `plan` is `None`, or when `resolution` is Gaussian, the call
 /// forwards to [`apply_resolution`] and is byte-identical to the
@@ -2944,18 +2781,8 @@ pub fn apply_resolution_with_plan(
                 data: p.len(),
             });
         }
-        // Grid-identity check.  A plan built for a different grid of
-        // the same length would still pass the length check and then
-        // gather spectrum values at brackets that belong to the old
-        // grid — silently corrupt output.  Pointer identity is not
-        // enough here because callers legitimately hold the plan and
-        // the target grid in separate `Arc`s whose storage may or
-        // may not alias; bit-exact content equality is the only
-        // robust invariant.  The cost is one full grid scan per
-        // broadening call (O(n), ~27 KB of f64 values for the VENUS
-        // 3471-point grid) — orders of magnitude cheaper than the
-        // broadening itself and cheap vs the silent-staleness
-        // failure mode.
+        // A plan for another grid of the same length passes the length check; pointer identity
+        // misses separately held `Arc`s, so compare content bit-exactly (one O(n) scan).
         let plan_grid = p.target_energies();
         for i in 0..plan_grid.len() {
             if plan_grid[i].to_bits() != energies[i].to_bits() {
@@ -3156,11 +2983,8 @@ pub mod test_support {
                     continue;
                 }
 
-                // Convolution gather: theory at t − dt (see
-                // broaden_presorted; SAMMY mudr4.f90 Ud_Convolute).
-                // Points with dt ≥ tof_center gather from past infinite
-                // energy and are dropped, renormalizing over the
-                // survivors (see the tail-truncation note there).
+                // Gather theory at t − dt; points with dt ≥ tof_center are discarded and the
+                // survivors renormalized, as in `broaden_presorted`.
                 let tof_prime = tof_center - dt;
                 if tof_prime <= 0.0 {
                     continue;
@@ -3329,11 +3153,6 @@ mod tests {
 
     #[test]
     fn width_corrected_preserves_trapezoidal_centroid_on_nonuniform_grid() {
-        // On a NON-uniform offset grid the trapezoidal-weighted centroid (what the
-        // broadening integral actually integrates against) differs from the plain
-        // centroid. The width scale must pivot about the former, else the fitted
-        // width leaks into position. The uniform-grid test above cannot see this —
-        // there the two centroids coincide.
         let offs = vec![-2.0, -1.5, 0.0, 0.5, 3.0]; // deliberately non-uniform
         let wts = vec![0.2, 0.6, 1.0, 0.7, 0.2];
         let tab =
@@ -3385,7 +3204,6 @@ mod tests {
     #[test]
     fn width_corrected_zero_weight_block_falls_back_to_zero_pivot() {
         // A degenerate all-zero-weight kernel has no centroid; the scale pivots
-        // about 0 rather than dividing by a zero weight sum.
         let tab = TabulatedResolution::from_kernels(
             vec![10.0],
             vec![(vec![-1.0, 0.0, 2.0], vec![0.0, 0.0, 0.0])],
@@ -3461,12 +3279,6 @@ mod tests {
 
     #[test]
     fn from_text_rejects_unsorted_offsets_within_block() {
-        // The second energy block has an out-of-order offset pair
-        // (1.0 followed by 0.0): the trapezoidal `dt_width` quadrature
-        // and the two-pointer bracket walk both assume sorted offsets,
-        // so the parser must error rather than construct a
-        // silently-corrupt kernel (same invariant `from_kernels`
-        // enforces).
         let text = "\
 Resolution file
 ---------------
@@ -3550,10 +3362,6 @@ Resolution file
             "error must name the non-finite value class: {msg}"
         );
 
-        // Non-finite kernel OFFSET: must report the finiteness problem,
-        // not the misleading "must be strictly ascending" (a NaN offset
-        // fails the ascending comparison too — finiteness is checked
-        // first so the message stays accurate).
         let nan_offset = "\
 Resolution file
 ---------------
@@ -3675,11 +3483,6 @@ Resolution file
 
     #[test]
     fn interpolated_kernel_blend_stays_ascending_and_mode_anchored() {
-        // Two equal-length kernels with their peak at offset 0 — a loaded
-        // UDR file's anchoring — through the width-normalized shape blend
-        // that every between-reference energy takes. The blend must stay
-        // strictly ascending (the sorted invariant the broadener relies on)
-        // and leave whatever sits at 0 there.
         let off_lo = vec![-1.0, -0.4, 0.0, 0.6, 1.5, 3.0];
         let off_hi = vec![-0.5, -0.2, 0.0, 0.3, 0.8, 1.6]; // narrower, same length
         let wts = vec![0.1, 0.5, 1.0, 0.6, 0.3, 0.1]; // mode at index 2 (offset 0)
@@ -3841,12 +3644,6 @@ Resolution file
         assert_eq!(hi_off, vec![0.5]);
     }
 
-    // ── Smoke tests for the test_support oracles (`interp_spectrum` +
-    //    `broaden_presorted_reference`).  The 7+ bit-exact tests below
-    //    exercise the math thoroughly; these smoke tests just pin the
-    //    boundary-condition return-shape behavior of the oracles so a
-    //    future refactor that breaks empty-input or out-of-range
-    //    handling fails loudly rather than only via bit-exact diffs.
 
     #[test]
     fn test_support_interp_spectrum_empty_returns_none() {
@@ -3903,9 +3700,6 @@ Resolution file
         assert!(w10 > w1, "Width should increase with energy");
         assert!(w100 > w10, "Width should increase with energy");
 
-        // At low energies, timing dominates: ΔE ∝ E^(3/2)
-        // At high energies, path dominates: ΔE ∝ E
-        // The ratio ΔE(10)/ΔE(1) should be between 10 and 31.6 (= 10^1.5)
         let ratio = w10 / w1;
         assert!(
             ratio > 5.0 && ratio < 40.0,
@@ -3997,14 +3791,8 @@ Resolution file
 
     #[test]
     fn test_gaussian_broadening_analytical() {
-        // Broadening a Gaussian with a Gaussian should give a wider Gaussian.
-        //
-        // Input:  exp(-x²/(2σ₁²)) with σ₁ = 0.5 eV (standard Gaussian form)
-        // Kernel: exp(-x²/W²) with W = 0.3 eV → std dev σ₂ = W/√2 = 0.2121 eV
-        // Output: Gaussian with σ_out = √(σ₁² + σ₂²) = √(0.25 + 0.045) = 0.543 eV
-        //
-        // Note: kernel width varies slightly with energy (σ_E ∝ E for the
-        // path-length contribution), so we allow ~5% tolerance.
+        // σ₁ = 0.5 eV broadened by W = 0.3 eV (σ₂ = W/√2) gives σ_out = √(σ₁² + σ₂²) = 0.543 eV,
+        // within ~5 % since the kernel width varies with energy.
         let n = 2001;
         let center = 10.0;
         let sigma_input = 0.5; // eV (standard deviation)
@@ -4202,13 +3990,6 @@ Resolution file
         assert!(!p.has_exponential_tail());
     }
 
-    // ─── broaden_presorted bit-exact equivalence harness ─────────────────────
-    //
-    // The optimized broaden_presorted uses a two-pointer walk instead of
-    // binary search inside the inner convolution loop.  These tests pin
-    // the math: the same formula, in the same order, must yield bit-exact
-    // output against a canonical reference implementation that preserves
-    // the pre-optimization code path.
 
     // The `interp_spectrum` + `broaden_presorted_reference` oracles
     // were promoted to `test_support` so the integration tests
@@ -4337,11 +4118,6 @@ Resolution file
 
     #[test]
     fn test_broaden_presorted_bit_exact_exact_equality_target() {
-        // Regression: exercise the tie-break case where `e_prime` lands
-        // exactly on a grid point.  The kernel has a point at dt=0, so
-        // `e_prime == energies[i]` exactly at the center kernel offset
-        // for every target `i`.  The optimized path must match the
-        // reference's upper-bound binary-search semantics bit-exactly.
         let tab = synthetic_tab_resolution();
         // Irregular-spacing grid so the spectrum interp at the equality
         // point isn't trivially reducible to the input value.
@@ -4387,13 +4163,6 @@ Resolution file
         assert_bit_exact(&reference, &actual, "random_spectrum");
     }
 
-    // ---------------------------------------------------------------
-    // `crates/nereids-physics/tests/venus_usr_resolution.rs`
-    // (`test_broaden_presorted_bit_exact_on_venus_usr`) — see issue
-    //. The integration test parses a synthetic SAMMY USR-format
-    // kernel via `common::synthetic_venus_usr_tab()` (the real VENUS
-    // BL10 fixture is not approved for public release; ).
-    // ---------------------------------------------------------------
 
     #[test]
     fn test_plan_reuse_bit_exact_across_multiple_spectra() {
@@ -4456,11 +4225,6 @@ Resolution file
         let out1 = plan1.apply(&[0.42]);
         assert_eq!(out1, vec![0.42]);
 
-        // e <= 0.0 in the middle of a grid: passthrough at that index.
-        // Mixed positive / non-positive energies are pathological but
-        // the current implementation handles them, and the plan must
-        // match.  Grid is still non-descending (0.0 ≤ 10.0 etc.) so
-        // plan() accepts it.
         let energies = vec![1.0, 1.0, 10.0, 100.0];
         let spectrum = vec![0.1, 0.5, 0.9, 0.3];
         let via_plan = {
@@ -4477,10 +4241,6 @@ Resolution file
 
     #[test]
     fn test_plan_rejects_unsorted_energies() {
-        // `broaden()` rejects unsorted grids via validate_inputs; `plan()`
-        // must do the same so a caller doesn't silently build a plan with
-        // misbracketed e_prime lookups and then produce wrong σ output
-        // from `ResolutionPlan::apply`.
         let tab = synthetic_tab_resolution();
         let result = tab.plan(&[10.0, 1.0, 100.0]);
         assert!(matches!(result, Err(ResolutionError::UnsortedEnergies)));
@@ -4488,29 +4248,13 @@ Resolution file
 
     #[test]
     fn test_plan_apply_is_nan_safe_at_degenerate_bracket() {
-        // When two adjacent target energies are equal (span = 0), the
-        // plan encodes `frac = 0.0` and the apply path must short-
-        // circuit to `spectrum[lo]` without reading `spectrum[lo+1]`.
-        // A NaN at the upper bracket would propagate through
-        // `0.0 * NaN = NaN` and corrupt the result otherwise.
         let tab = synthetic_tab_resolution();
         // Grid has a degenerate duplicate at indices 1 and 2.
         let energies = vec![8.0, 10.0, 10.0, 12.0, 50.0, 100.0];
-        // Spectrum with NaN exactly at the upper-bracket index (2) that
-        // the degenerate pair maps to; any retained (target, kernel-
-        // point) entry whose `e_prime` lands inside that duplicate
-        // bracket MUST NOT pull the NaN into the output.
         let spectrum = vec![0.1, 0.5, f64::NAN, 0.9, 0.2, 0.05];
         let plan = tab.plan(&energies).unwrap();
         let via_plan = plan.apply(&spectrum);
         let via_reference = broaden_presorted_reference(&tab, &energies, &spectrum);
-        // Both paths must agree on the non-pathological targets.  The
-        // reference path returns `spectrum[lo]` directly in the
-        // degenerate case (no touch of `spectrum[lo+1]`) and the plan
-        // path's `frac == 0.0` short-circuit matches bit-exactly.
-        // Targets whose kernel legitimately interpolates across index 2
-        // will pull the NaN in BOTH paths equally — that's physics, not
-        // a bug — so we compare bit-pattern with a NaN-aware helper.
         assert_eq!(via_plan.len(), via_reference.len());
         for (i, (&a, &b)) in via_reference.iter().zip(via_plan.iter()).enumerate() {
             // Both NaN or both finite and bit-exact.
@@ -4555,10 +4299,6 @@ Resolution file
         // and letting the two-pointer walk land on an exact match on at
         // least one (target, kernel-point) pair.
         let energies: Vec<f64> = (0..32).map(|i| 1.0 + i as f64).collect();
-        // Spectrum with NaN scattered at multiple lo+1 indices.  At
-        // least one retained plan entry in this synthetic configuration
-        // will have `frac == +0.0` from an exact-match case, which must
-        // propagate NaN in apply.
         let mut spectrum = vec![0.5_f64; energies.len()];
         for v in &mut spectrum[3..] {
             *v = f64::NAN;
@@ -4567,10 +4307,6 @@ Resolution file
         let via_plan = plan.apply(&spectrum);
         let via_reference = broaden_presorted_reference(&tab, &energies, &spectrum);
 
-        // Bit-exact equivalence on all targets, including NaN-propagated
-        // ones.  This test would FAIL pre-fix (plan returns finite where
-        // reference returns NaN for any exact-match plan entry with a
-        // NaN at `lo+1`).
         assert_eq!(via_plan.len(), via_reference.len());
         for (i, (&a, &b)) in via_reference.iter().zip(via_plan.iter()).enumerate() {
             if a.is_nan() {
@@ -4595,17 +4331,10 @@ Resolution file
         let tab = synthetic_tab_resolution();
         let plan = tab.plan(&[1.0, 2.0, 3.0]).unwrap();
         // Wrong spectrum length — caller error should panic with a
-        // clear message rather than silently producing garbage.
+        // clear message, not silently produce garbage.
         let _ = plan.apply(&[0.1, 0.2]);
     }
 
-    // ─── apply_resolution_with_plan / _presorted_with_plan dispatch harness ───
-    //
-    // These gates cover the public/crate-visible wrappers added for
-    // production plan-caching.  Every production caller (fit-model
-    // layer, spatial dispatch) goes through one of these two entries;
-    // their dispatch choices must be byte-identical to the non-plan
-    // paths they replace.
 
     #[test]
     fn test_apply_resolution_with_plan_tabulated_matches_non_plan_path() {
@@ -4664,13 +4393,6 @@ Resolution file
 
     #[test]
     fn test_apply_resolution_with_plan_rejects_same_length_different_grid() {
-        // `p.len() == energies.len()` is necessary
-        // but not sufficient.  A plan built for one grid and applied
-        // to a different same-length grid would silently gather
-        // spectrum values at brackets belonging to the original grid
-        // — wrong σ output without any error surfaced.  The grid-
-        // identity check in `apply_resolution_with_plan` guards this
-        // failure mode and reports the first differing index.
         let tab = synthetic_tab_resolution();
         let resolution = ResolutionFunction::Tabulated(Arc::new(tab.clone()));
         let energies_plan: Vec<f64> = (0..32).map(|i| 1.0 + i as f64).collect();
@@ -4712,38 +4434,13 @@ Resolution file
 
     #[test]
     fn test_build_resolution_plan_rejects_unsorted_energies_for_gaussian() {
-        // Gaussian returns None on success, but must still reject an
-        // unsorted grid — callers use `build_resolution_plan` to
-        // centralise the sort-check so the downstream `apply` path can
-        // skip it.
         let resolution =
             ResolutionFunction::Gaussian(ResolutionParams::new(25.0, 1.0e-3, 0.02, 0.01).unwrap());
         let result = build_resolution_plan(&[3.0, 1.0, 2.0], &resolution);
         assert!(matches!(result, Err(ResolutionError::UnsortedEnergies)));
     }
 
-    // ---------------------------------------------------------------
-    // `crates/nereids-physics/tests/venus_usr_resolution_microbench.rs`
-    // (`test_broaden_presorted_bench`, `test_plan_reuse_bench`,
-    // `resolution_matrix_apply_microbench`) — see. They
-    // parse a synthetic SAMMY USR-format kernel via
-    // `common::synthetic_venus_usr_tab()` (the real VENUS BL10
-    // fixture is not approved for public release; ).
-    // ---------------------------------------------------------------
 
-    // ---------- ResolutionMatrix (CSR compile) tests ----------
-    //
-    // CI-hermetic synthetic tests — use hand-constructed
-    // `ResolutionPlan`s via `make_synthetic_plan`; no fixture
-    // dependency, run on every `cargo test` invocation.  Cover
-    // passthrough rows, `-0.0` sentinel rows, regular linear-interp
-    // rows, CSR invariants, and the non-finite contract exclusion.
-    //
-    // End-to-end equivalence tests against the VENUS-like USR
-    // operator (synthetic SAMMY-format kernel) at realistic grid
-    // sizes (512, 3471) live in
-    // `crates/nereids-physics/tests/venus_usr_resolution.rs` — see
-    // issues and.
 
     /// Hybrid abs+rel tolerance used across equivalence tests.  Guards
     /// against the `a ≈ 0` trap where `a.abs().max(1e-300)` produces
@@ -4769,10 +4466,8 @@ Resolution file
         let mut rows: Vec<SyntheticRow> = Vec::with_capacity(n_grid);
         for i in 0..n_grid {
             let lo_min = i.saturating_sub(half_kernel);
-            // Clamp so `lo ∈ [0, n_grid - 2]` — the linear-interp
-            // branch reads `spec[lo + 1]`, and the `-0.0` sentinel is
-            // the only way to safely go up to `lo = n_grid - 1`.  We
-            // keep all synthetic entries on the regular branch here.
+            // Clamp `lo` to n_grid - 2: the regular branch reads `spec[lo + 1]`, and only the
+            // `-0.0` sentinel may reach n_grid - 1; no synthetic entry here uses it.
             let lo_max = (i + half_kernel).min(n_grid - 2);
             let entries: Vec<SyntheticEntry> = (lo_min..=lo_max)
                 .map(|lo| {
@@ -4905,12 +4600,6 @@ Resolution file
 
     #[test]
     fn resolution_matrix_empty_plan() {
-        // Compile must not panic and must produce a valid empty
-        // matrix when the plan itself is empty.  Build the empty
-        // plan synthetically (no fixture needed) — an empty
-        // `target_energies` plus empty `norm` / `starts = [0]`
-        // yields the same zero-row plan that
-        // `TabulatedResolution::plan(&[])` would produce.
         let plan = make_synthetic_plan(Vec::new(), Vec::new());
         let matrix = plan.compile_to_matrix();
         assert_eq!(matrix.len(), 0);
@@ -4918,13 +4607,6 @@ Resolution file
         assert_eq!(matrix.nnz(), 0);
     }
 
-    /// Hand-construct a `ResolutionPlan` that deliberately exercises
-    /// both the passthrough branch (`norm ≤ DIVISION_FLOOR`) and the
-    /// `-0.0` degenerate-bracket sentinel — neither of which is
-    /// reached on the VENUS fixture at the tested grid sizes, which
-    /// made the earlier fixture-based passthrough test vacuous.  This
-    /// replacement verifies the two unreached branches with direct
-    /// assertions on the resulting CSR.
     fn make_synthetic_plan(target_energies: Vec<f64>, rows: Vec<SyntheticRow>) -> ResolutionPlan {
         let n = target_energies.len();
         assert_eq!(rows.len(), n);
@@ -4966,14 +4648,6 @@ Resolution file
 
     #[test]
     fn resolution_matrix_passthrough_row_compiles_to_identity_entry() {
-        // Row 0: passthrough via norm ≤ DIVISION_FLOOR.
-        // Row 1: regular linear-interp entry (lo=1 → reads cols 1, 2).
-        // Row 2: degenerate `-0.0` sentinel entry (lo=2 → reads col 2 only).
-        //
-        // Grid has 4 cells so `lo ∈ [0, n-2] = [0, 2]` holds for all
-        // entries — this preserves the `ResolutionPlan::apply` SAFETY
-        // invariant that `lo + 1 < n` even if a future refactor
-        // weakens the `-0.0` sentinel short-circuit.
         let plan = make_synthetic_plan(
             vec![10.0, 20.0, 30.0, 40.0],
             vec![
@@ -5039,10 +4713,6 @@ Resolution file
         assert_eq!(matrix.col_indices()[r2_start], 2);
         assert_eq!(matrix.values()[r2_start].to_bits(), 1.0_f64.to_bits());
 
-        // Cross-check with apply semantics: spec[3] is chosen so the
-        // sentinel row, if buggy, would contaminate the output.
-        // Both `plan.apply` and `apply_r` must ignore spec[3] at
-        // row 2.
         let spec = vec![7.0, 11.0, 13.0, 999.0];
         let plan_out = plan.apply(&spec);
         let matrix_out = apply_r(&matrix, &spec);
@@ -5068,9 +4738,6 @@ Resolution file
     /// so a future unification attempt fails loudly.
     #[test]
     fn resolution_matrix_nonfinite_contract() {
-        // 3-cell grid so `lo = 0` for the regular row reads cols 0, 1
-        // and the sentinel row at `lo = 1` reads col 1 only — `lo ∈
-        // [0, n-2] = [0, 1]` satisfied.
         let plan = make_synthetic_plan(
             vec![10.0, 20.0, 30.0],
             vec![
@@ -5104,9 +4771,6 @@ Resolution file
         let plan_out = plan.apply(&inf_spec);
         let matrix_out = apply_r(&matrix, &inf_spec);
 
-        // Row 0: plan.apply evaluates `s_lo + frac * (s_hi - s_lo)`
-        // = `+∞ + 0.5 * (+∞ - +∞)` = `+∞ + 0.5 * NaN` = NaN.
-        // apply_r evaluates `0.5 * +∞ + 0.5 * +∞` = `+∞`.
         assert!(plan_out[0].is_nan(), "plan.apply must produce NaN on ∞+∞");
         assert!(matrix_out[0].is_infinite(), "apply_r collapses ∞+∞ to ∞");
 
@@ -5221,7 +4885,6 @@ Resolution file
     /// offsets (non-circular — the blend comes from
     /// `interpolated_kernel` itself), while sitting strictly BELOW the
     /// old take-the-wider-bracket bound (proving the interior arm
-    /// engaged rather than falling back to per-kernel extremes).
     #[test]
     fn test_tabulated_kernel_support_covers_actual_blend_between_refs() {
         let r = synthetic_tab_resolution();
@@ -5405,12 +5068,6 @@ Resolution file
     /// kernel, which reaches beyond both blocks' bare `w > 0` maxima.
     #[test]
     fn test_tabulated_kernel_support_covers_blend_activated_offsets() {
-        // Kernel A's positive support ends at z ≈ 3.5 (offset 5,
-        // σ_A ≈ 1.44) with a zero-weight fringe out to z ≈ 7.0
-        // (offset 10). Kernel B is compact (σ_B ≈ 0.97) with a
-        // low-weight point at z ≈ 5.2 (offset 5) — inside A's fringe
-        // after width normalization — so the blended kernel is
-        // positive beyond A's bare w>0 extreme.
         let r = TabulatedResolution {
             ref_energies: Arc::new(vec![10.0, 1000.0]),
             kernels: Arc::new(vec![
@@ -5443,10 +5100,6 @@ Resolution file
              zero-weight fringe): got {got}, actual {actual_excursion}"
         );
 
-        // The fringe matters: the actual blend reaches beyond block
-        // A's bare positive maximum (5 µs) scaled to the target width
-        // — assert the blend truly is wider than a no-fringe reading
-        // of block A would suggest, keeping this case load-bearing.
         let (_, s_lo) = trapezoidal_moments(&r.kernels[0].0, &r.kernels[0].1);
         let (_, s_hi) = trapezoidal_moments(&r.kernels[1].0, &r.kernels[1].1);
         let frac = (e.ln() - 10.0f64.ln()) / (1000.0f64.ln() - 10.0f64.ln());
@@ -5482,10 +5135,6 @@ Resolution file
         spectrum[f] = 0.0;
         let out = r.broaden(&energies, &spectrum).unwrap();
 
-        // Piecewise-linear reads touch spectrum[f] only for
-        // e′ ∈ (energies[f−1], energies[f+1]); require one extra grid
-        // step of margin so bracketing/interpolation edge effects
-        // cannot straddle the window boundary.
         let margin = 2.0 * de;
         let (mut excluded_below, mut excluded_above) = (0usize, 0usize);
         let mut included_differs = false;
@@ -5510,10 +5159,6 @@ Resolution file
                 }
             }
         }
-        // Non-vacuity: both exclusion regions were exercised, the dip
-        // measurably alters at least one in-window target, and the
-        // delayed tail reaches the dip from BELOW — the direction the
-        // convolution gather loads.
         assert!(
             excluded_below > 0 && excluded_above > 0,
             "grid must exercise both exclusion regions \
@@ -5639,7 +5284,7 @@ mod width_convention_tests {
     /// the convolution cost scales as the square of the point count.
     const SAMPLES_PER_WIDTH: usize = 50;
 
-    /// The kernel's second moment, measured numerically rather than taken from
+    /// The kernel's second moment, measured numerically, not taken from
     /// the width parameter the kernel was built from.
     ///
     /// Broadens a unit impulse and reads the standard deviation back off the
@@ -5681,7 +5326,7 @@ mod width_convention_tests {
 
     /// `gaussian_width` returns W, and W/√2 is the standard deviation.
     ///
-    /// This is the assertion that fixes the convention. If the width were a
+    /// The assertion that fixes the convention. If the width were a
     /// standard deviation instead, the measured σ would come back a factor √2
     /// larger than W/√2 and this fails by 41 %.
     #[test]
@@ -5743,7 +5388,7 @@ mod width_convention_tests {
             "from_sigma did not apply W = σ·√2"
         );
 
-        // And the kernel it builds has the σ the caller asked for, in energy:
+        // And the kernel it builds has the requested σ, in energy:
         // σ_E = 2·σ_t·E^{3/2}/(TOF_FACTOR·L), the ordinary propagation.
         let center = 10.0_f64;
         let expected_sigma_e =
@@ -5870,7 +5515,7 @@ mod flight_path_rebinding_tests {
         }
     }
 
-    /// A non-positive flight path is refused rather than silently accepted.
+    /// A non-positive flight path is refused, not silently accepted.
     #[test]
     fn rebinding_refuses_a_non_physical_flight_path() {
         let params = ResolutionParams::new(25.0, 1.0, 0.0, 0.0).expect("valid");

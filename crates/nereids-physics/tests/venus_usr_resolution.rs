@@ -25,11 +25,6 @@ use nereids_physics::resolution::{
     test_support,
 };
 
-// The `interp_spectrum` + `broaden_presorted_reference` oracles were
-// promoted to `nereids_physics::resolution::test_support` so this
-// integration test shares the byte-identical reference with the in-src
-// tests and the microbench.  Imported via the `test_support` module
-// already in scope above.
 
 fn assert_bit_exact(reference: &[f64], actual: &[f64], label: &str) {
     assert_eq!(reference.len(), actual.len(), "{label}: length mismatch");
@@ -57,8 +52,7 @@ fn max_hybrid_err(a: &[f64], b: &[f64]) -> f64 {
 
 /// Build a `TabulatedResolution` + plan + matrix on a uniform energy
 /// grid using the synthetic VENUS-like USR kernel from
-/// [`common::synthetic_venus_usr_tab`]. Helper duplicated from
-/// `src/resolution.rs` rather than promoted to the public API.
+/// [`common::synthetic_venus_usr_tab`].
 ///
 /// **Does not** call `common::assert_kernel_broadens` itself — that
 /// pre-check is meaningless at small grid sizes (the synthetic
@@ -84,9 +78,6 @@ fn build_fixture_plan_and_matrix(n_grid: usize) -> (Vec<f64>, ResolutionPlan, Re
 /// VENUS-like USR resolution kernel (synthetic SAMMY-format
 /// triangular kernel, see `common::synthetic_venus_usr_text`) on a
 /// Hf-like resonance-dip spectrum over a production-scale analysis
-/// grid. This is the closest regression of the production A.1 / B.2
-/// workload that we can ship as a public test — the real VENUS BL10
-/// fixture is not approved for public release (see `common/mod.rs`).
 #[test]
 fn test_broaden_presorted_bit_exact_on_venus_usr() {
     let tab = common::synthetic_venus_usr_tab();

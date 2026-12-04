@@ -9,14 +9,8 @@
 //!
 //! SLBW elastic Γ_tot·sin²φ interference sign error.
 //!
-//! ## SAMMY reference
-//! - `mlb/mmlb3.f90:56` — `Elastc_Mlb` SLBW branch:
-//!   `Sum += ((1 − Cs)·A + Si·B + Aaathr) · D`
-//! - `xxx/mxxx9.f90:68-71` — `Cs2sn2`: confirms `Cs = cos(2φ)`, `Si = sin(2φ)`.
-//!
 //! ## U-matrix convention
-//! Per `nereids-physics/src/slbw.rs:347-349` (the MLBW evaluator's own
-//! docstring), NEREIDS uses
+//! NEREIDS uses
 //!
 //!   U_nn = e^{−2iφ} · [1 + iΓ_n / (E_r − E − iΓ_tot/2)]
 //!   σ_el = (π/k²) · g_J · |1 − U_nn|²
@@ -58,9 +52,8 @@ fn oracle_elastic_swave_single_resonance(data: &ResonanceData, energy_ev: f64) -
     let de = energy_ev - res.energy;
     let den = de * de + (gamma_total / 2.0).powi(2);
 
-    // Inner factor: 1 + iΓ_n / (E_r − E − iΓ_tot/2)
-    //             = 1 + iΓ_n · (E_r − E + iΓ_tot/2) / Den
-    //             = (1 − Γ_n·Γ_tot/(2·Den)) + i · (Γ_n·(E_r − E)/Den)
+    // Inner factor 1 + iΓ_n / (E_r − E − iΓ_tot/2)
+    // = (1 − Γ_n·Γ_tot/(2·Den)) + i · (Γ_n·(E_r − E)/Den).
     let inner_re = 1.0 - gamma_n * gamma_total / (2.0 * den);
     let inner_im = -gamma_n * de / den;
 
@@ -91,8 +84,6 @@ const REL_TOL: f64 = 1e-10;
 ///
 /// E_r = 25 keV, U-238 mass + 9.43 fm radius gives ρ ≈ 0.33 at peak,
 /// so sin²φ ≈ 0.11 and the Γ_tot·sin²φ interference bias is large.
-/// With the buggy sign (slbw.rs:309 = `+`), NEREIDS disagrees with the
-/// oracle by several percent. With the corrected sign (`-`), agreement
 /// is bit-noise.
 #[test]
 fn slbw_elastic_matches_u_matrix_oracle_high_rho_at_peak() {

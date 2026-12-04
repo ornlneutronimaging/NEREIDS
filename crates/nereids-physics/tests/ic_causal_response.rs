@@ -284,11 +284,8 @@ fn symmetric_sns_pulse_fold_keeps_source_clock_and_preserves_missing_tail_mass()
         .expect("valid folded detector bins");
     let total: f64 = probabilities.iter().sum();
 
-    // Independent oracle for X + C, where X is the prompt-only Gamma(3,
-    // alpha) moderator delay and C is the symmetric triangular channel-time
-    // density. Integrating the analytical moderator CDF over C predicts the
-    // probability inside these finite detector edges without using the
-    // implementation's sampled convolution or bin integration.
+    // Independent oracle for X + C (prompt Gamma(3, alpha) delay plus triangular
+    // channel time): the analytical CDF integrated over C, no sampled convolution.
     let gamma3_cdf = |delay: f64| {
         let x = alpha * delay;
         if x <= 0.0 {
@@ -527,7 +524,7 @@ fn storage_with_channel_fold_preserves_missing_tail_mass() {
     .expect("valid folded storage IC model");
 
     let nominal = TOF_FACTOR * flight_path_m / true_energy_ev.sqrt();
-    // The window deliberately cuts the slow storage tail (β = 0.25 ⇒ mean
+    // The window cuts the slow storage tail (β = 0.25 ⇒ mean
     // storage delay 4 µs) so real mass lies beyond the last edge.
     let delay_edges = [-1.0, -0.4, 0.0, 0.3, 1.0, 3.0, 6.0];
     let edges: Vec<f64> = delay_edges.iter().map(|d| nominal + d).collect();
@@ -622,10 +619,6 @@ fn singular_inverse_lambda_laws_are_rejected() {
         );
     }
 
-    // Probe-time: a law that is regular over the whole synthesis range but
-    // whose denominator crosses zero at a probe energy outside it must fail
-    // at that probe, not evaluate through the floor. λ(4 eV) is recovered
-    // through the public eval so the crossing is placed exactly.
     let lambda_at_4 = 1.0 / EnergyLaw::InverseLambda { a0: 0.0, a1: 1.0 }.eval(4.0);
     let crossing = EnergyLaw::InverseLambda {
         a0: 1.0,
@@ -712,11 +705,8 @@ fn folded_bins_match_the_triangle_fold_integral() {
 
 #[test]
 fn storage_cdf_matches_arbitrary_precision_convolution_reference() {
-    // Reference values computed OUTSIDE this codebase from the DEFINING
-    // convolution: CDF = (1−r)·Γ₃(ατ) + r·∫₀^τ (α³s²e^{−αs}/2)·(1−e^{−β(τ−s)}) ds
-    // via 40-digit decimal Simpson (40 000 intervals; quadrature error ≲ 1e-14).
-    // They share no code with ic_cdf or ic_pulse, so a storage-term error
-    // common to both implementations cannot hide here.
+    // Reference CDF = (1−r)·Γ₃(ατ) + r·∫₀^τ (α³s²e^{−αs}/2)·(1−e^{−β(τ−s)}) ds, by
+    // 40-digit Simpson (40 000 intervals, error ≲ 1e-14), sharing no code with ic_cdf.
     let pins: [(f64, f64, f64, f64, f64); 4] = [
         (1.7, 0.45, 0.35, 2.7, 0.665_083_699_251_977_2),
         (0.6, 2.4, 0.8, 3.0, 0.219_541_992_689_109_74),

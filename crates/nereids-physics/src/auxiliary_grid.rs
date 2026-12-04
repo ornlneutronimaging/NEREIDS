@@ -24,9 +24,6 @@ use crate::resolution::{ResolutionFunction, ResolutionParams};
 use nereids_core::constants::NEAR_ZERO_FLOOR;
 
 /// Number of boundary data points used to compute extension spacing.
-///
-/// SAMMY Ref: `dat/mdat4.f90` Escale lines 56-97 for the spacing; the
-/// amounts come from `rsl/mrsl4.f90` Wdsint
 const N_BOUNDARY_REF: usize = 5;
 
 /// Relative tolerance for duplicate detection during grid merge.
@@ -139,9 +136,9 @@ impl Spacing {
     }
 }
 
-/// The points stepping outward from `e_edge` to `target_e`, evenly spaced in
-/// `spacing` at the average spacing of the `n_ref` data points from `e_edge`
-/// to `e_ref`, ending at `target_e` itself; a lattice point within the merge
+/// The points stepping outward to `target_e` beyond `e_edge`, evenly spaced in
+/// `spacing` at the average spacing of the `n_ref` data points between `e_edge`
+/// and `e_ref`, ending at `target_e` itself; a lattice point within the merge
 /// tolerance of the target is left out.
 fn step_outward(
     spacing: Spacing,
@@ -223,20 +220,8 @@ fn build_extended_grid_inner(
     let (low, high) = ResolutionFunction::Gaussian(*res).grid_bounds_ev(data_energies);
     let (mut grid, _) = extend_boundaries(data_energies, low, high, Spacing::SqrtEnergy);
 
-    // ── Step 2: Adaptive intermediate points ────────────────────────────
-    // Insert intermediate points where the grid spacing exceeds a fraction
-    // of the local resolution width.  This ensures the resolution broadening
-    // integral has enough quadrature points even on coarse grids.
-    //
-    // Target: spacing ≤ W/4 (at least ~20 points per 5σ window).
-    //
-    // W/4 is sufficient: the PW-linear Gaussian integration is exact for
-    // linear cross-section segments, so the error depends on the cross-section
-    // curvature × h², not on quadrature point count.  Fine-structure points
-    // (Step 3) densify around narrow resonances where curvature is high.
-    //
-    // SAMMY analogue: dat/mdata.f90 Eqxtra (with nxtra=0 default, but
-    // SAMMY's fine-structure + Xcoef quadrature compensates).
+    // ── Step 2: Spacing ≤ W/4; PW-linear Gaussian integration is exact on linear
+    // segments, so the error scales as curvature × h², which Step 3 handles.
     if add_intermediate {
         let mut extra: Vec<f64> = Vec::new();
         for k in 0..grid.len() - 1 {
@@ -265,12 +250,8 @@ fn build_extended_grid_inner(
         }
     }
 
-    // ── Step 3: Resonance fine-structure (Fspken) ───────────────────────
-    // For each resonance within the grid range, check if the grid has at
-    // least MIN_POINTS_PER_WIDTH points across [E_res-Gd, E_res+Gd].
-    // If not, add uniformly-spaced points with spacing Eg = FRACTN * Gd,
-    // plus exponentially-graded tail/transition points.
-    // SAMMY Ref: dat/mdat4.f90 Fspken lines 243-284, Add_Pnts lines 333-532
+    // ── Step 3: Resonances with too few points across [E_res-Gd, E_res+Gd] get
+    // points at Eg = FRACTN * Gd plus exponentially graded transition points.
     if !resonances.is_empty() {
         let mut fine_pts: Vec<f64> = Vec::new();
         for &(eres, gd) in resonances {
@@ -345,11 +326,8 @@ fn fine_structure_points(grid: &[f64], eres: f64, gd: f64) -> Vec<f64> {
         }
     }
 
-    // Exponentially graded transition points beyond ±Gd.
-    // Bridge from fine-structure spacing to the surrounding grid spacing
-    // with doubling steps, preventing the abrupt spacing jumps that cause
-    // Xcoef quadrature weight instability.
-    // SAMMY Ref: Add_Pnts — DgradV/UgradV calls at lines 551-553, 659-661
+    // Beyond ±Gd, spacing doubles out to the surrounding grid; abrupt spacing
+    // jumps make the Xcoef quadrature weights unstable.
 
     // Down-side: bridge from xmin to the nearest grid point below.
     let idx_below = lo; // lo is the first grid index >= xmin
@@ -523,10 +501,6 @@ mod tests {
 
     #[test]
     fn test_fine_structure_adds_points() {
-        // Test fine-structure in isolation (no intermediate points) by calling
-        // build_extended_grid_inner directly.
-        // Sparse grid with a narrow resonance at 500 eV, Gd = 1 eV.
-        // Grid has ~5 eV spacing → only ~0-1 point in [499, 501].
         let data: Vec<f64> = (0..20).map(|i| 490.0 + i as f64 * 5.0).collect();
         let res = ResolutionParams::new(10.0, 0.01, 0.001, 0.0).unwrap();
         let resonances = vec![(500.0, 1.0)]; // E_res=500 eV, Gd=1 eV
@@ -616,9 +590,9 @@ mod tests {
         assert_eq!(ext_without.len(), ext_with.len());
     }
 
-    /// The grid ends exactly at the bounds it was asked to span and keeps
-    /// every data point, even when a bound lies within the merge tolerance of
-    /// a lattice point or of the data's own end.
+    /// The grid ends exactly at the bounds it is given and keeps every data
+    /// point, even when a bound lies within the merge tolerance of a lattice
+    /// point or of the data's own end.
     #[test]
     fn grid_ends_exactly_at_its_bounds_through_the_merge() {
         let data: Vec<f64> = (0..5).map(|i| 100.0 + f64::from(i)).collect();

@@ -9,12 +9,7 @@
 //! P_0(ρ)=ρ ∝ √E so the penetrability ratio P_0(E)/P_0(E_r) = √(E/E_r)
 //! already supplies the full √E low-energy velocity factor. Multiplying
 //! by a separate √(E/E_r) would yield Γ_n ∝ E (and σ_capture ≈ constant
-//! in the 1/v limit) instead of Γ_n ∝ √E (and σ_capture ∝ 1/v).
-//!
-//! Reference implementations:
-//! - NJOY/RECONR `src/reconr.f90` `csslbw`/`csmlbw`: `gne = gn*pe*rper`.
-//! - SAMMY `mlb/mmlb4.f90:88-100` `Abpart_Mlb` (via `γ_n² = GN/(2·P_l(E_r))`
-//!   from `new/mnew3.f90:307-339` `Betset`).
+//! in the 1/v limit), not Γ_n ∝ √E (and σ_capture ∝ 1/v).
 //!
 //! These tests pin the corrected formula and would have caught the
 //! double-counted velocity factor on day one of the SLBW evaluator's
@@ -36,19 +31,12 @@ use nereids_physics::slbw::slbw_cross_sections;
 fn slbw_capture_scales_as_one_over_v_below_resonance() {
     let data = u238_with_formalism_wide_range(ResonanceFormalism::SLBW);
 
-    // Use thermal-energy probes far below the 6.674 eV resonance, where
-    // the resonant denominator is dominated by (E-E_r)² ≈ E_r², so the
-    // capture cross-section is essentially Γ_n(E) · Γ_γ × (π/k²) / E_r².
-    // Both Γ_n ∝ √E and (π/k²) ∝ 1/E contribute to the 1/v low-E slope.
     let e_lo = 0.001_f64; // 1 meV
     let e_hi = 4.0 * e_lo; // 4 meV
 
     let xs_lo = slbw_cross_sections(&data, e_lo);
     let xs_hi = slbw_cross_sections(&data, e_hi);
 
-    // For Γ_n ∝ √E and π/k² ∝ 1/E:
-    //   σ_cap(E) ∝ Γ_n(E) / E ∝ √E / E = 1/√E (1/v)
-    // so σ_cap(E_lo) / σ_cap(E_hi) ≈ √(E_hi / E_lo) = √4 = 2.
     let ratio = xs_lo.capture / xs_hi.capture;
     assert!(
         (ratio - 2.0).abs() < 0.02,
@@ -60,19 +48,11 @@ fn slbw_capture_scales_as_one_over_v_below_resonance() {
 
 /// Γ_n(E) at E = E_r/4 must equal Γ_n(E_r)/2 for an s-wave resonance,
 /// not Γ_n(E_r)/4. The capture cross-section is proportional to Γ_n at
-/// fixed (π/k², g_J, denominator), so:
 ///
 ///   σ_cap(E_r/4) × (E_r/4) / [σ_cap(E_r) × E_r]  · ratio of denominators
 ///
 /// gives a direct probe of Γ_n's energy scaling.
 ///
-/// Here we compare the SLBW evaluator against Reich-Moore on the same
-/// isolated s-wave resonance. Both formalisms apply Γ_n(E) = GN·P_l(E)/P_l(E_r);
-/// the formula difference between them is only in the elastic
-/// channel (resonance-resonance interference, RM uses U-matrix), so for
-/// a SINGLE isolated resonance with capture-dominated kernel they must
-/// agree on σ_cap below resonance to within Reich-Moore's resonance-mixing
-/// terms (which vanish for one resonance).
 ///
 /// With the buggy double-counted velocity factor, SLBW capture was off
 /// by a factor of √(E/E_r) below the peak.

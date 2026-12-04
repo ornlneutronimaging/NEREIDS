@@ -44,7 +44,7 @@
 //! | 3-ch fission, Am-241, HEGA | tr005 | <1.9% | HEGA/FGM + wide range |
 //!
 //! ## Reference
-//! SAMMY source: `../SAMMY/SAMMY/sammy/samtry/`
+//! SAMMY `samtry` cases in `../SAMMY/SAMMY/sammy/samtry/`
 
 use nereids_core::constants::NEUTRON_MASS_AMU;
 use nereids_endf::parser::parse_endf_file2;
@@ -100,15 +100,8 @@ fn load_samtry_case(
     let par = parse_sammy_par(&par_content).unwrap();
     let mut plt = parse_sammy_plt(&plt_content).unwrap();
 
-    // Detect plt energy unit: compare plt values with inp energy range (eV).
-    // Two checks to handle partial-range plt files (e.g., tr009 plt covers
-    // 8-18 eV out of a 0-304 eV analysis window):
-    //
-    // 1. If plt_max * 1000 >> energy_max, interpreting as keV is impossible
-    //    (would place points far outside the analysis range) → must be eV.
-    // 2. If plt_max / energy_max ≈ 1.0, plt covers the full range in eV.
-    //
-    // Both conditions mean plt is in eV and needs conversion to keV.
+    // The plt is in eV (convert to keV) when plt_max·1000 ≫ energy_max or plt_max /
+    // energy_max ≈ 1; partial-range plts such as tr009 (8-18 of 0-304 eV) need the first.
     if !plt.is_empty() {
         let plt_max = plt
             .iter()
@@ -256,10 +249,7 @@ fn validate_broadened_cross_sections(
         inp.temperature_k
     };
 
-    // For transmission data with resolution broadening: use Beer-Lambert-aware
-    // pipeline (resolution-broaden T, not σ).  This matches SAMMY's pipeline
-    // where resolution broadening is applied after the exponential transmission
-    // conversion.  Only applies to Transmission observation type.
+    // Transmission with resolution: broaden T after the exponential, not σ.
     let nd = inp.thickness_atoms_barn;
     let use_transmission_path = instrument.is_some()
         && nd > 0.0
@@ -447,8 +437,8 @@ fn validate_transmission(
 
 /// tr007: Fe-56 transmission, 1.13-1.17 keV, 3 resonances, 2 spin groups.
 ///
-/// This is the simplest samtry test case. The .plt file contains broadened
-/// cross-section reference values (Th_initial).
+/// The simplest samtry case. The .plt file holds broadened cross-section
+/// reference values (Th_initial).
 #[test]
 fn test_tr007_fe56_parse() {
     let (inp, par, plt) = load_samtry_case(
@@ -512,11 +502,8 @@ fn test_tr007_fe56_broadened() {
         result.n_above_threshold,
         result.worst_energy_kev
     );
-    // tr007: Deltae=0.022, has exponential tail (Iesopr=3).
-    // FGM Doppler + Gaussian+exponential resolution broadening.
-    // Dense grid at low energy (1.13-1.17 keV) means quadrature error is
-    // negligible.  Remaining error is from FGM vs HEGA Doppler difference.
-    // Measured: 1.6% mean.
+    // tr007: Deltae=0.022, exponential tail (Iesopr=3); dense grid, so the residual
+    // is FGM vs HEGA Doppler. Measured: 1.6% mean.
     assert!(
         result.mean_rel_error < 0.02,
         "broadened mean error {:.4} > 2%",
@@ -558,9 +545,7 @@ fn test_tr008_ni58_broadened() {
         result.n_above_threshold,
         result.worst_energy_kev
     );
-    // tr008: SAMMY uses HEGA Doppler (multi-style doppler broadening keyword),
-    // NEREIDS uses exact FGM and Gaussian+exponential resolution (Deltae=0.004).
-    // Error sources: Doppler method mismatch (HEGA vs FGM).
+    // tr008: SAMMY uses HEGA Doppler, NEREIDS exact FGM; Deltae=0.004.
     // Measured: 1.7% mean.
     assert!(
         result.mean_rel_error < 0.03,
@@ -603,11 +588,7 @@ fn test_tr006_ni60_broadened() {
         result.n_above_threshold,
         result.worst_energy_kev
     );
-    // tr006: Deltae=0 (pure Gaussian resolution), but SAMMY uses HEGA Doppler
-    // (`use multi-style doppler broadening` keyword → Kkkdop=0) while NEREIDS
-    // uses exact FGM.  PW-linear Gaussian broadening + adaptive intermediate
-    // grid points reduced the error from 3.4% to 3.0%.  The residual is the
-    // HEGA-vs-FGM Doppler method difference.
+    // tr006: Deltae=0; SAMMY uses HEGA Doppler (Kkkdop=0), NEREIDS exact FGM.
     // Measured: 0.36% mean.
     assert!(
         result.mean_rel_error < 0.006,
@@ -650,12 +631,8 @@ fn test_tr004_ni60_broadened() {
         result.n_above_threshold,
         result.worst_energy_kev
     );
-    // tr004: Deltae=0 (pure Gaussian resolution), both SAMMY and NEREIDS use
-    // FGM Doppler.  PW-linear Gaussian broadening with adaptive intermediate
-    // grid points reduced the error from 4.7% to 3.4%.  At 500 keV the
-    // Gaussian width is ~772 eV; intermediate points bring spacing below W/4
-    // for adequate quadrature.
-    // Measured: 3.4% mean.
+    // tr004: Deltae=0, FGM in both; at 500 keV the Gaussian width is ~772 eV and
+    // intermediate points keep spacing below W/4. Measured: 3.4% mean.
     assert!(
         result.mean_rel_error < 0.04,
         "broadened mean error {:.4} > 4%",
@@ -779,9 +756,7 @@ fn test_tr016_ni58_broadened() {
         result.n_above_threshold,
         result.worst_energy_kev
     );
-    // tr016: Deltae=0, FGM Doppler + pure Gaussian resolution.  Wider range
-    // (180-183 keV) with ~56 points — same mechanism as tr015 but with more
-    // grid points, hence slightly lower error.
+    // tr016: Deltae=0, FGM + Gaussian, 180-183 keV with ~56 points.
     // Measured: 0.06% mean.
     assert!(
         result.mean_rel_error < 0.001,
@@ -824,11 +799,8 @@ fn test_tr029_ni58_broadened() {
         result.n_above_threshold,
         result.worst_energy_kev
     );
-    // tr029: Deltae=0.008, has exponential tail (Iesopr=3).
-    // Wide range (40-53k eV) with 1032 points — good grid density at lower
-    // energies where most resonances live.  Boundary extension improves
-    // edge effects.  Error from sparse grid at high energies + Doppler.
-    // Measured: 0.63% mean.
+    // tr029: Deltae=0.008, exponential tail; 40-53k eV with 1032 points, sparse at
+    // high energy. Measured: 0.63% mean.
     assert!(
         result.mean_rel_error < 0.01,
         "broadened mean error {:.4} > 1%",
@@ -870,12 +842,8 @@ fn test_tr030_ni58_broadened() {
         result.n_above_threshold,
         result.worst_energy_kev
     );
-    // tr030: Deltae=0.008, has exponential tail (Iesopr=3).
-    // Narrow range (13-15.5 keV) with only 5 active resonances (68 excluded
-    // via negative spin group).  The exponential tail's relative effect is
-    // amplified when few resonances contribute.  Boundary extension helps but
-    // exp tail quadrature on coarse grids remains a limitation.
-    // Measured: 2.5% mean.
+    // tr030: Deltae=0.008, exponential tail; only 5 active resonances (13-15.5 keV),
+    // so tail quadrature on the coarse grid dominates. Measured: 2.5% mean.
     assert!(
         result.mean_rel_error < 0.04,
         "broadened mean error {:.4} > 4%",
@@ -918,12 +886,8 @@ fn test_tr047_fe56_broadened() {
         result.n_above_threshold,
         result.worst_energy_kev
     );
-    // tr047: Deltae=0.022, has exponential tail (Iesopr=3).
-    // Similar to tr007 (same isotope/energy range) but cooled to 181K (reduced
-    // Doppler width).  Boundary extension improves edge effects.  The Fe-56
-    // resonance at 1151 eV dominates; its broadened shape is mainly
-    // Doppler+Gaussian.
-    // Measured: 2.3% mean.
+    // tr047: Deltae=0.022, exponential tail; tr007's isotope and range at 181 K,
+    // dominated by the 1151 eV resonance. Measured: 2.3% mean.
     assert!(
         result.mean_rel_error < 0.03,
         "broadened mean error {:.4} > 3%",
@@ -1020,18 +984,8 @@ fn validate_cross_sections_multi(
     let resonance_data_vec: Vec<_> = multi.iter().map(|(rd, _)| rd.clone()).collect();
     let abundances: Vec<f64> = multi.iter().map(|(_, ab)| *ab).collect();
 
-    // Compute broadened cross-sections per isotope.
-    //
-    // When the SAMMY inp says "broadening is not wanted", use T=0 to
-    // disable Doppler broadening (the parser defaults temperature_k=300
-    // when Card 5 is absent, which would incorrectly broaden).
-    //
-    // Note: Beer-Lambert resolution broadening is NOT used here because
-    // for multi-isotope cases, per-isotope Beer-Lambert is physically wrong.
-    // The correct approach (resolution-broaden total T) requires knowing
-    // the densities, which are not available at precomputation time.
-    // The R-external contribution (implemented in the R-matrix) handles
-    // the dominant error source for multi-isotope high-energy cases (tr040).
+    // Per-isotope cross-sections; T=0 when the inp disables broadening. No Beer-Lambert
+    // resolution: per-isotope is wrong, and the densities are not known here.
     let temperature = if inp.no_broadening {
         0.0
     } else {
@@ -1368,9 +1322,7 @@ fn test_tr024_natfe_broadened() {
         result.n_above_threshold,
         result.worst_energy_kev
     );
-    // tr024: Deltae=0 (pure Gaussian), Doppler at 300K, sparse grid (13 points
-    // at 20-21 keV).  Multi-isotope abundance-weighted sum.  PW-linear
-    // broadening + adaptive intermediates dramatically improved accuracy.
+    // tr024: Deltae=0, 300 K, 13 points at 20-21 keV, abundance-weighted sum.
     // Measured: 0.001% mean.
     assert!(
         result.mean_rel_error < 0.0001,
@@ -1380,12 +1332,7 @@ fn test_tr024_natfe_broadened() {
 }
 
 // ─── Batch C: Multi-channel fission ────────────────────────────
-//
-// tr019 (U-235) and tr028 (Pu-241) both have 3 channels per spin group:
-// neutron entrance + 2 fission exit channels.  The 3-channel Reich-Moore
-// path (`reich_moore_3ch_precomputed`) handles this correctly — Batch C
-// required only a test infrastructure fix (energy unit detection heuristic)
-// and a parser fix (abbreviated TRANS keyword).
+// tr019 (U-235), tr028 (Pu-241): neutron entrance + 2 fission exit channels.
 
 /// tr019: U-235 transmission, 300-338 eV, Doppler + exponential tail resolution.
 ///
@@ -1446,11 +1393,8 @@ fn test_tr019_u235_broadened() {
         result.n_above_threshold,
         result.worst_energy_kev
     );
-    // U-235 transmission: Doppler (97K) + exponential tail resolution.
-    // 607 reference points over 300-338 eV, dense grid.
-    // 3-channel Reich-Moore (fission).  Boundary extension improved edge
-    // accuracy.
-    // Measured: 1.7% mean.
+    // U-235: Doppler (97 K) + exponential tail, 607 points over 300-338 eV,
+    // 3-channel Reich-Moore. Measured: 1.7% mean.
     assert!(
         result.mean_rel_error < 0.02,
         "broadened mean error {:.4} >= 2%",
@@ -1691,11 +1635,8 @@ fn test_tr010_zr_broadened() {
         result.n_above_threshold,
         result.worst_energy_kev
     );
-    // Zr multi-isotope: 3 species (93Zr/91Zr/94Zr), HEGA broadened.
-    // Sentinel fix for zero-resonance spin groups restores potential scattering
-    // from 94Zr (SG13, "FAKES" — no resonances, L=0 potential scattering only).
-    // PW-linear + intermediates improved from 0.6% to 0.6% (already good).
-    // Measured: 0.62% mean.
+    // Zr: 93Zr/91Zr/94Zr, HEGA broadened; 94Zr SG13 has no resonances, so a sentinel
+    // carries its potential scattering. Measured: 0.62% mean.
     assert!(
         result.mean_rel_error < 0.008,
         "broadened multi mean error {:.4} >= 0.8%",
@@ -1727,9 +1668,8 @@ fn test_tr037_ni60_unbroadened() {
         "t006a.par",
         "r06.plt",
     );
-    // Reconstruct-mode .plt: total cross section is in the Data column
-    // (not Th_initial).  SAMMY "reconstruct cross sections" puts σ_total
-    // in col 2 (Data) and σ_elastic in col 3 (Uncertainty).
+    // Reconstruct-mode .plt: σ_total in col 2 (Data), σ_elastic in col 3
+    // (Uncertainty).
     let resonance_data = sammy_to_resonance_data(&inp, &par).unwrap();
 
     let mut max_rel_error = 0.0_f64;
@@ -1768,10 +1708,8 @@ fn test_tr037_ni60_unbroadened() {
         n_above,
         worst_energy_kev
     );
-    // Ni-60 unbroadened reconstruction: direct R-matrix evaluation.
-    // Sentinel zero-width resonances for empty spin groups (L=1,2) ensure
-    // potential scattering is computed even when no resonances exist.
-    // Measured: 0.026% mean.
+    // Ni-60 unbroadened: sentinel zero-width resonances give empty spin groups
+    // (L=1,2) their potential scattering. Measured: 0.026% mean.
     assert!(
         mean_rel_error < 0.0005,
         "unbroadened mean error {:.6} >= 0.05%",
@@ -1877,11 +1815,7 @@ fn test_tr041_ni58_broadened() {
 }
 
 // ─── Batch E: NEW SPIN GROUP FORMAT ─────────────────────────────
-//
-// These cases use the `USE NEW SPIN GROUP FORMAT` keyword in their .inp files.
-// The column layout is identical to the old format for the spin group header
-// and channel lines, so no parser changes are needed — the existing fixed-width
-// column extraction handles both formats.
+// Spin-group and channel lines keep the old format's fixed-width columns.
 
 // ─── tr055: NatFe multi-isotope total XS, no broadening ─────────────────────
 
@@ -2040,10 +1974,8 @@ fn test_tr055_natfe_unbroadened() {
         n_above,
         worst_energy_kev
     );
-    // tr055: NatFe total XS, reconstruction mode, 4 isotopes, no broadening.
-    // Unbroadened R-matrix calculation with ISOTOPIC MASSES for per-isotope
-    // AWR/abundance should closely match SAMMY's reconstruction output.
-    // Measured: 0.019% mean.
+    // tr055: NatFe total, reconstruction, 4 isotopes with isotopic masses, no
+    // broadening. Measured: 0.019% mean.
     assert!(
         mean_rel_error < 0.0004,
         "unbroadened multi mean error {:.6} > 0.04%",
@@ -2145,7 +2077,7 @@ fn test_tr122_fe56_parse() {
     assert_eq!(inp.isotope_symbol, "FE56");
     assert!((inp.awr * NEUTRON_MASS_AMU - 55.9).abs() < 0.1);
     assert!((inp.temperature_k - 181.0).abs() < 1.0);
-    // New spin group format: 2 spin groups with J=0.5 and J=-0.5.
+    // Two spin groups, J=0.5 and J=-0.5.
     assert_eq!(inp.spin_groups.len(), 2);
     assert!(
         (inp.spin_groups[0].j - 0.5).abs() < 1e-6,
@@ -2181,11 +2113,8 @@ fn test_tr122_fe56_broadened() {
         result.n_above_threshold,
         result.worst_energy_kev
     );
-    // tr122: Fe-56 transmission, Doppler(181K) + Gauss+Exp resolution.
-    // Same physics as tr007 (Fe-56, 3 resonances) but uses the new spin group
-    // format with explicit channel definitions.  Dense grid at 1.13-1.17 keV.
-    // FGM vs HEGA Doppler difference is the dominant error source.
-    // Measured: 1.8% mean.
+    // tr122: tr007's Fe-56 case at 181 K in the new spin-group format; FGM vs HEGA
+    // Doppler dominates. Measured: 1.8% mean.
     assert!(
         result.mean_rel_error < 0.02,
         "broadened mean error {:.4} > 2%",
@@ -2222,9 +2151,8 @@ fn validate_broadened_fission(
     // Build resolution parameters.
     let instrument = build_instrument_params(inp);
 
-    // Build extended grid with intermediate + fine-structure points.
-    // The data grid may be coarse at high energies; intermediate points
-    // ensure the resolution convolution has sufficient quadrature density.
+    // Extended grid with intermediate and fine-structure points, for resolution
+    // quadrature density where the data grid is coarse.
     let res_params = instrument.as_ref().and_then(|inst| {
         if let ResolutionFunction::Gaussian(ref p) = inst.resolution {
             Some(p)
@@ -2383,11 +2311,8 @@ fn test_tr009_pu239_fission_broadened() {
         result.n_above_threshold,
         result.worst_energy_kev
     );
-    // Pu-239 fission: Doppler(300K) + length-only resolution (Deltag=0.024).
-    // SAMMY uses HEGA Doppler, NEREIDS uses exact FGM.  Energy range 0-304 eV
-    // includes many resonances.  The HEGA-FGM difference at low energies can
-    // be significant for fission peaks.
-    // Measured: 0.17% mean.
+    // Pu-239 fission: 300 K + length-only resolution (Deltag=0.024), 0-304 eV;
+    // SAMMY uses HEGA Doppler, NEREIDS exact FGM. Measured: 0.17% mean.
     assert!(
         result.mean_rel_error < 0.003,
         "fission mean error {:.4} > 0.3%",
@@ -2460,11 +2385,8 @@ fn test_tr005_am241_fission_broadened() {
         result.n_above_threshold,
         result.worst_energy_kev
     );
-    // Am-241 fission: Doppler(300K) + Gaussian resolution (Deltal=0.04m,
-    // Deltag=0.025µs).  SAMMY uses HEGA Doppler, NEREIDS uses exact FGM.
-    // Wide energy range 0.018-100 eV with 864 points, 140 resonances (L=0).
-    // Scattering radius overridden from 0 → 9.036 fm.
-    // Measured: 1.8% mean, 20.9% max.
+    // Am-241 fission: 300 K + Gaussian resolution (Deltal=0.04 m, Deltag=0.025 µs),
+    // HEGA vs FGM, 0.018-100 eV, AP 9.036 fm. Measured: 1.8% mean, 20.9% max.
     assert!(
         result.mean_rel_error < 0.03,
         "fission mean error {:.4} > 3%",
@@ -2474,8 +2396,8 @@ fn test_tr005_am241_fission_broadened() {
 
 // ─── ENDF-direct validation helpers ────────────────────────────
 
-/// Load a samtry case that reads resonance data from an ENDF tape
-/// instead of a SAMMY .par file.
+/// Load a samtry case that reads resonance data from an ENDF tape, not a
+/// SAMMY .par file.
 fn load_samtry_endf_case(
     test_id: &str,
     inp_name: &str,
@@ -2632,12 +2554,8 @@ fn test_tr129a_pu242_endf_total_xs() {
         "t109_9446_2",
         "raa.plt",
     );
-    // Pu-242: SLBW (LRF=1), total cross-section, no broadening.
-    // ENDF has NER=2 (RRR+URR) but only RRR is used in this comparison.
-    // After removing the double-counted √(E/E_r) velocity factor from
-    // Γ_n(E) per ENDF-6 §D.1.1 eq D.7 (matches NJOY/RECONR + SAMMY),
-    // mean error dropped from ~0.13 to ~0.003 and max from ~0.96 to ~0.013.
-    // Threshold tightened ~50× to lock in the improvement.
+    // Pu-242: SLBW (LRF=1), total, no broadening; only the RRR of NER=2 is
+    // compared. Γ_n(E) per ENDF-6 §D.1.1 eq D.7.
     assert!(!rd.ranges.is_empty());
     let result = validate_unbroadened_with_resonance_data(&rd, &plt, 0.05);
     eprintln!(
@@ -2665,13 +2583,8 @@ fn test_tr129c_na23_endf_total_xs() {
         "t120_1125_2",
         "rcc.plt",
     );
-    // Na-23: MLBW (LRF=2), total cross-section.
-    // True MLBW (coherent U-matrix) implemented.  Only 3 reference points
-    // at coarse energies.  After removing the double-counted √(E/E_r)
-    // velocity factor from the MLBW Γ_n(E) formula (ENDF-6 §D.1.1 eq D.7,
-    // §D.1.2 says MLBW uses same conversion), mean error dropped from
-    // ~0.45 to ~0.002 and max from ~0.50 to ~0.004 — well within SAMMY's
-    // own ENDF reconstruction noise on this coarse 3-point grid.
+    // Na-23: MLBW (coherent U-matrix), total cross-section, 3 coarse reference points.
+    // Γ_n(E) per ENDF-6 §D.1.1 eq D.7; mean ~0.002, max ~0.004 (SAMMY reconstruction noise).
     assert!(!rd.ranges.is_empty());
     let result = validate_unbroadened_with_resonance_data(&rd, &plt, 0.05);
     eprintln!(
@@ -2693,20 +2606,8 @@ fn test_tr129c_na23_endf_total_xs() {
 
 #[test]
 fn test_tr129e_pu240_lfw1_lrf1_urr_skipped() {
-    // Pu-240 ENDF file (tape128_9440_2) is a real-world LFW=1/LRF=1
-    // (ENDF-6 §2.2.2.1 "Case B") URR tape: the isotope CONT carries LFW=1
-    // and NER=2 — range 1 is a resolved MLBW (LRU=1, LRF=2) region and
-    // range 2 is the unresolved (LRU=2, LRF=1) region with energy-dependent
-    // fission widths on a shared NE=14 energy grid.
-    //
-    // Each per-(L,J) record is a full LIST: a control line
-    // [0.0, 0.0, L, MUF, NE+6=20, 0] followed by [D, AJ, AMUN, GNO, GG, 0]
-    // and NE=14 fission widths.  Consuming the per-J control line is what
-    // mis-parsed and tripped the "multiple materials" guard.
-    //
-    // This is a gold-standard NON-circular regression fixture: the bytes
-    // come from a real evaluation, not from a hand-built snippet shaped to
-    // match the parser.
+    // Real Pu-240 tape, ENDF-6 §2.2.2.1 "Case B": NER=2, resolved MLBW plus URR (LRU=2, LRF=1)
+    // whose per-(L,J) LIST carries a control line [0, 0, L, MUF, NE+6, 0] before NE=14 widths.
     let dir = samtry_data_dir().join("tr129_multi_isotope_endf_total_xs");
     let endf_content = std::fs::read_to_string(dir.join("tape128_9440_2")).unwrap();
     let rd = parse_endf_file2(&endf_content)
@@ -2715,11 +2616,8 @@ fn test_tr129e_pu240_lfw1_lrf1_urr_skipped() {
     // NER=2: one resolved range + one URR range.
     assert_eq!(rd.ranges.len(), 2, "Pu-240 has NER=2 (resolved + URR)");
 
-    // The URR (LRU=2, LFW=1/LRF=1 Case B) range is parsed-and-skipped: it must
-    // appear as a non-resolved Unresolved range. That the whole tape parses
-    // end-to-end — rather than tripping the multiple-materials guard on stray,
-    // mis-consumed lines — is the regression guard for the Case-B skip's cursor
-    // mis-parsed, per the fixture note above).
+    // The Case-B URR range is skipped as Unresolved, and the whole tape parses
+    // without tripping the multiple-materials guard.
     let urr_range = rd
         .ranges
         .iter()
@@ -2741,14 +2639,8 @@ fn test_tr129g_am241_endf_total_xs() {
         "tape135_9543_2",
         "rgg.plt",
     );
-    // Am-241: MLBW (LRF=2), total cross-section, 6 reference points.
-    // After removing the double-counted √(E/E_r) velocity factor, mean
-    // error dropped from ~0.27 to ~0.19 and max from ~0.96 to ~0.76 —
-    // significant improvement but a residual MLBW/URR-coupling
-    // discrepancy remains (likely the URR contribution Am-241 has in
-    // NER=2 but this NEREIDS path does not yet include). Threshold
-    // tightened to 0.30 (mean) to lock in the velocity-factor portion
-    // of the improvement without blocking other work on the residual.
+    // Am-241: MLBW (LRF=2), total cross-section, 6 reference points; mean ~0.19, max ~0.76.
+    // The residual is likely the URR range (NER=2), which this path does not evaluate.
     assert!(!rd.ranges.is_empty());
     let result = validate_unbroadened_with_resonance_data(&rd, &plt, 0.05);
     eprintln!(
@@ -2787,9 +2679,8 @@ fn test_tr168a_fe56_unbroadened() {
         "t168a.par",
         "raa.plt",
     );
-    // Sub-case a: no broadening (CREATE PUP FILE is output-only).
-    // Known limitation: 9% mean error likely from potential scattering
-    // differences (Fe-56 with only 3 resonances, narrow energy range).
+    // Sub-case a: no broadening (CREATE PUP FILE is output-only). Mean error ~9 %,
+    // likely potential scattering (Fe-56, 3 resonances, narrow energy range).
     let result = validate_unbroadened_cross_sections(&inp, &par, &plt, 0.05);
     eprintln!(
         "tr168a: max_rel={:.6}, mean_rel={:.6}, n={}, worst@{:.4} keV",
@@ -3165,9 +3056,8 @@ fn test_tr162_rh103_broadened() {
         "t162a.par",
         "raa.plt",
     );
-    // Known limitation: Rh-103 dummy parameters, total XS with Doppler
-    // broadening over enormous range (0.01 meV to 10 MeV).
-    // ~49% mean error from potential scattering and multi-J-group effects.
+    // Rh-103 dummy parameters, Doppler-broadened total XS over 0.01 meV to 10 MeV;
+    // ~49 % mean error from potential scattering and multi-J-group effects.
     let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.10);
     eprintln!(
         "tr162: max_rel={:.6}, mean_rel={:.6}, n={}, worst@{:.4} keV",
@@ -3210,12 +3100,8 @@ fn test_tr165_pseudo_al_broadened() {
         "tr165: max_rel={:.6}, mean_rel={:.6}, n={}, worst@{:.4} keV",
         result.max_rel_error, result.mean_rel_error, result.n_points, result.worst_energy_kev
     );
-    // Light pseudo-Al target: u/v is large here, so this case is first-order
-    // sensitive to the FGM kernel's w² integrand weight.  With the exact
-    // kernel the agreement is mean 8.7e-4 / max 7.4e-3 (it was 7.7e-2 /
-    // 5.0e-1 under the legacy w¹ kernel).  Gate BOTH mean and max per the
-    // T-2 policy above — the mean alone has enough headroom to hide a
-    // localized flank regression.
+    // Light pseudo-Al target: large u/v makes this case first-order sensitive to the FGM
+    // w² integrand weight (mean 8.7e-4, max 7.4e-3); max is gated so a flank error shows.
     assert!(
         result.mean_rel_error < 0.002,
         "mean {:.4} > 0.2%",
