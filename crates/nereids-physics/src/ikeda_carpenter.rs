@@ -1694,7 +1694,7 @@ impl DetectorPulse {
 pub const NEGLIGIBLE_ARRIVAL_PROBABILITY: f64 = 1e-7;
 
 fn tail_delay(pulse: &Recorded) -> f64 {
-    let later = |tau: f64| 1.0 - pulse.cdf(tau);
+    let later = |tau: f64| pulse.survival(tau);
     let late = pulse.delayed().map_or(f64::INFINITY, |(_, rate)| rate);
     let mut high = 1.0 / pulse.alpha.min(pulse.beta).min(late).max(MIN_RATE);
     while later(high) > NEGLIGIBLE_ARRIVAL_PROBABILITY {
