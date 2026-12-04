@@ -111,10 +111,8 @@ jobs:
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Pin release-tag SHAs only (like security.yml), never taiki-e's
-      # per-tool tags (e.g. `cargo-llvm-cov`): those are orphan commits on
-      # no branch, and Dependabot's github_actions updater hard-errors on
-      # them ("no such commit"), killing the whole update run.
+      # Pin release-tag SHAs only: taiki-e's per-tool tags are orphan commits that make
+      # Dependabot's github_actions updater fail ("no such commit").
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-llvm-cov

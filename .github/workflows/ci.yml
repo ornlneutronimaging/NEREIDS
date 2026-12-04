@@ -32,14 +32,8 @@ jobs:
       # out of sync with the live crate APIs (see `crates/nereids-fitting/
       # examples/quickstart.rs`, mirrored into `docs/guide/src/quickstart-rust.md`).
       - run: cargo check --workspace --exclude nereids-python --examples
-      # Tripwire: the Linux GUI graph must stay GTK-free — a GTK link
-      # forces the PyPI wheel off manylinux_2_28 (ORNL RHEL 8 ceiling)
-      # and into vendoring an entire GTK stack (the 0.2.0/0.2.1
-      # regression). See scripts/check_wheel_policy.sh.
-      # Capture the graph first: the default shell has no pipefail, so
-      # a cargo tree failure inside a pipeline would read as "no GTK"
-      # and silently disarm the tripwire; a plain assignment under -e
-      # aborts the step instead.
+      # GTK in the Linux GUI graph forces the wheel off manylinux_2_28 (RHEL 8 ceiling).
+      # Assigned first: without pipefail, a failed cargo tree in a pipe would read as no GTK.
       - name: Assert no GTK in the Linux GUI dependency graph
         run: |
           graph=$(cargo tree -p nereids-gui --target x86_64-unknown-linux-gnu -e normal,build)
@@ -61,9 +55,7 @@ jobs:
       - run: cargo fmt --all -- --check
 
   # ── Clippy ─────────────────────────────────────────────────────────
-  # Two OSes because the GUI dialog stack is target-gated: ubuntu lints
-  # the Linux tiers (rfd portal + egui-file-dialog), macos lints the
-  # native-blocking arm.
+  # Dialog code is target-gated: ubuntu lints the Linux tiers, macos the blocking arm.
   clippy:
     name: Clippy (${{ matrix.os }})
     needs: check
@@ -138,9 +130,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
 
   # ── Docs drift gate (lightweight; runs in parallel with check) ─────
-  # Stdlib-only script, so it runs WITHOUT pixi/rust/maturin to fail
-  # fast when a PyO3 stub symbol is added without a corresponding
-  # update to docs/guide/src/python-api.md or the allowlist (#533).
+  # Stdlib only, so it fails fast when a PyO3 stub is missing from python-api.md and the allowlist.
   docs-drift:
     name: Docs drift gate
     runs-on: ubuntu-latest
@@ -170,12 +160,7 @@ jobs:
           run-install: true
       - name: Build and test Python bindings
         run: pixi run test-python
-      # MCP tests need fastmcp, which conflicts with conda's importlib-metadata
-      # in the default env, so they run in the isolated `mcp` environment.
-      # Without this, tests/test_mcp.py silently import-skips (fastmcp absent).
-      # Like the test-python step above, some MCP tests fetch live evaluations
-      # from the IAEA service on a cold cache (deliberate: they assert against
-      # real pinned-library tapes, e.g. W-182 rejection). A service outage
-      # surfaces as explicit skips (_load_endf_or_skip), not a gate failure.
+      # fastmcp conflicts with conda's importlib-metadata, so MCP tests run in the `mcp` env;
+      # an IAEA outage on a cold cache shows as explicit skips (_load_endf_or_skip), not failures.
       - name: Build and test MCP server (isolated fastmcp env)
         run: pixi run -e mcp test-mcp
