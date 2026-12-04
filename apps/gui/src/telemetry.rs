@@ -1,7 +1,6 @@
 //! Memory telemetry for process-level resource monitoring.
 //!
-//! Adapted from rustpix's `MemoryTelemetry` pattern.  Refreshes RSS
-//! at a fixed interval (750 ms) to avoid per-frame overhead.
+//! Refreshes RSS at a fixed 750 ms interval to avoid per-frame overhead.
 
 use crate::state::AppState;
 use sysinfo::{Pid, ProcessesToUpdate, System, get_current_pid};

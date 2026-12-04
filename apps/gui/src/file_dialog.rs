@@ -44,8 +44,8 @@ use nereids_endf::retrieval::EndfLibrary;
 /// seconds) later, and reading such state at resolution time would let
 /// mid-dialog edits retroactively change what the pick does. State the
 /// result is VALIDATED AGAINST (current selection, loaded sample) is
-/// deliberately read at dispatch: validation must reflect what is
-/// loaded when the pick lands.
+/// read at dispatch: validation must reflect what is loaded when the
+/// pick lands.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DialogIntent {
     /// Open a `.nrd.h5` project (toolbar, Ctrl/Cmd+O).
@@ -136,10 +136,9 @@ struct NativeRequest {
     opts: DialogOptions,
     rx: std::sync::mpsc::Receiver<Option<PathBuf>>,
     started: std::time::Instant,
-    /// Show the waiting overlay immediately instead of after the grace
-    /// period — set when a second request arrives while this one is
-    /// still on screen, so the refusal to open another dialog is
-    /// visible rather than silent.
+    /// Show the waiting overlay without the grace period; set when a
+    /// second request arrives while this one is still on screen, so the
+    /// refusal to open another dialog is visible.
     overlay_forced: bool,
 }
 
@@ -232,19 +231,8 @@ impl FileDialogs {
 
         #[cfg(target_os = "linux")]
         {
-            // One native dialog at a time — regardless of intent. rfd
-            // gives us no way to close an on-screen portal/zenity
-            // dialog programmatically, so superseding the in-flight
-            // request would orphan a live dialog whose eventual pick is
-            // silently discarded (its receiver is gone). Refuse the new
-            // request and make the refusal visible by forcing the
-            // waiting overlay. The in-app tier needs no such guard for
-            // pointer input — its dialog is modal (`as_modal(true)`) so
-            // clicks cannot reach picker buttons — and the only
-            // modality bypass, `ctx.input()`-based keyboard shortcuts,
-            // is gated in app.rs via `dialog_in_flight()`. Superseding
-            // an in-app dialog is safe regardless (it is fully owned;
-            // no orphaned window, no lost pick).
+            // rfd cannot close an on-screen native dialog, and superseding it would
+            // lose its pick: refuse and force the overlay. In-app dialogs are modal.
             if let Some(req) = self.linux.active_native.as_mut() {
                 req.overlay_forced = true;
                 return;
@@ -259,7 +247,7 @@ impl FileDialogs {
         }
     }
 
-    /// Per-frame driver, called once from `NereidsApp::update`: decides
+    /// Per-frame driver, run by `NereidsApp::update`: decides
     /// the Linux tier on first run, polls the canary and any in-flight
     /// native request, drives the retained in-app dialog, and renders
     /// the escape-hatch overlay. On macOS/Windows (dialogs resolve
@@ -269,9 +257,8 @@ impl FileDialogs {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = ctx;
-            // Dialogs resolve synchronously inside `open()`, so any
-            // latched rfd error is already final here. There is no
-            // fallback tier off-Linux — the warning must not claim one.
+            // Dialogs resolve inside `open()`, so a latched rfd error is final; there
+            // is no fallback tier off Linux, and the warning must not claim one.
             if let Some(msg) = crate::logging::take_dialog_backend_failure() {
                 self.warning = Some(format!("Native file dialog failed: {msg}"));
             }
@@ -394,8 +381,8 @@ impl FileDialogs {
     /// - A latch or escape-hatch downgrade (`canary_may_upgrade`
     ///   cleared) is never overturned.
     ///
-    /// `has_zenity` is passed in (rather than read from `$PATH` here)
-    /// so both `Broken` arms are deterministically testable.
+    /// `has_zenity` is a parameter, not looked up in `$PATH`, so both
+    /// `Broken` arms are deterministically testable.
     fn apply_canary_verdict(&mut self, verdict: CanaryVerdict, has_zenity: bool) {
         match self.linux.tier {
             Some(LinuxTier::Native) => {
@@ -478,11 +465,8 @@ impl FileDialogs {
             // against the latch exactly like a returned `None`.
             Err(TryRecvError::Disconnected) => None,
             Err(TryRecvError::Empty) => {
-                // Still open. After a short grace period (or right away
-                // when a refused second request forced it), offer the
-                // in-app fallback without killing the native dialog
-                // (we cannot tell "hung portal" from "user is
-                // browsing a big directory").
+                // Still open: after the grace period (or at once if forced) offer the in-app
+                // fallback, keeping the native dialog; a hung portal looks like slow browsing.
                 let mut escape = false;
                 let elapsed = req.started.elapsed();
                 if req.overlay_forced || elapsed >= std::time::Duration::from_secs(1) {
@@ -548,8 +532,7 @@ impl FileDialogs {
         }
         match latched {
             Some(msg) if msg.contains("zenity") => {
-                // The final leg failed: no dialog ever served the user.
-                // Downgrade for good and reopen the same request in the
+                // The final leg failed: downgrade for good and reopen the request in the
                 // built-in browser so the click still lands somewhere.
                 self.linux.tier = Some(LinuxTier::InApp);
                 self.linux.canary_may_upgrade = false;
@@ -559,11 +542,8 @@ impl FileDialogs {
                 self.open_in_app(req.mode, req.intent, req.opts);
             }
             Some(msg) => {
-                // Portal leg failed but the zenity leg then ran and the
-                // user cancelled: the chain works, keep the native tier
-                // (mirror of `apply_canary_verdict`'s zenity-keeps-
-                // native rule). Record the portal trouble for
-                // diagnosis.
+                // Portal leg failed but zenity ran and the user cancelled: the chain works,
+                // so keep the native tier and record the portal trouble.
                 tracing::info!(
                     error = %msg,
                     "portal dialog leg failed; zenity fallback served the request"
@@ -585,16 +565,8 @@ impl FileDialogs {
         }
         match mode {
             Mode::SaveFile => {
-                // Save dialogs use an extension dropdown instead of
-                // filters — but only when no name was pre-filled:
-                // egui-file-dialog 0.12.0 applies the default save
-                // extension to the pre-filled name via
-                // `PathBuf::set_extension`, which replaces only the
-                // final dot-component ("x.nrd" + "nrd.h5" ->
-                // "x.nrd.nrd.h5"). A supplied default name already
-                // carries its extension; for typed-in names,
-                // `ensure_extension` at dispatch remains the safety
-                // net.
+                // Extension dropdown only without a pre-filled name: egui-file-dialog 0.12
+                // appends it ("x.nrd" -> "x.nrd.nrd.h5"); `ensure_extension` covers typed names.
                 if opts.file_name.is_none() {
                     for (name, exts) in &opts.filters {
                         if let Some(ext) = exts.first() {
@@ -723,7 +695,7 @@ fn which_on_path(bin: &str) -> bool {
 /// hatch, not by this canary. `--timeout` bounds the D-Bus call; the
 /// subprocess isolates us from any hang. After sending the verdict the
 /// worker requests a repaint (like `open_native_worker`'s), so
-/// `poll_canary` runs promptly instead of waiting for the next
+/// `poll_canary` runs without waiting for the next
 /// user-driven frame.
 #[cfg(target_os = "linux")]
 fn spawn_portal_canary(ctx: Option<egui::Context>) -> std::sync::mpsc::Receiver<CanaryVerdict> {
@@ -859,9 +831,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn broken_canary_with_zenity_keeps_native_tier() {
-        // Portal backend missing but zenity present: rfd's fallback
-        // still serves native dialogs — no downgrade, no warning, and
-        // any in-flight request keeps waiting on its worker.
+        // Portal missing but zenity present: rfd's fallback still serves native dialogs,
+        // so no downgrade, no warning, and the in-flight request keeps waiting.
         let mut dialogs = FileDialogs::default();
         dialogs.linux.tier = Some(LinuxTier::Native);
         dialogs.linux.active_native = Some(native_request(DialogIntent::OpenProject));
@@ -875,9 +846,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn broken_canary_without_zenity_downgrades_and_reopens_in_app() {
-        // Portal backend missing and no zenity: the native chain is
-        // dead — downgrade, warn, and reopen the in-flight request in
-        // the built-in browser so the user's click still lands.
+        // Portal missing and no zenity: downgrade, warn, and reopen the in-flight
+        // request in the built-in browser.
         let mut dialogs = FileDialogs::default();
         dialogs.linux.tier = Some(LinuxTier::Native);
         dialogs.linux.active_native = Some(native_request(DialogIntent::OpenProject));
@@ -955,9 +925,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn zenity_leg_failure_downgrades_and_reopens_in_app() {
-        // No pick and the latch names zenity: the whole chain failed.
-        // Downgrade, warn with the switch notice, and reopen the same
-        // request in the built-in browser.
+        // No pick and the latch names zenity: downgrade, warn with the switch notice,
+        // and reopen the same request in the built-in browser.
         let mut dialogs = FileDialogs::default();
         dialogs.linux.tier = Some(LinuxTier::Native);
         dialogs.linux.canary_may_upgrade = true;
@@ -987,10 +956,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn portal_only_latch_on_cancel_keeps_native_tier() {
-        // No pick but the latch is portal-leg-only: zenity ran and the
-        // user cancelled — a working chain. Keep the native tier
-        // (parity with apply_canary_verdict's zenity-keeps-native
-        // rule), no warning, nothing reopened.
+        // No pick, portal-only latch: zenity ran and the user cancelled, so the native
+        // tier stays, with no warning and nothing reopened.
         let mut dialogs = FileDialogs::default();
         dialogs.linux.tier = Some(LinuxTier::Native);
         dialogs.apply_native_outcome(
@@ -1007,10 +974,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn second_request_while_native_pending_does_not_supersede() {
-        // A second click while a native dialog is on screen must not
-        // drop the in-flight request (its dialog would be orphaned);
-        // it forces the waiting overlay instead, and an unconsumed
-        // earlier result survives the refused request.
+        // A second click while a native dialog is on screen forces the overlay and
+        // keeps the in-flight request; an unconsumed earlier result survives.
         let mut dialogs = FileDialogs::default();
         dialogs.linux.tier = Some(LinuxTier::Native);
         dialogs.linux.active_native = Some(native_request(DialogIntent::OpenProject));

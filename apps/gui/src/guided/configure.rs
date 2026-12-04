@@ -264,10 +264,8 @@ fn isotope_chips_flow(ui: &mut egui::Ui, state: &mut AppState) -> bool {
     let mut changed = false;
     let locked = state.is_fetching_endf;
 
-    // Render chips in a dynamic grid that adapts to the available width.
-    // egui's horizontal_wrapped doesn't wrap Frame-based widgets, so we
-    // compute the number of columns from available width and chip size,
-    // then use egui::Grid for a clean multi-row layout.
+    // egui's horizontal_wrapped does not wrap Frame-based widgets, so chips go in
+    // an egui::Grid with columns computed from the available width.
     let avail_w = ui.available_width();
     let chip_width = 170.0; // approximate width per chip including spacing
     let n_cols = ((avail_w / chip_width).floor() as usize).max(1);
@@ -346,9 +344,6 @@ fn isotope_chips_flow(ui: &mut egui::Ui, state: &mut AppState) -> bool {
         changed = true;
     }
 
-    // Click density in a chip to open the editor
-    // (Handled via right-click or double-click on the chip in the future;
-    //  for now, provide a simple "Edit densities" button if entries exist.)
     if (total > 0) && !locked && ui.small_button("Edit densities...").clicked() {
         state.editing_isotope_density = Some(0);
     }
