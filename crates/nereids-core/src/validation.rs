@@ -1,11 +1,7 @@
 //! Small numeric-invariant helpers shared across NEREIDS crates.
 //!
-//! These live in `nereids-core` (the dependency-free foundation crate) so that
-//! the same invariant is enforced identically everywhere instead of being
-//! re-implemented per crate.  Each helper returns the *first* offending
-//! `(index, value)` rather than a formatted error, so the calling crate can
-//! map the failure onto its own error type / message wording without
-//! `nereids-core` having to know about `IoError`, `FittingError`, etc.
+//! Each helper returns the *first* offending `(index, value)`, not a
+//! formatted error; the calling crate maps it onto its own error type.
 
 /// Locate the first element that is not finite-and-non-negative.
 ///
@@ -55,9 +51,6 @@ mod tests {
 
     #[test]
     fn rejects_nan_negative_does_not_bypass() {
-        // `NaN < 0.0` is `false`; the `is_finite()` half of the guard is what
-        // catches it.  Reported value compares unequal to itself, so match on
-        // index + NaN-ness rather than `assert_eq!` on the tuple.
         let err = first_non_finite_or_negative([1.0, f64::NAN, 3.0]).unwrap_err();
         assert_eq!(err.0, 1);
         assert!(err.1.is_nan());

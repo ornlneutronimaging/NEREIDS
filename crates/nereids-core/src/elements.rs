@@ -85,8 +85,7 @@ pub fn za_from_isotope(isotope: &Isotope) -> u32 {
 /// # Errors
 /// Returns `NereidsError::InvalidParameter` when the ZA value produces
 /// an invalid isotope (Z > A, or A == 0 — e.g. ZA = 26000 for natural
-/// iron).  Callers should propagate or handle this gracefully instead of
-/// panicking, since real ENDF files may contain such entries.
+/// iron), which real ENDF files may contain.
 pub fn isotope_from_za(za: u32) -> Result<Isotope, NereidsError> {
     Isotope::new(endf_mat::z_from_za(za), endf_mat::a_from_za(za))
 }
@@ -135,14 +134,6 @@ mod tests {
 
     #[test]
     fn prop_za_roundtrip_over_accepted_domain() {
-        // Property: for every isotope `Isotope::new` accepts, the ZA
-        // encode→decode round-trip is lossless:
-        //     isotope_from_za(za_from_isotope(iso)) == iso
-        //
-        // This holds precisely because `Isotope::new` now rejects A >= 1000
-        // (which would carry into the Z field of `Z×1000 + A`). Exhaustively
-        // sweep the accepted domain (Z in 0..=118, A in 1..=999, Z <= A) so a
-        // future relaxation of the A bound breaks this test immediately.
         for z in 0u32..=118 {
             for a in 1u32..=999 {
                 let Ok(iso) = Isotope::new(z, a) else {

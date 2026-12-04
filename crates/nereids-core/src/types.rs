@@ -114,9 +114,6 @@ mod tests {
 
     #[test]
     fn test_isotope_rejects_mass_number_too_large() {
-        // A >= 1000 breaks the ENDF ZA round-trip (Z×1000 + A overflows
-        // into the Z field). Z=92, A=1000 would encode to 93000 → decode
-        // to (Z=93, A=0).
         let err = Isotope::new(92, 1000).unwrap_err();
         assert!(
             err.to_string().contains("ENDF-ZA-encodable"),
@@ -378,7 +375,7 @@ mod tests {
     }
 }
 
-/// Errors from `SampleComponent` and `SampleLayer` construction.
+/// Errors raised by `SampleComponent` and `SampleLayer` construction.
 #[derive(Debug, PartialEq)]
 pub enum SampleError {
     /// Areal density must be non-negative and finite.
@@ -575,11 +572,8 @@ impl IsotopeGroup {
                 "mass_numbers must not be empty".into(),
             ));
         }
-        // Reject duplicate mass numbers. A repeated A would otherwise be
-        // selected twice and its natural abundance double-counted in the
-        // re-normalisation below, silently inflating that isotope's weight
-        // (e.g. `subset(63, &[151, 151])` would yield Eu-151 at ratio 1.0
-        // with Eu-153 absent — not what the caller asked for).
+        // A repeated A would double-count its natural abundance in the
+        // re-normalisation below (`subset(63, &[151, 151])` gives Eu-151 at 1.0).
         for (i, &a) in mass_numbers.iter().enumerate() {
             if mass_numbers[..i].contains(&a) {
                 return Err(NereidsError::InvalidParameter(format!(

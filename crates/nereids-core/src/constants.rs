@@ -17,9 +17,8 @@ pub const BOLTZMANN_EV_PER_K: f64 = 8.617_333_262e-5;
 
 /// Planck constant (reduced, ħ) in eV·s.
 ///
-/// Derived from h = 6.626_070_15e-34 J·s (exact, 2019 SI) and
-/// e = 1.602_176_634e-19 C (exact): ħ = h / (2π·e).
-/// Rounded to 10 significant figures.
+/// ħ = h / (2π·e) with h = 6.626_070_15e-34 J·s and e = 1.602_176_634e-19 C
+/// (both exact, 2019 SI), rounded to 10 significant figures.
 pub const HBAR_EV_S: f64 = 6.582_119_569e-16;
 
 /// Speed of light in m/s.
@@ -47,8 +46,8 @@ pub fn energy_to_wavelength_angstrom(energy_ev: f64) -> f64 {
 /// E = ½·m_n·(L/t)²
 ///
 /// # Domain contract
-/// Returns [`f64::NAN`] for out-of-domain input rather than a misleading
-/// value. Both arguments must be finite and strictly positive:
+/// Returns [`f64::NAN`] for out-of-domain input, not a misleading value.
+/// Both arguments must be finite and strictly positive:
 /// * a non-positive `tof_us` is unphysical — the unguarded formula squares
 ///   the velocity, so a *negative* TOF would return a *positive* energy, and
 ///   `tof_us == 0` would return `+∞`;
@@ -83,9 +82,7 @@ pub fn tof_to_energy(tof_us: f64, flight_path_m: f64) -> f64 {
 /// unguarded formula takes `√energy`, so a negative energy would yield a `NaN`
 /// velocity and `energy_ev == 0` would yield `+∞`), and a non-positive or
 /// non-finite `flight_path_m` (which would yield a zero or *negative* TOF — a
-/// physically impossible time), are all rejected. This keeps the two
-/// directions consistent — both refuse out-of-domain input instead of
-/// returning a plausible-looking number.
+/// physically impossible time), are all rejected, as in [`tof_to_energy`].
 pub fn energy_to_tof(energy_ev: f64, flight_path_m: f64) -> f64 {
     if !energy_ev.is_finite()
         || energy_ev <= 0.0
@@ -122,8 +119,8 @@ pub const NEAR_ZERO_FLOOR: f64 = 1e-60;
 pub const PIVOT_FLOOR: f64 = 1e-30;
 
 /// Floor for Levenberg-Marquardt diagonal elements to ensure damping stability.
-/// Intentionally much larger than PIVOT_FLOOR — LM requires a meaningful
-/// minimum curvature for numerical stability of the trust-region step.
+/// Much larger than PIVOT_FLOOR: LM needs a meaningful minimum curvature
+/// for a stable trust-region step.
 pub const LM_DIAGONAL_FLOOR: f64 = 1e-10;
 
 /// Floor for avoiding log(0) or division by zero in general computations.
