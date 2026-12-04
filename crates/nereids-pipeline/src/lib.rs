@@ -21,3 +21,5 @@ pub mod pulse_calibration;
 /// Expected detector counts from the counts measurement equation, for tests.
 #[cfg(feature = "test-support")]
 pub mod reference;
+#[cfg(test)]
+mod region_terms_check;

@@ -35,6 +35,10 @@ pub struct FitsRun {
     pub edges_us: Vec<f64>,
     /// The run's shutters in time order.
     pub shutters: Vec<Shutter>,
+    /// The chunk the counts were read from.
+    pub chunk: String,
+    /// The folder's other chunks whose frames and sidecars equal that chunk's byte for byte.
+    pub duplicate_chunks: Vec<String>,
 }
 
 impl FitsRun {
@@ -262,7 +266,7 @@ fn rows(path: &Path, columns: usize) -> Result<Vec<Vec<f64>>, IoError> {
         .collect()
 }
 
-/// Shutters from `_ShutterTimes.txt` and `_ShutterCount.txt`.
+/// The shutters the `_ShutterTimes.txt` and `_ShutterCount.txt` sidecars describe.
 ///
 /// Rows are indexed 0 to n − 1; rows with no triggers and no length are
 /// unused shutters. Shutter `i`
@@ -316,6 +320,88 @@ fn read_shutters(times: &Path, count: &Path) -> Result<Vec<Shutter>, IoError> {
     Ok(shutters)
 }
 
+type Frame = (String, String, usize, PathBuf);
+
+fn frames_in(dir: &Path) -> Result<Vec<Frame>, IoError> {
+    let unread = |e| IoError::FileNotFound(dir.to_string_lossy().into_owned(), e);
+    let mut frames = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(unread)? {
+        let path = entry.map_err(unread)?.path();
+        if let Some((prefix, chunk, frame)) = name_parts(&path) {
+            frames.push((prefix, chunk, frame, path));
+        }
+    }
+    Ok(frames)
+}
+
+fn chunks_of(frames: &[Frame]) -> Vec<&str> {
+    let mut chunks: Vec<&str> = frames.iter().map(|(_, c, _, _)| c.as_str()).collect();
+    chunks.sort_unstable();
+    chunks.dedup();
+    chunks
+}
+
+/// The chunks of a raw frame-mode run folder, sorted as text.
+///
+/// # Errors
+/// [`IoError::FileNotFound`] if the folder cannot be read.
+pub fn fits_run_chunks(dir: &Path) -> Result<Vec<String>, IoError> {
+    let frames = frames_in(dir)?;
+    Ok(chunks_of(&frames).into_iter().map(String::from).collect())
+}
+
+/// The sidecars [`load_fits_run`] reads for each chunk.
+const SIDECARS: [&str; 3] = ["Spectra.txt", "ShutterTimes.txt", "ShutterCount.txt"];
+
+/// Whether chunk `other` holds the frames and sidecars of `chunk`, byte for byte.
+///
+/// Frames pair by number and each chunk's files are found under its own
+/// prefix; a chunk whose frames have two prefixes equals none.
+fn same_files(dir: &Path, frames: &[Frame], chunk: &str, other: &str) -> Result<bool, IoError> {
+    let of = |c: &str| {
+        let mut own: Vec<(usize, &str, &Path)> = frames
+            .iter()
+            .filter(|(_, chunk, _, _)| chunk == c)
+            .map(|(prefix, _, frame, path)| (*frame, prefix.as_str(), path.as_path()))
+            .collect();
+        own.sort_unstable();
+        own
+    };
+    let read = |path: &Path| {
+        std::fs::read(path)
+            .map_err(|e| IoError::FileNotFound(path.to_string_lossy().into_owned(), e))
+    };
+    let (a, b) = (of(chunk), of(other));
+    let (Some(first), Some(second)) = (a.first(), b.first()) else {
+        return Ok(false);
+    };
+    let (prefix, other_prefix) = (first.1, second.1);
+    if a.len() != b.len()
+        || a.iter().any(|f| f.1 != prefix)
+        || b.iter().any(|f| f.1 != other_prefix)
+    {
+        return Ok(false);
+    }
+    for (x, y) in a.iter().zip(&b) {
+        if x.0 != y.0 || read(x.2)? != read(y.2)? {
+            return Ok(false);
+        }
+    }
+    for suffix in SIDECARS {
+        let own = dir.join(format!("{prefix}_{chunk}_{suffix}"));
+        let theirs = dir.join(format!("{other_prefix}_{other}_{suffix}"));
+        let same = match (own.is_file(), theirs.is_file()) {
+            (true, true) => read(&own)? == read(&theirs)?,
+            (false, false) => true,
+            _ => false,
+        };
+        if !same {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Load one chunk of a single-shutter raw frame-mode run folder.
 ///
 /// A last frame whose bin ends at the shutter's close is left out: in the
@@ -323,25 +409,25 @@ fn read_shutters(times: &Path, count: &Path) -> Result<Vec<Shutter>, IoError> {
 ///
 /// # Arguments
 /// * `dir` — The run folder.
-/// * `chunk` — The chunk to load; `None` when the folder holds one chunk.
+/// * `chunk` — The chunk to load. `None` loads the folder's one chunk, or the
+///   first of several, sorted as text, when all hold the same frames and
+///   sidecars byte for byte.
 ///
 /// # Errors
+/// [`IoError::FileNotFound`] if the folder cannot be read;
 /// [`IoError::NoMatchingFiles`] if no frames are found;
-/// [`IoError::InvalidParameter`] if `chunk` is `None` and the folder holds
-/// several chunks, the run has more than one shutter, the chunk's frames
-/// have two prefixes or are not numbered
-/// 0 to n − 1, a sidecar is missing or disagrees with the frames, or a frame
-/// is unreadable;
 /// [`IoError::DimensionMismatch`] if frame sizes differ.
+///
+/// [`IoError::InvalidParameter`] if `chunk` is `None` and the folder holds
+/// chunks that differ, or the run has more than one shutter.
+///
+/// [`IoError::InvalidParameter`] if the chunk's frames have two prefixes or
+/// are not numbered 0 to n − 1, a sidecar is missing or disagrees with the
+/// frames, or a frame is unreadable.
 pub fn load_fits_run(dir: &Path, chunk: Option<&str>) -> Result<FitsRun, IoError> {
-    let mut frames: Vec<(String, String, usize, PathBuf)> = std::fs::read_dir(dir)
-        .map_err(|e| IoError::FileNotFound(dir.to_string_lossy().into_owned(), e))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter_map(|p| name_parts(&p).map(|(prefix, c, f)| (prefix, c, f, p)))
-        .collect();
-    let mut chunks: Vec<&str> = frames.iter().map(|(_, c, _, _)| c.as_str()).collect();
-    chunks.sort_unstable();
-    chunks.dedup();
+    let mut frames = frames_in(dir)?;
+    let chunks = chunks_of(&frames);
+    let mut duplicate_chunks = Vec::new();
     let chunk = match (chunk, chunks.as_slice()) {
         (Some(c), _) => c.to_string(),
         (None, [one]) => one.to_string(),
@@ -352,10 +438,18 @@ pub fn load_fits_run(dir: &Path, chunk: Option<&str>) -> Result<FitsRun, IoError
             });
         }
         (None, many) => {
-            return Err(IoError::InvalidParameter(format!(
-                "{} holds chunks {many:?}; name the one to load",
-                dir.display()
-            )));
+            for other in &many[1..] {
+                if !same_files(dir, &frames, many[0], other)? {
+                    return Err(IoError::InvalidParameter(format!(
+                        "{} holds chunks {many:?}, and {other} differs from {}; name the one \
+                         to load",
+                        dir.display(),
+                        many[0]
+                    )));
+                }
+            }
+            duplicate_chunks = many[1..].iter().map(|c| c.to_string()).collect();
+            many[0].to_string()
         }
     };
     frames.retain(|(_, c, _, _)| *c == chunk);
@@ -423,6 +517,8 @@ pub fn load_fits_run(dir: &Path, chunk: Option<&str>) -> Result<FitsRun, IoError
         counts,
         edges_us,
         shutters,
+        chunk,
+        duplicate_chunks,
     })
 }
 
@@ -595,18 +691,98 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_of_two_chunks_needs_the_chunk_named() {
+    fn a_folder_of_chunks_with_the_same_files_loads_the_first() {
         let dir = tempfile::tempdir().unwrap();
-        write_run(dir.path(), "118", &[[1, 2], [3, 4], [5, 6], [7, 8]]);
-        write_run(dir.path(), "119", &[[1, 2], [3, 4], [5, 6], [7, 8]]);
-        assert!(load_fits_run(dir.path(), None).is_err());
-        assert_eq!(
-            load_fits_run(dir.path(), Some("119"))
-                .unwrap()
-                .counts
-                .shape()[0],
-            4
-        );
+        let frames = [[1, 2], [3, 4], [5, 6], [7, 8]];
+        write_run(dir.path(), "119", &frames);
+        write_run(dir.path(), "118", &frames);
+        assert_eq!(fits_run_chunks(dir.path()).unwrap(), ["118", "119"]);
+        let run = load_fits_run(dir.path(), None).unwrap();
+        assert_eq!(run.chunk, "118");
+        assert_eq!(run.duplicate_chunks, ["119"]);
+        assert_eq!(run.counts[[3, 0, 1]], 8.0);
+        let named = load_fits_run(dir.path(), Some("119")).unwrap();
+        assert_eq!(named.chunk, "119");
+        assert!(named.duplicate_chunks.is_empty());
+
+        let rename = |from: &str, to: &str| {
+            for entry in std::fs::read_dir(dir.path()).unwrap() {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                if let Some(rest) = name.strip_prefix(from) {
+                    let renamed = dir.path().join(format!("{to}{rest}"));
+                    std::fs::rename(dir.path().join(&name), renamed).unwrap();
+                }
+            }
+        };
+        rename("run_0_119_", "other_119_");
+        let run = load_fits_run(dir.path(), None).unwrap();
+        assert_eq!(run.chunk, "118");
+        assert_eq!(run.duplicate_chunks, ["119"]);
+        rename("other_119_00002", "run_0_119_00002");
+        let refusal = load_fits_run(dir.path(), None).unwrap_err().to_string();
+        assert!(refusal.contains("119 differs from 118"), "{refusal}");
+
+        let one = tempfile::tempdir().unwrap();
+        write_run(one.path(), "114", &frames);
+        let run = load_fits_run(one.path(), None).unwrap();
+        assert_eq!(run.chunk, "114");
+        assert!(run.duplicate_chunks.is_empty());
+        assert!(fits_run_chunks(&one.path().join("absent")).is_err());
+    }
+
+    #[test]
+    fn a_folder_of_chunks_that_differ_needs_the_chunk_named() {
+        let frames = [[1, 2], [3, 4], [5, 6], [7, 8]];
+        type Change = fn(&Path);
+        let differing: [(&str, Change); 5] = [
+            ("a count", |dir| {
+                std::fs::write(dir.join("run_0_119_00002.fits"), fits(2, &[5, 7], 0.0)).unwrap()
+            }),
+            ("a frame missing", |dir| {
+                std::fs::remove_file(dir.join("run_0_119_00003.fits")).unwrap()
+            }),
+            ("a bin edge", |dir| {
+                let spectra = "1e-06\t5\r\n2e-06\t6\r\n3e-06\t7\r\n4.6e-06\t1\r\n";
+                std::fs::write(dir.join("run_0_119_Spectra.txt"), spectra).unwrap()
+            }),
+            ("a trigger count", |dir| {
+                std::fs::write(dir.join("run_0_119_ShutterCount.txt"), "0\t99\r\n1\t0\r\n").unwrap()
+            }),
+            ("a sidecar missing", |dir| {
+                std::fs::remove_file(dir.join("run_0_119_ShutterTimes.txt")).unwrap()
+            }),
+        ];
+        for (what, change) in differing {
+            let dir = tempfile::tempdir().unwrap();
+            write_run(dir.path(), "118", &frames);
+            write_run(dir.path(), "119", &frames);
+            change(dir.path());
+            let refusal = load_fits_run(dir.path(), None).unwrap_err().to_string();
+            assert!(
+                refusal.contains("119 differs from 118"),
+                "{what}: {refusal}"
+            );
+            assert_eq!(
+                load_fits_run(dir.path(), Some("118"))
+                    .unwrap()
+                    .counts
+                    .shape()[0],
+                4,
+                "{what}"
+            );
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        write_run(dir.path(), "118", &frames);
+        write_run(dir.path(), "119", &frames);
+        write_run(dir.path(), "120", &frames);
+        std::fs::write(
+            dir.path().join("run_0_120_00000.fits"),
+            fits(2, &[2, 2], 0.0),
+        )
+        .unwrap();
+        let refusal = load_fits_run(dir.path(), None).unwrap_err().to_string();
+        assert!(refusal.contains("120 differs from 118"), "{refusal}");
 
         std::fs::remove_file(dir.path().join("run_0_118_00002.fits")).unwrap();
         assert!(load_fits_run(dir.path(), Some("118")).is_err());

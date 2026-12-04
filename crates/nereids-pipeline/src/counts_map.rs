@@ -1,7 +1,9 @@
 //! Maps of a material's areal densities and temperature over the detector,
 //! fitted as one counts fit whose regions are patches of pixels.
 
-use std::sync::RwLock;
+use std::fmt;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 
 use faer::linalg::solvers::DenseSolveCore;
 use faer::{Mat, Side};
@@ -12,19 +14,21 @@ use nereids_fitting::poisson::{
     InformationInverse, NEWTON_DECREMENT_TOL, Prior, information_inverse,
 };
 use nereids_fitting::statistics::{Consistency, consistency};
+use nereids_physics::flight_time_grid::FlightTimeGrid;
 use rayon::prelude::*;
 
+use crate::beam::BEAM_ORIGIN_US;
 use crate::counts_fit::TEMPERATURE_BOUNDS_K;
 use crate::counts_fit::{
-    BACKGROUND_TERMS, BeamStart, BeamStarts, Bypass, MOST_PASSES, Material, Measurement, Region,
-    RegionFit, RegionTerms, Role, RoomBackground, SHARED, Starts, Value, checked, excluded_bins,
-    fit_counts_answer, labelled, open_frames, shared_parameters, starting_bypass,
+    BACKGROUND_TERMS, BeamStart, BeamStarts, Bypass, Held, MOST_PASSES, Material, Measurement,
+    Region, RegionFit, RegionTerms, Role, RoomBackground, SHARED, Starts, Value, checked,
+    excluded_bins, fit_counts_answer, labelled, open_frames, shared_parameters, starting_bypass,
     starts_and_widths_us,
 };
 use crate::error::PipelineError;
 use crate::first_hit::{FirstHit, Shutter};
 use crate::open_beam::{
-    Acquisition, BOUND, Calibration, PULSE_NUMBERS, Pulse, open_beam_with_intervals, whole,
+    Acquisition, AtCap, BOUND, Calibration, PULSE_NUMBERS, Pulse, open_beam_with_intervals, whole,
 };
 
 const MOST_STEPS: usize = 20;
@@ -132,7 +136,7 @@ impl MapMeasurement<'_> {
     }
 
     /// Each patch's kind, in (patch row, patch column); patch `(i, j)` holds
-    /// the pixels from `(i·binning, j·binning)` up to the next patch or the
+    /// the pixels starting at `(i·binning, j·binning)` up to the next patch or the
     /// image's edge.
     ///
     /// # Errors
@@ -437,16 +441,16 @@ pub struct CountsMap<'a> {
     /// likelihood weights, summed over the patches with a fit and the empty pixels,
     /// outside the sample runs' [`RegionFit::excluded_bins`].
     pub deviance: f64,
-    /// Whether the Newton decrement of the shared quantities fell below
-    /// [`NEWTON_DECREMENT_TOL`] at an answer whose window bins are those the
-    /// patches left out.
+    /// Whether the shared Newton decrement, window bins and summed grid spread all settled.
     pub converged: bool,
-    /// Why the map did not converge: the empty pixels' failure, the step
-    /// limit, or a step none of whose halvings lowered the objective.  `None`
-    /// when it converged.
+    /// Why the map did not converge, among them a summed grid spread above [`BOUND`].
     pub unconverged: Option<String>,
-    /// Newton steps tried on the shared quantities, those not taken included.
+    /// Newton steps tried on the shared quantities, taken or not, and refits for new window bins.
     pub steps: usize,
+    /// The fitted patches' summed grid-change spread at their last fits; 0 with none fitted.
+    pub grid_spread: f64,
+    /// The summed spread a converged map holds [`Self::grid_spread`] within: [`BOUND`].
+    pub grid_bound: f64,
 }
 
 impl CountsMap<'_> {
@@ -560,6 +564,98 @@ impl PatchCovariances {
     }
 }
 
+/// Why a map fit fits its regions again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sweep {
+    /// Each region's first fit, after its open-beam fit.
+    Start,
+    /// A trial step of the shared quantities.
+    Trial,
+    /// A fit that measures each sample run's overdispersion again; first-hit runs keep unit weight.
+    Weights,
+    /// A fit of the patches left out of the shared quantities.
+    Failed,
+}
+
+/// What a map fit has just done.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MapProgress {
+    /// The fit of the fitted patches' summed pixels, tried as the shared quantities' start.
+    Summed {
+        /// `None` as it begins; then whether it converged and the map starts at its values.
+        used: Option<bool>,
+    },
+    /// A fit of the whole map begins.
+    Pass {
+        /// Its number, from 1, among the fits [`fit_map`] makes of the map.
+        pass: usize,
+    },
+    /// One more region's fit of a sweep has ended, in a fit or a failure.
+    Region {
+        /// Why the regions are fitted.
+        sweep: Sweep,
+        /// Fits of this sweep ended so far; events can arrive out of this order.
+        done: usize,
+        /// Regions this sweep fits.
+        of: usize,
+    },
+    /// The shared quantities' Newton decrement at the regions' last fits.
+    Decrement {
+        /// Newton steps and refits for new window bins so far in this pass, as [`CountsMap::steps`].
+        steps: usize,
+        /// `½ gᵀF⁺g` of the shared quantities.
+        decrement: f64,
+    },
+    /// A trial step of the shared quantities is fitted.
+    Trial {
+        /// The step's number in this pass, counted as [`CountsMap::steps`].
+        steps: usize,
+        /// Times the step was halved.
+        halving: usize,
+        /// Change of the objective by the quadratic model `gᵀδ + ½ δᵀFδ`.
+        predicted: f64,
+        /// Change of the objective at the trial's fits; NaN when one failed.
+        change: f64,
+    },
+}
+
+impl fmt::Display for MapProgress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Summed { used: None } => write!(f, "fit of the summed area begins"),
+            Self::Summed { used: Some(true) } => {
+                write!(f, "the map starts at the summed area's fit")
+            }
+            Self::Summed { used: Some(false) } => {
+                write!(f, "the summed area's fit gave no start")
+            }
+            Self::Pass { pass } => write!(f, "fit {pass} of the map"),
+            Self::Region { sweep, done, of } => {
+                let why = match sweep {
+                    Sweep::Start => "first fits",
+                    Sweep::Trial => "trial step",
+                    Sweep::Weights => "overdispersion fits",
+                    Sweep::Failed => "fits of patches left out",
+                };
+                write!(f, "{why}: region {done} of {of}")
+            }
+            Self::Decrement { steps, decrement } => {
+                write!(f, "Newton decrement {decrement:.3e} after {steps} steps")
+            }
+            Self::Trial {
+                steps,
+                halving,
+                predicted,
+                change,
+            } => write!(
+                f,
+                "step {steps} halved {halving} times: objective change {change:.3e}, \
+                 {predicted:.3e} predicted"
+            ),
+        }
+    }
+}
+
 /// Fit `map.material` in each patch of `binning`×`binning` pixels whose
 /// pixels not excluded all lie behind the sample, and the empty pixels not
 /// excluded as one region with no material, as one counts fit whose regions
@@ -580,6 +676,11 @@ impl PatchCovariances {
 /// third time on each region keeps the beam intervals its second open-beam
 /// fit chose.  A map that has not settled after twenty is unconverged.
 ///
+/// Unless a run is counted by the first-hit law, fewer than two patches are
+/// fitted or no shared quantity is, the shared quantities start at their
+/// values in a fit of the fitted patches' pixels as one patch, where that fit
+/// converges; this moves where the steps start, not the fit.
+///
 /// The fit is the joint one of [`fit_counts`](crate::counts_fit::fit_counts),
 /// found region by region.  With the shared quantities held, each region is
 /// fitted alone, in parallel, leaving out the bins of its material's windows
@@ -589,17 +690,24 @@ impl PatchCovariances {
 /// calibration's prior and each measured shared quantity's, sets a Newton
 /// step on the shared quantities, clamped
 /// to their bounds, with one on a bound its slope pushes out of held there.
-/// From its second fit on, a region keeps the beam intervals of its first,
-/// starts from its last answer, and counts in its sample run's
-/// overdispersion the leverage the shared quantities have on its bins, as
-/// the joint fit does.  The steps stop when their Newton decrement falls
-/// below [`NEWTON_DECREMENT_TOL`] at fits that counted that leverage and left
-/// out the window bins of the values they stop at; refitting the regions
-/// with new window bins counts as a step.  A
-/// step that raises the regions' summed deviance plus those priors'
-/// penalty, each run weighted with the overdispersion of the step
-/// before, or at which a fitted patch fails, is halved, up to ten times;
-/// twenty steps, a step that cannot fall, or a failure of the empty pixels at
+/// From its second fit on, a region keeps the beam intervals of its first
+/// and starts from its last answer.
+/// A trial step fits each region once, on the flight-time grid of its last
+/// fit and with each run at the overdispersion that fit weighted it with, so
+/// the trial minimises the objective the step was computed for; the grid is kept
+/// at any trial's values, and neutrons from flight times outside it are not
+/// counted.  A step that raises the regions'
+/// summed deviance plus those priors' penalty, or at which a fitted patch
+/// fails, is halved, up to ten times.  When the steps' Newton decrement
+/// falls below [`NEWTON_DECREMENT_TOL`], every region not left out is fitted
+/// again at the values reached: it measures its sample run's overdispersion
+/// again, a first-hit run keeping unit weight,
+/// counting in it the leverage the shared quantities have on its bins, as
+/// the joint fit does, and builds and halves its grid at those values by the
+/// joint fit's rules.  The steps stop when the decrement is below that tolerance at such
+/// fits, with the window bins of the values they stop at left out; refitting
+/// the regions with new window bins counts as a step.  Twenty
+/// steps, a step that cannot fall, or a failure of the empty pixels at
 /// the smallest halving of a step or at their refit at the current values end
 /// the map unconverged.  The shared information and each region's
 /// information on its own quantities are inverted as [`information_inverse`]
@@ -607,9 +715,10 @@ impl PatchCovariances {
 /// own quantities are profiled out, with the rounding of one region's bins:
 /// the steps take every direction the information spans, and a quantity
 /// along a direction it does not determine, or moving along one through the
-/// shared quantities, has a NaN covariance.  Each of the map's regions holds
-/// its grid's spread to its share of the map's counts times [`BOUND`], so
-/// their summed spread is within the `BOUND` the joint fit holds it to.
+/// shared quantities, has a NaN covariance.  Each region halves its grid toward
+/// its share of the map's counts times [`BOUND`]; one that reaches the point cap
+/// first keeps its last grid.  A converged map's summed spread is within the
+/// `BOUND` the joint fit holds it to.
 ///
 /// A patch whose fit fails, does not converge, or ends at a fitted
 /// temperature of 1 K or 5000 K, at the starting shared values, at the
@@ -624,8 +733,9 @@ impl PatchCovariances {
 ///
 /// The map holds, for each patch, its summed counts and its fits at the
 /// current and the trial shared values, so its memory is up to several
-/// times that of the counts it is given; each region's grid gets finer as
-/// the number of regions grows.
+/// times that of the counts it is given, and one flight-time grid, with its
+/// arrival probabilities, for each grid its regions differ in; each
+/// region's grid gets finer as the number of regions grows.
 ///
 /// # Errors
 /// Everything [`MapMeasurement::patches`] refuses;
@@ -652,8 +762,92 @@ pub fn fit_map<'a>(
     map: &MapMeasurement<'a>,
     calibration: &Calibration,
 ) -> Result<CountsMap<'a>, PipelineError> {
+    fit_map_reporting(map, calibration, &|_| {})
+}
+
+/// [`fit_map`], calling `progress` with each [`MapProgress`] as it happens.
+///
+/// `progress` is called from the threads that fit the regions.
+///
+/// # Errors
+/// As [`fit_map`].
+pub fn fit_map_reporting<'a>(
+    map: &MapMeasurement<'a>,
+    calibration: &Calibration,
+    progress: &(dyn Fn(MapProgress) + Sync),
+) -> Result<CountsMap<'a>, PipelineError> {
+    fit_map_started(map, calibration, true, progress)
+}
+
+/// [`fit_map_reporting`] from the map's own starting values, without the fit
+/// of the summed area.
+///
+/// # Errors
+/// As [`fit_map`].
+pub fn fit_map_as_started<'a>(
+    map: &MapMeasurement<'a>,
+    calibration: &Calibration,
+    progress: &(dyn Fn(MapProgress) + Sync),
+) -> Result<CountsMap<'a>, PipelineError> {
+    fit_map_started(map, calibration, false, progress)
+}
+
+/// The shared quantities, in [`SHARED`]'s order, after a fit of the pixels of
+/// every patch behind the sample as one patch.
+///
+/// `None` where a run is counted by the first-hit law, which forbids summing
+/// pixels, fewer than two patches or no quantity of `shared` are fitted, or
+/// that fit fails or does not converge.
+fn summed_start(
+    map: &MapMeasurement<'_>,
+    calibration: &Calibration,
+    shared: &Measurement,
+    open: Bypass,
+    progress: &(dyn Fn(MapProgress) + Sync),
+) -> Option<Vec<f64>> {
+    if map.first_hit.iter().any(Option::is_some) {
+        return None;
+    }
+    let quantities = shared_parameters(shared, calibration).ok()?;
+    if quantities.iter().all(|(_, parameter)| parameter.fixed) {
+        return None;
+    }
+    let patches = map.patches().ok()?;
+    let fitted = patches.iter().filter(|&&kind| kind == Patch::Sample);
+    if fitted.count() < 2 {
+        return None;
+    }
+    let (height, width) = map.excluded.dim();
+    let b = map.binning;
+    let outside = Array2::from_shape_fn((height, width), |(y, x)| {
+        map.excluded[(y, x)] || patches[(y / b, x / b)] != Patch::Sample
+    });
+    let nowhere = Array2::from_elem((height, width), false);
+    let whole = MapMeasurement {
+        binning: height.max(width),
+        excluded: outside.view(),
+        empty: nowhere.view(),
+        ..map.clone()
+    };
+    progress(MapProgress::Summed { used: None });
+    let start = fit_map_from(&whole, calibration, open, None, None, &|_| {})
+        .ok()
+        .filter(|(fit, _)| fit.converged)
+        .map(|(_, values)| values);
+    progress(MapProgress::Summed {
+        used: Some(start.is_some()),
+    });
+    start
+}
+
+fn fit_map_started<'a>(
+    map: &MapMeasurement<'a>,
+    calibration: &Calibration,
+    summed: bool,
+    progress: &(dyn Fn(MapProgress) + Sync),
+) -> Result<CountsMap<'a>, PipelineError> {
     map.patches()?;
-    let mut open = starting_bypass(&Measurement {
+    let shared = Measurement {
         time_edges_us: Vec::new(),
         charge_ratio: map.charge_ratio,
         normalization: map.normalization,
@@ -663,7 +857,8 @@ pub fn fit_map<'a>(
         environment_scatter: None,
         filter: None,
         regions: Vec::new(),
-    })?;
+    };
+    let mut open = starting_bypass(&shared)?;
     let bins = starts_and_widths_us(&map.time_edges_us);
     let frames = open_frames(map.room_background.as_ref());
     let empty_pixels: Vec<(usize, usize)> = map
@@ -672,9 +867,20 @@ pub fn fit_map<'a>(
         .filter(|&(pixel, &e)| e && !map.excluded[pixel])
         .map(|(pixel, _)| pixel)
         .collect();
+    let start = summed
+        .then(|| summed_start(map, calibration, &shared, open, progress))
+        .flatten();
     let mut intervals: Option<Vec<Option<usize>>> = None;
     for passes in 1..=MOST_PASSES {
-        let result = fit_map_from(map, calibration, open, intervals.as_deref())?;
+        progress(MapProgress::Pass { pass: passes });
+        let (result, _) = fit_map_from(
+            map,
+            calibration,
+            open,
+            intervals.as_deref(),
+            start.as_deref(),
+            progress,
+        )?;
         let fitted = Bypass {
             time: result.time_background,
             room: result.room_background,
@@ -733,7 +939,9 @@ fn fit_map_from<'a>(
     calibration: &Calibration,
     open: Bypass,
     intervals: Option<&[Option<usize>]>,
-) -> Result<CountsMap<'a>, PipelineError> {
+    start: Option<&[f64]>,
+    progress: &(dyn Fn(MapProgress) + Sync),
+) -> Result<(CountsMap<'a>, Vec<f64>), PipelineError> {
     let invalid = |message: String| Err(PipelineError::InvalidParameter(message));
     let patches = map.patches()?;
     if map.sample.iter().zip(&map.empty).any(|(&s, &e)| s && e) {
@@ -955,8 +1163,17 @@ fn fit_map_from<'a>(
         )
     };
 
-    let mut values: Vec<f64> = parameters.iter().map(|(_, p)| p.value).collect();
-    let origin_us = values[t0];
+    // The open-beam fits keep the map's own starting values, whatever start is
+    // given, so the start leaves the objective as it is.
+    let own: Vec<f64> = parameters.iter().map(|(_, p)| p.value).collect();
+    let origin_us = BEAM_ORIGIN_US;
+    let mut values = own.clone();
+    if let Some(start) = start {
+        for &i in &fitted {
+            let parameter = &parameters[i].1;
+            values[i] = start[i].clamp(parameter.lower, parameter.upper);
+        }
+    }
     let open_per_pixel = open.open_counts_per_pixel(
         &starts_and_widths_us(&map.time_edges_us),
         0.0,
@@ -992,7 +1209,7 @@ fn fit_map_from<'a>(
             },
         }
     };
-    let starting = held_at(&values);
+    let starting = held_at(&own);
     let excluded_at = |values: &[f64]| -> Vec<Vec<usize>> {
         regions
             .iter()
@@ -1014,10 +1231,24 @@ fn fit_map_from<'a>(
         .iter()
         .map(|region| BOUND * counted_in(region) / all_counts)
         .collect();
+    // Regions whose fits end on equal grids share one copy.
+    let grids: Mutex<Vec<Arc<FlightTimeGrid>>> = Mutex::new(Vec::new());
+    let shared_grid = |grid: Arc<FlightTimeGrid>| -> Arc<FlightTimeGrid> {
+        let mut grids = grids.lock().expect("the grids");
+        grids.retain(|one| Arc::strong_count(one) > 1);
+        match grids.iter().find(|one| same_grid(one, &grid)) {
+            Some(one) => Arc::clone(one),
+            None => {
+                grids.push(Arc::clone(&grid));
+                grid
+            }
+        }
+    };
     let fit_region = |r: usize,
                       values: &[f64],
-                      previous: Option<&Restart>,
-                      shared_leverage: Option<f64>|
+                      previous: Option<&Kept>,
+                      shared_leverage: Option<f64>,
+                      hold: bool|
      -> Swept {
         let held = held_at(values);
         let label = &labels[r];
@@ -1028,14 +1259,15 @@ fn fit_map_from<'a>(
                 rate: Value::Known(values[room]),
                 ..room_background
             }),
-            vec![restarted(&regions[r], previous.map(|p| &p.fit))],
+            vec![restarted(&regions[r], previous.map(|kept| &kept.fit))],
         );
         let beam = match previous {
-            Some(previous) => BeamStart {
-                beam: previous.fit.beam.clone(),
-                log_level: previous.log_level,
-                overdispersion: previous.fit.overdispersion[0],
-                at_limit: previous.fit.beam_at_limit,
+            Some(kept) => BeamStart {
+                beam: kept.fit.beam.clone(),
+                log_level: kept.log_level,
+                overdispersion: kept.fit.overdispersion[0],
+                at_limit: kept.fit.beam_at_limit,
+                ladder_end: kept.fit.beam_ladder_end.clone(),
             },
             None => {
                 let known: Vec<f64> = open_per_pixel
@@ -1064,7 +1296,12 @@ fn fit_map_from<'a>(
             origin_us,
             shared_leverage: shared_leverage.map(|extra| vec![extra]),
             bound: budgets[r],
+            at_cap: AtCap::Kept,
             excluded: vec![excluded.read().expect("the bin lists")[r].clone()],
+            held: previous.filter(|_| hold).map(|kept| Held {
+                overdispersions: vec![kept.fit.overdispersion],
+                grid: kept.grid.clone(),
+            }),
         };
         let (fit, answer) = fit_counts_answer(&one, &held, BeamStarts::Given(&starts), None)
             .map_err(|e| named(label, e))?;
@@ -1073,15 +1310,12 @@ fn fit_map_from<'a>(
             && region_fit
                 .temperature_k
                 .is_some_and(|t| t == t_low || t == t_high);
-        if edge {
-            return Err(PipelineError::InvalidParameter(format!(
-                "{label}: its temperature ended at {t_low} K or {t_high} K"
-            )));
-        }
-        if !fit.converged {
-            return Err(PipelineError::InvalidParameter(format!(
-                "{label}: its fit did not converge"
-            )));
+        if let Some(why) = refused(
+            label,
+            edge.then_some((t_low, t_high)),
+            (!fit.converged).then(|| fit.unconverged.as_deref().unwrap_or("no reason given")),
+        ) {
+            return Err(PipelineError::InvalidParameter(why));
         }
         let mut terms = answer
             .region_terms(0, &roles)
@@ -1089,24 +1323,35 @@ fn fit_map_from<'a>(
         if fit.unbounded.is_none() {
             terms.unbounded = None;
         }
+        let (grid, halvings) = answer.halved();
         Ok(Inner {
             log_level,
             fit: region_fit,
             deviance: fit.deviance,
             terms,
+            grid: (shared_grid(grid), halvings),
+            spread: answer.spread(),
         })
     };
     let sweep = |values: &[f64],
-                 previous: &[Option<Restart>],
+                 previous: &[Option<Kept>],
                  leverage: &[Option<f64>],
                  failures: &[Option<String>],
-                 failed: bool|
+                 failed: bool,
+                 sweep: Sweep|
      -> Vec<Option<Swept>> {
+        let of = failures.iter().filter(|f| f.is_some() == failed).count();
+        let done = AtomicUsize::new(0);
         (0..regions.len())
             .into_par_iter()
             .map(|r| {
-                (failures[r].is_some() == failed)
-                    .then(|| fit_region(r, values, previous[r].as_ref(), leverage[r]))
+                (failures[r].is_some() == failed).then(|| {
+                    let hold = sweep == Sweep::Trial;
+                    let one = fit_region(r, values, previous[r].as_ref(), leverage[r], hold);
+                    let done = done.fetch_add(1, Ordering::Relaxed) + 1;
+                    progress(MapProgress::Region { sweep, done, of });
+                    one
+                })
             })
             .collect()
     };
@@ -1140,12 +1385,19 @@ fn fit_map_from<'a>(
 
     let mut failures: Vec<Option<String>> = vec![None; regions.len()];
     let mut leverage: Vec<Option<f64>> = vec![None; regions.len()];
-    let mut previous: Vec<Option<Restart>> = vec![None; regions.len()];
+    let mut previous: Vec<Option<Kept>> = regions.iter().map(|_| None).collect();
     let mut inner: Vec<Option<Inner>> = Vec::with_capacity(regions.len());
     let mut first_failure = None;
-    for (r, swept) in sweep(&values, &previous, &leverage, &failures, false)
-        .into_iter()
-        .enumerate()
+    for (r, swept) in sweep(
+        &values,
+        &previous,
+        &leverage,
+        &failures,
+        false,
+        Sweep::Start,
+    )
+    .into_iter()
+    .enumerate()
     {
         match swept.expect("every region is fitted at the start") {
             Ok(one) => inner.push(Some(one)),
@@ -1163,11 +1415,9 @@ fn fit_map_from<'a>(
     let absorb = |swept: Vec<Option<Swept>>,
                   inner: &mut [Option<Inner>],
                   failures: &mut [Option<String>]| {
-        let mut joined = false;
         for (r, one) in swept.into_iter().enumerate() {
             match one {
                 Some(Ok(one)) => {
-                    joined |= failures[r].is_some();
                     failures[r] = None;
                     inner[r] = Some(one);
                 }
@@ -1178,7 +1428,6 @@ fn fit_map_from<'a>(
                 None => {}
             }
         }
-        joined
     };
     let none_left = |failures: &[Option<String>]| {
         let reason = failures[..patch_count].iter().flatten().last();
@@ -1201,16 +1450,9 @@ fn fit_map_from<'a>(
     let mut steps = 0;
     let mut converged = false;
     let mut unconverged = None;
-    let mut weighted = false;
+    let mut settled = false;
     let information = loop {
-        for (kept, inner) in previous.iter_mut().zip(&inner) {
-            if let Some(inner) = inner {
-                *kept = Some(Restart {
-                    fit: inner.fit.clone(),
-                    log_level: inner.log_level,
-                });
-            }
-        }
+        keep(&mut previous, &inner);
         let (_, prior_slope) = penalty(&values);
         let mut gradient = prior_slope;
         let mut total = prior.clone();
@@ -1263,21 +1505,16 @@ fn fit_map_from<'a>(
             * (0..free.len())
                 .map(|a| gradient[free[a]] * step[a])
                 .sum::<f64>();
+        progress(MapProgress::Decrement { steps, decrement });
         if decrement < NEWTON_DECREMENT_TOL {
             let at_answer = excluded_at(&values);
-            if weighted && at_answer != *excluded.read().expect("the bin lists") {
-                if steps == MOST_STEPS {
-                    unconverged = Some(format!("{MOST_STEPS} Newton steps did not converge"));
+            let moved = settled && at_answer != *excluded.read().expect("the bin lists");
+            if settled && !moved {
+                if let Some(why) = summed_unsettled(inner.iter().flatten().map(|i| i.spread), BOUND)
+                {
+                    unconverged = Some(why);
                     break None;
                 }
-                steps += 1;
-                *excluded.write().expect("the bin lists") = at_answer;
-                let retried = sweep(&values, &previous, &leverage, &failures, true);
-                if absorb(retried, &mut inner, &mut failures) {
-                    weighted = false;
-                    continue;
-                }
-            } else if weighted {
                 converged = true;
                 let mut unbounded = Some((prior.clone(), penalty(&values).1));
                 for terms in inner.iter().flatten().map(|inner| &inner.terms) {
@@ -1295,8 +1532,33 @@ fn fit_map_from<'a>(
                 }
                 break Some((total, diagonal, unbounded));
             }
-            weighted = true;
-            let swept = sweep(&values, &previous, &leverage, &failures, false);
+            if moved {
+                if steps == MOST_STEPS {
+                    unconverged = Some(format!("{MOST_STEPS} Newton steps did not converge"));
+                    break None;
+                }
+                steps += 1;
+                *excluded.write().expect("the bin lists") = at_answer;
+                let retried = sweep(
+                    &values,
+                    &previous,
+                    &leverage,
+                    &failures,
+                    true,
+                    Sweep::Failed,
+                );
+                absorb(retried, &mut inner, &mut failures);
+                keep(&mut previous, &inner);
+            }
+            let fitted = inner.iter().flatten().count();
+            let swept = sweep(
+                &values,
+                &previous,
+                &leverage,
+                &failures,
+                false,
+                Sweep::Weights,
+            );
             absorb(swept, &mut inner, &mut failures);
             if let Some(reason) = failures[patch_count..].iter().flatten().next() {
                 unconverged = Some(reason.clone());
@@ -1305,6 +1567,8 @@ fn fit_map_from<'a>(
             if inner[..patch_count].iter().all(Option::is_none) {
                 return none_left(&failures);
             }
+            // Unsettled if these fits counted leverage of other window bins or a lost region.
+            settled = !moved && inner.iter().flatten().count() == fitted;
             continue;
         }
         if steps == MOST_STEPS {
@@ -1321,7 +1585,26 @@ fn fit_map_from<'a>(
                 trial[fitted[f]] = (values[fitted[f]] + step[a] / f64::powi(2.0, halving))
                     .clamp(parameter.lower, parameter.upper);
             }
-            let swept = sweep(&trial, &previous, &leverage, &failures, false);
+            let swept = sweep(&trial, &previous, &leverage, &failures, false, Sweep::Trial);
+            let moved: Vec<f64> = (0..free.len())
+                .map(|a| trial[fitted[free[a]]] - values[fitted[free[a]]])
+                .collect();
+            let predicted: f64 = (0..free.len())
+                .map(|a| {
+                    let curved: f64 = (0..free.len())
+                        .map(|b| total[(free[a], free[b])] * moved[b])
+                        .sum();
+                    moved[a] * (gradient[free[a]] + 0.5 * curved)
+                })
+                .sum();
+            let report = |change: f64| {
+                progress(MapProgress::Trial {
+                    steps,
+                    halving: halving as usize,
+                    predicted,
+                    change,
+                });
+            };
             lost = swept
                 .iter()
                 .enumerate()
@@ -1331,28 +1614,38 @@ fn fit_map_from<'a>(
                 })
                 .collect();
             if !lost.is_empty() {
+                report(f64::NAN);
                 return None;
             }
             let candidate: Vec<Option<Inner>> = swept
                 .into_iter()
                 .map(|one| one.and_then(Result::ok))
                 .collect();
-            (objective(&candidate, &inner) + penalty(&trial).0 <= before)
-                .then_some((trial, candidate))
+            let change = objective(&candidate, &inner) + penalty(&trial).0 - before;
+            report(change);
+            (change <= 0.0).then_some((trial, candidate))
         });
         match accepted {
             Some((trial, candidate)) => {
                 values = trial;
                 inner = candidate;
-                let retried = sweep(&values, &previous, &leverage, &failures, true);
-                weighted = !absorb(retried, &mut inner, &mut failures);
+                let retried = sweep(
+                    &values,
+                    &previous,
+                    &leverage,
+                    &failures,
+                    true,
+                    Sweep::Failed,
+                );
+                absorb(retried, &mut inner, &mut failures);
+                settled = false;
             }
             None if !lost.is_empty() && lost.iter().all(|&(r, _)| r < patch_count) => {
                 for (r, reason) in lost {
                     failures[r] = Some(format!("{reason} (at a halved step not taken)"));
                     inner[r] = None;
                 }
-                weighted = false;
+                settled = false;
                 if inner[..patch_count].iter().all(Option::is_none) {
                     return none_left(&failures);
                 }
@@ -1587,7 +1880,7 @@ fn fit_map_from<'a>(
         sensitivity[patch] = Some(slopes);
     }
 
-    Ok(CountsMap {
+    let result = CountsMap {
         measurement: map.clone(),
         patches,
         fits,
@@ -1648,22 +1941,47 @@ fn fit_map_from<'a>(
         converged,
         unconverged,
         steps,
-    })
+        grid_spread: inner.iter().flatten().map(|i| i.spread).sum(),
+        grid_bound: BOUND,
+    };
+    Ok((result, values))
 }
 
 type Swept = Result<Inner, PipelineError>;
-
-#[derive(Clone)]
-struct Restart {
-    fit: RegionFit,
-    log_level: f64,
-}
 
 struct Inner {
     log_level: f64,
     fit: RegionFit,
     deviance: f64,
     terms: RegionTerms,
+    grid: (Arc<FlightTimeGrid>, usize),
+    spread: f64,
+}
+
+struct Kept {
+    fit: RegionFit,
+    log_level: f64,
+    grid: (Arc<FlightTimeGrid>, usize),
+}
+
+fn same_grid(a: &FlightTimeGrid, b: &FlightTimeGrid) -> bool {
+    a.flight_times_us().len() == b.flight_times_us().len()
+        && a.range_us() == b.range_us()
+        && a.t0_us() == b.t0_us()
+        && a.flight_path_m() == b.flight_path_m()
+        && a.pulse().params() == b.pulse().params()
+}
+
+fn keep(previous: &mut [Option<Kept>], inner: &[Option<Inner>]) {
+    for (kept, inner) in previous.iter_mut().zip(inner) {
+        if let Some(inner) = inner {
+            *kept = Some(Kept {
+                fit: inner.fit.clone(),
+                log_level: inner.log_level,
+                grid: inner.grid.clone(),
+            });
+        }
+    }
 }
 
 fn propagated(k: usize, interior: &[usize], inverse: &InformationInverse) -> FlatMatrix {
@@ -1705,6 +2023,29 @@ fn moves_along(sensitivity: impl Fn(usize) -> f64, null: &[Vec<f64>]) -> bool {
         let magnitude: f64 = terms.iter().map(|t| t.abs()).sum();
         terms.iter().sum::<f64>().abs() > f64::EPSILON.sqrt() * magnitude
     })
+}
+
+/// Why the patches' grids have not settled: their summed grid-change spread above `bound`
+/// or not finite.
+///
+/// Each spread is the two last grids' prediction change at the fine grid's fit, in the
+/// count law's metric; the spreads add over bins.
+fn summed_unsettled(spreads: impl IntoIterator<Item = f64>, bound: f64) -> Option<String> {
+    let total: f64 = spreads.into_iter().sum();
+    (total.is_nan() || total > bound).then(|| {
+        format!(
+            "the patches' summed grid-change spread is {total:.2e} against a bound of {bound:.2e}"
+        )
+    })
+}
+
+/// Why patch `label`'s fit is refused, naming both a temperature on `bounds` (K) and an
+/// unconverged fit's reason; `None` when neither holds.
+fn refused(label: &str, bounds: Option<(f64, f64)>, unconverged: Option<&str>) -> Option<String> {
+    let bound = bounds.map(|(low, high)| format!("its temperature ended at {low} K or {high} K"));
+    let fit = unconverged.map(|reason| format!("its fit did not converge ({reason})"));
+    let why: Vec<String> = bound.into_iter().chain(fit).collect();
+    (!why.is_empty()).then(|| format!("{label}: {}", why.join(", and ")))
 }
 
 fn named(label: &str, error: PipelineError) -> PipelineError {
@@ -1793,6 +2134,42 @@ fn summed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patches_over_their_share_settle_while_the_summed_spread_is_within_the_bound() {
+        // The 800C patches (0,12) and (5,9) at the point cap beside 154 at their share.
+        let met = 154.0 * 0.5 * BOUND / 156.0;
+        assert_eq!(summed_unsettled([6.70e-5, 2.33e-4, met], BOUND), None);
+        let over = summed_unsettled([6.70e-5, 2.33e-4, BOUND], BOUND).expect("over the bound");
+        assert_eq!(
+            over,
+            "the patches' summed grid-change spread is 1.03e-2 against a bound of 1.00e-2"
+        );
+        assert!(summed_unsettled([f64::NAN, 1e-6], BOUND).is_some());
+    }
+
+    #[test]
+    fn a_patch_on_a_temperature_bound_whose_fit_did_not_converge_names_both() {
+        let grid = "the flight-time grid did not settle within 100000 points";
+        assert_eq!(
+            refused("patch (0, 12)", Some((1.0, 5000.0)), Some(grid)).as_deref(),
+            Some(
+                "patch (0, 12): its temperature ended at 1 K or 5000 K, and its fit did not \
+                 converge (the flight-time grid did not settle within 100000 points)"
+            )
+        );
+        assert_eq!(
+            refused("p", None, Some(grid)).as_deref(),
+            Some(
+                "p: its fit did not converge (the flight-time grid did not settle within 100000 points)"
+            )
+        );
+        assert_eq!(
+            refused("p", Some((1.0, 5000.0)), None).as_deref(),
+            Some("p: its temperature ended at 1 K or 5000 K")
+        );
+        assert_eq!(refused("p", None, None), None);
+    }
 
     #[test]
     fn a_patch_quantity_has_the_joint_fits_variance_under_an_oblique_shared_degeneracy() {
@@ -1886,7 +2263,7 @@ fn background_change_spread(
 fn map_background_change_resolves_observed_first_hit_likelihood() {
     use nereids_fitting::likelihood::CountObservation as O;
     let o = O::first_hit(99_999_999.0, 100_000_000, 100_000_000).unwrap();
-    // The sample run is deliberately unrelated; settling uses open counts.
+    // The sample run is unrelated; settling uses open counts.
     let rows = [vec![o], vec![O::poisson(0.0).unwrap()]];
     let arrivals = [vec![28e8], vec![0.0]];
     let forward = background_change_spread(&arrivals, &rows, None, &[(0, 0)], &[0.0], &[1e8]);

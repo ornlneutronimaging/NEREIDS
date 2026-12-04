@@ -9,12 +9,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `CountsMap.grid_spread` and `grid_bound` report the fitted patches' summed
+  grid-change spread at their last fits and the bound a converged map holds it within.
+- `nereids.thermometry.calibrate` holds the flight path by default where the
+  reference foil, read as a sample, reads its own temperature, and refits t0
+  and the pulse there (`flight_path_rule="zero_gap"`). A reading fits neutron
+  energies below 44 eV; the calibration still fits below 200 eV.
+  `flight_path_rule="fitted"` keeps the fitted flight path. Under the zero-gap
+  rule the flight path's sd takes in the spread of the reference run's foil
+  thermocouples, and each reading's `sigma_k` takes in the flight path's sd
+  through the reading's own slope in the flight path.
+- `Calibration.from_pulse_calibration_file(path, held=True)` reads a calibration
+  with t0, the flight path and every pulse number known, for holding the
+  instrument on a sample run.
+- `calibrate_pulse` takes a foil whose temperature is known, as well as measured.
+  A known temperature is held in the fit and written to the file without an sd.
+- `nereids.thermometry`, a Python workflow for a foil's temperature from raw
+  Timepix-1 runs. `calibrate` fits the instrument on a reference pair of a foil
+  of known temperature, and `read_temperature` reads the temperature of a
+  sample pair with that instrument held. `calibrate_pooled` and `read_pooled`
+  take pooled counts. The pixels behind the foil alone are found from each pair
+  unless a mask is given. A reading's `sigma_fit_k` is the fit's sd alone;
+  its `sigma_k` adds, where available, the evaluation's resonance covariance,
+  the calibration's instrument covariance and, under the zero-gap rule, the
+  flight path's sd. Model uncertainty is not included.
+- Bulk constants of the elements: `bulk_density`, `atomic_weight` and
+  `foil_areal_density` (NIST Standard Reference Database 126, Table 1), and
+  `debye_temperature`, tabulated for tantalum (Lynn, Trela and Meggers 2002).
+  Python also gains `element_z`.
+- `load_fits_run` with no chunk named loads a folder of several chunks when
+  all hold the same frames and sidecars byte for byte: the first, sorted as
+  text. `FitsRun` names the chunk read and its duplicates; Python raises a
+  `UserWarning` naming them when no chunk was named. Chunks that differ are
+  refused with their names. `fits_run_chunks` lists a folder's chunks. The
+  GUI's raw Timepix-1 load takes such a folder without saying which chunk it
+  read.
 - Explicit first-hit acquisitions support temperature and coupled-density fits
   with a conditional-binomial likelihood. Raw Timepix-1 GUI and MCP fits now
   require complete per-run NeXus beam logs, known trigger counts, and shutter
   history. Spectra require a one-pixel ROI; maps require binning one. The caller
   must establish the constant-rate and independent-arrival assumptions.
 
+- `counts_fit::expected_counts(measurement, calibration, beams, halvings)`
+  returns the counts the count model of `fit_counts` expects in both runs of
+  every region, live fractions included, without a fit: each `Value` takes its
+  known, starting or measured value, and the regions' counts are not read.
+  `beams` holds each region's `BeamSpline`, and `BeamSpline::new` builds one
+  from its coefficients. With the measurement and calibration of a fit that
+  held every quantity known, that fit's beams and its halvings, it returns
+  that fit's predicted counts; a first-hit run gets its arrivals, before the
+  first-hit response. Python: `expected_counts(measurement, calibration, beams)`, the
+  `Beam` class, `RegionFit.beam`, and `fit_open_beam(time_edges_us,
+  open_counts, calibration)` for the beam of an open-beam run.
 - `Filter` on `Measurement::filter` puts a filter, such as a cadmium sheet,
   in the beam ahead of every region: both runs arrive multiplied by
   `exp(−N·Σ x·σ)`, `σ` each isotope's total cross section broadened by the
@@ -174,6 +220,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed (breaking)
 
+- The open beam's spline is a function of the arrival time on the time
+  edges' clock, with its knots between the first and last edges. They counted
+  from the starting `t0`, so `fit_counts`, `calibrate_pulse` and `fit_map`
+  depended on that start through them. `BeamSpline::per_us` takes the arrival
+  time on that clock. The fits refuse a first time edge, or a grid whose
+  earliest arrival at the starting `t0` is, at or before 0 µs, and a trial
+  `t0`, timing offset or flight path that reads a beam there is a refused
+  step.
+- `OpenBeamFit::ladder_end` and `RegionFit::beam_ladder_end` hold a
+  `LadderEnd`, the reason the open-beam fit fitted no richer beam: the bins
+  admit none, the next one's fit did not converge, with the fitter's rule, or
+  its grid needs more points than allowed. `fit_counts` reports a fit
+  unconverged, with that reason, when a region's beam is the richest fitted
+  for one of the last two reasons: that beam is not shown to describe the
+  open-beam run. `fit_map` reports the reason and does not apply the rule.
 - The time background is `[C, A, τ, D]`, `C + D·(t − t₁)/W + A·exp(−(t − t₁)/τ)`
   with `D` its rise over the edges' span `W`: earlier pulses' slow neutrons
   change by about 10% across a VENUS window when the choppers are stopped, as
@@ -221,6 +282,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A count fit whose grid-change spread has not met its bound when a further
+  halving would pass the point cap is reported unconverged on its last grid,
+  naming up to the last three spreads and the bound. In `fit_map` a patch aims
+  at its share of the bound and keeps its last grid at the cap; the map holds
+  the patches' summed spread, the two grids' prediction change at the fine
+  grid's fit, within the bound, and is unconverged above it. A map patch that does not converge names its fit's
+  reason, also when its temperature ended on a bound. The one-interval open
+  beam still ends with the point-cap error.
+- The zero-gap search keeps any trial within 0.1 of its own sd, once a second
+  trial has read. Inside a bracket it also keeps a trial near the root of the
+  straight line through five or more trials within 15 mm of the bracket's
+  anchor, when a parabola does not fit them better and the trial's gap is
+  within twice their scatter about the line. Near means within the larger of
+  the root's sd and the search's resolution; the root must lie that close to
+  the bracket. With no trial there it reads at that root first.
+- Steps inside a bracket stay in it and within 15 mm of the anchor: on the
+  anchor's line when it is straight and its root lies in the bracket, else on
+  the bracket's secant, whose far end's gap the Anderson–Björck rule scales
+  for each anchor-side read that leaves it in place. Before a bracket a step
+  goes to the farther of the Newton point and the slope line's root when both
+  lie ahead, also from a trial with no other within 15 mm, clamped to 0.16 % of
+  the start.
+- The flight path's sd takes the slope, root sd and root of one line: through
+  the most trials nearest the kept one, counted by rank, that a parabola does
+  not fit beyond the 0.999 quantile of F.
+- A zero-gap trial whose calibration or reference reading fails is kept with
+  a NaN gap and stepped past, and the search tries halfway to its failures,
+  larger steps and the ends of its reach, while trials remain, before giving up
+  for lack of two read trials, naming every trial that failed.
+  On the April reference a failed first trial ended the search.
+- A count fit built every halved flight-time grid again at each use, and its
+  Jacobian passed over the grid once per beam coefficient, so a thick sample
+  with many counts took hours. `FlightTimeGrid::halved_shared` keeps a grid's
+  halved grid, evaluating the pulse only at the points between, and the
+  beam columns take one pass. The fit's numbers are unchanged.
+- `fit_counts` repeats a fit that ends with a quantity on one of its bounds
+  beside a fitted quantity with no variance and no prior whose start gives the
+  same counts, as a storage fraction `R` at 0 leaves `β₀`, with the second back
+  at its start. The slope that holds the first on its bound depends on the
+  second, and the fit took the bound at whatever value the second had reached.
+  On the Ta reference pair with ENDF/B-VIII.1 such an end had a half deviance
+  of 39,006; the fit ends at 28,638 with `R` at 0.22 and nothing on a bound.
+  After twenty fits it is reported unconverged. `fit_map` does not repeat.
+- A beam of two spline intervals or more keeps, before its first knot, the
+  mean curvature of the one-interval beam it was refined from; its value and
+  slope at the first knot are its own. The curvature was read from the
+  spline's last coefficient, which no bin holds: neutrons arriving at the end
+  of the last interval are recorded after the last edge. With that coefficient
+  31 below its neighbours, a 128-interval fit of simulated counts put the beam
+  10 µs before the first edge at e⁻⁸ of the true one. `BeamSpline::basis` and `basis_slope` leave the
+  held curvature to `log_offset` and `log_offset_slope`, and
+  `held_curvature` returns it. The fits take it as known: their covariances
+  hold no term for it. `BeamSpline::new` and Python `Beam` take it as
+  `held_curvature`, and Python `Beam.held_curvature` returns it, so a fitted
+  beam's knot span, coefficients and held curvature rebuild it.
 - A fit that none of its trial steps lowers has converged when no fitted
   quantity, the others held, has 1e-6 of decrease left and those steps tested
   that: the last rejected one predicted to lower the objective beyond its
@@ -242,8 +358,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and the fit ended with "no step of the fitter lowers the objective". An
   open-beam fit refused the richer beam such a line needs.
 - An open-beam fit admits a beam only while each of its spline intervals spans
-  two bins or more. The intervals are uniform in the logarithm of flight time,
-  so the shortest could span 1.3 bins while the coefficients numbered under
+  two bins or more. The intervals are uniform in the logarithm of the time on
+  the edges' clock a neutron arrives at without the pulse's delay, so the shortest could span 1.3 bins while the coefficients numbered under
   half the bins overall. Where the pulse is wider than such intervals the
   counts leave combinations of the coefficients nearly undetermined, and a
   counts fit ended with "the fitter reached its step limit".

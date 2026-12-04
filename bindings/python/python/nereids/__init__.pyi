@@ -646,6 +646,10 @@ def load_fits_run(
     """
     ...
 
+def fits_run_chunks(folder: str) -> list[str]:
+    """The chunks of a raw Timepix-1 frame-mode run folder, sorted as text."""
+    ...
+
 def live_fractions(
     counts: NDArray[np.float64],
     edges_us: list[float],
@@ -861,6 +865,26 @@ def natural_abundance(z: int, a: int) -> float | None:
 
 def natural_isotopes(z: int) -> list[tuple[tuple[int, int], float]]:
     """Get all naturally occurring isotopes for an element."""
+    ...
+
+def element_z(symbol: str) -> int | None:
+    """The atomic number of an element symbol, case-insensitive; "n" is nitrogen."""
+    ...
+
+def bulk_density(z: int) -> float | None:
+    """Density of an element in g/cm³ (NIST SRD 126, Table 1); None if not tabulated."""
+    ...
+
+def atomic_weight(z: int) -> float | None:
+    """Atomic weight of an element in u, as the density table assumes it."""
+    ...
+
+def foil_areal_density(z: int, thickness_mm: float) -> float | None:
+    """Areal density in atoms/barn of a foil of one element, all isotopes counted."""
+    ...
+
+def debye_temperature(z: int) -> float | None:
+    """Debye temperature in K with the element's measured second phonon moment."""
     ...
 
 def precompute_cross_sections(
@@ -1384,7 +1408,16 @@ class Pulse:
     in microseconds squared, and an optional detector tail (f, tau_D): the detector records a
     fraction f of the counts late by an exponential delay of mean tau_D
     microseconds. exponents is (p_alpha, p_beta), each within 0 to 1; None
-    is a known 1/2."""
+    is a known 1/2.
+
+    References
+    ----------
+    S. Ikeda and J. M. Carpenter, Nucl. Instrum. Methods A 239 (1985) 536,
+    Eq. 10': the pulse. alpha = alpha0*sqrt(E) is the high-energy limit of its
+    Eqs. 11-12. Its Eqs. 13-14, a constant beta and R = exp(-E/E0), were fitted
+    for IPNS moderators below 1 eV. beta = beta0*E^p_beta and a constant R,
+    fitted per instrument, are empirical. The references give no form for the
+    proton pulse; the triangle is assumed."""
 
     def __init__(
         self,
@@ -1430,11 +1463,18 @@ class Calibration:
 
     def __init__(self, t0_us: Value, flight_path_m: Value, pulse: Pulse) -> None: ...
     @staticmethod
-    def from_pulse_calibration_file(path: str) -> Calibration:
-        """The calibration of an experiment from a pulse calibration file: t0
-        and the flight path fitted from the calibrated ones, the fitted pulse
-        numbers fitted from theirs under the calibration's prior, and the
-        others known."""
+    def from_pulse_calibration_file(path: str, held: bool = False) -> Calibration:
+        """Read the calibration of an experiment from a pulse calibration file.
+
+        t0 and the flight path are fitted from the calibrated values, the fitted
+        pulse numbers under the file's prior, and the others known. With held,
+        all are known at the calibrated values, with no prior.
+
+        Raises
+        ------
+        ValueError
+            A file that is not a valid pulse calibration.
+        """
         ...
     @property
     def t0_us(self) -> Value: ...
@@ -1442,6 +1482,74 @@ class Calibration:
     def flight_path_m(self) -> Value: ...
     @property
     def pulse(self) -> Pulse: ...
+
+class Beam:
+    """A Beam is the beam per microsecond.
+
+    ln(beam) is a uniform cubic B-spline in ln u over the knot span, u the time
+    in microseconds on the time edges' clock at which a neutron arrives without
+    the pulse's delay.
+    """
+
+    def __init__(
+        self,
+        knot_span_us: tuple[float, float],
+        coefficients: list[float] | NDArray[np.float64],
+        held_curvature: float | None = None,
+    ) -> None: ...
+    @property
+    def intervals(self) -> int: ...
+    @property
+    def held_curvature(self) -> float | None: ...
+    @property
+    def coefficients(self) -> NDArray[np.float64]: ...
+    @property
+    def knot_span_us(self) -> tuple[float, float]: ...
+    def per_us(self, u_us: float) -> float:
+        """Return the beam per microsecond at a positive time u."""
+        ...
+
+class OpenBeamFit:
+    """The beam fitted to an open-beam run's counts."""
+
+    @property
+    def beam(self) -> Beam: ...
+    @property
+    def deviance(self) -> float: ...
+    @property
+    def converged(self) -> bool: ...
+    @property
+    def overdispersion(self) -> float | None: ...
+    @property
+    def at_limit(self) -> bool: ...
+    @property
+    def ladder_end(self) -> str:
+        """Why no richer beam was fitted."""
+        ...
+    @property
+    def ladder_early(self) -> bool:
+        """Whether a richer beam was admitted but did not converge or needed too many grid points."""
+        ...
+    @property
+    def step_us(self) -> float: ...
+    @property
+    def points(self) -> int: ...
+    @property
+    def halvings(self) -> int: ...
+
+class ExpectedCounts:
+    """The counts the count model expects in each region, and their grid."""
+
+    @property
+    def open(self) -> list[NDArray[np.float64]]: ...
+    @property
+    def sample(self) -> list[NDArray[np.float64]]: ...
+    @property
+    def step_us(self) -> float: ...
+    @property
+    def points(self) -> int: ...
+    @property
+    def halvings(self) -> int: ...
 
 class RegionFit:
     """One region fitted quantities and counts."""
@@ -1468,7 +1576,17 @@ class RegionFit:
     @property
     def gamma_transmission(self) -> float: ...
     @property
+    def beam(self) -> Beam: ...
+    @property
     def beam_at_limit(self) -> bool: ...
+    @property
+    def beam_ladder_end(self) -> str:
+        """Why the region's open-beam fit fitted no richer beam."""
+        ...
+    @property
+    def beam_ladder_early(self) -> bool:
+        """Whether a richer beam was admitted but did not converge or needed too many grid points."""
+        ...
     @property
     def predicted_open(self) -> NDArray[np.float64]: ...
     @property
@@ -1519,6 +1637,10 @@ class CountsFit:
     def unbounded_mean(self) -> list[float] | None: ...
     @property
     def unbounded_covariance(self) -> NDArray[np.float64] | None: ...
+    @property
+    def nuclear_covariance(self) -> NDArray[np.float64] | None:
+        """The resonance-parameter term covariance adds, in its order; None without one."""
+        ...
     @property
     def on_bound(self) -> list[bool]: ...
     @property
@@ -1668,6 +1790,12 @@ class CountsMap:
     @property
     def steps(self) -> int: ...
     @property
+    def grid_spread(self) -> float:
+        """The fitted patches' summed grid-change spread at their last fits."""
+    @property
+    def grid_bound(self) -> float:
+        """The summed grid-change spread a converged map holds `grid_spread` within."""
+    @property
     def quantities(self) -> list[str]:
         """A patch's fitted quantities, the rows and columns of its covariance."""
         ...
@@ -1699,6 +1827,101 @@ def fit_counts(measurement: Measurement, calibration: Calibration) -> CountsFit:
     flight path and pulse numbers that are not known."""
     ...
 
+def grid_energy_span(time_edges_us: list[float], calibration: Calibration) -> tuple[float, float]:
+    """Return the lowest and highest energy in eV of the grid fit_counts starts from.
+
+    The grid is for these time edges at the calibration's starting t0, flight
+    path and pulse, without a region's timing offset.
+
+    Raises
+    ------
+    ValueError
+        If the calibration or the time edges are invalid.
+    """
+    ...
+
+def expected_counts(
+    measurement: Measurement,
+    calibration: Calibration,
+    beams: list[Beam],
+    halvings: int | None = None,
+) -> ExpectedCounts:
+    """Return the counts the count model of fit_counts expects, without a fit.
+
+    Each quantity takes its known, starting or measured value. The counts of
+    the regions are not read, so the counts of a first-hit run are its
+    arrivals, before the first-hit response.
+
+    Parameters
+    ----------
+    measurement : Measurement
+        The regions, their live fractions and the count terms.
+    calibration : Calibration
+        The timing offset, flight path and pulse.
+    beams : list of Beam
+        One beam per region, a function of the time on the time edges' clock
+        at which a neutron arrives without the pulse's delay.
+    halvings : int, optional
+        Halvings of the grid at the t0, flight path and pulse of the
+        calibration. None halves the grid until the counts settle.
+
+    Returns
+    -------
+    ExpectedCounts
+        The open-beam and sample counts of each region, live fractions
+        included, and the grid. With the measurement and calibration of a fit
+        that held every quantity known, the beams of that fit and its
+        halvings, the counts of a run without a first-hit acquisition equal
+        the predicted counts of that fit.
+
+    Raises
+    ------
+    ValueError
+        If there is not one beam per region, an expected count is negative or
+        not finite, a first-hit run has several pixels or live fractions, or
+        fit_counts refuses a value, a material, the pulse or the geometry. The
+        counts and the shutters of a first-hit run are not checked.
+    """
+    ...
+
+def fit_open_beam(
+    time_edges_us: list[float] | NDArray[np.float64],
+    open_counts: list[float] | NDArray[np.float64],
+    calibration: Calibration,
+    open_live: list[float] | NDArray[np.float64] | None = None,
+    known: list[float] | NDArray[np.float64] | None = None,
+) -> OpenBeamFit:
+    """Fit the beam to the raw counts of an open-beam run, taken as Poisson.
+
+    Parameters
+    ----------
+    time_edges_us : list of float
+        Time-bin edges in microseconds.
+    open_counts : list of float
+        Raw counts, one per bin.
+    calibration : Calibration
+        The timing offset, flight path and pulse, used at their starting
+        values.
+    open_live : list of float, optional
+        The fraction of the counts arriving in each bin that the detector
+        records, in (0, 1].
+    known : list of float, optional
+        The counts per bin that arrive without the beam, before the live
+        fraction.
+
+    Returns
+    -------
+    OpenBeamFit
+        The fitted beam and its overdispersion.
+
+    Raises
+    ------
+    ValueError
+        If the counts, live fractions or calibration are invalid, or the fit
+        fails.
+    """
+    ...
+
 def fit_map(map: MapMeasurement, calibration: Calibration) -> CountsMap:
     """Fit a material over patches of the map pixels to the raw counts of
     both runs."""
@@ -1712,10 +1935,11 @@ def calibrate_pulse(
     open_run: str,
     sample_run: str,
 ) -> CountsFit:
-    """Calibrate the pulse on a foil's counts and write its pulse calibration
-    file at path; returns the foil's fit. The measurement is the foil alone in
-    one region, each density and the temperature measured; foil, open_run and
-    sample_run name the foil and its two runs."""
+    """Calibrate the pulse on a foil's counts and write its calibration file at path.
+
+    Returns the foil's fit. The measurement is the foil alone in one region,
+    each density measured or known absent (known 0) and the temperature known
+    or measured; foil, open_run and sample_run name the foil and its two runs."""
     ...
 
 def record_pulse_transfer(path: str, other_path: str) -> tuple[float, int, float]:

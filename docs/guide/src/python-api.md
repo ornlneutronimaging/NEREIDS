@@ -222,13 +222,18 @@ Calibration.from_pulse_calibration_file(path) reads a pulse calibration file:
 t0 and the flight path are fitted from the calibrated ones, and the fitted
 pulse numbers are fitted from theirs under the calibration's prior, its mean
 and covariance (Pulse.has_prior); the others are known.
+from_pulse_calibration_file(path, held=True) holds the instrument instead: t0,
+the flight path and every pulse number are known at the calibrated values, and
+the pulse carries no prior.
 
 calibrate_pulse(measurement, calibration, path, foil, open_run, sample_run)
 writes that file: it fits a calibration foil alone, in one region, with each
-density and the temperature measured (Value.measured), and returns the foil's
-fit. foil, open_run and sample_run name the foil and its two runs. A foil
-whose density or temperature is not measured, a fit that does not converge and
-a pulse number the counts do not determine are refused.
+density measured (Value.measured) or known absent (Value.known(0.0)) and the
+temperature known or measured, and
+returns the foil's fit. foil, open_run and sample_run name the foil and its two
+runs. A foil with a density neither measured nor known absent, or with a fitted temperature, a
+fit that does not converge and a pulse number the counts do not determine are
+refused.
 
 record_pulse_transfer(path, other_path) tests whether the pulse of the file at
 path agrees with that of a second, physically different foil calibrated alone,
@@ -448,6 +453,62 @@ independently. The material's excluded_ranges give the sample bins left out
 of the likelihood. A tabulated instrument resolution is not part of this
 engine: the pulse is the moderator model.
 
+### Energy span of the fit grid
+
+grid_energy_span(time_edges_us, calibration) returns the lowest and highest
+energy in eV of the grid fit_counts starts from for these time edges. The grid
+is taken at the calibration's starting t0, flight path and pulse, without a
+region's timing offset, and includes the earlier times the pulse reaches. It
+raises ValueError if the calibration or the time edges are invalid. The
+thermometry workflow uses it to choose the energy window of the File 32
+resonance covariances.
+
+```python
+lowest_ev, highest_ev = nereids.grid_energy_span(edges, calibration)
+```
+
+### Expected counts without a fit
+
+expected_counts(measurement, calibration, beams) returns the counts the count
+model of fit_counts expects in both runs of every region, live fractions
+included. Each Value takes its known, starting or measured value, and the
+counts of the regions are not read. It returns an `ExpectedCounts` with the open
+and sample counts of each region and the grid.
+
+Each region needs a Beam, a function of the time on the time edges' clock at
+which a neutron arrives without the pulse's delay. A fit gives one as
+RegionFit.beam. fit_open_beam(time_edges_us, open_counts, calibration) fits one
+to an open-beam run and returns an `OpenBeamFit`. Beam(knot_span_us,
+coefficients, held_curvature=None) builds one from the coefficients of
+ln(beam); a fitted beam's knot_span_us, coefficients and held_curvature rebuild
+it. Beam.held_curvature is the curvature of ln(beam) in the logarithm of that
+time the beam keeps before its first knot, or None for the spline's mean
+curvature.
+
+```python
+# An open run without a filter; pass open_live and known when it has them.
+open_fit = nereids.fit_open_beam(edges, open_counts, calibration)
+expected = nereids.expected_counts(measurement, calibration, [open_fit.beam])
+ratio = expected.sample[0] / expected.open[0]
+```
+
+fit_open_beam does not apply the filter of a Measurement, so a beam fitted to
+a filtered open run already holds the filter, and it takes the counts as
+Poisson. For a measurement with a filter or a FirstHit open run, use
+RegionFit.beam.
+
+With halvings=None the grid is halved until halving changes the counts by at
+most 0.01 in sum((fine - coarse)**2 / fine). With the measurement and
+calibration of a fit that held every quantity known, the beams of that fit
+and halvings=fit.halvings, the result equals the predicted counts of that
+fit for every run without a FirstHit acquisition. A fit that fitted a quantity
+predicts at its fitted value.
+
+The counts of a run with a FirstHit acquisition are its arrivals: the Poisson
+mean of everything that can record a hit, neutrons, photons and background,
+before the first-hit response. The predicted counts of a fit of such a run
+include that response, which depends on the counts recorded in earlier bins.
+
 ## Counts Mapping
 
 fit_map(map, calibration) fits one material across patches of pixels as one
@@ -516,7 +577,9 @@ binomial with an average live fraction. Bins can be merged within a shutter
 if their integer counts and earlier history are retained.
 
 `load_fits_run(folder, chunk=None, beam_pulses=None, beam_charge=None)` returns raw FITS counts,
-time-bin edges in µs and shutter metadata. The GUI and MCP raw Timepix fit paths require complete NeXus proton-charge
+time-bin edges in µs and shutter metadata. `fits_run_chunks(folder)` lists a folder's chunks. With no
+`chunk`, a folder of several chunks loads the first, sorted as text, with a `UserWarning`, when all
+hold the same frames and sidecars byte for byte; chunks that differ raise `ValueError`. The GUI and MCP raw Timepix fit paths require complete NeXus proton-charge
 logs for both selected acquisitions. Each log must contain one finite,
 nonnegative entry per camera trigger and a positive finite total charge.
 Positive entries give the beam-carrying trigger count. Mismatched counts,
@@ -552,6 +615,140 @@ first-hit runs and inverse dispersion for Poisson runs. First-hit
 Files with `count_laws`, including a transfer record, require a reader with
 first-hit support (NEREIDS PR #940 or later). Earlier version-6 readers reject
 these files. Omission retains compatibility only for Poisson provenance.
+A calibration foil whose temperature was known is written with a null `sd` for
+its temperature; such a file, or a transfer record holding such a foil, needs a
+reader that takes a known calibration temperature. Earlier version-6 readers
+reject it.
+
+## Thermometry Workflow
+
+`nereids.thermometry` reads a foil's temperature from raw Timepix-1 runs in two
+calls. A run is its frame folder and the NeXus file that holds its
+proton-charge log.
+
+```python
+from nereids.thermometry import calibrate, read_temperature
+
+calibration = calibrate(
+    sample=(reference_frames, reference_nexus),
+    open_beam=(reference_open_frames, reference_open_nexus),
+    material="Ta",
+    thickness_mm=0.127,
+    temperature_k=301.79,
+)
+reading = read_temperature(calibration, sample=(frames, nexus), open_beam=(open_frames, open_nexus))
+reading.temperature_k, reading.sigma_k
+```
+
+- `calibrate` holds the reference foil's temperature. It fits t0 and the flight
+  path with the pulse at its start, then t0, the flight path, alpha0, beta0, R,
+  h squared, the normalization and each isotope's areal density. `usable` is
+  true when the calibration returned converged with nothing on a bound and an
+  sd for every quantity, and, under the zero-gap rule below, a flight path was
+  found; `read_temperature` refuses a calibration that is not usable.
+- By default (`flight_path_rule="zero_gap"`) `calibrate` then holds the flight
+  path where the reference, read as a sample with `read_temperature`'s fit,
+  reads its own temperature, and refits t0 and the pulse there.
+  `flight_path_rule="fitted"` keeps the fitted flight path.
+  - A trial is within tolerance when its gap is at most `GAP_TOLERANCE` (0.1)
+    of its sd. All trials stay within `LENGTH_REACH` (0.4 %) of the start, at
+    most `MAX_TRIALS` (10) of them.
+  - Once the gap changes sign between neighbouring read trials (the bracket
+    nearest the start), the end with the smaller gap is the anchor, and a
+    straight line is fitted to the read trials within `GAP_LINE_HALF_WIDTH_M`
+    (15 mm) of it. A read trial inside the bracket near that line's root is
+    kept when the line holds `GAP_NOISE_TRIALS` (5) or more trials, slopes as
+    the bracket does, and a parabola does not explain its trials' scatter (F
+    at most the 0.90 quantile, `GAP_CURVATURE_F`).
+  - Near the root means within the larger of the root's sd and the search's
+    resolution, and the root itself must lie within that distance of the
+    bracket. The trial's gap must be at most `GAP_NOISE_FACTOR` (2) times the
+    scatter; with no read trial there, the reference is read at the root.
+  - The search starts at the fitted flight path and reads steps to either
+    side; when only the start reads, up to two reads halfway to the nearest
+    failure come before the larger steps and the ends of the reach.
+  - Until a bracket exists, it steps from the trial with the smallest absolute
+    gap to the farther of its Newton point and its slope line's root (below)
+    when both lie ahead, else to the Newton point, clamped to 0.16 % of the
+    start. The Newton point uses the line through trials within 15 mm, else
+    the secant to the nearest read trial.
+  - Inside a bracket every step stays in it and within 15 mm of the anchor. It
+    takes the anchor's line's slope when that line is straight (F at most the
+    0.90 quantile) and its root lies inside the bracket, else a secant to the
+    bracket's far end.
+  - That secant scales the far end's gap for each anchor-side read since the far
+    end was read, after the first, by 1 − g_new/g_old, or by ½ when that is not
+    positive (Anderson and Björck, 1973).
+  - A secant point within the gap's tolerance width of a read trial gives way to
+    the middle of the widest interval between trials.
+  - A trial whose calibration or reading fails is kept with a NaN gap and
+    stepped past. Before a bracket the next step is halved toward the best
+    trial, or mirrored past it. Inside a bracket, one failure gives a secant
+    step from the anchor toward the far end that stops halfway to the failure,
+    and a second gives a step past the farthest failure toward that end. No
+    halving enters an interval walled by failed trials on both sides.
+  - With no such flight path the calibration is not converged and
+    `unconverged` says why, naming every failed trial. `gap_trials` lists every
+    flight path tried with the reference's gap and sd there, and `reference`
+    is the reading kept, carrying the fit's sd alone.
+  - The flight path's sd adds in quadrature (σ_ref² + σ_TC²)^½ over the size
+    of the slope line's slope, that line's root sd, and the kept trial's
+    distance from its root. σ_ref is that reading's sd; σ_TC is the reference
+    temperature's sd: by default the sd, n − 1 weighted, of the time-weighted
+    means of the reference run's four foil thermocouple logs
+    (`FOIL_THERMOCOUPLES`), or `temperature_sd_k`.
+  - The slope line passes through the n read trials nearest the kept trial,
+    counted by rank, for the largest n of three or more whose scatter a
+    parabola does not explain beyond the 0.999 quantile of F
+    (`GAP_SLOPE_CURVATURE_F`). With none, the secant to the nearest other read
+    trial is used and the last two terms are 0.
+  - Known limits: on a gap that curves sharply between the kept trial and its
+    neighbours, all on one side, the slope can be steeper than the gap's there,
+    twice as steep in one test case. Curvature that leaves no parabola signal,
+    or a chance F beyond the 0.999 quantile, can misstate the slope either way;
+    so can opposite reading errors across a short span on a straight gap.
+  - `gap_line` is the line that kept the trial on the gap's scatter, else the
+    line about the kept trial, or None with no other read trial within 15 mm.
+- `read_temperature` holds the instrument and fits the temperature, the
+  normalization and the densities. `sigma_fit_k` is the fit's standard
+  deviation from the counts, with the instrument and the nuclear data taken as
+  exact. The fit carries the evaluation's File 32 resonance-parameter covariance
+  over the energies its grid spans: `sigma_nuclear_k` is that term, and
+  `nuclear_data_included` is true only when every fitted isotope's covariance is
+  carried. When it is false, `nuclear_data_note` says which isotope's covariance
+  is missing or unusable and why; `sigma_nuclear_k` is then None or partial.
+  Under the zero-gap rule the run is read again with the trial calibration at the
+  nearest other flight path (`nearby`); the size of the slope between the two
+  readings times the flight path's sd is `sigma_flight_path_k`.
+  `sigma_instrument_k` carries the calibration fit's instrument covariance into
+  the reading, None when the calibration holds none. `sigma_k` adds the fit's
+  sd, the File 32 term, `sigma_flight_path_k` and `sigma_instrument_k` in
+  quadrature. Model errors are not in it. A fit that converges without an sd for the temperature
+  is refused.
+- Defaults, listed in `FoilCalibration.defaults`: JENDL-5; isotopes of natural
+  abundance 0.1 % or more; each areal density from `foil_areal_density` under a
+  prior of relative sd 0.058, an assumed 10 % thickness tolerance taken as
+  uniform; the Debye phonon spectrum of `debye_temperature`; neutron energies
+  below 200 eV for the calibration and below 44 eV for a reading, where the
+  Doppler sensitivity sits (on the April Ta foil, fits that take in the lines
+  above about 95 eV read the temperature far low and the density high); no
+  background. An element without a tabulated density or Debye temperature is
+  refused.
+- With `region=None` the pixels behind the foil alone are found from each pair
+  and returned as `FoilRegion`; a pair that does not show a frame, a foil and
+  open beam is refused. Pass a boolean (row, column) mask to choose the pixels.
+- A result names the chunk loaded of each run (`chunks`) and holds the counts
+  the fit expects in each fitted bin (`predicted_open`, `predicted_sample`). A
+  reading also gives its region's centre less the calibration's
+  (`region_shift`), in pixels, when both regions were found from their pairs;
+  it is None when either was passed as a mask.
+- `calibrate` starts the flight path at 25 m, the VENUS nominal, and places the
+  window with it; pass `flight_path_m` for another instrument.
+- The resonance data are read from the ENDF cache or downloaded. A host the
+  data service refuses (HTTP 403) needs `NEREIDS_ENDF_CACHE` set to a folder
+  that holds the file.
+- `calibrate_pooled` and `read_pooled` take the pooled counts of a region
+  (`Pooled`) in place of runs.
 
 ## Pixel Masks
 
@@ -726,6 +923,11 @@ nereids.element_name(92)          # "Uranium"
 nereids.parse_isotope_str("U-238") # (92, 238)
 nereids.natural_abundance(92, 238)
 nereids.natural_isotopes(26)
+nereids.element_z("Ta")                # 73
+nereids.bulk_density(73)               # 16.65 g/cm³ (NIST SRD 126, Table 1)
+nereids.atomic_weight(73)              # 180.948 u
+nereids.foil_areal_density(73, 0.127)  # 7.037e-4 atoms/barn for 0.127 mm
+nereids.debye_temperature(73)          # 224.2 K; None unless tabulated
 nereids.tof_to_energy(tof_us, flight_path_m)
 nereids.energy_to_tof(energy_ev, flight_path_m)
 ```

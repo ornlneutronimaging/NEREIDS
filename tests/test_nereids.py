@@ -113,6 +113,27 @@ class TestElementUtilities:
         mass_numbers = [a for ((_z, a), _frac) in isotopes]
         assert 56 in mass_numbers  # Fe-56 is most abundant
 
+    def test_a_foil_s_areal_density_is_its_density_times_its_thickness(self):
+        z = nereids.element_z("ta")
+        assert z == 73 and nereids.element_z("Xx") is None
+        assert nereids.element_z("n") == nereids.element_z("N") == 7
+        assert nereids.bulk_density(z) == 16.65
+        assert nereids.atomic_weight(z) == pytest.approx(180.9479, rel=2e-5)
+        # 16.65 g/cm³ × 0.0127 cm × 6.02214076e23 / 180.948 g/mol × 1e-24 cm²/b.
+        assert nereids.foil_areal_density(z, 0.127) == pytest.approx(7.0374e-4, rel=1e-5)
+        assert nereids.foil_areal_density(z, 0.0) is None
+        assert nereids.bulk_density(85) is None
+        assert nereids.foil_areal_density(85, 0.1) is None
+
+    def test_tantalum_s_debye_temperature_has_the_measured_second_moment(self):
+        theta = nereids.debye_temperature(73)
+        assert theta == pytest.approx(224.22, abs=0.01)
+        assert nereids.debye_temperature(74) is None
+        # A Debye spectrum's high-temperature step is θ²/20 over T.
+        spectrum = nereids.PhononSpectrum.debye(theta, 1000)
+        step = spectrum.effective_temperature_k(1000.0) - 1000.0
+        assert step == pytest.approx(theta**2 / 20.0 / 1000.0, rel=2e-3)
+
 
 # ===========================================================================
 # TOF / energy conversion
@@ -304,9 +325,8 @@ class TestResonanceData:
         """
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         fixture = os.path.join(root, "tests/data/synthetic/lrf2_urr_int3_roundtrip.endf")
-        # The fixture is committed to the repo, so a missing file is a
-        # packaging/path regression that MUST fail — not a skip that would
-        # silently disable this no-evaluable-content guard.
+        # The fixture is committed: a missing file is a packaging or path error and must
+        # fail, since a skip would disable this check.
         assert os.path.exists(fixture), (
             f"vendored URR-only regression fixture must be present at {fixture} "
             "(committed test data)"
@@ -364,10 +384,8 @@ class TestResonanceData:
         assert data.has_unevaluated_ranges, (
             "the skipped URR range must be flagged as unevaluated"
         )
-        # The resolved Reich-Moore range is fully usable. The vendored tape
-        # is byte-pinned, so the count is exact: a lower bound would still
-        # pass if the parser silently dropped most of the resolved range.
-        # Update this number only when the fixture is deliberately replaced.
+        # The vendored tape is byte-pinned, so the count is exact; a lower bound would pass
+        # with most of the resolved range lost. It changes only with the fixture.
         assert data.n_resonances == 1653
         # Explicit alias must agree with n_resonances.
         assert data.total_resonance_count == data.n_resonances
@@ -886,6 +904,152 @@ class TestCountsApi:
                 os.path.join(root, "tests/data/endf/Ta-181-file32.endf")
             )
 
+    @pytest.mark.parametrize("with_lattice_and_background", [False, True])
+    def test_expected_counts_are_the_all_known_fit_s_predicted_counts(
+        self, u238_data, with_lattice_and_background
+    ):
+        edges = np.linspace(650.0, 760.0, 111)
+        known = nereids.Value.known
+        lattice = nereids.PhononSpectrum.debye(240.0, 400)
+        terms = [known(0.03), known(0.02), known(0.0)]
+
+        def foil(open_counts, sample_counts):
+            return nereids.Measurement(
+                time_edges_us=edges,
+                charge_ratio=1.1,
+                normalization=known(0.95),
+                regions=[
+                    nereids.Region(
+                        open_counts=open_counts,
+                        sample_counts=sample_counts,
+                        pixels=1.0,
+                        background=terms if with_lattice_and_background else [known(0.0)] * 3,
+                        gamma_transmission=known(1.0),
+                        open_live=np.linspace(0.90, 0.95, 110),
+                        sample_live=np.linspace(0.85, 0.80, 110),
+                        material=nereids.Material(
+                            isotopes=[(u238_data, known(5e-4))],
+                            temperature_k=known(300.0),
+                            lattice=lattice if with_lattice_and_background else None,
+                        ),
+                    )
+                ],
+            )
+
+        measurement = foil(np.full(110, 1.0e6), np.full(110, 9.0e5))
+        calibration = self._calibration()
+        fit = nereids.fit_counts(measurement, calibration)
+        region = fit.regions[0]
+        assert fit.nuclear_covariance is None
+        assert region.beam_ladder_early is (region.beam_ladder_end != "the bins admit no richer beam")
+        expected = nereids.expected_counts(
+            measurement, calibration, [region.beam], halvings=fit.halvings
+        )
+        assert (expected.step_us, expected.points, expected.halvings) == (
+            fit.step_us,
+            fit.points,
+            fit.halvings,
+        )
+        np.testing.assert_allclose(expected.open[0], region.predicted_open, rtol=1e-13)
+        np.testing.assert_allclose(expected.sample[0], region.predicted_sample, rtol=1e-13)
+
+        beam = nereids.Beam(
+            region.beam.knot_span_us, region.beam.coefficients, region.beam.held_curvature
+        )
+        assert beam.intervals == region.beam.intervals
+        unread = foil(np.zeros(110), np.zeros(110))
+        again = nereids.expected_counts(unread, calibration, [beam], halvings=fit.halvings)
+        np.testing.assert_allclose(again.sample[0], region.predicted_sample, rtol=1e-12)
+
+        chosen = nereids.expected_counts(measurement, calibration, [beam])
+        assert chosen.halvings >= 1
+        coarser = nereids.expected_counts(
+            measurement, calibration, [beam], halvings=chosen.halvings - 1
+        )
+        change = sum(
+            np.sum((fine - coarse) ** 2 / fine)
+            for fine, coarse in (
+                (chosen.open[0], coarser.open[0]),
+                (chosen.sample[0], coarser.sample[0]),
+            )
+        )
+        assert change <= 0.01
+        with pytest.raises(ValueError, match="beams"):
+            nereids.expected_counts(measurement, calibration, [])
+        with pytest.raises(ValueError, match="beam"):
+            nereids.Beam((0.0, 1.0), [0.0] * 4)
+
+    def test_the_grid_span_takes_t0_off_the_time_edges(self):
+        edges = [float(t) for t in np.linspace(650.0, 760.0, 111)]
+        low, high = nereids.grid_energy_span(edges, self._calibration())
+        assert low < nereids.tof_to_energy(edges[-1] - 3.0, 25.0)
+        assert high > nereids.tof_to_energy(edges[0] - 3.0, 25.0) > nereids.tof_to_energy(edges[0], 25.0)
+
+    def test_an_open_beam_fit_gives_the_beam_of_its_counts(self):
+        edges = np.linspace(650.0, 760.0, 111)
+        centres = 0.5 * (edges[:-1] + edges[1:])
+        open_counts = np.round(1.0e5 * (centres / 700.0) ** -1.5)
+        calibration = self._calibration()
+        fit = nereids.fit_open_beam(edges, open_counts, calibration)
+        assert fit.converged
+        assert fit.ladder_early is (fit.ladder_end != "the bins admit no richer beam")
+        measurement = nereids.Measurement(
+            time_edges_us=edges,
+            charge_ratio=1.0,
+            normalization=nereids.Value.known(1.0),
+            regions=[
+                nereids.Region(
+                    open_counts=open_counts,
+                    sample_counts=open_counts,
+                    pixels=1.0,
+                    background=[nereids.Value.known(0.0)] * 3,
+                    gamma_transmission=nereids.Value.known(1.0),
+                )
+            ],
+        )
+        expected = nereids.expected_counts(measurement, calibration, [fit.beam])
+        np.testing.assert_allclose(expected.open[0], open_counts, rtol=2e-2)
+        np.testing.assert_allclose(expected.sample[0], expected.open[0], rtol=1e-12)
+        assert fit.beam.per_us(700.0) > 0.0
+
+    def test_a_fit_s_beam_rebuilt_from_its_coefficients_and_held_curvature_is_the_same_beam(self):
+        # Bins of 0.25 us and a 4 us ripple from 380 us take the fit past one interval.
+        edges = np.linspace(350.0, 470.0, 481)
+        centres = 0.5 * (edges[:-1] + edges[1:])
+        rise = np.clip((centres - 380.0) / 20.0, 0.0, 1.0)
+        ripple = 0.3 * rise**2 * (3.0 - 2.0 * rise) * np.sin(2.0 * np.pi * centres / 4.0)
+        x = np.log(centres / 400.0)
+        open_counts = np.round(1500.0 * np.exp(0.5 * x - 2.0 * x**2) * (1.0 + ripple))
+        calibration = self._calibration()
+        fit = nereids.fit_open_beam(edges, open_counts, calibration)
+        held = fit.beam.held_curvature
+        assert held is not None and fit.beam.intervals > 1
+        rebuilt = nereids.Beam(fit.beam.knot_span_us, fit.beam.coefficients, held)
+        dropped = nereids.Beam(fit.beam.knot_span_us, fit.beam.coefficients)
+        assert rebuilt.held_curvature == held and dropped.held_curvature is None
+        measurement = nereids.Measurement(
+            time_edges_us=edges,
+            charge_ratio=1.0,
+            normalization=nereids.Value.known(1.0),
+            regions=[
+                nereids.Region(
+                    open_counts=open_counts,
+                    sample_counts=open_counts,
+                    pixels=1.0,
+                    background=[nereids.Value.known(0.0)] * 3,
+                    gamma_transmission=nereids.Value.known(1.0),
+                )
+            ],
+        )
+        kept = nereids.expected_counts(measurement, calibration, [fit.beam], halvings=2)
+        again = nereids.expected_counts(measurement, calibration, [rebuilt], halvings=2)
+        lost = nereids.expected_counts(measurement, calibration, [dropped], halvings=2)
+        np.testing.assert_array_equal(again.open[0], kept.open[0])
+        # The pulse's tail feeds the first bins from before the first knot.
+        assert np.max(np.abs(lost.open[0] / kept.open[0] - 1.0)) > 1e-6
+        with pytest.raises(ValueError, match="curvature"):
+            nereids.Beam(fit.beam.knot_span_us, fit.beam.coefficients, float("nan"))
+
     def test_a_foil_is_calibrated_into_a_file_a_calibration_reads(self, u238_data, tmp_path):
         edges = np.linspace(650.0, 760.0, 111)
         known, measured = nereids.Value.known, nereids.Value.measured
@@ -948,6 +1112,19 @@ class TestCountsApi:
                 unmeasured, start, str(tmp_path / "refused.json"), **runs
             )
         assert not (tmp_path / "refused.json").exists()
+        held_path = str(tmp_path / "known.json")
+        held = nereids.calibrate_pulse(foil(counts, measured(5e-4, 5e-6), known(300.0)), start, held_path, **runs)
+        assert held.converged
+        assert held.regions[0].temperature_k == 300.0
+        assert nereids.Calibration.from_pulse_calibration_file(held_path).pulse.has_prior
+        instrument = nereids.Calibration.from_pulse_calibration_file(held_path, held=True)
+        assert not instrument.pulse.has_prior
+        assert instrument.t0_us.kind == instrument.flight_path_m.kind == "known"
+        assert instrument.t0_us.value == held.t0_us
+        assert instrument.pulse.alpha[0].kind == "known"
+        assert instrument.pulse.alpha[0].value == held.alpha[0]
+        reread = nereids.fit_counts(foil(counts, measured(5e-4, 5e-6), known(300.0)), instrument)
+        assert (reread.t0_us, reread.alpha[0]) == (held.t0_us, held.alpha[0])
 
         def second(alpha0, name):
             other = nereids.fit_counts(
@@ -983,6 +1160,7 @@ class TestCountsApi:
             )
         assert sorted(file.name for file in tmp_path.iterdir()) == [
             "foil.json",
+            "known.json",
             "other-pulse.json",
             "same-pulse.json",
         ]
@@ -1335,6 +1513,7 @@ class TestCountsApi:
             self._calibration(),
         )
         assert result.converged
+        assert math.isfinite(result.grid_spread) and result.grid_spread <= result.grid_bound
         assert len(result.quantities) == 1
         for j in range(2):
             covariance = np.asarray(result.covariance((0, j)))
@@ -1755,11 +1934,8 @@ class TestTiffIO:
 
         with tempfile.TemporaryDirectory() as tmpdir:
             expected = self._write_chunked_folder(tmpdir, n_frames, h, w)
-            # Evidence-shaped sidecar mirroring measured IPTS-37432 VENUS
-            # autoreduce output (synthetic counts): header
-            # "shutter_time,counts", first start time 1.12e-6 s (7 x the
-            # 160 ns bin -- NOT zero; autoreduce drops pre-trigger bins),
-            # uniform 1.6e-7 s steps.
+            # A sidecar shaped like VENUS autoreduce output: header "shutter_time,counts",
+            # first start 1.12e-6 s (autoreduce drops 7 pre-trigger bins of 160 ns), 1.6e-7 s steps.
             sidecar = os.path.join(tmpdir, "run_Spectra.txt")
             with open(sidecar, "w") as fh:
                 fh.write("shutter_time,counts\n")
@@ -2299,27 +2475,6 @@ class TestNexusIO:
         assert other.beam_dip_fraction is not None
 
 
-# ---------------------------------------------------------------------------
-# Real VENUS regression gate (issue #465)
-# ---------------------------------------------------------------------------
-#
-# Guards against silent changes to the MLBW dispatch path.  The fit below
-# runs on a committed aggregated VENUS Hf 120 min spectrum + the committed
-# Hf-177 ENDF fixture (LRF=2, MLBW) with a Gaussian resolution derived from
-# the VENUS beamline parameters.  If any future change shifts a fit output
-# on this real-data workload, the assertion fails and the PR cannot land
-# without an explicit re-baseline + explanation.
-#
-# The fit deliberately uses a single MLBW isotope + no background so the
-# failure mode is physics-clean (bit-exact bracket of the MLBW evaluator)
-# rather than masked by incidental model complexity.  The expected values
-# are those produced by the fixed code path introduced in issue #465 — a
-# mismatch means either the MLBW evaluator drifted or the batch / per-point
-# paths disagreed again.
-
-
-
-
 # ===========================================================================
 # fit_energy_range Python parameter (#514)
 # ===========================================================================
@@ -2337,7 +2492,7 @@ class TestNexusIO:
 # SAMMY TZERO time-of-flight constant: TOF_FACTOR = sqrt(m_n / (2·eV)) · 1e6.
 # Same formula as `EnergyScaleTransmissionModel::new` in
 # `crates/nereids-fitting/src/transmission_model.rs`, using the CODATA-2018
-# constants from `nereids-core::constants` (NEUTRON_MASS_KG = 1.674927498e-27,
+# constants of `nereids-core::constants` (NEUTRON_MASS_KG = 1.674927498e-27,
 # EV_TO_JOULES = 1.602176634e-19) so this test stays bit-identical to the
 # Rust side; hardcoding 72.297 would drift by ~1e-5 relative on the energy
 # inversion and silently bias the recovered t0.
@@ -2353,13 +2508,6 @@ _TOF_FACTOR = np.sqrt(0.5 * _NEUTRON_MASS_KG / _EV_TO_JOULES) * 1.0e6
 # ===========================================================================
 # Issue #558 — energy-grid validation at the PyO3 boundary
 # ===========================================================================
-#
-# The SLBW / RML / URR / Reich-Moore leaves carry release-mode
-# `assert!(energy_ev.is_finite() && energy_ev > 0.0)` guards.  Every PyO3
-# entry that takes an `energies` argument must validate the grid before
-# any energy reaches those leaves so callers see a clean
-# ``ValueError`` instead of a ``pyo3_runtime.PanicException`` (which is
-# not a subclass of ``ValueError`` and bypasses normal Python error
 
 class TestEnergyGridValidation:
     """Every PyO3 entry that takes ``energies`` must reject malformed grids
@@ -2422,9 +2570,7 @@ class TestStubConformance:
         import ast
         from pathlib import Path
 
-        # Resolve the stub relative to the installed package (works
-        # whether nereids is installed editable from the source tree
-        # or as a wheel that carries the .pyi alongside the .so).
+        # The stub sits inside the package directory, in an editable install and in a wheel.
         nereids_dir = Path(nereids.__file__).resolve().parent
         stub_path = nereids_dir / "__init__.pyi"
         assert stub_path.exists(), f"missing type stub: {stub_path}"
@@ -2436,19 +2582,8 @@ class TestStubConformance:
                 if not node.name.startswith("_"):
                     stub_names.add(node.name)
 
-        # Dunders + the ``__version__`` style attributes don't belong
-        # in the stub; pyo3's auto-injected ``annotations`` import isn't
-        # an export either.  We also exclude submodules (e.g. PyO3
-        # re-exports the inner ``nereids.nereids`` extension module
-        # itself as an attribute on the outer package) because those
-        # are package plumbing, not typed-surface exports.
-        #
-        # No ``Py*``-prefix filter: every current PyO3 export carries
-        # a ``#[pyclass(name = "...")]`` / ``#[pyo3(name = "...")]``
-        # attribute that strips the prefix on the Python side, so a
-        # runtime symbol that *did* start with ``Py`` would be a real
-        # surface (e.g. an unrenamed ``#[pyclass]``) and should be
-        # gated, not silently skipped.
+        # Dunders, pyo3's ``annotations`` import and submodules are not exports. No ``Py*``
+        # filter: a public name starting with ``Py`` is real surface and is checked too.
         import types
 
         runtime_names = {
@@ -2458,9 +2593,7 @@ class TestStubConformance:
             and not isinstance(getattr(nereids, name), types.ModuleType)
         }
 
-        # Intentional omissions: re-exported third-party modules or
-        # convenience aliases that aren't part of the typed surface.
-        # Keep this set tight — every entry is a drift loophole.
+        # Names outside the typed surface. Each entry is a gap in the drift check.
         intentional_omissions: set[str] = {"NO_TIME_BACKGROUND"}
 
         missing = runtime_names - stub_names - intentional_omissions
@@ -2495,13 +2628,8 @@ class TestStubConformance:
         stub_path = nereids_dir / "__init__.pyi"
         tree = ast.parse(stub_path.read_text(encoding="utf-8"))
 
-        # Map of top-level function name -> ordered list of parameter
-        # names as declared in the stub.  We include positional-only,
-        # positional-or-keyword, the ``*`` marker is skipped, and
-        # keyword-only parameters are appended in declaration order.
-        # ``self`` / ``cls`` cannot appear at module scope; ignore
-        # ``*args`` / ``**kwargs`` because none of our exports use them
-        # and including them would only weaken the comparison.
+        # Function name -> its parameter names in stub order, keyword-only ones last;
+        # ``*args`` and ``**kwargs`` are left out since no export uses them.
         stub_params: dict[str, list[str]] = {}
         for node in tree.body:
             if not isinstance(node, ast.FunctionDef):
@@ -2530,7 +2658,7 @@ class TestStubConformance:
                 sig = inspect.signature(rt_obj)
             except (TypeError, ValueError):
                 # PyO3 builtins can refuse signature introspection on
-                # rare overload shapes.  Skip rather than fail — the
+                # rare overload shapes.  Skip, do not fail — the
                 # name-presence gate above still applies.
                 continue
             # Drop *args / **kwargs entries on the runtime side too;
@@ -2608,9 +2736,8 @@ class TestIkedaCarpenterCausalResponse:
         assert 0.999 < probabilities.sum() <= 1.0
 
     def test_partial_window_reports_known_missing_mass(self):
-        # A deliberately partial window whose true mass is the analytic
-        # Gamma(3, alpha) CDF at the cut: a binding that silently renormalized
-        # the window would report 1.0 instead.
+        # A partial window whose true mass is the Gamma(3, alpha) CDF at the cut;
+        # a binding that renormalized the window would report 1.0.
         flight_path_m = 25.0
         energy_ev = 4.0
         alpha = 2.0
@@ -2637,10 +2764,8 @@ class TestIkedaCarpenterCausalResponse:
         assert probabilities[0] < 1.0
 
     def test_energy_dependent_beta_law_scales_storage_tail(self):
-        # With alpha and beta both proportional to sqrt(E), the pulse is a
-        # pure time rescaling: P(delay <= 2 us at 1 eV) equals
-        # P(delay <= 1 us at 4 eV). A binding that ignored beta_law (or
-        # evaluated it at a fixed reference energy) breaks the equality.
+        # With alpha and beta both proportional to sqrt(E) the pulse only rescales time:
+        # P(delay <= 2 us at 1 eV) = P(delay <= 1 us at 4 eV), which needs beta_law.
         flight_path_m = 25.0
         ic = nereids.IkedaCarpenter(
             flight_path_m=flight_path_m,
@@ -2712,7 +2837,7 @@ def _create_synthetic_nxevent_bank(
         etz = bank.create_dataset(
             "event_time_zero", data=np.asarray(pulse_times_s, dtype=np.float64)
         )
-        # fixed-length ASCII attrs, exactly like SNS/ADARA facility files
+        # ASCII attrs of fixed length, as in SNS/ADARA facility files
         if etz_units is not None:
             etz.attrs["units"] = np.bytes_(etz_units)
         etz.attrs["offset"] = np.bytes_("2026-06-22T19:01:07.183368667-04:00")
@@ -2781,10 +2906,8 @@ class TestRunLogAndBankSpectrum:
         assert log.n_dropped_corrupt == 2
         assert log.times.shape == (4,)
         assert not np.any(log.values < 1.0)
-        # Cleaned log feeds intervals_where without error.  The state on
-        # [0, 2) was recorded only by the garbage record, so the interval
-        # starts at the first clean entry; the end is the f32-ULP-padded
-        # run end.
+        # Only the garbage record covered [0, 2), so the interval starts at the first
+        # clean entry and ends at the f32-ULP-padded run end.
         iv = nereids.intervals_where(log.times, log.values, log.duration_s, min_value=27.0)
         assert len(iv) == 1
         assert iv[0][0] == pytest.approx(2.0)
@@ -2830,7 +2953,7 @@ class TestRunLogAndBankSpectrum:
         assert list(s.counts) == [0, 15]
         assert s.tof_edges_us.shape == (3,)
         assert s.pulse_time_offset_iso.startswith("2026-06-22")
-        # Filter to the live intervals derived from the pause log:
+        # Filter to the live intervals of the pause log:
         # [0, 2) and [4, 6) keep pulses 0, 1, 4, 5 -> 0+1+4+5 = 10 events.
         log = nereids.read_run_log(path, "pause")
         live = nereids.intervals_where(
@@ -2900,11 +3023,8 @@ class TestResolutionWidthConvention:
     # Grid half-span in units of the nominal width; beyond 6 the remaining
     # Gaussian mass is below 1e-16, so 12 is generous.
     SPAN_IN_WIDTHS = 12
-    # Grid points per nominal width. The trapezoidal second-moment error and
-    # the one-bin impulse's own variance (step^2/12) both scale as (step/W)^2;
-    # at 50 they are ~1e-4 of the measured sigma, two orders below the
-    # tolerances asserted below, while convolution cost scales as the square of
-    # the point count.
+    # Grid points per nominal width: at 50 the discretization errors, which scale as
+    # (step/W)^2, are ~1e-4 of sigma, two orders below the tolerances asserted here.
     SAMPLES_PER_WIDTH = 50
 
     @classmethod
@@ -2954,9 +3074,8 @@ class TestResolutionWidthConvention:
         sigma_t_us = 1.0
         center = 10.0
         tof_factor = 72.2982543982928
-        # Both grids are sized from the same nominal width, so the two
-        # measurements are made on identical abscissae and the ratio below is
-        # a property of the kernels, not of the sampling.
+        # Both grids are sized by one nominal width, so the ratio is a property of the
+        # kernels, not of the sampling.
         nominal = 2.0 * sigma_t_us * center**1.5 / (tof_factor * flight_path_m)
 
         converted = self._measured_sigma_ev(
@@ -3006,3 +3125,25 @@ class TestTimepix1Runs:
         assert [s[2] for s in paused] == [8.0]
         with pytest.raises(ValueError):
             nereids.live_fractions(counts, list(edges), paused)
+
+    def test_a_folder_of_chunks_with_the_same_files_loads_the_first(self, tmp_path):
+        frames = [[[2, 0], [1, 4]], [[3, 1], [0, 2]], [[5, 0], [2, 1]]]
+        _write_tpx1_run(tmp_path, frames, triggers=20)
+        assert nereids.fits_run_chunks(str(tmp_path)) == ["114"]
+        for file in list(tmp_path.glob("run_0_114_*")):
+            copy = tmp_path / file.name.replace("_114_", "_115_")
+            copy.write_bytes(file.read_bytes())
+        assert nereids.fits_run_chunks(str(tmp_path)) == ["114", "115"]
+        with pytest.warns(UserWarning, match=r"loaded chunk 114; chunks \[\"115\"\]"):
+            counts, _, _ = nereids.load_fits_run(str(tmp_path))
+        assert np.array_equal(counts, np.asarray(frames, dtype=float))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            nereids.load_fits_run(str(tmp_path), chunk="115")
+            with pytest.raises(ValueError, match="beam pulses exceed"):
+                nereids.load_fits_run(str(tmp_path), beam_pulses=21.0)
+
+        first = (tmp_path / "run_0_114_00000.fits").read_bytes()
+        (tmp_path / "run_0_115_00001.fits").write_bytes(first)
+        with pytest.raises(ValueError, match="115 differs from 114"):
+            nereids.load_fits_run(str(tmp_path))

@@ -33,6 +33,8 @@ pub struct PoissonConfig {
     pub max_iter: usize,
     /// Whether to compute the covariance and error bars after convergence.
     pub compute_covariance: bool,
+    /// Steps taken before the Newton decrement can end the fit, while it exceeds rounding.
+    pub min_steps: usize,
 }
 
 impl Default for PoissonConfig {
@@ -40,6 +42,7 @@ impl Default for PoissonConfig {
         Self {
             max_iter: 200,
             compute_covariance: true,
+            min_steps: 0,
         }
     }
 }
@@ -1046,7 +1049,8 @@ fn held_by_bound(param: &FitParameter, gradient: f64) -> bool {
 /// `F = Jᵀ diag(1/μ) J + Σₚ Cₚ⁻¹` the expected information, each `Cₚ⁻¹` on
 /// its prior's parameters, is below 1e-6: the
 /// quadratic model built on `F` predicts less than 1e-6 of further
-/// decrease.  Where the deviance is quadratic near the minimum this puts the
+/// decrease. Before `config.min_steps` steps it must also be within the
+/// rounding of the objective defined below.  Where the deviance is quadratic near the minimum this puts the
 /// fit within about 0.0014 standard errors of it, and within 0.01 where the
 /// expected information overstates the curvature, as at one count per bin.
 /// The fit has also converged when none of its trial steps lowers the
@@ -1193,7 +1197,13 @@ pub fn fit_counts(
         let alone = decomposition.own(&linear);
         decrement = Some(left);
         own = alone;
-        if left < NEWTON_DECREMENT_TOL {
+        let misfit: f64 = observations
+            .iter()
+            .zip(&y_model)
+            .map(|(observation, &mean)| observation.misfit(mean))
+            .sum();
+        let resolved = f64::EPSILON * (y_obs.len() as f64 * value.abs() + misfit);
+        if left < NEWTON_DECREMENT_TOL && (iterations >= config.min_steps || left <= resolved) {
             at_minimum = Some(linear);
             stop = Stop::Minimum;
             break;
@@ -1204,12 +1214,6 @@ pub fn fit_counts(
             break;
         }
         let start = params.free_values();
-        let misfit: f64 = observations
-            .iter()
-            .zip(&y_model)
-            .map(|(observation, &mean)| observation.misfit(mean))
-            .sum();
-        let resolved = f64::EPSILON * (y_obs.len() as f64 * value.abs() + misfit);
         let mut accepted = None;
         let mut unusable_decrease = false;
         for _ in 0..MAX_REJECTIONS {

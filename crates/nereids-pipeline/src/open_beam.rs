@@ -10,12 +10,12 @@ use nereids_fitting::likelihood::CountObservation;
 use nereids_fitting::lm::{FitModel, FlatMatrix};
 use nereids_fitting::parameters::{FitParameter, ParameterSet};
 use nereids_fitting::poisson::{PoissonConfig, PoissonResult, Prior, Rejected, Stop, fit_counts};
-use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError};
+use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError, MAX_POINTS, Rows};
 use nereids_physics::ikeda_carpenter::{
     DETECTOR_TAIL_DECAY_US, DetectorPulse, DetectorTail, EnergyLaw, IkedaCarpenterParams,
 };
 
-use crate::beam::BeamSpline;
+use crate::beam::{BEAM_ORIGIN_US, BeamSpline};
 use crate::counts_fit::{Filter, NEGLIGIBLE_PREDICTION, Value};
 use crate::error::PipelineError;
 use crate::pulse_calibration::PulsePrior;
@@ -39,7 +39,7 @@ const FRACTION: (RangeInclusive<f64>, &str) = (0.0..=1.0, "within 0–1");
 const CONSTANT: Value = Value::Known(0.0);
 
 /// A neutron of flight time `u` over the flight path `flight_path_m` (m)
-/// arrives at `t0_us + u` (µs) plus a delay drawn from `pulse`.
+/// arrives at `t0_us + u` (µs) plus a delay distributed as `pulse`.
 /// [`fit_counts`](crate::counts_fit::fit_counts) fits `t0_us`,
 /// `flight_path_m` and the pulse's numbers unless they are known;
 /// [`fit_open_beam`] uses their starting values.
@@ -86,11 +86,21 @@ impl Calibration {
 
 /// The Ikeda–Carpenter pulse with `α = α₀·E^p_α + α₁` and `β = β₀·E^p_β + β₁`
 /// in 1/µs, `E` in eV, a storage fraction `R` over `energy_span_ev`, or linear in
-/// `√E` from `R` at its low end to `R_high` at its high end, the proton
+/// `√E` between `R` at its low end and `R_high` at its high end, the proton
 /// pulse's triangle of FWHM `h` in µs, given by `h²`, in which the counts are
 /// smooth down to `h = 0`, and an optional detector tail.  `α` and `β` must be
 /// at least 1e-9 µs⁻¹ across the span, `β` even where the storage fraction is
 /// 0.
+///
+/// # References
+/// S. Ikeda and J. M. Carpenter, Nucl. Instrum. Methods A 239 (1985) 536,
+/// Eq. 10′: the pulse. `α = α₀·√E` is the high-energy limit of its Eqs. 11–12.
+///
+/// Its Eqs. 13–14, a constant `β` and `R = exp(−E/E₀)`, were fitted for IPNS
+/// moderators below 1 eV. `β = β₀·E^p_β` and a constant `R`, fitted per
+/// instrument, are empirical.
+///
+/// The references give no form for the proton pulse; the triangle is assumed.
 #[derive(Debug, Clone)]
 pub struct Pulse {
     /// `[α₀, α₁]`, in 1/(µs·eV^p_α) and 1/µs, each 0 or more.
@@ -105,7 +115,7 @@ pub struct Pulse {
     /// `h²` in µs², 0 or more.
     pub fwhm_squared_us2: Value,
     /// `R_high`, within 0–1: the storage fraction at the high end of
-    /// `energy_span_ev`, linear in `√E` from `R`.  `None` holds it at `R`.
+    /// `energy_span_ev`, linear in `√E` starting at `R`.  `None` holds it at `R`.
     pub r_high: Option<Value>,
     /// `[f, τ_D]`: the detector records a fraction `f` (0–1) of the counts
     /// late by an exponential delay of mean `τ_D` µs (from 1e-9 to 1e9),
@@ -172,7 +182,7 @@ impl Pulse {
 }
 
 /// The laws of pulse numbers `numbers`, the storage fraction linear in `√E`
-/// from `R` to `R_high` over `storage_span`, or `R` without it.
+/// between `R` and `R_high` over `storage_span`, or `R` without it.
 pub(crate) fn laws(numbers: &[f64], storage_span: Option<(f64, f64)>) -> IkedaCarpenterParams {
     IkedaCarpenterParams {
         alpha: EnergyLaw::PowerE {
@@ -201,11 +211,48 @@ pub(crate) fn laws(numbers: &[f64], storage_span: Option<(f64, f64)>) -> IkedaCa
     }
 }
 
+/// Why an open-beam fit fitted no beam richer than its richest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LadderEnd {
+    /// The next beam is not admitted: its coefficients would number over half
+    /// the bins, or one of its intervals would span under two bins.
+    Admission,
+    /// The fit of the beam of `intervals` intervals did not converge, by `rule`.
+    Unconverged { intervals: usize, rule: String },
+    /// The grid of the beam of `intervals` intervals needs more points than allowed.
+    PointCap { intervals: usize },
+}
+
+impl LadderEnd {
+    /// Whether an admitted beam could not be fitted.
+    #[must_use]
+    pub fn is_early(&self) -> bool {
+        !matches!(self, Self::Admission)
+    }
+}
+
+impl std::fmt::Display for LadderEnd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Admission => f.write_str("the bins admit no richer beam"),
+            Self::Unconverged { intervals, rule } => write!(
+                f,
+                "the open-beam fit with {intervals} intervals did not converge: {rule}"
+            ),
+            Self::PointCap { intervals } => write!(
+                f,
+                "the open-beam fit with {intervals} intervals needs more grid points than allowed"
+            ),
+        }
+    }
+}
+
 /// The fitted open beam.
 #[derive(Debug, Clone)]
 pub struct OpenBeamFit {
-    /// The beam per µs of flight time over the flight-time grid's range; its
-    /// knots span the flight times of the first and last edges.
+    /// The beam per µs of flight time over the flight-time grid's range, as a
+    /// function of the arrival time on the edges' clock without the pulse's
+    /// delay; its knots span the first and last edges.
     /// `covariance` shows how well the counts determine it.
     pub beam: BeamSpline,
     /// Half the selected count deviance at the fit.
@@ -231,8 +278,10 @@ pub struct OpenBeamFit {
     pub overdispersion: Option<f64>,
     /// Whether the chosen beam is the richest fitted; the counts may then hold
     /// structure finer than its intervals, whose misfit `overdispersion`
-    /// includes.
+    /// includes.  [`Self::ladder_end`] says why none richer was fitted.
     pub at_limit: bool,
+    /// Why the fit fitted no beam richer than its richest.
+    pub ladder_end: LadderEnd,
     /// Step, in µs, of the returned fit's grid, which meets [`BOUND`] when the
     /// fit converged.
     pub step_us: f64,
@@ -247,8 +296,9 @@ pub struct OpenBeamFit {
 /// counts arriving in it, or every one when that is `None`.  `known` gives,
 /// per bin, the counts that arrive without the beam, before the live fraction,
 /// or none when that is `None`.  `ln φ`, the
-/// logarithm of the beam, is a cubic spline in `ln u` with knots from the
-/// first edge's flight time to the last edge's; outside them the beam is the
+/// logarithm of the beam, is a cubic spline in `ln u`, `u` the arrival time
+/// on the edges' clock without the pulse's delay, with knots from the first
+/// edge to the last, so they do not move with the starting `t0`; outside them the beam is the
 /// spline's continuation, which reaches the bins only through the pulse's
 /// delay or, for a folded pulse, its early tail.  Neutrons faster than the
 /// grid's range, each reaching the bins with less than
@@ -261,7 +311,8 @@ pub struct OpenBeamFit {
 /// and the beam refitted on each finer grid, until the refitted beam's
 /// predicted counts differ from the coarser grid's by at most [`BOUND`].  A
 /// candidate that does not converge, or needs more grid points than allowed,
-/// ends the ladder.  The candidate with the lowest `D / overdispersion + 2k` is
+/// ends the ladder, and [`OpenBeamFit::ladder_end`] says which.  The candidate
+/// with the lowest `D / overdispersion + 2k` is
 /// returned, `D` twice its deviance and `k` its coefficients.
 ///
 /// Counts too sparse to determine the beam are not supported: the fit may not
@@ -271,9 +322,10 @@ pub struct OpenBeamFit {
 ///
 /// Beam structure at or near the window's first edge is not supported: before
 /// the edge, where neutrons reach the bins only through the pulse's delay, the
-/// beam is the spline's continuation, which the counts cannot check.  Its error
-/// biases the fitted beam near that edge and, through the continuation's mean
-/// curvature, elsewhere; structure just before the edge can leave the first
+/// beam is the spline's continuation, which the counts cannot check.  A beam of
+/// two intervals or more keeps the one-interval beam's mean curvature there,
+/// which `covariance` takes as known.
+/// Its error biases the fitted beam near that edge; structure just before the edge can leave the first
 /// bins unmatched, which shows as `at_limit` with an overdispersion far above
 /// the detector's.  Start the window where the beam is smooth.
 ///
@@ -288,8 +340,9 @@ pub struct OpenBeamFit {
 /// calibration is not finite and in its quantity's range, a measured one's sd
 /// is not finite and positive, bounds are not `lower < upper` in that range
 /// with the start between them, the pulse's energy span is not `0 < low <
-/// high`, its `n_tau` is below 8, or its starting `α` or `β` is below 1e-9
-/// µs⁻¹ at an end of the span;
+/// high`, its `n_tau` is below 8, its starting `α` or `β` is below 1e-9
+/// µs⁻¹ at an end of the span, or the first edge, or the grid's earliest
+/// arrival at the starting `t0`, is not after 0 µs on the edges' clock;
 /// [`PipelineError::FlightTimeGrid`] for the grid's refusals, including the
 /// first candidate's halving past the point cap; [`PipelineError::Fitting`] if
 /// the fitter refuses.
@@ -322,6 +375,33 @@ pub(crate) enum Acquisition<'a> {
     FirstHit(&'a FirstHit),
 }
 
+/// The lowest and highest energy in eV of the grid a counts fit starts from for
+/// bins `time_edges_us`, at `calibration`'s starting t0, flight path and pulse.
+///
+/// No region's timing offset is included. The grid's flight times are those whose
+/// neutrons can reach the bins through the pulse, the first edge less t0 and more.
+///
+/// # Errors
+/// An invalid instrument or pulse, or bins the grid cannot cover.
+pub fn grid_energy_span_ev(
+    time_edges_us: &[f64],
+    calibration: &Calibration,
+) -> Result<(f64, f64), PipelineError> {
+    let start: Vec<f64> = calibration
+        .instrument()?
+        .iter()
+        .map(|parameter| parameter.value)
+        .collect();
+    let grid = FlightTimeGrid::new(
+        time_edges_us,
+        start[0],
+        start[1],
+        &calibration.pulse.at(&start[2..])?,
+    )?;
+    let energies = grid.energies_ev();
+    Ok((energies[energies.len() - 1], energies[0]))
+}
+
 /// The open-beam fit with `intervals` chosen, or by the ladder for `None`,
 /// through `filter` at its areal density, or through none.
 pub(crate) fn open_beam_with_intervals(
@@ -349,6 +429,14 @@ pub(crate) fn open_beam_with_intervals(
         start[1],
         &calibration.pulse.at(&start[2..])?,
     )?);
+    // The spline is in the logarithm of the time from the origin.
+    let earliest_us = time_edges_us[0].min(t0_us + grid.range_us().0);
+    if earliest_us <= BEAM_ORIGIN_US {
+        return Err(PipelineError::InvalidParameter(format!(
+            "the open-beam fit needs the first time edge, and the grid's earliest arrival at the \
+             starting t0, after {BEAM_ORIGIN_US} µs on the edges' clock; got {earliest_us} µs"
+        )));
+    }
     validate_counts("open-beam", open_counts, time_edges_us.len() - 1)?;
     let live = validate_live("open-beam", open_live, time_edges_us.len() - 1)?;
     let known = validate_known(known, time_edges_us.len() - 1)?;
@@ -357,7 +445,7 @@ pub(crate) fn open_beam_with_intervals(
     let coefficients = |intervals: usize| intervals + 3;
     let admits = |intervals: usize| {
         2 * coefficients(intervals) <= open_counts.len()
-            && spans_two_bins(time_edges_us, t0_us, intervals)
+            && spans_two_bins(time_edges_us, BEAM_ORIGIN_US, intervals)
     };
     if !admits(1) {
         return Err(PipelineError::InvalidParameter(format!(
@@ -369,8 +457,8 @@ pub(crate) fn open_beam_with_intervals(
         )));
     }
 
-    let u_first = time_edges_us[0] - t0_us;
-    let u_last = time_edges_us[time_edges_us.len() - 1] - t0_us;
+    let u_first = time_edges_us[0] - BEAM_ORIGIN_US;
+    let u_last = time_edges_us[time_edges_us.len() - 1] - BEAM_ORIGIN_US;
     let constant = BeamSpline::constant(u_first, u_last, 1.0);
     let unit = OpenBeamModel::new(&grid, &constant, &[]).filtered(filter)?;
     let per_unit_beam = grid.predict(&unit.beam(constant.coefficients()))?;
@@ -419,21 +507,34 @@ pub(crate) fn open_beam_with_intervals(
         .above(negligible);
     let fit_beam =
         |start: &BeamSpline| fit_beam(&grid, start, &observations, &live, &known, filter);
-    let mut ladder = vec![fit_beam(&ladder_start)?];
-    while let Some(start) = ladder
-        .last()
-        .filter(|candidate| candidate.fit.converged && admits(2 * candidate.beam.intervals()))
-        .map(|candidate| candidate.beam.refined())
-    {
-        match fit_beam(&start) {
-            Ok(candidate) if candidate.fit.converged => ladder.push(candidate),
-            Ok(_)
-            | Err(PipelineError::FlightTimeGrid(FlightTimeGridError::TooManyPoints { .. })) => {
-                break;
+    let first = fit_beam(&ladder_start)?;
+    first_rung(&first.fit)?;
+    let mut ladder = vec![first];
+    let unconverged = |candidate: &Candidate| LadderEnd::Unconverged {
+        intervals: candidate.beam.intervals(),
+        rule: candidate.fit.unconverged.clone().unwrap_or_default(),
+    };
+    let ladder_end = loop {
+        let last = &ladder[ladder.len() - 1];
+        if !last.fit.converged {
+            break unconverged(last);
+        }
+        let intervals = 2 * last.beam.intervals();
+        if !admits(intervals) {
+            break LadderEnd::Admission;
+        }
+        // A richer beam bends before the first knot as the one-interval beam does.
+        match fit_beam(&last.beam.with_held_curvature().refined()) {
+            Ok(candidate) => match richer_end(&candidate.fit, intervals) {
+                None => ladder.push(candidate),
+                Some(end) => break end,
+            },
+            Err(PipelineError::FlightTimeGrid(FlightTimeGridError::TooManyPoints { .. })) => {
+                break LadderEnd::PointCap { intervals };
             }
             Err(error) => return Err(error),
         }
-    }
+    };
 
     let richest = &ladder[ladder.len() - 1].fit;
     let overdispersion = if first_hit.is_some() {
@@ -491,6 +592,7 @@ pub(crate) fn open_beam_with_intervals(
                 }),
             overdispersion,
             at_limit,
+            ladder_end,
             step_us: fit.step_us,
             points: fit.points,
             halvings: fit.halvings,
@@ -498,15 +600,19 @@ pub(crate) fn open_beam_with_intervals(
     })
 }
 
-/// Whether each of `intervals` equal steps of `ln u` across the bins spans two bins or more.
-fn spans_two_bins(time_edges_us: &[f64], t0_us: f64, intervals: usize) -> bool {
+/// Whether each of `intervals` equal steps of `ln u` across the bins spans two
+/// bins or more, `u` the time after `origin_us`.
+fn spans_two_bins(time_edges_us: &[f64], origin_us: f64, intervals: usize) -> bool {
     let last = time_edges_us.len() - 1;
-    let (low, high) = (time_edges_us[0] - t0_us, time_edges_us[last] - t0_us);
+    let (low, high) = (
+        time_edges_us[0] - origin_us,
+        time_edges_us[last] - origin_us,
+    );
     let bins_before = |knot: usize| {
         if knot == intervals {
             return last as f64;
         }
-        let t = t0_us + low * (high / low).powf(knot as f64 / intervals as f64);
+        let t = origin_us + low * (high / low).powf(knot as f64 / intervals as f64);
         let bin = time_edges_us
             .partition_point(|edge| *edge <= t)
             .clamp(1, last)
@@ -622,6 +728,31 @@ struct Candidate {
     fit: GridFit,
 }
 
+/// The point-cap error when the one-interval beam's grid reached the cap unsettled.
+fn first_rung(fit: &GridFit) -> Result<(), PipelineError> {
+    if fit.capped {
+        return Err(FlightTimeGridError::TooManyPoints {
+            step_us: fit.step_us / 2.0,
+        }
+        .into());
+    }
+    Ok(())
+}
+
+/// How the fit of a richer beam of `intervals` intervals ends the ladder; `None` if it converged.
+fn richer_end(fit: &GridFit, intervals: usize) -> Option<LadderEnd> {
+    if fit.converged {
+        None
+    } else if fit.capped {
+        Some(LadderEnd::PointCap { intervals })
+    } else {
+        Some(LadderEnd::Unconverged {
+            intervals,
+            rule: fit.unconverged.clone().unwrap_or_default(),
+        })
+    }
+}
+
 /// A constant incident beam of `exp(theta)` neutrons/us. Pulse folding and a
 /// filter are linear in that level: mu_k = unit_k*exp(theta) + known_k.
 /// `Recorded` applies any known live efficiency after these physical arrivals.
@@ -681,6 +812,8 @@ fn fit_beam(
         observations,
         &dispersion,
         &[],
+        BOUND,
+        AtCap::Unconverged,
         |grid| {
             Ok(Recorded {
                 model: OpenBeamModel::new(grid, start, known).filtered(filter)?,
@@ -705,6 +838,20 @@ pub(crate) struct GridFit {
     pub(crate) step_us: f64,
     pub(crate) points: usize,
     pub(crate) halvings: usize,
+    /// Whether the fit ended because a further halving would pass [`MAX_POINTS`].
+    pub(crate) capped: bool,
+    /// The grid-change spread of the last halving.
+    pub(crate) spread: f64,
+}
+
+/// What a fit does when a further halving would pass [`MAX_POINTS`] before its spread meets
+/// its bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AtCap {
+    /// The fit ends unconverged on its last grid.
+    Unconverged,
+    /// The fit keeps its last grid, converged there, for a caller that sums the fits' spreads.
+    Kept,
 }
 
 /// Beam coefficients can be unusable in the joint model after an open-only fit.
@@ -754,12 +901,48 @@ impl GridStart<'_> {
     }
 }
 
+/// Fits on a grid halved until `done` accepts its grid-change spread.
+///
+/// A halving past [`MAX_POINTS`] ends the fit on its last grid: unconverged, naming up to
+/// the last three spreads and `bound`, the spread a converging fit must reach, or kept
+/// there under [`AtCap::Kept`].
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn fit_on_halved_grids<M: FitModel>(
+    first_grid: &Arc<FlightTimeGrid>,
+    start: GridStart<'_>,
+    observations: &[CountObservation],
+    dispersion: &[f64],
+    priors: &[Prior],
+    bound: f64,
+    at_cap: AtCap,
+    model_on: impl Fn(&Arc<FlightTimeGrid>) -> Result<M, PipelineError>,
+    done: impl Fn(f64, &FlightTimeGrid, &[f64]) -> Result<bool, PipelineError>,
+) -> Result<GridFit, PipelineError> {
+    fit_on_halved_grids_with(
+        &PoissonConfig::default(),
+        first_grid,
+        start,
+        observations,
+        dispersion,
+        priors,
+        bound,
+        at_cap,
+        model_on,
+        done,
+    )
+}
+
+/// As [`fit_on_halved_grids`], with each grid's fit under `config`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fit_on_halved_grids_with<M: FitModel>(
+    config: &PoissonConfig,
     first_grid: &Arc<FlightTimeGrid>,
     mut start: GridStart<'_>,
     observations: &[CountObservation],
     dispersion: &[f64],
     priors: &[Prior],
+    bound: f64,
+    at_cap: AtCap,
     model_on: impl Fn(&Arc<FlightTimeGrid>) -> Result<M, PipelineError>,
     done: impl Fn(f64, &FlightTimeGrid, &[f64]) -> Result<bool, PipelineError>,
 ) -> Result<GridFit, PipelineError> {
@@ -776,10 +959,30 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
     let mut grid = Arc::clone(first_grid);
     let mut coarse = model_on(&grid)?;
     let mut halvings = 0;
+    let mut spreads: Vec<f64> = Vec::new();
+    let mut last: Option<GridFit> = None;
     loop {
-        let finer = Arc::new(grid.halved()?);
+        let finer = match grid.halved_shared() {
+            Ok(finer) => finer,
+            Err(FlightTimeGridError::TooManyPoints { .. }) if last.is_some() => {
+                let last = last.expect("a fit on the last grid");
+                if at_cap == AtCap::Kept {
+                    return Ok(GridFit {
+                        capped: true,
+                        ..last
+                    });
+                }
+                return Ok(GridFit {
+                    converged: false,
+                    unconverged: Some(capped(&spreads, bound, last.step_us)),
+                    capped: true,
+                    ..last
+                });
+            }
+            Err(error) => return Err(error.into()),
+        };
         let fine = model_on(&finer)?;
-        let result = start.fit(&fine, &weighted, priors, &PoissonConfig::default())?;
+        let result = start.fit(&fine, &weighted, priors, config)?;
         let parameters = &start.parameters;
         let unconverged = match result.stop {
             Stop::Minimum if result.params.iter().all(|p| p.is_finite()) => None,
@@ -868,27 +1071,46 @@ pub(crate) fn fit_on_halved_grids<M: FitModel>(
                 Some(rule)
             }
         };
-        let converged = unconverged.is_none();
         let predicted = fine.evaluate(&result.params)?;
         let spread =
             grid_change_spread(observations, &predicted, &coarse.evaluate(&result.params)?);
         let coarse_grid = std::mem::replace(&mut grid, finer);
         coarse = fine;
         halvings += 1;
-        if !converged || done(spread, &coarse_grid, &result.params)? {
-            return Ok(GridFit {
-                result,
-                converged,
-                unconverged,
-                predicted,
-                coarse: coarse_grid,
-                fine: Arc::clone(&grid),
-                step_us: grid.step_us(),
-                points: grid.flight_times_us().len(),
-                halvings,
-            });
+        spreads.push(spread);
+        let settled = unconverged.is_none() && done(spread, &coarse_grid, &result.params)?;
+        let converged = unconverged.is_none();
+        let fit = GridFit {
+            result,
+            converged,
+            unconverged,
+            predicted,
+            coarse: coarse_grid,
+            fine: Arc::clone(&grid),
+            step_us: grid.step_us(),
+            points: grid.flight_times_us().len(),
+            halvings,
+            capped: false,
+            spread,
+        };
+        if !converged || settled {
+            return Ok(fit);
         }
+        last = Some(fit);
     }
+}
+
+/// Why a fit ends on the last grid below [`MAX_POINTS`]: its last spreads against `bound`.
+fn capped(spreads: &[f64], bound: f64, step_us: f64) -> String {
+    let last: Vec<String> = spreads[spreads.len().saturating_sub(3)..]
+        .iter()
+        .map(|spread| format!("{spread:.2e}"))
+        .collect();
+    format!(
+        "the flight-time grid did not settle within {MAX_POINTS} points: its last halvings, to \
+         {step_us:.3e} µs, gave grid-change spreads of {} against a bound of {bound:.2e}",
+        last.join(", ")
+    )
 }
 
 pub(crate) struct Recorded<'a, M> {
@@ -927,6 +1149,37 @@ pub(crate) fn combined(basis: &[[(usize, f64); 5]], coefficients: &[f64]) -> Vec
         .collect()
 }
 
+/// The Jacobian columns of the beam's `coefficients`, from one pass over the
+/// grid's points.
+///
+/// For each of `values`, one set of bins per coefficient `c`: the counts
+/// `rows` predict for `values · ∂ ln φ/∂c`.
+pub(crate) fn beam_columns(
+    rows: &Rows,
+    basis: &[[(usize, f64); 5]],
+    coefficients: usize,
+    values: &[&[f64]],
+) -> Vec<Vec<Vec<f64>>> {
+    let mut columns = vec![vec![vec![0.0; rows.bins()]; coefficients]; values.len()];
+    for (point, pairs) in basis.iter().enumerate() {
+        for (at, &(index, _)) in pairs.iter().enumerate() {
+            if pairs[..at].iter().any(|&(earlier, _)| earlier == index) {
+                continue;
+            }
+            let slope: f64 = pairs
+                .iter()
+                .filter(|&&(i, _)| i == index)
+                .map(|&(_, w)| w)
+                .sum();
+            for (run, values) in values.iter().enumerate() {
+                rows.add_point(point, slope * values[point], &mut columns[run][index]);
+            }
+        }
+    }
+    columns
+}
+
+#[cfg(test)]
 pub(crate) fn weights_of(basis: &[[(usize, f64); 5]], index: usize) -> Vec<f64> {
     basis
         .iter()
@@ -943,19 +1196,27 @@ pub(crate) fn weights_of(basis: &[[(usize, f64); 5]], index: usize) -> Vec<f64> 
 pub(crate) struct OpenBeamModel {
     grid: Arc<FlightTimeGrid>,
     basis: Vec<[(usize, f64); 5]>,
+    offset: Vec<f64>,
     known: Vec<f64>,
     transmission: Option<Vec<f64>>,
 }
 
 impl OpenBeamModel {
     pub(crate) fn new(grid: &Arc<FlightTimeGrid>, beam: &BeamSpline, known: &[f64]) -> Self {
+        let shift = grid.t0_us() - BEAM_ORIGIN_US;
+        let at = |read: &dyn Fn(f64) -> f64| -> Vec<f64> {
+            (grid.flight_times_us().iter())
+                .map(|&u| read(shift + u))
+                .collect()
+        };
         Self {
             grid: Arc::clone(grid),
             basis: grid
                 .flight_times_us()
                 .iter()
-                .map(|&u| beam.basis(u))
+                .map(|&u| beam.basis(shift + u))
                 .collect(),
+            offset: at(&|u| beam.log_offset(u)),
             known: known.to_vec(),
             transmission: None,
         }
@@ -978,15 +1239,12 @@ impl OpenBeamModel {
     pub(crate) fn beam(&self, coefficients: &[f64]) -> Vec<f64> {
         let beam = combined(&self.basis, coefficients)
             .into_iter()
-            .map(f64::exp);
+            .zip(&self.offset)
+            .map(|(carried, offset)| (carried + offset).exp());
         match &self.transmission {
             Some(transmission) => beam.zip(transmission).map(|(phi, t)| phi * t).collect(),
             None => beam.collect(),
         }
-    }
-
-    pub(crate) fn log_slope(&self, index: usize) -> Vec<f64> {
-        weights_of(&self.basis, index)
     }
 
     pub(crate) fn counts(&self, values: &[f64]) -> Result<Vec<f64>, FittingError> {
@@ -1012,15 +1270,16 @@ impl FitModel for OpenBeamModel {
         y_current: &[f64],
     ) -> Option<FlatMatrix> {
         let beam = self.beam(params);
+        let [columns] = <[_; 1]>::try_from(beam_columns(
+            self.grid.rows(),
+            &self.basis,
+            params.len(),
+            &[&beam],
+        ))
+        .ok()?;
         let mut jacobian = FlatMatrix::zeros(y_current.len(), free_param_indices.len());
         for (col, &index) in free_param_indices.iter().enumerate() {
-            let values: Vec<f64> = self
-                .log_slope(index)
-                .iter()
-                .zip(&beam)
-                .map(|(slope, phi)| slope * phi)
-                .collect();
-            for (row, value) in self.counts(&values).ok()?.into_iter().enumerate() {
+            for (row, &value) in columns[index].iter().enumerate() {
                 *jacobian.get_mut(row, col) = value;
             }
         }
@@ -1212,6 +1471,45 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn the_grid_span_takes_t0_off_the_edges_and_reaches_earlier_through_the_pulse() {
+        let edges: Vec<f64> = (300..=400).map(f64::from).collect();
+        let at = |t0_us: f64| {
+            let calibration = Calibration {
+                t0_us: Value::Known(t0_us),
+                flight_path_m: Value::Known(25.0),
+                pulse: Pulse {
+                    alpha: [Value::Known(0.0), Value::Known(2.0)],
+                    beta: [Value::Known(0.0), Value::Known(0.5)],
+                    exponents: [Value::Known(0.5); 2],
+                    r: Value::Known(0.2),
+                    fwhm_squared_us2: Value::Known(0.0),
+                    r_high: None,
+                    detector_tail: None,
+                    energy_span_ev: (0.3, 1000.0),
+                    n_tau: 600,
+                    line_span_ev: None,
+                    prior: None,
+                },
+            };
+            grid_energy_span_ev(&edges, &calibration).expect("span")
+        };
+        let energy =
+            |flight_us: f64| (nereids_physics::resolution::TOF_FACTOR * 25.0 / flight_us).powi(2);
+        for t0_us in [0.0, 20.0] {
+            let (low, high) = at(t0_us);
+            assert!(low <= energy(400.0 - t0_us), "{t0_us}: {low}");
+            assert!(high > energy(300.0 - t0_us), "{t0_us}: {high}");
+        }
+        // A 20 µs offset moves the first edge's energy up 15 %, past a 10 % margin.
+        assert!(
+            at(20.0).1 > 1.14 * at(0.0).1,
+            "{:?} {:?}",
+            at(20.0),
+            at(0.0)
+        );
+    }
+
     pub(crate) const FLIGHT_PATH_M: f64 = 25.0;
     pub(crate) const T0_US: f64 = 3.0;
     pub(crate) const EDGES_US: std::ops::RangeInclusive<u32> = 350..=470;
@@ -1279,6 +1577,162 @@ pub(crate) mod tests {
         }
     }
 
+    /// Counts of one free level plus an offset that a grid's step sets.
+    struct Offset(f64);
+
+    impl FitModel for Offset {
+        fn evaluate(&self, params: &[f64]) -> Result<Vec<f64>, FittingError> {
+            Ok(vec![params[0] + self.0; 4])
+        }
+
+        fn analytical_jacobian(&self, _: &[f64], free: &[usize], _: &[f64]) -> Option<FlatMatrix> {
+            let mut slopes = FlatMatrix::zeros(4, free.len());
+            for row in 0..4 {
+                *slopes.get_mut(row, 0) = 1.0;
+            }
+            Some(slopes)
+        }
+    }
+
+    fn fit_with_offset_power(size: f64, power: f64) -> GridFit {
+        fit_with_offset_power_to(size, power, BOUND)
+    }
+
+    fn fit_with_offset_power_to(size: f64, power: f64, bound: f64) -> GridFit {
+        let first = grid(None);
+        let step = first.step_us();
+        let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 90.0)]);
+        fit_on_halved_grids(
+            &first,
+            GridStart {
+                parameters: &mut level,
+                fallback: &[],
+            },
+            &[CountObservation::poisson(100.0).unwrap(); 4],
+            &[1.0; 4],
+            &[],
+            bound,
+            AtCap::Unconverged,
+            |grid| Ok(Offset(size * (grid.step_us() / step).powf(power))),
+            |spread, _, _| Ok(spread <= bound),
+        )
+        .expect("fit")
+    }
+
+    #[test]
+    fn a_grid_change_that_does_not_reach_the_bound_within_the_point_cap_ends_unsettled() {
+        // Spreads shrink by 2^(-2 power) a halving: 0.87 here.
+        let slow = fit_with_offset_power(40.0, 0.1);
+        assert!(!slow.converged && slow.capped);
+        assert!(
+            slow.points <= MAX_POINTS && 2 * slow.points > MAX_POINTS,
+            "{}",
+            slow.points
+        );
+        let rule = slow.unconverged.expect("rule");
+        assert!(
+            rule.starts_with("the flight-time grid did not settle within"),
+            "{rule}"
+        );
+        let fast = fit_with_offset_power(40.0, 2.0);
+        assert!(fast.converged, "{:?}", fast.unconverged);
+    }
+
+    #[test]
+    fn a_slow_grid_change_that_reaches_the_bound_before_the_point_cap_settles() {
+        // Spreads 0.0253, 0.0179, 0.0127, then 0.0090 within the bound.
+        let slow = fit_with_offset_power(5.0, 0.25);
+        assert!(slow.converged, "{:?}", slow.unconverged);
+        assert_eq!(slow.halvings, 4);
+    }
+
+    #[test]
+    fn a_fit_that_keeps_its_grid_at_the_point_cap_converges_there_with_its_last_spread() {
+        let first = grid(None);
+        let step = first.step_us();
+        let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 90.0)]);
+        let bound = 1e-4 * BOUND;
+        let kept = fit_on_halved_grids(
+            &first,
+            GridStart {
+                parameters: &mut level,
+                fallback: &[],
+            },
+            &[CountObservation::poisson(100.0).unwrap(); 4],
+            &[1.0; 4],
+            &[],
+            bound,
+            AtCap::Kept,
+            |grid| Ok(Offset(5.0 * (grid.step_us() / step).powf(0.25))),
+            |spread, _, _| Ok(spread <= bound),
+        )
+        .expect("fit");
+        assert!(kept.converged && kept.capped, "{:?}", kept.unconverged);
+        assert!(kept.spread > bound);
+        let refused = fit_with_offset_power_to(5.0, 0.25, bound);
+        assert_eq!(
+            (kept.halvings, kept.spread),
+            (refused.halvings, refused.spread)
+        );
+    }
+
+    #[test]
+    fn a_grid_change_that_does_not_reach_a_region_s_share_of_the_bound_ends_unsettled() {
+        // A map region's bound is its share of the counts times BOUND.
+        let slow = fit_with_offset_power_to(5.0, 0.25, 1e-4 * BOUND);
+        assert!(!slow.converged);
+        let rule = slow.unconverged.expect("rule");
+        assert!(rule.ends_with("against a bound of 1.00e-6"), "{rule}");
+    }
+
+    #[test]
+    fn a_first_rung_whose_grid_reaches_the_point_cap_unsettled_is_the_point_cap_error() {
+        let slow = fit_with_offset_power(40.0, 0.1);
+        match first_rung(&slow) {
+            Err(PipelineError::FlightTimeGrid(FlightTimeGridError::TooManyPoints { .. })) => {}
+            other => panic!("{other:?}"),
+        }
+        assert!(first_rung(&fit_with_offset_power(40.0, 2.0)).is_ok());
+    }
+
+    #[test]
+    fn a_richer_rung_whose_grid_reaches_the_point_cap_unsettled_ends_the_ladder_at_the_cap() {
+        let slow = fit_with_offset_power(40.0, 0.1);
+        assert_eq!(
+            richer_end(&slow, 2),
+            Some(LadderEnd::PointCap { intervals: 2 })
+        );
+        assert_eq!(richer_end(&fit_with_offset_power(40.0, 2.0), 2), None);
+    }
+
+    #[test]
+    fn a_grid_change_that_stalls_then_drops_settles() {
+        // Offsets 3.1, 2.1, 1.1, 0.1, 0: spreads 0.04 three times, then 0.0004.
+        let first = grid(None);
+        let step = first.step_us();
+        let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 90.0)]);
+        let fit = fit_on_halved_grids(
+            &first,
+            GridStart {
+                parameters: &mut level,
+                fallback: &[],
+            },
+            &[CountObservation::poisson(100.0).unwrap(); 4],
+            &[1.0; 4],
+            &[],
+            BOUND,
+            AtCap::Unconverged,
+            |grid| {
+                let halvings = (step / grid.step_us()).log2().round() as usize;
+                Ok(Offset([3.1, 2.1, 1.1, 0.1, 0.0][halvings.min(4)]))
+            },
+            |spread, _, _| Ok(spread <= BOUND),
+        )
+        .expect("fit");
+        assert!(fit.converged, "{:?}", fit.unconverged);
+        assert_eq!(fit.halvings, 4);
+    }
+
     #[test]
     fn a_grid_fit_names_the_rule_that_ended_the_fitter() {
         let mut level = ParameterSet::new(vec![FitParameter::unbounded("level", 50.0)]);
@@ -1291,6 +1745,8 @@ pub(crate) mod tests {
             &[CountObservation::poisson(100.0).unwrap(); 4],
             &[1.0; 4],
             &[],
+            BOUND,
+            AtCap::Unconverged,
             |_| Ok(Backwards),
             |_, _, _| Ok(true),
         )
@@ -1505,6 +1961,88 @@ pub(crate) mod tests {
             .unwrap_err();
             assert!(error.to_string().contains("endpoint error"));
             assert_eq!(parameters.all_values(), before);
+        }
+    }
+
+    #[test]
+    fn the_beam_s_jacobian_is_each_coefficient_s_predicted_slope_to_the_bit() {
+        let grid = grid(Some(0.35));
+        let (u_lo, u_hi) = grid.range_us();
+        let wide = BeamSpline::constant(u_lo.max(1.0), u_hi, 3.0e4)
+            .refined()
+            .refined()
+            .refined();
+        let coefficients: Vec<f64> = wide
+            .coefficients()
+            .iter()
+            .enumerate()
+            .map(|(i, c)| c + 0.3 * (1.7 * i as f64).sin())
+            .collect();
+        let beam = wide.with_coefficients(&coefficients);
+        let model = OpenBeamModel::new(&grid, &beam, &[]);
+        let free: Vec<usize> = (0..coefficients.len()).collect();
+        let bins = grid.time_edges_us().len() - 1;
+        let jacobian = model
+            .analytical_jacobian(&coefficients, &free, &vec![0.0; bins])
+            .expect("a Jacobian");
+        let phi = model.beam(&coefficients);
+        let twice = model
+            .analytical_jacobian(&coefficients, &[2, 2], &vec![0.0; bins])
+            .expect("a Jacobian");
+        for row in 0..bins {
+            assert_eq!(twice.get(row, 0).to_bits(), jacobian.get(row, 2).to_bits());
+            assert_eq!(twice.get(row, 1).to_bits(), jacobian.get(row, 2).to_bits());
+        }
+        let halved: Vec<f64> = phi.iter().map(|phi| 0.5 * phi).collect();
+        let both = beam_columns(
+            grid.rows(),
+            &model.basis,
+            coefficients.len(),
+            &[&phi, &halved],
+        );
+        for &index in &free {
+            let slope = weights_of(&model.basis, index);
+            for (run, values) in [&phi, &halved].into_iter().enumerate() {
+                let values: Vec<f64> = slope.iter().zip(values).map(|(s, v)| s * v).collect();
+                assert_eq!(both[run][index], grid.predict(&values).expect("predicted"));
+            }
+        }
+        for &index in &free {
+            let values: Vec<f64> = weights_of(&model.basis, index)
+                .iter()
+                .zip(&phi)
+                .map(|(slope, phi)| slope * phi)
+                .collect();
+            let column = grid.predict(&values).expect("predicted");
+            for (row, value) in column.iter().enumerate() {
+                assert_eq!(jacobian.get(row, index).to_bits(), value.to_bits());
+            }
+        }
+    }
+
+    #[test]
+    fn beams_fitted_on_one_grid_share_its_halved_grids() {
+        let grid = grid(None);
+        let (u_lo, u_hi) = grid.range_us();
+        let start = BeamSpline::constant(u_lo.max(1.0), u_hi, 2.0e3);
+        let bins = grid.time_edges_us().len() - 1;
+        let unit = OpenBeamModel::new(&grid, &start, &[]);
+        let counts: Vec<f64> = (unit.evaluate(start.coefficients()).expect("counts"))
+            .iter()
+            .map(|c| c.round())
+            .collect();
+        let observed: Vec<CountObservation> = counts
+            .iter()
+            .map(|&count| CountObservation::poisson(count).expect("a count"))
+            .collect();
+        let (live, known) = (vec![1.0; bins], vec![0.0; bins]);
+        for start in [start.clone(), start.refined()] {
+            let rung = fit_beam(&grid, &start, &observed, &live, &known, None).expect("a fit");
+            let mut shared = Arc::clone(&grid);
+            for _ in 0..rung.fit.halvings {
+                shared = shared.halved_shared().expect("halved");
+            }
+            assert!(Arc::ptr_eq(&shared, &rung.fit.fine));
         }
     }
 }

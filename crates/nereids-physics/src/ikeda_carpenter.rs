@@ -98,9 +98,9 @@
 //!   energy scale by default — a pure shape/width fit. It can optionally fit a
 //!   SHARED `(t0, L_scale)` under a metrology prior (`with_position_prior`) for
 //!   joint energy-scale / identifiability work. A *free, per-family* position knob
-//!   is deliberately NOT used: because the lag is the same basis as `L_scale`, a
-//!   free position lets a wrong (symmetric) family imitate the asymmetric shift
-//!   and erodes the model-selection χ² (the discriminator is then only the
+//!   has no *free, per-family* position knob: the lag shares the basis of `L_scale`,
+//!   so a free position would allow a wrong (symmetric) family to imitate the asymmetric
+//!   shift and erode the model-selection χ² (the discriminator would then be only the
 //!   position-independent skew/tail). See `nereids-fitting`'s
 //!   `free_l_scale_absorbs_asymmetric_lag_and_erodes_discrimination`.
 //!
@@ -194,11 +194,11 @@ const FAST_REACH_E_FOLDS: f64 = 18.0;
 const SLOW_REACH_E_FOLDS: f64 = 16.0;
 
 /// Storage fractions below this are treated as "no storage tail" when sizing
-/// the τ-grid. DELIBERATELY two decades below [`TRIM_REL`], not derived from
+/// the τ-grid. Set two decades below [`TRIM_REL`], not computed from
 /// it: whether a slow tail actually survives the [`TRIM_REL`] trim depends on
 /// the α/β contrast (the trim threshold is relative to the prompt-dominated
 /// peak, and the slow term's peak weight scales with both R and β/α), so no
-/// single constant derived from [`TRIM_REL`] is exact for every admitted
+/// single constant set by [`TRIM_REL`] is exact for every admitted
 /// (α, β) — treating a larger R as absent would be a hidden approximation.
 /// The margin's only consequence is conservatism: for R ∈ (1e-9, ~1e-7) the
 /// τ-grid is sized — and the [`MAX_TAU_SAMPLES`] cap gate applied — for a
@@ -210,18 +210,28 @@ const R_NEGLIGIBLE: f64 = 1e-9;
 /// Cap on the τ-sample count spanning the PULSE BODY (`[0, τ_max]`) of one
 /// synthesized kernel. The τ-step is anchored to the prompt core and refined
 /// to resolve active folds (see [`tau_geometry`]), so a long storage tail
-/// (β ≪ α with R > 0) grows the sample COUNT rather than the step; this cap
+/// (β ≪ α with R > 0) grows the sample COUNT, not the step; this cap
 /// bounds that growth (CPU/memory) by widening the step to
 /// `tau_max / (MAX_TAU_SAMPLES − 1)` — but never past the resolution floor
 /// (prompt core: `fast_reach / (MIN_N_TAU − 1)`; triangle: FWHM /
 /// [`TRI_MIN_SAMPLES_PER_SIDE`]; burst: σ). A parameter/grid combination
 /// whose floor cannot be met within the cap is REJECTED loudly by
-/// [`IkedaCarpenter::new`] instead of silently under-sampled. The actual
+/// [`IkedaCarpenter::new`] and never silently under-sampled. The actual
 /// guarantee is on the pulse body only: the symmetric burst/channel fold
 /// margin (± `GAUSS_REACH_SIGMAS·σ + FWHM` at the resolved step) adds its
 /// samples ON TOP of the cap, so the final grid can exceed
 /// `MAX_TAU_SAMPLES` by the margin sample count.
 const MAX_TAU_SAMPLES: usize = 8192;
+
+/// An exponent under which `e^x` is below half the least subnormal, so rounds to +0.
+const EXP_ZERO: f64 = -746.0;
+
+/// `e^x`, with an exponent under [`EXP_ZERO`] returning +0 without the
+/// library's underflow path.
+#[inline]
+fn decay(x: f64) -> f64 {
+    if x < EXP_ZERO { 0.0 } else { x.exp() }
+}
 
 #[inline]
 fn h_over_cube_taylor(u: f64) -> f64 {
@@ -254,7 +264,7 @@ fn exponential_tail_series(u: f64, shift: u32) -> f64 {
 #[must_use]
 pub fn ic_pulse(alpha: f64, beta: f64, r: f64, tau: f64) -> f64 {
     // Same domain contract as ic_cdf: non-finite parameters return NaN so
-    // garbage in stays visible instead of flooring into a plausible pulse.
+    // garbage in stays visible and is not floored into a plausible pulse.
     if !alpha.is_finite() || !beta.is_finite() || !r.is_finite() {
         return f64::NAN;
     }
@@ -265,7 +275,7 @@ pub fn ic_pulse(alpha: f64, beta: f64, r: f64, tau: f64) -> f64 {
     let beta = beta.max(MIN_RATE);
     let at = alpha * tau;
     // prompt Gamma(3,α): α³τ²/2 · e^{−ατ} = (α/2)(ατ)² e^{−ατ}
-    let fast = 0.5 * alpha * at * at * (-at).exp();
+    let fast = 0.5 * alpha * at * at * decay(-at);
     if r <= 0.0 {
         return fast;
     }
@@ -278,11 +288,11 @@ fn storage_density(alpha: f64, beta: f64, tau: f64) -> f64 {
     let coeff = beta * alpha.powi(3) * tau.powi(3);
     if u.abs() < 0.05 {
         // α ≈ β: bracket/u³ → e^{−βτ}·h(u)/u³ (Taylor); avoids 0/0 cancellation.
-        coeff * (-beta * tau).exp() * h_over_cube_taylor(u)
+        coeff * decay(-beta * tau) * h_over_cube_taylor(u)
     } else {
         // Bounded form: both exponentials are ≤ 1, so β ≫ α (u ≪ 0) cannot
         // overflow (the old `e^{−βτ}·h(u)` factored an `e^{|u|}` → 0·∞ = NaN).
-        let bracket = (-beta * tau).exp() - (-alpha * tau).exp() * (1.0 + u + 0.5 * u * u);
+        let bracket = decay(-beta * tau) - decay(-alpha * tau) * (1.0 + u + 0.5 * u * u);
         coeff * bracket / (u * u * u)
     }
 }
@@ -294,8 +304,8 @@ fn ic_pulse_slope(alpha: f64, beta: f64, r: f64, tau: f64) -> f64 {
     let alpha = alpha.max(MIN_RATE);
     let beta = beta.max(MIN_RATE);
     let at = alpha * tau;
-    let prompt = 0.5 * alpha * at * at * (-at).exp();
-    let prompt_slope = 0.5 * alpha * alpha * at * (2.0 - at) * (-at).exp();
+    let prompt = 0.5 * alpha * at * at * decay(-at);
+    let prompt_slope = 0.5 * alpha * alpha * at * (2.0 - at) * decay(-at);
     if r <= 0.0 {
         return prompt_slope;
     }
@@ -310,7 +320,7 @@ fn ic_pulse_slope(alpha: f64, beta: f64, r: f64, tau: f64) -> f64 {
 /// independent exponential delay with rate β.
 ///
 /// The expression is evaluated without subtracting nearly equal exponentials
-/// when `α ≈ β`. This is the bin-integral companion to [`ic_pulse`].
+/// when `α ≈ β`. It is the bin-integral companion to [`ic_pulse`].
 ///
 /// Domain contract: non-finite `alpha`, `beta`, or `r` returns NaN so garbage
 /// in stays visible; finite non-positive rates are floored to `MIN_RATE`
@@ -338,31 +348,65 @@ pub fn ic_cdf(alpha: f64, beta: f64, r: f64, tau: f64) -> f64 {
         return fast;
     }
 
-    // Far in the tails the general expressions overflow — `at³` or `u³`
-    // reach f64::INFINITY and produce inf·0 / inf/inf = NaN — while the
-    // limits are exact to full f64 precision, so return them directly.
-    // For at ≥ 1e100 the prompt CDF is 1 and the storage correction is
-    // exp(−βτ) with relative error ≤ 3βτ/at; for βτ ≥ 1e100 the storage
-    // delay is instantaneous and the correction is 0.
-    const CDF_TAIL_LIMIT: f64 = 1.0e100;
+    // Past 1e100 `at³` or `u³` overflow to NaN; the limits are exact there: correction
+    // e^(−βτ) with relative error ≤ 3βτ/at for large at, and 0 for large βτ.
     if at >= CDF_TAIL_LIMIT {
-        return (1.0 - r * (-beta * tau).exp()).clamp(0.0, 1.0);
+        return (1.0 - r * decay(-beta * tau)).clamp(0.0, 1.0);
     }
     if beta * tau >= CDF_TAIL_LIMIT {
         return fast;
     }
+    (fast - r * storage_correction(alpha, beta, tau)).clamp(0.0, 1.0)
+}
 
-    // The storage CDF is the prompt CDF minus the positive survival
-    // correction below. Written this way, the α=β limit is Gamma(4, α).
+/// `at` or `βτ` beyond which [`ic_cdf`] and [`ic_survival`] take their exact limits.
+const CDF_TAIL_LIMIT: f64 = 1.0e100;
+
+/// The positive amount by which the storage term's cumulative probability
+/// falls short of the prompt Gamma(3, α) one, for `α, β > 0` and `τ > 0`;
+/// its α = β limit is the Gamma(4, α) one.
+fn storage_correction(alpha: f64, beta: f64, tau: f64) -> f64 {
+    let at = alpha * tau;
     let u = (alpha - beta) * tau;
-    let correction = if u.abs() < 0.05 {
-        at.powi(3) * (-beta * tau).exp() * h_over_cube_taylor(u)
+    if u.abs() < 0.05 {
+        at.powi(3) * decay(-beta * tau) * h_over_cube_taylor(u)
     } else {
         // Bounded form: neither exponential can overflow even when β >> α.
-        let bracket = (-beta * tau).exp() - (-alpha * tau).exp() * (1.0 + u + 0.5 * u * u);
+        let bracket = decay(-beta * tau) - decay(-alpha * tau) * (1.0 + u + 0.5 * u * u);
         at.powi(3) * bracket / u.powi(3)
-    };
-    (fast - r * correction).clamp(0.0, 1.0)
+    }
+}
+
+/// `1 −` [`ic_cdf`], computed without subtracting from 1, so a far tail keeps
+/// its relative precision.
+///
+/// Same domain as [`ic_cdf`]: NaN for non-finite parameters, 1 for a NaN or
+/// non-positive `tau`, 0 at `tau = ∞`.
+#[must_use]
+pub fn ic_survival(alpha: f64, beta: f64, r: f64, tau: f64) -> f64 {
+    if !alpha.is_finite() || !beta.is_finite() || !r.is_finite() {
+        return f64::NAN;
+    }
+    if tau.is_nan() || tau <= 0.0 {
+        return 1.0;
+    }
+    if tau == f64::INFINITY {
+        return 0.0;
+    }
+    let alpha = alpha.max(MIN_RATE);
+    let beta = beta.max(MIN_RATE);
+    let at = alpha * tau;
+    let slow = gamma3_survival(at);
+    if r <= 0.0 {
+        return slow;
+    }
+    if at >= CDF_TAIL_LIMIT {
+        return (r * decay(-beta * tau)).clamp(0.0, 1.0);
+    }
+    if beta * tau >= CDF_TAIL_LIMIT {
+        return slow;
+    }
+    (slow + r * storage_correction(alpha, beta, tau)).clamp(0.0, 1.0)
 }
 
 fn ic_cdf_slopes(alpha: f64, beta: f64, r: f64, tau: f64) -> [f64; 3] {
@@ -373,10 +417,10 @@ fn ic_cdf_slopes(alpha: f64, beta: f64, r: f64, tau: f64) -> [f64; 3] {
         return [0.0; 3];
     }
     let at = alpha * tau;
-    let fast = 0.5 * tau * at * at * (-at).exp();
+    let fast = 0.5 * tau * at * at * decay(-at);
     const CDF_TAIL_LIMIT: f64 = 1.0e100;
     if at >= CDF_TAIL_LIMIT {
-        let storage = (-beta * tau).exp();
+        let storage = decay(-beta * tau);
         return [0.0, r * tau * storage, -storage];
     }
     if beta * tau >= CDF_TAIL_LIMIT {
@@ -384,14 +428,14 @@ fn ic_cdf_slopes(alpha: f64, beta: f64, r: f64, tau: f64) -> [f64; 3] {
     }
     let u = (alpha - beta) * tau;
     let (correction, slope) = if u.abs() < 0.05 {
-        let storage = (-beta * tau).exp();
+        let storage = decay(-beta * tau);
         (
             at.powi(3) * storage * h_over_cube_taylor(u),
             -tau * storage * exponential_tail_series(u, 4),
         )
     } else {
-        let prompt = (-alpha * tau).exp();
-        let bracket = (-beta * tau).exp() - prompt * (1.0 + u + 0.5 * u * u);
+        let prompt = decay(-alpha * tau);
+        let bracket = decay(-beta * tau) - prompt * (1.0 + u + 0.5 * u * u);
         (
             at.powi(3) * bracket / u.powi(3),
             tau * (prompt / (2.0 * u) - 3.0 * bracket / u.powi(4)),
@@ -416,9 +460,42 @@ const GAUSS_LEGENDRE_16: [(f64, f64); 8] = [
     (0.989_400_934_991_649_9, 0.027_152_459_411_754_055),
 ];
 
-fn fold_nodes(alpha: f64, fwhm_us: f64, delay_us: f64, mut node: impl FnMut(f64, f64)) {
+const GAUSS_LEGENDRE_6: [(f64, f64); 3] = [
+    (0.238_619_186_083_196_9, 0.467_913_934_572_691),
+    (0.661_209_386_466_264_5, 0.360_761_573_048_138_6),
+    (0.932_469_514_203_152, 0.171_324_492_379_170_4),
+];
+
+/// The prompt part's largest share of the storage part, as a logarithm, below
+/// which a fold past the triangle takes the 6-point rule.
+const PROMPT_NEGLIGIBLE: f64 = -46.0;
+
+#[cfg(test)]
+thread_local! {
+    static PANELS_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn fold_nodes(pulse: &Recorded, fwhm_us: f64, delay_us: f64, mut node: impl FnMut(f64, f64)) {
+    #[cfg(test)]
+    let smooth_allowed = !PANELS_ONLY.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    let smooth_allowed = true;
+    if smooth_allowed
+        && delay_us >= fwhm_us
+        && pulse.smooth_between(delay_us - fwhm_us, delay_us + fwhm_us, fwhm_us)
+    {
+        for (lo, hi) in [(-fwhm_us, 0.0), (0.0, fwhm_us)] {
+            let (centre, half) = (0.5 * (lo + hi), 0.5 * (hi - lo));
+            for &(position, weight) in &GAUSS_LEGENDRE_6 {
+                for s in [centre - half * position, centre + half * position] {
+                    node(s, half * weight);
+                }
+            }
+        }
+        return;
+    }
     let end = delay_us.min(fwhm_us);
-    let finest = 2.0 / alpha.max(MIN_RATE);
+    let finest = 2.0 / pulse.alpha.max(MIN_RATE);
     for (lo, hi) in [(-fwhm_us, end.min(0.0)), (0.0, end)] {
         let (mut right, mut width) = (hi, finest);
         while right > lo {
@@ -436,13 +513,13 @@ fn fold_nodes(alpha: f64, fwhm_us: f64, delay_us: f64, mut node: impl FnMut(f64,
 }
 
 fn triangle_fold<const N: usize>(
-    alpha: f64,
+    pulse: &Recorded,
     fwhm_us: f64,
     delay_us: f64,
     g: impl Fn(f64) -> [f64; N],
 ) -> [f64; N] {
     let mut total = [0.0; N];
-    fold_nodes(alpha, fwhm_us, delay_us, |s, weight| {
+    fold_nodes(pulse, fwhm_us, delay_us, |s, weight| {
         for (sum, value) in total.iter_mut().zip(g(delay_us - s)) {
             *sum += weight * (fwhm_us - s.abs()) / (fwhm_us * fwhm_us) * value;
         }
@@ -450,9 +527,21 @@ fn triangle_fold<const N: usize>(
     total
 }
 
+/// The unit triangle of FWHM `fwhm_us` µs: its mass at offsets above
+/// `min(delay_us, fwhm_us)`, the part [`triangle_fold`] leaves out.
+fn triangle_mass_above(fwhm_us: f64, delay_us: f64) -> f64 {
+    let end = delay_us.clamp(-fwhm_us, fwhm_us);
+    let squared = |x: f64| x * x / (2.0 * fwhm_us * fwhm_us);
+    if end >= 0.0 {
+        squared(fwhm_us - end)
+    } else {
+        1.0 - squared(fwhm_us + end)
+    }
+}
+
 fn folded_slopes(pulse: &Recorded, fwhm_us: f64, delay_us: f64) -> [f64; 4] {
     let mut slopes = [0.0; 4];
-    fold_nodes(pulse.alpha, fwhm_us, delay_us, |s, weight| {
+    fold_nodes(pulse, fwhm_us, delay_us, |s, weight| {
         let x = delay_us - s;
         let t = (s / fwhm_us).abs();
         let triangle = weight * (1.0 - t) / fwhm_us;
@@ -464,6 +553,25 @@ fn folded_slopes(pulse: &Recorded, fwhm_us: f64, delay_us: f64) -> [f64; 4] {
         slopes[3] += weight * moment * values[3];
     });
     slopes
+}
+
+/// The density folded as [`triangle_fold`] folds it, then [`folded_slopes`],
+/// in one pass over the nodes.
+fn folded_density_and_slopes(pulse: &Recorded, fwhm_us: f64, delay_us: f64) -> [f64; 5] {
+    let mut sums = [0.0; 5];
+    fold_nodes(pulse, fwhm_us, delay_us, |s, weight| {
+        let x = delay_us - s;
+        sums[0] += weight * (fwhm_us - s.abs()) / (fwhm_us * fwhm_us) * pulse.density(x);
+        let t = (s / fwhm_us).abs();
+        let triangle = weight * (1.0 - t) / fwhm_us;
+        let values = pulse.slopes(x);
+        for (slope, value) in sums[1..4].iter_mut().zip(&values[..3]) {
+            *slope += triangle * value;
+        }
+        let moment = (1.0 / 6.0 - 0.5 * t * t + t.powi(3) / 3.0) / (2.0 * fwhm_us);
+        sums[4] += weight * moment * values[3];
+    });
+    sums
 }
 
 /// The pulse at one energy as the detector records it: rates `α` and `β`,
@@ -482,11 +590,40 @@ impl Recorded {
         self.tail.filter(|&(fraction, _)| fraction != 0.0)
     }
 
+    /// Whether, at every delay in `[tau_lo, tau_hi]` µs, the prompt part is
+    /// below `e^PROMPT_NEGLIGIBLE` of the storage part and the rest decays by
+    /// under a factor `e` over `width_us`.
+    fn smooth_between(&self, tau_lo: f64, tau_hi: f64, width_us: f64) -> bool {
+        let (alpha, beta) = (self.alpha.max(MIN_RATE), self.beta.max(MIN_RATE));
+        let rate = self.tail.map_or(beta, |(_, rate)| beta.max(rate));
+        if !(self.r > 0.0 && alpha.is_finite() && rate.is_finite() && rate * width_us <= 1.0) {
+            return false;
+        }
+        // Prompt parts are at most α²τ³·e^(−ατ) up to a factor of order one.
+        let prompt = -alpha * tau_lo
+            + 3.0 * (1.0 + alpha * tau_hi).ln()
+            + (1.0 + tau_hi).ln()
+            + (1.0 + alpha).ln();
+        let storage = (self.r * beta.min(1.0)).ln() - beta * tau_hi;
+        prompt - storage < PROMPT_NEGLIGIBLE
+    }
+
     fn cdf(&self, tau: f64) -> f64 {
         let plain = ic_cdf(self.alpha, self.beta, self.r, tau);
         match self.delayed() {
             None => plain,
             Some((f, rate)) => ((1.0 - f) * plain + f * self.late(rate, tau)[0]).clamp(0.0, 1.0),
+        }
+    }
+
+    /// `1 −` [`Self::cdf`] without subtracting from 1.
+    fn survival(&self, tau: f64) -> f64 {
+        let plain = ic_survival(self.alpha, self.beta, self.r, tau);
+        match self.delayed() {
+            None => plain,
+            Some((f, rate)) => ((1.0 - f) * plain
+                + f * delayed_survival(self.alpha, self.beta, self.r, rate, tau))
+            .clamp(0.0, 1.0),
         }
     }
 
@@ -519,10 +656,15 @@ impl Recorded {
             return [0.0; 2];
         };
         let late = self.late(rate, tau);
-        [
-            late[0] - ic_cdf(self.alpha, self.beta, self.r, tau),
-            -f * rate * rate * late[4],
-        ]
+        let plain = ic_cdf(self.alpha, self.beta, self.r, tau);
+        // Past the median both cumulative probabilities are near 1; their survivals are not.
+        let by_fraction = if plain > 0.5 {
+            ic_survival(self.alpha, self.beta, self.r, tau)
+                - delayed_survival(self.alpha, self.beta, self.r, rate, tau)
+        } else {
+            late[0] - plain
+        };
+        [by_fraction, -f * rate * rate * late[4]]
     }
 
     fn late(&self, rate: f64, tau: f64) -> [f64; 7] {
@@ -530,9 +672,12 @@ impl Recorded {
     }
 }
 
-/// The relative distance from `β` within which [`delayed`] interpolates in
+/// The relative distance to `β` within which [`delayed`] interpolates in
 /// the tail's rate.
 const NEAR_RATE: f64 = 1e-3;
+
+/// A survival under which its edge's cumulative value is above 1/2 past rounding.
+const SURVIVAL_DECIDES: f64 = 0.25;
 
 /// The pulse delayed by an exponential of rate `rate`, at delay `tau`:
 /// `[G, ∂G/∂α, ∂G/∂β, ∂G/∂R, ∂G/∂rate, G′, G″]` with
@@ -560,6 +705,41 @@ fn delayed(alpha: f64, beta: f64, r: f64, rate: f64, tau: f64) -> [f64; 7] {
     total
 }
 
+/// `1 − G` of [`delayed`], with the same interpolation near `β`, without
+/// subtracting from 1.
+fn delayed_survival(alpha: f64, beta: f64, r: f64, rate: f64, tau: f64) -> f64 {
+    let gap = (rate - beta) / (NEAR_RATE * beta);
+    if gap.abs() >= 1.0 {
+        return delayed_survival_apart(alpha, beta, r, rate, tau);
+    }
+    [
+        (-2.0, (gap * gap - 1.0) * (gap - 2.0) / -12.0),
+        (-1.0, (gap + 2.0) * (gap - 1.0) * (gap - 2.0) / 6.0),
+        (1.0, (gap + 2.0) * (gap + 1.0) * (gap - 2.0) / -6.0),
+        (2.0, (gap + 2.0) * (gap * gap - 1.0) / 12.0),
+    ]
+    .iter()
+    .map(|&(node, weight)| {
+        weight * delayed_survival_apart(alpha, beta, r, beta * (1.0 + node * NEAR_RATE), tau)
+    })
+    .sum()
+}
+
+/// `1 − G` of [`delayed_apart`]: `Q₃ + C_λ − Rλ(C_λ − C_β)/(λ − β)`, with
+/// `Q₃` the Gamma(3, α) survival and `C_x` the storage correction at rate `x`.
+fn delayed_survival_apart(alpha: f64, beta: f64, r: f64, rate: f64, tau: f64) -> f64 {
+    if tau.is_nan() || tau <= 0.0 {
+        return 1.0;
+    }
+    if tau == f64::INFINITY {
+        return 0.0;
+    }
+    let alpha = alpha.max(MIN_RATE);
+    let correction = |x: f64| -ic_cdf_slopes(alpha, x, 1.0, tau)[2];
+    let (at_beta, at_rate) = (correction(beta), correction(rate));
+    gamma3_survival(alpha * tau) + at_rate - r * rate * (at_rate - at_beta) / (rate - beta)
+}
+
 fn delayed_apart(alpha: f64, beta: f64, r: f64, rate: f64, tau: f64) -> [f64; 7] {
     if tau.is_nan() || tau <= 0.0 {
         return [0.0; 7];
@@ -569,23 +749,19 @@ fn delayed_apart(alpha: f64, beta: f64, r: f64, rate: f64, tau: f64) -> [f64; 7]
     }
     let alpha = alpha.max(MIN_RATE);
     let at = alpha * tau;
-    let (whole, prompt) = (gamma3_cdf(at), 0.5 * alpha * at * at * (-at).exp());
+    let (whole, prompt) = (gamma3_cdf(at), 0.5 * alpha * at * at * decay(-at));
+    // The first entry leaves out the Gamma(3, α) cumulative probability, so the
+    // difference of the two rates keeps its relative precision where both are near 1.
     let storage = |x: f64| {
         let [by_alpha, by_rate, lost] = ic_cdf_slopes(alpha, x, 1.0, tau);
         let density = -x * lost;
-        [
-            whole + lost,
-            by_alpha,
-            by_rate,
-            density,
-            x * (prompt - density),
-        ]
+        [lost, by_alpha, by_rate, density, x * (prompt - density)]
     };
     let (at_beta, at_rate) = (storage(beta), storage(rate));
     let gap = rate - beta;
     let apart: [f64; 5] = std::array::from_fn(|n| (at_beta[n] - at_rate[n]) / gap);
     [
-        at_rate[0] + r * rate * apart[0],
+        whole + at_rate[0] + r * rate * apart[0],
         at_rate[1] + r * rate * apart[1],
         r * rate * (at_beta[2] + apart[0]) / gap,
         rate * apart[0],
@@ -611,9 +787,8 @@ fn gamma3_cdf(x: f64) -> f64 {
     if x <= 0.0 {
         return 0.0;
     }
-    // Beyond x ≈ 750 the survival term exp(−x)·(1+x+x²/2) underflows to an
-    // exact zero long before the polynomial can overflow (x² reaches
-    // f64::INFINITY only at x ~ 1.3e154, where 0·inf would be NaN).
+    // Past x ≈ 750, exp(−x)·(1+x+x²/2) underflows to exactly 0, long before x² can overflow
+    // (at x ~ 1.3e154, where 0·inf would be NaN).
     if x >= 750.0 {
         return 1.0;
     }
@@ -634,13 +809,25 @@ fn gamma3_cdf(x: f64) -> f64 {
             sum = next;
         }
     }
-    (1.0 - (-x).exp() * (1.0 + x + 0.5 * x * x)).clamp(0.0, 1.0)
+    (1.0 - decay(-x) * (1.0 + x + 0.5 * x * x)).clamp(0.0, 1.0)
+}
+
+/// `1 −` [`gamma3_cdf`] at dimensionless time `x`, without subtracting from 1
+/// where it is small.
+fn gamma3_survival(x: f64) -> f64 {
+    if x < 0.5 {
+        return 1.0 - gamma3_cdf(x);
+    }
+    if x >= 750.0 {
+        return 0.0;
+    }
+    (decay(-x) * (1.0 + x + 0.5 * x * x)).clamp(0.0, 1.0)
 }
 
 /// Energy-dependence law for an Ikeda–Carpenter parameter.
 ///
 /// A small closed set so the *fixed-or-fit* cases share one representation:
-/// fixed ⇒ [`Const`](EnergyLaw::Const); fit ⇒ a parametric law whose
+/// constant ⇒ [`Const`](EnergyLaw::Const); fitted ⇒ a parametric law whose
 /// coefficients are the fit variables.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EnergyLaw {
@@ -655,7 +842,7 @@ pub enum EnergyLaw {
     InverseLambda { a0: f64, a1: f64 },
     /// `exp(−E[meV]/kappa)` — storage fraction `R(E)`, → 0 in the eV regime.
     ExpMilliEv { kappa: f64 },
-    /// Linear in `√E` from `low` at `span_ev.0` to `high` at `span_ev.1` eV,
+    /// Linear in `√E` between `low` at `span_ev.0` and `high` at `span_ev.1` eV,
     /// and between `low` and `high` at every energy.
     SqrtEBetween {
         low: f64,
@@ -865,14 +1052,53 @@ impl IkedaCarpenterParams {
             if h == 0.0 {
                 pulse.cdf(x)
             } else {
-                triangle_fold(pulse.alpha, h, x, |tau| [pulse.cdf(tau)])[0].clamp(0.0, 1.0)
+                triangle_fold(&pulse, h, x, |tau| [pulse.cdf(tau)])[0].clamp(0.0, 1.0)
             }
         };
-        let cdfs: Vec<f64> = detector_time_edges_us
+        // Past the median a bin is the difference of survivals, so a far tail
+        // keeps its relative precision.
+        let survival = |x: f64| {
+            if h == 0.0 {
+                pulse.survival(x)
+            } else {
+                (triangle_fold(&pulse, h, x, |tau| [pulse.survival(tau)])[0]
+                    + triangle_mass_above(h, x))
+                .clamp(0.0, 1.0)
+            }
+        };
+        let delays: Vec<f64> = detector_time_edges_us
             .iter()
-            .map(|edge| cdf(edge - arrival_us))
+            .map(|edge| edge - arrival_us)
             .collect();
-        Ok(cdfs.windows(2).map(|w| (w[1] - w[0]).max(0.0)).collect())
+        let mut cdfs: Vec<Option<f64>> = vec![None; delays.len()];
+        let mut survivals = vec![f64::NAN; delays.len()];
+        let mut above = vec![false; delays.len()];
+        let mut past = false;
+        for (k, &x) in delays.iter().enumerate() {
+            // Past the first edge above the median, a survival under
+            // `SURVIVAL_DECIDES` puts its edge above the median without the cdf.
+            let s = past.then(|| survival(x));
+            if let Some(s) = s.filter(|&s| s < SURVIVAL_DECIDES) {
+                (above[k], survivals[k]) = (true, s);
+                continue;
+            }
+            let c = cdf(x);
+            cdfs[k] = Some(c);
+            if c > 0.5 {
+                past = true;
+                (above[k], survivals[k]) = (true, s.unwrap_or_else(|| survival(x)));
+            }
+        }
+        let mut cdf_at = |k: usize| *cdfs[k].get_or_insert_with(|| cdf(delays[k]));
+        Ok((0..delays.len().saturating_sub(1))
+            .map(|k| {
+                if above[k] && survivals[k + 1].is_finite() {
+                    (survivals[k] - survivals[k + 1]).max(0.0)
+                } else {
+                    (cdf_at(k + 1) - cdf_at(k)).max(0.0)
+                }
+            })
+            .collect())
     }
 
     /// The derivative of each of [`Self::bin_probabilities_at`] with respect
@@ -892,7 +1118,7 @@ impl IkedaCarpenterParams {
             if h == 0.0 {
                 pulse.density(x)
             } else {
-                triangle_fold(pulse.alpha, h, x, |tau| [pulse.density(tau)])[0]
+                triangle_fold(&pulse, h, x, |tau| [pulse.density(tau)])[0]
             }
         };
         let densities: Vec<f64> = detector_time_edges_us
@@ -928,6 +1154,44 @@ impl IkedaCarpenterParams {
         Ok(bin_differences(detector_time_edges_us, arrival_us, slopes))
     }
 
+    /// [`Self::bin_arrival_slopes_at`] then the four of
+    /// [`Self::bin_pulse_slopes_at`], from one evaluation of the pulse per bin edge.
+    ///
+    /// # Errors
+    /// As [`Self::bin_probabilities_at`].
+    pub fn bin_instrument_slopes_at(
+        &self,
+        true_energy_ev: f64,
+        arrival_us: f64,
+        detector_time_edges_us: &[f64],
+    ) -> Result<[Vec<f64>; 5], ResolutionParseError> {
+        let (pulse, h) = self.at_arrival(true_energy_ev, arrival_us, detector_time_edges_us)?;
+        let at_edges: Vec<[f64; 5]> = detector_time_edges_us
+            .iter()
+            .map(|edge| {
+                let x = edge - arrival_us;
+                if h == 0.0 {
+                    let [a, b, c, d] = pulse.slopes(x);
+                    [pulse.density(x), a, b, c, d / 12.0]
+                } else {
+                    folded_density_and_slopes(&pulse, h, x)
+                }
+            })
+            .collect();
+        Ok(std::array::from_fn(|n| {
+            at_edges
+                .windows(2)
+                .map(|w| {
+                    if n == 0 {
+                        w[0][0] - w[1][0]
+                    } else {
+                        w[1][n] - w[0][n]
+                    }
+                })
+                .collect()
+        }))
+    }
+
     /// The derivatives of each of [`Self::bin_probabilities_at`] with
     /// respect to the detector tail's `f` and `τ_D`, each per its unit:
     /// `[∂P/∂f, ∂P/∂τ_D]`, one value per bin.
@@ -952,7 +1216,7 @@ impl IkedaCarpenterParams {
             if h == 0.0 {
                 pulse.tail_slopes(x)
             } else {
-                triangle_fold(pulse.alpha, h, x, |tau| pulse.tail_slopes(tau))
+                triangle_fold(&pulse, h, x, |tau| pulse.tail_slopes(tau))
             }
         };
         Ok(bin_differences(detector_time_edges_us, arrival_us, slopes))
@@ -1127,11 +1391,8 @@ impl IkedaCarpenter {
             .map(|i| (ln_lo + (i as f64 / denom) * (ln_hi - ln_lo)).exp())
             .collect();
 
-        // Reject singular rate laws before the range checks: a near-zero
-        // InverseLambda denominator is an undefined configuration, and eval's
-        // numerical floor would otherwise convert it into a plausible huge
-        // positive rate that the α > 0 / β > 0 checks below cannot distinguish
-        // from genuine physics.
+        // Reject singular rate laws first: a near-zero InverseLambda denominator is undefined, and
+        // eval's floor would make it a huge positive rate the α, β > 0 checks below cannot catch.
         for (name, law) in [("α", &params.alpha), ("β", &params.beta), ("R", &params.r)] {
             if let Some(&bad) = ref_energies.iter().find(|&&e| law.is_singular_at(e)) {
                 return Err(ResolutionParseError::InvalidFormat(format!(
@@ -1150,9 +1411,8 @@ impl IkedaCarpenter {
                 params.alpha.eval(bad)
             )));
         }
-        // β is a rate, so every synthesized reference energy must give a
-        // positive finite value. Reject invalid laws instead of clamping them
-        // into a different pulse.
+        // β is a rate: every reference energy must give a positive finite value; an invalid
+        // law is refused, not clamped into a different pulse.
         if let Some(&bad) = ref_energies.iter().find(|&&e| {
             let beta = params.beta.eval(e);
             !beta.is_finite() || beta < MIN_RATE
@@ -1193,10 +1453,8 @@ impl IkedaCarpenter {
             ));
         }
 
-        // Synthesis is fallible: a kernel whose τ-grid cannot resolve the
-        // requested physics within MAX_TAU_SAMPLES (long slow tail vs a fine
-        // fold / fast prompt core) errs loudly here instead of silently
-        // degrading — see `tau_geometry`.
+        // Synthesis can fail: a τ-grid that cannot resolve the physics within MAX_TAU_SAMPLES
+        // (long slow tail against a fine fold or fast core) errs loudly; see `tau_geometry`.
         let kernels: Vec<(Vec<f64>, Vec<f64>)> = ref_energies
             .iter()
             .map(|&e| synth_kernel(&params, grid.n_tau, e))
@@ -1747,6 +2005,342 @@ mod tests {
     };
     use std::sync::Arc;
 
+    /// The recorded density's integral over `[a, b]` µs, folded with the
+    /// triangle of FWHM `h` µs, by 64-panel Gauss–Legendre: no difference of
+    /// cumulative values.
+    fn reference_bin(pulse: &Recorded, h: f64, a: f64, b: f64) -> f64 {
+        let panels = 64;
+        let width = (b - a) / f64::from(panels);
+        let mut total = 0.0;
+        for p in 0..panels {
+            let (centre, half) = (a + (f64::from(p) + 0.5) * width, 0.5 * width);
+            for &(position, weight) in &GAUSS_LEGENDRE_16 {
+                for s in [centre - half * position, centre + half * position] {
+                    let density = if h == 0.0 {
+                        pulse.density(s)
+                    } else {
+                        triangle_fold(pulse, h, s, |tau| [pulse.density(tau)])[0]
+                    };
+                    total += half * weight * density;
+                }
+            }
+        }
+        total
+    }
+
+    #[test]
+    fn tail_bin_slopes_match_differences_of_the_bin_probabilities() {
+        // α 2, β 1 and a detector tail of 0.1 at 2 µs: at 100 µs both cumulative
+        // probabilities round to 1, yet the bin still moves with every number.
+        let params =
+            |alpha: f64, beta: f64, r: f64, f: f64, decay: f64, h: f64| IkedaCarpenterParams {
+                alpha: EnergyLaw::Const(alpha),
+                beta: EnergyLaw::Const(beta),
+                r: EnergyLaw::Const(r),
+                burst_sigma_us: None,
+                channel_fwhm_us: (h > 0.0).then_some(h),
+                detector_tail: Some(DetectorTail {
+                    fraction: f,
+                    decay_us: decay,
+                }),
+            };
+        let (alpha, beta, r, f, decay) = (2.0, 1.0, 0.2, 0.1, 2.0);
+        for h in [0.0, 0.5] {
+            for edges in [[100.0, 101.0], [1.0, 2.0]] {
+                let bin =
+                    |p: IkedaCarpenterParams| p.bin_probabilities_at(10.0, 0.0, &edges).unwrap()[0];
+                let difference =
+                    |up: IkedaCarpenterParams, down: IkedaCarpenterParams, step: f64| {
+                        (bin(up) - bin(down)) / (2.0 * step)
+                    };
+                let at = params(alpha, beta, r, f, decay, h);
+                let [by_alpha, by_beta, by_r, _] =
+                    at.bin_pulse_slopes_at(10.0, 0.0, &edges).unwrap();
+                let [by_f, by_decay] = at.bin_tail_slopes_at(10.0, 0.0, &edges).unwrap();
+                let d = 1e-5;
+                let expected = [
+                    difference(
+                        params(alpha + d, beta, r, f, decay, h),
+                        params(alpha - d, beta, r, f, decay, h),
+                        d,
+                    ),
+                    difference(
+                        params(alpha, beta + d, r, f, decay, h),
+                        params(alpha, beta - d, r, f, decay, h),
+                        d,
+                    ),
+                    difference(
+                        params(alpha, beta, r + d, f, decay, h),
+                        params(alpha, beta, r - d, f, decay, h),
+                        d,
+                    ),
+                    difference(
+                        params(alpha, beta, r, f + d, decay, h),
+                        params(alpha, beta, r, f - d, decay, h),
+                        d,
+                    ),
+                    difference(
+                        params(alpha, beta, r, f, decay + d, h),
+                        params(alpha, beta, r, f, decay - d, h),
+                        d,
+                    ),
+                ];
+                let slopes = [by_alpha[0], by_beta[0], by_r[0], by_f[0], by_decay[0]];
+                for (name, (slope, want)) in ["α", "β", "R", "f", "τ_D"]
+                    .iter()
+                    .zip(slopes.iter().zip(expected))
+                {
+                    let error = (slope - want).abs() / want.abs();
+                    assert!(
+                        error < 1e-5,
+                        "h {h}, bin {edges:?}, ∂/∂{name}: {slope:e} against {want:e}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tail_bin_probabilities_keep_their_relative_precision() {
+        let (alpha, beta, r) = (110.0, 1.05, 0.28);
+        let cases = [
+            (0.0, None, 20.0),
+            (0.79, None, 20.0),
+            (0.79, Some((0.1, 2.0)), 60.0),
+            (0.79, None, 0.0),
+        ];
+        for (h, tail, start) in cases {
+            let params = IkedaCarpenterParams {
+                channel_fwhm_us: Some(h),
+                detector_tail: tail.map(|(fraction, decay_us)| DetectorTail { fraction, decay_us }),
+                ..IkedaCarpenterParams::constant(alpha, beta, r)
+            };
+            let recorded = Recorded {
+                alpha,
+                beta,
+                r,
+                tail: tail.map(|(fraction, decay_us)| (fraction, 1.0 / decay_us)),
+            };
+            let edges: Vec<f64> = (0..=25).map(|k| start + 0.16 * f64::from(k)).collect();
+            let probabilities = params.bin_probabilities_at(10.0, 0.0, &edges).unwrap();
+            for (k, &p) in probabilities.iter().enumerate() {
+                let exact = reference_bin(&recorded, h, edges[k], edges[k + 1]);
+                assert!(
+                    exact > 0.0,
+                    "h {h} tail {tail:?} bin {k}: reference {exact}"
+                );
+                let error = (p - exact).abs() / exact;
+                assert!(
+                    error < 1e-9,
+                    "h {h} tail {tail:?} bin at {} µs: {p:e} against {exact:e}, relative error {error:e}",
+                    edges[k]
+                );
+            }
+        }
+    }
+
+    /// Each bin from every edge's cdf, and past the median from the survivals.
+    fn bins_from_every_cdf(
+        params: &IkedaCarpenterParams,
+        energy: f64,
+        arrival_us: f64,
+        edges: &[f64],
+    ) -> Vec<f64> {
+        let (pulse, h) = params.at_arrival(energy, arrival_us, edges).unwrap();
+        let cdf = |x: f64| {
+            if h == 0.0 {
+                pulse.cdf(x)
+            } else {
+                triangle_fold(&pulse, h, x, |tau| [pulse.cdf(tau)])[0].clamp(0.0, 1.0)
+            }
+        };
+        let survival = |x: f64| {
+            if h == 0.0 {
+                pulse.survival(x)
+            } else {
+                (triangle_fold(&pulse, h, x, |tau| [pulse.survival(tau)])[0]
+                    + triangle_mass_above(h, x))
+                .clamp(0.0, 1.0)
+            }
+        };
+        let cdfs: Vec<f64> = edges.iter().map(|edge| cdf(edge - arrival_us)).collect();
+        let survivals: Vec<f64> = (edges.iter().zip(&cdfs))
+            .map(|(edge, &c)| {
+                if c > 0.5 {
+                    survival(edge - arrival_us)
+                } else {
+                    f64::NAN
+                }
+            })
+            .collect();
+        (0..cdfs.len() - 1)
+            .map(|k| {
+                if cdfs[k] > 0.5 && survivals[k + 1].is_finite() {
+                    (survivals[k] - survivals[k + 1]).max(0.0)
+                } else {
+                    (cdfs[k + 1] - cdfs[k]).max(0.0)
+                }
+            })
+            .collect()
+    }
+
+    fn worst_change(fast: &[Vec<f64>], full: &[Vec<f64>]) -> f64 {
+        let mut worst = 0.0_f64;
+        for (a, b) in fast.iter().zip(full) {
+            let largest = b.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+            for (x, y) in a.iter().zip(b) {
+                let scale = y.abs().max(1e-2 * largest);
+                if scale > 0.0 {
+                    worst = worst.max((x - y).abs() / scale);
+                }
+            }
+        }
+        worst
+    }
+
+    #[test]
+    fn six_point_folds_past_the_triangle_match_the_panel_folds_within_1e_12() {
+        let edges: Vec<f64> = (0..=4060).map(|k| 0.16 * f64::from(k)).collect();
+        let mut worst = 0.0_f64;
+        for energy in [8.0_f64, 20.0, 50.0, 100.0, 200.0, 2000.0] {
+            let (alpha, beta) = (0.737 * energy.sqrt(), 0.0496 * energy.sqrt());
+            let arrival = 72.298 * 25.0 / energy.sqrt();
+            for (r, h, tail) in [
+                (0.196, 0.6, None),
+                (0.02, 0.6, None),
+                (0.9, 0.3, None),
+                (0.196, 0.6, Some((0.1, 1.2))),
+            ] {
+                let params = IkedaCarpenterParams {
+                    channel_fwhm_us: Some(h),
+                    detector_tail: tail
+                        .map(|(fraction, decay_us)| DetectorTail { fraction, decay_us }),
+                    ..IkedaCarpenterParams::constant(alpha, beta, r)
+                };
+                let rows = |panels: bool| {
+                    PANELS_ONLY.with(|p| p.set(panels));
+                    let mut rows = vec![
+                        params
+                            .bin_probabilities_at(energy, arrival, &edges)
+                            .unwrap(),
+                        params
+                            .bin_arrival_slopes_at(energy, arrival, &edges)
+                            .unwrap(),
+                    ];
+                    rows.extend(params.bin_pulse_slopes_at(energy, arrival, &edges).unwrap());
+                    rows.extend(
+                        params
+                            .bin_instrument_slopes_at(energy, arrival, &edges)
+                            .unwrap(),
+                    );
+                    if tail.is_some() {
+                        rows.extend(params.bin_tail_slopes_at(energy, arrival, &edges).unwrap());
+                    }
+                    PANELS_ONLY.with(|p| p.set(false));
+                    rows
+                };
+                let (fast, full) = (rows(false), rows(true));
+                let change = worst_change(&fast, &full);
+                // A tail's terms divide by λ − β, which raises both folds' rounding.
+                let bound = if tail.is_some() { 2e-12 } else { 1e-12 };
+                assert!(
+                    change <= bound,
+                    "E {energy} R {r} h {h} {tail:?}: {change:e}"
+                );
+                worst = worst.max(change);
+            }
+        }
+        eprintln!("largest relative change {worst:e}");
+    }
+
+    #[test]
+    fn instrument_slopes_equal_the_arrival_and_pulse_slopes_bit_for_bit() {
+        let edges: Vec<f64> = (0..=1500).map(|k| -20.0 + 0.16 * f64::from(k)).collect();
+        for (alpha, beta, r) in [(110.0, 1.05, 0.28), (0.73, 0.046, 0.19), (2.0, 2.001, 0.9)] {
+            for h in [0.0, 0.3, 0.79, 3.0] {
+                for tail in [None, Some((0.1, 2.0))] {
+                    let params = IkedaCarpenterParams {
+                        channel_fwhm_us: Some(h),
+                        detector_tail: tail
+                            .map(|(fraction, decay_us)| DetectorTail { fraction, decay_us }),
+                        ..IkedaCarpenterParams::constant(alpha, beta, r)
+                    };
+                    for arrival in [-30.0, 0.0, 0.05, 11.3, 200.0] {
+                        let joint = params
+                            .bin_instrument_slopes_at(5.0, arrival, &edges)
+                            .unwrap();
+                        let alone = params.bin_arrival_slopes_at(5.0, arrival, &edges).unwrap();
+                        let pulse = params.bin_pulse_slopes_at(5.0, arrival, &edges).unwrap();
+                        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                        assert_eq!(
+                            bits(&joint[0]),
+                            bits(&alone),
+                            "α {alpha} h {h} {tail:?} {arrival}"
+                        );
+                        for n in 0..4 {
+                            assert_eq!(bits(&joint[n + 1]), bits(&pulse[n]), "α {alpha} h {h} {n}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn decay_equals_the_library_exponential_bit_for_bit() {
+        let mut exponents: Vec<f64> = (0..=200_000)
+            .map(|k| -760.0 + 0.0001 * f64::from(k))
+            .chain((0..=100_000).map(|k| -1e6 + 10.0 * f64::from(k)))
+            .chain((0..=20_000).map(|k| -20.0 + 0.0011 * f64::from(k)))
+            .collect();
+        exponents.extend([EXP_ZERO, f64::NEG_INFINITY, -0.0, 0.0, 700.0, f64::INFINITY]);
+        let mut x = EXP_ZERO;
+        for _ in 0..1000 {
+            x = x.next_up();
+            exponents.push(x);
+        }
+        for x in exponents {
+            assert_eq!(decay(x).to_bits(), x.exp().to_bits(), "e^{x}");
+        }
+        assert!(decay(f64::NAN).is_nan());
+    }
+
+    #[test]
+    fn bin_probabilities_equal_those_from_every_edge_s_cdf_bit_for_bit() {
+        let mut checked = 0;
+        for (alpha, beta, r) in [(110.0, 1.05, 0.28), (0.73, 0.046, 0.19), (2.0, 2.001, 0.9)] {
+            for h in [0.0, 0.3, 0.6, 0.79, 3.0] {
+                for tail in [None, Some((0.1, 2.0)), Some((0.4, 30.0))] {
+                    let params = IkedaCarpenterParams {
+                        channel_fwhm_us: Some(h),
+                        detector_tail: tail
+                            .map(|(fraction, decay_us)| DetectorTail { fraction, decay_us }),
+                        ..IkedaCarpenterParams::constant(alpha, beta, r)
+                    };
+                    let uneven: Vec<f64> = (0..=300)
+                        .map(|k| -5.0 + 0.16 * f64::from(k) * (1.0 + 0.002 * f64::from(k)))
+                        .collect();
+                    let even: Vec<f64> = (0..=4000).map(|k| -20.0 + 0.16 * f64::from(k)).collect();
+                    for edges in [&uneven, &even] {
+                        for arrival in [-30.0, -0.37, 0.0, 0.05, 11.3, 600.0] {
+                            let fast = params.bin_probabilities_at(5.0, arrival, edges).unwrap();
+                            let every = bins_from_every_cdf(&params, 5.0, arrival, edges);
+                            for (k, (a, b)) in fast.iter().zip(&every).enumerate() {
+                                assert_eq!(
+                                    a.to_bits(),
+                                    b.to_bits(),
+                                    "α {alpha} β {beta} R {r} h {h} tail {tail:?} arrival {arrival} bin {k}: {a:e} against {b:e}"
+                                );
+                            }
+                            checked += fast.len();
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 1_000_000);
+    }
+
     /// Trapezoidal integral of `I(τ)` over a fine grid out to many decay times.
     fn pulse_area(alpha: f64, beta: f64, r: f64) -> f64 {
         let tau_max = (18.0 / alpha).max(if r > 0.0 { 18.0 / beta } else { 0.0 });
@@ -2071,12 +2665,8 @@ mod tests {
 
     #[test]
     fn ic_centering_shifts_broadened_symmetric_dip_with_alpha() {
-        // The IC kernel anchors its MODE at offset 0, but the right-skewed pulse's
-        // intensity centroid lags the mode by ~1/α in TOF (module docstring).
-        // Broadening a symmetric-in-energy resonance therefore moves the dip
-        // minimum off the nominal energy by an α-dependent amount. This guards the
-        // documented bias (the loop-closure calibration tests cannot see it) and
-        // pins it against a silent "fix" (e.g. re-centering on the centroid).
+        // The IC kernel's mode sits at offset 0 and its centroid lags ~1/α in TOF, so a broadened
+        // symmetric dip moves off E0 by an α-dependent amount; this pins that documented bias.
         const E0: f64 = 20.0;
         // Absorption-weighted centroid of the broadened dip — a robust position
         // estimator (the bare minimum is fragile under the wide low-α kernel).
@@ -2104,10 +2694,8 @@ mod tests {
         }
         let signed_small_alpha = dip_centroid_energy(0.8) - E0;
         let signed_large_alpha = dip_centroid_energy(2.0) - E0;
-        // The shift is toward LOWER apparent energy: the delayed-emission
-        // tail gathers theory from earlier TOF (higher E), so the theory
-        // dip at E0 surfaces at measured energies below E0. A positive
-        // shift here means the kernel was applied time-mirrored.
+        // The shift is toward lower apparent energy (the delayed tail gathers theory at earlier TOF,
+        // higher E); a positive shift means the kernel was applied time-mirrored.
         assert!(
             signed_small_alpha < 0.0 && signed_large_alpha < 0.0,
             "centering shift must be toward lower energy: \
@@ -2150,10 +2738,8 @@ mod tests {
 
     #[test]
     fn tau_step_anchors_to_prompt_core_not_storage_tail() {
-        // Regression for the τ-grid fix: with a slow storage tail active
-        // (β ≪ α, R > 0) the τ-step must stay anchored to the prompt core —
-        // the old `tau_max/(n_tau−1)` step let the tail dilate dtau and
-        // degenerate the 0.35 µs channel triangle toward a delta.
+        // With a slow storage tail (β ≪ α, R > 0) the τ-step stays anchored to the prompt core,
+        // so the 0.35 µs channel triangle does not collapse toward a delta.
         let n_tau = 600;
         let alpha = 2.0; // fast_reach = 18/α = 9 µs
         let prompt_step = (18.0 / alpha) / (n_tau as f64 - 1.0);
@@ -2179,12 +2765,8 @@ mod tests {
             nonzero_per_side >= 3,
             "triangle degenerated: {nonzero_per_side} nonzero samples per side"
         );
-        // The tail is still reached: for β = 0.25 the slow tail crosses the
-        // TRIM_REL = 1e-7 trim level near τ ≈ 63 µs (e^{−βτ}·slow-amplitude ÷
-        // peak = 1e-7 at τ ≈ 62.6 µs), so the trimmed kernel must still span
-        // well past 40 µs — a step anchored to τ_max instead of the prompt
-        // core would pass a narrow-span check, but a grid that stops short of
-        // the storage tail would not survive this one.
+        // For β = 0.25 the slow tail crosses the 1e-7 trim near τ ≈ 62.6 µs, so the trimmed
+        // kernel must span well past 40 µs; a grid stopping short of the storage tail fails here.
         let span = offs.last().unwrap() - offs.first().unwrap();
         let peak = wts.iter().cloned().fold(f64::MIN, f64::max);
         assert!((peak - 1.0).abs() < 1e-12, "weights not peak-normalized");
@@ -2259,11 +2841,8 @@ mod tests {
 
     #[test]
     fn unresolvable_tau_grid_is_rejected_loudly() {
-        // Review F1, probe 1: β = 0.005 ⇒ slow reach 16/β = 3200 µs ⇒
-        // capped step 3200/8191 ≈ 0.39 µs > the 0.35 µs triangle FWHM — the
-        // sampled triangle would be the exact delta [0, 1, 0] and the
-        // requested fold would silently vanish from the kernel. Must be a
-        // loud construction error, not silent physics degradation.
+        // β = 0.005 ⇒ slow reach 3200 µs ⇒ capped step 3200/8191 ≈ 0.39 µs > the 0.35 µs FWHM:
+        // the sampled triangle would be the delta [0, 1, 0], so construction must fail loudly.
         let p1 = IkedaCarpenterParams {
             channel_fwhm_us: Some(0.35),
             ..IkedaCarpenterParams::constant(2.0, 0.005, 0.5)
@@ -2314,18 +2893,8 @@ mod tests {
 
     #[test]
     fn boundary_step_fwhm_over_3_is_admitted_and_fold_survives() {
-        // Pin the exactly-admitted boundary `dtau = FWHM/3` (rejection is
-        // STRICT: `capped_step > floor`). Per the TRI_MIN_SAMPLES_PER_SIDE
-        // doc, each triangle side then samples
-        // at {FWHM/3, 2FWHM/3, FWHM} — weights {2/3, 1/3, 0}: exactly 2
-        // strictly interior nonzero samples, endpoint ON the triangle zero —
-        // and the fold stays effective (non-delta, second moment ≈ 4FWHM²/27).
-        //
-        // Route to the boundary: n_tau = MIN_N_TAU = 8 with α = 1 gives a
-        // prompt design step 18/7 ≈ 2.57 µs, far coarser than FWHM/3 for a
-        // 1 µs triangle, so the fold refinement pins dtau to exactly
-        // `fwhm / TRI_MIN_SAMPLES_PER_SIDE`. R = 0 keeps the cap inert
-        // (capped step 18/8191 ≪ floor).
+        // dtau = FWHM/3 is admitted (rejection is strict): each side samples {FWHM/3, 2FWHM/3, FWHM},
+        // weights {2/3, 1/3, 0}. n_tau = 8, α = 1, R = 0 pin dtau at fwhm / TRI_MIN_SAMPLES_PER_SIDE.
         let fwhm = 1.0;
         let p = IkedaCarpenterParams {
             channel_fwhm_us: Some(fwhm),
@@ -2360,10 +2929,8 @@ mod tests {
             "center weight {center} — boundary triangle degenerated toward a delta"
         );
 
-        // Fold effectiveness: the discrete triangle's variance is 4·FWHM²/27
-        // (samples {0, ±FWHM/3, ±2FWHM/3} with weights ∝ {1, 2/3, 1/3}),
-        // ≈ 89 % of the analytic FWHM²/6 — the fold physics survives the
-        // 2-interior-sample discretization.
+        // The discrete triangle's variance is 4·FWHM²/27, about 89 % of the analytic FWHM²/6,
+        // so the fold survives the 2-interior-sample discretization.
         let tri_offs: Vec<f64> = (0..tri.len())
             .map(|i| (i as f64 - (tri.len() / 2) as f64) * dtau)
             .collect();
@@ -2382,14 +2949,8 @@ mod tests {
 
     #[test]
     fn fold_variance_matches_analytic_oracle() {
-        // Independent analytic oracle for the fold convention: a
-        // convolution adds second central moments, so the sampled kernel's
-        // variance must grow by EXACTLY the fold kernel's analytic variance —
-        // FWHM²/6 for the symmetric channel triangle (half-base = FWHM),
-        // σ² for the Gaussian burst. Unlike the closed-loop calibration
-        // tests, the expectation here comes from analysis, not from the
-        // shared synthesis code. Pure-prompt pulse (R = 0) keeps trim /
-        // edge-truncation error far below the increments.
+        // Convolution adds second central moments: the kernel's variance grows by exactly FWHM²/6
+        // (triangle, half-base FWHM) or σ² (burst); R = 0 keeps trim error far below the increments.
         let base = IkedaCarpenterParams::constant(2.0, 0.1, 0.0);
         let (o0, w0) = synth_kernel(&base, 600, 10.0).unwrap();
         let v0 = kernel_variance(&o0, &w0);
