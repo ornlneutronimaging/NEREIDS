@@ -11,12 +11,8 @@ use nereids_core::types::Isotope;
 use serde::{Deserialize, Serialize};
 
 // ─── ENDF TAB1: one-dimensional interpolation table ──────────────────────────
-//
-// TAB1 records encode a piecewise function y(x) with up to 5 interpolation laws
-// (ENDF INT codes 1–5).  Used here for the energy-dependent scattering radius
-// AP(E) when NRO=1.
-//
-// Reference: ENDF-6 Formats Manual §0.5 (TAB1 record type)
+// Piecewise y(x) with interpolation laws INT 1–5; used for the energy-dependent
+// scattering radius AP(E) when NRO=1 (ENDF-6 Formats Manual section 0.5).
 
 /// One-dimensional interpolation table (ENDF TAB1 record).
 ///
@@ -56,10 +52,9 @@ impl Tab1 {
     /// Log-interpolation modes (INT=3, 4, 5) require strictly positive
     /// arguments for the logarithm.  If a tabulated value or x-coordinate
     /// is non-positive where a logarithm would be taken, the function
-    /// transparently falls back to lin-lin interpolation for that interval
-    /// rather than producing NaN or panicking.  In practice, ENDF AP(E)
-    /// tables always have positive x (energy) and positive y (radius in fm),
-    /// so this guard is defensive only.
+    /// transparently falls back to lin-lin interpolation for that interval,
+    /// never NaN or a panic.  ENDF AP(E) tables have positive x (energy) and
+    /// positive y (radius in fm), so this guard is defensive only.
     pub fn evaluate(&self, x: f64) -> f64 {
         let pts = &self.points;
         if pts.is_empty() {
@@ -90,10 +85,8 @@ impl Tab1 {
             return pts[pts.len() - 1].1;
         }
 
-        // Binary search: find the first index where pts[i].0 > x.
-        // The interval containing x is [pts[i-1], pts[i]].
-        // Because the outer clamps ensure pts[0].0 < x < pts[last].0,
-        // we are guaranteed x0 < x1 (strict), so (x1 - x0) > 0.
+        // First index with pts[i].0 > x; the outer clamps give
+        // pts[0].0 < x < pts[last].0, so x0 < x1 strictly.
         let i = pts.partition_point(|(xi, _)| *xi <= x);
         let (x0, y0) = pts[i - 1];
         let (x1, y1) = pts[i];
@@ -179,9 +172,8 @@ pub enum ResonanceFormalism {
     /// Scattering-radius-only range (LRU=0). ENDF-6 §2.1: the standard stanza
     /// for materials given a scattering radius but no resonance parameters. It
     /// carries no resonances, so there is nothing to evaluate — the range is a
-    /// non-evaluable placeholder that resolves to Skip. Captured (rather than
-    /// dropped) so a file whose only range is LRU=0 is rejected with an error
-    /// that names the LRU=0 span instead of misreporting an empty file.
+    /// non-evaluable placeholder that resolves to Skip. It is kept so a file whose
+    /// only range is LRU=0 fails with an error naming the LRU=0 span, not as empty.
     ScatteringRadiusOnly,
 }
 
@@ -304,7 +296,7 @@ pub struct LGroup {
     /// reaction exists (width = GT - GN - GG - GF). A BW range with LRX ≠ 0 is
     /// not evaluated: the width's energy dependence needs the l of the exit
     /// channel (ENDF-6 Formats Manual §D.3.1), which the file does not give.
-    /// Reference: ENDF-6 Formats Manual §2.2.1.1, L-value CONT record (L2 field).
+    /// ENDF-6 Formats Manual §2.2.1.1, L-value CONT record (fourth field).
     #[serde(default)]
     pub lrx: i32,
     /// Individual resonances in this L-group.
@@ -607,10 +599,9 @@ impl ResonanceData {
     ///
     /// `false` means every range is a parse-and-skip placeholder (or there are
     /// no ranges at all): the evaluation would return zero cross-section over
-    /// its full grid (transmission ≡ 1). This is the load-time acceptance
-    /// predicate — the parser rejects such an evaluation, and the project
-    /// loader drops it from the ENDF cache so a stale removed-physics payload
-    /// cannot silently restore as a zero-cross-section isotope.
+    /// its full grid (transmission ≡ 1). The parser rejects such an evaluation,
+    /// and the project loader drops it from the ENDF cache so a stale cached
+    /// payload cannot restore as a zero-cross-section isotope.
     pub fn has_evaluable_range(&self) -> bool {
         self.ranges.iter().any(|r| r.is_evaluable())
     }
@@ -619,11 +610,11 @@ impl ResonanceData {
 impl ResonanceRange {
     /// Scattering radius at a given neutron energy.
     ///
-    /// Returns the interpolated value from `ap_table` when NRO=1 (energy-dependent
+    /// Returns the value interpolated in `ap_table` when NRO=1 (energy-dependent
     /// radius), or the constant `scattering_radius` when NRO=0.
     ///
-    /// Use this method in all physics calculations that need the channel radius,
-    /// rather than reading `scattering_radius` directly.
+    /// Physics code that needs the channel radius calls this, not
+    /// `scattering_radius` directly.
     ///
     /// # Arguments
     /// * `energy_ev` — Lab-frame neutron energy in eV.
@@ -857,10 +848,6 @@ mod tests {
             (table.evaluate(2.0) - 2.0).abs() < 1e-10,
             "region 0 lin-lin"
         );
-        // Interval 1 ([3,10], INT=3 log-x/lin-y): x=5.
-        // y0==y1==3.0, so any interpolation mode yields 3.0 regardless.
-        // This verifies the region boundary is crossed correctly and that
-        // x=5 routes to interval 1 (not interval 0 or 2).
         assert!(
             (table.evaluate(5.0) - 3.0).abs() < 1e-10,
             "region 1 INT=3 (constant y segment): x=5 should give 3.0"
@@ -1108,12 +1095,6 @@ pub mod test_support {
     }
 
     // --- Private structural helpers ---
-    //
-    // The public fixtures below all build a single `ResonanceRange` with one
-    // `LGroup` whose body varies only in well-defined ways.  The two private
-    // helpers below absorb the structural skeleton (resolved/ap_table/
-    // r_external/qx/lrx/gfa/gfb) so each public helper carries only the
-    // physically-meaningful parameters.
 
     /// One resolved `ResonanceRange` with a single L-group.  All "structural
     /// invariants" (resolved, `ap_table`/`r_external`,
@@ -1359,10 +1340,9 @@ pub mod test_support {
 
     /// Multi-resonance sibling of [`synthetic_isotope`]: N s-wave resonances
     /// `(energy_eV, Γn_eV, Γγ_eV)` in **one** L-group of a **single** range —
-    /// i.e. ONE potential-scattering term.  Deliberately NOT built by stacking
-    /// N `synthetic_isotope` single-resonance isotopes in a sample: each such
-    /// isotope carries its own AP hard-sphere background, so a stack N-folds
-    /// the potential-scattering baseline.  Same structural defaults as
+    /// i.e. ONE potential-scattering term.  Stacking N `synthetic_isotope`
+    /// isotopes in a sample would N-fold the AP hard-sphere background.  Same
+    /// structural defaults as
     /// [`synthetic_isotope`] (RM, AP=6, I=0, L=0, J=0.5, `awr ≈ a − 0.009`).
     pub fn synthetic_isotope_multi(
         z: u32,
@@ -1449,8 +1429,8 @@ pub mod test_support {
     /// AWR is mass ÷ NEUTRON mass, so the ratio is 9.9141 and not 10.  The
     /// difference is 0.87%, and the free-gas kernel width goes as
     /// `1/√AWR`, so the LARGER amu figure makes every broadened curve built
-    /// from this fixture 0.43% too NARROW (Δ_D 0.32157 eV instead of
-    /// 0.32296 eV at 10 eV and 300 K).
+    /// from this fixture 0.43% too NARROW (Δ_D 0.32157 eV, not 0.32296 eV, at
+    /// 10 eV and 300 K).
     pub fn ex001_hydrogen_single_resonance() -> ResonanceData {
         let awr = 10.0 / nereids_core::constants::NEUTRON_MASS_AMU;
         wrap(

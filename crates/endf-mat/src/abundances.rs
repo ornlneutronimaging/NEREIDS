@@ -4,7 +4,7 @@
 //! from NIST Atomic Weights and Isotopic Compositions database). Covers
 //! 289 naturally occurring isotopes across 85 elements.
 //!
-//! Data source: <https://physics.nist.gov/cgi-bin/Compositions/stand_alone.pl>
+//! Database: <https://physics.nist.gov/cgi-bin/Compositions/stand_alone.pl>
 
 /// Natural isotopic abundance (mole fraction) for a given isotope.
 ///
@@ -45,9 +45,8 @@ pub fn natural_isotopes(z: u32) -> Vec<(u32, f64)> {
         .collect()
 }
 
-// Natural isotopic abundances: (Z, A, fraction)
-// Source: NIST Atomic Weights and Isotopic Compositions (IUPAC 2016)
-// 289 entries covering 85 elements, sorted by (Z, A)
+// Natural isotopic abundances (Z, A, fraction), NIST Atomic Weights and Isotopic Compositions
+// (IUPAC 2016): 289 entries covering 85 elements, sorted by (Z, A).
 #[rustfmt::skip]
 static NATURAL_ABUNDANCES: &[(u32, u32, f64)] = &[
     // Hydrogen (H, Z=1)

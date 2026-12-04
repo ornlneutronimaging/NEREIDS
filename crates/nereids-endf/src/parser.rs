@@ -19,7 +19,6 @@
 //!
 //! ## SAMMY Reference
 //! - SAMMY manual Section 9 (ENDF-6 format)
-//! - SAMMY source: `sammy/src/endf/` module
 
 use crate::resonance::*;
 use nereids_core::elements::isotope_from_za;
@@ -50,13 +49,8 @@ const ENDF_RADIUS_TO_FM: f64 = 10.0;
 pub fn parse_endf_file2(endf_text: &str) -> Result<ResonanceData, EndfParseError> {
     let data = parse_file2_records(endf_text)?;
 
-    // Fail loudly when the evaluation carries NO evaluable content. A file
-    // whose every range is a parse-and-skip placeholder (LRU=2, or an
-    // LRU=0 scattering-radius-only stanza) would otherwise "load" with zero
-    // resonances and add no resonance cross section anywhere, with no signal
-    // to the caller. Files with at least one evaluable range still load:
-    // parse-and-skip exists for real mixed tapes
-    // (e.g. Ta-181, U-238, Pu-240) whose resolved ranges remain fully usable.
+    // Reject an evaluation with no evaluable range (all LRU=2 or LRU=0 placeholders): it
+    // would load with zero resonance cross section. Mixed tapes (Ta-181, U-238, Pu-240) load.
     if !data.has_evaluable_range() {
         let detail = if data.ranges.is_empty() {
             "the file carries no resonance-parameter ranges at all".to_string()
@@ -97,10 +91,8 @@ fn parse_file2_records(endf_text: &str) -> Result<ResonanceData, EndfParseError>
     let awr = head.c2;
     let nis = checked_count(head.n1, "NIS")?; // number of isotopes (usually 1)
 
-    // ENDF-6 §2.1 requires NIS >= 1 for a valid resonance evaluation. NIS=0
-    // would leave the parser with no isotope subsection to read and fall
-    // through to a confusing "unconsumed data lines" downstream failure;
-    // reject up-front with a clear message.
+    // ENDF-6 §2.1 requires NIS >= 1; NIS=0 would otherwise fail later as
+    // "unconsumed data lines".
     if nis == 0 {
         return Err(EndfParseError::UnsupportedFormat(
             "MF=2 NIS=0: no isotopes declared. ENDF-6 §2.1 requires NIS >= 1 \
@@ -108,17 +100,8 @@ fn parse_file2_records(endf_text: &str) -> Result<ResonanceData, EndfParseError>
                 .into(),
         ));
     }
-    // ENDF-6 §2.1: a material with NIS>1 contains multiple isotope subsections,
-    // each carrying its own ZAI, ABN, LFW, and NER ranges (e.g. natural-element
-    // evaluations such as nat-C with ZAI={6012,6013}). The reference reader
-    // OpenScale (File2.cpp:71-87) stores these in a Vec<ResonanceIsotope>
-    // tagged with per-isotope ABN, and downstream physics combines the per-
-    // isotope cross sections with that ABN weighting. NEREIDS's `ResonanceData`
-    // has no per-isotope discriminator and no abundance field; silently
-    // flattening multi-isotope subsections into one flat range list would
-    // discard ZAI/ABN and produce abundance-blind cross sections. Reject
-    // the case explicitly until a proper multi-isotope container is wired
-    // through. Single-isotope (NIS=1) ENDF evaluations remain fully supported.
+    // ENDF-6 §2.1: NIS>1 gives one subsection per isotope with its own ZAI, ABN, LFW and NER
+    // (e.g. nat-C). `ResonanceData` has no per-isotope abundance, so NIS>1 is rejected.
     if nis > 1 {
         return Err(EndfParseError::UnsupportedFormat(format!(
             "MF=2 NIS={nis} > 1 multi-isotope materials are not supported. \
@@ -148,22 +131,12 @@ fn parse_file2_records(endf_text: &str) -> Result<ResonanceData, EndfParseError>
             let lrf = range_cont.l2; // resonance formalism
 
             if lru == 2 {
-                // Unresolved resonance region (LRU=2): parsed and SKIPPED.
-                //
-                // NEREIDS does not compute URR average cross sections — the
-                // width-fluctuation correction, a systematically wrong average).
-                // We still consume the URR body to keep the line stream aligned
-                // so resolved ranges in the same evaluation remain accessible,
-                // and tag the range Unresolved (non-evaluable → Skip in the
-                // physics layer). Structural guards inside the skip helpers
-                // detect malformed records that would otherwise misalign the
-                // cursor. Reference: ENDF-6 §2.2.2.
+                // Unresolved region (LRU=2), ENDF-6 §2.2.2: parsed and skipped. The body
+                // is consumed to keep the line stream aligned; the range is tagged Unresolved.
                 let nro_urr = range_cont.n1; // energy-dependent scattering radius flag
                 let naps_urr = range_cont.n2; // scattering radius calculation flag
-                // A TAB1 AP(E) record precedes the URR body when NRO != 0.
-                // Store it (converted to fm) on the placeholder: the placeholder
-                // preserves everything the header carries even though the range
-                // is never evaluated.
+                // A TAB1 AP(E) record precedes the URR body when NRO != 0; it is stored
+                // (in fm) on the placeholder although the range is never evaluated.
                 let ap_table_urr = if nro_urr != 0 {
                     let mut tab = parse_tab1(&lines, &mut pos)?;
                     for pt in &mut tab.points {
@@ -174,11 +147,8 @@ fn parse_file2_records(endf_text: &str) -> Result<ResonanceData, EndfParseError>
                     None
                 };
 
-                // LRF must be 1 or 2 for the URR (ENDF-6 §2.2.2). Any other
-                // value is a malformed URR record; reject it as an unsupported
-                // format — consistent with the sibling malformed-record guards
-                // (INT range, N1 relations) — rather than heuristically
-                // consuming a guessed body and silently dropping the span.
+                // ENDF-6 §2.2.2 allows only LRF 1 or 2 in the URR; any other value is a
+                // malformed record and is rejected, not skipped with a guessed body.
                 if lrf != 1 && lrf != 2 {
                     return Err(EndfParseError::UnsupportedFormat(format!(
                         "LRU=2 (URR) with LRF={lrf}: ENDF-6 §2.2.2 restricts \
@@ -211,16 +181,8 @@ fn parse_file2_records(endf_text: &str) -> Result<ResonanceData, EndfParseError>
             }
 
             if lru == 0 {
-                // LRU=0: scattering-radius-only range (no resonance parameters).
-                // ENDF-6 §2.1: after the range CONT (and optional TAB1 if
-                // NRO!=0), a single CONT record follows: [SPI, AP, 0, 0,
-                // NLS=0, 0]. We consume the NRO TAB1 if present, then the CONT,
-                // and store a non-evaluable placeholder (rather than dropping
-                // the range) so the LRU=0 span is named by skip_description and
-                // the no-evaluable-content error — a file whose only range is
-                // LRU=0 is still rejected (NEREIDS cannot evaluate a
-                // resonance-parameter-free stanza, and loading it would yield
-                // silent zero cross-sections), but with an accurate message.
+                // LRU=0, scattering radius only (ENDF-6 §2.1): optional NRO TAB1, then CONT
+                // [SPI, AP, 0, 0, NLS=0, 0]. Stored as a placeholder so errors name the span.
                 let nro_lru0 = range_cont.n1;
                 let naps_lru0 = range_cont.n2;
                 let ap_table_lru0 = if nro_lru0 != 0 {
@@ -233,14 +195,11 @@ fn parse_file2_records(endf_text: &str) -> Result<ResonanceData, EndfParseError>
                 } else {
                     None
                 };
-                // CONT: SPI, AP, 0, 0, NLS=0, 0
-                // Validate NLS=0: a non-zero NLS in an LRU=0 range is
-                // malformed and would cause the parser to look for L-groups that
-                // don't exist, misaligning the cursor for subsequent ranges.
+                // CONT: SPI, AP, 0, 0, NLS=0, 0. A non-zero NLS would make the parser
+                // read nonexistent L-groups and misalign the cursor.
                 let spi_cont = parse_cont(&lines, &mut pos)?;
-                // ENDF-6 §2.1: the SPI/AP CONT is [SPI, AP, 0, 0, NLS=0, 0].
-                // Validate that L1 and L2 are both zero — non-zero values
-                // indicate a malformed or mis-identified record.
+                // ENDF-6 §2.1: both L fields of this CONT are zero; anything else is a
+                // malformed or mis-identified record.
                 if spi_cont.l1 != 0 {
                     return Err(EndfParseError::UnsupportedFormat(format!(
                         "LRU=0 range: L1={} in SPI/AP CONT record must be 0",
@@ -292,9 +251,8 @@ fn parse_file2_records(endf_text: &str) -> Result<ResonanceData, EndfParseError>
             let nro = range_cont.n1; // energy-dependent scattering radius flag
             let naps = range_cont.n2; // scattering radius calculation flag
 
-            // If NRO != 0, a TAB1 record immediately follows giving AP(E).
-            // Parse and store it; scattering_radius_at(E) will interpolate it
-            // at each energy point.  Reference: ENDF-6 §2.2.1; SAMMY mlb/mmlb1.f90.
+            // NRO != 0: a TAB1 record giving AP(E) follows (ENDF-6 §2.2.1);
+            // scattering_radius_at(E) interpolates it.
             let ap_table = if nro != 0 {
                 let mut tab = parse_tab1(&lines, &mut pos)?;
                 // AP(E) y-values are in 10⁻¹² cm; convert to fm.
@@ -306,12 +264,8 @@ fn parse_file2_records(endf_text: &str) -> Result<ResonanceData, EndfParseError>
                 None
             };
 
-            // ENDF-6 Formats Manual: LRF values for resolved resonance region
-            // LRF=1: Single-Level Breit-Wigner (SLBW)
-            // LRF=2: Multi-Level Breit-Wigner (MLBW)
-            // LRF=3: Reich-Moore
-            // LRF=4: Adler-Adler (deprecated, not supported)
-            // LRF=7: R-Matrix Limited (general)
+            // Resolved-region LRF (ENDF-6): 1 SLBW, 2 MLBW, 3 Reich-Moore,
+            // 4 Adler-Adler (unsupported), 7 R-Matrix Limited.
             let formalism = match lrf {
                 1 => ResonanceFormalism::SLBW,
                 2 => ResonanceFormalism::MLBW,
@@ -638,11 +592,8 @@ fn parse_bw_range(
     let scattering_radius = cont.c2 * ENDF_RADIUS_TO_FM;
     let nls = checked_count(cont.n1, "NLS")?; // number of L-values
 
-    // Zero NLS means a resolved range with no L-groups: out of spec
-    // (ENDF-6 §2.2.1.1 requires NLS >= 1; NLS=0 belongs to LRU=0
-    // scattering-radius-only stanzas) and silently inert if accepted —
-    // the range would count as evaluable yet contribute zero cross-section
-    // everywhere. Mirrors the NJS=0 guards in the URR skip paths.
+    // ENDF-6 §2.2.1.1 requires NLS >= 1 in a resolved range (NLS=0 is for LRU=0); an
+    // accepted NLS=0 range would count as evaluable yet give zero cross section.
     if nls == 0 {
         return Err(EndfParseError::UnsupportedFormat(format!(
             "{formalism:?} range: NLS=0 (ENDF-6 §2.2.1.1 requires at least one \
@@ -657,7 +608,7 @@ fn parse_bw_range(
         let l_cont = parse_cont(ctx.lines, ctx.pos)?;
         let awr_l = l_cont.c1;
         let qx = l_cont.c2; // Q-value for competitive width (eV)
-        // Validate L is non-negative: negative L1 wraps to a huge u32.
+        // A negative L would wrap to a huge u32.
         if l_cont.l1 < 0 {
             return Err(EndfParseError::UnsupportedFormat(format!(
                 "BW range: negative L={}",
@@ -709,14 +660,8 @@ fn parse_bw_range(
         });
     }
 
-    // A resolved range whose L-groups are all empty (every NRS=0) is accepted
-    // by reference readers (SAMMY, OpenScale), so it is NOT a hard error here.
-    // NEREIDS treats it as a placeholder, although SAMMY gives its channels
-    // hard-sphere scattering: `is_evaluable()` classifies it non-evaluable,
-    // a warn-and-skip placeholder like
-    // LRF=7/LRU=2/LRU=0, so a mixed file keeps its populated ranges, and a
-    // file where this is the only range fails the no-evaluable-content guard
-    // (fail-closed beats silently reporting zero as physics).
+    // All-empty L-groups (every NRS=0) are accepted but non-evaluable (`is_evaluable()`): their
+    // hard-sphere term is omitted, and a file with only this range fails the evaluable guard.
 
     Ok(ResonanceRange {
         energy_low: ctx.energy_low,
@@ -754,11 +699,8 @@ fn parse_reich_moore_range(
     let scattering_radius = cont.c2 * ENDF_RADIUS_TO_FM;
     let nls = checked_count(cont.n1, "NLS")?; // number of L-values
 
-    // Zero NLS means a resolved range with no L-groups: out of spec
-    // (ENDF-6 §2.2.1.1 requires NLS >= 1; NLS=0 belongs to LRU=0
-    // scattering-radius-only stanzas) and silently inert if accepted —
-    // the range would count as evaluable yet contribute zero cross-section
-    // everywhere. Mirrors the NJS=0 guards in the URR skip paths.
+    // ENDF-6 §2.2.1.1 requires NLS >= 1 in a resolved range (NLS=0 is for LRU=0); an
+    // accepted NLS=0 range would count as evaluable yet give zero cross section.
     if nls == 0 {
         return Err(EndfParseError::UnsupportedFormat(
             "Reich-Moore range: NLS=0 (ENDF-6 §2.2.1.1 requires at least one \
@@ -774,7 +716,7 @@ fn parse_reich_moore_range(
         let l_cont = parse_cont(ctx.lines, ctx.pos)?;
         let awr_l = l_cont.c1;
         let apl = l_cont.c2 * ENDF_RADIUS_TO_FM; // L-dependent scattering radius
-        // Validate L is non-negative: negative L1 wraps to a huge u32.
+        // A negative L would wrap to a huge u32.
         if l_cont.l1 < 0 {
             return Err(EndfParseError::UnsupportedFormat(format!(
                 "Reich-Moore range: negative L={}",
@@ -822,14 +764,8 @@ fn parse_reich_moore_range(
         });
     }
 
-    // A resolved range whose L-groups are all empty (every NRS=0) is accepted
-    // by reference readers (SAMMY, OpenScale), so it is NOT a hard error here.
-    // NEREIDS treats it as a placeholder, although SAMMY gives its channels
-    // hard-sphere scattering: `is_evaluable()` classifies it non-evaluable,
-    // a warn-and-skip placeholder like
-    // LRF=7/LRU=2/LRU=0, so a mixed file keeps its populated ranges, and a
-    // file where this is the only range fails the no-evaluable-content guard
-    // (fail-closed beats silently reporting zero as physics).
+    // All-empty L-groups (every NRS=0) are accepted but non-evaluable (`is_evaluable()`): their
+    // hard-sphere term is omitted, and a file with only this range fails the evaluable guard.
 
     Ok(ResonanceRange {
         energy_low: ctx.energy_low,
@@ -1468,11 +1404,8 @@ fn parse_endf_int(line: &str, field_index: usize) -> Result<i32, EndfParseError>
         return Ok(v);
     }
 
-    // Try parsing as float, but reject non-integral values (e.g., "1.9e+0")
-    // rather than silently truncating.  Use the same ε=1e-6 tolerance as
-    // `parse_tab1`'s NBT/INT validation so that integer fields stored as
-    // ENDF floats ("1.000000+0") still round-trip, but a malformed
-    // "1.900000+0" is surfaced as an InvalidNumber rather than parsed as 1.
+    // Accept integral floats within ε=1e-6 (as `parse_tab1` NBT/INT do), so "1.000000+0"
+    // parses as 1 and "1.900000+0" is an InvalidNumber, not truncated.
     if let Ok(v) = parse_endf_float(line, field_index) {
         if (v - v.round()).abs() > 1e-6 {
             return Err(EndfParseError::InvalidNumber(format!(
@@ -1520,10 +1453,8 @@ fn skip_urr_lfw1_lrf1(lines: &[&str], pos: &mut usize) -> Result<(f64, f64), End
         let l_cont = parse_cont(lines, pos)?;
         let njs = checked_count(l_cont.n1, "NJS")?;
 
-        // Zero NJS means no J-groups for this L-value, which is malformed
-        // (ENDF §2.2.2.1 requires at least one J-group per L-group) and would
-        // under-consume the body, surfacing as a confusing downstream error.
-        // Mirrors the NJS=0 guards in `skip_urr_range`.
+        // ENDF §2.2.2.1 requires at least one J-group per L-group; NJS=0 would
+        // under-consume the body.
         if njs == 0 {
             return Err(EndfParseError::UnsupportedFormat(format!(
                 "URR LFW=1/LRF=1 L={}: NJS=0 (at least one J-group required)",
@@ -1622,7 +1553,7 @@ fn skip_urr_range(lines: &[&str], pos: &mut usize, lrf: i32) -> Result<(f64, f64
             for _ in 0..njs {
                 // CONT: AJ, 0, INT, 0, N1=6*(NE+1), N2=NE
                 let j_cont = parse_cont(lines, pos)?;
-                let int_code = j_cont.l1; // interpolation law (L1 field)
+                let int_code = j_cont.l1; // interpolation law INT
                 // ENDF-6 §0.5 defines INT codes 1..=5; anything outside that
                 // range — including negative values and INT=0 or INT≥6 — is a
                 // malformed record.
@@ -1678,15 +1609,11 @@ fn parse_tab1_with(lines: &[&str], pos: &mut usize, jumps: bool) -> Result<Tab1,
     let nr = checked_count(cont.n1, "NR")?; // number of interpolation regions
     let np = checked_count(cont.n2, "NP")?; // number of data points
 
-    // NR=0 is valid ENDF: it means a single implicit interpolation region
-    // covering all NP points with no explicit boundary record.  The
-    // evaluate() call will fall through to the `unwrap_or(2)` default in
-    // interp_code_for_interval(), which correctly returns INT=2 (lin-lin).
-    // When NR=0, the loop below is a no-op and the interp_raw vec stays empty.
+    // NR=0 is valid ENDF: one implicit lin-lin region over all NP points (the
+    // `unwrap_or(2)` default in interp_code_for_interval); interp_raw stays empty.
 
-    // Read NR×2 integers: (NBT, INT) pairs packed as ENDF floats.
-    // Validate that values are integers, INT codes are in 1..=5, boundaries
-    // are strictly increasing, and the last boundary equals NP.
+    // NR (NBT, INT) pairs as ENDF floats: integral, INT in 1..=5, NBT strictly
+    // increasing, last NBT equal to NP.
     let interp_raw = parse_list_values(lines, pos, nr * 2)?;
     let mut boundaries = Vec::with_capacity(nr);
     let mut interp_codes = Vec::with_capacity(nr);
@@ -1694,10 +1621,8 @@ fn parse_tab1_with(lines: &[&str], pos: &mut usize, jumps: bool) -> Result<Tab1,
         let nbt_raw = interp_raw[i * 2];
         let int_raw = interp_raw[i * 2 + 1];
 
-        // ENDF stores integers as floats (e.g. "2.000000+0").  They must be
-        // exact whole numbers.  Use a small epsilon (1e-6) rather than the
-        // half-unit tolerance 0.5, which would silently accept 1.4 or 2.49.
-        // NBT is a 1-based index (ENDF §0.5), so 0 is invalid.
+        // Integers stored as ENDF floats must be whole within 1e-6 (0.5 would accept
+        // 1.4 or 2.49). NBT is a 1-based index (ENDF §0.5), so 0 is invalid.
         if (nbt_raw - nbt_raw.round()).abs() > 1e-6 || nbt_raw < 1.0 {
             return Err(EndfParseError::UnsupportedFormat(format!(
                 "TAB1 NBT[{}] is not a positive integer: {}",
@@ -1845,9 +1770,6 @@ mod tests {
 
     #[test]
     fn test_parse_endf_float_standard() {
-        // ENDF fields are exactly 11 chars wide, no separators.
-        // " 1.23456+2" in 11 chars = " 1.23456+02" (Fortran E11.4 style)
-        //  01234567890  (field 0: cols 0-10, field 1: cols 11-21, etc.)
         let line = " 1.23456+02 2.34567-01 0.00000+00                                            ";
         assert!((parse_endf_float(line, 0).unwrap() - 123.456).abs() < 0.01);
         assert!((parse_endf_float(line, 1).unwrap() - 0.234567).abs() < 1e-6);
@@ -1900,10 +1822,8 @@ mod tests {
     /// runs unconditionally on CI — no `Skipping…` fall-through.
     #[test]
     fn test_parse_u238_sammy_endf() {
-        // Crate-local copy so the test works when nereids-endf is built
-        // standalone (outside the workspace, where `examples/data/` is
-        // not packaged).  The original `examples/data/u238_ex027.endf`
-        // is kept for end-user example code.
+        // Crate-local copy: `examples/data/` is not packaged when nereids-endf is
+        // built standalone.
         let endf_path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/u238_ex027.endf");
 
@@ -2007,9 +1927,7 @@ mod tests {
             .parent()
             .unwrap()
             .join("tests/data/endf/Ta-181.endf");
-        // The fixture is committed to the repo, so a missing file is a
-        // packaging/path regression that MUST fail CI — not a skip that would
-        // silently disable this resonance-count guard.
+        // The fixture is committed, so a missing file must fail, not skip.
         let endf_text = std::fs::read_to_string(&endf_path).unwrap_or_else(|e| {
             panic!(
                 "vendored Ta-181 regression fixture must be present at \
@@ -2065,9 +1983,8 @@ mod tests {
             "URR range carries no discrete resonances"
         );
 
-        // Mixed evaluation: the resolved MLBW range keeps the file loadable,
-        // and the skipped URR range must be flagged as unevaluated so callers
-        // can warn that its span contributes zero cross-section.
+        // Mixed evaluation: the MLBW range keeps the file loadable; the skipped URR
+        // range is flagged unevaluated so callers can warn about its zero span.
         assert!(
             data.has_unevaluated_ranges(),
             "Ta-181's URR range must be flagged as unevaluated"
@@ -2117,22 +2034,8 @@ mod tests {
     /// - scattering_radius_at() delegates to the table
     #[test]
     fn test_parse_nro1_tab1() {
-        // Each ENDF line is exactly 80 chars: 66 data chars + 14 MAT/MF/MT/SEQ.
-        // Cols 67-70: MAT=9237, Cols 71-72: MF=2, Cols 73-75: MT=151, Cols 76-80: seq
-        //
-        // Line layout (11 chars per field × 6 fields = 66 chars, then 14 control chars):
-        //   HEAD:  ZA=92238  AWR=236.006  0  0  NIS=1  0
-        //   CONT:  ZAI=92238 ABN=1.0      0  LFW=0 NER=1  0
-        //   CONT:  EL=1e-5   EH=1e4    LRU=1  LRF=3  NRO=1  NAPS=0
-        //   TAB1 CONT: 0  0  0  0  NR=1  NP=2
-        //   TAB1 interp: NBT=2, INT=2  (plus 4 padding zeros)
-        //   TAB1 data:   (1.0, 8.0), (1000.0, 10.0)
-        //   RM CONT:  SPI=0.0  AP=9.0  0  0  NLS=1  0
-        //   L CONT:  AWRI=236.006  0  L=0  0  6*NRS=6  NRS=1
-        //   Resonance: ER=6.674  AJ=0.5  GN=1.493e-3  GG=23e-3  GFA=0  GFB=0
-        //   SEND: all zeros
-        // Each ENDF line: 66 data chars + 4-char MAT(9237) + 2-char MF(" 2")
-        //   + 3-char MT("151") + 5-char SEQ = 80 chars total.
+        // Fixture: one LRF=3 range with NRO=1, an AP(E) TAB1 (NR=1, NP=2: (1, 8), (1000, 10))
+        // and one resonance ER=6.674, AJ=0.5, GN=1.493e-3, GG=23e-3.
         let endf = include_str!("../../../tests/data/synthetic/lrf3_nro1_tab1.endf");
 
         let data = parse_endf_file2(endf).expect("NRO=1 fixture must parse cleanly");
@@ -2200,10 +2103,6 @@ mod tests {
     /// fixture so the assertion runs unconditionally.
     #[test]
     fn test_parse_u233_lfw1_lrf2_urr_parsed() {
-        // Minimal MF=2/MT=151 with two ranges, mirroring tr149 layout:
-        //   Range 0: LRU=1, LRF=3 (Reich-Moore) — one trivial resonance.
-        //   Range 1: LRU=2, LRF=2, LFW=1       — NLS=1, NJS=1, NE=2.
-        // LFW=1 is flagged on the isotope CONT (L2 field).
         const ENDF: &str = include_str!("../../../tests/data/synthetic/u233_lfw1_lrf2_urr.endf");
 
         let data = parse_endf_file2(ENDF)
@@ -2215,10 +2114,6 @@ mod tests {
         let resolved_count = data.ranges.iter().filter(|r| r.resolved).count();
         assert_eq!(resolved_count, 1, "exactly one resolved range");
 
-        // The URR range is parsed-and-skipped: it must appear as a
-        // non-resolved Unresolved range. LFW=1/LRF=2 shares the LFW=0/LRF=2
-        // record layout, so a mis-sized skip would trip the multi-material
-        // guard or drop the resolved range — the counts above pin alignment.
         let urr_count = data
             .ranges
             .iter()
@@ -2248,17 +2143,6 @@ mod tests {
     /// AMUN, GNO, GG, GF values.
     #[test]
     fn test_parse_lrf1_urr_roundtrip() {
-        // Minimal ENDF MF=2/MT=151 with one resolved range followed by one
-        // LRU=2 LRF=1 unresolved range.
-        //
-        // Resolved range: a simple RM LRF=3 with one resonance (gives the
-        // parser something valid to consume before the URR section).
-        //
-        // URR range: LRU=2, LRF=1, NLS=1 (L=0), NJS=2 J-groups.
-        //   J=2.0: D=0.5 eV, AMUN=1, GNO=3e-4 eV, GG=3.5e-2 eV, GF=0
-        //   J=3.0: D=0.4 eV, AMUN=1, GNO=2e-4 eV, GG=3.0e-2 eV, GF=1e-3 eV
-        //
-        // Each ENDF line: 66 data chars + MAT(4) MF(2) MT(3) SEQ(5) = 80 chars.
         const ENDF: &str = include_str!("../../../tests/data/synthetic/lrf1_urr_roundtrip.endf");
 
         let data = parse_endf_file2(ENDF).expect("LRF=1 URR fixture must parse cleanly");
@@ -2274,9 +2158,6 @@ mod tests {
             "formalism must be Unresolved"
         );
 
-        // The LRF=1 URR body is parsed-and-skipped; the range is present as
-        // Unresolved (asserted above). ranges.len()==2 confirms the skip
-        // consumed exactly the URR body and left the line stream aligned.
 
         // Mixed evaluation: the resolved range keeps the file loadable, and
         // the skipped URR range must be flagged as unevaluated.
@@ -2315,10 +2196,6 @@ mod tests {
             include_str!("../../../tests/data/synthetic/lrf2_urr_int0_rejected.endf");
 
         let err = parse_endf_file2(ENDF).unwrap_err();
-        // Match on the error variant structurally so the test only
-        // depends on the parser surfacing `UnsupportedFormat`, not on
-        // the exact `Display` wording of `EndfParseError`.  Then check
-        // the payload string for the diagnostic substrings.
         match err {
             EndfParseError::UnsupportedFormat(ref msg) => {
                 assert!(
@@ -2367,7 +2244,6 @@ mod tests {
         );
     }
 
-    /// `parse_endf_int` rejects non-integral float values rather than
     /// silently truncating.
     ///
     /// Without the strict check, an INT-field value stored as
@@ -2571,12 +2447,6 @@ mod tests {
         const ENDF: &str =
             include_str!("../../../tests/data/synthetic/lfw1_urr_gracefully_skipped.endf");
 
-        // The Case-B URR body is parsed-and-skipped; consuming the per-J
-        // control line (N1=NE+6) keeps the stream aligned. The fixture's only
-        // range is the URR, so the aligned parse then hits the
-        // no-evaluable-ranges rejection — a misaligned skip would instead trip
-        // the multi-material guard or EOF (see the fixture note above), so
-        // reaching this specific error pins the cursor advancement.
         assert_rejected_no_evaluable_ranges(ENDF);
     }
 
@@ -2613,11 +2483,8 @@ mod tests {
         );
     }
 
-    /// LRU=0 range with non-zero L1 in SPI/AP CONT is rejected.
     ///
     /// ENDF-6 §2.2: the SPI/AP CONT record for LRU=0 must be
-    /// [SPI, AP, 0, 0, NLS=0, 0].  Non-zero L1 or L2 indicates a
-    /// malformed or mis-identified record.
     #[test]
     fn test_lru0_nonzero_l1_rejected() {
         const ENDF: &str =
@@ -2633,12 +2500,10 @@ mod tests {
     /// A well-formed LRU=0-only evaluation (scattering radius, no resonance
     /// parameters) is rejected — NEREIDS cannot evaluate it and loading it
     /// would yield silent zero cross-sections — but the message NAMES the
-    /// LRU=0 span rather than misreporting an empty file.
     ///
     /// ENDF-6 §2.1: LRU=0 gives a scattering radius but no resonances. The
     /// fixture is byte-identical to `lru0_nonzero_nls_rejected` except the
     /// SPI/AP CONT carries NLS=0 (well-formed), so parsing reaches the
-    /// no-evaluable-content guard rather than the NLS validation guard.
     #[test]
     fn test_lru0_only_rejected_names_lru0_span() {
         const ENDF: &str =
@@ -2686,10 +2551,6 @@ mod tests {
             lru0.skip_description()
         );
 
-        // The fixture gives the placeholder DIFFERENT SPI/AP (1.5 / 5.0 fm)
-        // than the resolved range (2.5 / 9.6931 fm), so consumers that must
-        // prefer the evaluable range are distinguishable from ones reading
-        // the placeholder.
         assert_eq!(lru0.target_spin, 1.5);
         assert_eq!(lru0.scattering_radius, 5.0);
         let resolved = data
@@ -2734,9 +2595,6 @@ mod tests {
     /// ENDF-6 §2.1 allows a single material to carry several isotopes, each
     /// with its own ZAI/ABN/NER subsection. NEREIDS's `ResonanceData` cannot
     /// represent that hierarchy without losing per-isotope abundance weights;
-    /// rather than silently flatten the ranges into one isotope, the parser
-    /// returns `UnsupportedFormat` so a downstream consumer cannot be tricked
-    /// into computing an abundance-blind cross section.
     ///
     /// The synthetic fixture is a minimal two-isotope SLBW material: Cu-63
     /// (ZAI=29063, ABN=0.6917) and Cu-65 (ZAI=29065, ABN=0.3083), each with
@@ -2745,13 +2603,6 @@ mod tests {
     /// isotope subsection.
     #[test]
     fn test_parse_endf_rejects_nis_gt_1() {
-        // Minimal NIS=2 fixture. Both isotope subsections use LRF=1 SLBW so
-        // that, if the NIS guard were ever removed, the parser would have a
-        // valid stream to walk and the assertion below would still pin the
-        // guard. The HEAD's ZA is set to the natural-element identifier
-        // ZA=29000 (nat-Cu); for NIS=1 callers that would be rejected by
-        // `isotope_from_za` with an "A=0" error, but the NIS=2 check runs
-        // first and returns the expected UnsupportedFormat.
         const ENDF: &str = include_str!("../../../tests/data/synthetic/nis_gt_1_rejected.endf");
 
         let err = parse_endf_file2(ENDF).unwrap_err();
@@ -2780,10 +2631,6 @@ mod tests {
     /// pattern so both invalid extremes return a clear UnsupportedFormat.
     #[test]
     fn test_parse_endf_rejects_nis_zero() {
-        // Minimal NIS=0 fixture: just the HEAD line with NIS=0. The HEAD's
-        // ZA=74184 (W-184) is a valid identifier, so any error must come
-        // from the NIS=0 guard, not from `isotope_from_za`.
-        // HEAD: ZA=74184, AWR=182, NIS=0
         const ENDF: &str = include_str!("../../../tests/data/synthetic/nis_zero_rejected.endf");
 
         let err = parse_endf_file2(ENDF).unwrap_err();

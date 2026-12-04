@@ -17,10 +17,8 @@ use std::time::{Duration, Instant};
 
 const IAEA_BASE_URL: &str = "https://www-nds.iaea.org/public/download-endf";
 const NNDC_ENDF_BASE_URL: &str = "https://www.nndc.bnl.gov/endf-data/ENDF";
-// Polite, identifiable UA: many nuclear-data servers either require a non-default
-// UA or treat default `reqwest` traffic as a bot (IAEA returning
-// HTTP 403 to v0.1.8 batch fetches). Version is derived from `CARGO_PKG_VERSION`
-// so it never drifts from `Cargo.toml`.
+// Identifiable user agent: some nuclear-data servers block default `reqwest` traffic
+// (IAEA answers HTTP 403). The version is `CARGO_PKG_VERSION`, so it tracks `Cargo.toml`.
 const ENDF_USER_AGENT: &str = concat!(
     "NEREIDS/",
     env!("CARGO_PKG_VERSION"),
@@ -122,7 +120,7 @@ pub fn default_cache_file_path(isotope: &Isotope, library: EndfLibrary) -> PathB
     default_cache_dir(library).join(format!("{}-{}.endf", sym, isotope.a()))
 }
 
-// Lets a site share one pre-filled folder where downloads are blocked.
+// Allows a site to share one pre-filled folder where downloads are blocked.
 const ENDF_CACHE_ENV: &str = "NEREIDS_ENDF_CACHE";
 
 fn default_cache_root() -> PathBuf {
@@ -147,7 +145,7 @@ pub struct EndfRetriever {
     /// NNDC as raw ENDF-6 files.
     base_url: String,
     /// Shared HTTP client with explicit connect/total timeouts so a transport
-    /// stall surfaces as a clear error instead of hanging the GUI worker.
+    /// stall surfaces as a clear error, not a hung GUI worker.
     client: reqwest::blocking::Client,
 }
 
@@ -296,7 +294,7 @@ impl EndfRetriever {
             .map_err(|e| EndfRetrievalError::Parse(format!("Invalid UTF-8 ENDF response: {e}")))
     }
 
-    /// Peek a user-supplied ENDF source: decode the body and parse the HEAD
+    /// Peek a user-supplied ENDF file: decode the body and parse the HEAD
     /// record so the caller can route the upload to the correct isotope entry.
     ///
     /// Accepts the same input forms as [`Self::install_local_endf`] — a raw
@@ -349,8 +347,8 @@ impl EndfRetriever {
     /// returned. Subsequent calls to [`Self::get_endf_file`] will then hit the
     /// cache without any network access.
     ///
-    /// This is the GUI's manual-upload escape hatch for users on networks
-    /// where IAEA/NNDC is blocked.
+    /// The GUI's manual-upload path for users on networks where IAEA/NNDC is
+    /// blocked.
     pub fn install_local_endf(
         &self,
         isotope: &Isotope,
@@ -766,15 +764,8 @@ mod tests {
         );
     }
 
-    // Minimal valid ENDF MF=2/MT=151 fixture tagged W-184 (ZA=74184), kept
-    // inline so retrieval tests stay self-contained. These tests exercise
-    // install/zip/peek mechanics only, so the body is a synthetic evaluable
-    // MLBW (LRF=2) range — the real W-184 evaluation is LRF=7-only, which
-    // the parser now rejects as carrying no evaluable ranges, and a fixture
-    // that cannot parse would fail isotope extraction here.
-    // Layout: HEAD, isotope CONT (NER=1), range CONT (LRU=1/LRF=2),
-    // SPI/AP CONT (NLS=1), L CONT (L=0, NRS=1), one resonance LIST row
-    // [ER, AJ, GT, GN, GG, GF].
+    // Synthetic MLBW fixture tagged W-184 (ZA=74184) for install/zip/peek tests; the real
+    // W-184 file is LRF=7 only, which the parser rejects. One row [ER, AJ, GT, GN, GG, GF].
     const W184_FIXTURE: &str = concat!(
         " 7.418400+4 1.820000+2          0          0          1          07437 2151    1\n",
         " 7.418400+4 1.000000+0          0          0          1          07437 2151    2\n",
