@@ -5,6 +5,7 @@ pub mod foil;
 pub mod pool;
 pub mod reading;
 pub mod region;
+pub mod runs;
 pub mod search;
 
 /// Sum of `values` with each addition's rounding error carried and added at the end.
