@@ -56,7 +56,7 @@ pub struct FoilRegion {
     pub levels: (f64, f64, f64),
     /// Transmission of the foil's innermost pixels, on and off resonance.
     pub plateau: (f64, f64),
-    /// Largest departure of the outermost kept ring from the plateau, as a share of the step to the frame.
+    /// The limit given on the outermost kept ring's departure from the plateau, as a share of the step to the frame.
     pub tolerance: f64,
 }
 

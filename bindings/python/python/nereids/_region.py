@@ -29,7 +29,7 @@ class FoilRegion:
     plateau: tuple[float, float]
     """Transmission of the foil's innermost pixels, on and off resonance."""
     tolerance: float
-    """Largest departure of the outermost kept ring from the plateau, as a share of the step to the frame."""
+    """The limit given on the outermost kept ring's departure from the plateau, as a share of the step to the frame."""
 
 
 def _counts(counts: NDArray[np.float64]) -> NDArray[np.float64]:
