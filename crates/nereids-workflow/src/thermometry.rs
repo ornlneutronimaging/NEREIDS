@@ -249,15 +249,16 @@ pub enum Step {
 pub struct Hooks<'a> {
     /// Called at each step; `None` for no report.
     pub progress: Option<&'a (dyn Fn(Step) + Sync)>,
-    /// Checked at each step, after its report; `None` for a workflow that runs to its end.
+    /// Checked at each step, before its report and after it; `None` for a workflow that runs to its end.
     pub cancel: Option<&'a AtomicBool>,
     /// Called with each note when it is made; `None` leaves the notes to the result.
     pub note: Option<&'a (dyn Fn(&Note) + Sync)>,
 }
 
 impl Hooks<'_> {
-    /// Reports `step`, then refuses to do its work once the workflow is cancelled.
+    /// Reports `step` unless the workflow is cancelled, and refuses to do its work once it is.
     fn step(&self, step: Step) -> Result<(), WorkflowError> {
+        self.cancelled()?;
         if let Some(report) = self.progress {
             report(step);
         }
@@ -272,7 +273,7 @@ impl Hooks<'_> {
         self.cancelled()
     }
 
-    // A report or a note may set the flag, as a shell that finds a signal or an error in it does.
+    // The caller's other thread may set the flag during a step's work; a report or a note may set it too.
     fn cancelled(&self) -> Result<(), WorkflowError> {
         if self.cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
             return Err(WorkflowError::Cancelled);
@@ -634,6 +635,8 @@ pub fn calibrate(
     let temperature_sd_k = match (options.temperature_sd_k, options.rule) {
         (Some(given), _) => given,
         (None, FlightPathRule::ZeroGap) => {
+            // These logs are read before the first step's report.
+            hooks.cancelled()?;
             thermocouple_sd(source, &reference.log, &beamline.foil_thermocouples)?
         }
         (None, FlightPathRule::Fitted) => 0.0,
@@ -816,7 +819,7 @@ pub fn read_temperature(
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     use nereids_pipeline::thermometry::reading::Instrument;
 
@@ -829,10 +832,15 @@ mod tests {
         runs: HashMap<String, (Vec<String>, FitsRun)>,
         evaluation: Option<String>,
         seen: Mutex<Vec<String>>,
+        /// A read during which the flag is set, as a caller's other thread would set it.
+        stop_during: Option<(String, Arc<AtomicBool>)>,
     }
 
     impl Prepared {
         fn note(&self, read: String) {
+            if let Some((_, cancel)) = self.stop_during.as_ref().filter(|(at, _)| *at == read) {
+                cancel.store(true, Ordering::Relaxed);
+            }
             self.seen.lock().unwrap().push(read);
         }
 
@@ -1243,6 +1251,85 @@ mod tests {
         };
         assert_eq!(left_out.len(), 1, "{left_out:?}");
         assert!(left_out[0].starts_with("LRU=2 (URR)"), "{left_out:?}");
+    }
+
+    #[test]
+    fn a_flag_set_before_a_call_or_during_a_step_s_work_lets_no_further_step_be_reported() {
+        let venus = Beamline::venus();
+        let mut source = Prepared::default();
+        for name in ["sample", "open"] {
+            source.charge(&format!("{name}.nxs.h5"), &vec![1.0; 1000]);
+            source.run(name, Array3::from_elem((4, 3, 3), 2.0), 1000.0, &["114"]);
+        }
+        let (sample, open) = (raw("sample"), raw("open"));
+        let mask = Array2::from_elem((3, 3), true);
+        let held = Held {
+            instrument: HeldInstrument {
+                instrument: Instrument {
+                    t0_us: 1.0,
+                    flight_path_m: 25.0,
+                    alpha0: 0.7,
+                    beta0: 0.05,
+                    r: 0.5,
+                    fwhm_squared_us2: 0.3,
+                },
+                temperature_k: 300.0,
+                isotopes: Vec::new(),
+                lattice: None,
+                library: EndfLibrary::Jendl5,
+                library_name: "jendl5".into(),
+                density_sd: DENSITY_SD,
+                read_upper_energy_ev: READ_UPPER_ENERGY_EV,
+                window_flight_path_m: 25.0,
+                unusable: None,
+            },
+            covariance: None,
+            nearby: None,
+            region: None,
+        };
+        // The thermocouples' sd is not given, so a calibration's first read is of their logs.
+        let options = CalibrateOptions::of(&venus);
+        type Call<'a> = &'a dyn Fn(&Prepared, Hooks<'_>) -> Result<(), WorkflowError>;
+        let pooled: Call<'_> = &|source, hooks| {
+            pool(source, &sample, &open, Some(mask.view()), &venus, hooks).map(|_| ())
+        };
+        let calibrated: Call<'_> = &|source, hooks| {
+            calibrate(
+                source, &sample, &open, "Ta", 0.127, 300.0, &options, &venus, hooks,
+            )
+            .map(|_| ())
+        };
+        let read: Call<'_> = &|source, hooks| {
+            read_temperature(source, &held, &sample, &open, None, &venus, hooks).map(|_| ())
+        };
+        let followed = |source: &Prepared, call: Call<'_>, cancel: &AtomicBool| {
+            let steps = Mutex::new(Vec::new());
+            let report = |step: Step| steps.lock().unwrap().push(step);
+            let hooks = Hooks {
+                progress: Some(&report),
+                cancel: Some(cancel),
+                note: None,
+            };
+            let stopped = call(source, hooks);
+            assert!(
+                matches!(stopped, Err(WorkflowError::Cancelled)),
+                "{stopped:?}"
+            );
+            (steps.into_inner().unwrap(), source.seen())
+        };
+        for (name, call) in [("pool", pooled), ("calibrate", calibrated), ("read", read)] {
+            let (steps, reads) = followed(&source, call, &AtomicBool::new(true));
+            assert!(
+                steps.is_empty() && reads.is_empty(),
+                "{name}: {steps:?} {reads:?}"
+            );
+        }
+        // The flag is set while the sample's frames are read: the open run's load is not reported.
+        let cancel = Arc::new(AtomicBool::new(false));
+        source.stop_during = Some(("frames of sample".into(), cancel.clone()));
+        let (steps, reads) = followed(&source, pooled, &cancel);
+        assert_eq!(steps, [Step::Loading("sample".into())]);
+        assert_eq!(reads.len(), 3);
     }
 
     /// Counts of a square foil in a frame with open beam around it, in 2 µs bins from 500 µs.

@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   with the zero-gap search in `thermometry::search` (`zero_gap`, `gap_line`, `flight_path_sd`)
   and the foil's isotopes, stated densities and lattice in `thermometry::foil` (`plan`, `Foil`).
   A calibration reports each step to a function given and, once a flag is set, stops at its
-  next step, before another fit of the instrument. `nereids.thermometry.calibrate_pooled`
+  next step, before that step's report and before another fit of the instrument. `nereids.thermometry.calibrate_pooled`
   calibrates with them, and an interrupt ends it at its next step. The search sums with the rounding of each addition carried and takes a
   corrected root of a sum of squares, as Python's `sum` and `math.hypot` do; a square is a
   product, where Python's `**` calls `pow`. A gap line's statistics can differ from the Python
@@ -67,9 +67,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The crate `nereids-workflow` puts the steps of resonance thermometry from raw runs in order
   for every shell: `thermometry::pool`, `calibrate` and `read_temperature` read a run's logs
   and frames and an isotope's evaluation through a `Source` (`Files` for the disk and the ENDF
-  cache), apply the core's rules and fits, and report each `Step`; once cancelled they stop
-  at a step after its report and before its work, a calibration's report of a trial's reading
-  being the one that follows its work. A `Note` (a chunk held twice, an evaluation's ranges
+  cache), apply the core's rules and fits, and report each `Step`. The cancel flag is looked at
+  before a step's report and after it, and before a calibration reads the foil thermocouples'
+  logs: a call entered with the flag set reads and reports nothing, a flag set during a
+  step's work lets no later step be reported, and one set in a report stops that step's work.
+  A calibration's report of a trial's reading is the one that follows its work. A `Note` (a chunk held twice, an evaluation's ranges
   that are not evaluated, a reading's density pulled from its prior) is given to the caller
   when it is made, and Python warns of it there, so the warning comes where it did and
   outlives a later refusal: a reading's pulled density is noted at its central read, before

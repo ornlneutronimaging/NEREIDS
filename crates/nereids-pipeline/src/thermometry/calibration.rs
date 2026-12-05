@@ -528,8 +528,9 @@ struct Run<'a, E: Engine> {
 }
 
 impl<E: Engine> Run<'_, E> {
-    /// Reports `step`, then refuses to go on once the calibration is cancelled.
+    /// Reports `step` unless the calibration is cancelled, and refuses to go on once it is.
     fn step(&self, step: Progress) -> Result<(), PipelineError> {
+        self.cancelled()?;
         if let Some(progress) = self.progress {
             progress(step);
         }
@@ -1014,7 +1015,7 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
 /// * `rules` — The choices the calibration follows.
 /// * `region` — The pixels pooled, kept with the result.
 /// * `progress` — Called at each step; `None` for no report.
-/// * `cancel` — Checked before each fit and after each step reported; `None` for a calibration that runs to its end.
+/// * `cancel` — Checked before each fit, and before and after each step's report; `None` for a calibration that runs to its end.
 ///
 /// # Returns
 /// The calibration, usable or not; under the zero-gap rule it is not converged when no
@@ -1655,6 +1656,37 @@ mod tests {
             );
             assert!(matches!(cancelled, Err(PipelineError::Cancelled)));
             assert_eq!((trials.borrow().len(), reads.borrow().len()), (fits, read));
+        }
+
+        // Cancelled on entry: no report and no fit. Cancelled by the first fit: its report alone.
+        for (by_the_first_fit, reported, fitted) in [(false, 0, 0), (true, 1, 1)] {
+            let cancel = AtomicBool::new(!by_the_first_fit);
+            let made = Cell::new(0);
+            let stopping = |measurement: &Measurement, calibration: &Calibration| {
+                made.set(made.get() + 1);
+                cancel.store(true, Ordering::Relaxed);
+                prepared(measurement, calibration)
+            };
+            let engine = Prepared {
+                fit: &stopping,
+                read: engine.read,
+            };
+            let steps = Mutex::new(Vec::new());
+            let progress = |step: Progress| steps.lock().unwrap().push(step);
+            let cancelled = calibrate_pooled_with(
+                &engine,
+                &pair,
+                &foil(),
+                (EndfLibrary::Jendl5, "jendl5"),
+                301.79,
+                &rules(ZERO_GAP, 2.0),
+                None,
+                Some(&progress),
+                Some(&cancel),
+            );
+            assert!(matches!(cancelled, Err(PipelineError::Cancelled)));
+            let steps = steps.into_inner().unwrap();
+            assert_eq!((steps.len(), made.get()), (reported, fitted), "{steps:?}");
         }
     }
 
