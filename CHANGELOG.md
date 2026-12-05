@@ -81,7 +81,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the reads for the sd's other shares (`reading::Central`). Each of these warnings names the
   file of the caller of `pool`, `calibrate` or `read_temperature`, where those of a chunk held
   twice and of ranges that are not evaluated named `nereids/thermometry.py`. A pooled pair
-  names the chunk whose counts were loaded.
+  names the chunk whose counts were loaded, and a reading from raw runs carries the region
+  found and its shift from the calibration's (`Reading::region`, `Reading::region_shift`).
   `nereids.thermometry.pool`, `calibrate` and `read_temperature` are wrappers over it, with
   their arguments, results, warnings, exception classes and texts as before, and
   `FOIL_THERMOCOUPLES`, `FLIGHT_PATH_M` and `LIBRARY` take their values from it. The rules of
