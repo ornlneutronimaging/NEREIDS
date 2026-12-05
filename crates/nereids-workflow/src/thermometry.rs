@@ -43,7 +43,7 @@ pub struct Beamline {
     pub charge_log: String,
     /// Names of the foil thermocouples' logs; fewer than two give the reference temperature no sd.
     pub foil_thermocouples: Vec<String>,
-    /// Start of the fitted flight path in m.
+    /// Start of the fitted flight path in m, where a calibration's options give none.
     pub flight_path_m: f64,
 }
 
@@ -560,8 +560,8 @@ pub fn resonances(
 pub struct CalibrateOptions {
     /// The pixels behind the foil alone; `None` finds them from the pair.
     pub region: Option<Array2<bool>>,
-    /// Start of the fitted flight path in m; it also places the window.
-    pub flight_path_m: f64,
+    /// Start of the fitted flight path in m, which also places the window; `None` takes the beamline's.
+    pub flight_path_m: Option<f64>,
     /// How the calibrated flight path is set.
     pub rule: FlightPathRule,
     /// The sd of the reference temperature in K; `None` reads the foil thermocouples under the zero-gap rule.
@@ -572,12 +572,12 @@ pub struct CalibrateOptions {
     pub library_name: String,
 }
 
-impl CalibrateOptions {
+impl Default for CalibrateOptions {
     /// The zero-gap rule on JENDL-5, starting at the beamline's flight path, with the region found.
-    pub fn of(beamline: &Beamline) -> Self {
+    fn default() -> Self {
         Self {
             region: None,
-            flight_path_m: beamline.flight_path_m,
+            flight_path_m: None,
             rule: FlightPathRule::ZeroGap,
             temperature_sd_k: None,
             library: EndfLibrary::Jendl5,
@@ -607,7 +607,7 @@ pub struct Calibrated {
 /// * `thickness_mm` — Foil thickness in mm.
 /// * `temperature_k` — The foil's temperature in K.
 /// * `options` — The region, the flight path's start and rule, the reference sd and the library.
-/// * `beamline` — The names of the charge log and of the foil thermocouples' logs.
+/// * `beamline` — The names of the charge log and of the foil thermocouples' logs, and the flight path's start where `options` give none.
 /// * `hooks` — Progress, cancel and notes.
 ///
 /// # Errors
@@ -630,8 +630,9 @@ pub fn calibrate(
     beamline: &Beamline,
     hooks: Hooks<'_>,
 ) -> Result<Calibrated, WorkflowError> {
+    let start_m = options.flight_path_m.unwrap_or(beamline.flight_path_m);
     let rules = |temperature_sd_k| Rules {
-        flight_path_m: options.flight_path_m,
+        flight_path_m: start_m,
         upper_energy_ev: UPPER_ENERGY_EV,
         read_upper_energy_ev: READ_UPPER_ENERGY_EV,
         density_sd: DENSITY_SD,
@@ -644,7 +645,6 @@ pub fn calibrate(
     }
     let plan = foil::plan(material, thickness_mm)?;
     // The fit window refuses such a start in these words, once the runs are pooled.
-    let start_m = options.flight_path_m;
     if !(start_m.is_finite() && start_m > 0.0) {
         let refusal = format!("flight_path_m must be positive and finite, got {start_m}");
         return Err(PipelineError::InvalidParameter(refusal).into());
@@ -1252,7 +1252,7 @@ mod tests {
         let options = CalibrateOptions {
             region: Some(mask.clone()),
             temperature_sd_k: Some(0.4),
-            ..CalibrateOptions::of(&venus)
+            ..CalibrateOptions::default()
         };
         let (long, long_open) = (raw("long"), raw("long_open"));
         let stopped = calibrate(
@@ -1310,7 +1310,7 @@ mod tests {
             region: None,
         };
         // The thermocouples' sd is not given, so a calibration's first read is of their logs.
-        let options = CalibrateOptions::of(&venus);
+        let options = CalibrateOptions::default();
         type Call<'a> = &'a dyn Fn(&Prepared, Hooks<'_>) -> Result<(), WorkflowError>;
         let pooled: Call<'_> = &|source, hooks| {
             pool(source, &sample, &open, Some(mask.view()), &venus, hooks).map(|_| ())
@@ -1352,6 +1352,56 @@ mod tests {
         let (steps, reads) = followed(&source, pooled, &cancel);
         assert_eq!(steps, [Step::Loading("sample".into())]);
         assert_eq!(reads.len(), 3);
+    }
+
+    #[test]
+    fn a_calibration_starts_at_the_beamline_s_flight_path_unless_its_options_give_one() {
+        let mut source = Prepared::default();
+        for name in ["sample", "open"] {
+            source.charge(&format!("{name}.nxs.h5"), &vec![1.0; 1000]);
+            source.run(name, Array3::from_elem((4, 3, 3), 2.0), 1000.0, &["114"]);
+        }
+        source.evaluation =
+            Some(include_str!("../../../tests/data/sammy-ta181/Ta-181-mf2.endf").to_string());
+        let (sample, open) = (raw("sample"), raw("open"));
+        // Four bins are too few for a fit, and the window's refusal names the flight path it was placed with.
+        let started = |beamline_m: f64, options: CalibrateOptions| {
+            let beamline = Beamline {
+                flight_path_m: beamline_m,
+                ..Beamline::venus()
+            };
+            let options = CalibrateOptions {
+                region: Some(Array2::from_elem((3, 3), true)),
+                temperature_sd_k: Some(0.4),
+                ..options
+            };
+            let none = Hooks::default();
+            let refused = calibrate(
+                &source, &sample, &open, "Ta", 0.127, 300.0, &options, &beamline, none,
+            );
+            (said(refused), source.seen().len())
+        };
+        let window =
+            |metres: &str| format!("0 time bins lie below 200 eV at {metres} m; a fit needs 100");
+        let given = |metres: f64| CalibrateOptions {
+            flight_path_m: Some(metres),
+            ..CalibrateOptions::default()
+        };
+        assert_eq!(
+            started(31.0, CalibrateOptions::default()),
+            (window("31"), 7)
+        );
+        // A start the options give is the one used, whatever the beamline's is.
+        assert_eq!(started(31.0, given(27.0)), (window("27"), 7));
+        assert_eq!(started(f64::NAN, given(27.0)), (window("27"), 7));
+        // The start used is checked before a file is read, the beamline's as the options'.
+        let words = |got: &str| format!("flight_path_m must be positive and finite, got {got}");
+        assert_eq!(started(-1.0, CalibrateOptions::default()), (words("-1"), 0));
+        assert_eq!(
+            started(f64::INFINITY, CalibrateOptions::default()),
+            (words("inf"), 0)
+        );
+        assert_eq!(started(31.0, given(0.0)), (words("0"), 0));
     }
 
     /// Counts of a square foil in a frame with open beam around it, in 2 µs bins from 500 µs.
@@ -1493,7 +1543,7 @@ mod tests {
                 foil_thermocouples: pvs[..few].to_vec(),
                 ..venus.clone()
             };
-            let options = CalibrateOptions::of(&beamline);
+            let options = CalibrateOptions::default();
             let none = Hooks::default();
             let refused = calibrate(
                 &source, &reference, &open, "Ta", 0.127, 300.0, &options, &beamline, none,
@@ -1510,10 +1560,10 @@ mod tests {
             );
             (result.map(|found| found.calibration.usable), source.seen())
         };
-        let options = CalibrateOptions::of(&venus);
+        let options = CalibrateOptions::default();
         assert_eq!(
             (options.flight_path_m, options.rule),
-            (25.0, FlightPathRule::ZeroGap)
+            (None, FlightPathRule::ZeroGap)
         );
         let (unread, seen) = calibrate_with(&source, "Ta", &options);
         assert!(matches!(unread, Err(WorkflowError::Log { .. })));
@@ -1551,7 +1601,7 @@ mod tests {
         }
         // So is a flight path's start that no window can use, in the window's words.
         let backwards = CalibrateOptions {
-            flight_path_m: -1.0,
+            flight_path_m: Some(-1.0),
             ..options.clone()
         };
         let (refused, seen) = calibrate_with(&source, "Ta", &backwards);

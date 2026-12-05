@@ -87,7 +87,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   their arguments, results, warnings, exception classes and texts as before, and
   `FOIL_THERMOCOUPLES`, `FLIGHT_PATH_M` and `LIBRARY` take their values from it. The rules of
   a calibration, its foil and the flight path's start are checked before a file is read, where
-  they were checked after the runs were pooled; a region that is not a mask of (row, column) is refused before a file
+  they were checked after the runs were pooled. The start is given once: a calibration's
+  options name it or leave it to the beamline (`CalibrateOptions::flight_path_m`, `None` for
+  `Beamline::flight_path_m`), and the value used is the one checked; a region that is not a mask of (row, column) is refused before a file
   is read.
   `nereids_pipeline::thermometry::reading::readable` holds the checks of a reading before its
   fit and `runs::region_shift` a found region's shift from the calibration's. CI fails when

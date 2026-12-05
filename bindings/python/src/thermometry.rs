@@ -1128,7 +1128,7 @@ fn calibrate_runs<'py>(
 )> {
     let options = CalibrateOptions {
         region: given_region(py, &region)?,
-        flight_path_m,
+        flight_path_m: Some(flight_path_m),
         rule: rule_of(flight_path_rule)?,
         temperature_sd_k,
         library: parse_library_name(library)?,
@@ -1296,7 +1296,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
         }
     }
     module.add("_THERMAL_EXPANSION", laws)?;
-    module.add("_LIBRARY", CalibrateOptions::of(&venus).library_name)?;
+    module.add("_LIBRARY", CalibrateOptions::default().library_name)?;
     module.add("_FLIGHT_PATH_RULES", FlightPathRule::NAMES)?;
     module.add("_UPPER_ENERGY_EV", calibration::UPPER_ENERGY_EV)?;
     module.add("_READ_UPPER_ENERGY_EV", calibration::READ_UPPER_ENERGY_EV)?;
