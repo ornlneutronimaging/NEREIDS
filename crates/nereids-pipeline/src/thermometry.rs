@@ -1,5 +1,6 @@
 //! Steps of resonance thermometry on a foil; [`region`] finds the pixels behind the foil alone.
 
+pub mod pool;
 pub mod region;
 
 /// Sum of `values` by halving into runs of at most 128, eight partial sums a run.
@@ -27,6 +28,53 @@ pub(crate) fn pairwise_sum(values: &[f64]) -> f64 {
     let half = n / 2;
     let half = half - half % 8;
     pairwise_sum(&values[..half]) + pairwise_sum(&values[half..])
+}
+
+/// `x` in the shortest digits that give it back: an exponent below 1e-4 and from 1e16, else a decimal point.
+pub(crate) fn plain(x: f64) -> String {
+    if !x.is_finite() {
+        return format!("{x}").to_lowercase();
+    }
+    let scientific = format!("{x:e}");
+    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    if (-4..16).contains(&exponent) {
+        let positional = format!("{x}");
+        let whole = !positional.contains('.');
+        positional + if whole { ".0" } else { "" }
+    } else {
+        let sign = if exponent < 0 { '-' } else { '+' };
+        format!("{mantissa}e{sign}{:02}", exponent.abs())
+    }
+}
+
+/// `x` with `digits` significant digits, trailing zeros dropped.
+pub(crate) fn general(x: f64, digits: usize) -> String {
+    if x == 0.0 {
+        return if x.is_sign_negative() { "-0" } else { "0" }.into();
+    }
+    if !x.is_finite() {
+        return plain(x);
+    }
+    let scientific = format!("{x:.*e}", digits - 1);
+    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    let trimmed = |digits: &str| -> String {
+        if digits.contains('.') {
+            digits
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_string()
+        } else {
+            digits.to_string()
+        }
+    };
+    if (-4..digits as i32).contains(&exponent) {
+        trimmed(&format!("{x:.*}", (digits as i32 - 1 - exponent) as usize))
+    } else {
+        let sign = if exponent < 0 { '-' } else { '+' };
+        format!("{}e{sign}{:02}", trimmed(mantissa), exponent.abs())
+    }
 }
 
 #[cfg(test)]

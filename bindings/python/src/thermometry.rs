@@ -1,12 +1,14 @@
 //! Natives of `nereids.thermometry` and `nereids._region`, called by their Python wrappers.
 
 use numpy::ndarray::{Array2, ArrayView, ArrayView2, ArrayView3, Dimension, Ix2};
-use numpy::{Element, PyArray2, PyReadonlyArrayDyn, PyUntypedArrayMethods};
+use numpy::{Element, PyArray1, PyArray2, PyReadonlyArrayDyn, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyTuple};
 
 use nereids_pipeline::error::PipelineError;
+use nereids_pipeline::live::Shutter;
+use nereids_pipeline::thermometry::pool::{self, Pooled, Run};
 use nereids_pipeline::thermometry::region::{self, FoilRegion};
 
 /// A refusal as a ValueError that holds the refusal's own text.
@@ -49,13 +51,17 @@ fn view<'a, T: Element, D: Dimension>(
 }
 
 /// A mask of bytes as booleans, true where a byte is not 0.
+fn bits(mask: &PyReadonlyArrayDyn<'_, u8>, refusal: &str) -> PyResult<Array2<bool>> {
+    Ok(view::<u8, Ix2>(mask, refusal)?.mapv(|byte| byte != 0))
+}
+
 fn mask(
     excluded: &Option<PyReadonlyArrayDyn<'_, u8>>,
     refusal: &str,
 ) -> PyResult<Option<Array2<bool>>> {
     excluded
         .as_ref()
-        .map(|excluded| Ok(view::<u8, Ix2>(excluded, refusal)?.mapv(|byte| byte != 0)))
+        .map(|excluded| bits(excluded, refusal))
         .transpose()
 }
 
@@ -127,9 +133,91 @@ fn foil_region<'py>(
     region_fields(py, found)
 }
 
+/// Each `(start_us, end_us, triggers)` as a shutter.
+pub(crate) fn shutters(shutters: Vec<(f64, f64, f64)>) -> Vec<Shutter> {
+    let shutter = |(start_us, end_us, triggers)| Shutter {
+        start_us,
+        end_us,
+        triggers,
+    };
+    shutters.into_iter().map(shutter).collect()
+}
+
+/// The fields of `Pooled`, by name.
+fn pooled_fields<'py>(py: Python<'py>, pooled: Pooled) -> PyResult<Bound<'py, PyDict>> {
+    let array = |values: Vec<f64>| PyArray1::from_vec(py, values);
+    let fields = PyDict::new(py);
+    fields.set_item("time_edges_us", array(pooled.time_edges_us))?;
+    fields.set_item("open_counts", array(pooled.open_counts))?;
+    fields.set_item("sample_counts", array(pooled.sample_counts))?;
+    fields.set_item("charge_ratio", pooled.charge_ratio)?;
+    fields.set_item("pixels", pooled.pixels)?;
+    fields.set_item("open_live", pooled.open_live.map(array))?;
+    fields.set_item("sample_live", pooled.sample_live.map(array))?;
+    fields.set_item("chunks", pooled.chunks)?;
+    Ok(fields)
+}
+
+#[pyfunction]
+#[pyo3(name = "_pooled")]
+#[allow(clippy::too_many_arguments)]
+fn pooled<'py>(
+    py: Python<'py>,
+    sample_counts: PyReadonlyArrayDyn<'py, f64>,
+    open_counts: PyReadonlyArrayDyn<'py, f64>,
+    time_edges_us: Vec<f64>,
+    sample_shutters: Vec<(f64, f64, f64)>,
+    open_shutters: Vec<(f64, f64, f64)>,
+    charge_ratio: f64,
+    bad: PyReadonlyArrayDyn<'py, u8>,
+    region: PyReadonlyArrayDyn<'py, u8>,
+    chunks: Option<(String, String)>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let (sample, open) = (cube(&sample_counts)?, cube(&open_counts)?);
+    let detector = PyTuple::new(py, &sample.shape()[1..])?;
+    let unlike = |what: &str, mask: &PyReadonlyArrayDyn<'py, u8>| -> PyResult<String> {
+        let shape = PyTuple::new(py, mask.shape())?;
+        Ok(format!(
+            "{what} {} and the detector {}",
+            shape.repr()?,
+            detector.repr()?
+        ))
+    };
+    let region = bits(&region, &unlike("region is", &region)?)?;
+    let bad = bits(&bad, &unlike("the bad pixels are", &bad)?)?;
+    let (sample_shutters, open_shutters) = (shutters(sample_shutters), shutters(open_shutters));
+    let runs = (
+        Run {
+            counts: sample,
+            shutters: &sample_shutters,
+        },
+        Run {
+            counts: open,
+            shutters: &open_shutters,
+        },
+    );
+    let pooled = py
+        .detach(|| {
+            let (bad, region) = (bad.view(), region.view());
+            pool::pool(
+                runs.0,
+                runs.1,
+                &time_edges_us,
+                charge_ratio,
+                bad,
+                region,
+                chunks,
+            )
+        })
+        .map_err(refused)?;
+    pooled_fields(py, pooled)
+}
+
 /// Add the natives to the module.
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(foil_region_from_images, module)?)?;
     module.add_function(wrap_pyfunction!(foil_region, module)?)?;
+    module.add_function(wrap_pyfunction!(pooled, module)?)?;
+    module.add("_MAX_ARRIVALS_PER_TRIGGER", pool::MAX_ARRIVALS_PER_TRIGGER)?;
     Ok(())
 }

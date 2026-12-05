@@ -11,14 +11,27 @@
 
 use ndarray::{Array3, ArrayView3, Axis, Zip};
 
-use crate::error::IoError;
-use crate::fits_stack::Shutter;
+use crate::error::PipelineError;
+
+/// One shutter of a frame-mode run.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shutter {
+    /// Opening time after the trigger, in µs.
+    pub start_us: f64,
+    /// Closing time after the trigger, in µs.
+    pub end_us: f64,
+    /// Triggers that carried beam while the shutter was open.
+    pub triggers: f64,
+}
 
 /// Each frame's shutter: the last one opening by the frame's start, within rounding.
 ///
 /// A frame that ends after the next shutter opens is refused: its counts mix
 /// two shutters.
-fn shutter_of_frames(edges_us: &[f64], shutters: &[Shutter]) -> Result<Vec<usize>, IoError> {
+pub(crate) fn shutter_of_frames(
+    edges_us: &[f64],
+    shutters: &[Shutter],
+) -> Result<Vec<usize>, PipelineError> {
     let width = edges_us
         .windows(2)
         .map(|w| w[1] - w[0])
@@ -33,14 +46,14 @@ fn shutter_of_frames(edges_us: &[f64], shutters: &[Shutter]) -> Result<Vec<usize
                 .rposition(|s| s.start_us - slack <= w[0])
                 .filter(|&i| w[0] < shutters[i].end_us)
                 .ok_or_else(|| {
-                    IoError::InvalidParameter(format!(
+                    PipelineError::InvalidParameter(format!(
                         "frame {k} starts at {} µs, outside every shutter",
                         w[0]
                     ))
                 })?;
             match shutters.get(i + 1) {
                 Some(next) if w[1] > next.start_us + slack => {
-                    Err(IoError::InvalidParameter(format!(
+                    Err(PipelineError::InvalidParameter(format!(
                         "frame {k} ends at {} µs, after shutter {} opens at {} µs",
                         w[1],
                         i + 1,
@@ -67,29 +80,29 @@ fn shutter_of_frames(edges_us: &[f64], shutters: &[Shutter]) -> Result<Vec<usize
 /// `L` in (time bin, row, column), each in (0, 1].
 ///
 /// # Errors
-/// [`IoError::ShapeMismatch`] if `counts` is empty or `edges_us` does not fit it;
-/// [`IoError::InvalidParameter`] if a count is invalid, a bin starts outside
+/// [`PipelineError::ShapeMismatch`] if `counts` is empty or `edges_us` does not fit it;
+/// [`PipelineError::InvalidParameter`] if a count is invalid, a bin starts outside
 /// every shutter or ends after the next opens, shutters overlap, or a pixel's
 /// counts in a shutter reach its triggers.
 pub fn live_fractions(
     counts: ArrayView3<f64>,
     edges_us: &[f64],
     shutters: &[Shutter],
-) -> Result<Array3<f64>, IoError> {
+) -> Result<Array3<f64>, PipelineError> {
     let bins = counts.len_of(Axis(0));
     if edges_us.len() != bins + 1 || counts.is_empty() {
-        return Err(IoError::ShapeMismatch(format!(
+        return Err(PipelineError::ShapeMismatch(format!(
             "{} time-bin edges for {bins} bins",
             edges_us.len()
         )));
     }
     if let Some(v) = counts.iter().find(|v| !(v.is_finite() && **v >= 0.0)) {
-        return Err(IoError::InvalidParameter(format!(
+        return Err(PipelineError::InvalidParameter(format!(
             "counts must be finite and 0 or more, got {v}"
         )));
     }
     if edges_us.iter().any(|t| !t.is_finite()) || edges_us.windows(2).any(|w| w[1] <= w[0]) {
-        return Err(IoError::InvalidParameter(
+        return Err(PipelineError::InvalidParameter(
             "time-bin edges must be finite and ascending".into(),
         ));
     }
@@ -100,12 +113,12 @@ pub fn live_fractions(
             && s.triggers.is_finite()
             && s.triggers > 0.0)
     }) {
-        return Err(IoError::InvalidParameter(format!(
+        return Err(PipelineError::InvalidParameter(format!(
             "a shutter needs finite times, start before end, and triggers, got {s:?}"
         )));
     }
     if shutters.windows(2).any(|w| w[1].start_us < w[0].end_us) {
-        return Err(IoError::InvalidParameter(
+        return Err(PipelineError::InvalidParameter(
             "shutters must be in time order and must not overlap".into(),
         ));
     }
@@ -126,7 +139,7 @@ pub fn live_fractions(
             .indexed_iter()
             .find(|(_, l)| **l <= 0.0)
         {
-            return Err(IoError::InvalidParameter(format!(
+            return Err(PipelineError::InvalidParameter(format!(
                 "pixel row {row}, column {column} has live fraction {l} in bin {k}: \
                  its counts before the bin reach the shutter's {} triggers",
                 shutter.triggers
@@ -136,7 +149,7 @@ pub fn live_fractions(
         if let Some(((row, column), b)) =
             before.indexed_iter().find(|(_, b)| **b > shutter.triggers)
         {
-            return Err(IoError::InvalidParameter(format!(
+            return Err(PipelineError::InvalidParameter(format!(
                 "pixel row {row}, column {column} has {b} counts by bin {k}, \
                  more than the shutter's {} triggers",
                 shutter.triggers

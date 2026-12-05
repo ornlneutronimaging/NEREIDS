@@ -2008,20 +2008,11 @@ fn live_fractions<'py>(
     edges_us: Vec<f64>,
     shutters: Vec<(f64, f64, f64)>,
 ) -> PyResult<Bound<'py, PyArray3<f64>>> {
-    let shutters: Vec<nereids_io::fits_stack::Shutter> = shutters
-        .into_iter()
-        .map(
-            |(start_us, end_us, triggers)| nereids_io::fits_stack::Shutter {
-                start_us,
-                end_us,
-                triggers,
-            },
-        )
-        .collect();
+    let shutters = thermometry::shutters(shutters);
     let counts = counts.as_array();
     let live = py
-        .detach(|| nereids_io::live::live_fractions(counts, &edges_us, &shutters))
-        .map_err(fits_error)?;
+        .detach(|| nereids_pipeline::live::live_fractions(counts, &edges_us, &shutters))
+        .map_err(counts_error)?;
     Ok(PyArray3::from_owned_array(py, live))
 }
 

@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 
 use ndarray::{Array2, ArrayView2, ArrayView3, Axis};
 
-use super::pairwise_sum;
+use super::{general, pairwise_sum, plain};
 use crate::error::PipelineError;
 
 /// The `tolerance` for a caller that has none of its own.
@@ -69,50 +69,6 @@ fn refusal(detail: &str) -> PipelineError {
         "the pair does not show three levels of transmission at resonance \
          (a frame, the foil and the open beam): {detail}; pass region"
     ))
-}
-
-/// `x` in the shortest digits that give it back: an exponent below 1e-4 and from 1e16, else a decimal point.
-fn plain(x: f64) -> String {
-    if !x.is_finite() {
-        return format!("{x}").to_lowercase();
-    }
-    let scientific = format!("{x:e}");
-    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
-    let exponent: i32 = exponent.parse().unwrap_or(0);
-    if (-4..16).contains(&exponent) {
-        let positional = format!("{x}");
-        let whole = !positional.contains('.');
-        positional + if whole { ".0" } else { "" }
-    } else {
-        let sign = if exponent < 0 { '-' } else { '+' };
-        format!("{mantissa}e{sign}{:02}", exponent.abs())
-    }
-}
-
-/// `x` with six significant digits, trailing zeros dropped.
-fn general(x: f64) -> String {
-    if x == 0.0 || !x.is_finite() {
-        return if x == 0.0 { "0".into() } else { plain(x) };
-    }
-    let scientific = format!("{x:.5e}");
-    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
-    let exponent: i32 = exponent.parse().unwrap_or(0);
-    let trimmed = |digits: &str| -> String {
-        if digits.contains('.') {
-            digits
-                .trim_end_matches('0')
-                .trim_end_matches('.')
-                .to_string()
-        } else {
-            digits.to_string()
-        }
-    };
-    if (-4..6).contains(&exponent) {
-        trimmed(&format!("{x:.*}", (5 - exponent) as usize, x = x))
-    } else {
-        let sign = if exponent < 0 { '-' } else { '+' };
-        format!("{}e{sign}{:02}", trimmed(mantissa), exponent.abs())
-    }
 }
 
 /// The later of `a` and `b` when it is the larger; `a` when either is NaN.
@@ -611,7 +567,7 @@ fn from_images(
         return Err(refusal(&format!(
             "the counts of the innermost quarter of the {foil_pixels} pixels between the cuts fix its \
              transmission to {counting:.4} of the step from the frame, and the tolerance is {}",
-            general(tolerance)
+            general(tolerance, 6)
         )));
     }
     // Each ring's departure from the plateau, as a share of the step from the frame; a depth can hold no pixel.
@@ -629,7 +585,7 @@ fn from_images(
             cuts.1,
             plateau.0,
             plateau.1,
-            general(tolerance)
+            general(tolerance, 6)
         )));
     };
     let kept = Array2::from_shape_fn(shape, |at| foil[at] && depth[at] >= margin as i64);
@@ -1109,8 +1065,9 @@ mod tests {
             (1e5, "100000"),
             (1e6, "1e+06"),
             (0.0, "0"),
+            (-0.0, "-0"),
         ] {
-            assert_eq!(general(x), text);
+            assert_eq!(general(x, 6), text);
         }
         for (x, text) in [
             (0.0, "0.0"),
