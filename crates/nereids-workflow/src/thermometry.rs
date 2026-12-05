@@ -41,7 +41,7 @@ pub struct RawRun {
 pub struct Beamline {
     /// Name of the proton-charge log, one entry per accelerator pulse.
     pub charge_log: String,
-    /// Names of the foil thermocouples' logs.
+    /// Names of the foil thermocouples' logs; fewer than two give the reference temperature no sd.
     pub foil_thermocouples: Vec<String>,
     /// Start of the fitted flight path in m.
     pub flight_path_m: f64,
@@ -180,6 +180,11 @@ pub enum WorkflowError {
         /// The reader's error.
         source: IoError,
     },
+    /// Fewer than two foil thermocouple logs were named, so they give the reference temperature no sd.
+    #[error(
+        "the reference temperature's sd needs two foil thermocouple logs or more, got {0}; pass temperature_sd_k"
+    )]
+    FewThermocouples(usize),
     /// A foil thermocouple's log gives no mean over its run.
     #[error("{}", no_mean(log, why))]
     NoMean {
@@ -479,9 +484,10 @@ pub fn pool(
     })
 }
 
-/// The sd, n − 1 weighted, of the time-weighted means over a run of the logs `pvs`.
+/// The sd, n − 1 weighted, of the time-weighted means over a run of the two or more logs `pvs`.
 ///
 /// # Errors
+/// [`WorkflowError::FewThermocouples`] for fewer than two logs, before one is read;
 /// [`WorkflowError::NoThermocouple`] if a log cannot be read; [`WorkflowError::NoMean`] if one
 /// gives no mean over its run.
 pub fn thermocouple_sd(
@@ -489,6 +495,9 @@ pub fn thermocouple_sd(
     log: &Path,
     pvs: &[String],
 ) -> Result<f64, WorkflowError> {
+    if pvs.len() < 2 {
+        return Err(WorkflowError::FewThermocouples(pvs.len()));
+    }
     let mut means = Vec::with_capacity(pvs.len());
     for pv in pvs {
         let record = (source.run_log(log, pv)).map_err(|source| WorkflowError::NoThermocouple {
@@ -1459,9 +1468,28 @@ mod tests {
         );
         source.log("reference.nxs.h5", &pvs[2], &[0.0], &[30.0]);
         source.seen();
+        // Fewer than two logs give no sd, and none is read.
+        let (reference, open) = (raw("reference"), raw("open"));
+        for few in 0..2 {
+            let words = format!(
+                "the reference temperature's sd needs two foil thermocouple logs or more, got \
+                 {few}; pass temperature_sd_k"
+            );
+            assert_eq!(said(thermocouple_sd(&source, log, &pvs[..few])), words);
+            let beamline = Beamline {
+                foil_thermocouples: pvs[..few].to_vec(),
+                ..venus.clone()
+            };
+            let options = CalibrateOptions::of(&beamline);
+            let none = Hooks::default();
+            let refused = calibrate(
+                &source, &reference, &open, "Ta", 0.127, 300.0, &options, &beamline, none,
+            );
+            assert_eq!(said(refused), words);
+            assert!(source.seen().is_empty());
+        }
 
         // The frames are not there, so each calibration ends at its first run's charge log.
-        let (reference, open) = (raw("reference"), raw("open"));
         let calibrate_with = |source: &Prepared, material: &str, options: &CalibrateOptions| {
             let none = Hooks::default();
             let result = calibrate(

@@ -71,7 +71,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   before a step's report and after it, and before a calibration reads the foil thermocouples'
   logs: a call entered with the flag set reads and reports nothing, a flag set during a
   step's work lets no later step be reported, and one set in a report stops that step's work.
-  A calibration's report of a trial's reading is the one that follows its work. A `Note` (a chunk held twice, an evaluation's ranges
+  A calibration's report of a trial's reading is the one that follows its work. A beamline
+  that names fewer than two foil thermocouple logs is refused before a file is read where the
+  reference temperature's sd is not given, in words that ask for `temperature_sd_k`; VENUS
+  names four. A `Note` (a chunk held twice, an evaluation's ranges
   that are not evaluated, a reading's density pulled from its prior) is given to the caller
   when it is made, and Python warns of it there, so the warning comes where it did and
   outlives a later refusal: a reading's pulled density is noted at its central read, before
