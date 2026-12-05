@@ -40,8 +40,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   next step, before another fit of the instrument. `nereids.thermometry.calibrate_pooled`
   calibrates with them, and an interrupt ends it at its next step. The search sums with the rounding of each addition carried and takes a
   corrected root of a sum of squares, as Python's `sum` and `math.hypot` do; a square is a
-  product, where Python's `**` calls `pow`, so a gap line's slope, scatter, root sd and
-  curvature can differ in their last digits. A fit whose quantities are not the calibration's
+  product, where Python's `**` calls `pow`, so a gap line's statistics can differ. On 20,000
+  prepared searches its slope differed by 2 doubles at most, its scatter, slope sd and root sd
+  by 3 parts in 10^13, and its curvature F by 1 part in 10^12 or, where the trials lie on a
+  parabola and F is above 10^12, by up to 80 %; no line was called curved by one and not by
+  the other. A fit whose quantities are not the calibration's
   is refused with ValueError, not RuntimeError, and a refusal of the free fit carries its text
   without the leading `Invalid parameter: `. The settings a calibration records are floats
   where a caller gave whole numbers, and a search start that is not finite and above 0 is
