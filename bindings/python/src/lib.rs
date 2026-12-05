@@ -207,18 +207,20 @@ impl PyResonanceData {
 
 /// Parse a library name string into an `EndfLibrary` enum variant.
 fn parse_library_name(library: &str) -> PyResult<EndfLibrary> {
-    match library {
-        "endf8.0" | "endf/b-viii.0" => Ok(EndfLibrary::EndfB8_0),
-        "endf8.1" | "endf/b-viii.1" => Ok(EndfLibrary::EndfB8_1),
-        "jeff3.3" => Ok(EndfLibrary::Jeff3_3),
-        "jendl5" => Ok(EndfLibrary::Jendl5),
-        "tendl2023" | "tendl-2023" => Ok(EndfLibrary::Tendl2023),
-        "cendl3.2" | "cendl-3.2" => Ok(EndfLibrary::Cendl3_2),
-        _ => Err(pyo3::exceptions::PyValueError::new_err(format!(
+    // The short names are the library's own; these four are other spellings Python takes.
+    let name = match library {
+        "endf/b-viii.0" => "endf8.0",
+        "endf/b-viii.1" => "endf8.1",
+        "tendl-2023" => "tendl2023",
+        "cendl-3.2" => "cendl3.2",
+        short => short,
+    };
+    EndfLibrary::from_name(name).ok_or_else(|| {
+        pyo3::exceptions::PyValueError::new_err(format!(
             "Unknown library '{}'. Use one of: endf8.0, endf8.1, jeff3.3, jendl5, tendl2023, cendl3.2",
             library
-        ))),
-    }
+        ))
+    })
 }
 
 /// The Python error of an evaluation file's retrieval; `path` is where the file is kept.

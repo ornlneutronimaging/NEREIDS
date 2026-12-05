@@ -56,6 +56,31 @@ pub enum EndfLibrary {
 }
 
 impl EndfLibrary {
+    /// The library's short name, as messages and records give it: `jendl5` for JENDL-5.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::EndfB8_0 => "endf8.0",
+            Self::EndfB8_1 => "endf8.1",
+            Self::Jeff3_3 => "jeff3.3",
+            Self::Jendl5 => "jendl5",
+            Self::Tendl2023 => "tendl2023",
+            Self::Cendl3_2 => "cendl3.2",
+        }
+    }
+
+    /// The library whose short name is `name`, as [`Self::name`] gives it.
+    pub fn from_name(name: &str) -> Option<Self> {
+        let every = [
+            Self::EndfB8_0,
+            Self::EndfB8_1,
+            Self::Jeff3_3,
+            Self::Jendl5,
+            Self::Tendl2023,
+            Self::Cendl3_2,
+        ];
+        every.into_iter().find(|library| library.name() == name)
+    }
+
     /// URL path component for this library.
     fn url_path(&self) -> &'static str {
         match self {
@@ -710,6 +735,23 @@ mod tests {
             nndc_endf_url(&h1, EndfLibrary::EndfB8_0).as_deref(),
             Some("https://www.nndc.bnl.gov/endf-data/ENDF/ENDF-B-VIII.0/n-001_H_001.endf")
         );
+    }
+
+    #[test]
+    fn a_library_s_short_name_names_it_and_finds_it_again() {
+        let named = [
+            (EndfLibrary::EndfB8_0, "endf8.0"),
+            (EndfLibrary::EndfB8_1, "endf8.1"),
+            (EndfLibrary::Jeff3_3, "jeff3.3"),
+            (EndfLibrary::Jendl5, "jendl5"),
+            (EndfLibrary::Tendl2023, "tendl2023"),
+            (EndfLibrary::Cendl3_2, "cendl3.2"),
+        ];
+        for (library, name) in named {
+            assert_eq!(library.name(), name);
+            assert_eq!(EndfLibrary::from_name(name), Some(library));
+        }
+        assert_eq!(EndfLibrary::from_name("JENDL-5"), None);
     }
 
     #[test]

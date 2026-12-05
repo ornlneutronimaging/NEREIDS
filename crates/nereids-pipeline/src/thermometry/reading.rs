@@ -149,10 +149,8 @@ pub struct HeldInstrument {
     pub isotopes: Vec<FoilIsotope>,
     /// The phonon spectrum the foil's nuclei vibrate with; `None` for the free gas.
     pub lattice: Option<PhononSpectrum>,
-    /// The library of the isotopes' resonance data.
+    /// The library of the isotopes' resonance data; messages give its short name.
     pub library: EndfLibrary,
-    /// The library's name as messages give it.
-    pub library_name: String,
     /// Relative sd of each density's prior.
     pub density_sd: f64,
     /// Neutron energy in eV below which the reading's bins lie.
@@ -387,7 +385,7 @@ fn nuclear_data(
             held.isotopes.len()
         )));
     }
-    let library = &held.library_name;
+    let library = held.library.name();
     let (mut carried, mut missing) = (Vec::new(), Vec::new());
     for (index, (isotope, evaluation)) in held.isotopes.iter().zip(evaluations).enumerate() {
         let name = &isotope.name;
@@ -898,7 +896,6 @@ mod tests {
             }],
             lattice: None,
             library: EndfLibrary::Jendl5,
-            library_name: "jendl5".into(),
             density_sd: 0.05,
             read_upper_energy_ev: 200.0,
             window_flight_path_m: 25.0,
@@ -1146,7 +1143,7 @@ mod tests {
             .collect();
         let mut held = held("Ta-181");
         held.isotopes[0].data = parse_endf_file2(&file).unwrap();
-        held.library_name = "test".into();
+        held.library = EndfLibrary::EndfB8_1;
         let (carried, note) =
             nuclear_data(&held, &[Evaluation::Text(file.clone())], (10.0, 25.0)).unwrap();
         assert_eq!((carried.len(), carried[0].0, note), (1, 0, None));
@@ -1159,14 +1156,14 @@ mod tests {
         assert_eq!(
             note.as_deref(),
             Some(
-                "Ta-181: the test evaluation has no resonance-parameter covariance (File 32) in 10-25 eV"
+                "Ta-181: the endf8.1 evaluation has no resonance-parameter covariance (File 32) in 10-25 eV"
             )
         );
         let unreadable = [Evaluation::Unreadable("MAT number not found".into())];
         let (_, note) = nuclear_data(&held, &unreadable, (10.0, 25.0)).unwrap();
         assert_eq!(
             note.as_deref(),
-            Some("Ta-181: the test File 32 is not one the fit can use (MAT number not found)")
+            Some("Ta-181: the endf8.1 File 32 is not one the fit can use (MAT number not found)")
         );
         assert!(nuclear_data(&held, &[], (10.0, 25.0)).is_err());
         // A foil whose second isotope alone has a File 32 carries it and names the first.
@@ -1178,7 +1175,7 @@ mod tests {
         assert_eq!((carried.len(), carried[0].0), (1, 1));
         assert!(
             note.unwrap()
-                .starts_with("Ta-180: the test File 32 is not one the fit can use")
+                .starts_with("Ta-180: the endf8.1 File 32 is not one the fit can use")
         );
 
         // Bins below 22 eV at 25 m span 12 to 22 eV, so the window with its margin lies in 10-25 eV.
@@ -1230,7 +1227,7 @@ mod tests {
         assert_eq!(
             bare_reading.nuclear_data_note,
             Some(format!(
-                "Ta-181: the test evaluation has no resonance-parameter covariance (File 32) in {}-{} eV",
+                "Ta-181: the endf8.1 evaluation has no resonance-parameter covariance (File 32) in {}-{} eV",
                 general(0.9 * span.0, 4),
                 general(1.1 * span.1, 4)
             ))

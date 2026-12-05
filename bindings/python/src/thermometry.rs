@@ -308,7 +308,7 @@ fn held_of(held: &Bound<'_, PyDict>) -> PyResult<HeldInstrument> {
         )));
     }
     let lattice: Option<PyPhononSpectrum> = item("lattice")?.extract()?;
-    let library_name: String = item("library")?.extract()?;
+    let library: String = item("library")?.extract()?;
     Ok(HeldInstrument {
         instrument: Instrument {
             t0_us: value("t0_us")?,
@@ -330,8 +330,7 @@ fn held_of(held: &Bound<'_, PyDict>) -> PyResult<HeldInstrument> {
             })
             .collect(),
         lattice: lattice.map(|spectrum| spectrum.inner),
-        library: parse_library_name(&library_name)?,
-        library_name,
+        library: parse_library_name(&library)?,
         density_sd: item("density_sd")?.extract()?,
         read_upper_energy_ev: item("read_upper_energy_ev")?.extract()?,
         window_flight_path_m: item("window_flight_path_m")?.extract()?,
@@ -765,10 +764,14 @@ fn check_rules(
     .map(|_| ())
 }
 
-/// A calibration's settings, by name and in the order they were made.
-fn settings_fields<'py>(py: Python<'py>, settings: &Settings) -> PyResult<Bound<'py, PyDict>> {
+/// A calibration's settings, by name and in the order they were made, the library as the caller named it.
+fn settings_fields<'py>(
+    py: Python<'py>,
+    settings: &Settings,
+    library: &str,
+) -> PyResult<Bound<'py, PyDict>> {
     let fields = PyDict::new(py);
-    fields.set_item("library", &settings.library_name)?;
+    fields.set_item("library", library)?;
     fields.set_item("isotopes", PyTuple::new(py, &settings.isotopes)?)?;
     fields.set_item(
         "isotopes_left_out",
@@ -821,6 +824,7 @@ fn settings_fields<'py>(py: Python<'py>, settings: &Settings) -> PyResult<Bound<
 fn calibration_fields<'py>(
     py: Python<'py>,
     calibration: FoilCalibration,
+    library: &str,
 ) -> PyResult<Bound<'py, PyDict>> {
     let array = |values: Vec<f64>| PyArray1::from_vec(py, values);
     let fields = PyDict::new(py);
@@ -851,7 +855,10 @@ fn calibration_fields<'py>(
         PyTuple::new(py, calibration.overdispersion)?,
     )?;
     fields.set_item("bins", calibration.bins)?;
-    fields.set_item("defaults", settings_fields(py, &calibration.defaults)?)?;
+    fields.set_item(
+        "defaults",
+        settings_fields(py, &calibration.defaults, library)?,
+    )?;
     fields.set_item(
         "stated_densities",
         PyTuple::new(py, calibration.stated_densities)?,
@@ -870,7 +877,7 @@ fn calibration_fields<'py>(
     fields.set_item("temperature_sd_k", calibration.temperature_sd_k)?;
     let nearby = calibration
         .nearby
-        .map(|nearby| calibration_fields(py, *nearby))
+        .map(|nearby| calibration_fields(py, *nearby, library))
         .transpose()?;
     fields.set_item("nearby", nearby)?;
     fields.set_item("gap_line", line_fields(py, calibration.gap_line)?)?;
@@ -936,7 +943,7 @@ fn calibrate_pooled<'py>(
         calibration::calibrate_pooled(
             &pair,
             &foil,
-            (lib, library),
+            lib,
             temperature_k,
             &rules,
             None,
@@ -947,7 +954,7 @@ fn calibrate_pooled<'py>(
     let raised = interrupt.lock().ok().and_then(|mut held| held.take());
     match (found, raised) {
         (_, Some(raised)) => Err(raised),
-        (Ok(calibration), None) => calibration_fields(py, calibration),
+        (Ok(calibration), None) => calibration_fields(py, calibration, library),
         (Err(PipelineError::Cancelled), None) => Err(PyKeyboardInterrupt::new_err(())),
         (Err(error), None) => Err(refused(error)),
     }
@@ -1132,7 +1139,6 @@ fn calibrate_runs<'py>(
         rule: rule_of(flight_path_rule)?,
         temperature_sd_k,
         library: parse_library_name(library)?,
-        library_name: library.to_string(),
     };
     let (sample, open_beam) = (raw_run(sample), raw_run(open_beam));
     let beamline = beamline(foil_thermocouples);
@@ -1161,7 +1167,7 @@ fn calibrate_runs<'py>(
         .take()
         .map(|found| region_fields(py, found));
     Ok((
-        calibration_fields(py, calibration)?,
+        calibration_fields(py, calibration, library)?,
         isotopes,
         lattice,
         region.transpose()?,
@@ -1296,7 +1302,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
         }
     }
     module.add("_THERMAL_EXPANSION", laws)?;
-    module.add("_LIBRARY", CalibrateOptions::default().library_name)?;
+    module.add("_LIBRARY", CalibrateOptions::default().library.name())?;
     module.add("_FLIGHT_PATH_RULES", FlightPathRule::NAMES)?;
     module.add("_UPPER_ENERGY_EV", calibration::UPPER_ENERGY_EV)?;
     module.add("_READ_UPPER_ENERGY_EV", calibration::READ_UPPER_ENERGY_EV)?;

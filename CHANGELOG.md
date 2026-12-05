@@ -91,6 +91,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   options name it or leave it to the beamline (`CalibrateOptions::flight_path_m`, `None` for
   `Beamline::flight_path_m`), and the value used is the one checked; a region that is not a mask of (row, column) is refused before a file
   is read.
+  The library is given once: `CalibrateOptions`, a calibration's settings, `HeldInstrument` and
+  `calibrate_pooled` hold an `EndfLibrary` alone, and messages and records take its short name
+  from `EndfLibrary::name` (`from_name` finds the library again). A reading's
+  `nuclear_data_note` so names a library by its short name where a calibration's
+  `defaults["library"]` was written in one of the four other spellings Python takes
+  (`endf/b-viii.0`, `endf/b-viii.1`, `tendl-2023`, `cendl-3.2`); it repeated that spelling.
+  `defaults["library"]` keeps the caller's string, and no function of `nereids.thermometry`
+  takes a library.
   `nereids_pipeline::thermometry::reading::readable` holds the checks of a reading before its
   fit and `runs::region_shift` a found region's shift from the calibration's. CI fails when
   `nereids-pipeline` depends on `nereids-io`, `nereids-workflow`, an HDF5 crate or `tiff`;

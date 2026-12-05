@@ -160,10 +160,8 @@ pub struct SearchSettings {
 /// Every setting a calibration applied.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
-    /// The library of the resonance data.
+    /// The library of the resonance data; records give its short name.
     pub library: EndfLibrary,
-    /// The library's name as messages give it.
-    pub library_name: String,
     /// Names of the fitted isotopes.
     pub isotopes: Vec<String>,
     /// Names of the natural isotopes left out.
@@ -345,7 +343,6 @@ impl FoilCalibration {
             isotopes,
             lattice: self.lattice.clone(),
             library: settings.library,
-            library_name: settings.library_name.clone(),
             density_sd: settings.density_sd,
             read_upper_energy_ev: settings.read_upper_energy_ev,
             window_flight_path_m: settings.flight_path_start_m,
@@ -766,7 +763,7 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
     engine: &E,
     pair: &Pooled,
     foil: &Foil,
-    library: (EndfLibrary, &str),
+    library: EndfLibrary,
     temperature_k: f64,
     rules: &Rules,
     region: Option<FoilRegion>,
@@ -795,7 +792,7 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
             .collect(),
         temperature_k: Value::Known(temperature_k),
         thickness_variance: Value::Known(0.0),
-        library: library.0,
+        library,
         excluded_ranges: Vec::new(),
         covariances: Vec::new(),
         lattice: foil.lattice.clone(),
@@ -831,8 +828,7 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
     let (free_fit, storage) =
         run.instrument_fit(placed.t0_us, placed.flight_path_m, true, PULSE_START, true)?;
     let defaults = Settings {
-        library: library.0,
-        library_name: library.1.to_string(),
+        library,
         isotopes: names.iter().map(|name| name.to_string()).collect(),
         isotopes_left_out: foil.left_out.clone(),
         debye_temperature_k: foil.debye_temperature_k,
@@ -1010,7 +1006,7 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
 /// # Arguments
 /// * `pair` — Counts of the foil's region in the reference pair.
 /// * `foil` — The foil, its isotopes holding their resonance data.
-/// * `library` — The library of the resonance data, and its name as messages give it.
+/// * `library` — The library of the resonance data.
 /// * `temperature_k` — The foil's temperature in K.
 /// * `rules` — The choices the calibration follows.
 /// * `region` — The pixels pooled, kept with the result.
@@ -1029,7 +1025,7 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
 pub fn calibrate_pooled(
     pair: &Pooled,
     foil: &Foil,
-    library: (EndfLibrary, &str),
+    library: EndfLibrary,
     temperature_k: f64,
     rules: &Rules,
     region: Option<FoilRegion>,
@@ -1258,7 +1254,7 @@ mod tests {
         temperature_k: f64,
         rules: &Rules,
     ) -> Result<FoilCalibration, PipelineError> {
-        let library = (EndfLibrary::Jendl5, "jendl5");
+        let library = EndfLibrary::Jendl5;
         calibrate_pooled_with(
             engine,
             pair,
@@ -1434,7 +1430,7 @@ mod tests {
                 &engine,
                 &pair(400, 120.0),
                 &foil(),
-                (EndfLibrary::Jendl5, "jendl5"),
+                EndfLibrary::Jendl5,
                 300.0,
                 &rules(FITTED, 0.0),
                 None,
@@ -1504,7 +1500,7 @@ mod tests {
             &engine,
             &pair,
             &foil(),
-            (EndfLibrary::Jendl5, "jendl5"),
+            EndfLibrary::Jendl5,
             301.79,
             &rules(ZERO_GAP, 2.0),
             None,
@@ -1647,7 +1643,7 @@ mod tests {
                 &engine,
                 &pair,
                 &foil(),
-                (EndfLibrary::Jendl5, "jendl5"),
+                EndfLibrary::Jendl5,
                 301.79,
                 &rules(ZERO_GAP, 2.0),
                 None,
@@ -1677,7 +1673,7 @@ mod tests {
                 &engine,
                 &pair,
                 &foil(),
-                (EndfLibrary::Jendl5, "jendl5"),
+                EndfLibrary::Jendl5,
                 301.79,
                 &rules(ZERO_GAP, 2.0),
                 None,
@@ -1949,7 +1945,7 @@ mod tests {
             );
         }
         // A foil whose isotope is named for other data than it holds is refused before any fit.
-        let library = (EndfLibrary::Jendl5, "jendl5");
+        let library = EndfLibrary::Jendl5;
         for (name, z, a) in [("Ta-181", 74, 184), ("ta-181", 73, 181)] {
             let mut foil = foil();
             foil.isotopes[0].name = name.into();

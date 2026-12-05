@@ -564,12 +564,10 @@ pub struct CalibrateOptions {
     pub flight_path_m: Option<f64>,
     /// How the calibrated flight path is set.
     pub rule: FlightPathRule,
-    /// The sd of the reference temperature in K; `None` reads the foil thermocouples under the zero-gap rule.
+    /// The sd of the reference temperature in K; `None` reads the foil thermocouples under the zero-gap rule and is 0 under the fitted one.
     pub temperature_sd_k: Option<f64>,
     /// The library of the resonance data.
     pub library: EndfLibrary,
-    /// The library's name as messages give it.
-    pub library_name: String,
 }
 
 impl Default for CalibrateOptions {
@@ -581,7 +579,6 @@ impl Default for CalibrateOptions {
             rule: FlightPathRule::ZeroGap,
             temperature_sd_k: None,
             library: EndfLibrary::Jendl5,
-            library_name: "jendl5".into(),
         }
     }
 }
@@ -694,7 +691,7 @@ pub fn calibrate(
     let calibration = calibration::calibrate_pooled(
         &pooled,
         &foil,
-        (options.library, &options.library_name),
+        options.library,
         temperature_k,
         &rules,
         region,
@@ -1150,7 +1147,6 @@ mod tests {
                 isotopes: Vec::new(),
                 lattice: None,
                 library: EndfLibrary::Jendl5,
-                library_name: "jendl5".into(),
                 density_sd: DENSITY_SD,
                 read_upper_energy_ev: 1000.0,
                 window_flight_path_m: 25.0,
@@ -1299,7 +1295,6 @@ mod tests {
                 isotopes: Vec::new(),
                 lattice: None,
                 library: EndfLibrary::Jendl5,
-                library_name: "jendl5".into(),
                 density_sd: DENSITY_SD,
                 read_upper_energy_ev: READ_UPPER_ENERGY_EV,
                 window_flight_path_m: 25.0,
@@ -1477,7 +1472,6 @@ mod tests {
                 }],
                 lattice: None,
                 library: EndfLibrary::Jendl5,
-                library_name: "jendl5".into(),
                 density_sd: DENSITY_SD,
                 read_upper_energy_ev: 13.5,
                 window_flight_path_m: 25.0,
@@ -1622,7 +1616,6 @@ mod tests {
             isotopes: Vec::new(),
             lattice: None,
             library: EndfLibrary::Jendl5,
-            library_name: "jendl5".into(),
             density_sd: DENSITY_SD,
             read_upper_energy_ev: READ_UPPER_ENERGY_EV,
             window_flight_path_m: 25.0,
