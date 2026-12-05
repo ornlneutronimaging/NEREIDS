@@ -31,6 +31,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   refused with ValueError, not RuntimeError, and so are a nearby flight path equal to the
   calibrated one, which raised ZeroDivisionError, and a flight path's sd that is negative or
   not finite.
+- `nereids_pipeline::thermometry::calibration` calibrates the instrument on the pooled counts
+  of a reference foil (`calibrate_pooled`, `FoilCalibration`, `Rules`, `Settings`, `Progress`),
+  with the zero-gap search in `thermometry::search` (`zero_gap`, `gap_line`, `flight_path_sd`)
+  and the foil's isotopes, stated densities and lattice in `thermometry::foil` (`plan`, `Foil`).
+  A calibration reports each step to a function given and stops between two fits when a flag is
+  set. `nereids.thermometry.calibrate_pooled` calibrates with them, and an interrupt ends it
+  between two fits. The search sums with the rounding of each addition carried and takes a
+  corrected root of a sum of squares, as Python's `sum` and `math.hypot` do; a square is a
+  product, where Python's `**` calls `pow`, so a gap line's slope, scatter, root sd and
+  curvature can differ in their last digits. A fit whose quantities are not the calibration's
+  is refused with ValueError, not RuntimeError, and a refusal of the free fit carries its text
+  without the leading `Invalid parameter: `.
 - `CountsMap.grid_spread` and `grid_bound` report the fitted patches' summed
   grid-change spread at their last fits and the bound a converged map holds it within.
 - `nereids.thermometry.calibrate` holds the flight path by default where the

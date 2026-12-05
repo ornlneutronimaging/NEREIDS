@@ -14,6 +14,7 @@ from _fixtures import _refused, _write_tpx1_run
 import nereids
 from nereids import thermometry
 from nereids.thermometry import FoilCalibration, Pooled, Reading
+from oracle_thermometry import calibration as calibration_oracle
 from oracle_thermometry import pooling as oracle
 from oracle_thermometry import reading as reading_oracle
 
@@ -467,147 +468,107 @@ class TestPooling:
 
 
 class TestCalibration:
-    def _fit(self, t0_us, flight_path_m, on_bound=(False,) * 8):
-        return SimpleNamespace(
-            converged=True,
-            unconverged=None,
-            covariance=np.diag([1e-12, 1e-8, 1e-4, 1e-6, 4e-4, 1e-6, 1e-4, 9e-4]),
-            on_bound=list(on_bound),
-            normalization=0.97,
-            t0_us=t0_us,
-            flight_path_m=flight_path_m,
-            alpha=[0.7, 0.0],
-            beta=[0.05, 0.0],
-            r=0.2,
-            fwhm_squared_us2=0.3,
-            deviance=390.0,
-            regions=[
-                SimpleNamespace(
-                    densities=[7.1e-4],
-                    overdispersion=[1.0, 1.1],
-                    predicted_open=[1000.5] * 392,
-                    predicted_sample=[900.5] * 392,
-                )
-            ],
+    FOIL = {
+        "material": "Ta",
+        "z": 73,
+        "isotopes": ("resonances",),
+        "stated": (7.0e-4,),
+        "names": ("Ta-181",),
+        "left_out": ("Ta-180",),
+        "debye_k": 224.2,
+        "lattice": "spectrum",
+    }
+
+    @staticmethod
+    def _fields(**changes):
+        """A calibration's fields as the core returns them: all but the isotopes, the lattice and the region."""
+        calibration = _calibration(temperature_k=301.79, chunks=("118", "7"), temperature_sd_k=2.0)
+        left = ("isotopes", "lattice", "region")
+        fields = {f.name: getattr(calibration, f.name) for f in dataclasses.fields(calibration) if f.name not in left}
+        fields.update(changes)
+        return fields
+
+    def test_a_calibration_gives_the_core_the_foil_and_the_rules_and_warns_of_a_pulled_density(self, monkeypatch):
+        given = []
+
+        def calibrate_pooled(*args):
+            given.append(args)
+            nearby = self._fields(values={**_calibration().values, "flight_path_m": 3.0004})
+            reference = TestReading._fields(density_pulls=(-3.5,), pulled=("Ta-181",))
+            return self._fields(density_pulls=(4.0,), pulled=("Ta-181",), nearby=nearby, reference=reference)
+
+        loaded = []
+        monkeypatch.setattr(thermometry, "_foil", lambda *args: loaded.append(args) or self.FOIL)
+        monkeypatch.setattr(thermometry._native, "_calibrate_pooled", calibrate_pooled)
+        pair, region = _pair(), SimpleNamespace(pixels=np.ones((2, 2), dtype=bool))
+        with pytest.warns(UserWarning) as warned:
+            result = thermometry.calibrate_pooled(pair, "Ta", 0.127, 301.79, temperature_sd_k=2.0, region=region)
+        assert [str(warning.message) for warning in warned] == [
+            "calibration: the fitted density of Ta-181 is +4.00 prior sd from its stated value",
+            "reference reading: the fitted density of Ta-181 is -3.50 prior sd from its stated value",
+        ]
+        assert warned[0].filename == __file__
+        assert loaded == [("Ta", 0.127, "jendl5")]
+        rules = (
+            thermometry.FLIGHT_PATH_M,
+            thermometry.UPPER_ENERGY_EV,
+            thermometry.READ_UPPER_ENERGY_EV,
+            thermometry.DENSITY_SD,
+            "zero_gap",
+            2.0,
+            None,
         )
+        assert given == [(pair, self.FOIL, "jendl5", 301.79, *rules)]
+        # The foil's isotopes and lattice and the region are kept with the calibration and its nearby trial.
+        for calibration in (result, result.nearby):
+            assert isinstance(calibration, FoilCalibration)
+            assert (calibration.isotopes, calibration.lattice) == (("resonances",), "spectrum")
+            assert calibration.region is region and calibration.chunks == ("118", "7")
+            assert calibration.temperature_k == 301.79 and calibration.temperature_sd_k == 2.0
+        assert result.nearby.values["flight_path_m"] == 3.0004 and result.nearby.nearby is None
+        assert isinstance(result.reference, Reading) and result.reference.density_pulls == (-3.5,)
+        assert result.pulled == ("Ta-181",) and result.density_pulls == (4.0,)
 
-    @pytest.fixture
-    def foil(self, monkeypatch):
-        parts = {
-            "isotopes": ("resonances",),
-            "stated": (7.0e-4,),
-            "names": ("Ta-181",),
-            "left_out": ("Ta-180",),
-            "debye_k": 224.2,
-            "lattice": "spectrum",
-        }
-        monkeypatch.setattr(thermometry, "_foil", lambda material, thickness_mm, library: parts)
+        # The raw call passes the flight path, the rule and the reference temperature's sd, and keeps the region found.
+        found = SimpleNamespace(pixels=np.zeros((2, 2), dtype=bool))
+        monkeypatch.setattr(thermometry, "pool", lambda sample, open_beam, region: (pair, found))
+        monkeypatch.setattr(thermometry._native, "_calibrate_pooled", lambda *args: given.append(args) or self._fields())
+        runs = (("frames", "log"), ("frames", "log"))
+        result = thermometry.calibrate(*runs, "Ta", 0.127, 300.0, flight_path_m=12.5, flight_path_rule="fitted", temperature_sd_k=0.0)
+        assert given[-1][3:] == (300.0, 12.5, *rules[1:4], "fitted", 0.0, None)
+        assert result.region is found and result.reference is None
 
-    def test_the_lines_are_placed_with_the_pulse_held_before_everything_is_fitted(self, fitted, foil):
-        fitted["fits"] = [self._fit(1.02, 24.93), self._fit(0.99, 24.98)]
-        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 300.0, flight_path_rule="fitted")
-        fits = [call for call in fitted["calls"] if call[0] == "fit_counts"]
-        assert len(fits) == 2
-        assert fits[0][1][0] is fits[1][1][0]
-        first, second = (call[2] for call in fitted["calls"] if call[0] == "Calibration")
-        assert (first["t0_us"], first["flight_path_m"]) == (("fitted", 0.0), ("fitted", 25.0))
-        assert (second["t0_us"], second["flight_path_m"]) == (("fitted", 1.02), ("fitted", 24.93))
-        held, freed = (call[2] for call in fitted["calls"] if call[0] == "Pulse")
-        names = ("alpha0", "beta0", "r", "fwhm_squared_us2")
-        assert [held[name] for name in names] == [("known", start) for start in thermometry.PULSE_START]
-        assert [freed[name] for name in names] == [("fitted", start) for start in thermometry.PULSE_START]
-        material = next(call[2] for call in fitted["calls"] if call[0] == "Material")
-        assert material["temperature_k"] == ("known", 300.0)
-        centre = 7.0e-4 * thermometry._density_scale(("Ta-181",), 300.0)
-        [(kind, (source, mean, sd))] = material["isotopes"]
-        assert (kind, source) == ("resonances", "measured")
-        assert (mean, sd) == pytest.approx((centre, thermometry.DENSITY_SD * centre), rel=1e-12)
-        assert result.usable and result.on_bound == ()
-        assert result.values == {
-            "normalization": 0.97,
-            "t0_us": 0.99,
-            "flight_path_m": 24.98,
-            "alpha0": 0.7,
-            "beta0": 0.05,
-            "r": 0.2,
-            "fwhm_squared_us2": 0.3,
-        }
-        assert result.sd == pytest.approx(
-            {
-                "density[Ta-181]": 1e-6,
-                "normalization": 1e-4,
-                "t0_us": 1e-2,
-                "flight_path_m": 1e-3,
-                "alpha0": 2e-2,
-                "beta0": 1e-3,
-                "r": 1e-2,
-                "fwhm_squared_us2": 3e-2,
-            }
-        )
-        assert result.defaults["aligned_start"] == {"t0_us": 1.02, "flight_path_m": 24.93, "converged": True}
-        assert result.defaults["flight_path_rule"] == "fitted"
-        assert (result.gap_k, result.gap_trials, result.reference) == (None, (), None)
-        assert result.defaults["isotopes_left_out"] == ("Ta-180",)
-        assert result.bins == len(result.predicted_open) == len(result.predicted_sample) == 392
-        assert result.chunks is None
-
-    def test_the_raw_call_passes_the_flight_path_and_keeps_the_chunks(self, fitted, foil, monkeypatch):
-        pair = _pair(first_us=60.0, chunks=("118", "7"))
-        monkeypatch.setattr(thermometry, "pool", lambda sample, open_beam, region: (pair, None))
-        fitted["fits"] = [self._fit(0.5, 12.4), self._fit(0.4, 12.5)]
-        result = thermometry.calibrate(
-            ("frames", "log"),
-            ("frames", "log"),
+        # A search may be started at a flight path given.
+        thermometry._calibrate_pooled(
+            pair,
             "Ta",
             0.127,
             300.0,
-            flight_path_m=12.5,
-            flight_path_rule="fitted",
+            flight_path_m=25.0,
+            upper_energy_ev=200.0,
+            read_upper_energy_ev=44.0,
+            density_sd=0.05,
+            flight_path_rule="zero_gap",
             temperature_sd_k=0.0,
+            region=None,
+            search_start_m=25.03,
         )
-        first = next(call[2] for call in fitted["calls"] if call[0] == "Calibration")
-        assert first["flight_path_m"] == ("fitted", 12.5)
-        assert result.defaults["flight_path_start_m"] == 12.5
-        assert result.chunks == ("118", "7")
-        # The window is placed with the same flight path: 200 eV at 12.5 m is 63.9 us.
-        assert result.bins == 396
+        assert given[-1][3:] == (300.0, 25.0, 200.0, 44.0, 0.05, "zero_gap", 0.0, 25.03)
 
-    def test_only_the_zero_gap_rule_needs_bins_below_the_reading_energy(self, fitted, foil):
-        short = _pair(bins=200)
-        with pytest.raises(ValueError, match="below 44 eV"):
-            thermometry.calibrate_pooled(short, "Ta", 0.127, 300.0)
-        fitted["fits"] = [self._fit(1.02, 24.93), self._fit(0.99, 24.98)]
-        assert thermometry.calibrate_pooled(short, "Ta", 0.127, 300.0, flight_path_rule="fitted").usable
-
-    def test_r_on_a_bound_drops_the_storage_term_where_that_fits_as_well_and_is_not_usable_otherwise(self, fitted, foil):
-        on_bound = [False] * 8
-        on_bound[6] = True
-
-        def counted(fit, half_deviances, weights=(1.0, 1.0)):
-            fit.regions[0].likelihood_weights = list(weights)
-            fit.deviance = sum(w * d for w, d in zip(weights, half_deviances))
-            fit.half_deviances = lambda other: [tuple(half_deviances)]
-            return fit
-
-        full = counted(self._fit(0.99, 24.98, on_bound), (190.0, 200.0))
-        full.r = 0.0
-        prompt = counted(self._fit(0.99, 24.98, (False,) * 6), (190.0, 202.0))
-        prompt.covariance = np.diag([1e-12, 1e-8, 1e-4, 1e-6, 4e-4, 9e-4])
-        prompt.r = 0.0
-        fitted["fits"] = [self._fit(1.02, 24.93), full, prompt]
-        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 300.0, flight_path_rule="fitted")
-        held = [call[2] for call in fitted["calls"] if call[0] == "Pulse"][-1]
-        assert (held["r"], held["beta0"]) == (("known", 0.0), ("known", thermometry.PULSE_START[1]))
-        assert result.usable and result.on_bound == () and not result.defaults["storage_term"]
-        assert result.values["r"] == 0.0 and "r" not in result.sd and "beta0" not in result.sd
-        assert result.instrument_names == ("t0_us", "flight_path_m", "alpha0", "fwhm_squared_us2")
-        # Over the threshold, also where the prompt fit's own larger dispersion would hide it.
-        for half_deviances, weights in (((190.0, 202.5), (1.0, 1.0)), ((190.0, 220.0), (1.0, 1 / 1.1))):
-            counted(prompt, half_deviances, weights)
-            fitted["fits"] = [self._fit(1.02, 24.93), full, prompt]
-            result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 300.0, flight_path_rule="fitted")
-            assert result.converged and not result.usable
-            assert result.on_bound == ("r",) and result.defaults["storage_term"]
+    def test_rules_no_calibration_can_follow_are_refused_before_the_foil_is_loaded(self, monkeypatch):
+        monkeypatch.setattr(thermometry, "_foil", lambda *args: pytest.fail("the foil was loaded"))
+        with pytest.raises(ValueError, match="temperature's sd must be finite and 0 or more, got -1.0"):
+            thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, temperature_sd_k=-1.0)
+        with pytest.raises(ValueError, match=r"flight_path_rule must be one of \('zero_gap', 'fitted'\), got 'guessed'"):
+            thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, flight_path_rule="guessed")
+        with pytest.raises(ValueError, match="fitted rule holds the reference temperature exact"):
+            thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, flight_path_rule="fitted", temperature_sd_k=2.0)
+        for energy in (math.nan, 0.0, 250.0):
+            for rule in thermometry.FLIGHT_PATH_RULES:
+                with pytest.raises(ValueError, match="reading energy must be above 0 and at most the fitted 200 eV"):
+                    thermometry.calibrate_pooled(
+                        _pair(), "Ta", 0.127, 301.79, read_upper_energy_ev=energy, flight_path_rule=rule
+                    )
 
 
 class SearchNotClosed(Exception):
@@ -795,6 +756,64 @@ class TestZeroGap:
             self._a_trial_a_half_width_from_the_center_is_in_the_line,
             self._the_line_gives_the_slope_root_and_scatter_of_the_trials_near_its_center,
         ])
+
+    def test_the_core_searches_as_the_reference_does(self):
+        def same(ours, theirs, label):
+            if ours is None or theirs is None:
+                assert ours is theirs, label
+                return
+            assert list(ours) == list(theirs) and ours["trials"] == theirs["trials"], label
+            for name in ("slope_k_per_m", "slope_sd_k_per_m", "root_m", "noise_k", "root_sd_m"):
+                assert ours[name] == pytest.approx(theirs[name], rel=1e-6, abs=1e-9), (label, name)
+            # A curvature near its quantile, or one of a scatter at rounding level, is not compared.
+            f = theirs["curvature_f"]
+            n = int(theirs["trials"])
+            for quantiles in (thermometry.GAP_CURVATURE_F, thermometry.GAP_SLOPE_CURVATURE_F):
+                if n > 3 and abs(f / quantiles[min(n, 10) - 4] - 1) > 1e-3 and f < 1e9:
+                    assert thermometry._curved(ours, quantiles) == thermometry._curved(theirs, quantiles), label
+
+        kept = 0
+        for seed in range(400):
+            rng = np.random.default_rng(seed)
+            start = float(rng.choice([24.98, 25.0, 12.5]))
+            root = start * (1 + rng.uniform(-5e-3, 5e-3))
+            slope = float(rng.choice([-1, 1])) * 10 ** rng.uniform(1.5, 3.7)
+            curve = float(rng.choice([0.0, 0.0, 1e3, 1e5, 1e6])) * rng.normal()
+            wave = float(rng.choice([0.0, 0.0, 0.05, 0.3, 1.0]))
+            step = float(rng.choice([0.0, 0.0, 0.5, 1.5]))
+            fails = [(start * (1 + rng.uniform(-4e-3, 4e-3)), float(rng.choice([1e-5, 1e-4, 1e-3]))) for _ in range(rng.integers(0, 3))]
+            sd, flat = float(rng.choice([0.5, 2.8, 6.0])), rng.random() < 0.04
+
+            def gap(length):
+                if any(abs(length - center) <= width for center, width in fails):
+                    return "the reference reading failed"
+                if flat:
+                    return (1.7, sd)
+                from_root = length - root
+                # The wave stands in for noise: it moves by 1e-10 K where a flight path moves in its last digit.
+                return (slope * from_root + curve * from_root**2 + wave * math.sin(length * 7.3e4) + math.copysign(step, from_root), sd)
+
+            ours, theirs = thermometry._zero_gap(gap, start), calibration_oracle._zero_gap(gap, start)
+            label = f"seed {seed}"
+            assert ours[1] == theirs[1] and ours[2] == theirs[2], label
+            assert np.allclose(ours[0], theirs[0], rtol=1e-9, atol=1e-7, equal_nan=True), label
+            same(ours[3], theirs[3], label)
+            kept += theirs[1] is not None
+            trials = theirs[0]
+            for chosen, (length, gap_k, _) in enumerate(trials):
+                if not math.isfinite(gap_k) or sum(math.isfinite(trial[1]) for trial in trials) < 2:
+                    continue
+                same(thermometry._slope_line(trials, length), calibration_oracle._slope_line(trials, length), label)
+                same(thermometry._gap_line(trials, length, math.inf), calibration_oracle._gap_line(trials, length, math.inf), label)
+                for sd_k in (0.0, 2.0):
+                    sd_m, their_sd_m = (f(trials, chosen, sd_k) for f in (thermometry._flight_path_sd, calibration_oracle._flight_path_sd))
+                    # A flat gap gives no sd.
+                    assert (sd_m is None) == (their_sd_m is None), label
+                    assert sd_m is None or sd_m == pytest.approx(their_sd_m, rel=1e-6), label
+                slope_k_per_m = thermometry._gap_slope(trials, chosen)
+                assert slope_k_per_m == pytest.approx(calibration_oracle._gap_slope(trials, chosen), rel=1e-6), label
+        # Searches of both kinds are among the cases.
+        assert 150 < kept < 350
 
     def _a_gap_linear_in_the_flight_path_is_brought_within_its_tolerance(self):
         root = 25.01016
@@ -1254,259 +1273,6 @@ class TestZeroGap:
         assert all(f"refused at {length:.6f}" in reason for length in calls)
 
 
-class TestZeroGapCalibration:
-    """The default calibration holds L at the zero gap; the fits are replaced by ones prepared from L."""
-
-    ROOT = 25.0103
-    SD = 2.8
-
-    @pytest.fixture
-    def foil(self, monkeypatch):
-        parts = {
-            "isotopes": ("resonances",),
-            "stated": (7.0e-4,),
-            "names": ("Ta-181",),
-            "left_out": (),
-            "debye_k": 224.2,
-            "lattice": "spectrum",
-        }
-        monkeypatch.setattr(thermometry, "_foil", lambda material, thickness_mm, library: parts)
-
-    def _free(self, t0_us, flight_path_m):
-        return TestCalibration._fit(None, t0_us, flight_path_m)
-
-    def _trial(self, flight_path_m):
-        return SimpleNamespace(
-            converged=True,
-            unconverged=None,
-            covariance=np.diag([1e-12, 1e-8, 1e-4, 4e-4, 1e-6, 1e-4, 9e-4]),
-            on_bound=[False] * 7,
-            normalization=0.96,
-            t0_us=0.95,
-            flight_path_m=flight_path_m,
-            alpha=[1.2, 0.0],
-            beta=[0.051, 0.0],
-            r=0.21,
-            fwhm_squared_us2=0.6,
-            deviance=395.0,
-            regions=[
-                SimpleNamespace(
-                    densities=[7.0e-4], overdispersion=[1.0, 1.2], predicted_open=[1.0] * 392, predicted_sample=[1.0] * 392
-                )
-            ],
-        )
-
-    def _respond(self, fitted, monkeypatch, reading_k):
-        """Fits that depend on the calibration given; the reference read at flight path L gives `reading_k(L)`."""
-        log = {"trials": [], "reads": [], "read_below_ev": set()}
-
-        def respond(measurement, calibration):
-            material = measurement[2]["regions"][0][2]["material"][2]
-            settings = calibration[2]
-            kind, length = settings["flight_path_m"]
-            if kind == "fitted":
-                held = settings["pulse"][2]["alpha0"][0] == "known"
-                return self._free(1.02, 24.93) if held else self._free(0.99, 24.98)
-            log["trials"].append((settings, material))
-            return self._trial(length)
-
-        def settled_read(calibration, pair, region, *, nuclear):
-            length = calibration.values["flight_path_m"]
-            log["reads"].append(length)
-            log["read_below_ev"].add(calibration.defaults["read_upper_energy_ev"])
-            return Reading(
-                converged=True,
-                unconverged=None,
-                temperature_k=reading_k(length),
-                sigma_k=self.SD,
-                on_bound=(),
-                densities=(7.0e-4,),
-                density_pulls=(0.0,),
-                pulled=(),
-                normalization=0.98,
-                deviance=390.0,
-                overdispersion=(1.0, 1.1),
-                bins=392,
-                region=region,
-            )
-
-        fitted["respond"] = respond
-        monkeypatch.setattr(thermometry, "_settled_read", settled_read)
-        return log
-
-    def test_the_default_calibration_holds_the_flight_path_where_the_reference_reads_its_temperature(
-        self, fitted, foil, monkeypatch
-    ):
-        log = self._respond(fitted, monkeypatch, lambda length: 301.79 + 1000.0 * (length - self.ROOT))
-        pair = _pair()
-        result = thermometry.calibrate_pooled(pair, "Ta", 0.127, 301.79, temperature_sd_k=2.0)
-        assert result.converged and result.usable and result.unconverged is None
-        assert result.defaults["flight_path_rule"] == "zero_gap"
-        tolerance = thermometry.GAP_TOLERANCE * self.SD
-        assert abs(result.values["flight_path_m"] - self.ROOT) <= tolerance / 1000.0
-        assert abs(result.gap_k) <= tolerance
-        line = result.gap_line
-        root_sd, offset = (line["root_sd_m"], result.values["flight_path_m"] - line["root_m"]) if line else (0.0, 0.0)
-        # Every slope the trials give is the line's 1000 K/m.
-        expected = math.hypot(math.hypot(self.SD, 2.0) / 1000.0, root_sd, offset)
-        assert result.sd["flight_path_m"] == pytest.approx(expected, rel=1e-6)
-        assert result.temperature_sd_k == 2.0
-        assert result.nearby.values["flight_path_m"] in [trial[0] for trial in result.gap_trials]
-        assert result.nearby.values["flight_path_m"] != result.values["flight_path_m"]
-        assert result.values["alpha0"] == 1.2 and result.values["t0_us"] == 0.95
-        assert result.reference.temperature_k == pytest.approx(301.79 + result.gap_k)
-        assert result.reference.sigma_k == self.SD
-        assert result.gap_trials[0][0] == 24.98
-        # Each trial's flight path is read once, below the reading energy.
-        assert [trial[0] for trial in result.gap_trials] == log["reads"]
-        assert log["read_below_ev"] == {thermometry.READ_UPPER_ENERGY_EV}
-        for settings, material in log["trials"]:
-            assert settings["flight_path_m"][0] == "known"
-            assert settings["t0_us"] == ("fitted", 0.99)
-            pulse = settings["pulse"][2]
-            assert [pulse[name] for name in ("alpha0", "beta0", "r", "fwhm_squared_us2")] == [
-                ("fitted", 0.7),
-                ("fitted", 0.05),
-                ("fitted", 0.2),
-                ("fitted", 0.3),
-            ]
-            assert material["temperature_k"] == ("known", 301.79)
-        assert result.bins == pair.time_edges_us.size - 1 - thermometry._window(pair, 200.0, 25.0).start
-        assert result.defaults["read_upper_energy_ev"] == thermometry.READ_UPPER_ENERGY_EV
-
-    def test_a_calibration_closed_on_the_gap_s_scatter_carries_its_line_in_the_flight_path_s_sd(self, fitted, foil, monkeypatch):
-        root = 25.000274
-
-        def reading(length):
-            # Every gap lies at least 0.35 K from 0, more than 0.1 of the reading's sd.
-            return 301.79 + 820.0 * (length - root) + math.copysign(0.45, length - root) + 0.2 * math.sin(length * 7.3e4)
-
-        self._respond(fitted, monkeypatch, reading)
-        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, temperature_sd_k=2.0)
-        assert result.converged and result.usable
-        assert abs(result.gap_k) > thermometry.GAP_TOLERANCE * self.SD
-        line = result.gap_line
-        assert line is not None and line["trials"] >= thermometry.GAP_NOISE_TRIALS and line["root_sd_m"] > 0
-        assert abs(result.gap_k) <= thermometry.GAP_NOISE_FACTOR * line["noise_k"]
-        every = thermometry._gap_line(list(result.gap_trials), result.values["flight_path_m"], math.inf)
-        assert not thermometry._curved(line) and not thermometry._curved(every)
-        # No parabola fits the trials beyond chance, so the slope line passes through every read trial.
-        slope_line = thermometry._slope_line(list(result.gap_trials), result.values["flight_path_m"])
-        assert slope_line == every
-        offset = result.values["flight_path_m"] - every["root_m"]
-        expected = math.hypot(math.hypot(self.SD, 2.0) / abs(every["slope_k_per_m"]), every["root_sd_m"], offset)
-        assert result.sd["flight_path_m"] == pytest.approx(expected, rel=1e-9)
-
-    def test_a_flight_path_sd_on_a_noisy_line_is_the_reading_sd_over_the_gap_s_slope(self, fitted, foil, monkeypatch):
-        errors = iter([0.0, 0.0, 0.3, -0.3, 0.0])
-        self._respond(fitted, monkeypatch, lambda length: 301.79 + 800.0 * (length - 24.970) + next(errors, 0.0))
-        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, temperature_sd_k=0.0)
-        assert result.converged and result.usable
-        assert 0.8 * self.SD / 800.0 <= result.sd["flight_path_m"] <= 1.5 * self.SD / 800.0
-
-    def test_the_calibration_carries_the_flight_path_s_sd_through_each_quantity_s_slope(self, fitted, foil, monkeypatch):
-        self._respond(fitted, monkeypatch, lambda length: 301.79 + 1000.0 * (length - self.ROOT))
-        trials = fitted["respond"]
-
-        def moving(measurement, calibration_):
-            fit = trials(measurement, calibration_)
-            kind, length = calibration_[2]["flight_path_m"]
-            if kind == "known" and measurement[2]["regions"][0][2]["material"][2]["temperature_k"][0] == "known":
-                fit.alpha = [1.2 + 30.0 * (length - self.ROOT), 0.0]
-            return fit
-
-        fitted["respond"] = moving
-        calibration = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, temperature_sd_k=2.0)
-        sd_m = calibration.sd["flight_path_m"]
-        assert calibration.sd["alpha0"] == pytest.approx(math.hypot(0.02, 30.0 * sd_m))
-        assert calibration.sd["t0_us"] == pytest.approx(0.01)
-        assert calibration.instrument_covariance[1, 1] == pytest.approx(4e-4)
-
-        # A reading takes the calibration's instrument covariance, its nearby trial and the flight path's sd.
-        given = {}
-
-        def read_pooled(held, pair, evaluations, covariance, nearby):
-            given.update(held=held, covariance=covariance, nearby=nearby)
-            return TestReading._fields()
-
-        monkeypatch.setattr(thermometry._native, "_read_pooled", read_pooled)
-        monkeypatch.setattr(thermometry._native, "_endf_text", lambda data, library: "text")
-        thermometry.read_pooled(calibration, _pair())
-        assert given["held"]["values"]["flight_path_m"] == calibration.values["flight_path_m"]
-        assert given["held"]["read_upper_energy_ev"] == thermometry.READ_UPPER_ENERGY_EV
-        assert given["covariance"][0] == list(calibration.instrument_names)
-        assert np.array_equal(given["covariance"][1], calibration.instrument_covariance)
-        there, sd_given = given["nearby"]
-        assert there["values"]["flight_path_m"] == calibration.nearby.values["flight_path_m"]
-        assert there["values"]["flight_path_m"] != calibration.values["flight_path_m"] and sd_given == sd_m
-
-    def test_a_calibration_that_cannot_close_says_why(self, fitted, foil, monkeypatch):
-        # No flight path reads the reference at its temperature.
-        self._respond(fitted, monkeypatch, lambda length: 280.0)
-        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79)
-        assert not result.converged and not result.usable
-        assert "without a zero gap" in result.unconverged
-        assert len(result.gap_trials) >= 2
-        with pytest.raises(ValueError, match="did not converge"):
-            thermometry.read_pooled(result, _pair())
-
-        # A free fit that does not fix the instrument ends the calibration.
-        self._respond(fitted, monkeypatch, lambda length: 301.79)
-        respond = fitted["respond"]
-
-        def free_on_bound(measurement, calibration):
-            fit = respond(measurement, calibration)
-            if calibration[2]["flight_path_m"][0] == "fitted" and calibration[2]["pulse"][2]["alpha0"][0] == "fitted":
-                fit.on_bound[6] = True
-            return fit
-
-        fitted["respond"] = free_on_bound
-        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79)
-        assert not result.converged and not result.usable
-        assert result.unconverged.startswith("the free fit does not fix the instrument") and "r" in result.on_bound
-        assert result.gap_trials == ()
-
-        # A reference reading without an sd ends the search as a failed trial.
-        def no_sd(length):
-            raise ValueError("the fit converged at 301.79 K and gives the temperature no standard deviation")
-
-        self._respond(fitted, monkeypatch, no_sd)
-        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79)
-        assert not result.converged
-        assert "the reference reading failed" in result.unconverged and "no standard deviation" in result.unconverged
-        assert len(result.gap_trials) > 2 and all(math.isnan(trial[1]) for trial in result.gap_trials)
-
-        # A trial calibration that the fitter refuses is a failed trial.
-        self._respond(fitted, monkeypatch, lambda length: 301.79 + 1000.0 * (length - self.ROOT))
-        respond = fitted["respond"]
-
-        def refuse_held(measurement, calibration):
-            if calibration[2]["flight_path_m"][0] == "known" and measurement[2]["regions"][0][2]["material"][2][
-                "temperature_k"
-            ][0] == "known":
-                raise ValueError("the step limit")
-            return respond(measurement, calibration)
-
-        fitted["respond"] = refuse_held
-        result = thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79)
-        assert not result.converged and "the calibration failed: the step limit" in result.unconverged
-        assert result.values["flight_path_m"] == 24.98
-
-    def test_an_unknown_rule_or_reading_energy_is_refused(self, fitted, foil):
-        with pytest.raises(ValueError, match="temperature's sd"):
-            thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, temperature_sd_k=-1.0)
-        with pytest.raises(ValueError, match="flight_path_rule"):
-            thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, flight_path_rule="guessed")
-        with pytest.raises(ValueError, match="fitted rule holds the reference temperature exact"):
-            thermometry.calibrate_pooled(_pair(), "Ta", 0.127, 301.79, flight_path_rule="fitted", temperature_sd_k=2.0)
-        for energy in (math.nan, 0.0, 250.0):
-            for rule in thermometry.FLIGHT_PATH_RULES:
-                with pytest.raises(ValueError, match="reading energy"):
-                    thermometry.calibrate_pooled(
-                        _pair(), "Ta", 0.127, 301.79, read_upper_energy_ev=energy, flight_path_rule=rule
-                    )
-
-
 class TestThermocouples:
     def _logs(self, monkeypatch, logs):
         def read_run_log(path, pv):
@@ -1817,3 +1583,130 @@ class TestReadingParity:
         for name in ("sigma_fit_k", "sigma_k", "sigma_instrument_k", "sigma_flight_path_k", "slope_k_per_m"):
             assert getattr(ours, name) == pytest.approx(getattr(theirs, name), rel=1e-3), name
         assert ours.sigma_nuclear_k == pytest.approx(theirs.sigma_nuclear_k, rel=1e-3)
+
+
+def _calibration_case(monkeypatch):
+    """Poisson counts of a 300 K reference foil on 2 us bins, and the foil, its evaluation read from the test file."""
+    data = nereids.load_endf_file(str(ENDF_FILE))
+    truth = {"t0_us": 0.99, "flight_path_m": 24.98, "alpha0": 0.72, "beta0": 0.046, "r": 0.19, "fwhm_squared_us2": 0.35}
+    theta = nereids.debye_temperature(73)
+    foil = {
+        "material": "Ta",
+        "z": 73,
+        "isotopes": (data,),
+        "stated": (7.0e-4,),
+        "names": ("Ta-181",),
+        "left_out": ("Ta-180",),
+        "debye_k": theta,
+        "lattice": nereids.PhononSpectrum.debye(theta, thermometry.DEBYE_POINTS),
+    }
+    known = nereids.Value.known
+    # 174 bins lie below the case's fitted energy of 36 eV at 25 m, 103 of them below its reading energy of 16.5 eV.
+    edges = 297.0 + 2.0 * np.arange(178)
+    bins = len(edges) - 1
+    material = nereids.Material(
+        isotopes=[(data, known(1.02 * 7.0e-4))], temperature_k=known(300.0), library="jendl5", lattice=foil["lattice"]
+    )
+    region = nereids.Region(
+        open_counts=[0.0] * bins,
+        sample_counts=[0.0] * bins,
+        pixels=34000.0,
+        background=[known(0.0)] * 3,
+        gamma_transmission=known(1.0),
+        material=material,
+    )
+    measurement = nereids.Measurement(
+        time_edges_us=[float(v) for v in edges], charge_ratio=1.0, normalization=known(0.97), regions=[region]
+    )
+    pulse = nereids.Pulse(
+        alpha0=known(truth["alpha0"]),
+        alpha1=known(0.0),
+        beta0=known(truth["beta0"]),
+        beta1=known(0.0),
+        r=known(truth["r"]),
+        fwhm_squared_us2=known(truth["fwhm_squared_us2"]),
+        energy_span_ev=thermometry.PULSE_SPAN_EV,
+    )
+    instrument = nereids.Calibration(t0_us=known(truth["t0_us"]), flight_path_m=known(truth["flight_path_m"]), pulse=pulse)
+    beam = nereids.Beam(knot_span_us=(100.0, 700.0), coefficients=list(np.linspace(15.2, 14.6, 8)))
+    expected = nereids.expected_counts(measurement, instrument, [beam])
+    rng = np.random.default_rng(20261206)
+    pair = Pooled(
+        time_edges_us=edges,
+        open_counts=rng.poisson(np.asarray(expected.open[0])).astype(float),
+        sample_counts=rng.poisson(np.asarray(expected.sample[0])).astype(float),
+        charge_ratio=1.0,
+        pixels=34000.0,
+        chunks=("118", "7"),
+    )
+    monkeypatch.setattr(thermometry, "_foil", lambda material, thickness_mm, library: foil)
+    monkeypatch.setattr(calibration_oracle, "_foil", lambda material, thickness_mm, library: foil)
+    return pair, truth
+
+
+class TestCalibrationParity:
+    # As TestReadingParity.FIT.
+    FIT = 2.83e-3
+    RULES = {"upper_energy_ev": 36.0, "read_upper_energy_ev": 16.5, "temperature_sd_k": 0.5}
+
+    def _same(self, ours, theirs):
+        """The checks that one calibration fit's result is the other's."""
+        for name in ("converged", "unconverged", "usable", "on_bound", "pulled", "bins", "chunks", "instrument_names"):
+            assert getattr(ours, name) == getattr(theirs, name), name
+        assert list(ours.sd) == list(theirs.sd) and list(ours.values) == list(theirs.values)
+        assert ours.temperature_k == theirs.temperature_k and ours.temperature_sd_k == theirs.temperature_sd_k
+        assert ours.stated_densities == theirs.stated_densities
+        sd = {name: value for name, value in theirs.sd.items() if value is not None}
+        for name, value in theirs.values.items():
+            assert abs(ours.values[name] - value) <= self.FIT * sd.get(name, 0.0) + 1e-12 * abs(value), name
+        for mine, value in zip(ours.densities, theirs.densities):
+            assert abs(mine - value) <= self.FIT * sd["density[Ta-181]"]
+        for name, value in sd.items():
+            assert ours.sd[name] == pytest.approx(value, rel=1e-3), name
+        for name in ("deviance", "density_pulls", "overdispersion", "predicted_open", "predicted_sample"):
+            assert getattr(ours, name) == pytest.approx(getattr(theirs, name), rel=1e-6, abs=1e-9), name
+        assert ours.instrument_covariance == pytest.approx(theirs.instrument_covariance, rel=1e-3, abs=1e-12)
+        mine, own = ours.defaults, theirs.defaults
+        assert list(mine) == list(own)
+        for name, value in own.items():
+            if name in ("aligned_start", "free_fit"):
+                assert mine[name] == pytest.approx(value, rel=1e-9), name
+            else:
+                assert mine[name] == value and type(mine[name]) is type(value), name
+
+    def test_the_core_calibrates_as_the_reference_does(self, monkeypatch):
+        pair, truth = _calibration_case(monkeypatch)
+        native, given = thermometry._native._calibrate_pooled, []
+        monkeypatch.setattr(thermometry._native, "_calibrate_pooled", lambda *args: given.append(native(*args)) or given[-1])
+        ours = thermometry.calibrate_pooled(pair, "Ta", 0.127, 300.0, **self.RULES)
+        theirs = calibration_oracle.calibrate_pooled(pair, "Ta", 0.127, 300.0, **self.RULES)
+        assert ours.usable and theirs.usable and len(theirs.gap_trials) >= 3
+        # The core names every field of a calibration but the three the wrapper holds, and every field of a reading.
+        names = {field.name for field in dataclasses.fields(FoilCalibration)} - {"isotopes", "lattice", "region"}
+        assert set(given[0]) == set(given[0]["nearby"]) == names
+        assert set(given[0]["reference"]) == {field.name for field in dataclasses.fields(Reading)}
+        self._same(ours, theirs)
+        self._same(ours.nearby, theirs.nearby)
+        for name, value in truth.items():
+            assert abs(ours.values[name] - value) <= 5.0 * ours.sd[name], name
+        # The same flight paths are tried, and the reference reads the same gap at each.
+        assert len(ours.gap_trials) == len(theirs.gap_trials)
+        for (length, gap, sd), (their_length, their_gap, their_sd) in zip(ours.gap_trials, theirs.gap_trials):
+            assert length == pytest.approx(their_length, rel=1e-12)
+            assert abs(gap - their_gap) <= 2 * self.FIT * their_sd and sd == pytest.approx(their_sd, rel=1e-3)
+        assert ours.values["flight_path_m"] == pytest.approx(theirs.values["flight_path_m"], rel=1e-12)
+        assert ours.nearby.values["flight_path_m"] == pytest.approx(theirs.nearby.values["flight_path_m"], rel=1e-12)
+        assert abs(ours.gap_k - theirs.gap_k) <= 2 * self.FIT * theirs.reference.sigma_k
+        assert (ours.gap_line is None) == (theirs.gap_line is None)
+        if theirs.gap_line is not None:
+            assert list(ours.gap_line) == list(theirs.gap_line)
+            assert ours.gap_line["trials"] == theirs.gap_line["trials"]
+            for name in ("slope_k_per_m", "root_m"):
+                assert ours.gap_line[name] == pytest.approx(theirs.gap_line[name], rel=1e-3), name
+            for quantiles in (thermometry.GAP_CURVATURE_F, thermometry.GAP_SLOPE_CURVATURE_F):
+                assert thermometry._curved(ours.gap_line, quantiles) == thermometry._curved(theirs.gap_line, quantiles)
+        mine, reference = ours.reference, theirs.reference
+        assert ours.bins == 174 and mine.converged and mine.bins == reference.bins == 103 and mine.region is None
+        assert abs(mine.temperature_k - reference.temperature_k) <= self.FIT * reference.sigma_k
+        assert mine.sigma_k == pytest.approx(reference.sigma_k, rel=1e-3)
+        assert mine.nuclear_data_note == reference.nuclear_data_note

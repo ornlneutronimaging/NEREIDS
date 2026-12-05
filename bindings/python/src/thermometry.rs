@@ -1,25 +1,32 @@
 //! Natives of `nereids.thermometry` and `nereids._region`, called by their Python wrappers.
 
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use numpy::ndarray::{Array2, ArrayView, ArrayView2, ArrayView3, Dimension, Ix2};
 use numpy::{
     Element, PyArray1, PyArray2, PyReadonlyArray2, PyReadonlyArrayDyn, PyUntypedArrayMethods,
 };
-use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::exceptions::{PyKeyboardInterrupt, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyTuple};
+use pyo3::types::{PyDict, PyString, PyTuple};
 
 use nereids_core::elements::{element_symbol, symbol_to_z};
 use nereids_core::materials::linear_expansion;
 use nereids_endf::retrieval::{EndfRetriever, mat_number};
 use nereids_pipeline::error::PipelineError;
 use nereids_pipeline::live::Shutter;
-use nereids_pipeline::thermometry::foil::{self, ROOM_TEMPERATURE_K};
+use nereids_pipeline::thermometry::calibration::{
+    self, FlightPathRule, FoilCalibration, Progress, Rules, Settings, Values,
+};
+use nereids_pipeline::thermometry::foil::{self, Foil, ROOM_TEMPERATURE_K};
 use nereids_pipeline::thermometry::pool::{self, Pooled, Run};
 use nereids_pipeline::thermometry::reading::{
     self, Evaluation, FoilIsotope, HeldInstrument, Instrument, InstrumentCovariance, Nearby,
     Reading,
 };
 use nereids_pipeline::thermometry::region::{self, FoilRegion};
+use nereids_pipeline::thermometry::search::{self, Gap, GapLine, Trial};
 
 use super::{PyPhononSpectrum, PyResonanceData, parse_library_name};
 
@@ -480,6 +487,466 @@ fn read_pooled<'py>(
     reading_fields(py, found)
 }
 
+/// Each `(flight path, gap, sd)` as a trial.
+fn trials_of(trials: Vec<(f64, f64, f64)>) -> Vec<Trial> {
+    let trial = |(flight_path_m, gap_k, sigma_k)| Trial {
+        flight_path_m,
+        gap_k,
+        sigma_k,
+    };
+    trials.into_iter().map(trial).collect()
+}
+
+fn trial_tuples(trials: &[Trial]) -> Vec<(f64, f64, f64)> {
+    let tuple = |trial: &Trial| (trial.flight_path_m, trial.gap_k, trial.sigma_k);
+    trials.iter().map(tuple).collect()
+}
+
+/// A gap line's numbers, by name.
+fn line_fields<'py>(
+    py: Python<'py>,
+    line: Option<GapLine>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    let Some(line) = line else {
+        return Ok(None);
+    };
+    let fields = PyDict::new(py);
+    fields.set_item("slope_k_per_m", line.slope_k_per_m)?;
+    fields.set_item("slope_sd_k_per_m", line.slope_sd_k_per_m)?;
+    fields.set_item("root_m", line.root_m)?;
+    fields.set_item("noise_k", line.noise_k)?;
+    fields.set_item("root_sd_m", line.root_sd_m)?;
+    fields.set_item("trials", line.trials as f64)?;
+    fields.set_item("curvature_f", line.curvature_f)?;
+    Ok(Some(fields))
+}
+
+/// The index of a trial, or a refusal of one the trials do not hold.
+fn kept(trials: &[Trial], chosen: usize) -> PyResult<usize> {
+    if chosen < trials.len() {
+        return Ok(chosen);
+    }
+    Err(PyValueError::new_err(format!(
+        "trial {chosen} of {} trials",
+        trials.len()
+    )))
+}
+
+#[pyfunction]
+#[pyo3(name = "_gap_line")]
+fn gap_line<'py>(
+    py: Python<'py>,
+    trials: Vec<(f64, f64, f64)>,
+    center_m: f64,
+    half_width_m: f64,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    line_fields(
+        py,
+        search::gap_line(&trials_of(trials), center_m, half_width_m),
+    )
+}
+
+#[pyfunction]
+#[pyo3(name = "_curved")]
+fn curved(trials: usize, curvature_f: f64, quantiles: [f64; 7]) -> bool {
+    let line = GapLine {
+        slope_k_per_m: f64::NAN,
+        slope_sd_k_per_m: f64::NAN,
+        root_m: f64::NAN,
+        noise_k: f64::NAN,
+        root_sd_m: f64::NAN,
+        trials,
+        curvature_f,
+    };
+    search::curved(&line, &quantiles)
+}
+
+#[pyfunction]
+#[pyo3(name = "_slope_line")]
+fn slope_line<'py>(
+    py: Python<'py>,
+    trials: Vec<(f64, f64, f64)>,
+    length_m: f64,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    line_fields(py, search::slope_line(&trials_of(trials), length_m))
+}
+
+#[pyfunction]
+#[pyo3(name = "_gap_slope")]
+fn gap_slope(trials: Vec<(f64, f64, f64)>, chosen: usize) -> PyResult<f64> {
+    let trials = trials_of(trials);
+    search::gap_slope(&trials, kept(&trials, chosen)?)
+        .ok_or_else(|| PyValueError::new_err("no other trial read the reference"))
+}
+
+#[pyfunction]
+#[pyo3(name = "_flight_path_sd")]
+fn flight_path_sd(
+    trials: Vec<(f64, f64, f64)>,
+    chosen: usize,
+    temperature_sd_k: f64,
+) -> PyResult<Option<f64>> {
+    let trials = trials_of(trials);
+    Ok(search::flight_path_sd(
+        &trials,
+        kept(&trials, chosen)?,
+        temperature_sd_k,
+    ))
+}
+
+/// The trials, the kept index, why none is kept, and the kept trial's line.
+type Searched<'py> = (
+    Vec<(f64, f64, f64)>,
+    Option<usize>,
+    Option<String>,
+    Option<Bound<'py, PyDict>>,
+);
+
+#[pyfunction]
+#[pyo3(name = "_zero_gap")]
+fn zero_gap<'py>(
+    py: Python<'py>,
+    gap_of: &Bound<'py, PyAny>,
+    start_m: f64,
+) -> PyResult<Searched<'py>> {
+    let mut raised: Option<PyErr> = None;
+    let mut ask = |length: f64| -> Result<Gap, PipelineError> {
+        let answer = || -> PyResult<Gap> {
+            let result = gap_of.call1((length,))?;
+            if let Ok(reason) = result.cast::<PyString>() {
+                return Ok(Gap::Unreadable(reason.to_string()));
+            }
+            Ok(Gap::Read {
+                gap_k: result.get_item(0)?.extract()?,
+                sigma_k: result.get_item(1)?.extract()?,
+            })
+        };
+        // The search ends on any error; the exception itself is raised once it has.
+        answer().map_err(|error| {
+            raised = Some(error);
+            PipelineError::Cancelled
+        })
+    };
+    let found = search::zero_gap(&mut ask, start_m);
+    if let Some(error) = raised {
+        return Err(error);
+    }
+    let found = found.map_err(refused)?;
+    Ok((
+        trial_tuples(&found.trials),
+        found.chosen,
+        found.reason,
+        line_fields(py, found.line)?,
+    ))
+}
+
+/// The element's fitted isotopes, their stated densities and its Debye temperature, by name.
+#[pyfunction]
+#[pyo3(name = "_foil_plan")]
+fn foil_plan<'py>(
+    py: Python<'py>,
+    material: &str,
+    thickness_mm: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let plan = foil::plan(material, thickness_mm).map_err(refused)?;
+    let fields = PyDict::new(py);
+    fields.set_item("z", plan.z)?;
+    let isotopes = plan
+        .isotopes
+        .iter()
+        .map(|(isotope, _, _)| (isotope.z(), isotope.a()));
+    fields.set_item("isotopes", PyTuple::new(py, isotopes)?)?;
+    let stated = plan.isotopes.iter().map(|(_, _, density)| *density);
+    fields.set_item("stated", PyTuple::new(py, stated)?)?;
+    let names = plan.isotopes.iter().map(|(_, name, _)| name);
+    fields.set_item("names", PyTuple::new(py, names)?)?;
+    fields.set_item("left_out", PyTuple::new(py, plan.left_out)?)?;
+    fields.set_item("debye_k", plan.debye_temperature_k)?;
+    Ok(fields)
+}
+
+/// The wrapper's foil as the core's.
+fn foil_of(foil: &Bound<'_, PyDict>) -> PyResult<Foil> {
+    let item = |key: &str| foil.as_any().get_item(key);
+    let names: Vec<String> = item("names")?.extract()?;
+    let isotopes: Vec<PyResonanceData> = item("isotopes")?.extract()?;
+    let stated: Vec<f64> = item("stated")?.extract()?;
+    if names.len() != isotopes.len() || names.len() != stated.len() {
+        return Err(PyValueError::new_err(format!(
+            "{} isotope names, {} isotopes and {} stated densities",
+            names.len(),
+            isotopes.len(),
+            stated.len()
+        )));
+    }
+    let lattice: Option<PyPhononSpectrum> = item("lattice")?.extract()?;
+    Ok(Foil {
+        material: item("material")?.extract()?,
+        isotopes: names
+            .into_iter()
+            .zip(isotopes)
+            .zip(stated)
+            .map(|((name, data), stated_density)| FoilIsotope {
+                name,
+                data: (*data.inner).clone(),
+                stated_density,
+            })
+            .collect(),
+        left_out: item("left_out")?.extract()?,
+        debye_temperature_k: item("debye_k")?.extract()?,
+        lattice: lattice.map(|spectrum| spectrum.inner),
+    })
+}
+
+/// The rule of the name given, or a refusal that shows the name as Python writes it.
+fn rule_of(flight_path_rule: &Bound<'_, PyAny>) -> PyResult<FlightPathRule> {
+    let named = flight_path_rule.extract::<String>().ok();
+    named
+        .and_then(|name| FlightPathRule::named(&name))
+        .ok_or_else(|| {
+            let [zero_gap, fitted] = FlightPathRule::NAMES;
+            let given = flight_path_rule
+                .repr()
+                .map_or_else(|_| "?".to_string(), |repr| repr.to_string());
+            PyValueError::new_err(format!(
+                "flight_path_rule must be one of ('{zero_gap}', '{fitted}'), got {given}"
+            ))
+        })
+}
+
+/// The choices a calibration follows, or the refusal of ones it cannot follow.
+#[allow(clippy::too_many_arguments)]
+fn rules_of(
+    flight_path_rule: &Bound<'_, PyAny>,
+    temperature_sd_k: f64,
+    read_upper_energy_ev: f64,
+    upper_energy_ev: f64,
+    flight_path_m: f64,
+    density_sd: f64,
+    search_start_m: Option<f64>,
+) -> PyResult<Rules> {
+    let rules = Rules {
+        flight_path_m,
+        upper_energy_ev,
+        read_upper_energy_ev,
+        density_sd,
+        flight_path_rule: rule_of(flight_path_rule)?,
+        temperature_sd_k,
+        search_start_m,
+    };
+    rules.check().map_err(refused)?;
+    Ok(rules)
+}
+
+#[pyfunction]
+#[pyo3(name = "_check_rules")]
+fn check_rules(
+    flight_path_rule: &Bound<'_, PyAny>,
+    temperature_sd_k: f64,
+    read_upper_energy_ev: f64,
+    upper_energy_ev: f64,
+) -> PyResult<()> {
+    rules_of(
+        flight_path_rule,
+        temperature_sd_k,
+        read_upper_energy_ev,
+        upper_energy_ev,
+        f64::NAN,
+        f64::NAN,
+        None,
+    )
+    .map(|_| ())
+}
+
+/// A calibration's settings, by name and in the order they were made.
+fn settings_fields<'py>(py: Python<'py>, settings: &Settings) -> PyResult<Bound<'py, PyDict>> {
+    let fields = PyDict::new(py);
+    fields.set_item("library", &settings.library_name)?;
+    fields.set_item("isotopes", PyTuple::new(py, &settings.isotopes)?)?;
+    fields.set_item(
+        "isotopes_left_out",
+        PyTuple::new(py, &settings.isotopes_left_out)?,
+    )?;
+    fields.set_item("debye_temperature_k", settings.debye_temperature_k)?;
+    fields.set_item("debye_points", settings.debye_points)?;
+    fields.set_item("density_sd", settings.density_sd)?;
+    fields.set_item("room_temperature_k", settings.room_temperature_k)?;
+    let law = settings
+        .thermal_expansion
+        .map(|law| (law.origin_k, law.linear_per_k, law.quadratic_per_k2));
+    fields.set_item("thermal_expansion", law)?;
+    fields.set_item("upper_energy_ev", settings.upper_energy_ev)?;
+    fields.set_item("read_upper_energy_ev", settings.read_upper_energy_ev)?;
+    fields.set_item("flight_path_start_m", settings.flight_path_start_m)?;
+    fields.set_item("flight_path_rule", settings.flight_path_rule.name())?;
+    fields.set_item("fitted_flight_path", settings.fitted_flight_path)?;
+    fields.set_item("storage_term", settings.storage_term)?;
+    fields.set_item("pulse_start", PyTuple::new(py, settings.pulse_start)?)?;
+    let aligned = PyDict::new(py);
+    aligned.set_item("t0_us", settings.aligned_start.t0_us)?;
+    aligned.set_item("flight_path_m", settings.aligned_start.flight_path_m)?;
+    aligned.set_item("converged", settings.aligned_start.converged)?;
+    fields.set_item("aligned_start", aligned)?;
+    fields.set_item("pulse_span_ev", settings.pulse_span_ev)?;
+    fields.set_item("background", settings.background)?;
+    fields.set_item("law", settings.law)?;
+    if let Some(search) = &settings.search {
+        fields.set_item("gap_tolerance_sd", search.gap_tolerance_sd)?;
+        fields.set_item("length_probe", search.length_probe)?;
+        fields.set_item("length_step", search.length_step)?;
+        fields.set_item("length_reach", search.length_reach)?;
+        fields.set_item("max_trials", search.max_trials)?;
+    }
+    if let Some(free) = &settings.free_fit {
+        let instrument = PyDict::new(py);
+        instrument.set_item("t0_us", free.t0_us)?;
+        instrument.set_item("flight_path_m", free.flight_path_m)?;
+        instrument.set_item("alpha0", free.alpha0)?;
+        instrument.set_item("beta0", free.beta0)?;
+        instrument.set_item("r", free.r)?;
+        instrument.set_item("fwhm_squared_us2", free.fwhm_squared_us2)?;
+        fields.set_item("free_fit", instrument)?;
+    }
+    Ok(fields)
+}
+
+/// The fields of `FoilCalibration`, by name, without the isotopes, the lattice and the region.
+fn calibration_fields<'py>(
+    py: Python<'py>,
+    calibration: FoilCalibration,
+) -> PyResult<Bound<'py, PyDict>> {
+    let array = |values: Vec<f64>| PyArray1::from_vec(py, values);
+    let fields = PyDict::new(py);
+    fields.set_item("converged", calibration.converged)?;
+    fields.set_item("unconverged", calibration.unconverged)?;
+    fields.set_item("usable", calibration.usable)?;
+    let values = PyDict::new(py);
+    for name in Values::NAMES {
+        values.set_item(name, calibration.values.get(name))?;
+    }
+    fields.set_item("values", values)?;
+    let sd = PyDict::new(py);
+    for (name, value) in &calibration.sd {
+        sd.set_item(name, *value)?;
+    }
+    fields.set_item("sd", sd)?;
+    fields.set_item("on_bound", PyTuple::new(py, calibration.on_bound)?)?;
+    fields.set_item("densities", PyTuple::new(py, calibration.densities)?)?;
+    fields.set_item(
+        "density_pulls",
+        PyTuple::new(py, calibration.density_pulls)?,
+    )?;
+    fields.set_item("pulled", PyTuple::new(py, calibration.pulled)?)?;
+    fields.set_item("temperature_k", calibration.temperature_k)?;
+    fields.set_item("deviance", calibration.deviance)?;
+    fields.set_item(
+        "overdispersion",
+        PyTuple::new(py, calibration.overdispersion)?,
+    )?;
+    fields.set_item("bins", calibration.bins)?;
+    fields.set_item("defaults", settings_fields(py, &calibration.defaults)?)?;
+    fields.set_item(
+        "stated_densities",
+        PyTuple::new(py, calibration.stated_densities)?,
+    )?;
+    fields.set_item("chunks", calibration.chunks)?;
+    fields.set_item("predicted_open", calibration.predicted_open.map(array))?;
+    fields.set_item("predicted_sample", calibration.predicted_sample.map(array))?;
+    fields.set_item("gap_k", calibration.gap_k)?;
+    let trials = trial_tuples(&calibration.gap_trials);
+    fields.set_item("gap_trials", PyTuple::new(py, trials)?)?;
+    let reference = calibration
+        .reference
+        .map(|reading| reading_fields(py, reading))
+        .transpose()?;
+    fields.set_item("reference", reference)?;
+    fields.set_item("temperature_sd_k", calibration.temperature_sd_k)?;
+    let nearby = calibration
+        .nearby
+        .map(|nearby| calibration_fields(py, *nearby))
+        .transpose()?;
+    fields.set_item("nearby", nearby)?;
+    fields.set_item("gap_line", line_fields(py, calibration.gap_line)?)?;
+    fields.set_item(
+        "instrument_names",
+        PyTuple::new(py, calibration.instrument_names)?,
+    )?;
+    let covariance = calibration
+        .instrument_covariance
+        .map(|matrix| {
+            Array2::from_shape_vec((matrix.nrows, matrix.ncols), matrix.data)
+                .map(|matrix| PyArray2::from_owned_array(py, matrix))
+                .map_err(|error| PyRuntimeError::new_err(error.to_string()))
+        })
+        .transpose()?;
+    fields.set_item("instrument_covariance", covariance)?;
+    Ok(fields)
+}
+
+#[pyfunction]
+#[pyo3(
+    name = "_calibrate_pooled",
+    signature = (pair, foil, library, temperature_k, flight_path_m, upper_energy_ev, read_upper_energy_ev, density_sd, flight_path_rule, temperature_sd_k, search_start_m=None)
+)]
+#[allow(clippy::too_many_arguments)]
+fn calibrate_pooled<'py>(
+    py: Python<'py>,
+    pair: &Bound<'py, PyAny>,
+    foil: &Bound<'py, PyDict>,
+    library: &str,
+    temperature_k: f64,
+    flight_path_m: f64,
+    upper_energy_ev: f64,
+    read_upper_energy_ev: f64,
+    density_sd: f64,
+    flight_path_rule: &Bound<'py, PyAny>,
+    temperature_sd_k: f64,
+    search_start_m: Option<f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let rules = rules_of(
+        flight_path_rule,
+        temperature_sd_k,
+        read_upper_energy_ev,
+        upper_energy_ev,
+        flight_path_m,
+        density_sd,
+        search_start_m,
+    )?;
+    let (foil, pair) = (foil_of(foil)?, pooled_of(py, pair)?);
+    let lib = parse_library_name(library)?;
+    let cancel = AtomicBool::new(false);
+    let interrupt: Mutex<Option<PyErr>> = Mutex::new(None);
+    // Each step looks for a signal, so an interrupt ends the calibration between two fits.
+    let watch = |_: Progress| {
+        if let Err(error) = Python::attach(|py| py.check_signals()) {
+            cancel.store(true, Ordering::Relaxed);
+            if let Ok(mut held) = interrupt.lock() {
+                held.get_or_insert(error);
+            }
+        }
+    };
+    let found = py.detach(|| {
+        calibration::calibrate_pooled(
+            &pair,
+            &foil,
+            (lib, library),
+            temperature_k,
+            &rules,
+            None,
+            Some(&watch),
+            Some(&cancel),
+        )
+    });
+    match found {
+        Ok(calibration) => calibration_fields(py, calibration),
+        Err(PipelineError::Cancelled) => {
+            let raised = interrupt.lock().ok().and_then(|mut held| held.take());
+            Err(raised.unwrap_or_else(|| PyKeyboardInterrupt::new_err(())))
+        }
+        Err(error) => Err(refused(error)),
+    }
+}
+
 /// Add the natives to the module.
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(foil_region_from_images, module)?)?;
@@ -491,6 +958,34 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(endf_text, module)?)?;
     module.add_function(wrap_pyfunction!(settled_read, module)?)?;
     module.add_function(wrap_pyfunction!(read_pooled, module)?)?;
+    module.add_function(wrap_pyfunction!(gap_line, module)?)?;
+    module.add_function(wrap_pyfunction!(curved, module)?)?;
+    module.add_function(wrap_pyfunction!(slope_line, module)?)?;
+    module.add_function(wrap_pyfunction!(gap_slope, module)?)?;
+    module.add_function(wrap_pyfunction!(flight_path_sd, module)?)?;
+    module.add_function(wrap_pyfunction!(zero_gap, module)?)?;
+    module.add_function(wrap_pyfunction!(foil_plan, module)?)?;
+    module.add_function(wrap_pyfunction!(check_rules, module)?)?;
+    module.add_function(wrap_pyfunction!(calibrate_pooled, module)?)?;
+    module.add("_FLIGHT_PATH_RULES", FlightPathRule::NAMES)?;
+    module.add("_UPPER_ENERGY_EV", calibration::UPPER_ENERGY_EV)?;
+    module.add("_READ_UPPER_ENERGY_EV", calibration::READ_UPPER_ENERGY_EV)?;
+    module.add("_PULSE_START", calibration::PULSE_START)?;
+    module.add("_STORAGE_HALF_DEVIANCE", calibration::STORAGE_HALF_DEVIANCE)?;
+    module.add("_DENSITY_SD", calibration::DENSITY_SD)?;
+    module.add("_MIN_ABUNDANCE", foil::MIN_ABUNDANCE)?;
+    module.add("_DEBYE_POINTS", foil::DEBYE_POINTS)?;
+    module.add("_GAP_TOLERANCE", search::GAP_TOLERANCE)?;
+    module.add("_LENGTH_PROBE", search::LENGTH_PROBE)?;
+    module.add("_LENGTH_STEP", search::LENGTH_STEP)?;
+    module.add("_LENGTH_REACH", search::LENGTH_REACH)?;
+    module.add("_LENGTH_RESOLUTION", search::LENGTH_RESOLUTION)?;
+    module.add("_MAX_TRIALS", search::MAX_TRIALS)?;
+    module.add("_GAP_LINE_HALF_WIDTH_M", search::GAP_LINE_HALF_WIDTH_M)?;
+    module.add("_GAP_NOISE_FACTOR", search::GAP_NOISE_FACTOR)?;
+    module.add("_GAP_NOISE_TRIALS", search::GAP_NOISE_TRIALS)?;
+    module.add("_GAP_CURVATURE_F", search::GAP_CURVATURE_F)?;
+    module.add("_GAP_SLOPE_CURVATURE_F", search::GAP_SLOPE_CURVATURE_F)?;
     module.add("_MAX_ARRIVALS_PER_TRIGGER", pool::MAX_ARRIVALS_PER_TRIGGER)?;
     module.add("_ROOM_TEMPERATURE_K", ROOM_TEMPERATURE_K)?;
     module.add("_MIN_BINS", reading::MIN_BINS)?;
