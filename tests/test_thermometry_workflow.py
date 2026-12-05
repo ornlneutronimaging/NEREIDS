@@ -1593,7 +1593,12 @@ class TestReading:
         calibration = _calibration(isotopes=("resonances", "no evaluation"))
         region = SimpleNamespace(pixels=np.ones((2, 2), dtype=bool))
         reading = thermometry.read_pooled(calibration, _pair(), region=region)
-        assert reading == Reading(**{**self._fields(), "region": region, "predicted_sample": reading.predicted_sample})
+        # An array has no single truth value, so the fields are compared one by one.
+        expected = {**self._fields(), "region": region}
+        assert {field.name for field in dataclasses.fields(reading)} == set(expected)
+        for name, value in expected.items():
+            got = getattr(reading, name)
+            assert np.array_equal(got, value) if isinstance(value, np.ndarray) else got == value, name
         held, evaluations, covariance, nearby = calls.pop()
         assert held == {
             "values": calibration.values,
