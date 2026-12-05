@@ -15,7 +15,8 @@ from numpy.typing import NDArray
 
 import nereids
 
-from ._region import FoilRegion, foil_region
+from . import nereids as _native
+from ._region import FoilRegion, _bits, foil_region
 
 # Evaluated nuclear data library of the resonance parameters.
 LIBRARY = "jendl5"
@@ -54,7 +55,7 @@ FLIGHT_PATH_M = 25.0
 # Starts of the fitted alpha0 and beta0 in 1/(us eV^0.5), of R, and of h squared in us squared.
 PULSE_START = (0.35, 0.25, 0.15, 0.1225)
 # Energy span of the pulse's storage fraction, in eV.
-PULSE_SPAN_EV = (1.0, 2400.0)
+PULSE_SPAN_EV = _native._PULSE_SPAN_EV
 # Half-deviance rise allowed when a fit with R on a bound drops the storage term:
 # half the 0.90 quantile of chi-squared with 2 degrees of freedom, those of R and beta0.
 STORAGE_HALF_DEVIANCE = math.log(10.0)
@@ -65,21 +66,18 @@ MIN_ABUNDANCE = 1e-3
 # Values of the Debye phonon spectrum.
 DEBYE_POINTS = 1000
 # Pull of a measured quantity, in prior sd, above which the result warns.
-PULL_WARNING = 3.0
+PULL_WARNING = _native._PULL_WARNING
 # Fewest time bins of a window that is fitted.
-MIN_BINS = 100
+MIN_BINS = _native._MIN_BINS
 # Relative margin on each side of a reading's window within which resonances carry their File 32 covariance.
-COVARIANCE_MARGIN = 0.1
+COVARIANCE_MARGIN = _native._COVARIANCE_MARGIN
 # Temperature in K of the tabulated density and the stated thickness.
-ROOM_TEMPERATURE_K = 293.15
-# Linear thermal expansion dL/L = a (T - T0) + b (T - T0)^2 by element: (T0 in K, a in 1/K, b in 1/K^2).
-# Ta: A. G. Worthing, Phys. Rev. 28, 190 (1926), 300-2700 K, as tabulated in P. Hidnert, Bur. Stand. J. Res. 2, 887 (1929), Table 1.
-THERMAL_EXPANSION = {"Ta": (300.0, 6.60e-6, 5.2e-10)}
+ROOM_TEMPERATURE_K = _native._ROOM_TEMPERATURE_K
 # Change of the density prior's scale, relative, below which a reading is not read again at its own temperature.
-PRIOR_SCALE_TOLERANCE = 1e-5
+PRIOR_SCALE_TOLERANCE = _native._PRIOR_SCALE_TOLERANCE
 # Most mean arrivals per pixel per trigger in one bin that pooled counts take; there a pixel records 0.975
 # of its arrivals, and pooling gives every pixel the region's mean fraction.
-MAX_ARRIVALS_PER_TRIGGER = 0.05
+MAX_ARRIVALS_PER_TRIGGER: float = _native._MAX_ARRIVALS_PER_TRIGGER
 
 _INSTRUMENT = ("t0_us", "flight_path_m", "alpha0", "beta0", "r", "fwhm_squared_us2")
 
@@ -256,20 +254,7 @@ def _foil(material: str, thickness_mm: float, library: str) -> dict[str, Any]:
 
 
 def _window(pair: Pooled, upper_energy_ev: float, flight_path_m: float) -> slice:
-    edges = np.asarray(pair.time_edges_us, dtype=float)
-    if edges.ndim != 1 or len(edges) < 2 or not np.all(np.isfinite(edges)) or not np.all(np.diff(edges) > 0):
-        raise ValueError("the time edges must be finite and increasing")
-    bins = len(edges) - 1
-    for name in ("open_counts", "sample_counts", "open_live", "sample_live"):
-        array = getattr(pair, name)
-        if array is not None and np.shape(array) != (bins,):
-            raise ValueError(f"{name} has shape {np.shape(array)} and the edges make {bins} bins")
-    first = int(np.searchsorted(edges[:-1], nereids.energy_to_tof(upper_energy_ev, flight_path_m), side="left"))
-    if bins - first < MIN_BINS:
-        raise ValueError(
-            f"{bins - first} time bins lie below {upper_energy_ev:g} eV at {flight_path_m:g} m; "
-            f"a fit needs {MIN_BINS}"
-        )
+    first, bins = _native._window(pair, upper_energy_ev, flight_path_m)
     return slice(first, bins)
 
 
@@ -299,40 +284,10 @@ def _measurement(pair: Pooled, window: slice, material: Any) -> Any:
 def _density_scale(names: tuple[str, ...], temperature_k: float) -> float | None:
     """Areal density at `temperature_k` over that at ROOM_TEMPERATURE_K, ((1 + e(T_room)) / (1 + e(T)))^2.
 
-    `e` is the element's linear expansion; None when THERMAL_EXPANSION has no law for the element of `names`.
+    `e` is the element's linear expansion; None when the element of `names` has no tabulated law.
     """
-    elements = {name.split("-")[0] for name in names}
-    law = THERMAL_EXPANSION.get(next(iter(elements))) if len(elements) == 1 else None
-    if law is None:
-        return None
-    origin, linear, quadratic = law
-
-    def strain(t: float) -> float:
-        return linear * (t - origin) + quadratic * (t - origin) ** 2
-
-    return ((1 + strain(ROOM_TEMPERATURE_K)) / (1 + strain(temperature_k))) ** 2
-
-
-def _nuclear_data(
-    isotopes: tuple[Any, ...], names: tuple[str, ...], window_ev: tuple[float, float], library: str
-) -> tuple[list[tuple[int, Any]], str | None]:
-    """Each isotope's File 32 covariance over `window_ev` from its `library` evaluation, and why any is left out."""
-    carried: list[tuple[int, Any]] = []
-    missing: list[str] = []
-    for index, (data, name) in enumerate(zip(isotopes, names)):
-        try:
-            covariance = nereids.load_resonance_covariance(data, window_ev, library=library)
-        except ValueError as error:
-            missing.append(f"{name}: the {library} File 32 is not one the fit can use ({error})")
-            continue
-        if covariance is None:
-            missing.append(
-                f"{name}: the {library} evaluation has no resonance-parameter covariance (File 32) "
-                f"in {window_ev[0]:.4g}-{window_ev[1]:.4g} eV"
-            )
-        else:
-            carried.append((index, covariance))
-    return carried, "; ".join(missing) or None
+    scale: float | None = _native._density_scale(list(names), float(temperature_k))
+    return scale
 
 
 def _pulse(numbers: tuple[Any, Any, Any, Any]) -> Any:
@@ -958,7 +913,7 @@ def calibrate_pooled(
         "debye_points": DEBYE_POINTS,
         "density_sd": density_sd,
         "room_temperature_k": ROOM_TEMPERATURE_K,
-        "thermal_expansion": THERMAL_EXPANSION.get(material),
+        "thermal_expansion": _native._linear_expansion(material),
         "upper_energy_ev": upper_energy_ev,
         "read_upper_energy_ev": read_upper_energy_ev,
         "flight_path_start_m": flight_path_m,
@@ -1113,34 +1068,22 @@ def read_pooled(calibration: FoilCalibration, pair: Pooled, *, region: FoilRegio
         If the calibration is not usable, the window holds too few bins, a
         fit refuses its input, or one converges without an sd for the temperature.
     """
-    reading = _settled_read(calibration, pair, region, nuclear=True)
-    _warn_pulled("reading", calibration.defaults["isotopes"], reading.density_pulls, 3)
-    if not reading.converged:
-        return reading
-    prior_k = reading.density_prior_temperature_k
-    from_instrument = _instrument_sd(calibration, pair, reading.temperature_k, prior_k)
+    _require_usable(calibration)
+    held = _held(calibration)
+    _readable(calibration, pair, held)
     nearby, sd_m = calibration.nearby, calibration.sd.get("flight_path_m")
-    from_length, slope = None, None
-    if nearby is not None and sd_m is not None:
-        try:
-            other = _read(nearby, pair, None, False, nuclear=False, prior_k=prior_k)
-        except ValueError as error:
-            raise ValueError(f"the reading at the nearby flight path failed: {error}") from error
-        if not other.converged:
-            raise ValueError(f"the reading at the nearby flight path did not converge ({other.unconverged})")
-        slope = (other.temperature_k - reading.temperature_k) / (
-            nearby.values["flight_path_m"] - calibration.values["flight_path_m"]
-        )
-        from_length = abs(slope) * sd_m
-    if from_instrument is None and from_length is None:
-        return reading
-    return dataclasses.replace(
-        reading,
-        sigma_k=math.hypot(reading.sigma_fit_k, reading.sigma_nuclear_k or 0.0, from_length or 0.0, from_instrument or 0.0),
-        sigma_flight_path_k=from_length,
-        slope_k_per_m=slope,
-        sigma_instrument_k=from_instrument,
+    names, covariance = calibration.instrument_names, calibration.instrument_covariance
+    fields = _native._read_pooled(
+        held,
+        pair,
+        _evaluations(calibration),
+        # The core reads the covariance in place, which needs float64 values at aligned addresses.
+        None if covariance is None or not names else (list(names), np.require(covariance, dtype=np.float64, requirements="A")),
+        None if nearby is None or sd_m is None else (_held(nearby), sd_m),
     )
+    reading = Reading(**{**fields, "region": region})
+    _warn_pulled("reading", calibration.defaults["isotopes"], reading.density_pulls, 3)
+    return reading
 
 
 def _settled_read(calibration: FoilCalibration, pair: Pooled, region: FoilRegion | None, *, nuclear: bool) -> Reading:
@@ -1149,164 +1092,56 @@ def _settled_read(calibration: FoilCalibration, pair: Pooled, region: FoilRegion
     The pair is read with the priors at the calibration's temperature, and read again at the reading's
     own temperature when that moves the priors' scale by more than PRIOR_SCALE_TOLERANCE.
     """
-    reading = _read(calibration, pair, region, False, nuclear=nuclear)
-    if reading.converged and reading.density_prior_temperature_k is not None:
-        again = _density_scale(calibration.defaults["isotopes"], reading.temperature_k)
-        if again is not None and abs(again / reading.density_prior_scale - 1) > PRIOR_SCALE_TOLERANCE:
-            reading = _read(calibration, pair, region, False, nuclear=nuclear, prior_k=reading.temperature_k)
-    return reading
-
-
-def _instrument_sd(
-    calibration: FoilCalibration, pair: Pooled, temperature_k: float, prior_k: float | None = None
-) -> float | None:
-    """The reading's sd in K from the calibration fit's instrument covariance, linearly propagated.
-
-    The pair is read again one sd along each principal axis of the covariance in sd units; the
-    squared changes of the temperature sum to its variance. None when the calibration holds no covariance.
-    """
-    covariance, names = calibration.instrument_covariance, calibration.instrument_names
-    if covariance is None or not names:
-        return None
-    scale = np.sqrt(np.diag(covariance))
-    if not np.all(scale > 0):
-        raise ValueError(f"the calibration's instrument covariance has a non-positive variance: {dict(zip(names, scale**2))}")
-    variances, axes = np.linalg.eigh(covariance / np.outer(scale, scale))
-    total = 0.0
-    for variance, axis in zip(variances, axes.T):
-        if variance <= 0:
-            continue
-        values, fraction = _instrument_shift(calibration.values, names, scale * axis * math.sqrt(variance))
-        try:
-            other = _read(dataclasses.replace(calibration, values=values), pair, None, False, nuclear=False, prior_k=prior_k)
-        except ValueError as error:
-            raise ValueError(f"the reading at a shifted instrument failed: {error}") from error
-        if not other.converged:
-            raise ValueError(f"the reading at a shifted instrument did not converge ({other.unconverged})")
-        total += ((other.temperature_k - temperature_k) / fraction) ** 2
-    return math.sqrt(total)
-
-
-def _instrument_shift(
-    values: dict[str, float], names: tuple[str, ...], step: NDArray[np.float64]
-) -> tuple[dict[str, float], float]:
-    """Instrument values moved by `step`, or by its opposite, halved until one lies inside the domains.
-
-    Returns the moved values and the fraction of `step` taken. Raises ValueError when no fraction
-    down to 2**-30 lies inside.
-    """
-    fraction = 1.0
-    for _ in range(31):
-        for sign in (1.0, -1.0):
-            moved = dict(values)
-            for name, change in zip(names, step):
-                moved[name] += sign * fraction * change
-            if _instrument_valid(moved):
-                return moved, fraction
-        fraction /= 2.0
-    raise ValueError(f"no shift along an instrument covariance axis stays inside the pulse's domains: {dict(zip(names, step))}")
-
-
-def _instrument_valid(values: dict[str, float]) -> bool:
-    """Whether instrument values lie inside the pulse's and flight path's domains."""
-    return (
-        values["flight_path_m"] > 0
-        and values["alpha0"] >= 1e-9
-        and values["beta0"] >= 1e-9
-        and 0.0 <= values["r"] <= 1.0
-        and values["fwhm_squared_us2"] >= 0.0
-    )
-
-
-def _read(
-    calibration: FoilCalibration,
-    pair: Pooled,
-    region: FoilRegion | None,
-    warn: bool,
-    *,
-    nuclear: bool,
-    prior_k: float | None = None,
-) -> Reading:
-    """`read_pooled`'s reading; `warn` warns of pulled densities, `nuclear` carries the File 32 covariances.
-
-    The density priors are expanded to `prior_k`, the calibration's temperature by default.
-    """
     _require_usable(calibration)
-    settings = calibration.defaults
-    density_sd = settings["density_sd"]
-    window = _window(
-        pair, settings.get("read_upper_energy_ev", settings["upper_energy_ev"]), settings["flight_path_start_m"]
-    )
-    value = nereids.Value
-    held = calibration.values
-    prior_temperature = calibration.temperature_k if prior_k is None else float(prior_k)
-    expanded = _density_scale(settings["isotopes"], prior_temperature)
-    scale = 1.0 if expanded is None else expanded
-    centres = tuple(scale * n for n in calibration.stated_densities)
-    instrument = nereids.Calibration(
-        t0_us=value.known(held["t0_us"]),
-        flight_path_m=value.known(held["flight_path_m"]),
-        pulse=_pulse(tuple(value.known(held[name]) for name in _INSTRUMENT[2:])),
-    )
-    carried: list[tuple[int, Any]] = []
-    note = "the reading was made without the resonance-parameter covariance"
+    held = _held(calibration)
     if nuclear:
-        edges = np.asarray(pair.time_edges_us, dtype=float)[window.start : window.stop + 1]
-        lowest, highest = nereids.grid_energy_span([float(t) for t in edges], instrument)
-        window_ev = ((1 - COVARIANCE_MARGIN) * lowest, (1 + COVARIANCE_MARGIN) * highest)
-        carried, note = _nuclear_data(calibration.isotopes, settings["isotopes"], window_ev, settings["library"])
-    solid = nereids.Material(
-        isotopes=[(data, value.measured(n, density_sd * n)) for data, n in zip(calibration.isotopes, centres)],
-        temperature_k=value.fitted(calibration.temperature_k),
-        library=settings["library"],
-        lattice=calibration.lattice,
-        covariances=carried,
+        _readable(calibration, pair, held)
+    else:
+        _window(pair, held["read_upper_energy_ev"], held["window_flight_path_m"])
+    fields = _native._settled_read(held, pair, _evaluations(calibration) if nuclear else None)
+    return Reading(**{**fields, "region": region})
+
+
+def _readable(calibration: FoilCalibration, pair: Pooled, held: dict[str, Any]) -> None:
+    """Refuse a pair whose window or energy grid the calibration cannot read, before an evaluation is fetched."""
+    window = _window(pair, held["read_upper_energy_ev"], held["window_flight_path_m"])
+    known, values = nereids.Value.known, calibration.values
+    instrument = nereids.Calibration(
+        t0_us=known(values["t0_us"]),
+        flight_path_m=known(values["flight_path_m"]),
+        pulse=_pulse(tuple(known(values[name]) for name in _INSTRUMENT[2:])),
     )
-    fit = nereids.fit_counts(_measurement(pair, window, solid), instrument)
-    fitted = fit.regions[0]
-    densities = tuple(float(n) for n in fitted.densities)
-    temperature = float(fitted.temperature_k)
-    names = [f"density[{name}]" for name in settings["isotopes"]] + ["temperature_k", "normalization"]
-    sd, on_bound = _read_fit(fit, names)
-    pulls = _pulls(densities, centres, density_sd)
-    sigma = sd["temperature_k"]
-    # The covariance is the counts' covariance plus the File 32 term, under the same bounds.
-    sigma_counts, sigma_nuclear = sigma, None
-    if carried and sigma is not None and fit.nuclear_covariance is not None:
-        added = float(np.asarray(fit.nuclear_covariance)[names.index("temperature_k"), names.index("temperature_k")])
-        if math.isfinite(added) and added >= 0:
-            sigma_nuclear = math.sqrt(added)
-            sigma_counts = math.sqrt(max(sigma**2 - added, 0.0))
-    converged = bool(fit.converged)
-    if converged and (sigma is None or "temperature_k" in on_bound):
-        raise ValueError(
-            f"the fit converged at {temperature:.2f} K and gives the temperature no standard deviation"
-            + (f"; on a bound: {', '.join(on_bound)}" if on_bound else "")
-        )
-    return Reading(
-        converged=converged,
-        unconverged=fit.unconverged,
-        temperature_k=temperature,
-        sigma_k=float("nan") if sigma is None else sigma,
-        sigma_fit_k=float("nan") if sigma_counts is None else sigma_counts,
-        sigma_nuclear_k=sigma_nuclear,
-        nuclear_data_included=bool(carried) and note is None,
-        nuclear_data_note=note,
-        density_prior_scale=scale,
-        density_prior_temperature_k=None if expanded is None else prior_temperature,
-        on_bound=on_bound,
-        densities=densities,
-        density_pulls=pulls,
-        pulled=_warn_pulled("reading", settings["isotopes"], pulls, 4) if warn else _pulled(settings["isotopes"], pulls),
-        normalization=float(fit.normalization),
-        deviance=float(fit.deviance),
-        overdispersion=tuple(fitted.overdispersion),
-        bins=window.stop - window.start,
-        region=region,
-        chunks=pair.chunks,
-        predicted_open=np.asarray(fitted.predicted_open, dtype=float),
-        predicted_sample=np.asarray(fitted.predicted_sample, dtype=float),
-    )
+    edges = np.asarray(pair.time_edges_us, dtype=float)[window.start : window.stop + 1]
+    nereids.grid_energy_span([float(t) for t in edges], instrument)
+
+
+def _held(calibration: FoilCalibration) -> dict[str, Any]:
+    """What a reading holds of a calibration, as the core takes it."""
+    settings = calibration.defaults
+    return {
+        "values": calibration.values,
+        "temperature_k": calibration.temperature_k,
+        "names": settings["isotopes"],
+        "isotopes": calibration.isotopes,
+        "stated_densities": calibration.stated_densities,
+        "lattice": calibration.lattice,
+        "library": settings["library"],
+        "density_sd": settings["density_sd"],
+        "read_upper_energy_ev": settings.get("read_upper_energy_ev", settings["upper_energy_ev"]),
+        "window_flight_path_m": settings["flight_path_start_m"],
+        "unusable": None if calibration.usable else _unusable(calibration),
+    }
+
+
+def _evaluations(calibration: FoilCalibration) -> list[tuple[bool, str]]:
+    """Each isotope's evaluation file as (True, its text), or (False, why none can be named), for its File 32."""
+    found = []
+    for data in calibration.isotopes:
+        try:
+            found.append((True, _native._endf_text(data, calibration.defaults["library"])))
+        except ValueError as error:
+            found.append((False, str(error)))
+    return found
 
 
 def _load(run: tuple[str, str]) -> tuple[NDArray[np.float64], NDArray[np.float64], Any, float, str]:
@@ -1397,73 +1232,21 @@ def _load_pair(sample: tuple[str, str], open_beam: tuple[str, str]) -> _Pair:
     )
 
 
-def _bin_triggers(edges: list[float], shutters: Any) -> NDArray[np.float64]:
-    """Each bin's triggers: those of the last shutter opening by the bin's left edge, as the live fractions assign them."""
-    left = np.asarray(edges[:-1], dtype=float)
-    slack = 1e-6 * float(np.min(np.diff(edges)))
-    triggers = np.zeros_like(left)
-    for start, end, count in shutters:
-        # Later shutters overwrite earlier ones, so each bin keeps the last that opened by its left edge.
-        triggers[(left >= start - slack) & (left < end)] = float(count)
-    return triggers
-
-
-def _first_hit_live(
-    counts: NDArray[np.float64], live: NDArray[np.float64], triggers: NDArray[np.float64]
-) -> NDArray[np.float64]:
-    """Each pixel's live fraction times the share q/λ of its arrivals that it records.
-
-    A live pixel records a bin with chance q = 1 − e^(−λ) for λ mean arrivals per trigger.
-    `counts` and `live` are in (bin, pixel). Raises ValueError when a pixel's λ in a bin exceeds
-    MAX_ARRIVALS_PER_TRIGGER.
-    """
-    exposed = triggers[:, None] * live
-    q = np.minimum(np.divide(counts, exposed, out=np.zeros_like(counts), where=exposed > 0), 1.0)
-    with np.errstate(divide="ignore"):
-        arrivals = -np.log1p(-q)
-    if np.any(arrivals > MAX_ARRIVALS_PER_TRIGGER):
-        bin_index, pixel = np.unravel_index(int(np.argmax(arrivals)), arrivals.shape)
-        raise ValueError(
-            f"pixel {pixel} of the region holds {float(arrivals[bin_index, pixel]):.3g} mean arrivals per trigger in "
-            f"bin {bin_index}, above the {MAX_ARRIVALS_PER_TRIGGER} that pooled first-hit counts represent; fit its pixels singly"
-        )
-    return live * np.divide(q, arrivals, out=np.ones_like(q), where=arrivals > 0)
-
-
 def _pooled(pair: _Pair, mask: NDArray[np.bool_]) -> Pooled:
     """The counts and live fractions of the masked pixels, bad pixels left out."""
-    mask = np.asarray(mask, dtype=bool)
-    if mask.shape != pair.sample_counts.shape[1:]:
-        raise ValueError(f"region is {mask.shape} and the detector {pair.sample_counts.shape[1:]}")
-    mask = mask & ~pair.bad
-    rows, cols = np.nonzero(mask)
-    if len(rows) == 0:
-        raise ValueError("no pixel is left in the region")
-    box = (slice(rows.min(), rows.max() + 1), slice(cols.min(), cols.max() + 1))
-    inside = mask[box]
-    cells = [(int(r), int(c)) for r, c in zip(*np.nonzero(inside))]
-    edges = [float(v) for v in pair.time_edges_us]
-
-    def pooled(counts: NDArray[np.float64], shutters: Any) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        cut = counts[(slice(None),) + box].copy()
-        # A pixel outside the region gets no counts, so it cannot fail the live fractions.
-        cut[:, ~inside] = 0.0
-        live = np.array(nereids.live_fractions(cut, edges, shutters), dtype=float)
-        live[:, inside] = _first_hit_live(cut[:, inside], live[:, inside], _bin_triggers(edges, shutters))
-        # Σ C / Σ (C / (L q/λ)) is the region's counts over its arrivals.
-        return cut[:, inside].sum(axis=1), np.asarray(nereids.region_live(cut, live, cells), dtype=float)
-
-    sample_sum, sample_live = pooled(pair.sample_counts, pair.sample_shutters)
-    open_sum, open_live = pooled(pair.open_counts, pair.open_shutters)
     return Pooled(
-        time_edges_us=pair.time_edges_us,
-        open_counts=open_sum,
-        sample_counts=sample_sum,
-        charge_ratio=pair.charge_ratio,
-        pixels=float(len(cells)),
-        open_live=open_live,
-        sample_live=sample_live,
-        chunks=pair.chunks,
+        **_native._pooled(
+            # The core reads float64 counts in place, which needs them at aligned addresses.
+            np.require(pair.sample_counts, requirements="A"),
+            np.require(pair.open_counts, requirements="A"),
+            [float(v) for v in pair.time_edges_us],
+            pair.sample_shutters,
+            pair.open_shutters,
+            pair.charge_ratio,
+            _bits(pair.bad),
+            _bits(mask),
+            pair.chunks,
+        )
     )
 
 

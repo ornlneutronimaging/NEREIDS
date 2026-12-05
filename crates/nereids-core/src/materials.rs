@@ -179,6 +179,41 @@ pub fn debye_temperature(z: u32) -> Option<f64> {
     Some((5.0 * moment / 3.0).sqrt() / BOLTZMANN_EV_PER_K)
 }
 
+/// Linear thermal expansion of an element, `ΔL/L = a·(T − T₀) + b·(T − T₀)²`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LinearExpansion {
+    /// `T₀` in K, where the expansion is 0.
+    pub origin_k: f64,
+    /// `a` in 1/K.
+    pub linear_per_k: f64,
+    /// `b` in 1/K².
+    pub quadratic_per_k2: f64,
+}
+
+impl LinearExpansion {
+    /// `ΔL/L` at `temperature_k`.
+    pub fn strain(&self, temperature_k: f64) -> f64 {
+        let dt = temperature_k - self.origin_k;
+        self.linear_per_k * dt + self.quadratic_per_k2 * (dt * dt)
+    }
+}
+
+/// Linear thermal expansion of element `z`.
+///
+/// # Returns
+/// `None` for an element with no tabulated law; only tantalum has one, for 300–2700 K.
+///
+/// # References
+/// A. G. Worthing, Phys. Rev. 28 (1926) 190, as tabulated by P. Hidnert,
+/// Bur. Stand. J. Res. 2 (1929) 887, Table 1.
+pub fn linear_expansion(z: u32) -> Option<LinearExpansion> {
+    (z == 73).then_some(LinearExpansion {
+        origin_k: 300.0,
+        linear_per_k: 6.60e-6,
+        quadratic_per_k2: 5.2e-10,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
