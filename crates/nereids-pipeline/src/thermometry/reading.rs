@@ -640,9 +640,9 @@ fn shifted(
 
 /// The reading's sd in K from the calibration fit's instrument covariance, linearly propagated.
 ///
-/// The pair is read again one sd along each principal axis of the covariance in sd units,
-/// each axis signed so that its largest component, the first of equal ones, is positive;
-/// the squared changes of the temperature sum to its variance.
+/// The pair is read again one sd along each principal axis of the covariance in sd units;
+/// the squared changes of the temperature sum to its variance. An axis is signed so that
+/// the first component within [`TIE`] of its largest in size is positive.
 fn instrument_sd(
     held: &HeldInstrument,
     pair: &Pooled,

@@ -120,7 +120,8 @@ impl FoilPlan {
     ///
     /// # Errors
     /// [`PipelineError::InvalidParameter`] if `data` does not hold one entry per fitted isotope,
-    /// an entry is of another isotope, or the Debye spectrum cannot be made.
+    /// an entry is of another isotope than its name or the plan's, or the Debye spectrum
+    /// cannot be made.
     pub fn with_data(self, data: Vec<ResonanceData>) -> Result<Foil, PipelineError> {
         if data.len() != self.isotopes.len() {
             return Err(invalid(format!(
@@ -131,6 +132,7 @@ impl FoilPlan {
         }
         let lattice = PhononSpectrum::debye(self.debye_temperature_k, DEBYE_POINTS)
             .map_err(|error| invalid(error.to_string()))?;
+        let planned: Vec<Isotope> = self.isotopes.iter().map(|entry| entry.0).collect();
         let isotopes: Vec<FoilIsotope> = (self.isotopes.into_iter().zip(data))
             .map(|((_, name, stated_density), data)| FoilIsotope {
                 name,
@@ -139,6 +141,20 @@ impl FoilPlan {
             })
             .collect();
         named_by_their_data(&isotopes)?;
+        // The names are public, so a renamed entry would pass the check of the names alone.
+        for (planned, given) in planned.iter().zip(&isotopes) {
+            let of = given.data.isotope;
+            if of != *planned {
+                return Err(invalid(format!(
+                    "the plan holds Z={} A={} where {} and its resonance data are of Z={} A={}",
+                    planned.z(),
+                    planned.a(),
+                    given.name,
+                    of.z(),
+                    of.a()
+                )));
+            }
+        }
         Ok(Foil {
             material: self.material,
             isotopes,
@@ -178,7 +194,8 @@ pub(super) fn element_of<S: AsRef<str>>(isotopes: &[S]) -> Option<u32> {
 
 /// Areal density at `temperature_k` over that at [`ROOM_TEMPERATURE_K`].
 ///
-/// `((1 + e(T_room)) / (1 + e(T)))²`, `e` the element's linear expansion.
+/// `((1 + e(T_room)) / (1 + e(T)))²`, `e` the element's linear expansion. The temperature is
+/// not checked: NaN gives NaN, and an infinite one gives 0.
 ///
 /// # Arguments
 /// * `isotopes` — Isotope names such as `Ta-181`: the element's symbol, then a hyphen.
@@ -214,6 +231,8 @@ mod tests {
         for names in [&["W-184"][..], &["Ta-181", "W-184"], &["ta-181"], &[]] {
             assert_eq!(density_scale(names, 1095.0), None, "{names:?}");
         }
+        assert!(density_scale(&["Ta-181"], f64::NAN).unwrap().is_nan());
+        assert_eq!(density_scale(&["Ta-181"], f64::INFINITY), Some(0.0));
     }
 
     #[test]
@@ -268,8 +287,14 @@ mod tests {
         );
         let tungsten =
             nereids_endf::resonance::test_support::synthetic_isotope(74, 184, 10.0, 0.01, 0.05);
-        let other = plan.clone().with_data(vec![tungsten]).unwrap_err();
+        let other = plan.clone().with_data(vec![tungsten.clone()]).unwrap_err();
         let text = "the resonance data given for Ta-181 are of Z=74 A=184";
+        assert!(other.to_string().contains(text), "{other}");
+        // An entry given another isotope's name does not take that isotope's data.
+        let mut renamed = plan.clone();
+        renamed.isotopes[0].1 = "W-184".to_string();
+        let other = renamed.with_data(vec![tungsten]).unwrap_err();
+        let text = "the plan holds Z=73 A=181 where W-184 and its resonance data are of Z=74 A=184";
         assert!(other.to_string().contains(text), "{other}");
         let foil = plan.with_data(vec![data]).unwrap();
         assert_eq!(
