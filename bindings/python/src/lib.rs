@@ -282,12 +282,18 @@ fn load_and_parse_endf(
 fn warn_unevaluated_ranges(py: Python<'_>, data: &ResonanceData, origin: &str) -> PyResult<()> {
     let skipped = data.unevaluated_ranges();
     let spans: Vec<String> = skipped.iter().map(|r| r.skip_description()).collect();
-    warn_unevaluated(py, origin, data.ranges.len(), &spans)
+    const WARN_STACKLEVEL: i32 = 1;
+    warn_unevaluated(py, origin, data.ranges.len(), &spans, WARN_STACKLEVEL)
 }
 
-/// Warns that `spans`, of the `ranges` resonance ranges of `origin`, are not evaluated; none warns of nothing.
-fn warn_unevaluated(py: Python<'_>, origin: &str, ranges: usize, spans: &[String]) -> PyResult<()> {
-    const WARN_STACKLEVEL: i32 = 1;
+/// Warns at stack `level` that `spans`, of the `ranges` resonance ranges of `origin`, are not evaluated; none warns of nothing.
+fn warn_unevaluated(
+    py: Python<'_>,
+    origin: &str,
+    ranges: usize,
+    spans: &[String],
+    level: i32,
+) -> PyResult<()> {
     if spans.is_empty() {
         return Ok(());
     }
@@ -305,7 +311,7 @@ fn warn_unevaluated(py: Python<'_>, origin: &str, ranges: usize, spans: &[String
         ))
     })?;
     let category = py.get_type::<pyo3::exceptions::PyUserWarning>();
-    PyErr::warn(py, category.as_any(), &c_msg, WARN_STACKLEVEL)
+    PyErr::warn(py, category.as_any(), &c_msg, level)
 }
 
 /// Python wrapper for isotope groups.

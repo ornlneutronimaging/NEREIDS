@@ -999,6 +999,11 @@ fn failed(error: WorkflowError, reading: bool) -> PyErr {
     }
 }
 
+/// Warning stack level of the caller of the `nereids.thermometry` function that calls a native.
+///
+/// A native runs in the frame of that function, which is level 1.
+const CALLER: i32 = 2;
+
 /// Warns that a reading's fitted density of `isotope` lies `pull` prior sd from its prior's centre.
 fn warn_pulled(py: Python<'_>, isotope: &str, pull: f64) -> PyResult<()> {
     let text = format!(
@@ -1007,11 +1012,10 @@ fn warn_pulled(py: Python<'_>, isotope: &str, pull: f64) -> PyResult<()> {
     let message =
         std::ffi::CString::new(text).map_err(|error| PyValueError::new_err(error.to_string()))?;
     let category = py.get_type::<pyo3::exceptions::PyUserWarning>();
-    // Level 2 is the caller of the Python function that made the reading.
-    PyErr::warn(py, category.as_any(), &message, 2)
+    PyErr::warn(py, category.as_any(), &message, CALLER)
 }
 
-/// A note as a UserWarning of the Python caller.
+/// A workflow's note as a UserWarning of the caller of the Python function that ran it.
 fn warn_of(py: Python<'_>, note: &Note) -> PyResult<()> {
     match note {
         Note::DuplicateChunks {
@@ -1025,15 +1029,14 @@ fn warn_of(py: Python<'_>, note: &Note) -> PyResult<()> {
             let message = std::ffi::CString::new(text)
                 .map_err(|error| PyValueError::new_err(error.to_string()))?;
             let category = py.get_type::<pyo3::exceptions::PyUserWarning>();
-            // Level 1 is the Python caller: an extension function runs in its frame.
-            PyErr::warn(py, category.as_any(), &message, 1)
+            PyErr::warn(py, category.as_any(), &message, CALLER)
         }
         Note::UnevaluatedRanges {
             z,
             a,
             ranges,
             left_out,
-        } => warn_unevaluated(py, &format!("ENDF Z={z} A={a}"), *ranges, left_out),
+        } => warn_unevaluated(py, &format!("ENDF Z={z} A={a}"), *ranges, left_out, CALLER),
         Note::PulledDensity { isotope, pull } => warn_pulled(py, isotope, *pull),
     }
 }

@@ -1850,12 +1850,14 @@ class TestRawRunParity:
                 warnings.simplefilter("always")
                 outcome = self._outcome(call, *args, **kwargs)
             refusal = outcome if isinstance(outcome[0], str) else None
-            return [(w.category.__name__, str(w.message)) for w in caught], refusal
+            return [(w.category.__name__, str(w.message)) for w in caught], refusal, [w.filename for w in caught]
 
         for label, open_beam in (("pooled", good), ("refused", cases["other pixels"])):
             ours, theirs = (warned(pool, twice, open_beam, mask) for pool in (thermometry.pool, workflow_oracle.pool))
-            assert ours == theirs and len(ours[0]) == 1 and (ours[1] is None) == (label == "pooled"), (label, ours, theirs)
+            assert ours[:2] == theirs[:2] and len(ours[0]) == 1 and (ours[1] is None) == (label == "pooled"), (label, ours, theirs)
             assert 'chunks ["115"] hold the same frames' in ours[0][0][1], ours
+            # The workflow's warning names its caller's file; the reference names the module that loads the run.
+            assert ours[2] == [__file__] and theirs[2] != ours[2], (ours[2], theirs[2])
         # An evaluation with a range that is not evaluated warns when it is fetched, before a fit.
         cache = tmp_path / "endf" / "JENDL-5"
         cache.mkdir(parents=True)
@@ -1871,6 +1873,13 @@ class TestRawRunParity:
         assert stopped[0] == stopped[1] and stopped[0][0] == "UserWarning", stopped
         assert unevaluated[0] == unevaluated[1] and unevaluated[0][0] == "UserWarning", unevaluated
         assert "1 of 2 resonance range(s) are parsed but NOT evaluated" in unevaluated[0][1], unevaluated
+        # Not raised, that warning outlives the refusal of a window of too few bins, and names the caller's file.
+        ours, theirs = (
+            warned(calibrate, good, good, "Ta", 0.127, 300.0, region=mask, temperature_sd_k=0.4)
+            for calibrate in (thermometry.calibrate, workflow_oracle.calibrate)
+        )
+        assert ours[:2] == theirs[:2] and ours[1] is not None and len(ours[0]) == 1, (ours, theirs)
+        assert "NOT evaluated" in ours[0][0][1] and ours[2] == [__file__] and theirs[2] != ours[2], (ours, theirs[2])
         # The runs of the open beam, in the other order, are refused alike.
         assert self._outcome(thermometry.pool, good, cases["no log file"], mask) == self._outcome(
             workflow_oracle.pool, good, cases["no log file"], mask

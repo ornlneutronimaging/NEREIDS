@@ -78,8 +78,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   that are not evaluated, a reading's density pulled from its prior) is given to the caller
   when it is made, and Python warns of it there, so the warning comes where it did and
   outlives a later refusal: a reading's pulled density is noted at its central read, before
-  the reads for the sd's other shares (`reading::Central`). A pooled pair names the chunk
-  whose counts were loaded.
+  the reads for the sd's other shares (`reading::Central`). Each of these warnings names the
+  file of the caller of `pool`, `calibrate` or `read_temperature`, where those of a chunk held
+  twice and of ranges that are not evaluated named `nereids/thermometry.py`. A pooled pair
+  names the chunk whose counts were loaded.
   `nereids.thermometry.pool`, `calibrate` and `read_temperature` are wrappers over it, with
   their arguments, results, warnings, exception classes and texts as before, and
   `FOIL_THERMOCOUPLES`, `FLIGHT_PATH_M` and `LIBRARY` take their values from it. The rules of
