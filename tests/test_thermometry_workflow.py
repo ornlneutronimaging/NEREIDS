@@ -783,11 +783,12 @@ class TestZeroGap:
             assert list(ours) == list(theirs) and ours["trials"] == theirs["trials"], label
             for name in ("slope_k_per_m", "slope_sd_k_per_m", "root_m", "noise_k", "root_sd_m"):
                 assert ours[name] == pytest.approx(theirs[name], rel=1e-6, abs=1e-9), (label, name)
-            # A curvature near its quantile, or one of a scatter at rounding level, is not compared.
+            # The decision is compared, not F: where the trials lie on a parabola F's denominator is rounding.
             f = theirs["curvature_f"]
             n = int(theirs["trials"])
             for quantiles, reference in self.QUANTILES:
-                if n > 3 and abs(f / quantiles[min(n, 10) - 4] - 1) > 1e-3 and f < 1e9:
+                # An F within 1e-3 of its quantile can fall on either side.
+                if n > 3 and abs(f / quantiles[min(n, 10) - 4] - 1) > 1e-3:
                     assert thermometry._curved(ours, quantiles) == calibration_oracle._curved(theirs, reference), label
 
         kept = 0
