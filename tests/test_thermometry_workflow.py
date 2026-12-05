@@ -2,6 +2,7 @@
 
 import dataclasses
 import math
+import re
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from _fixtures import _refused, _write_tpx1_run
 import nereids
 from nereids import thermometry
 from nereids.thermometry import FoilCalibration, Pooled
+from oracle_thermometry import pooling as oracle
 
 
 def _pair(bins=400, first_us=120.0, width_us=1.0, **changes):
@@ -338,6 +340,112 @@ class TestPooling:
         pair = self._pair()
         _refused("another shape", lambda: thermometry._pooled(pair, np.ones((5, 6), dtype=bool)), match="region is")
         _refused("no pixel", lambda: thermometry._pooled(pair, pair.bad), match="no pixel is left")
+
+    def test_the_core_pools_as_the_reference_does(self):
+        def outcome(pool, pair, mask):
+            try:
+                return pool(pair, mask)
+            except ValueError as refusal:
+                text = str(refusal)
+                if pool is oracle._pooled:
+                    # The reference names the kind of each refusal of the live fractions; the core gives its text alone.
+                    text = re.sub(r"^(Invalid parameter|Shape mismatch): ", "", text)
+                return "ValueError", text
+            except Exception as refusal:
+                return type(refusal).__name__, ""
+
+        def bits(values):
+            return np.asarray(values, dtype=np.float64).tobytes()
+
+        def same(label, pair, mask, tied=False):
+            ours, theirs = outcome(thermometry._pooled, pair, mask), outcome(oracle._pooled, pair, mask)
+            if isinstance(ours, tuple) or isinstance(theirs, tuple):
+                if tied:
+                    # Equal arrivals in every bin: the last digit of each decides the bin named.
+                    ours, theirs = (tuple(re.sub(r"in bin \d+", "in bin", part) for part in each) for each in (ours, theirs))
+                assert ours == theirs, label
+                return 0
+            for name in ("time_edges_us", "open_counts", "sample_counts", "charge_ratio", "pixels"):
+                assert bits(getattr(ours, name)) == bits(getattr(theirs, name)), f"{label}: {name}"
+            assert ours.chunks == theirs.chunks, label
+            steps = 0
+            for name in ("open_live", "sample_live"):
+                mine, reference = (np.asarray(getattr(each, name), dtype=np.float64) for each in (ours, theirs))
+                assert mine.shape == reference.shape, f"{label}: {name}"
+                # Positive doubles in order are their bit patterns in order, so this counts doubles between the two.
+                steps = max(steps, int(np.abs(mine.view(np.int64) - reference.view(np.int64)).max()))
+            # numpy and the core may take log1p from different libraries.
+            assert steps <= 4, f"{label}: live fractions {steps} doubles apart"
+            return steps
+
+        pair = self._pair()
+        mask = np.zeros((5, 7), dtype=bool)
+        mask[1:4, 2:6] = True
+        mask[1, 2] = False
+        corners = np.zeros((5, 7), dtype=bool)
+        corners[0, 0] = corners[4, 6] = True
+        same("a box with a hole and a bad pixel", pair, mask)
+        same("two corners", pair, corners)
+        same("a mask of numbers", pair, mask.astype(float))
+        same("a mask whose true bytes are 255", pair, (mask * np.uint8(255)).view(bool))
+        same("every pixel", self._first_hit_pair(0.02), np.ones((3, 4), dtype=bool))
+
+        rng = np.random.default_rng(5)
+        shape = (9, 14, 13)
+        edges = 100.0 + 10.0 * np.arange(shape[0] + 1)
+        # Two shutters with a gap, the second with other triggers; the fourth bin ends as the second opens.
+        shutters = [(100.0, 138.0, 4000.0), (140.0, 185.0, 2500.5)]
+        fractions = thermometry._Pair(
+            sample_counts=3.0 * rng.random(shape),
+            open_counts=5.0 * rng.random(shape),
+            time_edges_us=edges,
+            sample_shutters=shutters,
+            open_shutters=shutters[:1] + [(140.0, 190.0, 3000.0)],
+            charge_ratio=1.25,
+            bad=rng.random(shape[1:]) < 0.05,
+            chunks=("3", "11"),
+        )
+        ragged = rng.random(shape[1:]) < 0.9
+        assert (ragged & ~fractions.bad).sum() > 128
+        same("counts that are not whole, more pixels than one run of a pairwise sum", fractions, ragged)
+        whole = dataclasses.replace(fractions, sample_counts=rng.poisson(30.0, shape).astype(float))
+        same("whole and fractional counts", whole, ragged)
+
+        busy = self._first_hit_pair(0.02)
+        busy.sample_counts[3, 1, 2] *= 4.0
+        same("one pixel busy in one bin", busy, np.ones((3, 4), dtype=bool))
+        same("a busy region", self._first_hit_pair(0.1), np.ones((3, 4), dtype=bool), tied=True)
+        # Two shutters of one bin each give one pixel the same arrivals twice: the first bin is named.
+        twice = thermometry._Pair(
+            sample_counts=np.full((2, 1, 1), 10.0),
+            open_counts=np.full((2, 1, 1), 10.0),
+            time_edges_us=np.array([100.0, 110.0, 120.0]),
+            sample_shutters=[(100.0, 110.0, 100.0), (110.0, 120.0, 100.0)],
+            open_shutters=[(100.0, 110.0, 100.0), (110.0, 120.0, 100.0)],
+            charge_ratio=1.0,
+            bad=np.zeros((1, 1), dtype=bool),
+            chunks=("1", "2"),
+        )
+        same("equal arrivals in two bins", twice, np.ones((1, 1), dtype=bool))
+        with pytest.raises(ValueError, match="pixel 0 of the region holds 0.105 mean arrivals per trigger in bin 0, "):
+            thermometry._pooled(twice, np.ones((1, 1), dtype=bool))
+        same("another shape", pair, np.ones((5, 6), dtype=bool))
+        same("no mask", pair, None)
+        same("counts that are not float64", dataclasses.replace(pair, sample_counts=pair.sample_counts.astype(np.float32)), mask)
+        same("a mask of one dimension", pair, np.ones(5, dtype=bool))
+        same("no pixel", pair, pair.bad)
+        full = self._pair()
+        full.open_counts[:, 1, 3] = 2000.0
+        same("counts that reach the triggers", full, mask)
+        full.open_counts[2, 1, 3] = -1.0
+        same("a negative count", full, mask)
+        for label, shutter in (
+            ("a bin outside the shutter", [(100.0, 140.0, 5000.0)]),
+            ("shutters that overlap", [(100.0, 140.0, 5000.0), (130.0, 160.0, 5000.0)]),
+            ("a shutter without triggers", [(100.0, 160.0, 0.0)]),
+        ):
+            same(label, dataclasses.replace(pair, sample_shutters=shutter), mask)
+        same("too few edges", dataclasses.replace(pair, time_edges_us=pair.time_edges_us[:-1]), mask)
 
     def test_runs_that_do_not_share_bins_and_pixels_are_refused(self, monkeypatch):
         edges = np.array([0.0, 1.0, 2.0])
