@@ -431,6 +431,7 @@ fn load(
 ///
 /// # Errors
 /// [`WorkflowError::Log`] or [`WorkflowError::Frames`] if a file cannot be read;
+/// [`WorkflowError::BadPixels`] if the pair's bad pixels cannot be found;
 /// [`WorkflowError::Refused`] if a charge log, the pair, the region or the pooling is refused;
 /// [`WorkflowError::Cancelled`] once the cancel flag is set.
 pub fn pool(
@@ -535,7 +536,9 @@ fn endf_text(
 /// The resonance data of `isotope` in `library`.
 ///
 /// # Errors
-/// [`FetchError`] names what the library, the file or its data lack.
+/// [`FetchError::NoMaterial`] if the library names no material for the isotope;
+/// [`FetchError::Retrieval`] if the file cannot be read or downloaded; [`FetchError::Parse`] if
+/// its resonance data cannot be parsed; [`FetchError::Mismatch`] if it holds another isotope.
 pub fn resonances(
     source: &dyn Source,
     isotope: &Isotope,
@@ -608,8 +611,13 @@ pub struct Calibrated {
 /// * `hooks` — Progress, cancel and notes.
 ///
 /// # Errors
-/// As [`pool()`], [`thermocouple_sd`] and [`resonances`]; [`WorkflowError::Refused`] if the
-/// rules, the foil or the calibration's fits are refused.
+/// [`WorkflowError::Refused`] if the rules, the foil, the flight path's start or the
+/// calibration's fits are refused; [`WorkflowError::Fetch`] if an isotope's evaluation cannot be
+/// had; [`WorkflowError::Cancelled`] once the cancel flag is set.
+///
+/// Where the reference temperature's sd is read from the thermocouples, each error of
+/// [`thermocouple_sd`]. From the pair, [`WorkflowError::Log`], [`WorkflowError::Frames`] and
+/// [`WorkflowError::BadPixels`], as [`pool()`] gives them.
 #[allow(clippy::too_many_arguments)]
 pub fn calibrate(
     source: &dyn Source,
@@ -760,8 +768,13 @@ pub struct Read {
 /// * `hooks` — Progress, cancel and notes.
 ///
 /// # Errors
-/// As [`pool()`]; [`WorkflowError::Fetch`] if an evaluation the library names cannot be read;
-/// [`WorkflowError::Refused`] if the calibration, the window or a fit is refused.
+/// [`WorkflowError::Refused`] if the calibration, the window or a fit is refused;
+/// [`WorkflowError::Grid`] if the window's energy grid is refused before the fit;
+/// [`WorkflowError::Fetch`] if an evaluation the library names cannot be read;
+/// [`WorkflowError::Cancelled`] once the cancel flag is set.
+///
+/// From the pair, [`WorkflowError::Log`], [`WorkflowError::Frames`] and
+/// [`WorkflowError::BadPixels`], as [`pool()`] gives them.
 pub fn read_temperature(
     source: &dyn Source,
     held: &Held,

@@ -128,6 +128,7 @@ NEREIDS/
     nereids-fitting/   # Optimization engines
     nereids-io/        # Data I/O (TIFF, NeXus)
     nereids-pipeline/  # Orchestration
+    nereids-workflow/  # Raw-run workflows
   bindings/python/     # PyO3 Python bindings
   apps/gui/            # egui desktop application
   docs/

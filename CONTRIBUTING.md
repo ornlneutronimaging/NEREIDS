@@ -146,6 +146,7 @@ crates/
   nereids-fitting/    Poisson/KL counts optimizer
   nereids-io/         TIFF/NeXus I/O, pixel masks
   nereids-pipeline/   Counts-domain fitting (one region or a map)
+  nereids-workflow/   Raw-run workflows (file reading, then the pipeline's steps)
 bindings/python/      PyO3 Python bindings (excluded from workspace clippy/test)
 apps/gui/             egui desktop application
 examples/notebooks/   Jupyter tutorials (4 tiers)
