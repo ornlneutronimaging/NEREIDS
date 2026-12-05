@@ -425,6 +425,8 @@ class TestRegionParity:
         hot = np.zeros(foil.shape, dtype=bool)
         hot[120, 120] = True
         cases["excluded band"] = (images, {"excluded": band})
+        # A boolean array whose true bytes are 255.
+        cases["excluded band of bytes 255"] = (images, {"excluded": (band * np.uint8(255)).view(bool)})
         cases["excluded pixel"] = (images, {"excluded": hot})
         cases["excluded of another shape"] = (images, {"excluded": np.zeros((4, 4), dtype=bool)})
         for ratio in (-1.02, 0.0, np.nan):
@@ -487,15 +489,18 @@ class TestRegionParity:
         rng = np.random.default_rng(5)
         flat_on, flat_off = (rng.poisson(level, ramp.shape).astype(float) for level in (OPEN_ON, OPEN_OFF))
         cases["a wedge image"] = ((rng.poisson(OPEN_ON * ramp).astype(float), flat_on, flat_off, flat_off, 1.0), {})
-        refusals = []
+        refusals, results = [], {}
         for label, (images, options) in cases.items():
             theirs = _outcome(lambda: oracle.foil_region_from_images(*images, **options))
-            _same(label, _outcome(lambda: foil_region_from_images(*images, **options)), theirs)
+            results[label] = _outcome(lambda: foil_region_from_images(*images, **options))
+            _same(label, results[label], theirs)
             if isinstance(theirs, tuple):
                 assert theirs[0] == "ValueError", (label, theirs)
                 refusals.append(theirs[1])
-            elif label == "three stripes":
-                assert theirs.margin == 1 and theirs.pixels[0].any()
+        for label in ("three stripes", "excluded band of bytes 255"):
+            assert not isinstance(results[label], tuple), (label, results[label])
+        assert results["three stripes"].margin == 1 and results["three stripes"].pixels[0].any()
+        assert np.array_equal(results["excluded band of bytes 255"].pixels, results["excluded band"].pixels)
         missed = [phrase for phrase in REFUSALS if not any(phrase in text for text in refusals)]
         assert not missed and len(refusals) < len(cases), missed
 

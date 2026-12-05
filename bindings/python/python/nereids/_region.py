@@ -37,8 +37,9 @@ def _counts(counts: NDArray[np.float64]) -> NDArray[np.float64]:
     return np.require(counts, dtype=np.float64, requirements="A")
 
 
-def _mask(excluded: NDArray[np.bool_] | None) -> NDArray[np.bool_] | None:
-    return None if excluded is None else np.require(excluded, dtype=bool, requirements="A")
+def _mask(excluded: NDArray[np.bool_] | None) -> NDArray[np.uint8] | None:
+    # A boolean array can hold bytes other than 0 and 1, which the core must not read as booleans.
+    return None if excluded is None else np.require(excluded, dtype=bool, requirements="A").view(np.uint8)
 
 
 def foil_region_from_images(

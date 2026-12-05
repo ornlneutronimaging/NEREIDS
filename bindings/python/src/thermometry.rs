@@ -1,6 +1,6 @@
 //! Natives of `nereids.thermometry` and `nereids._region`, called by their Python wrappers.
 
-use numpy::ndarray::{ArrayView, ArrayView2, ArrayView3, Dimension};
+use numpy::ndarray::{Array2, ArrayView, ArrayView2, ArrayView3, Dimension, Ix2};
 use numpy::{Element, PyArray2, PyReadonlyArrayDyn, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -48,13 +48,14 @@ fn view<'a, T: Element, D: Dimension>(
         .map_err(|_| refused())
 }
 
-fn mask<'a>(
-    excluded: &'a Option<PyReadonlyArrayDyn<'_, bool>>,
+/// A mask of bytes as booleans, true where a byte is not 0.
+fn mask(
+    excluded: &Option<PyReadonlyArrayDyn<'_, u8>>,
     refusal: &str,
-) -> PyResult<Option<ArrayView2<'a, bool>>> {
+) -> PyResult<Option<Array2<bool>>> {
     excluded
         .as_ref()
-        .map(|excluded| view(excluded, refusal))
+        .map(|excluded| Ok(view::<u8, Ix2>(excluded, refusal)?.mapv(|byte| byte != 0)))
         .transpose()
 }
 
@@ -79,7 +80,7 @@ fn foil_region_from_images<'py>(
     sample_off: PyReadonlyArrayDyn<'py, f64>,
     open_off: PyReadonlyArrayDyn<'py, f64>,
     charge_ratio: f64,
-    excluded: Option<PyReadonlyArrayDyn<'py, bool>>,
+    excluded: Option<PyReadonlyArrayDyn<'py, u8>>,
     tolerance: f64,
 ) -> PyResult<Bound<'py, PyDict>> {
     let images = (
@@ -97,7 +98,7 @@ fn foil_region_from_images<'py>(
                 images.2,
                 images.3,
                 charge_ratio,
-                excluded,
+                excluded.as_ref().map(|mask| mask.view()),
                 tolerance,
             )
         })
@@ -112,13 +113,16 @@ fn foil_region<'py>(
     sample_counts: PyReadonlyArrayDyn<'py, f64>,
     open_counts: PyReadonlyArrayDyn<'py, f64>,
     charge_ratio: f64,
-    excluded: Option<PyReadonlyArrayDyn<'py, bool>>,
+    excluded: Option<PyReadonlyArrayDyn<'py, u8>>,
     tolerance: f64,
 ) -> PyResult<Bound<'py, PyDict>> {
     let (sample, open) = (cube(&sample_counts)?, cube(&open_counts)?);
     let excluded = mask(&excluded, "excluded must have the shape of one time bin")?;
     let found = py
-        .detach(|| region::foil_region(sample, open, charge_ratio, excluded, tolerance))
+        .detach(|| {
+            let excluded = excluded.as_ref().map(|mask| mask.view());
+            region::foil_region(sample, open, charge_ratio, excluded, tolerance)
+        })
         .map_err(refused)?;
     region_fields(py, found)
 }
