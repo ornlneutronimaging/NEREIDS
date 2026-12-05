@@ -4,6 +4,7 @@ import dataclasses
 import math
 import re
 import shutil
+import warnings
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -1741,7 +1742,7 @@ class TestRawRunParity:
         except Exception as refusal:
             return type(refusal).__name__, str(refusal)
 
-    def test_the_core_pools_raw_runs_and_refuses_them_as_the_reference_does(self, tmp_path):
+    def test_the_core_pools_raw_runs_and_refuses_them_as_the_reference_does(self, tmp_path, monkeypatch):
         pytest.importorskip("h5py")
         rng = np.random.default_rng(20261205)
         mask = np.ones((6, 6), dtype=bool)
@@ -1801,6 +1802,38 @@ class TestRawRunParity:
                     # The log of the first-hit share comes from two libraries.
                     assert getattr(ours[0], name) == pytest.approx(getattr(theirs[0], name), rel=1e-15), (label, name)
                 assert ours[0].chunks == theirs[0].chunks == ("114", "114"), label
+        # A folder that holds a chunk twice warns when its run is loaded. The warning outlives a later refusal, and
+        # one raised as an error ends the call where the reference ends it.
+        twice = run("twice", frames(), charge=charged(1100, 1000))
+        for file in list((tmp_path / "twice").iterdir()):
+            shutil.copy(file, file.with_name(file.name.replace("_114_", "_115_")))
+
+        def warned(call, *args, **kwargs):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                outcome = self._outcome(call, *args, **kwargs)
+            refusal = outcome if isinstance(outcome[0], str) else None
+            return [(w.category.__name__, str(w.message)) for w in caught], refusal
+
+        for label, open_beam in (("pooled", good), ("refused", cases["other pixels"])):
+            ours, theirs = (warned(pool, twice, open_beam, mask) for pool in (thermometry.pool, workflow_oracle.pool))
+            assert ours == theirs and len(ours[0]) == 1 and (ours[1] is None) == (label == "pooled"), (label, ours, theirs)
+            assert 'chunks ["115"] hold the same frames' in ours[0][0][1], ours
+        # An evaluation with a range that is not evaluated warns when it is fetched, before a fit.
+        cache = tmp_path / "endf" / "JENDL-5"
+        cache.mkdir(parents=True)
+        shutil.copy(Path(__file__).parent / "data" / "sammy-ta181" / "Ta-181-mf2.endf", cache / "Ta-181.endf")
+        monkeypatch.setenv("NEREIDS_ENDF_CACHE", str(tmp_path / "endf"))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            stopped = [self._outcome(pool, twice, good, mask) for pool in (thermometry.pool, workflow_oracle.pool)]
+            unevaluated = [
+                self._outcome(calibrate, good, good, "Ta", 0.127, 300.0, region=mask, temperature_sd_k=0.4)
+                for calibrate in (thermometry.calibrate, workflow_oracle.calibrate)
+            ]
+        assert stopped[0] == stopped[1] and stopped[0][0] == "UserWarning", stopped
+        assert unevaluated[0] == unevaluated[1] and unevaluated[0][0] == "UserWarning", unevaluated
+        assert "1 of 2 resonance range(s) are parsed but NOT evaluated" in unevaluated[0][1], unevaluated
         # The runs of the open beam, in the other order, are refused alike.
         assert self._outcome(thermometry.pool, good, cases["no log file"], mask) == self._outcome(
             workflow_oracle.pool, good, cases["no log file"], mask

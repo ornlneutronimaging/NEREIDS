@@ -280,19 +280,23 @@ fn load_and_parse_endf(
 /// frame, so level 1 is already the Python call site (same rationale as
 /// `emit_tiff_load_warnings`).
 fn warn_unevaluated_ranges(py: Python<'_>, data: &ResonanceData, origin: &str) -> PyResult<()> {
-    const WARN_STACKLEVEL: i32 = 1;
     let skipped = data.unevaluated_ranges();
-    if skipped.is_empty() {
+    let spans: Vec<String> = skipped.iter().map(|r| r.skip_description()).collect();
+    warn_unevaluated(py, origin, data.ranges.len(), &spans)
+}
+
+/// Warns that `spans`, of the `ranges` resonance ranges of `origin`, are not evaluated; none warns of nothing.
+fn warn_unevaluated(py: Python<'_>, origin: &str, ranges: usize, spans: &[String]) -> PyResult<()> {
+    const WARN_STACKLEVEL: i32 = 1;
+    if spans.is_empty() {
         return Ok(());
     }
-    let spans: Vec<String> = skipped.iter().map(|r| r.skip_description()).collect();
     let msg = format!(
-        "{origin}: {} of {} resonance range(s) are parsed but NOT evaluated: {}. \
+        "{origin}: {} of {ranges} resonance range(s) are parsed but NOT evaluated: {}. \
          Their resonances contribute no cross section; NEREIDS evaluates \
          resolved LRF=3 ranges, LRF=1/2 ranges without a competitive width \
          and LRF=7 ranges in the Reich-Moore form (KRM=3).",
-        skipped.len(),
-        data.ranges.len(),
+        spans.len(),
         spans.join("; ")
     );
     let c_msg = std::ffi::CString::new(msg).map_err(|e| {

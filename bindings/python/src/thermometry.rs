@@ -35,7 +35,7 @@ use nereids_workflow::thermometry::{
 
 use super::{
     PyPhononSpectrum, PyResonanceData, fits_error, map_io_error, parse_library_name,
-    retrieval_error, warn_unevaluated_ranges,
+    retrieval_error, warn_unevaluated,
 };
 
 /// A refusal as a ValueError that holds the refusal's own text.
@@ -981,27 +981,33 @@ fn failed(error: WorkflowError, reading: bool) -> PyErr {
     }
 }
 
-/// Each note as a UserWarning of the Python caller.
-fn warn_of(py: Python<'_>, notes: Vec<Note>) -> PyResult<()> {
-    for note in notes {
-        let Note::DuplicateChunks {
+/// A note as a UserWarning of the Python caller.
+fn warn_of(py: Python<'_>, note: &Note) -> PyResult<()> {
+    match note {
+        Note::DuplicateChunks {
             frames,
             chunk,
             duplicates,
-        } = note;
-        let text = format!(
-            "{frames}: loaded chunk {chunk}; chunks {duplicates:?} hold the same frames and sidecars"
-        );
-        let message = std::ffi::CString::new(text)
-            .map_err(|error| PyValueError::new_err(error.to_string()))?;
-        let category = py.get_type::<pyo3::exceptions::PyUserWarning>();
-        // Level 1 is the Python caller: an extension function runs in its frame.
-        PyErr::warn(py, category.as_any(), &message, 1)?;
+        } => {
+            let text = format!(
+                "{frames}: loaded chunk {chunk}; chunks {duplicates:?} hold the same frames and sidecars"
+            );
+            let message = std::ffi::CString::new(text)
+                .map_err(|error| PyValueError::new_err(error.to_string()))?;
+            let category = py.get_type::<pyo3::exceptions::PyUserWarning>();
+            // Level 1 is the Python caller: an extension function runs in its frame.
+            PyErr::warn(py, category.as_any(), &message, 1)
+        }
+        Note::UnevaluatedRanges {
+            z,
+            a,
+            ranges,
+            left_out,
+        } => warn_unevaluated(py, &format!("ENDF Z={z} A={a}"), *ranges, left_out),
     }
-    Ok(())
 }
 
-/// Runs `work` with the interpreter released, looking for a signal at each step it reports.
+/// Runs `work` with the interpreter released, warning of each note and looking for a signal at each step.
 fn followed<T: Send>(
     py: Python<'_>,
     reading: bool,
@@ -1009,18 +1015,21 @@ fn followed<T: Send>(
 ) -> PyResult<T> {
     let cancel = AtomicBool::new(false);
     let interrupt: Mutex<Option<PyErr>> = Mutex::new(None);
-    // Each step looks for a signal, and the workflow stops at the step that finds one.
-    let watch = |_: Step| {
-        if let Err(error) = Python::attach(|py| py.check_signals()) {
+    // The workflow stops where a signal is found or a warning is raised as an error.
+    let stop_on = |outcome: PyResult<()>| {
+        if let Err(error) = outcome {
             cancel.store(true, Ordering::Relaxed);
             if let Ok(mut held) = interrupt.lock() {
                 held.get_or_insert(error);
             }
         }
     };
+    let watch = |_: Step| stop_on(Python::attach(|py| py.check_signals()));
+    let warn = |note: &Note| stop_on(Python::attach(|py| warn_of(py, note)));
     let hooks = Hooks {
         progress: Some(&watch),
         cancel: Some(&cancel),
+        note: Some(&warn),
     };
     let found = py.detach(|| work(hooks));
     let raised = interrupt.lock().ok().and_then(|mut held| held.take());
@@ -1053,7 +1062,6 @@ fn pool_runs<'py>(
             hooks,
         )
     })?;
-    warn_of(py, pooling.notes)?;
     let found = pooling.region.map(|found| region_fields(py, found));
     Ok((pooled_fields(py, pooling.pooled)?, found.transpose()?))
 }
@@ -1107,12 +1115,7 @@ fn calibrate_runs<'py>(
             hooks,
         )
     })?;
-    warn_of(py, calibrated.notes)?;
     let mut calibration = calibrated.calibration;
-    for data in &calibration.isotopes {
-        let (z, a) = (data.isotope.z(), data.isotope.a());
-        warn_unevaluated_ranges(py, data, &format!("ENDF Z={z} A={a}"))?;
-    }
     let isotopes = (calibration.isotopes.iter().cloned())
         .map(|data| PyResonanceData {
             inner: std::sync::Arc::new(data),
@@ -1215,7 +1218,6 @@ fn read_runs<'py>(
             hooks,
         )
     })?;
-    warn_of(py, read.notes)?;
     let found = read.region.map(|found| region_fields(py, found));
     Ok((
         reading_fields(py, read.reading)?,

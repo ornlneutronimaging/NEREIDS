@@ -250,6 +250,8 @@ pub struct Hooks<'a> {
     pub progress: Option<&'a (dyn Fn(Step) + Sync)>,
     /// Checked at each step, after its report; `None` for a workflow that runs to its end.
     pub cancel: Option<&'a AtomicBool>,
+    /// Called with each note when it is made; `None` leaves the notes to the result.
+    pub note: Option<&'a (dyn Fn(&Note) + Sync)>,
 }
 
 impl Hooks<'_> {
@@ -258,7 +260,19 @@ impl Hooks<'_> {
         if let Some(report) = self.progress {
             report(step);
         }
-        // A report may set the flag, as a shell that looks for a signal in it does.
+        self.cancelled()
+    }
+
+    /// Gives `note` to the caller, then refuses to go on once the workflow is cancelled.
+    fn noted(&self, note: &Note) -> Result<(), WorkflowError> {
+        if let Some(tell) = self.note {
+            tell(note);
+        }
+        self.cancelled()
+    }
+
+    // A report or a note may set the flag, as a shell that finds a signal or an error in it does.
+    fn cancelled(&self) -> Result<(), WorkflowError> {
         if self.cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
             return Err(WorkflowError::Cancelled);
         }
@@ -277,6 +291,17 @@ pub enum Note {
         chunk: String,
         /// The chunks that equal it.
         duplicates: Vec<String>,
+    },
+    /// Ranges of an isotope's evaluation that are parsed and not evaluated.
+    UnevaluatedRanges {
+        /// Atomic number.
+        z: u32,
+        /// Mass number.
+        a: u32,
+        /// How many resonance ranges the evaluation holds.
+        ranges: usize,
+        /// Each range left out, described.
+        left_out: Vec<String>,
     },
 }
 
@@ -354,11 +379,13 @@ fn load(
     };
     let fits = source.frames(&run.frames).map_err(unread)?;
     if !fits.duplicate_chunks.is_empty() {
-        notes.push(Note::DuplicateChunks {
+        let note = Note::DuplicateChunks {
             frames: frames.clone(),
             chunk: fits.chunk.clone(),
             duplicates: fits.duplicate_chunks.clone(),
-        });
+        };
+        hooks.noted(&note)?;
+        notes.push(note);
     }
     let camera: Vec<Shutter> = (fits.shutters.iter())
         .map(|shutter| Shutter {
@@ -387,7 +414,7 @@ fn load(
 /// * `sample`, `open` — The two runs.
 /// * `region` — The pixels to pool, in (row, column); `None` finds them from the pair.
 /// * `beamline` — The name of the charge log.
-/// * `hooks` — Progress and cancel.
+/// * `hooks` — Progress, cancel and notes.
 ///
 /// # Errors
 /// [`WorkflowError::Log`] or [`WorkflowError::Frames`] if a file cannot be read;
@@ -544,7 +571,7 @@ impl CalibrateOptions {
 pub struct Calibrated {
     /// The calibration, usable or not.
     pub calibration: FoilCalibration,
-    /// What the loads noted.
+    /// What the loads and the fetches noted.
     pub notes: Vec<Note>,
 }
 
@@ -561,7 +588,7 @@ pub struct Calibrated {
 /// * `temperature_k` — The foil's temperature in K.
 /// * `options` — The region, the flight path's start and rule, the reference sd and the library.
 /// * `beamline` — The names of the charge log and of the foil thermocouples' logs.
-/// * `hooks` — Progress and cancel.
+/// * `hooks` — Progress, cancel and notes.
 ///
 /// # Errors
 /// As [`pool()`], [`thermocouple_sd`] and [`resonances`]; [`WorkflowError::Refused`] if the
@@ -601,11 +628,29 @@ pub fn calibrate(
     let rules = rules(temperature_sd_k);
     rules.check()?;
     let region = options.region.as_ref().map(|mask| mask.view());
-    let pooling = pool(source, reference, open, region, beamline, hooks)?;
+    let Pooling {
+        pooled,
+        region,
+        mut notes,
+    } = pool(source, reference, open, region, beamline, hooks)?;
     let mut data = Vec::with_capacity(plan.isotopes.len());
     for (isotope, name, _) in &plan.isotopes {
         hooks.step(Step::Fetching(name.clone()))?;
-        data.push(resonances(source, isotope, options.library)?);
+        let found = resonances(source, isotope, options.library)?;
+        let left_out: Vec<String> = (found.unevaluated_ranges().iter())
+            .map(|range| range.skip_description())
+            .collect();
+        if !left_out.is_empty() {
+            let note = Note::UnevaluatedRanges {
+                z: isotope.z(),
+                a: isotope.a(),
+                ranges: found.ranges.len(),
+                left_out,
+            };
+            hooks.noted(&note)?;
+            notes.push(note);
+        }
+        data.push(found);
     }
     let foil = plan.with_data(data)?;
     let report = |step: Progress| {
@@ -614,19 +659,16 @@ pub fn calibrate(
         }
     };
     let calibration = calibration::calibrate_pooled(
-        &pooling.pooled,
+        &pooled,
         &foil,
         (options.library, &options.library_name),
         temperature_k,
         &rules,
-        pooling.region,
+        region,
         Some(&report),
         hooks.cancel,
     )?;
-    Ok(Calibrated {
-        calibration,
-        notes: pooling.notes,
-    })
+    Ok(Calibrated { calibration, notes })
 }
 
 /// What a reading holds of a calibration.
@@ -693,7 +735,7 @@ pub struct Read {
 /// * `sample`, `open` — The sample run and its open-beam run.
 /// * `region` — The pixels behind the foil alone; `None` finds them from the pair.
 /// * `beamline` — The name of the charge log.
-/// * `hooks` — Progress and cancel.
+/// * `hooks` — Progress, cancel and notes.
 ///
 /// # Errors
 /// As [`pool()`]; [`WorkflowError::Fetch`] if an evaluation the library names cannot be read;
@@ -877,9 +919,15 @@ mod tests {
         let mask = Array2::from_elem((3, 3), true);
         let steps = Mutex::new(Vec::new());
         let report = |step: Step| steps.lock().unwrap().push(step);
+        let told = Mutex::new(Vec::new());
+        let tell = |note: &Note| {
+            let reads = source.seen.lock().unwrap().len();
+            told.lock().unwrap().push((note.clone(), reads));
+        };
         let hooks = Hooks {
             progress: Some(&report),
             cancel: None,
+            note: Some(&tell),
         };
         let (sample, open) = (raw("sample"), raw("open"));
         let pooling = pool(&source, &sample, &open, Some(mask.view()), &venus, hooks).unwrap();
@@ -893,7 +941,9 @@ mod tests {
             chunk: "114".into(),
             duplicates: vec!["116".into()],
         };
-        assert_eq!(pooling.notes, [duplicate]);
+        assert_eq!(pooling.notes.as_slice(), std::slice::from_ref(&duplicate));
+        // The note is given when the run is loaded: after its three reads, before the open run's.
+        assert_eq!(*told.lock().unwrap(), [(duplicate.clone(), 3)]);
         assert_eq!(
             *steps.lock().unwrap(),
             [
@@ -992,6 +1042,7 @@ mod tests {
             let hooks = Hooks {
                 progress: Some(&stop),
                 cancel: Some(&cancel),
+                note: None,
             };
             let stopped = pool(
                 &source,
@@ -1063,8 +1114,89 @@ mod tests {
         let hooks = Hooks {
             progress: Some(&stop),
             cancel: Some(&cancel),
+            note: None,
         };
         assert!(matches!(read_with(hooks), Err(WorkflowError::Cancelled)));
+
+        // A note outlives a later refusal, and a cancel set in it stops the workflow there.
+        source.seen();
+        let noted_with = |open: &str, cancel_at_note: bool| {
+            let cancel = AtomicBool::new(false);
+            let told = Mutex::new(Vec::new());
+            let tell = |note: &Note| {
+                told.lock().unwrap().push(note.clone());
+                cancel.store(cancel_at_note, Ordering::Relaxed);
+            };
+            let hooks = Hooks {
+                progress: None,
+                cancel: Some(&cancel),
+                note: Some(&tell),
+            };
+            let result = pool(
+                &source,
+                &sample,
+                &raw(open),
+                Some(mask.view()),
+                &venus,
+                hooks,
+            );
+            (
+                said(result),
+                told.into_inner().unwrap(),
+                source.seen().len(),
+            )
+        };
+        assert_eq!(
+            noted_with("wide", false),
+            (
+                "the sample and open-beam runs do not share time bins and pixels".to_string(),
+                vec![duplicate.clone()],
+                6
+            )
+        );
+        assert_eq!(
+            noted_with("open", true),
+            ("the workflow was cancelled".to_string(), vec![duplicate], 3)
+        );
+
+        // An evaluation's ranges that are not evaluated are noted when it is fetched, before a fit.
+        source.evaluation =
+            Some(include_str!("../../../tests/data/sammy-ta181/Ta-181-mf2.endf").to_string());
+        let cancel = AtomicBool::new(false);
+        let told = Mutex::new(Vec::new());
+        let tell = |note: &Note| {
+            told.lock().unwrap().push(note.clone());
+            cancel.store(true, Ordering::Relaxed);
+        };
+        let hooks = Hooks {
+            progress: None,
+            cancel: Some(&cancel),
+            note: Some(&tell),
+        };
+        let options = CalibrateOptions {
+            region: Some(mask.clone()),
+            temperature_sd_k: Some(0.4),
+            ..CalibrateOptions::of(&venus)
+        };
+        let (long, long_open) = (raw("long"), raw("long_open"));
+        let stopped = calibrate(
+            &source, &long, &long_open, "Ta", 0.127, 300.0, &options, &venus, hooks,
+        );
+        assert!(matches!(stopped, Err(WorkflowError::Cancelled)));
+        let told = told.into_inner().unwrap();
+        let [
+            Note::UnevaluatedRanges {
+                z: 73,
+                a: 181,
+                ranges: 2,
+                left_out,
+            },
+        ] = &told[..]
+        else {
+            panic!("{told:?}")
+        };
+        assert_eq!(left_out.len(), 1, "{left_out:?}");
+        assert!(left_out[0].starts_with("LRU=2 (URR)"), "{left_out:?}");
     }
 
     #[test]

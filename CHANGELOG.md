@@ -68,12 +68,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   for every shell: `thermometry::pool`, `calibrate` and `read_temperature` read a run's logs
   and frames and an isotope's evaluation through a `Source` (`Files` for the disk and the ENDF
   cache), apply the core's rules and fits, and report each `Step`; once cancelled they stop
-  at a step after its report and before its work. `nereids.thermometry.pool`, `calibrate` and `read_temperature` are wrappers over
-  it, with their arguments, results, exception classes and texts as before, and
+  at a step after its report and before its work. A `Note` (a chunk held twice, an
+  evaluation's ranges that are not evaluated) is given to the caller when it is made, and
+  Python warns of it there, so the warning comes where it did and outlives a later refusal.
+  `nereids.thermometry.pool`, `calibrate` and `read_temperature` are wrappers over it, with
+  their arguments, results, warnings, exception classes and texts as before, and
   `FOIL_THERMOCOUPLES`, `FLIGHT_PATH_M` and `LIBRARY` take their values from it. The rules of
   a calibration and its foil are checked before a file is read, where they were checked after
   the runs were pooled; a region that is not a mask of (row, column) is refused before a file
-  is read; the warning of resonance ranges the data leave unevaluated follows the calibration.
+  is read.
   `nereids_pipeline::thermometry::reading::readable` holds the checks of a reading before its
   fit and `runs::region_shift` a found region's shift from the calibration's. CI fails when
   `nereids-pipeline` depends on a crate that reads files.
