@@ -1,6 +1,8 @@
 //! Steps of resonance thermometry on a foil; [`region`] finds the pixels behind the foil alone.
 
+pub mod foil;
 pub mod pool;
+pub mod reading;
 pub mod region;
 
 /// Sum of `values` by halving into runs of at most 128, eight partial sums a run.
