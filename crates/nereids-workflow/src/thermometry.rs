@@ -248,17 +248,19 @@ pub enum Step {
 pub struct Hooks<'a> {
     /// Called at each step; `None` for no report.
     pub progress: Option<&'a (dyn Fn(Step) + Sync)>,
-    /// Checked before each step; `None` for a workflow that runs to its end.
+    /// Checked at each step, after its report; `None` for a workflow that runs to its end.
     pub cancel: Option<&'a AtomicBool>,
 }
 
 impl Hooks<'_> {
+    /// Reports `step`, then refuses to do its work once the workflow is cancelled.
     fn step(&self, step: Step) -> Result<(), WorkflowError> {
-        if self.cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-            return Err(WorkflowError::Cancelled);
-        }
         if let Some(report) = self.progress {
             report(step);
+        }
+        // A report may set the flag, as a shell that looks for a signal in it does.
+        if self.cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(WorkflowError::Cancelled);
         }
         Ok(())
     }
@@ -978,11 +980,83 @@ mod tests {
         );
         assert!(matches!(unread, Err(WorkflowError::Frames { .. })));
 
-        // A cancel stops the workflow before its next step: here before the open-beam run is read.
+        // A cancel set in a step's report stops the workflow before that step's work.
         source.seen();
+        let stopped_at = |at: Step| {
+            let cancel = AtomicBool::new(false);
+            let stop = |step: Step| {
+                if step == at {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            };
+            let hooks = Hooks {
+                progress: Some(&stop),
+                cancel: Some(&cancel),
+            };
+            let stopped = pool(
+                &source,
+                &sample,
+                &raw("open"),
+                Some(mask.view()),
+                &venus,
+                hooks,
+            );
+            assert!(matches!(stopped, Err(WorkflowError::Cancelled)), "{at:?}");
+            source.seen().len()
+        };
+        assert_eq!(stopped_at(Step::Loading("sample".into())), 0);
+        assert_eq!(stopped_at(Step::Loading("open".into())), 3);
+        assert_eq!(stopped_at(Step::Pooling), 6);
+
+        // A reading cancelled at its last step makes no fit: with no isotope the fit is refused.
+        let held = Held {
+            instrument: HeldInstrument {
+                instrument: Instrument {
+                    t0_us: 1.0,
+                    flight_path_m: 25.0,
+                    alpha0: 0.7,
+                    beta0: 0.05,
+                    r: 0.5,
+                    fwhm_squared_us2: 0.3,
+                },
+                temperature_k: 300.0,
+                isotopes: Vec::new(),
+                lattice: None,
+                library: EndfLibrary::Jendl5,
+                library_name: "jendl5".into(),
+                density_sd: DENSITY_SD,
+                read_upper_energy_ev: 1000.0,
+                window_flight_path_m: 25.0,
+                unusable: None,
+            },
+            covariance: None,
+            nearby: None,
+            region: None,
+        };
+        // 120 bins of two counts a pixel, from 100 µs: every bin lies below the reading energy.
+        for name in ["long", "long_open"] {
+            source.charge(&format!("{name}.nxs.h5"), &vec![1.0; 1000]);
+            source.run(name, Array3::from_elem((120, 3, 3), 2.0), 1000.0, &["114"]);
+        }
+        let read_with = |hooks: Hooks<'_>| {
+            let (long, open) = (raw("long"), raw("long_open"));
+            read_temperature(
+                &source,
+                &held,
+                &long,
+                &open,
+                Some(mask.view()),
+                &venus,
+                hooks,
+            )
+        };
+        assert_eq!(
+            said(read_with(Hooks::default())),
+            "the material of region 0 has no isotopes"
+        );
         let cancel = AtomicBool::new(false);
         let stop = |step: Step| {
-            if step == Step::Loading("sample".into()) {
+            if step == Step::Reading {
                 cancel.store(true, Ordering::Relaxed);
             }
         };
@@ -990,26 +1064,7 @@ mod tests {
             progress: Some(&stop),
             cancel: Some(&cancel),
         };
-        let stopped = pool(
-            &source,
-            &sample,
-            &raw("open"),
-            Some(mask.view()),
-            &venus,
-            hooks,
-        );
-        assert!(matches!(stopped, Err(WorkflowError::Cancelled)));
-        assert_eq!(source.seen().len(), 3);
-        let stopped = pool(
-            &source,
-            &sample,
-            &raw("open"),
-            Some(mask.view()),
-            &venus,
-            hooks,
-        );
-        assert!(matches!(stopped, Err(WorkflowError::Cancelled)));
-        assert!(source.seen().is_empty());
+        assert!(matches!(read_with(hooks), Err(WorkflowError::Cancelled)));
     }
 
     #[test]
