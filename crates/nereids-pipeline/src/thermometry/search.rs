@@ -42,7 +42,7 @@ pub struct Trial {
 /// What reading the reference at one flight path gave.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Gap {
-    /// The reading less the reference temperature, and the reading's sd, in K.
+    /// The reading less the reference temperature and its sd, in K; unreadable unless both are finite and the sd is 0 or more.
     Read {
         /// The gap in K.
         gap_k: f64,
@@ -310,7 +310,20 @@ impl Search<'_> {
     /// Reads the reference at `length`; whether it could be read.
     fn run(&mut self, length: f64) -> Result<bool, PipelineError> {
         let (gap_k, sigma_k, read) = match (self.gap_of)(length)? {
-            Gap::Read { gap_k, sigma_k } => (gap_k, sigma_k, true),
+            Gap::Read { gap_k, sigma_k }
+                if gap_k.is_finite() && sigma_k.is_finite() && sigma_k >= 0.0 =>
+            {
+                (gap_k, sigma_k, true)
+            }
+            // An infinite sd would put any gap within tolerance.
+            Gap::Read { gap_k, sigma_k } => {
+                self.failures.push(format!(
+                    "at {length:.6} m the reference reading gave {} K, sd {} K",
+                    plain(gap_k),
+                    plain(sigma_k)
+                ));
+                (f64::NAN, f64::NAN, false)
+            }
             Gap::Unreadable(reason) => {
                 self.failures.push(format!("at {length:.6} m {reason}"));
                 (f64::NAN, f64::NAN, false)
@@ -882,6 +895,24 @@ mod tests {
             reason.contains(", both ends of the reach (gaps -") && found.chosen.is_none(),
             "{reason}"
         );
+
+        // A gap or an sd that is no number of kelvin is a trial that could not read.
+        for (gap_k, sigma_k) in [(10.0, f64::INFINITY), (10.0, -1.0), (f64::INFINITY, SD)] {
+            let mut gap_of = |_: f64| Ok(Gap::Read { gap_k, sigma_k });
+            let found = zero_gap(&mut gap_of, START).unwrap();
+            let reason = found.reason.unwrap();
+            assert!(found.chosen.is_none() && found.trials.iter().all(|t| t.gap_k.is_nan()));
+            assert!(
+                reason.starts_with("0 of 9 trials read the reference"),
+                "{reason}"
+            );
+            let named = format!(
+                "at 24.980000 m the reference reading gave {} K, sd {} K",
+                plain(gap_k),
+                plain(sigma_k)
+            );
+            assert!(reason.contains(&named), "{reason}");
+        }
 
         // A start that is not a flight path is refused before any read.
         for start in [f64::NAN, f64::INFINITY, 0.0, -25.0] {

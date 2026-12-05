@@ -34,7 +34,7 @@ pub struct FoilPlan {
     pub material: String,
     /// The element's atomic number.
     pub z: u32,
-    /// Each fitted isotope with its name and its stated areal density in atoms/barn.
+    /// Each fitted isotope with its name, such as `Ta-181`, and its stated areal density in atoms/barn.
     pub isotopes: Vec<(Isotope, String, f64)>,
     /// Names of the natural isotopes below [`MIN_ABUNDANCE`].
     pub left_out: Vec<String>,
@@ -87,7 +87,9 @@ pub fn plan(material: &str, thickness_mm: f64) -> Result<FoilPlan, PipelineError
     let debye_temperature_k = debye_temperature(z)
         .ok_or_else(|| invalid(format!("no phonon spectrum is tabulated for {material}")))?;
     let natural = natural_isotopes(z);
-    let name = |isotope: &Isotope| format!("{material}-{}", isotope.a());
+    // The expansion law is found by the name's symbol, so "ta" is named as "Ta" is.
+    let symbol = element_symbol(z).unwrap_or(material);
+    let name = |isotope: &Isotope| format!("{symbol}-{}", isotope.a());
     let isotopes: Vec<(Isotope, String, f64)> = natural
         .iter()
         .filter(|(_, share)| *share >= MIN_ABUNDANCE)
@@ -127,24 +129,16 @@ impl FoilPlan {
                 self.isotopes.len()
             )));
         }
-        for ((isotope, name, _), data) in self.isotopes.iter().zip(&data) {
-            if data.isotope != *isotope {
-                return Err(invalid(format!(
-                    "the resonance data given for {name} are of Z={} A={}",
-                    data.isotope.z(),
-                    data.isotope.a()
-                )));
-            }
-        }
         let lattice = PhononSpectrum::debye(self.debye_temperature_k, DEBYE_POINTS)
             .map_err(|error| invalid(error.to_string()))?;
-        let isotopes = (self.isotopes.into_iter().zip(data))
+        let isotopes: Vec<FoilIsotope> = (self.isotopes.into_iter().zip(data))
             .map(|((_, name, stated_density), data)| FoilIsotope {
                 name,
                 data,
                 stated_density,
             })
             .collect();
+        named_by_their_data(&isotopes)?;
         Ok(Foil {
             material: self.material,
             isotopes,
@@ -153,6 +147,33 @@ impl FoilPlan {
             lattice: Some(lattice),
         })
     }
+}
+
+/// Refuses an isotope whose name is not its resonance data's element symbol and mass number.
+pub(super) fn named_by_their_data(isotopes: &[FoilIsotope]) -> Result<(), PipelineError> {
+    for isotope in isotopes {
+        let (z, a) = (isotope.data.isotope.z(), isotope.data.isotope.a());
+        let named = element_symbol(z).map(|symbol| format!("{symbol}-{a}"));
+        if named.as_deref() != Some(isotope.name.as_str()) {
+            return Err(invalid(format!(
+                "the resonance data given for {} are of Z={z} A={a}",
+                isotope.name
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The atomic number of the one element that `isotopes`, names such as `Ta-181`, are of.
+pub(super) fn element_of<S: AsRef<str>>(isotopes: &[S]) -> Option<u32> {
+    let mut elements = isotopes
+        .iter()
+        .map(|name| name.as_ref().split('-').next().unwrap_or_default());
+    let element = elements.next()?;
+    if elements.any(|other| other != element) {
+        return None;
+    }
+    symbol_to_z(element).filter(|&z| element_symbol(z) == Some(element))
 }
 
 /// Areal density at `temperature_k` over that at [`ROOM_TEMPERATURE_K`].
@@ -166,15 +187,7 @@ impl FoilPlan {
 /// # Returns
 /// `None` when the names are not of one element, or it has no expansion law.
 pub fn density_scale<S: AsRef<str>>(isotopes: &[S], temperature_k: f64) -> Option<f64> {
-    let mut elements = isotopes
-        .iter()
-        .map(|name| name.as_ref().split('-').next().unwrap_or_default());
-    let element = elements.next()?;
-    if elements.any(|other| other != element) {
-        return None;
-    }
-    let z = symbol_to_z(element).filter(|&z| element_symbol(z) == Some(element))?;
-    let law = linear_expansion(z)?;
+    let law = linear_expansion(element_of(isotopes)?)?;
     let ratio = (1.0 + law.strain(ROOM_TEMPERATURE_K)) / (1.0 + law.strain(temperature_k));
     Some(ratio * ratio)
 }
@@ -222,8 +235,12 @@ mod tests {
         );
         assert_eq!(plan.left_out, ["Ta-180"]);
         assert_eq!(Some(plan.debye_temperature_k), debye_temperature(73));
-        // The names carry the symbol as it was given.
-        assert_eq!(super::plan("ta", 0.127).unwrap().isotopes[0].1, "ta-181");
+        // A symbol in another case names its isotopes as the element's own symbol does.
+        let lower = super::plan("ta", 0.127).unwrap();
+        assert_eq!(
+            (lower.material.as_str(), &lower.isotopes, &lower.left_out),
+            ("ta", &plan.isotopes, &plan.left_out)
+        );
         let refused = |material: &str, thickness_mm: f64| match super::plan(material, thickness_mm)
             .unwrap_err()
         {

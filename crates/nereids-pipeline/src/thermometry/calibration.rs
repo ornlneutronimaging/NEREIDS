@@ -3,14 +3,16 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use nereids_core::elements::{element_symbol, symbol_to_z};
 use nereids_core::materials::{LinearExpansion, linear_expansion};
 use nereids_endf::resonance::ResonanceData;
 use nereids_endf::retrieval::EndfLibrary;
 use nereids_fitting::lm::FlatMatrix;
 use nereids_physics::lattice_doppler::PhononSpectrum;
 
-use super::foil::{DEBYE_POINTS, Foil, FoilIsotope, ROOM_TEMPERATURE_K, density_scale};
+use super::foil::{
+    DEBYE_POINTS, Foil, FoilIsotope, ROOM_TEMPERATURE_K, density_scale, element_of,
+    named_by_their_data,
+};
 use super::pool::Pooled;
 use super::reading::{
     self, HeldInstrument, Instrument, PULL_WARNING, PULSE_SPAN_EV, Reading, bare, invalid,
@@ -766,6 +768,7 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
     if zero_gap {
         window(pair, rules.read_upper_energy_ev, rules.flight_path_m)?;
     }
+    named_by_their_data(&foil.isotopes)?;
     let names: Vec<&str> = foil.isotopes.iter().map(|i| i.name.as_str()).collect();
     let scale = density_scale(&names, temperature_k).unwrap_or(1.0);
     let solid = Material {
@@ -816,8 +819,6 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
     run.step(Progress::FreeFit)?;
     let (free_fit, storage) =
         run.instrument_fit(placed.t0_us, placed.flight_path_m, true, PULSE_START, true)?;
-    let element =
-        symbol_to_z(&foil.material).filter(|&z| element_symbol(z) == Some(foil.material.as_str()));
     let defaults = Settings {
         library: library.0,
         library_name: library.1.to_string(),
@@ -827,7 +828,7 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
         debye_points: DEBYE_POINTS,
         density_sd: rules.density_sd,
         room_temperature_k: ROOM_TEMPERATURE_K,
-        thermal_expansion: element.and_then(linear_expansion),
+        thermal_expansion: element_of(&names).and_then(linear_expansion),
         upper_energy_ev: rules.upper_energy_ev,
         read_upper_energy_ev: rules.read_upper_energy_ev,
         flight_path_start_m: rules.flight_path_m,
@@ -1010,9 +1011,9 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
 /// flight path within reach reads the reference at its temperature.
 ///
 /// # Errors
-/// [`PipelineError::InvalidParameter`] if the rules cannot be followed or a window holds too
-/// few bins; [`PipelineError::Cancelled`] once `cancel` is set. A refusal of the free fit
-/// passes through.
+/// [`PipelineError::InvalidParameter`] if the rules cannot be followed, a window holds too
+/// few bins or a foil isotope is not named for its data; [`PipelineError::Cancelled`] once
+/// `cancel` is set. A refusal of the free fit passes through.
 #[allow(clippy::too_many_arguments)]
 pub fn calibrate_pooled(
     pair: &Pooled,
@@ -1898,6 +1899,21 @@ mod tests {
             assert!(
                 text.starts_with("the search's start must be finite and above 0 m, got"),
                 "{text}"
+            );
+        }
+        // A foil whose isotope is named for other data than it holds is refused before any fit.
+        let library = (EndfLibrary::Jendl5, "jendl5");
+        for (name, z, a) in [("Ta-181", 74, 184), ("ta-181", 73, 181)] {
+            let mut foil = foil();
+            foil.isotopes[0].name = name.into();
+            foil.isotopes[0].data = synthetic_isotope(z, a, 10.0, 0.01, 0.05);
+            let rules = rules(ZERO_GAP, 0.0);
+            let refused = calibrate_pooled_with(
+                &engine, &pair, &foil, library, 301.79, &rules, None, None, None,
+            );
+            assert_eq!(
+                bare(refused.unwrap_err()),
+                format!("the resonance data given for {name} are of Z={z} A={a}")
             );
         }
         assert_eq!(FlightPathRule::named("zero_gap"), Some(ZERO_GAP));

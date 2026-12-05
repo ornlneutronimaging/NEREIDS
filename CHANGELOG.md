@@ -12,9 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `nereids_pipeline::thermometry::region` finds the pixels behind a foil alone from a
   sample and open-beam pair (`foil_region`, `foil_region_from_images`). `nereids.thermometry`
   finds its regions with it. For whole counts in float64, which every raw run holds, the regions
-  are the same, bit for bit. Sums of counts that are not whole can differ in their last digit by
-  the order of addition, and a region with them where a pixel lies that close to a cut. Counts of
-  another type are converted to float64 before they are summed.
+  are the same, bit for bit, while each time bin's sum over its pixels stays at or below 2^53.
+  A sum above 2^53, or of counts that are not whole, can differ in its last digit by the order
+  of addition, and a region with it where a time bin or a pixel lies that close to a cut. Counts
+  of another type are converted to float64 before they are summed.
 - `nereids_pipeline::thermometry::pool` pools the counts of a region's pixels in a sample and
   open-beam pair, with the region's live fraction per bin (`pool`, `Pooled`, `Run`).
   `nereids.thermometry` pools with it; a refusal of the live fractions carries its text without
@@ -44,7 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   is refused with ValueError, not RuntimeError, and a refusal of the free fit carries its text
   without the leading `Invalid parameter: `. The settings a calibration records are floats
   where a caller gave whole numbers, and a search start that is not finite and above 0 is
-  refused.
+  refused. A foil's isotopes are named with the element's own symbol, so a foil given as `ta`
+  holds `Ta-181` and its density follows the element's thermal expansion; it held `ta-181` and
+  followed none. A calibration refuses a foil whose isotope is not named for its resonance
+  data, and the search takes a reading whose gap or sd is not finite, or whose sd is below 0,
+  as a trial that could not read.
 - `CountsMap.grid_spread` and `grid_bound` report the fitted patches' summed
   grid-change spread at their last fits and the bound a converged map holds it within.
 - `nereids.thermometry.calibrate` holds the flight path by default where the
@@ -167,7 +172,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   it holds about 6× its neighbours' counts. Runs of several shutters are
   refused, since the fit's contiguous bins cannot yet skip the closed time. `nereids_pipeline::live` gives each
   pixel's live fraction in each bin, `1 − Σ_{j<k} C_j / S` in its shutter
-  (Watanabe et al. 2017), and `counts_map::region_live` a region's. On run
+  (Watanabe et al. 2017), and `counts_map::region_live` a region's. It takes its own
+  `live::Shutter`, which holds the three fields of the loader's `fits_stack::Shutter`
+  (`start_us`, `end_us`, `triggers`), and refuses with `PipelineError`. On run
   19383, each pixel's occupancy `1 − C/T` in the facility's corrected TIFFs,
   which also counts the bin's own `C`, equals `1 − L + C/S` within 9e-8.
   Python has `load_fits_run`, `live_fractions` and `region_live`, and MCP a

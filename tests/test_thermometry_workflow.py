@@ -371,6 +371,7 @@ class TestPooling:
             ours, theirs = outcome(thermometry._pooled, pair, mask), outcome(oracle._pooled, pair, mask)
             assert not isinstance(ours, tuple) and not isinstance(theirs, tuple), f"{label}: refused, {ours}, {theirs}"
             for name in ("time_edges_us", "open_counts", "sample_counts", "charge_ratio", "pixels"):
+                assert np.shape(getattr(ours, name)) == np.shape(getattr(theirs, name)), f"{label}: {name}"
                 assert bits(getattr(ours, name)) == bits(getattr(theirs, name)), f"{label}: {name}"
             assert ours.chunks == theirs.chunks, label
             steps = 0
@@ -768,6 +769,12 @@ class TestZeroGap:
             self._the_line_gives_the_slope_root_and_scatter_of_the_trials_near_its_center,
         ])
 
+    # Each table of curvature quantiles with the reference's own.
+    QUANTILES = (
+        (thermometry.GAP_CURVATURE_F, calibration_oracle.GAP_CURVATURE_F),
+        (thermometry.GAP_SLOPE_CURVATURE_F, calibration_oracle.GAP_SLOPE_CURVATURE_F),
+    )
+
     def test_the_core_searches_as_the_reference_does(self):
         def same(ours, theirs, label):
             if ours is None or theirs is None:
@@ -779,9 +786,9 @@ class TestZeroGap:
             # A curvature near its quantile, or one of a scatter at rounding level, is not compared.
             f = theirs["curvature_f"]
             n = int(theirs["trials"])
-            for quantiles in (thermometry.GAP_CURVATURE_F, thermometry.GAP_SLOPE_CURVATURE_F):
+            for quantiles, reference in self.QUANTILES:
                 if n > 3 and abs(f / quantiles[min(n, 10) - 4] - 1) > 1e-3 and f < 1e9:
-                    assert thermometry._curved(ours, quantiles) == thermometry._curved(theirs, quantiles), label
+                    assert thermometry._curved(ours, quantiles) == calibration_oracle._curved(theirs, reference), label
 
         kept = 0
         for seed in range(400):
@@ -1675,7 +1682,7 @@ class TestCalibrationParity:
         assert {name for name, value in ours.sd.items() if value is None} == set(theirs.sd) - set(sd)
         for name, value in theirs.values.items():
             assert abs(ours.values[name] - value) <= self.FIT * sd.get(name, 0.0) + 1e-12 * abs(value), name
-        for mine, value in zip(ours.densities, theirs.densities):
+        for mine, value in zip(ours.densities, theirs.densities, strict=True):
             assert abs(mine - value) <= self.FIT * sd["density[Ta-181]"]
         for name, value in sd.items():
             assert ours.sd[name] == pytest.approx(value, rel=1e-3), name
@@ -1721,8 +1728,8 @@ class TestCalibrationParity:
             assert ours.gap_line["trials"] == theirs.gap_line["trials"]
             for name in ("slope_k_per_m", "root_m"):
                 assert ours.gap_line[name] == pytest.approx(theirs.gap_line[name], rel=1e-3), name
-            for quantiles in (thermometry.GAP_CURVATURE_F, thermometry.GAP_SLOPE_CURVATURE_F):
-                assert thermometry._curved(ours.gap_line, quantiles) == thermometry._curved(theirs.gap_line, quantiles)
+            for quantiles, reference in TestZeroGap.QUANTILES:
+                assert thermometry._curved(ours.gap_line, quantiles) == calibration_oracle._curved(theirs.gap_line, reference)
         mine, reference = ours.reference, theirs.reference
         assert ours.bins == 174 and mine.converged and mine.bins == reference.bins == 103 and mine.region is None
         within_fit = ("temperature_k", "density_prior_temperature_k")
