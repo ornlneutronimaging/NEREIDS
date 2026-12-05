@@ -20,6 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `nereids.thermometry` pools with it; a refusal of the live fractions carries its text without
   the leading `Invalid parameter: ` or `Shape mismatch: `, and a charge ratio that is not finite
   and positive is refused when the counts are pooled.
+- `nereids_pipeline::thermometry::reading` reads a foil's temperature from pooled counts with a
+  calibrated instrument held (`read_pooled`, `settled_read`, `window`, `HeldInstrument`,
+  `Reading`); `thermometry::foil::density_scale` scales a density by the element's linear
+  expansion, tabulated in `nereids_core::materials::linear_expansion`.
+  `nereids.thermometry.read_pooled` reads with them. Each principal axis of the calibration's
+  instrument covariance is signed so that its largest component, the first of equal ones, is
+  positive, so `sigma_instrument_k` does not depend on the sign a solver gives an axis; axes of
+  equal variance remain the solver's choice. A fit whose quantities are not the reading's is
+  refused with ValueError, not RuntimeError, and so is a nearby flight path equal to the
+  calibrated one, which raised ZeroDivisionError.
 - `CountsMap.grid_spread` and `grid_bound` report the fitted patches' summed
   grid-change spread at their last fits and the bound a converged map holds it within.
 - `nereids.thermometry.calibrate` holds the flight path by default where the

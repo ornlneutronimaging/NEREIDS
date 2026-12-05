@@ -1,4 +1,4 @@
-//! Steps of resonance thermometry on a foil; [`region`] finds the pixels behind the foil alone.
+//! Steps of resonance thermometry on a foil: its region, its pooled counts and its temperature.
 
 pub mod foil;
 pub mod pool;
