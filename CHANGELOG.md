@@ -9,6 +9,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `nereids_pipeline::thermometry::region` finds the pixels behind a foil alone from a
+  sample and open-beam pair (`foil_region`, `foil_region_from_images`). `nereids.thermometry`
+  finds its regions with it. For whole counts in float64, which every raw run holds, the regions
+  are the same, bit for bit, while each time bin's sum over its pixels stays at or below 2^53.
+  A sum above 2^53, or of counts that are not whole, can differ in its last digit by the order
+  of addition, and a region with it where a time bin or a pixel lies that close to a cut. Counts
+  of another type are converted to float64 before they are summed.
+- `nereids_pipeline::thermometry::pool` pools the counts of a region's pixels in a sample and
+  open-beam pair, with the region's live fraction per bin (`pool`, `Pooled`, `Run`).
+  `nereids.thermometry` pools with it; a refusal of the live fractions carries its text without
+  the leading `Invalid parameter: ` or `Shape mismatch: `, and a charge ratio that is not finite
+  and positive is refused when the counts are pooled.
+- `nereids_pipeline::thermometry::reading` reads a foil's temperature from pooled counts with a
+  calibrated instrument held (`read_pooled`, `settled_read`, `window`, `HeldInstrument`,
+  `Reading`); `thermometry::foil::density_scale` scales a density by the element's linear
+  expansion, tabulated in `nereids_core::materials::linear_expansion`.
+  `nereids.thermometry.read_pooled` reads with them. The principal axes are those of the
+  calibration's instrument covariance in sd units, its correlation matrix. Each is signed
+  there, before its components are scaled by the sds, so that the first of its components
+  within 1e-8, relative, of its largest in size is positive; `sigma_instrument_k` then does
+  not depend on the sign a solver gives an axis. Axes of equal variance remain the solver's
+  choice. A fit whose quantities are not the reading's is
+  refused with ValueError, not RuntimeError, and so are a nearby flight path equal to the
+  calibrated one, which raised ZeroDivisionError, and a flight path's sd that is negative or
+  not finite.
+- `nereids_pipeline::thermometry::calibration` calibrates the instrument on the pooled counts
+  of a reference foil (`calibrate_pooled`, `FoilCalibration`, `Rules`, `Settings`, `Progress`),
+  with the zero-gap search in `thermometry::search` (`zero_gap`, `gap_line`, `flight_path_sd`)
+  and the foil's isotopes, stated densities and lattice in `thermometry::foil` (`plan`, `Foil`).
+  A calibration reports each step to a function given and, once a flag is set, stops at its
+  next step, before another fit of the instrument. `nereids.thermometry.calibrate_pooled`
+  calibrates with them, and an interrupt ends it at its next step. The search sums with the rounding of each addition carried and takes a
+  corrected root of a sum of squares, as Python's `sum` and `math.hypot` do; a square is a
+  product, where Python's `**` calls `pow`. A gap line's statistics can differ from the Python
+  search's, by sizes whose cause was not traced: on 20,000 prepared searches its slope differed
+  by 2 doubles at most, its scatter, slope sd and root sd
+  by 3 parts in 10^13, and its curvature F by 1 part in 10^12 or, where the trials lie on a
+  parabola and F is above 10^12, by up to 80 %; no line was called curved by one and not by
+  the other. A fit whose quantities are not the calibration's
+  is refused with ValueError, not RuntimeError, and a refusal of the free fit carries its text
+  without the leading `Invalid parameter: `. The settings a calibration records are floats
+  where a caller gave whole numbers, and a search start that is not finite and above 0 is
+  refused. A foil's isotopes are named with the element's own symbol, so a foil given as `ta`
+  holds `Ta-181` and its density follows the element's thermal expansion; it held `ta-181` and
+  followed none. A calibration refuses a foil whose isotope is not named for its resonance
+  data, and the search takes a reading whose gap or sd is not finite, or whose sd is below 0,
+  as a trial that could not read.
+- `nereids_pipeline::thermometry::runs` holds the rules on what a shell read of a raw run: the
+  pulses with beam and the charge of a proton-charge log (`beam_charge`), the camera's shutters
+  with those pulses as triggers (`exposed_shutters`), the charge ratio of a sample and
+  open-beam run of the same bins and pixels (`charge_ratio`), a logged value's time-weighted
+  mean over its run (`run_mean`, `NoMean`) and the spread of several means (`spread`).
+  `nereids.thermometry` applies them in `pool`, `calibrate` and `read_temperature`; reading the
+  files stays in Python. Each sum is pairwise, in runs of at most 128 values with eight
+  partial sums, which keeps the digits the Python rules gave, and each refusal keeps its text.
 - `CountsMap.grid_spread` and `grid_bound` report the fitted patches' summed
   grid-change spread at their last fits and the bound a converged map holds it within.
 - `nereids.thermometry.calibrate` holds the flight path by default where the
@@ -129,9 +184,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   pulses that carried beam, it limits the triggers to them. A last frame whose
   bin ends at the shutter's close is left out: in the VENUS runs of this kind
   it holds about 6× its neighbours' counts. Runs of several shutters are
-  refused, since the fit's contiguous bins cannot yet skip the closed time. `nereids_io::live` gives each
+  refused, since the fit's contiguous bins cannot yet skip the closed time. `nereids_pipeline::live` gives each
   pixel's live fraction in each bin, `1 − Σ_{j<k} C_j / S` in its shutter
-  (Watanabe et al. 2017), and `counts_map::region_live` a region's. On run
+  (Watanabe et al. 2017), and `counts_map::region_live` a region's. It takes its own
+  `live::Shutter`, which holds the three fields of the loader's `fits_stack::Shutter`
+  (`start_us`, `end_us`, `triggers`), and refuses with `PipelineError`. On run
   19383, each pixel's occupancy `1 − C/T` in the facility's corrected TIFFs,
   which also counts the bin's own `C`, equals `1 − L + C/S` within 9e-8.
   Python has `load_fits_run`, `live_fractions` and `region_live`, and MCP a
