@@ -25,10 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   calibrated instrument held (`read_pooled`, `settled_read`, `window`, `HeldInstrument`,
   `Reading`); `thermometry::foil::density_scale` scales a density by the element's linear
   expansion, tabulated in `nereids_core::materials::linear_expansion`.
-  `nereids.thermometry.read_pooled` reads with them. Each principal axis of the calibration's
-  instrument covariance is signed so that the first of its components within 1e-8, relative,
-  of its largest in size is positive, so `sigma_instrument_k` does not depend on the sign a
-  solver gives an axis; axes of equal variance remain the solver's choice. A fit whose quantities are not the reading's is
+  `nereids.thermometry.read_pooled` reads with them. The principal axes are those of the
+  calibration's instrument covariance in sd units, its correlation matrix. Each is signed
+  there, before its components are scaled by the sds, so that the first of its components
+  within 1e-8, relative, of its largest in size is positive; `sigma_instrument_k` then does
+  not depend on the sign a solver gives an axis. Axes of equal variance remain the solver's
+  choice. A fit whose quantities are not the reading's is
   refused with ValueError, not RuntimeError, and so are a nearby flight path equal to the
   calibrated one, which raised ZeroDivisionError, and a flight path's sd that is negative or
   not finite.
