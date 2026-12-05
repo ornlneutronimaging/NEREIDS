@@ -1,0 +1,17 @@
+[package]
+name = "nereids-workflow"
+description = "Raw-run workflows: file reading, evaluation fetching and the pipeline's steps in order"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["workflow", "thermometry", "neutron", "imaging", "resonance"]
+categories = ["science"]
+
+[dependencies]
+nereids-core = { workspace = true }
+nereids-endf = { workspace = true }
+nereids-io = { workspace = true, features = ["hdf5"] }
+nereids-pipeline = { workspace = true }
+ndarray = { workspace = true }
+thiserror = { workspace = true }
