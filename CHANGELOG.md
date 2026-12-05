@@ -28,8 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   instrument covariance is signed so that its largest component, the first of equal ones, is
   positive, so `sigma_instrument_k` does not depend on the sign a solver gives an axis; axes of
   equal variance remain the solver's choice. A fit whose quantities are not the reading's is
-  refused with ValueError, not RuntimeError, and so is a nearby flight path equal to the
-  calibrated one, which raised ZeroDivisionError.
+  refused with ValueError, not RuntimeError, and so are a nearby flight path equal to the
+  calibrated one, which raised ZeroDivisionError, and a flight path's sd that is negative or
+  not finite.
 - `CountsMap.grid_spread` and `grid_bound` report the fitted patches' summed
   grid-change spread at their last fits and the bound a converged map holds it within.
 - `nereids.thermometry.calibrate` holds the flight path by default where the

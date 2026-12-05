@@ -358,14 +358,17 @@ class TestPooling:
         def bits(values):
             return np.asarray(values, dtype=np.float64).tobytes()
 
-        def same(label, pair, mask, tied=False):
+        def refused(label, pair, mask, tied=False):
             ours, theirs = outcome(thermometry._pooled, pair, mask), outcome(oracle._pooled, pair, mask)
-            if isinstance(ours, tuple) or isinstance(theirs, tuple):
-                if tied:
-                    # Equal arrivals in every bin: the last digit of each decides the bin named.
-                    ours, theirs = (tuple(re.sub(r"in bin \d+", "in bin", part) for part in each) for each in (ours, theirs))
-                assert ours == theirs, label
-                return 0
+            assert isinstance(ours, tuple) and isinstance(theirs, tuple), f"{label}: not refused by both"
+            if tied:
+                # Equal arrivals in every bin: the last digit of each decides the bin named.
+                ours, theirs = (tuple(re.sub(r"in bin \d+", "in bin", part) for part in each) for each in (ours, theirs))
+            assert ours == theirs, label
+
+        def same(label, pair, mask):
+            ours, theirs = outcome(thermometry._pooled, pair, mask), outcome(oracle._pooled, pair, mask)
+            assert not isinstance(ours, tuple) and not isinstance(theirs, tuple), f"{label}: refused, {ours}, {theirs}"
             for name in ("time_edges_us", "open_counts", "sample_counts", "charge_ratio", "pixels"):
                 assert bits(getattr(ours, name)) == bits(getattr(theirs, name)), f"{label}: {name}"
             assert ours.chunks == theirs.chunks, label
@@ -373,6 +376,8 @@ class TestPooling:
             for name in ("open_live", "sample_live"):
                 mine, reference = (np.asarray(getattr(each, name), dtype=np.float64) for each in (ours, theirs))
                 assert mine.shape == reference.shape, f"{label}: {name}"
+                for values in (mine, reference):
+                    assert np.all(np.isfinite(values) & (values > 0) & (values <= 1)), f"{label}: {name} outside (0, 1]"
                 # Positive doubles in order are their bit patterns in order, so this counts doubles between the two.
                 steps = max(steps, int(np.abs(mine.view(np.int64) - reference.view(np.int64)).max()))
             # numpy and the core may take log1p from different libraries.
@@ -414,8 +419,8 @@ class TestPooling:
 
         busy = self._first_hit_pair(0.02)
         busy.sample_counts[3, 1, 2] *= 4.0
-        same("one pixel busy in one bin", busy, np.ones((3, 4), dtype=bool))
-        same("a busy region", self._first_hit_pair(0.1), np.ones((3, 4), dtype=bool), tied=True)
+        refused("one pixel busy in one bin", busy, np.ones((3, 4), dtype=bool))
+        refused("a busy region", self._first_hit_pair(0.1), np.ones((3, 4), dtype=bool), tied=True)
         # Two shutters of one bin each give one pixel the same arrivals twice: the first bin is named.
         twice = thermometry._Pair(
             sample_counts=np.full((2, 1, 1), 10.0),
@@ -427,26 +432,26 @@ class TestPooling:
             bad=np.zeros((1, 1), dtype=bool),
             chunks=("1", "2"),
         )
-        same("equal arrivals in two bins", twice, np.ones((1, 1), dtype=bool))
+        refused("equal arrivals in two bins", twice, np.ones((1, 1), dtype=bool))
         with pytest.raises(ValueError, match="pixel 0 of the region holds 0.105 mean arrivals per trigger in bin 0, "):
             thermometry._pooled(twice, np.ones((1, 1), dtype=bool))
-        same("another shape", pair, np.ones((5, 6), dtype=bool))
-        same("no mask", pair, None)
-        same("counts that are not float64", dataclasses.replace(pair, sample_counts=pair.sample_counts.astype(np.float32)), mask)
-        same("a mask of one dimension", pair, np.ones(5, dtype=bool))
-        same("no pixel", pair, pair.bad)
+        refused("another shape", pair, np.ones((5, 6), dtype=bool))
+        refused("no mask", pair, None)
+        refused("counts that are not float64", dataclasses.replace(pair, sample_counts=pair.sample_counts.astype(np.float32)), mask)
+        refused("a mask of one dimension", pair, np.ones(5, dtype=bool))
+        refused("no pixel", pair, pair.bad)
         full = self._pair()
         full.open_counts[:, 1, 3] = 2000.0
-        same("counts that reach the triggers", full, mask)
+        refused("counts that reach the triggers", full, mask)
         full.open_counts[2, 1, 3] = -1.0
-        same("a negative count", full, mask)
+        refused("a negative count", full, mask)
         for label, shutter in (
             ("a bin outside the shutter", [(100.0, 140.0, 5000.0)]),
             ("shutters that overlap", [(100.0, 140.0, 5000.0), (130.0, 160.0, 5000.0)]),
             ("a shutter without triggers", [(100.0, 160.0, 0.0)]),
         ):
-            same(label, dataclasses.replace(pair, sample_shutters=shutter), mask)
-        same("too few edges", dataclasses.replace(pair, time_edges_us=pair.time_edges_us[:-1]), mask)
+            refused(label, dataclasses.replace(pair, sample_shutters=shutter), mask)
+        refused("too few edges", dataclasses.replace(pair, time_edges_us=pair.time_edges_us[:-1]), mask)
 
     def test_runs_that_do_not_share_bins_and_pixels_are_refused(self, monkeypatch):
         edges = np.array([0.0, 1.0, 2.0])
@@ -1576,7 +1581,7 @@ class TestReading:
         fields.update(changes)
         return fields
 
-    def test_a_reading_gives_the_core_what_the_calibration_holds_and_warns_of_a_pulled_density(self, monkeypatch):
+    def test_a_reading_gives_the_core_what_the_calibration_holds_and_warns_of_a_pulled_density(self, fitted, monkeypatch):
         calls = []
 
         def read_pooled(held, pair, evaluations, covariance, nearby):
@@ -1584,6 +1589,7 @@ class TestReading:
             return self._fields()
 
         def endf_text(data, library):
+            fitted["calls"].append(("endf_text", (data, library), {}))
             if data == "no evaluation":
                 raise ValueError("MAT number not found for Z=73 A=180; provide mat= explicitly")
             return f"{library} text of {data}"
@@ -1592,7 +1598,13 @@ class TestReading:
         monkeypatch.setattr(thermometry._native, "_endf_text", endf_text)
         calibration = _calibration(isotopes=("resonances", "no evaluation"))
         region = SimpleNamespace(pixels=np.ones((2, 2), dtype=bool))
-        reading = thermometry.read_pooled(calibration, _pair(), region=region)
+        pair = _pair()
+        reading = thermometry.read_pooled(calibration, pair, region=region)
+        # The window's energy grid is checked before an evaluation is fetched.
+        order = [call[0] for call in fitted["calls"] if call[0] in ("grid_energy_span", "endf_text")]
+        assert order == ["grid_energy_span", "endf_text", "endf_text"]
+        checked = next(call for call in fitted["calls"] if call[0] == "grid_energy_span")[1][0]
+        assert checked == [float(t) for t in pair.time_edges_us[thermometry._window(pair, 200.0, 25.0).start :]]
         # An array has no single truth value, so the fields are compared one by one.
         expected = {**self._fields(), "region": region}
         assert {field.name for field in dataclasses.fields(reading)} == set(expected)
@@ -1644,6 +1656,18 @@ class TestReading:
         with pytest.warns(UserWarning, match=r"Ta-181 is \+4.00 prior sd"):
             reading = thermometry.read_pooled(_calibration(), _pair())
         assert reading.pulled == ("Ta-181",)
+
+        # A grid the calibration cannot read is refused before a fetch that fails can hide it.
+        def no_grid(time_edges_us, calibration):
+            raise ValueError("the grid lies outside the pulse's energy span")
+
+        def no_fetch(data, library):
+            raise RuntimeError("the evaluation could not be fetched")
+
+        monkeypatch.setattr(thermometry.nereids, "grid_energy_span", no_grid)
+        monkeypatch.setattr(thermometry._native, "_endf_text", no_fetch)
+        with pytest.raises(ValueError, match="outside the pulse's energy span"):
+            thermometry.read_pooled(_calibration(), _pair())
 
     def test_a_reading_from_runs_names_its_region_s_shift_from_the_calibration_s(self, monkeypatch):
         there = np.zeros((9, 9), dtype=bool)

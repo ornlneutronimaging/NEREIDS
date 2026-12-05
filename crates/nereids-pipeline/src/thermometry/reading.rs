@@ -719,6 +719,13 @@ fn read_pooled_with(
                 "the nearby flight path is the calibrated one, so it gives no slope",
             ));
         }
+        let sd_m = nearby.flight_path_sd_m;
+        if !(sd_m.is_finite() && sd_m >= 0.0) {
+            return Err(invalid(format!(
+                "the flight path's sd must be finite and not negative, got {}",
+                plain(sd_m)
+            )));
+        }
         let other = read(there, &there.instrument, pair, None, prior_k, fit).map_err(|error| {
             invalid(format!(
                 "the reading at the nearby flight path failed: {}",
@@ -768,9 +775,9 @@ fn read_pooled_with(
 /// * `nearby` — The calibration at a nearby flight path; `None` for none.
 ///
 /// # Errors
-/// [`PipelineError::InvalidParameter`] if the calibration does not fix the instrument, the
-/// window holds too few bins, a fit refuses its input, one converges without an sd for the
-/// temperature, or a reading at a shifted or nearby instrument fails or does not converge.
+/// [`PipelineError::InvalidParameter`] if the instrument is not fixed, the window holds too
+/// few bins, a fit gives the temperature no sd, or a read at a shifted or nearby instrument
+/// fails. The central read's grid and fit errors pass through.
 pub fn read_pooled(
     held: &HeldInstrument,
     pair: &Pooled,
@@ -1313,6 +1320,34 @@ mod tests {
             names: vec!["r".into()],
             covariance: vec![0.01],
         };
+        // A flight path's sd below zero or not finite is refused; zero adds nothing.
+        let steady = |measurement: &Measurement, _: &Calibration| Ok(fit_at(measurement, 640.0));
+        for sd_m in [-3e-4, f64::NAN, f64::INFINITY] {
+            let odd = Nearby {
+                held: nearby.held.clone(),
+                flight_path_sd_m: sd_m,
+            };
+            let refused = text(read_pooled_with(
+                &held,
+                &pair,
+                &NO_FILE,
+                None,
+                Some(&odd),
+                &steady,
+            ));
+            assert!(
+                refused.starts_with("the flight path's sd must be finite and not negative, got "),
+                "{refused}"
+            );
+        }
+        let still = Nearby {
+            held: nearby.held.clone(),
+            flight_path_sd_m: 0.0,
+        };
+        let reading =
+            read_pooled_with(&held, &pair, &NO_FILE, None, Some(&still), &steady).unwrap();
+        assert_eq!(reading.sigma_flight_path_k, Some(0.0));
+        assert_eq!(reading.sigma_k, reading.sigma_fit_k);
         // The reading away from the held instrument has no sd, or does not converge.
         let away = |spoil: fn(&mut Fitted)| {
             move |measurement: &Measurement, calibration: &Calibration| {

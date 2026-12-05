@@ -1070,8 +1070,7 @@ def read_pooled(calibration: FoilCalibration, pair: Pooled, *, region: FoilRegio
     """
     _require_usable(calibration)
     held = _held(calibration)
-    # A pair that cannot be read is refused before an evaluation is fetched.
-    _window(pair, held["read_upper_energy_ev"], held["window_flight_path_m"])
+    _readable(calibration, pair, held)
     nearby, sd_m = calibration.nearby, calibration.sd.get("flight_path_m")
     names, covariance = calibration.instrument_names, calibration.instrument_covariance
     fields = _native._read_pooled(
@@ -1095,9 +1094,25 @@ def _settled_read(calibration: FoilCalibration, pair: Pooled, region: FoilRegion
     """
     _require_usable(calibration)
     held = _held(calibration)
-    _window(pair, held["read_upper_energy_ev"], held["window_flight_path_m"])
+    if nuclear:
+        _readable(calibration, pair, held)
+    else:
+        _window(pair, held["read_upper_energy_ev"], held["window_flight_path_m"])
     fields = _native._settled_read(held, pair, _evaluations(calibration) if nuclear else None)
     return Reading(**{**fields, "region": region})
+
+
+def _readable(calibration: FoilCalibration, pair: Pooled, held: dict[str, Any]) -> None:
+    """Refuse a pair whose window or energy grid the calibration cannot read, before an evaluation is fetched."""
+    window = _window(pair, held["read_upper_energy_ev"], held["window_flight_path_m"])
+    known, values = nereids.Value.known, calibration.values
+    instrument = nereids.Calibration(
+        t0_us=known(values["t0_us"]),
+        flight_path_m=known(values["flight_path_m"]),
+        pulse=_pulse(tuple(known(values[name]) for name in _INSTRUMENT[2:])),
+    )
+    edges = np.asarray(pair.time_edges_us, dtype=float)[window.start : window.stop + 1]
+    nereids.grid_energy_span([float(t) for t in edges], instrument)
 
 
 def _held(calibration: FoilCalibration) -> dict[str, Any]:
