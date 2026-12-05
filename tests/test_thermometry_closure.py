@@ -93,9 +93,20 @@ def _counts(rng, expected):
     return np.round(expected) if rng is None else rng.poisson(expected).astype(float)
 
 
-def _calibrate(rng, exponent=0.5):
-    result = thermometry.calibrate_pooled(
-        _draw(rng, REFERENCE_K, 1.02, 0.97, exponent), MATERIAL, THICKNESS_MM, REFERENCE_K
+def _calibrate(rng, exponent=0.5, search_start_m=None):
+    result = thermometry._calibrate_pooled(
+        _draw(rng, REFERENCE_K, 1.02, 0.97, exponent),
+        MATERIAL,
+        THICKNESS_MM,
+        REFERENCE_K,
+        flight_path_m=thermometry.FLIGHT_PATH_M,
+        upper_energy_ev=thermometry.UPPER_ENERGY_EV,
+        read_upper_energy_ev=thermometry.READ_UPPER_ENERGY_EV,
+        density_sd=thermometry.DENSITY_SD,
+        flight_path_rule="zero_gap",
+        temperature_sd_k=0.0,
+        region=None,
+        search_start_m=search_start_m,
     )
     print(f"calibration ({'Poisson' if rng is not None else 'rounded expected'} counts): converged {result.converged}, "
           f"on bound {result.on_bound}, bins {result.bins}, unconverged {result.unconverged}")
@@ -135,10 +146,7 @@ def exact():
 @pytest.fixture(scope="module")
 def displaced():
     """Rounded expected counts, the flight-path search started 30 mm above the true flight path."""
-    search = thermometry._zero_gap
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(thermometry, "_zero_gap", lambda gap_of, start_m: search(gap_of, TRUTH["flight_path_m"] + 0.030))
-        return _calibrate(None)
+    return _calibrate(None, search_start_m=TRUTH["flight_path_m"] + 0.030)
 
 
 @pytest.fixture(scope="module")
