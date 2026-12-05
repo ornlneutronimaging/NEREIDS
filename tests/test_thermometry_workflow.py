@@ -1526,7 +1526,9 @@ class TestReading:
 
         monkeypatch.setattr(thermometry._native, "_read_pooled", read_pooled)
         monkeypatch.setattr(thermometry._native, "_endf_text", endf_text)
-        calibration = _calibration(isotopes=("resonances", "no evaluation"))
+        # The reading energy is below the fitted one, so the two windows start at different bins.
+        defaults = {**_calibration().defaults, "read_upper_energy_ev": 30.0}
+        calibration = _calibration(isotopes=("resonances", "no evaluation"), defaults=defaults)
         region = SimpleNamespace(pixels=np.ones((2, 2), dtype=bool))
         pair = _pair()
         reading = thermometry.read_pooled(calibration, pair, region=region)
@@ -1534,7 +1536,9 @@ class TestReading:
         order = [call[0] for call in fitted["calls"] if call[0] in ("grid_energy_span", "endf_text")]
         assert order == ["grid_energy_span", "endf_text", "endf_text"]
         checked = next(call for call in fitted["calls"] if call[0] == "grid_energy_span")[1][0]
-        assert checked == [float(t) for t in pair.time_edges_us[thermometry._window(pair, 200.0, 25.0).start :]]
+        read_from, fitted_from = (thermometry._window(pair, energy, 25.0).start for energy in (30.0, 200.0))
+        assert read_from > fitted_from
+        assert checked == [float(t) for t in pair.time_edges_us[read_from:]]
         # An array has no single truth value, so the fields are compared one by one.
         expected = {**self._fields(), "region": region}
         assert {field.name for field in dataclasses.fields(reading)} == set(expected)
@@ -1551,7 +1555,7 @@ class TestReading:
             "lattice": "spectrum",
             "library": "jendl5",
             "density_sd": 0.05,
-            "read_upper_energy_ev": 200.0,
+            "read_upper_energy_ev": 30.0,
             "window_flight_path_m": 25.0,
             "unusable": None,
         }
