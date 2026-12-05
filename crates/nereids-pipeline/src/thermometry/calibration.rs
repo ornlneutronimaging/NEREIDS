@@ -449,8 +449,13 @@ pub(crate) trait Engine {
     /// The half count deviances of the open-beam and sample runs at `fit`, outside the bins it or `other` leaves out.
     fn half_deviances(&self, fit: &Self::Fit, other: &Self::Fit) -> [f64; 2];
 
-    /// Reads the pair with `held`, the density priors expanded to the reading's temperature.
-    fn read(&self, held: &HeldInstrument, pair: &Pooled) -> Result<Reading, PipelineError>;
+    /// Reads the pair with `held`, the density priors expanded to the reading's temperature; no fit starts once `cancel` is set.
+    fn read(
+        &self,
+        held: &HeldInstrument,
+        pair: &Pooled,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Reading, PipelineError>;
 }
 
 /// The counts fit and the settled reading.
@@ -497,8 +502,13 @@ impl Engine for Counts {
         fit.half_deviances(other)[0]
     }
 
-    fn read(&self, held: &HeldInstrument, pair: &Pooled) -> Result<Reading, PipelineError> {
-        reading::settled_read(held, pair, None)
+    fn read(
+        &self,
+        held: &HeldInstrument,
+        pair: &Pooled,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Reading, PipelineError> {
+        reading::settled_read(held, pair, None, cancel)
     }
 }
 
@@ -915,7 +925,7 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
             )));
         }
         run.cancelled()?;
-        let reading = match engine.read(&calibration.held(), pair) {
+        let reading = match engine.read(&calibration.held(), pair, run.cancel) {
             Ok(reading) => reading,
             Err(PipelineError::Cancelled) => return Err(PipelineError::Cancelled),
             Err(error) => {
@@ -1090,7 +1100,12 @@ mod tests {
             fit.half_deviances
         }
 
-        fn read(&self, held: &HeldInstrument, pair: &Pooled) -> Result<Reading, PipelineError> {
+        fn read(
+            &self,
+            held: &HeldInstrument,
+            pair: &Pooled,
+            _: Option<&AtomicBool>,
+        ) -> Result<Reading, PipelineError> {
             (self.read)(held, pair)
         }
     }

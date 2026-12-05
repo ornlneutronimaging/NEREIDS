@@ -1,6 +1,7 @@
 //! Resonance thermometry from raw runs: a foil's pooled counts, the instrument's calibration and a temperature.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ndarray::{Array2, Array3, ArrayView2};
@@ -21,7 +22,7 @@ use nereids_pipeline::thermometry::calibration::{
 use nereids_pipeline::thermometry::foil;
 use nereids_pipeline::thermometry::pool::{self, Pooled, Run};
 use nereids_pipeline::thermometry::reading::{
-    self, Evaluation, HeldInstrument, InstrumentCovariance, Nearby, Reading,
+    self, Evaluation, HeldInstrument, InstrumentCovariance, Nearby, PULL_WARNING, Reading,
 };
 use nereids_pipeline::thermometry::region::{self, DEFAULT_TOLERANCE, FoilRegion};
 use nereids_pipeline::thermometry::runs::{self, Loaded, NoMean};
@@ -237,7 +238,7 @@ pub enum Step {
     Pooling,
     /// An isotope's evaluation is read from the cache or downloaded.
     Fetching(String),
-    /// A step of the calibration.
+    /// A step of the calibration; its report of a trial's reading follows that reading.
     Calibration(Progress),
     /// The sample is read with the instrument held.
     Reading,
@@ -302,6 +303,13 @@ pub enum Note {
         ranges: usize,
         /// Each range left out, described.
         left_out: Vec<String>,
+    },
+    /// A reading's fitted density lies more than the core's `PULL_WARNING` prior sd from its prior's centre.
+    PulledDensity {
+        /// The isotope, as the foil names it.
+        isotope: String,
+        /// The fitted density less the prior's centre, in prior sd.
+        pull: f64,
     },
 }
 
@@ -371,12 +379,11 @@ fn load(
         frames: run.frames.clone(),
         source,
     };
-    let chunks = source.chunks(&run.frames).map_err(unread)?;
-    // The first chunk, sorted as text, is the one the loader reads when none is named.
-    let Some(chunk) = chunks.into_iter().next() else {
+    // The listing gives a folder without frames its own refusal; the chunk kept is the one loaded.
+    if source.chunks(&run.frames).map_err(unread)?.is_empty() {
         let refusal = format!("{frames} holds no FITS frames");
         return Err(PipelineError::InvalidParameter(refusal).into());
-    };
+    }
     let fits = source.frames(&run.frames).map_err(unread)?;
     if !fits.duplicate_chunks.is_empty() {
         let note = Note::DuplicateChunks {
@@ -400,7 +407,7 @@ fn load(
         edges_us: fits.edges_us,
         shutters,
         charge: beam.total,
-        chunk,
+        chunk: fits.chunk,
     })
 }
 
@@ -577,8 +584,8 @@ pub struct Calibrated {
 
 /// Calibrates the instrument on a raw reference pair of a foil of known temperature.
 ///
-/// The rules and the foil are checked before a file is read. A run's load, of its log and
-/// its frames, has no cancel check inside, and no fit has one.
+/// The rules, the foil and the flight path's start are checked before a file is read. A
+/// run's load, of its log and its frames, has no cancel check inside, and no fit has one.
 ///
 /// # Arguments
 /// * `source` — Where logs, frames and evaluations are read.
@@ -618,6 +625,12 @@ pub fn calibrate(
         rules(given).check()?;
     }
     let plan = foil::plan(material, thickness_mm)?;
+    // The fit window refuses such a start in these words, once the runs are pooled.
+    let start_m = options.flight_path_m;
+    if !(start_m.is_finite() && start_m > 0.0) {
+        let refusal = format!("flight_path_m must be positive and finite, got {start_m}");
+        return Err(PipelineError::InvalidParameter(refusal).into());
+    }
     let temperature_sd_k = match (options.temperature_sd_k, options.rule) {
         (Some(given), _) => given,
         (None, FlightPathRule::ZeroGap) => {
@@ -720,14 +733,15 @@ pub struct Read {
     pub region: Option<FoilRegion>,
     /// Mean row and column of the region found, less the calibration's; `None` where either was given.
     pub region_shift: Option<(f64, f64)>,
-    /// What the loads noted.
+    /// What the loads and the reading noted.
     pub notes: Vec<Note>,
 }
 
 /// Reads the foil's temperature from a raw sample pair with the calibrated instrument held.
 ///
-/// A calibration that does not fix the instrument is refused before a file is read. A run's
-/// load, of its log and its frames, has no cancel check inside, and no fit has one.
+/// A calibration that does not fix the instrument is refused before a file is read. A pulled
+/// density is noted before the reads for the sd's other shares. A run's load has no cancel
+/// check inside, and no fit has one.
 ///
 /// # Arguments
 /// * `source` — Where logs, frames and evaluations are read.
@@ -769,21 +783,41 @@ pub fn read_temperature(
         });
     }
     hooks.step(Step::Reading)?;
+    let pulled = Mutex::new(Vec::new());
+    let central = |central: &Reading| {
+        for (isotope, pull) in held.instrument.isotopes.iter().zip(&central.density_pulls) {
+            if pull.abs() > PULL_WARNING {
+                let note = Note::PulledDensity {
+                    isotope: isotope.name.clone(),
+                    pull: *pull,
+                };
+                let heard = hooks.noted(&note);
+                if let Ok(mut pulled) = pulled.lock() {
+                    pulled.push(note);
+                }
+                heard.map_err(|_| PipelineError::Cancelled)?;
+            }
+        }
+        Ok(())
+    };
     let reading = reading::read_pooled(
         &held.instrument,
         &pooling.pooled,
         &evaluations,
         held.covariance.as_ref(),
         held.nearby.as_ref(),
+        Some(&central),
     )?;
     let region_shift = (pooling.region.as_ref())
         .zip(held.region.as_ref())
         .map(|(found, calibrated)| runs::region_shift(found.pixels.view(), calibrated.view()));
+    let mut notes = pooling.notes;
+    notes.extend(pulled.into_inner().unwrap_or_default());
     Ok(Read {
         reading,
         region: pooling.region,
         region_shift,
-        notes: pooling.notes,
+        notes,
     })
 }
 
@@ -996,6 +1030,14 @@ mod tests {
             "empty holds no FITS frames"
         );
         assert_eq!(source.seen().last().unwrap(), "chunks of empty");
+        // The chunk kept is the one whose counts were loaded, where the listing names another.
+        source.charge("moved.nxs.h5", &vec![1.0; 1000]);
+        source.run("moved", counts(), 1000.0, &["114"]);
+        source.runs.get_mut("moved").unwrap().1.chunk = "113".into();
+        let (moved, open) = (raw("moved"), raw("open"));
+        let none = Hooks::default();
+        let kept = pool(&source, &moved, &open, Some(mask.view()), &venus, none).unwrap();
+        assert_eq!(kept.pooled.chunks, Some(("113".into(), "118".into())));
         source.charge("wide.nxs.h5", &vec![1.0; 1000]);
         source.run("wide", Array3::zeros((4, 3, 4)), 1000.0, &["114"]);
         assert_eq!(
@@ -1283,6 +1325,14 @@ mod tests {
             );
             assert!(seen.is_empty(), "{material}: {seen:?}");
         }
+        // So is a flight path's start that no window can use, in the window's words.
+        let backwards = CalibrateOptions {
+            flight_path_m: -1.0,
+            ..options.clone()
+        };
+        let (refused, seen) = calibrate_with(&source, "Ta", &backwards);
+        let words = "flight_path_m must be positive and finite, got -1";
+        assert_eq!((said(refused).as_str(), seen.len()), (words, 0));
 
         // A calibration that does not fix the instrument is refused before a file is read.
         let instrument = HeldInstrument {

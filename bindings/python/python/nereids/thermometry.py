@@ -540,9 +540,7 @@ def read_pooled(calibration: FoilCalibration, pair: Pooled, *, region: FoilRegio
         None if covariance is None or not names else (list(names), np.require(covariance, dtype=np.float64, requirements="A")),
         None if nearby is None or sd_m is None else (_held(nearby), sd_m),
     )
-    reading = Reading(**{**fields, "region": region})
-    _warn_pulled("reading", calibration.defaults["isotopes"], reading.density_pulls, 3)
-    return reading
+    return Reading(**{**fields, "region": region})
 
 
 def _settled_read(calibration: FoilCalibration, pair: Pooled, region: FoilRegion | None, *, nuclear: bool) -> Reading:
@@ -764,6 +762,4 @@ def read_temperature(
         _run(open_beam),
         _given(region),
     )
-    reading = Reading(**{**fields, "region": None if found is None else FoilRegion(**found), "region_shift": shift})
-    _warn_pulled("reading", calibration.defaults["isotopes"], reading.density_pulls)
-    return reading
+    return Reading(**{**fields, "region": None if found is None else FoilRegion(**found), "region_shift": shift})

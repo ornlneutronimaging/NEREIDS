@@ -1,6 +1,7 @@
 //! A foil's temperature read from pooled counts with the calibrated instrument held.
 
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use faer::{Mat, Side};
 use nereids_core::constants::energy_to_tof;
@@ -285,6 +286,9 @@ impl From<CountsFit> for Fitted {
 type Carried = Vec<(usize, ResonanceCovariance)>;
 
 type Fit<'a> = &'a dyn Fn(&Measurement, &Calibration) -> Result<Fitted, PipelineError>;
+
+/// Called with a reading's central read before the reads for the sd's other shares; its error ends the reading.
+pub type Central<'a> = &'a (dyn Fn(&Reading) -> Result<(), PipelineError> + Sync);
 
 fn counts_fit(
     measurement: &Measurement,
@@ -725,9 +729,13 @@ fn read_pooled_with(
     evaluations: &[Evaluation],
     covariance: Option<&InstrumentCovariance>,
     nearby: Option<&Nearby>,
+    central: Option<Central<'_>>,
     fit: Fit<'_>,
 ) -> Result<Reading, PipelineError> {
     let reading = settled(held, pair, Some(evaluations), fit)?;
+    if let Some(tell) = central {
+        tell(&reading)?;
+    }
     if !reading.converged {
         return Ok(reading);
     }
@@ -800,19 +808,33 @@ fn read_pooled_with(
 /// * `evaluations` — Each isotope's evaluation, for its File 32.
 /// * `covariance` — The calibration fit's instrument covariance; `None` for none.
 /// * `nearby` — The calibration at a nearby flight path; `None` for none.
+/// * `central` — Given the central read before the reads for the sd's other shares; `None` for no call.
 ///
 /// # Errors
 /// [`PipelineError::InvalidParameter`] if the instrument is not fixed, the window holds too
 /// few bins, a fit gives the temperature no sd, or a read at a shifted or nearby instrument
-/// fails. The central read's grid and fit errors pass through.
+/// fails. The central read's grid and fit errors, and an error of `central`, pass through.
 pub fn read_pooled(
     held: &HeldInstrument,
     pair: &Pooled,
     evaluations: &[Evaluation],
     covariance: Option<&InstrumentCovariance>,
     nearby: Option<&Nearby>,
+    central: Option<Central<'_>>,
 ) -> Result<Reading, PipelineError> {
-    read_pooled_with(held, pair, evaluations, covariance, nearby, &counts_fit)
+    let fit = &counts_fit;
+    read_pooled_with(held, pair, evaluations, covariance, nearby, central, fit)
+}
+
+/// `fit`, refused once `cancel` is set.
+fn unless<'a>(
+    cancel: Option<&'a AtomicBool>,
+    fit: Fit<'a>,
+) -> impl Fn(&Measurement, &Calibration) -> Result<Fitted, PipelineError> + 'a {
+    move |measurement, calibration| match cancel {
+        Some(flag) if flag.load(Ordering::Relaxed) => Err(PipelineError::Cancelled),
+        _ => fit(measurement, calibration),
+    }
 }
 
 /// Reads a foil's temperature with its density priors expanded to that temperature.
@@ -822,18 +844,21 @@ pub fn read_pooled(
 /// [`PRIOR_SCALE_TOLERANCE`]. `evaluations` of `None` leaves the File 32 covariances out.
 ///
 /// # Errors
-/// As [`read_pooled`]'s, for one reading.
+/// As [`read_pooled`]'s, for one reading; [`PipelineError::Cancelled`] if `cancel` is set
+/// when a fit would start.
 pub fn settled_read(
     held: &HeldInstrument,
     pair: &Pooled,
     evaluations: Option<&[Evaluation]>,
+    cancel: Option<&AtomicBool>,
 ) -> Result<Reading, PipelineError> {
-    settled(held, pair, evaluations, &counts_fit)
+    settled(held, pair, evaluations, &unless(cancel, &counts_fit))
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::sync::atomic::AtomicUsize;
 
     use nereids_endf::parser::parse_endf_file2;
     use nereids_endf::resonance::test_support::synthetic_isotope;
@@ -915,6 +940,18 @@ mod tests {
     }
 
     const NO_FILE: [Evaluation; 1] = [Evaluation::Unreadable(String::new())];
+
+    /// A reading that gives its central read to no one.
+    fn read_pooled_with(
+        held: &HeldInstrument,
+        pair: &Pooled,
+        evaluations: &[Evaluation],
+        covariance: Option<&InstrumentCovariance>,
+        nearby: Option<&Nearby>,
+        fit: Fit<'_>,
+    ) -> Result<Reading, PipelineError> {
+        super::read_pooled_with(held, pair, evaluations, covariance, nearby, None, fit)
+    }
 
     #[test]
     fn a_reading_fits_with_the_instrument_held_and_its_priors_at_its_own_temperature() {
@@ -1018,6 +1055,17 @@ mod tests {
         let reading = read_pooled_with(&held("Ta-181"), &pair, &NO_FILE, None, None, &far).unwrap();
         assert_eq!(reading.pulled, ["Ta-181"]);
         assert!((reading.density_pulls[0] - 4.0).abs() < 1e-9);
+
+        // A settled read cancelled during its first fit does not start the fit at its own temperature.
+        let cancel = AtomicBool::new(false);
+        let slow = |measurement: &Measurement, _: &Calibration| {
+            *count.borrow_mut() += 1;
+            cancel.store(true, Ordering::Relaxed);
+            Ok(fit_at(measurement, 640.0))
+        };
+        let stopped = settled(&held("Ta-181"), &pair, None, &unless(Some(&cancel), &slow));
+        assert!(matches!(stopped, Err(PipelineError::Cancelled)));
+        assert_eq!(count.take(), 1);
     }
 
     #[test]
@@ -1265,6 +1313,30 @@ mod tests {
             read_pooled_with(&held, &pair, &NO_FILE, Some(&on_r), None, &watched).unwrap();
         assert_eq!(seen.take(), [0.5, 0.8125]);
         assert!((reading.sigma_instrument_k.unwrap() / (20.0 * 0.625) - 1.0).abs() < 1e-12);
+        // The central read is given before the read along the axis, and its error ends the reading there.
+        let fits = AtomicUsize::new(0);
+        let counted = |measurement: &Measurement, calibration: &Calibration| {
+            fits.fetch_add(1, Ordering::Relaxed);
+            linear(measurement, calibration)
+        };
+        for refuse in [false, true] {
+            let tell = |central: &Reading| {
+                assert_eq!(central.temperature_k, 640.0);
+                assert_eq!(fits.load(Ordering::Relaxed), 1);
+                if refuse {
+                    return Err(invalid("told to stop"));
+                }
+                Ok(())
+            };
+            let (central, on_r) = (Some(&tell as Central<'_>), Some(&on_r));
+            let told =
+                super::read_pooled_with(&held, &pair, &NO_FILE, on_r, None, central, &counted);
+            assert_eq!(
+                told.map_err(bare).err(),
+                refuse.then(|| "told to stop".into())
+            );
+            assert_eq!(fits.swap(0, Ordering::Relaxed), if refuse { 1 } else { 2 });
+        }
         assert_eq!(
             shifted(
                 &Instrument {

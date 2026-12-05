@@ -23,7 +23,7 @@ use nereids_pipeline::thermometry::foil::{self, Foil, ROOM_TEMPERATURE_K};
 use nereids_pipeline::thermometry::pool::{self, Pooled, Run};
 use nereids_pipeline::thermometry::reading::{
     self, Evaluation, FoilIsotope, HeldInstrument, Instrument, InstrumentCovariance, Nearby,
-    Reading,
+    PULL_WARNING, Reading,
 };
 use nereids_pipeline::thermometry::region::{self, FoilRegion};
 use nereids_pipeline::thermometry::search::{self, Gap, GapLine, Trial};
@@ -440,7 +440,7 @@ fn settled_read<'py>(
     let (held, pair) = (held_of(held)?, pooled_of(py, pair)?);
     let evaluations = evaluations.map(evaluations_of);
     let found = py
-        .detach(|| reading::settled_read(&held, &pair, evaluations.as_deref()))
+        .detach(|| reading::settled_read(&held, &pair, evaluations.as_deref(), None))
         .map_err(refused)?;
     reading_fields(py, found)
 }
@@ -458,18 +458,36 @@ fn read_pooled<'py>(
     let (held, covariance, nearby) = held_parts(held, covariance, nearby)?;
     let pair = pooled_of(py, pair)?;
     let evaluations = evaluations_of(evaluations);
-    let found = py
-        .detach(|| {
-            reading::read_pooled(
-                &held,
-                &pair,
-                &evaluations,
-                covariance.as_ref(),
-                nearby.as_ref(),
-            )
+    let raised: Mutex<Option<PyErr>> = Mutex::new(None);
+    // A warning raised as an error ends the reading before the reads for the sd's other shares.
+    let warn = |central: &Reading| {
+        let warned = Python::attach(|py| {
+            (held.isotopes.iter().zip(&central.density_pulls))
+                .filter(|(_, pull)| pull.abs() > PULL_WARNING)
+                .try_for_each(|(isotope, pull)| warn_pulled(py, &isotope.name, *pull))
+        });
+        warned.map_err(|error| {
+            if let Ok(mut held) = raised.lock() {
+                held.get_or_insert(error);
+            }
+            PipelineError::Cancelled
         })
-        .map_err(refused)?;
-    reading_fields(py, found)
+    };
+    let found = py.detach(|| {
+        reading::read_pooled(
+            &held,
+            &pair,
+            &evaluations,
+            covariance.as_ref(),
+            nearby.as_ref(),
+            Some(&warn),
+        )
+    });
+    let raised = raised.lock().ok().and_then(|mut held| held.take());
+    match (found, raised) {
+        (_, Some(raised)) => Err(raised),
+        (found, None) => reading_fields(py, found.map_err(refused)?),
+    }
 }
 
 /// Each `(flight path, gap, sd)` as a trial.
@@ -981,6 +999,18 @@ fn failed(error: WorkflowError, reading: bool) -> PyErr {
     }
 }
 
+/// Warns that a reading's fitted density of `isotope` lies `pull` prior sd from its prior's centre.
+fn warn_pulled(py: Python<'_>, isotope: &str, pull: f64) -> PyResult<()> {
+    let text = format!(
+        "reading: the fitted density of {isotope} is {pull:+.2} prior sd from its stated value"
+    );
+    let message =
+        std::ffi::CString::new(text).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let category = py.get_type::<pyo3::exceptions::PyUserWarning>();
+    // Level 2 is the caller of the Python function that made the reading.
+    PyErr::warn(py, category.as_any(), &message, 2)
+}
+
 /// A note as a UserWarning of the Python caller.
 fn warn_of(py: Python<'_>, note: &Note) -> PyResult<()> {
     match note {
@@ -1004,6 +1034,7 @@ fn warn_of(py: Python<'_>, note: &Note) -> PyResult<()> {
             ranges,
             left_out,
         } => warn_unevaluated(py, &format!("ENDF Z={z} A={a}"), *ranges, left_out),
+        Note::PulledDensity { isotope, pull } => warn_pulled(py, isotope, *pull),
     }
 }
 

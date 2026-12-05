@@ -1313,7 +1313,7 @@ class TestReading:
         fields.update(changes)
         return fields
 
-    def test_a_reading_gives_the_core_what_the_calibration_holds_and_warns_of_a_pulled_density(self, fitted, monkeypatch):
+    def test_a_reading_gives_the_core_what_the_calibration_holds_and_leaves_a_pulled_density_s_warning_to_it(self, fitted, monkeypatch):
         calls = []
 
         def read_pooled(held, pair, evaluations, covariance, nearby):
@@ -1388,8 +1388,10 @@ class TestReading:
         thermometry.read_pooled(dataclasses.replace(calibration, sd=_calibration().sd | {"flight_path_m": None}), _pair())
         assert calls.pop()[3] is None
 
+        # The core warns of a pulled density at its central read; the wrapper adds no warning of its own.
         monkeypatch.setattr(thermometry._native, "_read_pooled", lambda *args: self._fields(density_pulls=(4.0,), pulled=("Ta-181",)))
-        with pytest.warns(UserWarning, match=r"Ta-181 is \+4.00 prior sd"):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
             reading = thermometry.read_pooled(_calibration(), _pair())
         assert reading.pulled == ("Ta-181",)
 
@@ -1422,9 +1424,9 @@ class TestReading:
         monkeypatch.setattr(thermometry._native, "_read_temperature", read_temperature)
         calibration = _calibration(region=SimpleNamespace(pixels=there))
         runs = (("frames", "log"), ("open frames", "open log"))
-        with pytest.warns(UserWarning, match="reading: the fitted density of Ta-181 is \\+3.20 prior sd") as warned:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
             reading = thermometry.read_temperature(calibration, *runs)
-        assert warned[0].filename == __file__
         # The core takes what the calibration holds, its region as bytes, the runs and no region given.
         held, covariance, nearby, calibrated, sample, open_beam, region = given[-1]
         assert held == thermometry._held(calibration) and (covariance, nearby) == (None, None)
@@ -1435,8 +1437,7 @@ class TestReading:
         assert reading.chunks == ("118", "7")
         assert len(reading.predicted_sample) == reading.bins
         # A calibration from pooled counts has no region to measure from.
-        with pytest.warns(UserWarning):
-            assert thermometry.read_temperature(_calibration(), *runs, region=here).region_shift is None
+        assert thermometry.read_temperature(_calibration(), *runs, region=here).region_shift is None
         assert given[-1][3] is None and given[-1][6].dtype == np.uint8
 
 
@@ -1563,6 +1564,29 @@ class TestReadingParity:
         for name in ("sigma_fit_k", "sigma_k", "sigma_instrument_k", "sigma_flight_path_k", "slope_k_per_m"):
             assert getattr(ours, name) == pytest.approx(getattr(theirs, name), rel=1e-3), name
         assert ours.sigma_nuclear_k == pytest.approx(theirs.sigma_nuclear_k, rel=1e-3)
+
+        # A pulled density is warned of before the reads for the sd's other shares: the warning outlives a refusal
+        # of the read at the nearby flight path and, raised as an error, ends the reading.
+        calibration, pair = _reading_case()
+        nowhere = dataclasses.replace(calibration.nearby, usable=False)
+        off = dataclasses.replace(calibration, stated_densities=(0.8 * 7.0e-4,), instrument_covariance=None, nearby=nowhere)
+        seen = []
+        for read in (thermometry.read_pooled, reading_oracle.read_pooled):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                with pytest.raises(ValueError) as refused:
+                    read(off, pair)
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                with pytest.raises(UserWarning) as raised:
+                    read(off, pair)
+            told = [(w.category, str(w.message), w.filename) for w in caught if w.category is UserWarning]
+            seen.append((told, str(refused.value), str(raised.value)))
+        assert seen[0] == seen[1]
+        (warned,), refusal, raised = seen[0]
+        assert warned[2] == __file__ and raised == warned[1]
+        assert re.fullmatch(r"reading: the fitted density of Ta-181 is \+\d\.\d\d prior sd from its stated value", warned[1])
+        assert refusal.startswith("the reading at the nearby flight path failed: the calibration does not fix the instrument")
 
 
 def _calibration_counts():
@@ -1939,4 +1963,20 @@ class TestRawRunParity:
             else:
                 assert got == value, field.name
         assert abs(mine.temperature_k - 300.0) <= 5.0 * mine.sigma_k and mine.nuclear_data_included
+
+        # From raw runs too, a pulled density is warned of before a refused read at the nearby flight path.
+        seen = []
+        for read, calibration in ((thermometry.read_temperature, ours), (workflow_oracle.read_temperature, theirs)):
+            nowhere = dataclasses.replace(calibration.nearby, usable=False)
+            lean = (0.8 * calibration.stated_densities[0],)
+            off = dataclasses.replace(calibration, stated_densities=lean, instrument_covariance=None, nearby=nowhere)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                with pytest.raises(ValueError) as refused:
+                    read(off, *runs, region=mask)
+            told = [(str(w.message), w.filename) for w in caught if w.category is UserWarning]
+            seen.append(([text for text, _ in told], str(refused.value), told[0][1]))
+        assert seen[0][:2] == seen[1][:2] and seen[0][2] == __file__
+        (warned,) = seen[0][0]
+        assert re.fullmatch(r"reading: the fitted density of Ta-181 is \+\d\.\d\d prior sd from its stated value", warned)
 
