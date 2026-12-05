@@ -426,7 +426,7 @@ fn load(
 /// * `source` — Where the logs and frames are read.
 /// * `sample`, `open` — The two runs.
 /// * `region` — The pixels to pool, in (row, column); `None` finds them from the pair.
-/// * `beamline` — The name of the charge log.
+/// * `beamline` — The beamline; only its `charge_log` is read.
 /// * `hooks` — Progress, cancel and notes.
 ///
 /// # Errors
@@ -762,7 +762,7 @@ pub struct Read {
 /// * `held` — What the reading holds of a usable calibration of the same instrument and foil.
 /// * `sample`, `open` — The sample run and its open-beam run.
 /// * `region` — The pixels behind the foil alone; `None` finds them from the pair.
-/// * `beamline` — The name of the charge log.
+/// * `beamline` — The beamline; only its `charge_log` is read.
 /// * `hooks` — Progress, cancel and notes.
 ///
 /// # Errors

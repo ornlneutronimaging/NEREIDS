@@ -217,9 +217,9 @@ pub struct Reading {
     pub overdispersion: [Option<f64>; 2],
     /// Time bins fitted.
     pub bins: usize,
-    /// The pixels pooled, where they were found.
+    /// The pixels pooled, where a reading from raw runs found them; `None` for pooled counts, a given region, and a calibration's reference reading, whose region is `FoilCalibration::region`.
     pub region: Option<FoilRegion>,
-    /// The region's shift in (row, column) from the calibration's.
+    /// The found region's shift in (row, column) from the calibration's found region; `None` unless both were found.
     pub region_shift: Option<(f64, f64)>,
     /// Chunk loaded of the sample run and of the open-beam run.
     pub chunks: Option<(String, String)>,
