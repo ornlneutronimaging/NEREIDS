@@ -11,11 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `nereids_pipeline::thermometry::region` finds the pixels behind a foil alone from a
   sample and open-beam pair (`foil_region`, `foil_region_from_images`). `nereids.thermometry`
-  finds its regions with it. For whole counts in float64, which every raw run holds, the regions
-  are the same, bit for bit, while each time bin's sum over its pixels stays at or below 2^53.
-  A sum above 2^53, or of counts that are not whole, can differ in its last digit by the order
-  of addition, and a region with it where a time bin or a pixel lies that close to a cut. Counts
-  of another type are converted to float64 before they are summed.
+  finds its regions with it. The regions of the parity cases are the same, bit for bit. Each
+  time bin's sum over its pixels is added in another order: for whole counts in float64, which
+  every raw run holds, it is exact, and so the same, while it stays at or below 2^53. Above
+  2^53, or for counts that are not whole, it can differ in its last digit, and a region with it
+  where a time bin lies that close to a cut. Counts of another type are converted to float64
+  before they are summed.
 - `nereids_pipeline::thermometry::pool` pools the counts of a region's pixels in a sample and
   open-beam pair, with the region's live fraction per bin (`pool`, `Pooled`, `Run`).
   `nereids.thermometry` pools with it; a refusal of the live fractions carries its text without
@@ -61,25 +62,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   with those pulses as triggers (`exposed_shutters`), the charge ratio of a sample and
   open-beam run of the same bins and pixels (`charge_ratio`), a logged value's time-weighted
   mean over its run (`run_mean`, `NoMean`) and the spread of several means (`spread`).
-  `nereids.thermometry` applies them in `pool`, `calibrate` and `read_temperature`; reading the
-  files stays in Python. Each sum is pairwise, in runs of at most 128 values with eight
+  The crate `nereids-workflow` applies them to the runs it reads. Each sum is pairwise, in runs of at most 128 values with eight
   partial sums, which keeps the digits the Python rules gave, and each refusal keeps its text.
 - The crate `nereids-workflow` puts the steps of resonance thermometry from raw runs in order
   for every shell: `thermometry::pool`, `calibrate` and `read_temperature` read a run's logs
   and frames and an isotope's evaluation through a `Source` (`Files` for the disk and the ENDF
   cache), apply the core's rules and fits, and report each `Step`; once cancelled they stop
-  at a step after its report and before its work. A `Note` (a chunk held twice, an
-  evaluation's ranges that are not evaluated) is given to the caller when it is made, and
-  Python warns of it there, so the warning comes where it did and outlives a later refusal.
+  at a step after its report and before its work, a calibration's report of a trial's reading
+  being the one that follows its work. A `Note` (a chunk held twice, an evaluation's ranges
+  that are not evaluated, a reading's density pulled from its prior) is given to the caller
+  when it is made, and Python warns of it there, so the warning comes where it did and
+  outlives a later refusal: a reading's pulled density is noted at its central read, before
+  the reads for the sd's other shares (`reading::Central`). A pooled pair names the chunk
+  whose counts were loaded.
   `nereids.thermometry.pool`, `calibrate` and `read_temperature` are wrappers over it, with
   their arguments, results, warnings, exception classes and texts as before, and
   `FOIL_THERMOCOUPLES`, `FLIGHT_PATH_M` and `LIBRARY` take their values from it. The rules of
-  a calibration and its foil are checked before a file is read, where they were checked after
-  the runs were pooled; a region that is not a mask of (row, column) is refused before a file
+  a calibration, its foil and the flight path's start are checked before a file is read, where
+  they were checked after the runs were pooled; a region that is not a mask of (row, column) is refused before a file
   is read.
   `nereids_pipeline::thermometry::reading::readable` holds the checks of a reading before its
   fit and `runs::region_shift` a found region's shift from the calibration's. CI fails when
-  `nereids-pipeline` depends on a crate that reads files.
+  `nereids-pipeline` depends on `nereids-io`, `nereids-workflow`, an HDF5 crate or `tiff`;
+  `nereids-endf`, which keeps and downloads the evaluations, stays among its dependencies.
 - `CountsMap.grid_spread` and `grid_bound` report the fitted patches' summed
   grid-change spread at their last fits and the bound a converged map holds it within.
 - `nereids.thermometry.calibrate` holds the flight path by default where the
