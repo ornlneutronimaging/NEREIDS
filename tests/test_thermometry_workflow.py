@@ -20,6 +20,7 @@ from nereids.thermometry import FoilCalibration, FoilRegion, Pooled, Reading
 from oracle_thermometry import calibration as calibration_oracle
 from oracle_thermometry import pooling as oracle
 from oracle_thermometry import reading as reading_oracle
+from oracle_thermometry import runs as runs_oracle
 from oracle_thermometry import workflow as workflow_oracle
 
 
@@ -513,6 +514,18 @@ class TestCalibration:
         thermometry.calibrate(*runs, "Ta", 0.127, 300.0)
         assert raw[-1][5:9] == (None, thermometry.FLIGHT_PATH_M, "zero_gap", None)
         assert len(thermometry.FOIL_THERMOCOUPLES) == 4 and thermometry.FLIGHT_PATH_M == 25.0
+        # Each public constant of the reference is a name of the module, with the reference's value and type.
+        constants = {
+            name: value
+            for reference in (oracle, reading_oracle, calibration_oracle, runs_oracle)
+            for name, value in vars(reference).items()
+            if name.isupper() and not name.startswith("_")
+        }
+        for name, value in constants.items():
+            ours = getattr(thermometry, name)
+            assert (type(ours), ours) == (type(value), value), name
+        assert len(constants) == 30 and thermometry.THERMAL_EXPANSION == {"Ta": (300.0, 6.60e-6, 5.2e-10)}
+        assert thermometry.foil_region is nereids._region.foil_region
 
         # A search may be started at a flight path given.
         monkeypatch.setattr(thermometry._native, "_calibrate_pooled", lambda *args: given.append(args) or self._fields())

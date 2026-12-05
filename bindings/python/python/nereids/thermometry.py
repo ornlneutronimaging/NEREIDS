@@ -14,7 +14,7 @@ from numpy.typing import NDArray
 import nereids
 
 from . import nereids as _native
-from ._region import FoilRegion, _bits
+from ._region import FoilRegion, _bits, foil_region  # noqa: F401
 
 # Evaluated nuclear data library of the resonance parameters.
 LIBRARY: str = _native._LIBRARY
@@ -71,6 +71,9 @@ MIN_BINS = _native._MIN_BINS
 COVARIANCE_MARGIN = _native._COVARIANCE_MARGIN
 # Temperature in K of the tabulated density and the stated thickness.
 ROOM_TEMPERATURE_K = _native._ROOM_TEMPERATURE_K
+# Linear thermal expansion dL/L = a (T - T0) + b (T - T0)^2 by element: (T0 in K, a in 1/K, b in 1/K^2).
+# Ta: A. G. Worthing, Phys. Rev. 28, 190 (1926), 300-2700 K, as tabulated in P. Hidnert, Bur. Stand. J. Res. 2, 887 (1929), Table 1.
+THERMAL_EXPANSION: dict[str, tuple[float, float, float]] = dict(_native._THERMAL_EXPANSION)
 # Change of the density prior's scale, relative, below which a reading is not read again at its own temperature.
 PRIOR_SCALE_TOLERANCE = _native._PRIOR_SCALE_TOLERANCE
 # Most mean arrivals per pixel per trigger in one bin that pooled counts take; there a pixel records 0.975

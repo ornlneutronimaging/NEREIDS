@@ -1255,6 +1255,15 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
         PyTuple::new(module.py(), &venus.foil_thermocouples)?,
     )?;
     module.add("_FLIGHT_PATH_M", venus.flight_path_m)?;
+    // Each element with an expansion law: (origin in K, linear term in 1/K, quadratic term in 1/K²).
+    let laws = PyDict::new(module.py());
+    for z in 1..=118 {
+        if let (Some(symbol), Some(law)) = (element_symbol(z), linear_expansion(z)) {
+            let terms = (law.origin_k, law.linear_per_k, law.quadratic_per_k2);
+            laws.set_item(symbol, terms)?;
+        }
+    }
+    module.add("_THERMAL_EXPANSION", laws)?;
     module.add("_LIBRARY", CalibrateOptions::of(&venus).library_name)?;
     module.add("_FLIGHT_PATH_RULES", FlightPathRule::NAMES)?;
     module.add("_UPPER_ENERGY_EV", calibration::UPPER_ENERGY_EV)?;
