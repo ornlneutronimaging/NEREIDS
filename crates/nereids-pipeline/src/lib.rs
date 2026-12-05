@@ -10,6 +10,7 @@
 //! - [`error`] - pipeline error types
 //! - [`open_beam`] - the beam fitted to the open-beam counts (`fit_open_beam`)
 //! - [`pulse_calibration`] - a pulse calibrated on a foil, as a prior
+//! - [`thermometry`] - a foil's temperature with the instrument calibrated on a reference run
 
 pub mod beam;
 pub mod counts_fit;
@@ -23,3 +24,4 @@ pub mod pulse_calibration;
 pub mod reference;
 #[cfg(test)]
 mod region_terms_check;
+pub mod thermometry;
