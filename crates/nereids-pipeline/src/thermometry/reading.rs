@@ -411,6 +411,31 @@ fn nuclear_data(
     Ok((carried, note))
 }
 
+/// Refuses a held instrument whose calibration does not fix it.
+///
+/// # Errors
+/// [`PipelineError::InvalidParameter`] with why the calibration does not.
+pub fn fixed(held: &HeldInstrument) -> Result<(), PipelineError> {
+    match &held.unusable {
+        Some(reason) => Err(invalid(format!(
+            "the calibration does not fix the instrument:{reason}"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Refuses a pair the held instrument cannot read, by the checks a reading makes before its fit.
+///
+/// # Errors
+/// [`PipelineError::InvalidParameter`] if the instrument is not fixed or the window holds too
+/// few bins. A refusal of the window's energy grid passes through.
+pub fn readable(held: &HeldInstrument, pair: &Pooled) -> Result<(), PipelineError> {
+    fixed(held)?;
+    let window = window(pair, held.read_upper_energy_ev, held.window_flight_path_m)?;
+    let edges = &pair.time_edges_us[window.start..=window.end];
+    grid_energy_span_ev(edges, &held.instrument.calibration()).map(|_| ())
+}
+
 /// One fit of the pair with `instrument` held and the density priors expanded to `prior_k`.
 fn read(
     held: &HeldInstrument,
@@ -420,11 +445,7 @@ fn read(
     prior_k: Option<f64>,
     fit: Fit<'_>,
 ) -> Result<Reading, PipelineError> {
-    if let Some(reason) = &held.unusable {
-        return Err(invalid(format!(
-            "the calibration does not fix the instrument:{reason}"
-        )));
-    }
+    fixed(held)?;
     let window = window(pair, held.read_upper_energy_ev, held.window_flight_path_m)?;
     let names: Vec<&str> = held.isotopes.iter().map(|i| i.name.as_str()).collect();
     let prior_temperature = prior_k.unwrap_or(held.temperature_k);

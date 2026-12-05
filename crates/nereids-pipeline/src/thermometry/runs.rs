@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use ndarray::ArrayView2;
+
 use super::{general, pairwise_sum, plain};
 use crate::error::PipelineError;
 use crate::live::Shutter;
@@ -230,6 +232,23 @@ pub fn charge_ratio(sample: Loaded<'_>, open: Loaded<'_>) -> Result<f64, Pipelin
     Ok(sample.charge / open.charge)
 }
 
+/// The mean row and the mean column of the pixels of `found`, less those of `calibrated`.
+///
+/// A mask without pixels gives numbers that are not numbers.
+pub fn region_shift(found: ArrayView2<'_, bool>, calibrated: ArrayView2<'_, bool>) -> (f64, f64) {
+    let centre = |mask: ArrayView2<'_, bool>| {
+        let (mut rows, mut columns, mut pixels) = (0_u64, 0_u64, 0_u64);
+        for ((row, column), _) in mask.indexed_iter().filter(|(_, inside)| **inside) {
+            rows += row as u64;
+            columns += column as u64;
+            pixels += 1;
+        }
+        (rows as f64 / pixels as f64, columns as f64 / pixels as f64)
+    };
+    let (here, there) = (centre(found), centre(calibrated));
+    (here.0 - there.0, here.1 - there.1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,6 +336,16 @@ mod tests {
             text(exposed_shutters("run.nxs.h5", "frames", &beam(900), &[])),
             "frames holds no shutter"
         );
+        // Two pixels of rows 1 and 2 in column 3, against one at row 0, column 1.
+        let mut found = ndarray::Array2::from_elem((4, 5), false);
+        found[[1, 3]] = true;
+        found[[2, 3]] = true;
+        let mut calibrated = ndarray::Array2::from_elem((4, 5), false);
+        calibrated[[0, 1]] = true;
+        assert_eq!(region_shift(found.view(), calibrated.view()), (1.5, 2.0));
+        let none = ndarray::Array2::from_elem((4, 5), false);
+        let shift = region_shift(found.view(), none.view());
+        assert!(shift.0.is_nan() && shift.1.is_nan());
         let edges = [0.0, 1.0, 2.0];
         let loaded = |shape, time_edges_us, charge| Loaded {
             shape,
