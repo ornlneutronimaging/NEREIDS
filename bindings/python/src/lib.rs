@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+mod thermometry;
+
 use numpy::{
     PyArray1, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3,
     PyUntypedArrayMethods,
@@ -5878,5 +5880,6 @@ fn nereids(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fit_map, m)?)?;
     m.add_function(wrap_pyfunction!(calibrate_pulse, m)?)?;
     m.add_function(wrap_pyfunction!(record_pulse_transfer, m)?)?;
+    thermometry::register(m)?;
     Ok(())
 }

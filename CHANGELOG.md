@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `nereids_pipeline::thermometry::region` finds the pixels behind a foil alone from a
+  sample and open-beam pair (`foil_region`, `foil_region_from_images`). `nereids.thermometry`
+  finds its regions with it. For float64 counts the regions are the same, bit for bit; counts of
+  another type are converted to float64 before they are summed.
 - `CountsMap.grid_spread` and `grid_bound` report the fitted patches' summed
   grid-change spread at their last fits and the bound a converged map holds it within.
 - `nereids.thermometry.calibrate` holds the flight path by default where the
