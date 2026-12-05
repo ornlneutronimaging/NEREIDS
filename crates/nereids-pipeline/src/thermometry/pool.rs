@@ -122,7 +122,8 @@ fn pooled(
 ///
 /// # Errors
 /// [`PipelineError::ShapeMismatch`] if the runs, `bad` and `region` do not share pixels and
-/// bins. [`PipelineError::InvalidParameter`] if no pixel is left, a pixel's mean arrivals
+/// bins. [`PipelineError::InvalidParameter`] if `charge_ratio` is not finite and positive,
+/// no pixel is left, a pixel's mean arrivals
 /// per trigger in a bin exceed [`MAX_ARRIVALS_PER_TRIGGER`], or [`live_fractions`] or
 /// [`region_live`] refuses.
 ///
@@ -137,6 +138,11 @@ pub fn pool(
     region: ArrayView2<'_, bool>,
     chunks: Option<(String, String)>,
 ) -> Result<Pooled, PipelineError> {
+    if !(charge_ratio.is_finite() && charge_ratio > 0.0) {
+        return Err(PipelineError::InvalidParameter(format!(
+            "the charge ratio must be finite and positive, got {charge_ratio}"
+        )));
+    }
     let (_, rows, columns) = sample.counts.dim();
     if region.dim() != (rows, columns) {
         return Err(PipelineError::ShapeMismatch(format!(
@@ -359,6 +365,13 @@ mod tests {
             assert_eq!(pooled.unwrap().pixels, 19.0);
         }
         assert_eq!(refusal(&busy, &all, &all), "no pixel is left in the region");
+        for ratio in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let run = run(&busy, &shutters);
+            let refused = pool(run, run, &edges(bins), ratio, one.view(), all.view(), None);
+            assert!(
+                matches!(refused, Err(PipelineError::InvalidParameter(text)) if text.starts_with("the charge ratio"))
+            );
+        }
         assert_eq!(
             refusal(&busy, &none, &Array2::from_elem((4, 6), true)),
             "region is (4, 6) and the detector (4, 5)"

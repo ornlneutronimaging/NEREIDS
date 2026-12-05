@@ -18,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `nereids_pipeline::thermometry::pool` pools the counts of a region's pixels in a sample and
   open-beam pair, with the region's live fraction per bin (`pool`, `Pooled`, `Run`).
   `nereids.thermometry` pools with it; a refusal of the live fractions carries its text without
-  the leading `Invalid parameter: ` or `Shape mismatch: `.
+  the leading `Invalid parameter: ` or `Shape mismatch: `, and a charge ratio that is not finite
+  and positive is refused when the counts are pooled.
 - `CountsMap.grid_spread` and `grid_bound` report the fitted patches' summed
   grid-change spread at their last fits and the bound a converged map holds it within.
 - `nereids.thermometry.calibrate` holds the flight path by default where the
