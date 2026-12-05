@@ -5,11 +5,12 @@ use std::ops::Range;
 use faer::{Mat, Side};
 use nereids_core::constants::energy_to_tof;
 use nereids_endf::parser::parse_resonance_covariance;
-use nereids_endf::resonance::{ResonanceCovariance, ResonanceData};
+use nereids_endf::resonance::ResonanceCovariance;
 use nereids_endf::retrieval::EndfLibrary;
 use nereids_fitting::lm::FlatMatrix;
 use nereids_physics::lattice_doppler::PhononSpectrum;
 
+pub use super::foil::FoilIsotope;
 use super::foil::density_scale;
 use super::pool::Pooled;
 use super::region::FoilRegion;
@@ -79,32 +80,61 @@ impl Instrument {
         Calibration {
             t0_us: known(self.t0_us),
             flight_path_m: known(self.flight_path_m),
-            pulse: Pulse {
-                alpha: [known(self.alpha0), known(0.0)],
-                beta: [known(self.beta0), known(0.0)],
-                exponents: [known(0.5); 2],
-                r: known(self.r),
-                fwhm_squared_us2: known(self.fwhm_squared_us2),
-                r_high: None,
-                detector_tail: None,
-                energy_span_ev: PULSE_SPAN_EV,
-                n_tau: 600,
-                line_span_ev: None,
-                prior: None,
-            },
+            pulse: pulse(
+                known(self.alpha0),
+                known(self.beta0),
+                known(self.r),
+                known(self.fwhm_squared_us2),
+            ),
         }
     }
 }
 
-/// One isotope of the foil.
-#[derive(Debug, Clone)]
-pub struct FoilIsotope {
-    /// The isotope's name, such as `Ta-181`.
-    pub name: String,
-    /// Its resonance data.
-    pub data: ResonanceData,
-    /// Its stated areal density in atoms/barn, at room temperature.
-    pub stated_density: f64,
+/// The pulse of `α₀`, `β₀`, `R` and `h²`, with `α₁` and `β₁` held at 0 and both exponents at 1/2.
+pub(super) fn pulse(alpha0: Value, beta0: Value, r: Value, fwhm_squared_us2: Value) -> Pulse {
+    let known = Value::Known;
+    Pulse {
+        alpha: [alpha0, known(0.0)],
+        beta: [beta0, known(0.0)],
+        exponents: [known(0.5); 2],
+        r,
+        fwhm_squared_us2,
+        r_high: None,
+        detector_tail: None,
+        energy_span_ev: PULSE_SPAN_EV,
+        n_tau: 600,
+        line_span_ev: None,
+        prior: None,
+    }
+}
+
+/// The pair's bins of `window` as one region of `material`, its normalization fitted from 1.
+pub(super) fn measurement(pair: &Pooled, window: &Range<usize>, material: Material) -> Measurement {
+    let part = |values: &Vec<f64>| values[window.clone()].to_vec();
+    Measurement {
+        time_edges_us: pair.time_edges_us[window.start..=window.end].to_vec(),
+        charge_ratio: pair.charge_ratio,
+        normalization: Value::Fitted(1.0),
+        time_background: NO_TIME_BACKGROUND,
+        room_background: None,
+        spread: None,
+        environment_scatter: None,
+        filter: None,
+        regions: vec![Region {
+            first_hit: [None, None],
+            open_counts: part(&pair.open_counts),
+            sample_counts: part(&pair.sample_counts),
+            open_live: pair.open_live.as_ref().map(part),
+            sample_live: pair.sample_live.as_ref().map(part),
+            background: [Value::Known(0.0); 5],
+            pixels: pair.pixels,
+            gamma_transmission: Value::Known(1.0),
+            capture_gammas: Value::Known(0.0),
+            in_scatter: Value::Known(0.0),
+            timing_offset_us: Value::Known(0.0),
+            material: Some(material),
+        }],
+    }
 }
 
 /// A calibrated instrument and its foil, as a reading holds them.
@@ -263,12 +293,12 @@ fn counts_fit(
     fit_counts(measurement, calibration).map(Fitted::from)
 }
 
-fn invalid(message: impl Into<String>) -> PipelineError {
+pub(super) fn invalid(message: impl Into<String>) -> PipelineError {
     PipelineError::InvalidParameter(message.into())
 }
 
 /// A refusal's own text.
-fn bare(error: PipelineError) -> String {
+pub(super) fn bare(error: PipelineError) -> String {
     match error {
         PipelineError::InvalidParameter(text) | PipelineError::ShapeMismatch(text) => text,
         other => other.to_string(),
@@ -442,31 +472,7 @@ fn read(
         covariances: carried,
         lattice: held.lattice.clone(),
     };
-    let part = |values: &Vec<f64>| values[window.clone()].to_vec();
-    let measurement = Measurement {
-        time_edges_us: edges,
-        charge_ratio: pair.charge_ratio,
-        normalization: Value::Fitted(1.0),
-        time_background: NO_TIME_BACKGROUND,
-        room_background: None,
-        spread: None,
-        environment_scatter: None,
-        filter: None,
-        regions: vec![Region {
-            first_hit: [None, None],
-            open_counts: part(&pair.open_counts),
-            sample_counts: part(&pair.sample_counts),
-            open_live: pair.open_live.as_ref().map(part),
-            sample_live: pair.sample_live.as_ref().map(part),
-            background: [Value::Known(0.0); 5],
-            pixels: pair.pixels,
-            gamma_transmission: Value::Known(1.0),
-            capture_gammas: Value::Known(0.0),
-            in_scatter: Value::Known(0.0),
-            timing_offset_us: Value::Known(0.0),
-            material: Some(solid),
-        }],
-    };
+    let measurement = measurement(pair, &window, solid);
     let fitted = fit(&measurement, &calibration)?;
 
     // The fit orders its quantities: each density, the temperature, the normalization.
