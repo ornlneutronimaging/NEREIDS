@@ -1249,12 +1249,10 @@ fn read_runs<'py>(
             hooks,
         )
     })?;
-    let found = read.region.map(|found| region_fields(py, found));
-    Ok((
-        reading_fields(py, read.reading)?,
-        found.transpose()?,
-        read.region_shift,
-    ))
+    let mut reading = read.reading;
+    let found = (reading.region.take()).map(|found| region_fields(py, found));
+    let shift = reading.region_shift;
+    Ok((reading_fields(py, reading)?, found.transpose()?, shift))
 }
 
 /// Add the natives to the module.

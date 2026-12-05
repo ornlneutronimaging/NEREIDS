@@ -727,12 +727,8 @@ impl Held {
 /// A temperature read from raw runs.
 #[derive(Debug, Clone)]
 pub struct Read {
-    /// The temperature, its sd, and the fit's convergence, bounds, pulls and deviance.
+    /// The temperature and its sd, the fit's convergence, bounds, pulls and deviance, and the region found with its shift.
     pub reading: Reading,
-    /// The region found; `None` where the caller gave one.
-    pub region: Option<FoilRegion>,
-    /// Mean row and column of the region found, less the calibration's; `None` where either was given.
-    pub region_shift: Option<(f64, f64)>,
     /// What the loads and the reading noted.
     pub notes: Vec<Note>,
 }
@@ -800,7 +796,7 @@ pub fn read_temperature(
         }
         Ok(())
     };
-    let reading = reading::read_pooled(
+    let mut reading = reading::read_pooled(
         &held.instrument,
         &pooling.pooled,
         &evaluations,
@@ -808,17 +804,13 @@ pub fn read_temperature(
         held.nearby.as_ref(),
         Some(&central),
     )?;
-    let region_shift = (pooling.region.as_ref())
+    reading.region_shift = (pooling.region.as_ref())
         .zip(held.region.as_ref())
         .map(|(found, calibrated)| runs::region_shift(found.pixels.view(), calibrated.view()));
+    reading.region = pooling.region;
     let mut notes = pooling.notes;
     notes.extend(pulled.into_inner().unwrap_or_default());
-    Ok(Read {
-        reading,
-        region: pooling.region,
-        region_shift,
-        notes,
-    })
+    Ok(Read { reading, notes })
 }
 
 #[cfg(test)]
@@ -865,13 +857,25 @@ mod tests {
         }
 
         fn run(&mut self, frames: &str, counts: Array3<f64>, triggers: f64, chunks: &[&str]) {
+            self.run_on(frames, counts, (100.0, 10.0), triggers, chunks);
+        }
+
+        /// A run whose bins start at `first_us` and are `width_us` wide.
+        fn run_on(
+            &mut self,
+            frames: &str,
+            counts: Array3<f64>,
+            (first_us, width_us): (f64, f64),
+            triggers: f64,
+            chunks: &[&str],
+        ) {
             let bins = counts.dim().0;
             let fits = FitsRun {
                 counts,
-                edges_us: (0..=bins).map(|k| 100.0 + 10.0 * k as f64).collect(),
+                edges_us: (0..=bins).map(|k| first_us + width_us * k as f64).collect(),
                 shutters: vec![nereids_io::fits_stack::Shutter {
-                    start_us: 100.0,
-                    end_us: 100.0 + 10.0 * bins as f64,
+                    start_us: first_us,
+                    end_us: first_us + width_us * bins as f64,
                     triggers,
                 }],
                 chunk: chunks.first().copied().unwrap_or("114").to_string(),
@@ -1239,6 +1243,98 @@ mod tests {
         };
         assert_eq!(left_out.len(), 1, "{left_out:?}");
         assert!(left_out[0].starts_with("LRU=2 (URR)"), "{left_out:?}");
+    }
+
+    /// Counts of a square foil in a frame with open beam around it, in 2 µs bins from 500 µs.
+    ///
+    /// The foil's one line is at 561.6 µs, where the 10.36 eV line of Ta-181 arrives over 25 m.
+    fn scene(sample: bool) -> Array3<f64> {
+        const SIZE: usize = 64;
+        const OPEN: f64 = 1600.0;
+        Array3::from_shape_fn((120, SIZE, SIZE), |(bin, row, column)| {
+            if !sample {
+                return OPEN;
+            }
+            let within = |edge: usize| {
+                (edge..SIZE - edge).contains(&row) && (edge..SIZE - edge).contains(&column)
+            };
+            let from_line_us = 501.0 + 2.0 * bin as f64 - 561.6;
+            let depth = 1.1 * (-(from_line_us / 2.5).powi(2)).exp();
+            // The frame and the open beam step at the line's two bins, as a thick absorber's line would.
+            let on = bin == 30 || bin == 31;
+            let level = match (within(SIZE / 4), within(SIZE / 9), on) {
+                (true, _, _) => 0.97 * (-depth).exp(),
+                (false, true, true) => 0.10,
+                (false, true, false) => 0.85,
+                (false, false, true) => 0.90,
+                (false, false, false) => 0.97,
+            };
+            (OPEN * level).round()
+        })
+    }
+
+    #[test]
+    fn a_reading_from_raw_runs_carries_its_found_region_and_its_shift() {
+        let venus = Beamline::venus();
+        let mut source = Prepared::default();
+        for (name, sample) in [("foil", true), ("beam", false)] {
+            // A pixel counts at most once a trigger: 192,000 open-beam counts a pixel.
+            source.charge(&format!("{name}.nxs.h5"), &vec![1.0; 400_000]);
+            source.run_on(name, scene(sample), (500.0, 2.0), 400_000.0, &["114"]);
+        }
+        source.evaluation =
+            Some(include_str!("../../../tests/data/sammy-ta181/Ta-181-mf2.endf").to_string());
+        let (foil, beam) = (raw("foil"), raw("beam"));
+        let none = Hooks::default();
+        let found = (pool(&source, &foil, &beam, None, &venus, none)
+            .unwrap()
+            .region)
+            .unwrap();
+        // The calibration's region is the found one, two rows up and three columns right.
+        let (rows, columns) = found.pixels.dim();
+        let calibrated = Array2::from_shape_fn((rows, columns), |(row, column)| {
+            row + 2 < rows && column >= 3 && found.pixels[(row + 2, column - 3)]
+        });
+        assert_eq!(
+            calibrated.iter().filter(|inside| **inside).count(),
+            found.pixels.iter().filter(|inside| **inside).count()
+        );
+        let ta181 = Isotope::new(73, 181).unwrap();
+        let held = Held {
+            instrument: HeldInstrument {
+                instrument: Instrument {
+                    t0_us: 1.0,
+                    flight_path_m: 25.0,
+                    alpha0: 0.7,
+                    beta0: 0.05,
+                    r: 0.5,
+                    fwhm_squared_us2: 0.3,
+                },
+                temperature_k: 300.0,
+                isotopes: vec![foil::FoilIsotope {
+                    name: "Ta-181".into(),
+                    data: resonances(&source, &ta181, EndfLibrary::Jendl5).unwrap(),
+                    stated_density: 2.0e-4,
+                }],
+                lattice: None,
+                library: EndfLibrary::Jendl5,
+                library_name: "jendl5".into(),
+                density_sd: DENSITY_SD,
+                read_upper_energy_ev: 13.5,
+                window_flight_path_m: 25.0,
+                unusable: None,
+            },
+            covariance: None,
+            nearby: None,
+            region: Some(calibrated),
+        };
+        let read = read_temperature(&source, &held, &foil, &beam, None, &venus, none).unwrap();
+        assert_eq!(read.reading.region.as_ref(), Some(&found));
+        let shift = read.reading.region_shift.unwrap();
+        assert!(
+            (shift.0 - 2.0).abs() < 1e-9 && (shift.1 + 3.0).abs() < 1e-9,
+            "{shift:?}"
+        );
     }
 
     #[test]
