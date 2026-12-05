@@ -27,7 +27,7 @@ use nereids_physics::continuous_doppler::{
 };
 use nereids_physics::detector_spread::region_shares;
 use nereids_physics::doppler::DopplerParams;
-use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError, Rows};
+use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError, MAX_POINTS, Rows};
 use nereids_physics::forward_scatter::{ForwardYield, forward_yield, lowest_exit_ratio};
 use nereids_physics::ikeda_carpenter::{EnergyLaw, IkedaCarpenterParams};
 use nereids_physics::lattice_doppler::{PhononSpectrum, broaden_in_lattice};
@@ -812,11 +812,13 @@ pub struct RegionFit {
 /// everything [`fit_open_beam`](crate::open_beam::fit_open_beam) refuses for
 /// any region;
 /// [`PipelineError::FlightTimeGrid`] for the grid's refusals at the starting
-/// `t0`, flight path and pulse or the fitted ones of any pass, including more
-/// points than it allows; [`PipelineError::Fitting`] if the fitter fails, a
-/// region's open-beam fit does not converge with the beam intervals it keeps,
-/// the cross sections fail at the start or, for a listed resonance parameter
-/// shifted, at the fit, or a decomposition of the pulse's
+/// `t0`, flight path and pulse, including more points than it allows, or at
+/// the fitted ones of any pass for any other reason (a pass whose grid would
+/// need more points than allowed is not made: the fit ends unconverged on the
+/// pass before, its rule naming the step); [`PipelineError::Fitting`] if the
+/// fitter fails, a region's open-beam fit does not converge with the beam
+/// intervals it keeps, the cross sections fail at the start or, for a listed
+/// resonance parameter shifted, at the fit, or a decomposition of the pulse's
 /// consistency test fails; a failure at a trial temperature is a rejected
 /// step.
 pub fn fit_counts(
@@ -2422,8 +2424,8 @@ pub(crate) fn fit_counts_answer(
         ]
         .into_iter()
         .find_map(|(met, rule)| (!met).then_some(rule));
-        if !fit.converged || unsettled.is_none() || passes == MOST_PASSES {
-            let weighted: Vec<[Option<f64>; 2]> = (0..regions.len())
+        let weighted = || -> Vec<[Option<f64>; 2]> {
+            (0..regions.len())
                 .map(|r| {
                     [
                         opens[r].overdispersion,
@@ -2431,27 +2433,60 @@ pub(crate) fn fit_counts_answer(
                             .then_some(weights[2 * r + 1]),
                     ]
                 })
-                .collect();
-            break (fit, first.1, weighted, unsettled);
+                .collect()
+        };
+        if !fit.converged || unsettled.is_none() || passes == MOST_PASSES {
+            let rule = unsettled.map(|rule| format!("after {MOST_PASSES} fits {rule}"));
+            break (fit, first.1, weighted(), rule);
         }
-        if covered {
-            let resumed = (Arc::clone(&fit.coarse), first.1 + fit.halvings - 1);
-            first = [
-                first_grid(&base, &resonances_in_span, &fit.result.params)?,
-                resumed,
-            ]
-            .into_iter()
-            .min_by(|a, b| a.0.step_us().total_cmp(&b.0.step_us()))
-            .expect("two grids");
+        // The next fit starts by halving its first grid, so that halving is built here.
+        let grids = if covered {
+            first_grid(&base, &resonances_in_span, &fit.result.params).map(|ruled| {
+                let resumed = (Arc::clone(&fit.coarse), first.1 + fit.halvings - 1);
+                let first = [ruled, resumed]
+                    .into_iter()
+                    .min_by(|a, b| a.0.step_us().total_cmp(&b.0.step_us()))
+                    .expect("two grids");
+                (None, first)
+            })
         } else {
-            base = FlightTimeGrid::spanning(
-                time_edges_us,
-                span(&layout.starts(&fit.result.params)),
-                fitted(layout.flight_path),
-                &calibration.pulse.at(&fit.result.params[layout.pulse..])?,
-            )?;
-            resonances_in_span = in_span(&lines, &base)?;
-            first = first_grid(&base, &resonances_in_span, &fit.result.params)?;
+            calibration
+                .pulse
+                .at(&fit.result.params[layout.pulse..])
+                .and_then(|pulse| {
+                    let spanned = FlightTimeGrid::spanning(
+                        time_edges_us,
+                        span(&layout.starts(&fit.result.params)),
+                        fitted(layout.flight_path),
+                        &pulse,
+                    )?;
+                    let in_spanned = in_span(&lines, &spanned)?;
+                    let first = first_grid(&spanned, &in_spanned, &fit.result.params)?;
+                    Ok((Some((spanned, in_spanned)), first))
+                })
+        }
+        .and_then(|grids| {
+            grids.1.0.halved_shared()?;
+            Ok(grids)
+        });
+        match grids {
+            Ok((spanned, next_first)) => {
+                if let Some((spanned, in_spanned)) = spanned {
+                    base = spanned;
+                    resonances_in_span = in_spanned;
+                }
+                first = next_first;
+            }
+            Err(PipelineError::FlightTimeGrid(FlightTimeGridError::TooManyPoints { step_us })) => {
+                let rule = unsettled.expect("another pass is needed");
+                let rule = format!(
+                    "after pass {passes} {rule}, and the next pass's flight-time grid at the \
+                     fitted quantities needs a step of {step_us:.3e} µs, more than {MAX_POINTS} \
+                     points"
+                );
+                break (fit, first.1, weighted(), Some(rule));
+            }
+            Err(error) => return Err(error),
         }
         for (r, sample) in samples.iter().enumerate() {
             weights[2 * r + 1] = next[r];
@@ -2473,10 +2508,7 @@ pub(crate) fn fit_counts_answer(
         .zip(&fit.predicted)
         .map(|(&o, &m)| if m < 0.0 { m } else { o.recorded_mean(m) })
         .collect();
-    let unconverged = fit
-        .unconverged
-        .clone()
-        .or_else(|| unsettled.map(|rule| format!("after {MOST_PASSES} fits {rule}")));
+    let unconverged = fit.unconverged.clone().or(unsettled);
     let converged = unconverged.is_none();
     if converged {
         calibrated_lines(
