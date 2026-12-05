@@ -1,4 +1,4 @@
-"""Tests of the thermometry workflow's checks; no fit is run."""
+"""Tests of the thermometry workflow's checks, and parity cases of the core against the Python reference."""
 
 import dataclasses
 import math
@@ -569,6 +569,17 @@ class TestCalibration:
                     thermometry.calibrate_pooled(
                         _pair(), "Ta", 0.127, 301.79, read_upper_energy_ev=energy, flight_path_rule=rule
                     )
+        rules = {
+            "flight_path_m": 25.0,
+            "upper_energy_ev": 200.0,
+            "read_upper_energy_ev": 44.0,
+            "density_sd": 0.05,
+            "flight_path_rule": "zero_gap",
+            "temperature_sd_k": 0.0,
+            "region": None,
+        }
+        with pytest.raises(ValueError, match="the search's start must be finite and above 0 m, got inf"):
+            thermometry._calibrate_pooled(_pair(), "Ta", 0.127, 301.79, **rules, search_start_m=math.inf)
 
 
 class SearchNotClosed(Exception):
@@ -814,6 +825,11 @@ class TestZeroGap:
                 assert slope_k_per_m == pytest.approx(calibration_oracle._gap_slope(trials, chosen), rel=1e-6), label
         # Searches of both kinds are among the cases.
         assert 150 < kept < 350
+        # A start that is no flight path is refused, and an error of the gap's own is raised as it is.
+        with pytest.raises(ValueError, match="the search's start must be finite and above 0 m, got nan"):
+            thermometry._zero_gap(lambda length: (1.0, 1.0), math.nan)
+        with pytest.raises(SearchNotClosed, match="the gap's own"):
+            thermometry._zero_gap(lambda length: (_ for _ in ()).throw(SearchNotClosed("the gap's own")), 25.0)
 
     def _a_gap_linear_in_the_flight_path_is_brought_within_its_tolerance(self):
         root = 25.01016
@@ -1458,8 +1474,6 @@ class TestReading:
         assert thermometry.read_temperature(_calibration(), ("frames", "log"), ("frames", "log")).region_shift is None
 
 
-
-
 ENDF_FILE = Path(__file__).parent / "data" / "endf" / "Ta-181-file32.endf"
 
 
@@ -1645,7 +1659,8 @@ def _calibration_case(monkeypatch):
 
 
 class TestCalibrationParity:
-    # As TestReadingParity.FIT.
+    # Largest difference of a fitted quantity between two fits of one problem, in its own sd: 2 sqrt(2 x 1e-6),
+    # the fit's stopping rule.
     FIT = 2.83e-3
     RULES = {"upper_energy_ev": 36.0, "read_upper_energy_ev": 16.5, "temperature_sd_k": 0.5}
 
@@ -1657,6 +1672,7 @@ class TestCalibrationParity:
         assert ours.temperature_k == theirs.temperature_k and ours.temperature_sd_k == theirs.temperature_sd_k
         assert ours.stated_densities == theirs.stated_densities
         sd = {name: value for name, value in theirs.sd.items() if value is not None}
+        assert {name for name, value in ours.sd.items() if value is None} == set(theirs.sd) - set(sd)
         for name, value in theirs.values.items():
             assert abs(ours.values[name] - value) <= self.FIT * sd.get(name, 0.0) + 1e-12 * abs(value), name
         for mine, value in zip(ours.densities, theirs.densities):
@@ -1670,6 +1686,8 @@ class TestCalibrationParity:
         assert list(mine) == list(own)
         for name, value in own.items():
             if name in ("aligned_start", "free_fit"):
+                assert list(mine[name]) == list(value), name
+                assert [type(v) for v in mine[name].values()] == [type(v) for v in value.values()], name
                 assert mine[name] == pytest.approx(value, rel=1e-9), name
             else:
                 assert mine[name] == value and type(mine[name]) is type(value), name
@@ -1707,6 +1725,32 @@ class TestCalibrationParity:
                 assert thermometry._curved(ours.gap_line, quantiles) == thermometry._curved(theirs.gap_line, quantiles)
         mine, reference = ours.reference, theirs.reference
         assert ours.bins == 174 and mine.converged and mine.bins == reference.bins == 103 and mine.region is None
-        assert abs(mine.temperature_k - reference.temperature_k) <= self.FIT * reference.sigma_k
-        assert mine.sigma_k == pytest.approx(reference.sigma_k, rel=1e-3)
-        assert mine.nuclear_data_note == reference.nuclear_data_note
+        within_fit = ("temperature_k", "density_prior_temperature_k")
+        sigmas = ("sigma_k", "sigma_fit_k")
+        for field in dataclasses.fields(Reading):
+            got, value = getattr(mine, field.name), getattr(reference, field.name)
+            if field.name in within_fit:
+                assert abs(got - value) <= self.FIT * reference.sigma_k, field.name
+            elif field.name in sigmas:
+                assert got == pytest.approx(value, rel=1e-3), field.name
+            elif isinstance(value, (float, np.ndarray)) or (isinstance(value, tuple) and value and isinstance(value[0], float)):
+                assert got == pytest.approx(value, rel=1e-6, abs=1e-9), field.name
+            else:
+                assert got == value, field.name
+
+        # A reading takes the calibration's instrument covariance, its nearby trial and the flight path's sd.
+        taken = {}
+        monkeypatch.setattr(thermometry, "_evaluations", lambda calibration: [(True, "text")])
+        monkeypatch.setattr(
+            thermometry._native,
+            "_read_pooled",
+            lambda held, pair, evaluations, covariance, nearby: taken.update(held=held, covariance=covariance, nearby=nearby)
+            or TestReading._fields(),
+        )
+        thermometry.read_pooled(ours, pair)
+        assert taken["held"]["values"] == ours.values and taken["held"]["unusable"] is None
+        assert taken["held"]["read_upper_energy_ev"] == 16.5 and taken["held"]["window_flight_path_m"] == thermometry.FLIGHT_PATH_M
+        assert taken["covariance"][0] == list(ours.instrument_names) == ["t0_us", "alpha0", "beta0", "r", "fwhm_squared_us2"]
+        assert np.array_equal(taken["covariance"][1], ours.instrument_covariance)
+        there, sd_m = taken["nearby"]
+        assert there["values"] == ours.nearby.values and sd_m == ours.sd["flight_path_m"] > 0

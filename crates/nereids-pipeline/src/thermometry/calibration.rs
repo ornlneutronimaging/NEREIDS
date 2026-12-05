@@ -95,8 +95,8 @@ impl Rules {
     ///
     /// # Errors
     /// [`PipelineError::InvalidParameter`] if the reference temperature's sd is negative or not
-    /// finite, or above 0 under the fitted rule, or the reading energy is not above 0 and at
-    /// most the fitted energy.
+    /// finite, or above 0 under the fitted rule, the reading energy is not above 0 and at most
+    /// the fitted energy, or the search's start is not finite and above 0.
     pub fn check(&self) -> Result<(), PipelineError> {
         let sd = self.temperature_sd_k;
         if !(sd.is_finite() && sd >= 0.0) {
@@ -117,6 +117,12 @@ impl Rules {
                 "the reading energy must be above 0 and at most the fitted {} eV, got {}",
                 general(self.upper_energy_ev, 6),
                 plain(read)
+            )));
+        }
+        if let Some(start) = self.search_start_m.filter(|m| !(m.is_finite() && *m > 0.0)) {
+            return Err(invalid(format!(
+                "the search's start must be finite and above 0 m, got {}",
+                plain(start)
             )));
         }
         Ok(())
@@ -360,6 +366,8 @@ pub enum Progress {
     Aligning,
     /// The instrument is fitted with the flight path free.
     FreeFit,
+    /// A fit that ended with `R` on a bound is fitted again without the storage term.
+    WithoutStorage,
     /// The instrument is fitted with the flight path held at a trial.
     Trial {
         /// The trial's number, from 1.
@@ -385,6 +393,7 @@ impl fmt::Display for Progress {
         match self {
             Self::Aligning => write!(f, "placing the lines with the pulse held"),
             Self::FreeFit => write!(f, "fitting the instrument with the flight path free"),
+            Self::WithoutStorage => write!(f, "fitting again without the storage term"),
             Self::Trial {
                 trial,
                 at_most,
@@ -507,10 +516,12 @@ struct Run<'a, E: Engine> {
 }
 
 impl<E: Engine> Run<'_, E> {
-    fn tell(&self, step: Progress) {
+    /// Reports `step`, then refuses to go on once the calibration is cancelled.
+    fn step(&self, step: Progress) -> Result<(), PipelineError> {
         if let Some(progress) = self.progress {
             progress(step);
         }
+        self.cancelled()
     }
 
     fn cancelled(&self) -> Result<(), PipelineError> {
@@ -522,8 +533,8 @@ impl<E: Engine> Run<'_, E> {
 
     /// The counts fit of the instrument that starts at `t0_us`, `flight_path_m` and the pulse's `starts`, and whether it fits `R` and `β₀`.
     ///
-    /// Without the storage term `R` is 0 and `β₀` stays at its start. A fit ending with `R` on
-    /// a bound is fitted again without it; that fit is kept if it converged within
+    /// Without the storage term `R` is 0 and `β₀` is held at [`PULSE_START`]'s. A fit ending
+    /// with `R` on a bound is fitted again without it; that fit is kept if it converged within
     /// [`STORAGE_HALF_DEVIANCE`] of the first's half count deviance.
     fn instrument_fit(
         &self,
@@ -566,6 +577,7 @@ impl<E: Engine> Run<'_, E> {
         if ended.r != 0.0 && ended.r != 1.0 {
             return Ok((full, true));
         }
+        self.step(Progress::WithoutStorage)?;
         let without = prompt(
             ended.t0_us,
             ended.flight_path_m,
@@ -789,8 +801,7 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
         cancel,
     };
     // Two fits: one fit from this start can end with R on its bound and β₀ without an sd.
-    run.cancelled()?;
-    run.tell(Progress::Aligning);
+    run.step(Progress::Aligning)?;
     let known = Value::Known;
     let [alpha0, beta0, r, fwhm_squared_us2] = PULSE_START.map(known);
     let aligned = engine.taken(&engine.fit(
@@ -802,7 +813,7 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
         },
     )?);
     let placed = aligned.values.instrument;
-    run.tell(Progress::FreeFit);
+    run.step(Progress::FreeFit)?;
     let (free_fit, storage) =
         run.instrument_fit(placed.t0_us, placed.flight_path_m, true, PULSE_START, true)?;
     let element =
@@ -877,11 +888,11 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
     let mut gap_of = |length: f64| -> Result<Gap, PipelineError> {
         let trial = found.len() + 1;
         found.push(None);
-        run.tell(Progress::Trial {
+        run.step(Progress::Trial {
             trial,
             at_most: MAX_TRIALS,
             flight_path_m: length,
-        });
+        })?;
         // The free fit has fitted every bin of both windows, so a refusal here is the fit's, not the data's.
         let (held_fit, held_storage) =
             match run.instrument_fit(fitted.t0_us, length, false, starts, storage) {
@@ -922,11 +933,11 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
             )));
         }
         let (gap_k, sigma_k) = (reading.temperature_k - temperature_k, reading.sigma_k);
-        run.tell(Progress::TrialRead {
+        run.step(Progress::TrialRead {
             trial,
             gap_k,
             sigma_k,
-        });
+        })?;
         found[trial - 1] = Some((calibration, reading));
         Ok(Gap::Read { gap_k, sigma_k })
     };
@@ -992,7 +1003,7 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
 /// * `rules` — The choices the calibration follows.
 /// * `region` — The pixels pooled, kept with the result.
 /// * `progress` — Called at each step; `None` for no report.
-/// * `cancel` — Checked between fits; `None` for a calibration that runs to its end.
+/// * `cancel` — Checked before each fit and after each step reported; `None` for a calibration that runs to its end.
 ///
 /// # Returns
 /// The calibration, usable or not; under the zero-gap rule it is not converged when no
@@ -1268,9 +1279,10 @@ mod tests {
         let [(first_measured, first), (second_measured, second)] = &made[..] else {
             panic!("two fits")
         };
+        // Both fits are given one measurement.
         assert_eq!(
-            first_measured.regions[0].open_counts,
-            second_measured.regions[0].open_counts
+            format!("{first_measured:?}"),
+            format!("{second_measured:?}")
         );
         assert_eq!(first.t0_us, Value::Fitted(0.0));
         assert_eq!(first.flight_path_m, Value::Fitted(25.0));
@@ -1381,8 +1393,8 @@ mod tests {
         let cases = [
             ([190.0, 202.0], [1.0, 1.0], true),
             ([190.0, 202.5], [1.0, 1.0], false),
-            // Over the threshold also where the refit's own larger dispersion would hide it.
-            ([190.0, 220.0], [1.0, 1.0 / 1.1], false),
+            // A rise of 2.4 is over ln 10 by the first fit's weights; by the refit's own it would be 2.18.
+            ([190.0, 202.4], [1.0, 1.0 / 1.1], false),
         ];
         for (half_deviances, weights, dropped) in cases {
             let pulses = RefCell::new(Vec::new());
@@ -1399,8 +1411,26 @@ mod tests {
                 fit: &fit,
                 read: &no_read,
             };
-            let result =
-                calibrated(&engine, &pair(400, 120.0), 300.0, &rules(FITTED, 0.0)).unwrap();
+            let steps = Mutex::new(Vec::new());
+            let progress = |step: Progress| steps.lock().unwrap().push(step);
+            let result = calibrate_pooled_with(
+                &engine,
+                &pair(400, 120.0),
+                &foil(),
+                (EndfLibrary::Jendl5, "jendl5"),
+                300.0,
+                &rules(FITTED, 0.0),
+                None,
+                Some(&progress),
+                None,
+            )
+            .unwrap();
+            let refit = [
+                Progress::Aligning,
+                Progress::FreeFit,
+                Progress::WithoutStorage,
+            ];
+            assert_eq!(steps.into_inner().unwrap(), refit);
             let held = (Value::Known(PULSE_START[1]), Value::Known(0.0));
             assert_eq!(pulses.borrow().last(), Some(&held));
             assert_eq!(result.defaults.storage_term, !dropped, "{half_deviances:?}");
@@ -1515,9 +1545,9 @@ mod tests {
         let read_at: Vec<f64> = made.iter().map(|&(length, _)| length).collect();
         assert_eq!(read_at, lengths);
         assert!(made.iter().all(|&(_, below)| below == READ_UPPER_ENERGY_EV));
-        let trials = trials.take();
-        assert_eq!(trials.len(), lengths.len());
-        for ((calibration, material), length) in trials.iter().zip(&lengths) {
+        let held_fits = trials.take();
+        assert_eq!(held_fits.len(), lengths.len());
+        for ((calibration, material), length) in held_fits.iter().zip(&lengths) {
             assert_eq!(calibration.flight_path_m, Value::Known(*length));
             assert_eq!(calibration.t0_us, Value::Fitted(0.99));
             let pulse = &calibration.pulse;
@@ -1570,27 +1600,46 @@ mod tests {
         assert!(result.usable && result.gap_trials[0].flight_path_m == 25.03);
         assert!((result.values.instrument.flight_path_m - ROOT).abs() <= tolerance / 1000.0);
 
-        // A calibration stops between two fits once it is cancelled.
-        let cancel = AtomicBool::new(false);
-        let stop = |step: Progress| {
-            if matches!(step, Progress::Trial { trial: 2, .. }) {
-                cancel.store(true, Ordering::Relaxed);
-            }
-        };
-        reads.borrow_mut().clear();
-        let cancelled = calibrate_pooled_with(
-            &engine,
-            &pair,
-            &foil(),
-            (EndfLibrary::Jendl5, "jendl5"),
-            301.79,
-            &rules(ZERO_GAP, 2.0),
-            None,
-            Some(&stop),
-            Some(&cancel),
-        );
-        assert!(matches!(cancelled, Err(PipelineError::Cancelled)));
-        assert_eq!(reads.borrow().len(), 1);
+        // A calibration cancelled at a step stops there: before the first fit, before a trial's
+        // fit, and after the reading that would have closed the search.
+        let last = lengths.len();
+        type Stop = fn(Progress, usize) -> bool;
+        let stops: [(Stop, usize, usize); 3] = [
+            (|step, _| step == Progress::Aligning, 0, 0),
+            (
+                |step, _| matches!(step, Progress::Trial { trial: 2, .. }),
+                1,
+                1,
+            ),
+            (
+                |step, last| matches!(step, Progress::TrialRead { trial, .. } if trial == last),
+                last,
+                last,
+            ),
+        ];
+        for (at, fits, read) in stops {
+            let cancel = AtomicBool::new(false);
+            let stop = |step: Progress| {
+                if at(step, last) {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            };
+            reads.borrow_mut().clear();
+            trials.borrow_mut().clear();
+            let cancelled = calibrate_pooled_with(
+                &engine,
+                &pair,
+                &foil(),
+                (EndfLibrary::Jendl5, "jendl5"),
+                301.79,
+                &rules(ZERO_GAP, 2.0),
+                None,
+                Some(&stop),
+                Some(&cancel),
+            );
+            assert!(matches!(cancelled, Err(PipelineError::Cancelled)));
+            assert_eq!((trials.borrow().len(), reads.borrow().len()), (fits, read));
+        }
     }
 
     #[test]
@@ -1839,6 +1888,17 @@ mod tests {
                 let start = "the reading energy must be above 0 and at most the fitted 200 eV, got";
                 assert!(text.starts_with(start), "{text}");
             }
+        }
+        for start in [f64::NAN, f64::INFINITY, 0.0] {
+            let rules = Rules {
+                search_start_m: Some(start),
+                ..rules(ZERO_GAP, 0.0)
+            };
+            let text = refused(rules);
+            assert!(
+                text.starts_with("the search's start must be finite and above 0 m, got"),
+                "{text}"
+            );
         }
         assert_eq!(FlightPathRule::named("zero_gap"), Some(ZERO_GAP));
         assert_eq!(FlightPathRule::named(FITTED.name()), Some(FITTED));

@@ -12,11 +12,7 @@ pub mod search;
 /// # References
 /// A. Neumaier, Z. Angew. Math. Mech. 54 (1974) 39.
 pub(crate) fn compensated_sum(values: impl IntoIterator<Item = f64>) -> f64 {
-    let mut values = values.into_iter();
-    let Some(mut sum) = values.next() else {
-        return 0.0;
-    };
-    let mut carried = 0.0;
+    let (mut sum, mut carried) = (0.0, 0.0);
     for x in values {
         let next = sum + x;
         carried += if sum.abs() >= x.abs() {
@@ -188,6 +184,7 @@ mod tests {
         assert_eq!(compensated_sum([1e100, 1.0, -1e100]), 1.0);
         assert_eq!(compensated_sum([0.1; 10]), 1.0);
         assert_eq!(compensated_sum([]), 0.0);
+        assert!(compensated_sum([-0.0, -0.0]).is_sign_positive());
         assert_eq!(compensated_sum([f64::MAX, f64::MAX]), f64::INFINITY);
         let sums: [(&[f64], f64); 3] = [
             (

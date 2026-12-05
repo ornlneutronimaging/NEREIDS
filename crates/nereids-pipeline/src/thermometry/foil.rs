@@ -118,7 +118,7 @@ impl FoilPlan {
     ///
     /// # Errors
     /// [`PipelineError::InvalidParameter`] if `data` does not hold one entry per fitted isotope,
-    /// or the Debye spectrum cannot be made.
+    /// an entry is of another isotope, or the Debye spectrum cannot be made.
     pub fn with_data(self, data: Vec<ResonanceData>) -> Result<Foil, PipelineError> {
         if data.len() != self.isotopes.len() {
             return Err(invalid(format!(
@@ -126,6 +126,15 @@ impl FoilPlan {
                 data.len(),
                 self.isotopes.len()
             )));
+        }
+        for ((isotope, name, _), data) in self.isotopes.iter().zip(&data) {
+            if data.isotope != *isotope {
+                return Err(invalid(format!(
+                    "the resonance data given for {name} are of Z={} A={}",
+                    data.isotope.z(),
+                    data.isotope.a()
+                )));
+            }
         }
         let lattice = PhononSpectrum::debye(self.debye_temperature_k, DEBYE_POINTS)
             .map_err(|error| invalid(error.to_string()))?;
@@ -240,6 +249,11 @@ mod tests {
                 .to_string()
                 .contains("0 resonance data for 1 isotopes")
         );
+        let tungsten =
+            nereids_endf::resonance::test_support::synthetic_isotope(74, 184, 10.0, 0.01, 0.05);
+        let other = plan.clone().with_data(vec![tungsten]).unwrap_err();
+        let text = "the resonance data given for Ta-181 are of Z=74 A=184";
+        assert!(other.to_string().contains(text), "{other}");
         let foil = plan.with_data(vec![data]).unwrap();
         assert_eq!(
             (foil.material.as_str(), foil.isotopes[0].name.as_str()),

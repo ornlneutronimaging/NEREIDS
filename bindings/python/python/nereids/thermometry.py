@@ -460,7 +460,7 @@ def _calibrate_pooled(
 ) -> FoilCalibration:
     """The calibration of `calibrate_pooled`; `search_start_m` starts the zero-gap search there, None at the free fit's flight path."""
     # The rules are checked before the evaluations are fetched.
-    _native._check_rules(flight_path_rule, temperature_sd_k, read_upper_energy_ev, upper_energy_ev)
+    _native._check_rules(flight_path_rule, temperature_sd_k, read_upper_energy_ev, upper_energy_ev, search_start_m)
     foil = _foil(material, thickness_mm, LIBRARY)
     fields = _native._calibrate_pooled(
         pair,

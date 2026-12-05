@@ -35,14 +35,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   of a reference foil (`calibrate_pooled`, `FoilCalibration`, `Rules`, `Settings`, `Progress`),
   with the zero-gap search in `thermometry::search` (`zero_gap`, `gap_line`, `flight_path_sd`)
   and the foil's isotopes, stated densities and lattice in `thermometry::foil` (`plan`, `Foil`).
-  A calibration reports each step to a function given and stops between two fits when a flag is
-  set. `nereids.thermometry.calibrate_pooled` calibrates with them, and an interrupt ends it
-  between two fits. The search sums with the rounding of each addition carried and takes a
+  A calibration reports each step to a function given and, once a flag is set, stops at its
+  next step, before another fit of the instrument. `nereids.thermometry.calibrate_pooled`
+  calibrates with them, and an interrupt ends it at its next step. The search sums with the rounding of each addition carried and takes a
   corrected root of a sum of squares, as Python's `sum` and `math.hypot` do; a square is a
   product, where Python's `**` calls `pow`, so a gap line's slope, scatter, root sd and
   curvature can differ in their last digits. A fit whose quantities are not the calibration's
   is refused with ValueError, not RuntimeError, and a refusal of the free fit carries its text
-  without the leading `Invalid parameter: `.
+  without the leading `Invalid parameter: `. The settings a calibration records are floats
+  where a caller gave whole numbers, and a search start that is not finite and above 0 is
+  refused.
 - `CountsMap.grid_spread` and `grid_bound` report the fitted patches' summed
   grid-change spread at their last fits and the bound a converged map holds it within.
 - `nereids.thermometry.calibrate` holds the flight path by default where the

@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use super::{compensated_sum, cube, root_sum_squares};
+use super::{compensated_sum, cube, plain, root_sum_squares};
 use crate::error::PipelineError;
 
 /// Largest reference gap accepted, in sd of the reference's reading.
@@ -248,9 +248,9 @@ pub fn slope_line(trials: &[Trial], length_m: f64) -> Option<GapLine> {
 /// The gap's slope in K/m at the kept trial: its slope line's, else the secant to the nearest other read trial.
 ///
 /// # Returns
-/// `None` when no other trial read the reference.
+/// `None` when no other trial read the reference, or `chosen` is no trial.
 pub fn gap_slope(trials: &[Trial], chosen: usize) -> Option<f64> {
-    let kept = trials[chosen];
+    let kept = *trials.get(chosen)?;
     if let Some(line) = slope_line(trials, kept.flight_path_m) {
         return Some(line.slope_k_per_m);
     }
@@ -273,7 +273,7 @@ pub fn gap_slope(trials: &[Trial], chosen: usize) -> Option<f64> {
 /// # Returns
 /// `None` for a gap without a slope.
 pub fn flight_path_sd(trials: &[Trial], chosen: usize, temperature_sd_k: f64) -> Option<f64> {
-    let kept = trials[chosen];
+    let kept = *trials.get(chosen)?;
     let slope = gap_slope(trials, chosen)?;
     if slope == 0.0 || !slope.is_finite() {
         return None;
@@ -660,11 +660,18 @@ impl Search<'_> {
 /// * `start_m` — The flight path in m the search starts at.
 ///
 /// # Errors
-/// Any error `gap_of` returns.
+/// [`PipelineError::InvalidParameter`] if `start_m` is not finite and above 0; any error
+/// `gap_of` returns.
 pub fn zero_gap(
     gap_of: &mut dyn FnMut(f64) -> Result<Gap, PipelineError>,
     start_m: f64,
 ) -> Result<ZeroGap, PipelineError> {
+    if !(start_m.is_finite() && start_m > 0.0) {
+        return Err(PipelineError::InvalidParameter(format!(
+            "the search's start must be finite and above 0 m, got {}",
+            plain(start_m)
+        )));
+    }
     let mut search = Search {
         gap_of,
         trials: Vec::new(),
@@ -876,6 +883,15 @@ mod tests {
             "{reason}"
         );
 
+        // A start that is not a flight path is refused before any read.
+        for start in [f64::NAN, f64::INFINITY, 0.0, -25.0] {
+            let mut unread = |_: f64| panic!("the reference was read");
+            let refused = zero_gap(&mut unread, start).unwrap_err().to_string();
+            assert!(
+                refused.contains("the search's start must be finite and above 0 m"),
+                "{refused}"
+            );
+        }
         // An error of the reading itself ends the search.
         let mut cancelled = |_: f64| Err(PipelineError::Cancelled);
         assert!(matches!(
@@ -958,8 +974,12 @@ mod tests {
             gap_line(&far, 25.0, GAP_LINE_HALF_WIDTH_M).unwrap().trials,
             2
         );
-        // A kept trial with no other read trial has no slope.
+        // A kept trial with no other read trial has no slope, and neither has an index of no trial.
         assert_eq!(gap_slope(&trials[..1], 0), None);
         assert_eq!(flight_path_sd(&trials[..1], 0, 0.0), None);
+        assert_eq!(
+            (gap_slope(&[], 0), flight_path_sd(&trials, 99, 0.0)),
+            (None, None)
+        );
     }
 }

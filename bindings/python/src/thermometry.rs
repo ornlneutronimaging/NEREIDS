@@ -739,12 +739,16 @@ fn rules_of(
 }
 
 #[pyfunction]
-#[pyo3(name = "_check_rules")]
+#[pyo3(
+    name = "_check_rules",
+    signature = (flight_path_rule, temperature_sd_k, read_upper_energy_ev, upper_energy_ev, search_start_m=None)
+)]
 fn check_rules(
     flight_path_rule: &Bound<'_, PyAny>,
     temperature_sd_k: f64,
     read_upper_energy_ev: f64,
     upper_energy_ev: f64,
+    search_start_m: Option<f64>,
 ) -> PyResult<()> {
     rules_of(
         flight_path_rule,
@@ -753,7 +757,7 @@ fn check_rules(
         upper_energy_ev,
         f64::NAN,
         f64::NAN,
-        None,
+        search_start_m,
     )
     .map(|_| ())
 }
@@ -916,7 +920,7 @@ fn calibrate_pooled<'py>(
     let lib = parse_library_name(library)?;
     let cancel = AtomicBool::new(false);
     let interrupt: Mutex<Option<PyErr>> = Mutex::new(None);
-    // Each step looks for a signal, so an interrupt ends the calibration between two fits.
+    // Each step looks for a signal, and the core stops at the step that finds one.
     let watch = |_: Progress| {
         if let Err(error) = Python::attach(|py| py.check_signals()) {
             cancel.store(true, Ordering::Relaxed);
@@ -937,13 +941,12 @@ fn calibrate_pooled<'py>(
             Some(&cancel),
         )
     });
-    match found {
-        Ok(calibration) => calibration_fields(py, calibration),
-        Err(PipelineError::Cancelled) => {
-            let raised = interrupt.lock().ok().and_then(|mut held| held.take());
-            Err(raised.unwrap_or_else(|| PyKeyboardInterrupt::new_err(())))
-        }
-        Err(error) => Err(refused(error)),
+    let raised = interrupt.lock().ok().and_then(|mut held| held.take());
+    match (found, raised) {
+        (_, Some(raised)) => Err(raised),
+        (Ok(calibration), None) => calibration_fields(py, calibration),
+        (Err(PipelineError::Cancelled), None) => Err(PyKeyboardInterrupt::new_err(())),
+        (Err(error), None) => Err(refused(error)),
     }
 }
 
