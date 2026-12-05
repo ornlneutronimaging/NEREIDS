@@ -180,10 +180,12 @@ pub struct InstrumentCovariance {
 }
 
 /// The calibration at a nearby flight path, with the flight path's sd in m.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Nearby {
-    /// The calibration held at the nearby flight path.
-    pub held: HeldInstrument,
+    /// The instrument's numbers at the nearby flight path.
+    pub instrument: Instrument,
+    /// Why the nearby calibration does not fix the instrument; `None` when it does.
+    pub unusable: Option<String>,
     /// The sd of the calibrated flight path in m.
     pub flight_path_sd_m: f64,
 }
@@ -418,7 +420,12 @@ fn nuclear_data(
 /// # Errors
 /// [`PipelineError::InvalidParameter`] with why the calibration does not.
 pub fn fixed(held: &HeldInstrument) -> Result<(), PipelineError> {
-    match &held.unusable {
+    usable(held.unusable.as_deref())
+}
+
+/// Refuses a calibration that names why it does not fix the instrument.
+fn usable(unusable: Option<&str>) -> Result<(), PipelineError> {
+    match unusable {
         Some(reason) => Err(invalid(format!(
             "the calibration does not fix the instrument:{reason}"
         ))),
@@ -746,8 +753,8 @@ fn read_pooled_with(
     };
     let (mut from_length, mut slope) = (None, None);
     if let Some(nearby) = nearby {
-        let there = &nearby.held;
-        if there.instrument.flight_path_m == held.instrument.flight_path_m {
+        let there = &nearby.instrument;
+        if there.flight_path_m == held.instrument.flight_path_m {
             return Err(invalid(
                 "the nearby flight path is the calibrated one, so it gives no slope",
             ));
@@ -759,12 +766,14 @@ fn read_pooled_with(
                 plain(sd_m)
             )));
         }
-        let other = read(there, &there.instrument, pair, None, prior_k, fit).map_err(|error| {
-            invalid(format!(
-                "the reading at the nearby flight path failed: {}",
-                bare(error)
-            ))
-        })?;
+        let other = usable(nearby.unusable.as_deref())
+            .and_then(|()| read(held, there, pair, None, prior_k, fit))
+            .map_err(|error| {
+                invalid(format!(
+                    "the reading at the nearby flight path failed: {}",
+                    bare(error)
+                ))
+            })?;
         if !other.converged {
             return Err(invalid(format!(
                 "the reading at the nearby flight path did not converge ({})",
@@ -772,7 +781,7 @@ fn read_pooled_with(
             )));
         }
         let per_m = (other.temperature_k - reading.temperature_k)
-            / (there.instrument.flight_path_m - held.instrument.flight_path_m);
+            / (there.flight_path_m - held.instrument.flight_path_m);
         slope = Some(per_m);
         from_length = Some(per_m.abs() * nearby.flight_path_sd_m);
     }
@@ -805,7 +814,7 @@ fn read_pooled_with(
 /// * `pair` — Counts of the foil's region in the sample pair.
 /// * `evaluations` — Each isotope's evaluation, for its File 32.
 /// * `covariance` — The calibration fit's instrument covariance; `None` for none.
-/// * `nearby` — The calibration at a nearby flight path; `None` for none.
+/// * `nearby` — The instrument of the calibration at a nearby flight path, read with `held`'s foil; `None` for none.
 /// * `central` — Given the central read before the reads for the sd's other shares; `None` for no call.
 ///
 /// # Errors
@@ -1272,10 +1281,12 @@ mod tests {
         assert!((reading.sigma_instrument_k.unwrap() / expected - 1.0).abs() < 1e-9);
         assert!((reading.sigma_k / 2.0_f64.hypot(expected) - 1.0).abs() < 1e-9);
 
-        let mut there = held.clone();
-        there.instrument.flight_path_m = 25.0004;
         let nearby = Nearby {
-            held: there,
+            instrument: Instrument {
+                flight_path_m: 25.0004,
+                ..held.instrument
+            },
+            unusable: None,
             flight_path_sd_m: 3e-4,
         };
         let reading = read_pooled_with(
@@ -1295,6 +1306,27 @@ mod tests {
         let alone = read_pooled_with(&held, &pair, &NO_FILE, None, Some(&nearby), &linear).unwrap();
         assert!((alone.sigma_k / 2.0_f64.hypot(from_length) - 1.0).abs() < 1e-12);
         assert_eq!(alone.sigma_instrument_k, None);
+        // The read at the nearby flight path fits the held foil, from the held temperature.
+        let fits = RefCell::new(Vec::new());
+        let recorded = |measurement: &Measurement, calibration: &Calibration| {
+            let material = measurement.regions[0].material.as_ref().unwrap();
+            fits.borrow_mut().push((
+                known(calibration.flight_path_m),
+                material.isotopes[0].1,
+                material.temperature_k,
+            ));
+            linear(measurement, calibration)
+        };
+        read_pooled_with(&held, &pair, &NO_FILE, None, Some(&nearby), &recorded).unwrap();
+        let prior = Value::Measured {
+            value: 7.0e-4,
+            sd: 0.05 * 7.0e-4,
+        };
+        let start = Value::Fitted(300.0);
+        assert_eq!(
+            fits.into_inner(),
+            [(25.0, prior, start), (25.0004, prior, start)]
+        );
 
         // A step that leaves R's domain either way is halved, and the change is scaled back to one sd.
         let seen = RefCell::new(Vec::new());
@@ -1406,10 +1438,12 @@ mod tests {
     fn a_reading_at_a_shifted_or_nearby_instrument_that_fails_is_refused() {
         let pair = pair();
         let held = held("W-184");
-        let mut there = held.clone();
-        there.instrument.flight_path_m = 25.0004;
         let nearby = Nearby {
-            held: there,
+            instrument: Instrument {
+                flight_path_m: 25.0004,
+                ..held.instrument
+            },
+            unusable: None,
             flight_path_sd_m: 3e-4,
         };
         let on_r = InstrumentCovariance {
@@ -1420,8 +1454,8 @@ mod tests {
         let steady = |measurement: &Measurement, _: &Calibration| Ok(fit_at(measurement, 640.0));
         for sd_m in [-3e-4, f64::NAN, f64::INFINITY] {
             let odd = Nearby {
-                held: nearby.held.clone(),
                 flight_path_sd_m: sd_m,
+                ..nearby.clone()
             };
             let refused = text(read_pooled_with(
                 &held,
@@ -1437,8 +1471,8 @@ mod tests {
             );
         }
         let still = Nearby {
-            held: nearby.held.clone(),
             flight_path_sd_m: 0.0,
+            ..nearby.clone()
         };
         let reading =
             read_pooled_with(&held, &pair, &NO_FILE, None, Some(&still), &steady).unwrap();
@@ -1508,8 +1542,8 @@ mod tests {
             "the reading at a shifted instrument did not converge (the step limit)"
         );
         let same = Nearby {
-            held: held.clone(),
-            flight_path_sd_m: 3e-4,
+            instrument: held.instrument,
+            ..nearby.clone()
         };
         let refused = text(read_pooled_with(
             &held,
@@ -1523,8 +1557,10 @@ mod tests {
             refused,
             "the nearby flight path is the calibrated one, so it gives no slope"
         );
-        let mut unusable = nearby.clone();
-        unusable.held.unusable = Some(" no sd: beta0".into());
+        let unusable = Nearby {
+            unusable: Some(" no sd: beta0".into()),
+            ..nearby.clone()
+        };
         let refused = text(read_pooled_with(
             &held,
             &pair,

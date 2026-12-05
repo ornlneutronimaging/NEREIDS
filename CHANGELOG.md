@@ -99,6 +99,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`endf/b-viii.0`, `endf/b-viii.1`, `tendl-2023`, `cendl-3.2`); it repeated that spelling.
   `defaults["library"]` keeps the caller's string, and no function of `nereids.thermometry`
   takes a library.
+  The foil is given once: the calibration at a nearby flight path that a reading holds
+  (`reading::Nearby`) is that calibration's instrument numbers, why it does not fix them and
+  the flight path's sd, and its read takes the foil, the library, the reading energy and the
+  reference temperature of the held instrument. A calibration whose `nearby` was given
+  another foil by hand is so read with its own foil at the nearby flight path, where its
+  nearby's was read; every calibration NEREIDS makes holds one foil.
   `nereids_pipeline::thermometry::reading::readable` holds the checks of a reading before its
   fit and `runs::region_shift` a found region's shift from the calibration's. CI fails when
   `nereids-pipeline` depends on `nereids-io`, `nereids-workflow`, an HDF5 crate or `tiff`;

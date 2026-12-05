@@ -294,8 +294,6 @@ fn pooled_of(py: Python<'_>, pair: &Bound<'_, PyAny>) -> PyResult<Pooled> {
 /// A calibration's held instrument and foil, from the wrapper's dict.
 fn held_of(held: &Bound<'_, PyDict>) -> PyResult<HeldInstrument> {
     let item = |key: &str| held.as_any().get_item(key);
-    let values = item("values")?;
-    let value = |name: &str| values.get_item(name)?.extract::<f64>();
     let names: Vec<String> = item("names")?.extract()?;
     let isotopes: Vec<PyResonanceData> = item("isotopes")?.extract()?;
     let stated: Vec<f64> = item("stated_densities")?.extract()?;
@@ -310,14 +308,7 @@ fn held_of(held: &Bound<'_, PyDict>) -> PyResult<HeldInstrument> {
     let lattice: Option<PyPhononSpectrum> = item("lattice")?.extract()?;
     let library: String = item("library")?.extract()?;
     Ok(HeldInstrument {
-        instrument: Instrument {
-            t0_us: value("t0_us")?,
-            flight_path_m: value("flight_path_m")?,
-            alpha0: value("alpha0")?,
-            beta0: value("beta0")?,
-            r: value("r")?,
-            fwhm_squared_us2: value("fwhm_squared_us2")?,
-        },
+        instrument: instrument_of(held)?,
         temperature_k: item("temperature_k")?.extract()?,
         isotopes: names
             .into_iter()
@@ -335,6 +326,20 @@ fn held_of(held: &Bound<'_, PyDict>) -> PyResult<HeldInstrument> {
         read_upper_energy_ev: item("read_upper_energy_ev")?.extract()?,
         window_flight_path_m: item("window_flight_path_m")?.extract()?,
         unusable: item("unusable")?.extract()?,
+    })
+}
+
+/// The six numbers under `values` of what a reading holds of a calibration.
+fn instrument_of(held: &Bound<'_, PyDict>) -> PyResult<Instrument> {
+    let values = held.as_any().get_item("values")?;
+    let value = |name: &str| values.get_item(name)?.extract::<f64>();
+    Ok(Instrument {
+        t0_us: value("t0_us")?,
+        flight_path_m: value("flight_path_m")?,
+        alpha0: value("alpha0")?,
+        beta0: value("beta0")?,
+        r: value("r")?,
+        fwhm_squared_us2: value("fwhm_squared_us2")?,
     })
 }
 
@@ -1199,7 +1204,8 @@ fn held_parts(
     let nearby = nearby
         .map(|(there, flight_path_sd_m)| {
             Ok::<_, PyErr>(Nearby {
-                held: held_of(&there)?,
+                instrument: instrument_of(&there)?,
+                unusable: there.as_any().get_item("unusable")?.extract()?,
                 flight_path_sd_m,
             })
         })

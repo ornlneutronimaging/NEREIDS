@@ -708,7 +708,7 @@ pub struct Held {
     pub instrument: HeldInstrument,
     /// The calibration fit's instrument covariance; `None` for none.
     pub covariance: Option<InstrumentCovariance>,
-    /// The calibration at a nearby flight path, with the flight path's sd; `None` for none.
+    /// The instrument of the calibration at a nearby flight path, with the flight path's sd; `None` for none.
     pub nearby: Option<Nearby>,
     /// The pixels the calibration pooled, where it found them.
     pub region: Option<Array2<bool>>,
@@ -726,7 +726,8 @@ impl Held {
         let nearby = (calibration.nearby.as_deref())
             .zip(calibration.sd_of("flight_path_m"))
             .map(|(there, flight_path_sd_m)| Nearby {
-                held: there.held(),
+                instrument: there.values.instrument,
+                unusable: (!there.usable).then(|| there.unusable()),
                 flight_path_sd_m,
             });
         Self {
