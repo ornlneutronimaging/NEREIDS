@@ -17,6 +17,7 @@ from nereids.thermometry import FoilCalibration, Pooled, Reading
 from oracle_thermometry import calibration as calibration_oracle
 from oracle_thermometry import pooling as oracle
 from oracle_thermometry import reading as reading_oracle
+from oracle_thermometry import runs as runs_oracle
 
 
 def _pair(bins=400, first_us=120.0, width_us=1.0, **changes):
@@ -1342,6 +1343,145 @@ class TestThermocouples:
             ("frames", "ref.nxs.h5"), ("open", "open.nxs.h5"), "Ta", 0.127, 301.79, flight_path_rule="fitted"
         )
         assert seen == {"sd": 0.0}
+
+
+class TestRunsParity:
+    def test_the_core_applies_the_run_rules_as_the_reference_does(self, monkeypatch):
+        def outcome(call, *args):
+            try:
+                return call(*args)
+            except Exception as refusal:
+                return type(refusal).__name__, str(refusal)
+
+        def bits(values):
+            return np.asarray(values, dtype=np.float64).tobytes()
+
+        def read_run_log(path, pv):
+            if logs[path, pv] is None:
+                raise KeyError(pv)
+            return logs[path, pv]
+
+        rng = np.random.default_rng(20261205)
+        runs, logs = {}, {}
+        monkeypatch.setattr(nereids, "read_run_log", read_run_log)
+        monkeypatch.setattr(nereids, "fits_run_chunks", lambda folder: runs[folder][0])
+        monkeypatch.setattr(nereids, "load_fits_run", lambda folder: runs[folder][1])
+        monkeypatch.setattr(nereids, "detect_bad_pixels", lambda sample, open_beam: np.zeros(sample.shape[1:], dtype=bool))
+
+        def charge_log(case):
+            # Sizes on each side of the sum's blocks of 8 and runs of 128, and one of a run's length.
+            size = (0, 1, 7, 8, 9, 127, 128, 129, 1000, 60001)[case % 10]
+            charge = rng.uniform(0.0, 3.0e7, size) * (rng.random(size) > 0.1)
+            kind = (case // 10) % 8
+            if kind == 1 and size:
+                charge[rng.integers(size)] = rng.choice([-1.0, math.nan, math.inf])
+            if kind == 2:
+                charge[:] = 0.0
+            return SimpleNamespace(values=charge, n_dropped_corrupt=3 if kind == 3 else 0), kind
+
+        counts, edges = np.zeros((2, 3, 3)), np.array([10.0, 20.0, 30.0])
+        refusals, loaded = set(), 0
+        for case in range(240):
+            log, kind = charge_log(case)
+            pulses, entries = int(np.count_nonzero(log.values > 0)), log.values.size
+            # Triggers at, above and below the pulses with beam, and above the log's entries.
+            shifts = rng.choice([0, 0, 0, 1, 5, -1, entries - pulses + 1], 2)
+            triggers = [max(pulses + int(shift), 1) for shift in shifts]
+            camera = [(1.0, 300.5, triggers[0]), (310.0, 610.25, triggers[1])][: 1 + case % 2]
+            runs["frames"] = (["116", "114"] if kind != 4 else [], (counts, edges, camera))
+            logs["run.nxs.h5", "proton_charge"] = log
+            ours, theirs = (outcome(load, ("frames", "run.nxs.h5")) for load in (thermometry._load, runs_oracle._load))
+            if isinstance(theirs[0], str):
+                assert ours == theirs, case
+                refusals.add(re.sub(r"\d+", "N", theirs[1]))
+                continue
+            loaded += 1
+            assert ours[0] is theirs[0] and bits(ours[1]) == bits(theirs[1]), case
+            assert repr(ours[2:]) == repr(theirs[2:]), case
+        assert loaded > 20 and refusals == {
+            "run.nxs.hN lost N corrupt proton-charge entries",
+            "run.nxs.hN holds a proton charge that is negative or not finite",
+            "run.nxs.hN holds no proton charge",
+            "frames holds no FITS frames",
+            "run.nxs.hN holds N proton-charge entries for N camera triggers in frames",
+            "run.nxs.hN holds N charged pulses for N camera triggers in frames",
+        }
+
+        def value_log(case, pv):
+            size = (1, 2, 5, 9, 130, 300)[(case + pv) % 6]
+            times = np.sort(rng.uniform(-50.0, 900.0, size))
+            times[0] = min(times[0], rng.choice([-20.0, 0.0, 0.0]))
+            values, duration = rng.uniform(20.0, 900.0, size), float(rng.uniform(100.0, 1000.0))
+            log = SimpleNamespace(times=times, values=values, duration_s=duration, n_dropped_corrupt=0)
+            kind = (case // 6) % 12 if pv == case % 4 else 0
+            if kind == 1:
+                log.times = times + rng.choice([3.0, 0.004, 1234.5, 2.0e5])
+            if kind == 2 and size > 1:
+                log.times = times[::-1].copy()
+            if kind == 3:
+                log.values[rng.integers(size)] = math.nan
+            if kind == 4:
+                log.times[rng.integers(size)] = math.inf
+            if kind == 5:
+                log.duration_s = float(rng.choice([0.0, -4.0, math.nan, math.inf]))
+            if kind == 6:
+                log.n_dropped_corrupt = 2
+            if kind == 7:
+                log.times, log.values = np.array([]), np.array([])
+            return None if kind == 8 else log
+
+        refusals, spreads = set(), 0
+        for case in range(288):
+            for pv, name in enumerate(thermometry.FOIL_THERMOCOUPLES):
+                logs["run.nxs.h5", name] = value_log(case, pv)
+            ours, theirs = (outcome(sd, "run.nxs.h5") for sd in (thermometry._thermocouple_sd, runs_oracle._thermocouple_sd))
+            if isinstance(theirs, tuple):
+                assert ours == theirs, case
+                refusals.add(re.sub(r"^.*TC\dUser(; pass| of run.nxs.h5)|starts \S+ s", "", theirs[1]).strip())
+            else:
+                spreads += 1
+                assert type(ours) is float and bits(ours) == bits(theirs), case
+        assert spreads > 50 and refusals == {
+            "temperature_sd_k",
+            "is empty or corrupt",
+            "is out of order or its run has no duration",
+            "after the run, so its mean misses the start; pass temperature_sd_k",
+        }
+
+        logs["sample.nxs.h5", "proton_charge"] = SimpleNamespace(values=rng.uniform(1.0, 3.0e7, 60001), n_dropped_corrupt=0)
+        logs["open.nxs.h5", "proton_charge"] = SimpleNamespace(values=rng.uniform(1.0, 3.0e7, 54000), n_dropped_corrupt=0)
+        no_number = np.array([10.0, 20.0, math.nan])
+        runs["sample"] = (["121"], (counts, edges, [(1.0, 300.5, 60001)]))
+        runs["a sample edge that is no number"] = (["121"], (counts, no_number, [(1.0, 300.5, 60001)]))
+        camera = [(1.0, 300.5, 54000)]
+        runs["open"] = (["122"], (np.ones((2, 3, 3)), edges.copy(), camera))
+        runs["other pixels"] = (["122"], (np.ones((2, 3, 4)), edges, camera))
+        runs["other bins"] = (["122"], (np.ones((2, 3, 3)), np.array([10.0, 20.0, 30.5]), camera))
+        runs["fewer bins"] = (["122"], (np.ones((2, 3, 3)), edges[:2], camera))
+        runs["an edge that is no number"] = (["122"], (np.ones((2, 3, 3)), no_number.copy(), camera))
+        for sample, open_beam in (
+            ("sample", "open"),
+            ("sample", "other pixels"),
+            ("sample", "other bins"),
+            ("sample", "fewer bins"),
+            ("sample", "an edge that is no number"),
+            ("a sample edge that is no number", "an edge that is no number"),
+        ):
+            pair = ((sample, "sample.nxs.h5"), (open_beam, "open.nxs.h5"))
+            ours, theirs = (outcome(load, *pair) for load in (thermometry._load_pair, runs_oracle._load_pair))
+            if open_beam != "open":
+                unlike = ("ValueError", "the sample and open-beam runs do not share time bins and pixels")
+                assert ours == theirs == unlike, pair
+                continue
+            assert dataclasses.fields(ours) == dataclasses.fields(theirs)
+            for field in dataclasses.fields(theirs):
+                mine, reference = getattr(ours, field.name), getattr(theirs, field.name)
+                if isinstance(reference, np.ndarray):
+                    assert mine.dtype == reference.dtype and mine.shape == reference.shape, field.name
+                    assert mine.tobytes() == reference.tobytes(), field.name
+                else:
+                    assert repr(mine) == repr(reference), field.name
+            assert 1.0 < ours.charge_ratio < 1.2
 
 
 class TestReading:

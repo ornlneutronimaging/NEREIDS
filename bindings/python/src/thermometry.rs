@@ -26,6 +26,7 @@ use nereids_pipeline::thermometry::reading::{
     Reading,
 };
 use nereids_pipeline::thermometry::region::{self, FoilRegion};
+use nereids_pipeline::thermometry::runs::{self, BeamCharge, Loaded, NoMean};
 use nereids_pipeline::thermometry::search::{self, Gap, GapLine, Trial};
 
 use super::{PyPhononSpectrum, PyResonanceData, parse_library_name};
@@ -247,6 +248,102 @@ fn vector(
         return Err(PyValueError::new_err(refusal(&shape)?));
     }
     Ok(array.as_array().iter().copied().collect())
+}
+
+/// `value` as float64 numbers along one dimension, or a refusal that names it `what`.
+fn numbers(py: Python<'_>, what: &str, value: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+    vector(py, value, |shape| {
+        Ok(format!("{what} have shape {}", shape.repr()?))
+    })
+}
+
+/// The entries, the pulses with beam and the total charge of a proton-charge log.
+#[pyfunction]
+#[pyo3(name = "_beam_charge")]
+fn beam_charge(
+    py: Python<'_>,
+    log: &str,
+    charge: &Bound<'_, PyAny>,
+    dropped: usize,
+) -> PyResult<(usize, f64, f64)> {
+    let charge = numbers(py, "the proton-charge entries", charge)?;
+    let beam = runs::beam_charge(log, &charge, dropped).map_err(refused)?;
+    Ok((beam.entries, beam.pulses, beam.total))
+}
+
+/// The camera's shutters with the pulses that carried beam as their triggers.
+#[pyfunction]
+#[pyo3(name = "_exposed_shutters")]
+fn exposed_shutters(
+    log: &str,
+    frames: &str,
+    beam: (usize, f64, f64),
+    camera: Vec<(f64, f64, f64)>,
+) -> PyResult<Vec<(f64, f64, f64)>> {
+    let beam = BeamCharge {
+        entries: beam.0,
+        pulses: beam.1,
+        total: beam.2,
+    };
+    let exposed = runs::exposed_shutters(log, frames, &beam, &shutters(camera)).map_err(refused)?;
+    let fields = |shutter: Shutter| (shutter.start_us, shutter.end_us, shutter.triggers);
+    Ok(exposed.into_iter().map(fields).collect())
+}
+
+/// The time-weighted mean of a logged value over its run.
+#[pyfunction]
+#[pyo3(name = "_run_mean")]
+fn run_mean(
+    py: Python<'_>,
+    log: &str,
+    times_s: &Bound<'_, PyAny>,
+    values: &Bound<'_, PyAny>,
+    duration_s: f64,
+    dropped: usize,
+) -> PyResult<f64> {
+    let times_s = numbers(py, "the log's times", times_s)?;
+    let values = numbers(py, "the log's values", values)?;
+    runs::run_mean(&times_s, &values, duration_s, dropped).map_err(|why| {
+        // The reference temperature's sd is this shell's argument of that name.
+        let advice = match why {
+            NoMean::Late(_) => "; pass temperature_sd_k",
+            _ => "",
+        };
+        PyValueError::new_err(why.text(log) + advice)
+    })
+}
+
+/// The standard deviation, n - 1 weighted, of the means.
+#[pyfunction]
+#[pyo3(name = "_spread")]
+fn spread(means: Vec<f64>) -> f64 {
+    runs::spread(&means)
+}
+
+/// The sample run's proton charge over its open-beam run's, for runs of the same bins and pixels.
+#[pyfunction]
+#[pyo3(name = "_charge_ratio")]
+fn charge_ratio(
+    py: Python<'_>,
+    sample_shape: Vec<usize>,
+    sample_edges_us: &Bound<'_, PyAny>,
+    sample_charge: f64,
+    open_shape: Vec<usize>,
+    open_edges_us: &Bound<'_, PyAny>,
+    open_charge: f64,
+) -> PyResult<f64> {
+    let sample_edges_us = numbers(py, "the sample run's time-bin edges", sample_edges_us)?;
+    let open_edges_us = numbers(py, "the open-beam run's time-bin edges", open_edges_us)?;
+    let loaded = |shape, time_edges_us, charge| Loaded {
+        shape,
+        time_edges_us,
+        charge,
+    };
+    runs::charge_ratio(
+        loaded(&sample_shape, &sample_edges_us, sample_charge),
+        loaded(&open_shape, &open_edges_us, open_charge),
+    )
+    .map_err(refused)
 }
 
 /// The `Pooled` dataclass as the core's.
@@ -955,6 +1052,11 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(foil_region_from_images, module)?)?;
     module.add_function(wrap_pyfunction!(foil_region, module)?)?;
     module.add_function(wrap_pyfunction!(pooled, module)?)?;
+    module.add_function(wrap_pyfunction!(beam_charge, module)?)?;
+    module.add_function(wrap_pyfunction!(exposed_shutters, module)?)?;
+    module.add_function(wrap_pyfunction!(run_mean, module)?)?;
+    module.add_function(wrap_pyfunction!(spread, module)?)?;
+    module.add_function(wrap_pyfunction!(charge_ratio, module)?)?;
     module.add_function(wrap_pyfunction!(density_scale, module)?)?;
     module.add_function(wrap_pyfunction!(expansion, module)?)?;
     module.add_function(wrap_pyfunction!(window, module)?)?;

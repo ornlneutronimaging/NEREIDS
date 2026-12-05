@@ -54,6 +54,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   followed none. A calibration refuses a foil whose isotope is not named for its resonance
   data, and the search takes a reading whose gap or sd is not finite, or whose sd is below 0,
   as a trial that could not read.
+- `nereids_pipeline::thermometry::runs` holds the rules on what a shell read of a raw run: the
+  pulses with beam and the charge of a proton-charge log (`beam_charge`), the camera's shutters
+  with those pulses as triggers (`exposed_shutters`), the charge ratio of a sample and
+  open-beam run of the same bins and pixels (`charge_ratio`), a logged value's time-weighted
+  mean over its run (`run_mean`, `NoMean`) and the spread of several means (`spread`).
+  `nereids.thermometry` applies them in `pool`, `calibrate` and `read_temperature`; reading the
+  files stays in Python. Each sum is pairwise, in runs of at most 128 values with eight
+  partial sums, which keeps the digits the Python rules gave, and each refusal keeps its text.
 - `CountsMap.grid_spread` and `grid_bound` report the fitted patches' summed
   grid-change spread at their last fits and the bound a converged map holds it within.
 - `nereids.thermometry.calibrate` holds the flight path by default where the
