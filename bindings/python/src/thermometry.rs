@@ -26,10 +26,17 @@ use nereids_pipeline::thermometry::reading::{
     Reading,
 };
 use nereids_pipeline::thermometry::region::{self, FoilRegion};
-use nereids_pipeline::thermometry::runs::{self, BeamCharge, Loaded, NoMean};
 use nereids_pipeline::thermometry::search::{self, Gap, GapLine, Trial};
 
-use super::{PyPhononSpectrum, PyResonanceData, parse_library_name};
+use nereids_workflow::thermometry::{
+    self as workflow, Beamline, CalibrateOptions, FetchError, Files, Held, Hooks, Note, RawRun,
+    Step, WorkflowError,
+};
+
+use super::{
+    PyPhononSpectrum, PyResonanceData, fits_error, map_io_error, parse_library_name,
+    retrieval_error, warn_unevaluated_ranges,
+};
 
 /// A refusal as a ValueError that holds the refusal's own text.
 fn refused(error: PipelineError) -> PyErr {
@@ -250,102 +257,6 @@ fn vector(
     Ok(array.as_array().iter().copied().collect())
 }
 
-/// `value` as float64 numbers along one dimension, or a refusal that names it `what`.
-fn numbers(py: Python<'_>, what: &str, value: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
-    vector(py, value, |shape| {
-        Ok(format!("{what} have shape {}", shape.repr()?))
-    })
-}
-
-/// The entries, the pulses with beam and the total charge of a proton-charge log.
-#[pyfunction]
-#[pyo3(name = "_beam_charge")]
-fn beam_charge(
-    py: Python<'_>,
-    log: &str,
-    charge: &Bound<'_, PyAny>,
-    dropped: usize,
-) -> PyResult<(usize, f64, f64)> {
-    let charge = numbers(py, "the proton-charge entries", charge)?;
-    let beam = runs::beam_charge(log, &charge, dropped).map_err(refused)?;
-    Ok((beam.entries, beam.pulses, beam.total))
-}
-
-/// The camera's shutters with the pulses that carried beam as their triggers.
-#[pyfunction]
-#[pyo3(name = "_exposed_shutters")]
-fn exposed_shutters(
-    log: &str,
-    frames: &str,
-    beam: (usize, f64, f64),
-    camera: Vec<(f64, f64, f64)>,
-) -> PyResult<Vec<(f64, f64, f64)>> {
-    let beam = BeamCharge {
-        entries: beam.0,
-        pulses: beam.1,
-        total: beam.2,
-    };
-    let exposed = runs::exposed_shutters(log, frames, &beam, &shutters(camera)).map_err(refused)?;
-    let fields = |shutter: Shutter| (shutter.start_us, shutter.end_us, shutter.triggers);
-    Ok(exposed.into_iter().map(fields).collect())
-}
-
-/// The time-weighted mean of a logged value over its run.
-#[pyfunction]
-#[pyo3(name = "_run_mean")]
-fn run_mean(
-    py: Python<'_>,
-    log: &str,
-    times_s: &Bound<'_, PyAny>,
-    values: &Bound<'_, PyAny>,
-    duration_s: f64,
-    dropped: usize,
-) -> PyResult<f64> {
-    let times_s = numbers(py, "the log's times", times_s)?;
-    let values = numbers(py, "the log's values", values)?;
-    runs::run_mean(&times_s, &values, duration_s, dropped).map_err(|why| {
-        // The reference temperature's sd is this shell's argument of that name.
-        let advice = match why {
-            NoMean::Late(_) => "; pass temperature_sd_k",
-            _ => "",
-        };
-        PyValueError::new_err(why.text(log) + advice)
-    })
-}
-
-/// The standard deviation, n - 1 weighted, of the means.
-#[pyfunction]
-#[pyo3(name = "_spread")]
-fn spread(means: Vec<f64>) -> f64 {
-    runs::spread(&means)
-}
-
-/// The sample run's proton charge over its open-beam run's, for runs of the same bins and pixels.
-#[pyfunction]
-#[pyo3(name = "_charge_ratio")]
-fn charge_ratio(
-    py: Python<'_>,
-    sample_shape: Vec<usize>,
-    sample_edges_us: &Bound<'_, PyAny>,
-    sample_charge: f64,
-    open_shape: Vec<usize>,
-    open_edges_us: &Bound<'_, PyAny>,
-    open_charge: f64,
-) -> PyResult<f64> {
-    let sample_edges_us = numbers(py, "the sample run's time-bin edges", sample_edges_us)?;
-    let open_edges_us = numbers(py, "the open-beam run's time-bin edges", open_edges_us)?;
-    let loaded = |shape, time_edges_us, charge| Loaded {
-        shape,
-        time_edges_us,
-        charge,
-    };
-    runs::charge_ratio(
-        loaded(&sample_shape, &sample_edges_us, sample_charge),
-        loaded(&open_shape, &open_edges_us, open_charge),
-    )
-    .map_err(refused)
-}
-
 /// The `Pooled` dataclass as the core's.
 fn pooled_of(py: Python<'_>, pair: &Bound<'_, PyAny>) -> PyResult<Pooled> {
     let edges = vector(py, &pair.getattr("time_edges_us")?, |_| {
@@ -544,32 +455,9 @@ fn read_pooled<'py>(
     covariance: Option<(Vec<String>, PyReadonlyArray2<'py, f64>)>,
     nearby: Option<(Bound<'py, PyDict>, f64)>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let (held, pair) = (held_of(held)?, pooled_of(py, pair)?);
+    let (held, covariance, nearby) = held_parts(held, covariance, nearby)?;
+    let pair = pooled_of(py, pair)?;
     let evaluations = evaluations_of(evaluations);
-    let covariance = covariance
-        .map(|(names, matrix)| {
-            let matrix = matrix.as_array();
-            if matrix.dim() != (names.len(), names.len()) {
-                return Err(PyValueError::new_err(format!(
-                    "the instrument covariance is {:?} for {} quantities",
-                    matrix.dim(),
-                    names.len()
-                )));
-            }
-            Ok(InstrumentCovariance {
-                names,
-                covariance: matrix.iter().copied().collect(),
-            })
-        })
-        .transpose()?;
-    let nearby = nearby
-        .map(|(there, flight_path_sd_m)| {
-            Ok::<_, PyErr>(Nearby {
-                held: held_of(&there)?,
-                flight_path_sd_m,
-            })
-        })
-        .transpose()?;
     let found = py
         .detach(|| {
             reading::read_pooled(
@@ -1047,16 +935,300 @@ fn calibrate_pooled<'py>(
     }
 }
 
+/// A raw run as `(frame folder, NeXus file)`.
+fn raw_run((frames, log): (String, String)) -> RawRun {
+    RawRun {
+        frames: frames.into(),
+        log: log.into(),
+    }
+}
+
+/// A region given by the caller as a mask of (row, column), or a refusal of its shape.
+fn given_region(
+    py: Python<'_>,
+    region: &Option<PyReadonlyArrayDyn<'_, u8>>,
+) -> PyResult<Option<Array2<bool>>> {
+    let Some(region) = region else {
+        return Ok(None);
+    };
+    let shape = PyTuple::new(py, region.shape())?;
+    let refusal = format!("region is {}, not (row, column)", shape.repr()?);
+    bits(region, &refusal).map(Some)
+}
+
+/// VENUS with the foil thermocouples the caller names.
+fn beamline(foil_thermocouples: Vec<String>) -> Beamline {
+    Beamline {
+        foil_thermocouples,
+        ..Beamline::venus()
+    }
+}
+
+/// The Python error of a workflow that did not finish; `reading` for a failure at a reading.
+fn failed(error: WorkflowError, reading: bool) -> PyErr {
+    match error {
+        WorkflowError::Log { source, .. } => map_io_error(source),
+        WorkflowError::Frames { source, .. } => fits_error(source),
+        WorkflowError::Fetch(FetchError::Retrieval { source, .. }) if reading => {
+            PyRuntimeError::new_err(source.to_string())
+        }
+        WorkflowError::Fetch(FetchError::Retrieval { cache_path, source }) => {
+            retrieval_error("", &cache_path, source)
+        }
+        WorkflowError::Refused(refusal) => refused(refusal),
+        WorkflowError::Cancelled => PyKeyboardInterrupt::new_err(()),
+        other => PyValueError::new_err(other.to_string()),
+    }
+}
+
+/// Each note as a UserWarning of the Python caller.
+fn warn_of(py: Python<'_>, notes: Vec<Note>) -> PyResult<()> {
+    for note in notes {
+        let Note::DuplicateChunks {
+            frames,
+            chunk,
+            duplicates,
+        } = note;
+        let text = format!(
+            "{frames}: loaded chunk {chunk}; chunks {duplicates:?} hold the same frames and sidecars"
+        );
+        let message = std::ffi::CString::new(text)
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        let category = py.get_type::<pyo3::exceptions::PyUserWarning>();
+        // Level 1 is the Python caller: an extension function runs in its frame.
+        PyErr::warn(py, category.as_any(), &message, 1)?;
+    }
+    Ok(())
+}
+
+/// Runs `work` with the interpreter released, looking for a signal at each step it reports.
+fn followed<T: Send>(
+    py: Python<'_>,
+    reading: bool,
+    work: impl FnOnce(Hooks<'_>) -> Result<T, WorkflowError> + Send,
+) -> PyResult<T> {
+    let cancel = AtomicBool::new(false);
+    let interrupt: Mutex<Option<PyErr>> = Mutex::new(None);
+    // Each step looks for a signal, and the workflow stops at the step that finds one.
+    let watch = |_: Step| {
+        if let Err(error) = Python::attach(|py| py.check_signals()) {
+            cancel.store(true, Ordering::Relaxed);
+            if let Ok(mut held) = interrupt.lock() {
+                held.get_or_insert(error);
+            }
+        }
+    };
+    let hooks = Hooks {
+        progress: Some(&watch),
+        cancel: Some(&cancel),
+    };
+    let found = py.detach(|| work(hooks));
+    let raised = interrupt.lock().ok().and_then(|mut held| held.take());
+    match (found, raised) {
+        (_, Some(raised)) => Err(raised),
+        (Ok(found), None) => Ok(found),
+        (Err(error), None) => Err(failed(error, reading)),
+    }
+}
+
+/// The pooled counts of a raw pair and the region found, by field name.
+#[pyfunction]
+#[pyo3(name = "_pool", signature = (sample, open_beam, region=None))]
+fn pool_runs<'py>(
+    py: Python<'py>,
+    sample: (String, String),
+    open_beam: (String, String),
+    region: Option<PyReadonlyArrayDyn<'py, u8>>,
+) -> PyResult<(Bound<'py, PyDict>, Option<Bound<'py, PyDict>>)> {
+    let region = given_region(py, &region)?;
+    let (sample, open_beam) = (raw_run(sample), raw_run(open_beam));
+    let pooling = followed(py, false, |hooks| {
+        let region = region.as_ref().map(|mask| mask.view());
+        workflow::pool(
+            &Files,
+            &sample,
+            &open_beam,
+            region,
+            &Beamline::venus(),
+            hooks,
+        )
+    })?;
+    warn_of(py, pooling.notes)?;
+    let found = pooling.region.map(|found| region_fields(py, found));
+    Ok((pooled_fields(py, pooling.pooled)?, found.transpose()?))
+}
+
+/// A calibration on raw runs: its fields, its isotopes' data, its lattice and the region found.
+#[pyfunction]
+#[pyo3(
+    name = "_calibrate",
+    signature = (sample, open_beam, material, thickness_mm, temperature_k, region, flight_path_m, flight_path_rule, temperature_sd_k, library, foil_thermocouples)
+)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn calibrate_runs<'py>(
+    py: Python<'py>,
+    sample: (String, String),
+    open_beam: (String, String),
+    material: &str,
+    thickness_mm: f64,
+    temperature_k: f64,
+    region: Option<PyReadonlyArrayDyn<'py, u8>>,
+    flight_path_m: f64,
+    flight_path_rule: &Bound<'py, PyAny>,
+    temperature_sd_k: Option<f64>,
+    library: &str,
+    foil_thermocouples: Vec<String>,
+) -> PyResult<(
+    Bound<'py, PyDict>,
+    Vec<PyResonanceData>,
+    Option<PyPhononSpectrum>,
+    Option<Bound<'py, PyDict>>,
+)> {
+    let options = CalibrateOptions {
+        region: given_region(py, &region)?,
+        flight_path_m,
+        rule: rule_of(flight_path_rule)?,
+        temperature_sd_k,
+        library: parse_library_name(library)?,
+        library_name: library.to_string(),
+    };
+    let (sample, open_beam) = (raw_run(sample), raw_run(open_beam));
+    let beamline = beamline(foil_thermocouples);
+    let calibrated = followed(py, false, |hooks| {
+        workflow::calibrate(
+            &Files,
+            &sample,
+            &open_beam,
+            material,
+            thickness_mm,
+            temperature_k,
+            &options,
+            &beamline,
+            hooks,
+        )
+    })?;
+    warn_of(py, calibrated.notes)?;
+    let mut calibration = calibrated.calibration;
+    for data in &calibration.isotopes {
+        let (z, a) = (data.isotope.z(), data.isotope.a());
+        warn_unevaluated_ranges(py, data, &format!("ENDF Z={z} A={a}"))?;
+    }
+    let isotopes = (calibration.isotopes.iter().cloned())
+        .map(|data| PyResonanceData {
+            inner: std::sync::Arc::new(data),
+        })
+        .collect();
+    let lattice = (calibration.lattice.clone()).map(|inner| PyPhononSpectrum { inner });
+    let region = calibration
+        .region
+        .take()
+        .map(|found| region_fields(py, found));
+    Ok((
+        calibration_fields(py, calibration)?,
+        isotopes,
+        lattice,
+        region.transpose()?,
+    ))
+}
+
+/// What a reading holds of a calibration, from the Python calibration's parts.
+fn held_parts(
+    held: &Bound<'_, PyDict>,
+    covariance: Option<(Vec<String>, PyReadonlyArray2<'_, f64>)>,
+    nearby: Option<(Bound<'_, PyDict>, f64)>,
+) -> PyResult<(HeldInstrument, Option<InstrumentCovariance>, Option<Nearby>)> {
+    let covariance = covariance
+        .map(|(names, matrix)| {
+            let matrix = matrix.as_array();
+            if matrix.dim() != (names.len(), names.len()) {
+                return Err(PyValueError::new_err(format!(
+                    "the instrument covariance is {:?} for {} quantities",
+                    matrix.dim(),
+                    names.len()
+                )));
+            }
+            Ok(InstrumentCovariance {
+                names,
+                covariance: matrix.iter().copied().collect(),
+            })
+        })
+        .transpose()?;
+    let nearby = nearby
+        .map(|(there, flight_path_sd_m)| {
+            Ok::<_, PyErr>(Nearby {
+                held: held_of(&there)?,
+                flight_path_sd_m,
+            })
+        })
+        .transpose()?;
+    Ok((held_of(held)?, covariance, nearby))
+}
+
+/// A reading from raw runs: its fields, the region found and that region's shift from the calibration's.
+#[pyfunction]
+#[pyo3(
+    name = "_read_temperature",
+    signature = (held, covariance, nearby, calibrated_region, sample, open_beam, region=None)
+)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn read_runs<'py>(
+    py: Python<'py>,
+    held: &Bound<'py, PyDict>,
+    covariance: Option<(Vec<String>, PyReadonlyArray2<'py, f64>)>,
+    nearby: Option<(Bound<'py, PyDict>, f64)>,
+    calibrated_region: Option<PyReadonlyArrayDyn<'py, u8>>,
+    sample: (String, String),
+    open_beam: (String, String),
+    region: Option<PyReadonlyArrayDyn<'py, u8>>,
+) -> PyResult<(
+    Bound<'py, PyDict>,
+    Option<Bound<'py, PyDict>>,
+    Option<(f64, f64)>,
+)> {
+    let (instrument, covariance, nearby) = held_parts(held, covariance, nearby)?;
+    let calibrated = calibrated_region
+        .as_ref()
+        .map(|mask| {
+            bits(
+                mask,
+                "the calibration's region is not a mask of (row, column)",
+            )
+        })
+        .transpose()?;
+    let held = Held {
+        instrument,
+        covariance,
+        nearby,
+        region: calibrated,
+    };
+    let region = given_region(py, &region)?;
+    let (sample, open_beam) = (raw_run(sample), raw_run(open_beam));
+    let read = followed(py, true, |hooks| {
+        let region = region.as_ref().map(|mask| mask.view());
+        workflow::read_temperature(
+            &Files,
+            &held,
+            &sample,
+            &open_beam,
+            region,
+            &Beamline::venus(),
+            hooks,
+        )
+    })?;
+    warn_of(py, read.notes)?;
+    let found = read.region.map(|found| region_fields(py, found));
+    Ok((
+        reading_fields(py, read.reading)?,
+        found.transpose()?,
+        read.region_shift,
+    ))
+}
+
 /// Add the natives to the module.
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(foil_region_from_images, module)?)?;
     module.add_function(wrap_pyfunction!(foil_region, module)?)?;
     module.add_function(wrap_pyfunction!(pooled, module)?)?;
-    module.add_function(wrap_pyfunction!(beam_charge, module)?)?;
-    module.add_function(wrap_pyfunction!(exposed_shutters, module)?)?;
-    module.add_function(wrap_pyfunction!(run_mean, module)?)?;
-    module.add_function(wrap_pyfunction!(spread, module)?)?;
-    module.add_function(wrap_pyfunction!(charge_ratio, module)?)?;
     module.add_function(wrap_pyfunction!(density_scale, module)?)?;
     module.add_function(wrap_pyfunction!(expansion, module)?)?;
     module.add_function(wrap_pyfunction!(window, module)?)?;
@@ -1072,6 +1244,16 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(foil_plan, module)?)?;
     module.add_function(wrap_pyfunction!(check_rules, module)?)?;
     module.add_function(wrap_pyfunction!(calibrate_pooled, module)?)?;
+    module.add_function(wrap_pyfunction!(pool_runs, module)?)?;
+    module.add_function(wrap_pyfunction!(calibrate_runs, module)?)?;
+    module.add_function(wrap_pyfunction!(read_runs, module)?)?;
+    let venus = Beamline::venus();
+    module.add(
+        "_FOIL_THERMOCOUPLES",
+        PyTuple::new(module.py(), &venus.foil_thermocouples)?,
+    )?;
+    module.add("_FLIGHT_PATH_M", venus.flight_path_m)?;
+    module.add("_LIBRARY", CalibrateOptions::of(&venus).library_name)?;
     module.add("_FLIGHT_PATH_RULES", FlightPathRule::NAMES)?;
     module.add("_UPPER_ENERGY_EV", calibration::UPPER_ENERGY_EV)?;
     module.add("_READ_UPPER_ENERGY_EV", calibration::READ_UPPER_ENERGY_EV)?;

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import math
 import warnings
 from collections.abc import Callable
@@ -15,16 +14,16 @@ from numpy.typing import NDArray
 import nereids
 
 from . import nereids as _native
-from ._region import FoilRegion, _bits, foil_region
+from ._region import FoilRegion, _bits
 
 # Evaluated nuclear data library of the resonance parameters.
-LIBRARY = "jendl5"
+LIBRARY: str = _native._LIBRARY
 # Highest neutron energy fitted, in eV.
 UPPER_ENERGY_EV: float = _native._UPPER_ENERGY_EV
 # Highest neutron energy read, in eV: Doppler sensitivity sits below it; above ~95 eV the April Ta foil reads T far low.
 READ_UPPER_ENERGY_EV: float = _native._READ_UPPER_ENERGY_EV
 # DASlogs PVs of the foil thermocouples of the VENUS furnace, in degrees C.
-FOIL_THERMOCOUPLES = tuple(f"BL10:CS:GenIO2:E1262:TC{i}User" for i in range(4))
+FOIL_THERMOCOUPLES: tuple[str, ...] = tuple(_native._FOIL_THERMOCOUPLES)
 # Rules for the calibrated flight path: held where the reference reads its temperature, or fitted.
 FLIGHT_PATH_RULES: tuple[str, ...] = tuple(_native._FLIGHT_PATH_RULES)
 # Largest reference gap accepted, in sd of the reference's reading.
@@ -50,7 +49,7 @@ GAP_CURVATURE_F: tuple[float, ...] = tuple(_native._GAP_CURVATURE_F)
 # 0.999 quantiles of the same F: a gap's slope line drops trials only for curvature beyond chance in its noise.
 GAP_SLOPE_CURVATURE_F: tuple[float, ...] = tuple(_native._GAP_SLOPE_CURVATURE_F)
 # Start of the fitted flight path in m, the VENUS nominal of NEREIDS.
-FLIGHT_PATH_M = 25.0
+FLIGHT_PATH_M: float = _native._FLIGHT_PATH_M
 # Starts of the fitted alpha0 and beta0 in 1/(us eV^0.5), of R, and of h squared in us squared.
 PULSE_START: tuple[float, ...] = tuple(_native._PULSE_START)
 # Energy span of the pulse's storage fraction, in eV.
@@ -601,80 +600,13 @@ def _evaluations(calibration: FoilCalibration) -> list[tuple[bool, str]]:
     return found
 
 
-def _load(run: tuple[str, str]) -> tuple[NDArray[np.float64], NDArray[np.float64], Any, float, str]:
+def _run(run: tuple[str, str]) -> tuple[str, str]:
     folder, log = run
-    record = nereids.read_run_log(str(log), "proton_charge")
-    charge = np.asarray(record.values, dtype=float)
-    beam = _native._beam_charge(str(log), charge, record.n_dropped_corrupt)
-    chunks = nereids.fits_run_chunks(str(folder))
-    if not chunks:
-        raise ValueError(f"{folder} holds no FITS frames")
-    # The first chunk, sorted as text, is the one the loader reads when none is named.
-    chunk = chunks[0]
-    counts, edges, camera = nereids.load_fits_run(str(folder))
-    shutters = _native._exposed_shutters(str(log), str(folder), beam, [tuple(shutter) for shutter in camera])
-    return counts, np.asarray(edges, dtype=float), shutters, beam[2], chunk
+    return str(folder), str(log)
 
 
-def _thermocouple_sd(log: str) -> float:
-    """The sd, n - 1 weighted, of the foil thermocouples' time-weighted means over a run, in K."""
-    means = []
-    for pv in FOIL_THERMOCOUPLES:
-        try:
-            record = nereids.read_run_log(str(log), pv)
-        except (OSError, KeyError, ValueError) as error:
-            raise ValueError(f"{log} has no foil thermocouple log {pv}; pass temperature_sd_k") from error
-        times, values = np.asarray(record.times, dtype=float), np.asarray(record.values, dtype=float)
-        means.append(_native._run_mean(f"{pv} of {log}", times, values, float(record.duration_s), record.n_dropped_corrupt))
-    return float(_native._spread(means))
-
-
-@dataclass(frozen=True)
-class _Pair:
-    """A raw sample and open-beam pair as loaded."""
-
-    sample_counts: NDArray[np.float64]
-    open_counts: NDArray[np.float64]
-    time_edges_us: NDArray[np.float64]
-    sample_shutters: Any
-    open_shutters: Any
-    charge_ratio: float
-    bad: NDArray[np.bool_]
-    chunks: tuple[str, str]
-
-
-def _load_pair(sample: tuple[str, str], open_beam: tuple[str, str]) -> _Pair:
-    sample_counts, edges, sample_shutters, sample_charge, sample_chunk = _load(sample)
-    open_counts, open_edges, open_shutters, open_charge, open_chunk = _load(open_beam)
-    charge_ratio = _native._charge_ratio(sample_counts.shape, edges, sample_charge, open_counts.shape, open_edges, open_charge)
-    return _Pair(
-        sample_counts=sample_counts,
-        open_counts=open_counts,
-        time_edges_us=edges,
-        sample_shutters=sample_shutters,
-        open_shutters=open_shutters,
-        charge_ratio=charge_ratio,
-        bad=np.asarray(nereids.detect_bad_pixels(sample_counts, open_beam=open_counts), dtype=bool),
-        chunks=(sample_chunk, open_chunk),
-    )
-
-
-def _pooled(pair: _Pair, mask: NDArray[np.bool_]) -> Pooled:
-    """The counts and live fractions of the masked pixels, bad pixels left out."""
-    return Pooled(
-        **_native._pooled(
-            # The core reads float64 counts in place, which needs them at aligned addresses.
-            np.require(pair.sample_counts, requirements="A"),
-            np.require(pair.open_counts, requirements="A"),
-            [float(v) for v in pair.time_edges_us],
-            pair.sample_shutters,
-            pair.open_shutters,
-            pair.charge_ratio,
-            _bits(pair.bad),
-            _bits(mask),
-            pair.chunks,
-        )
-    )
+def _given(region: NDArray[np.bool_] | None) -> NDArray[np.uint8] | None:
+    return None if region is None else _bits(region)
 
 
 def pool(
@@ -706,11 +638,8 @@ def pool(
         entries or holds a negative charge, no pixel is left, or the region
         cannot be found.
     """
-    pair = _load_pair(sample, open_beam)
-    if region is not None:
-        return _pooled(pair, region), None
-    found = foil_region(pair.sample_counts, pair.open_counts, pair.charge_ratio, excluded=pair.bad)
-    return _pooled(pair, found.pixels), found
+    fields, found = _native._pool(_run(sample), _run(open_beam), _given(region))
+    return Pooled(**fields), None if found is None else FoilRegion(**found)
 
 
 def calibrate(
@@ -765,19 +694,26 @@ def calibrate(
         If the runs cannot be pooled, a foil thermocouple log is missing while
         `temperature_sd_k` is None, or :func:`calibrate_pooled` refuses.
     """
-    if temperature_sd_k is None:
-        temperature_sd_k = _thermocouple_sd(sample[1]) if flight_path_rule == "zero_gap" else 0.0
-    pair, found = pool(sample, open_beam, region)
-    return calibrate_pooled(
-        pair,
+    fields, isotopes, lattice, found = _native._calibrate(
+        _run(sample),
+        _run(open_beam),
         material,
         thickness_mm,
         temperature_k,
-        flight_path_m=flight_path_m,
-        flight_path_rule=flight_path_rule,
-        temperature_sd_k=temperature_sd_k,
-        region=found,
+        _given(region),
+        flight_path_m,
+        flight_path_rule,
+        temperature_sd_k,
+        LIBRARY,
+        list(FOIL_THERMOCOUPLES),
     )
+    foil = {"isotopes": tuple(isotopes), "lattice": lattice}
+    calibration = _calibration_of(fields, foil, None if found is None else FoilRegion(**found))
+    names = calibration.defaults["isotopes"]
+    _warn_pulled("calibration", names, calibration.density_pulls)
+    if calibration.reference is not None:
+        _warn_pulled("reference reading", names, calibration.reference.density_pulls)
+    return calibration
 
 
 def read_temperature(
@@ -813,12 +749,18 @@ def read_temperature(
         If the runs cannot be pooled or :func:`read_pooled` refuses.
     """
     _require_usable(calibration)
-    pair, found = pool(sample, open_beam, region)
-    reading = read_pooled(calibration, pair, region=found)
-    if found is None or calibration.region is None:
-        return reading
-    shift = tuple(
-        float(np.mean(here) - np.mean(there))
-        for here, there in zip(np.nonzero(found.pixels), np.nonzero(calibration.region.pixels))
+    nearby, sd_m = calibration.nearby, calibration.sd.get("flight_path_m")
+    names, covariance = calibration.instrument_names, calibration.instrument_covariance
+    fields, found, shift = _native._read_temperature(
+        _held(calibration),
+        # The core reads the covariance in place, which needs float64 values at aligned addresses.
+        None if covariance is None or not names else (list(names), np.require(covariance, dtype=np.float64, requirements="A")),
+        None if nearby is None or sd_m is None else (_held(nearby), sd_m),
+        None if calibration.region is None else _bits(calibration.region.pixels),
+        _run(sample),
+        _run(open_beam),
+        _given(region),
     )
-    return dataclasses.replace(reading, region_shift=shift)
+    reading = Reading(**{**fields, "region": None if found is None else FoilRegion(**found), "region_shift": shift})
+    _warn_pulled("reading", calibration.defaults["isotopes"], reading.density_pulls)
+    return reading

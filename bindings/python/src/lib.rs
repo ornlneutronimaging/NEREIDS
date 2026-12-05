@@ -221,6 +221,23 @@ fn parse_library_name(library: &str) -> PyResult<EndfLibrary> {
     }
 }
 
+/// The Python error of an evaluation file's retrieval; `path` is where the file is kept.
+fn retrieval_error(prefix: &str, path: &std::path::Path, e: EndfRetrievalError) -> PyErr {
+    match e {
+        EndfRetrievalError::Io(io) => {
+            let message = format!("{prefix}{}: {io}", path.display());
+            PyErr::from(std::io::Error::new(io.kind(), message))
+        }
+        e if e.is_unavailable() => pyo3::exceptions::PyConnectionError::new_err(format!(
+            "{prefix}{e}\nFetch the file in a browser and pass the unzipped ENDF \
+             file to load_endf_file, or save it as {}. NEREIDS_ENDF_CACHE sets \
+             the cache folder.",
+            path.display()
+        )),
+        e => pyo3::exceptions::PyRuntimeError::new_err(format!("{prefix}{e}")),
+    }
+}
+
 fn load_and_parse_endf(
     isotope: &Isotope,
     lib: EndfLibrary,
@@ -228,26 +245,9 @@ fn load_and_parse_endf(
     prefix: &str,
 ) -> PyResult<ResonanceData> {
     let retriever = EndfRetriever::new();
-    let (_path, contents) =
-        retriever
-            .get_endf_file(isotope, lib, mat_num)
-            .map_err(|e| match e {
-                EndfRetrievalError::Io(io) => {
-                    let path = retriever.cache_file_path(isotope, lib);
-                    let message = format!("{prefix}{}: {io}", path.display());
-                    PyErr::from(std::io::Error::new(io.kind(), message))
-                }
-                e if e.is_unavailable() => {
-                    let path = retriever.cache_file_path(isotope, lib);
-                    pyo3::exceptions::PyConnectionError::new_err(format!(
-                        "{prefix}{e}\nFetch the file in a browser and pass the unzipped ENDF \
-                         file to load_endf_file, or save it as {}. NEREIDS_ENDF_CACHE sets \
-                         the cache folder.",
-                        path.display()
-                    ))
-                }
-                e => pyo3::exceptions::PyRuntimeError::new_err(format!("{prefix}{e}")),
-            })?;
+    let (_path, contents) = retriever
+        .get_endf_file(isotope, lib, mat_num)
+        .map_err(|e| retrieval_error(prefix, &retriever.cache_file_path(isotope, lib), e))?;
     let data = parse_endf_file2(&contents).map_err(|e| {
         pyo3::exceptions::PyValueError::new_err(format!("{prefix}ENDF parse error: {e}"))
     })?;

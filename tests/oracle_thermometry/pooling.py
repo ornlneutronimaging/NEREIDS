@@ -2,17 +2,32 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
 import nereids
-from nereids.thermometry import Pooled, _Pair
+from nereids.thermometry import Pooled
 
 # Most mean arrivals per pixel per trigger in one bin that pooled counts take; there a pixel records 0.975
 # of its arrivals, and pooling gives every pixel the region's mean fraction.
 MAX_ARRIVALS_PER_TRIGGER = 0.05
+
+
+@dataclass(frozen=True)
+class _Pair:
+    """A raw sample and open-beam pair as loaded."""
+
+    sample_counts: NDArray[np.float64]
+    open_counts: NDArray[np.float64]
+    time_edges_us: NDArray[np.float64]
+    sample_shutters: Any
+    open_shutters: Any
+    charge_ratio: float
+    bad: NDArray[np.bool_]
+    chunks: tuple[str, str]
 
 
 def _bin_triggers(edges: list[float], shutters: Any) -> NDArray[np.float64]:

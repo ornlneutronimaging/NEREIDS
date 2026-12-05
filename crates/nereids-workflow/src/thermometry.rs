@@ -1,0 +1,1153 @@
+//! Resonance thermometry from raw runs: a foil's pooled counts, the instrument's calibration and a temperature.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use ndarray::{Array2, Array3, ArrayView2};
+use nereids_core::types::Isotope;
+use nereids_endf::parser::parse_endf_file2;
+use nereids_endf::resonance::ResonanceData;
+use nereids_endf::retrieval::{EndfLibrary, EndfRetrievalError, EndfRetriever, mat_number};
+use nereids_io::error::IoError;
+use nereids_io::fits_stack::{FitsRun, fits_run_chunks, load_fits_run};
+use nereids_io::pixels::{HOT_PIXEL_K_MAD, detect_bad_pixels};
+use nereids_io::runlog::{RunLog, read_run_log};
+use nereids_pipeline::error::PipelineError;
+use nereids_pipeline::live::Shutter;
+use nereids_pipeline::thermometry::calibration::{
+    self, DENSITY_SD, FlightPathRule, FoilCalibration, Progress, READ_UPPER_ENERGY_EV, Rules,
+    UPPER_ENERGY_EV,
+};
+use nereids_pipeline::thermometry::foil;
+use nereids_pipeline::thermometry::pool::{self, Pooled, Run};
+use nereids_pipeline::thermometry::reading::{
+    self, Evaluation, HeldInstrument, InstrumentCovariance, Nearby, Reading,
+};
+use nereids_pipeline::thermometry::region::{self, DEFAULT_TOLERANCE, FoilRegion};
+use nereids_pipeline::thermometry::runs::{self, Loaded, NoMean};
+
+/// A raw frame-mode run on disk.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RawRun {
+    /// The folder of the run's frames.
+    pub frames: PathBuf,
+    /// The NeXus file that holds the run's logs.
+    pub log: PathBuf,
+}
+
+/// What a beamline names its logs, and where its flight path starts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Beamline {
+    /// Name of the proton-charge log, one entry per accelerator pulse.
+    pub charge_log: String,
+    /// Names of the foil thermocouples' logs.
+    pub foil_thermocouples: Vec<String>,
+    /// Start of the fitted flight path in m.
+    pub flight_path_m: f64,
+}
+
+impl Beamline {
+    /// VENUS at the SNS, with the four foil thermocouples of its furnace.
+    pub fn venus() -> Self {
+        Self {
+            charge_log: "proton_charge".into(),
+            foil_thermocouples: (0..4)
+                .map(|i| format!("BL10:CS:GenIO2:E1262:TC{i}User"))
+                .collect(),
+            flight_path_m: 25.0,
+        }
+    }
+}
+
+/// Where the workflow reads a run's logs and frames and an isotope's evaluation.
+pub trait Source: Sync {
+    /// The log `pv` of the NeXus file `log`.
+    fn run_log(&self, log: &Path, pv: &str) -> Result<RunLog, IoError>;
+    /// The chunks of the frame folder `frames`, sorted as text.
+    fn chunks(&self, frames: &Path) -> Result<Vec<String>, IoError>;
+    /// The first chunk of the frame folder `frames`.
+    fn frames(&self, frames: &Path) -> Result<FitsRun, IoError>;
+    /// The text of the evaluation file of `isotope`, material `mat`, in `library`.
+    fn endf_file(
+        &self,
+        isotope: &Isotope,
+        library: EndfLibrary,
+        mat: u32,
+    ) -> Result<String, EndfRetrievalError>;
+    /// Where that evaluation file is kept, for a message.
+    fn endf_cache_path(&self, isotope: &Isotope, library: EndfLibrary) -> PathBuf;
+}
+
+/// The files on disk and the ENDF cache, downloading an evaluation the cache lacks.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Files;
+
+impl Source for Files {
+    fn run_log(&self, log: &Path, pv: &str) -> Result<RunLog, IoError> {
+        read_run_log(log, pv)
+    }
+
+    fn chunks(&self, frames: &Path) -> Result<Vec<String>, IoError> {
+        fits_run_chunks(frames)
+    }
+
+    fn frames(&self, frames: &Path) -> Result<FitsRun, IoError> {
+        load_fits_run(frames, None)
+    }
+
+    fn endf_file(
+        &self,
+        isotope: &Isotope,
+        library: EndfLibrary,
+        mat: u32,
+    ) -> Result<String, EndfRetrievalError> {
+        let (_, text) = EndfRetriever::new().get_endf_file(isotope, library, mat)?;
+        Ok(text)
+    }
+
+    fn endf_cache_path(&self, isotope: &Isotope, library: EndfLibrary) -> PathBuf {
+        EndfRetriever::new().cache_file_path(isotope, library)
+    }
+}
+
+/// Why an isotope's evaluation could not be had.
+#[derive(Debug, thiserror::Error)]
+pub enum FetchError {
+    /// The library names no material for the isotope.
+    #[error("MAT number not found for Z={z} A={a}; provide mat= explicitly")]
+    NoMaterial {
+        /// The isotope's atomic number.
+        z: u32,
+        /// The isotope's mass number.
+        a: u32,
+    },
+    /// The file could not be read or downloaded.
+    #[error("{source}")]
+    Retrieval {
+        /// Where the file is kept.
+        cache_path: PathBuf,
+        /// The retrieval's error.
+        source: EndfRetrievalError,
+    },
+    /// The file's resonance data could not be parsed.
+    #[error("ENDF parse error: {0}")]
+    Parse(String),
+    /// The file holds another isotope's data.
+    #[error(
+        "ENDF data mismatch: requested Z={} A={} but file contains Z={} A={}",
+        requested.0, requested.1, found.0, found.1
+    )]
+    Mismatch {
+        /// Atomic and mass number of the isotope the caller named.
+        requested: (u32, u32),
+        /// Atomic and mass number the file holds.
+        found: (u32, u32),
+    },
+}
+
+/// Why a raw-run workflow did not finish.
+#[derive(Debug, thiserror::Error)]
+pub enum WorkflowError {
+    /// A log could not be read.
+    #[error("{source}")]
+    Log {
+        /// The NeXus file.
+        log: PathBuf,
+        /// The log's name.
+        pv: String,
+        /// The reader's error.
+        source: IoError,
+    },
+    /// A run's frames or chunks could not be read.
+    #[error("{source}")]
+    Frames {
+        /// The frame folder.
+        frames: PathBuf,
+        /// The reader's error.
+        source: IoError,
+    },
+    /// The pair's bad pixels could not be found.
+    #[error("{0}")]
+    BadPixels(IoError),
+    /// A foil thermocouple's log could not be read, and no sd was given for the reference temperature.
+    #[error("{log} has no foil thermocouple log {pv}; pass temperature_sd_k")]
+    NoThermocouple {
+        /// The NeXus file.
+        log: String,
+        /// The thermocouple's log.
+        pv: String,
+        /// The reader's error.
+        source: IoError,
+    },
+    /// A foil thermocouple's log gives no mean over its run.
+    #[error("{}", no_mean(log, why))]
+    NoMean {
+        /// The log as a message names it.
+        log: String,
+        /// What the log lacks.
+        why: NoMean,
+    },
+    /// An isotope's evaluation could not be had.
+    #[error(transparent)]
+    Fetch(#[from] FetchError),
+    /// A rule of the pipeline refused what was read or given.
+    #[error("{}", bare(.0))]
+    Refused(PipelineError),
+    /// The energy grid of the reading's window was refused.
+    #[error("{0}")]
+    Grid(PipelineError),
+    /// The cancel flag was set.
+    #[error("the workflow was cancelled")]
+    Cancelled,
+}
+
+fn no_mean(log: &str, why: &NoMean) -> String {
+    let advice = match why {
+        NoMean::Late(_) => "; pass temperature_sd_k",
+        _ => "",
+    };
+    why.text(log) + advice
+}
+
+/// A refusal's own text, without the name of its kind.
+fn bare(error: &PipelineError) -> String {
+    match error {
+        PipelineError::InvalidParameter(text) | PipelineError::ShapeMismatch(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+impl From<PipelineError> for WorkflowError {
+    fn from(error: PipelineError) -> Self {
+        match error {
+            PipelineError::Cancelled => Self::Cancelled,
+            other => Self::Refused(other),
+        }
+    }
+}
+
+/// A step of a raw-run workflow.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    /// A run's charge log and frames are read.
+    Loading(PathBuf),
+    /// The pixels behind the foil are found.
+    FindingRegion,
+    /// The region's counts are pooled.
+    Pooling,
+    /// An isotope's evaluation is read from the cache or downloaded.
+    Fetching(String),
+    /// A step of the calibration.
+    Calibration(Progress),
+    /// The sample is read with the instrument held.
+    Reading,
+}
+
+/// How a caller follows a workflow and stops it.
+#[derive(Clone, Copy, Default)]
+pub struct Hooks<'a> {
+    /// Called at each step; `None` for no report.
+    pub progress: Option<&'a (dyn Fn(Step) + Sync)>,
+    /// Checked before each step; `None` for a workflow that runs to its end.
+    pub cancel: Option<&'a AtomicBool>,
+}
+
+impl Hooks<'_> {
+    fn step(&self, step: Step) -> Result<(), WorkflowError> {
+        if self.cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(WorkflowError::Cancelled);
+        }
+        if let Some(report) = self.progress {
+            report(step);
+        }
+        Ok(())
+    }
+}
+
+/// Something a caller may want to tell its user, which stops nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Note {
+    /// Other chunks of a run's folder hold the same frames as the chunk loaded.
+    DuplicateChunks {
+        /// The frame folder.
+        frames: String,
+        /// The chunk loaded.
+        chunk: String,
+        /// The chunks that equal it.
+        duplicates: Vec<String>,
+    },
+}
+
+/// The pooled counts of a raw pair.
+#[derive(Debug, Clone)]
+pub struct Pooling {
+    /// The region's counts with their live fractions.
+    pub pooled: Pooled,
+    /// The region found; `None` where the caller gave one.
+    pub region: Option<FoilRegion>,
+    /// What the loads noted.
+    pub notes: Vec<Note>,
+}
+
+fn text(path: &Path) -> String {
+    path.display().to_string()
+}
+
+struct LoadedRun {
+    counts: Array3<f64>,
+    edges_us: Vec<f64>,
+    shutters: Vec<Shutter>,
+    charge: f64,
+    chunk: String,
+}
+
+impl LoadedRun {
+    fn shape(&self) -> [usize; 3] {
+        let (bins, rows, columns) = self.counts.dim();
+        [bins, rows, columns]
+    }
+
+    fn loaded<'a>(&'a self, shape: &'a [usize]) -> Loaded<'a> {
+        Loaded {
+            shape,
+            time_edges_us: &self.edges_us,
+            charge: self.charge,
+        }
+    }
+
+    fn run(&self) -> Run<'_> {
+        Run {
+            counts: self.counts.view(),
+            shutters: &self.shutters,
+        }
+    }
+}
+
+fn load(
+    source: &dyn Source,
+    run: &RawRun,
+    beamline: &Beamline,
+    hooks: Hooks<'_>,
+    notes: &mut Vec<Note>,
+) -> Result<LoadedRun, WorkflowError> {
+    hooks.step(Step::Loading(run.frames.clone()))?;
+    let (log, frames) = (text(&run.log), text(&run.frames));
+    let record = source
+        .run_log(&run.log, &beamline.charge_log)
+        .map_err(|source| WorkflowError::Log {
+            log: run.log.clone(),
+            pv: beamline.charge_log.clone(),
+            source,
+        })?;
+    let beam = runs::beam_charge(&log, &record.values, record.n_dropped_corrupt)?;
+    let unread = |source| WorkflowError::Frames {
+        frames: run.frames.clone(),
+        source,
+    };
+    let chunks = source.chunks(&run.frames).map_err(unread)?;
+    // The first chunk, sorted as text, is the one the loader reads when none is named.
+    let Some(chunk) = chunks.into_iter().next() else {
+        let refusal = format!("{frames} holds no FITS frames");
+        return Err(PipelineError::InvalidParameter(refusal).into());
+    };
+    let fits = source.frames(&run.frames).map_err(unread)?;
+    if !fits.duplicate_chunks.is_empty() {
+        notes.push(Note::DuplicateChunks {
+            frames: frames.clone(),
+            chunk: fits.chunk.clone(),
+            duplicates: fits.duplicate_chunks.clone(),
+        });
+    }
+    let camera: Vec<Shutter> = (fits.shutters.iter())
+        .map(|shutter| Shutter {
+            start_us: shutter.start_us,
+            end_us: shutter.end_us,
+            triggers: shutter.triggers,
+        })
+        .collect();
+    let shutters = runs::exposed_shutters(&log, &frames, &beam, &camera)?;
+    Ok(LoadedRun {
+        counts: fits.counts,
+        edges_us: fits.edges_us,
+        shutters,
+        charge: beam.total,
+        chunk,
+    })
+}
+
+/// Pools the counts of the pixels behind the foil in a raw sample and open-beam pair.
+///
+/// The beam pulses of each run are its charge log's entries with charge. A run's load, of
+/// its log and its frames, has no cancel check inside.
+///
+/// # Arguments
+/// * `source` — Where the logs and frames are read.
+/// * `sample`, `open` — The two runs.
+/// * `region` — The pixels to pool, in (row, column); `None` finds them from the pair.
+/// * `beamline` — The name of the charge log.
+/// * `hooks` — Progress and cancel.
+///
+/// # Errors
+/// [`WorkflowError::Log`] or [`WorkflowError::Frames`] if a file cannot be read;
+/// [`WorkflowError::Refused`] if a charge log, the pair, the region or the pooling is refused;
+/// [`WorkflowError::Cancelled`] once the cancel flag is set.
+pub fn pool(
+    source: &dyn Source,
+    sample: &RawRun,
+    open: &RawRun,
+    region: Option<ArrayView2<'_, bool>>,
+    beamline: &Beamline,
+    hooks: Hooks<'_>,
+) -> Result<Pooling, WorkflowError> {
+    let mut notes = Vec::new();
+    let sample = load(source, sample, beamline, hooks, &mut notes)?;
+    let open = load(source, open, beamline, hooks, &mut notes)?;
+    let (sample_shape, open_shape) = (sample.shape(), open.shape());
+    let charge_ratio = runs::charge_ratio(sample.loaded(&sample_shape), open.loaded(&open_shape))?;
+    let bad = detect_bad_pixels(&sample.counts, Some(&open.counts), Some(HOT_PIXEL_K_MAD))
+        .map_err(WorkflowError::BadPixels)?;
+    let pooled = |mask: ArrayView2<'_, bool>| {
+        pool::pool(
+            sample.run(),
+            open.run(),
+            &sample.edges_us,
+            charge_ratio,
+            bad.view(),
+            mask,
+            Some((sample.chunk.clone(), open.chunk.clone())),
+        )
+    };
+    let (pooled, region) = match region {
+        Some(mask) => {
+            hooks.step(Step::Pooling)?;
+            (pooled(mask)?, None)
+        }
+        None => {
+            hooks.step(Step::FindingRegion)?;
+            let found = region::foil_region(
+                sample.counts.view(),
+                open.counts.view(),
+                charge_ratio,
+                Some(bad.view()),
+                DEFAULT_TOLERANCE,
+            )?;
+            hooks.step(Step::Pooling)?;
+            (pooled(found.pixels.view())?, Some(found))
+        }
+    };
+    Ok(Pooling {
+        pooled,
+        region,
+        notes,
+    })
+}
+
+/// The sd, n − 1 weighted, of the time-weighted means over a run of the logs `pvs`.
+///
+/// # Errors
+/// [`WorkflowError::NoThermocouple`] if a log cannot be read; [`WorkflowError::NoMean`] if one
+/// gives no mean over its run.
+pub fn thermocouple_sd(
+    source: &dyn Source,
+    log: &Path,
+    pvs: &[String],
+) -> Result<f64, WorkflowError> {
+    let mut means = Vec::with_capacity(pvs.len());
+    for pv in pvs {
+        let record = (source.run_log(log, pv)).map_err(|source| WorkflowError::NoThermocouple {
+            log: text(log),
+            pv: pv.clone(),
+            source,
+        })?;
+        let mean = runs::run_mean(
+            &record.times,
+            &record.values,
+            record.duration_s,
+            record.n_dropped_corrupt,
+        );
+        means.push(mean.map_err(|why| WorkflowError::NoMean {
+            log: format!("{pv} of {}", text(log)),
+            why,
+        })?);
+    }
+    Ok(runs::spread(&means))
+}
+
+fn endf_text(
+    source: &dyn Source,
+    isotope: &Isotope,
+    library: EndfLibrary,
+) -> Result<String, FetchError> {
+    let (z, a) = (isotope.z(), isotope.a());
+    let mat = mat_number(isotope, library).ok_or(FetchError::NoMaterial { z, a })?;
+    (source.endf_file(isotope, library, mat)).map_err(|error| FetchError::Retrieval {
+        cache_path: source.endf_cache_path(isotope, library),
+        source: error,
+    })
+}
+
+/// The resonance data of `isotope` in `library`.
+///
+/// # Errors
+/// [`FetchError`] names what the library, the file or its data lack.
+pub fn resonances(
+    source: &dyn Source,
+    isotope: &Isotope,
+    library: EndfLibrary,
+) -> Result<ResonanceData, FetchError> {
+    let file = endf_text(source, isotope, library)?;
+    let data = parse_endf_file2(&file).map_err(|error| FetchError::Parse(error.to_string()))?;
+    if data.isotope != *isotope {
+        return Err(FetchError::Mismatch {
+            requested: (isotope.z(), isotope.a()),
+            found: (data.isotope.z(), data.isotope.a()),
+        });
+    }
+    Ok(data)
+}
+
+/// The choices of a calibration on raw runs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CalibrateOptions {
+    /// The pixels behind the foil alone; `None` finds them from the pair.
+    pub region: Option<Array2<bool>>,
+    /// Start of the fitted flight path in m; it also places the window.
+    pub flight_path_m: f64,
+    /// How the calibrated flight path is set.
+    pub rule: FlightPathRule,
+    /// The sd of the reference temperature in K; `None` reads the foil thermocouples under the zero-gap rule.
+    pub temperature_sd_k: Option<f64>,
+    /// The library of the resonance data.
+    pub library: EndfLibrary,
+    /// The library's name as messages give it.
+    pub library_name: String,
+}
+
+impl CalibrateOptions {
+    /// The zero-gap rule on JENDL-5, starting at the beamline's flight path, with the region found.
+    pub fn of(beamline: &Beamline) -> Self {
+        Self {
+            region: None,
+            flight_path_m: beamline.flight_path_m,
+            rule: FlightPathRule::ZeroGap,
+            temperature_sd_k: None,
+            library: EndfLibrary::Jendl5,
+            library_name: "jendl5".into(),
+        }
+    }
+}
+
+/// A calibration made on raw runs.
+#[derive(Debug, Clone)]
+pub struct Calibrated {
+    /// The calibration, usable or not.
+    pub calibration: FoilCalibration,
+    /// What the loads noted.
+    pub notes: Vec<Note>,
+}
+
+/// Calibrates the instrument on a raw reference pair of a foil of known temperature.
+///
+/// The rules and the foil are checked before a file is read. A run's load, of its log and
+/// its frames, has no cancel check inside, and no fit has one.
+///
+/// # Arguments
+/// * `source` — Where logs, frames and evaluations are read.
+/// * `reference`, `open` — The reference run and its open-beam run.
+/// * `material` — Element symbol of the foil.
+/// * `thickness_mm` — Foil thickness in mm.
+/// * `temperature_k` — The foil's temperature in K.
+/// * `options` — The region, the flight path's start and rule, the reference sd and the library.
+/// * `beamline` — The names of the charge log and of the foil thermocouples' logs.
+/// * `hooks` — Progress and cancel.
+///
+/// # Errors
+/// As [`pool()`], [`thermocouple_sd`] and [`resonances`]; [`WorkflowError::Refused`] if the
+/// rules, the foil or the calibration's fits are refused.
+#[allow(clippy::too_many_arguments)]
+pub fn calibrate(
+    source: &dyn Source,
+    reference: &RawRun,
+    open: &RawRun,
+    material: &str,
+    thickness_mm: f64,
+    temperature_k: f64,
+    options: &CalibrateOptions,
+    beamline: &Beamline,
+    hooks: Hooks<'_>,
+) -> Result<Calibrated, WorkflowError> {
+    let rules = |temperature_sd_k| Rules {
+        flight_path_m: options.flight_path_m,
+        upper_energy_ev: UPPER_ENERGY_EV,
+        read_upper_energy_ev: READ_UPPER_ENERGY_EV,
+        density_sd: DENSITY_SD,
+        flight_path_rule: options.rule,
+        temperature_sd_k,
+        search_start_m: None,
+    };
+    if let Some(given) = options.temperature_sd_k {
+        rules(given).check()?;
+    }
+    let plan = foil::plan(material, thickness_mm)?;
+    let temperature_sd_k = match (options.temperature_sd_k, options.rule) {
+        (Some(given), _) => given,
+        (None, FlightPathRule::ZeroGap) => {
+            thermocouple_sd(source, &reference.log, &beamline.foil_thermocouples)?
+        }
+        (None, FlightPathRule::Fitted) => 0.0,
+    };
+    let rules = rules(temperature_sd_k);
+    rules.check()?;
+    let region = options.region.as_ref().map(|mask| mask.view());
+    let pooling = pool(source, reference, open, region, beamline, hooks)?;
+    let mut data = Vec::with_capacity(plan.isotopes.len());
+    for (isotope, name, _) in &plan.isotopes {
+        hooks.step(Step::Fetching(name.clone()))?;
+        data.push(resonances(source, isotope, options.library)?);
+    }
+    let foil = plan.with_data(data)?;
+    let report = |step: Progress| {
+        if let Some(report) = hooks.progress {
+            report(Step::Calibration(step));
+        }
+    };
+    let calibration = calibration::calibrate_pooled(
+        &pooling.pooled,
+        &foil,
+        (options.library, &options.library_name),
+        temperature_k,
+        &rules,
+        pooling.region,
+        Some(&report),
+        hooks.cancel,
+    )?;
+    Ok(Calibrated {
+        calibration,
+        notes: pooling.notes,
+    })
+}
+
+/// What a reading holds of a calibration.
+#[derive(Debug, Clone)]
+pub struct Held {
+    /// The calibrated instrument and its foil.
+    pub instrument: HeldInstrument,
+    /// The calibration fit's instrument covariance; `None` for none.
+    pub covariance: Option<InstrumentCovariance>,
+    /// The calibration at a nearby flight path, with the flight path's sd; `None` for none.
+    pub nearby: Option<Nearby>,
+    /// The pixels the calibration pooled, where it found them.
+    pub region: Option<Array2<bool>>,
+}
+
+impl Held {
+    /// What a reading holds of `calibration`.
+    pub fn of(calibration: &FoilCalibration) -> Self {
+        let covariance = (calibration.instrument_covariance.as_ref())
+            .filter(|_| !calibration.instrument_names.is_empty())
+            .map(|matrix| InstrumentCovariance {
+                names: calibration.instrument_names.clone(),
+                covariance: matrix.data.clone(),
+            });
+        let nearby = (calibration.nearby.as_deref())
+            .zip(calibration.sd_of("flight_path_m"))
+            .map(|(there, flight_path_sd_m)| Nearby {
+                held: there.held(),
+                flight_path_sd_m,
+            });
+        Self {
+            instrument: calibration.held(),
+            covariance,
+            nearby,
+            region: calibration
+                .region
+                .as_ref()
+                .map(|found| found.pixels.clone()),
+        }
+    }
+}
+
+/// A temperature read from raw runs.
+#[derive(Debug, Clone)]
+pub struct Read {
+    /// The temperature, its sd, and the fit's convergence, bounds, pulls and deviance.
+    pub reading: Reading,
+    /// The region found; `None` where the caller gave one.
+    pub region: Option<FoilRegion>,
+    /// Mean row and column of the region found, less the calibration's; `None` where either was given.
+    pub region_shift: Option<(f64, f64)>,
+    /// What the loads noted.
+    pub notes: Vec<Note>,
+}
+
+/// Reads the foil's temperature from a raw sample pair with the calibrated instrument held.
+///
+/// A calibration that does not fix the instrument is refused before a file is read. A run's
+/// load, of its log and its frames, has no cancel check inside, and no fit has one.
+///
+/// # Arguments
+/// * `source` — Where logs, frames and evaluations are read.
+/// * `held` — What the reading holds of a usable calibration of the same instrument and foil.
+/// * `sample`, `open` — The sample run and its open-beam run.
+/// * `region` — The pixels behind the foil alone; `None` finds them from the pair.
+/// * `beamline` — The name of the charge log.
+/// * `hooks` — Progress and cancel.
+///
+/// # Errors
+/// As [`pool()`]; [`WorkflowError::Fetch`] if an evaluation the library names cannot be read;
+/// [`WorkflowError::Refused`] if the calibration, the window or a fit is refused.
+pub fn read_temperature(
+    source: &dyn Source,
+    held: &Held,
+    sample: &RawRun,
+    open: &RawRun,
+    region: Option<ArrayView2<'_, bool>>,
+    beamline: &Beamline,
+    hooks: Hooks<'_>,
+) -> Result<Read, WorkflowError> {
+    reading::fixed(&held.instrument)?;
+    let pooling = pool(source, sample, open, region, beamline, hooks)?;
+    let (pooled, instrument) = (&pooling.pooled, &held.instrument);
+    reading::window(
+        pooled,
+        instrument.read_upper_energy_ev,
+        instrument.window_flight_path_m,
+    )?;
+    reading::readable(instrument, pooled).map_err(WorkflowError::Grid)?;
+    let mut evaluations = Vec::with_capacity(held.instrument.isotopes.len());
+    for isotope in &held.instrument.isotopes {
+        hooks.step(Step::Fetching(isotope.name.clone()))?;
+        let of = &isotope.data.isotope;
+        evaluations.push(match endf_text(source, of, held.instrument.library) {
+            Ok(file) => Evaluation::Text(file),
+            Err(none @ FetchError::NoMaterial { .. }) => Evaluation::Unreadable(none.to_string()),
+            Err(other) => return Err(other.into()),
+        });
+    }
+    hooks.step(Step::Reading)?;
+    let reading = reading::read_pooled(
+        &held.instrument,
+        &pooling.pooled,
+        &evaluations,
+        held.covariance.as_ref(),
+        held.nearby.as_ref(),
+    )?;
+    let region_shift = (pooling.region.as_ref())
+        .zip(held.region.as_ref())
+        .map(|(found, calibrated)| runs::region_shift(found.pixels.view(), calibrated.view()));
+    Ok(Read {
+        reading,
+        region: pooling.region,
+        region_shift,
+        notes: pooling.notes,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use nereids_pipeline::thermometry::reading::Instrument;
+
+    use super::*;
+
+    /// Logs, runs and an evaluation held in memory, with each read noted in order.
+    #[derive(Default)]
+    struct Prepared {
+        logs: HashMap<(String, String), RunLog>,
+        runs: HashMap<String, (Vec<String>, FitsRun)>,
+        evaluation: Option<String>,
+        seen: Mutex<Vec<String>>,
+    }
+
+    impl Prepared {
+        fn note(&self, read: String) {
+            self.seen.lock().unwrap().push(read);
+        }
+
+        fn seen(&self) -> Vec<String> {
+            std::mem::take(&mut *self.seen.lock().unwrap())
+        }
+
+        fn log(&mut self, file: &str, pv: &str, times: &[f64], values: &[f64]) {
+            let log = RunLog {
+                times: times.to_vec(),
+                values: values.to_vec(),
+                duration_s: 10.0,
+                offset_iso: None,
+                n_dropped_corrupt: 0,
+            };
+            self.logs.insert((file.into(), pv.into()), log);
+        }
+
+        fn charge(&mut self, file: &str, values: &[f64]) {
+            let times: Vec<f64> = (0..values.len()).map(|k| k as f64 / 60.0).collect();
+            self.log(file, "proton_charge", &times, values);
+        }
+
+        fn run(&mut self, frames: &str, counts: Array3<f64>, triggers: f64, chunks: &[&str]) {
+            let bins = counts.dim().0;
+            let fits = FitsRun {
+                counts,
+                edges_us: (0..=bins).map(|k| 100.0 + 10.0 * k as f64).collect(),
+                shutters: vec![nereids_io::fits_stack::Shutter {
+                    start_us: 100.0,
+                    end_us: 100.0 + 10.0 * bins as f64,
+                    triggers,
+                }],
+                chunk: chunks.first().copied().unwrap_or("114").to_string(),
+                duplicate_chunks: chunks.iter().skip(1).map(|c| c.to_string()).collect(),
+            };
+            let chunks = chunks.iter().map(|c| c.to_string()).collect();
+            self.runs.insert(frames.into(), (chunks, fits));
+        }
+    }
+
+    impl Source for Prepared {
+        fn run_log(&self, log: &Path, pv: &str) -> Result<RunLog, IoError> {
+            self.note(format!("{pv} of {}", log.display()));
+            let key = (text(log), pv.to_string());
+            (self.logs.get(&key).cloned())
+                .ok_or_else(|| IoError::InvalidParameter(format!("no log {pv}")))
+        }
+
+        fn chunks(&self, frames: &Path) -> Result<Vec<String>, IoError> {
+            self.note(format!("chunks of {}", frames.display()));
+            (self.runs.get(&text(frames)))
+                .map(|(chunks, _)| chunks.clone())
+                .ok_or_else(|| IoError::NotADirectory(text(frames)))
+        }
+
+        fn frames(&self, frames: &Path) -> Result<FitsRun, IoError> {
+            self.note(format!("frames of {}", frames.display()));
+            (self.runs.get(&text(frames)))
+                .map(|(_, fits)| fits.clone())
+                .ok_or_else(|| IoError::NotADirectory(text(frames)))
+        }
+
+        fn endf_file(
+            &self,
+            isotope: &Isotope,
+            _: EndfLibrary,
+            _: u32,
+        ) -> Result<String, EndfRetrievalError> {
+            self.note(format!("evaluation of Z={} A={}", isotope.z(), isotope.a()));
+            (self.evaluation.clone())
+                .ok_or_else(|| EndfRetrievalError::NetworkError("no route".into()))
+        }
+
+        fn endf_cache_path(&self, _: &Isotope, _: EndfLibrary) -> PathBuf {
+            "cache/JENDL-5/Ta-181.endf".into()
+        }
+    }
+
+    fn raw(name: &str) -> RawRun {
+        RawRun {
+            frames: name.into(),
+            log: format!("{name}.nxs.h5").into(),
+        }
+    }
+
+    fn said<T: std::fmt::Debug>(result: Result<T, WorkflowError>) -> String {
+        match result {
+            Err(error) => error.to_string(),
+            Ok(found) => panic!("not refused: {found:?}"),
+        }
+    }
+
+    #[test]
+    fn a_raw_pair_is_read_in_order_and_what_cannot_be_pooled_is_refused() {
+        let venus = Beamline::venus();
+        let mut source = Prepared::default();
+        let counts = || {
+            Array3::from_shape_fn((4, 3, 3), |(bin, row, column)| {
+                ((bin + row + column) % 3) as f64
+            })
+        };
+        // 1100 entries, 1000 with charge, against the camera's 1000 triggers.
+        let mut charge = vec![2.0; 1000];
+        charge.extend([0.0; 100]);
+        source.charge("sample.nxs.h5", &charge);
+        source.charge("open.nxs.h5", &vec![1.0; 1000]);
+        source.run("sample", counts(), 1000.0, &["114", "116"]);
+        source.run("open", counts(), 1000.0, &["118"]);
+        let mask = Array2::from_elem((3, 3), true);
+        let steps = Mutex::new(Vec::new());
+        let report = |step: Step| steps.lock().unwrap().push(step);
+        let hooks = Hooks {
+            progress: Some(&report),
+            cancel: None,
+        };
+        let (sample, open) = (raw("sample"), raw("open"));
+        let pooling = pool(&source, &sample, &open, Some(mask.view()), &venus, hooks).unwrap();
+        assert_eq!(pooling.pooled.charge_ratio, 2.0);
+        assert_eq!(pooling.pooled.pixels, 9.0);
+        assert_eq!(pooling.pooled.chunks, Some(("114".into(), "118".into())));
+        assert_eq!(pooling.pooled.sample_counts.len(), 4);
+        assert!(pooling.region.is_none());
+        let duplicate = Note::DuplicateChunks {
+            frames: "sample".into(),
+            chunk: "114".into(),
+            duplicates: vec!["116".into()],
+        };
+        assert_eq!(pooling.notes, [duplicate]);
+        assert_eq!(
+            *steps.lock().unwrap(),
+            [
+                Step::Loading("sample".into()),
+                Step::Loading("open".into()),
+                Step::Pooling
+            ]
+        );
+        let reads = [
+            "proton_charge of sample.nxs.h5",
+            "chunks of sample",
+            "frames of sample",
+            "proton_charge of open.nxs.h5",
+            "chunks of open",
+            "frames of open",
+        ];
+        assert_eq!(source.seen(), reads);
+
+        let pooled = |source: &Prepared, sample: &str, open: &str, mask: &Array2<bool>| {
+            let (sample, open) = (raw(sample), raw(open));
+            let none = Hooks::default();
+            said(pool(
+                source,
+                &sample,
+                &open,
+                Some(mask.view()),
+                &venus,
+                none,
+            ))
+        };
+        // A charge log that is refused is refused before the run's frames are read.
+        source.charge("dark.nxs.h5", &[0.0; 1000]);
+        source.run("dark", counts(), 1000.0, &["114"]);
+        assert_eq!(
+            pooled(&source, "dark", "open", &mask),
+            "dark.nxs.h5 holds no proton charge"
+        );
+        assert_eq!(source.seen(), ["proton_charge of dark.nxs.h5"]);
+        // The log and the frames are named as the caller named them.
+        source.charge("short.nxs.h5", &vec![1.0; 900]);
+        source.run("short", counts(), 1000.0, &["114"]);
+        assert_eq!(
+            pooled(&source, "short", "open", &mask),
+            "short.nxs.h5 holds 900 proton-charge entries for 1000 camera triggers in short"
+        );
+        source.charge("empty.nxs.h5", &vec![1.0; 1000]);
+        source.run("empty", counts(), 1000.0, &[]);
+        assert_eq!(
+            pooled(&source, "empty", "open", &mask),
+            "empty holds no FITS frames"
+        );
+        assert_eq!(source.seen().last().unwrap(), "chunks of empty");
+        source.charge("wide.nxs.h5", &vec![1.0; 1000]);
+        source.run("wide", Array3::zeros((4, 3, 4)), 1000.0, &["114"]);
+        assert_eq!(
+            pooled(&source, "sample", "wide", &mask),
+            "the sample and open-beam runs do not share time bins and pixels"
+        );
+        let other = Array2::from_elem((2, 3), true);
+        assert_eq!(
+            pooled(&source, "sample", "open", &other),
+            "region is (2, 3) and the detector (3, 3)"
+        );
+        // What cannot be read keeps the reader's error.
+        let (sample, missing) = (raw("sample"), raw("missing"));
+        let unread = pool(
+            &source,
+            &missing,
+            &sample,
+            Some(mask.view()),
+            &venus,
+            Hooks::default(),
+        );
+        assert!(matches!(unread, Err(WorkflowError::Log { ref pv, .. }) if pv == "proton_charge"));
+        source.charge("unframed.nxs.h5", &vec![1.0; 1000]);
+        let unframed = raw("unframed");
+        let unread = pool(
+            &source,
+            &unframed,
+            &sample,
+            Some(mask.view()),
+            &venus,
+            Hooks::default(),
+        );
+        assert!(matches!(unread, Err(WorkflowError::Frames { .. })));
+
+        // A cancel stops the workflow before its next step: here before the open-beam run is read.
+        source.seen();
+        let cancel = AtomicBool::new(false);
+        let stop = |step: Step| {
+            if step == Step::Loading("sample".into()) {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        };
+        let hooks = Hooks {
+            progress: Some(&stop),
+            cancel: Some(&cancel),
+        };
+        let stopped = pool(
+            &source,
+            &sample,
+            &raw("open"),
+            Some(mask.view()),
+            &venus,
+            hooks,
+        );
+        assert!(matches!(stopped, Err(WorkflowError::Cancelled)));
+        assert_eq!(source.seen().len(), 3);
+        let stopped = pool(
+            &source,
+            &sample,
+            &raw("open"),
+            Some(mask.view()),
+            &venus,
+            hooks,
+        );
+        assert!(matches!(stopped, Err(WorkflowError::Cancelled)));
+        assert!(source.seen().is_empty());
+    }
+
+    #[test]
+    fn the_thermocouples_are_read_only_where_their_sd_is_needed_and_refusals_come_before_the_files()
+    {
+        let venus = Beamline::venus();
+        let pvs = &venus.foil_thermocouples;
+        let mut source = Prepared::default();
+        // Over the 10 s run: 27 for 2 s then 29; 0 before the run counts for nothing; 30; 31 until 9 s, then 41.
+        source.log("reference.nxs.h5", &pvs[0], &[0.0, 2.0], &[27.0, 29.0]);
+        source.log("reference.nxs.h5", &pvs[1], &[-10.0, 0.0], &[0.0, 29.0]);
+        source.log("reference.nxs.h5", &pvs[2], &[0.0], &[30.0]);
+        source.log("reference.nxs.h5", &pvs[3], &[0.0, 9.0], &[31.0, 41.0]);
+        let log = Path::new("reference.nxs.h5");
+        let sd = thermocouple_sd(&source, log, pvs).unwrap();
+        assert!((sd - (6.92_f64 / 3.0).sqrt()).abs() < 1e-12);
+        source.log("reference.nxs.h5", &pvs[2], &[3.0], &[30.0]);
+        assert_eq!(
+            said(thermocouple_sd(&source, log, pvs)),
+            format!(
+                "the log {} of reference.nxs.h5 starts 3 s after the run, so its mean misses the \
+                 start; pass temperature_sd_k",
+                pvs[2]
+            )
+        );
+        source
+            .logs
+            .remove(&("reference.nxs.h5".to_string(), pvs[2].clone()));
+        assert_eq!(
+            said(thermocouple_sd(&source, log, pvs)),
+            format!(
+                "reference.nxs.h5 has no foil thermocouple log {}; pass temperature_sd_k",
+                pvs[2]
+            )
+        );
+        source.log("reference.nxs.h5", &pvs[2], &[0.0], &[30.0]);
+        source.seen();
+
+        // The frames are not there, so each calibration ends at its first run's charge log.
+        let (reference, open) = (raw("reference"), raw("open"));
+        let calibrate_with = |source: &Prepared, material: &str, options: &CalibrateOptions| {
+            let none = Hooks::default();
+            let result = calibrate(
+                source, &reference, &open, material, 0.127, 300.0, options, &venus, none,
+            );
+            (result.map(|found| found.calibration.usable), source.seen())
+        };
+        let options = CalibrateOptions::of(&venus);
+        assert_eq!(
+            (options.flight_path_m, options.rule),
+            (25.0, FlightPathRule::ZeroGap)
+        );
+        let (unread, seen) = calibrate_with(&source, "Ta", &options);
+        assert!(matches!(unread, Err(WorkflowError::Log { .. })));
+        let thermocouples: Vec<String> = pvs
+            .iter()
+            .map(|pv| format!("{pv} of reference.nxs.h5"))
+            .collect();
+        assert_eq!(seen[..4], thermocouples[..]);
+        assert_eq!(seen[4..], ["proton_charge of reference.nxs.h5"]);
+        let given = CalibrateOptions {
+            temperature_sd_k: Some(0.4),
+            ..options.clone()
+        };
+        let fitted = CalibrateOptions {
+            rule: FlightPathRule::Fitted,
+            ..options.clone()
+        };
+        for options in [&given, &fitted] {
+            let (unread, seen) = calibrate_with(&source, "Ta", options);
+            assert!(matches!(unread, Err(WorkflowError::Log { .. })));
+            assert_eq!(seen, ["proton_charge of reference.nxs.h5"]);
+        }
+        // Rules no calibration can follow and a foil that cannot be planned are refused before a file is read.
+        let negative = CalibrateOptions {
+            temperature_sd_k: Some(-1.0),
+            ..options.clone()
+        };
+        for (material, options) in [("Ta", &negative), ("Xx", &options)] {
+            let (refused, seen) = calibrate_with(&source, material, options);
+            assert!(
+                matches!(refused, Err(WorkflowError::Refused(_))),
+                "{material}"
+            );
+            assert!(seen.is_empty(), "{material}: {seen:?}");
+        }
+
+        // A calibration that does not fix the instrument is refused before a file is read.
+        let instrument = HeldInstrument {
+            instrument: Instrument {
+                t0_us: 1.0,
+                flight_path_m: 25.0,
+                alpha0: 0.7,
+                beta0: 0.05,
+                r: 0.5,
+                fwhm_squared_us2: 0.3,
+            },
+            temperature_k: 300.0,
+            isotopes: Vec::new(),
+            lattice: None,
+            library: EndfLibrary::Jendl5,
+            library_name: "jendl5".into(),
+            density_sd: DENSITY_SD,
+            read_upper_energy_ev: READ_UPPER_ENERGY_EV,
+            window_flight_path_m: 25.0,
+            unusable: Some(" on a bound: r;".into()),
+        };
+        let held = Held {
+            instrument,
+            covariance: None,
+            nearby: None,
+            region: None,
+        };
+        let read = read_temperature(
+            &source,
+            &held,
+            &reference,
+            &open,
+            None,
+            &venus,
+            Hooks::default(),
+        );
+        assert_eq!(
+            said(read),
+            "the calibration does not fix the instrument: on a bound: r;"
+        );
+        assert!(source.seen().is_empty());
+
+        // An evaluation that cannot be had names where its file is kept; one that is no evaluation is a parse error.
+        let ta181 = Isotope::new(73, 181).unwrap();
+        let unreachable = resonances(&source, &ta181, EndfLibrary::Jendl5);
+        assert!(matches!(
+            unreachable,
+            Err(FetchError::Retrieval { ref cache_path, .. }) if cache_path.ends_with("Ta-181.endf")
+        ));
+        source.evaluation = Some("no evaluation".into());
+        let unparsed = resonances(&source, &ta181, EndfLibrary::Jendl5);
+        assert!(matches!(unparsed, Err(FetchError::Parse(_))));
+        assert_eq!(source.seen().len(), 2);
+    }
+}

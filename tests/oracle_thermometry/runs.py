@@ -9,7 +9,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 import nereids
-from nereids.thermometry import _Pair
+from oracle_thermometry.pooling import _Pair
 
 # DASlogs PVs of the foil thermocouples of the VENUS furnace, in degrees C.
 FOIL_THERMOCOUPLES = tuple(f"BL10:CS:GenIO2:E1262:TC{i}User" for i in range(4))

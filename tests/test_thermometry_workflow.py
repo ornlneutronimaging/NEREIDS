@@ -3,6 +3,7 @@
 import dataclasses
 import math
 import re
+import shutil
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,11 +14,30 @@ from _fixtures import _refused, _write_tpx1_run
 
 import nereids
 from nereids import thermometry
-from nereids.thermometry import FoilCalibration, Pooled, Reading
+from nereids._region import _bits
+from nereids.thermometry import FoilCalibration, FoilRegion, Pooled, Reading
 from oracle_thermometry import calibration as calibration_oracle
 from oracle_thermometry import pooling as oracle
 from oracle_thermometry import reading as reading_oracle
-from oracle_thermometry import runs as runs_oracle
+from oracle_thermometry import workflow as workflow_oracle
+
+
+def _core_pooled(pair, mask):
+    """The core's pooling of a loaded pair's region, bad pixels left out."""
+    return Pooled(
+        **thermometry._native._pooled(
+            # The core reads float64 counts in place, which needs them at aligned addresses.
+            np.require(pair.sample_counts, requirements="A"),
+            np.require(pair.open_counts, requirements="A"),
+            [float(v) for v in pair.time_edges_us],
+            pair.sample_shutters,
+            pair.open_shutters,
+            pair.charge_ratio,
+            _bits(pair.bad),
+            _bits(mask),
+            pair.chunks,
+        )
+    )
 
 
 def _pair(bins=400, first_us=120.0, width_us=1.0, **changes):
@@ -169,51 +189,6 @@ class TestFoil:
             thermometry._foil("Fe", 0.1, "jendl5")
 
 
-class TestChargeLog:
-    @pytest.fixture
-    def run(self, tmp_path):
-        frames = np.ones((4, 2, 2), dtype=np.int16)
-        _write_tpx1_run(tmp_path / "frames", frames, triggers=1000)
-        return tmp_path / "frames"
-
-    def _charge(self, monkeypatch, charge):
-        log = SimpleNamespace(values=np.asarray(charge, dtype=float), n_dropped_corrupt=0)
-        monkeypatch.setattr(nereids, "read_run_log", lambda path, pv: log)
-
-    def test_the_beam_pulses_are_the_entries_with_charge(self, monkeypatch, run):
-        for extra in (0, 120):
-            self._charge(monkeypatch, np.r_[np.ones(900), np.zeros(100 + extra)])
-            _, _, shutters, total, chunk = thermometry._load((str(run), "run.nxs.h5"))
-            assert total == 900.0, extra
-            assert chunk == "114"
-            assert [s[2] for s in shutters] == [900.0]
-
-    def test_a_run_whose_exposure_cannot_be_read_is_refused(self, monkeypatch, run):
-        for values, dropped, message in (
-            ([2.0, -1.0], 0, "negative or not finite"),
-            ([2.0, math.nan], 0, "negative or not finite"),
-            ([2.0, 3.0], 4, "lost 4 corrupt"),
-            ([], 0, "no proton charge"),
-            ([0.0, 0.0], 0, "no proton charge"),
-        ):
-            log = SimpleNamespace(values=np.array(values, dtype=float), n_dropped_corrupt=dropped)
-            with monkeypatch.context() as patch:
-                patch.setattr(nereids, "read_run_log", lambda path, pv: log)
-                patch.setattr(nereids, "load_fits_run", lambda *args, **kwargs: pytest.fail("the frames were read"))
-                _refused(f"charge {values}, {dropped} dropped", lambda: thermometry._load(("frames", "run.nxs.h5")), match=message)
-        for charge, message in (
-            (np.ones(900), "900 proton-charge entries for 1000 camera triggers"),
-            (np.ones(1001), "1001 charged pulses for 1000 camera triggers"),
-        ):
-            self._charge(monkeypatch, charge)
-            _refused(f"{charge.size} entries", lambda: thermometry._load((str(run), "run.nxs.h5")), match=message)
-        log = SimpleNamespace(values=np.array([2.0, 3.0]), n_dropped_corrupt=0)
-        monkeypatch.setattr(nereids, "read_run_log", lambda path, pv: log)
-        monkeypatch.setattr(nereids, "fits_run_chunks", lambda folder: [])
-        monkeypatch.setattr(nereids, "load_fits_run", lambda *args, **kwargs: pytest.fail("the frames were read"))
-        _refused("no frames", lambda: thermometry._load(("empty_folder", "run.nxs.h5")), match="empty_folder holds no FITS frames")
-
-
 class TestPooling:
     def _pair(self):
         rng = np.random.default_rng(11)
@@ -222,7 +197,7 @@ class TestPooling:
         bad[2, 3] = True
         edges = 100.0 + 10.0 * np.arange(shape[0] + 1)
         shutter = [(float(edges[0]), float(edges[-1]), 5000.0)]
-        return thermometry._Pair(
+        return oracle._Pair(
             sample_counts=rng.poisson(20.0, shape).astype(float),
             open_counts=rng.poisson(40.0, shape).astype(float),
             time_edges_us=edges,
@@ -238,7 +213,7 @@ class TestPooling:
         mask = np.zeros((5, 7), dtype=bool)
         mask[1:4, 2:6] = True
         mask[1, 2] = False
-        pooled = thermometry._pooled(pair, mask)
+        pooled = _core_pooled(pair, mask)
         kept = mask & ~pair.bad
         assert pooled.pixels == kept.sum() == 10
         assert pooled.charge_ratio == 0.9
@@ -264,7 +239,7 @@ class TestPooling:
         before = pair.sample_counts.copy(), pair.open_counts.copy()
         corners = np.zeros((5, 7), dtype=bool)
         corners[0, 0] = corners[4, 6] = True
-        assert thermometry._pooled(pair, corners).pixels == 2
+        assert _core_pooled(pair, corners).pixels == 2
         assert np.array_equal(pair.sample_counts, before[0])
         assert np.array_equal(pair.open_counts, before[1])
 
@@ -275,7 +250,7 @@ class TestPooling:
         counts = np.broadcast_to(recorded[:, None, None], shape).copy()
         edges = 100.0 + 10.0 * np.arange(shape[0] + 1)
         shutter = [(float(edges[0]), float(edges[-1]), triggers)]
-        return thermometry._Pair(
+        return oracle._Pair(
             sample_counts=counts,
             open_counts=counts.copy(),
             time_edges_us=edges,
@@ -288,7 +263,7 @@ class TestPooling:
 
     def test_the_pooled_live_fraction_carries_the_first_hit_count_law(self):
         pair = self._first_hit_pair(0.02)
-        pooled = thermometry._pooled(pair, np.ones((3, 4), dtype=bool))
+        pooled = _core_pooled(pair, np.ones((3, 4), dtype=bool))
         arrivals = pooled.pixels * 500.0 * 0.02
         assert pooled.open_counts == pytest.approx(arrivals * pooled.open_live, rel=1e-12)
         assert pooled.sample_counts == pytest.approx(arrivals * pooled.sample_live, rel=1e-12)
@@ -298,7 +273,7 @@ class TestPooling:
         busy = self._first_hit_pair(0.04, shape=(6, 1, 2))
         pair.sample_counts[:, 0, 1] = busy.sample_counts[:, 0, 1]
         pair.open_counts[:, 0, 1] = busy.open_counts[:, 0, 1]
-        pooled = thermometry._pooled(pair, np.ones((1, 2), dtype=bool))
+        pooled = _core_pooled(pair, np.ones((1, 2), dtype=bool))
         # Each pixel receives 500 λ arrivals in every bin, live or not.
         assert pooled.open_counts == pytest.approx(500.0 * (0.01 + 0.04) * pooled.open_live, rel=1e-12)
 
@@ -308,7 +283,7 @@ class TestPooling:
         for counts, scale in ((pair.sample_counts, 0.6), (pair.open_counts, 1.0)):
             for (row, col), rate in np.ndenumerate(rates):
                 counts[:, row, col] = self._first_hit_pair(scale * rate, shape=(8, 1, 1)).open_counts[:, 0, 0]
-        pooled = thermometry._pooled(pair, np.ones((2, 3), dtype=bool))
+        pooled = _core_pooled(pair, np.ones((2, 3), dtype=bool))
         for counts, live, scale in (
             (pooled.sample_counts, pooled.sample_live, 0.6),
             (pooled.open_counts, pooled.open_live, 1.0),
@@ -320,12 +295,12 @@ class TestPooling:
         # The last bin, 150–160 µs, opens inside the shutter and its centre lies at the close.
         shutter = [(100.0, 155.0, 500.0)]
         pair = dataclasses.replace(pair, sample_shutters=shutter, open_shutters=shutter)
-        pooled = thermometry._pooled(pair, np.ones((3, 4), dtype=bool))
+        pooled = _core_pooled(pair, np.ones((3, 4), dtype=bool))
         assert pooled.open_counts == pytest.approx(pooled.pixels * 500.0 * 0.02 * pooled.open_live, rel=1e-12)
 
     def test_a_region_that_cannot_be_pooled_is_refused(self):
         pair = self._first_hit_pair(2.0 * thermometry.MAX_ARRIVALS_PER_TRIGGER)
-        _refused("busy region", lambda: thermometry._pooled(pair, np.ones((3, 4), dtype=bool)), match="first-hit")
+        _refused("busy region", lambda: _core_pooled(pair, np.ones((3, 4), dtype=bool)), match="first-hit")
 
         pair = self._first_hit_pair(0.001, shape=(6, 4, 5))
         hot = self._first_hit_pair(2.0, shape=(6, 4, 5))
@@ -336,13 +311,13 @@ class TestPooling:
         assert -math.log1p(-mean_q) < thermometry.MAX_ARRIVALS_PER_TRIGGER
         _refused(
             "one busy pixel",
-            lambda: thermometry._pooled(pair, np.ones((4, 5), dtype=bool)),
+            lambda: _core_pooled(pair, np.ones((4, 5), dtype=bool)),
             match=r"pixel 0 of the region holds 2 mean arrivals per trigger in bin \d.*first-hit",
         )
 
         pair = self._pair()
-        _refused("another shape", lambda: thermometry._pooled(pair, np.ones((5, 6), dtype=bool)), match="region is")
-        _refused("no pixel", lambda: thermometry._pooled(pair, pair.bad), match="no pixel is left")
+        _refused("another shape", lambda: _core_pooled(pair, np.ones((5, 6), dtype=bool)), match="region is")
+        _refused("no pixel", lambda: _core_pooled(pair, pair.bad), match="no pixel is left")
 
     def test_the_core_pools_as_the_reference_does(self):
         def outcome(pool, pair, mask):
@@ -361,7 +336,7 @@ class TestPooling:
             return np.asarray(values, dtype=np.float64).tobytes()
 
         def refused(label, pair, mask, tied=False):
-            ours, theirs = outcome(thermometry._pooled, pair, mask), outcome(oracle._pooled, pair, mask)
+            ours, theirs = outcome(_core_pooled, pair, mask), outcome(oracle._pooled, pair, mask)
             assert isinstance(ours, tuple) and isinstance(theirs, tuple), f"{label}: not refused by both"
             if tied:
                 # Equal arrivals in every bin: the last digit of each decides the bin named.
@@ -369,7 +344,7 @@ class TestPooling:
             assert ours == theirs, label
 
         def same(label, pair, mask):
-            ours, theirs = outcome(thermometry._pooled, pair, mask), outcome(oracle._pooled, pair, mask)
+            ours, theirs = outcome(_core_pooled, pair, mask), outcome(oracle._pooled, pair, mask)
             assert not isinstance(ours, tuple) and not isinstance(theirs, tuple), f"{label}: refused, {ours}, {theirs}"
             for name in ("time_edges_us", "open_counts", "sample_counts", "charge_ratio", "pixels"):
                 assert np.shape(getattr(ours, name)) == np.shape(getattr(theirs, name)), f"{label}: {name}"
@@ -404,7 +379,7 @@ class TestPooling:
         edges = 100.0 + 10.0 * np.arange(shape[0] + 1)
         # Two shutters with a gap, the second with other triggers; the fourth bin ends as the second opens.
         shutters = [(100.0, 138.0, 4000.0), (140.0, 185.0, 2500.5)]
-        fractions = thermometry._Pair(
+        fractions = oracle._Pair(
             sample_counts=3.0 * rng.random(shape),
             open_counts=5.0 * rng.random(shape),
             time_edges_us=edges,
@@ -425,7 +400,7 @@ class TestPooling:
         refused("one pixel busy in one bin", busy, np.ones((3, 4), dtype=bool))
         refused("a busy region", self._first_hit_pair(0.1), np.ones((3, 4), dtype=bool), tied=True)
         # Two shutters of one bin each give one pixel the same arrivals twice: the first bin is named.
-        twice = thermometry._Pair(
+        twice = oracle._Pair(
             sample_counts=np.full((2, 1, 1), 10.0),
             open_counts=np.full((2, 1, 1), 10.0),
             time_edges_us=np.array([100.0, 110.0, 120.0]),
@@ -437,7 +412,7 @@ class TestPooling:
         )
         refused("equal arrivals in two bins", twice, np.ones((1, 1), dtype=bool))
         with pytest.raises(ValueError, match="pixel 0 of the region holds 0.105 mean arrivals per trigger in bin 0, "):
-            thermometry._pooled(twice, np.ones((1, 1), dtype=bool))
+            _core_pooled(twice, np.ones((1, 1), dtype=bool))
         refused("another shape", pair, np.ones((5, 6), dtype=bool))
         refused("no mask", pair, None)
         refused("counts that are not float64", dataclasses.replace(pair, sample_counts=pair.sample_counts.astype(np.float32)), mask)
@@ -455,19 +430,6 @@ class TestPooling:
         ):
             refused(label, dataclasses.replace(pair, sample_shutters=shutter), mask)
         refused("too few edges", dataclasses.replace(pair, time_edges_us=pair.time_edges_us[:-1]), mask)
-
-    def test_runs_that_do_not_share_bins_and_pixels_are_refused(self, monkeypatch):
-        edges = np.array([0.0, 1.0, 2.0])
-        runs = {
-            "sample": (np.zeros((2, 3, 3)), edges, "shutters", 5.0, "1"),
-            "other edges": (np.zeros((2, 3, 3)), np.array([0.0, 1.0, 2.5]), "shutters", 4.0, "1"),
-            "other pixels": (np.zeros((2, 3, 4)), edges, "shutters", 4.0, "1"),
-        }
-        monkeypatch.setattr(thermometry, "_load", lambda run: runs[run[0]])
-        for other in ("other edges", "other pixels"):
-            with pytest.raises(ValueError, match="do not share time bins and pixels"):
-                thermometry._load_pair(("sample", "log"), (other, "log"))
-
 
 class TestCalibration:
     FOIL = {
@@ -531,16 +493,28 @@ class TestCalibration:
         assert isinstance(result.reference, Reading) and result.reference.density_pulls == (-3.5,)
         assert result.pulled == ("Ta-181",) and result.density_pulls == (4.0,)
 
-        # The raw call passes the flight path, the rule and the reference temperature's sd, and keeps the region found.
-        found = SimpleNamespace(pixels=np.zeros((2, 2), dtype=bool))
-        monkeypatch.setattr(thermometry, "pool", lambda sample, open_beam, region: (pair, found))
-        monkeypatch.setattr(thermometry._native, "_calibrate_pooled", lambda *args: given.append(args) or self._fields())
-        runs = (("frames", "log"), ("frames", "log"))
-        result = thermometry.calibrate(*runs, "Ta", 0.127, 300.0, flight_path_m=12.5, flight_path_rule="fitted", temperature_sd_k=0.0)
-        assert given[-1][3:] == (300.0, 12.5, *rules[1:4], "fitted", 0.0, None)
-        assert result.region is found and result.reference is None
+        # The raw call gives the core the runs, the region, the flight path, the rule, the sd, the library and the
+        # thermocouples, and keeps the isotopes, the lattice and the region the core returns.
+        mask = np.zeros((2, 2), dtype=bool)
+        found = {"pixels": mask, "foil": mask, "depth": np.zeros((2, 2), dtype=np.int64), "margin": 3, "cuts": (0.2, 0.4)}
+        found.update(levels=(0.1, 0.5, 0.9), plateau=(0.3, 0.98), tolerance=0.01)
+        raw = []
+        monkeypatch.setattr(
+            thermometry._native, "_calibrate", lambda *args: raw.append(args) or (self._fields(), ["resonances"], "spectrum", found)
+        )
+        runs = (("frames", "log"), ("open frames", "open log"))
+        rules = {"flight_path_m": 12.5, "flight_path_rule": "fitted", "temperature_sd_k": 0.0}
+        result = thermometry.calibrate(*runs, "Ta", 0.127, 300.0, region=mask, **rules)
+        assert raw[-1][:5] == (*runs, "Ta", 0.127, 300.0) and raw[-1][5].dtype == np.uint8
+        assert raw[-1][6:] == (12.5, "fitted", 0.0, "jendl5", list(thermometry.FOIL_THERMOCOUPLES))
+        assert isinstance(result.region, FoilRegion) and result.region.margin == 3 and result.reference is None
+        assert (result.isotopes, result.lattice) == (("resonances",), "spectrum")
+        thermometry.calibrate(*runs, "Ta", 0.127, 300.0)
+        assert raw[-1][5:9] == (None, thermometry.FLIGHT_PATH_M, "zero_gap", None)
+        assert len(thermometry.FOIL_THERMOCOUPLES) == 4 and thermometry.FLIGHT_PATH_M == 25.0
 
         # A search may be started at a flight path given.
+        monkeypatch.setattr(thermometry._native, "_calibrate_pooled", lambda *args: given.append(args) or self._fields())
         thermometry._calibrate_pooled(
             pair,
             "Ta",
@@ -1298,195 +1272,9 @@ class TestZeroGap:
         assert all(f"refused at {length:.6f}" in reason for length in calls)
 
 
-class TestThermocouples:
-    def _logs(self, monkeypatch, logs):
-        def read_run_log(path, pv):
-            if pv not in logs:
-                raise ValueError(f"no PV {pv}")
-            times, values = logs[pv]
-            return SimpleNamespace(times=times, values=values, duration_s=10.0, n_dropped_corrupt=0)
-
-        monkeypatch.setattr(thermometry.nereids, "read_run_log", read_run_log)
-
-    def test_the_reference_sd_is_the_spread_of_the_foil_thermocouples_time_weighted_means(self, monkeypatch):
-        pvs = thermometry.FOIL_THERMOCOUPLES
-        # Over the 10 s run: 27 for 2 s then 29 for 8 s (28.6); 0 before the run counts for nothing (29.0);
-        # 30 (30.0); 31 until 9 s, then 41 (32.0).
-        logs = {pvs[0]: ([0.0, 2.0], [27.0, 29.0]), pvs[1]: ([-10.0, 0.0], [0.0, 29.0]), pvs[2]: ([0.0], [30.0])}
-        logs[pvs[3]] = ([0.0, 9.0], [31.0, 41.0])
-        self._logs(monkeypatch, logs)
-        assert thermometry._thermocouple_sd("run.nxs.h5") == pytest.approx(np.std([28.6, 29.0, 30.0, 32.0], ddof=1))
-        logs[pvs[2]] = ([-5.0], [30.0])
-        assert thermometry._thermocouple_sd("run.nxs.h5") == pytest.approx(np.std([28.6, 29.0, 30.0, 32.0], ddof=1))
-        for late in (3.0, 12.0):
-            logs[pvs[2]] = ([late], [30.0])
-            with pytest.raises(ValueError, match=f"TC2User of run.nxs.h5 starts {late:.3g} s after the run"):
-                thermometry._thermocouple_sd("run.nxs.h5")
-        del logs[pvs[2]]
-        with pytest.raises(ValueError, match="no foil thermocouple log .*TC2User; pass temperature_sd_k"):
-            thermometry._thermocouple_sd("run.nxs.h5")
-
-    def test_the_raw_calibration_reads_the_spread_unless_it_is_given(self, monkeypatch):
-        seen = {}
-        monkeypatch.setattr(thermometry, "_thermocouple_sd", lambda log: seen.setdefault("log", log) and 0.4)
-        monkeypatch.setattr(thermometry, "pool", lambda sample, open_beam, region: ("pair", None))
-        monkeypatch.setattr(
-            thermometry, "calibrate_pooled", lambda pair, *args, **kwargs: seen.setdefault("sd", kwargs["temperature_sd_k"])
-        )
-        thermometry.calibrate(("frames", "ref.nxs.h5"), ("open", "open.nxs.h5"), "Ta", 0.127, 301.79)
-        assert seen == {"log": "ref.nxs.h5", "sd": 0.4}
-        seen.clear()
-        thermometry.calibrate(("frames", "ref.nxs.h5"), ("open", "open.nxs.h5"), "Ta", 0.127, 301.79, temperature_sd_k=1.5)
-        assert seen == {"sd": 1.5}
-        seen.clear()
-        thermometry.calibrate(
-            ("frames", "ref.nxs.h5"), ("open", "open.nxs.h5"), "Ta", 0.127, 301.79, flight_path_rule="fitted"
-        )
-        assert seen == {"sd": 0.0}
-
-
-class TestRunsParity:
-    def test_the_core_applies_the_run_rules_as_the_reference_does(self, monkeypatch):
-        def outcome(call, *args):
-            try:
-                return call(*args)
-            except Exception as refusal:
-                return type(refusal).__name__, str(refusal)
-
-        def bits(values):
-            return np.asarray(values, dtype=np.float64).tobytes()
-
-        def read_run_log(path, pv):
-            if logs[path, pv] is None:
-                raise KeyError(pv)
-            return logs[path, pv]
-
-        rng = np.random.default_rng(20261205)
-        runs, logs = {}, {}
-        monkeypatch.setattr(nereids, "read_run_log", read_run_log)
-        monkeypatch.setattr(nereids, "fits_run_chunks", lambda folder: runs[folder][0])
-        monkeypatch.setattr(nereids, "load_fits_run", lambda folder: runs[folder][1])
-        monkeypatch.setattr(nereids, "detect_bad_pixels", lambda sample, open_beam: np.zeros(sample.shape[1:], dtype=bool))
-
-        def charge_log(case):
-            # Sizes on each side of the sum's blocks of 8 and runs of 128, and one of a run's length.
-            size = (0, 1, 7, 8, 9, 127, 128, 129, 1000, 60001)[case % 10]
-            charge = rng.uniform(0.0, 3.0e7, size) * (rng.random(size) > 0.1)
-            kind = (case // 10) % 8
-            if kind == 1 and size:
-                charge[rng.integers(size)] = rng.choice([-1.0, math.nan, math.inf])
-            if kind == 2:
-                charge[:] = 0.0
-            return SimpleNamespace(values=charge, n_dropped_corrupt=3 if kind == 3 else 0), kind
-
-        counts, edges = np.zeros((2, 3, 3)), np.array([10.0, 20.0, 30.0])
-        refusals, loaded = set(), 0
-        for case in range(240):
-            log, kind = charge_log(case)
-            pulses, entries = int(np.count_nonzero(log.values > 0)), log.values.size
-            # Triggers at, above and below the pulses with beam, and above the log's entries.
-            shifts = rng.choice([0, 0, 0, 1, 5, -1, entries - pulses + 1], 2)
-            triggers = [max(pulses + int(shift), 1) for shift in shifts]
-            camera = [(1.0, 300.5, triggers[0]), (310.0, 610.25, triggers[1])][: 1 + case % 2]
-            runs["frames"] = (["116", "114"] if kind != 4 else [], (counts, edges, camera))
-            logs["run.nxs.h5", "proton_charge"] = log
-            ours, theirs = (outcome(load, ("frames", "run.nxs.h5")) for load in (thermometry._load, runs_oracle._load))
-            if isinstance(theirs[0], str):
-                assert ours == theirs, case
-                refusals.add(re.sub(r"\d+", "N", theirs[1]))
-                continue
-            loaded += 1
-            assert ours[0] is theirs[0] and bits(ours[1]) == bits(theirs[1]), case
-            assert repr(ours[2:]) == repr(theirs[2:]), case
-        assert loaded > 20 and refusals == {
-            "run.nxs.hN lost N corrupt proton-charge entries",
-            "run.nxs.hN holds a proton charge that is negative or not finite",
-            "run.nxs.hN holds no proton charge",
-            "frames holds no FITS frames",
-            "run.nxs.hN holds N proton-charge entries for N camera triggers in frames",
-            "run.nxs.hN holds N charged pulses for N camera triggers in frames",
-        }
-
-        def value_log(case, pv):
-            size = (1, 2, 5, 9, 130, 300)[(case + pv) % 6]
-            times = np.sort(rng.uniform(-50.0, 900.0, size))
-            times[0] = min(times[0], rng.choice([-20.0, 0.0, 0.0]))
-            values, duration = rng.uniform(20.0, 900.0, size), float(rng.uniform(100.0, 1000.0))
-            log = SimpleNamespace(times=times, values=values, duration_s=duration, n_dropped_corrupt=0)
-            kind = (case // 6) % 12 if pv == case % 4 else 0
-            if kind == 1:
-                log.times = times + rng.choice([3.0, 0.004, 1234.5, 2.0e5])
-            if kind == 2 and size > 1:
-                log.times = times[::-1].copy()
-            if kind == 3:
-                log.values[rng.integers(size)] = math.nan
-            if kind == 4:
-                log.times[rng.integers(size)] = math.inf
-            if kind == 5:
-                log.duration_s = float(rng.choice([0.0, -4.0, math.nan, math.inf]))
-            if kind == 6:
-                log.n_dropped_corrupt = 2
-            if kind == 7:
-                log.times, log.values = np.array([]), np.array([])
-            return None if kind == 8 else log
-
-        refusals, spreads = set(), 0
-        for case in range(288):
-            for pv, name in enumerate(thermometry.FOIL_THERMOCOUPLES):
-                logs["run.nxs.h5", name] = value_log(case, pv)
-            ours, theirs = (outcome(sd, "run.nxs.h5") for sd in (thermometry._thermocouple_sd, runs_oracle._thermocouple_sd))
-            if isinstance(theirs, tuple):
-                assert ours == theirs, case
-                refusals.add(re.sub(r"^.*TC\dUser(; pass| of run.nxs.h5)|starts \S+ s", "", theirs[1]).strip())
-            else:
-                spreads += 1
-                assert type(ours) is float and bits(ours) == bits(theirs), case
-        assert spreads > 50 and refusals == {
-            "temperature_sd_k",
-            "is empty or corrupt",
-            "is out of order or its run has no duration",
-            "after the run, so its mean misses the start; pass temperature_sd_k",
-        }
-
-        logs["sample.nxs.h5", "proton_charge"] = SimpleNamespace(values=rng.uniform(1.0, 3.0e7, 60001), n_dropped_corrupt=0)
-        logs["open.nxs.h5", "proton_charge"] = SimpleNamespace(values=rng.uniform(1.0, 3.0e7, 54000), n_dropped_corrupt=0)
-        no_number = np.array([10.0, 20.0, math.nan])
-        runs["sample"] = (["121"], (counts, edges, [(1.0, 300.5, 60001)]))
-        runs["a sample edge that is no number"] = (["121"], (counts, no_number, [(1.0, 300.5, 60001)]))
-        camera = [(1.0, 300.5, 54000)]
-        runs["open"] = (["122"], (np.ones((2, 3, 3)), edges.copy(), camera))
-        runs["other pixels"] = (["122"], (np.ones((2, 3, 4)), edges, camera))
-        runs["other bins"] = (["122"], (np.ones((2, 3, 3)), np.array([10.0, 20.0, 30.5]), camera))
-        runs["fewer bins"] = (["122"], (np.ones((2, 3, 3)), edges[:2], camera))
-        runs["an edge that is no number"] = (["122"], (np.ones((2, 3, 3)), no_number.copy(), camera))
-        for sample, open_beam in (
-            ("sample", "open"),
-            ("sample", "other pixels"),
-            ("sample", "other bins"),
-            ("sample", "fewer bins"),
-            ("sample", "an edge that is no number"),
-            ("a sample edge that is no number", "an edge that is no number"),
-        ):
-            pair = ((sample, "sample.nxs.h5"), (open_beam, "open.nxs.h5"))
-            ours, theirs = (outcome(load, *pair) for load in (thermometry._load_pair, runs_oracle._load_pair))
-            if open_beam != "open":
-                unlike = ("ValueError", "the sample and open-beam runs do not share time bins and pixels")
-                assert ours == theirs == unlike, pair
-                continue
-            assert dataclasses.fields(ours) == dataclasses.fields(theirs)
-            for field in dataclasses.fields(theirs):
-                mine, reference = getattr(ours, field.name), getattr(theirs, field.name)
-                if isinstance(reference, np.ndarray):
-                    assert mine.dtype == reference.dtype and mine.shape == reference.shape, field.name
-                    assert mine.tobytes() == reference.tobytes(), field.name
-                else:
-                    assert repr(mine) == repr(reference), field.name
-            assert 1.0 < ours.charge_ratio < 1.2
-
-
 class TestReading:
     def test_a_calibration_that_is_not_usable_is_refused_before_the_runs_are_read(self, monkeypatch):
-        monkeypatch.setattr(thermometry, "pool", lambda *args: pytest.fail("the runs were read"))
+        monkeypatch.setattr(thermometry._native, "_read_temperature", lambda *args: pytest.fail("the runs were read"))
         cases = {
             "it did not converge \\(the step limit\\)": {"converged": False, "unconverged": "the step limit"},
             "on a bound: r": {"on_bound": ("r",)},
@@ -1604,22 +1392,34 @@ class TestReading:
         there[2:5, 1:4] = True
         here = np.zeros((9, 9), dtype=bool)
         here[2:5, 3:8] = True
-        pair = _pair(chunks=("118", "7"))
-        monkeypatch.setattr(
-            thermometry, "pool", lambda sample, open_beam, region: (pair, SimpleNamespace(pixels=here))
-        )
-        monkeypatch.setattr(
-            thermometry,
-            "read_pooled",
-            lambda calibration, pair, region=None: Reading(**{**self._fields(chunks=pair.chunks), "region": region}),
-        )
+        found = {"pixels": here, "foil": here, "depth": np.zeros((9, 9), dtype=np.int64), "margin": 2, "cuts": (0.2, 0.4)}
+        found.update(levels=(0.1, 0.5, 0.9), plateau=(0.3, 0.98), tolerance=0.01)
+        given = []
+
+        def read_temperature(*args):
+            given.append(args)
+            shift = None if args[3] is None else (0.0, 3.0)
+            return self._fields(chunks=("118", "7"), density_pulls=(3.2,)), found, shift
+
+        monkeypatch.setattr(thermometry._native, "_read_temperature", read_temperature)
         calibration = _calibration(region=SimpleNamespace(pixels=there))
-        reading = thermometry.read_temperature(calibration, ("frames", "log"), ("frames", "log"))
+        runs = (("frames", "log"), ("open frames", "open log"))
+        with pytest.warns(UserWarning, match="reading: the fitted density of Ta-181 is \\+3.20 prior sd") as warned:
+            reading = thermometry.read_temperature(calibration, *runs)
+        assert warned[0].filename == __file__
+        # The core takes what the calibration holds, its region as bytes, the runs and no region given.
+        held, covariance, nearby, calibrated, sample, open_beam, region = given[-1]
+        assert held == thermometry._held(calibration) and (covariance, nearby) == (None, None)
+        assert calibrated.dtype == np.uint8 and np.array_equal(calibrated.astype(bool), there)
+        assert (sample, open_beam, region) == (*runs, None)
         assert reading.region_shift == (0.0, 3.0)
+        assert isinstance(reading.region, FoilRegion) and reading.region.pixels is here
         assert reading.chunks == ("118", "7")
         assert len(reading.predicted_sample) == reading.bins
         # A calibration from pooled counts has no region to measure from.
-        assert thermometry.read_temperature(_calibration(), ("frames", "log"), ("frames", "log")).region_shift is None
+        with pytest.warns(UserWarning):
+            assert thermometry.read_temperature(_calibration(), *runs, region=here).region_shift is None
+        assert given[-1][3] is None and given[-1][6].dtype == np.uint8
 
 
 ENDF_FILE = Path(__file__).parent / "data" / "endf" / "Ta-181-file32.endf"
@@ -1747,8 +1547,8 @@ class TestReadingParity:
         assert ours.sigma_nuclear_k == pytest.approx(theirs.sigma_nuclear_k, rel=1e-3)
 
 
-def _calibration_case(monkeypatch):
-    """Poisson counts of a 300 K reference foil on 2 us bins, and the foil, its evaluation read from the test file."""
+def _calibration_counts():
+    """Poisson counts of a 300 K reference foil on 2 us bins, the instrument they were drawn with, and the foil."""
     data = nereids.load_endf_file(str(ENDF_FILE))
     truth = {"t0_us": 0.99, "flight_path_m": 24.98, "alpha0": 0.72, "beta0": 0.046, "r": 0.19, "fwhm_squared_us2": 0.35}
     theta = nereids.debye_temperature(73)
@@ -1801,6 +1601,12 @@ def _calibration_case(monkeypatch):
         pixels=34000.0,
         chunks=("118", "7"),
     )
+    return pair, truth, foil
+
+
+def _calibration_case(monkeypatch):
+    """The counts and the instrument of `_calibration_counts`, with the foil's evaluation read from the test file."""
+    pair, truth, foil = _calibration_counts()
     monkeypatch.setattr(thermometry, "_foil", lambda material, thickness_mm, library: foil)
     monkeypatch.setattr(calibration_oracle, "_foil", lambda material, thickness_mm, library: foil)
     return pair, truth
@@ -1902,3 +1708,185 @@ class TestCalibrationParity:
         assert np.array_equal(taken["covariance"][1], ours.instrument_covariance)
         there, sd_m = taken["nearby"]
         assert there["values"] == ours.nearby.values and sd_m == ours.sd["flight_path_m"] > 0
+
+
+def _write_logs(path, logs, duration_s=100.0):
+    """Write a NeXus file that holds each log of `logs`, a name with its times in s and its values."""
+    import h5py
+
+    with h5py.File(path, "w") as file:
+        entry = file.create_group("entry")
+        entry.create_dataset("duration", data=duration_s)
+        das = entry.create_group("DASlogs")
+        for name, (times, values) in logs.items():
+            log = das.create_group(name)
+            log.create_dataset("time", data=np.asarray(times, dtype=float))
+            log.create_dataset("value", data=np.asarray(values, dtype=float))
+
+
+def _charge(values):
+    """A proton-charge log of one entry per pulse at 60 Hz."""
+    return {"proton_charge": (np.arange(len(values)) / 60.0, values)}
+
+
+class TestRawRunParity:
+    @staticmethod
+    def _outcome(call, *args, **kwargs):
+        try:
+            return call(*args, **kwargs)
+        except Exception as refusal:
+            return type(refusal).__name__, str(refusal)
+
+    def test_the_core_pools_raw_runs_and_refuses_them_as_the_reference_does(self, tmp_path):
+        pytest.importorskip("h5py")
+        rng = np.random.default_rng(20261205)
+        mask = np.ones((6, 6), dtype=bool)
+        mask[0, :] = False
+
+        def run(name, frames=None, triggers=1000, charge=None, logs=None, starts_s=None):
+            folder, log = tmp_path / name, tmp_path / f"{name}.nxs.h5"
+            if frames is not None:
+                _write_tpx1_run(folder, frames, triggers=triggers, starts_s=starts_s)
+            if logs is not None or charge is not None:
+                _write_logs(log, logs if logs is not None else _charge(charge))
+            return str(folder), str(log)
+
+        def frames(shape=(4, 6, 6)):
+            # One count a pixel: a pixel without counts is a bad one, and one count is 0.04 of the fewest triggers.
+            counts = np.zeros(shape, dtype=int)
+            rows, columns = np.indices(shape[1:])
+            counts[rng.integers(0, shape[0], shape[1:]), rows, columns] = 1
+            return counts
+
+        def charged(entries, with_charge):
+            # Charges that no sum order adds alike, and entries without beam after them.
+            return np.r_[rng.uniform(1.0, 3.0e7, with_charge), np.zeros(entries - with_charge)]
+
+        good = run("open", frames(), charge=charged(1100, 1000))
+        backwards = {"proton_charge": (np.r_[np.arange(999) / 60.0, 0.0], charged(1000, 1000))}
+        cases = {
+            # Sums of 25, 129, 1000 and 60001 charges: in one block of 8 and its rest, past a run of 128, and halved.
+            **{f"{n} pulses": run(f"s{n}", frames(), triggers=n, charge=charged(n + 5, n)) for n in (25, 129, 1000, 60001)},
+            "a negative charge": run("negative", frames(), charge=np.r_[charged(999, 999), -1.0]),
+            "no charge": run("none", frames(), charge=np.zeros(1000)),
+            "fewer entries than triggers": run("few", frames(), charge=charged(900, 900)),
+            "more pulses than triggers": run("many", frames(), charge=charged(1001, 1001)),
+            "a time that goes back": run("back", frames(), logs=backwards),
+            "no charge log": run("unlogged", frames(), logs={"other": ([0.0], [1.0])}),
+            "no log file": run("unwritten", frames()),
+            "no frames": run("frameless", charge=charged(1000, 1000)),
+            "other pixels": run("wide", frames((4, 6, 7)), charge=charged(1000, 1000)),
+            "other bins": run("late", frames(), charge=charged(1000, 1000), starts_s=[2e-6 * (k + 1) for k in range(4)]),
+        }
+        pooled, refusals = 0, set()
+        for label, sample in cases.items():
+            for region in (mask, np.ones((5, 6), dtype=bool), np.zeros((6, 6), dtype=bool)) if label == "1000 pulses" else (mask,):
+                ours = self._outcome(thermometry.pool, sample, good, region)
+                theirs = self._outcome(workflow_oracle.pool, sample, good, region)
+                if isinstance(theirs[0], str):
+                    assert ours == theirs, label
+                    # What the file system and the HDF5 library say of a missing file is theirs to word.
+                    refusals.add(re.sub(r": (H\w+\(\)|No such file).*$", "", re.sub(str(tmp_path) + r"/|\d+", "", theirs[1])))
+                    continue
+                pooled += 1
+                assert ours[1] is None and theirs[1] is None, label
+                for name in ("time_edges_us", "open_counts", "sample_counts", "charge_ratio", "pixels"):
+                    mine, reference = (np.asarray(getattr(each[0], name), dtype=np.float64) for each in (ours, theirs))
+                    assert mine.shape == reference.shape and mine.tobytes() == reference.tobytes(), (label, name)
+                for name in ("open_live", "sample_live"):
+                    # The log of the first-hit share comes from two libraries.
+                    assert getattr(ours[0], name) == pytest.approx(getattr(theirs[0], name), rel=1e-15), (label, name)
+                assert ours[0].chunks == theirs[0].chunks == ("114", "114"), label
+        # The runs of the open beam, in the other order, are refused alike.
+        assert self._outcome(thermometry.pool, good, cases["no log file"], mask) == self._outcome(
+            workflow_oracle.pool, good, cases["no log file"], mask
+        )
+        assert pooled == 4 and refusals == {
+            "File not found: frameless",
+            "File not found: unwritten.nxs.h",
+            "Invalid parameter: Missing /entry/DASlogs/proton_charge group",
+            "back.nxs.h lost  corrupt proton-charge entries",
+            "few.nxs.h holds  proton-charge entries for  camera triggers in few",
+            "many.nxs.h holds  charged pulses for  camera triggers in many",
+            "negative.nxs.h holds a proton charge that is negative or not finite",
+            "no pixel is left in the region",
+            "none.nxs.h holds no proton charge",
+            "region is (, ) and the detector (, )",
+            "the sample and open-beam runs do not share time bins and pixels",
+        }, "\n".join(sorted(refusals))
+
+        # A reference temperature's sd that the foil thermocouples cannot give is refused before the frames are read.
+        pvs = thermometry.FOIL_THERMOCOUPLES
+        steady = {pv: ([0.0], [26.5 + 0.1 * k]) for k, pv in enumerate(pvs)}
+        unread = {
+            "no thermocouple log": {pv: steady[pv] for pv in pvs[:2]},
+            "a log that starts late": {**steady, pvs[1]: ([3.0], [26.6])},
+            "a log that goes back": {**steady, pvs[2]: ([0.0, 5.0, 4.0], [26.0, 27.0, 28.0])},
+        }
+        texts = []
+        for label, logs in unread.items():
+            reference = run(label.replace(" ", "_"), logs={**_charge(charged(1000, 1000)), **logs})
+            call = (reference, good, "Ta", 0.127, 300.0)
+            ours, theirs = (self._outcome(calibrate, *call, region=mask) for calibrate in (thermometry.calibrate, workflow_oracle.calibrate))
+            assert ours == theirs and ours[0] == "ValueError", label
+            texts.append(re.sub(r"^.*TC\dUser", "", ours[1]))
+        assert texts == [
+            "; pass temperature_sd_k",
+            f" of {tmp_path}/a_log_that_starts_late.nxs.h5 starts 3 s after the run, so its mean misses the start; pass temperature_sd_k",
+            f" of {tmp_path}/a_log_that_goes_back.nxs.h5 is empty or corrupt",
+        ]
+
+    def test_the_core_calibrates_and_reads_raw_runs_as_the_reference_does(self, tmp_path, monkeypatch):
+        pytest.importorskip("h5py")
+        pair, truth, _ = _calibration_counts()
+        rng = np.random.default_rng(20261207)
+        # The evaluation is read from the cache, which holds the test file as the library's Ta-181.
+        cache = tmp_path / "endf" / "JENDL-5"
+        cache.mkdir(parents=True)
+        shutil.copy(ENDF_FILE, cache / "Ta-181.endf")
+        monkeypatch.setenv("NEREIDS_ENDF_CACHE", str(tmp_path / "endf"))
+        # A tenth of each bin's counts is shared among 6400 pixels. Over the run a pixel then counts on about 1 % of
+        # its 1,000,000 triggers, so that few of its triggers are taken by an earlier bin's count.
+        share = np.full(6400, 1 / 6400)
+        starts_s = [1e-6 * float(edge) for edge in pair.time_edges_us[:-1]]
+        charge = rng.uniform(1.0, 3.0e7, 1_000_000)
+        thermocouples = {pv: ([0.0, 40.0], [26.4 + 0.2 * k, 26.6 + 0.1 * k]) for k, pv in enumerate(thermometry.FOIL_THERMOCOUPLES)}
+        runs = []
+        for name, counts, logs in (("reference", pair.sample_counts, thermocouples), ("open", pair.open_counts, {})):
+            thinned = rng.binomial(counts.astype(np.int64), 0.1)
+            frames = np.stack([rng.multinomial(total, share).reshape(80, 80) for total in thinned])
+            _write_tpx1_run(tmp_path / name, frames, triggers=1_000_000, starts_s=starts_s)
+            _write_logs(tmp_path / f"{name}.nxs.h5", {**_charge(charge), **logs})
+            runs.append((str(tmp_path / name), str(tmp_path / f"{name}.nxs.h5")))
+        mask = np.ones((80, 80), dtype=bool)
+        ours = thermometry.calibrate(*runs, "Ta", 0.127, 300.0, region=mask)
+        theirs = workflow_oracle.calibrate(*runs, "Ta", 0.127, 300.0, region=mask)
+        assert ours.usable and theirs.usable, (ours.unconverged, theirs.unconverged, ours.on_bound)
+        # Over the 100 s run the four thermocouples' means are 26.52, 26.66, 26.80 and 26.94.
+        assert ours.temperature_sd_k == theirs.temperature_sd_k == pytest.approx(np.std([26.52, 26.66, 26.8, 26.94], ddof=1))
+        assert ours.region is None and theirs.region is None and ours.chunks == ("114", "114")
+        same = TestCalibrationParity()._same
+        same(ours, theirs)
+        same(ours.nearby, theirs.nearby)
+        assert len(ours.gap_trials) == len(theirs.gap_trials) >= 3
+        assert ours.values["flight_path_m"] == pytest.approx(theirs.values["flight_path_m"], rel=1e-12)
+        assert type(ours.isotopes[0]) is type(theirs.isotopes[0]) and ours.lattice is not None
+        for name, value in truth.items():
+            assert abs(ours.values[name] - value) <= 5.0 * ours.sd[name], name
+
+        mine = thermometry.read_temperature(ours, *runs, region=mask)
+        reference = workflow_oracle.read_temperature(theirs, *runs, region=mask)
+        assert mine.converged and reference.converged and mine.region is None and mine.region_shift is None
+        fit = TestCalibrationParity.FIT
+        for field in dataclasses.fields(Reading):
+            got, value = getattr(mine, field.name), getattr(reference, field.name)
+            if field.name in ("temperature_k", "density_prior_temperature_k"):
+                assert abs(got - value) <= 2 * fit * reference.sigma_k, field.name
+            elif field.name.startswith("sigma_") or field.name == "slope_k_per_m":
+                assert got == pytest.approx(value, rel=2e-2), field.name
+            elif isinstance(value, (float, np.ndarray)) or (isinstance(value, tuple) and value and isinstance(value[0], float)):
+                assert got == pytest.approx(value, rel=1e-6, abs=1e-9), field.name
+            else:
+                assert got == value, field.name
+        assert abs(mine.temperature_k - 300.0) <= 5.0 * mine.sigma_k and mine.nuclear_data_included
+
