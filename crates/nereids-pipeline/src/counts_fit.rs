@@ -708,7 +708,11 @@ pub struct RegionFit {
 /// The pulse's numbers are fitted unless known, each point's `P_ki` taken at
 /// the pulse's laws at its energy `E_i`.  A trial pulse whose `α` or `β` is 0
 /// at some energy is outside the model and rejected; a fit driven there ends
-/// unconverged.  The open-beam fits that start the beams and weight the
+/// unconverged.  Fitted `α₀` and `α₁` are bounded above where the prompt
+/// term's mean delay `3/α` is a thousandth of the bins' span over the grid's
+/// point cap, `α₀` at the low end of the pulse's energy span, where `α₀·E^p_α`
+/// is least over `p_α`'s range: past that rate the counts no longer follow
+/// `α`.  A start above the bound raises it to the start.  The open-beam fits that start the beams and weight the
 /// open-beam runs use the starting pulse and, at first, the time background's
 /// starting numbers; the fit is repeated with them at its fitted numbers, up
 /// to twenty times, until the fitted numbers change the counts they took as

@@ -103,7 +103,7 @@ impl Calibration {
 /// The references give no form for the proton pulse; the triangle is assumed.
 #[derive(Debug, Clone)]
 pub struct Pulse {
-    /// `[α₀, α₁]`, in 1/(µs·eV^p_α) and 1/µs, each 0 or more.
+    /// `[α₀, α₁]`, in 1/(µs·eV^p_α) and 1/µs, each 0 or more and at most [`fit_counts`](crate::counts_fit::fit_counts)'s bound on the prompt rate.
     pub alpha: [Value; 2],
     /// `[β₀, β₁]`, in 1/(µs·eV^p_β) and 1/µs, each 0 or more.
     pub beta: [Value; 2],

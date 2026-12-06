@@ -423,6 +423,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A count fit runs `VZEROUPPER` after each decomposition's SVD on an x86-64
   processor with AVX. On a Xeon Gold 6258R the check of one 2356 by 515
   matrix took 0.34 s after the SVD without it and 0.13 s with it.
+- A count fit bounds the pulse's `α₀` and `α₁` above where the prompt term's
+  mean delay `3/α` is a thousandth of the bins' span over the grid's point
+  cap, at the low end of the pulse's energy span, where the counts stop
+  following `α`. A fit whose counts want a vanishing prompt delay, as one
+  holding the flight path long, ends with `α₀` on that bound; a calibration
+  there is not usable, so a zero-gap trial that ends on it fails and the
+  search goes on.
 
 ### Limitations
 
