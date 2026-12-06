@@ -381,6 +381,9 @@ const MAX_REJECTIONS: usize = 60;
 
 const INITIAL_DAMPING: f64 = 1e-3;
 
+/// How many times smaller the other model's error in the decrease must be before it is preferred.
+const MODEL_PREFERENCE: f64 = 1.5;
+
 /// `obs·ln(obs/mean) + mean − obs`, by C. Loader's `bd0` ("Fast and
 /// accurate computation of binomial probabilities", 2000): a series in
 /// `v = (obs − mean)/(obs + mean)` when `|obs − mean| < 0.1 (obs + mean)`.
@@ -435,6 +438,10 @@ struct Linearization {
     residual: Vec<f64>,
     zero_slope: Vec<f64>,
     gradient: Vec<f64>,
+    /// The model's slopes of the expected counts, one row per count.
+    slopes: FlatMatrix,
+    /// Per count, the derivative of the objective in the expected count.
+    score: Vec<f64>,
 }
 
 impl Linearization {
@@ -464,112 +471,84 @@ impl Linearization {
     }
 }
 
-impl Linearization {
-    /// `Fv`, the expected information times `v`.
-    fn information_times(&self, v: &[f64]) -> Vec<f64> {
-        let (rows, cols) = (self.weighted.nrows, self.weighted.ncols);
-        let change: Vec<f64> = (0..rows)
-            .map(|i| dot(&self.weighted.data[i * cols..(i + 1) * cols], v))
-            .collect();
-        (0..cols)
-            .map(|j| (0..rows).map(|i| self.weighted.get(i, j) * change[i]).sum())
-            .collect()
-    }
-
-    /// The linearization with `rows` appended to the weighted slopes against zero residuals.
-    ///
-    /// The gradient is unchanged; the information gains `RᵀR`.
-    fn with_rows(&self, rows: &[Vec<f64>]) -> Self {
-        let mut weighted = self.weighted.clone();
-        for row in rows {
-            weighted.data.extend_from_slice(row);
-            weighted.nrows += 1;
+/// `y♯ = Σᵢ ρᵢ(x₊)(∇μᵢ(x₊) − ∇μᵢ(x))`, `ρᵢ` the derivative of the objective in the expected count
+/// `μᵢ` (Dennis, Gay, Welsch 1977, Eq. 3.2).
+fn second_order_change(before: &Linearization, after: &Linearization) -> Vec<f64> {
+    let cols = after.slopes.ncols;
+    let mut change = vec![0.0; cols];
+    for (i, &score) in after.score.iter().enumerate() {
+        if score == 0.0 || !score.is_finite() {
+            continue;
         }
-        let mut residual = self.residual.clone();
-        residual.resize(weighted.nrows, 0.0);
-        Self {
-            weighted,
-            residual,
-            zero_slope: self.zero_slope.clone(),
-            gradient: self.gradient.clone(),
+        let (now, then) = (
+            &after.slopes.data[i * cols..],
+            &before.slopes.data[i * cols..],
+        );
+        for (j, change) in change.iter_mut().enumerate() {
+            *change += score * (now[j] - then[j]);
         }
     }
+    change
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-/// A positive semidefinite estimate `S` of the objective's curvature that the expected
-/// information leaves out, from the gradient change along accepted steps.
+/// A secant estimate `S` of `Σᵢ ρᵢ∇²μᵢ`, the part of the objective's Hessian the expected
+/// information leaves out (J. E. Dennis, D. M. Gay, R. E. Welsch, NBER Working Paper 196, 1977).
 ///
-/// With `s` the step and `y♯ = g₊ − g − F₊s`, each update makes `S₊s = y♯` when `y♯ᵀs > 0`:
-/// the BFGS update of `S` after sizing it by `min(1, sᵀy♯ / sᵀSs)` (J. E. Dennis, D. M. Gay,
-/// R. E. Welsch, ACM Trans. Math. Softw. 7, 348–368, 1981, §3).
+/// `S` starts at zero. After each accepted step `s` with `sᵀv > 0`, `v` the gradient change, `S`
+/// is sized by `τ = min(|sᵀy♯|/|sᵀSs|, 1)` (Eq. 4.1) and updated so that `S₊s = y♯` (Theorem 3.1).
 struct Secant {
-    n: usize,
-    matrix: Vec<f64>,
+    size: usize,
+    matrix: Option<Vec<f64>>,
 }
 
 impl Secant {
-    fn new(n: usize) -> Self {
-        Self {
-            n,
-            matrix: vec![0.0; n * n],
+    fn new(size: usize) -> Self {
+        Self { size, matrix: None }
+    }
+
+    fn times(&self, s: &[f64]) -> Vec<f64> {
+        match &self.matrix {
+            Some(m) => m.chunks_exact(self.size).map(|row| dot(row, s)).collect(),
+            None => vec![0.0; self.size],
         }
     }
 
-    fn times(&self, v: &[f64]) -> Vec<f64> {
-        self.matrix
-            .chunks_exact(self.n.max(1))
-            .take(self.n)
-            .map(|row| dot(row, v))
-            .collect()
+    /// `sᵀSs`, the curvature `S` adds along `s`.
+    fn along(&self, s: &[f64]) -> f64 {
+        self.matrix.as_ref().map_or(0.0, |_| dot(s, &self.times(s)))
     }
 
-    fn update(&mut self, s: &[f64], y: &[f64]) {
-        let ys = dot(y, s);
-        if !(ys > 0.0 && ys.is_finite()) || y.iter().any(|v| !v.is_finite()) {
+    fn get(&self, a: usize, b: usize) -> f64 {
+        self.matrix.as_ref().map_or(0.0, |m| m[a * self.size + b])
+    }
+
+    fn update(&mut self, s: &[f64], y_sharp: &[f64], v: &[f64]) {
+        let sv = dot(s, v);
+        let finite = |x: &[f64]| x.iter().all(|value| value.is_finite());
+        if !(sv > 0.0 && sv.is_finite() && finite(y_sharp) && finite(v)) {
             return;
         }
-        let mut ss = self.times(s);
-        let mut sss = dot(s, &ss);
-        if sss > 0.0 {
-            let size = (ys / sss).min(1.0);
-            self.matrix.iter_mut().for_each(|v| *v *= size);
-            ss.iter_mut().for_each(|v| *v *= size);
-            sss *= size;
-        }
-        let n = self.n;
+        let ss = self.times(s);
+        let curved = dot(s, &ss).abs();
+        let sized = dot(s, y_sharp).abs();
+        let tau = if curved > sized { sized / curved } else { 1.0 };
+        let a: Vec<f64> = y_sharp.iter().zip(&ss).map(|(y, t)| y - tau * t).collect();
+        let along = dot(s, &a) / (sv * sv);
+        let n = self.size;
+        let mut matrix = self.matrix.take().unwrap_or_else(|| vec![0.0; n * n]);
         for i in 0..n {
             for j in 0..n {
-                let removed = if sss > 0.0 { ss[i] * ss[j] / sss } else { 0.0 };
-                self.matrix[i * n + j] += y[i] * y[j] / ys - removed;
+                let entry = &mut matrix[i * n + j];
+                *entry = tau * *entry + (a[i] * v[j] + v[i] * a[j]) / sv - along * v[i] * v[j];
             }
         }
-    }
-
-    /// Rows `R` with `RᵀR = S` over its eigenvalues above rounding, or `None` for none.
-    fn rows(&self) -> Option<Vec<Vec<f64>>> {
-        let n = self.n;
-        let largest = self.matrix.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-        if !(largest > 0.0 && largest.is_finite()) {
-            return None;
+        if finite(&matrix) {
+            self.matrix = Some(matrix);
         }
-        let symmetric = Mat::from_fn(n, n, |i, j| {
-            0.5 * (self.matrix[i * n + j] + self.matrix[j * n + i]) / largest
-        });
-        let eigen = symmetric.self_adjoint_eigen(Side::Lower).ok()?;
-        let (values, vectors) = (eigen.S().column_vector(), eigen.U());
-        let floor = n as f64 * f64::EPSILON;
-        let rows: Vec<Vec<f64>> = (0..n)
-            .filter(|&k| values[k] > floor)
-            .map(|k| {
-                let size = (values[k] * largest).sqrt();
-                (0..n).map(|i| size * vectors[(i, k)]).collect()
-            })
-            .collect();
-        (!rows.is_empty()).then_some(rows)
     }
 }
 
@@ -611,6 +590,7 @@ fn linearize(
             });
         }
     }
+    let slopes = weighted.clone();
     let rows: Vec<_> = observations
         .iter()
         .zip(y_model)
@@ -636,6 +616,16 @@ fn linearize(
             }
         }
     }
+    let score: Vec<f64> = rows
+        .iter()
+        .map(|&(r, multiplier, residual, zero_score)| {
+            if r > 0.0 {
+                multiplier * residual / r
+            } else {
+                zero_score
+            }
+        })
+        .collect();
     let mut residual: Vec<f64> = rows.iter().map(|row| row.2).collect();
     let mut row = weighted.nrows;
     weighted.nrows += priors.iter().map(|p| p.parameters.len()).sum::<usize>();
@@ -670,6 +660,8 @@ fn linearize(
         residual,
         zero_slope,
         gradient,
+        slopes,
+        score,
     })
 }
 
@@ -953,6 +945,91 @@ impl Decomposition {
         damping
     }
 
+    /// The decomposition of `F + S` in these scaled coordinates, with a linearization carrying the
+    /// gradient; eigenvalues below `ε` become `ε/(1 + ln(1 + ε − σ))` (Dennis, Gay, Welsch 1977, §6).
+    fn augmented(&self, linear: &Linearization, secant: &Secant) -> Option<(Self, Linearization)> {
+        let k = self.columns.len();
+        let scale: Vec<f64> = (0..k).map(|i| self.largest[i] * self.length[i]).collect();
+        // Worked in the singular directions, where the gradient keeps its resolved components.
+        let right = Mat::from_fn(k, k, |a, m| self.right[m][a]);
+        let scaled_secant = Mat::from_fn(k, k, |a, b| {
+            secant.get(self.columns[a], self.columns[b]) / (scale[a] * scale[b])
+        });
+        let projected = right.transpose() * &scaled_secant * &right;
+        let hessian = Mat::from_fn(k, k, |a, b| {
+            let fisher = if a == b {
+                self.singular[a].powi(2)
+            } else {
+                0.0
+            };
+            fisher + 0.5 * (projected[(a, b)] + projected[(b, a)])
+        });
+        let eigen = hessian.self_adjoint_eigen(Side::Lower).ok()?;
+        clear_upper_halves();
+        let (values, vectors) = (eigen.S().column_vector(), eigen.U());
+        let largest = (0..k).fold(0.0_f64, |m, d| m.max(values[d]));
+        let diagonal = (0..k).fold(0.0_f64, |m, a| {
+            m.max(
+                (0..k)
+                    .map(|d| (right[(a, d)] * self.singular[d]).powi(2))
+                    .sum(),
+            )
+        });
+        let floor = (DEGENERATE_EIGENVALUE * largest).max(100.0 * f64::EPSILON * diagonal);
+        if !(floor > 0.0 && floor.is_finite()) {
+            return None;
+        }
+        let singular: Vec<f64> = (0..k)
+            .map(|d| {
+                let value = values[d];
+                let raised = if value >= floor {
+                    value
+                } else {
+                    floor / (1.0 + (1.0 + floor - value).ln())
+                };
+                raised.sqrt()
+            })
+            .collect();
+        let gradient: Vec<f64> = (0..k)
+            .map(|m| {
+                let s = self.singular[m];
+                if s > 0.0 {
+                    self.along(m, linear) * s
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let residual = (0..k)
+            .map(|d| (0..k).map(|m| vectors[(m, d)] * gradient[m]).sum::<f64>() / singular[d])
+            .collect();
+        let directions = &right * vectors;
+        let identity = Mat::from_fn(k, k, |a, b| if a == b { 1.0 } else { 0.0 });
+        let decomposition = Self {
+            columns: self.columns.clone(),
+            largest: self.largest.clone(),
+            length: self.length.clone(),
+            rows: k,
+            singular,
+            left: identity.clone(),
+            residual_left: identity,
+            row_scores: vec![Vec::new(); k],
+            right: (0..k)
+                .map(|d| (0..k).map(|a| directions[(a, d)]).collect())
+                .collect(),
+        };
+        let n_free = linear.gradient.len();
+        let carried = Linearization {
+            weighted: FlatMatrix::zeros(0, n_free),
+            residual,
+            zero_slope: vec![0.0; n_free],
+            gradient: linear.gradient.clone(),
+            slopes: FlatMatrix::zeros(0, n_free),
+            score: Vec::new(),
+        };
+        Some((decomposition, carried))
+    }
+
     fn leverage(&self, counts: usize) -> Vec<f64> {
         (0..counts)
             .map(|row| self.spanned().map(|k| self.left[(row, k)].powi(2)).sum())
@@ -1150,10 +1227,14 @@ fn held_by_bound(param: &FitParameter, gradient: f64) -> bool {
 /// delivers over three quarters of the decrease predicted for it as taken if
 /// that is longer, a quarter of the length of one that delivers under a
 /// quarter or does not lower the objective, which is then retried.  `F` in the
-/// step is `F + S`, `S` the curvature `F` leaves out as learned from accepted
-/// steps, while `F + S` predicted the last trial's decrease better than `F`
-/// (J. E. Dennis, D. M. Gay, R. E. Welsch, ACM Trans. Math. Softw. 7, 348–368,
-/// 1981); the convergence test and the covariance use `F` alone.  A free
+/// step is `F + S` while that model is preferred, `S` a secant estimate of the
+/// curvature `F` leaves out (J. E. Dennis, D. M. Gay, R. E. Welsch, NBER
+/// Working Paper 196, 1977, Eqs. 3.2 and 4.1, Theorem 3.1) with eigenvalues
+/// kept positive (their §6).  The fit prefers `F` at first; a trial that does
+/// not lower the objective is retried once per step at the same radius with
+/// the other model if that model's predicted decrease erred 1.5 times less, and
+/// an accepted step changes the preference by the same test (their §5).  The
+/// convergence test and the covariance use `F` alone.  A free
 /// parameter on its bound whose gradient points out of the box is held there
 /// for the step and left out of the convergence test.
 ///
@@ -1291,8 +1372,7 @@ pub fn fit_counts(
     let mut tested_at = value;
     let mut cached_linear = None;
     let mut secant = Secant::new(free.len());
-    // Whether `F + S` predicted the last evaluated trial's decrease better than `F` alone.
-    let mut secant_better = false;
+    let mut prefer_augmented = false;
     while value.is_finite() {
         let linear = match cached_linear.take() {
             Some(linear) => linear,
@@ -1329,28 +1409,31 @@ pub fn fit_counts(
             moving = decomposition.moving(&linear);
             break;
         }
-        let augmented = secant_better
-            .then(|| secant.rows())
-            .flatten()
-            .map(|rows| linear.with_rows(&rows));
-        let augmented_decomposition = match &augmented {
-            Some(augmented) => match Decomposition::new(&augmented.weighted, &movable) {
-                Some(decomposition) => Some(decomposition),
-                None => {
-                    stop = Stop::Decomposition;
-                    break;
+        let secant_on = secant.matrix.is_some();
+        let mut augmented = (prefer_augmented && secant_on)
+            .then(|| decomposition.augmented(&linear, &secant))
+            .flatten();
+        let mut use_augmented = augmented.is_some();
+        // Whether this step already switched models, and each model's last rejected objective.
+        let mut switched = false;
+        let mut rejected_at = [f64::INFINITY; 2];
+        let predicted = |taken: &[f64], with_secant: bool| {
+            linear.predicted(taken)
+                - if with_secant {
+                    0.5 * secant.along(taken)
+                } else {
+                    0.0
                 }
-            },
-            None => None,
-        };
-        let (step_linear, step_decomposition) = match (&augmented, &augmented_decomposition) {
-            (Some(linear), Some(decomposition)) => (linear, decomposition),
-            _ => (&linear, &decomposition),
         };
         let start = params.free_values();
         let mut accepted = None;
         let mut unusable_decrease = false;
         for _ in 0..MAX_REJECTIONS {
+            let (step_decomposition, step_linear) = match (&augmented, use_augmented) {
+                (Some((decomposition, linear)), true) => (decomposition, linear),
+                _ => (&decomposition, &linear),
+            };
+            let mut switch_now = false;
             let damping = radius.map_or(INITIAL_DAMPING, |radius| {
                 step_decomposition.damping_within(step_linear, radius)
             });
@@ -1382,12 +1465,11 @@ pub fn fit_counts(
             let rise = match trial {
                 Ok(trial_model) => {
                     let trial_value = objective(observations, &trial_model, priors, params);
-                    if trial_value.is_finite() {
-                        let fisher = linear.predicted(&taken);
-                        let curved = fisher - 0.5 * dot(&taken, &secant.times(&taken));
-                        let actual = value - trial_value;
-                        secant_better = (actual - curved).abs() < (actual - fisher).abs();
-                    }
+                    let actual = value - trial_value;
+                    let current = predicted(&taken, use_augmented);
+                    let other_better = secant_on
+                        && MODEL_PREFERENCE * (predicted(&taken, !use_augmented) - actual).abs()
+                            < (current - actual).abs();
                     if trial_value < value {
                         let trial_linear = match linearize(
                             model,
@@ -1404,7 +1486,8 @@ pub fn fit_counts(
                             }
                         };
                         if trial_linear.is_finite() {
-                            let gain = (value - trial_value) / step_linear.predicted(&taken);
+                            let gain = actual / current;
+                            prefer_augmented = use_augmented != other_better;
                             radius = Some(if gain > 0.75 {
                                 radius.map_or(2.0 * length, |radius| radius.max(2.0 * length))
                             } else if gain >= 0.25 {
@@ -1427,6 +1510,10 @@ pub fn fit_counts(
                             Some("the trial's weighted linearization is not finite".into());
                         None
                     } else {
+                        if trial_value.is_finite() {
+                            rejected_at[usize::from(use_augmented)] = trial_value;
+                            switch_now = !switched && other_better;
+                        }
                         match trial_value.is_finite() {
                             true => rejected.not_lower += 1,
                             false => rejected.impossible += 1,
@@ -1440,8 +1527,8 @@ pub fn fit_counts(
                     None
                 }
             };
-            if rise.is_none() || step_linear.predicted(&direction) > resolved {
-                let as_taken = step_linear.predicted(&taken);
+            if rise.is_none() || linear.predicted(&direction) > resolved {
+                let as_taken = linear.predicted(&taken);
                 rejected.tested = rise
                     .filter(|_| as_taken > resolved)
                     .map(|rise| (as_taken, rise));
@@ -1449,6 +1536,19 @@ pub fn fit_counts(
                 tested_at = value;
             }
             params.set_free_values(&start);
+            if switch_now {
+                if !use_augmented && augmented.is_none() {
+                    augmented = decomposition.augmented(&linear, &secant);
+                }
+                if use_augmented || augmented.is_some() {
+                    use_augmented = !use_augmented;
+                    switched = true;
+                    continue;
+                }
+            }
+            if switched {
+                use_augmented = rejected_at[1] < rejected_at[0];
+            }
             radius = Some(length / 4.0);
         }
         let Some((trial_model, trial_value, trial_linear, taken)) = accepted else {
@@ -1519,12 +1619,14 @@ pub fn fit_counts(
             break;
         };
         let moved: Vec<f64> = taken.iter().map(|d| -d).collect();
-        let explained = trial_linear.information_times(&moved);
-        let unexplained: Vec<f64> = (trial_linear.gradient.iter().zip(&linear.gradient))
-            .zip(&explained)
-            .map(|((after, before), explained)| after - before - explained)
+        let gradient_change: Vec<f64> = (trial_linear.gradient.iter().zip(&linear.gradient))
+            .map(|(after, before)| after - before)
             .collect();
-        secant.update(&moved, &unexplained);
+        secant.update(
+            &moved,
+            &second_order_change(&linear, &trial_linear),
+            &gradient_change,
+        );
         y_model = trial_model;
         value = trial_value;
         cached_linear = Some(trial_linear);

@@ -105,7 +105,7 @@ impl Calibration {
 pub struct Pulse {
     /// `[α₀, α₁]`, in 1/(µs·eV^p_α) and 1/µs, each 0 or more and at most [`fit_counts`](crate::counts_fit::fit_counts)'s bound on the prompt rate.
     pub alpha: [Value; 2],
-    /// `[β₀, β₁]`, in 1/(µs·eV^p_β) and 1/µs, each 0 or more.
+    /// `[β₀, β₁]`, in 1/(µs·eV^p_β) and 1/µs, each 0 or more and at most [`fit_counts`](crate::counts_fit::fit_counts)'s bound on the storage rate.
     pub beta: [Value; 2],
     /// `[p_α, p_β]`, each within 0–1; 1/2 is slowing down in an infinite medium.
     pub exponents: [Value; 2],
