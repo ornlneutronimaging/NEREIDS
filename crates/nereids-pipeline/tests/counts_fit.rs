@@ -13,7 +13,7 @@ use nereids_fitting::poisson::{Prior, Unbounded};
 use nereids_fitting::statistics::{self, Consistency};
 use nereids_physics::continuous_doppler::{Channel, SUPPORT_X, broaden_channel};
 use nereids_physics::doppler::DopplerParams;
-use nereids_physics::flight_time_grid::FlightTimeGrid;
+use nereids_physics::flight_time_grid::{FlightTimeGrid, MAX_POINTS};
 use nereids_physics::ikeda_carpenter::{
     EnergyLaw, IkedaCarpenter, IkedaCarpenterParams, SynthesisGrid, ic_pulse,
 };
@@ -3121,6 +3121,67 @@ fn an_absent_isotope_is_fitted_on_its_bound() {
         let pulls = fit.measured_pulls.expect("measured pulls");
         assert!(pulls.iter().all(|pull| pull.is_finite()), "{pulls:?}");
     }
+    // A flight path held 0.12 % long wants arrivals earlier by a share of t that only a vanishing
+    // prompt delay 3/α can approach, so α₀ goes to the bound where the counts stop following it.
+    let truth = [2.1, 0.0, 0.06, 0.0, 0.23, 0.84];
+    let setup = calibration_foil(&truth, T0_US, FLIGHT_PATH_M);
+    let counts = crate::expected(
+        &setup,
+        &beam(CALIBRATION_LEVEL),
+        &calibration_sample(CALIBRATION_DENSITY),
+    );
+    let mut m = calibration_measurement(&setup, (rounded(&counts.0), rounded(&counts.1)));
+    m.material_mut().temperature_k = Value::Known(TEMPERATURE_K);
+    let pulse = |alpha_0: Value, fitted: Option<&CountsFit>| Pulse {
+        alpha: [alpha_0, Value::Known(0.0)],
+        beta: [
+            fitted.map_or(Value::Fitted(0.07), |f| Value::Known(f.beta[0])),
+            Value::Known(0.0),
+        ],
+        r: fitted.map_or(Value::Fitted(0.2), |f| Value::Known(f.r)),
+        fwhm_squared_us2: fitted.map_or(Value::Fitted(0.6), |f| Value::Known(f.fwhm_squared_us2)),
+        ..known(&venus_pulse(&truth))
+    };
+    let held = |t0_us: Value, pulse: Pulse| Calibration {
+        t0_us,
+        flight_path_m: Value::Known(FLIGHT_PATH_M * 1.0012),
+        pulse,
+    };
+    let fit = fit_counts(
+        &m,
+        &held(
+            Value::Fitted(T0_US + 0.05),
+            pulse(Value::Fitted(2.31), None),
+        ),
+    )
+    .expect("a fit with α₀ on its bound");
+    let edges = &setup.edges;
+    let bound = 3.0 / (1e-3 * (edges[edges.len() - 1] - edges[0]) / MAX_POINTS as f64);
+    assert!(
+        (fit.alpha[0] - bound).abs() <= 1e-12 * bound,
+        "{} {bound}",
+        fit.alpha[0]
+    );
+    assert!(fit.on_bound.iter().any(|&on| on));
+    let predicted = |alpha_0: f64| {
+        let calibration = held(
+            Value::Known(fit.t0_us),
+            pulse(Value::Known(alpha_0), Some(&fit)),
+        );
+        expected_counts(&m, &calibration, &[fit.regions[0].beam.clone()], None)
+            .expect("expected counts")
+            .regions
+    };
+    let (at, beyond) = (predicted(bound), predicted(10.0 * bound));
+    let distance: f64 = at[0]
+        .iter()
+        .zip(&beyond[0])
+        .flat_map(|(a, b)| a.iter().zip(b))
+        .filter(|&(a, _)| *a > 0.0)
+        .map(|(a, b)| (a - b).powi(2) / a)
+        .sum();
+    // Far below one unit of deviance: no counts tell the bound from any larger rate.
+    assert!(distance < 1e-3, "{distance}");
 }
 
 fn inverse(mut a: Vec<Vec<f64>>) -> Vec<Vec<f64>> {

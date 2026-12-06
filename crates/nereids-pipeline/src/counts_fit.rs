@@ -27,7 +27,7 @@ use nereids_physics::continuous_doppler::{
 };
 use nereids_physics::detector_spread::region_shares;
 use nereids_physics::doppler::DopplerParams;
-use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError, Rows};
+use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError, MAX_POINTS, Rows};
 use nereids_physics::forward_scatter::{ForwardYield, forward_yield, lowest_exit_ratio};
 use nereids_physics::ikeda_carpenter::{EnergyLaw, IkedaCarpenterParams};
 use nereids_physics::lattice_doppler::{PhononSpectrum, broaden_in_lattice};
@@ -72,6 +72,10 @@ const SECOND_START_K: f64 = TEMPERATURE_BOUNDS_K.1 / 2.0;
 /// The standard deviations under Poisson counts by which a sample run's
 /// overdispersion exceeds 1 when its counts reject a fit.
 const REJECTING_SDS: f64 = 3.0;
+
+/// The prompt term's mean delay at the bound of its rate, as a fraction of the finest step a grid
+/// of [`MAX_POINTS`] points over the bins can take.
+const PROMPT_DELAY_FRACTION: f64 = 1e-3;
 
 /// A quantity the fit holds at a known value, fits from a starting value
 /// over the quantity's range, fits starting at `start` within `lower..=upper` inside
@@ -1447,7 +1451,12 @@ pub(crate) fn checked<'a>(
             })
         })
         .collect::<Result<_, PipelineError>>()?;
-    let instrument = calibration.instrument()?;
+    let mut instrument = calibration.instrument()?;
+    prompt_rate_bounded(
+        &mut instrument,
+        &measurement.time_edges_us,
+        &calibration.pulse,
+    );
     validate_pulse_prior(calibration)?;
     let start: Vec<f64> = instrument.iter().map(|parameter| parameter.value).collect();
     let offsets: Vec<f64> = (0..regions.len())
@@ -2985,6 +2994,42 @@ pub(crate) const SHARED: [Role; 19] = [
     Role::Pulse(10),
 ];
 
+/// Bounds `α₀` and `α₁` above where the prompt term's mean delay `3/α` is at most
+/// [`PROMPT_DELAY_FRACTION`] of the finest grid step at every energy of the pulse's span.
+///
+/// Past that rate the counts no longer follow `α`. The bound is fixed for one fit: the step is the
+/// bins' span over [`MAX_POINTS`], finer than any pass's grid; the energy is the span's low end,
+/// where `α₀·E^p_α` is least over `p_α`'s range. A start above it raises it to the start.
+///
+/// # References
+/// S. Ikeda and J. M. Carpenter, Nucl. Instrum. Methods A 239 (1985) 536, Eq. 10′: the prompt
+/// term `t² e^(−αt)`, of mean delay `3/α`.
+fn prompt_rate_bounded(instrument: &mut [FitParameter], time_edges_us: &[f64], pulse: &Pulse) {
+    let [alpha_0, alpha_1, p_alpha] = [2, 3, 11];
+    let (Some(first), Some(last)) = (time_edges_us.first(), time_edges_us.last()) else {
+        return;
+    };
+    let finest_us = (last - first) / MAX_POINTS as f64;
+    let low_ev = pulse.energy_span_ev.0;
+    if !(finest_us > 0.0 && low_ev > 0.0 && instrument.len() > p_alpha) {
+        return;
+    }
+    let rate = 3.0 / (PROMPT_DELAY_FRACTION * finest_us);
+    let exponent = &instrument[p_alpha];
+    let (p_low, p_high) = if exponent.fixed {
+        (exponent.value, exponent.value)
+    } else {
+        (exponent.lower, exponent.upper)
+    };
+    let least_power = low_ev.powf(p_low).min(low_ev.powf(p_high));
+    for (index, bound) in [(alpha_0, rate / least_power), (alpha_1, rate)] {
+        let parameter = &mut instrument[index];
+        if !parameter.fixed && bound.is_finite() {
+            parameter.upper = parameter.upper.min(bound.max(parameter.value));
+        }
+    }
+}
+
 pub(crate) fn shared_parameters(
     measurement: &Measurement,
     calibration: &Calibration,
@@ -2997,7 +3042,13 @@ pub(crate) fn shared_parameters(
     {
         parameters.push(value.parameter(name, range, &allowed)?);
     }
-    parameters.extend(calibration.instrument()?);
+    let mut instrument = calibration.instrument()?;
+    prompt_rate_bounded(
+        &mut instrument,
+        &measurement.time_edges_us,
+        &calibration.pulse,
+    );
+    parameters.extend(instrument);
     let values = quantities(measurement, calibration)
         .filter(|(role, _)| SHARED.contains(role))
         .map(|(_, value)| *value);
