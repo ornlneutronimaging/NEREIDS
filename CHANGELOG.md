@@ -45,7 +45,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   number above the diagonal was not looked at, and a quantity named twice was moved twice. A
   name that is no instrument quantity is refused there with its text, before a read. An
   instrument moved along an axis must hold six finite numbers; `t0_us` was not looked at, and
-  +inf passed as `alpha0`, `beta0` or `fwhm_squared_us2`.
+  +inf passed as `alpha0`, `beta0` or `fwhm_squared_us2`. A covariance with a principal axis
+  whose share of the variance is negative is refused before a read, in words that give the
+  share and the quantities; the axis was left out and the others read. A share is negative
+  when it lies below zero by more than 16 n ε of the largest of the n shares
+  (`SHARE_ROUNDING`): the rounding of the correlation's entries moves a share by at most
+  2 n ε, and the rest is left to the solver. A share nearer zero is rounding and its axis is
+  left out, as before.
 - `nereids_pipeline::thermometry::calibration` calibrates the instrument on the pooled counts
   of a reference foil (`calibrate_pooled`, `FoilCalibration`, `Rules`, `Settings`, `Progress`),
   with the zero-gap search in `thermometry::search` (`zero_gap`, `gap_line`, `flight_path_sd`)

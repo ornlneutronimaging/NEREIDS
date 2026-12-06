@@ -36,6 +36,8 @@ pub const PULSE_SPAN_EV: (f64, f64) = (1.0, 2400.0);
 const TIE: f64 = 1e-8;
 /// Largest difference of two mirrored instrument covariances, over the product of their quantities' sd.
 pub const COVARIANCE_ASYMMETRY: f64 = 1e-8;
+/// A share below zero by more than this many `n ε` of the largest of `n` is negative, not rounded: 2 for the correlation's entries, 14 for the solver.
+pub const SHARE_ROUNDING: f64 = 16.0;
 
 /// The six numbers of the instrument a reading holds.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -728,7 +730,8 @@ fn shifted(
 ///
 /// The pair is read again one sd along each principal axis of the covariance in sd units;
 /// the squared changes of the temperature sum to its variance. An axis is signed so that
-/// the first component within [`TIE`] of its largest in size is positive.
+/// the first component within [`TIE`] of its largest in size is positive. An axis whose
+/// share is below zero within [`SHARE_ROUNDING`] is left out; one further below is refused.
 fn instrument_sd(
     held: &HeldInstrument,
     pair: &Pooled,
@@ -752,15 +755,25 @@ fn instrument_sd(
             ))
         })?;
     let (shares, axes) = (eigen.S().column_vector(), eigen.U());
+    if let Some(share) = (0..n).map(|k| shares[k]).find(|share| !share.is_finite()) {
+        return Err(invalid(format!(
+            "the instrument covariance has no principal axes: one holds a share of {}",
+            plain(share)
+        )));
+    }
+    let largest = (0..n).map(|k| shares[k]).fold(0.0_f64, f64::max);
+    let rounding = SHARE_ROUNDING * n as f64 * f64::EPSILON * largest;
+    if let Some(share) = (0..n).map(|k| shares[k]).find(|share| *share < -rounding) {
+        return Err(invalid(format!(
+            "the instrument covariance of {} has a principal axis with a negative share of the \
+             variance: {}",
+            covariance.names.join(", "),
+            plain(share)
+        )));
+    }
     let mut total = 0.0;
     for k in 0..n {
         let share = shares[k];
-        if !share.is_finite() {
-            return Err(invalid(format!(
-                "the instrument covariance has no principal axes: one holds a share of {}",
-                plain(share)
-            )));
-        }
         if share <= 0.0 {
             continue;
         }
@@ -887,9 +900,10 @@ fn read_pooled_with(
 /// # Errors
 /// [`PipelineError::InvalidParameter`] if the instrument is not fixed, the window holds too
 /// few bins, a fit gives the temperature no sd, `covariance` is not finite, positive in its
-/// variances and symmetric within [`COVARIANCE_ASYMMETRY`], or names a quantity twice or one
-/// that is no [`Instrument`] field, or a read at a shifted or nearby instrument fails. The
-/// central read's grid and fit errors, and an error of `central`, pass through.
+/// variances and symmetric within [`COVARIANCE_ASYMMETRY`], names a quantity twice or one
+/// that is no [`Instrument`] field, or has a principal axis whose share is negative beyond
+/// [`SHARE_ROUNDING`], or a read at a shifted or nearby instrument fails. The central
+/// read's grid and fit errors, and an error of `central`, pass through.
 pub fn read_pooled(
     held: &HeldInstrument,
     pair: &Pooled,
@@ -1520,8 +1534,31 @@ mod tests {
         let again =
             read_pooled_with(&held, &pair, &NO_FILE, Some(&rounded), None, &curved).unwrap();
         assert_eq!(again.sigma_instrument_k, reading.sigma_instrument_k);
+        // A share below zero by rounding is left out: correlation 1 + 8 ε has shares 2 + 8 ε and −8 ε.
+        let above = 1.0 + 8.0 * f64::EPSILON;
+        let mut rounded = tied.clone();
+        rounded.covariance = vec![1.0, above, above, 1.0];
+        let solved = Mat::from_fn(2, 2, |i, j| if i == j { 1.0 } else { above })
+            .self_adjoint_eigen(Side::Lower)
+            .unwrap();
+        let least = solved
+            .S()
+            .column_vector()
+            .iter()
+            .copied()
+            .fold(0.0, f64::min);
+        assert!(least < 0.0 && least > -64.0 * f64::EPSILON, "{least:e}");
+        let along =
+            read_pooled_with(&held, &pair, &NO_FILE, Some(&rounded), None, &curved).unwrap();
+        assert!((along.sigma_instrument_k.unwrap() / change((1.0, 1.0)) - 1.0).abs() < 1e-9);
         let (inf, nan) = (f64::INFINITY, f64::NAN);
-        let refusals: [(&[&str], &[f64], &str); 7] = [
+        let refusals: [(&[&str], &[f64], &str); 8] = [
+            (
+                &["t0_us", "alpha0"],
+                &[0.04, 0.09, 0.09, 0.09],
+                "the instrument covariance of t0_us, alpha0 has a principal axis with a negative \
+                 share of the variance: -0.5",
+            ),
             (
                 &["t0_us"],
                 &[inf],
