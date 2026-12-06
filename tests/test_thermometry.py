@@ -1,12 +1,18 @@
 """Tests of the thermometry workflow's pieces."""
 
+import dataclasses
+import re
+import tracemalloc
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+import nereids
 from _fixtures import _refused
-from nereids._region import _bands, _grown, foil_region, foil_region_from_images
+from nereids._region import foil_region, foil_region_from_images
+from oracle_thermometry import region as oracle
 
 # Transmission at resonance of the thick frame, the thin frame, the foil and the open beam.
 ON = {"thick": 0.09, "thin": 0.10, "foil": 0.33, "open": 0.90}
@@ -63,6 +69,27 @@ def _scene(frame=True, open_beam=True, seed=7, size=256, hole=None, truth=False,
     sample_off = draw(counts * charge_ratio * OPEN_OFF * t_off).astype(float)
     images = (sample_on, open_on, sample_off, open_off, charge_ratio)
     return (images, foil, (t_on, t_off)) if truth else (images, foil)
+
+
+def _cube(bins=400):
+    """A pair's counts in (time bin, row, column) with eight bins on resonance, and the images those bins sum to."""
+    images, foil = _scene(size=128, counts=8.0)
+    sample_on, open_on, sample_off, open_off, charge_ratio = images
+    on_bins = [20, 21, 90, 91, 200, 201, 300, 301]
+    rng = np.random.default_rng(3)
+    sample = np.empty((bins,) + foil.shape)
+    open_ = np.empty((bins,) + foil.shape)
+    for k in range(bins):
+        if k in on_bins:
+            sample[k], open_[k] = sample_on / 8, open_on / 8
+        elif k % 4 == 0:
+            # Half-deep bins, which are neither on nor off resonance.
+            sample[k], open_[k] = (sample_on + sample_off * OPEN_ON / OPEN_OFF) / 16, open_on / 8
+        else:
+            share = rng.uniform(0.8, 1.2) / 150
+            # A transmission that rises with the bin, so that the image depends on the bins summed.
+            sample[k], open_[k] = sample_off * share * (1 + 0.05 * k / bins), open_off * share
+    return sample, open_, images, foil
 
 
 def _eroded(mask, pixels):
@@ -138,7 +165,7 @@ class TestFoilRegion:
             assert np.abs(on).max() < 0.06, (seed, found.margin)
             assert found.pixels.sum() > 0.25 * foil.sum()
 
-    def test_images_that_cannot_give_a_foil_are_refused(self, monkeypatch):
+    def test_images_that_cannot_give_a_foil_are_refused(self):
         # A pyramid: 12 % of the step to the frame from the foil's edge to its centre.
         rng = np.random.default_rng(5)
         on = np.full((200, 200), ON["thin"])
@@ -226,12 +253,9 @@ class TestFoilRegion:
         ):
             _refused(label, call, match=match)
 
-        monkeypatch.setattr("nereids._region.OUTLIER", 0.0)
-        _refused("all spots", lambda: foil_region_from_images(*_scene()[0]), match="far enough")
-
     def test_a_foil_ringed_by_excluded_pixels_has_depths_without_pixels(self):
         images, foil = _scene()
-        band = _grown(foil, 3) & ~foil
+        band = oracle._grown(foil, 3) & ~foil
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             found = foil_region_from_images(*images, excluded=band)
@@ -289,22 +313,7 @@ class TestFoilRegion:
         assert not (tight.pixels & ~loose.pixels).any()
 
     def test_time_bins_are_classed_by_the_detector_s_transmission(self):
-        (sample_on, open_on, sample_off, open_off, charge_ratio), foil = _scene(size=128, counts=8.0)
-        bins = 400
-        on_bins = [20, 21, 90, 91, 200, 201, 300, 301]
-        rng = np.random.default_rng(3)
-        sample = np.empty((bins,) + foil.shape)
-        open_ = np.empty((bins,) + foil.shape)
-        for k in range(bins):
-            if k in on_bins:
-                sample[k], open_[k] = sample_on / 8, open_on / 8
-            elif k % 4 == 0:
-                # Half-deep bins, which are neither on nor off resonance.
-                sample[k], open_[k] = (sample_on + sample_off * OPEN_ON / OPEN_OFF) / 16, open_on / 8
-            else:
-                share = rng.uniform(0.8, 1.2) / 150
-                # A transmission that rises with the bin, so that the image depends on the bins summed.
-                sample[k], open_[k] = sample_off * share * (1 + 0.05 * k / bins), open_off * share
+        sample, open_, (sample_on, open_on, sample_off, open_off, charge_ratio), foil = _cube()
         found = foil_region(sample, open_, charge_ratio)
         direct = foil_region_from_images(sample_on, open_on, sample_off, open_off, charge_ratio)
         assert found.levels == pytest.approx(direct.levels, abs=0.01)
@@ -312,13 +321,25 @@ class TestFoilRegion:
         assert abs(found.margin - direct.margin) <= 2
         assert not (found.pixels & ~foil).any()
         # The cube's images are the sums of its chosen bins.
-        on, off = _bands(sample.sum(axis=(1, 2)), open_.sum(axis=(1, 2)))
+        on, off = oracle._bands(sample.sum(axis=(1, 2)), open_.sum(axis=(1, 2)))
         assert len(off) == 100
         summed = foil_region_from_images(
             sample[on].sum(axis=0), open_[on].sum(axis=0), sample[off].sum(axis=0), open_[off].sum(axis=0), charge_ratio
         )
         assert np.array_equal(found.pixels, summed.pixels)
         assert found.plateau == pytest.approx(summed.plateau, rel=1e-9)
+        # Counts of another dtype give the region of their float64 values, with no float64 copy of a cube.
+        single = [cube.astype(">f4") for cube in (sample, open_)]
+        exact = foil_region(*(cube.astype(np.float64) for cube in single), charge_ratio)
+        tracemalloc.start()
+        through = foil_region(*single, charge_ratio)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        assert peak < sample.nbytes / 2, peak
+        swapped = foil_region(sample.astype(">f8"), open_, charge_ratio)
+        for mine, theirs in ((through, exact), (swapped, found)):
+            for field in dataclasses.fields(mine):
+                assert np.array_equal(getattr(mine, field.name), getattr(theirs, field.name)), field.name
         dead = np.zeros(foil.shape, dtype=bool)
         dead[10, 10] = True
         sample[:, 10, 10] = 1e9
@@ -346,16 +367,188 @@ class TestFoilRegion:
             spoiled[100, 5, 5] = wrong
             with pytest.raises(ValueError, match="negative or not finite"):
                 foil_region(sample, spoiled, charge_ratio)
-        # The bands are the lowest and highest bins in transmission.
-        open_sum = np.full(200, 1000.0)
-        sample_sum = np.linspace(900.0, 990.0, 200)
-        sample_sum[[20, 21, 90, 91]] = [300.0, 310.0, 320.0, 330.0]
-        open_sum[5] = 0.0
-        # A beam that falls threefold over the bins: the sample's counts alone rank the bins otherwise.
-        beam = np.linspace(3.0, 1.0, 200)
-        sample_sum, open_sum = sample_sum * beam, open_sum * beam
-        on, off = _bands(sample_sum, open_sum)
-        assert on.tolist() == [20, 21, 90, 91]
-        assert off.tolist() == list(range(150, 200))
-        with pytest.raises(ValueError, match="time bins"):
-            _bands(sample_sum[:50], open_sum[:50])
+
+
+def _stripes(widths, on, off, open_on=4000.0, rows=60):
+    """Whole counts of vertical stripes, each of one transmission on resonance and one off it."""
+    t_on = np.tile(np.repeat(on, widths), (rows, 1))
+    t_off = np.tile(np.repeat(off, widths), (rows, 1))
+    open_ = np.full(t_on.shape, open_on)
+    return np.round(open_ * t_on), open_, np.round(5 * open_ * t_off), 5 * open_, 1.0
+
+
+def _outcome(call):
+    """The call's result, or the class and text of what it raises."""
+    with warnings.catch_warnings(), np.errstate(all="ignore"):
+        warnings.simplefilter("ignore")
+        try:
+            return call()
+        except Exception as refusal:
+            return type(refusal).__name__, str(refusal)
+
+
+def _bits(value):
+    return np.asarray(value, dtype=np.float64).tobytes()
+
+
+def _same(label, ours, theirs):
+    if isinstance(theirs, tuple) or isinstance(ours, tuple):
+        assert ours == theirs, label
+        return
+    for name in ("pixels", "foil", "depth"):
+        mine, reference = getattr(ours, name), getattr(theirs, name)
+        assert mine.dtype == reference.dtype and np.array_equal(mine, reference), f"{label}: {name}"
+    assert ours.margin == theirs.margin, f"{label}: margin"
+    for name in ("cuts", "levels", "plateau", "tolerance"):
+        assert _bits(getattr(ours, name)) == _bits(getattr(theirs, name)), f"{label}: {name}"
+
+
+# One phrase of each refusal the parity cases reach.
+REFUSALS = (
+    "must be an image of the shape of the others",
+    "must hold at least one pixel",
+    "must hold finite counts",
+    "the charge ratio must be",
+    "the tolerance must be",
+    "excluded must have the shape",
+    "no pixel has open-beam counts",
+    "every pixel has the same transmission",
+    "do not fill three classes",
+    "the histogram falls only to",
+    "have no interior",
+    "fix its transmission to",
+    "no depth into",
+    "the foil is not uniform",
+)
+
+
+class TestRegionParity:
+    def test_the_core_gives_the_reference_region_and_refusals_bit_for_bit(self):
+        cases = {}
+        for hole in (None, (128, 193, 8), (140, 110, 5), (128, 176, 3), (128, 128, 2)):
+            for seed in range(8):
+                cases[f"hole {hole}, seed {seed}"] = (_scene(hole=hole, seed=seed)[0], {})
+        cases["no noise"] = (_scene(noise=False)[0], {})
+        cases["size 96, 16 times the counts"] = (_scene(size=96, counts=16.0)[0], {})
+        for seed in range(12):
+            cases[f"size 96, seed {seed}"] = (_scene(size=96, seed=seed)[0], {})
+        for tolerance in (0.005, 0.05, 0.0, 1.0, -0.1):
+            cases[f"tolerance {tolerance}"] = (_scene(counts=4.0)[0], {"tolerance": tolerance})
+        for missing in ({"frame": False}, {"open_beam": False}):
+            cases[f"{missing}"] = (_scene(**missing)[0], {})
+        images, foil = _scene()
+        sample_on, open_on, sample_off, open_off, charge_ratio = images
+        band = oracle._grown(foil, 3) & ~foil
+        hot = np.zeros(foil.shape, dtype=bool)
+        hot[120, 120] = True
+        cases["excluded band"] = (images, {"excluded": band})
+        # A boolean array whose true bytes are 255.
+        cases["excluded band of bytes 255"] = (images, {"excluded": (band * np.uint8(255)).view(bool)})
+        cases["excluded pixel"] = (images, {"excluded": hot})
+        cases["excluded of another shape"] = (images, {"excluded": np.zeros((4, 4), dtype=bool)})
+        for ratio in (-1.02, 0.0, np.nan):
+            cases[f"charge ratio {ratio}"] = ((sample_on, open_on, sample_off, open_off, ratio), {})
+        cases["negative counts"] = ((sample_on, open_on, -sample_off, open_off, charge_ratio), {})
+        cases["another shape"] = ((sample_on, open_on[:, :50], sample_off, open_off, charge_ratio), {})
+        cases["no open counts"] = ((sample_on, 0 * open_on, sample_off, open_off, charge_ratio), {})
+        cases["dark off resonance"] = (
+            (sample_on, open_on, np.where(foil, 2.0, 1.0), np.full(foil.shape, 3.0), charge_ratio),
+            {},
+        )
+        empty = np.zeros((0, 5))
+        cases["empty"] = ((empty, empty, empty, empty, 1.0), {})
+        cols = np.mgrid[0:256, 0:256][1]
+        wedge = np.where(foil, (0.25 + 0.2 * (cols - 72) / 112) / ON["foil"], 1.0)
+        thinned = np.random.default_rng(11).poisson(sample_on * wedge).astype(float)
+        cases["a wedge foil"] = ((thinned, open_on, sample_off, open_off, charge_ratio), {})
+        # Counts that are not whole numbers: the sums must be taken in the reference's order.
+        # The core halves a whole run to sum it, as numpy 2.5 does; numpy 2.0 adds blocks of 8192.
+        probe = np.ones(9000)
+        probe[0] = 1e16
+        if probe.sum() == 1e16 + 8992:
+            wobble = np.random.default_rng(0).uniform(0.999, 1.001, sample_on.shape)
+            cases["counts not whole"] = ((sample_on * wobble, open_on, sample_off * wobble, open_off, charge_ratio), {})
+        # A pyramid: 12 % of the step to the frame from the foil's edge to its centre.
+        rows, cols = np.mgrid[0:200, 0:200]
+        on = np.full((200, 200), ON["thin"])
+        on[:8, :] = on[-8:, :] = on[:, :8] = on[:, -8:] = ON["open"]
+        depth = np.minimum(np.minimum(rows - 49, 150 - rows), np.minimum(cols - 49, 150 - cols))
+        on[depth > 0] = ON["foil"] + 0.12 * (ON["foil"] - ON["thin"]) * (depth[depth > 0] / 50 - 0.67)
+        off = np.where(on == ON["thin"], OFF["thin"], 0.97)
+        rng = np.random.default_rng(5)
+        cases["no plateau"] = (
+            tuple(
+                rng.poisson(4 * level * shape).astype(float)
+                for level, shape in ((OPEN_ON, on), (OPEN_ON, np.ones_like(on)), (OPEN_OFF, off), (OPEN_OFF, np.ones_like(on)))
+            )
+            + (1.0,),
+            {},
+        )
+        levels = ((0.10, 0.33, 0.90), (0.85, 0.97, 0.97))
+        three = _stripes((30, 30, 30), *levels)
+        # A foil that touches the image's border is kept to the border, at a margin of 1.
+        cases["three stripes"] = (three, {})
+        cases["two stripes"] = (_stripes((45, 45), (0.10, 0.90), (0.85, 0.97)), {})
+        # Two levels that no box mixes: the pixels within a box of their boundary are left out.
+        apart = np.zeros((60, 90), dtype=bool)
+        apart[:, 43:47] = True
+        cases["two transmissions"] = (_stripes((45, 45), (0.2, 0.8), (0.85, 0.97)), {"excluded": apart})
+        cases["one transmission"] = (_stripes((90,), (0.5,), (0.9,)), {})
+        # Transmissions that overflow, are undefined, or lose a pixel's counts beside 2**80.
+        cases["a charge ratio of 1e-308"] = (_stripes((30, 30, 30), (0.4, 1.1, 1.5), (0.4, 1.1, 1.5), open_on=1.0)[:4] + (1e-308,), {})
+        least = np.full((1, 1), np.nextafter(0.0, 1.0))
+        cases["an undefined transmission"] = ((np.zeros((1, 1)), least, np.zeros((1, 1)), least, 0.5), {})
+        loud = [image.copy() for image in three[:4]]
+        loud[2][45, 0], loud[3][45, 0] = 0.7 * 2.0**80, 2.0**80
+        cases["2**80 counts in a pixel"] = (tuple(loud) + (1.0,), {})
+        # A wedge has every transmission and no level.
+        ramp = np.tile(np.linspace(0.1, 0.9, 256), (256, 1))
+        rng = np.random.default_rng(5)
+        flat_on, flat_off = (rng.poisson(level, ramp.shape).astype(float) for level in (OPEN_ON, OPEN_OFF))
+        cases["a wedge image"] = ((rng.poisson(OPEN_ON * ramp).astype(float), flat_on, flat_off, flat_off, 1.0), {})
+        refusals, results = [], {}
+        for label, (images, options) in cases.items():
+            theirs = _outcome(lambda: oracle.foil_region_from_images(*images, **options))
+            results[label] = _outcome(lambda: foil_region_from_images(*images, **options))
+            _same(label, results[label], theirs)
+            if isinstance(theirs, tuple):
+                assert theirs[0] == "ValueError", (label, theirs)
+                refusals.append(theirs[1])
+        for label in ("three stripes", "excluded band of bytes 255"):
+            assert not isinstance(results[label], tuple), (label, results[label])
+        assert results["three stripes"].margin == 1 and results["three stripes"].pixels[0].any()
+        assert np.array_equal(results["excluded band of bytes 255"].pixels, results["excluded band"].pixels)
+        missed = [phrase for phrase in REFUSALS if not any(phrase in text for text in refusals)]
+        assert not missed and len(refusals) < len(cases), missed
+
+        # A cube whose counts are not whole numbers: the sums must be taken in the reference's order.
+        sample, open_, (*_, charge_ratio), foil = _cube()
+        dead = np.zeros(foil.shape, dtype=bool)
+        dead[10, 10] = True
+        spoiled = open_.copy()
+        spoiled[100, 5, 5] = -1.0
+        # Detector sums that differ in the last place by the order of their pixels.
+        ordered_sample = np.full((100, 1, 9), 4e15)
+        ordered_sample[0, 0] = [1e16, 1, 1, 1, 1, 1, 1, 1, 1]
+        ordered_sample[1, 0], ordered_sample[2, 0] = 0.0, 0.0
+        ordered_sample[1, 0, 1], ordered_sample[2, 0, 1] = 1e16 + 4, 1e16 + 2
+        for label, arguments, options in (
+            ("cube", (sample, open_, charge_ratio), {}),
+            ("cube, sums by pixel order", (ordered_sample, np.ones((100, 1, 9)), 1.0), {}),
+            ("cube, excluded pixel", (sample, open_, charge_ratio), {"excluded": dead, "tolerance": 0.05}),
+            ("cube, 50 bins", (sample[:50], open_[:50], charge_ratio), {}),
+            ("cube, another shape", (sample, open_[:, :64], charge_ratio), {}),
+            ("cube, an image", (sample[0], open_[0], charge_ratio), {}),
+            ("cube, excluded of another shape", (sample, open_, charge_ratio), {"excluded": np.ones((300, 300), dtype=bool)}),
+            ("cube, negative count", (sample, spoiled, charge_ratio), {}),
+            ("cube, no pixel", (np.zeros((100, 0, 5)), np.zeros((100, 0, 5)), charge_ratio), {}),
+        ):
+            theirs = _outcome(lambda: oracle.foil_region(*arguments, **options))
+            _same(label, _outcome(lambda: foil_region(*arguments, **options)), theirs)
+
+
+def test_every_private_native_function_is_called_by_the_package_or_a_test():
+    sources = [*Path(nereids.__file__).parent.glob("*.py"), *Path(__file__).parent.glob("test_*.py")]
+    called = set(re.findall(r"_native\._\w+", "".join(source.read_text() for source in sources)))
+    private = {f"_native.{name}" for name in dir(nereids.nereids) if re.fullmatch(r"_[a-z]\w*", name)}
+    assert private and private <= called, sorted(private - called)

@@ -1,30 +1,41 @@
 # Architecture
 
-NEREIDS is organized as a Rust workspace with seven library crates, a GUI
+NEREIDS is organized as a Rust workspace with eight library crates, a GUI
 application, and Python bindings.
 
 ## Crate Dependency Graph
 
 ```text
-                    endf-mat (standalone lookup tables)
-                        |
-                   nereids-core (types, constants)
-                   /    |    \
-          nereids-endf  |  nereids-io
-            (ENDF)      |    (TIFF, NeXus)
-               \        |
-           nereids-physics
-            (cross-sections)
-                 \
-              nereids-fitting
-               (LM, Poisson)
-                      |
-              nereids-pipeline ── nereids-io
-              (orchestration)
-                /         \
-       nereids-python    nereids-gui
-        (PyO3 bindings)  (egui desktop)
+              endf-mat (standalone lookup tables)
+                  |
+             nereids-core (types, constants)
+                  |
+             nereids-endf (ENDF)
+              /          \
+  nereids-physics       nereids-io
+  (cross-sections)      (TIFF, NeXus)
+        |                 |       \
+  nereids-fitting         |        |
+   (LM, Poisson)          |        |
+        |                 |        |
+  nereids-pipeline        |        |
+   (counts fits)          |        |
+     |      \             |        |
+     |     nereids-workflow        |
+     |     (raw-run workflows)     |
+     |            |                |
+     |      nereids-python         |
+     |      (PyO3 bindings)        |
+     |                             |
+     +-------- nereids-gui --------+
+              (egui desktop)
 ```
+
+A line joins a crate to one it depends on, drawn above it; it depends on that crate's own
+dependencies too. `nereids-pipeline`
+depends on no crate that reads a run's files, which CI checks; `nereids-workflow` joins it
+to `nereids-io`. Of the two shells, the Python bindings alone depend on `nereids-workflow`;
+they and the GUI also call `nereids-pipeline` and `nereids-io` directly.
 
 ## Crate Overview
 
@@ -37,6 +48,7 @@ application, and Python bindings.
 | [`nereids-io`](api/nereids_io/) | TIFF stack and NeXus/HDF5 loading, TOF-to-energy conversion, normalization, export |
 | [`nereids-fitting`](api/nereids_fitting/) | Poisson/KL counts optimizer |
 | [`nereids-pipeline`](api/nereids_pipeline/) | Counts-domain fitting: one region or a map of pixel patches |
+| [`nereids-workflow`](api/nereids_workflow/) | Raw-run workflows: reads a run's logs and frames and an isotope's evaluation, and runs the pipeline's thermometry steps in order |
 | `nereids-python` | PyO3 Python bindings (not published to crates.io) |
 | `nereids-gui` | egui desktop application (not published to crates.io) |
 

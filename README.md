@@ -217,15 +217,16 @@ nereids-core          Shared types, physical constants, isotope registry
     |
 nereids-endf          ENDF file retrieval, parsing, resonance data
     |
+    +-- nereids-io        TIFF/NeXus I/O, TOF conversion, rebinning
+    |
 nereids-physics       Cross-sections, broadening, transmission model
     |
 nereids-fitting       Poisson/KL counts optimizer
     |
-nereids-io            TIFF/NeXus I/O, TOF conversion, rebinning
+nereids-pipeline      Counts-domain fitting: one region or a map of patches (reads no files)
     |
-nereids-pipeline      Counts-domain fitting: one region or a map of patches
-    |
-    +-- nereids-python    PyO3 Python bindings (bindings/python)
+    +-- nereids-workflow  Raw-run workflows over nereids-io and nereids-pipeline
+    |       +-- nereids-python    PyO3 Python bindings (bindings/python)
     +-- nereids-gui       egui desktop application (apps/gui)
 ```
 
@@ -238,6 +239,7 @@ nereids-pipeline      Counts-domain fitting: one region or a map of patches
 | `nereids-io` | TIFF/NeXus data I/O, pixel masks |
 | `nereids-fitting` | Poisson/KL counts optimizer |
 | `nereids-pipeline` | Counts-domain fitting and pixel-patch mapping |
+| `nereids-workflow` | Raw-run workflows: file reading, evaluation fetching and the pipeline's steps in order |
 | `nereids-python` | PyO3 Python bindings for Jupyter |
 | `nereids-gui` | egui desktop application |
 

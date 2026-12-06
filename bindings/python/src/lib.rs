@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+mod thermometry;
+
 use numpy::{
     PyArray1, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3,
     PyUntypedArrayMethods,
@@ -205,17 +207,36 @@ impl PyResonanceData {
 
 /// Parse a library name string into an `EndfLibrary` enum variant.
 fn parse_library_name(library: &str) -> PyResult<EndfLibrary> {
-    match library {
-        "endf8.0" | "endf/b-viii.0" => Ok(EndfLibrary::EndfB8_0),
-        "endf8.1" | "endf/b-viii.1" => Ok(EndfLibrary::EndfB8_1),
-        "jeff3.3" => Ok(EndfLibrary::Jeff3_3),
-        "jendl5" => Ok(EndfLibrary::Jendl5),
-        "tendl2023" | "tendl-2023" => Ok(EndfLibrary::Tendl2023),
-        "cendl3.2" | "cendl-3.2" => Ok(EndfLibrary::Cendl3_2),
-        _ => Err(pyo3::exceptions::PyValueError::new_err(format!(
+    // The short names are the library's own; these four are other spellings Python takes.
+    let name = match library {
+        "endf/b-viii.0" => "endf8.0",
+        "endf/b-viii.1" => "endf8.1",
+        "tendl-2023" => "tendl2023",
+        "cendl-3.2" => "cendl3.2",
+        short => short,
+    };
+    EndfLibrary::from_name(name).ok_or_else(|| {
+        pyo3::exceptions::PyValueError::new_err(format!(
             "Unknown library '{}'. Use one of: endf8.0, endf8.1, jeff3.3, jendl5, tendl2023, cendl3.2",
             library
-        ))),
+        ))
+    })
+}
+
+/// The Python error of an evaluation file's retrieval; `path` is where the file is kept.
+fn retrieval_error(prefix: &str, path: &std::path::Path, e: EndfRetrievalError) -> PyErr {
+    match e {
+        EndfRetrievalError::Io(io) => {
+            let message = format!("{prefix}{}: {io}", path.display());
+            PyErr::from(std::io::Error::new(io.kind(), message))
+        }
+        e if e.is_unavailable() => pyo3::exceptions::PyConnectionError::new_err(format!(
+            "{prefix}{e}\nFetch the file in a browser and pass the unzipped ENDF \
+             file to load_endf_file, or save it as {}. NEREIDS_ENDF_CACHE sets \
+             the cache folder.",
+            path.display()
+        )),
+        e => pyo3::exceptions::PyRuntimeError::new_err(format!("{prefix}{e}")),
     }
 }
 
@@ -226,26 +247,9 @@ fn load_and_parse_endf(
     prefix: &str,
 ) -> PyResult<ResonanceData> {
     let retriever = EndfRetriever::new();
-    let (_path, contents) =
-        retriever
-            .get_endf_file(isotope, lib, mat_num)
-            .map_err(|e| match e {
-                EndfRetrievalError::Io(io) => {
-                    let path = retriever.cache_file_path(isotope, lib);
-                    let message = format!("{prefix}{}: {io}", path.display());
-                    PyErr::from(std::io::Error::new(io.kind(), message))
-                }
-                e if e.is_unavailable() => {
-                    let path = retriever.cache_file_path(isotope, lib);
-                    pyo3::exceptions::PyConnectionError::new_err(format!(
-                        "{prefix}{e}\nFetch the file in a browser and pass the unzipped ENDF \
-                         file to load_endf_file, or save it as {}. NEREIDS_ENDF_CACHE sets \
-                         the cache folder.",
-                        path.display()
-                    ))
-                }
-                e => pyo3::exceptions::PyRuntimeError::new_err(format!("{prefix}{e}")),
-            })?;
+    let (_path, contents) = retriever
+        .get_endf_file(isotope, lib, mat_num)
+        .map_err(|e| retrieval_error(prefix, &retriever.cache_file_path(isotope, lib), e))?;
     let data = parse_endf_file2(&contents).map_err(|e| {
         pyo3::exceptions::PyValueError::new_err(format!("{prefix}ENDF parse error: {e}"))
     })?;
@@ -278,19 +282,29 @@ fn load_and_parse_endf(
 /// frame, so level 1 is already the Python call site (same rationale as
 /// `emit_tiff_load_warnings`).
 fn warn_unevaluated_ranges(py: Python<'_>, data: &ResonanceData, origin: &str) -> PyResult<()> {
-    const WARN_STACKLEVEL: i32 = 1;
     let skipped = data.unevaluated_ranges();
-    if skipped.is_empty() {
+    let spans: Vec<String> = skipped.iter().map(|r| r.skip_description()).collect();
+    const WARN_STACKLEVEL: i32 = 1;
+    warn_unevaluated(py, origin, data.ranges.len(), &spans, WARN_STACKLEVEL)
+}
+
+/// Warns at stack `level` that `spans`, of the `ranges` resonance ranges of `origin`, are not evaluated; none warns of nothing.
+fn warn_unevaluated(
+    py: Python<'_>,
+    origin: &str,
+    ranges: usize,
+    spans: &[String],
+    level: i32,
+) -> PyResult<()> {
+    if spans.is_empty() {
         return Ok(());
     }
-    let spans: Vec<String> = skipped.iter().map(|r| r.skip_description()).collect();
     let msg = format!(
-        "{origin}: {} of {} resonance range(s) are parsed but NOT evaluated: {}. \
+        "{origin}: {} of {ranges} resonance range(s) are parsed but NOT evaluated: {}. \
          Their resonances contribute no cross section; NEREIDS evaluates \
          resolved LRF=3 ranges, LRF=1/2 ranges without a competitive width \
          and LRF=7 ranges in the Reich-Moore form (KRM=3).",
-        skipped.len(),
-        data.ranges.len(),
+        spans.len(),
         spans.join("; ")
     );
     let c_msg = std::ffi::CString::new(msg).map_err(|e| {
@@ -299,7 +313,7 @@ fn warn_unevaluated_ranges(py: Python<'_>, data: &ResonanceData, origin: &str) -
         ))
     })?;
     let category = py.get_type::<pyo3::exceptions::PyUserWarning>();
-    PyErr::warn(py, category.as_any(), &c_msg, WARN_STACKLEVEL)
+    PyErr::warn(py, category.as_any(), &c_msg, level)
 }
 
 /// Python wrapper for isotope groups.
@@ -2006,20 +2020,11 @@ fn live_fractions<'py>(
     edges_us: Vec<f64>,
     shutters: Vec<(f64, f64, f64)>,
 ) -> PyResult<Bound<'py, PyArray3<f64>>> {
-    let shutters: Vec<nereids_io::fits_stack::Shutter> = shutters
-        .into_iter()
-        .map(
-            |(start_us, end_us, triggers)| nereids_io::fits_stack::Shutter {
-                start_us,
-                end_us,
-                triggers,
-            },
-        )
-        .collect();
+    let shutters = thermometry::shutters(shutters);
     let counts = counts.as_array();
     let live = py
-        .detach(|| nereids_io::live::live_fractions(counts, &edges_us, &shutters))
-        .map_err(fits_error)?;
+        .detach(|| nereids_pipeline::live::live_fractions(counts, &edges_us, &shutters))
+        .map_err(counts_error)?;
     Ok(PyArray3::from_owned_array(py, live))
 }
 
@@ -5878,5 +5883,6 @@ fn nereids(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fit_map, m)?)?;
     m.add_function(wrap_pyfunction!(calibrate_pulse, m)?)?;
     m.add_function(wrap_pyfunction!(record_pulse_transfer, m)?)?;
+    thermometry::register(m)?;
     Ok(())
 }

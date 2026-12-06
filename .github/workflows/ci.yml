@@ -41,6 +41,16 @@ jobs:
             echo "::error::GTK-family crate found in the Linux nereids-gui graph"
             exit 1
           fi
+      # The core computes on data in memory: file and network IO stay in other crates.
+      # reqwest, zip and dirs reach it through the downloader in nereids-endf; add one to `held` to refuse it.
+      - name: Assert no IO crate in the pipeline crate's dependency graph
+        run: |
+          held='nereids-io|nereids-workflow|hdf5[a-z0-9_-]*|tiff'
+          graph=$(cargo tree -p nereids-pipeline -e normal --prefix none --all-features)
+          if echo "$graph" | grep -E "^($held) v"; then
+            echo "::error::an IO crate is in the nereids-pipeline dependency graph"
+            exit 1
+          fi
 
   # ── Formatting ─────────────────────────────────────────────────────
   fmt:
