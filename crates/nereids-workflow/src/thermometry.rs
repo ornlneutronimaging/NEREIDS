@@ -193,6 +193,34 @@ pub enum WorkflowError {
         /// What the log lacks.
         why: NoMean,
     },
+    /// A foil thermocouple's mean over its run lies outside the range of every thermocouple type.
+    #[error(
+        "the log {log} reads {mean_c} °C over the run, outside the {} to {} °C that any \
+         thermocouple reads, so it holds no reading; {OTHER_WAY}",
+        THERMOCOUPLE_RANGE_C.0, THERMOCOUPLE_RANGE_C.1
+    )]
+    NoReading {
+        /// The log as a message names it.
+        log: String,
+        /// The log's mean over the run in °C.
+        mean_c: f64,
+    },
+    /// The foil thermocouples' mean disagrees with the reference temperature given.
+    #[error(
+        "the foil thermocouples of {log} read {level_k:.2} K over the run and the given reference \
+         temperature is {given_k} K, more than their tolerance of {tolerance_k:.2} K apart; give \
+         the temperature they read, or {OTHER_WAY}"
+    )]
+    Disagreeing {
+        /// The NeXus file.
+        log: String,
+        /// The mean of the thermocouples' means over the run, in K.
+        level_k: f64,
+        /// The reference temperature given, in K.
+        given_k: f64,
+        /// The larger of a thermocouple's tolerance at that mean and the means' sd, in K.
+        tolerance_k: f64,
+    },
     /// An isotope's evaluation could not be had.
     #[error(transparent)]
     Fetch(#[from] FetchError),
@@ -485,16 +513,40 @@ pub fn pool(
     })
 }
 
-/// The sd, n − 1 weighted, of the time-weighted means over a run of the two or more logs `pvs`.
+/// 0 °C in K.
+const CELSIUS_ZERO_K: f64 = 273.15;
+
+/// The span in °C outside which no thermocouple type reads.
+const THERMOCOUPLE_RANGE_C: (f64, f64) = (-270.0, 2500.0);
+
+/// What a refusal of the thermocouples tells a caller whose reference temperature has another source.
+const OTHER_WAY: &str =
+    "pass temperature_sd_k if the reference temperature was measured another way";
+
+/// The tolerance in K of a thermocouple that reads `celsius` °C: 2.5 or 0.75 % of the reading, whichever is greater.
+///
+/// The sensors are assumed to be type K of tolerance class 2.
+fn thermocouple_tolerance_k(celsius: f64) -> f64 {
+    (0.0075 * celsius.abs()).max(2.5)
+}
+
+/// The sd, n − 1 weighted, of the time-weighted means over a run of the two or more logs `pvs`,
+/// once their mean is checked against the reference temperature.
+///
+/// The logs are in °C. Their mean must lie within `temperature_k` ± the larger of 2.5 K, 0.75 %
+/// of that mean in °C, and the means' sd.
 ///
 /// # Errors
 /// [`WorkflowError::FewThermocouples`] for fewer than two logs, before one is read;
 /// [`WorkflowError::NoThermocouple`] if a log cannot be read; [`WorkflowError::NoMean`] if one
-/// gives no mean over its run.
+/// gives no mean over its run; [`WorkflowError::NoReading`] if a mean lies outside −270 to
+/// 2500 °C; [`WorkflowError::Disagreeing`] if the logs' mean and
+/// `temperature_k` are farther apart than the tolerance, or `temperature_k` is not a number.
 pub fn thermocouple_sd(
     source: &dyn Source,
     log: &Path,
     pvs: &[String],
+    temperature_k: f64,
 ) -> Result<f64, WorkflowError> {
     if pvs.len() < 2 {
         return Err(WorkflowError::FewThermocouples(pvs.len()));
@@ -506,18 +558,38 @@ pub fn thermocouple_sd(
             pv: pv.clone(),
             source,
         })?;
+        let named = || format!("{pv} of {}", text(log));
         let mean = runs::run_mean(
             &record.times,
             &record.values,
             record.duration_s,
             record.n_dropped_corrupt,
-        );
-        means.push(mean.map_err(|why| WorkflowError::NoMean {
-            log: format!("{pv} of {}", text(log)),
-            why,
-        })?);
+        )
+        .map_err(|why| WorkflowError::NoMean { log: named(), why })?;
+        let (low, high) = THERMOCOUPLE_RANGE_C;
+        if !(low..=high).contains(&mean) {
+            return Err(WorkflowError::NoReading {
+                log: named(),
+                mean_c: mean,
+            });
+        }
+        means.push(mean);
     }
-    Ok(runs::spread(&means))
+    let spread = runs::spread(&means);
+    let level_c = means.iter().sum::<f64>() / means.len() as f64;
+    let level_k = level_c + CELSIUS_ZERO_K;
+    let tolerance_k = thermocouple_tolerance_k(level_c).max(spread);
+    // A given temperature that is not a number is refused too.
+    let gap_k = (level_k - temperature_k).abs();
+    if gap_k.is_nan() || gap_k > tolerance_k {
+        return Err(WorkflowError::Disagreeing {
+            log: text(log),
+            level_k,
+            given_k: temperature_k,
+            tolerance_k,
+        });
+    }
+    Ok(spread)
 }
 
 fn endf_text(
@@ -594,8 +666,9 @@ pub struct Calibrated {
 
 /// Calibrates the instrument on a raw reference pair of a foil of known temperature.
 ///
-/// The rules, the foil and the flight path's start are checked before a file is read. A
-/// run's load, of its log and its frames, has no cancel check inside, and no fit has one.
+/// The rules, the foil and the flight path's start are checked before a file is read. Where the
+/// foil thermocouples give the reference sd, their mean must agree with `temperature_k`, before
+/// the pair is read. A run's load has no cancel check inside, and no fit has one.
 ///
 /// # Arguments
 /// * `source` — Where logs, frames and evaluations are read.
@@ -651,7 +724,8 @@ pub fn calibrate(
         (None, FlightPathRule::ZeroGap) => {
             // These logs are read before the first step's report.
             hooks.cancelled()?;
-            thermocouple_sd(source, &reference.log, &beamline.foil_thermocouples)?
+            let pvs = &beamline.foil_thermocouples;
+            thermocouple_sd(source, &reference.log, pvs, temperature_k)?
         }
         (None, FlightPathRule::Fitted) => 0.0,
     };
@@ -1519,11 +1593,11 @@ mod tests {
         source.log("reference.nxs.h5", &pvs[2], &[0.0], &[30.0]);
         source.log("reference.nxs.h5", &pvs[3], &[0.0, 9.0], &[31.0, 41.0]);
         let log = Path::new("reference.nxs.h5");
-        let sd = thermocouple_sd(&source, log, pvs).unwrap();
+        let sd = thermocouple_sd(&source, log, pvs, 303.05).unwrap();
         assert!((sd - (6.92_f64 / 3.0).sqrt()).abs() < 1e-12);
         source.log("reference.nxs.h5", &pvs[2], &[3.0], &[30.0]);
         assert_eq!(
-            said(thermocouple_sd(&source, log, pvs)),
+            said(thermocouple_sd(&source, log, pvs, 303.05)),
             format!(
                 "the log {} of reference.nxs.h5 starts 3 s after the run, so its mean misses the \
                  start; pass temperature_sd_k",
@@ -1534,7 +1608,7 @@ mod tests {
             .logs
             .remove(&("reference.nxs.h5".to_string(), pvs[2].clone()));
         assert_eq!(
-            said(thermocouple_sd(&source, log, pvs)),
+            said(thermocouple_sd(&source, log, pvs, 303.05)),
             format!(
                 "reference.nxs.h5 has no foil thermocouple log {}; pass temperature_sd_k",
                 pvs[2]
@@ -1549,7 +1623,10 @@ mod tests {
                 "the reference temperature's sd needs two foil thermocouple logs or more, got \
                  {few}; pass temperature_sd_k"
             );
-            assert_eq!(said(thermocouple_sd(&source, log, &pvs[..few])), words);
+            assert_eq!(
+                said(thermocouple_sd(&source, log, &pvs[..few], 303.05)),
+                words
+            );
             let beamline = Beamline {
                 foil_thermocouples: pvs[..few].to_vec(),
                 ..venus.clone()
@@ -1564,10 +1641,11 @@ mod tests {
         }
 
         // The frames are not there, so each calibration ends at its first run's charge log.
+        // The four means, 28.6, 29, 30 and 32 °C, read 303.05 K.
         let calibrate_with = |source: &Prepared, material: &str, options: &CalibrateOptions| {
             let none = Hooks::default();
             let result = calibrate(
-                source, &reference, &open, material, 0.127, 300.0, options, &venus, none,
+                source, &reference, &open, material, 0.127, 303.0, options, &venus, none,
             );
             (result.map(|found| found.calibration.usable), source.seen())
         };
@@ -1670,5 +1748,104 @@ mod tests {
         let unparsed = resonances(&source, &ta181, EndfLibrary::Jendl5);
         assert!(matches!(unparsed, Err(FetchError::Parse(_))));
         assert_eq!(source.seen().len(), 2);
+    }
+
+    #[test]
+    fn foil_thermocouples_that_disagree_with_the_given_temperature_are_refused_before_the_pair_is_read()
+     {
+        let venus = Beamline::venus();
+        let pvs = &venus.foil_thermocouples;
+        let log = Path::new("reference.nxs.h5");
+        let mut source = Prepared::default();
+        let steady = |source: &mut Prepared, values: [f64; 4]| {
+            for (pv, value) in pvs.iter().zip(values) {
+                source.log("reference.nxs.h5", pv, &[0.0], &[value]);
+            }
+        };
+        let read = |source: &Prepared, given: f64| thermocouple_sd(source, log, pvs, given);
+        let apart = |level: &str, given: &str, tolerance: &str| {
+            format!(
+                "the foil thermocouples of reference.nxs.h5 read {level} K over the run and the \
+                 given reference temperature is {given} K, more than their tolerance of \
+                 {tolerance} K apart; give the temperature they read, or pass temperature_sd_k if \
+                 the reference temperature was measured another way"
+            )
+        };
+        // At 26.65 °C, 299.80 K, the class 2 tolerance of 2.5 K exceeds the means' sd.
+        let room = [26.5, 26.6, 26.7, 26.8];
+        steady(&mut source, room);
+        for given in [299.8, 297.35, 302.25] {
+            assert!(
+                (read(&source, given).unwrap() - runs::spread(&room)).abs() < 1e-12,
+                "{given}"
+            );
+        }
+        for (given, text) in [(297.25, "297.25"), (302.35, "302.35"), (f64::NAN, "NaN")] {
+            assert_eq!(said(read(&source, given)), apart("299.80", text, "2.50"));
+        }
+        // At 823.27 °C, the April 800C run's means, it is 0.75 % of the reading, 6.17 K.
+        let hot = [823.57, 823.16, 822.31, 824.05];
+        steady(&mut source, hot);
+        for given in [1093.0, 1102.5] {
+            assert!(
+                (read(&source, given).unwrap() - runs::spread(&hot)).abs() < 1e-12,
+                "{given}"
+            );
+        }
+        assert_eq!(
+            said(read(&source, 1090.0)),
+            apart("1096.42", "1090", "6.17")
+        );
+        // Means that spread wider than a thermocouple's tolerance widen it to their sd.
+        let wide = [10.0, 20.0, 30.0, 40.0];
+        steady(&mut source, wide);
+        assert!((read(&source, 310.0).unwrap() - runs::spread(&wide)).abs() < 1e-12);
+        assert_eq!(said(read(&source, 312.0)), apart("298.15", "312", "12.91"));
+
+        // A mean no thermocouple can read is no reading, whatever the temperature given.
+        let none = |pv: &str, mean: &str| {
+            format!(
+                "the log {pv} of reference.nxs.h5 reads {mean} °C over the run, outside the -270 \
+                 to 2500 °C that any thermocouple reads, so it holds no reading; pass \
+                 temperature_sd_k if the reference temperature was measured another way"
+            )
+        };
+        for (value, mean) in [(-300.0, "-300"), (2600.0, "2600")] {
+            steady(&mut source, [26.5, value, 26.7, 26.8]);
+            assert_eq!(said(read(&source, 299.8)), none(&pvs[1], mean));
+        }
+        steady(&mut source, [26.5, f64::NAN, 26.7, 26.8]);
+        let corrupt = format!("the log {} of reference.nxs.h5 is empty or corrupt", pvs[1]);
+        assert_eq!(said(read(&source, 299.8)), corrupt);
+
+        // A dead channel's placeholder, 2^31, is refused before the pair's first file is read.
+        steady(&mut source, [2_147_483_648.0; 4]);
+        source.seen();
+        let (reference, open) = (raw("reference"), raw("open"));
+        let calibrated = |source: &Prepared, options: &CalibrateOptions| {
+            let none = Hooks::default();
+            let result = calibrate(
+                source, &reference, &open, "Ta", 0.127, 300.0, options, &venus, none,
+            );
+            (said(result), source.seen())
+        };
+        let thermocouples: Vec<String> = pvs
+            .iter()
+            .map(|pv| format!("{pv} of reference.nxs.h5"))
+            .collect();
+        let (refused, seen) = calibrated(&source, &CalibrateOptions::default());
+        assert_eq!(refused, none(&pvs[0], "2147483648"));
+        assert_eq!(seen, thermocouples[..1]);
+        steady(&mut source, room.map(|celsius| celsius + 10.0));
+        let (refused, seen) = calibrated(&source, &CalibrateOptions::default());
+        assert_eq!(refused, apart("309.80", "300", "2.50"));
+        assert_eq!(seen, thermocouples);
+        // A reference sd given leaves the logs unread.
+        let given = CalibrateOptions {
+            temperature_sd_k: Some(0.4),
+            ..CalibrateOptions::default()
+        };
+        let (_, seen) = calibrated(&source, &given);
+        assert_eq!(seen, ["proton_charge of reference.nxs.h5"]);
     }
 }

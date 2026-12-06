@@ -104,7 +104,7 @@ def calibrate(
         `temperature_sd_k` is None, or :func:`calibrate_pooled` refuses.
     """
     if temperature_sd_k is None:
-        temperature_sd_k = _thermocouple_sd(sample[1]) if flight_path_rule == "zero_gap" else 0.0
+        temperature_sd_k = _thermocouple_sd(sample[1], temperature_k) if flight_path_rule == "zero_gap" else 0.0
     pair, found = pool(sample, open_beam, region)
     return calibrate_pooled(
         pair,

@@ -45,8 +45,16 @@ def _load(run: tuple[str, str]) -> tuple[NDArray[np.float64], NDArray[np.float64
     return counts, np.asarray(edges, dtype=float), shutters, total, chunk
 
 
-def _thermocouple_sd(log: str) -> float:
-    """The sd, n - 1 weighted, of the foil thermocouples' time-weighted means over a run, in K."""
+# Span in degrees C outside which no thermocouple type reads.
+_THERMOCOUPLE_RANGE_C = (-270.0, 2500.0)
+_OTHER_WAY = "pass temperature_sd_k if the reference temperature was measured another way"
+
+
+def _thermocouple_sd(log: str, temperature_k: float) -> float:
+    """The sd, n - 1 weighted, of the foil thermocouples' time-weighted means over a run, in K.
+
+    Their mean must lie within max(2.5, 0.0075 |t|) K, or their sd if larger, of `temperature_k`.
+    """
     means = []
     for pv in FOIL_THERMOCOUPLES:
         try:
@@ -68,8 +76,25 @@ def _thermocouple_sd(log: str) -> float:
         spans = np.clip(np.append(times[1:], duration), 0.0, duration) - np.clip(times, 0.0, duration)
         if not np.sum(spans) > 0:
             raise ValueError(f"the log {pv} of {log} records nothing during the run")
-        means.append(float(np.sum(values * spans) / np.sum(spans)))
-    return float(np.std(means, ddof=1))
+        mean = float(np.sum(values * spans) / np.sum(spans))
+        low, high = _THERMOCOUPLE_RANGE_C
+        if not low <= mean <= high:
+            raise ValueError(
+                f"the log {pv} of {log} reads {mean:.15g} °C over the run, outside the {low:.15g} to {high:.15g} °C "
+                f"that any thermocouple reads, so it holds no reading; {_OTHER_WAY}"
+            )
+        means.append(mean)
+    spread = float(np.std(means, ddof=1))
+    level_c = float(np.mean(means))
+    level_k = level_c + 273.15
+    tolerance_k = max(0.0075 * abs(level_c), 2.5, spread)
+    if not abs(level_k - temperature_k) <= tolerance_k:
+        raise ValueError(
+            f"the foil thermocouples of {log} read {level_k:.2f} K over the run and the given reference temperature "
+            f"is {temperature_k:.15g} K, more than their tolerance of {tolerance_k:.2f} K apart; give the temperature "
+            f"they read, or {_OTHER_WAY}"
+        )
+    return spread
 
 
 def _load_pair(sample: tuple[str, str], open_beam: tuple[str, str]) -> _Pair:
