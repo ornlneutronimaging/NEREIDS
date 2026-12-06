@@ -1,10 +1,13 @@
 """Tests of the thermometry workflow's pieces."""
 
+import re
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+import nereids
 from _fixtures import _refused
 from nereids._region import foil_region, foil_region_from_images
 from oracle_thermometry import region as oracle
@@ -528,3 +531,10 @@ class TestRegionParity:
         ):
             theirs = _outcome(lambda: oracle.foil_region(*arguments, **options))
             _same(label, _outcome(lambda: foil_region(*arguments, **options)), theirs)
+
+
+def test_every_private_native_function_is_called_by_the_package_or_a_test():
+    sources = [*Path(nereids.__file__).parent.glob("*.py"), *Path(__file__).parent.glob("test_*.py")]
+    called = set(re.findall(r"_native\._\w+", "".join(source.read_text() for source in sources)))
+    private = {f"_native.{name}" for name in dir(nereids.nereids) if re.fullmatch(r"_[a-z]\w*", name)}
+    assert private and private <= called, sorted(private - called)

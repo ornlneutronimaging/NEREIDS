@@ -11,7 +11,7 @@ use pyo3::exceptions::{PyKeyboardInterrupt, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyString, PyTuple};
 
-use nereids_core::elements::{element_symbol, symbol_to_z};
+use nereids_core::elements::element_symbol;
 use nereids_core::materials::linear_expansion;
 use nereids_endf::retrieval::{EndfRetriever, mat_number};
 use nereids_pipeline::error::PipelineError;
@@ -392,14 +392,6 @@ fn reading_fields<'py>(py: Python<'py>, reading: Reading) -> PyResult<Bound<'py,
 #[pyo3(name = "_density_scale")]
 fn density_scale(names: Vec<String>, temperature_k: f64) -> Option<f64> {
     foil::density_scale(&names, temperature_k)
-}
-
-#[pyfunction]
-#[pyo3(name = "_linear_expansion")]
-fn expansion(symbol: &str) -> Option<(f64, f64, f64)> {
-    let z = symbol_to_z(symbol).filter(|&z| element_symbol(z) == Some(symbol))?;
-    let law = linear_expansion(z)?;
-    Some((law.origin_k, law.linear_per_k, law.quadratic_per_k2))
 }
 
 #[pyfunction]
@@ -1276,7 +1268,6 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(foil_region, module)?)?;
     module.add_function(wrap_pyfunction!(pooled, module)?)?;
     module.add_function(wrap_pyfunction!(density_scale, module)?)?;
-    module.add_function(wrap_pyfunction!(expansion, module)?)?;
     module.add_function(wrap_pyfunction!(window, module)?)?;
     module.add_function(wrap_pyfunction!(endf_text, module)?)?;
     module.add_function(wrap_pyfunction!(settled_read, module)?)?;
