@@ -295,9 +295,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - A count fit whose next pass needs a grid of more points than the point cap
   allows ends unconverged on the pass before, with its quantities, and its
-  `unconverged` names the step; in Python `converged` is False where
-  `fit_counts` raised ValueError. A grid past the cap at the starting
-  quantities still refuses the fit.
+  `unconverged` names the step; in Python `fit_counts` returns it with
+  `converged` False and raises no ValueError. A grid past the cap at the
+  starting quantities refuses the fit.
 - A count fit whose grid-change spread has not met its bound when a further
   halving would pass the point cap is reported unconverged on its last grid,
   naming up to the last three spreads and the bound. In `fit_map` a patch aims
