@@ -3166,7 +3166,8 @@ fn an_absent_isotope_is_fitted_on_its_bound() {
         "{} {bound}",
         fit.alpha[0]
     );
-    assert!(fit.on_bound.iter().any(|&on| on));
+    // In the covariance's order α₀ is the third fitted quantity, and alone on its bound.
+    assert_eq!(fit.on_bound, [false, false, true, false, false, false]);
     let predicted = |alpha_0: f64| {
         let calibration = held(
             Value::Known(fit.t0_us),
