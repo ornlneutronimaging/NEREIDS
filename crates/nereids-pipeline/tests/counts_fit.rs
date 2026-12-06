@@ -7578,7 +7578,7 @@ fn a_beam_kept_because_a_richer_one_was_not_fitted_is_not_a_converged_fit() {
         pulse: Arc::new(IkedaCarpenter::new(params, FLIGHT_PATH_M, &synthesis).expect("pulse")),
         ..standard()
     };
-    // A dip 10 µs wide in a draw whose 32-interval beam ends at the fitter's step limit.
+    // A dip 10 µs wide in a draw whose 32-interval beam needs more than the fitter's 200 steps.
     let (centre_us, sigma_us) = (410.0, 10.0 / (8.0 * 2.0_f64.ln()).sqrt());
     let smooth = beam(50.0);
     let dipped = move |u: f64| {
@@ -7586,7 +7586,7 @@ fn a_beam_kept_because_a_richer_one_was_not_fitted_is_not_a_converged_fit() {
     };
     let sample = [(hafnium_like(20.0), THIN)];
     let (open, transmitted) = expected(&setup, &dipped, &sample);
-    let counts = (draw(&open, 33, 1.0), draw(&transmitted, 34, 1.0));
+    let counts = (draw(&open, 238, 1.0), draw(&transmitted, 239, 1.0));
     let m = fitted_from(measurement(&setup, counts, &sample), 350.0);
     let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
     let region = &fit.regions[0];
