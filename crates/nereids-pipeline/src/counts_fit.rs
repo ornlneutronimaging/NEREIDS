@@ -27,7 +27,7 @@ use nereids_physics::continuous_doppler::{
 };
 use nereids_physics::detector_spread::region_shares;
 use nereids_physics::doppler::DopplerParams;
-use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError, Rows};
+use nereids_physics::flight_time_grid::{FlightTimeGrid, FlightTimeGridError, MAX_POINTS, Rows};
 use nereids_physics::forward_scatter::{ForwardYield, forward_yield, lowest_exit_ratio};
 use nereids_physics::ikeda_carpenter::{EnergyLaw, IkedaCarpenterParams};
 use nereids_physics::lattice_doppler::{PhononSpectrum, broaden_in_lattice};
@@ -72,6 +72,10 @@ const SECOND_START_K: f64 = TEMPERATURE_BOUNDS_K.1 / 2.0;
 /// The standard deviations under Poisson counts by which a sample run's
 /// overdispersion exceeds 1 when its counts reject a fit.
 const REJECTING_SDS: f64 = 3.0;
+
+/// The prompt term's mean delay at the bound of its rate, as a fraction of the finest step a grid
+/// of [`MAX_POINTS`] points over the bins can take.
+const PROMPT_DELAY_FRACTION: f64 = 1e-3;
 
 /// A quantity the fit holds at a known value, fits from a starting value
 /// over the quantity's range, fits starting at `start` within `lower..=upper` inside
@@ -704,7 +708,11 @@ pub struct RegionFit {
 /// The pulse's numbers are fitted unless known, each point's `P_ki` taken at
 /// the pulse's laws at its energy `E_i`.  A trial pulse whose `α` or `β` is 0
 /// at some energy is outside the model and rejected; a fit driven there ends
-/// unconverged.  The open-beam fits that start the beams and weight the
+/// unconverged.  Fitted `α₀` and `α₁` are bounded above where the prompt
+/// term's mean delay `3/α` is a thousandth of the bins' span over the grid's
+/// point cap, `α₀` at the low end of the pulse's energy span, where `α₀·E^p_α`
+/// is least over `p_α`'s range: past that rate the counts no longer follow
+/// `α`.  A start above the bound raises it to the start.  The open-beam fits that start the beams and weight the
 /// open-beam runs use the starting pulse and, at first, the time background's
 /// starting numbers; the fit is repeated with them at its fitted numbers, up
 /// to twenty times, until the fitted numbers change the counts they took as
@@ -718,9 +726,10 @@ pub struct RegionFit {
 /// until the counts of every run of every region, together, meet
 /// [`BOUND`].  The step is uniform and shared, so a
 /// wide window whose span holds a narrow resonance at high energy, or a low
-/// fitted temperature in any region, can exceed the grid's point cap; a
-/// temperature a region's counts barely determine can run to 1 K and refuse
-/// the fit that way.
+/// fitted temperature in any region, can exceed the grid's point cap, which
+/// refuses the fit at the starting quantities; a temperature a region's counts
+/// barely determine can run to 1 K, where a pass's grid at the fitted
+/// quantities needs more points than the cap allows.
 ///
 /// Explicit first-hit runs use the conditional binomial law in [`FirstHit`],
 /// with weight one and no fitted dispersion. Their counts must remain per
@@ -746,7 +755,9 @@ pub struct RegionFit {
 /// finer of that pair's coarser grid and the rule's grid at the fitted
 /// temperatures, or, when the flight times miss, the rule's grid of a grid
 /// built at the fitted `t0`, `L` and pulse.  After twenty fits it is reported
-/// unconverged; [`CountsFit::unconverged`] names the rule that ended a fit.
+/// unconverged, and so is a fit whose next first grid would need more points
+/// than the grid's point cap allows, at the pass before;
+/// [`CountsFit::unconverged`] names the rule that ended a fit.
 /// The fit [`fit_counts`] returns is also reported unconverged when a
 /// region's beam is the last its open-beam fit fitted and that fit ended
 /// early ([`LadderEnd::is_early`]): the beam is not shown to describe the
@@ -812,11 +823,13 @@ pub struct RegionFit {
 /// everything [`fit_open_beam`](crate::open_beam::fit_open_beam) refuses for
 /// any region;
 /// [`PipelineError::FlightTimeGrid`] for the grid's refusals at the starting
-/// `t0`, flight path and pulse or the fitted ones of any pass, including more
-/// points than it allows; [`PipelineError::Fitting`] if the fitter fails, a
-/// region's open-beam fit does not converge with the beam intervals it keeps,
-/// the cross sections fail at the start or, for a listed resonance parameter
-/// shifted, at the fit, or a decomposition of the pulse's
+/// `t0`, flight path and pulse, including more points than it allows, or at
+/// the fitted ones of any pass for any other reason (a pass whose grid would
+/// need more points than allowed is not made: the fit ends unconverged on the
+/// pass before, its rule naming the step); [`PipelineError::Fitting`] if the
+/// fitter fails, a region's open-beam fit does not converge with the beam
+/// intervals it keeps, the cross sections fail at the start or, for a listed
+/// resonance parameter shifted, at the fit, or a decomposition of the pulse's
 /// consistency test fails; a failure at a trial temperature is a rejected
 /// step.
 pub fn fit_counts(
@@ -1447,7 +1460,12 @@ pub(crate) fn checked<'a>(
             })
         })
         .collect::<Result<_, PipelineError>>()?;
-    let instrument = calibration.instrument()?;
+    let mut instrument = calibration.instrument()?;
+    prompt_rate_bounded(
+        &mut instrument,
+        &measurement.time_edges_us,
+        &calibration.pulse,
+    );
     validate_pulse_prior(calibration)?;
     let start: Vec<f64> = instrument.iter().map(|parameter| parameter.value).collect();
     let offsets: Vec<f64> = (0..regions.len())
@@ -2422,8 +2440,8 @@ pub(crate) fn fit_counts_answer(
         ]
         .into_iter()
         .find_map(|(met, rule)| (!met).then_some(rule));
-        if !fit.converged || unsettled.is_none() || passes == MOST_PASSES {
-            let weighted: Vec<[Option<f64>; 2]> = (0..regions.len())
+        let weighted = || -> Vec<[Option<f64>; 2]> {
+            (0..regions.len())
                 .map(|r| {
                     [
                         opens[r].overdispersion,
@@ -2431,27 +2449,60 @@ pub(crate) fn fit_counts_answer(
                             .then_some(weights[2 * r + 1]),
                     ]
                 })
-                .collect();
-            break (fit, first.1, weighted, unsettled);
+                .collect()
+        };
+        if !fit.converged || unsettled.is_none() || passes == MOST_PASSES {
+            let rule = unsettled.map(|rule| format!("after {MOST_PASSES} fits {rule}"));
+            break (fit, first.1, weighted(), rule);
         }
-        if covered {
-            let resumed = (Arc::clone(&fit.coarse), first.1 + fit.halvings - 1);
-            first = [
-                first_grid(&base, &resonances_in_span, &fit.result.params)?,
-                resumed,
-            ]
-            .into_iter()
-            .min_by(|a, b| a.0.step_us().total_cmp(&b.0.step_us()))
-            .expect("two grids");
+        // The next fit starts by halving its first grid, so that halving is built here.
+        let grids = if covered {
+            first_grid(&base, &resonances_in_span, &fit.result.params).map(|ruled| {
+                let resumed = (Arc::clone(&fit.coarse), first.1 + fit.halvings - 1);
+                let first = [ruled, resumed]
+                    .into_iter()
+                    .min_by(|a, b| a.0.step_us().total_cmp(&b.0.step_us()))
+                    .expect("two grids");
+                (None, first)
+            })
         } else {
-            base = FlightTimeGrid::spanning(
-                time_edges_us,
-                span(&layout.starts(&fit.result.params)),
-                fitted(layout.flight_path),
-                &calibration.pulse.at(&fit.result.params[layout.pulse..])?,
-            )?;
-            resonances_in_span = in_span(&lines, &base)?;
-            first = first_grid(&base, &resonances_in_span, &fit.result.params)?;
+            calibration
+                .pulse
+                .at(&fit.result.params[layout.pulse..])
+                .and_then(|pulse| {
+                    let spanned = FlightTimeGrid::spanning(
+                        time_edges_us,
+                        span(&layout.starts(&fit.result.params)),
+                        fitted(layout.flight_path),
+                        &pulse,
+                    )?;
+                    let in_spanned = in_span(&lines, &spanned)?;
+                    let first = first_grid(&spanned, &in_spanned, &fit.result.params)?;
+                    Ok((Some((spanned, in_spanned)), first))
+                })
+        }
+        .and_then(|grids| {
+            grids.1.0.halved_shared()?;
+            Ok(grids)
+        });
+        match grids {
+            Ok((spanned, next_first)) => {
+                if let Some((spanned, in_spanned)) = spanned {
+                    base = spanned;
+                    resonances_in_span = in_spanned;
+                }
+                first = next_first;
+            }
+            Err(PipelineError::FlightTimeGrid(FlightTimeGridError::TooManyPoints { step_us })) => {
+                let rule = unsettled.expect("another pass is needed");
+                let rule = format!(
+                    "after pass {passes} {rule}, and the next pass's flight-time grid at the \
+                     fitted quantities needs a step of {step_us:.3e} µs, more than {MAX_POINTS} \
+                     points"
+                );
+                break (fit, first.1, weighted(), Some(rule));
+            }
+            Err(error) => return Err(error),
         }
         for (r, sample) in samples.iter().enumerate() {
             weights[2 * r + 1] = next[r];
@@ -2473,10 +2524,7 @@ pub(crate) fn fit_counts_answer(
         .zip(&fit.predicted)
         .map(|(&o, &m)| if m < 0.0 { m } else { o.recorded_mean(m) })
         .collect();
-    let unconverged = fit
-        .unconverged
-        .clone()
-        .or_else(|| unsettled.map(|rule| format!("after {MOST_PASSES} fits {rule}")));
+    let unconverged = fit.unconverged.clone().or(unsettled);
     let converged = unconverged.is_none();
     if converged {
         calibrated_lines(
@@ -2985,6 +3033,50 @@ pub(crate) const SHARED: [Role; 19] = [
     Role::Pulse(10),
 ];
 
+/// Bounds `α₀` and `α₁` above where the prompt term's mean delay `3/α` is at most
+/// [`PROMPT_DELAY_FRACTION`] of the finest grid step at every energy of the pulse's span.
+///
+/// Past that rate the counts no longer follow `α`. The bound is fixed for one fit: the step is the
+/// bins' span over [`MAX_POINTS`], finer than any pass's grid; the energy is the span's low end,
+/// where `α₀·E^p_α` is least over `p_α`'s range. A start above it raises it to the start.
+///
+/// # References
+/// S. Ikeda and J. M. Carpenter, Nucl. Instrum. Methods A 239 (1985) 536, Eq. 10′: the prompt
+/// term `t² e^(−αt)`, of mean delay `3/α`.
+fn prompt_rate_bounded(instrument: &mut [FitParameter], time_edges_us: &[f64], pulse: &Pulse) {
+    let at = |name: &str| {
+        instrument
+            .iter()
+            .position(|parameter| parameter.name == name)
+    };
+    let (Some(alpha_0), Some(alpha_1), Some(p_alpha)) = (at("α₀"), at("α₁"), at("p_α"))
+    else {
+        return;
+    };
+    let (Some(first), Some(last)) = (time_edges_us.first(), time_edges_us.last()) else {
+        return;
+    };
+    let finest_us = (last - first) / MAX_POINTS as f64;
+    let low_ev = pulse.energy_span_ev.0;
+    if !(finest_us > 0.0 && low_ev > 0.0) {
+        return;
+    }
+    let rate = 3.0 / (PROMPT_DELAY_FRACTION * finest_us);
+    let exponent = &instrument[p_alpha];
+    let (p_low, p_high) = if exponent.fixed {
+        (exponent.value, exponent.value)
+    } else {
+        (exponent.lower, exponent.upper)
+    };
+    let least_power = low_ev.powf(p_low).min(low_ev.powf(p_high));
+    for (index, bound) in [(alpha_0, rate / least_power), (alpha_1, rate)] {
+        let parameter = &mut instrument[index];
+        if !parameter.fixed && bound.is_finite() {
+            parameter.upper = parameter.upper.min(bound.max(parameter.value));
+        }
+    }
+}
+
 pub(crate) fn shared_parameters(
     measurement: &Measurement,
     calibration: &Calibration,
@@ -2997,7 +3089,13 @@ pub(crate) fn shared_parameters(
     {
         parameters.push(value.parameter(name, range, &allowed)?);
     }
-    parameters.extend(calibration.instrument()?);
+    let mut instrument = calibration.instrument()?;
+    prompt_rate_bounded(
+        &mut instrument,
+        &measurement.time_edges_us,
+        &calibration.pulse,
+    );
+    parameters.extend(instrument);
     let values = quantities(measurement, calibration)
         .filter(|(role, _)| SHARED.contains(role))
         .map(|(_, value)| *value);
