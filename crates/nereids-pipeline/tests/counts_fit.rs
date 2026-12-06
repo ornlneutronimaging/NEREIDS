@@ -32,7 +32,7 @@ use nereids_pipeline::counts_map::{
 };
 use nereids_pipeline::error::PipelineError;
 use nereids_pipeline::first_hit::{FirstHit, Shutter};
-use nereids_pipeline::open_beam::{BOUND, Calibration, LadderEnd, Pulse, fit_open_beam};
+use nereids_pipeline::open_beam::{BOUND, Calibration, Pulse, fit_open_beam};
 use nereids_pipeline::pulse_calibration::{Provenance, PulseCalibration};
 use nereids_pipeline::reference::Instrument;
 use rand::SeedableRng;
@@ -7599,51 +7599,4 @@ fn expected_counts_of_a_first_hit_run_are_its_arrivals_before_the_response() {
             "{refused}"
         );
     }
-}
-
-#[test]
-#[ignore = "no draw found whose 32-interval beam needs more than 200 steps (seeds 1-79, 238-248)"]
-fn a_beam_kept_because_a_richer_one_was_not_fitted_is_not_a_converged_fit() {
-    let c = EnergyLaw::Const;
-    let params = IkedaCarpenterParams {
-        alpha: c(0.565),
-        beta: c(0.25),
-        r: c(0.15),
-        burst_sigma_us: None,
-        channel_fwhm_us: None,
-        detector_tail: None,
-    };
-    let synthesis = SynthesisGrid {
-        e_min_ev: 1.0,
-        e_max_ev: 200.0,
-        n_energies: 32,
-        n_tau: 256,
-    };
-    let setup = Setup {
-        pulse: Arc::new(IkedaCarpenter::new(params, FLIGHT_PATH_M, &synthesis).expect("pulse")),
-        ..standard()
-    };
-    // A dip 10 µs wide in a draw whose 32-interval beam needs more than the fitter's 200 steps.
-    let (centre_us, sigma_us) = (410.0, 10.0 / (8.0 * 2.0_f64.ln()).sqrt());
-    let smooth = beam(50.0);
-    let dipped = move |u: f64| {
-        smooth(u) * (1.0 - 0.6 * (-(u - centre_us).powi(2) / (2.0 * sigma_us * sigma_us)).exp())
-    };
-    let sample = [(hafnium_like(20.0), THIN)];
-    let (open, transmitted) = expected(&setup, &dipped, &sample);
-    let counts = (draw(&open, 238, 1.0), draw(&transmitted, 239, 1.0));
-    let m = fitted_from(measurement(&setup, counts, &sample), 350.0);
-    let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
-    let region = &fit.regions[0];
-    assert!(region.beam_at_limit && region.beam.intervals() == 16);
-    assert!(matches!(
-        &region.beam_ladder_end,
-        LadderEnd::Unconverged { intervals: 32, rule } if rule.starts_with("the fitter reached its step limit")
-    ));
-    assert!(!fit.converged && fit.covariance.is_none());
-    let rule = fit.unconverged.expect("a rule");
-    assert!(
-        rule.contains("region 0") && rule.contains("32 intervals") && rule.contains("step limit"),
-        "{rule}"
-    );
 }
