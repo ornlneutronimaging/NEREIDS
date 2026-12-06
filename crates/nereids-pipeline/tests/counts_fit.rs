@@ -3123,8 +3123,9 @@ fn an_absent_isotope_is_fitted_on_its_bound() {
     }
     // A flight path held 0.12 % long wants arrivals earlier by a share of t that only a vanishing
     // prompt delay 3/α can approach, so α₀ goes to the bound where the counts stop following it.
-    let truth = [2.1, 0.0, 0.06, 0.0, 0.23, 0.84];
+    let truth = [2.1, 0.0, 0.06, 0.0, 0.23, 0.84, 0.55];
     let setup = calibration_foil(&truth, T0_US, FLIGHT_PATH_M);
+    let span_ev = (3.0, 200.0);
     let counts = crate::expected(
         &setup,
         &beam(CALIBRATION_LEVEL),
@@ -3140,6 +3141,7 @@ fn an_absent_isotope_is_fitted_on_its_bound() {
         ],
         r: fitted.map_or(Value::Fitted(0.2), |f| Value::Known(f.r)),
         fwhm_squared_us2: fitted.map_or(Value::Fitted(0.6), |f| Value::Known(f.fwhm_squared_us2)),
+        energy_span_ev: span_ev,
         ..known(&venus_pulse(&truth))
     };
     let held = |t0_us: Value, pulse: Pulse| Calibration {
@@ -3156,7 +3158,9 @@ fn an_absent_isotope_is_fitted_on_its_bound() {
     )
     .expect("a fit with α₀ on its bound");
     let edges = &setup.edges;
-    let bound = 3.0 / (1e-3 * (edges[edges.len() - 1] - edges[0]) / MAX_POINTS as f64);
+    // The prompt rate 3/(1e-3·finest step), over E^p_α at the span's low end.
+    let rate = 3.0 / (1e-3 * (edges[edges.len() - 1] - edges[0]) / MAX_POINTS as f64);
+    let bound = rate / span_ev.0.powf(truth[6]);
     assert!(
         (fit.alpha[0] - bound).abs() <= 1e-12 * bound,
         "{} {bound}",

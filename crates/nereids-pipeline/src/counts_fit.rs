@@ -3005,13 +3005,21 @@ pub(crate) const SHARED: [Role; 19] = [
 /// S. Ikeda and J. M. Carpenter, Nucl. Instrum. Methods A 239 (1985) 536, Eq. 10′: the prompt
 /// term `t² e^(−αt)`, of mean delay `3/α`.
 fn prompt_rate_bounded(instrument: &mut [FitParameter], time_edges_us: &[f64], pulse: &Pulse) {
-    let [alpha_0, alpha_1, p_alpha] = [2, 3, 11];
+    let at = |name: &str| {
+        instrument
+            .iter()
+            .position(|parameter| parameter.name == name)
+    };
+    let (Some(alpha_0), Some(alpha_1), Some(p_alpha)) = (at("α₀"), at("α₁"), at("p_α"))
+    else {
+        return;
+    };
     let (Some(first), Some(last)) = (time_edges_us.first(), time_edges_us.last()) else {
         return;
     };
     let finest_us = (last - first) / MAX_POINTS as f64;
     let low_ev = pulse.energy_span_ev.0;
-    if !(finest_us > 0.0 && low_ev > 0.0 && instrument.len() > p_alpha) {
+    if !(finest_us > 0.0 && low_ev > 0.0) {
         return;
     }
     let rate = 3.0 / (PROMPT_DELAY_FRACTION * finest_us);
