@@ -718,9 +718,10 @@ pub struct RegionFit {
 /// until the counts of every run of every region, together, meet
 /// [`BOUND`].  The step is uniform and shared, so a
 /// wide window whose span holds a narrow resonance at high energy, or a low
-/// fitted temperature in any region, can exceed the grid's point cap; a
-/// temperature a region's counts barely determine can run to 1 K and refuse
-/// the fit that way.
+/// fitted temperature in any region, can exceed the grid's point cap, which
+/// refuses the fit at the starting quantities; a temperature a region's counts
+/// barely determine can run to 1 K, where a pass's grid at the fitted
+/// quantities needs more points than the cap allows.
 ///
 /// Explicit first-hit runs use the conditional binomial law in [`FirstHit`],
 /// with weight one and no fitted dispersion. Their counts must remain per
@@ -746,7 +747,9 @@ pub struct RegionFit {
 /// finer of that pair's coarser grid and the rule's grid at the fitted
 /// temperatures, or, when the flight times miss, the rule's grid of a grid
 /// built at the fitted `t0`, `L` and pulse.  After twenty fits it is reported
-/// unconverged; [`CountsFit::unconverged`] names the rule that ended a fit.
+/// unconverged, and so is a fit whose next first grid would need more points
+/// than the grid's point cap allows, at the pass before;
+/// [`CountsFit::unconverged`] names the rule that ended a fit.
 /// The fit [`fit_counts`] returns is also reported unconverged when a
 /// region's beam is the last its open-beam fit fitted and that fit ended
 /// early ([`LadderEnd::is_early`]): the beam is not shown to describe the
