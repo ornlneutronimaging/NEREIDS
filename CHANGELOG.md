@@ -34,7 +34,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   choice. A fit whose quantities are not the reading's is
   refused with ValueError, not RuntimeError, and so are a nearby flight path equal to the
   calibrated one, which raised ZeroDivisionError, and a flight path's sd that is negative or
-  not finite.
+  not finite. An instrument covariance is checked before its axes are found, and a reading
+  refuses one with a variance that is infinite, a number off its diagonal that is not finite,
+  two mirrored numbers further apart than 1e-8 of the product of their quantities' sd
+  (`COVARIANCE_ASYMMETRY`), a quantity named twice, or an axis whose share is not finite. Each
+  went to the solver as given: it reads the lower triangle, as a reading still does, so a
+  number above the diagonal was not looked at, and a quantity named twice was moved twice. A
+  name that is no instrument quantity is refused there with its text, before a read. An
+  instrument moved along an axis must hold six finite numbers; `t0_us` was not looked at, and
+  +inf passed as `alpha0`, `beta0` or `fwhm_squared_us2`.
 - `nereids_pipeline::thermometry::calibration` calibrates the instrument on the pooled counts
   of a reference foil (`calibrate_pooled`, `FoilCalibration`, `Rules`, `Settings`, `Progress`),
   with the zero-gap search in `thermometry::search` (`zero_gap`, `gap_line`, `flight_path_sd`)

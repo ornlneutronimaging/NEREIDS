@@ -34,6 +34,8 @@ pub const PULL_WARNING: f64 = 3.0;
 pub const PULSE_SPAN_EV: (f64, f64) = (1.0, 2400.0);
 /// Relative difference within which two components of a principal axis count as equal in size.
 const TIE: f64 = 1e-8;
+/// Largest difference of two mirrored instrument covariances, over the product of their quantities' sd.
+pub const COVARIANCE_ASYMMETRY: f64 = 1e-8;
 
 /// The six numbers of the instrument a reading holds.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -53,23 +55,41 @@ pub struct Instrument {
 }
 
 impl Instrument {
-    fn quantity(&mut self, name: &str) -> Result<&mut f64, PipelineError> {
-        match name {
-            "t0_us" => Ok(&mut self.t0_us),
-            "flight_path_m" => Ok(&mut self.flight_path_m),
-            "alpha0" => Ok(&mut self.alpha0),
-            "beta0" => Ok(&mut self.beta0),
-            "r" => Ok(&mut self.r),
-            "fwhm_squared_us2" => Ok(&mut self.fwhm_squared_us2),
-            other => Err(invalid(format!(
-                "the instrument covariance names {other}, which a reading does not hold"
-            ))),
-        }
+    /// The field a covariance calls `name`.
+    fn field(name: &str) -> Result<fn(&mut Self) -> &mut f64, PipelineError> {
+        Ok(match name {
+            "t0_us" => |held| &mut held.t0_us,
+            "flight_path_m" => |held| &mut held.flight_path_m,
+            "alpha0" => |held| &mut held.alpha0,
+            "beta0" => |held| &mut held.beta0,
+            "r" => |held| &mut held.r,
+            "fwhm_squared_us2" => |held| &mut held.fwhm_squared_us2,
+            other => {
+                return Err(invalid(format!(
+                    "the instrument covariance names {other}, which a reading does not hold"
+                )));
+            }
+        })
     }
 
-    /// Whether the numbers lie inside the pulse's and the flight path's domains.
+    fn quantity(&mut self, name: &str) -> Result<&mut f64, PipelineError> {
+        Ok(Self::field(name)?(self))
+    }
+
+    /// Whether the numbers are finite and lie inside the pulse's and the flight path's domains.
     fn valid(&self) -> bool {
-        self.flight_path_m > 0.0
+        let Instrument {
+            t0_us,
+            flight_path_m,
+            alpha0,
+            beta0,
+            r,
+            fwhm_squared_us2,
+        } = *self;
+        [t0_us, flight_path_m, alpha0, beta0, r, fwhm_squared_us2]
+            .iter()
+            .all(|number| number.is_finite())
+            && self.flight_path_m > 0.0
             && self.alpha0 >= 1e-9
             && self.beta0 >= 1e-9
             && (0.0..=1.0).contains(&self.r)
@@ -177,6 +197,63 @@ pub struct InstrumentCovariance {
     pub names: Vec<String>,
     /// Their covariance, row by row.
     pub covariance: Vec<f64>,
+}
+
+impl InstrumentCovariance {
+    /// The sd of each quantity, of a covariance a reading can propagate.
+    ///
+    /// # Errors
+    /// [`PipelineError::InvalidParameter`] if a number is missing or not finite, a name is no
+    /// [`Instrument`] field or is given twice, a variance is not positive, or two mirrored
+    /// numbers differ by more than [`COVARIANCE_ASYMMETRY`] times their quantities' sd.
+    fn sds(&self) -> Result<Vec<f64>, PipelineError> {
+        let (names, n) = (&self.names, self.names.len());
+        if self.covariance.len() != n * n {
+            return Err(invalid(format!(
+                "the instrument covariance holds {} numbers for {n} quantities",
+                self.covariance.len()
+            )));
+        }
+        let at = |i: usize, j: usize| self.covariance[i * n + j];
+        let variances: Vec<f64> = (0..n).map(|i| at(i, i)).collect();
+        let positive = |v: &f64| v.partial_cmp(&0.0) == Some(std::cmp::Ordering::Greater);
+        if !variances.iter().all(positive) {
+            return Err(invalid(format!(
+                "the calibration's instrument covariance has a non-positive variance: {}",
+                named(names, &variances)
+            )));
+        }
+        for (i, name) in names.iter().enumerate() {
+            Instrument::field(name)?;
+            if names[..i].contains(name) {
+                return Err(invalid(format!(
+                    "the instrument covariance names {name} twice"
+                )));
+            }
+        }
+        let scale: Vec<f64> = variances.iter().map(|variance| variance.sqrt()).collect();
+        for (i, j) in (0..n).flat_map(|i| (0..=i).map(move |j| (i, j))) {
+            let (below, above) = (at(i, j), at(j, i));
+            let held = format!(
+                "{} with {} holds {} and {}",
+                names[i],
+                names[j],
+                plain(below),
+                plain(above)
+            );
+            if !(below.is_finite() && above.is_finite()) {
+                return Err(invalid(format!(
+                    "the instrument covariance holds a number that is not finite: {held}"
+                )));
+            }
+            if (below - above).abs() > COVARIANCE_ASYMMETRY * scale[i] * scale[j] {
+                return Err(invalid(format!(
+                    "the instrument covariance is not symmetric: {held}"
+                )));
+            }
+        }
+        Ok(scale)
+    }
 }
 
 /// The calibration at a nearby flight path, with the flight path's sd in m.
@@ -664,24 +741,8 @@ fn instrument_sd(
     if n == 0 {
         return Ok(None);
     }
-    if covariance.covariance.len() != n * n {
-        return Err(invalid(format!(
-            "the instrument covariance holds {} numbers for {n} quantities",
-            covariance.covariance.len()
-        )));
-    }
+    let scale = covariance.sds()?;
     let at = |i: usize, j: usize| covariance.covariance[i * n + j];
-    let variances: Vec<f64> = (0..n).map(|i| at(i, i)).collect();
-    let scale: Vec<f64> = variances.iter().map(|variance| variance.sqrt()).collect();
-    if scale
-        .iter()
-        .any(|sd| sd.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater))
-    {
-        return Err(invalid(format!(
-            "the calibration's instrument covariance has a non-positive variance: {}",
-            named(&covariance.names, &variances)
-        )));
-    }
     let correlation = Mat::from_fn(n, n, |i, j| at(i, j) / (scale[i] * scale[j]));
     let eigen = correlation
         .self_adjoint_eigen(Side::Lower)
@@ -694,6 +755,12 @@ fn instrument_sd(
     let mut total = 0.0;
     for k in 0..n {
         let share = shares[k];
+        if !share.is_finite() {
+            return Err(invalid(format!(
+                "the instrument covariance has no principal axes: one holds a share of {}",
+                plain(share)
+            )));
+        }
         if share <= 0.0 {
             continue;
         }
@@ -819,8 +886,10 @@ fn read_pooled_with(
 ///
 /// # Errors
 /// [`PipelineError::InvalidParameter`] if the instrument is not fixed, the window holds too
-/// few bins, a fit gives the temperature no sd, or a read at a shifted or nearby instrument
-/// fails. The central read's grid and fit errors, and an error of `central`, pass through.
+/// few bins, a fit gives the temperature no sd, `covariance` is not finite, positive in its
+/// variances and symmetric within [`COVARIANCE_ASYMMETRY`], or names a quantity twice or one
+/// that is no [`Instrument`] field, or a read at a shifted or nearby instrument fails. The
+/// central read's grid and fit errors, and an error of `central`, pass through.
 pub fn read_pooled(
     held: &HeldInstrument,
     pair: &Pooled,
@@ -1379,15 +1448,27 @@ mod tests {
             .1,
             1.0
         );
-        let outside = Instrument {
-            flight_path_m: -1.0,
-            ..INSTRUMENT
-        };
-        let refused = bare(shifted(&outside, &on_r.names, &[0.1]).unwrap_err());
-        assert_eq!(
-            refused,
-            "no shift along an instrument covariance axis stays inside the pulse's domains: {'r': 0.1}"
-        );
+        // An instrument outside a domain, or with a number that is not finite, has no shift.
+        for outside in [
+            Instrument {
+                flight_path_m: -1.0,
+                ..INSTRUMENT
+            },
+            Instrument {
+                t0_us: f64::NAN,
+                ..INSTRUMENT
+            },
+            Instrument {
+                fwhm_squared_us2: f64::INFINITY,
+                ..INSTRUMENT
+            },
+        ] {
+            let refused = bare(shifted(&outside, &on_r.names, &[0.1]).unwrap_err());
+            assert_eq!(
+                refused,
+                "no shift along an instrument covariance axis stays inside the pulse's domains: {'r': 0.1}"
+            );
+        }
 
         // An axis is signed by its largest component, the first of equal ones: (+, −) and (+, +) here.
         let curved = |measurement: &Measurement, calibration: &Calibration| {
@@ -1432,6 +1513,62 @@ mod tests {
             refused.ends_with("non-positive variance: {'t0_us': -0.04}"),
             "{refused}"
         );
+
+        // The lower triangle is read: a last-bit difference above the diagonal changes nothing.
+        let mut rounded = tied.clone();
+        rounded.covariance[1] = f64::from_bits(0.03_f64.to_bits() + 1);
+        let again =
+            read_pooled_with(&held, &pair, &NO_FILE, Some(&rounded), None, &curved).unwrap();
+        assert_eq!(again.sigma_instrument_k, reading.sigma_instrument_k);
+        let (inf, nan) = (f64::INFINITY, f64::NAN);
+        let refusals: [(&[&str], &[f64], &str); 7] = [
+            (
+                &["t0_us"],
+                &[inf],
+                "holds a number that is not finite: t0_us with t0_us holds inf and inf",
+            ),
+            (
+                &["t0_us", "alpha0"],
+                &[0.04, nan, 0.03, 0.09],
+                "holds a number that is not finite: alpha0 with t0_us holds 0.03 and nan",
+            ),
+            (
+                &["t0_us", "alpha0"],
+                &[0.04, 0.05, 0.03, 0.09],
+                "the instrument covariance is not symmetric: alpha0 with t0_us holds 0.03 and 0.05",
+            ),
+            (
+                &["r", "r"],
+                &[0.01, 0.0, 0.0, 0.01],
+                "the instrument covariance names r twice",
+            ),
+            (
+                &["gain"],
+                &[1.0],
+                "the instrument covariance names gain, which a reading does not hold",
+            ),
+            (&["t0_us"], &[nan], "non-positive variance: {'t0_us': nan}"),
+            (
+                &["t0_us", "alpha0"],
+                &[1e-300, 1e300, 1e300, 1e-300],
+                "the instrument covariance has no principal axes",
+            ),
+        ];
+        for (names, numbers, said) in refusals {
+            let odd = InstrumentCovariance {
+                names: names.iter().map(|name| name.to_string()).collect(),
+                covariance: numbers.to_vec(),
+            };
+            let refused = text(read_pooled_with(
+                &held,
+                &pair,
+                &NO_FILE,
+                Some(&odd),
+                None,
+                &linear,
+            ));
+            assert!(refused.contains(said), "{names:?}: {refused}");
+        }
     }
 
     #[test]
