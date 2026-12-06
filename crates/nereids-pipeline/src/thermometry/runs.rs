@@ -23,6 +23,10 @@ fn refusal(text: String) -> PipelineError {
     PipelineError::InvalidParameter(text)
 }
 
+fn positive(x: f64) -> bool {
+    x.is_finite() && x > 0.0
+}
+
 /// `x` rounded to a whole number, as text.
 fn whole(x: f64) -> String {
     if x.is_finite() {
@@ -76,8 +80,9 @@ pub fn beam_charge(log: &str, charge: &[f64], dropped: usize) -> Result<BeamChar
 /// * `camera` — The shutters as the camera recorded them.
 ///
 /// # Errors
-/// [`PipelineError::InvalidParameter`] if `camera` is empty, the log holds fewer entries than
-/// a shutter has triggers, or more pulses carried beam than a shutter has triggers.
+/// [`PipelineError::InvalidParameter`] if `camera` is empty, the beam's pulses, its charge or
+/// a shutter's triggers are not positive and finite, the log holds fewer entries than a
+/// shutter has triggers, or more pulses carried beam than a shutter has triggers.
 pub fn exposed_shutters(
     log: &str,
     frames: &str,
@@ -106,6 +111,19 @@ pub fn exposed_shutters(
             "{log} holds {} charged pulses for {} camera triggers in {frames}",
             whole(beam.pulses),
             whole(least)
+        )));
+    }
+    if !(positive(beam.pulses) && positive(beam.total)) {
+        return Err(refusal(format!(
+            "{log} must give charged pulses and a charge that are positive and finite, got {} and {}",
+            plain(beam.pulses),
+            plain(beam.total)
+        )));
+    }
+    if let Some(odd) = camera.iter().find(|shutter| !positive(shutter.triggers)) {
+        return Err(refusal(format!(
+            "{frames} holds a shutter of {} camera triggers; they must be positive and finite",
+            plain(odd.triggers)
         )));
     }
     let exposed = |shutter: &Shutter| Shutter {
@@ -222,12 +240,20 @@ pub struct Loaded<'a> {
 ///
 /// # Errors
 /// [`PipelineError::ShapeMismatch`] if the two runs differ in the shape of their counts or
-/// in any time-bin edge.
+/// in any time-bin edge; [`PipelineError::InvalidParameter`] if a run's charge is not
+/// positive and finite.
 pub fn charge_ratio(sample: Loaded<'_>, open: Loaded<'_>) -> Result<f64, PipelineError> {
     if sample.shape != open.shape || sample.time_edges_us != open.time_edges_us {
         return Err(PipelineError::ShapeMismatch(
             "the sample and open-beam runs do not share time bins and pixels".into(),
         ));
+    }
+    if !(positive(sample.charge) && positive(open.charge)) {
+        return Err(refusal(format!(
+            "the proton charges of the sample and open-beam runs must be positive and finite, got {} and {}",
+            plain(sample.charge),
+            plain(open.charge)
+        )));
     }
     Ok(sample.charge / open.charge)
 }
@@ -235,7 +261,20 @@ pub fn charge_ratio(sample: Loaded<'_>, open: Loaded<'_>) -> Result<f64, Pipelin
 /// The mean row and the mean column of the pixels of `found`, less those of `calibrated`.
 ///
 /// A mask without pixels gives numbers that are not numbers.
-pub fn region_shift(found: ArrayView2<'_, bool>, calibrated: ArrayView2<'_, bool>) -> (f64, f64) {
+///
+/// # Errors
+/// [`PipelineError::ShapeMismatch`] if the two masks differ in shape.
+pub fn region_shift(
+    found: ArrayView2<'_, bool>,
+    calibrated: ArrayView2<'_, bool>,
+) -> Result<(f64, f64), PipelineError> {
+    if found.dim() != calibrated.dim() {
+        return Err(PipelineError::ShapeMismatch(format!(
+            "the found region is of {:?} pixels and the calibration's of {:?}",
+            found.dim(),
+            calibrated.dim()
+        )));
+    }
     let centre = |mask: ArrayView2<'_, bool>| {
         let (mut rows, mut columns, mut pixels) = (0_u64, 0_u64, 0_u64);
         for ((row, column), _) in mask.indexed_iter().filter(|(_, inside)| **inside) {
@@ -246,7 +285,7 @@ pub fn region_shift(found: ArrayView2<'_, bool>, calibrated: ArrayView2<'_, bool
         (rows as f64 / pixels as f64, columns as f64 / pixels as f64)
     };
     let (here, there) = (centre(found), centre(calibrated));
-    (here.0 - there.0, here.1 - there.1)
+    Ok((here.0 - there.0, here.1 - there.1))
 }
 
 #[cfg(test)]
@@ -336,16 +375,64 @@ mod tests {
             text(exposed_shutters("run.nxs.h5", "frames", &beam(900), &[])),
             "frames holds no shutter"
         );
+        // Triggers, pulses or a charge that are not positive and finite give no exposure.
+        let full = BeamCharge {
+            entries: 1000,
+            pulses: 900.0,
+            total: 2250.0,
+        };
+        for at in 0..2 {
+            for triggers in [f64::NAN, f64::INFINITY, 0.0, -5.0] {
+                let mut odd = camera;
+                odd[at].triggers = triggers;
+                let said = text(exposed_shutters("run.nxs.h5", "frames", &full, &odd));
+                let expected = match triggers {
+                    t if t.is_nan() => {
+                        "frames holds a shutter of nan camera triggers; they must be positive and finite"
+                    }
+                    t if t > 0.0 => {
+                        "run.nxs.h5 holds 1000 proton-charge entries for inf camera triggers in frames"
+                    }
+                    0.0 => "run.nxs.h5 holds 900 charged pulses for 0 camera triggers in frames",
+                    _ => "run.nxs.h5 holds 900 charged pulses for -5 camera triggers in frames",
+                };
+                assert_eq!(said, expected, "{triggers} at {at}");
+            }
+        }
+        for (pulses, total) in [
+            (f64::NAN, 2250.0),
+            (0.0, 2250.0),
+            (-3.0, 2250.0),
+            (900.0, f64::NAN),
+            (900.0, f64::INFINITY),
+            (900.0, -1.0),
+        ] {
+            let odd = BeamCharge {
+                entries: 1000,
+                pulses,
+                total,
+            };
+            let said = text(exposed_shutters("run.nxs.h5", "frames", &odd, &camera));
+            let expected = "run.nxs.h5 must give charged pulses and a charge that are positive and finite, got ";
+            assert!(said.starts_with(expected), "{pulses} {total}: {said}");
+        }
         // Two pixels of rows 1 and 2 in column 3, against one at row 0, column 1.
         let mut found = ndarray::Array2::from_elem((4, 5), false);
         found[[1, 3]] = true;
         found[[2, 3]] = true;
         let mut calibrated = ndarray::Array2::from_elem((4, 5), false);
         calibrated[[0, 1]] = true;
-        assert_eq!(region_shift(found.view(), calibrated.view()), (1.5, 2.0));
-        let none = ndarray::Array2::from_elem((4, 5), false);
-        let shift = region_shift(found.view(), none.view());
-        assert!(shift.0.is_nan() && shift.1.is_nan());
+        let shift =
+            |calibrated: &ndarray::Array2<bool>| region_shift(found.view(), calibrated.view());
+        assert_eq!(shift(&calibrated).unwrap(), (1.5, 2.0));
+        let none = shift(&ndarray::Array2::from_elem((4, 5), false)).unwrap();
+        assert!(none.0.is_nan() && none.1.is_nan());
+        let other = shift(&ndarray::Array2::from_elem((5, 4), true));
+        assert!(matches!(other, Err(PipelineError::ShapeMismatch(_))));
+        assert_eq!(
+            text(other),
+            "the found region is of (4, 5) pixels and the calibration's of (5, 4)"
+        );
         let edges = [0.0, 1.0, 2.0];
         let loaded = |shape, time_edges_us, charge| Loaded {
             shape,
@@ -369,6 +456,18 @@ mod tests {
                 text(refused),
                 "the sample and open-beam runs do not share time bins and pixels"
             );
+        }
+        for charges in [
+            (f64::NAN, 4.0),
+            (5.0, 0.0),
+            (5.0, f64::INFINITY),
+            (-5.0, 4.0),
+        ] {
+            let sample = loaded(&[2, 3, 3], &edges, charges.0);
+            let refused = charge_ratio(sample, loaded(&[2, 3, 3], &edges, charges.1));
+            assert!(matches!(refused, Err(PipelineError::InvalidParameter(_))));
+            let expected = "the proton charges of the sample and open-beam runs must be positive and finite, got ";
+            assert!(text(refused).starts_with(expected), "{charges:?}");
         }
     }
 

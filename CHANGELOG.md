@@ -72,6 +72,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   mean over its run (`run_mean`, `NoMean`) and the spread of several means (`spread`).
   The crate `nereids-workflow` applies them to the runs it reads. Each sum is pairwise, in runs of at most 128 values with eight
   partial sums, which keeps the digits the Python rules gave, and each refusal keeps its text.
+  Three inputs are refused that were taken. `exposed_shutters` refuses a shutter whose triggers
+  are not a number, which it replaced by the beam's pulses, and a beam whose pulses or charge
+  are not positive and finite. `charge_ratio` refuses a charge that is not positive and finite,
+  where it divided the two as given. `region_shift` refuses two masks of different shapes,
+  where it gave the difference of two detectors' centres; `read_temperature` refuses them
+  before its reading.
 - The crate `nereids-workflow` puts the steps of resonance thermometry from raw runs in order
   for every shell: `thermometry::pool`, `calibrate` and `read_temperature` read a run's logs
   and frames and an isotope's evaluation through a `Source` (`Files` for the disk and the ENDF

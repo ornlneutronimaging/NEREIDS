@@ -819,6 +819,10 @@ pub fn read_temperature(
         }
         Ok(())
     };
+    let region_shift = (pooling.region.as_ref())
+        .zip(held.region.as_ref())
+        .map(|(found, calibrated)| runs::region_shift(found.pixels.view(), calibrated.view()))
+        .transpose()?;
     let mut reading = reading::read_pooled(
         &held.instrument,
         &pooling.pooled,
@@ -827,9 +831,7 @@ pub fn read_temperature(
         held.nearby.as_ref(),
         Some(&central),
     )?;
-    reading.region_shift = (pooling.region.as_ref())
-        .zip(held.region.as_ref())
-        .map(|(found, calibrated)| runs::region_shift(found.pixels.view(), calibrated.view()));
+    reading.region_shift = region_shift;
     reading.region = pooling.region;
     let mut notes = pooling.notes;
     notes.extend(pulled.into_inner().unwrap_or_default());
@@ -1488,6 +1490,20 @@ mod tests {
         assert!(
             (shift.0 - 2.0).abs() < 1e-9 && (shift.1 + 3.0).abs() < 1e-9,
             "{shift:?}"
+        );
+        // A calibration's region of another detector gives no shift.
+        let other = Held {
+            region: Some(Array2::from_elem((rows, columns + 1), true)),
+            ..held
+        };
+        assert_eq!(
+            said(read_temperature(
+                &source, &other, &foil, &beam, None, &venus, none
+            )),
+            format!(
+                "the found region is of ({rows}, {columns}) pixels and the calibration's of ({rows}, {})",
+                columns + 1
+            )
         );
     }
 
