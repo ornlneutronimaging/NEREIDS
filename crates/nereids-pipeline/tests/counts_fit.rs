@@ -13,7 +13,7 @@ use nereids_fitting::poisson::{Prior, Unbounded};
 use nereids_fitting::statistics::{self, Consistency};
 use nereids_physics::continuous_doppler::{Channel, SUPPORT_X, broaden_channel};
 use nereids_physics::doppler::DopplerParams;
-use nereids_physics::flight_time_grid::FlightTimeGrid;
+use nereids_physics::flight_time_grid::{FlightTimeGrid, MAX_POINTS};
 use nereids_physics::ikeda_carpenter::{
     EnergyLaw, IkedaCarpenter, IkedaCarpenterParams, SynthesisGrid, ic_pulse,
 };
@@ -2902,6 +2902,41 @@ fn the_fit_is_on_the_finer_grid_of_the_first_pair_both_runs_leave_unchanged() {
             &simulated,
         );
         assert!(resolved <= BOUND, "{resolved}");
+    }
+    {
+        // The truth's line is narrower than the model's at any temperature, so the fit
+        // takes the temperature to its bound, where the next pass's grid passes the cap.
+        let setup = Setup {
+            edges: (120..=1700).map(f64::from).collect(),
+            pulse: pulse(0.15, 50000.0),
+            energy_range_ev: (1.0, 1500.0),
+            simulator_step_us: 1.0 / 32.0,
+            t0_us: T0_US,
+            flight_path_m: FLIGHT_PATH_M,
+        };
+        let truth = synthetic_isotope(72, 180, 100.0, 0.01, 0.006);
+        let model = synthetic_isotope(72, 180, 100.0, 0.01, 0.06);
+        let simulated = expected(&setup, &beam(1.0e8), &[(truth, SATURATED)]);
+        let fit = fit_counts(
+            &fitted_from(
+                measurement(
+                    &setup,
+                    (rounded(&simulated.0), rounded(&simulated.1)),
+                    &[(model, SATURATED)],
+                ),
+                TEMPERATURE_K,
+            ),
+            &calibration(&setup),
+        )
+        .expect("a fit ended by the point cap");
+        assert!(!fit.converged);
+        let rule = fit.unconverged.clone().expect("rule");
+        assert!(
+            rule.starts_with("after pass 1 ")
+                && rule.ends_with(&format!("more than {MAX_POINTS} points")),
+            "{rule}"
+        );
+        assert!(fit.points <= MAX_POINTS && fit.temperature().is_finite());
     }
 }
 
