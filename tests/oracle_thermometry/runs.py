@@ -46,7 +46,7 @@ def _load(run: tuple[str, str]) -> tuple[NDArray[np.float64], NDArray[np.float64
 
 
 # Span in degrees C outside which no thermocouple type reads.
-THERMOCOUPLE_RANGE_C = (-270.0, 2500.0)
+_THERMOCOUPLE_RANGE_C = (-270.0, 2500.0)
 _OTHER_WAY = "pass temperature_sd_k if the reference temperature was measured another way"
 
 
@@ -77,7 +77,7 @@ def _thermocouple_sd(log: str, temperature_k: float) -> float:
         if not np.sum(spans) > 0:
             raise ValueError(f"the log {pv} of {log} records nothing during the run")
         mean = float(np.sum(values * spans) / np.sum(spans))
-        low, high = THERMOCOUPLE_RANGE_C
+        low, high = _THERMOCOUPLE_RANGE_C
         if not low <= mean <= high:
             raise ValueError(
                 f"the log {pv} of {log} reads {mean:.15g} °C over the run, outside the {low:.15g} to {high:.15g} °C "
