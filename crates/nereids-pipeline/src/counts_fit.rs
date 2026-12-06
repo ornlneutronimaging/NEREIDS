@@ -73,6 +73,10 @@ const SECOND_START_K: f64 = TEMPERATURE_BOUNDS_K.1 / 2.0;
 /// overdispersion exceeds 1 when its counts reject a fit.
 const REJECTING_SDS: f64 = 3.0;
 
+/// The prompt term's mean delay at the bound of its rate, as a fraction of the finest step a grid
+/// of [`MAX_POINTS`] points over the bins can take.
+const PROMPT_DELAY_FRACTION: f64 = 1e-3;
+
 /// A quantity the fit holds at a known value, fits from a starting value
 /// over the quantity's range, fits starting at `start` within `lower..=upper` inside
 /// that range, or fits over the range from a `value` measured elsewhere with
@@ -704,7 +708,11 @@ pub struct RegionFit {
 /// The pulse's numbers are fitted unless known, each point's `P_ki` taken at
 /// the pulse's laws at its energy `E_i`.  A trial pulse whose `α` or `β` is 0
 /// at some energy is outside the model and rejected; a fit driven there ends
-/// unconverged.  The open-beam fits that start the beams and weight the
+/// unconverged.  Fitted `α₀` and `α₁` are bounded above where the prompt
+/// term's mean delay `3/α` is a thousandth of the bins' span over the grid's
+/// point cap, `α₀` at the low end of the pulse's energy span, where `α₀·E^p_α`
+/// is least over `p_α`'s range: past that rate the counts no longer follow
+/// `α`.  A start above the bound raises it to the start.  The open-beam fits that start the beams and weight the
 /// open-beam runs use the starting pulse and, at first, the time background's
 /// starting numbers; the fit is repeated with them at its fitted numbers, up
 /// to twenty times, until the fitted numbers change the counts they took as
@@ -1452,7 +1460,12 @@ pub(crate) fn checked<'a>(
             })
         })
         .collect::<Result<_, PipelineError>>()?;
-    let instrument = calibration.instrument()?;
+    let mut instrument = calibration.instrument()?;
+    prompt_rate_bounded(
+        &mut instrument,
+        &measurement.time_edges_us,
+        &calibration.pulse,
+    );
     validate_pulse_prior(calibration)?;
     let start: Vec<f64> = instrument.iter().map(|parameter| parameter.value).collect();
     let offsets: Vec<f64> = (0..regions.len())
@@ -3020,6 +3033,50 @@ pub(crate) const SHARED: [Role; 19] = [
     Role::Pulse(10),
 ];
 
+/// Bounds `α₀` and `α₁` above where the prompt term's mean delay `3/α` is at most
+/// [`PROMPT_DELAY_FRACTION`] of the finest grid step at every energy of the pulse's span.
+///
+/// Past that rate the counts no longer follow `α`. The bound is fixed for one fit: the step is the
+/// bins' span over [`MAX_POINTS`], finer than any pass's grid; the energy is the span's low end,
+/// where `α₀·E^p_α` is least over `p_α`'s range. A start above it raises it to the start.
+///
+/// # References
+/// S. Ikeda and J. M. Carpenter, Nucl. Instrum. Methods A 239 (1985) 536, Eq. 10′: the prompt
+/// term `t² e^(−αt)`, of mean delay `3/α`.
+fn prompt_rate_bounded(instrument: &mut [FitParameter], time_edges_us: &[f64], pulse: &Pulse) {
+    let at = |name: &str| {
+        instrument
+            .iter()
+            .position(|parameter| parameter.name == name)
+    };
+    let (Some(alpha_0), Some(alpha_1), Some(p_alpha)) = (at("α₀"), at("α₁"), at("p_α"))
+    else {
+        return;
+    };
+    let (Some(first), Some(last)) = (time_edges_us.first(), time_edges_us.last()) else {
+        return;
+    };
+    let finest_us = (last - first) / MAX_POINTS as f64;
+    let low_ev = pulse.energy_span_ev.0;
+    if !(finest_us > 0.0 && low_ev > 0.0) {
+        return;
+    }
+    let rate = 3.0 / (PROMPT_DELAY_FRACTION * finest_us);
+    let exponent = &instrument[p_alpha];
+    let (p_low, p_high) = if exponent.fixed {
+        (exponent.value, exponent.value)
+    } else {
+        (exponent.lower, exponent.upper)
+    };
+    let least_power = low_ev.powf(p_low).min(low_ev.powf(p_high));
+    for (index, bound) in [(alpha_0, rate / least_power), (alpha_1, rate)] {
+        let parameter = &mut instrument[index];
+        if !parameter.fixed && bound.is_finite() {
+            parameter.upper = parameter.upper.min(bound.max(parameter.value));
+        }
+    }
+}
+
 pub(crate) fn shared_parameters(
     measurement: &Measurement,
     calibration: &Calibration,
@@ -3032,7 +3089,13 @@ pub(crate) fn shared_parameters(
     {
         parameters.push(value.parameter(name, range, &allowed)?);
     }
-    parameters.extend(calibration.instrument()?);
+    let mut instrument = calibration.instrument()?;
+    prompt_rate_bounded(
+        &mut instrument,
+        &measurement.time_edges_us,
+        &calibration.pulse,
+    );
+    parameters.extend(instrument);
     let values = quantities(measurement, calibration)
         .filter(|(role, _)| SHARED.contains(role))
         .map(|(_, value)| *value);
