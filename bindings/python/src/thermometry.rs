@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use numpy::ndarray::{Array2, ArrayView, ArrayView2, ArrayView3, Dimension, Ix2};
 use numpy::{
-    Element, PyArray1, PyArray2, PyReadonlyArray2, PyReadonlyArrayDyn, PyUntypedArrayMethods,
+    Element, PyArray1, PyArray2, PyReadonlyArray2, PyReadonlyArray3, PyReadonlyArrayDyn,
+    PyUntypedArrayMethods,
 };
 use pyo3::exceptions::{PyKeyboardInterrupt, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -25,7 +26,7 @@ use nereids_pipeline::thermometry::reading::{
     self, Evaluation, FoilIsotope, HeldInstrument, Instrument, InstrumentCovariance, Nearby,
     PULL_WARNING, Reading,
 };
-use nereids_pipeline::thermometry::region::{self, FoilRegion};
+use nereids_pipeline::thermometry::region::{self, FoilRegion, Frames};
 use nereids_pipeline::thermometry::search::{self, Gap, GapLine, Trial};
 
 use nereids_workflow::thermometry::{
@@ -157,6 +158,88 @@ fn foil_region<'py>(
             region::foil_region(sample, open, charge_ratio, excluded, tolerance)
         })
         .map_err(refused)?;
+    region_fields(py, found)
+}
+
+/// A refusal of the core's, or what a Python call raised.
+enum Failed {
+    Refused(PipelineError),
+    Raised(PyErr),
+}
+
+impl From<PipelineError> for Failed {
+    fn from(error: PipelineError) -> Self {
+        Self::Refused(error)
+    }
+}
+
+impl From<PyErr> for Failed {
+    fn from(error: PyErr) -> Self {
+        Self::Raised(error)
+    }
+}
+
+/// A run's counts behind `read`, a function from time bins to their float64 counts.
+struct Slices<'py> {
+    read: Bound<'py, PyAny>,
+    dim: (usize, usize, usize),
+}
+
+impl<'py> Slices<'py> {
+    fn new(shape: &[usize], read: Bound<'py, PyAny>) -> PyResult<Self> {
+        match *shape {
+            [bins, rows, columns] => Ok(Self {
+                read,
+                dim: (bins, rows, columns),
+            }),
+            _ => Err(PyValueError::new_err(
+                "the two runs must share (time bin, row, column)",
+            )),
+        }
+    }
+}
+
+impl Frames for Slices<'_> {
+    type Error = Failed;
+
+    fn dim(&self) -> (usize, usize, usize) {
+        self.dim
+    }
+
+    fn each(
+        &self,
+        bins: &[usize],
+        frame: &mut dyn FnMut(ArrayView2<'_, f64>) -> Result<(), PipelineError>,
+    ) -> Result<(), Failed> {
+        let part = self.read.call1((bins.to_vec(),))?;
+        let part: PyReadonlyArray3<'_, f64> = part.extract().map_err(PyErr::from)?;
+        Ok(part.as_array().outer_iter().try_for_each(frame)?)
+    }
+}
+
+#[pyfunction]
+#[pyo3(name = "_foil_region_in_slices")]
+#[allow(clippy::too_many_arguments)]
+fn foil_region_in_slices<'py>(
+    py: Python<'py>,
+    sample_shape: Vec<usize>,
+    sample_read: Bound<'py, PyAny>,
+    open_shape: Vec<usize>,
+    open_read: Bound<'py, PyAny>,
+    charge_ratio: f64,
+    excluded: Option<PyReadonlyArrayDyn<'py, u8>>,
+    tolerance: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let sample = Slices::new(&sample_shape, sample_read)?;
+    let open = Slices::new(&open_shape, open_read)?;
+    let excluded = mask(&excluded, "excluded must have the shape of one time bin")?;
+    let excluded = excluded.as_ref().map(|mask| mask.view());
+    let found = region::foil_region_of(&sample, &open, charge_ratio, excluded, tolerance).map_err(
+        |failed| match failed {
+            Failed::Refused(error) => refused(error),
+            Failed::Raised(error) => error,
+        },
+    )?;
     region_fields(py, found)
 }
 
@@ -1266,6 +1349,7 @@ fn read_runs<'py>(
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(foil_region_from_images, module)?)?;
     module.add_function(wrap_pyfunction!(foil_region, module)?)?;
+    module.add_function(wrap_pyfunction!(foil_region_in_slices, module)?)?;
     module.add_function(wrap_pyfunction!(pooled, module)?)?;
     module.add_function(wrap_pyfunction!(density_scale, module)?)?;
     module.add_function(wrap_pyfunction!(window, module)?)?;

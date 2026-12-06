@@ -16,7 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   every raw run holds, it is exact, and so the same, while it stays at or below 2^53. Above
   2^53, or for counts that are not whole, it can differ in its last digit, and a region with it
   where a time bin lies that close to a cut. Counts of another type are converted to float64
-  before they are summed.
+  before they are summed, 64 time bins at a time: `foil_region_of` finds the region of two runs
+  read through a `Frames`, and Python's `foil_region` reads so every cube that is not an
+  aligned float64 array, with the interpreter's lock held. No float64 copy of a cube is made;
+  the region is that of the cube's float64 values.
 - `nereids_pipeline::thermometry::pool` pools the counts of a region's pixels in a sample and
   open-beam pair, with the region's live fraction per bin (`pool`, `Pooled`, `Run`).
   `nereids.thermometry` pools with it; a refusal of the live fractions carries its text without

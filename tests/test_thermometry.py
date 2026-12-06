@@ -1,6 +1,8 @@
 """Tests of the thermometry workflow's pieces."""
 
+import dataclasses
 import re
+import tracemalloc
 import warnings
 from pathlib import Path
 
@@ -326,6 +328,18 @@ class TestFoilRegion:
         )
         assert np.array_equal(found.pixels, summed.pixels)
         assert found.plateau == pytest.approx(summed.plateau, rel=1e-9)
+        # Counts of another dtype give the region of their float64 values, with no float64 copy of a cube.
+        single = [cube.astype(">f4") for cube in (sample, open_)]
+        exact = foil_region(*(cube.astype(np.float64) for cube in single), charge_ratio)
+        tracemalloc.start()
+        through = foil_region(*single, charge_ratio)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        assert peak < sample.nbytes / 2, peak
+        swapped = foil_region(sample.astype(">f8"), open_, charge_ratio)
+        for mine, theirs in ((through, exact), (swapped, found)):
+            for field in dataclasses.fields(mine):
+                assert np.array_equal(getattr(mine, field.name), getattr(theirs, field.name)), field.name
         dead = np.zeros(foil.shape, dtype=bool)
         dead[10, 10] = True
         sample[:, 10, 10] = 1e9

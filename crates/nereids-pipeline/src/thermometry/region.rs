@@ -676,6 +676,42 @@ fn bands(sample_sum: &[f64], open_sum: &[f64]) -> Result<(Vec<usize>, Vec<usize>
     Ok((on, off))
 }
 
+/// A run's counts in (time bin, row, column), read a few time bins at a time.
+pub trait Frames {
+    /// What a read fails with.
+    type Error: From<PipelineError>;
+
+    /// The counts' shape in (time bin, row, column).
+    fn dim(&self) -> (usize, usize, usize);
+
+    /// Gives `frame` the counts of each of `bins`, in their order, in (row, column).
+    ///
+    /// # Errors
+    /// A read that fails, or the first error of `frame`.
+    fn each(
+        &self,
+        bins: &[usize],
+        frame: &mut dyn FnMut(ArrayView2<'_, f64>) -> Result<(), PipelineError>,
+    ) -> Result<(), Self::Error>;
+}
+
+impl Frames for ArrayView3<'_, f64> {
+    type Error = PipelineError;
+
+    fn dim(&self) -> (usize, usize, usize) {
+        ArrayView3::dim(self)
+    }
+
+    fn each(
+        &self,
+        bins: &[usize],
+        frame: &mut dyn FnMut(ArrayView2<'_, f64>) -> Result<(), PipelineError>,
+    ) -> Result<(), PipelineError> {
+        bins.iter()
+            .try_for_each(|&bin| frame(self.index_axis(Axis(0), bin)))
+    }
+}
+
 /// Find the pixels behind a foil alone from the counts of a sample and open-beam pair.
 ///
 /// Time bins are ranked by the detector-summed transmission: the lowest 2 %
@@ -698,64 +734,118 @@ pub fn foil_region(
     excluded: Option<ArrayView2<'_, bool>>,
     tolerance: f64,
 ) -> Result<FoilRegion, PipelineError> {
-    if sample_counts.dim() != open_counts.dim() {
+    let (sample, open) = (&sample_counts, &open_counts);
+    foil_region_of(sample, open, charge_ratio, excluded, tolerance)
+}
+
+/// A function of a frame of counts and of the frame's place among the bins named.
+type Placed<'a> = dyn FnMut(usize, ArrayView2<'_, f64>) -> Result<(), PipelineError> + 'a;
+
+/// Gives `frame` each of `chosen`'s frames of `cube`, of `shape`, with its place among them.
+fn placed<S: Frames>(
+    cube: &S,
+    shape: (usize, usize),
+    chosen: &[usize],
+    frame: &mut Placed<'_>,
+) -> Result<(), S::Error> {
+    let unasked = || {
+        PipelineError::ShapeMismatch("a run gave time bins or pixels other than those named".into())
+    };
+    let mut given = 0;
+    cube.each(chosen, &mut |counts| {
+        if given == chosen.len() || counts.dim() != shape {
+            return Err(unasked());
+        }
+        given += 1;
+        frame(given - 1, counts)
+    })?;
+    if given != chosen.len() {
+        return Err(unasked().into());
+    }
+    Ok(())
+}
+
+/// Find the pixels behind a foil alone from two runs read a few time bins at a time.
+///
+/// As [`foil_region`], for counts that are not held as one array of `f64`: a run gives
+/// at most 64 time bins in one read.
+///
+/// # Errors
+/// As [`foil_region`]'s, a [`PipelineError::ShapeMismatch`] if a run gives time bins
+/// or pixels other than those named, and a run's own read errors.
+pub fn foil_region_of<S: Frames>(
+    sample: &S,
+    open: &S,
+    charge_ratio: f64,
+    excluded: Option<ArrayView2<'_, bool>>,
+    tolerance: f64,
+) -> Result<FoilRegion, S::Error> {
+    if sample.dim() != open.dim() {
         return Err(PipelineError::ShapeMismatch(
             "the two runs must share (time bin, row, column)".into(),
-        ));
+        )
+        .into());
     }
-    if sample_counts.is_empty() {
-        return Err(invalid(
-            "the runs must hold at least one time bin and one pixel".into(),
-        ));
+    let (bins, rows, cols) = sample.dim();
+    if bins * rows * cols == 0 {
+        return Err(
+            invalid("the runs must hold at least one time bin and one pixel".into()).into(),
+        );
     }
-    let (bins, rows, cols) = sample_counts.dim();
     if excluded.is_some_and(|excluded| excluded.dim() != (rows, cols)) {
         return Err(PipelineError::ShapeMismatch(
             "excluded must have the shape of one time bin".into(),
-        ));
+        )
+        .into());
     }
     let kept: Vec<(usize, usize)> = ndarray::indices((rows, cols))
         .into_iter()
         .filter(|&at| !excluded.is_some_and(|excluded| excluded[at]))
         .collect();
+    let read = |cube: &S, chosen: &[usize], frame: &mut Placed<'_>| {
+        placed(cube, (rows, cols), chosen, frame)
+    };
     let (mut sample_sum, mut open_sum) = (vec![0.0; bins], vec![0.0; bins]);
     for start in (0..bins).step_by(CHUNK) {
         let stop = (start + CHUNK).min(bins);
-        for (cube, total) in [
-            (&sample_counts, &mut sample_sum),
-            (&open_counts, &mut open_sum),
-        ] {
-            for (bin, sum) in total.iter_mut().enumerate().take(stop).skip(start) {
-                let frame = cube.index_axis(Axis(0), bin);
+        let chunk: Vec<usize> = (start..stop).collect();
+        for (cube, total) in [(sample, &mut sample_sum), (open, &mut open_sum)] {
+            read(cube, &chunk, &mut |at, frame| {
                 if frame.iter().any(|v| !(v.is_finite() && *v >= 0.0)) {
                     return Err(invalid(format!(
                         "time bins {start} to {} hold a count that is negative or not finite",
                         stop - 1
                     )));
                 }
-                *sum = kept.iter().fold(0.0, |sum, &at| sum + frame[at]);
-            }
+                total[start + at] = kept.iter().fold(0.0, |sum, &at| sum + frame[at]);
+                Ok(())
+            })?;
         }
     }
     let (on, off) = bands(&sample_sum, &open_sum)?;
-    let image = |cube: &ArrayView3<'_, f64>, chosen: &[usize]| {
+    let image = |cube: &S, chosen: &[usize]| -> Result<Array2<f64>, S::Error> {
         let mut total = Array2::<f64>::zeros((rows, cols));
         for chunk in chosen.chunks(CHUNK) {
-            let mut sum = cube.index_axis(Axis(0), chunk[0]).to_owned();
-            for &bin in &chunk[1..] {
-                sum += &cube.index_axis(Axis(0), bin);
-            }
+            let mut sum = Array2::<f64>::zeros((0, 0));
+            read(cube, chunk, &mut |at, frame| {
+                if at == 0 {
+                    sum = frame.to_owned();
+                } else {
+                    sum += &frame;
+                }
+                Ok(())
+            })?;
             total += &sum;
         }
-        total
+        Ok(total)
     };
     let images = [
-        image(&sample_counts, &on),
-        image(&open_counts, &on),
-        image(&sample_counts, &off),
-        image(&open_counts, &off),
+        image(sample, &on)?,
+        image(open, &on)?,
+        image(sample, &off)?,
+        image(open, &off)?,
     ];
-    foil_region_from_images(
+    Ok(foil_region_from_images(
         images[0].view(),
         images[1].view(),
         images[2].view(),
@@ -763,7 +853,7 @@ pub fn foil_region(
         charge_ratio,
         excluded,
         tolerance,
-    )
+    )?)
 }
 
 #[cfg(test)]
@@ -956,6 +1046,49 @@ mod tests {
             &images[3] * 30.0,
         ];
         assert_eq!(found, find(&summed, None).unwrap());
+
+        // Whole-number counts are read 64 time bins at a time, to the same region.
+        struct Whole<'a> {
+            counts: Array3<u16>,
+            most: &'a std::cell::Cell<usize>,
+            short: bool,
+        }
+        impl Frames for Whole<'_> {
+            type Error = PipelineError;
+
+            fn dim(&self) -> (usize, usize, usize) {
+                self.counts.dim()
+            }
+
+            fn each(
+                &self,
+                bins: &[usize],
+                frame: &mut dyn FnMut(ArrayView2<'_, f64>) -> Result<(), PipelineError>,
+            ) -> Result<(), PipelineError> {
+                self.most.set(self.most.get().max(bins.len()));
+                let given = &bins[..bins.len() - usize::from(self.short)];
+                given.iter().try_for_each(|&bin| {
+                    let counts = self.counts.index_axis(Axis(0), bin).mapv(f64::from);
+                    frame(counts.view())
+                })
+            }
+        }
+        let most = std::cell::Cell::new(0);
+        let whole = |cube: &Array3<f64>, short| Whole {
+            counts: cube.mapv(|count| count as u16),
+            most: &most,
+            short,
+        };
+        let through = |short| {
+            let (sample, open) = (whole(&cubes[0], short), whole(&cubes[1], short));
+            foil_region_of(&sample, &open, 1.0, None, DEFAULT_TOLERANCE)
+        };
+        assert_eq!(through(false).unwrap(), found);
+        assert_eq!(most.get(), 64);
+        refused(
+            through(true),
+            "a run gave time bins or pixels other than those named",
+        );
 
         let cube = |shape| Array3::<f64>::zeros(shape);
         let run = |sample: &Array3<f64>, open: &Array3<f64>| {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -35,6 +36,24 @@ class FoilRegion:
 def _counts(counts: NDArray[np.float64]) -> NDArray[np.float64]:
     # The core reads the array in place, which needs float64 values at aligned addresses.
     return np.require(counts, dtype=np.float64, requirements="A")
+
+
+def _in_place(counts: object) -> bool:
+    # The core reads such an array where it lies.
+    return isinstance(counts, np.ndarray) and counts.dtype == np.float64 and bool(counts.flags.aligned)
+
+
+def _slices(counts: NDArray[np.generic]) -> tuple[tuple[int, ...], Callable[[list[int]], NDArray[np.float64]]]:
+    """The shape of `counts` and a function from time bins to their counts as float64."""
+    cube = np.asarray(counts)
+
+    def read(bins: list[int]) -> NDArray[np.float64]:
+        # Adjacent bins are taken as a view, so the float64 values are their only copy.
+        adjacent = bins[-1] - bins[0] + 1 == len(bins)
+        part = cube[bins[0] : bins[-1] + 1] if adjacent else cube[bins]
+        return np.require(part, dtype=np.float64, requirements="A")
+
+    return cube.shape, read
 
 
 def _bits(mask: NDArray[np.bool_]) -> NDArray[np.uint8]:
@@ -111,6 +130,8 @@ def foil_region(
     ----------
     sample_counts, open_counts : ndarray
         Raw counts of the two runs in (time bin, row, column), on the same bins.
+        Counts that are not aligned float64 arrays are converted 64 time bins
+        at a time.
     charge_ratio : float
         Proton charge of the sample run over the open-beam run.
     excluded : ndarray of bool, optional
@@ -130,5 +151,8 @@ def foil_region(
         fewer than 100 time bins have open-beam counts, or
         :func:`foil_region_from_images` refuses.
     """
-    cubes = [_counts(counts) for counts in (sample_counts, open_counts)]
-    return FoilRegion(**_native._foil_region(*cubes, charge_ratio, _mask(excluded), tolerance))
+    cubes = (sample_counts, open_counts)
+    if all(_in_place(counts) for counts in cubes):
+        return FoilRegion(**_native._foil_region(*cubes, charge_ratio, _mask(excluded), tolerance))
+    readers = [part for counts in cubes for part in _slices(counts)]
+    return FoilRegion(**_native._foil_region_in_slices(*readers, charge_ratio, _mask(excluded), tolerance))
