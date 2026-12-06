@@ -693,23 +693,22 @@ fn sparse_counts_are_reported_undetermined_or_end_the_ladder() {
         let infinite_next = draw(&simulated(pulse, &true_beam(0.5)), 20069, 1.0);
         let kept = fit_open_beam(&edges(), &infinite_next, &calibration(pulse)).expect("fit");
         assert!(kept.converged);
+        // The 32-interval beam's minimum lies at infinity, where the objective is flat to rounding,
+        // so the step limit or a step that no longer lowers it ends that fit.
         assert!(
             matches!(&kept.ladder_end, LadderEnd::Unconverged { intervals: 32, rule }
-            if rule.starts_with("the fitter reached its step limit")),
+            if rule.starts_with("the fitter reached its step limit")
+                || rule.starts_with("no step of the fitter lowers the objective")),
             "{:?}",
             kept.ladder_end
         );
-        // A dip 10 µs wide at 50 counts per µs, in a draw whose 32-interval beam is not fitted.
+        // A dip 10 µs wide at 50 counts per µs: the 32-interval beam is fitted and refused by
+        // the admission rule, so the ladder keeps 16 intervals without reaching its limit.
         let (smooth, dip, unit) = (true_beam(50.0), dipped(407.0, 10.0), true_beam(1.0e6));
         let sparse_dip = simulated(pulse, &|u| smooth(u) * dip(u) / unit(u));
         let kept =
             fit_open_beam(&edges(), &draw(&sparse_dip, 33, 1.0), &calibration(pulse)).expect("fit");
-        assert!(kept.beam.intervals() == 16 && kept.at_limit);
-        assert!(
-            matches!(&kept.ladder_end, LadderEnd::Unconverged { intervals: 32, rule }
-            if rule.starts_with("the fitter reached its step limit")),
-            "{:?}",
-            kept.ladder_end
-        );
+        assert!(kept.converged && kept.beam.intervals() == 16 && !kept.at_limit);
+        assert_eq!(kept.ladder_end, LadderEnd::Admission);
     }
 }
