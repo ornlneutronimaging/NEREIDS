@@ -45,7 +45,7 @@ def _load(run: tuple[str, str]) -> tuple[NDArray[np.float64], NDArray[np.float64
     return counts, np.asarray(edges, dtype=float), shutters, total, chunk
 
 
-# Span in degrees C of the IEC 60584-1:2013 reference tables, type K's low end to type A's high end.
+# Span in degrees C outside which no thermocouple type reads.
 THERMOCOUPLE_RANGE_C = (-270.0, 2500.0)
 _OTHER_WAY = "pass temperature_sd_k if the reference temperature was measured another way"
 
@@ -53,8 +53,7 @@ _OTHER_WAY = "pass temperature_sd_k if the reference temperature was measured an
 def _thermocouple_sd(log: str, temperature_k: float) -> float:
     """The sd, n - 1 weighted, of the foil thermocouples' time-weighted means over a run, in K.
 
-    Their mean must lie within max(2.5, 0.0075 |t|) K, type K tolerance class 2 of IEC 60584-1:2013,
-    or their sd if larger, of `temperature_k`.
+    Their mean must lie within max(2.5, 0.0075 |t|) K, or their sd if larger, of `temperature_k`.
     """
     means = []
     for pv in FOIL_THERMOCOUPLES:

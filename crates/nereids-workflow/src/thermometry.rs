@@ -516,17 +516,16 @@ pub fn pool(
 /// 0 °C in K.
 const CELSIUS_ZERO_K: f64 = 273.15;
 
-/// The span in °C of the IEC 60584-1:2013 reference tables: −270 (types E, K, N, T) to 2500 (type A).
+/// The span in °C outside which no thermocouple type reads.
 const THERMOCOUPLE_RANGE_C: (f64, f64) = (-270.0, 2500.0);
 
 /// What a refusal of the thermocouples tells a caller whose reference temperature has another source.
 const OTHER_WAY: &str =
     "pass temperature_sd_k if the reference temperature was measured another way";
 
-/// The tolerance in K of a thermocouple that reads `celsius` °C, assumed type K of class 2.
+/// The tolerance in K of a thermocouple that reads `celsius` °C: 2.5 or 0.75 % of the reading, whichever is greater.
 ///
-/// # References
-/// IEC 60584-1:2013, tolerance class 2 of type K: ±2.5 °C or ±0.0075 |t|, whichever is greater.
+/// The sensors are assumed to be type K of tolerance class 2.
 fn thermocouple_tolerance_k(celsius: f64) -> f64 {
     (0.0075 * celsius.abs()).max(2.5)
 }
@@ -534,8 +533,8 @@ fn thermocouple_tolerance_k(celsius: f64) -> f64 {
 /// The sd, n − 1 weighted, of the time-weighted means over a run of the two or more logs `pvs`,
 /// once their mean is checked against the reference temperature.
 ///
-/// The logs are in °C. Their mean must lie within `temperature_k` ± the larger of a type K class 2
-/// thermocouple's tolerance at that mean, IEC 60584-1:2013, and the means' sd.
+/// The logs are in °C. Their mean must lie within `temperature_k` ± the larger of 2.5 K, 0.75 %
+/// of that mean in °C, and the means' sd.
 ///
 /// # Errors
 /// [`WorkflowError::FewThermocouples`] for fewer than two logs, before one is read;
