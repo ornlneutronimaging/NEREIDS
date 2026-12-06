@@ -2428,12 +2428,14 @@ mod tests {
         let mut x = g;
         for col in 0..3 {
             assert!(h[col][col] > 0.0, "H is not positive definite: {h:?}");
-            for row in col + 1..3 {
-                let factor = h[row][col] / h[col][col];
-                for k in col..3 {
-                    h[row][k] -= factor * h[col][k];
+            let (upper, lower) = h.split_at_mut(col + 1);
+            let pivot = &upper[col];
+            for (offset, row) in lower.iter_mut().enumerate() {
+                let factor = row[col] / pivot[col];
+                for (entry, &above) in row.iter_mut().zip(pivot).skip(col) {
+                    *entry -= factor * above;
                 }
-                x[row] -= factor * x[col];
+                x[col + 1 + offset] -= factor * x[col];
             }
         }
         for col in (0..3).rev() {
