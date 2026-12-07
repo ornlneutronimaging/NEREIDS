@@ -954,8 +954,16 @@ impl Decomposition {
             .collect()
     }
 
-    /// `S` in the scaled singular directions, zero along those whose expected information is
-    /// degenerate, where `S`'s rounding outweighs it.
+    /// Per singular direction, whether its expected information is degenerate, where `S`'s
+    /// rounding outweighs it; `S` is left out along such directions.
+    fn degenerate(&self) -> Vec<bool> {
+        let largest = self.singular.iter().fold(0.0_f64, |m, s| m.max(s * s));
+        (self.singular.iter())
+            .map(|s| s * s < DEGENERATE_EIGENVALUE * largest)
+            .collect()
+    }
+
+    /// `S` in the scaled singular directions, zero along the [`Self::degenerate`] ones.
     fn resolved_secant(&self, secant: &Secant) -> Mat<f64> {
         let k = self.columns.len();
         let scale = self.scales();
@@ -964,9 +972,7 @@ impl Decomposition {
             secant.get(self.columns[a], self.columns[b]) / (scale[a] * scale[b])
         });
         let mut projected = right.transpose() * &scaled_secant * &right;
-        let resolved =
-            DEGENERATE_EIGENVALUE * self.singular.iter().fold(0.0_f64, |m, s| m.max(s * s));
-        for m in (0..k).filter(|&m| self.singular[m].powi(2) < resolved) {
+        for (m, _) in self.degenerate().iter().enumerate().filter(|(_, d)| **d) {
             for d in 0..k {
                 projected[(m, d)] = 0.0;
                 projected[(d, m)] = 0.0;
@@ -975,30 +981,42 @@ impl Decomposition {
         projected
     }
 
-    /// `sᵀSs` for the step `s` over the free parameters, with `S` from [`Self::resolved_secant`].
-    fn secant_along(&self, projected: &Mat<f64>, step: &[f64]) -> f64 {
+    /// `sᵀSs` for the step `s` over the free parameters, with `S` zero along the
+    /// [`Self::degenerate`] directions.
+    fn secant_along(&self, secant: &Secant, step: &[f64]) -> f64 {
         let k = self.columns.len();
         let scale = self.scales();
-        let along: Vec<f64> = (0..k)
-            .map(|m| {
-                (0..k)
+        let degenerate = self.degenerate();
+        let along: Vec<f64> = (0..self.right.len())
+            .map(|m| match degenerate[m] {
+                true => 0.0,
+                false => (0..k)
                     .map(|a| self.right[m][a] * scale[a] * step[self.columns[a]])
-                    .sum()
+                    .sum(),
+            })
+            .collect();
+        let resolved: Vec<f64> = (0..k)
+            .map(|a| {
+                (0..along.len())
+                    .map(|m| self.right[m][a] * along[m])
+                    .sum::<f64>()
+                    / scale[a]
             })
             .collect();
         (0..k)
-            .map(|m| along[m] * (0..k).map(|d| projected[(m, d)] * along[d]).sum::<f64>())
+            .map(|a| {
+                let row =
+                    (0..k).map(|b| secant.get(self.columns[a], self.columns[b]) * resolved[b]);
+                resolved[a] * row.sum::<f64>()
+            })
             .sum()
     }
 
     /// The decomposition of `F + S` in these scaled coordinates, with a linearization carrying the
     /// gradient; eigenvalues below `ε` become `ε/(1 + ln(1 + ε − σ))` (Dennis, Gay, Welsch 1977, §6).
-    fn augmented(
-        &self,
-        linear: &Linearization,
-        projected: &Mat<f64>,
-    ) -> Option<(Self, Linearization)> {
+    fn augmented(&self, linear: &Linearization, secant: &Secant) -> Option<(Self, Linearization)> {
         let k = self.columns.len();
+        let projected = self.resolved_secant(secant);
         // Worked in the singular directions, where the gradient keeps its resolved components.
         let right = Mat::from_fn(k, k, |a, m| self.right[m][a]);
         let hessian = Mat::from_fn(k, k, |a, b| {
@@ -1456,18 +1474,19 @@ pub fn fit_counts(
             break;
         }
         let secant_on = secant.matrix.is_some();
-        let projected = secant_on.then(|| decomposition.resolved_secant(&secant));
-        let mut augmented = (prefer_augmented.then_some(()).and(projected.as_ref()))
-            .and_then(|projected| decomposition.augmented(&linear, projected));
+        let mut augmented = (prefer_augmented && secant_on)
+            .then(|| decomposition.augmented(&linear, &secant))
+            .flatten();
         let mut use_augmented = augmented.is_some();
         let mut switched = false;
         // The model, objective and length of a rejected trial retried with the other model.
         let mut retried: Option<(bool, f64, f64)> = None;
         let predicted = |taken: &[f64], with_secant: bool| {
             linear.predicted(taken)
-                - match (&projected, with_secant) {
-                    (Some(projected), true) => 0.5 * decomposition.secant_along(projected, taken),
-                    _ => 0.0,
+                - if with_secant && secant_on {
+                    0.5 * decomposition.secant_along(&secant, taken)
+                } else {
+                    0.0
                 }
         };
         let start = params.free_values();
@@ -1583,8 +1602,8 @@ pub fn fit_counts(
             }
             params.set_free_values(&start);
             if switch_now {
-                if let (false, None, Some(projected)) = (use_augmented, &augmented, &projected) {
-                    augmented = decomposition.augmented(&linear, projected);
+                if !use_augmented && augmented.is_none() {
+                    augmented = decomposition.augmented(&linear, &secant);
                 }
                 if use_augmented || augmented.is_some() {
                     retried = Some((use_augmented, rejected_value, length));
