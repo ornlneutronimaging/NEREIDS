@@ -1527,6 +1527,9 @@ pub fn fit_counts(
         let start = params.free_values();
         let mut accepted = None;
         let mut unusable_decrease = false;
+        // The last rejected trial point and its objective, reused for an identical trial, as the
+        // objective at the start is for a trial that rounds back to it.
+        let mut last_rejected: Option<(Vec<f64>, f64)> = None;
         for _ in 0..MAX_REJECTIONS {
             let (step_decomposition, step_linear) = match (&augmented, use_augmented) {
                 (Some((decomposition, linear)), true) => (decomposition, linear),
@@ -1546,31 +1549,55 @@ pub fn fit_counts(
             );
             let unprojected: Vec<f64> = start.iter().zip(&direction).map(|(x, d)| x - d).collect();
             params.set_free_values(&unprojected);
-            let taken: Vec<f64> = (start.iter().zip(params.free_values()))
+            let point = params.free_values();
+            let taken: Vec<f64> = (start.iter().zip(&point))
                 .map(|(x, trial)| x - trial)
                 .collect();
-            let trial = model
-                .evaluate(&params.all_values())
-                .and_then(|predictions| {
-                    if predictions.len() == y_obs.len() {
-                        Ok(predictions)
-                    } else {
-                        Err(FittingError::LengthMismatch {
-                            expected: y_obs.len(),
-                            actual: predictions.len(),
-                            field: "model predictions",
-                        })
-                    }
-                });
+            // A bound can clip the step; the radius shrinks from the scaled step evaluated.
+            let scale = step_decomposition.scales();
+            let evaluated = (step_decomposition.columns.iter().enumerate())
+                .map(|(a, &column)| (scale[a] * taken[column]).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            let shrinkable = if evaluated > 0.0 {
+                length.min(evaluated)
+            } else {
+                length
+            };
+            let repeated = match point == start {
+                true => Some(value),
+                false => (last_rejected.as_ref())
+                    .filter(|(previous, _)| *previous == point)
+                    .map(|(_, value)| *value),
+            };
+            let trial = match repeated {
+                Some(_) => Ok(None),
+                None => model
+                    .evaluate(&params.all_values())
+                    .and_then(|predictions| {
+                        if predictions.len() == y_obs.len() {
+                            Ok(Some(predictions))
+                        } else {
+                            Err(FittingError::LengthMismatch {
+                                expected: y_obs.len(),
+                                actual: predictions.len(),
+                                field: "model predictions",
+                            })
+                        }
+                    }),
+            };
             let rise = match trial {
                 Ok(trial_model) => {
-                    let trial_value = objective(observations, &trial_model, priors, params);
+                    let trial_value = match (&trial_model, repeated) {
+                        (Some(counts), _) => objective(observations, counts, priors, params),
+                        (None, value) => value.unwrap_or(f64::INFINITY),
+                    };
                     let actual = value - trial_value;
                     let current = predicted(&taken, use_augmented);
                     let other_better = secant_on
                         && MODEL_PREFERENCE * (predicted(&taken, !use_augmented) - actual).abs()
                             < (current - actual).abs();
-                    if trial_value < value {
+                    if let (true, Some(trial_model)) = (trial_value < value, trial_model) {
                         let trial_linear = match linearize(
                             model,
                             params,
@@ -1613,6 +1640,7 @@ pub fn fit_counts(
                         if trial_value.is_finite() {
                             rejected_value = trial_value;
                             switch_now = !switched && other_better;
+                            last_rejected = Some((point, trial_value));
                         }
                         match trial_value.is_finite() {
                             true => rejected.not_lower += 1,
@@ -1641,7 +1669,7 @@ pub fn fit_counts(
                     augmented = decomposition.augmented(&linear, &secant, &unresolved);
                 }
                 if use_augmented || augmented.is_some() {
-                    retried = Some((use_augmented, rejected_value, length));
+                    retried = Some((use_augmented, rejected_value, shrinkable));
                     use_augmented = !use_augmented;
                     switched = true;
                     continue;
@@ -1653,7 +1681,7 @@ pub fn fit_counts(
                     use_augmented = first;
                     first_length
                 }
-                _ => length,
+                _ => shrinkable,
             };
             radius = Some(shrink_from / 4.0);
         }
@@ -2425,6 +2453,43 @@ mod tests {
         .unwrap();
         assert!(result.converged && result.params[0] == 80.0, "{result:?}");
         assert_eq!(result.on_bound, vec![true, false]);
+        // Every unbounded Newton step leaves [0, 1], whose far end is worse than the start; the
+        // fit shrinks from the step it evaluated, lowers the objective and tries no point twice.
+        let model = Clipped(Default::default());
+        let mut params = ParameterSet::new(vec![FitParameter {
+            name: "x".into(),
+            value: 0.0,
+            lower: 0.0,
+            upper: 1.0,
+            fixed: false,
+        }]);
+        let fit = poisson_fit(&model, &[0.0], &[], &mut params, &PoissonConfig::default()).unwrap();
+        let mut tried = model.0.take();
+        let count = tried.len();
+        tried.sort_by(f64::total_cmp);
+        tried.dedup();
+        // The stall report evaluates the end point once more.
+        assert!(
+            fit.deviance < 1.0 && fit.params[0] > 0.0 && count - tried.len() <= 1,
+            "{fit:?} {count} trials, {} distinct",
+            tried.len()
+        );
+    }
+
+    /// `μ = 1 − 1e-40·x − x²/2 + x⁴`, recording each `x` it is evaluated at.
+    struct Clipped(std::cell::RefCell<Vec<f64>>);
+
+    impl FitModel for Clipped {
+        fn evaluate(&self, p: &[f64]) -> Result<Vec<f64>, FittingError> {
+            self.0.borrow_mut().push(p[0]);
+            Ok(vec![1.0 - 1e-40 * p[0] - p[0] * p[0] / 2.0 + p[0].powi(4)])
+        }
+
+        fn analytical_jacobian(&self, p: &[f64], free: &[usize], _: &[f64]) -> Option<FlatMatrix> {
+            let mut jacobian = FlatMatrix::zeros(1, free.len());
+            *jacobian.get_mut(0, 0) = -1e-40 - p[0] + 4.0 * p[0].powi(3);
+            Some(jacobian)
+        }
     }
 
     #[test]
