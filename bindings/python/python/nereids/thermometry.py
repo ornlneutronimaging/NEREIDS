@@ -682,7 +682,9 @@ def calibrate(
     temperature_sd_k : float, optional
         The sd of the reference temperature in K. None takes, under the zero-gap
         rule, the sd, n - 1 weighted, of the time-weighted means over the run of
-        the reference run's foil thermocouple logs, `FOIL_THERMOCOUPLES`.
+        the reference run's foil thermocouple logs, `FOIL_THERMOCOUPLES`, in
+        degrees C. Their mean must then lie within max(2.5 K, 0.75 % of its
+        reading in degrees C), or their sd if larger, of `temperature_k`.
 
     Returns
     -------
@@ -692,8 +694,10 @@ def calibrate(
     Raises
     ------
     ValueError
-        If the runs cannot be pooled, a foil thermocouple log is missing while
-        `temperature_sd_k` is None, or :func:`calibrate_pooled` refuses.
+        If the runs cannot be pooled; if, while `temperature_sd_k` is None, a
+        foil thermocouple log is missing, holds a mean outside -270 to 2500
+        degrees C, or disagrees with `temperature_k`; or if
+        :func:`calibrate_pooled` refuses.
     """
     fields, isotopes, lattice, found = _native._calibrate(
         _run(sample),

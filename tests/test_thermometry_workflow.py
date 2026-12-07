@@ -1898,15 +1898,18 @@ class TestRawRunParity:
             "the sample and open-beam runs do not share time bins and pixels",
         }, "\n".join(sorted(refusals))
 
-        # A reference temperature's sd that the foil thermocouples cannot give is refused before the frames are read.
+        # Foil thermocouples that cannot give the reference sd, or disagree with its temperature, are refused before the frames.
         pvs = thermometry.FOIL_THERMOCOUPLES
         steady = {pv: ([0.0], [26.5 + 0.1 * k]) for k, pv in enumerate(pvs)}
         unread = {
             "no thermocouple log": {pv: steady[pv] for pv in pvs[:2]},
             "a log that starts late": {**steady, pvs[1]: ([3.0], [26.6])},
             "a log that goes back": {**steady, pvs[2]: ([0.0, 5.0, 4.0], [26.0, 27.0, 28.0])},
+            "placeholder logs": {pv: ([0.0], [2147483648.0]) for pv in pvs},
+            "logs that read 10 K hot": {pv: ([0.0], [36.5 + 0.1 * k]) for k, pv in enumerate(pvs)},
         }
         texts = []
+        other_way = "pass temperature_sd_k if the reference temperature was measured another way"
         for label, logs in unread.items():
             reference = run(label.replace(" ", "_"), logs={**_charge(charged(1000, 1000)), **logs})
             call = (reference, good, "Ta", 0.127, 300.0)
@@ -1917,6 +1920,11 @@ class TestRawRunParity:
             "; pass temperature_sd_k",
             f" of {tmp_path}/a_log_that_starts_late.nxs.h5 starts 3 s after the run, so its mean misses the start; pass temperature_sd_k",
             f" of {tmp_path}/a_log_that_goes_back.nxs.h5 is empty or corrupt",
+            f" of {tmp_path}/placeholder_logs.nxs.h5 reads 2147483648 °C over the run, outside the -270 to 2500 °C that"
+            f" any thermocouple reads, so it holds no reading; {other_way}",
+            f"the foil thermocouples of {tmp_path}/logs_that_read_10_K_hot.nxs.h5 read 309.80 K over the run and the"
+            f" given reference temperature is 300 K, more than their tolerance of 2.50 K apart; give the temperature"
+            f" they read, or {other_way}",
         ]
 
     def test_the_core_calibrates_and_reads_raw_runs_as_the_reference_does(self, tmp_path, monkeypatch):
