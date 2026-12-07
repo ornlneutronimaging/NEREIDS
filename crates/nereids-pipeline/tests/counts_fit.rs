@@ -9,7 +9,7 @@ use nereids_endf::resonance::test_support::{synthetic_isotope, synthetic_isotope
 use nereids_endf::resonance::{ResonanceCovariance, ResonanceData};
 use nereids_endf::retrieval::EndfLibrary;
 use nereids_fitting::lm::FlatMatrix;
-use nereids_fitting::poisson::{Prior, Unbounded};
+use nereids_fitting::poisson::{Prior, Unbounded, half_deviance};
 use nereids_fitting::statistics::{self, Consistency};
 use nereids_physics::continuous_doppler::{Channel, SUPPORT_X, broaden_channel};
 use nereids_physics::doppler::DopplerParams;
@@ -3208,16 +3208,20 @@ fn an_absent_isotope_is_fitted_on_its_bound() {
             Value::Known(fit.t0_us),
             pulse(Value::Known(alpha_0), Some(&fit)),
         );
-        expected_counts(&m, &calibration, &[fit.regions[0].beam.clone()], None)
-            .expect("expected counts")
-            .regions
+        expected_counts(
+            &at_fit(&m, &fit),
+            &calibration,
+            &[fit.regions[0].beam.clone()],
+            None,
+        )
+        .expect("expected counts")
+        .regions
     };
-    // The squared count distance between the first region's counts at the bound and at ten times it.
+    // The Poisson deviance of the first region's counts at ten times the bound from those at it.
     let distance = |at: &[[Vec<f64>; 2]], beyond: &[[Vec<f64>; 2]]| -> f64 {
         (at[0].iter().zip(&beyond[0]))
             .flat_map(|(a, b)| a.iter().zip(b))
-            .filter(|&(a, _)| *a > 0.0)
-            .map(|(a, b)| (a - b).powi(2) / a)
+            .map(|(&a, &b)| 2.0 * half_deviance(a, b))
             .sum()
     };
     let apart = distance(&predicted(bound), &predicted(10.0 * bound));
@@ -3276,12 +3280,27 @@ fn an_absent_isotope_is_fitted_on_its_bound() {
             },
             ..storage.clone()
         };
-        expected_counts(&m, &calibration, &[fit.regions[0].beam.clone()], None)
-            .expect("expected counts")
-            .regions
+        expected_counts(
+            &at_fit(&m, &fit),
+            &calibration,
+            &[fit.regions[0].beam.clone()],
+            None,
+        )
+        .expect("expected counts")
+        .regions
     };
     let apart = distance(&predicted(bound), &predicted(10.0 * bound));
     assert!(apart < 1e-3, "{apart}");
+}
+
+/// `measurement` with each isotope density held at its value in `fit`.
+fn at_fit(measurement: &Measurement, fit: &CountsFit) -> Measurement {
+    let mut held = measurement.clone();
+    let material = held.material_mut();
+    for ((_, density), &fitted) in material.isotopes.iter_mut().zip(&fit.regions[0].densities) {
+        *density = Value::Known(fitted);
+    }
+    held
 }
 
 fn inverse(mut a: Vec<Vec<f64>>) -> Vec<Vec<f64>> {
