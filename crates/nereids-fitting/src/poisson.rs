@@ -442,6 +442,8 @@ struct Linearization {
     slopes: FlatMatrix,
     /// Per count, the derivative of the objective in the expected count.
     score: Vec<f64>,
+    /// Per count, the objective's slope in the law's natural parameter `η` and `dη/dμ`.
+    natural: Vec<Option<(f64, f64)>>,
 }
 
 impl Linearization {
@@ -471,13 +473,19 @@ impl Linearization {
     }
 }
 
-/// `y♯ = Σᵢ ρᵢ(x₊)(∇μᵢ(x₊) − ∇μᵢ(x))`, `ρᵢ` the derivative of the objective in the expected count
-/// `μᵢ` (Dennis, Gay, Welsch 1977, Eq. 3.2).
+/// `y♯ = Σᵢ ρᵢ(x₊)(∇ηᵢ(x₊) − ∇ηᵢ(x))` (Dennis, Gay, Welsch 1977, Eq. 3.2), `ηᵢ` the natural
+/// parameter of count `i`'s law and `ρᵢ` the objective's slope in it.
+///
+/// A count with no natural parameter at either point, as where `μᵢ = 0`, uses `μᵢ` in its place.
 fn second_order_change(before: &Linearization, after: &Linearization) -> Vec<f64> {
     let cols = after.slopes.ncols;
     let mut change = vec![0.0; cols];
     for (i, &score) in after.score.iter().enumerate() {
-        if score == 0.0 || !score.is_finite() {
+        let (slope, now_factor, then_factor) = match (before.natural[i], after.natural[i]) {
+            (Some((_, then)), Some((slope, now))) => (slope, now, then),
+            _ => (score, 1.0, 1.0),
+        };
+        if slope == 0.0 || !slope.is_finite() {
             continue;
         }
         let (now, then) = (
@@ -485,7 +493,7 @@ fn second_order_change(before: &Linearization, after: &Linearization) -> Vec<f64
             &before.slopes.data[i * cols..],
         );
         for (j, change) in change.iter_mut().enumerate() {
-            *change += score * (now[j] - then[j]);
+            *change += slope * (now_factor * now[j] - then_factor * then[j]);
         }
     }
     change
@@ -495,8 +503,11 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-/// A secant estimate `S` of `Σᵢ ρᵢ∇²μᵢ`, the part of the objective's Hessian the expected
-/// information leaves out (J. E. Dennis, D. M. Gay, R. E. Welsch, NBER Working Paper 196, 1977).
+/// A secant estimate `S` of `Σᵢ ρᵢ∇²ηᵢ`, the objective's Hessian less the expected information
+/// (J. E. Dennis, D. M. Gay, R. E. Welsch, NBER Working Paper 196, 1977).
+///
+/// `ηᵢ` is the natural parameter of count `i`'s law, in which its observed and expected
+/// information agree, and `ρᵢ` the objective's slope in `ηᵢ`.
 ///
 /// `S` starts at zero. After each accepted step `s` with `sᵀv > 0`, `v` the gradient change, `S`
 /// is sized by `τ = min(|sᵀy♯|/|sᵀSs|, 1)` (Eq. 4.1) and updated so that `S₊s = y♯` (Theorem 3.1).
@@ -515,11 +526,6 @@ impl Secant {
             Some(m) => m.chunks_exact(self.size).map(|row| dot(row, s)).collect(),
             None => vec![0.0; self.size],
         }
-    }
-
-    /// `sᵀSs`, the curvature `S` adds along `s`.
-    fn along(&self, s: &[f64]) -> f64 {
-        self.matrix.as_ref().map_or(0.0, |_| dot(s, &self.times(s)))
     }
 
     fn get(&self, a: usize, b: usize) -> f64 {
@@ -616,15 +622,11 @@ fn linearize(
             }
         }
     }
-    let score: Vec<f64> = rows
-        .iter()
-        .map(|&(r, multiplier, residual, zero_score)| {
-            if r > 0.0 {
-                multiplier * residual / r
-            } else {
-                zero_score
-            }
-        })
+    let score: Vec<f64> = (observations.iter().zip(y_model))
+        .map(|(observation, &mean)| observation.score(mean))
+        .collect();
+    let natural: Vec<_> = (observations.iter().zip(y_model))
+        .map(|(observation, &mean)| observation.natural(mean))
         .collect();
     let mut residual: Vec<f64> = rows.iter().map(|row| row.2).collect();
     let mut row = weighted.nrows;
@@ -662,6 +664,7 @@ fn linearize(
         gradient,
         slopes,
         score,
+        natural,
     })
 }
 
@@ -945,17 +948,59 @@ impl Decomposition {
         damping
     }
 
-    /// The decomposition of `F + S` in these scaled coordinates, with a linearization carrying the
-    /// gradient; eigenvalues below `ε` become `ε/(1 + ln(1 + ε − σ))` (Dennis, Gay, Welsch 1977, §6).
-    fn augmented(&self, linear: &Linearization, secant: &Secant) -> Option<(Self, Linearization)> {
+    fn scales(&self) -> Vec<f64> {
+        (0..self.columns.len())
+            .map(|i| self.largest[i] * self.length[i])
+            .collect()
+    }
+
+    /// `S` in the scaled singular directions, zero along those whose expected information is
+    /// degenerate, where `S`'s rounding outweighs it.
+    fn resolved_secant(&self, secant: &Secant) -> Mat<f64> {
         let k = self.columns.len();
-        let scale: Vec<f64> = (0..k).map(|i| self.largest[i] * self.length[i]).collect();
-        // Worked in the singular directions, where the gradient keeps its resolved components.
+        let scale = self.scales();
         let right = Mat::from_fn(k, k, |a, m| self.right[m][a]);
         let scaled_secant = Mat::from_fn(k, k, |a, b| {
             secant.get(self.columns[a], self.columns[b]) / (scale[a] * scale[b])
         });
-        let projected = right.transpose() * &scaled_secant * &right;
+        let mut projected = right.transpose() * &scaled_secant * &right;
+        let resolved =
+            DEGENERATE_EIGENVALUE * self.singular.iter().fold(0.0_f64, |m, s| m.max(s * s));
+        for m in (0..k).filter(|&m| self.singular[m].powi(2) < resolved) {
+            for d in 0..k {
+                projected[(m, d)] = 0.0;
+                projected[(d, m)] = 0.0;
+            }
+        }
+        projected
+    }
+
+    /// `sᵀSs` for the step `s` over the free parameters, with `S` from [`Self::resolved_secant`].
+    fn secant_along(&self, projected: &Mat<f64>, step: &[f64]) -> f64 {
+        let k = self.columns.len();
+        let scale = self.scales();
+        let along: Vec<f64> = (0..k)
+            .map(|m| {
+                (0..k)
+                    .map(|a| self.right[m][a] * scale[a] * step[self.columns[a]])
+                    .sum()
+            })
+            .collect();
+        (0..k)
+            .map(|m| along[m] * (0..k).map(|d| projected[(m, d)] * along[d]).sum::<f64>())
+            .sum()
+    }
+
+    /// The decomposition of `F + S` in these scaled coordinates, with a linearization carrying the
+    /// gradient; eigenvalues below `ε` become `ε/(1 + ln(1 + ε − σ))` (Dennis, Gay, Welsch 1977, §6).
+    fn augmented(
+        &self,
+        linear: &Linearization,
+        projected: &Mat<f64>,
+    ) -> Option<(Self, Linearization)> {
+        let k = self.columns.len();
+        // Worked in the singular directions, where the gradient keeps its resolved components.
+        let right = Mat::from_fn(k, k, |a, m| self.right[m][a]);
         let hessian = Mat::from_fn(k, k, |a, b| {
             let fisher = if a == b {
                 self.singular[a].powi(2)
@@ -1026,6 +1071,7 @@ impl Decomposition {
             gradient: linear.gradient.clone(),
             slopes: FlatMatrix::zeros(0, n_free),
             score: Vec::new(),
+            natural: Vec::new(),
         };
         Some((decomposition, carried))
     }
@@ -1410,19 +1456,18 @@ pub fn fit_counts(
             break;
         }
         let secant_on = secant.matrix.is_some();
-        let mut augmented = (prefer_augmented && secant_on)
-            .then(|| decomposition.augmented(&linear, &secant))
-            .flatten();
+        let projected = secant_on.then(|| decomposition.resolved_secant(&secant));
+        let mut augmented = (prefer_augmented.then_some(()).and(projected.as_ref()))
+            .and_then(|projected| decomposition.augmented(&linear, projected));
         let mut use_augmented = augmented.is_some();
         // Whether this step already switched models, and each model's last rejected objective.
         let mut switched = false;
         let mut rejected_at = [f64::INFINITY; 2];
         let predicted = |taken: &[f64], with_secant: bool| {
             linear.predicted(taken)
-                - if with_secant {
-                    0.5 * secant.along(taken)
-                } else {
-                    0.0
+                - match (&projected, with_secant) {
+                    (Some(projected), true) => 0.5 * decomposition.secant_along(projected, taken),
+                    _ => 0.0,
                 }
         };
         let start = params.free_values();
@@ -1537,8 +1582,8 @@ pub fn fit_counts(
             }
             params.set_free_values(&start);
             if switch_now {
-                if !use_augmented && augmented.is_none() {
-                    augmented = decomposition.augmented(&linear, &secant);
+                if let (false, None, Some(projected)) = (use_augmented, &augmented, &projected) {
+                    augmented = decomposition.augmented(&linear, projected);
                 }
                 if use_augmented || augmented.is_some() {
                     use_augmented = !use_augmented;
@@ -3219,6 +3264,86 @@ mod tests {
             let mut jacobian = FlatMatrix::zeros(self.offset.len(), free_param_indices.len());
             jacobian.data.copy_from_slice(&self.jacobian.concat());
             Some(jacobian)
+        }
+    }
+
+    /// `μᵢ = exp(offsetᵢ + Jᵢ·p)`.
+    struct LogAffine(Affine);
+
+    impl FitModel for LogAffine {
+        fn evaluate(&self, params: &[f64]) -> Result<Vec<f64>, FittingError> {
+            Ok(self.0.evaluate(params)?.into_iter().map(f64::exp).collect())
+        }
+
+        fn analytical_jacobian(&self, p: &[f64], free: &[usize], y: &[f64]) -> Option<FlatMatrix> {
+            let mut jacobian = self.0.analytical_jacobian(p, free, y)?;
+            for (i, &mean) in y.iter().enumerate() {
+                for j in 0..free.len() {
+                    *jacobian.get_mut(i, j) *= mean;
+                }
+            }
+            Some(jacobian)
+        }
+    }
+
+    #[test]
+    fn the_secant_target_is_the_curvature_the_expected_information_leaves_out() {
+        let jacobian: Vec<Vec<f64>> = (0..6).map(|i| vec![1.0, f64::from(i) / 5.0]).collect();
+        let linear = Affine {
+            offset: vec![400.0; 6],
+            jacobian: jacobian.clone(),
+        };
+        let log_linear = LogAffine(Affine {
+            offset: vec![6.0; 6],
+            jacobian,
+        });
+        let counts = [250.0, 700.0, 90.0, 900.0, 150.0, 600.0];
+        let poisson: Vec<_> = (counts.iter())
+            .map(|&c| CountObservation::poisson(c).unwrap())
+            .collect();
+        let first_hit: Vec<_> = (counts.iter())
+            .map(|&c| CountObservation::first_hit(c, 1000, 1000).unwrap())
+            .collect();
+        let models: [(&dyn FitModel, &str); 2] = [(&linear, "linear"), (&log_linear, "log-linear")];
+        for (model, name) in models {
+            for (observations, law) in [(&poisson, "Poisson"), (&first_hit, "first hit")] {
+                let at = |p: [f64; 2]| {
+                    let params = ParameterSet::new(vec![
+                        FitParameter::unbounded("a", p[0]),
+                        FitParameter::unbounded("b", p[1]),
+                    ]);
+                    let means = model.evaluate(&params.all_values()).unwrap();
+                    linearize(model, &params, &[0, 1], &[], observations, &means).unwrap()
+                };
+                let (x, s) = ([0.1, -0.2], [1e-3, -2e-3]);
+                let (before, after) = (at(x), at([x[0] + s[0], x[1] + s[1]]));
+                // (∇²D − F)s to first order in s, with F at the second point.
+                let information_times_s: Vec<f64> = (0..2)
+                    .map(|j| {
+                        (0..after.weighted.nrows)
+                            .map(|i| {
+                                let row = (0..2).map(|k| after.weighted.get(i, k) * s[k]);
+                                after.weighted.get(i, j) * row.sum::<f64>()
+                            })
+                            .sum()
+                    })
+                    .collect();
+                let gradient_change: Vec<f64> = (0..2)
+                    .map(|j| after.gradient[j] - before.gradient[j])
+                    .collect();
+                let remainder: Vec<f64> = (0..2)
+                    .map(|j| gradient_change[j] - information_times_s[j])
+                    .collect();
+                let y_sharp = second_order_change(&before, &after);
+                let error = (0..2)
+                    .map(|j| (y_sharp[j] - remainder[j]).abs())
+                    .fold(0.0, f64::max);
+                let scale = gradient_change.iter().fold(0.0_f64, |m, g| m.max(g.abs()));
+                assert!(
+                    error < 1e-2 * scale,
+                    "{name} {law}: y♯ {y_sharp:?}, remainder {remainder:?}, Hs {gradient_change:?}"
+                );
+            }
         }
     }
 

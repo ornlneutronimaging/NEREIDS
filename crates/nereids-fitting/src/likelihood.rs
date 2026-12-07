@@ -501,6 +501,34 @@ impl CountObservation {
             }
     }
 
+    /// The negative log likelihood's slope in the law's natural parameter `η`, and `dη/dμ`.
+    /// `η` is `ln μ` for Poisson counts and `ln(exp(μ/N) − 1)` for first hits; `None` where
+    /// `η` is undefined or the row is excluded.
+    pub(crate) fn natural(self, arrivals: f64) -> Option<(f64, f64)> {
+        if self.weight == 0.0 || !(arrivals > 0.0 && arrivals.is_finite()) {
+            return None;
+        }
+        match self.law {
+            Law::Poisson => Some((self.weight * (arrivals - self.count), 1.0 / arrivals)),
+            Law::FirstHit { triggers, at_risk } => {
+                if at_risk == 0 {
+                    return None;
+                }
+                let (n, r) = (triggers as f64, at_risk as f64);
+                let p = -(-arrivals / n).exp_m1();
+                if p == 0.0 {
+                    return None;
+                }
+                let difference = if p <= 0.5 {
+                    r * p - self.count
+                } else {
+                    (r - self.count) - scaled_survival(r, arrivals / n)
+                };
+                Some((self.weight * difference, 1.0 / (n * p)))
+            }
+        }
+    }
+
     /// Jacobian divisor and multiplier, Fisher residual, and score when the divisor is zero.
     /// Keep the survival square root separate: its reciprocal can overflow
     /// while both the weighted Jacobian and the residual remain finite.
