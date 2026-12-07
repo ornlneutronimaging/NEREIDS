@@ -501,15 +501,15 @@ impl CountObservation {
             }
     }
 
-    /// The negative log likelihood's slope in the law's natural parameter `η`, and `dη/dμ`.
-    /// `η` is `ln μ` for Poisson counts and `ln(exp(μ/N) − 1)` for first hits; `None` where
-    /// `η` is undefined or the row is excluded.
+    /// The negative log likelihood's slope in the law's natural parameter `η`, and the divisor `d`
+    /// with `∇η = ∇μ/d`: `μ` for Poisson counts and `N·p` for first hits, `η` being `ln μ` and
+    /// `ln(exp(μ/N) − 1)`. `None` where `η` is undefined or the row is excluded.
     pub(crate) fn natural(self, arrivals: f64) -> Option<(f64, f64)> {
         if self.weight == 0.0 || !(arrivals > 0.0 && arrivals.is_finite()) {
             return None;
         }
         match self.law {
-            Law::Poisson => Some((self.weight * (arrivals - self.count), 1.0 / arrivals)),
+            Law::Poisson => Some((self.weight * (arrivals - self.count), arrivals)),
             Law::FirstHit { triggers, at_risk } => {
                 if at_risk == 0 {
                     return None;
@@ -524,7 +524,21 @@ impl CountObservation {
                 } else {
                     (r - self.count) - scaled_survival(r, arrivals / n)
                 };
-                Some((self.weight * difference, 1.0 / (n * p)))
+                Some((self.weight * difference, n * p))
+            }
+        }
+    }
+
+    /// `(d − d₊)/d₊` for the [`Self::natural`] divisors `d` at arrivals `before` and `d₊` at
+    /// `after`, both positive.
+    pub(crate) fn divisor_change(self, before: f64, after: f64) -> f64 {
+        match self.law {
+            Law::Poisson => (before - after) / after,
+            Law::FirstHit { triggers, .. } => {
+                // p − p₊ = q₊ − q = q·expm1(−Δλ), exact where p rounds to one.
+                let n = triggers as f64;
+                let survival = (-(before / n)).exp() * (-((after - before) / n)).exp_m1();
+                survival / -(-(after / n)).exp_m1()
             }
         }
     }
