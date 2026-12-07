@@ -1460,9 +1460,9 @@ pub fn fit_counts(
         let mut augmented = (prefer_augmented.then_some(()).and(projected.as_ref()))
             .and_then(|projected| decomposition.augmented(&linear, projected));
         let mut use_augmented = augmented.is_some();
-        // Whether this step already switched models, and each model's last rejected objective.
         let mut switched = false;
-        let mut rejected_at = [f64::INFINITY; 2];
+        // The model, objective and length of a rejected trial retried with the other model.
+        let mut retried: Option<(bool, f64, f64)> = None;
         let predicted = |taken: &[f64], with_secant: bool| {
             linear.predicted(taken)
                 - match (&projected, with_secant) {
@@ -1479,6 +1479,7 @@ pub fn fit_counts(
                 _ => (&decomposition, &linear),
             };
             let mut switch_now = false;
+            let mut rejected_value = f64::INFINITY;
             let damping = radius.map_or(INITIAL_DAMPING, |radius| {
                 step_decomposition.damping_within(step_linear, radius)
             });
@@ -1556,7 +1557,7 @@ pub fn fit_counts(
                         None
                     } else {
                         if trial_value.is_finite() {
-                            rejected_at[usize::from(use_augmented)] = trial_value;
+                            rejected_value = trial_value;
                             switch_now = !switched && other_better;
                         }
                         match trial_value.is_finite() {
@@ -1586,15 +1587,21 @@ pub fn fit_counts(
                     augmented = decomposition.augmented(&linear, projected);
                 }
                 if use_augmented || augmented.is_some() {
+                    retried = Some((use_augmented, rejected_value, length));
                     use_augmented = !use_augmented;
                     switched = true;
                     continue;
                 }
             }
-            if switched {
-                use_augmented = rejected_at[1] < rejected_at[0];
-            }
-            radius = Some(length / 4.0);
+            // After a failed retry the model whose trial rose less goes on, from its own length.
+            let shrink_from = match retried.take() {
+                Some((first, first_value, first_length)) if first_value <= rejected_value => {
+                    use_augmented = first;
+                    first_length
+                }
+                _ => length,
+            };
+            radius = Some(shrink_from / 4.0);
         }
         let Some((trial_model, trial_value, trial_linear, taken)) = accepted else {
             let alone = alone.map_or(0.0, |(_, left)| left);
