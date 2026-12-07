@@ -3212,16 +3212,17 @@ fn an_absent_isotope_is_fitted_on_its_bound() {
             .expect("expected counts")
             .regions
     };
-    let (at, beyond) = (predicted(bound), predicted(10.0 * bound));
-    let distance: f64 = at[0]
-        .iter()
-        .zip(&beyond[0])
-        .flat_map(|(a, b)| a.iter().zip(b))
-        .filter(|&(a, _)| *a > 0.0)
-        .map(|(a, b)| (a - b).powi(2) / a)
-        .sum();
+    // The squared count distance between the first region's counts at the bound and at ten times it.
+    let distance = |at: &[[Vec<f64>; 2]], beyond: &[[Vec<f64>; 2]]| -> f64 {
+        (at[0].iter().zip(&beyond[0]))
+            .flat_map(|(a, b)| a.iter().zip(b))
+            .filter(|&(a, _)| *a > 0.0)
+            .map(|(a, b)| (a - b).powi(2) / a)
+            .sum()
+    };
+    let apart = distance(&predicted(bound), &predicted(10.0 * bound));
     // Far below one unit of deviance: no counts tell the bound from any larger rate.
-    assert!(distance < 1e-3, "{distance}");
+    assert!(apart < 1e-3, "{apart}");
     // Held all storage with the flight path held long, a pulse with no storage term wants a
     // vanishing storage delay 1/β, so β₀ goes to the bound where the counts stop following it.
     let truth = [2.1, 0.0, 0.06, 0.0, 0.0, 0.84, 0.55];
@@ -3266,6 +3267,21 @@ fn an_absent_isotope_is_fitted_on_its_bound() {
         "{:?}",
         fit.on_bound
     );
+    let predicted = |beta_0: f64| {
+        let calibration = Calibration {
+            t0_us: Value::Known(fit.t0_us),
+            pulse: Pulse {
+                beta: [Value::Known(beta_0), Value::Known(0.0)],
+                ..storage.pulse.clone()
+            },
+            ..storage.clone()
+        };
+        expected_counts(&m, &calibration, &[fit.regions[0].beam.clone()], None)
+            .expect("expected counts")
+            .regions
+    };
+    let apart = distance(&predicted(bound), &predicted(10.0 * bound));
+    assert!(apart < 1e-3, "{apart}");
 }
 
 fn inverse(mut a: Vec<Vec<f64>>) -> Vec<Vec<f64>> {

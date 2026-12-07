@@ -4990,6 +4990,23 @@ mod tests {
             assert!(kept.converged, "{:?}", kept.unconverged);
             assert!(kept.covariance.is_some());
             assert_eq!(kept.regions[0].beam_ladder_end, LadderEnd::Admission);
+            // Alone, a fit whose richer beam stopped at the step limit is reported unconverged.
+            let stopped = LadderEnd::Unconverged {
+                intervals: 32,
+                rule: "the fitter reached its step limit".into(),
+            };
+            let alone = chosen(fit(counts.clone(), stopped), None);
+            let rule = alone.unconverged.as_deref().unwrap_or_default();
+            assert!(
+                !alone.converged
+                    && alone.covariance.is_none()
+                    && rule.starts_with("the beam of region 0 has")
+                    && rule.contains(
+                        "the open-beam fit with 32 intervals did not converge: \
+                         the fitter reached its step limit"
+                    ),
+                "{rule}"
+            );
         }
         {
             let region = |temperature_k| Region {
