@@ -1904,6 +1904,13 @@ fn fits_error(e: nereids_io::error::IoError) -> PyErr {
     }
 }
 
+fn user_warning(py: Python<'_>, text: &str, level: i32) -> PyResult<()> {
+    let message = std::ffi::CString::new(text)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    let category = py.get_type::<pyo3::exceptions::PyUserWarning>();
+    PyErr::warn(py, category.as_any(), &message, level)
+}
+
 /// Load one chunk of a single-shutter raw Timepix-1 frame-mode run folder.
 ///
 /// A last frame whose bin ends at the shutter's close is left out; in the
@@ -1918,12 +1925,11 @@ fn fits_error(e: nereids_io::error::IoError) -> PyErr {
 ///         when all hold the same frames and sidecars byte for byte.
 ///     beam_pulses: Known count of beam-carrying triggers for this chunk.
 ///         Must not exceed any shutter's camera trigger count. None keeps
-///         the camera trigger counts unless beam_charge is supplied.
-///     beam_charge: Complete per-trigger charge log for this chunk. Entries
-///         must be finite and nonnegative, with positive total charge. Its
-///         length must equal each shutter's camera trigger count. Triggers
-///         are set to the number of positive entries. Do not also supply
-///         beam_pulses. The caller must associate the log with this chunk.
+///         the camera trigger counts unless nexus is supplied.
+///     nexus: Path to the run's VENUS NeXus file. Its acquisition state and
+///         counter place the exposure within the proton-charge log. A
+///         UserWarning gives bounds when individual pulses cannot be placed.
+///         Supply only one of nexus and beam_pulses.
 ///
 /// Returns:
 ///     ``(counts, edges_us, shutters)``: raw counts in (time bin, row,
@@ -1931,20 +1937,20 @@ fn fits_error(e: nereids_io::error::IoError) -> PyErr {
 ///     of each shutter.
 ///
 /// Raises:
-///     FileNotFoundError: If the folder or its frames do not exist.
+///     FileNotFoundError: If the folder, its frames or the NeXus file do not exist.
 ///     ValueError: For a folder of chunks that differ with no chunk named, a
 ///         run of several shutters, a malformed frame or sidecar, or an
-///         invalid ``beam_pulses`` or ``beam_charge``.
+///         invalid beam_pulses, missing camera logs or an exposure that cannot be placed.
 ///     IOError: For other I/O failures.
 #[pyfunction]
-#[pyo3(signature = (folder, chunk=None, beam_pulses=None, beam_charge=None))]
+#[pyo3(signature = (folder, chunk=None, beam_pulses=None, nexus=None))]
 #[allow(clippy::type_complexity)]
 fn load_fits_run<'py>(
     py: Python<'py>,
     folder: &str,
     chunk: Option<&str>,
     beam_pulses: Option<f64>,
-    beam_charge: Option<Vec<f64>>,
+    nexus: Option<std::path::PathBuf>,
 ) -> PyResult<(
     Bound<'py, PyArray3<f64>>,
     Bound<'py, PyArray1<f64>>,
@@ -1953,26 +1959,36 @@ fn load_fits_run<'py>(
     let mut run = py
         .detach(|| nereids_io::fits_stack::load_fits_run(std::path::Path::new(folder), chunk))
         .map_err(fits_error)?;
-    if beam_pulses.is_some() && beam_charge.is_some() {
+    if beam_pulses.is_some() && nexus.is_some() {
         return Err(pyo3::exceptions::PyValueError::new_err(
-            "supply beam_pulses or beam_charge, not both",
+            "supply only one of beam_pulses and nexus",
         ));
     }
     if let Some(pulses) = beam_pulses {
         run.limit_to_beam_pulses(pulses).map_err(fits_error)?;
     }
-    if let Some(charge) = beam_charge {
-        run.apply_beam_charge(&charge).map_err(fits_error)?;
+    if let Some(log) = nexus {
+        use nereids_workflow::thermometry::{Beamline, Files, RawRun, read_exposure};
+        let raw = RawRun {
+            log,
+            frames: folder.into(),
+        };
+        let exposure = py
+            .detach(|| read_exposure(&Files, &raw, &Beamline::venus())?(&run.shutters))
+            .map_err(|error| thermometry::failed(error, false))?;
+        if let Some(message) = exposure.ambiguity(&raw.log.display().to_string(), folder) {
+            user_warning(py, &message, 1)?;
+        }
+        for shutter in &mut run.shutters {
+            shutter.triggers = exposure.pulses;
+        }
     }
     if !run.duplicate_chunks.is_empty() {
-        let message = std::ffi::CString::new(format!(
+        let message = format!(
             "{folder}: loaded chunk {}; chunks {:?} hold the same frames and sidecars",
             run.chunk, run.duplicate_chunks
-        ))
-        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-        let category = py.get_type::<pyo3::exceptions::PyUserWarning>();
-        // Level 1 is the Python caller: an extension function runs in its frame.
-        PyErr::warn(py, category.as_any(), &message, 1)?;
+        );
+        user_warning(py, &message, 1)?;
     }
     let shutters = run
         .shutters
@@ -2713,13 +2729,17 @@ impl PyNexusData {
 ///     NexusMetadata with has_histogram, has_events, n_events, etc.
 /// Map nereids_io::IoError to appropriate Python exception.
 fn map_io_error(e: nereids_io::error::IoError) -> pyo3::PyErr {
+    io_error_with_message(&e, e.to_string())
+}
+
+fn io_error_with_message(e: &nereids_io::error::IoError, message: String) -> PyErr {
     use nereids_io::error::IoError;
     match e {
-        IoError::FileNotFound(..) => pyo3::exceptions::PyFileNotFoundError::new_err(format!("{e}")),
+        IoError::FileNotFound(..) => pyo3::exceptions::PyFileNotFoundError::new_err(message),
         IoError::InvalidParameter(..) | IoError::ShapeMismatch(..) => {
-            pyo3::exceptions::PyValueError::new_err(format!("{e}"))
+            pyo3::exceptions::PyValueError::new_err(message)
         }
-        _ => pyo3::exceptions::PyIOError::new_err(format!("{e}")),
+        _ => pyo3::exceptions::PyIOError::new_err(message),
     }
 }
 

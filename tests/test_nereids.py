@@ -15,7 +15,7 @@ import pytest
 
 import nereids
 
-from _fixtures import _make_single_resonance, _refused, _write_tpx1_run
+from _fixtures import _write_exposure_log, _make_single_resonance, _refused, _write_tpx1_run
 
 _CACHE_FOLLOWS_HOME = pytest.mark.skipif(
     os.name == "nt", reason="the ENDF cache on Windows ignores HOME and XDG_CACHE_HOME"
@@ -2627,6 +2627,28 @@ class TestTimepix1Runs:
         assert [s[2] for s in paused] == [8.0]
         with pytest.raises(ValueError):
             nereids.live_fractions(counts, list(edges), paused)
+
+        import h5py
+        log = tmp_path / "sample.nxs.h5"
+        _write_exposure_log(log, [17] * 6 + [2] * 15 + [0] * 6, start=0.1,
+                            counter=([0.1, 0.4], [1, 3]))
+        with pytest.warns(UserWarning) as warnings_seen:
+            _, _, exposed = nereids.load_fits_run(str(tmp_path), nexus=log)
+        assert exposed == [(shutters[0][0], shutters[0][1], 15.0)]
+        message = str(warnings_seen[0].message)
+        assert message == (
+            f"{log}, frames {tmp_path}: 1 entry of the charge window carries no camera trigger, "
+            "and the logs do not say which. Up to 7 exposed pulses may be missing from the charge "
+            "log where the acquisition counter advanced by more than one between posts "
+            "(0.400 s: +2). Beam pulses lie in [7, 20]; the charge lies in [0.466667, 1.46667] "
+            "of the window charge."
+        )
+        with pytest.raises(ValueError, match="only one of beam_pulses and nexus"):
+            nereids.load_fits_run(str(tmp_path), beam_pulses=8, nexus=log)
+        with h5py.File(log, "a") as handle:
+            del handle["entry/DASlogs/BL10:Det:PIXELMAN:ACQ:ACTIVE"]
+        with pytest.raises(ValueError, match=r"exposure cannot be placed.*ACQ:ACTIVE"):
+            nereids.load_fits_run(str(tmp_path), nexus=log)
 
     def test_a_folder_of_chunks_with_the_same_files_loads_the_first(self, tmp_path):
         frames = [[[2, 0], [1, 4]], [[3, 1], [0, 2]], [[5, 0], [2, 1]]]

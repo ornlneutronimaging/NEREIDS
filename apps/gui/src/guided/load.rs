@@ -107,7 +107,7 @@ fn tpx1_raw_tab(ui: &mut egui::Ui, state: &mut AppState) {
         ui.label(
             egui::RichText::new(
                 "Load the raw FITS folders of a single-shutter sample run and open-beam run. \
-                 Both runs need complete NeXus beam logs for fitting. \
+                 Both runs need NeXus charge and acquisition logs for fitting. \
                  You can load and inspect counts without these logs.",
             )
             .size(10.0)
@@ -186,31 +186,37 @@ struct RawRun {
     edges: Vec<f64>,
     first_hit: nereids_pipeline::counts_map::MapFirstHit,
     charge: Option<f64>,
+    ambiguity: Option<String>,
 }
 
 /// One run with validated beam-carrying triggers and charge when a log is supplied.
-fn tpx1_run(
-    folder: &std::path::Path,
-    nexus: Option<&std::path::Path>,
-) -> Result<(nereids_io::fits_stack::FitsRun, Option<f64>), String> {
+fn tpx1_run(folder: &std::path::Path, nexus: Option<&std::path::Path>) -> Result<RawRun, String> {
+    use nereids_workflow::thermometry::{Beamline, Files, RawRun as RunPaths, read_exposure};
     let mut run = nereids_io::fits_stack::load_fits_run(folder, None).map_err(|e| e.to_string())?;
-    let charge = match nexus {
-        Some(path) => {
-            let log = nereids_io::runlog::read_run_log(path, "proton_charge")
-                .map_err(|e| e.to_string())?;
-            if log.n_dropped_corrupt != 0 {
-                return Err(
-                    "a first-hit exposure needs a complete beam log with no dropped records".into(),
-                );
-            }
-            Some(
-                run.apply_beam_charge(&log.values)
-                    .map_err(|e| e.to_string())?,
-            )
+    let (charge, ambiguity) = if let Some(path) = nexus {
+        let paths = RunPaths {
+            frames: folder.into(),
+            log: path.into(),
+        };
+        let place = read_exposure(&Files, &paths, &Beamline::venus()).map_err(|e| e.to_string())?;
+        let exposure = place(&run.shutters).map_err(|e| e.to_string())?;
+        for shutter in &mut run.shutters {
+            shutter.triggers = exposure.pulses;
         }
-        None => None,
+        (
+            Some(exposure.charge),
+            exposure.ambiguity(&path.to_string_lossy(), &folder.to_string_lossy()),
+        )
+    } else {
+        (None, None)
     };
-    Ok((run, charge))
+    Ok(RawRun {
+        first_hit: acquisition(&run)?,
+        counts: run.counts,
+        edges: run.edges_us,
+        charge,
+        ambiguity,
+    })
 }
 
 /// Retain the known integer triggers. The pipeline validates counts and history.
@@ -235,30 +241,15 @@ fn tpx1_pair(
     open: &std::path::Path,
     nexus: [Option<&std::path::Path>; 2],
 ) -> Result<[RawRun; 2], String> {
-    let (s, sample_charge) = tpx1_run(sample, nexus[0])?;
-    let (o, open_charge) = tpx1_run(open, nexus[1])?;
-    if s.edges_us != o.edges_us {
+    let s = tpx1_run(sample, nexus[0])?;
+    let o = tpx1_run(open, nexus[1])?;
+    if s.edges != o.edges {
         return Err("sample and open-beam time-bin edges must match exactly".into());
     }
     if s.counts.dim() != o.counts.dim() {
         return Err("the sample and open-beam runs have different image shapes".into());
     }
-    let sample_first_hit = acquisition(&s)?;
-    let open_first_hit = acquisition(&o)?;
-    Ok([
-        RawRun {
-            counts: s.counts,
-            edges: s.edges_us,
-            first_hit: sample_first_hit,
-            charge: sample_charge,
-        },
-        RawRun {
-            counts: o.counts,
-            edges: o.edges_us,
-            first_hit: open_first_hit,
-            charge: open_charge,
-        },
-    ])
+    Ok([s, o])
 }
 
 /// Load both raw Timepix-1 runs and compute their first-hit metadata.
@@ -287,11 +278,13 @@ fn load_tpx1_runs(state: &mut AppState) {
                     edges,
                     first_hit: sample_first_hit,
                     charge: sample_charge,
+                    ambiguity: sample_note,
                 },
                 RawRun {
                     counts: open,
                     first_hit: open_first_hit,
                     charge: open_charge,
+                    ambiguity: open_note,
                     ..
                 },
             ],
@@ -329,6 +322,10 @@ fn load_tpx1_runs(state: &mut AppState) {
                         .into()
                 }
             };
+            for message in [sample_note, open_note].into_iter().flatten() {
+                state.status_message.push('\n');
+                state.status_message.push_str(&message);
+            }
             state.spectrum_kind = nereids_io::spectrum::SpectrumValueKind::BinEdges;
             state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
             state.spectrum_values = Some(Arc::new(edges));

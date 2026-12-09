@@ -32,7 +32,7 @@ from nereids.mcp.server import (
     validate_resonance_dataset,
 )
 
-from _fixtures import _refused, _synthetic_u238_entry, _write_tpx1_run
+from _fixtures import _write_exposure_log, _refused, _synthetic_u238_entry, _write_tpx1_run
 
 
 def _load_endf_or_skip(**kwargs):
@@ -378,12 +378,8 @@ class TestCountsManifest:
         frames = np.arange(48, dtype=float).reshape(6, 2, 4) % 5
         _write_tpx1_run(tmp_path / "sample", frames, triggers=40)
         _write_tpx1_run(tmp_path / "open", 2 * frames, triggers=60)
-        import h5py
-        for run, count in (("sample", 40), ("open", 60)):
-            with h5py.File(tmp_path / f"{run}.nxs.h5", "w") as handle:
-                handle["entry/duration"] = float(count)
-                handle["entry/DASlogs/proton_charge/time"] = np.arange(count, dtype=float)
-                handle["entry/DASlogs/proton_charge/value"] = np.ones(count)
+        _write_exposure_log(tmp_path / "sample.nxs.h5", [3.0] * 6 + [1.0] * 40, start=0.1)
+        _write_exposure_log(tmp_path / "open.nxs.h5", np.ones(60))
         return {
             "kind": "tpx1_fits",
             "sample_path": "sample",
@@ -434,7 +430,6 @@ class TestCountsManifest:
 
         tmp_path = root / "beam_log"
         tmp_path.mkdir()
-        import h5py
         data = self._tpx1_runs(tmp_path)
         with pytest.raises(ValueError, match="data.sample_nexus.*complete NeXus"):
             _load_tpx1_pair(tmp_path, {**data, "sample_nexus": None})
@@ -444,18 +439,12 @@ class TestCountsManifest:
             report = validate_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)))
             assert not report["valid"]
             assert any(f"data.{key}" in error for error in report["errors"])
-        for values in (np.zeros(40), np.ones(39), np.ones(41),
-                       np.full(40, np.nan), np.full(40, np.inf), np.full(40, -1.)):
-            with h5py.File(tmp_path / "sample.nxs.h5", "w") as handle:
-                handle["entry/duration"] = float(len(values))
-                handle["entry/DASlogs/proton_charge/time"] = np.arange(len(values), dtype=float)
-                handle["entry/DASlogs/proton_charge/value"] = values
+        for values in (np.zeros(40), np.ones(39), np.full(40, np.nan),
+                       np.full(40, np.inf), np.full(40, -1.)):
+            _write_exposure_log(tmp_path / "sample.nxs.h5", values)
             with pytest.raises(ValueError):
                 _load_tpx1_pair(tmp_path, data)
-        with h5py.File(tmp_path / "sample.nxs.h5", "w") as handle:
-            handle["entry/duration"] = 40.
-            handle["entry/DASlogs/proton_charge/time"] = np.arange(40, dtype=float)
-            handle["entry/DASlogs/proton_charge/value"] = np.r_[np.zeros(5), np.ones(35)]
+        _write_exposure_log(tmp_path / "sample.nxs.h5", np.r_[np.ones(6), np.zeros(5), np.ones(35)], start=0.1)
         sample, _ = _load_tpx1_pair(tmp_path, data)
         assert sample[2][0][2] == 35
 

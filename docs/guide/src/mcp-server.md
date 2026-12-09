@@ -188,12 +188,12 @@ single_spectrum fits one region. It supports:
 
 For `tpx1_fits`, both raw runs retain their shutter metadata. The conditional
 first-hit law is exact under independent Poisson arrivals and a constant rate
-across triggers. The caller must establish these assumptions. Charge-log
-validation checks trigger-count consistency; it does not establish the arrival
-law. See the [raw Timepix-1 contract](python-api.md#raw-timepix-1-runs). Supply `sample_nexus` and `open_beam_nexus` with
-complete proton-charge logs for those acquisitions. Each log must have one
-finite nonnegative entry per camera trigger; positive entries count beam
-triggers. Inconsistent or incomplete exposures are refused, not clipped.
+across triggers. The caller must establish these assumptions.
+Supply `sample_nexus` and `open_beam_nexus` with each run's proton-charge,
+acquisition-state and acquisition-counter logs. Charge entries from camera
+start through the end of the log determine the beam triggers. A warning gives
+pulse and charge bounds for skipped entries and gaps in the counter.
+See the [raw Timepix-1 contract](python-api.md#raw-timepix-1-runs).
 A single spectrum requires a one-pixel ROI. A map
 requires binning one and at most one empty pixel. Counts from different pixels
 are not pooled. Trigger counts must be known integers; missing shutter history

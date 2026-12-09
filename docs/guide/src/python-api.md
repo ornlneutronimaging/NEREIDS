@@ -576,22 +576,26 @@ history are unsupported. A sum of different pixel probabilities is not a
 binomial with an average live fraction. Bins can be merged within a shutter
 if their integer counts and earlier history are retained.
 
-`load_fits_run(folder, chunk=None, beam_pulses=None, beam_charge=None)` returns raw FITS counts,
-time-bin edges in µs and shutter metadata. `fits_run_chunks(folder)` lists a folder's chunks. With no
-`chunk`, a folder of several chunks loads the first, sorted as text, with a `UserWarning`, when all
-hold the same frames and sidecars byte for byte; chunks that differ raise `ValueError`. The GUI and MCP raw Timepix fit paths require complete NeXus proton-charge
-logs for both selected acquisitions. Each log must contain one finite,
-nonnegative entry per camera trigger and a positive finite total charge.
-Positive entries give the beam-carrying trigger count. Mismatched counts,
-dropped log records and fractional triggers are refused. The GUI can load
-camera-only data for inspection, but cannot fit them.
+`load_fits_run(folder, chunk=None, beam_pulses=None, nexus=None)` returns raw FITS
+counts, time-bin edges in µs and shutter metadata. `fits_run_chunks(folder)` lists
+the chunks. With no selection, identical chunks load once with a `UserWarning`.
+Chunks that differ require an explicit selection.
 
-The `beam_charge` argument applies the same checks to a loaded run. The
-alternative `beam_pulses` argument is a caller-supplied known count; it must not
-exceed the camera triggers. Neither option clips an inconsistent exposure.
-Count equality does not prove that the files belong to the same acquisition
-or that per-trigger arrival rates are constant. The caller must establish
-those model assumptions.
+Supply the run's VENUS NeXus file as `nexus` to use its proton-charge and camera
+logs. The first nonzero acquisition state starts the charge window. The last
+charge entry ends it. The window must cover the camera triggers and the counter
+posts during acquisition. Each shutter receives the smaller of its camera trigger
+count and the number of charged entries in the window. The window charge gives
+the run's charge for thermometry.
+
+A `UserWarning` gives pulse and charge bounds when the camera skipped entries
+or the counter advanced by more than one between posts. The upper charge bound
+assumes each unlogged pulse carried at most the largest charge in the window.
+Supply `beam_pulses` alone for a known beam-trigger count within the camera count.
+The GUI permits camera-only inspection. Raw fits in the GUI and MCP require
+both runs' NeXus files. The caller must establish that the files describe the
+selected acquisition and that arrival rates are constant across beam triggers.
+
 For manual Python use, check that loaded trigger values are integers before
 conversion:
 

@@ -71,38 +71,6 @@ impl FitsRun {
         }
         Ok(())
     }
-
-    /// Set exposure from a complete proton-charge log for this acquisition.
-    /// Every camera trigger must have one finite, nonnegative charge entry.
-    /// Positive entries count beam-carrying triggers; return their total charge.
-    /// Count equality checks scope consistency, not the identity of input files
-    /// or the assumption of constant arrival rates across beam triggers.
-    pub fn apply_beam_charge(&mut self, charge: &[f64]) -> Result<f64, IoError> {
-        let invalid = |message: &str| IoError::InvalidParameter(message.into());
-        if charge.is_empty() || charge.iter().any(|q| !q.is_finite() || *q < 0.0) {
-            return Err(invalid(
-                "a beam log must contain finite nonnegative charge for every camera trigger",
-            ));
-        }
-        if self.shutters.is_empty()
-            || self
-                .shutters
-                .iter()
-                .any(|s| s.triggers != charge.len() as f64)
-        {
-            return Err(invalid(
-                "beam-log entry count must equal the selected acquisition's camera triggers; partial exposure is unsupported",
-            ));
-        }
-        let total: f64 = charge.iter().sum();
-        if !total.is_finite() || total <= 0.0 {
-            return Err(invalid(
-                "a beam log must have a positive finite total charge",
-            ));
-        }
-        self.limit_to_beam_pulses(charge.iter().filter(|q| **q > 0.0).count() as f64)?;
-        Ok(total)
-    }
 }
 
 /// Read the primary image of a FITS file as counts in (row, column).
@@ -647,25 +615,6 @@ mod tests {
         assert_eq!(paused.shutters[0].triggers, 95.0);
         assert!(paused.limit_to_beam_pulses(0.5).is_err());
         assert!(run.clone().limit_to_beam_pulses(101.0).is_err());
-        let mut logged = run.clone();
-        let mut charge = vec![1.0; 100];
-        charge[..5].fill(0.0);
-        assert_eq!(logged.apply_beam_charge(&charge).unwrap(), 95.0);
-        assert_eq!(logged.shutters[0].triggers, 95.0);
-        for charge in [
-            vec![],
-            vec![0.0; 100],
-            vec![1.0; 99],
-            vec![1.0; 101],
-            vec![f64::NAN; 100],
-            vec![f64::INFINITY; 100],
-            vec![-1.0; 100],
-            vec![f64::MAX; 100],
-        ] {
-            let mut copy = run.clone();
-            assert!(copy.apply_beam_charge(&charge).is_err());
-            assert_eq!(copy.shutters[0].triggers, 100.0);
-        }
     }
 
     #[test]

@@ -704,16 +704,6 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
 
 
 
-def _beam_charge(nexus_path: Path | None):
-    """The shared IO layer checks charge values and acquisition scope."""
-    if nexus_path is None:
-        raise ValueError("raw Timepix-1 fitting requires a complete NeXus beam log for each acquisition")
-    log = nereids.read_run_log(str(nexus_path), "proton_charge")
-    if log.n_dropped_corrupt:
-        raise ValueError("a first-hit exposure needs a complete beam log with no dropped records")
-    return log.values.tolist()
-
-
 def _load_tpx1_pair(
     base: Path, data_config: dict[str, Any]
 ) -> list[tuple[np.ndarray, np.ndarray, list[tuple[float, float, float]]]]:
@@ -734,9 +724,8 @@ def _load_tpx1_pair(
                 f"{run} chunks record different triggers, so the run's beam pulses "
                 "cannot be split between them"
             )
-        charge = _beam_charge(nexus)
         runs.append(
-            nereids.load_fits_run(str(folder), data_config.get(f"{run}_chunk"), beam_charge=charge)
+            nereids.load_fits_run(str(folder), data_config.get(f"{run}_chunk"), nexus=nexus)
         )
     (sample, edges, _), (open_beam, open_edges, _) = runs
     _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))

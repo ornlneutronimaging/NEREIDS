@@ -1766,9 +1766,13 @@ def _write_logs(path, logs, duration_s=100.0):
             log.create_dataset("value", data=np.asarray(values, dtype=float))
 
 
-def _charge(values):
+def _charge(values, start=0.0):
     """A proton-charge log of one entry per pulse at 60 Hz."""
-    return {"proton_charge": (np.arange(len(values)) / 60.0, values)}
+    return {
+        "proton_charge": (np.arange(len(values)) / 60.0, values),
+        "BL10:Det:PIXELMAN:ACQ:ACTIVE": ([0.0, start], [0.0, 1.0]),
+        "BL10:Det:PIXELMAN:ACQ:NUM": ([start], [1.0]),
+    }
 
 
 class TestRawRunParity:
@@ -1785,12 +1789,12 @@ class TestRawRunParity:
         mask = np.ones((6, 6), dtype=bool)
         mask[0, :] = False
 
-        def run(name, frames=None, triggers=1000, charge=None, logs=None, starts_s=None):
+        def run(name, frames=None, triggers=1000, charge=None, logs=None, starts_s=None, start=0.0):
             folder, log = tmp_path / name, tmp_path / f"{name}.nxs.h5"
             if frames is not None:
                 _write_tpx1_run(folder, frames, triggers=triggers, starts_s=starts_s)
             if logs is not None or charge is not None:
-                _write_logs(log, logs if logs is not None else _charge(charge))
+                _write_logs(log, logs if logs is not None else _charge(charge, start))
             return str(folder), str(log)
 
         def frames(shape=(4, 6, 6)):
@@ -1804,11 +1808,11 @@ class TestRawRunParity:
             # Charges that no sum order adds alike, and entries without beam after them.
             return np.r_[rng.uniform(1.0, 3.0e7, with_charge), np.zeros(entries - with_charge)]
 
-        good = run("open", frames(), charge=charged(1100, 1000))
+        good = run("open", frames(), charge=charged(1100, 1100), start=100 / 60)
         backwards = {"proton_charge": (np.r_[np.arange(999) / 60.0, 0.0], charged(1000, 1000))}
         cases = {
             # Sums of 25, 129, 1000 and 60001 charges: in one block of 8 and its rest, past a run of 128, and halved.
-            **{f"{n} pulses": run(f"s{n}", frames(), triggers=n, charge=charged(n + 5, n)) for n in (25, 129, 1000, 60001)},
+            **{f"{n} pulses": run(f"s{n}", frames(), triggers=n, charge=charged(n + 5, n + 5), start=5 / 60) for n in (25, 129, 1000, 60001)},
             "a negative charge": run("negative", frames(), charge=np.r_[charged(999, 999), -1.0]),
             "no charge": run("none", frames(), charge=np.zeros(1000)),
             "fewer entries than triggers": run("few", frames(), charge=charged(900, 900)),
@@ -1841,7 +1845,7 @@ class TestRawRunParity:
                 assert ours[0].chunks == theirs[0].chunks == ("114", "114"), label
         # A folder that holds a chunk twice warns when its run is loaded. The warning outlives a later refusal, and
         # one raised as an error ends the call where the reference ends it.
-        twice = run("twice", frames(), charge=charged(1100, 1000))
+        twice = run("twice", frames(), charge=charged(1100, 1100), start=100 / 60)
         for file in list((tmp_path / "twice").iterdir()):
             shutil.copy(file, file.with_name(file.name.replace("_114_", "_115_")))
 
@@ -1884,16 +1888,15 @@ class TestRawRunParity:
         assert self._outcome(thermometry.pool, good, cases["no log file"], mask) == self._outcome(
             workflow_oracle.pool, good, cases["no log file"], mask
         )
-        assert pooled == 4 and refusals == {
+        assert pooled == 5 and refusals == {
             "File not found: frameless",
-            "File not found: unwritten.nxs.h",
-            "Invalid parameter: Missing /entry/DASlogs/proton_charge group",
-            "back.nxs.h lost  corrupt proton-charge entries",
-            "few.nxs.h holds  proton-charge entries for  camera triggers in few",
-            "many.nxs.h holds  charged pulses for  camera triggers in many",
-            "negative.nxs.h holds a proton charge that is negative or not finite",
+            "the exposure cannot be placed in unwritten.nxs.h: cannot read proton_charge: File not found: unwritten.nxs.h",
+            "the exposure cannot be placed in unlogged.nxs.h: cannot read proton_charge: Invalid parameter: Missing /entry/DASlogs/proton_charge group",
+            "the exposure cannot be placed in back.nxs.h: lost  corrupt proton-charge entries",
+            "the exposure cannot be placed in few.nxs.h: the window holds  proton-charge entries for  camera triggers in few",
+            "the exposure cannot be placed in negative.nxs.h: a proton charge is negative or not finite",
             "no pixel is left in the region",
-            "none.nxs.h holds no proton charge",
+            "the exposure cannot be placed in none.nxs.h: the log holds no proton charge",
             "region is (, ) and the detector (, )",
             "the sample and open-beam runs do not share time bins and pixels",
         }, "\n".join(sorted(refusals))

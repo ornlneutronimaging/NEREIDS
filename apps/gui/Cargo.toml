@@ -17,6 +17,7 @@ nereids-physics = { workspace = true }
 nereids-io = { workspace = true, features = ["hdf5"] }
 nereids-fitting = { workspace = true }
 nereids-pipeline = { workspace = true }
+nereids-workflow = { workspace = true }
 eframe = { workspace = true }
 egui = { workspace = true }
 egui_extras = { workspace = true }
