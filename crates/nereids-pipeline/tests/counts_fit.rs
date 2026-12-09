@@ -9,7 +9,7 @@ use nereids_endf::resonance::test_support::{synthetic_isotope, synthetic_isotope
 use nereids_endf::resonance::{ResonanceCovariance, ResonanceData};
 use nereids_endf::retrieval::EndfLibrary;
 use nereids_fitting::lm::FlatMatrix;
-use nereids_fitting::poisson::{Prior, Unbounded};
+use nereids_fitting::poisson::{Prior, Unbounded, half_deviance};
 use nereids_fitting::statistics::{self, Consistency};
 use nereids_physics::continuous_doppler::{Channel, SUPPORT_X, broaden_channel};
 use nereids_physics::doppler::DopplerParams;
@@ -32,7 +32,7 @@ use nereids_pipeline::counts_map::{
 };
 use nereids_pipeline::error::PipelineError;
 use nereids_pipeline::first_hit::{FirstHit, Shutter};
-use nereids_pipeline::open_beam::{BOUND, Calibration, LadderEnd, Pulse, fit_open_beam};
+use nereids_pipeline::open_beam::{BOUND, Calibration, Pulse, fit_open_beam};
 use nereids_pipeline::pulse_calibration::{Provenance, PulseCalibration};
 use nereids_pipeline::reference::Instrument;
 use rand::SeedableRng;
@@ -3208,20 +3208,99 @@ fn an_absent_isotope_is_fitted_on_its_bound() {
             Value::Known(fit.t0_us),
             pulse(Value::Known(alpha_0), Some(&fit)),
         );
-        expected_counts(&m, &calibration, &[fit.regions[0].beam.clone()], None)
-            .expect("expected counts")
-            .regions
+        expected_counts(
+            &at_fit(&m, &fit),
+            &calibration,
+            &[fit.regions[0].beam.clone()],
+            None,
+        )
+        .expect("expected counts")
+        .regions
     };
-    let (at, beyond) = (predicted(bound), predicted(10.0 * bound));
-    let distance: f64 = at[0]
-        .iter()
-        .zip(&beyond[0])
-        .flat_map(|(a, b)| a.iter().zip(b))
-        .filter(|&(a, _)| *a > 0.0)
-        .map(|(a, b)| (a - b).powi(2) / a)
-        .sum();
+    // The Poisson deviance of the first region's counts at ten times the bound from those at it.
+    let distance = |at: &[[Vec<f64>; 2]], beyond: &[[Vec<f64>; 2]]| -> f64 {
+        (at[0].iter().zip(&beyond[0]))
+            .flat_map(|(a, b)| a.iter().zip(b))
+            .map(|(&a, &b)| 2.0 * half_deviance(a, b))
+            .sum()
+    };
+    let apart = distance(&predicted(bound), &predicted(10.0 * bound));
     // Far below one unit of deviance: no counts tell the bound from any larger rate.
-    assert!(distance < 1e-3, "{distance}");
+    assert!(apart < 1e-3, "{apart}");
+    // Held all storage with the flight path held long, a pulse with no storage term wants a
+    // vanishing storage delay 1/β, so β₀ goes to the bound where the counts stop following it.
+    let truth = [2.1, 0.0, 0.06, 0.0, 0.0, 0.84, 0.55];
+    let setup = calibration_foil(&truth, T0_US, FLIGHT_PATH_M);
+    let counts = crate::expected(
+        &setup,
+        &beam(CALIBRATION_LEVEL),
+        &calibration_sample(CALIBRATION_DENSITY),
+    );
+    let mut m = calibration_measurement(&setup, (rounded(&counts.0), rounded(&counts.1)));
+    m.material_mut().temperature_k = Value::Known(TEMPERATURE_K);
+    let storage = Calibration {
+        t0_us: Value::Fitted(T0_US + 0.05),
+        flight_path_m: Value::Known(FLIGHT_PATH_M * 1.0012),
+        pulse: Pulse {
+            beta: [Value::Fitted(0.07), Value::Known(0.0)],
+            r: Value::Known(1.0),
+            energy_span_ev: span_ev,
+            ..known(&venus_pulse(&truth))
+        },
+    };
+    let fit = fit_counts(&m, &storage).expect("a fit with β₀ on its bound");
+    let edges = &setup.edges;
+    let p_beta = match storage.pulse.exponents[1] {
+        Value::Known(p) => p,
+        ref other => panic!("{other:?}"),
+    };
+    // The storage rate 1/(1e-3·finest step), over E^p_β at the span's low end.
+    let bound = 1.0
+        / (1e-3 * (edges[edges.len() - 1] - edges[0]) / MAX_POINTS as f64)
+        / span_ev.0.powf(p_beta);
+    assert!(
+        (fit.beta[0] - bound).abs() <= 1e-12 * bound,
+        "{} {bound}",
+        fit.beta[0]
+    );
+    // β₀, the last fitted quantity, alone on its bound.
+    assert_eq!(fit.on_bound.last(), Some(&true), "{:?}", fit.on_bound);
+    assert_eq!(
+        fit.on_bound.iter().filter(|b| **b).count(),
+        1,
+        "{:?}",
+        fit.on_bound
+    );
+    let predicted = |beta_0: f64| {
+        let calibration = Calibration {
+            t0_us: Value::Known(fit.t0_us),
+            pulse: Pulse {
+                beta: [Value::Known(beta_0), Value::Known(0.0)],
+                ..storage.pulse.clone()
+            },
+            ..storage.clone()
+        };
+        expected_counts(
+            &at_fit(&m, &fit),
+            &calibration,
+            &[fit.regions[0].beam.clone()],
+            None,
+        )
+        .expect("expected counts")
+        .regions
+    };
+    let apart = distance(&predicted(bound), &predicted(10.0 * bound));
+    assert!(apart < 1e-3, "{apart}");
+}
+
+/// `measurement` with each isotope density held at its value in `fit`.
+fn at_fit(measurement: &Measurement, fit: &CountsFit) -> Measurement {
+    let mut held = measurement.clone();
+    let material = held.material_mut();
+    for ((_, density), &fitted) in material.isotopes.iter_mut().zip(&fit.regions[0].densities) {
+        *density = Value::Known(fitted);
+    }
+    held
 }
 
 fn inverse(mut a: Vec<Vec<f64>>) -> Vec<Vec<f64>> {
@@ -7555,50 +7634,4 @@ fn expected_counts_of_a_first_hit_run_are_its_arrivals_before_the_response() {
             "{refused}"
         );
     }
-}
-
-#[test]
-fn a_beam_kept_because_a_richer_one_was_not_fitted_is_not_a_converged_fit() {
-    let c = EnergyLaw::Const;
-    let params = IkedaCarpenterParams {
-        alpha: c(0.565),
-        beta: c(0.25),
-        r: c(0.15),
-        burst_sigma_us: None,
-        channel_fwhm_us: None,
-        detector_tail: None,
-    };
-    let synthesis = SynthesisGrid {
-        e_min_ev: 1.0,
-        e_max_ev: 200.0,
-        n_energies: 32,
-        n_tau: 256,
-    };
-    let setup = Setup {
-        pulse: Arc::new(IkedaCarpenter::new(params, FLIGHT_PATH_M, &synthesis).expect("pulse")),
-        ..standard()
-    };
-    // A dip 10 µs wide in a draw whose 32-interval beam ends at the fitter's step limit.
-    let (centre_us, sigma_us) = (410.0, 10.0 / (8.0 * 2.0_f64.ln()).sqrt());
-    let smooth = beam(50.0);
-    let dipped = move |u: f64| {
-        smooth(u) * (1.0 - 0.6 * (-(u - centre_us).powi(2) / (2.0 * sigma_us * sigma_us)).exp())
-    };
-    let sample = [(hafnium_like(20.0), THIN)];
-    let (open, transmitted) = expected(&setup, &dipped, &sample);
-    let counts = (draw(&open, 33, 1.0), draw(&transmitted, 34, 1.0));
-    let m = fitted_from(measurement(&setup, counts, &sample), 350.0);
-    let fit = fit_counts(&m, &calibration(&setup)).expect("fit");
-    let region = &fit.regions[0];
-    assert!(region.beam_at_limit && region.beam.intervals() == 16);
-    assert!(matches!(
-        &region.beam_ladder_end,
-        LadderEnd::Unconverged { intervals: 32, rule } if rule.starts_with("the fitter reached its step limit")
-    ));
-    assert!(!fit.converged && fit.covariance.is_none());
-    let rule = fit.unconverged.expect("a rule");
-    assert!(
-        rule.contains("region 0") && rule.contains("32 intervals") && rule.contains("step limit"),
-        "{rule}"
-    );
 }

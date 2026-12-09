@@ -560,6 +560,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   holding the flight path long, ends with `α₀` on that bound; a calibration
   there is not usable, so a zero-gap trial that ends on it fails and the
   search goes on.
+- A count fit bounds `β₀` and `β₁` the same way, where the storage term's
+  added delay `1/β` is a thousandth of the bins' span over the grid's point
+  cap. A calibration whose counts want a vanishing storage delay ends with
+  `β₀` on that bound instead of walking it past 1e14.
+- A Poisson fit keeps a secant estimate `S` of the curvature the expected
+  information `F` leaves out and steps with `F + S` while that model
+  predicts the objective better, as in Dennis, Gay and Welsch's adaptive
+  least-squares algorithm. Fits whose weakly determined beam directions
+  curve more than `F` says, which ran to the step limit with 1e-6 to 1e-4
+  of predicted decrease left, now converge; the convergence test and the
+  covariance still use `F`.
 
 ### Limitations
 

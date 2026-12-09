@@ -73,9 +73,9 @@ const SECOND_START_K: f64 = TEMPERATURE_BOUNDS_K.1 / 2.0;
 /// overdispersion exceeds 1 when its counts reject a fit.
 const REJECTING_SDS: f64 = 3.0;
 
-/// The prompt term's mean delay at the bound of its rate, as a fraction of the finest step a grid
-/// of [`MAX_POINTS`] points over the bins can take.
-const PROMPT_DELAY_FRACTION: f64 = 1e-3;
+/// The prompt and storage terms' delays at the bounds of their rates, as a fraction of the finest
+/// step a grid of [`MAX_POINTS`] points over the bins can take.
+const DELAY_FRACTION: f64 = 1e-3;
 
 /// A quantity the fit holds at a known value, fits from a starting value
 /// over the quantity's range, fits starting at `start` within `lower..=upper` inside
@@ -712,7 +712,8 @@ pub struct RegionFit {
 /// term's mean delay `3/α` is a thousandth of the bins' span over the grid's
 /// point cap, `α₀` at the low end of the pulse's energy span, where `α₀·E^p_α`
 /// is least over `p_α`'s range: past that rate the counts no longer follow
-/// `α`.  A start above the bound raises it to the start.  The open-beam fits that start the beams and weight the
+/// `α`.  `β₀` and `β₁` are bounded the same way by the storage term's added
+/// delay `1/β`.  A start above a bound raises it to the start.  The open-beam fits that start the beams and weight the
 /// open-beam runs use the starting pulse and, at first, the time background's
 /// starting numbers; the fit is repeated with them at its fitted numbers, up
 /// to twenty times, until the fitted numbers change the counts they took as
@@ -1461,7 +1462,7 @@ pub(crate) fn checked<'a>(
         })
         .collect::<Result<_, PipelineError>>()?;
     let mut instrument = calibration.instrument()?;
-    prompt_rate_bounded(
+    pulse_rates_bounded(
         &mut instrument,
         &measurement.time_edges_us,
         &calibration.pulse,
@@ -3033,26 +3034,19 @@ pub(crate) const SHARED: [Role; 19] = [
     Role::Pulse(10),
 ];
 
-/// Bounds `α₀` and `α₁` above where the prompt term's mean delay `3/α` is at most
-/// [`PROMPT_DELAY_FRACTION`] of the finest grid step at every energy of the pulse's span.
+/// Bounds `α₀`, `α₁`, `β₀` and `β₁` above where the prompt term's mean delay `3/α` and the
+/// storage term's added delay `1/β` are at most [`DELAY_FRACTION`] of the finest grid step at
+/// every energy of the pulse's span.
 ///
-/// Past that rate the counts no longer follow `α`. The bound is fixed for one fit: the step is the
-/// bins' span over [`MAX_POINTS`], finer than any pass's grid; the energy is the span's low end,
-/// where `α₀·E^p_α` is least over `p_α`'s range. A start above it raises it to the start.
+/// Past those rates the counts no longer follow `α` or `β`. The bounds are fixed for one fit: the
+/// step is the bins' span over [`MAX_POINTS`], finer than any pass's grid; the energy is the span's
+/// low end, where `α₀·E^p_α` and `β₀·E^p_β` are least over their exponents' ranges. A start above a
+/// bound raises it to the start.
 ///
 /// # References
 /// S. Ikeda and J. M. Carpenter, Nucl. Instrum. Methods A 239 (1985) 536, Eq. 10′: the prompt
-/// term `t² e^(−αt)`, of mean delay `3/α`.
-fn prompt_rate_bounded(instrument: &mut [FitParameter], time_edges_us: &[f64], pulse: &Pulse) {
-    let at = |name: &str| {
-        instrument
-            .iter()
-            .position(|parameter| parameter.name == name)
-    };
-    let (Some(alpha_0), Some(alpha_1), Some(p_alpha)) = (at("α₀"), at("α₁"), at("p_α"))
-    else {
-        return;
-    };
+/// term `t² e^(−αt)`, of mean delay `3/α`, and the storage term, its convolution with `e^(−βt)`.
+fn pulse_rates_bounded(instrument: &mut [FitParameter], time_edges_us: &[f64], pulse: &Pulse) {
     let (Some(first), Some(last)) = (time_edges_us.first(), time_edges_us.last()) else {
         return;
     };
@@ -3061,18 +3055,27 @@ fn prompt_rate_bounded(instrument: &mut [FitParameter], time_edges_us: &[f64], p
     if !(finest_us > 0.0 && low_ev > 0.0) {
         return;
     }
-    let rate = 3.0 / (PROMPT_DELAY_FRACTION * finest_us);
-    let exponent = &instrument[p_alpha];
-    let (p_low, p_high) = if exponent.fixed {
-        (exponent.value, exponent.value)
-    } else {
-        (exponent.lower, exponent.upper)
-    };
-    let least_power = low_ev.powf(p_low).min(low_ev.powf(p_high));
-    for (index, bound) in [(alpha_0, rate / least_power), (alpha_1, rate)] {
-        let parameter = &mut instrument[index];
-        if !parameter.fixed && bound.is_finite() {
-            parameter.upper = parameter.upper.min(bound.max(parameter.value));
+    for (names, delays) in [(["α₀", "α₁", "p_α"], 3.0), (["β₀", "β₁", "p_β"], 1.0)] {
+        let [Some(rate_0), Some(rate_1), Some(power)] = names.map(|name| {
+            instrument
+                .iter()
+                .position(|parameter| parameter.name == name)
+        }) else {
+            continue;
+        };
+        let rate = delays / (DELAY_FRACTION * finest_us);
+        let exponent = &instrument[power];
+        let (p_low, p_high) = if exponent.fixed {
+            (exponent.value, exponent.value)
+        } else {
+            (exponent.lower, exponent.upper)
+        };
+        let least_power = low_ev.powf(p_low).min(low_ev.powf(p_high));
+        for (index, bound) in [(rate_0, rate / least_power), (rate_1, rate)] {
+            let parameter = &mut instrument[index];
+            if !parameter.fixed && bound.is_finite() {
+                parameter.upper = parameter.upper.min(bound.max(parameter.value));
+            }
         }
     }
 }
@@ -3090,7 +3093,7 @@ pub(crate) fn shared_parameters(
         parameters.push(value.parameter(name, range, &allowed)?);
     }
     let mut instrument = calibration.instrument()?;
-    prompt_rate_bounded(
+    pulse_rates_bounded(
         &mut instrument,
         &measurement.time_edges_us,
         &calibration.pulse,
@@ -4987,6 +4990,23 @@ mod tests {
             assert!(kept.converged, "{:?}", kept.unconverged);
             assert!(kept.covariance.is_some());
             assert_eq!(kept.regions[0].beam_ladder_end, LadderEnd::Admission);
+            // Alone, a fit whose richer beam stopped at the step limit is reported unconverged.
+            let stopped = LadderEnd::Unconverged {
+                intervals: 32,
+                rule: "the fitter reached its step limit".into(),
+            };
+            let alone = chosen(fit(counts.clone(), stopped), None);
+            let rule = alone.unconverged.as_deref().unwrap_or_default();
+            assert!(
+                !alone.converged
+                    && alone.covariance.is_none()
+                    && rule.starts_with("the beam of region 0 has")
+                    && rule.contains(
+                        "the open-beam fit with 32 intervals did not converge: \
+                         the fitter reached its step limit"
+                    ),
+                "{rule}"
+            );
         }
         {
             let region = |temperature_k| Region {

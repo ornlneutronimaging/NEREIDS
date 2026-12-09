@@ -151,11 +151,8 @@ fn finite_first_hit_score_survives_inverse_fisher_overflow() {
             })
         }
     }
-    // The first-hit row contributes theta plus a constant to half deviance.
-    // Adding the Poisson row gives score 2 - 10/(10+theta): theta=-5, variance=5.
-    // In the second case, the omitted score term is bounded by
-    // 2^53*exp(-1450)/(1-exp(-1450)), below 2e-614 throughout [-5,0].
-    // Its square-root information underflows if formed before the raw slope.
+    // θ = −5 with variance 5: the first-hit row adds θ plus a constant, the Poisson row 2 − 10/(10+θ).
+    // The second case's omitted score is below 2e-614 on [−5, 0]; its root information underflows early.
     for (n, r, c, lambda) in [
         (500_000_000_u64, 1_u64, 0.0, 100.0),
         (500_000_000_u64, 1_u64, 0.0, 1400.0),
@@ -181,9 +178,8 @@ fn finite_first_hit_score_survives_inverse_fisher_overflow() {
         )
         .unwrap();
         assert!(fit.converged, "{fit:?}");
-        // Compare the independent objective gap with the solver's documented
-        // 1e-6 stopping budget. Covariance is the Fisher inverse at the returned
-        // parameter, which need not be the exact optimum under that budget.
+        // The objective gap is within the 1e-6 stopping budget; the covariance is the Fisher
+        // inverse at the returned parameter, which need not be the exact optimum.
         let theta = fit.params[0];
         let gap = 2.0 * (theta + 5.0) - 10.0 * ((10.0 + theta) / 5.0).ln();
         assert!(gap <= 1e-6 && (theta + 5.0).abs() < 1.0, "{fit:?}");
@@ -230,8 +226,10 @@ fn unusable_fisher_trial_is_retried_before_acceptance() {
     .unwrap();
     assert!(fit.converged, "{fit:?}");
     let lambda = (n as f64 + 1.0).ln();
-    assert!((fit.params[0].exp() / (n as f64 * lambda) - 1.0).abs() < 1e-5);
     let variance = n as f64 / ((n as f64 + 1.0) * lambda.powi(2));
+    // A Newton decrement below 1e-6 puts ln μ within √(2e-6) standard errors of the minimum.
+    let off = fit.params[0] - (n as f64 * lambda).ln();
+    assert!(off.abs() < (2e-6 * variance).sqrt(), "{off:e} {fit:?}");
     assert!((fit.covariance.unwrap().get(0, 0) / variance - 1.0).abs() < 1e-3);
 }
 
