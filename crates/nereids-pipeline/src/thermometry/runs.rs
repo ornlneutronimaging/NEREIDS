@@ -161,6 +161,7 @@ impl ChargeLog {
 
 /// Places the camera exposure between the first active state and the last charge entry.
 ///
+/// The acquisition counter is assumed to restart at zero at camera start.
 /// Each unlogged pulse is assumed to carry at most the largest charge in the window.
 ///
 /// # Errors
@@ -193,9 +194,9 @@ pub fn place_exposure(
     let start = counter.times.partition_point(|&t| t < on);
     let times = &counter.times[start..];
     let posts = &counter.values[start..];
-    let first = posts
-        .first()
-        .ok_or_else(|| unplaced(log, "no counter posts at or after camera start"))?;
+    if posts.is_empty() {
+        return Err(unplaced(log, "no counter posts at or after camera start"));
+    }
     let end = charge.times[charge.times.len() - 1];
     if let Some(t) = times.iter().find(|&&t| t > end) {
         return Err(unplaced(
@@ -203,11 +204,20 @@ pub fn place_exposure(
             format!("counter post at {t} s is after the charge log's end at {end} s"),
         ));
     }
-    if posts.iter().any(|v| !v.is_finite()) || posts.windows(2).any(|v| v[1] < v[0]) {
-        return Err(unplaced(
-            log,
-            "the acquisition counter is not finite or goes down",
-        ));
+    let mut last_count = 0.0;
+    let mut counter_steps = Vec::new();
+    for (&time, &count) in times.iter().zip(posts) {
+        if !count.is_finite() || count < last_count {
+            return Err(unplaced(
+                log,
+                "the acquisition counter is not finite or goes down",
+            ));
+        }
+        let k = count - last_count;
+        if k > 1.0 {
+            counter_steps.push((time, k));
+        }
+        last_count = count;
     }
     let triggers = camera
         .first()
@@ -246,16 +256,8 @@ pub fn place_exposure(
     let charged = window.iter().filter(|&&q| q > 0.0).count() as f64;
     let pulses = triggers.min(charged);
     let unplaced_entries = n - triggers;
-    let acquisitions = posts[posts.len() - 1] - first + 1.0;
+    let acquisitions = last_count + 1.0;
     let per_acquisition = (triggers / acquisitions).ceil();
-    let counter_steps: Vec<_> = times[1..]
-        .iter()
-        .zip(posts.windows(2))
-        .filter_map(|(&t, pair)| {
-            let k = pair[1] - pair[0];
-            (k > 1.0).then_some((t, k))
-        })
-        .collect();
     let unlogged_pulses = counter_steps
         .iter()
         .fold(0.0, |sum, (_, k)| sum + (k - 1.0) * per_acquisition);
@@ -556,6 +558,7 @@ mod tests {
                 "times and values differ in length",
             ),
             (state, timed(&[0.5], &[1.0]), "no counter posts"),
+            (state, timed(&[1.0], &[-1.0]), "goes down"),
             (state, timed(&[1.0, 2.0], &[1.0, 0.0]), "goes down"),
             (state, timed(&[1.0], &[f64::INFINITY]), "not finite"),
             (
@@ -589,7 +592,17 @@ mod tests {
                 triggers: 4.0,
             },
         ];
-        let gaps = timed(&[0.0, 1.0, 2.0, 4.0], &[70.0, 5.0, 7.0, 10.0]);
+        // A pause separates the last two charge entries on the 60 Hz clock.
+        let ticks = [0, 1, 2, 60].map(|i| 1.0 + f64::from(i) / 60.0);
+        let sparse = charge(&ticks, &[1.0, 0.0, 0.0, 0.0], 0).unwrap();
+        let placed = expose(&sparse, state, timed(&[0.0, 2.0], &[0.0, 4.0]), &shutters).unwrap();
+        assert_eq!(placed.counter_steps, [(2.0, 4.0)]);
+        assert_eq!(placed.unlogged_pulses, 3.0);
+        assert_eq!(placed.pulse_bounds, [0.0, 4.0]);
+        assert_eq!(placed.charge_bounds, [0.0, 4.0]);
+        assert!(placed.ambiguity("beam", "frames").is_some());
+
+        let gaps = timed(&[0.0, 1.0, 2.0, 4.0], &[70.0, 0.0, 2.0, 5.0]);
         let placed = expose(&short_log, state, gaps, &shutters).unwrap();
         assert_eq!(
             (placed.unplaced_entries, placed.unlogged_pulses),

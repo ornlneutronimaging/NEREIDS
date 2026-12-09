@@ -2638,9 +2638,9 @@ class TestTimepix1Runs:
         message = str(warnings_seen[0].message)
         assert message == (
             f"{log}, frames {tmp_path}: 1 entry of the charge window carries no camera trigger, "
-            "and the logs do not say which. Up to 7 exposed pulses may be missing from the charge "
+            "and the logs do not say which. Up to 5 exposed pulses may be missing from the charge "
             "log where the acquisition counter advanced by more than one between posts "
-            "(0.400 s: +2). Beam pulses lie in [7, 20]; the charge lies in [0.466667, 1.46667] "
+            "(0.400 s: +2). Beam pulses lie in [9, 20]; the charge lies in [0.6, 1.33333] "
             "of the window charge."
         )
         with pytest.raises(ValueError, match="only one of beam_pulses and nexus"):
