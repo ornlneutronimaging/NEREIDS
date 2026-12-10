@@ -217,6 +217,8 @@ pub enum LadderEnd {
     /// The next beam is not admitted: its coefficients would number over half
     /// the bins, or one of its intervals would span under two bins.
     Admission,
+    /// The next beam has more than the `intervals` intervals the caller allows.
+    AtMost { intervals: usize },
     /// The fit of the beam of `intervals` intervals did not converge, by `rule`.
     Unconverged { intervals: usize, rule: String },
     /// The grid of the beam of `intervals` intervals needs more points than allowed.
@@ -227,7 +229,7 @@ impl LadderEnd {
     /// Whether an admitted beam could not be fitted.
     #[must_use]
     pub fn is_early(&self) -> bool {
-        !matches!(self, Self::Admission)
+        !matches!(self, Self::Admission | Self::AtMost { .. })
     }
 }
 
@@ -235,6 +237,10 @@ impl std::fmt::Display for LadderEnd {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Admission => f.write_str("the bins admit no richer beam"),
+            Self::AtMost { intervals } => write!(
+                f,
+                "the caller allows no beam of more than {intervals} intervals"
+            ),
             Self::Unconverged { intervals, rule } => write!(
                 f,
                 "the open-beam fit with {intervals} intervals did not converge: {rule}"
@@ -453,8 +459,7 @@ pub(crate) fn open_beam_with_intervals(
 
     let coefficients = |intervals: usize| intervals + 3;
     let admits = |intervals: usize| {
-        rungs.at_most.is_none_or(|most| intervals <= most)
-            && 2 * coefficients(intervals) <= open_counts.len()
+        2 * coefficients(intervals) <= open_counts.len()
             && spans_two_bins(time_edges_us, BEAM_ORIGIN_US, intervals)
     };
     if !admits(1) {
@@ -532,6 +537,9 @@ pub(crate) fn open_beam_with_intervals(
         let intervals = 2 * last.beam.intervals();
         if !admits(intervals) {
             break LadderEnd::Admission;
+        }
+        if let Some(most) = rungs.at_most.filter(|&most| intervals > most) {
+            break LadderEnd::AtMost { intervals: most };
         }
         // A richer beam bends before the first knot as the one-interval beam does.
         match fit_beam(&last.beam.with_held_curvature().refined()) {
