@@ -490,9 +490,9 @@ def _instrument_fit(
 def _smoothly_started(measurement: Any, aligned: Any, finest: int) -> tuple[Any, bool] | None:
     """The free fit from the instrument that the coarsest converged beam's fit gives at `aligned`.
 
-    Beams of at most `START_BEAM_INTERVALS` intervals, doubling, are tried while coarser than `finest`
-    and the ladder is not ended below the cap. None if none converges or the free fit fails. A start of
-    R on a bound is replaced by `PULSE_START`'s beta0 and R.
+    Beams of at most `START_BEAM_INTERVALS` intervals, doubling, are tried while coarser than `finest`.
+    None if none converges or the free fit fails. A start of R on a bound is replaced by `PULSE_START`'s
+    beta0 and R.
     """
     value = nereids.Value
     calibration = nereids.Calibration(
@@ -508,11 +508,8 @@ def _smoothly_started(measurement: Any, aligned: Any, finest: int) -> tuple[Any,
             smooth = _native._fit_counts_with_beam_at_most(measurement, calibration, intervals)
         except Exception:  # noqa: BLE001
             smooth = None
-        if smooth is not None:
-            if smooth.converged:
-                break
-            if smooth.regions[0].beam.intervals < intervals:
-                return None
+        if smooth is not None and smooth.converged:
+            break
         intervals *= 2
     beta0, r = float(smooth.beta[0]), float(smooth.r)
     if r in (0.0, 1.0):

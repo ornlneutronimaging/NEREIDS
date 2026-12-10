@@ -637,8 +637,8 @@ impl<E: Engine> Run<'_, E> {
     /// `None` if none converges or the free fit fails.
     ///
     /// Beams of at most [`START_BEAM_INTERVALS`] intervals, doubling, are tried while coarser
-    /// than `finest` intervals and the ladder is not ended below the cap. A start of `R` on a
-    /// bound, where `β₀` moves no count at `R = 0`, is replaced by [`PULSE_START`]'s `β₀` and `R`.
+    /// than `finest` intervals. A start of `R` on a bound, where `β₀` moves no count at `R = 0`,
+    /// is replaced by [`PULSE_START`]'s `β₀` and `R`.
     fn smoothly_started(
         &self,
         placed: &Instrument,
@@ -664,9 +664,6 @@ impl<E: Engine> Run<'_, E> {
                     let fit = self.engine.taken(&fit);
                     if fit.converged {
                         break fit.values.instrument;
-                    }
-                    if fit.beam_intervals < intervals {
-                        return Ok(None);
                     }
                 }
                 Err(PipelineError::Cancelled) => return Err(PipelineError::Cancelled),
