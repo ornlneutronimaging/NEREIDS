@@ -895,7 +895,7 @@ fn settings_fields<'py>(
     fields.set_item("fitted_flight_path", settings.fitted_flight_path)?;
     fields.set_item("storage_term", settings.storage_term)?;
     fields.set_item("pulse_start", PyTuple::new(py, settings.pulse_start)?)?;
-    fields.set_item("start_beam_intervals", settings.start_beam_intervals)?;
+    fields.set_item("restart_beam_intervals", settings.restart_beam_intervals)?;
     let aligned = PyDict::new(py);
     aligned.set_item("t0_us", settings.aligned_start.t0_us)?;
     aligned.set_item("flight_path_m", settings.aligned_start.flight_path_m)?;

@@ -7,7 +7,6 @@ use nereids_core::materials::{LinearExpansion, linear_expansion};
 use nereids_endf::resonance::ResonanceData;
 use nereids_endf::retrieval::EndfLibrary;
 use nereids_fitting::lm::FlatMatrix;
-use nereids_fitting::poisson::NEWTON_DECREMENT_TOL;
 use nereids_physics::lattice_doppler::PhononSpectrum;
 
 use super::foil::{
@@ -36,7 +35,7 @@ pub const UPPER_ENERGY_EV: f64 = 200.0;
 pub const READ_UPPER_ENERGY_EV: f64 = 44.0;
 /// Starts of the fitted `α₀` and `β₀` in 1/(µs·√eV), of `R`, and of `h²` in µs².
 pub const PULSE_START: [f64; 4] = [0.35, 0.25, 0.15, 0.1225];
-/// Intervals of the first beam that may place the instrument for the second free fit: the open-beam ladder's first rung.
+/// Intervals of the first capped beam tried when a free fit is restarted: the open-beam ladder's first rung.
 pub const START_BEAM_INTERVALS: usize = 1;
 /// Half-deviance rise at which a fit with `R` on a bound keeps its storage term: half the 0.90 quantile of χ² with 2 degrees of freedom.
 pub const STORAGE_HALF_DEVIANCE: f64 = std::f64::consts::LN_10;
@@ -195,8 +194,8 @@ pub struct Settings {
     pub storage_term: bool,
     /// Starts of the fitted pulse.
     pub pulse_start: [f64; 4],
-    /// Intervals of the first beam that may place the instrument for the second free fit.
-    pub start_beam_intervals: usize,
+    /// Intervals of the capped beam whose fit started the free fit; `None` when the aligned fit did.
+    pub restart_beam_intervals: Option<usize>,
     /// Where the fit with the pulse held placed the lines.
     pub aligned_start: AlignedStart,
     /// Energies in eV over which the pulse's laws hold.
@@ -374,7 +373,7 @@ pub enum Progress {
     FreeFit,
     /// A fit that ended with `R` on a bound is fitted again without the storage term.
     WithoutStorage,
-    /// The instrument is placed with a beam of at most `intervals` intervals, to be fitted again from there.
+    /// A free fit that does not fix the instrument is placed again with a beam of at most `intervals` intervals.
     SmoothStart {
         /// Most intervals of the beam.
         intervals: usize,
@@ -443,6 +442,23 @@ pub(crate) struct InstrumentFit {
     pub(crate) predicted: [Vec<f64>; 2],
     pub(crate) likelihood_weights: [f64; 2],
     pub(crate) beam_intervals: usize,
+}
+
+impl InstrumentFit {
+    /// Whether the fit converged off every bound with a finite positive variance for each fitted quantity.
+    pub(crate) fn fixes_the_instrument(&self) -> bool {
+        let fitted = self.on_bound.len();
+        let determined = |covariance: &FlatMatrix| {
+            (covariance.nrows, covariance.ncols) == (fitted, fitted)
+                && (0..fitted).all(|at| {
+                    let variance = covariance.get(at, at);
+                    variance.is_finite() && variance > 0.0
+                })
+        };
+        self.converged
+            && !self.on_bound.contains(&true)
+            && self.covariance.as_ref().is_some_and(determined)
+    }
 }
 
 /// The fits and readings a calibration is made of.
@@ -633,17 +649,17 @@ impl<E: Engine> Run<'_, E> {
         weights[0] * (at[0] - beside[0]) + weights[1] * (at[1] - beside[1])
     }
 
-    /// The free fit from the instrument that the coarsest converged beam's fit gives at `placed`;
-    /// `None` if none converges or the free fit fails.
+    /// The free fit from where the coarsest capped beam whose fit fixes the instrument places it,
+    /// whether it fits the storage term, and that beam's intervals.
     ///
-    /// Beams of at most [`START_BEAM_INTERVALS`] intervals, doubling, are tried while coarser
-    /// than `finest` intervals. A start of `R` on a bound, where `β₀` moves no count at `R = 0`,
-    /// is replaced by [`PULSE_START`]'s `β₀` and `R`.
-    fn smoothly_started(
+    /// Beams of at most [`START_BEAM_INTERVALS`] intervals, doubling, are fitted with `placed`
+    /// as their start while coarser than `finest`. A capped fit that is refused, or does not fix
+    /// the instrument, gives no start. `None` if none gives one or the free fit is refused.
+    fn restarted(
         &self,
         placed: &Instrument,
         finest: usize,
-    ) -> Result<Option<(E::Fit, bool)>, PipelineError> {
+    ) -> Result<Option<(E::Fit, bool, usize)>, PipelineError> {
         let [alpha0, beta0, r, fwhm_squared_us2] = PULSE_START.map(Value::Fitted);
         let calibration = Calibration {
             t0_us: Value::Fitted(placed.t0_us),
@@ -662,7 +678,7 @@ impl<E: Engine> Run<'_, E> {
             {
                 Ok(fit) => {
                     let fit = self.engine.taken(&fit);
-                    if fit.converged {
+                    if fit.fixes_the_instrument() {
                         break fit.values.instrument;
                     }
                 }
@@ -671,29 +687,13 @@ impl<E: Engine> Run<'_, E> {
             }
             intervals *= 2;
         };
-        let (beta0, r) = if at.r == 0.0 || at.r == 1.0 {
-            (PULSE_START[1], PULSE_START[2])
-        } else {
-            (at.beta0, at.r)
-        };
-        let starts = [at.alpha0, beta0, r, at.fwhm_squared_us2];
+        self.step(Progress::FreeFit)?;
+        let starts = [at.alpha0, at.beta0, at.r, at.fwhm_squared_us2];
         match self.instrument_fit(at.t0_us, at.flight_path_m, true, starts, true) {
-            Ok(fit) => Ok(Some(fit)),
+            Ok((fit, storage)) => Ok(Some((fit, storage, intervals))),
             Err(PipelineError::Cancelled) => Err(PipelineError::Cancelled),
             Err(_) => Ok(None),
         }
-    }
-
-    /// Whether `fit` beats `other`: converged where `other` is not, else with a half count
-    /// deviance lower by more than [`NEWTON_DECREMENT_TOL`].
-    fn better(&self, fit: &E::Fit, other: &E::Fit) -> bool {
-        let converged = |fit: &E::Fit| self.engine.taken(fit).converged;
-        if converged(fit) != converged(other) {
-            return converged(fit);
-        }
-        let total = |[open, sample]: [f64; 2]| open + sample;
-        total(self.engine.half_deviances(fit, other)) + NEWTON_DECREMENT_TOL
-            < total(self.engine.half_deviances(other, fit))
     }
 
     /// The calibration that `fit` gives under `defaults`, its flight path fitted or known, its storage term fitted or left out.
@@ -703,6 +703,7 @@ impl<E: Engine> Run<'_, E> {
         defaults: Settings,
     ) -> Result<FoilCalibration, PipelineError> {
         let fit = self.engine.taken(fit);
+        let usable = fit.fixes_the_instrument();
         let foil = self.foil;
         let names: Vec<&str> = foil.isotopes.iter().map(|i| i.name.as_str()).collect();
         let quantities: Vec<&str> = (Values::NAMES.into_iter())
@@ -768,7 +769,7 @@ impl<E: Engine> Run<'_, E> {
         Ok(FoilCalibration {
             converged: fit.converged,
             unconverged: fit.unconverged,
-            usable: fit.converged && on_bound.is_empty() && sd.iter().all(|(_, sd)| sd.is_some()),
+            usable,
             values: fit.values,
             sd,
             on_bound,
@@ -911,11 +912,17 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
     )?);
     let placed = aligned.values.instrument;
     run.step(Progress::FreeFit)?;
-    let ladder = run.instrument_fit(placed.t0_us, placed.flight_path_m, true, PULSE_START, true)?;
-    let finest = run.engine.taken(&ladder.0).beam_intervals;
-    let (free_fit, storage) = match run.smoothly_started(&placed, finest)? {
-        Some(smooth) if run.better(&smooth.0, &ladder.0) => smooth,
-        _ => ladder,
+    let first = run.instrument_fit(placed.t0_us, placed.flight_path_m, true, PULSE_START, true)?;
+    let ended = engine.taken(&first.0);
+    let restart = if ended.fixes_the_instrument() {
+        None
+    } else {
+        (run.restarted(&placed, ended.beam_intervals)?)
+            .filter(|(fit, ..)| engine.taken(fit).fixes_the_instrument())
+    };
+    let (free_fit, storage, restart_beam_intervals) = match restart {
+        Some((fit, storage, intervals)) => (fit, storage, Some(intervals)),
+        None => (first.0, first.1, None),
     };
     let defaults = Settings {
         library,
@@ -933,7 +940,7 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
         fitted_flight_path: true,
         storage_term: storage,
         pulse_start: PULSE_START,
-        start_beam_intervals: START_BEAM_INTERVALS,
+        restart_beam_intervals,
         aligned_start: AlignedStart {
             t0_us: placed.t0_us,
             flight_path_m: placed.flight_path_m,
@@ -1375,19 +1382,7 @@ mod tests {
             calls
                 .borrow_mut()
                 .push((measurement.clone(), calibration.clone(), cap));
-            let mut fit = prepared(measurement, calibration, cap)?;
-            match cap {
-                Some(1) => return Err(invalid("refused")),
-                Some(2) => fit.taken.converged = false,
-                Some(4) => fit.taken.values.instrument.r = 1.0,
-                _ => {}
-            }
-            if cap.is_none() && calibration.t0_us == Value::Fitted(0.99) {
-                // The free fit from the four-interval start ends lower and is kept.
-                fit = free(0.97, 25.01);
-                fit.half_deviances = [100.0, 100.0];
-            }
-            Ok(fit)
+            prepared(measurement, calibration, cap)
         };
         let engine = Prepared {
             fit: &fit,
@@ -1395,26 +1390,22 @@ mod tests {
         };
         let result = calibrated(&engine, &pair(400, 120.0), 300.0, &rules(FITTED, 0.0)).unwrap();
         let made = calls.take();
+        // A free fit that fixes the instrument is the last fit: no capped beam is fitted.
         let [
             (first_measured, first, None),
-            (ladder_measured, ladder, None),
-            (_, refused, Some(1)),
-            (_, unconverged, Some(2)),
-            (smooth_measured, smooth, Some(4)),
             (second_measured, second, None),
         ] = &made[..]
         else {
-            panic!(
-                "an aligned fit, a free fit, beams of 1, 2 and 4 intervals and the free fit from the last"
-            )
+            panic!("two fits, neither with a capped beam")
         };
-        assert_eq!(format!("{refused:?}"), format!("{smooth:?}"));
-        assert_eq!(format!("{unconverged:?}"), format!("{smooth:?}"));
-        for measured in [ladder_measured, smooth_measured, second_measured] {
-            assert_eq!(format!("{measured:?}"), format!("{first_measured:?}"));
-        }
+        assert_eq!(
+            format!("{first_measured:?}"),
+            format!("{second_measured:?}")
+        );
         assert_eq!(first.t0_us, Value::Fitted(0.0));
         assert_eq!(first.flight_path_m, Value::Fitted(25.0));
+        assert_eq!(second.t0_us, Value::Fitted(1.02));
+        assert_eq!(second.flight_path_m, Value::Fitted(24.93));
         let numbers = |calibration: &Calibration| {
             let pulse = &calibration.pulse;
             [
@@ -1425,18 +1416,7 @@ mod tests {
             ]
         };
         assert_eq!(numbers(first), PULSE_START.map(Value::Known));
-        for started in [ladder, smooth] {
-            assert_eq!(started.t0_us, Value::Fitted(1.02));
-            assert_eq!(started.flight_path_m, Value::Fitted(24.93));
-            assert_eq!(numbers(started), PULSE_START.map(Value::Fitted));
-        }
-        // The four-interval fit ended with R on its bound, so β₀ and R start from PULSE_START.
-        assert_eq!(second.t0_us, Value::Fitted(0.99));
-        assert_eq!(second.flight_path_m, Value::Fitted(24.98));
-        assert_eq!(
-            numbers(second),
-            [0.7, PULSE_START[1], PULSE_START[2], 0.3].map(Value::Fitted)
-        );
+        assert_eq!(numbers(second), PULSE_START.map(Value::Fitted));
         let material = first_measured.regions[0].material.as_ref().unwrap();
         assert_eq!(material.temperature_k, Value::Known(300.0));
         let scale = density_scale(&["Ta-181"], 300.0).unwrap();
@@ -1446,7 +1426,7 @@ mod tests {
         };
         assert_eq!(material.isotopes[0].1, prior);
         assert!(result.usable && result.on_bound.is_empty());
-        assert_eq!(result.values, free(0.97, 25.01).taken.values);
+        assert_eq!(result.values, free(0.99, 24.98).taken.values);
         let sd = [
             ("density[Ta-181]", 1e-6),
             ("normalization", 1e-4),
@@ -1469,7 +1449,7 @@ mod tests {
             converged: true,
         };
         assert_eq!(settings.aligned_start, aligned);
-        assert_eq!(settings.start_beam_intervals, 1);
+        assert_eq!(settings.restart_beam_intervals, None);
         assert_eq!(settings.flight_path_rule, FITTED);
         assert_eq!((settings.search, settings.free_fit), (None, None));
         assert!(settings.fitted_flight_path && settings.storage_term);
@@ -1518,7 +1498,8 @@ mod tests {
     }
 
     #[test]
-    fn r_on_a_bound_drops_the_storage_term_where_that_fits_as_well_and_is_not_usable_otherwise() {
+    fn a_free_fit_that_does_not_fix_the_instrument_drops_the_storage_term_or_restarts_from_a_capped_beam()
+     {
         let mut full = free(0.99, 24.98);
         full.taken.on_bound[6] = true;
         full.taken.values.instrument.r = 0.0;
@@ -1564,16 +1545,22 @@ mod tests {
                 None,
             )
             .unwrap();
+            // Kept with R on its bound, the fit is tried again from each capped beam, none of which fixes R.
+            let capped = (0..9).map(|rung| Progress::SmoothStart {
+                intervals: 1 << rung,
+            });
             let refit = [
                 Progress::Aligning,
                 Progress::FreeFit,
                 Progress::WithoutStorage,
-                Progress::SmoothStart { intervals: 1 },
-                Progress::WithoutStorage,
             ];
-            assert_eq!(steps.into_inner().unwrap(), refit);
+            let made: Vec<Progress> = (refit.into_iter())
+                .chain(capped.filter(|_| !dropped))
+                .collect();
+            assert_eq!(steps.into_inner().unwrap(), made);
             let held = (Value::Known(PULSE_START[1]), Value::Known(0.0));
-            assert_eq!(pulses.borrow().last(), Some(&held));
+            assert_eq!(pulses.borrow()[2], held);
+            assert_eq!(pulses.borrow().len(), made.len());
             assert_eq!(result.defaults.storage_term, !dropped, "{half_deviances:?}");
             assert_eq!(result.values.instrument.r, 0.0);
             if dropped {
@@ -1592,6 +1579,173 @@ mod tests {
                 assert!(result.converged && !result.usable);
                 assert_eq!(result.on_bound, ["r"]);
             }
+        }
+
+        // A first fit that does not fix the instrument is replaced only by a restart that does,
+        // made from the coarsest capped beam whose fit does.
+        #[derive(Clone, Copy, PartialEq, Debug)]
+        enum Restart {
+            Fixes,
+            OnBound,
+            Unconverged,
+            Refused,
+        }
+        let stalled = || {
+            let mut fit = free(0.95, 24.95);
+            fit.taken.converged = false;
+            fit.taken.unconverged = Some("the step limit".into());
+            fit
+        };
+        let calls = RefCell::new(Vec::new());
+        let scripted = |finest: usize, rungs_fix: bool, restart: Restart| {
+            let calls = &calls;
+            move |_: &Measurement, calibration: &Calibration, cap: Option<usize>| {
+                calls.borrow_mut().push((cap, calibration.clone()));
+                let pulse = &calibration.pulse;
+                match (cap, pulse.alpha[0], calibration.t0_us) {
+                    (None, Value::Known(_), _) => Ok(free(1.02, 24.93)),
+                    (Some(1), ..) => Err(invalid("refused")),
+                    (Some(2), ..) => Ok(stalled()),
+                    (Some(4), ..) => {
+                        let mut fit = free(0.99, 24.98);
+                        fit.taken.on_bound[4] = true;
+                        Ok(fit)
+                    }
+                    (Some(_), ..) if rungs_fix => Ok(free(0.99, 24.98)),
+                    (Some(_), ..) => Ok(stalled()),
+                    (None, _, Value::Fitted(1.02)) => {
+                        let mut fit = stalled();
+                        fit.taken.beam_intervals = finest;
+                        Ok(fit)
+                    }
+                    (None, ..) => {
+                        let mut fit = free(0.97, 25.01);
+                        match restart {
+                            Restart::Fixes => {}
+                            Restart::OnBound => fit.taken.on_bound[6] = true,
+                            Restart::Unconverged => fit.taken.converged = false,
+                            Restart::Refused => return Err(invalid("refused")),
+                        }
+                        Ok(fit)
+                    }
+                }
+            }
+        };
+        let climb = [None, None, Some(1), Some(2), Some(4), Some(8)];
+        let every: Vec<Option<usize>> = (0..9).map(|rung| Some(1 << rung)).collect();
+        let cases = [
+            (512, true, Restart::Fixes, [&climb[..], &[None]].concat()),
+            (512, true, Restart::OnBound, [&climb[..], &[None]].concat()),
+            (
+                512,
+                true,
+                Restart::Unconverged,
+                [&climb[..], &[None]].concat(),
+            ),
+            (512, true, Restart::Refused, [&climb[..], &[None]].concat()),
+            (512, false, Restart::Fixes, [&climb[..2], &every].concat()),
+            (1, true, Restart::Fixes, climb[..2].to_vec()),
+        ];
+        for (finest, rungs_fix, restart, caps) in cases {
+            let fit = scripted(finest, rungs_fix, restart);
+            let engine = Prepared {
+                fit: &fit,
+                read: &no_read,
+            };
+            let steps = Mutex::new(Vec::new());
+            let progress = |step: Progress| steps.lock().unwrap().push(step);
+            let result = calibrate_pooled_with(
+                &engine,
+                &pair(400, 120.0),
+                &foil(),
+                EndfLibrary::Jendl5,
+                300.0,
+                &rules(FITTED, 0.0),
+                None,
+                Some(&progress),
+                None,
+            )
+            .unwrap();
+            let made = calls.take();
+            let label = format!("{finest} {rungs_fix} {restart:?}");
+            let fitted: Vec<Option<usize>> = made.iter().map(|(cap, _)| *cap).collect();
+            assert_eq!(fitted, caps, "{label}");
+            let reported: Vec<Progress> = (caps.iter().skip(2))
+                .map(|cap| match cap {
+                    Some(intervals) => Progress::SmoothStart {
+                        intervals: *intervals,
+                    },
+                    None => Progress::FreeFit,
+                })
+                .collect();
+            let steps = steps.into_inner().unwrap();
+            assert_eq!(steps[..2], [Progress::Aligning, Progress::FreeFit]);
+            assert_eq!(steps[2..], reported, "{label}");
+            let numbers = |calibration: &Calibration| {
+                let pulse = &calibration.pulse;
+                [
+                    calibration.t0_us,
+                    calibration.flight_path_m,
+                    pulse.alpha[0],
+                    pulse.beta[0],
+                    pulse.r,
+                    pulse.fwhm_squared_us2,
+                ]
+            };
+            let [a, b, r, h] = PULSE_START;
+            for (cap, calibration) in &made[1..] {
+                // Each capped fit starts where the first free fit did; the restart starts at the kept rung's fit.
+                let starts = match (cap, calibration.t0_us) {
+                    (None, Value::Fitted(t0)) if t0 != 1.02 => [0.99, 24.98, 0.7, 0.05, 0.2, 0.3],
+                    _ => [1.02, 24.93, a, b, r, h],
+                };
+                assert_eq!(numbers(calibration), starts.map(Value::Fitted), "{label}");
+            }
+            if restart == Restart::Fixes && rungs_fix && finest > 1 {
+                assert!(result.usable && result.converged, "{label}");
+                assert_eq!(result.values, free(0.97, 25.01).taken.values);
+                assert_eq!(result.defaults.restart_beam_intervals, Some(8));
+            } else {
+                assert!(!result.usable && !result.converged, "{label}");
+                assert_eq!(result.values, stalled().taken.values, "{label}");
+                assert_eq!(result.unconverged.as_deref(), Some("the step limit"));
+                assert_eq!(result.defaults.restart_beam_intervals, None, "{label}");
+            }
+        }
+
+        // Cancelled in the climb or before the restart, the calibration makes no further fit.
+        type Stop = fn(&Progress, usize) -> bool;
+        let stops: [(Stop, usize); 2] = [
+            (|step, _| *step == Progress::SmoothStart { intervals: 2 }, 3),
+            (|step, seen| *step == Progress::FreeFit && seen > 0, 6),
+        ];
+        for (at, fits) in stops {
+            let fit = scripted(512, true, Restart::Fixes);
+            let engine = Prepared {
+                fit: &fit,
+                read: &no_read,
+            };
+            let cancel = AtomicBool::new(false);
+            let seen = std::sync::atomic::AtomicUsize::new(0);
+            let stop = |step: Progress| {
+                if at(&step, seen.load(Ordering::Relaxed)) {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+                seen.fetch_add(usize::from(step == Progress::FreeFit), Ordering::Relaxed);
+            };
+            let cancelled = calibrate_pooled_with(
+                &engine,
+                &pair(400, 120.0),
+                &foil(),
+                EndfLibrary::Jendl5,
+                300.0,
+                &rules(FITTED, 0.0),
+                None,
+                Some(&stop),
+                Some(&cancel),
+            );
+            assert!(matches!(cancelled, Err(PipelineError::Cancelled)));
+            assert_eq!(calls.take().len(), fits);
         }
     }
 
@@ -1713,16 +1867,14 @@ mod tests {
         assert_eq!(held.isotopes[0].stated_density, 7.0e-4);
         // The steps name each trial before its fit and after its read.
         let steps = steps.into_inner().unwrap();
-        let smooth = Progress::SmoothStart { intervals: 1 };
-        let start = [Progress::Aligning, Progress::FreeFit, smooth];
-        assert_eq!(steps[..3], start);
+        assert_eq!(steps[..2], [Progress::Aligning, Progress::FreeFit]);
         let first = Progress::Trial {
             trial: 1,
             at_most: MAX_TRIALS,
             flight_path_m: 24.98,
         };
-        assert_eq!(steps[3], first);
-        assert_eq!(steps.len(), 3 + 2 * lengths.len());
+        assert_eq!(steps[2], first);
+        assert_eq!(steps.len(), 2 + 2 * lengths.len());
         let read = Progress::TrialRead {
             trial: lengths.len(),
             gap_k: result.gap_trials.last().unwrap().gap_k,
