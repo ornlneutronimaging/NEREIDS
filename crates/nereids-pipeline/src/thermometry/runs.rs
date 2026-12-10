@@ -200,7 +200,8 @@ impl ChargeLog {
         period: f64,
     ) -> Result<WindowSlots, PipelineError> {
         let mut intervals = vec![IntervalSlots::default(); posts.len() + 1];
-        let mut entry = self.times.partition_point(|&t| t <= on);
+        let start = self.times.partition_point(|&t| t < on);
+        let mut entry = start;
         for (&post, interval) in posts.iter().chain(self.times.last()).zip(&mut intervals) {
             let end = self.times.partition_point(|&t| t <= post);
             interval.within_log = (end - entry) as f64;
@@ -225,7 +226,7 @@ impl ChargeLog {
                 let through = if index == end {
                     last
                 } else {
-                    slot_through(next, last, posts[index], time)
+                    slot_through(next, last, |i| time(i) <= posts[index])
                 };
                 let n = through - next + 1.0;
                 intervals[index].missing += n;
@@ -237,7 +238,6 @@ impl ChargeLog {
             }
             Ok(())
         };
-        let start = self.times.partition_point(|&t| t < on);
         if start == 0 {
             let first = self.times[0];
             let leading = ((first - on) / period).floor();
@@ -249,7 +249,7 @@ impl ChargeLog {
                 continue;
             }
             let first = if pair[0] < on {
-                slot_through(1.0, last, on, |i| pair[0] + i * period) + 1.0
+                slot_through(1.0, last, |i| pair[0] + i * period < on) + 1.0
             } else {
                 1.0
             };
@@ -259,9 +259,9 @@ impl ChargeLog {
     }
 }
 
-/// Finds the last slot at or before the boundary, or the index before the first slot.
-fn slot_through(first: f64, last: f64, boundary: f64, time: impl Fn(f64) -> f64) -> f64 {
-    if time(last) <= boundary {
+/// Finds the last slot in a matching prefix, or the index before the first slot if empty.
+fn slot_through(first: f64, last: f64, matches: impl Fn(f64) -> bool) -> f64 {
+    if matches(last) {
         return last;
     }
     let (mut low, mut high) = (first - 1.0, last);
@@ -270,7 +270,7 @@ fn slot_through(first: f64, last: f64, boundary: f64, time: impl Fn(f64) -> f64)
         if mid <= low || mid >= high {
             return low;
         }
-        if time(mid) <= boundary {
+        if matches(mid) {
             low = mid;
         } else {
             high = mid;
@@ -690,22 +690,53 @@ mod tests {
              beam pulses lie in [0, 4]; \
              the charge lies in [0, 4] of the window charge."
         );
-        let one_hz = |times: &[f64], values: &[f64], counter| {
+        let one_hz = |times: &[f64], values: &[f64], on, counter, triggers| {
             place_exposure(
                 "beam",
                 "frames",
                 &charge(times, values, 0).unwrap(),
-                active,
+                timed(&[on], &[1.0]),
                 counter,
-                &four,
+                &[Shutter {
+                    triggers,
+                    ..camera[0]
+                }],
                 1.0,
             )
             .unwrap()
         };
+        let entry_at_start = one_hz(
+            &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0],
+            &[1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            0.0,
+            timed(&[3.5, 4.5, 5.5], &[1.0, 2.0, 3.0]),
+            8.0,
+        );
+        let gap_at_start = one_hz(
+            &[0.0, 2.0, 3.0, 4.0, 5.0],
+            &[1.0, 1.0, 0.0, 0.0, 0.0],
+            1.0,
+            timed(&[1.0, 2.5], &[0.0, 1.0]),
+            4.0,
+        );
+        assert_eq!(
+            [entry_at_start, gap_at_start].map(|e| (
+                e.acquisition_max,
+                e.unlogged_pulses,
+                e.pulse_bounds,
+                e.charge_bounds,
+            )),
+            [
+                (4.0, 4.0, [0.0, 8.0], [0.0, 8.0]),
+                (2.0, 3.0, [0.0, 4.0], [0.0, 4.0]),
+            ]
+        );
         let leading = one_hz(
             &[3.0, 4.0, 5.0, 6.0],
             &[1.0; 4],
+            0.0,
             timed(&[0.0, 1.0], &[0.0, 1.0]),
+            4.0,
         );
         assert_eq!(leading.charge_gaps, [(0.0, 3.0)]);
         assert_eq!(
@@ -715,20 +746,26 @@ mod tests {
         let split = one_hz(
             &[0.0, 1.0, 12.0, 13.0],
             &[1.0; 4],
+            0.0,
             timed(&[3.0, 5.0, 6.0], &[2.0, 2.0, 3.0]),
+            4.0,
         );
         assert_eq!(split.charge_gaps, [(2.0, 10.0)]);
         assert_eq!((split.acquisition_max, split.unlogged_pulses), (1.0, 6.0));
         let large_charge = one_hz(
             &[0.0, 1.0, 2.0, 3.0],
             &[1.0, 1.0, 1.0, 1e30],
+            0.0,
             timed(&[1.0], &[1.0]),
+            4.0,
         );
         assert_eq!(large_charge.charge_bounds[0], 2.0);
         let alternating = one_hz(
             &[0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0],
             &[1.0; 8],
+            0.0,
             timed(&[0.0], &[0.0]),
+            4.0,
         );
         assert!(alternating.ambiguity("beam", "frames").unwrap().contains(
             "7 pulse slots inside the window have no entry (1.000 s: 1 slot, 3.000 s: 1 slot, \
@@ -749,7 +786,7 @@ mod tests {
         let period = 1.0 / 60.0;
         let baseline_posts = [ticks[3] + 2.0 * period, ticks[6]];
         let observed = expose(&uneven, active, timed(&baseline_posts, &[1.0, 3.0]), &nine).unwrap();
-        assert_eq!(observed.acquisition_max, 5.0);
+        assert_eq!(observed.acquisition_max, 6.0);
         let consecutive_posts = [ticks[3] + period, ticks[6], ticks[7]];
         let observed = expose(
             &uneven,
