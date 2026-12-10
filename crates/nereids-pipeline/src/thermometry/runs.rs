@@ -238,9 +238,10 @@ impl ChargeLog {
             }
             Ok(())
         };
+        // Missing slot times are known only to the nearest pulse, so allow half a period before start.
         if start == 0 {
             let first = self.times[0];
-            let leading = ((first - on) / period).floor();
+            let leading = ((first - on) / period).round();
             distribute(first, -leading, -1.0)?;
         }
         for pair in self.times[start.saturating_sub(1)..].windows(2) {
@@ -248,11 +249,7 @@ impl ChargeLog {
             if last < 1.0 {
                 continue;
             }
-            let first = if pair[0] < on {
-                slot_through(1.0, last, |i| pair[0] + i * period < on) + 1.0
-            } else {
-                1.0
-            };
+            let first = ((on - pair[0]) / period - 0.5).ceil().max(1.0);
             distribute(pair[0], first, last)?;
         }
         Ok(WindowSlots { intervals, gaps })
@@ -735,13 +732,16 @@ mod tests {
             timed(&[3.5, 4.5, 5.5], &[1.0, 2.0, 3.0]),
             8.0,
         );
-        let gap_at_start = one_hz(
-            &[0.0, 2.0, 3.0, 4.0, 5.0],
-            &[1.0, 1.0, 0.0, 0.0, 0.0],
-            1.0,
-            timed(&[1.0, 2.5], &[0.0, 1.0]),
-            4.0,
-        );
+        let [gap_at_start, gap_half_period_before] = [1.0, 1.5].map(|on| {
+            one_hz(
+                &[0.0, 2.0, 3.0, 4.0, 5.0],
+                &[1.0, 1.0, 0.0, 0.0, 0.0],
+                on,
+                timed(&[1.0, 2.5], &[0.0, 1.0]),
+                4.0,
+            )
+        });
+        assert_eq!(gap_half_period_before.charge_gaps, [(1.0, 1.0)]);
         assert_eq!(
             [entry_at_start, gap_at_start].map(|e| (
                 e.acquisition_max,
@@ -807,6 +807,51 @@ mod tests {
         assert_eq!(placed.pulse_bounds, [0.0, 9.0]);
         assert_eq!(placed.charge_bounds, [0.0, 12.0]);
         let period = 1.0 / 60.0;
+        let triggered_ticks = [0, 1, 2, 3, 4, 5, 9, 10];
+        let logged_ticks = [1, 2, 3, 4, 5, 6, 7, 8];
+        for charged_ticks in [[0, 1, 9, 10], [1, 6, 7, 8]] {
+            let values = logged_ticks.map(|tick| f64::from(charged_ticks.contains(&tick)));
+            for (start_tick, leading_gaps) in [(0.0, 1), (0.3, 1), (0.7, 0)] {
+                let triggered: Vec<_> = triggered_ticks
+                    .into_iter()
+                    .filter(|&tick| f64::from(tick) >= start_tick)
+                    .collect();
+                let truth = triggered
+                    .iter()
+                    .filter(|tick| charged_ticks.contains(tick))
+                    .count() as f64;
+                let bounds = [0.0, 1.0, 1000.0, 12345.678].map(|origin| {
+                    let time = |tick: f64| origin + tick / 60.0;
+                    let times = logged_ticks.map(|tick| time(f64::from(tick)));
+                    let placed = place_exposure(
+                        "beam",
+                        "frames",
+                        &charge(&times, &values, 0).unwrap(),
+                        timed(&[time(start_tick)], &[1.0]),
+                        timed(&[0.0, 2.0, 8.0].map(time), &[0.0, 1.0, 3.0]),
+                        &[Shutter {
+                            triggers: triggered.len() as f64,
+                            ..camera[0]
+                        }],
+                        period,
+                    )
+                    .unwrap();
+                    for [low, high] in [placed.pulse_bounds, placed.charge_bounds] {
+                        assert!(
+                            (low..=high).contains(&truth),
+                            "origin {origin}, start {start_tick}, truth {truth}, bounds [{low}, {high}]"
+                        );
+                    }
+                    assert_eq!(
+                        placed.charge_gaps.len(),
+                        leading_gaps,
+                        "origin {origin}, start {start_tick}"
+                    );
+                    (placed.pulse_bounds, placed.charge_bounds)
+                });
+                assert_eq!(bounds, [bounds[0]; 4], "start {start_tick}");
+            }
+        }
         let baseline_posts = [ticks[3] + 2.0 * period, ticks[6]];
         let observed = expose(&uneven, active, timed(&baseline_posts, &[1.0, 3.0]), &nine).unwrap();
         assert_eq!(observed.acquisition_max, 6.0);
