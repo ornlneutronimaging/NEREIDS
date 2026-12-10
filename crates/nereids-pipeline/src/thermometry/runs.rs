@@ -1,6 +1,6 @@
 //! Rules on what a caller read of a raw run: its proton-charge log, its shutters and a logged value.
 
-use std::fmt;
+use std::{cmp::Ordering, fmt};
 
 use ndarray::ArrayView2;
 
@@ -138,23 +138,72 @@ impl Exposure {
     }
 }
 
+fn binary_parts(value: f64) -> (u128, i32) {
+    let bits = value.to_bits();
+    let exponent = (bits >> 52) as i32;
+    let fraction = bits & ((1 << 52) - 1);
+    if exponent == 0 {
+        (u128::from(fraction), -1074)
+    } else {
+        (u128::from(fraction | (1 << 52)), exponent - 1023 - 52)
+    }
+}
+
+fn compare_charge_fraction(printed: &str, bound: f64, window: f64) -> Option<Ordering> {
+    let (digits, exponent) = printed.split_once('e').unwrap_or((printed, "0"));
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    let decimal = format!("{whole}{fraction}").parse::<u128>().ok()?;
+    let power = exponent.parse::<i32>().ok()? - fraction.len() as i32;
+    let (window, window_exp) = binary_parts(window);
+    let (mut right, bound_exp) = binary_parts(bound);
+    let mut left = decimal.checked_mul(window)?;
+    let fives = 5_u128.checked_pow(power.unsigned_abs())?;
+    if power >= 0 {
+        left = left.checked_mul(fives)?;
+    } else {
+        right = right.checked_mul(fives)?;
+    }
+    let shift = window_exp + power - bound_exp;
+    let twos = 1_u128.checked_shl(shift.unsigned_abs())?;
+    if shift >= 0 {
+        left = left.checked_mul(twos)?;
+    } else {
+        right = right.checked_mul(twos)?;
+    }
+    Some(left.cmp(&right))
+}
+
 fn charge_fraction(bound: f64, window: f64, upper: bool) -> String {
-    let x = bound / window;
-    let printed = general(x, 6);
-    let rounded = printed.parse::<f64>().unwrap();
-    if (upper && rounded < x) || (!upper && rounded > x) {
-        // Rounding can cross a power of ten, so the digit spacing comes from x.
-        let scientific = format!("{x:e}");
-        let (_, exponent) = scientific.split_once('e').unwrap();
-        let unit = 10_f64.powf(exponent.parse::<f64>().unwrap() - 5.0);
-        let outward = if upper {
+    if bound == 0.0 {
+        return "0".into();
+    }
+    let mut ratio = bound / window;
+    let mut steps = 0;
+    loop {
+        let printed = general(ratio, 6);
+        let rounded = printed.parse::<f64>().unwrap();
+        let scientific = format!("{rounded:e}");
+        let (mantissa, exponent) = scientific.split_once('e').unwrap();
+        let exponent = exponent.parse::<i32>().unwrap();
+        // The quotient is already rounded, so compare the printed decimal with the exact ratio.
+        let order = compare_charge_fraction(&printed, bound, window);
+        let inward = if upper {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        };
+        if order.is_some_and(|order| order != inward) || steps == 2 {
+            return printed;
+        }
+        let decade = exponent - i32::from(!upper && mantissa == "1");
+        let unit = 10_f64.powi(decade - 5);
+        ratio = if upper {
             rounded + unit
         } else {
             rounded - unit
         };
-        return general(outward, 6);
+        steps += 1;
     }
-    printed
 }
 
 fn refusal(text: String) -> PipelineError {
@@ -690,6 +739,16 @@ mod tests {
     fn small_charge_fractions_round_outward_in_scientific_notation() {
         assert_eq!(charge_fraction(2.0, 300_000.0, false), "6.66666e-06");
         assert_eq!(charge_fraction(9.999999e-5, 1.0, false), "9.99999e-05");
+        let scale = 2_f64.powi(50);
+        let a = 2_400_000_000_000_002.0 / scale;
+        let b = 5_600_000_000_000_005.0 / scale;
+        assert_eq!(
+            [
+                charge_fraction(a, a + b, false),
+                charge_fraction(a + 2.0 * b, a + b, true),
+            ],
+            ["0.299999", "1.70001"]
+        );
     }
 
     #[test]
