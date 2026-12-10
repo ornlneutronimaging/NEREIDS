@@ -1605,17 +1605,22 @@ mod tests {
             move |_: &Measurement, calibration: &Calibration, cap: Option<usize>| {
                 calls.borrow_mut().push((cap, calibration.clone()));
                 let pulse = &calibration.pulse;
+                // A capped fit keeps a beam of at most its cap, here fewer for the cap of 2.
+                let capped = |mut fit: Fake, intervals: usize| {
+                    fit.taken.beam_intervals = intervals;
+                    Ok(fit)
+                };
                 match (cap, pulse.alpha[0], calibration.t0_us) {
                     (None, Value::Known(_), _) => Ok(free(1.02, 24.93)),
                     (Some(1), ..) => Err(invalid("refused")),
-                    (Some(2), ..) => Ok(stalled()),
+                    (Some(2), ..) => capped(stalled(), 1),
                     (Some(4), ..) => {
                         let mut fit = free(0.99, 24.98);
                         fit.taken.on_bound[4] = true;
-                        Ok(fit)
+                        capped(fit, 4)
                     }
-                    (Some(_), ..) if rungs_fix => Ok(free(0.99, 24.98)),
-                    (Some(_), ..) => Ok(stalled()),
+                    (Some(most), ..) if rungs_fix => capped(free(0.99, 24.98), most),
+                    (Some(most), ..) => capped(stalled(), most),
                     (None, _, Value::Fitted(1.02)) => {
                         let mut fit = stalled();
                         fit.taken.beam_intervals = finest;
