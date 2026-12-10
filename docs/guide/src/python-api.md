@@ -588,8 +588,10 @@ posts during acquisition. Each shutter receives the smaller of its camera trigge
 count and the number of charged entries in the window. The window charge gives
 the run's charge for thermometry.
 
-A `UserWarning` gives pulse and charge bounds when the camera skipped entries
-or the counter advanced by more than one between posts. The upper charge bound
+A `UserWarning` gives pulse and charge bounds for each run loaded with `nexus`.
+The bounds allow for entries without a trigger, missing pulse slots in each
+counter interval, and one acquisition past the last charge entry. The counter
+limits how many missing slots can belong to exposed acquisitions. The upper charge bound
 assumes each unlogged pulse carried at most the largest charge in the window.
 Supply `beam_pulses` alone for a known beam-trigger count within the camera count.
 The GUI permits camera-only inspection. Raw fits in the GUI and MCP require

@@ -648,7 +648,8 @@ def load_fits_run(
         Known beam triggers, at most the camera trigger count.
     nexus : path-like, optional
         VENUS NeXus file with proton-charge, acquisition-state and acquisition-counter logs.
-        A warning gives pulse and charge bounds when individual triggers cannot be placed.
+        A warning gives pulse and charge bounds for untriggered entries, missing slots capped
+        by the counter, and one acquisition past the last charge entry.
 
     Returns
     -------

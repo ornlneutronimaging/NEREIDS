@@ -445,7 +445,11 @@ class TestCountsManifest:
             with pytest.raises(ValueError):
                 _load_tpx1_pair(tmp_path, data)
         _write_exposure_log(tmp_path / "sample.nxs.h5", np.r_[np.ones(6), np.zeros(5), np.ones(35)], start=0.1)
-        sample, _ = _load_tpx1_pair(tmp_path, data)
+        with pytest.warns(UserWarning) as notes:
+            sample, _ = _load_tpx1_pair(tmp_path, data)
+        assert len(notes) == 2
+        assert "Beam pulses lie in [15, 40]; the charge lies in [0.428571, 1.57143]" in str(notes[0].message)
+        assert "Beam pulses lie in [30, 60]; the charge lies in [0.5, 1.5]" in str(notes[1].message)
         assert sample[2][0][2] == 35
 
         tmp_path = root / "partial_chunk"

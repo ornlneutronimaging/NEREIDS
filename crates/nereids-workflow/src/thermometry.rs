@@ -1157,14 +1157,31 @@ mod tests {
         assert_eq!(
             message,
             "sample.nxs.h5, frames sample: 40 entries of the charge window carry no camera \
-             trigger, and the logs do not say which. Beam pulses lie in [900, 940]; the charge \
-             lies in [0.957447, 1] of the window charge."
+             trigger, and the logs do not say which. Up to 500 exposed pulses may be missing from \
+             the charge log: 0 pulse slots inside the window have no entry, and at most one \
+             acquisition (500 pulses) may run past its last entry. Beam pulses lie in [400, 1000]; \
+             the charge lies in [0.425532, 1.53191] of the window charge."
         );
         let ambiguity = pooling.notes[1].clone();
-        assert_eq!(pooling.notes, [duplicate.clone(), ambiguity.clone()]);
+        let open_note = |name| {
+            Note::UnplacedBeamEntries(format!(
+                "{name}.nxs.h5, frames {name}: Up to 500 exposed pulses may be missing from the charge \
+             log: 0 pulse slots inside the window have no entry, and at most one acquisition \
+             (500 pulses) may run past its last entry. Beam pulses lie in [500, 1000]; the charge \
+             lies in [0.5, 1.5] of the window charge."
+            ))
+        };
+        assert_eq!(
+            pooling.notes,
+            [duplicate.clone(), ambiguity.clone(), open_note("open")]
+        );
         assert_eq!(
             *told.lock().unwrap(),
-            [(duplicate.clone(), 5), (ambiguity.clone(), 5)]
+            [
+                (duplicate.clone(), 5),
+                (ambiguity.clone(), 5),
+                (open_note("open"), 10)
+            ]
         );
         assert_eq!(
             *steps.lock().unwrap(),
@@ -1393,7 +1410,7 @@ mod tests {
             noted_with("wide", false),
             (
                 "the sample and open-beam runs do not share time bins and pixels".to_string(),
-                vec![duplicate.clone(), ambiguity],
+                vec![duplicate.clone(), ambiguity, open_note("wide")],
                 10
             )
         );
@@ -1409,7 +1426,10 @@ mod tests {
         let told = Mutex::new(Vec::new());
         let tell = |note: &Note| {
             told.lock().unwrap().push(note.clone());
-            cancel.store(true, Ordering::Relaxed);
+            cancel.store(
+                matches!(note, Note::UnevaluatedRanges { .. }),
+                Ordering::Relaxed,
+            );
         };
         let hooks = Hooks {
             progress: None,
@@ -1427,6 +1447,7 @@ mod tests {
         );
         assert!(matches!(stopped, Err(WorkflowError::Cancelled)));
         let told = told.into_inner().unwrap();
+        assert_eq!(told[..2], [open_note("long"), open_note("long_open")]);
         let [
             Note::UnevaluatedRanges {
                 z: 73,
@@ -1434,7 +1455,7 @@ mod tests {
                 ranges: 2,
                 left_out,
             },
-        ] = &told[..]
+        ] = &told[2..]
         else {
             panic!("{told:?}")
         };

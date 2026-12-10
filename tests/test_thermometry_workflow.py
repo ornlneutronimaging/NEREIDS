@@ -1858,10 +1858,14 @@ class TestRawRunParity:
 
         for label, open_beam in (("pooled", good), ("refused", cases["other pixels"])):
             ours, theirs = (warned(pool, twice, open_beam, mask) for pool in (thermometry.pool, workflow_oracle.pool))
-            assert ours[:2] == theirs[:2] and len(ours[0]) == 1 and (ours[1] is None) == (label == "pooled"), (label, ours, theirs)
+            assert ours[1] == theirs[1] and (ours[1] is None) == (label == "pooled")
+            assert ours[0][:1] == theirs[0] and len(ours[0]) == 3
+            for (category, message), (folder, log) in zip(ours[0][1:], (twice, open_beam), strict=True):
+                assert category == "UserWarning" and message.startswith(f"{log}, frames {folder}: Up to 500 exposed pulses")
+                assert "Beam pulses lie in [500, 1000]" in message
             assert 'chunks ["115"] hold the same frames' in ours[0][0][1], ours
             # The workflow's warning names its caller's file; the reference names the module that loads the run.
-            assert ours[2] == [__file__] and theirs[2] != ours[2], (ours[2], theirs[2])
+            assert ours[2] == [__file__] * 3 and theirs[2] != [__file__], (ours[2], theirs[2])
         # An evaluation with a range that is not evaluated warns when it is fetched, before a fit.
         cache = tmp_path / "endf" / "JENDL-5"
         cache.mkdir(parents=True)
@@ -1870,6 +1874,7 @@ class TestRawRunParity:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             stopped = [self._outcome(pool, twice, good, mask) for pool in (thermometry.pool, workflow_oracle.pool)]
+            warnings.filterwarnings("ignore", message=r".*, frames .*: Up to 500 exposed pulses")
             unevaluated = [
                 self._outcome(calibrate, good, good, "Ta", 0.127, 300.0, region=mask, temperature_sd_k=0.4)
                 for calibrate in (thermometry.calibrate, workflow_oracle.calibrate)
@@ -1882,8 +1887,12 @@ class TestRawRunParity:
             warned(calibrate, good, good, "Ta", 0.127, 300.0, region=mask, temperature_sd_k=0.4)
             for calibrate in (thermometry.calibrate, workflow_oracle.calibrate)
         )
-        assert ours[:2] == theirs[:2] and ours[1] is not None and len(ours[0]) == 1, (ours, theirs)
-        assert "NOT evaluated" in ours[0][0][1] and ours[2] == [__file__] and theirs[2] != ours[2], (ours, theirs[2])
+        assert ours[1] == theirs[1] and ours[1] is not None
+        first, second = ours[0][:2]
+        assert first == second and first[0] == "UserWarning"
+        assert "Beam pulses lie in [500, 1000]" in first[1]
+        assert ours[0][2:] == theirs[0] and len(theirs[0]) == 1 and "NOT evaluated" in theirs[0][0][1]
+        assert ours[2] == [__file__] * 3 and theirs[2] != [__file__]
         # The runs of the open beam, in the other order, are refused alike.
         assert self._outcome(thermometry.pool, good, cases["no log file"], mask) == self._outcome(
             workflow_oracle.pool, good, cases["no log file"], mask
@@ -1995,6 +2004,11 @@ class TestRawRunParity:
                 with pytest.raises(ValueError) as refused:
                     read(off, *runs, region=mask)
             told = [(str(w.message), w.filename) for w in caught if w.category is UserWarning]
+            if read is thermometry.read_temperature:
+                for (message, filename), (folder, log) in zip(told[:2], runs, strict=True):
+                    assert message.startswith(f"{log}, frames {folder}: Up to 500000 exposed pulses")
+                    assert "Beam pulses lie in [500000, 1000000]" in message and filename == __file__
+                told = told[2:]
             seen.append(([text for text, _ in told], str(refused.value), told[0][1]))
         assert seen[0][:2] == seen[1][:2] and seen[0][2] == __file__
         (warned,) = seen[0][0]

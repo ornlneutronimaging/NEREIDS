@@ -618,7 +618,8 @@ def pool(
     """Pool the counts of the pixels behind the foil in a raw Timepix-1 sample and open-beam pair.
 
     The first active camera state starts each run's charge window. A warning gives
-    pulse and charge bounds when individual triggers cannot be placed.
+    pulse and charge bounds for untriggered entries, missing slots capped by the
+    counter, and one acquisition past the last charge entry.
 
     Parameters
     ----------

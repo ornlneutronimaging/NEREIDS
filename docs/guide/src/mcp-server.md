@@ -191,8 +191,9 @@ first-hit law is exact under independent Poisson arrivals and a constant rate
 across triggers. The caller must establish these assumptions.
 Supply `sample_nexus` and `open_beam_nexus` with each run's proton-charge,
 acquisition-state and acquisition-counter logs. Charge entries from camera
-start through the end of the log determine the beam triggers. A warning gives
-pulse and charge bounds for skipped entries and gaps in the counter.
+start through the end of the log determine the beam triggers. Each run gives
+pulse and charge bounds for untriggered entries, missing pulse slots capped by
+the acquisition counter, and one acquisition past the last charge entry.
 See the [raw Timepix-1 contract](python-api.md#raw-timepix-1-runs).
 A single spectrum requires a one-pixel ROI. A map
 requires binning one and at most one empty pixel. Counts from different pixels

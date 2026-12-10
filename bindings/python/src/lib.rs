@@ -1926,10 +1926,9 @@ fn user_warning(py: Python<'_>, text: &str, level: i32) -> PyResult<()> {
 ///     beam_pulses: Known count of beam-carrying triggers for this chunk.
 ///         Must not exceed any shutter's camera trigger count. None keeps
 ///         the camera trigger counts unless nexus is supplied.
-///     nexus: Path to the run's VENUS NeXus file. Its acquisition state and
-///         counter place the exposure within the proton-charge log. A
-///         UserWarning gives bounds when individual pulses cannot be placed.
-///         Supply only one of nexus and beam_pulses.
+///     nexus: VENUS NeXus file with charge and camera logs. A UserWarning gives pulse and
+///         charge bounds for untriggered entries, missing slots capped by the counter, and one
+///         acquisition past the last entry. Supply only one of nexus and beam_pulses.
 ///
 /// Returns:
 ///     ``(counts, edges_us, shutters)``: raw counts in (time bin, row,
