@@ -280,7 +280,7 @@ fn slot_through(first: f64, last: f64, matches: impl Fn(f64) -> bool) -> f64 {
 
 /// Places the camera exposure between the first active state and the last charge entry.
 ///
-/// The per-acquisition maximum uses the largest slot count between consecutive posts one acquisition apart, or `T − (A − 1)` without such posts. Without a camera limit, an acquisition larger than any observed can exceed the bounds.
+/// The maximum uses the largest slot count between first occurrences of consecutive counter values, or `T − (A − 1)` without a unit advance. Without a camera limit, an acquisition larger than any observed can exceed the bounds.
 ///
 /// # Arguments
 /// * `charge` — Unlogged pulses cover missing slots capped by the counter, plus one acquisition past the log's end. Each may carry up to the largest window charge.
@@ -349,6 +349,7 @@ pub fn place_exposure(
     let slots = charge.pulse_slots(log, on, times, pulse_period_s)?;
     let mut observed_max: Option<f64> = None;
     let mut counter_steps = Vec::new();
+    let mut acquisition_slots = 0.0;
     for ((&time, &count), interval) in times.iter().zip(posts).zip(&slots.intervals) {
         if !count.is_finite() || count < last_count {
             return Err(unplaced(
@@ -357,11 +358,16 @@ pub fn place_exposure(
             ));
         }
         let k = count - last_count;
+        acquisition_slots += interval.within_log;
+        if k == 0.0 {
+            continue;
+        }
         if k == 1.0 {
-            observed_max = Some(interval.within_log.max(observed_max.unwrap_or(0.0)));
-        } else if k > 1.0 {
+            observed_max = Some(acquisition_slots.max(observed_max.unwrap_or(0.0)));
+        } else {
             counter_steps.push((time, k));
         }
+        acquisition_slots = 0.0;
         last_count = count;
     }
     let triggers = camera
@@ -678,17 +684,17 @@ mod tests {
             placed.pulse_bounds
         );
         assert!((placed.charge_bounds[0]..=placed.charge_bounds[1]).contains(&2.0));
-        assert_eq!((placed.acquisition_max, placed.unlogged_pulses), (2.0, 3.0));
+        assert_eq!((placed.acquisition_max, placed.unlogged_pulses), (3.0, 4.0));
         assert_eq!((placed.pulses, placed.charge), (1.0, 1.0));
         assert_eq!(placed.pulse_bounds, [0.0, 4.0]);
-        assert_eq!(placed.charge_bounds, [0.0, 4.0]);
+        assert_eq!(placed.charge_bounds, [0.0, 5.0]);
         assert_eq!(
             placed.ambiguity("beam", "frames").unwrap(),
-            "beam, frames frames: Up to 3 exposed pulses may be missing from the charge log: \
+            "beam, frames frames: Up to 4 exposed pulses may be missing from the charge log: \
              1 pulse slot inside the window has no entry (0.017 s: 1 slot), and at most one \
-             acquisition (2 pulses) may run past its last entry. The fit uses 1 beam pulse and the window charge; \
+             acquisition (3 pulses) may run past its last entry. The fit uses 1 beam pulse and the window charge; \
              beam pulses lie in [0, 4]; \
-             the charge lies in [0, 4] of the window charge."
+             the charge lies in [0, 5] of the window charge."
         );
         let one_hz = |times: &[f64], values: &[f64], on, counter, triggers| {
             place_exposure(
@@ -705,9 +711,26 @@ mod tests {
             )
             .unwrap()
         };
+        let seconds = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0];
+        let charges = [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        for counter in [
+            timed(&[0.0, 4.0, 5.0, 6.0], &[0.0, 1.0, 2.0, 3.0]),
+            timed(&[0.0, 3.0, 4.0, 5.0, 6.0], &[0.0, 0.0, 1.0, 2.0, 3.0]),
+        ] {
+            let e = one_hz(&seconds, &charges, 0.0, counter, 8.0);
+            assert_eq!(
+                (
+                    e.acquisition_max,
+                    e.unlogged_pulses,
+                    e.pulse_bounds,
+                    e.charge_bounds
+                ),
+                (5.0, 5.0, [0.0, 8.0], [0.0, 9.0])
+            );
+        }
         let entry_at_start = one_hz(
-            &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0],
-            &[1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            &seconds,
+            &charges,
             0.0,
             timed(&[3.5, 4.5, 5.5], &[1.0, 2.0, 3.0]),
             8.0,
@@ -751,7 +774,7 @@ mod tests {
             4.0,
         );
         assert_eq!(split.charge_gaps, [(2.0, 10.0)]);
-        assert_eq!((split.acquisition_max, split.unlogged_pulses), (1.0, 6.0));
+        assert_eq!((split.acquisition_max, split.unlogged_pulses), (3.0, 11.0));
         let large_charge = one_hz(
             &[0.0, 1.0, 2.0, 3.0],
             &[1.0, 1.0, 1.0, 1e30],
