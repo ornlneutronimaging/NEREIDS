@@ -305,6 +305,8 @@ An active instrument resolution is not part of this workflow.
 
 `process_resonance_dataset(...)` writes outputs under the configured output
 directory, or under `<dataset>/output` by default.
+The response and saved JSON include `loader_warnings` at the top level and in
+`results`, listing raw or replayed exposure warnings in run order.
 
 For `single_spectrum`, it writes:
 

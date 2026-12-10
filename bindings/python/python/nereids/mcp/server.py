@@ -771,7 +771,7 @@ def _first_hit_shutters(shutters):
 _FIRST_HIT_KEYS = ("sample_first_hit", "open_first_hit")
 
 
-def _npz_first_hit(arrays, *, spatial=False, warn_exposure=True):
+def _npz_first_hit(arrays, *, spatial=False, warn_exposure=True, loader_warnings=None):
     """Read first-hit acquisitions and exposure notes from JSON metadata.
 
     A run without first-hit metadata uses the ordinary Poisson law.
@@ -808,10 +808,10 @@ def _npz_first_hit(arrays, *, spatial=False, warn_exposure=True):
         result.append(constructor(shutters, preceding))
         if warn_exposure:
             for note in notes:
-                warnings.warn(
-                    f"{key}: the saved exposure was bounded, not known: {note}",
-                    UserWarning, stacklevel=2,
-                )
+                message = f"{key}: the saved exposure was bounded, not known: {note}"
+                warnings.warn(message, UserWarning, stacklevel=2)
+                if loader_warnings is not None:
+                    loader_warnings.append(message)
     return result, exposure_notes
 
 
@@ -965,6 +965,7 @@ def _process_single_spectrum(
         raise ValueError(_collision_message(key_collisions))
     kind = _normalise_kind(data_config.get("kind"), "counts_npz")
     live: list[list[float] | None] = [None, None]
+    loader_warnings: list[str] = []
     first_hit = [None, None]
     if kind == "tpx1_fits":
         roi = data_config.get("roi") or config.get("roi")
@@ -974,6 +975,7 @@ def _process_single_spectrum(
             raise ValueError("first-hit spectra require a one-pixel ROI; use a density map with binning one for multiple pixels")
         first_hit = [nereids.FirstHit(_first_hit_shutters(run.shutters)) for run in runs]
         exposure_notes = {key: run.exposure_notes for key, run in zip(_FIRST_HIT_KEYS, runs, strict=True)}
+        loader_warnings = [note for run in runs for note in run.exposure_notes]
         cube, open_cube = cubes
         tpx1_edges = np.ascontiguousarray(runs[0].edges)
         data_path = _resolve_path(base, data_config.get("sample_path"))
@@ -995,7 +997,7 @@ def _process_single_spectrum(
         open_beam = _validate_array("open_beam_counts", arrays[open_beam_key])
         _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))
     if kind != "tpx1_fits":
-        first_hit, exposure_notes = _npz_first_hit(arrays)
+        first_hit, exposure_notes = _npz_first_hit(arrays, loader_warnings=loader_warnings)
         if sample.ndim == 3 and any(a is not None for a in first_hit):
             roi = data_config.get("roi") or config.get("roi")
             sample = _apply_roi(sample, roi)
@@ -1079,6 +1081,7 @@ def _process_single_spectrum(
         {
             "mode": "single_spectrum",
             "input_kind": kind,
+            "loader_warnings": loader_warnings,
             "data_path": str(data_path),
             "output_npz": str(result_npz),
             "time_range_us": [float(edges[0]), float(edges[-1])],
@@ -1103,11 +1106,13 @@ def _process_density_map(
     path = _resolve_path(base, data_config.get("path"))
     arrays = _npz_arrays(path) if path is not None and path.suffix == ".npz" else None
     crop: dict[str, Any] | None = None
+    loader_warnings: list[str] = []
     sample_live = open_live = None
 
     if kind == "tpx1_fits":
         roi = data_config.get("roi") or config.get("roi")
         tpx1_runs = _load_tpx1_pair(base, data_config)
+        loader_warnings = [note for run in tpx1_runs for note in run.exposure_notes]
         sample, open_beam = (run.counts for run in tpx1_runs)
         edges = tpx1_runs[0].edges
         full_shape = sample.shape[1:]
@@ -1191,7 +1196,7 @@ def _process_density_map(
     if kind == "tpx1_fits":
         first_hit = [nereids.MapFirstHit(_first_hit_shutters(run.shutters)) for run in tpx1_runs]
     elif arrays is not None:
-        first_hit, _ = _npz_first_hit(arrays, spatial=True)
+        first_hit, _ = _npz_first_hit(arrays, spatial=True, loader_warnings=loader_warnings)
         for run, acquisition in enumerate(first_hit):
             if acquisition is not None and acquisition.preceding_counts is not None:
                 history = acquisition.preceding_counts
@@ -1266,6 +1271,7 @@ def _process_density_map(
     return {
         "mode": "density_map",
         "input_kind": kind,
+        "loader_warnings": loader_warnings,
         "data_path": None if path is None else str(path),
         "output_npz": str(result_npz),
         "time_range_us": [float(edges[0]), float(edges[-1])],
@@ -1809,6 +1815,7 @@ def process_resonance_dataset(
             "message": "NEREIDS resonance workflow completed",
             "manifest_path": manifest["manifest_path"],
             "validation_warnings": validation["warnings"],
+            "loader_warnings": result["loader_warnings"],
             "results": result,
         })
         summary_path.write_text(json.dumps(summary, indent=2, allow_nan=False))

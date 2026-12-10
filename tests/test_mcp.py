@@ -10,6 +10,7 @@ import io
 import itertools
 import json
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -393,6 +394,7 @@ class TestCountsManifest:
     def test_tpx1_single_spectrum_retains_each_runs_first_hit_metadata(self, tmp_path, monkeypatch):
         analysis = self._analysis()
         analysis["data"] = self._tpx1_runs(tmp_path, starts_s=np.arange(695, 703) * 1e-6)
+        _write_exposure_log(tmp_path / "open.nxs.h5", np.ones(61))
         analysis["data"]["roi"] = {"x0": 1, "y0": 0, "width": 1, "height": 1}
         manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
         assert validate_resonance_dataset(str(manifest))["valid"] is True
@@ -430,7 +432,8 @@ class TestCountsManifest:
             replay = process_resonance_dataset(str(manifest), output_dir=str(tmp_path / "replay"))
         assert replay["success"], replay
         assert replay["results"]["deviance"] == result["results"]["deviance"]
-        assert [str(w.message) for w in replay_warnings] == [
+        replay_notes = [str(w.message) for w in replay_warnings]
+        assert replay_notes == [
             f"{key}: the saved exposure was bounded, not known: {note}"
             for key, note in zip(expected, notes, strict=True)
         ]
@@ -438,6 +441,12 @@ class TestCountsManifest:
             for key, metadata in expected.items():
                 assert metadata["shutters"] == [list(s) for s in getattr(captured["region"], key).shutters]
                 assert json.loads(str(saved[key])) == metadata
+
+        for response, messages in ((result, notes), (replay, replay_notes)):
+            saved_summary = json.loads(Path(response["summary_json"]).read_text())
+            for summary in (response, saved_summary):
+                assert summary.get("loader_warnings") == messages
+                assert summary["results"].get("loader_warnings") == messages
 
     def test_raw_and_nexus_pairs_that_cannot_be_read_exactly_are_refused(self, tmp_path, monkeypatch):
         """A pooled tpx1 spectrum, an incomplete beam log, part of a run, and inexact edges are refused."""
