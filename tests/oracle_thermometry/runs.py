@@ -15,18 +15,32 @@ from oracle_thermometry.pooling import _Pair
 FOIL_THERMOCOUPLES = tuple(f"BL10:CS:GenIO2:E1262:TC{i}User" for i in range(4))
 
 
+def _window_charge(values):
+    """Sum the exposure window in pairs of eight-aligned blocks."""
+    if len(values) <= 128:
+        return float(values.sum())
+    half = 8 * (len(values) // 16)
+    return _window_charge(values[:half]) + _window_charge(values[half:])
+
+
 def _load(run: tuple[str, str]) -> tuple[NDArray[np.float64], NDArray[np.float64], Any, float, str]:
     folder, log = run
-    record = nereids.read_run_log(str(log), "proton_charge")
+    prefix = f"the exposure cannot be placed in {log}: "
+    try:
+        record = nereids.read_run_log(str(log), "proton_charge")
+    except (ValueError, OSError) as error:
+        raise type(error)(f"{prefix}cannot read proton_charge: {error}") from error
     charge = np.asarray(record.values, dtype=float)
     if record.n_dropped_corrupt:
-        raise ValueError(f"{log} lost {record.n_dropped_corrupt} corrupt proton-charge entries")
+        raise ValueError(f"{prefix}lost {record.n_dropped_corrupt} corrupt proton-charge entries")
     if not np.all(np.isfinite(charge)) or (len(charge) and charge.min() < 0):
-        raise ValueError(f"{log} holds a proton charge that is negative or not finite")
-    pulses = float(np.count_nonzero(charge > 0))
-    total = float(charge.sum())
-    if not (pulses > 0 and total > 0):
-        raise ValueError(f"{log} holds no proton charge")
+        raise ValueError(f"{prefix}a proton charge is negative or not finite")
+    if not np.any(charge > 0):
+        raise ValueError(f"{prefix}the log holds no proton charge")
+    state = nereids.read_run_log(str(log), "BL10:Det:PIXELMAN:ACQ:ACTIVE")
+    on = state.times[np.flatnonzero(state.values)[0]]
+    window = charge[record.times >= on]
+    total = _window_charge(window)
     chunks = nereids.fits_run_chunks(str(folder))
     if not chunks:
         raise ValueError(f"{folder} holds no FITS frames")
@@ -34,13 +48,11 @@ def _load(run: tuple[str, str]) -> tuple[NDArray[np.float64], NDArray[np.float64
     chunk = chunks[0]
     counts, edges, camera = nereids.load_fits_run(str(folder))
     triggers = [float(shutter[2]) for shutter in camera]
-    # The run log opens before the camera and closes after it, so it may hold more entries, never fewer.
-    if len(charge) < max(triggers):
+    if len(window) < max(triggers):
         raise ValueError(
-            f"{log} holds {len(charge)} proton-charge entries for {max(triggers):.0f} camera triggers in {folder}"
+            f"{prefix}the window holds {len(window)} proton-charge entries for {max(triggers):.0f} camera triggers in {folder}"
         )
-    if pulses > min(triggers):
-        raise ValueError(f"{log} holds {pulses:.0f} charged pulses for {min(triggers):.0f} camera triggers in {folder}")
+    pulses = min(min(triggers), float(np.count_nonzero(window)))
     shutters = [(start, end, pulses) for start, end, _ in camera]
     return counts, np.asarray(edges, dtype=float), shutters, total, chunk
 

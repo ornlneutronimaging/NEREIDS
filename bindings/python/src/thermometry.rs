@@ -35,8 +35,8 @@ use nereids_workflow::thermometry::{
 };
 
 use super::{
-    PyPhononSpectrum, PyResonanceData, fits_error, map_io_error, parse_library_name,
-    retrieval_error, warn_unevaluated,
+    PyPhononSpectrum, PyResonanceData, fits_error, parse_library_name, retrieval_error,
+    warn_unevaluated,
 };
 
 /// A refusal as a ValueError that holds the refusal's own text.
@@ -1070,9 +1070,11 @@ fn beamline(foil_thermocouples: Vec<String>) -> Beamline {
 }
 
 /// The Python error of a workflow that did not finish; `reading` for a failure at a reading.
-fn failed(error: WorkflowError, reading: bool) -> PyErr {
+pub(super) fn failed(error: WorkflowError, reading: bool) -> PyErr {
     match error {
-        WorkflowError::Log { source, .. } => map_io_error(source),
+        WorkflowError::Log { ref source, .. } => {
+            super::io_error_with_message(source, error.to_string())
+        }
         WorkflowError::Frames { source, .. } => fits_error(source),
         WorkflowError::Fetch(FetchError::Retrieval { source, .. }) if reading => {
             PyRuntimeError::new_err(source.to_string())
@@ -1105,6 +1107,7 @@ fn warn_pulled(py: Python<'_>, isotope: &str, pull: f64) -> PyResult<()> {
 /// A workflow's note as a UserWarning of the caller of the Python function that ran it.
 fn warn_of(py: Python<'_>, note: &Note) -> PyResult<()> {
     match note {
+        Note::UnplacedBeamEntries(message) => super::user_warning(py, message, CALLER),
         Note::DuplicateChunks {
             frames,
             chunk,
@@ -1113,10 +1116,7 @@ fn warn_of(py: Python<'_>, note: &Note) -> PyResult<()> {
             let text = format!(
                 "{frames}: loaded chunk {chunk}; chunks {duplicates:?} hold the same frames and sidecars"
             );
-            let message = std::ffi::CString::new(text)
-                .map_err(|error| PyValueError::new_err(error.to_string()))?;
-            let category = py.get_type::<pyo3::exceptions::PyUserWarning>();
-            PyErr::warn(py, category.as_any(), &message, CALLER)
+            super::user_warning(py, &text, CALLER)
         }
         Note::UnevaluatedRanges {
             z,

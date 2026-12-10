@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from os import PathLike
 from typing import Any, Literal, overload
 
 import numpy as np
@@ -631,18 +632,36 @@ def load_fits_run(
     folder: str,
     chunk: str | None = None,
     beam_pulses: float | None = None,
-    beam_charge: list[float] | None = None,
+    nexus: str | PathLike[str] | None = None,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], list[tuple[float, float, float]]]:
     """Load one chunk of a single-shutter raw Timepix-1 frame-mode run folder.
 
-    Returns raw counts in (time bin, row, column), time-bin edges in µs, and
-    ``(start_us, end_us, triggers)`` of each shutter. ``beam_pulses`` is a known
-    beam-trigger count that must not exceed camera triggers. Alternatively,
-    ``beam_charge`` supplies one finite nonnegative charge per camera trigger;
-    its positive entries set exposure. Supply only one of these options.
-    A last frame
-    ending at the shutter's close is left out; runs of several shutters raise
-    ``ValueError``.
+    The last frame ending at shutter close is left out.
+    The warning uses the camera setting when it is logged from camera start. Otherwise,
+    total triggers and counted acquisitions bound the acquisition size.
+
+    Parameters
+    ----------
+    folder : str
+        Raw frame folder.
+    chunk : str, optional
+        Chunk to read. Identical chunks load once with a warning.
+    beam_pulses : float, optional
+        Known beam triggers, at most the camera trigger count.
+    nexus : path-like, optional
+        VENUS NeXus file with proton-charge, acquisition-state and acquisition-counter logs.
+        Bounds cover untriggered entries, counter-capped missing slots and one acquisition past the log.
+        The warning prints the stored pulse bounds, charge bounds and window charge as shortest round-trip decimals.
+
+    Returns
+    -------
+    tuple
+        Raw counts in (time bin, row, column), time-bin edges in µs and (start_us, end_us, triggers) per shutter.
+
+    Raises
+    ------
+    ValueError
+        For several shutters, different chunks without a selection, invalid exposure, or both beam_pulses and nexus.
     """
     ...
 

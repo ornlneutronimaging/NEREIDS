@@ -102,3 +102,21 @@ def _write_tpx1_run(folder, frames, triggers, starts_s=None):
         f"0\t{starts_s[0]}\t{length}\r\n1\t0\t0\r\n"
     )
     (folder / "run_0_114_ShutterCount.txt").write_text(f"0\t{triggers}\r\n1\t0\r\n")
+
+
+def _write_exposure_log(path, charges, *, start=0.0, counter=None):
+    """Write charge at 60 Hz and the two VENUS camera logs."""
+    import h5py
+    import numpy as np
+
+    times = np.arange(len(charges)) / 60.0
+    with h5py.File(path, "w") as handle:
+        handle["entry/duration"] = times[-1]
+        logs = handle.create_group("entry/DASlogs")
+        logs["proton_charge/time"] = times
+        logs["proton_charge/value"] = charges
+        logs["BL10:Det:PIXELMAN:ACQ:ACTIVE/time"] = [0.0, start]
+        logs["BL10:Det:PIXELMAN:ACQ:ACTIVE/value"] = [0, 1]
+        posts, values = counter if counter is not None else ([start], [1])
+        logs["BL10:Det:PIXELMAN:ACQ:NUM/time"] = posts
+        logs["BL10:Det:PIXELMAN:ACQ:NUM/value"] = values

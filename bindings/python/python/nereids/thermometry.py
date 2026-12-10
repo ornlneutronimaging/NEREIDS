@@ -617,13 +617,16 @@ def pool(
 ) -> tuple[Pooled, FoilRegion | None]:
     """Pool the counts of the pixels behind the foil in a raw Timepix-1 sample and open-beam pair.
 
-    Beam pulses are the charge-log entries with charge, at most 0.07 % above the
-    pulses the camera exposed in the runs this was measured on.
+    The warning prints the stored pulse bounds, charge bounds and window charge as shortest
+    round-trip decimals. Bounds cover untriggered entries, counter-capped missing slots and
+    one acquisition past the log.
 
     Parameters
     ----------
     sample, open_beam : tuple of str
-        Each run's frame folder and the NeXus file that holds its charge log.
+        Each run's frames folder and NeXus charge and camera logs. The first active state
+        starts the charge window. The camera setting bounds acquisition size if logged from
+        camera start. Otherwise, total triggers and counted acquisitions bound it.
     region : ndarray of bool, optional
         The pixels to pool, in (row, column). None finds them from the pair.
 
@@ -664,7 +667,7 @@ def calibrate(
     Parameters
     ----------
     sample, open_beam : tuple of str
-        Each run's frame folder and the NeXus file that holds its charge log.
+        Each run's frame folder and the NeXus file with its charge and camera logs.
     material : str
         Element symbol of the foil.
     thickness_mm : float
@@ -739,7 +742,7 @@ def read_temperature(
     calibration : FoilCalibration
         A usable calibration of the same instrument and foil.
     sample, open_beam : tuple of str
-        Each run's frame folder and the NeXus file that holds its charge log.
+        Each run's frame folder and the NeXus file with its charge and camera logs.
     region : ndarray of bool, optional
         The pixels behind the foil alone. None finds them from the pair.
 

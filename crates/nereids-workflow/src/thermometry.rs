@@ -39,8 +39,16 @@ pub struct RawRun {
 /// What a beamline names its logs, and where its flight path starts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Beamline {
+    /// SNS accelerator pulse period, s.
+    pub pulse_period_s: f64,
     /// Name of the proton-charge log, one entry per accelerator pulse.
     pub charge_log: String,
+    /// Name of the camera acquisition-state log.
+    pub acquisition_state_log: String,
+    /// Name of the camera acquisition-counter log.
+    pub acquisition_counter_log: String,
+    /// DASlogs name of the camera's triggers per acquisition setting, or `None` when run files omit it.
+    pub acquisition_triggers_log: Option<String>,
     /// Names of the foil thermocouples' logs; fewer than two give the reference temperature no sd.
     pub foil_thermocouples: Vec<String>,
     /// Start of the fitted flight path in m, where a calibration's options give none.
@@ -51,7 +59,11 @@ impl Beamline {
     /// VENUS at the SNS, with the four foil thermocouples of its furnace.
     pub fn venus() -> Self {
         Self {
+            pulse_period_s: 1.0 / 60.0,
             charge_log: "proton_charge".into(),
+            acquisition_state_log: "BL10:Det:PIXELMAN:ACQ:ACTIVE".into(),
+            acquisition_counter_log: "BL10:Det:PIXELMAN:ACQ:NUM".into(),
+            acquisition_triggers_log: None,
             foil_thermocouples: (0..4)
                 .map(|i| format!("BL10:CS:GenIO2:E1262:TC{i}User"))
                 .collect(),
@@ -150,7 +162,7 @@ pub enum FetchError {
 #[derive(Debug, thiserror::Error)]
 pub enum WorkflowError {
     /// A log could not be read.
-    #[error("{source}")]
+    #[error("the exposure cannot be placed in {log}: cannot read {pv}: {source}")]
     Log {
         /// The NeXus file.
         log: PathBuf,
@@ -327,6 +339,8 @@ pub enum Note {
         /// The chunks that equal it.
         duplicates: Vec<String>,
     },
+    /// Bounds on pulses and charge when individual triggers cannot be placed.
+    UnplacedBeamEntries(String),
     /// Ranges of an isotope's evaluation that are parsed and not evaluated.
     UnevaluatedRanges {
         /// Atomic number.
@@ -392,6 +406,69 @@ impl LoadedRun {
     }
 }
 
+fn timed(record: &RunLog) -> runs::TimedLog<'_> {
+    runs::TimedLog {
+        times: &record.times,
+        values: &record.values,
+        dropped: record.n_dropped_corrupt,
+    }
+}
+
+/// Reads the beam and camera logs and returns the exposure rule for the run's FITS shutters.
+///
+/// # Errors
+/// Returns a log error if any record cannot be read, or a refusal if the exposure cannot be placed.
+pub fn read_exposure(
+    source: &dyn Source,
+    run: &RawRun,
+    beamline: &Beamline,
+) -> Result<
+    impl FnOnce(&[nereids_io::fits_stack::Shutter]) -> Result<runs::Exposure, WorkflowError> + use<>,
+    WorkflowError,
+> {
+    let read = |pv: &str| {
+        source
+            .run_log(&run.log, pv)
+            .map_err(|source| WorkflowError::Log {
+                log: run.log.clone(),
+                pv: pv.to_owned(),
+                source,
+            })
+    };
+    let log = text(&run.log);
+    let frames = text(&run.frames);
+    let record = read(&beamline.charge_log)?;
+    let charge = runs::ChargeLog::new(&log, record.times, record.values, record.n_dropped_corrupt)?;
+    let state = read(&beamline.acquisition_state_log)?;
+    let counter = read(&beamline.acquisition_counter_log)?;
+    let acquisition_triggers = beamline
+        .acquisition_triggers_log
+        .as_deref()
+        .map(read)
+        .transpose()?;
+    let pulse_period_s = beamline.pulse_period_s;
+    Ok(move |shutters: &[nereids_io::fits_stack::Shutter]| {
+        let camera: Vec<_> = shutters
+            .iter()
+            .map(|s| Shutter {
+                start_us: s.start_us,
+                end_us: s.end_us,
+                triggers: s.triggers,
+            })
+            .collect();
+        Ok(runs::place_exposure(
+            &log,
+            &frames,
+            &charge,
+            timed(&state),
+            timed(&counter),
+            &camera,
+            pulse_period_s,
+            acquisition_triggers.as_ref().map(timed),
+        )?)
+    })
+}
+
 fn load(
     source: &dyn Source,
     run: &RawRun,
@@ -401,14 +478,7 @@ fn load(
 ) -> Result<LoadedRun, WorkflowError> {
     hooks.step(Step::Loading(run.frames.clone()))?;
     let (log, frames) = (text(&run.log), text(&run.frames));
-    let record = source
-        .run_log(&run.log, &beamline.charge_log)
-        .map_err(|source| WorkflowError::Log {
-            log: run.log.clone(),
-            pv: beamline.charge_log.clone(),
-            source,
-        })?;
-    let beam = runs::beam_charge(&log, &record.values, record.n_dropped_corrupt)?;
+    let place = read_exposure(source, run, beamline)?;
     let unread = |source| WorkflowError::Frames {
         frames: run.frames.clone(),
         source,
@@ -428,33 +498,31 @@ fn load(
         hooks.noted(&note)?;
         notes.push(note);
     }
-    let camera: Vec<Shutter> = (fits.shutters.iter())
-        .map(|shutter| Shutter {
-            start_us: shutter.start_us,
-            end_us: shutter.end_us,
-            triggers: shutter.triggers,
-        })
-        .collect();
-    let shutters = runs::exposed_shutters(&log, &frames, &beam, &camera)?;
+    let exposure = place(&fits.shutters)?;
+    if let Some(message) = exposure.ambiguity(&log, &frames) {
+        let note = Note::UnplacedBeamEntries(message);
+        hooks.noted(&note)?;
+        notes.push(note);
+    }
     Ok(LoadedRun {
         counts: fits.counts,
         edges_us: fits.edges_us,
-        shutters,
-        charge: beam.total,
+        shutters: exposure.shutters,
+        charge: exposure.charge,
         chunk: fits.chunk,
     })
 }
 
 /// Pools the counts of the pixels behind the foil in a raw sample and open-beam pair.
 ///
-/// The beam pulses of each run are its charge log's entries with charge. A run's load, of
+/// The camera logs place the run's exposure within its charge log. A run's load, of
 /// its log and its frames, has no cancel check inside.
 ///
 /// # Arguments
 /// * `source` — Where the logs and frames are read.
 /// * `sample`, `open` — The two runs.
 /// * `region` — The pixels to pool, in (row, column); `None` finds them from the pair.
-/// * `beamline` — The beamline; only its `charge_log` is read.
+/// * `beamline` — Names of the beam and camera logs.
 /// * `hooks` — Progress, cancel and notes.
 ///
 /// # Errors
@@ -677,7 +745,7 @@ pub struct Calibrated {
 /// * `thickness_mm` — Foil thickness in mm.
 /// * `temperature_k` — The foil's temperature in K.
 /// * `options` — The region, the flight path's start and rule, the reference sd and the library.
-/// * `beamline` — The names of the charge log and of the foil thermocouples' logs, and the flight path's start where `options` give none.
+/// * `beamline` — The names of the charge log, the camera logs and the foil thermocouples' logs, and the flight path's start where `options` give none.
 /// * `hooks` — Progress, cancel and notes.
 ///
 /// # Errors
@@ -836,7 +904,7 @@ pub struct Read {
 /// * `held` — What the reading holds of a usable calibration of the same instrument and foil.
 /// * `sample`, `open` — The sample run and its open-beam run.
 /// * `region` — The pixels behind the foil alone; `None` finds them from the pair.
-/// * `beamline` — The beamline; only its `charge_log` is read.
+/// * `beamline` — Names of the beam and camera logs.
 /// * `hooks` — Progress, cancel and notes.
 ///
 /// # Errors
@@ -958,6 +1026,9 @@ mod tests {
         fn charge(&mut self, file: &str, values: &[f64]) {
             let times: Vec<f64> = (0..values.len()).map(|k| k as f64 / 60.0).collect();
             self.log(file, "proton_charge", &times, values);
+            let venus = Beamline::venus();
+            self.log(file, &venus.acquisition_state_log, &[0.0], &[1.0]);
+            self.log(file, &venus.acquisition_counter_log, &[1.0], &[1.0]);
         }
 
         fn run(&mut self, frames: &str, counts: Array3<f64>, triggers: f64, chunks: &[&str]) {
@@ -1055,7 +1126,14 @@ mod tests {
         let mut charge = vec![2.0; 1000];
         charge.extend([0.0; 100]);
         source.charge("sample.nxs.h5", &charge);
-        source.charge("open.nxs.h5", &vec![1.0; 1000]);
+        source.log(
+            "sample.nxs.h5",
+            "BL10:Det:PIXELMAN:ACQ:ACTIVE",
+            &[0.0, 1.0],
+            &[0.0, 1.0],
+        );
+        source.charge("open.nxs.h5", &vec![1.0; 1060]);
+        source.log("open.nxs.h5", &venus.acquisition_state_log, &[1.0], &[1.0]);
         source.run("sample", counts(), 1000.0, &["114", "116"]);
         source.run("open", counts(), 1000.0, &["118"]);
         let mask = Array2::from_elem((3, 3), true);
@@ -1073,7 +1151,7 @@ mod tests {
         };
         let (sample, open) = (raw("sample"), raw("open"));
         let pooling = pool(&source, &sample, &open, Some(mask.view()), &venus, hooks).unwrap();
-        assert_eq!(pooling.pooled.charge_ratio, 2.0);
+        assert_eq!(pooling.pooled.charge_ratio, 1.88);
         assert_eq!(pooling.pooled.pixels, 9.0);
         assert_eq!(pooling.pooled.chunks, Some(("114".into(), "118".into())));
         assert_eq!(pooling.pooled.sample_counts.len(), 4);
@@ -1083,9 +1161,41 @@ mod tests {
             chunk: "114".into(),
             duplicates: vec!["116".into()],
         };
-        assert_eq!(pooling.notes.as_slice(), std::slice::from_ref(&duplicate));
-        // The note is given when the run is loaded: after its three reads, before the open run's.
-        assert_eq!(*told.lock().unwrap(), [(duplicate.clone(), 3)]);
+        let Note::UnplacedBeamEntries(message) = &pooling.notes[1] else {
+            panic!("expected exposure bounds")
+        };
+        assert_eq!(
+            message,
+            "sample.nxs.h5, frames sample: 40 entries of the charge window carry no camera \
+             trigger, and the logs do not say which. Up to 999 exposed pulses may be missing from \
+             the charge log: 0 pulse slots inside the window have no entry. The camera's triggers \
+             per acquisition are not logged, so these are worst-case bounds: one acquisition may \
+             hold up to 999 triggers, and at most one may run past the last entry. The fit uses \
+             940 beam pulses and the window charge of 1880; beam pulses lie in [0, 1000]; \
+             the charge lies in [0, 3878]."
+        );
+        let ambiguity = pooling.notes[1].clone();
+        let open_note = |name| {
+            Note::UnplacedBeamEntries(format!(
+                "{name}.nxs.h5, frames {name}: Up to 999 exposed pulses may be missing from the charge \
+             log: 0 pulse slots inside the window have no entry. The camera's triggers per acquisition \
+             are not logged, so these are worst-case bounds: one acquisition may hold up to 999 triggers, \
+             and at most one may run past the last entry. The fit uses 1000 beam pulses and the window \
+             charge of 1000; beam pulses lie in [1, 1000]; the charge lies in [1, 1999]."
+            ))
+        };
+        assert_eq!(
+            pooling.notes,
+            [duplicate.clone(), ambiguity.clone(), open_note("open")]
+        );
+        assert_eq!(
+            *told.lock().unwrap(),
+            [
+                (duplicate.clone(), 5),
+                (ambiguity.clone(), 5),
+                (open_note("open"), 10)
+            ]
+        );
         assert_eq!(
             *steps.lock().unwrap(),
             [
@@ -1096,13 +1206,36 @@ mod tests {
         );
         let reads = [
             "proton_charge of sample.nxs.h5",
+            "BL10:Det:PIXELMAN:ACQ:ACTIVE of sample.nxs.h5",
+            "BL10:Det:PIXELMAN:ACQ:NUM of sample.nxs.h5",
             "chunks of sample",
             "frames of sample",
             "proton_charge of open.nxs.h5",
+            "BL10:Det:PIXELMAN:ACQ:ACTIVE of open.nxs.h5",
+            "BL10:Det:PIXELMAN:ACQ:NUM of open.nxs.h5",
             "chunks of open",
             "frames of open",
         ];
         assert_eq!(source.seen(), reads);
+
+        let setting = "camera_triggers";
+        source.log(
+            "open.nxs.h5",
+            setting,
+            &[0.0, 1.0, 2.0],
+            &[600.0, 500.0, 450.0],
+        );
+        let configured = Beamline {
+            acquisition_triggers_log: Some(setting.into()),
+            ..venus.clone()
+        };
+        let place = read_exposure(&source, &open, &configured).unwrap();
+        let placed = place(&source.frames(&open.frames).unwrap().shutters).unwrap();
+        assert_eq!(placed.acquisition_size, runs::AcquisitionSize::Setting);
+        assert_eq!(placed.acquisition_max, 500.0);
+        assert_eq!(placed.pulse_bounds, [500.0, 1000.0]);
+        assert_eq!(placed.charge_bounds, [500.0, 1500.0]);
+        source.seen();
 
         let pooled = |source: &Prepared, sample: &str, open: &str, mask: &Array2<bool>| {
             let (sample, open) = (raw(sample), raw(open));
@@ -1121,7 +1254,7 @@ mod tests {
         source.run("dark", counts(), 1000.0, &["114"]);
         assert_eq!(
             pooled(&source, "dark", "open", &mask),
-            "dark.nxs.h5 holds no proton charge"
+            "the exposure cannot be placed in dark.nxs.h5: the log holds no proton charge"
         );
         assert_eq!(source.seen(), ["proton_charge of dark.nxs.h5"]);
         // The log and the frames are named as the caller named them.
@@ -1129,7 +1262,7 @@ mod tests {
         source.run("short", counts(), 1000.0, &["114"]);
         assert_eq!(
             pooled(&source, "short", "open", &mask),
-            "short.nxs.h5 holds 900 proton-charge entries for 1000 camera triggers in short"
+            "the exposure cannot be placed in short.nxs.h5: the window holds 900 proton-charge entries for 1000 camera triggers in short"
         );
         source.charge("empty.nxs.h5", &vec![1.0; 1000]);
         source.run("empty", counts(), 1000.0, &[]);
@@ -1168,6 +1301,16 @@ mod tests {
             Hooks::default(),
         );
         assert!(matches!(unread, Err(WorkflowError::Log { ref pv, .. }) if pv == "proton_charge"));
+        source.charge("inactive.nxs.h5", &[1.0; 1000]);
+        source.run("inactive", counts(), 1000.0, &["114"]);
+        source.logs.remove(&(
+            "inactive.nxs.h5".into(),
+            venus.acquisition_state_log.clone(),
+        ));
+        assert!(
+            matches!(pool(&source, &raw("inactive"), &sample, Some(mask.view()), &venus, Hooks::default()),
+            Err(WorkflowError::Log {pv, ..}) if pv == venus.acquisition_state_log)
+        );
         source.charge("unframed.nxs.h5", &vec![1.0; 1000]);
         let unframed = raw("unframed");
         let unread = pool(
@@ -1206,8 +1349,8 @@ mod tests {
             source.seen().len()
         };
         assert_eq!(stopped_at(Step::Loading("sample".into())), 0);
-        assert_eq!(stopped_at(Step::Loading("open".into())), 3);
-        assert_eq!(stopped_at(Step::Pooling), 6);
+        assert_eq!(stopped_at(Step::Loading("open".into())), 5);
+        assert_eq!(stopped_at(Step::Pooling), 10);
 
         // A reading cancelled at its last step makes no fit: with no isotope the fit is refused.
         let held = Held {
@@ -1299,13 +1442,13 @@ mod tests {
             noted_with("wide", false),
             (
                 "the sample and open-beam runs do not share time bins and pixels".to_string(),
-                vec![duplicate.clone()],
-                6
+                vec![duplicate.clone(), ambiguity, open_note("wide")],
+                10
             )
         );
         assert_eq!(
             noted_with("open", true),
-            ("the workflow was cancelled".to_string(), vec![duplicate], 3)
+            ("the workflow was cancelled".to_string(), vec![duplicate], 5)
         );
 
         // An evaluation's ranges that are not evaluated are noted when it is fetched, before a fit.
@@ -1315,7 +1458,10 @@ mod tests {
         let told = Mutex::new(Vec::new());
         let tell = |note: &Note| {
             told.lock().unwrap().push(note.clone());
-            cancel.store(true, Ordering::Relaxed);
+            cancel.store(
+                matches!(note, Note::UnevaluatedRanges { .. }),
+                Ordering::Relaxed,
+            );
         };
         let hooks = Hooks {
             progress: None,
@@ -1333,6 +1479,7 @@ mod tests {
         );
         assert!(matches!(stopped, Err(WorkflowError::Cancelled)));
         let told = told.into_inner().unwrap();
+        assert_eq!(told[..2], [open_note("long"), open_note("long_open")]);
         let [
             Note::UnevaluatedRanges {
                 z: 73,
@@ -1340,7 +1487,7 @@ mod tests {
                 ranges: 2,
                 left_out,
             },
-        ] = &told[..]
+        ] = &told[2..]
         else {
             panic!("{told:?}")
         };
@@ -1423,7 +1570,7 @@ mod tests {
         source.stop_during = Some(("frames of sample".into(), cancel.clone()));
         let (steps, reads) = followed(&source, pooled, &cancel);
         assert_eq!(steps, [Step::Loading("sample".into())]);
-        assert_eq!(reads.len(), 3);
+        assert_eq!(reads.len(), 5);
     }
 
     #[test]
@@ -1461,11 +1608,11 @@ mod tests {
         };
         assert_eq!(
             started(31.0, CalibrateOptions::default()),
-            (window("31"), 7)
+            (window("31"), 11)
         );
         // A start the options give is the one used, whatever the beamline's is.
-        assert_eq!(started(31.0, given(27.0)), (window("27"), 7));
-        assert_eq!(started(f64::NAN, given(27.0)), (window("27"), 7));
+        assert_eq!(started(31.0, given(27.0)), (window("27"), 11));
+        assert_eq!(started(f64::NAN, given(27.0)), (window("27"), 11));
         // The start used is checked before a file is read, the beamline's as the options'.
         let words = |got: &str| format!("flight_path_m must be positive and finite, got {got}");
         assert_eq!(started(-1.0, CalibrateOptions::default()), (words("-1"), 0));

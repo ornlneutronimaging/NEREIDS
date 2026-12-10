@@ -10,6 +10,7 @@ import io
 import itertools
 import json
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -32,7 +33,7 @@ from nereids.mcp.server import (
     validate_resonance_dataset,
 )
 
-from _fixtures import _refused, _synthetic_u238_entry, _write_tpx1_run
+from _fixtures import _write_exposure_log, _refused, _synthetic_u238_entry, _write_tpx1_run
 
 
 def _load_endf_or_skip(**kwargs):
@@ -374,16 +375,13 @@ class TestCountsManifest:
         assert any("unsupported fit settings" in e for e in report["errors"])
 
     @staticmethod
-    def _tpx1_runs(tmp_path):
-        frames = np.arange(48, dtype=float).reshape(6, 2, 4) % 5
-        _write_tpx1_run(tmp_path / "sample", frames, triggers=40)
-        _write_tpx1_run(tmp_path / "open", 2 * frames, triggers=60)
-        import h5py
-        for run, count in (("sample", 40), ("open", 60)):
-            with h5py.File(tmp_path / f"{run}.nxs.h5", "w") as handle:
-                handle["entry/duration"] = float(count)
-                handle["entry/DASlogs/proton_charge/time"] = np.arange(count, dtype=float)
-                handle["entry/DASlogs/proton_charge/value"] = np.ones(count)
+    def _tpx1_runs(tmp_path, starts_s=None):
+        bins = 6 if starts_s is None else len(starts_s)
+        frames = np.arange(bins * 8, dtype=float).reshape(bins, 2, 4) % 5
+        _write_tpx1_run(tmp_path / "sample", frames, triggers=40, starts_s=starts_s)
+        _write_tpx1_run(tmp_path / "open", 2 * frames, triggers=60, starts_s=starts_s)
+        _write_exposure_log(tmp_path / "sample.nxs.h5", [3.0] * 6 + [1.0] * 40 + [0.0], start=0.1)
+        _write_exposure_log(tmp_path / "open.nxs.h5", np.ones(60))
         return {
             "kind": "tpx1_fits",
             "sample_path": "sample",
@@ -395,31 +393,61 @@ class TestCountsManifest:
 
     def test_tpx1_single_spectrum_retains_each_runs_first_hit_metadata(self, tmp_path, monkeypatch):
         analysis = self._analysis()
-        analysis["data"] = self._tpx1_runs(tmp_path)
+        analysis["data"] = self._tpx1_runs(tmp_path, starts_s=np.arange(695, 703) * 1e-6)
+        _write_exposure_log(tmp_path / "open.nxs.h5", np.ones(61))
         analysis["data"]["roi"] = {"x0": 1, "y0": 0, "width": 1, "height": 1}
         manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
         assert validate_resonance_dataset(str(manifest))["valid"] is True
         captured = {}
+        fit_counts = nereids.fit_counts
 
         def fit(measurement, calibration):
             captured["region"] = measurement.regions[0]
-            return self._fake_fit()
+            return fit_counts(measurement, calibration)
 
         monkeypatch.setattr(nereids, "fit_counts", fit)
-        result = process_resonance_dataset(str(manifest))
+        with pytest.warns(UserWarning) as raw_warnings:
+            result = process_resonance_dataset(str(manifest))
         assert result["success"], result
-        for run, folder in (("sample", "sample"), ("open", "open")):
-            counts, edges, shutters = nereids.load_fits_run(str(tmp_path / folder))
-            got = getattr(captured["region"], f"{run}_first_hit")
-            assert got.shutters == [(a, b, int(n)) for a, b, n in shutters]
-            assert getattr(captured["region"], f"{run}_live") is None
-        saved = np.load(result["results"]["output_npz"], allow_pickle=False)
-        assert json.loads(str(saved["sample_first_hit"]))["shutters"] == [list(s) for s in captured["region"].sample_first_hit.shutters]
-        # An exported spectrum keeps its law when it is read as counts_npz.
+        notes = [str(w.message) for w in raw_warnings]
+        assert "1 entry of the charge window carries no camera trigger" in notes[0]
+        expected = {}
+        with np.load(result["results"]["output_npz"], allow_pickle=False) as saved:
+            for run, note in zip(("sample", "open"), notes, strict=True):
+                key = f"{run}_first_hit"
+                _, _, shutters = nereids.load_fits_run(str(tmp_path / run))
+                acquisition = getattr(captured["region"], key)
+                assert acquisition.shutters == [(a, b, int(n)) for a, b, n in shutters]
+                assert getattr(captured["region"], f"{run}_live") is None
+                metadata = json.loads(str(saved[key]))
+                assert metadata["shutters"] == [list(s) for s in acquisition.shutters]
+                triggers = metadata["shutters"][0][2]
+                window = 40 if run == "sample" else 61
+                assert f"The fit uses {triggers} beam pulses and the window charge of {window}; beam pulses lie in [" in note
+                assert metadata["exposure_notes"] == [note]
+                expected[key] = metadata
+
         analysis["data"] = {"kind": "counts_npz", "path": result["results"]["output_npz"]}
-        replay = process_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)))
+        manifest = _write_json_frontmatter_manifest(tmp_path, analysis)
+        with pytest.warns(UserWarning) as replay_warnings:
+            replay = process_resonance_dataset(str(manifest), output_dir=str(tmp_path / "replay"))
         assert replay["success"], replay
-        assert [list(s) for s in captured["region"].sample_first_hit.shutters] == json.loads(str(saved["sample_first_hit"]))["shutters"]
+        assert replay["results"]["deviance"] == result["results"]["deviance"]
+        replay_notes = [str(w.message) for w in replay_warnings]
+        assert replay_notes == [
+            f"{key}: the saved exposure was bounded, not known: {note}"
+            for key, note in zip(expected, notes, strict=True)
+        ]
+        with np.load(replay["results"]["output_npz"], allow_pickle=False) as saved:
+            for key, metadata in expected.items():
+                assert metadata["shutters"] == [list(s) for s in getattr(captured["region"], key).shutters]
+                assert json.loads(str(saved[key])) == metadata
+
+        for response, messages in ((result, notes), (replay, replay_notes)):
+            saved_summary = json.loads(Path(response["summary_json"]).read_text())
+            for summary in (response, saved_summary):
+                assert summary.get("loader_warnings") == messages
+                assert summary["results"].get("loader_warnings") == messages
 
     def test_raw_and_nexus_pairs_that_cannot_be_read_exactly_are_refused(self, tmp_path, monkeypatch):
         """A pooled tpx1 spectrum, an incomplete beam log, part of a run, and inexact edges are refused."""
@@ -434,7 +462,6 @@ class TestCountsManifest:
 
         tmp_path = root / "beam_log"
         tmp_path.mkdir()
-        import h5py
         data = self._tpx1_runs(tmp_path)
         with pytest.raises(ValueError, match="data.sample_nexus.*complete NeXus"):
             _load_tpx1_pair(tmp_path, {**data, "sample_nexus": None})
@@ -444,20 +471,20 @@ class TestCountsManifest:
             report = validate_resonance_dataset(str(_write_json_frontmatter_manifest(tmp_path, analysis)))
             assert not report["valid"]
             assert any(f"data.{key}" in error for error in report["errors"])
-        for values in (np.zeros(40), np.ones(39), np.ones(41),
-                       np.full(40, np.nan), np.full(40, np.inf), np.full(40, -1.)):
-            with h5py.File(tmp_path / "sample.nxs.h5", "w") as handle:
-                handle["entry/duration"] = float(len(values))
-                handle["entry/DASlogs/proton_charge/time"] = np.arange(len(values), dtype=float)
-                handle["entry/DASlogs/proton_charge/value"] = values
+        for values in (np.zeros(40), np.ones(39), np.full(40, np.nan),
+                       np.full(40, np.inf), np.full(40, -1.)):
+            _write_exposure_log(tmp_path / "sample.nxs.h5", values)
             with pytest.raises(ValueError):
                 _load_tpx1_pair(tmp_path, data)
-        with h5py.File(tmp_path / "sample.nxs.h5", "w") as handle:
-            handle["entry/duration"] = 40.
-            handle["entry/DASlogs/proton_charge/time"] = np.arange(40, dtype=float)
-            handle["entry/DASlogs/proton_charge/value"] = np.r_[np.zeros(5), np.ones(35)]
-        sample, _ = _load_tpx1_pair(tmp_path, data)
-        assert sample[2][0][2] == 35
+        _write_exposure_log(tmp_path / "sample.nxs.h5", np.r_[np.ones(6), np.zeros(5), np.ones(35)], start=0.1)
+        with pytest.warns(UserWarning) as notes:
+            sample, _ = _load_tpx1_pair(tmp_path, data)
+        assert len(notes) == 2
+        assert ("The fit uses 35 beam pulses and the window charge of 35; beam pulses lie in [0, 40]; "
+                "the charge lies in [0, 74].") in str(notes[0].message)
+        assert ("The fit uses 60 beam pulses and the window charge of 60; beam pulses lie in [1, 60]; "
+                "the charge lies in [1, 119].") in str(notes[1].message)
+        assert sample.shutters[0][2] == 35
 
         tmp_path = root / "partial_chunk"
         tmp_path.mkdir()
@@ -600,12 +627,17 @@ class TestCountsManifest:
                      lambda: _npz_first_hit({"sample_first_hit": np.asarray(metadata)}, spatial=spatial), match="integer")
         text = json.dumps({"shutters": [[650., 658., 1000]], "preceding_counts": 4})
         for encoded in (text, text.encode("utf-8")):
-            acquisition, other = _npz_first_hit({"sample_first_hit": np.asarray(encoded)})
+            (acquisition, other), notes = _npz_first_hit({"sample_first_hit": np.asarray(encoded)})
             assert acquisition.shutters == [(650., 658., 1000)]
             assert acquisition.preceding_counts == 4
             assert other is None
+            assert notes == {}
         for encoded in ("not JSON", json.dumps({"shutters": [], "unknown": 1}), "{}"):
             _refused(f"{encoded!r}", lambda: _npz_first_hit({"sample_first_hit": np.asarray(encoded)}))
+        for notes in ("note", None, ["note", 2]):
+            metadata = json.dumps({"shutters": [[650., 658., 1000]], "exposure_notes": notes})
+            with pytest.raises(ValueError, match="exposure_notes must be a list of strings"):
+                _npz_first_hit({"sample_first_hit": np.asarray(metadata)})
 
     def test_first_hit_npz_cannot_hide_pixel_pooling_with_pixels_one(self, tmp_path, monkeypatch):
         analysis = self._analysis()

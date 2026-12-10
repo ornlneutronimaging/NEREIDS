@@ -3119,6 +3119,7 @@ dependencies = [
  "nereids-io",
  "nereids-physics",
  "nereids-pipeline",
+ "nereids-workflow",
  "opener",
  "rayon",
  "rfd",
