@@ -1097,10 +1097,9 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
 
 /// Fits the instrument to the pooled counts of a reference foil of known temperature.
 ///
-/// Two free fits with the temperature held, one from where the lines are aligned and one from where the
-/// coarsest beam whose fit converges places the instrument, give `t0`, the flight path and the pulse; the
-/// one with the lower count deviance is kept. The zero-gap rule then holds the flight path where the reference,
-/// read as a sample, reads its temperature, and refits `t0` and the pulse.
+/// A free fit with the temperature held gives `t0`, the flight path and the pulse. The
+/// zero-gap rule then holds the flight path where the reference, read as a sample, reads its
+/// temperature, and refits `t0` and the pulse.
 ///
 /// # Arguments
 /// * `pair` — Counts of the foil's region in the reference pair.
@@ -1116,10 +1115,14 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
 /// The calibration, usable or not; under the zero-gap rule it is not converged when no
 /// flight path within reach reads the reference at its temperature.
 ///
+/// Only a free fit that is unconverged, on a bound or without an sd is restarted, from the
+/// coarsest capped beam whose fit has none of these. The restart is kept only if it has
+/// none; no deviances are compared.
+///
 /// # Errors
 /// [`PipelineError::InvalidParameter`] if the rules cannot be followed, a window holds too
 /// few bins or a foil isotope is not named for its data; [`PipelineError::Cancelled`] once
-/// `cancel` is set. A refusal of the free fit passes through.
+/// `cancel` is set. A refusal of the first free fit passes through.
 #[allow(clippy::too_many_arguments)]
 pub fn calibrate_pooled(
     pair: &Pooled,
