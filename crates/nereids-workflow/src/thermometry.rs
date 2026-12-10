@@ -39,6 +39,8 @@ pub struct RawRun {
 /// What a beamline names its logs, and where its flight path starts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Beamline {
+    /// SNS accelerator pulse period, s.
+    pub pulse_period_s: f64,
     /// Name of the proton-charge log, one entry per accelerator pulse.
     pub charge_log: String,
     /// Name of the camera acquisition-state log.
@@ -55,6 +57,7 @@ impl Beamline {
     /// VENUS at the SNS, with the four foil thermocouples of its furnace.
     pub fn venus() -> Self {
         Self {
+            pulse_period_s: 1.0 / 60.0,
             charge_log: "proton_charge".into(),
             acquisition_state_log: "BL10:Det:PIXELMAN:ACQ:ACTIVE".into(),
             acquisition_counter_log: "BL10:Det:PIXELMAN:ACQ:NUM".into(),
@@ -435,6 +438,7 @@ pub fn read_exposure(
     let charge = runs::ChargeLog::new(&log, record.times, record.values, record.n_dropped_corrupt)?;
     let state = read(&beamline.acquisition_state_log)?;
     let counter = read(&beamline.acquisition_counter_log)?;
+    let pulse_period_s = beamline.pulse_period_s;
     Ok(move |shutters: &[nereids_io::fits_stack::Shutter]| {
         let camera: Vec<_> = shutters
             .iter()
@@ -451,6 +455,7 @@ pub fn read_exposure(
             timed(&state),
             timed(&counter),
             &camera,
+            pulse_period_s,
         )?)
     })
 }
