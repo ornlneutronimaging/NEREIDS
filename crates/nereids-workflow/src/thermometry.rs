@@ -441,11 +441,11 @@ pub fn read_exposure(
     let charge = runs::ChargeLog::new(&log, record.times, record.values, record.n_dropped_corrupt)?;
     let state = read(&beamline.acquisition_state_log)?;
     let counter = read(&beamline.acquisition_counter_log)?;
-    let acquisition_triggers = if let Some(pv) = &beamline.acquisition_triggers_log {
-        Some(timed(&read(pv)?).max_acquisition_triggers(&log)?)
-    } else {
-        None
-    };
+    let acquisition_triggers = beamline
+        .acquisition_triggers_log
+        .as_deref()
+        .map(read)
+        .transpose()?;
     let pulse_period_s = beamline.pulse_period_s;
     Ok(move |shutters: &[nereids_io::fits_stack::Shutter]| {
         let camera: Vec<_> = shutters
@@ -464,7 +464,7 @@ pub fn read_exposure(
             timed(&counter),
             &camera,
             pulse_period_s,
-            acquisition_triggers,
+            acquisition_triggers.as_ref().map(timed),
         )?)
     })
 }
@@ -1132,7 +1132,8 @@ mod tests {
             &[0.0, 1.0],
             &[0.0, 1.0],
         );
-        source.charge("open.nxs.h5", &vec![1.0; 1000]);
+        source.charge("open.nxs.h5", &vec![1.0; 1060]);
+        source.log("open.nxs.h5", &venus.acquisition_state_log, &[1.0], &[1.0]);
         source.run("sample", counts(), 1000.0, &["114", "116"]);
         source.run("open", counts(), 1000.0, &["118"]);
         let mask = Array2::from_elem((3, 3), true);
@@ -1222,7 +1223,7 @@ mod tests {
             "open.nxs.h5",
             setting,
             &[0.0, 1.0, 2.0],
-            &[400.0, 500.0, 450.0],
+            &[600.0, 500.0, 450.0],
         );
         let configured = Beamline {
             acquisition_triggers_log: Some(setting.into()),
@@ -1230,7 +1231,7 @@ mod tests {
         };
         let place = read_exposure(&source, &open, &configured).unwrap();
         let placed = place(&source.frames(&open.frames).unwrap().shutters).unwrap();
-        assert!(placed.acquisition_logged);
+        assert_eq!(placed.acquisition_size, runs::AcquisitionSize::Setting);
         assert_eq!(placed.acquisition_max, 500.0);
         assert_eq!(placed.pulse_bounds, [500.0, 1000.0]);
         assert_eq!(placed.charge_bounds, [500.0, 1500.0]);

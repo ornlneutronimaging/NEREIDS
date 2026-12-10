@@ -194,8 +194,8 @@ acquisition-state and acquisition-counter logs. Charge entries from camera
 start through the end of the log determine the beam triggers. Each run gives
 pulse and charge bounds for untriggered entries, missing pulse slots capped by
 the acquisition counter, and one acquisition past the last charge entry.
-The warning identifies the per-acquisition limit as the logged camera setting or the
-worst case from total triggers and counted acquisitions.
+The warning uses the camera setting when it is logged from camera start. Otherwise,
+total triggers and counted acquisitions bound the acquisition size.
 A saved raw spectrum fit keeps each run's `exposure_notes` and issues them as warnings on replay.
 See the [raw Timepix-1 contract](python-api.md#raw-timepix-1-runs).
 A single spectrum requires a one-pixel ROI. A map

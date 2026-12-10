@@ -637,8 +637,8 @@ def load_fits_run(
     """Load one chunk of a single-shutter raw Timepix-1 frame-mode run folder.
 
     The last frame ending at shutter close is left out.
-    The warning identifies the per-acquisition limit as the logged camera setting or the
-    worst case from total triggers and counted acquisitions.
+    The warning uses the camera setting when it is logged from camera start. Otherwise,
+    total triggers and counted acquisitions bound the acquisition size.
 
     Parameters
     ----------

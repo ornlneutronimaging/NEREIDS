@@ -19,6 +19,17 @@ pub struct TimedLog<'a> {
     pub dropped: usize,
 }
 
+/// Source of the maximum trigger count for one acquisition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcquisitionSize {
+    /// The setting log covers camera start.
+    Setting,
+    /// No setting log was supplied.
+    WorstCase,
+    /// The first setting was logged after camera start.
+    WorstCaseLateSetting,
+}
+
 /// Exposure of camera shutters in a proton-charge log.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Exposure {
@@ -32,8 +43,8 @@ pub struct Exposure {
     pub unplaced_entries: f64,
     /// Maximum number of triggers in one acquisition.
     pub acquisition_max: f64,
-    /// Whether the camera logged the maximum triggers per acquisition.
-    pub acquisition_logged: bool,
+    /// Source of the acquisition limit.
+    pub acquisition_size: AcquisitionSize,
     /// Maximum exposed pulses missing from the charge log.
     pub unlogged_pulses: f64,
     /// Lower and upper counts of exposed beam pulses.
@@ -88,18 +99,22 @@ impl Exposure {
             note.push_str(&format!(" ({})", gaps.join(", ")));
         }
         let size = self.acquisition_max;
-        if self.acquisition_logged {
-            note.push_str(&format!(
+        let worst_case = |reason| {
+            format!(
+                ". The camera's {reason}, so these are worst-case bounds: one acquisition may hold up \
+                 to {size:.0} triggers, and at most one may run past the last entry."
+            )
+        };
+        note.push_str(&match self.acquisition_size {
+            AcquisitionSize::Setting => format!(
                 ". Each acquisition holds at most {size:.0} triggers (logged camera setting), \
                  and at most one may run past the last entry."
-            ));
-        } else {
-            note.push_str(&format!(
-                ". The camera's triggers per acquisition are not logged, so these are worst-case \
-                 bounds: one acquisition may hold up to {size:.0} triggers, and at most one may \
-                 run past the last entry."
-            ));
-        }
+            ),
+            AcquisitionSize::WorstCase => worst_case("triggers per acquisition are not logged"),
+            AcquisitionSize::WorstCaseLateSetting => {
+                worst_case("triggers-per-acquisition log starts after camera start")
+            }
+        });
         if !self.counter_steps.is_empty() {
             let steps = self
                 .counter_steps
@@ -154,30 +169,30 @@ fn unplaced(log: &str, detail: impl fmt::Display) -> PipelineError {
     refusal(format!("the exposure cannot be placed in {log}: {detail}"))
 }
 
-fn checked_acquisition_triggers(log: &str, size: f64) -> Result<f64, PipelineError> {
-    if positive(size) && size.fract() == 0.0 {
-        Ok(size)
-    } else {
-        Err(unplaced(
-            log,
-            "triggers per acquisition must be a positive, finite whole number",
-        ))
-    }
-}
-
 impl TimedLog<'_> {
-    /// Returns the largest logged camera setting in triggers per acquisition.
-    ///
-    /// # Errors
-    /// Refuses an empty or corrupt record, invalid times, or settings other than positive whole counts.
-    pub fn max_acquisition_triggers(&self, log: &str) -> Result<f64, PipelineError> {
+    fn acquisition_limit(&self, log: &str, on: f64) -> Result<Option<f64>, PipelineError> {
         self.check_times(log, "triggers-per-acquisition")?;
-        let mut maximum = None;
-        for &value in self.values {
-            let size = checked_acquisition_triggers(log, value)?;
-            maximum = Some(size.max(maximum.unwrap_or(0.0)));
+        if self.values.is_empty() {
+            return Err(unplaced(log, "no triggers-per-acquisition entries"));
         }
-        maximum.ok_or_else(|| unplaced(log, "no triggers-per-acquisition entries"))
+        if self
+            .values
+            .iter()
+            .any(|&v| !positive(v) || v.fract() != 0.0)
+        {
+            return Err(unplaced(
+                log,
+                "triggers per acquisition must be a positive, finite whole number",
+            ));
+        }
+        let after_start = self.times.partition_point(|&t| t <= on);
+        if after_start == 0 {
+            return Ok(None);
+        }
+        Ok(self.values[after_start - 1..]
+            .iter()
+            .copied()
+            .reduce(f64::max))
     }
 
     fn check_times(&self, log: &str, kind: &str) -> Result<(), PipelineError> {
@@ -317,13 +332,14 @@ fn slot_through(first: f64, last: f64, matches: impl Fn(f64) -> bool) -> f64 {
 
 /// Places the camera exposure between the first active state and the last charge entry.
 ///
-/// The warning states whether the per-acquisition limit comes from the logged camera setting or the worst case allowed by the trigger total and counted acquisitions.
+/// The per-acquisition limit uses the camera setting when it is logged from camera start.
+/// Otherwise the trigger total and counted acquisitions give the worst-case limit.
 ///
 /// # Arguments
 /// * `charge` — Unlogged pulses cover missing slots capped by the counter, plus one acquisition past the log's end. Each may carry up to the largest window charge.
 /// * `counter` — The counter restarts at zero at camera start. Its last count plus one gives the number of acquisitions `A`.
 /// * `camera` — Each shutter has the same trigger count `T`.
-/// * `acquisition_triggers` — Largest logged camera setting, a positive whole trigger count when supplied.
+/// * `acquisition_triggers` — Positive, finite, whole trigger counts. The limit is the largest setting from the last entry at or before camera start onward.
 /// * `pulse_period_s` — Positive, finite accelerator pulse period in seconds.
 ///
 /// # Errors
@@ -337,7 +353,7 @@ pub fn place_exposure(
     counter: TimedLog<'_>,
     camera: &[Shutter],
     pulse_period_s: f64,
-    acquisition_triggers: Option<f64>,
+    acquisition_triggers: Option<TimedLog<'_>>,
 ) -> Result<Exposure, PipelineError> {
     if !positive(pulse_period_s) {
         return Err(unplaced(
@@ -438,10 +454,17 @@ pub fn place_exposure(
     let charged = window.iter().filter(|&&q| q > 0.0).count() as f64;
     let pulses = triggers.min(charged);
     let unplaced_entries = n - triggers;
-    let acquisition_max = match acquisition_triggers {
-        Some(size) => checked_acquisition_triggers(log, size)?,
-        None if last_count + 1.0 <= triggers => triggers - last_count,
-        None => triggers,
+    let worst_case = if last_count + 1.0 <= triggers {
+        triggers - last_count
+    } else {
+        triggers
+    };
+    let (acquisition_size, acquisition_max) = match acquisition_triggers {
+        None => (AcquisitionSize::WorstCase, worst_case),
+        Some(setting) => match setting.acquisition_limit(log, on)? {
+            None => (AcquisitionSize::WorstCaseLateSetting, worst_case),
+            Some(size) => (AcquisitionSize::Setting, size),
+        },
     };
     let mut unlogged_pulses = acquisition_max;
     let mut previous = 0.0;
@@ -470,7 +493,7 @@ pub fn place_exposure(
         charge: total,
         unplaced_entries,
         acquisition_max,
-        acquisition_logged: acquisition_triggers.is_some(),
+        acquisition_size,
         unlogged_pulses,
         pulse_bounds,
         charge_bounds,
@@ -730,7 +753,10 @@ mod tests {
         {
             let values = trace.map(|t| if all_charged || t == 0.0 { 2.0 } else { 0.0 });
             let log = charge(&trace, &values, 0).unwrap();
-            for setting in [None, Some(8.0)] {
+            for (setting, size_source) in [
+                (None, AcquisitionSize::WorstCase),
+                (Some(timed(&[0.0], &[8.0])), AcquisitionSize::Setting),
+            ] {
                 let placed = trace_exposure(&log, setting).unwrap();
                 assert_eq!(
                     (placed.pulses, placed.charge),
@@ -740,7 +766,7 @@ mod tests {
                     (placed.acquisition_max, placed.unlogged_pulses),
                     (8.0, 12.0)
                 );
-                assert_eq!(placed.acquisition_logged, setting.is_some());
+                assert_eq!(placed.acquisition_size, size_source);
                 assert_eq!(placed.pulse_bounds, [0.0, 12.0]);
                 assert_eq!(placed.charge_bounds, [0.0, upper_charge]);
                 let [low, high] = placed.pulse_bounds;
@@ -755,11 +781,11 @@ mod tests {
                 }));
             }
         }
-        for setting in [0.0, 2.5, f64::NAN, f64::INFINITY] {
+        for setting in &[[0.0], [2.5], [f64::NAN], [f64::INFINITY]] {
             assert_eq!(
                 text(trace_exposure(
                     &charge(&trace, &[2.0; 12], 0).unwrap(),
-                    Some(setting)
+                    Some(timed(&[0.0], setting))
                 )),
                 "the exposure cannot be placed in beam: triggers per acquisition must be a positive, finite whole number"
             );
@@ -768,6 +794,46 @@ mod tests {
             triggers: 4.0,
             ..camera[0]
         }];
+        let unit_charges = charge(&[0.0, 1.0, 2.0, 3.0], &[1.0; 4], 0).unwrap();
+        let four_triggers = |setting| {
+            place_exposure(
+                "beam",
+                "frames",
+                &unit_charges,
+                active,
+                timed(&[0.0], &[0.0]),
+                &four,
+                1.0,
+                setting,
+            )
+            .unwrap()
+        };
+        let late = four_triggers(Some(timed(&[8.0], &[1.0])));
+        assert_eq!(
+            (late.pulse_bounds, late.charge_bounds),
+            ([0.0, 4.0], [0.0, 8.0])
+        );
+        assert_eq!(late.acquisition_size, AcquisitionSize::WorstCaseLateSetting);
+        assert!(late.ambiguity("beam", "frames").unwrap().contains(
+            "The camera's triggers-per-acquisition log starts after camera start, so these are \
+             worst-case bounds: one acquisition may hold up to 4 triggers, and at most one may run \
+             past the last entry."
+        ));
+        let absent = four_triggers(None);
+        assert_eq!(
+            (late.pulse_bounds, late.charge_bounds),
+            (absent.pulse_bounds, absent.charge_bounds)
+        );
+        for (setting, maximum) in [
+            (timed(&[-2.0, -1.0], &[4.0, 1.0]), 1.0),
+            (timed(&[-2.0, -1.0, 1.0], &[4.0, 1.0, 2.0]), 2.0),
+        ] {
+            let placed = four_triggers(Some(setting));
+            assert_eq!(
+                (placed.acquisition_size, placed.acquisition_max),
+                (AcquisitionSize::Setting, maximum)
+            );
+        }
         let missing_tick = [0, 2, 3, 4].map(|i| f64::from(i) / 60.0);
         let incomplete = charge(&missing_tick, &[1.0, 0.0, 0.0, 0.0], 0).unwrap();
         let placed = expose(
@@ -1024,7 +1090,7 @@ mod tests {
             paused_counter,
             &camera,
             period,
-            Some(50.0),
+            Some(timed(&[0.0], &[50.0])),
         )
         .unwrap();
         assert_eq!(placed.unlogged_pulses, 200.0);

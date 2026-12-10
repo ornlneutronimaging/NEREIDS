@@ -1915,8 +1915,8 @@ fn user_warning(py: Python<'_>, text: &str, level: i32) -> PyResult<()> {
 ///
 /// The loader omits a final frame ending at shutter close because it can record several times
 /// its neighbours' counts.
-/// The warning identifies the per-acquisition limit as the logged camera setting or the worst case
-/// from total triggers and counted acquisitions.
+/// The warning uses the camera setting when it is logged from camera start. Otherwise, total
+/// triggers and counted acquisitions bound the acquisition size.
 ///
 /// Args:
 ///     folder: The run folder of ``<prefix>_<chunk>_<frame>.fits`` frames and

@@ -617,9 +617,9 @@ def pool(
 ) -> tuple[Pooled, FoilRegion | None]:
     """Pool the counts of the pixels behind the foil in a raw Timepix-1 sample and open-beam pair.
 
-    The warning bounds pulses and charge for untriggered entries, counter-capped missing slots
-    and one acquisition past the log. It identifies the per-acquisition limit as the logged camera
-    setting or the worst case from total triggers and counted acquisitions.
+    Bounds cover untriggered entries, counter-capped missing slots and one acquisition past
+    the log. The warning uses the camera setting when it is logged from camera start. Otherwise,
+    total triggers and counted acquisitions bound the acquisition size.
 
     Parameters
     ----------

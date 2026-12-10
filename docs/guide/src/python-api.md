@@ -592,8 +592,8 @@ A `UserWarning` gives pulse and charge bounds for each run loaded with `nexus`.
 The bounds allow for entries without a trigger, missing pulse slots in each
 counter interval, and one acquisition past the last charge entry. The counter
 limits how many missing slots can belong to exposed acquisitions. The warning
-identifies the per-acquisition limit as the logged camera setting or the worst
-case from total triggers and counted acquisitions. The upper charge bound
+uses the camera setting when it is logged from camera start. Otherwise, total
+triggers and counted acquisitions bound the acquisition size. The upper charge bound
 assumes each unlogged pulse carried at most the largest charge in the window.
 Supply `beam_pulses` alone for a known beam-trigger count within the camera count.
 The GUI permits camera-only inspection. Raw fits in the GUI and MCP require
