@@ -1159,7 +1159,8 @@ mod tests {
             "sample.nxs.h5, frames sample: 40 entries of the charge window carry no camera \
              trigger, and the logs do not say which. Up to 500 exposed pulses may be missing from \
              the charge log: 0 pulse slots inside the window have no entry, and at most one \
-             acquisition (500 pulses) may run past its last entry. Beam pulses lie in [400, 1000]; \
+             acquisition (500 pulses) may run past its last entry. The fit uses 940 beam pulses and the window charge; \
+             beam pulses lie in [400, 1000]; \
              the charge lies in [0.425532, 1.53191] of the window charge."
         );
         let ambiguity = pooling.notes[1].clone();
@@ -1167,7 +1168,8 @@ mod tests {
             Note::UnplacedBeamEntries(format!(
                 "{name}.nxs.h5, frames {name}: Up to 500 exposed pulses may be missing from the charge \
              log: 0 pulse slots inside the window have no entry, and at most one acquisition \
-             (500 pulses) may run past its last entry. Beam pulses lie in [500, 1000]; the charge \
+             (500 pulses) may run past its last entry. The fit uses 1000 beam pulses and the window charge; \
+             beam pulses lie in [500, 1000]; the charge \
              lies in [0.5, 1.5] of the window charge."
             ))
         };

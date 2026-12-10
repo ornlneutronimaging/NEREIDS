@@ -194,6 +194,7 @@ acquisition-state and acquisition-counter logs. Charge entries from camera
 start through the end of the log determine the beam triggers. Each run gives
 pulse and charge bounds for untriggered entries, missing pulse slots capped by
 the acquisition counter, and one acquisition past the last charge entry.
+A saved raw spectrum fit keeps each run's `exposure_notes` and issues them as warnings on replay.
 See the [raw Timepix-1 contract](python-api.md#raw-timepix-1-runs).
 A single spectrum requires a one-pixel ROI. A map
 requires binning one and at most one empty pixel. Counts from different pixels

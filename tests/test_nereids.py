@@ -2641,8 +2641,8 @@ class TestTimepix1Runs:
             "and the logs do not say which. Up to 5 exposed pulses may be missing from the charge "
             "log: 0 pulse slots inside the window have no entry, and at most one acquisition "
             "(5 pulses) may run past its last entry. Counter steps above one: 0.400 s: +2. "
-            "Beam pulses lie in [9, 20]; the charge lies in [0.6, 1.33333] "
-            "of the window charge."
+            "The fit uses 15 beam pulses and the window charge; beam pulses lie in [9, 20]; "
+            "the charge lies in [0.6, 1.33333] of the window charge."
         )
         with pytest.raises(ValueError, match="only one of beam_pulses and nexus"):
             nereids.load_fits_run(str(tmp_path), beam_pulses=8, nexus=log)

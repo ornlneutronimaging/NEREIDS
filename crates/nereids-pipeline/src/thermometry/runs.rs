@@ -102,8 +102,10 @@ impl Exposure {
         let [low, high] = self.pulse_bounds;
         let [q_low, q_high] = self.charge_bounds.map(|q| general(q / self.charge, 6));
         note.push_str(&format!(
-            " Beam pulses lie in [{low:.0}, {high:.0}]; the charge lies in [{q_low}, {q_high}] \
-             of the window charge."
+            " The fit uses {:.0} beam {} and the window charge; beam pulses lie in [{low:.0}, {high:.0}]; \
+             the charge lies in [{q_low}, {q_high}] of the window charge.",
+            self.pulses,
+            pulse(self.pulses)
         ));
         Some(note)
     }
@@ -684,7 +686,8 @@ mod tests {
             placed.ambiguity("beam", "frames").unwrap(),
             "beam, frames frames: Up to 3 exposed pulses may be missing from the charge log: \
              1 pulse slot inside the window has no entry (0.017 s: 1 slot), and at most one \
-             acquisition (2 pulses) may run past its last entry. Beam pulses lie in [0, 4]; \
+             acquisition (2 pulses) may run past its last entry. The fit uses 1 beam pulse and the window charge; \
+             beam pulses lie in [0, 4]; \
              the charge lies in [0, 4] of the window charge."
         );
         let one_hz = |times: &[f64], values: &[f64], counter| {
@@ -888,7 +891,8 @@ mod tests {
             "beam, frames frames: Up to 8 exposed pulses may be missing from the charge log: \
              177 pulse slots inside the window have no entry (1.017 s: 59 slots, 2.017 s: 59 slots, \
              3.017 s: 59 slots), and at most one acquisition (1 pulse) may run past its last entry. \
-             Counter steps above one: 2.000 s: +2, 4.000 s: +3. Beam pulses lie in [0, 4]; \
+             Counter steps above one: 2.000 s: +2, 4.000 s: +3. The fit uses 3 beam pulses and the window charge; \
+             beam pulses lie in [0, 4]; \
              the charge lies in [0, 5.57143] of the window charge."
         );
         let mut dark = vec![0.0; 1100];

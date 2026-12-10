@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import math
 import re
+import warnings
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 try:
@@ -704,10 +705,15 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
 
 
 
-def _load_tpx1_pair(
-    base: Path, data_config: dict[str, Any]
-) -> list[tuple[np.ndarray, np.ndarray, list[tuple[float, float, float]]]]:
-    """Raw Timepix-1 sample and open-beam runs: counts, edges and shutters."""
+class _Tpx1Run(NamedTuple):
+    counts: np.ndarray
+    edges: np.ndarray
+    shutters: list[tuple[float, float, float]]
+    exposure_notes: list[str]
+
+
+def _load_tpx1_pair(base: Path, data_config: dict[str, Any]) -> list[_Tpx1Run]:
+    """Load the raw sample and open-beam runs with their exposure notes."""
     runs = []
     for run in ("sample", "open_beam"):
         folder = _resolve_path(base, data_config.get(f"{run}_path"))
@@ -724,12 +730,22 @@ def _load_tpx1_pair(
                 f"{run} chunks record different triggers, so the run's beam pulses "
                 "cannot be split between them"
             )
-        runs.append(
-            nereids.load_fits_run(str(folder), data_config.get(f"{run}_chunk"), nexus=nexus)
-        )
-    (sample, edges, _), (open_beam, open_edges, _) = runs
-    _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))
-    if not np.array_equal(edges, open_edges):
+        try:
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                loaded = nereids.load_fits_run(str(folder), data_config.get(f"{run}_chunk"), nexus=nexus)
+        finally:
+            for warning in caught:
+                warnings.warn(warning.message)
+        exposure_prefix = f"{nexus}, frames {folder}:"
+        notes = [
+            str(w.message) for w in caught
+            if issubclass(w.category, UserWarning) and str(w.message).startswith(exposure_prefix)
+        ]
+        runs.append(_Tpx1Run(*loaded, notes))
+    sample, open_beam = runs
+    _require_same_shape("sample_counts", sample.counts, ("open_beam_counts", open_beam.counts))
+    if not np.array_equal(sample.edges, open_beam.edges):
         raise ValueError("tpx1_fits sample and open_beam time-bin edges must match exactly")
     return runs
 
@@ -752,10 +768,17 @@ def _first_hit_shutters(shutters):
     return result
 
 
-def _npz_first_hit(arrays, *, spatial=False):
-    """Explicit JSON metadata; absence retains the ordinary Poisson law."""
+_FIRST_HIT_KEYS = ("sample_first_hit", "open_first_hit")
+
+
+def _npz_first_hit(arrays, *, spatial=False, warn_exposure=True):
+    """Read first-hit acquisitions and exposure notes from JSON metadata.
+
+    A run without first-hit metadata uses the ordinary Poisson law.
+    """
     result = []
-    for key in ("sample_first_hit", "open_first_hit"):
+    exposure_notes = {}
+    for key in _FIRST_HIT_KEYS:
         if key not in arrays:
             result.append(None)
             continue
@@ -764,8 +787,14 @@ def _npz_first_hit(arrays, *, spatial=False):
             raise ValueError(f"{key} must be a scalar JSON string")
         text = value.item()
         metadata = json.loads(text.decode("utf-8") if isinstance(text, bytes) else text)
-        if not isinstance(metadata, dict) or set(metadata) - {"shutters", "preceding_counts"} or "shutters" not in metadata:
-            raise ValueError(f"{key} needs shutters and optional preceding_counts")
+        if (not isinstance(metadata, dict) or "shutters" not in metadata
+                or set(metadata) - {"shutters", "preceding_counts", "exposure_notes"}):
+            raise ValueError(f"{key} needs shutters and accepts optional preceding_counts and exposure_notes")
+        notes = metadata.get("exposure_notes", [])
+        if not isinstance(notes, list) or not all(isinstance(note, str) for note in notes):
+            raise ValueError(f"{key} exposure_notes must be a list of strings")
+        if "exposure_notes" in metadata:
+            exposure_notes[key] = notes
         shutters = _first_hit_shutters(metadata["shutters"])
         preceding = metadata.get("preceding_counts")
         if preceding is not None:
@@ -777,7 +806,13 @@ def _npz_first_hit(arrays, *, spatial=False):
                          if spatial else integers[0])
         constructor = nereids.MapFirstHit if spatial else nereids.FirstHit
         result.append(constructor(shutters, preceding))
-    return result
+        if warn_exposure:
+            for note in notes:
+                warnings.warn(
+                    f"{key}: the saved exposure was bounded, not known: {note}",
+                    UserWarning, stacklevel=2,
+                )
+    return result, exposure_notes
 
 
 # Keys that describe per-bin live time, bare or run-prefixed. Any other key
@@ -821,8 +856,7 @@ _FIT_OUTPUT_KEYS = {
     "pixels",
     "file",
     "allow_pickle",
-    "sample_first_hit",
-    "open_first_hit",
+    *_FIRST_HIT_KEYS,
 }
 
 
@@ -935,12 +969,13 @@ def _process_single_spectrum(
     if kind == "tpx1_fits":
         roi = data_config.get("roi") or config.get("roi")
         runs = _load_tpx1_pair(base, data_config)
-        cubes = [np.ascontiguousarray(_apply_roi(counts, roi)) for counts, _, _ in runs]
+        cubes = [np.ascontiguousarray(_apply_roi(run.counts, roi)) for run in runs]
         if cubes[0].shape[1:] != (1, 1):
             raise ValueError("first-hit spectra require a one-pixel ROI; use a density map with binning one for multiple pixels")
-        first_hit = [nereids.FirstHit(_first_hit_shutters(run[2])) for run in runs]
+        first_hit = [nereids.FirstHit(_first_hit_shutters(run.shutters)) for run in runs]
+        exposure_notes = {key: run.exposure_notes for key, run in zip(_FIRST_HIT_KEYS, runs, strict=True)}
         cube, open_cube = cubes
-        tpx1_edges = np.ascontiguousarray(runs[0][1])
+        tpx1_edges = np.ascontiguousarray(runs[0].edges)
         data_path = _resolve_path(base, data_config.get("sample_path"))
         arrays = {}
         sample, open_beam = cube, open_cube
@@ -960,7 +995,7 @@ def _process_single_spectrum(
         open_beam = _validate_array("open_beam_counts", arrays[open_beam_key])
         _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))
     if kind != "tpx1_fits":
-        first_hit = _npz_first_hit(arrays)
+        first_hit, exposure_notes = _npz_first_hit(arrays)
         if sample.ndim == 3 and any(a is not None for a in first_hit):
             roi = data_config.get("roi") or config.get("roi")
             sample = _apply_roi(sample, roi)
@@ -1032,9 +1067,12 @@ def _process_single_spectrum(
     ):
         if arr is not None:
             fit_arrays[str(data_config.get(config_key, default_key))] = arr
-    for key, acquisition in zip(("sample_first_hit", "open_first_hit"), first_hit):
+    for key, acquisition in zip(_FIRST_HIT_KEYS, first_hit, strict=True):
         if acquisition is not None:
-            fit_arrays[key] = np.asarray(json.dumps({"shutters": acquisition.shutters, "preceding_counts": acquisition.preceding_counts}))
+            metadata = {"shutters": acquisition.shutters, "preceding_counts": acquisition.preceding_counts}
+            if key in exposure_notes:
+                metadata["exposure_notes"] = exposure_notes[key]
+            fit_arrays[key] = json.dumps(metadata)
     np.savez_compressed(result_npz, **fit_arrays)
     summary = _fit_result_summary(result, names)
     summary.update(
@@ -1070,7 +1108,8 @@ def _process_density_map(
     if kind == "tpx1_fits":
         roi = data_config.get("roi") or config.get("roi")
         tpx1_runs = _load_tpx1_pair(base, data_config)
-        (sample, edges, _), (open_beam, _, _) = tpx1_runs
+        sample, open_beam = (run.counts for run in tpx1_runs)
+        edges = tpx1_runs[0].edges
         full_shape = sample.shape[1:]
         sample, open_beam = _apply_roi(sample, roi), _apply_roi(open_beam, roi)
         sample, crop = _limit_pixels(sample, max_pixels)
@@ -1150,9 +1189,9 @@ def _process_density_map(
     behind = mask(sample_mask_key, ~empty)
     first_hit = [None, None]
     if kind == "tpx1_fits":
-        first_hit = [nereids.MapFirstHit(_first_hit_shutters(run[2])) for run in tpx1_runs]
+        first_hit = [nereids.MapFirstHit(_first_hit_shutters(run.shutters)) for run in tpx1_runs]
     elif arrays is not None:
-        first_hit = _npz_first_hit(arrays, spatial=True)
+        first_hit, _ = _npz_first_hit(arrays, spatial=True)
         for run, acquisition in enumerate(first_hit):
             if acquisition is not None and acquisition.preceding_counts is not None:
                 history = acquisition.preceding_counts
@@ -1395,7 +1434,7 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
                 n_bins = int(sample.shape[0])
                 _load_time_edges(base, data_config, arrays, n_bins)
                 _npz_live_fractions(arrays, data_config, n_bins, context="counts data")
-                _npz_first_hit(arrays)
+                _npz_first_hit(arrays, warn_exposure=False)
             except Exception as exc:
                 errors.append(str(exc))
 
