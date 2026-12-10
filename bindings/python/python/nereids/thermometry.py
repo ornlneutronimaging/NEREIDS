@@ -617,14 +617,15 @@ def pool(
 ) -> tuple[Pooled, FoilRegion | None]:
     """Pool the counts of the pixels behind the foil in a raw Timepix-1 sample and open-beam pair.
 
-    The first active camera state starts each run's charge window. A warning gives
-    pulse and charge bounds for untriggered entries, missing slots capped by the
-    counter, and one acquisition past the last charge entry.
+    The warning bounds pulses and charge for untriggered entries, counter-capped missing slots
+    and one acquisition past the log. It identifies the per-acquisition limit as the logged camera
+    setting or the worst case from total triggers and counted acquisitions.
 
     Parameters
     ----------
     sample, open_beam : tuple of str
         Each run's frame folder and the NeXus file with its charge and camera logs.
+        The first active camera state starts the charge window.
     region : ndarray of bool, optional
         The pixels to pool, in (row, column). None finds them from the pair.
 

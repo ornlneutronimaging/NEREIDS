@@ -479,10 +479,10 @@ class TestCountsManifest:
         with pytest.warns(UserWarning) as notes:
             sample, _ = _load_tpx1_pair(tmp_path, data)
         assert len(notes) == 2
-        assert ("The fit uses 35 beam pulses and the window charge; beam pulses lie in [15, 40]; "
-                "the charge lies in [0.428571, 1.57143]") in str(notes[0].message)
-        assert ("The fit uses 60 beam pulses and the window charge; beam pulses lie in [30, 60]; "
-                "the charge lies in [0.5, 1.5]") in str(notes[1].message)
+        assert ("The fit uses 35 beam pulses and the window charge; beam pulses lie in [0, 40]; "
+                "the charge lies in [0, 2.11429]") in str(notes[0].message)
+        assert ("The fit uses 60 beam pulses and the window charge; beam pulses lie in [1, 60]; "
+                "the charge lies in [0.0166667, 1.98333]") in str(notes[1].message)
         assert sample.shutters[0][2] == 35
 
         tmp_path = root / "partial_chunk"

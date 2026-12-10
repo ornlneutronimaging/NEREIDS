@@ -30,8 +30,10 @@ pub struct Exposure {
     pub charge: f64,
     /// Window entries in excess of the camera trigger count.
     pub unplaced_entries: f64,
-    /// Assumed maximum number of triggers in one acquisition.
+    /// Maximum number of triggers in one acquisition.
     pub acquisition_max: f64,
+    /// Whether the camera logged the maximum triggers per acquisition.
+    pub acquisition_logged: bool,
     /// Maximum exposed pulses missing from the charge log.
     pub unlogged_pulses: f64,
     /// Lower and upper counts of exposed beam pulses.
@@ -85,11 +87,19 @@ impl Exposure {
             }
             note.push_str(&format!(" ({})", gaps.join(", ")));
         }
-        note.push_str(&format!(
-            ", and at most one acquisition ({:.0} {}) may run past its last entry.",
-            self.acquisition_max,
-            pulse(self.acquisition_max)
-        ));
+        let size = self.acquisition_max;
+        if self.acquisition_logged {
+            note.push_str(&format!(
+                ". Each acquisition holds at most {size:.0} triggers (logged camera setting), \
+                 and at most one may run past the last entry."
+            ));
+        } else {
+            note.push_str(&format!(
+                ". The camera's triggers per acquisition are not logged, so these are worst-case \
+                 bounds: one acquisition may hold up to {size:.0} triggers, and at most one may \
+                 run past the last entry."
+            ));
+        }
         if !self.counter_steps.is_empty() {
             let steps = self
                 .counter_steps
@@ -123,7 +133,32 @@ fn unplaced(log: &str, detail: impl fmt::Display) -> PipelineError {
     refusal(format!("the exposure cannot be placed in {log}: {detail}"))
 }
 
+fn checked_acquisition_triggers(log: &str, size: f64) -> Result<f64, PipelineError> {
+    if positive(size) && size.fract() == 0.0 {
+        Ok(size)
+    } else {
+        Err(unplaced(
+            log,
+            "triggers per acquisition must be a positive, finite whole number",
+        ))
+    }
+}
+
 impl TimedLog<'_> {
+    /// Returns the largest logged camera setting in triggers per acquisition.
+    ///
+    /// # Errors
+    /// Refuses an empty or corrupt record, invalid times, or settings other than positive whole counts.
+    pub fn max_acquisition_triggers(&self, log: &str) -> Result<f64, PipelineError> {
+        self.check_times(log, "triggers-per-acquisition")?;
+        let mut maximum = None;
+        for &value in self.values {
+            let size = checked_acquisition_triggers(log, value)?;
+            maximum = Some(size.max(maximum.unwrap_or(0.0)));
+        }
+        maximum.ok_or_else(|| unplaced(log, "no triggers-per-acquisition entries"))
+    }
+
     fn check_times(&self, log: &str, kind: &str) -> Result<(), PipelineError> {
         if self.dropped != 0 {
             return Err(unplaced(
@@ -154,14 +189,8 @@ pub struct ChargeLog {
     values: Vec<f64>,
 }
 
-#[derive(Default, Clone)]
-struct IntervalSlots {
-    within_log: f64,
-    missing: f64,
-}
-
 struct WindowSlots {
-    intervals: Vec<IntervalSlots>,
+    missing: Vec<f64>,
     gaps: Vec<(f64, f64)>,
 }
 
@@ -199,14 +228,8 @@ impl ChargeLog {
         posts: &[f64],
         period: f64,
     ) -> Result<WindowSlots, PipelineError> {
-        let mut intervals = vec![IntervalSlots::default(); posts.len() + 1];
+        let mut missing = vec![0.0; posts.len() + 1];
         let start = self.times.partition_point(|&t| t < on);
-        let mut entry = start;
-        for (&post, interval) in posts.iter().chain(self.times.last()).zip(&mut intervals) {
-            let end = self.times.partition_point(|&t| t <= post);
-            interval.within_log = (end - entry) as f64;
-            entry = end;
-        }
         let mut gaps = Vec::new();
         let mut distribute = |anchor: f64, first: f64, last: f64| {
             if first > last {
@@ -229,11 +252,7 @@ impl ChargeLog {
                     slot_through(next, last, |i| time(i) <= posts[index])
                 };
                 let n = through - next + 1.0;
-                intervals[index].missing += n;
-                // Slots before the log cannot set an observed acquisition maximum.
-                if first > 0.0 {
-                    intervals[index].within_log += n;
-                }
+                missing[index] += n;
                 next = through + 1.0;
             }
             Ok(())
@@ -252,7 +271,7 @@ impl ChargeLog {
             let first = ((on - pair[0]) / period - 0.5).ceil().max(1.0);
             distribute(pair[0], first, last)?;
         }
-        Ok(WindowSlots { intervals, gaps })
+        Ok(WindowSlots { missing, gaps })
     }
 }
 
@@ -277,16 +296,18 @@ fn slot_through(first: f64, last: f64, matches: impl Fn(f64) -> bool) -> f64 {
 
 /// Places the camera exposure between the first active state and the last charge entry.
 ///
-/// The maximum uses the largest slot count between first occurrences of consecutive counter values, or `T − (A − 1)` without a unit advance. Without a camera limit, an acquisition larger than any observed can exceed the bounds.
+/// The warning states whether the per-acquisition limit comes from the logged camera setting or the worst case allowed by the trigger total and counted acquisitions.
 ///
 /// # Arguments
 /// * `charge` — Unlogged pulses cover missing slots capped by the counter, plus one acquisition past the log's end. Each may carry up to the largest window charge.
 /// * `counter` — The counter restarts at zero at camera start. Its last count plus one gives the number of acquisitions `A`.
-/// * `camera` — Each shutter has the same trigger count `T`. The maximum is at least `ceil(T / A)`.
+/// * `camera` — Each shutter has the same trigger count `T`.
+/// * `acquisition_triggers` — Largest logged camera setting, a positive whole trigger count when supplied.
 /// * `pulse_period_s` — Positive, finite accelerator pulse period in seconds.
 ///
 /// # Errors
 /// Refuses invalid camera records, shutters without a common trigger count or a charge window that cannot contain the exposure.
+#[allow(clippy::too_many_arguments)]
 pub fn place_exposure(
     log: &str,
     frames: &str,
@@ -295,6 +316,7 @@ pub fn place_exposure(
     counter: TimedLog<'_>,
     camera: &[Shutter],
     pulse_period_s: f64,
+    acquisition_triggers: Option<f64>,
 ) -> Result<Exposure, PipelineError> {
     if !positive(pulse_period_s) {
         return Err(unplaced(
@@ -344,10 +366,8 @@ pub fn place_exposure(
     }
     let mut last_count = 0.0;
     let slots = charge.pulse_slots(log, on, times, pulse_period_s)?;
-    let mut observed_max: Option<f64> = None;
     let mut counter_steps = Vec::new();
-    let mut acquisition_slots = 0.0;
-    for ((&time, &count), interval) in times.iter().zip(posts).zip(&slots.intervals) {
+    for (&time, &count) in times.iter().zip(posts) {
         if !count.is_finite() || count < last_count {
             return Err(unplaced(
                 log,
@@ -355,16 +375,9 @@ pub fn place_exposure(
             ));
         }
         let k = count - last_count;
-        acquisition_slots += interval.within_log;
-        if k == 0.0 {
-            continue;
-        }
-        if k == 1.0 {
-            observed_max = Some(acquisition_slots.max(observed_max.unwrap_or(0.0)));
-        } else {
+        if k > 1.0 {
             counter_steps.push((time, k));
         }
-        acquisition_slots = 0.0;
         last_count = count;
     }
     let triggers = camera
@@ -404,22 +417,18 @@ pub fn place_exposure(
     let charged = window.iter().filter(|&&q| q > 0.0).count() as f64;
     let pulses = triggers.min(charged);
     let unplaced_entries = n - triggers;
-    let acquisitions = last_count + 1.0;
-    let acquisition_max = observed_max
-        .unwrap_or(triggers - last_count)
-        .max((triggers / acquisitions).ceil());
+    let acquisition_max = match acquisition_triggers {
+        Some(size) => checked_acquisition_triggers(log, size)?,
+        None if last_count + 1.0 <= triggers => triggers - last_count,
+        None => triggers,
+    };
     let mut unlogged_pulses = acquisition_max;
     let mut previous = 0.0;
-    for (interval, &count) in slots
-        .intervals
-        .iter()
-        .zip(posts.iter().chain([&last_count]))
-    {
-        unlogged_pulses += interval
-            .missing
-            .min((count - previous + 1.0) * acquisition_max);
+    for (missing, &count) in slots.missing.iter().zip(posts.iter().chain([&last_count])) {
+        unlogged_pulses += missing.min((count - previous + 1.0) * acquisition_max);
         previous = count;
     }
+    unlogged_pulses = unlogged_pulses.min(triggers);
     let pulse_bounds = [
         (triggers - (n - charged) - unlogged_pulses).max(0.0),
         triggers.min(charged + unlogged_pulses),
@@ -431,8 +440,7 @@ pub fn place_exposure(
         pairwise_sum(&sorted[..keep]),
         total + unlogged_pulses * sorted[entries - 1],
     ];
-    if !acquisition_max.is_finite() || !unlogged_pulses.is_finite() || !charge_bounds[1].is_finite()
-    {
+    if !charge_bounds[1].is_finite() {
         return Err(unplaced(log, "the exposure bounds are not finite"));
     }
     Ok(Exposure {
@@ -441,6 +449,7 @@ pub fn place_exposure(
         charge: total,
         unplaced_entries,
         acquisition_max,
+        acquisition_logged: acquisition_triggers.is_some(),
         unlogged_pulses,
         pulse_bounds,
         charge_bounds,
@@ -652,7 +661,16 @@ mod tests {
         let posts: Vec<_> = (0..20).map(f64::from).collect();
         let post_times: Vec<_> = posts.iter().map(|k| 1.0 + k * 0.8).collect();
         let expose = |log: &ChargeLog, state, counter, camera: &[Shutter]| {
-            place_exposure("beam", "frames", log, state, counter, camera, 1.0 / 60.0)
+            place_exposure(
+                "beam",
+                "frames",
+                log,
+                state,
+                counter,
+                camera,
+                1.0 / 60.0,
+                None,
+            )
         };
         let log = charge(&times, &values, 0).unwrap();
         let ticks = [0, 1, 2, 3, 8, 9, 10, 11, 12].map(|i| f64::from(i) / 60.0);
@@ -662,6 +680,63 @@ mod tests {
             ..camera[0]
         }];
         let active = timed(&[0.0], &[1.0]);
+        let trace = [0, 1, 2, 3, 4, 12, 13, 14, 15, 16, 17, 18].map(|i| f64::from(i) / 60.0);
+        let twelve = [Shutter {
+            triggers: 12.0,
+            ..camera[0]
+        }];
+        let trace_counter = timed(&trace[..5], &[0.0, 1.0, 2.0, 3.0, 4.0]);
+        let trace_exposure = |log: &ChargeLog, setting| {
+            place_exposure(
+                "beam",
+                "frames",
+                log,
+                active,
+                trace_counter,
+                &twelve,
+                1.0 / 60.0,
+                setting,
+            )
+        };
+        for (all_charged, truth_pulses, fit_pulses, upper_charge) in
+            [(false, 8.0, 1.0, 26.0), (true, 5.0, 12.0, 48.0)]
+        {
+            let values = trace.map(|t| if all_charged || t == 0.0 { 2.0 } else { 0.0 });
+            let log = charge(&trace, &values, 0).unwrap();
+            for setting in [None, Some(8.0)] {
+                let placed = trace_exposure(&log, setting).unwrap();
+                assert_eq!(
+                    (placed.pulses, placed.charge),
+                    (fit_pulses, 2.0 * fit_pulses)
+                );
+                assert_eq!(
+                    (placed.acquisition_max, placed.unlogged_pulses),
+                    (8.0, 12.0)
+                );
+                assert_eq!(placed.acquisition_logged, setting.is_some());
+                assert_eq!(placed.pulse_bounds, [0.0, 12.0]);
+                assert_eq!(placed.charge_bounds, [0.0, upper_charge]);
+                let [low, high] = placed.pulse_bounds;
+                assert!((low..=high).contains(&truth_pulses));
+                let [low, high] = placed.charge_bounds;
+                assert!((low..=high).contains(&(2.0 * truth_pulses)));
+                let note = placed.ambiguity("beam", "frames").unwrap();
+                assert!(note.contains(if setting.is_some() {
+                    "Each acquisition holds at most 8 triggers (logged camera setting), and at most one may run past the last entry."
+                } else {
+                    "these are worst-case bounds: one acquisition may hold up to 8 triggers"
+                }));
+            }
+        }
+        for setting in [0.0, 2.5, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                text(trace_exposure(
+                    &charge(&trace, &[2.0; 12], 0).unwrap(),
+                    Some(setting)
+                )),
+                "the exposure cannot be placed in beam: triggers per acquisition must be a positive, finite whole number"
+            );
+        }
         let four = [Shutter {
             triggers: 4.0,
             ..camera[0]
@@ -688,8 +763,9 @@ mod tests {
         assert_eq!(
             placed.ambiguity("beam", "frames").unwrap(),
             "beam, frames frames: Up to 4 exposed pulses may be missing from the charge log: \
-             1 pulse slot inside the window has no entry (0.017 s: 1 slot), and at most one \
-             acquisition (3 pulses) may run past its last entry. The fit uses 1 beam pulse and the window charge; \
+             1 pulse slot inside the window has no entry (0.017 s: 1 slot). The camera's triggers per \
+             acquisition are not logged, so these are worst-case bounds: one acquisition may hold up \
+             to 3 triggers, and at most one may run past the last entry. The fit uses 1 beam pulse and the window charge; \
              beam pulses lie in [0, 4]; \
              the charge lies in [0, 5] of the window charge."
         );
@@ -705,6 +781,7 @@ mod tests {
                     ..camera[0]
                 }],
                 1.0,
+                None,
             )
             .unwrap()
         };
@@ -750,8 +827,8 @@ mod tests {
                 e.charge_bounds,
             )),
             [
-                (4.0, 4.0, [0.0, 8.0], [0.0, 8.0]),
-                (2.0, 3.0, [0.0, 4.0], [0.0, 4.0]),
+                (5.0, 5.0, [0.0, 8.0], [0.0, 9.0]),
+                (3.0, 4.0, [0.0, 4.0], [0.0, 5.0]),
             ]
         );
         let leading = one_hz(
@@ -764,7 +841,7 @@ mod tests {
         assert_eq!(leading.charge_gaps, [(0.0, 3.0)]);
         assert_eq!(
             (leading.acquisition_max, leading.unlogged_pulses),
-            (2.0, 5.0)
+            (3.0, 4.0)
         );
         let split = one_hz(
             &[0.0, 1.0, 12.0, 13.0],
@@ -774,7 +851,7 @@ mod tests {
             4.0,
         );
         assert_eq!(split.charge_gaps, [(2.0, 10.0)]);
-        assert_eq!((split.acquisition_max, split.unlogged_pulses), (3.0, 11.0));
+        assert_eq!((split.acquisition_max, split.unlogged_pulses), (1.0, 4.0));
         let large_charge = one_hz(
             &[0.0, 1.0, 2.0, 3.0],
             &[1.0, 1.0, 1.0, 1e30],
@@ -782,7 +859,7 @@ mod tests {
             timed(&[1.0], &[1.0]),
             4.0,
         );
-        assert_eq!(large_charge.charge_bounds[0], 2.0);
+        assert_eq!(large_charge.charge_bounds[0], 1.0);
         let alternating = one_hz(
             &[0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0],
             &[1.0; 8],
@@ -803,9 +880,9 @@ mod tests {
         );
         assert!(placed.pulse_bounds[1] >= 5.0, "{:?}", placed.pulse_bounds);
         assert!(placed.charge_bounds[1] >= 5.0, "{:?}", placed.charge_bounds);
-        assert_eq!(placed.unlogged_pulses, 11.0);
+        assert_eq!(placed.unlogged_pulses, 9.0);
         assert_eq!(placed.pulse_bounds, [0.0, 9.0]);
-        assert_eq!(placed.charge_bounds, [0.0, 12.0]);
+        assert_eq!(placed.charge_bounds, [0.0, 10.0]);
         let period = 1.0 / 60.0;
         let triggered_ticks = [0, 1, 2, 3, 4, 5, 9, 10];
         let logged_ticks = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -834,6 +911,7 @@ mod tests {
                             ..camera[0]
                         }],
                         period,
+                        None,
                     )
                     .unwrap();
                     for [low, high] in [placed.pulse_bounds, placed.charge_bounds] {
@@ -852,21 +930,11 @@ mod tests {
                 assert_eq!(bounds, [bounds[0]; 4], "start {start_tick}");
             }
         }
-        let baseline_posts = [ticks[3] + 2.0 * period, ticks[6]];
-        let observed = expose(&uneven, active, timed(&baseline_posts, &[1.0, 3.0]), &nine).unwrap();
-        assert_eq!(observed.acquisition_max, 6.0);
-        let consecutive_posts = [ticks[3] + period, ticks[6], ticks[7]];
-        let observed = expose(
-            &uneven,
-            active,
-            timed(&consecutive_posts, &[1.0, 2.0, 3.0]),
-            &nine,
-        )
-        .unwrap();
-        assert_eq!(observed.acquisition_max, 6.0);
         let counter = timed(&post_times, &posts);
         for period in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            let refused = place_exposure("beam", "frames", &log, state, counter, &camera, period);
+            let refused = place_exposure(
+                "beam", "frames", &log, state, counter, &camera, period, None,
+            );
             assert!(text(refused).contains("pulse period must be positive and finite"));
         }
         let placed = expose(&log, state, counter, &camera).unwrap();
@@ -876,12 +944,12 @@ mod tests {
         );
         assert_eq!(
             (placed.unplaced_entries, placed.unlogged_pulses),
-            (40.0, 50.0)
+            (40.0, 981.0)
         );
         assert_eq!(placed.unlogged_pulses, placed.acquisition_max);
         assert!(placed.charge_gaps.is_empty());
-        assert_eq!(placed.pulse_bounds, [850.0, 990.0]);
-        assert_eq!(placed.charge_bounds, [1700.0, 2250.0]);
+        assert_eq!(placed.pulse_bounds, [0.0, 1000.0]);
+        assert_eq!(placed.charge_bounds, [0.0, 6905.0]);
         assert_eq!(
             placed.shutters,
             [Shutter {
@@ -906,6 +974,20 @@ mod tests {
         let placed = expose(&paused_log, state, paused_counter, &camera).unwrap();
         assert_eq!(placed.counter_steps, [(delayed_times[11], 2.0)]);
         assert_eq!(placed.charge_gaps, [(10.0, 1800.0)]);
+        assert_eq!(placed.unlogged_pulses, 1000.0);
+        assert_eq!(placed.pulse_bounds, [0.0, 1000.0]);
+        assert_eq!(placed.charge_bounds, [0.0, 7000.0]);
+        let placed = place_exposure(
+            "beam",
+            "frames",
+            &paused_log,
+            state,
+            paused_counter,
+            &camera,
+            period,
+            Some(50.0),
+        )
+        .unwrap();
         assert_eq!(placed.unlogged_pulses, 200.0);
         assert_eq!(placed.pulse_bounds, [700.0, 1000.0]);
         assert_eq!(placed.charge_bounds, [1400.0, 3000.0]);
@@ -971,21 +1053,21 @@ mod tests {
         let sparse = charge(&ticks, &[1.0, 0.0, 0.0, 0.0], 0).unwrap();
         let placed = expose(&sparse, state, timed(&[0.0, 2.0], &[0.0, 4.0]), &shutters).unwrap();
         assert_eq!(placed.counter_steps, [(2.0, 4.0)]);
-        assert_eq!(placed.unlogged_pulses, 6.0);
+        assert_eq!((placed.acquisition_max, placed.unlogged_pulses), (4.0, 4.0));
         assert_eq!(placed.pulse_bounds, [0.0, 4.0]);
-        assert_eq!(placed.charge_bounds, [0.0, 7.0]);
+        assert_eq!(placed.charge_bounds, [0.0, 5.0]);
         assert!(placed.ambiguity("beam", "frames").is_some());
 
         let gaps = timed(&[0.0, 1.0, 2.0, 4.0], &[70.0, 0.0, 2.0, 5.0]);
         let placed = expose(&short_log, state, gaps, &shutters).unwrap();
         assert_eq!(
             (placed.unplaced_entries, placed.unlogged_pulses),
-            (0.0, 8.0)
+            (0.0, 4.0)
         );
         assert_eq!(placed.counter_steps, [(2.0, 2.0), (4.0, 3.0)]);
         assert_eq!(
             (placed.pulse_bounds, placed.charge_bounds),
-            ([0.0, 4.0], [0.0, 39.0])
+            ([0.0, 4.0], [0.0, 23.0])
         );
         assert_eq!(
             placed.shutters,
@@ -993,12 +1075,13 @@ mod tests {
         );
         assert_eq!(
             placed.ambiguity("beam", "frames").unwrap(),
-            "beam, frames frames: Up to 8 exposed pulses may be missing from the charge log: \
+            "beam, frames frames: Up to 4 exposed pulses may be missing from the charge log: \
              177 pulse slots inside the window have no entry (1.017 s: 59 slots, 2.017 s: 59 slots, \
-             3.017 s: 59 slots), and at most one acquisition (1 pulse) may run past its last entry. \
+             3.017 s: 59 slots). The camera's triggers per acquisition are not logged, so these are \
+             worst-case bounds: one acquisition may hold up to 4 triggers, and at most one may run past the last entry. \
              Counter steps above one: 2.000 s: +2, 4.000 s: +3. The fit uses 3 beam pulses and the window charge; \
              beam pulses lie in [0, 4]; \
-             the charge lies in [0, 5.57143] of the window charge."
+             the charge lies in [0, 3.28571] of the window charge."
         );
         let mut dark = vec![0.0; 1100];
         dark[0] = 1.0;

@@ -47,6 +47,8 @@ pub struct Beamline {
     pub acquisition_state_log: String,
     /// Name of the camera acquisition-counter log.
     pub acquisition_counter_log: String,
+    /// DASlogs name of the camera's triggers per acquisition setting, or `None` when run files omit it.
+    pub acquisition_triggers_log: Option<String>,
     /// Names of the foil thermocouples' logs; fewer than two give the reference temperature no sd.
     pub foil_thermocouples: Vec<String>,
     /// Start of the fitted flight path in m, where a calibration's options give none.
@@ -61,6 +63,7 @@ impl Beamline {
             charge_log: "proton_charge".into(),
             acquisition_state_log: "BL10:Det:PIXELMAN:ACQ:ACTIVE".into(),
             acquisition_counter_log: "BL10:Det:PIXELMAN:ACQ:NUM".into(),
+            acquisition_triggers_log: None,
             foil_thermocouples: (0..4)
                 .map(|i| format!("BL10:CS:GenIO2:E1262:TC{i}User"))
                 .collect(),
@@ -438,6 +441,11 @@ pub fn read_exposure(
     let charge = runs::ChargeLog::new(&log, record.times, record.values, record.n_dropped_corrupt)?;
     let state = read(&beamline.acquisition_state_log)?;
     let counter = read(&beamline.acquisition_counter_log)?;
+    let acquisition_triggers = if let Some(pv) = &beamline.acquisition_triggers_log {
+        Some(timed(&read(pv)?).max_acquisition_triggers(&log)?)
+    } else {
+        None
+    };
     let pulse_period_s = beamline.pulse_period_s;
     Ok(move |shutters: &[nereids_io::fits_stack::Shutter]| {
         let camera: Vec<_> = shutters
@@ -456,6 +464,7 @@ pub fn read_exposure(
             timed(&counter),
             &camera,
             pulse_period_s,
+            acquisition_triggers,
         )?)
     })
 }
@@ -1157,20 +1166,21 @@ mod tests {
         assert_eq!(
             message,
             "sample.nxs.h5, frames sample: 40 entries of the charge window carry no camera \
-             trigger, and the logs do not say which. Up to 500 exposed pulses may be missing from \
-             the charge log: 0 pulse slots inside the window have no entry, and at most one \
-             acquisition (500 pulses) may run past its last entry. The fit uses 940 beam pulses and the window charge; \
-             beam pulses lie in [400, 1000]; \
-             the charge lies in [0.425532, 1.53191] of the window charge."
+             trigger, and the logs do not say which. Up to 999 exposed pulses may be missing from \
+             the charge log: 0 pulse slots inside the window have no entry. The camera's triggers \
+             per acquisition are not logged, so these are worst-case bounds: one acquisition may \
+             hold up to 999 triggers, and at most one may run past the last entry. The fit uses \
+             940 beam pulses and the window charge; beam pulses lie in [0, 1000]; \
+             the charge lies in [0, 2.06277] of the window charge."
         );
         let ambiguity = pooling.notes[1].clone();
         let open_note = |name| {
             Note::UnplacedBeamEntries(format!(
-                "{name}.nxs.h5, frames {name}: Up to 500 exposed pulses may be missing from the charge \
-             log: 0 pulse slots inside the window have no entry, and at most one acquisition \
-             (500 pulses) may run past its last entry. The fit uses 1000 beam pulses and the window charge; \
-             beam pulses lie in [500, 1000]; the charge \
-             lies in [0.5, 1.5] of the window charge."
+                "{name}.nxs.h5, frames {name}: Up to 999 exposed pulses may be missing from the charge \
+             log: 0 pulse slots inside the window have no entry. The camera's triggers per acquisition \
+             are not logged, so these are worst-case bounds: one acquisition may hold up to 999 triggers, \
+             and at most one may run past the last entry. The fit uses 1000 beam pulses and the window \
+             charge; beam pulses lie in [1, 1000]; the charge lies in [0.001, 1.999] of the window charge."
             ))
         };
         assert_eq!(
@@ -1206,6 +1216,25 @@ mod tests {
             "frames of open",
         ];
         assert_eq!(source.seen(), reads);
+
+        let setting = "camera_triggers";
+        source.log(
+            "open.nxs.h5",
+            setting,
+            &[0.0, 1.0, 2.0],
+            &[400.0, 500.0, 450.0],
+        );
+        let configured = Beamline {
+            acquisition_triggers_log: Some(setting.into()),
+            ..venus.clone()
+        };
+        let place = read_exposure(&source, &open, &configured).unwrap();
+        let placed = place(&source.frames(&open.frames).unwrap().shutters).unwrap();
+        assert!(placed.acquisition_logged);
+        assert_eq!(placed.acquisition_max, 500.0);
+        assert_eq!(placed.pulse_bounds, [500.0, 1000.0]);
+        assert_eq!(placed.charge_bounds, [500.0, 1500.0]);
+        source.seen();
 
         let pooled = |source: &Prepared, sample: &str, open: &str, mask: &Array2<bool>| {
             let (sample, open) = (raw(sample), raw(open));

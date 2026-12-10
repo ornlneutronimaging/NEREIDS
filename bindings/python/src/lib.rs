@@ -1913,8 +1913,10 @@ fn user_warning(py: Python<'_>, text: &str, level: i32) -> PyResult<()> {
 
 /// Load one chunk of a single-shutter raw Timepix-1 frame-mode run folder.
 ///
-/// A last frame whose bin ends at the shutter's close is left out; in the
-/// VENUS runs of this kind it holds several times its neighbours' counts.
+/// The loader omits a final frame ending at shutter close because it can record several times
+/// its neighbours' counts.
+/// The warning identifies the per-acquisition limit as the logged camera setting or the worst case
+/// from total triggers and counted acquisitions.
 ///
 /// Args:
 ///     folder: The run folder of ``<prefix>_<chunk>_<frame>.fits`` frames and

@@ -2638,11 +2638,12 @@ class TestTimepix1Runs:
         message = str(warnings_seen[0].message)
         assert message == (
             f"{log}, frames {tmp_path}: 1 entry of the charge window carries no camera trigger, "
-            "and the logs do not say which. Up to 5 exposed pulses may be missing from the charge "
-            "log: 0 pulse slots inside the window have no entry, and at most one acquisition "
-            "(5 pulses) may run past its last entry. Counter steps above one: 0.400 s: +2. "
-            "The fit uses 15 beam pulses and the window charge; beam pulses lie in [9, 20]; "
-            "the charge lies in [0.6, 1.33333] of the window charge."
+            "and the logs do not say which. Up to 17 exposed pulses may be missing from the charge "
+            "log: 0 pulse slots inside the window have no entry. The camera's triggers per acquisition are not "
+            "logged, so these are worst-case bounds: one acquisition may hold up to 17 triggers, "
+            "and at most one may run past the last entry. Counter steps above one: 0.400 s: +2. "
+            "The fit uses 15 beam pulses and the window charge; beam pulses lie in [0, 20]; "
+            "the charge lies in [0, 2.13333] of the window charge."
         )
         with pytest.raises(ValueError, match="only one of beam_pulses and nexus"):
             nereids.load_fits_run(str(tmp_path), beam_pulses=8, nexus=log)
