@@ -1862,7 +1862,7 @@ class TestRawRunParity:
             assert ours[0][:1] == theirs[0] and len(ours[0]) == 3
             for (category, message), (folder, log) in zip(ours[0][1:], (twice, open_beam), strict=True):
                 assert category == "UserWarning" and message.startswith(f"{log}, frames {folder}: Up to 999 exposed pulses")
-                assert "The fit uses 1000 beam pulses and the window charge; beam pulses lie in [1, 1000]" in message
+                assert re.search(r"The fit uses 1000 beam pulses and the window charge of [\d.]+; beam pulses lie in \[1, 1000\]", message)
             assert 'chunks ["115"] hold the same frames' in ours[0][0][1], ours
             # The workflow's warning names its caller's file; the reference names the module that loads the run.
             assert ours[2] == [__file__] * 3 and theirs[2] != [__file__], (ours[2], theirs[2])
@@ -1890,7 +1890,7 @@ class TestRawRunParity:
         assert ours[1] == theirs[1] and ours[1] is not None
         first, second = ours[0][:2]
         assert first == second and first[0] == "UserWarning"
-        assert "The fit uses 1000 beam pulses and the window charge; beam pulses lie in [1, 1000]" in first[1]
+        assert re.search(r"The fit uses 1000 beam pulses and the window charge of [\d.]+; beam pulses lie in \[1, 1000\]", first[1])
         assert ours[0][2:] == theirs[0] and len(theirs[0]) == 1 and "NOT evaluated" in theirs[0][0][1]
         assert ours[2] == [__file__] * 3 and theirs[2] != [__file__]
         # The runs of the open beam, in the other order, are refused alike.
@@ -2007,7 +2007,8 @@ class TestRawRunParity:
             if read is thermometry.read_temperature:
                 for (message, filename), (folder, log) in zip(told[:2], runs, strict=True):
                     assert message.startswith(f"{log}, frames {folder}: Up to 999999 exposed pulses")
-                    assert "The fit uses 1000000 beam pulses and the window charge; beam pulses lie in [1, 1000000]" in message and filename == __file__
+                    assert re.search(r"The fit uses 1000000 beam pulses and the window charge of [\d.]+; beam pulses lie in \[1, 1000000\]", message)
+                    assert filename == __file__
                 told = told[2:]
             seen.append(([text for text, _ in told], str(refused.value), told[0][1]))
         assert seen[0][:2] == seen[1][:2] and seen[0][2] == __file__

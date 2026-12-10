@@ -588,7 +588,9 @@ posts during acquisition. Each shutter receives the smaller of its camera trigge
 count and the number of charged entries in the window. The window charge gives
 the run's charge for thermometry.
 
-A `UserWarning` gives pulse and charge bounds for each run loaded with `nexus`.
+For each run loaded with `nexus`, a `UserWarning` prints the stored pulse bounds,
+charge bounds and window charge as shortest round-trip decimals. Charges use
+the log's unit.
 The bounds allow for entries without a trigger, missing pulse slots in each
 counter interval, and one acquisition past the last charge entry. The counter
 limits how many missing slots can belong to exposed acquisitions. The warning

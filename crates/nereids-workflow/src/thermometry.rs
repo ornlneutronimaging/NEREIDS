@@ -1171,8 +1171,8 @@ mod tests {
              the charge log: 0 pulse slots inside the window have no entry. The camera's triggers \
              per acquisition are not logged, so these are worst-case bounds: one acquisition may \
              hold up to 999 triggers, and at most one may run past the last entry. The fit uses \
-             940 beam pulses and the window charge; beam pulses lie in [0, 1000]; \
-             the charge lies in [0, 2.06277] of the window charge."
+             940 beam pulses and the window charge of 1880; beam pulses lie in [0, 1000]; \
+             the charge lies in [0, 3878]."
         );
         let ambiguity = pooling.notes[1].clone();
         let open_note = |name| {
@@ -1181,7 +1181,7 @@ mod tests {
              log: 0 pulse slots inside the window have no entry. The camera's triggers per acquisition \
              are not logged, so these are worst-case bounds: one acquisition may hold up to 999 triggers, \
              and at most one may run past the last entry. The fit uses 1000 beam pulses and the window \
-             charge; beam pulses lie in [1, 1000]; the charge lies in [0.001, 1.999] of the window charge."
+             charge of 1000; beam pulses lie in [1, 1000]; the charge lies in [1, 1999]."
             ))
         };
         assert_eq!(

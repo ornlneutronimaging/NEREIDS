@@ -1914,9 +1914,8 @@ fn user_warning(py: Python<'_>, text: &str, level: i32) -> PyResult<()> {
 /// Load one chunk of a single-shutter raw Timepix-1 frame-mode run folder.
 ///
 /// The loader omits a final frame ending at shutter close because it can record several times
-/// its neighbours' counts.
-/// The warning uses the camera setting when it is logged from camera start. Otherwise, total
-/// triggers and counted acquisitions bound the acquisition size.
+/// its neighbours' counts. The camera setting bounds acquisition size if logged from camera
+/// start. Otherwise, total triggers and counted acquisitions bound it.
 ///
 /// Args:
 ///     folder: The run folder of ``<prefix>_<chunk>_<frame>.fits`` frames and
@@ -1927,10 +1926,11 @@ fn user_warning(py: Python<'_>, text: &str, level: i32) -> PyResult<()> {
 ///         when all hold the same frames and sidecars byte for byte.
 ///     beam_pulses: Known count of beam-carrying triggers for this chunk.
 ///         Must not exceed any shutter's camera trigger count. None keeps
-///         the camera trigger counts unless nexus is supplied.
-///     nexus: VENUS NeXus file with charge and camera logs. A UserWarning gives pulse and
-///         charge bounds for untriggered entries, missing slots capped by the counter, and one
-///         acquisition past the last entry. Supply only one of nexus and beam_pulses.
+///         the camera trigger counts unless nexus is supplied. Supply only one of nexus and beam_pulses.
+///     nexus: VENUS NeXus file with charge and camera logs. A UserWarning prints the stored
+///         pulse bounds, charge bounds and window charge as shortest round-trip decimals.
+///         Bounds cover untriggered entries, counter-capped missing slots and one acquisition
+///         past the last entry.
 ///
 /// Returns:
 ///     ``(counts, edges_us, shutters)``: raw counts in (time bin, row,

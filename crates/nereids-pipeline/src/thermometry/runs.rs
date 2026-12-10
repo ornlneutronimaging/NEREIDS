@@ -1,6 +1,6 @@
 //! Rules on what a caller read of a raw run: its proton-charge log, its shutters and a logged value.
 
-use std::{cmp::Ordering, fmt};
+use std::fmt;
 
 use ndarray::ArrayView2;
 
@@ -61,6 +61,9 @@ pub struct Exposure {
 
 impl Exposure {
     /// Describes missing pulse slots and the bounds on exposed pulses and charge.
+    ///
+    /// The note prints the stored pulse bounds, charge bounds and window charge as shortest
+    /// round-trip decimals. Charges use the log's unit.
     pub fn ambiguity(&self, log: &str, frames: &str) -> Option<String> {
         let mut note = format!("{log}, frames {frames}:");
         if self.unplaced_entries > 0.0 {
@@ -124,85 +127,24 @@ impl Exposure {
                 .join(", ");
             note.push_str(&format!(" Counter steps above one: {steps}."));
         }
-        let [low, high] = self.pulse_bounds;
-        let [q_low, q_high] = self.charge_bounds;
-        let q_low = charge_fraction(q_low, self.charge, false);
-        let q_high = charge_fraction(q_high, self.charge, true);
+        let [low, high] = self.pulse_bounds.map(exposure_decimal);
+        let [q_low, q_high] = self.charge_bounds.map(exposure_decimal);
         note.push_str(&format!(
-            " The fit uses {:.0} beam {} and the window charge; beam pulses lie in [{low:.0}, {high:.0}]; \
-             the charge lies in [{q_low}, {q_high}] of the window charge.",
-            self.pulses,
-            pulse(self.pulses)
+            " The fit uses {} beam {} and the window charge of {}; beam pulses lie in [{low}, {high}]; \
+             the charge lies in [{q_low}, {q_high}].",
+            exposure_decimal(self.pulses),
+            pulse(self.pulses),
+            exposure_decimal(self.charge),
         ));
         Some(note)
     }
 }
 
-fn binary_parts(value: f64) -> (u128, i32) {
-    let bits = value.to_bits();
-    let exponent = (bits >> 52) as i32;
-    let fraction = bits & ((1 << 52) - 1);
-    if exponent == 0 {
-        (u128::from(fraction), -1074)
+fn exposure_decimal(value: f64) -> String {
+    if value == 0.0 || (1e-4..1e16).contains(&value.abs()) {
+        format!("{value}")
     } else {
-        (u128::from(fraction | (1 << 52)), exponent - 1023 - 52)
-    }
-}
-
-fn compare_charge_fraction(printed: &str, bound: f64, window: f64) -> Option<Ordering> {
-    let (digits, exponent) = printed.split_once('e').unwrap_or((printed, "0"));
-    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
-    let decimal = format!("{whole}{fraction}").parse::<u128>().ok()?;
-    let power = exponent.parse::<i32>().ok()? - fraction.len() as i32;
-    let (window, window_exp) = binary_parts(window);
-    let (mut right, bound_exp) = binary_parts(bound);
-    let mut left = decimal.checked_mul(window)?;
-    let fives = 5_u128.checked_pow(power.unsigned_abs())?;
-    if power >= 0 {
-        left = left.checked_mul(fives)?;
-    } else {
-        right = right.checked_mul(fives)?;
-    }
-    let shift = window_exp + power - bound_exp;
-    let twos = 1_u128.checked_shl(shift.unsigned_abs())?;
-    if shift >= 0 {
-        left = left.checked_mul(twos)?;
-    } else {
-        right = right.checked_mul(twos)?;
-    }
-    Some(left.cmp(&right))
-}
-
-fn charge_fraction(bound: f64, window: f64, upper: bool) -> String {
-    if bound == 0.0 {
-        return "0".into();
-    }
-    let mut ratio = bound / window;
-    let mut steps = 0;
-    loop {
-        let printed = general(ratio, 6);
-        let rounded = printed.parse::<f64>().unwrap();
-        let scientific = format!("{rounded:e}");
-        let (mantissa, exponent) = scientific.split_once('e').unwrap();
-        let exponent = exponent.parse::<i32>().unwrap();
-        // The quotient is already rounded, so compare the printed decimal with the exact ratio.
-        let order = compare_charge_fraction(&printed, bound, window);
-        let inward = if upper {
-            Ordering::Less
-        } else {
-            Ordering::Greater
-        };
-        if order.is_some_and(|order| order != inward) || steps == 2 {
-            return printed;
-        }
-        let decade = exponent - i32::from(!upper && mantissa == "1");
-        let unit = 10_f64.powi(decade - 5);
-        ratio = if upper {
-            rounded + unit
-        } else {
-            rounded - unit
-        };
-        steps += 1;
+        format!("{value:e}")
     }
 }
 
@@ -390,6 +332,10 @@ fn slot_through(first: f64, last: f64, matches: impl Fn(f64) -> bool) -> f64 {
 /// * `camera` — Each shutter has the same trigger count `T`.
 /// * `acquisition_triggers` — Positive, finite, whole trigger counts. The limit is the largest setting from the last entry at or before camera start onward.
 /// * `pulse_period_s` — Positive, finite accelerator pulse period in seconds.
+///
+/// # Returns
+/// An exposure whose note prints the stored pulse bounds, charge bounds and window charge
+/// as shortest round-trip decimals. Charges use the log's unit.
 ///
 /// # Errors
 /// Refuses invalid camera records, shutters without a common trigger count or a charge window that cannot contain the exposure.
@@ -736,22 +682,6 @@ mod tests {
     }
 
     #[test]
-    fn small_charge_fractions_round_outward_in_scientific_notation() {
-        assert_eq!(charge_fraction(2.0, 300_000.0, false), "6.66666e-06");
-        assert_eq!(charge_fraction(9.999999e-5, 1.0, false), "9.99999e-05");
-        let scale = 2_f64.powi(50);
-        let a = 2_400_000_000_000_002.0 / scale;
-        let b = 5_600_000_000_000_005.0 / scale;
-        assert_eq!(
-            [
-                charge_fraction(a, a + b, false),
-                charge_fraction(a + 2.0 * b, a + b, true),
-            ],
-            ["0.299999", "1.70001"]
-        );
-    }
-
-    #[test]
     fn a_run_s_beam_is_its_charged_pulses_and_a_log_that_cannot_give_it_is_refused() {
         let camera = [Shutter {
             start_us: 1.0,
@@ -917,9 +847,9 @@ mod tests {
             "beam, frames frames: Up to 4 exposed pulses may be missing from the charge log: \
              1 pulse slot inside the window has no entry (0.017 s: 1 slot). The camera's triggers per \
              acquisition are not logged, so these are worst-case bounds: one acquisition may hold up \
-             to 3 triggers, and at most one may run past the last entry. The fit uses 1 beam pulse and the window charge; \
+             to 3 triggers, and at most one may run past the last entry. The fit uses 1 beam pulse and the window charge of 1; \
              beam pulses lie in [0, 4]; \
-             the charge lies in [0, 5] of the window charge."
+             the charge lies in [0, 5]."
         );
         let one_hz = |times: &[f64], values: &[f64], on, counter, triggers| {
             place_exposure(
@@ -938,16 +868,24 @@ mod tests {
             .unwrap()
         };
         let seconds = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0];
-        for (charges, count, interval) in [
-            ([1.0, 2.0], &[0.0], "[0, 2.33334]"),
-            ([1.0, 2.0], &[1.0], "[0.333333, 1.66667]"),
-            ([1.0; 2], &[1.0], "[0.5, 1.5]"),
-        ] {
-            let placed = one_hz(&seconds[..2], &charges, 0.0, timed(&[1.0], count), 2.0);
+        let scale = 2_f64.powi(50);
+        let a = 2_400_000_000_000_002.0 / scale;
+        let b = 5_600_000_000_000_005.0 / scale;
+        for charges in [[a, b], [1.234568e-304, 1.0], [1.0, 2.0]] {
+            let placed = one_hz(&seconds[..2], &charges, 0.0, timed(&[1.0], &[1.0]), 2.0);
             let note = placed.ambiguity("beam", "frames").unwrap();
-            assert!(
-                note.ends_with(&format!("{interval} of the window charge.")),
-                "{note}"
+            let (_, values) = note.split_once("the window charge of ").unwrap();
+            let (window, bounds) = values.split_once("; beam pulses lie in [").unwrap();
+            let (pulses, charge) = bounds.split_once("]; the charge lies in [").unwrap();
+            let interval = |text: &str| {
+                let (low, high) = text.split_once(", ").unwrap();
+                [low, high].map(|value| value.parse::<f64>().unwrap())
+            };
+            assert_eq!(window.parse::<f64>().unwrap(), placed.charge);
+            assert_eq!(interval(pulses), placed.pulse_bounds);
+            assert_eq!(
+                interval(charge.strip_suffix("].").unwrap()),
+                placed.charge_bounds
             );
         }
         let charges = [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
@@ -1243,9 +1181,9 @@ mod tests {
              177 pulse slots inside the window have no entry (1.017 s: 59 slots, 2.017 s: 59 slots, \
              3.017 s: 59 slots). The camera's triggers per acquisition are not logged, so these are \
              worst-case bounds: one acquisition may hold up to 4 triggers, and at most one may run past the last entry. \
-             Counter steps above one: 2.000 s: +2, 4.000 s: +3. The fit uses 3 beam pulses and the window charge; \
+             Counter steps above one: 2.000 s: +2, 4.000 s: +3. The fit uses 3 beam pulses and the window charge of 7; \
              beam pulses lie in [0, 4]; \
-             the charge lies in [0, 3.28572] of the window charge."
+             the charge lies in [0, 23]."
         );
         let mut dark = vec![0.0; 1100];
         dark[0] = 1.0;
