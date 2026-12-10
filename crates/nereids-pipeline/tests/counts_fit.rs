@@ -24,7 +24,7 @@ use nereids_pipeline::beam::BeamSpline;
 use nereids_pipeline::counts_fit::{
     CountsFit, EnvironmentScatter, ExcludedRange, Filter, Material, Measurement,
     NEGLIGIBLE_PREDICTION, NO_TIME_BACKGROUND, Region, RegionFit, RoomBackground, ScatterSource,
-    Spread, Value, expected_counts, fit_counts,
+    Spread, Value, expected_counts, fit_counts, fit_counts_with_beam_at_most,
 };
 use nereids_pipeline::counts_map::{
     CountsMap, MapFirstHit, MapMeasurement, MapProgress, Patch, Sweep, fit_map, fit_map_as_started,
@@ -472,6 +472,16 @@ fn the_time_background_is_in_both_runs_of_every_region_by_its_pixels_and_gamma_t
             for region in &fit.regions {
                 assert_eq!(region.beam.intervals() > 1, dip);
                 assert_eq!(region.overdispersion[0], Some(1.0));
+            }
+            if dip {
+                // A cap of 3 admits the ladder's rungs of 1 and 2 intervals only.
+                let capped = fit_counts_with_beam_at_most(&free, &calibration(&setup), 3);
+                let capped = capped.expect("fit");
+                assert!(capped.converged);
+                for (region, uncapped) in capped.regions.iter().zip(&fit.regions) {
+                    assert!(uncapped.beam.intervals() > 3);
+                    assert_eq!(region.beam.intervals(), 2);
+                }
             }
             let sample = &fit.regions[0];
             let estimates = sample.densities.iter().chain(&sample.temperature_k).chain(
