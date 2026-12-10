@@ -924,6 +924,7 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
         Some((fit, storage, intervals)) => (fit, storage, Some(intervals)),
         None => (first.0, first.1, None),
     };
+    run.cancelled()?;
     let defaults = Settings {
         library,
         isotopes: names.iter().map(|name| name.to_string()).collect(),
@@ -1109,7 +1110,7 @@ pub(crate) fn calibrate_pooled_with<E: Engine>(
 /// * `rules` — The choices the calibration follows.
 /// * `region` — The pixels pooled, kept with the result.
 /// * `progress` — Called at each step; `None` for no report.
-/// * `cancel` — Checked before each fit, and before and after each step's report; `None` for a calibration that runs to its end.
+/// * `cancel` — Checked before each fit, before and after each step's report, and once the free fit is kept; `None` for a calibration that runs to its end.
 ///
 /// # Returns
 /// The calibration, usable or not; under the zero-gap rule it is not converged when no
@@ -1754,6 +1755,35 @@ mod tests {
             );
             assert!(matches!(cancelled, Err(PipelineError::Cancelled)));
             assert_eq!(calls.take().len(), fits);
+        }
+
+        // Cancelled during the restart's free fit, or during the last capped fit when none
+        // gives a start, the calibration returns no result.
+        for (rungs_fix, last) in [(true, 7), (false, 11)] {
+            let scripted = scripted(512, rungs_fix, Restart::Fixes);
+            let cancel = AtomicBool::new(false);
+            let fit = |measurement: &Measurement, calibration: &Calibration, cap| {
+                let ended = scripted(measurement, calibration, cap);
+                cancel.store(calls.borrow().len() == last, Ordering::Relaxed);
+                ended
+            };
+            let engine = Prepared {
+                fit: &fit,
+                read: &no_read,
+            };
+            let cancelled = calibrate_pooled_with(
+                &engine,
+                &pair(400, 120.0),
+                &foil(),
+                EndfLibrary::Jendl5,
+                300.0,
+                &rules(FITTED, 0.0),
+                None,
+                None,
+                Some(&cancel),
+            );
+            assert!(matches!(cancelled, Err(PipelineError::Cancelled)));
+            assert_eq!(calls.take().len(), last);
         }
     }
 
