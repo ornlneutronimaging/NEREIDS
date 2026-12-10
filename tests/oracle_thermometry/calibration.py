@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 
 import nereids
+from nereids import nereids as _native
 from nereids.thermometry import FoilCalibration, FoilRegion, Pooled, Reading
 
 from .reading import (
@@ -64,6 +65,10 @@ GAP_SLOPE_CURVATURE_F = (405284.07, 998.5, 167.03, 74.14, 47.18, 35.51, 29.25)
 FLIGHT_PATH_M = 25.0
 # Starts of the fitted alpha0 and beta0 in 1/(us eV^0.5), of R, and of h squared in us squared.
 PULSE_START = (0.35, 0.25, 0.15, 0.1225)
+# Intervals of the first beam that may place the instrument for the second free fit: the open-beam ladder's first rung.
+START_BEAM_INTERVALS = 1
+# Decrement of the fitter's stopping rule; a second free fit is kept only when its deviance is lower by more.
+_NEWTON_DECREMENT_TOL = 1e-6
 # Half-deviance rise allowed when a fit with R on a bound drops the storage term:
 # half the 0.90 quantile of chi-squared with 2 degrees of freedom, those of R and beta0.
 STORAGE_HALF_DEVIANCE = math.log(10.0)
@@ -482,6 +487,51 @@ def _instrument_fit(
     return full, True
 
 
+def _smoothly_started(measurement: Any, aligned: Any, finest: int) -> tuple[Any, bool] | None:
+    """The free fit from the instrument that the coarsest converged beam's fit gives at `aligned`.
+
+    Beams of at most `START_BEAM_INTERVALS` intervals, doubling, are tried while coarser than `finest`
+    and the ladder is not ended below the cap. None if none converges or the free fit fails. A start of
+    R on a bound is replaced by `PULSE_START`'s beta0 and R.
+    """
+    value = nereids.Value
+    calibration = nereids.Calibration(
+        t0_us=value.fitted(float(aligned.t0_us)),
+        flight_path_m=value.fitted(float(aligned.flight_path_m)),
+        pulse=_pulse(tuple(value.fitted(start) for start in PULSE_START)),
+    )
+    intervals = START_BEAM_INTERVALS
+    while True:
+        if intervals >= finest:
+            return None
+        try:
+            smooth = _native._fit_counts_with_beam_at_most(measurement, calibration, intervals)
+        except Exception:  # noqa: BLE001
+            smooth = None
+        if smooth is not None:
+            if smooth.converged:
+                break
+            if smooth.regions[0].beam.intervals < intervals:
+                return None
+        intervals *= 2
+    beta0, r = float(smooth.beta[0]), float(smooth.r)
+    if r in (0.0, 1.0):
+        beta0, r = PULSE_START[1:3]
+    starts = (float(smooth.alpha[0]), beta0, r, float(smooth.fwhm_squared_us2))
+    try:
+        return _instrument_fit(measurement, float(smooth.t0_us), float(smooth.flight_path_m), True, starts, True)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _better(fit: Any, other: Any) -> bool:
+    """Whether `fit` beats `other`: converged where `other` is not, else a half count deviance lower by more than 1e-6."""
+    if bool(fit.converged) != bool(other.converged):
+        return bool(fit.converged)
+    total = lambda a, b: sum(o + s for o, s in a.half_deviances(b))  # noqa: E731
+    return total(fit, other) + _NEWTON_DECREMENT_TOL < total(other, fit)
+
+
 def _half_deviance_rise(fit: Any, nesting: Any) -> float:
     """How far `fit`'s half count deviance lies above that of `nesting`, the fit it is nested in."""
     # Each run is weighted with the nesting fit's dispersion, the larger model's, as in a quasi-likelihood test.
@@ -643,7 +693,6 @@ def calibrate_pooled(
         lattice=foil["lattice"],
     )
     measurement = _measurement(pair, window, solid)
-    # Two fits: one fit from this start can end with R on its bound and beta0 without an sd.
     aligned = nereids.fit_counts(
         measurement,
         nereids.Calibration(
@@ -652,9 +701,9 @@ def calibrate_pooled(
             pulse=_pulse(tuple(value.known(start) for start in PULSE_START)),
         ),
     )
-    free_fit, storage = _instrument_fit(
-        measurement, float(aligned.t0_us), float(aligned.flight_path_m), True, PULSE_START, True
-    )
+    ladder = _instrument_fit(measurement, float(aligned.t0_us), float(aligned.flight_path_m), True, PULSE_START, True)
+    smooth = _smoothly_started(measurement, aligned, int(ladder[0].regions[0].beam.intervals))
+    free_fit, storage = smooth if smooth is not None and _better(smooth[0], ladder[0]) else ladder
     defaults = {
         "library": LIBRARY,
         "isotopes": foil["names"],
@@ -671,6 +720,7 @@ def calibrate_pooled(
         "fitted_flight_path": True,
         "storage_term": storage,
         "pulse_start": PULSE_START,
+        "start_beam_intervals": START_BEAM_INTERVALS,
         "aligned_start": {
             "t0_us": float(aligned.t0_us),
             "flight_path_m": float(aligned.flight_path_m),

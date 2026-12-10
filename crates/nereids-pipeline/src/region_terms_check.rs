@@ -125,6 +125,7 @@ fn beam_start(measurement: &Measurement, calibration: &Calibration) -> BeamStart
         Some(&known),
         None,
         None,
+        None,
     )
     .expect("an open-beam start")
     .into()

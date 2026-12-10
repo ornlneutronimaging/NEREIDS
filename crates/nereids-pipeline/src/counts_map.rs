@@ -1285,6 +1285,7 @@ fn fit_map_from<'a>(
                     Some(&known),
                     intervals.and_then(|chosen| chosen[r]),
                     None,
+                    None,
                 )
                 .map_err(|e| named(label, e))?
                 .into()

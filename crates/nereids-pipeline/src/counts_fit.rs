@@ -837,6 +837,31 @@ pub fn fit_counts(
     measurement: &Measurement,
     calibration: &Calibration,
 ) -> Result<CountsFit, PipelineError> {
+    fit_counts_with_beam_limit(measurement, calibration, None)
+}
+
+/// [`fit_counts`] with each region's open-beam ladder fitting beams of at most `most_intervals` intervals.
+///
+/// # Errors
+/// As [`fit_counts`]; [`PipelineError::InvalidParameter`] if `most_intervals` is 0.
+pub fn fit_counts_with_beam_at_most(
+    measurement: &Measurement,
+    calibration: &Calibration,
+    most_intervals: usize,
+) -> Result<CountsFit, PipelineError> {
+    if most_intervals == 0 {
+        return Err(PipelineError::InvalidParameter(
+            "the open-beam ladder needs at least one interval".into(),
+        ));
+    }
+    fit_counts_with_beam_limit(measurement, calibration, Some(most_intervals))
+}
+
+fn fit_counts_with_beam_limit(
+    measurement: &Measurement,
+    calibration: &Calibration,
+    most_intervals: Option<usize>,
+) -> Result<CountsFit, PipelineError> {
     let scatter_fitted = measurement
         .environment_scatter
         .as_ref()
@@ -851,14 +876,14 @@ pub fn fit_counts(
             "no region of the measurement holds a material to fit".into(),
         ));
     }
-    let first = fit_settled(measurement, calibration, MOST_PASSES)?;
+    let first = fit_settled(measurement, calibration, MOST_PASSES, most_intervals)?;
     let Some(started_hot) = rejected(measurement, &first)
         .then(|| started_hot(measurement))
         .flatten()
     else {
         return Ok(with_fitted_beams(first));
     };
-    let second = fit_settled(&started_hot, calibration, MOST_PASSES).ok();
+    let second = fit_settled(&started_hot, calibration, MOST_PASSES, most_intervals).ok();
     Ok(chosen(first, second))
 }
 
@@ -987,6 +1012,7 @@ fn fit_settled(
     measurement: &Measurement,
     calibration: &Calibration,
     most_passes: usize,
+    most_intervals: Option<usize>,
 ) -> Result<CountsFit, PipelineError> {
     let bins = starts_and_widths_us(&measurement.time_edges_us);
     let frames = open_frames(measurement.room_background.as_ref());
@@ -1000,7 +1026,7 @@ fn fit_settled(
         let (mut fit, _) = fit_counts_answer(
             measurement,
             calibration,
-            BeamStarts::OpenFitsAt(open, intervals.clone(), offsets.clone()),
+            BeamStarts::OpenFitsAt(open, intervals.clone(), offsets.clone(), most_intervals),
             shares.clone(),
         )?;
         let fitted = Bypass {
@@ -1782,7 +1808,7 @@ fn in_span(
 
 pub(crate) enum BeamStarts<'a> {
     Given(&'a Starts),
-    OpenFitsAt(Bypass, Option<Vec<usize>>, Vec<f64>),
+    OpenFitsAt(Bypass, Option<Vec<usize>>, Vec<f64>, Option<usize>),
 }
 
 /// The spread's shares `F_rq` between the measurement's regions, or `None`
@@ -2094,7 +2120,7 @@ pub(crate) fn fit_counts_answer(
     let filter = measurement.filter.as_ref().map(|f| (f, filter_start));
     let opens: Vec<BeamStart> = match beam_starts {
         BeamStarts::Given(starts) => starts.beams.clone(),
-        BeamStarts::OpenFitsAt(numbers, ref intervals, ref offsets) => regions
+        BeamStarts::OpenFitsAt(numbers, ref intervals, ref offsets, most_intervals) => regions
             .iter()
             .enumerate()
             .map(|(r, region)| {
@@ -2114,6 +2140,7 @@ pub(crate) fn fit_counts_answer(
                     ),
                     Some(&known),
                     intervals.as_ref().map(|chosen| chosen[r]),
+                    most_intervals,
                     filter,
                 )
                 .map_err(|e| in_region(r, e))?;
@@ -5607,7 +5634,7 @@ mod tests {
         let (fit, answer) = fit_counts_answer(
             &measurement,
             &calibration,
-            BeamStarts::OpenFitsAt(open, None, vec![0.0; measurement.regions.len()]),
+            BeamStarts::OpenFitsAt(open, None, vec![0.0; measurement.regions.len()], None),
             None,
         )
         .expect("fit");
@@ -5754,7 +5781,7 @@ mod tests {
             ..measurement
         };
         for (most_passes, settled) in [(1, false), (2, true)] {
-            let fit = fit_settled(&drifting, &calibration, most_passes).expect("fit");
+            let fit = fit_settled(&drifting, &calibration, most_passes, None).expect("fit");
             assert_eq!(fit.converged, settled);
             assert_eq!(
                 fit.unconverged.as_deref(),

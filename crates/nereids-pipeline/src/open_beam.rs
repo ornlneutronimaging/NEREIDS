@@ -361,6 +361,7 @@ pub fn fit_open_beam(
         known,
         None,
         None,
+        None,
     )
     .map(|start| start.fit)
 }
@@ -404,6 +405,7 @@ pub fn grid_energy_span_ev(
 
 /// The open-beam fit with `intervals` chosen, or by the ladder for `None`,
 /// through `filter` at its areal density, or through none.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn open_beam_with_intervals(
     time_edges_us: &[f64],
     open_counts: &[f64],
@@ -411,6 +413,7 @@ pub(crate) fn open_beam_with_intervals(
     acquisition: Acquisition<'_>,
     known: Option<&[f64]>,
     intervals: Option<usize>,
+    most_intervals: Option<usize>,
     filter: Option<(&Filter, f64)>,
 ) -> Result<OpenBeamStart, PipelineError> {
     let (open_live, first_hit) = match acquisition {
@@ -444,7 +447,8 @@ pub(crate) fn open_beam_with_intervals(
 
     let coefficients = |intervals: usize| intervals + 3;
     let admits = |intervals: usize| {
-        2 * coefficients(intervals) <= open_counts.len()
+        most_intervals.is_none_or(|most| intervals <= most)
+            && 2 * coefficients(intervals) <= open_counts.len()
             && spans_two_bins(time_edges_us, BEAM_ORIGIN_US, intervals)
     };
     if !admits(1) {
@@ -1456,6 +1460,7 @@ pub(crate) mod tests {
             &counts,
             &calibration,
             Acquisition::FirstHit(&acquisition),
+            None,
             None,
             None,
             None,

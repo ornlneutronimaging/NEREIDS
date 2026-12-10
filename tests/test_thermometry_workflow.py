@@ -524,7 +524,7 @@ class TestCalibration:
         for name, value in constants.items():
             ours = getattr(thermometry, name)
             assert (type(ours), ours) == (type(value), value), name
-        assert len(constants) == 30 and thermometry.THERMAL_EXPANSION == {"Ta": (300.0, 6.60e-6, 5.2e-10)}
+        assert len(constants) == 31 and thermometry.THERMAL_EXPANSION == {"Ta": (300.0, 6.60e-6, 5.2e-10)}
         assert thermometry.foil_region is nereids._region.foil_region
 
         # A search may be started at a flight path given.
@@ -1483,6 +1483,8 @@ def _reading_case():
     instrument = nereids.Calibration(t0_us=known(truth["t0_us"]), flight_path_m=known(truth["flight_path_m"]), pulse=pulse)
     beam = nereids.Beam(knot_span_us=(100.0, 700.0), coefficients=list(np.linspace(15.2, 14.6, 8)))
     expected = nereids.expected_counts(measurement, instrument, [beam])
+    with pytest.raises(ValueError, match="at least one interval"):
+        thermometry._native._fit_counts_with_beam_at_most(measurement, instrument, 0)
     rng = np.random.default_rng(20261205)
     pair = Pooled(
         time_edges_us=edges,

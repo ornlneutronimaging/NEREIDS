@@ -52,6 +52,8 @@ GAP_SLOPE_CURVATURE_F: tuple[float, ...] = tuple(_native._GAP_SLOPE_CURVATURE_F)
 FLIGHT_PATH_M: float = _native._FLIGHT_PATH_M
 # Starts of the fitted alpha0 and beta0 in 1/(us eV^0.5), of R, and of h squared in us squared.
 PULSE_START: tuple[float, ...] = tuple(_native._PULSE_START)
+# Intervals of the first beam that may place the instrument for the second free fit.
+START_BEAM_INTERVALS: int = _native._START_BEAM_INTERVALS
 # Energy span of the pulse's storage fraction, in eV.
 PULSE_SPAN_EV = _native._PULSE_SPAN_EV
 # Half-deviance rise allowed when a fit with R on a bound drops the storage term:

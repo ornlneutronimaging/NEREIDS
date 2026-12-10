@@ -35,8 +35,8 @@ use nereids_workflow::thermometry::{
 };
 
 use super::{
-    PyPhononSpectrum, PyResonanceData, fits_error, map_io_error, parse_library_name,
-    retrieval_error, warn_unevaluated,
+    PyCalibration, PyCountsFit, PyMeasurement, PyPhononSpectrum, PyResonanceData, counts_error,
+    fits_error, map_io_error, parse_library_name, retrieval_error, warn_unevaluated,
 };
 
 /// A refusal as a ValueError that holds the refusal's own text.
@@ -47,6 +47,29 @@ fn refused(error: PipelineError) -> PyErr {
         }
         other => PyValueError::new_err(other.to_string()),
     }
+}
+
+/// fit_counts with each region's open-beam ladder fitting beams of at most most_intervals intervals.
+#[pyfunction]
+#[pyo3(name = "_fit_counts_with_beam_at_most")]
+fn fit_counts_with_beam_at_most(
+    py: Python<'_>,
+    measurement: PyRef<'_, PyMeasurement>,
+    calibration: PyRef<'_, PyCalibration>,
+    most_intervals: usize,
+) -> PyResult<PyCountsFit> {
+    let measurement = measurement.inner.clone();
+    let calibration = calibration.inner.clone();
+    let fit = py
+        .detach(move || {
+            nereids_pipeline::counts_fit::fit_counts_with_beam_at_most(
+                &measurement,
+                &calibration,
+                most_intervals,
+            )
+        })
+        .map_err(counts_error)?;
+    Ok(PyCountsFit { inner: fit })
 }
 
 /// The fields of `FoilRegion`, by name.
@@ -872,6 +895,7 @@ fn settings_fields<'py>(
     fields.set_item("fitted_flight_path", settings.fitted_flight_path)?;
     fields.set_item("storage_term", settings.storage_term)?;
     fields.set_item("pulse_start", PyTuple::new(py, settings.pulse_start)?)?;
+    fields.set_item("start_beam_intervals", settings.start_beam_intervals)?;
     let aligned = PyDict::new(py);
     aligned.set_item("t0_us", settings.aligned_start.t0_us)?;
     aligned.set_item("flight_path_m", settings.aligned_start.flight_path_m)?;
@@ -1347,6 +1371,7 @@ fn read_runs<'py>(
 
 /// Add the natives to the module.
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(fit_counts_with_beam_at_most, module)?)?;
     module.add_function(wrap_pyfunction!(foil_region_from_images, module)?)?;
     module.add_function(wrap_pyfunction!(foil_region, module)?)?;
     module.add_function(wrap_pyfunction!(foil_region_in_slices, module)?)?;
@@ -1388,6 +1413,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("_UPPER_ENERGY_EV", calibration::UPPER_ENERGY_EV)?;
     module.add("_READ_UPPER_ENERGY_EV", calibration::READ_UPPER_ENERGY_EV)?;
     module.add("_PULSE_START", calibration::PULSE_START)?;
+    module.add("_START_BEAM_INTERVALS", calibration::START_BEAM_INTERVALS)?;
     module.add("_STORAGE_HALF_DEVIANCE", calibration::STORAGE_HALF_DEVIANCE)?;
     module.add("_DENSITY_SD", calibration::DENSITY_SD)?;
     module.add("_MIN_ABUNDANCE", foil::MIN_ABUNDANCE)?;
