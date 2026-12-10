@@ -194,7 +194,7 @@ pub struct Settings {
     pub storage_term: bool,
     /// Starts of the fitted pulse.
     pub pulse_start: [f64; 4],
-    /// Intervals of the capped beam whose fit started the free fit; `None` when the aligned fit did.
+    /// Most intervals allowed to the capped beam whose fit started the free fit; `None` when the aligned fit did.
     pub restart_beam_intervals: Option<usize>,
     /// Where the fit with the pulse held placed the lines.
     pub aligned_start: AlignedStart,
