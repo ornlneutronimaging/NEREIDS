@@ -110,7 +110,9 @@ impl Exposure {
             note.push_str(&format!(" Counter steps above one: {steps}."));
         }
         let [low, high] = self.pulse_bounds;
-        let [q_low, q_high] = self.charge_bounds.map(|q| general(q / self.charge, 6));
+        let [q_low, q_high] = self.charge_bounds;
+        let q_low = charge_fraction(q_low, self.charge, false);
+        let q_high = charge_fraction(q_high, self.charge, true);
         note.push_str(&format!(
             " The fit uses {:.0} beam {} and the window charge; beam pulses lie in [{low:.0}, {high:.0}]; \
              the charge lies in [{q_low}, {q_high}] of the window charge.",
@@ -119,6 +121,25 @@ impl Exposure {
         ));
         Some(note)
     }
+}
+
+fn charge_fraction(bound: f64, window: f64, upper: bool) -> String {
+    let x = bound / window;
+    let printed = general(x, 6);
+    let rounded = printed.parse::<f64>().unwrap();
+    if (upper && rounded < x) || (!upper && rounded > x) {
+        // Rounding can cross a power of ten, so the digit spacing comes from x.
+        let scientific = format!("{x:e}");
+        let (_, exponent) = scientific.split_once('e').unwrap();
+        let unit = 10_f64.powf(exponent.parse::<f64>().unwrap() - 5.0);
+        let outward = if upper {
+            rounded + unit
+        } else {
+            rounded - unit
+        };
+        return general(outward, 6);
+    }
+    printed
 }
 
 fn refusal(text: String) -> PipelineError {
@@ -643,6 +664,12 @@ mod tests {
     }
 
     #[test]
+    fn small_charge_fractions_round_outward_in_scientific_notation() {
+        assert_eq!(charge_fraction(2.0, 300_000.0, false), "6.66666e-06");
+        assert_eq!(charge_fraction(9.999999e-5, 1.0, false), "9.99999e-05");
+    }
+
+    #[test]
     fn a_run_s_beam_is_its_charged_pulses_and_a_log_that_cannot_give_it_is_refused() {
         let camera = [Shutter {
             start_us: 1.0,
@@ -786,6 +813,18 @@ mod tests {
             .unwrap()
         };
         let seconds = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0];
+        for (charges, count, interval) in [
+            ([1.0, 2.0], &[0.0], "[0, 2.33334]"),
+            ([1.0, 2.0], &[1.0], "[0.333333, 1.66667]"),
+            ([1.0; 2], &[1.0], "[0.5, 1.5]"),
+        ] {
+            let placed = one_hz(&seconds[..2], &charges, 0.0, timed(&[1.0], count), 2.0);
+            let note = placed.ambiguity("beam", "frames").unwrap();
+            assert!(
+                note.ends_with(&format!("{interval} of the window charge.")),
+                "{note}"
+            );
+        }
         let charges = [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         for counter in [
             timed(&[0.0, 4.0, 5.0, 6.0], &[0.0, 1.0, 2.0, 3.0]),
@@ -1081,7 +1120,7 @@ mod tests {
              worst-case bounds: one acquisition may hold up to 4 triggers, and at most one may run past the last entry. \
              Counter steps above one: 2.000 s: +2, 4.000 s: +3. The fit uses 3 beam pulses and the window charge; \
              beam pulses lie in [0, 4]; \
-             the charge lies in [0, 3.28571] of the window charge."
+             the charge lies in [0, 3.28572] of the window charge."
         );
         let mut dark = vec![0.0; 1100];
         dark[0] = 1.0;

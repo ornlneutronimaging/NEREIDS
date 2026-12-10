@@ -2643,7 +2643,7 @@ class TestTimepix1Runs:
             "logged, so these are worst-case bounds: one acquisition may hold up to 17 triggers, "
             "and at most one may run past the last entry. Counter steps above one: 0.400 s: +2. "
             "The fit uses 15 beam pulses and the window charge; beam pulses lie in [0, 20]; "
-            "the charge lies in [0, 2.13333] of the window charge."
+            "the charge lies in [0, 2.13334] of the window charge."
         )
         with pytest.raises(ValueError, match="only one of beam_pulses and nexus"):
             nereids.load_fits_run(str(tmp_path), beam_pulses=8, nexus=log)
