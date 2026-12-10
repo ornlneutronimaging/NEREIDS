@@ -512,7 +512,7 @@ def _restarted(measurement: Any, aligned: Any, finest: int) -> tuple[Any, bool, 
             return None
         try:
             capped = _native._fit_counts_with_beam_at_most(measurement, calibration, intervals)
-        except Exception:  # noqa: BLE001
+        except ValueError:
             capped = None
         if capped is not None and _fixes_the_instrument(capped):
             break
@@ -522,7 +522,7 @@ def _restarted(measurement: Any, aligned: Any, finest: int) -> tuple[Any, bool, 
         fit, storage = _instrument_fit(
             measurement, float(capped.t0_us), float(capped.flight_path_m), True, starts, True
         )
-    except Exception:  # noqa: BLE001
+    except ValueError:
         return None
     return fit, storage, intervals
 
