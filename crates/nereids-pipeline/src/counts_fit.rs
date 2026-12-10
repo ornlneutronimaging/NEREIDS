@@ -41,7 +41,7 @@ use crate::beam::{BEAM_ORIGIN_US, BeamSpline};
 use crate::error::PipelineError;
 use crate::open_beam::{
     Acquisition, AtCap, BOUND, COUNTS_TO_MEASURE_NOISE, Calibration, GridStart, LadderEnd,
-    OpenBeamStart, PULSE_NUMBERS, Pulse, Recorded, beam_columns, combined, counted,
+    OpenBeamStart, PULSE_NUMBERS, Pulse, Recorded, Rungs, beam_columns, combined, counted,
     fit_on_halved_grids_with, laws, open_beam_with_intervals, overdispersion, validate_counts,
     validate_live,
 };
@@ -2139,8 +2139,10 @@ pub(crate) fn fit_counts_answer(
                         Acquisition::FirstHit,
                     ),
                     Some(&known),
-                    intervals.as_ref().map(|chosen| chosen[r]),
-                    most_intervals,
+                    Rungs {
+                        kept: intervals.as_ref().map(|chosen| chosen[r]),
+                        at_most: most_intervals,
+                    },
                     filter,
                 )
                 .map_err(|e| in_region(r, e))?;

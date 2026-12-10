@@ -359,8 +359,7 @@ pub fn fit_open_beam(
         calibration,
         Acquisition::Poisson(open_live),
         known,
-        None,
-        None,
+        Rungs::default(),
         None,
     )
     .map(|start| start.fit)
@@ -403,17 +402,24 @@ pub fn grid_energy_span_ev(
     Ok((energies[energies.len() - 1], energies[0]))
 }
 
-/// The open-beam fit with `intervals` chosen, or by the ladder for `None`,
-/// through `filter` at its areal density, or through none.
-#[allow(clippy::too_many_arguments)]
+/// The rungs an open-beam ladder may fit, and the one it keeps.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Rungs {
+    /// The interval count kept; the ladder's choice for `None`.
+    pub(crate) kept: Option<usize>,
+    /// The most intervals a rung may have; the bins' limit for `None`.
+    pub(crate) at_most: Option<usize>,
+}
+
+/// The open-beam fit on the ladder's `rungs`, through `filter` at its areal
+/// density, or through none.
 pub(crate) fn open_beam_with_intervals(
     time_edges_us: &[f64],
     open_counts: &[f64],
     calibration: &Calibration,
     acquisition: Acquisition<'_>,
     known: Option<&[f64]>,
-    intervals: Option<usize>,
-    most_intervals: Option<usize>,
+    rungs: Rungs,
     filter: Option<(&Filter, f64)>,
 ) -> Result<OpenBeamStart, PipelineError> {
     let (open_live, first_hit) = match acquisition {
@@ -447,7 +453,7 @@ pub(crate) fn open_beam_with_intervals(
 
     let coefficients = |intervals: usize| intervals + 3;
     let admits = |intervals: usize| {
-        most_intervals.is_none_or(|most| intervals <= most)
+        rungs.at_most.is_none_or(|most| intervals <= most)
             && 2 * coefficients(intervals) <= open_counts.len()
             && spans_two_bins(time_edges_us, BEAM_ORIGIN_US, intervals)
     };
@@ -567,7 +573,7 @@ pub(crate) fn open_beam_with_intervals(
                     if q < best.1 { (i, q) } else { best }
                 },
             );
-    let chosen = match intervals {
+    let chosen = match rungs.kept {
         None => chosen,
         Some(k) => ladder
             .iter()
@@ -1461,8 +1467,7 @@ pub(crate) mod tests {
             &calibration,
             Acquisition::FirstHit(&acquisition),
             None,
-            None,
-            None,
+            Rungs::default(),
             None,
         )
         .unwrap()

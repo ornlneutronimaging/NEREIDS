@@ -28,7 +28,8 @@ use crate::counts_fit::{
 use crate::error::PipelineError;
 use crate::first_hit::{FirstHit, Shutter};
 use crate::open_beam::{
-    Acquisition, AtCap, BOUND, Calibration, PULSE_NUMBERS, Pulse, open_beam_with_intervals, whole,
+    Acquisition, AtCap, BOUND, Calibration, PULSE_NUMBERS, Pulse, Rungs, open_beam_with_intervals,
+    whole,
 };
 
 const MOST_STEPS: usize = 20;
@@ -1283,8 +1284,10 @@ fn fit_map_from<'a>(
                         Acquisition::FirstHit,
                     ),
                     Some(&known),
-                    intervals.and_then(|chosen| chosen[r]),
-                    None,
+                    Rungs {
+                        kept: intervals.and_then(|chosen| chosen[r]),
+                        at_most: None,
+                    },
                     None,
                 )
                 .map_err(|e| named(label, e))?

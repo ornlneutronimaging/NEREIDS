@@ -15,7 +15,7 @@ use crate::counts_fit::{
     open_frames, starting_bypass, starts_and_widths_us,
 };
 use crate::open_beam::{
-    Acquisition, AtCap, BOUND, Calibration, LadderEnd, Pulse, open_beam_with_intervals,
+    Acquisition, AtCap, BOUND, Calibration, LadderEnd, Pulse, Rungs, open_beam_with_intervals,
 };
 
 /// A held fit's grid with its halvings, and each run's overdispersion.
@@ -123,8 +123,7 @@ fn beam_start(measurement: &Measurement, calibration: &Calibration) -> BeamStart
         calibration,
         Acquisition::Poisson(region.open_live.as_deref()),
         Some(&known),
-        None,
-        None,
+        Rungs::default(),
         None,
     )
     .expect("an open-beam start")
