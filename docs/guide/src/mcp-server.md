@@ -188,12 +188,18 @@ single_spectrum fits one region. It supports:
 
 For `tpx1_fits`, both raw runs retain their shutter metadata. The conditional
 first-hit law is exact under independent Poisson arrivals and a constant rate
-across triggers. The caller must establish these assumptions. Charge-log
-validation checks trigger-count consistency; it does not establish the arrival
-law. See the [raw Timepix-1 contract](python-api.md#raw-timepix-1-runs). Supply `sample_nexus` and `open_beam_nexus` with
-complete proton-charge logs for those acquisitions. Each log must have one
-finite nonnegative entry per camera trigger; positive entries count beam
-triggers. Inconsistent or incomplete exposures are refused, not clipped.
+across triggers. The caller must establish these assumptions.
+Supply `sample_nexus` and `open_beam_nexus` with each run's proton-charge,
+acquisition-state and acquisition-counter logs. Charge entries from camera
+start through the end of the log determine the beam triggers. Each run gives
+pulse and charge bounds for untriggered entries, missing pulse slots capped by
+the acquisition counter, and one acquisition past the last charge entry.
+The warning prints the stored pulse bounds, charge bounds and window charge as
+shortest round-trip decimals. Charges use the log's unit.
+The warning uses the camera setting when it is logged from camera start. Otherwise,
+total triggers and counted acquisitions bound the acquisition size.
+A saved raw spectrum fit keeps each run's `exposure_notes` and issues them as warnings on replay.
+See the [raw Timepix-1 contract](python-api.md#raw-timepix-1-runs).
 A single spectrum requires a one-pixel ROI. A map
 requires binning one and at most one empty pixel. Counts from different pixels
 are not pooled. Trigger counts must be known integers; missing shutter history
@@ -303,6 +309,8 @@ An active instrument resolution is not part of this workflow.
 
 `process_resonance_dataset(...)` writes outputs under the configured output
 directory, or under `<dataset>/output` by default.
+The response and saved JSON include `loader_warnings` at the top level and in
+`results`, listing raw or replayed exposure warnings in run order.
 
 For `single_spectrum`, it writes:
 

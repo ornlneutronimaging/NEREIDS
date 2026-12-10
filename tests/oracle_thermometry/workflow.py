@@ -22,8 +22,7 @@ def pool(
 ) -> tuple[Pooled, FoilRegion | None]:
     """Pool the counts of the pixels behind the foil in a raw Timepix-1 sample and open-beam pair.
 
-    Beam pulses are the charge-log entries with charge, at most 0.07 % above the
-    pulses the camera exposed in the runs this was measured on.
+    Beam pulses count charged entries from camera start up to the shutter trigger count.
 
     Parameters
     ----------
