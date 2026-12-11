@@ -19,6 +19,11 @@ pub(super) fn excluded_times_and_bin_edges() {
         assert!((fit.parameters[0].value + 0.8_f64.ln()).abs() < 1e-10);
         assert!(fit.predicted[0].is_nan() && fit.predicted[2].is_nan());
     }
+    data.bin_edges_us = Some(&[1.]);
+    assert!(matches!(
+        fit_transmission(&data, &cfg),
+        Err(TransmissionError::InvalidInput)
+    ));
     data.times_us = &[400., 415., 410., 420.];
     data.excluded = Some(&[false, true, true, false]);
     data.bin_edges_us = None;
@@ -45,6 +50,7 @@ pub(super) fn infinite_sigma_per_pixel() {
         transmission: &[f64::NAN, 0.8, 0.6, 0., 0., 0.],
         sigma: &[inf, 0.1, 0.1, inf, inf, inf],
     };
+    let builds = PREPARED_BUILDS.get();
     let map = map_transmission(
         &cube,
         &cfg,
@@ -62,16 +68,60 @@ pub(super) fn infinite_sigma_per_pixel() {
         map.pixels[2],
         Err(TransmissionError::InsufficientPoints { included: 0, .. })
     ));
-    let mut levels = Vec::new();
-    let first = spectrum(cube.times_us, &cube.transmission[..2], &cube.sigma[..2]);
-    let second = spectrum(cube.times_us, &cube.transmission[2..4], &cube.sigma[2..4]);
-    fit_cached(&first, &cfg, &mut levels, true).unwrap();
-    let grid = levels[0].segments.as_ptr();
-    assert_eq!(levels[0].segments[0].0, 0..2);
-    let fit = fit_cached(&second, &cfg, &mut levels, true).unwrap();
-    assert_eq!(grid, levels[0].segments.as_ptr());
-    assert_eq!(fit.degrees_of_freedom, 0);
-    assert!(fit.predicted[1].is_nan());
+    assert_eq!(PREPARED_BUILDS.get() - builds, 2);
+    let second = map.pixels[1].as_ref().unwrap();
+    assert_eq!(second.degrees_of_freedom, 0);
+    assert!(second.predicted[1].is_nan());
+    assert!(matches!(
+        map_transmission(
+            &TransmissionCube {
+                bin_edges_us: Some(&[1.]),
+                ..cube
+            },
+            &cfg,
+            &Progress {
+                cancel: &|_, _| false
+            }
+        ),
+        Err(TransmissionError::InvalidInput)
+    ));
+    let mut cfg = cfg;
+    cfg.layout.instrument = Instrument::Gaussian([Fixed(0.), Fixed(0.), Fixed(3.)]);
+    let cube = TransmissionCube {
+        times_us: &[54.5, 57.5, 60.5],
+        bin_edges_us: Some(&[54., 55., 60., 61.]),
+        columns: 2,
+        transmission: &[0., 0.8, 0.8, 0., 0.6, 0.6],
+        sigma: &[inf, 0.1, 0.1, inf, 0.1, 0.1],
+        ..cube
+    };
+    let map = map_transmission(
+        &cube,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+    )
+    .unwrap();
+    for (i, pixel) in map.pixels.iter().enumerate() {
+        let range = i * 3..i * 3 + 3;
+        let single = fit_transmission(
+            &TransmissionData {
+                bin_edges_us: cube.bin_edges_us,
+                ..spectrum(
+                    cube.times_us,
+                    &cube.transmission[range.clone()],
+                    &cube.sigma[range],
+                )
+            },
+            &cfg,
+        )
+        .unwrap();
+        let fit = pixel.as_ref().unwrap();
+        assert_eq!(fit.parameters[0].value, single.parameters[0].value);
+        assert_eq!(fit.dropped_infinite_sigma, 1);
+        assert_eq!(fit.degrees_of_freedom, single.degrees_of_freedom);
+    }
 }
 
 pub(super) fn difference_failure_keeps_its_role() {
@@ -119,6 +169,41 @@ pub(super) fn unidentified_exponent_keeps_initial_value() {
     assert_eq!(fit.iterations, 0);
     assert_eq!(fit.degrees_of_freedom, 2);
     assert_eq!(fit.covariance.len(), 1);
+    let one = fit_transmission(&spectrum(&[400.], &y[..1], &[0.1]), &cfg).unwrap();
+    assert_eq!(one.undetermined, [Role::Background(4)]);
+    assert_eq!(one.degrees_of_freedom, 0);
+    let m = resonance();
+    let cfg = TransmissionConfig {
+        groups: &[vec![(&m, 1.)]],
+        layout: thermometry(),
+    };
+    let times = [10.35, 10.07, 10., 9.95, 9.7].map(|e| EnergyScale::nominal(25.).tof_us(e));
+    let cube = TransmissionCube {
+        rows: 1,
+        columns: 1,
+        times_us: &times,
+        bin_edges_us: None,
+        incident_flux: None,
+        transmission: &[1.01; 5],
+        sigma: &[0.01; 5],
+        excluded: None,
+    };
+    let pixel = map_transmission(
+        &cube,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+    )
+    .unwrap()
+    .pixels
+    .pop()
+    .unwrap()
+    .unwrap();
+    assert_eq!(pixel.parameters[0].value, 0.);
+    assert_eq!(pixel.parameters[0].bound, ActiveBound::Lower);
+    assert_eq!(pixel.undetermined, [Role::Temperature]);
+    assert_eq!(pixel.parameters[1].standard_error, None);
 }
 
 pub(super) fn zero_trace_and_pinned_grid_shift() {

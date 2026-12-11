@@ -500,4 +500,35 @@ fn gaussian_geometry_columns() {
             );
         }
     }
+    use crate::fit::{
+        Reference, TransmissionConfig, TransmissionData, calibrate_transmission,
+        predict_sampled_transmission,
+    };
+    layout.instrument = Instrument::Gaussian([Fixed(1.), Fixed(0.), Fixed(3.)]);
+    let edges = [83., 84., 85., 86., 87.];
+    let times = [83.5, 84.5, 85.5, 86.5];
+    let cfg = TransmissionConfig {
+        groups: &[vec![(&m, 1.)]],
+        layout,
+    };
+    let y = predict_sampled_transmission(&times, Some(&edges), None, &cfg).unwrap();
+    let data = TransmissionData {
+        times_us: &times,
+        bin_edges_us: Some(&edges),
+        transmission: &y,
+        sigma: &[1e-3; 4],
+        incident_flux: None,
+        excluded: None,
+    };
+    let (cal, _) = calibrate_transmission(
+        &data,
+        &Reference {
+            densities: &[1.],
+            temperature_k: 0.,
+        },
+        &cfg,
+    )
+    .unwrap();
+    assert!(cal.energy_scale.t0_us.abs() < 1e-8);
+    assert!((cal.energy_scale.flight_path_m - 25.).abs() < 1e-8);
 }

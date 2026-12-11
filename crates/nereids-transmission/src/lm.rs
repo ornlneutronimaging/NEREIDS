@@ -398,14 +398,10 @@ fn solve(
                     && active_bounds[j].allows_step(linear.gradient[j], gradient_roundoff[j])
             })
             .collect();
-        let interior = active_bounds
-            .iter()
-            .filter(|&&b| b == ActiveBound::Free)
-            .count();
-        if free.len().max(interior) > included {
+        if free.len() > included {
             return Err(LmError::InsufficientPoints {
                 included,
-                free: free.len().max(interior),
+                free: free.len(),
             });
         }
         let state = |active_bounds| LmState {
@@ -460,12 +456,17 @@ fn solve(
                 }
             {
                 if let Some(termination) = trial.termination(statistical, step_size, roundoff) {
-                    if let Some(parameter) = (0..start.len()).find(|&j| {
-                        had_sensitivity[j]
+                    for j in 0..start.len() {
+                        if had_sensitivity[j]
                             && linear.scales[j] == 0.
                             && active_bounds[j] != ActiveBound::Fixed
-                    }) {
-                        return Err(LmError::LostSensitivity { parameter });
+                        {
+                            let mut probe = parameters.clone();
+                            probe[j] = start[j];
+                            if problem.linearize(&probe, &residuals)?.scales[j] != 0. {
+                                return Err(LmError::LostSensitivity { parameter: j });
+                            }
+                        }
                     }
                     free.retain(|&j| active_bounds[j] == ActiveBound::Free);
                     let covariance = linear.covariance(&free)?;
@@ -491,13 +492,7 @@ fn solve(
             }
         }
         if iterations == limit {
-            return Err(trial_error.unwrap_or_else(|| {
-                if singular {
-                    LmError::SingularNormalMatrix
-                } else {
-                    LmError::IterationLimit(state(active_bounds))
-                }
-            }));
+            return Err(LmError::IterationLimit(state(active_bounds)));
         }
         match step(damping).and_then(evaluate) {
             Ok(trial) if trial.predicted > 0.0 && trial.reduction > 0.0 => {

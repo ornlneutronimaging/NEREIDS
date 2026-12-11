@@ -1,4 +1,4 @@
-use super::{FlightTimeGrid, Resolution, ResolutionError, grid::refine_intervals};
+use super::{FlightTimeGrid, Kernel, Resolution, ResolutionError, grid::refine_intervals};
 use nereids_core::units::EnergyScale;
 
 const SOURCE_ORDER: usize = 6;
@@ -56,12 +56,7 @@ impl Resolution {
             return Err(ResolutionError::InvalidTime);
         }
         let last = edges[edges.len() - 1];
-        let (low, high) = self.detector_flight_bounds(edges[0], last)?;
-        if low == edges[0] * f64::EPSILON && edges.len() > 2 {
-            for bin in edges.windows(2) {
-                self.detector_flight_bounds(bin[0], bin[1])?;
-            }
-        }
+        let (low, high) = self.detector_axis_bounds(edges)?;
         if low <= 0. || !high.is_finite() {
             return Err(ResolutionError::GridRange);
         }
@@ -109,12 +104,18 @@ impl Resolution {
                     }
                     continue;
                 }
-                if width > 0. && g.delta_e_us() > width && width < 2. * adjacent {
-                    // The exponential tail extends the support without widening its Gaussian onset.
-                    let start = edge - early;
-                    transitions.extend(
-                        (0..=28).map(|i| (start - 0.5 * width * f64::from(i), 0.5 * width)),
-                    );
+                let decay = g.delta_e_us();
+                if decay > width {
+                    let onset = edge - early - 7. * width;
+                    if width > 0. && width < 2. * adjacent {
+                        transitions.extend((-5..=5).map(|i| (onset + f64::from(i) * width, width)));
+                    }
+                    if decay < 2. * adjacent {
+                        for multiple in [1., 2., 3.5, 5.5, 8., 12., 17., 24., 33.] {
+                            transitions.push((onset - multiple * decay, decay));
+                        }
+                    }
+                    continue;
                 }
             }
             if step > 0. && step < adjacent {
@@ -143,16 +144,10 @@ impl Resolution {
             Some(grid),
         ))
     }
-
-    fn bin_weights(
-        &self,
-        time: f64,
-        edges: &[f64],
-        scale: EnergyScale,
-        mut add: impl FnMut(usize, f64),
-    ) {
-        let kernel = self.kernel(time, scale.energy_ev(time));
-        let (early, late) = kernel.support();
+}
+impl Kernel<'_> {
+    fn bin_weights(&self, time: f64, edges: &[f64], mut add: impl FnMut(usize, f64)) {
+        let (early, late) = self.support();
         let first = edges
             .partition_point(|&t| t <= time + early)
             .saturating_sub(1);
@@ -160,7 +155,7 @@ impl Resolution {
             .partition_point(|&t| t <= time + late)
             .min(edges.len() - 1);
         for i in first..end {
-            let mass = kernel.probability(edges[i] - time, edges[i + 1] - time);
+            let mass = self.probability(edges[i] - time, edges[i + 1] - time);
             if mass > 0. {
                 add(i, mass);
             }
@@ -176,13 +171,25 @@ impl DetectorQuadrature {
         source: Option<FlightTimeGrid>,
     ) -> Self {
         let scale = EnergyScale::nominal(resolution.flight_path_m());
+        let constant = match resolution {
+            Resolution::Gaussian(g) if g.delta_l_m() == 0. => Some(Kernel::Gaussian(g.kernel(1.))),
+            _ => None,
+        };
         let response: Vec<Vec<(usize, f64)>> = grid
             .nodes()
             .iter()
             .zip(grid.weights())
             .map(|(&t, &w)| {
                 let mut row = Vec::new();
-                resolution.bin_weights(t, edges, scale, |k, p| row.push((k, w * p)));
+                let variable;
+                let kernel = match &constant {
+                    Some(kernel) => kernel,
+                    None => {
+                        variable = resolution.kernel(t, scale.energy_ev(t));
+                        &variable
+                    }
+                };
+                kernel.bin_weights(t, edges, |k, p| row.push((k, w * p)));
                 row
             })
             .collect();

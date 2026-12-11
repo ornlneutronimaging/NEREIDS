@@ -188,7 +188,7 @@ impl<'a> Prepared<'a> {
             for &(start, end) in &runs {
                 let (low, high) = calibration
                     .resolution
-                    .detector_flight_bounds(edges[start], edges[end])?;
+                    .detector_axis_bounds(&edges[start..=end])?;
                 if low <= 0. || !high.is_finite() {
                     return Err(nereids_physics::resolution::ResolutionError::GridRange.into());
                 }

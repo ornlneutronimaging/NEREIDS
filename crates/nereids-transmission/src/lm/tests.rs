@@ -85,8 +85,15 @@ fn insufficient_points_and_fixed_parameter() {
         equation: line,
     };
     let fit = |bounds: &[_]| least_squares(&model, &[Some(2.0)], &[1.0], &[2.0, 0.0], bounds);
+    let unidentified = fit(&[OPEN, OPEN]).unwrap();
+    assert_eq!(unidentified.undetermined, [1]);
+    assert_eq!(unidentified.degrees_of_freedom, 0);
+    let sloped = Curve {
+        x: vec![1.],
+        equation: line,
+    };
     assert!(matches!(
-        fit(&[OPEN, OPEN]),
+        least_squares(&sloped, &[Some(2.)], &[1.], &[2., 0.], &[OPEN; 2]),
         Err(LmError::InsufficientPoints {
             included: 1,
             free: 2
@@ -164,6 +171,13 @@ fn nonfinite_model_outputs() {
         fit(0.1),
         Err(LmError::Model(ModelError::InvalidTimes))
     ));
+    let Err(LmError::IterationLimit(last)) =
+        solve(&Width(0.1), &[Some(1.)], &[1.], &[0.1], &[OPEN], 1)
+    else {
+        panic!("expected iteration limit after a rejected trial");
+    };
+    assert_eq!(last.parameters, [0.1]);
+    assert_eq!(last.iterations, 1);
     let run = |value, derivative| {
         let model = Curve {
             x: vec![0.0],

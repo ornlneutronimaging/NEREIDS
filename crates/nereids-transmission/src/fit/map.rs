@@ -30,6 +30,7 @@ pub struct TransmissionMap {
     pub held_nuisance: Vec<(Role, ActiveBound, bool)>,
 }
 
+/// Fit each pixel, excluding bins with infinite uncertainty throughout the cube from the model domain.
 pub fn map_transmission(
     cube: &TransmissionCube<'_>,
     config: &TransmissionConfig<'_>,
@@ -48,6 +49,7 @@ pub struct RegionNuisance<'a> {
     pub temperature: bool,
 }
 
+/// Fit each pixel with regional nuisance estimates, excluding globally infinite-uncertainty bins from the model domain.
 pub fn map_transmission_with_region(
     cube: &TransmissionCube<'_>,
     config: &TransmissionConfig<'_>,
@@ -63,7 +65,8 @@ pub fn map_transmission_with_region(
     let len = count
         .checked_mul(n)
         .ok_or(TransmissionError::InvalidInput)?;
-    if cube.transmission.len() != len
+    if cube.bin_edges_us.is_some_and(|e| e.len() != n + 1)
+        || cube.transmission.len() != len
         || cube.sigma.len() != len
         || cube.excluded.is_some_and(|m| m.len() != len)
     {
@@ -154,6 +157,12 @@ pub fn map_transmission_with_region(
         groups: config.groups,
         layout,
     };
+    let mut global = vec![true; n];
+    for spectrum in cube.sigma.chunks(n) {
+        for (excluded, &sigma) in global.iter_mut().zip(spectrum) {
+            *excluded &= sigma == f64::INFINITY;
+        }
+    }
     let mut models = std::collections::HashMap::new();
     let mut pixels = Vec::new();
     for i in 0..count {
@@ -161,8 +170,16 @@ pub fn map_transmission_with_region(
             break;
         }
         let data = pixel(i);
-        let levels = models.entry(data.excluded).or_default();
-        pixels.push(fit_cached(&data, config, levels, true));
+        let (domain, levels) = models.entry(data.excluded).or_insert_with(|| {
+            let mut domain = global.clone();
+            if let Some(mask) = data.excluded {
+                for (excluded, user) in domain.iter_mut().zip(mask) {
+                    *excluded |= user;
+                }
+            }
+            (domain, Vec::new())
+        });
+        pixels.push(fit_cached(&data, config, levels, Some(domain)));
     }
     Ok(TransmissionMap {
         rows: cube.rows,

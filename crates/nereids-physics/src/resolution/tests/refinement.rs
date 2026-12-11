@@ -41,6 +41,19 @@ fn resonant_point_quadrature() {
 #[test]
 fn resonant_bin_quadrature() {
     negligible_pre_origin_tail();
+    let narrow = Resolution::Gaussian(GaussianParams::new(25., 0.00005, 0., 0.0005).unwrap());
+    let axis: Vec<_> = (0..=100).map(|i| 220. + f64::from(i) * 0.03).collect();
+    let cells = [0, 1].map(|level| {
+        narrow
+            .detector_quadrature(&axis, &[], &[(48., 0.95)], level, 4)
+            .unwrap()
+            .grid
+            .cell_boundaries()
+            .len()
+            - 1
+    });
+    assert!(cells[0] <= 24 * (axis.len() - 1));
+    assert_eq!(cells[1], 2 * cells[0]);
     let res = Resolution::Gaussian(GaussianParams::new(25., 0.8, 0., 0.).unwrap());
     let edges = [97., 98.5, 99.7, 100.4, 102.7];
     let scale = EnergyScale::nominal(25.);

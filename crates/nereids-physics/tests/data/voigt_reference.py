@@ -27,8 +27,9 @@ def flat_bin_mass(t, a, b):
     width, tau = np.hypot(1., .1*t/25.), 3.
     mode = brentq(lambda z: erfcx(width/(2*tau)-z/width) - 2*tau/(width*np.sqrt(np.pi)), 0., tau)
     kernel = exponnorm(tau*np.sqrt(2)/width, scale=width/np.sqrt(2))
-    return kernel.cdf(b-t+mode) - kernel.cdf(a-t+mode)
+    return kernel.sf(a-t+mode) - kernel.sf(b-t+mode) if t < a else kernel.cdf(b-t+mode) - kernel.cdf(a-t+mode)
 
+cut = brentq(lambda c: quad(flat_bin_mass, -100., c, args=(83., 84.), epsabs=1e-16)[0] - 1e-8, 0., 50.)
 for a in (83., 84.):
-    rows.append(quad(flat_bin_mass, 0., 120., args=(a, a+1.), points=[a], epsabs=1e-13, epsrel=1e-13)[0])
+    rows.append(quad(flat_bin_mass, cut, 120., args=(a, a+1.), points=[a], epsabs=1e-13, epsrel=1e-13)[0])
 np.savetxt(Path(__file__).with_name("voigt_reference.csv"), rows, fmt="%.17g")
