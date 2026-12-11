@@ -2,6 +2,8 @@ use super::{Estimate, ModelError, Role};
 
 #[derive(Debug)]
 pub struct LastIterate {
+    pub refinement_level: usize,
+    pub insensitive: Vec<Role>,
     pub moving: Vec<Role>,
     pub cancelled: bool,
     pub parameters: Vec<Estimate>,
@@ -37,11 +39,34 @@ pub enum TransmissionError {
     ArithmeticOverflow,
     #[error("{0}")]
     IterationLimit(LastIterate),
+    #[error("No feasible step reduced chi-square {} after {} iterations. Active bounds ({}), insensitive parameters ({}).", .0.chi_square, .0.iterations, .0.bound_names(), names(.0.insensitive.iter()))]
+    NoProgress(LastIterate),
     #[error("The prediction grid did not converge at refinement level {level}.")]
     GridNotConverged {
         level: usize,
         max_grid_shift: Option<f64>,
     },
+}
+
+fn names<'a>(roles: impl Iterator<Item = &'a Role>) -> String {
+    let names = roles.map(ToString::to_string).collect::<Vec<_>>();
+    if names.is_empty() {
+        "none".into()
+    } else {
+        names.join(", ")
+    }
+}
+
+impl LastIterate {
+    fn bound_names(&self) -> String {
+        use super::ActiveBound;
+        names(
+            self.parameters
+                .iter()
+                .filter(|p| matches!(p.bound, ActiveBound::Lower | ActiveBound::Upper))
+                .map(|p| &p.role),
+        )
+    }
 }
 
 impl From<ModelError> for TransmissionError {

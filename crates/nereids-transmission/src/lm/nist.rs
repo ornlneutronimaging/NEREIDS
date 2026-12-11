@@ -142,7 +142,7 @@ fn check(name: &str, text: &str) {
             ));
             continue;
         }
-        if i == 0 && matches!(name, "MGH10" | "Eckerle4") {
+        if i == 0 && name == "MGH10" {
             let Err(LmError::IterationLimit(state)) = result else {
                 panic!("{result:?}")
             };

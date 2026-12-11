@@ -36,7 +36,7 @@ def _run(
     b1_bounds=(-0.05, 0.05), b2_bounds=(-0.05, 0.05), fit_energy_scale=False,
     fit_energy_range=None, t0_us=None, flight_path_m=None, resolution=None,
     delta_t_us=None, delta_l_m=None, delta_e_us=None, calibration=None, reference=None,
-    normalization=None, progress=None, keep_map_spectra=False,
+    normalization=None, progress=None, keep_map_spectra=False, evaluation=None,
 ):
     if edges is None or len(edges) == sample.shape[-1]:
         raise CountsFitError("measured detector time-bin edges in microseconds are required")
@@ -83,7 +83,7 @@ def _run(
         background[0], background[1], isotopes, groups, densities,
         _parameter(temperature_k, fit_temperature, temperature_bounds),
         fixed_log_beam, interior_knots, nodes_per_bin, max_iter, norm, reference_energy_ev, shared_beam_shape, t0_us,
-        flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress, keep_map_spectra,
+        flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress, keep_map_spectra, evaluation,
     )
 
 

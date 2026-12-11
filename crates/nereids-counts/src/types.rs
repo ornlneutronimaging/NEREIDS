@@ -163,6 +163,7 @@ pub enum CountsError {
         "Fit {reason} after {iterations} iterations at deviance {deviance:.6}. Inspect the last parameters and active bounds before restarting."
     )]
     IterationLimit {
+        refinement_level: usize,
         reason: &'static str,
         parameter_names: Vec<String>,
         moving: Vec<usize>,

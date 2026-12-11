@@ -2072,6 +2072,6 @@ source = "tests/doppler_speed.rs, LCG seed 0x6d38e7b514ace910, multiplier 636413
 ["nereids-testref::imperfect_foil::imperfect_foil_solver_recovery"]
 tier = "slow"
 kind = "consistency"
-source = "Independent SciPy spline and optimizer on the Rust detector response and broadened cross sections, comparing joint and open-only fits on a seeded imperfect foil."
+source = "Independent spline and optimizer on the Rust detector response for joint and open-only fits. tests/support/foil_calibration.py uses bounded SciPy least_squares on the native detector model from the calibration start and returned iterate. Matched Gaussian data use bin-probability integration with seeded Poisson sampling."
 generator = "tests/support/beam_reference.py"
 version = "SciPy 1.18.1, cubic BSpline design matrix and trust-region least_squares applied to signed deviance residuals using the fixed detector response and Beer-Lambert attenuation."

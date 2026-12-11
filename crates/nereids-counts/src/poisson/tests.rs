@@ -244,10 +244,14 @@ impl PoissonModel for IsolatedPoint {
 
 #[test]
 fn no_admissible_descent() {
-    assert_eq!(
-        fit_poisson(&IsolatedPoint, &[Some(3)], &[1.0], &[(0.0, 2.0)]),
-        Err(PoissonError::NoDescent)
-    );
+    let Err(PoissonError::NoProgress(last)) =
+        fit_poisson(&IsolatedPoint, &[Some(3)], &[1.0], &[(0.0, 2.0)])
+    else {
+        panic!("expected no feasible descent")
+    };
+    assert_eq!(last.parameters, [1.0]);
+    assert_eq!(last.iterations, 0);
+    assert!(last.half_deviance.is_finite());
 }
 
 struct Curve {

@@ -189,7 +189,7 @@ result = nereids.map_counts(
 
 Single fits and calibrations accept `max_iter` and `progress(iteration, statistic, change)`. Transmission defaults to 500 iterations and counts to 200. The budget covers all grid levels. The callback receives chi-square or Poisson deviance and the largest absolute change divided by the larger magnitude of the two parameter values. At the starting estimate the change is zero. Returning true cancels the fit. Callback exceptions propagate to the caller.
 
-Catch `FitDidNotConverge` to inspect a stopped fit. Its `parameters`, `parameter_names`, and `active_bounds` use the same parameter order. The exception also carries `statistic`, `iterations`, `moving` (names of parameters that changed in the last accepted step), and `cancelled`. A counts error involving an invalid bin carries `arm`, `bin` (zero-based), `time_us` (measured midpoint), `quantity`, and `value`.
+Catch `FitDidNotConverge` to inspect a stopped fit. Its `parameters`, `parameter_names`, and `active_bounds` use the same parameter order. The exception also carries `statistic`, `iterations`, `moving` (names of parameters that changed in the last accepted step), and `cancelled`. A true `no_progress` means the solver exhausted its feasible descent steps. The `refinement_level` identifies the quadrature at the returned point. Transmission stops also list parameters with zero sensitivity in `insensitive` when descent fails. A counts error involving an invalid bin carries `arm`, `bin` (zero-based), `time_us` (measured midpoint), `quantity`, and `value`.
 
 For an iteration budget $M$ and $p$ free parameters, the following bounds include grid checks and evaluations at the starting and final estimates.
 

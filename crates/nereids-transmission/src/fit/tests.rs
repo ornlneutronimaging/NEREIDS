@@ -567,38 +567,7 @@ fn errors_identify_physical_inputs() {
         ),
         Err(TransmissionError::InvalidReference)
     ));
-    let p = Prepared::new(&t, &cfg).unwrap();
-    assert!(matches!(
-        p.error(LmError::NonFiniteJacobian {
-            point: 2,
-            parameter: 1
-        }),
-        TransmissionError::NonFiniteJacobian {
-            point: 2,
-            role: Role::FlightPath
-        }
-    ));
-    let failure = LmError::IterationLimit(LmState {
-        parameters: vec![0.3, 26.],
-        chi_square: 12.,
-        iterations: 500,
-        moving: vec![1],
-        cancelled: false,
-        active_bounds: vec![ActiveBound::Free, ActiveBound::Upper],
-    });
-    let TransmissionError::IterationLimit(last) = p.error(failure) else {
-        panic!()
-    };
-    assert_eq!(last.parameters[0].bound, ActiveBound::Fixed);
-    let path = last
-        .parameters
-        .iter()
-        .find(|p| p.role == Role::FlightPath)
-        .unwrap();
-    assert_eq!(
-        (path.value, path.bound, path.standard_error),
-        (26., ActiveBound::Upper, None)
-    );
+    observations::solver_error_roles(&cfg, &t);
     let w = TraceWindow {
         matrix: &[(&m, 1.)],
         energies: &[10.],

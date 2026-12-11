@@ -335,6 +335,44 @@ fn nearly_parallel_columns() {
         "{fit:?}"
     );
     close(fit.state.chi_square, 6.0);
+    let model = Curve {
+        x: vec![-1., 0., 1.],
+        equation: |x, p: &[f64]| {
+            let d = -3.5 + 1e-6 * x;
+            (p[0] + d * p[1], vec![1., d])
+        },
+    };
+    let data = [Some(0.99), Some(-2.), Some(1.01)];
+    let problem = Problem {
+        model: &model,
+        count: 3,
+        points: data
+            .iter()
+            .enumerate()
+            .map(|(index, y)| Observation {
+                index,
+                value: y.unwrap(),
+                sigma: 1.,
+            })
+            .collect(),
+    };
+    let start = [0., 4.8e-9];
+    let residual = problem.residuals(&start).unwrap();
+    let linear = problem.linearize(&start, &residual).unwrap();
+    let (trial, predicted) = linear
+        .trial(&start, &[(0., 4.); 2], &[0, 1], 0., &residual)
+        .unwrap();
+    assert!(predicted > 0.);
+    assert_eq!(trial[0], 4.);
+    assert!((trial[1] - 4. / 3.5).abs() < 1e-8);
+    let fit = solve(&model, &data, &[1.; 3], &[0., 4.8e-9], &[(0., 4.); 2], 40).unwrap();
+    assert_eq!(
+        fit.state.active_bounds,
+        [ActiveBound::Upper, ActiveBound::Free]
+    );
+    let expected_width = (42. + 2e-8) / (3. * 3.5_f64.powi(2) + 2e-12);
+    assert!((fit.state.parameters[1] - expected_width).abs() < 1e-10);
+    assert!(fit.state.iterations < 30);
 }
 
 #[test]
@@ -370,15 +408,25 @@ fn uphill_jump_rejects_small_predicted_gain() {
         x: vec![0.; 2],
         equation: |_, p: &[f64]| {
             let factor = if p[0] > 1.0 { 1.001 } else { 1.0 };
-            (factor * p[0], vec![factor])
+            (factor * p[0] - p[1], vec![factor, -1., 0.])
         },
     };
     let data = [Some(0.875001), Some(1.125001)];
-    let result = least_squares(&model, &data, &[1.; 2], &[1.0], &[OPEN]);
-    let Err(LmError::IterationLimit(last)) = result else {
+    let result = solve(
+        &model,
+        &data,
+        &[1.; 2],
+        &[1., 0., 0.],
+        &[OPEN, (0., 2.), OPEN],
+        40,
+    );
+    let Err(LmError::NoProgress(last, insensitive)) = result else {
         panic!("{result:?}")
     };
-    assert_eq!(last.parameters, [1.0]);
+    assert_eq!(last.parameters, [1., 0., 0.]);
+    assert_eq!(last.active_bounds[1], ActiveBound::Lower);
+    assert_eq!(insensitive, [2]);
+    assert!(last.iterations < 20);
 }
 
 #[test]
@@ -437,7 +485,7 @@ fn relative_step_uphill_bound() {
             assert_eq!(fit.termination, Termination::StepSize);
             assert_eq!(fit.state.iterations, 0);
         } else {
-            assert!(matches!(fit, Err(LmError::IterationLimit(_))));
+            assert!(matches!(fit, Err(LmError::NoProgress(_, _))));
         }
     }
 }

@@ -114,8 +114,9 @@ class CountsFit:
     def uncertainties(self) -> list[float | None]: ...
 
 class CountsFitError(ValueError): ...
-
 class FitDidNotConverge(ValueError):
+    no_progress: bool
+    refinement_level: int
     parameters: list[float]
     parameter_names: list[str]
     active_bounds: list[str]
@@ -123,10 +124,9 @@ class FitDidNotConverge(ValueError):
     statistic: float
     iterations: int
     cancelled: bool
-
 class CountsDidNotConverge(FitDidNotConverge, CountsFitError): ...
-
-class TransmissionDidNotConverge(FitDidNotConverge): ...
+class TransmissionDidNotConverge(FitDidNotConverge):
+    insensitive: list[str]
 
 class CountsMap:
     """Spatial estimates and the fit or failure for each included pixel."""

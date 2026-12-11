@@ -304,7 +304,7 @@ impl<'a> Prepared<'a> {
             .collect()
     }
 
-    fn error(&self, error: LmError) -> TransmissionError {
+    fn error(&self, error: LmError, level: usize) -> TransmissionError {
         let free_role = |parameter| {
             self.entries
                 .iter()
@@ -312,6 +312,15 @@ impl<'a> Prepared<'a> {
                 .nth(parameter)
                 .unwrap()
                 .0
+        };
+        let last = |s: LmState, insensitive: Vec<usize>| LastIterate {
+            refinement_level: level,
+            parameters: self.estimates(&s, &[], &[]),
+            insensitive: insensitive.into_iter().map(free_role).collect(),
+            moving: s.moving.iter().copied().map(free_role).collect(),
+            cancelled: s.cancelled,
+            chi_square: s.chi_square,
+            iterations: s.iterations,
         };
         match error {
             LmError::LostSensitivity { parameter } => TransmissionError::LostSensitivity {
@@ -334,13 +343,10 @@ impl<'a> Prepared<'a> {
             }
             LmError::SingularNormalMatrix => TransmissionError::SingularNormalMatrix,
             LmError::ArithmeticOverflow => TransmissionError::ArithmeticOverflow,
-            LmError::IterationLimit(s) => TransmissionError::IterationLimit(LastIterate {
-                parameters: self.estimates(&s, &[], &[]),
-                moving: s.moving.iter().copied().map(free_role).collect(),
-                cancelled: s.cancelled,
-                chi_square: s.chi_square,
-                iterations: s.iterations,
-            }),
+            LmError::IterationLimit(s) => TransmissionError::IterationLimit(last(s, vec![])),
+            LmError::NoProgress(s, insensitive) => {
+                TransmissionError::NoProgress(last(s, insensitive))
+            }
         }
     }
 
@@ -360,7 +366,7 @@ impl<'a> Prepared<'a> {
             .map(|(i, &x)| (!data.excluded.is_some_and(|m| m[i])).then_some(x))
             .collect();
         let fit = solve_controlled(self, &y, data.sigma, start, &self.bounds, control, offset)
-            .map_err(|e| self.error(e))?;
+            .map_err(|e| self.error(e, level))?;
         let parameters = self.estimates(&fit.state, &fit.covariance, &fit.undetermined);
         let p = &fit.state.parameters;
         let predicted = self.evaluate(p, false).map_err(TransmissionError::from)?;
@@ -581,11 +587,25 @@ pub fn predict_sampled_transmission(
     incident_flux: Option<&[(f64, f64)]>,
     config: &TransmissionConfig<'_>,
 ) -> Result<Vec<f64>, TransmissionError> {
+    predict_transmission_at_level(times_us, bin_edges_us, incident_flux, config, 0)
+}
+
+/// Evaluates the sampled transmission at a solver quadrature level from zero through five.
+pub fn predict_transmission_at_level(
+    times_us: &[f64],
+    bin_edges_us: Option<&[f64]>,
+    incident_flux: Option<&[(f64, f64)]>,
+    config: &TransmissionConfig<'_>,
+    level: usize,
+) -> Result<Vec<f64>, TransmissionError> {
+    if level > 5 {
+        return Err(TransmissionError::InvalidInput);
+    }
     let model = TransmissionModel::at_level(
         times_us,
         config.groups,
         config.layout.clone(),
-        0,
+        level,
         bin_edges_us,
         incident_flux,
     )

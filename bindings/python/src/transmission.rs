@@ -1,9 +1,11 @@
+mod error;
 use super::core::{Group, Limits, members};
 use super::physics::{
     GridSpec, PyCalibration, build_resolution, grid, require_non_empty_energy_grid,
     validate_energy_grid,
 };
 use super::{PyIsotopeGroup, PyResolution, PyResonanceData, PyTabulatedResolution};
+use error::error;
 use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
 use nereids_physics::resolution::Resolution;
@@ -428,6 +430,8 @@ impl From<TransmissionFit> for PyFit {
 #[pyo3(from_item_all)]
 struct Options {
     max_iterations: usize,
+    #[pyo3(default)]
+    evaluation_level: usize,
     region: Option<(Vec<bool>, bool, bool, bool)>,
     bin_edges_us: Option<Vec<f64>>,
     incident_flux: Option<Vec<(f64, f64)>>,
@@ -451,71 +455,6 @@ fn bound_name(bound: ActiveBound) -> &'static str {
         ActiveBound::Fixed => "fixed",
         ActiveBound::Free => "free",
     }
-}
-
-fn error(e: TransmissionError) -> PyErr {
-    let message = e.to_string();
-    let TransmissionError::IterationLimit(last) = e else {
-        return Python::attach(|py| -> PyResult<PyErr> {
-            let err = PyValueError::new_err(message);
-            let value = err.value(py);
-            match e {
-                TransmissionError::InvalidSigma { point }
-                | TransmissionError::NonFinitePrediction { point } => {
-                    value.setattr("bin", point)?
-                }
-                TransmissionError::NonFiniteJacobian { point, role } => {
-                    value.setattr("bin", point)?;
-                    value.setattr("parameter", role.to_string())?;
-                }
-                TransmissionError::LostSensitivity { role }
-                | TransmissionError::Model(
-                    ModelError::OutsideBounds(role) | ModelError::DifferenceStep(role),
-                ) => value.setattr("parameter", role.to_string())?,
-                TransmissionError::InsufficientPoints { included, free } => {
-                    value.setattr("included", included)?;
-                    value.setattr("free", free)?;
-                }
-                TransmissionError::GridNotConverged {
-                    level,
-                    max_grid_shift,
-                } => {
-                    value.setattr("level", level)?;
-                    value.setattr("max_grid_shift", max_grid_shift)?;
-                }
-                _ => {}
-            }
-            Ok(err)
-        })
-        .unwrap_or_else(|err| err);
-    };
-    let parameters: Vec<_> = last.parameters.iter().map(|p| p.value).collect();
-    let parameter_names: Vec<_> = last.parameters.iter().map(|p| p.role.to_string()).collect();
-    let bounds: Vec<_> = last
-        .parameters
-        .iter()
-        .map(|p| bound_name(p.bound))
-        .collect();
-    let moving: Vec<_> = last.moving.iter().map(ToString::to_string).collect();
-    let statistic = last.chi_square;
-    let iterations = last.iterations;
-    let cancelled = last.cancelled;
-    Python::attach(|py| -> PyResult<PyErr> {
-        let class = py
-            .import("nereids.solver_errors")?
-            .getattr("TransmissionDidNotConverge")?;
-        let error = PyErr::from_value(class.call1((message,))?);
-        let value = error.value(py);
-        value.setattr("parameters", parameters)?;
-        value.setattr("parameter_names", parameter_names)?;
-        value.setattr("active_bounds", bounds)?;
-        value.setattr("moving", moving)?;
-        value.setattr("statistic", statistic)?;
-        value.setattr("iterations", iterations)?;
-        value.setattr("cancelled", cancelled)?;
-        Ok(error)
-    })
-    .unwrap_or_else(|e| e)
 }
 
 fn owned_spectra<T: numpy::Element + Copy>(
@@ -657,6 +596,18 @@ fn _transmission(
         excluded: Some(&excluded),
     };
     match mode {
+        "predict" => py
+            .detach(|| {
+                predict_transmission_at_level(
+                    &times,
+                    data.bin_edges_us,
+                    data.incident_flux,
+                    &config,
+                    options.evaluation_level,
+                )
+            })
+            .map_err(error)?
+            .into_py_any(py),
         "fit" => PyFit::from(
             py.detach(|| {
                 super::core::with_fit_progress(

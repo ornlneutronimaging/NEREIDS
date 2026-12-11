@@ -47,3 +47,42 @@ pub fn project_step(current: f64, step: f64, (lower, upper): (f64, f64)) -> f64 
         next
     }
 }
+
+/// Advances a quadratic step to blocking bounds and solves again in each remaining face.
+///
+/// Supply a feasible point and distinct free indices. The callback returns one finite displacement per remaining index. A blocking bound removes one index for the rest of the step.
+///
+/// # References
+/// Stark and Parker (1995), Bounded-Variable Least-Squares, steps 9–11.
+pub fn bounded_quadratic_step<E>(
+    parameters: &[f64],
+    bounds: &[(f64, f64)],
+    free: &[usize],
+    mut direction: impl FnMut(&[f64], &[usize]) -> Result<Vec<f64>, E>,
+) -> Result<Vec<f64>, E> {
+    let mut trial = parameters.to_vec();
+    let mut remaining = free.to_vec();
+    while !remaining.is_empty() {
+        let step = direction(&trial, &remaining)?;
+        let blocker = remaining
+            .iter()
+            .zip(&step)
+            .enumerate()
+            .filter_map(|(i, (&j, &d))| {
+                let limit = if d < 0. { bounds[j].0 } else { bounds[j].1 };
+                let fraction = (limit - trial[j]) / d;
+                (d != 0. && fraction < 1.).then_some((i, fraction, limit))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        let fraction = blocker.map_or(1., |(_, f, _)| f);
+        for (i, (&j, d)) in remaining.iter().zip(step).enumerate() {
+            trial[j] = match blocker {
+                Some((k, _, limit)) if i == k => limit,
+                _ => project_step(trial[j], fraction * d, bounds[j]),
+            };
+        }
+        let Some((i, _, _)) = blocker else { break };
+        remaining.remove(i);
+    }
+    Ok(trial)
+}

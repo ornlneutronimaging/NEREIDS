@@ -2,7 +2,10 @@ from .nereids import CountsFitError
 
 
 class FitDidNotConverge(ValueError):
-    __slots__ = ("parameters", "parameter_names", "active_bounds", "moving", "statistic", "iterations", "cancelled")
+    __slots__ = (
+        "parameters", "parameter_names", "active_bounds", "moving", "statistic",
+        "iterations", "cancelled", "no_progress", "refinement_level",
+    )
 
 
 class CountsDidNotConverge(FitDidNotConverge, CountsFitError):
@@ -10,4 +13,4 @@ class CountsDidNotConverge(FitDidNotConverge, CountsFitError):
 
 
 class TransmissionDidNotConverge(FitDidNotConverge):
-    pass
+    __slots__ = ("insensitive",)

@@ -382,3 +382,42 @@ pub(super) fn region_mean_normalization() {
         (Role::Normalization(0), ActiveBound::Upper, false)
     );
 }
+
+pub(super) fn solver_error_roles(config: &TransmissionConfig, times: &[f64]) {
+    let p = Prepared::new(times, config).unwrap();
+    assert!(matches!(
+        p.error(
+            LmError::NonFiniteJacobian {
+                point: 2,
+                parameter: 1
+            },
+            0
+        ),
+        TransmissionError::NonFiniteJacobian {
+            point: 2,
+            role: Role::FlightPath
+        }
+    ));
+    let failure = LmError::IterationLimit(LmState {
+        parameters: vec![0.3, 26.],
+        chi_square: 12.,
+        iterations: 500,
+        moving: vec![1],
+        cancelled: false,
+        active_bounds: vec![ActiveBound::Free, ActiveBound::Upper],
+    });
+    let TransmissionError::IterationLimit(last) = p.error(failure, 2) else {
+        panic!()
+    };
+    assert_eq!(last.refinement_level, 2);
+    assert_eq!(last.parameters[0].bound, ActiveBound::Fixed);
+    let path = last
+        .parameters
+        .iter()
+        .find(|p| p.role == Role::FlightPath)
+        .unwrap();
+    assert_eq!(
+        (path.value, path.bound, path.standard_error),
+        (26., ActiveBound::Upper, None)
+    );
+}

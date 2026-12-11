@@ -59,6 +59,7 @@ pub(crate) enum PoissonError {
     SingularInformation,
     NumericalRange,
     NoDescent,
+    NoProgress(PoissonFit),
     IterationLimit(PoissonFit),
 }
 
@@ -89,6 +90,9 @@ impl std::fmt::Display for PoissonError {
             Self::SingularInformation => f.write_str("singular Fisher information"),
             Self::NumericalRange => f.write_str("value outside floating-point range"),
             Self::NoDescent => f.write_str("no feasible descent step"),
+            Self::NoProgress(fit) => {
+                write!(f, "No feasible descent after {} steps.", fit.iterations)
+            }
             Self::IterationLimit(fit) => {
                 write!(f, "iteration limit reached after {} steps", fit.iterations)
             }
@@ -433,15 +437,42 @@ impl Scoring {
                 }
             });
         }
+        let local: Vec<_> = self.free.iter().map(|&j| parameters[j]).collect();
+        let limits: Vec<_> = self.free.iter().map(|&j| bounds[j]).collect();
+        let indices: Vec<_> = (0..local.len()).collect();
         for damping in [0.0, 1e-4, 1e-2, 1.0, 100.0, 1e4] {
-            let Ok(factor) = Cholesky::factor(&self.information, damping) else {
-                continue;
-            };
-            let Ok(direction) = factor.solve(&self.score) else {
-                continue;
-            };
-            if let Some(step) = search(&direction)? {
-                return Ok(step);
+            let trial = nereids_core::solver::bounded_quadratic_step(
+                &local,
+                &limits,
+                &indices,
+                |p, remaining| {
+                    if remaining.len() == local.len() {
+                        return Cholesky::factor(&self.information, damping)
+                            .map_err(|_| PoissonError::SingularInformation)?
+                            .solve(&self.score);
+                    }
+                    let mut rhs = Vec::new();
+                    let mut matrix = Vec::new();
+                    for &j in remaining {
+                        let row = &self.information[j];
+                        let h_step: f64 = row
+                            .iter()
+                            .zip(p.iter().zip(&local))
+                            .map(|(h, (x, x0))| h * (x - x0))
+                            .sum();
+                        rhs.push(self.score[j] - h_step - damping * row[j] * (p[j] - local[j]));
+                        matrix.push(remaining.iter().map(|&k| row[k]).collect());
+                    }
+                    Cholesky::factor(&matrix, damping)
+                        .map_err(|_| PoissonError::SingularInformation)?
+                        .solve(&rhs)
+                },
+            );
+            if let Ok(trial) = trial {
+                let direction: Vec<_> = trial.iter().zip(&local).map(|(x, x0)| x - x0).collect();
+                if let Some(step) = search(&direction)? {
+                    return Ok(step);
+                }
             }
         }
         let diagonal: Vec<_> = self
@@ -546,6 +577,7 @@ pub(crate) fn fit_poisson(
                 .as_ref()
                 .is_ok_and(|f| f.score_norm(&scoring.score) <= 1e-4);
         let mut converged = false;
+        let mut no_progress = false;
         if stationary || iterations < max_iterations {
             let step = scoring
                 .step(
@@ -563,20 +595,22 @@ pub(crate) fn fit_poisson(
                         model.singular_information(&columns)
                     }
                     _ => e,
-                })?;
+                });
             match step {
-                Step::Stationary => converged = true,
-                Step::Accepted {
+                Err(PoissonError::NoDescent) => no_progress = true,
+                Err(error) => return Err(error),
+                Ok(Step::Stationary) => converged = true,
+                Ok(Step::Accepted {
                     parameters: trial,
                     deviance: value,
                     scoring,
-                } if iterations < max_iterations => {
+                }) if iterations < max_iterations => {
                     parameters = trial;
                     deviance = value;
                     next_scoring = Some(scoring);
                     continue;
                 }
-                Step::Accepted { .. } => {}
+                Ok(Step::Accepted { .. }) => {}
             }
         }
         let degrees_of_freedom = included - active.iter().filter(|b| b.is_none()).count();
@@ -597,6 +631,8 @@ pub(crate) fn fit_poisson(
         }
         return if converged {
             Ok(fit)
+        } else if no_progress {
+            Err(PoissonError::NoProgress(fit))
         } else {
             Err(PoissonError::IterationLimit(fit))
         };

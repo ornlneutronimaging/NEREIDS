@@ -88,6 +88,8 @@ pub(crate) enum LmError {
     ArithmeticOverflow,
     #[error("Fit stopped after {} iterations at chi-square {}.", .0.iterations, .0.chi_square)]
     IterationLimit(LmState),
+    #[error("No feasible descent at chi-square {}.", .0.chi_square)]
+    NoProgress(LmState, Vec<usize>),
 }
 
 /// Minimizes weighted squared residuals inside inclusive parameter bounds.
@@ -261,25 +263,43 @@ impl Linearization {
         damping: f64,
         residuals: &[f64],
     ) -> Result<(Vec<f64>, f64), LmError> {
-        let factor = self.factor(free, damping)?;
-        let mut step: Vec<_> = free.iter().map(|&j| self.gradient[j]).collect();
-        substitute(&factor, &mut step);
-        let mut trial = parameters.to_vec();
-        let mut change = vec![0.0; residuals.len()];
-        for (&j, delta) in free.iter().zip(step) {
-            trial[j] = nereids_core::solver::project_step(
-                parameters[j],
-                delta / self.scales[j],
-                bounds[j],
-            );
-            if !trial[j].is_finite() {
-                return Err(LmError::ArithmeticOverflow);
+        let change_at = |p: &[f64]| {
+            let mut change = vec![0.; residuals.len()];
+            for &j in free {
+                let delta = (p[j] - parameters[j]) * self.scales[j];
+                if delta != 0. {
+                    for (c, derivative) in change.iter_mut().zip(&self.columns[j]) {
+                        *c += delta * derivative;
+                    }
+                }
             }
-            let projected = (trial[j] - parameters[j]) * self.scales[j];
-            for (c, derivative) in change.iter_mut().zip(&self.columns[j]) {
-                *c += projected * derivative;
-            }
-        }
+            change
+        };
+        let trial = nereids_core::solver::bounded_quadratic_step(
+            parameters,
+            bounds,
+            free,
+            |p, remaining| {
+                let factor = self.factor(remaining, damping)?;
+                let mut step: Vec<_> = remaining.iter().map(|&j| self.gradient[j]).collect();
+                if remaining.len() != free.len() {
+                    let change = change_at(p);
+                    for (s, &j) in step.iter_mut().zip(remaining) {
+                        *s -= dot(&self.columns[j], &change)
+                            + damping * (p[j] - parameters[j]) * self.scales[j];
+                    }
+                }
+                substitute(&factor, &mut step);
+                for (s, &j) in step.iter_mut().zip(remaining) {
+                    *s /= self.scales[j];
+                    if !s.is_finite() {
+                        return Err(LmError::ArithmeticOverflow);
+                    }
+                }
+                Ok(step)
+            },
+        )?;
+        let change = change_at(&trial);
         let predicted = change
             .iter()
             .zip(residuals)
@@ -409,6 +429,7 @@ pub(crate) fn solve_controlled(
     let mut damping = 1.0e-3;
     let mut growth = 2.0;
     let mut trial_error = None;
+    let mut cached_linearization = None;
     let mut had_sensitivity = vec![false; start.len()];
     let mut previous = parameters.clone();
     let mut moving = Vec::new();
@@ -437,7 +458,10 @@ pub(crate) fn solve_controlled(
                 cancelled,
             }));
         }
-        let linear = problem.linearize(&parameters, &residuals)?;
+        let linear = match cached_linearization.take() {
+            Some(linear) => linear,
+            None => problem.linearize(&parameters, &residuals)?,
+        };
         for (seen, &scale) in had_sensitivity.iter_mut().zip(&linear.scales) {
             *seen |= scale != 0.;
         }
@@ -550,7 +574,7 @@ pub(crate) fn solve_controlled(
                         covariance,
                     });
                 }
-                if trial.reduction > roundoff && iterations < limit {
+                if trial.cost < cost && trial.reduction > roundoff && iterations < limit {
                     trial_error = None;
                     parameters = trial.parameters;
                     residuals = trial.residuals;
@@ -562,8 +586,14 @@ pub(crate) fn solve_controlled(
         if iterations == limit {
             return Err(LmError::IterationLimit(state(active_bounds)));
         }
+        // Nocedal and Wright, Algorithm 4.1: require a positive fraction of predicted decrease.
+        const MIN_GAIN_RATIO: f64 = 0.1;
         match step(damping).and_then(evaluate) {
-            Ok(trial) if trial.predicted > 0.0 && trial.reduction > 0.0 => {
+            Ok(trial)
+                if trial.predicted > 0.0
+                    && trial.cost < cost
+                    && trial.reduction >= MIN_GAIN_RATIO * trial.predicted =>
+            {
                 trial_error = None;
                 let gain = trial.reduction / trial.predicted;
                 parameters = trial.parameters;
@@ -574,6 +604,12 @@ pub(crate) fn solve_controlled(
                 growth = 2.0;
             }
             rejected => {
+                // A descending damped step satisfies λ‖s‖² ≤ 2gᵀs, so its predicted gain is at most 4‖g‖²/λ.
+                let score_square: f64 = free.iter().map(|&j| linear.gradient[j].powi(2)).sum();
+                let exhausted = rejected.is_ok()
+                    && growth > 2.
+                    && !singular
+                    && 4. * score_square / damping <= roundoff.max(f64::EPSILON * cost);
                 if let Err(e @ LmError::Model(_)) = rejected {
                     trial_error = Some(e);
                 } else if damping >= 1.0 / f64::EPSILON && trial_error.is_none() {
@@ -589,8 +625,17 @@ pub(crate) fn solve_controlled(
                 {
                     return Err(error);
                 }
+                if exhausted || damping >= 1.0 / f64::EPSILON {
+                    let insensitive = (0..parameters.len())
+                        .filter(|&j| {
+                            linear.scales[j] == 0. && active_bounds[j] != ActiveBound::Fixed
+                        })
+                        .collect();
+                    return Err(LmError::NoProgress(state(active_bounds), insensitive));
+                }
                 damping = (damping * growth).min(1.0 / f64::EPSILON);
                 growth *= 2.0;
+                cached_linearization = Some(linear);
             }
         }
     }

@@ -169,6 +169,81 @@ impl PoissonModel for CalibrationModel<'_> {
     }
 }
 
+fn group_plans(config: &CountsConfig) -> Result<Vec<GroupPlan<'_>>, CountsError> {
+    config
+        .groups
+        .iter()
+        .map(|g| {
+            g.members
+                .iter()
+                .map(|(data, f)| {
+                    Ok((
+                        Arc::new(nereids_physics::xs::CrossSectionPlan::new(data)?),
+                        *f,
+                    ))
+                })
+                .collect::<Result<_, CountsError>>()
+        })
+        .collect()
+}
+
+fn calibration_sources<'a>(
+    plans: &[GroupPlan<'a>],
+    t: f64,
+    level: usize,
+) -> Result<Arc<Sources<'a>>, CountsError> {
+    Ok(Arc::new(
+        plans
+            .iter()
+            .map(|g| {
+                g.iter()
+                    .map(|(plan, _)| {
+                        #[cfg(test)]
+                        crate::model::SPECTRUM_BUILDS.set(crate::model::SPECTRUM_BUILDS.get() + 1);
+                        Ok(SourceSpectrum::new(Arc::clone(plan), t, level, [t, t])?)
+                    })
+                    .collect::<Result<_, CountsError>>()
+            })
+            .collect::<Result<_, _>>()?,
+    ))
+}
+
+/// Computes the paired count means and their derivatives for a calibration grid level.
+///
+/// Supply free-beam coefficients or the held shape's log gain. Other parameters use their configured initial values. Open bins precede sample bins. Columns use counts parameter order.
+pub fn reference_expectation(
+    data: &CountsData,
+    calibration: &Calibration,
+    config: &CountsConfig,
+    beam: &[f64],
+    level: usize,
+) -> Result<(Vec<f64>, Vec<Vec<f64>>), CountsError> {
+    if level > 3 || config.temperature.free() {
+        return Err(CountsError::InvalidInput(
+            "reference predictions need a fixed temperature and a grid level from 0 to 3",
+        ));
+    }
+    let plans = group_plans(config)?;
+    let sources = calibration_sources(&plans, config.temperature.initial, level)?;
+    let prepared = Prepared::with_plans(
+        data,
+        calibration,
+        config,
+        level,
+        Some(&plans),
+        Some(&sources),
+    )?;
+    let model = CountsModel::for_region(data, config, Arc::new(prepared))?;
+    if model.norm_start - model.beam_start != beam.len() {
+        return Err(CountsError::InvalidInput(
+            "incorrect number of beam coefficients",
+        ));
+    }
+    let mut p: Vec<_> = model.parameters.iter().map(|v| v.initial).collect();
+    p[model.beam_start..model.norm_start].copy_from_slice(beam);
+    model.evaluate(&p, true)
+}
+
 pub fn calibrate_counts(
     data: &CountsData,
     reference: &Reference,
@@ -208,39 +283,8 @@ pub fn calibrate_counts_with_control(
     let mut start: Vec<_> = geometry.iter().map(|p| p.initial).collect();
     let mut bounds: Vec<_> = geometry.iter().map(|p| (p.lower, p.upper)).collect();
     let initial = reference.calibration(&start)?;
-    let plans: Vec<GroupPlan> = config
-        .groups
-        .iter()
-        .map(|g| {
-            g.members
-                .iter()
-                .map(|(data, f)| {
-                    Ok((
-                        Arc::new(nereids_physics::xs::CrossSectionPlan::new(data)?),
-                        *f,
-                    ))
-                })
-                .collect::<Result<_, CountsError>>()
-        })
-        .collect::<Result<_, _>>()?;
-    let sources_at = |level| -> Result<Arc<Sources>, CountsError> {
-        let t = reference.temperature_k;
-        Ok(Arc::new(
-            plans
-                .iter()
-                .map(|g| {
-                    g.iter()
-                        .map(|(plan, _)| {
-                            #[cfg(test)]
-                            crate::model::SPECTRUM_BUILDS
-                                .set(crate::model::SPECTRUM_BUILDS.get() + 1);
-                            Ok(SourceSpectrum::new(Arc::clone(plan), t, level, [t, t])?)
-                        })
-                        .collect::<Result<_, CountsError>>()
-                })
-                .collect::<Result<_, _>>()?,
-        ))
-    };
+    let plans = group_plans(&config)?;
+    let sources_at = |level| calibration_sources(&plans, reference.temperature_k, level);
     let sources = sources_at(0)?;
     let prepared = Prepared::with_plans(data, &initial, &config, 0, Some(&plans), Some(&sources))?;
     let prepared = Arc::new(prepared);
@@ -284,8 +328,10 @@ pub fn calibrate_counts_with_control(
     };
     let mut offset = 0;
     let (fit, max_grid_shift) = loop {
-        let fit = fit_poisson(&model, &observed, &start, &bounds, control, offset)
-            .map_err(|e| crate::fit::named_error(e, data, || parameter_names.clone()))?;
+        let fit =
+            fit_poisson(&model, &observed, &start, &bounds, control, offset).map_err(|e| {
+                crate::fit::named_error(e, data, model.level, || parameter_names.clone())
+            })?;
         offset = fit.iterations;
         let fine = CalibrationModel {
             level: model.level + 1,

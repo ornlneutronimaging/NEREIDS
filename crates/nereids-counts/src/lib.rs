@@ -17,6 +17,7 @@ pub use types::*;
 mod calibrate;
 pub use calibrate::{
     CalibrationKernel, Reference, calibrate_counts, calibrate_counts_with_control,
+    reference_expectation,
 };
 
 #[cfg(test)]

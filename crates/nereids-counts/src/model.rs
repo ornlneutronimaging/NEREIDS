@@ -465,7 +465,7 @@ impl<'a> CountsModel<'a> {
         })
     }
 
-    fn evaluate(
+    pub(crate) fn evaluate(
         &self,
         p: &[f64],
         derivatives: bool,

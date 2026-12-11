@@ -53,7 +53,7 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
          resolution=None, family=None, shape=None, grid=None, width_reference_ev=1.,
          delta_t_us=None, delta_l_m=None, delta_e_us=None, calibration=None, excluded=None,
          fit_energy_range=None, progress=None, max_iter=500, dead_pixels=None, bin_edges_us=None, incident_flux=None,
-         region_mask=None, region_parameters=("normalization", "background")):
+         region_mask=None, region_parameters=("normalization", "background"), evaluation_level=0):
     if (isotopes is None) == (groups is None):
         raise ValueError("provide isotopes or groups")
     if isotopes is None:
@@ -96,7 +96,7 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
     path = _limits(flight_path_m)
     t0 = _limits(calibration.t0_us if calibration else t0_us)
     family, shape = _resolution_shape(mode, family, resolution, shape, (delta_t_us, delta_l_m, delta_e_us))
-    options = dict(max_iterations=max_iter, region=None, bin_edges_us=bin_edges_us, incident_flux=incident_flux, densities=densities, temperature=(temperature_k, *temperature_bounds) if fit_temperature else _limits(temperature_k),
+    options = dict(max_iterations=max_iter, evaluation_level=evaluation_level, region=None, bin_edges_us=bin_edges_us, incident_flux=incident_flux, densities=densities, temperature=(temperature_k, *temperature_bounds) if fit_temperature else _limits(temperature_k),
                    normalization=list(map(_limits, normalization)), reference_energy_ev=reference_energy_ev,
                    background=list(map(_limits, background)), t0_us=t0, flight_path_m=path, family=family,
                    shape=list(map(_limits, shape)), grid=grid, width_reference_ev=width_reference_ev)

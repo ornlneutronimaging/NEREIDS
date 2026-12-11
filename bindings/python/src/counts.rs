@@ -48,6 +48,7 @@ fn error(e: CountsError) -> PyErr {
         .unwrap_or_else(|err| err);
     }
     let CountsError::IterationLimit {
+        refinement_level,
         parameters,
         parameter_names,
         moving,
@@ -84,6 +85,8 @@ fn error(e: CountsError) -> PyErr {
         value.setattr("statistic", statistic)?;
         value.setattr("iterations", iterations)?;
         value.setattr("cancelled", cancelled)?;
+        value.setattr("refinement_level", refinement_level)?;
+        value.setattr("no_progress", reason == "found no feasible descent step")?;
         Ok(error)
     })
     .unwrap_or_else(|e| e)
@@ -159,7 +162,7 @@ impl From<CountsFit> for PyCountsFit {
 
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature=(mode, sample, open, edges, exposure, excluded, backgrounds, scales, isotopes, groups, densities, temperature, shape, interior_knots, nodes_per_bin, max_iterations, normalization, reference_energy_ev, shared_beam_shape, t0_us, flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress, keep_map_spectra))]
+#[pyo3(signature=(mode, sample, open, edges, exposure, excluded, backgrounds, scales, isotopes, groups, densities, temperature, shape, interior_knots, nodes_per_bin, max_iterations, normalization, reference_energy_ev, shared_beam_shape, t0_us, flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress, keep_map_spectra, evaluation=None))]
 fn _counts(
     py: Python<'_>,
     mode: &str,
@@ -192,6 +195,7 @@ fn _counts(
     reference: Option<ReferenceSpec>,
     progress: Option<Py<PyAny>>,
     keep_map_spectra: bool,
+    evaluation: Option<(Vec<f64>, usize)>,
 ) -> PyResult<Py<PyAny>> {
     let single = mode != "map";
     let table = match &resolution {
@@ -314,6 +318,21 @@ fn _counts(
             })
             .collect(),
     };
+    if mode == "predict" {
+        let (beam, level) = evaluation.ok_or_else(|| {
+            CountsFitError::new_err("supply beam coefficients and a refinement level")
+        })?;
+        let region = cube
+            .regions
+            .first()
+            .ok_or_else(|| CountsFitError::new_err("supply one reference spectrum"))?;
+        return py
+            .detach(|| {
+                nereids_counts::reference_expectation(region, &calibration, &config, &beam, level)
+            })
+            .map_err(error)?
+            .into_py_any(py);
+    }
     if mode == "open" {
         let total = cube.regions.into_iter().next().unwrap();
         let shape = py

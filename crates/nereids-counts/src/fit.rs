@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 impl From<PoissonError> for CountsError {
     fn from(e: PoissonError) -> Self {
+        let no_progress = matches!(e, PoissonError::NoProgress(_));
         match e {
             PoissonError::Model(e) => e,
             PoissonError::NoCounts => Self::NoCounts,
@@ -23,9 +24,12 @@ impl From<PoissonError> for CountsError {
             PoissonError::SingularInformation => {
                 Self::Unidentifiable("linearly dependent parameters")
             }
-            PoissonError::IterationLimit(f) => Self::IterationLimit {
+            PoissonError::NoProgress(f) | PoissonError::IterationLimit(f) => Self::IterationLimit {
+                refinement_level: 0,
                 reason: if f.cancelled {
                     "cancelled"
+                } else if no_progress {
+                    "found no feasible descent step"
                 } else {
                     "reached the iteration limit"
                 },
@@ -43,6 +47,7 @@ impl From<PoissonError> for CountsError {
 pub(crate) fn named_error(
     e: PoissonError,
     data: &CountsData,
+    level: usize,
     names: impl FnOnce() -> Vec<String>,
 ) -> CountsError {
     if let PoissonError::Overflow {
@@ -56,9 +61,12 @@ pub(crate) fn named_error(
     }
     let mut err = CountsError::from(e);
     if let CountsError::IterationLimit {
-        parameter_names, ..
+        parameter_names,
+        refinement_level,
+        ..
     } = &mut err
     {
+        *refinement_level = level;
         *parameter_names = names();
     }
     err
@@ -240,7 +248,7 @@ fn solve<'a>(
     let (model, fit, max_grid_shift) = loop {
         let model = CountsModel::for_region(data, config, levels[level].clone())?;
         let fit = fit_poisson(&model, observed, &start, &bounds, control, offset).map_err(|e| {
-            named_error(e, data, || {
+            named_error(e, data, level, || {
                 counts_parameter_names(config, data, model.norm_start - model.beam_start)
             })
         })?;
