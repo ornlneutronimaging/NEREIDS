@@ -1362,3 +1362,7 @@ source = "Infinite variance gives zero inverse-variance weight. Each remaining u
 ["nereids-transmission::fit::tests::observations::difference_failure_keeps_its_role"]
 kind = "closed-form"
 source = "An interval between adjacent floating-point values has no interior node for a three-point stencil."
+
+["nereids-transmission::fit::tests::observations::unidentified_exponent_keeps_initial_value"]
+kind = "closed-form"
+source = "For D=0 the derivative of D exp(-F/sqrt(E)) with respect to F vanishes for all energies."

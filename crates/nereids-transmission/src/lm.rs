@@ -55,6 +55,7 @@ pub enum Termination {
 
 #[derive(Debug)]
 pub(crate) struct LmFit {
+    pub(crate) undetermined: Vec<usize>,
     pub(crate) termination: Termination,
     pub(crate) state: LmState,
     pub(crate) degrees_of_freedom: usize,
@@ -147,7 +148,7 @@ impl<M: Model> Problem<'_, M> {
                 *x /= scale;
             }
             columns.push(col);
-            scales.push(scale);
+            scales.push(norm);
         }
         let gradient = columns.iter().map(|c| dot(c, residuals)).collect();
         Ok(Linearization {
@@ -386,12 +387,19 @@ fn solve(
             })
             .collect();
         let mut free: Vec<_> = (0..start.len())
-            .filter(|&j| active_bounds[j].allows_step(linear.gradient[j], gradient_roundoff[j]))
+            .filter(|&j| {
+                linear.scales[j] > 0.
+                    && active_bounds[j].allows_step(linear.gradient[j], gradient_roundoff[j])
+            })
             .collect();
-        if free.len() > included {
+        let interior = active_bounds
+            .iter()
+            .filter(|&&b| b == ActiveBound::Free)
+            .count();
+        if free.len().max(interior) > included {
             return Err(LmError::InsufficientPoints {
                 included,
-                free: free.len(),
+                free: free.len().max(interior),
             });
         }
         let state = |active_bounds| LmState {
@@ -446,9 +454,14 @@ fn solve(
                     free.retain(|&j| active_bounds[j] == ActiveBound::Free);
                     let covariance = linear.covariance(&free)?;
                     return Ok(LmFit {
+                        undetermined: (0..start.len())
+                            .filter(|&j| {
+                                linear.scales[j] == 0. && active_bounds[j] != ActiveBound::Fixed
+                            })
+                            .collect(),
                         termination,
+                        degrees_of_freedom: included - interior,
                         state: state(active_bounds),
-                        degrees_of_freedom: included - free.len(),
                         covariance,
                     });
                 }

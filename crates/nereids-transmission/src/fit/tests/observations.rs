@@ -79,3 +79,31 @@ fn difference_failure_keeps_its_role() {
         )))
     ));
 }
+
+#[test]
+fn unidentified_exponent_keeps_initial_value() {
+    let m = flat(1.);
+    let mut cfg = TransmissionConfig {
+        groups: &[vec![(&m, 1.)]],
+        layout: layout(),
+    };
+    cfg.layout.background[4] = Free {
+        start: 3.,
+        lower: 0.,
+        upper: 8.,
+    };
+    let y = [(-0.1_f64).exp(); 3];
+    let data = spectrum(&[400., 410., 420.], &y, &[0.1; 3]);
+    let fit = fit_transmission(&data, &cfg).unwrap();
+    let exponent = fit
+        .parameters
+        .iter()
+        .find(|p| p.role == Role::Background(4))
+        .unwrap();
+    assert_eq!(fit.undetermined, [Role::Background(4)]);
+    assert_eq!(exponent.value, 3.);
+    assert_eq!(exponent.standard_error, None);
+    assert_eq!(fit.iterations, 0);
+    assert_eq!(fit.degrees_of_freedom, 1);
+    assert_eq!(fit.covariance.len(), 1);
+}

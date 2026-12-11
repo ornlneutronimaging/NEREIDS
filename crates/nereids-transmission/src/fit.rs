@@ -64,6 +64,7 @@ pub struct Estimate {
 
 #[derive(Debug)]
 pub struct TransmissionFit {
+    pub undetermined: Vec<Role>,
     pub dropped_infinite_sigma: usize,
     pub bin_averaged: bool,
     pub refinement_level: usize,
@@ -273,21 +274,30 @@ impl<'a> Prepared<'a> {
         Ok(())
     }
 
-    fn estimates(&self, state: &LmState, covariance: &[Vec<f64>]) -> Vec<Estimate> {
+    fn estimates(
+        &self,
+        state: &LmState,
+        covariance: &[Vec<f64>],
+        undetermined: &[usize],
+    ) -> Vec<Estimate> {
         let mut fitted = state
             .parameters
             .iter()
             .copied()
-            .zip(state.active_bounds.iter().copied());
+            .zip(state.active_bounds.iter().copied())
+            .enumerate();
         let mut errors = covariance.iter().enumerate().map(|(i, row)| row[i].sqrt());
         self.entries
             .iter()
             .map(|&(role, parameter)| {
-                let (value, bound) = match parameter {
-                    Parameter::Fixed(x) => (x, ActiveBound::Fixed),
-                    Parameter::Free { .. } => fitted.next().unwrap(),
+                let (value, bound, identified) = match parameter {
+                    Parameter::Fixed(x) => (x, ActiveBound::Fixed, false),
+                    Parameter::Free { .. } => {
+                        let (j, (x, b)) = fitted.next().unwrap();
+                        (x, b, !undetermined.contains(&j))
+                    }
                 };
-                let standard_error = if bound == ActiveBound::Free {
+                let standard_error = if identified && bound == ActiveBound::Free {
                     errors.next()
                 } else {
                     None
@@ -325,7 +335,7 @@ impl<'a> Prepared<'a> {
             LmError::SingularNormalMatrix => TransmissionError::SingularNormalMatrix,
             LmError::ArithmeticOverflow => TransmissionError::ArithmeticOverflow,
             LmError::IterationLimit(s) => TransmissionError::IterationLimit(LastIterate {
-                parameters: self.estimates(&s, &[]),
+                parameters: self.estimates(&s, &[], &[]),
                 chi_square: s.chi_square,
                 iterations: s.iterations,
             }),
@@ -347,7 +357,7 @@ impl<'a> Prepared<'a> {
             .collect();
         let fit =
             least_squares(self, &y, data.sigma, start, &self.bounds).map_err(|e| self.error(e))?;
-        let parameters = self.estimates(&fit.state, &fit.covariance);
+        let parameters = self.estimates(&fit.state, &fit.covariance, &fit.undetermined);
         let p = &fit.state.parameters;
         let predicted = self.evaluate(p, false).map_err(TransmissionError::Model)?;
         let finer = fine.evaluate(p, false).map_err(TransmissionError::Model)?;
@@ -356,7 +366,9 @@ impl<'a> Prepared<'a> {
             .active_bounds
             .iter()
             .enumerate()
-            .filter_map(|(j, &b)| (b == ActiveBound::Free).then_some(j))
+            .filter_map(|(j, &b)| {
+                (b == ActiveBound::Free && !fit.undetermined.contains(&j)).then_some(j)
+            })
             .collect();
         let mut max_grid_shift: f64 = 0.;
         if !free.is_empty()
@@ -391,6 +403,13 @@ impl<'a> Prepared<'a> {
             }
         }
         Ok(TransmissionFit {
+            undetermined: self
+                .entries
+                .iter()
+                .filter(|(_, p)| matches!(p, Parameter::Free { .. }))
+                .enumerate()
+                .filter_map(|(j, (role, _))| fit.undetermined.contains(&j).then_some(*role))
+                .collect(),
             dropped_infinite_sigma: 0,
             bin_averaged: data.bin_edges_us.is_some(),
             refinement_level: level,

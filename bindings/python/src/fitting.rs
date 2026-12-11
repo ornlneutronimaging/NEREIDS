@@ -272,6 +272,7 @@ impl PyCalibration {
 
 #[pyclass(name = "TransmissionFit", get_all, frozen)]
 struct PyFit {
+    undetermined: Vec<String>,
     dropped_infinite_sigma: usize,
     bin_averaged: bool,
     refinement_level: usize,
@@ -298,6 +299,7 @@ struct PyFit {
 impl From<TransmissionFit> for PyFit {
     fn from(f: TransmissionFit) -> Self {
         let mut out = Self {
+            undetermined: f.undetermined.iter().map(|r| format!("{r:?}")).collect(),
             dropped_infinite_sigma: f.dropped_infinite_sigma,
             bin_averaged: f.bin_averaged,
             termination: match f.termination {
