@@ -34,9 +34,10 @@ Give every new test an independent source in `tests/references.toml`. The
 lean run allows 400 cases and two seconds per case. Mark large Rust tests
 ignored. Run the full suite on the server before merging each milestone and
 before tagging the release candidate. Implement and test the readable version
-first. Retain it as the oracle for any later optimization. Have Claude review
-each Codex diff, including comments and docs. If review takes eight to ten
-rounds, preserve the worktree and redesign the step.
+first. Retain it as the oracle for any later optimization. Use a model from
+a different family to review each change written by another model. Include
+comments and docs in the review. If review takes eight to ten rounds, preserve
+the worktree and redesign the step.
 
 ## Reporting Bugs
 

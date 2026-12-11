@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    echo "Python 3.11 or later is required." >&2
+    exit 1
+fi
 cd "$(dirname "$0")/.."
 export RUST_TEST_THREADS=2
 python3 scripts/check_sources.py
