@@ -50,13 +50,10 @@ macOS (ARM), and Windows (x86_64).
 
 ### Rust
 
-Add individual crates to your `Cargo.toml`:
+Add the libraries your application uses with Cargo.
 
-```toml
-[dependencies]
-nereids-core = "0.1"
-nereids-endf = "0.1"
-nereids-physics = "0.1"
+```sh
+cargo add nereids-core nereids-endf nereids-physics
 ```
 
 ### GUI application

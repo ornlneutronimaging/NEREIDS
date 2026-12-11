@@ -5,13 +5,14 @@ application, Python bindings, and an unpublished test reference crate.
 
 ## Crate Dependency Graph
 
-```text
-endf-mat → nereids-core → nereids-endf
-                              ├── nereids-io
-                              └── nereids-physics
-                                      ├── nereids-counts
-                                      └── nereids-transmission
-```
+| Public library | Direct workspace dependencies |
+|---|---|
+| `endf-mat` | None |
+| `nereids-core` | `endf-mat` |
+| `nereids-endf` | `nereids-core` |
+| `nereids-physics` | `nereids-core`, `nereids-endf` |
+| `nereids-io` | `endf-mat`, `nereids-core`, `nereids-endf` |
+| `nereids-counts`, `nereids-transmission` | `nereids-core`, `nereids-endf`, `nereids-physics` |
 
 The Python binding and GUI use all seven libraries. The MCP server uses the Python binding.
 

@@ -105,9 +105,8 @@ pixi run doc-build
 
 - `target/book/index.html` — landing page
 - `target/book/api/` — rustdoc renders without missing items
-- `target/book/python/index.html` — pdoc reference is non-empty and the
-  fitting APIs (`fit_transmission`, `map_counts`, `load_endf`, …)
-  appear under `nereids/nereids.html`
+- `target/book/python/nereids.html` — the package reference documents
+  `fit_transmission`, `map_counts` and `load_endf`
 - The curated `python-api.md` page reflects any new `__init__.pyi` surface
 
 Then verify both extras install on a clean venv. `pixi run build` is
