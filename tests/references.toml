@@ -770,3 +770,9 @@ kind = "other-implementation"
 fixture = "tests/data/rml/charged-doppler.csv"
 generator = "scripts/rml_reference.py, zero-temperature velocity curvature and 16-point Gauss-Hermite velocity integral with temperature derivative for the charged exit at 230 keV"
 version = "mpmath 1.3.0, 70 decimal digits"
+
+["nereids-physics::xs::limited_tests::broadened_neutral_exit_threshold"]
+kind = "other-implementation"
+fixture = "tests/data/rml/neutral-threshold.csv"
+generator = "scripts/rml_reference.py, neutral s-wave single-level exit cross section integrated from the channel opening with the free-gas velocity kernel and differentiated in temperature"
+version = "mpmath 1.3.0, 70 decimal digits"

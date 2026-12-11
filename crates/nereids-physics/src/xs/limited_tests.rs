@@ -260,3 +260,29 @@ fn broadened_weak_charged_exit() {
         close(result.dsigma_dt[0].other_reactions, slope, 1e-6);
     }
 }
+
+#[test]
+fn broadened_neutral_exit_threshold() {
+    let mut data = parse_endf(TUNGSTEN).unwrap();
+    let rml = data.ranges[0].rml.as_mut().unwrap();
+    rml.reduced_widths = true;
+    let group = &mut rml.spin_groups[0];
+    group.channels.push(ReactionChannel {
+        mt: 51,
+        q: -8.0,
+        ..group.channels[0].clone()
+    });
+    group.resonances.truncate(1);
+    let pole = &mut group.resonances[0];
+    pole.energy = 12.0;
+    pole.gamma_gamma = 0.125;
+    pole.widths = vec![0.5, 0.00625];
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    for [energy, temperature, value, slope] in rows(include_str!(
+        "../../../../tests/data/rml/neutral-threshold.csv"
+    )) {
+        let result = crate::doppler::broaden(&plan, &[energy], temperature).unwrap();
+        close(result.sigma[0].other_reactions, value, 1e-5);
+        close(result.dsigma_dt[0].other_reactions, slope, 1e-5);
+    }
+}

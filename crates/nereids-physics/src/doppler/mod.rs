@@ -156,6 +156,12 @@ fn integration_knots(plan: &CrossSectionPlan<'_>) -> Vec<f64> {
         }
         if let Some(rml) = &r.rml {
             for g in &rml.spin_groups {
+                for channel in &g.channels {
+                    let threshold = -channel.q * (rml.awr + 1.0) / rml.awr;
+                    if r.energy_low < threshold && threshold < r.energy_high {
+                        points.push(threshold);
+                    }
+                }
                 for peak in &g.resonances {
                     let width = peak.gamma_gamma.abs()
                         + peak

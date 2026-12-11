@@ -101,8 +101,45 @@ def charged_doppler(order=16):
     return rows
 
 
+def neutral_threshold():
+    awr = mp.mpf("180.3852")
+    ratio = awr/(awr+1)
+    threshold = 8/ratio
+    thermal = mp.mpf("8.617333262e-5")/awr
+    k0 = mp.sqrt(2*mp.mpf("939565420.52"))/(mp.mpf("6.582119569e-16")*299792458*10**15)
+    radius = mp.mpf("7.64")
+    temperature = 300
+
+    def exit_xs(w):
+        k = k0*ratio*w
+        k_exit = k0*ratio*mp.sqrt(max(0, w*w-threshold))
+        gn = 2*mp.mpf("0.5")**2*k*radius
+        gx = 2*mp.mpf("0.00625")**2*k_exit*radius
+        denominator = (12-w*w)**2 + ((gn+gx+mp.mpf("0.125"))/2)**2
+        return mp.pi/(100*k*k)*gn*gx/denominator
+
+    rows = []
+    for delta in ("-0.02", "0", "0.02"):
+        energy = threshold+mp.mpf(delta)
+        v = mp.sqrt(energy)
+
+        def convolution(t):
+            u = mp.sqrt(thermal*t)
+            def integrand(x):
+                w = mp.sqrt(threshold)+u*x*x
+                kernel = mp.exp(-((w-v)/u)**2)-mp.exp(-((w+v)/u)**2)
+                return 2*x*kernel*(w/v)**2*exit_xs(w)/mp.sqrt(mp.pi)
+
+            return mp.quad(integrand, [0, 1, 2, 4, mp.inf])
+
+        rows.append((energy, temperature, convolution(temperature),
+                     mp.diff(convolution, temperature)))
+    return rows
+
+
 if __name__ == "__main__":
     assert mp.__version__ == "1.3.0"
+    table("neutral-threshold.csv", neutral_threshold())
     charged_level()
     table("charged-doppler.csv", charged_doppler())
     sections("Fe-56", 2631, 26056, 55.4545, 26, 0.5437,
