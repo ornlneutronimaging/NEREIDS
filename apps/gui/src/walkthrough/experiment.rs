@@ -231,8 +231,19 @@ fn map(gui: &mut Gui, cancel: bool) {
         (mean, sd)
     });
     eprintln!("Per-isotope (mean,sample SD): {moments:?}");
+    let densities = results.density_maps.clone();
+    let errors = results.uncertainty_maps.clone();
     press(gui, "i");
     gui.get_by_label(selected_reason);
+    press(gui, "Close window");
+    let dir = tempfile::tempdir().unwrap();
+    let saved = dir.path().join("map.nrd.h5");
+    save(gui, &saved);
+    let mut fresh = start();
+    pick(&mut fresh, "📂 Open", &saved);
+    let restored = fresh.state().state.spatial_result.as_ref().unwrap();
+    assert_eq!(restored.density_maps, densities);
+    assert_eq!(restored.uncertainty_maps, errors);
     let n = (fixture::SIDE * fixture::SIDE) as f64;
     for ((mean, sd), tails) in moments.into_iter().zip(outliers) {
         assert!(
@@ -285,7 +296,7 @@ fn panel_settings_and_region_temperature() {
     choose_panel(&mut gui, "Normalized transmission");
     assert!(gui.state().state.fit_temperature);
     region(&mut gui);
-    fit(&mut gui, "▣", fixture::THIN, Duration::from_secs(120));
+    fit(&mut gui, "▣", fixture::THIN, Duration::from_secs(20));
     let fit = gui.state().state.pixel_fit_result.as_ref().unwrap();
     let value = fit.temperature_k.unwrap();
     let error = fit.temperature_k_unc.unwrap();
@@ -324,7 +335,7 @@ fn reference_calibration_in_both_panels() {
         gui.get_by_label("Calibrate on selected reference pixel")
             .click_accesskit();
         gui.run_steps(2);
-        assert!(before.elapsed() < Duration::from_secs(120));
+        assert!(before.elapsed() < Duration::from_secs(20));
         let state = &gui.state().state;
         assert_eq!(state.status_message, "Reference calibration applied");
         let calibration = state.calibration.as_ref().unwrap();
@@ -345,22 +356,28 @@ fn reference_calibration_in_both_panels() {
         gui.get_by_label(&format!("{label}: {estimate:.6} ± {error:.6} {unit}"));
         if time {
             assert_eq!(calibration.energy_scale.flight_path_m, fixture::PATH_M);
-            press(&mut gui, "Clear reference calibration");
         } else {
             assert_eq!(calibration.energy_scale.t0_us, fixture::T0_US);
+        }
+        let calibrated = crate::project_calibration::save(calibration);
+        pair(&mut gui, dir.path(), "sample.tif", "open.tif");
+        for name in ["Normalized transmission", "Raw counts"] {
+            choose_panel(&mut gui, name);
+            assert_eq!(
+                crate::project_calibration::save(gui.state().state.calibration.as_ref().unwrap()),
+                calibrated
+            );
+            fit(&mut gui, "●", fixture::THICK, Duration::from_secs(20));
+        }
+        if time {
+            pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
+            choose_panel(&mut gui, "Normalized transmission");
+            advanced(&mut gui);
+            press(&mut gui, "Clear reference calibration");
         }
     }
     let saved_calibration =
         crate::project_calibration::save(gui.state().state.calibration.as_ref().unwrap());
-    pair(&mut gui, dir.path(), "sample.tif", "open.tif");
-    for name in ["Normalized transmission", "Raw counts"] {
-        choose_panel(&mut gui, name);
-        assert_eq!(
-            crate::project_calibration::save(gui.state().state.calibration.as_ref().unwrap()),
-            saved_calibration
-        );
-        fit(&mut gui, "●", fixture::THICK, Duration::from_secs(60));
-    }
     let saved = dir.path().join("calibrated.nrd.h5");
     save(&mut gui, &saved);
     let prior = &gui.state().state;
