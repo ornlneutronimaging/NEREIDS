@@ -98,3 +98,12 @@ def test_single_spectrum_cube_mean(tmp_path, monkeypatch):
     np.testing.assert_allclose(seen["values"][:2], [3., 5.])
     np.testing.assert_allclose(seen["sigma"][:2], [2.5, 7.])
     np.testing.assert_array_equal(seen["excluded"], [False, False, True])
+
+
+def test_tiff_requires_frame_order():
+    from nereids.mcp.workflow import _transmission_arguments
+
+    with pytest.raises(ValueError, match="energy_grid.*descending"):
+        _transmission_arguments([1., 2.], {}, {}, {"kind": "tiff", "flight_path_m": 10.})
+    times, _ = _transmission_arguments([2., 1.], {}, {}, {"kind": "tiff", "flight_path_m": 10.})
+    assert times[0] < times[1]

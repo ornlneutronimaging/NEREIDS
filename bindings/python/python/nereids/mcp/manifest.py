@@ -334,8 +334,9 @@ def _load_energy_grid(
         centres = measured[:-1] + np.diff(measured) / 2
         return np.array([nereids.tof_to_energy(t - data_config.get("delay_us", 0.), data_config["flight_path_m"]) for t in centres])
 
-    start = grid_config.get("start_ev", data_config.get("energy_min_ev"))
-    stop = grid_config.get("stop_ev", data_config.get("energy_max_ev"))
+    tiff = _normalise_kind(data_config.get("kind"), "") in {"transmission_tiff", "tiff"}
+    start = grid_config.get("start_ev", data_config.get("energy_max_ev" if tiff else "energy_min_ev"))
+    stop = grid_config.get("stop_ev", data_config.get("energy_min_ev" if tiff else "energy_max_ev"))
     n_points = grid_config.get("n_points", data_config.get("n_points", n_expected))
     if start is None or stop is None or n_points is None:
         raise ValueError(

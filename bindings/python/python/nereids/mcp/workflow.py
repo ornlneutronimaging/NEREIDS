@@ -221,10 +221,15 @@ def _transmission_arguments(energies, fit, instrument, data, arrays=None):
             kwargs.setdefault("flight_path_m", nominal_path)
         kwargs.setdefault("t0_us", delay)
     times = [nereids.energy_to_tof(e, nominal_path) + delay for e in energies]
+    tiff = _normalise_kind(data.get("kind"), "") in {"transmission_tiff", "tiff"}
+    if tiff and not np.all(np.diff(times) > 0):
+        raise ValueError("set energy_grid in frame order with descending energies (start_ev > stop_ev)")
     edges = _measured_edges(data, arrays)
     if edges is not None:
         if len(edges) != len(times) + 1:
             raise ValueError("measured bin edges and spectrum differ in length")
+        if tiff and not np.all(np.diff(edges) > 0):
+            raise ValueError("supply measured time-bin edges in ascending TIFF frame order")
         if len(times) > 1 and (times[-1] > times[0]) != (edges[-1] > edges[0]):
             edges = edges[::-1]
         kwargs["bin_edges_us"] = edges
