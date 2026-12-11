@@ -36,7 +36,8 @@ def _run(
     b0_init=1.0, b1_init=0.0, b2_init=0.0, b0_bounds=(0.9, 1.1),
     b1_bounds=(-0.05, 0.05), b2_bounds=(-0.05, 0.05), fit_energy_scale=False,
     fit_energy_range=None, t0_us=0.0, flight_path_m=None, resolution=None,
-    delta_t_us=None, delta_l_m=None, delta_e_us=None,
+    delta_t_us=None, delta_l_m=None, delta_e_us=None, calibration=None, reference=None,
+    normalization=None,
 ):
     if edges is None or len(edges) == sample.shape[-1]:
         raise CountsFitError("measured detector time-bin edges in microseconds are required")
@@ -67,8 +68,8 @@ def _run(
         single, sample.tolist(), open_beam.tolist(), edges, c, excluded,
         background_shapes, background_scales, isotopes, groups, densities,
         _parameter(temperature_k, fit_temperature, temperature_bounds),
-        fixed_log_beam, interior_knots, nodes_per_bin, max_iter, norm, reference_energy_ev, shared_beam_shape, t0_us,
-        flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range,
+        fixed_log_beam, interior_knots, nodes_per_bin, max_iter, norm if normalization is None else normalization, reference_energy_ev, shared_beam_shape, t0_us,
+        flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference,
     )
 
 
@@ -144,3 +145,20 @@ def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None
             result.half_deviance_map[y, x] = fit.half_deviance
             result.degrees_of_freedom_map[y, x] = fit.degrees_of_freedom
     return result
+
+
+def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=None, *,
+                     t0_us, flight_path_m, family="gaussian", shape=(0., 0., 0.),
+                     grid=None, width_reference_ev=1.0, **kwargs):
+    """Fit an instrument to reference counts on measured time-bin edges."""
+    from .transmission import _limits
+
+    sample, open_beam = map(_integers, (sample_counts, open_beam_counts))
+    if sample.ndim != 1 or open_beam.ndim != 1:
+        raise CountsFitError("one-dimensional spectra are required")
+    t0, path = _limits(t0_us), _limits(flight_path_m)
+    reference = (t0, path, family, [_limits(p) for p in shape], grid, width_reference_ev)
+    kwargs.setdefault("fix_densities", "density_free" not in kwargs)
+    return _run(True, sample[None, :], open_beam[None, :], bin_edges_us, isotopes,
+                t0_us=t0[0], flight_path_m=None if kwargs.get("resolution") else path[0],
+                reference=reference, **kwargs)

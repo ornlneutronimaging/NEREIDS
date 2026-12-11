@@ -70,6 +70,9 @@ impl GaussianParams {
     pub fn delta_l_m(&self) -> f64 {
         self.delta_l_m
     }
+    pub fn delta_e_us(&self) -> f64 {
+        self.delta_e_us
+    }
     pub(super) fn detector_flight_bounds(&self, early: f64, late: f64) -> (f64, f64) {
         let slope = GAUSSIAN_SPAN * self.delta_l_m / self.flight_path_m;
         let low = (early - GAUSSIAN_SPAN * self.delta_t_us - EXPONENTIAL_SPAN * self.delta_e_us)

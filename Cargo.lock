@@ -2853,10 +2853,9 @@ dependencies = [
  "nereids-core",
  "nereids-counts",
  "nereids-endf",
- "nereids-fitting",
  "nereids-io",
  "nereids-physics",
- "nereids-pipeline",
+ "nereids-transmission",
  "numpy",
  "pyo3",
 ]

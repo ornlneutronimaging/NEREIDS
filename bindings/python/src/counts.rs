@@ -1,8 +1,11 @@
+use super::fitting::{GridSpec, Limits, PyCalibration, grid, members};
 use super::{PyIsotopeGroup, PyResolution, PyResonanceData};
 use nereids_counts::{
-    Beam, Calibration, CountsConfig, CountsCube, CountsData, CountsError, CountsFit, CountsGroup,
-    EnergyScale, GaussianParams, Parameter, Resolution, fit_counts, map_counts,
+    Beam, Calibration, CalibrationKernel, CountsConfig, CountsCube, CountsData, CountsError,
+    CountsFit, CountsGroup, EnergyScale, GaussianParams, Parameter, Reference, Resolution,
+    calibrate_counts, fit_counts, map_counts,
 };
+use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -11,8 +14,6 @@ pyo3::create_exception!(nereids, CountsFitError, PyValueError);
 fn error(e: CountsError) -> PyErr {
     CountsFitError::new_err(e.to_string())
 }
-
-type Limits = (f64, f64, f64);
 
 fn parameter((initial, lower, upper): Limits) -> Parameter {
     Parameter {
@@ -69,7 +70,7 @@ impl From<CountsFit> for PyCountsFit {
 
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature=(single, sample, open, edges, exposure, excluded, backgrounds, scales, isotopes, groups, densities, temperature, shape, interior_knots, nodes_per_bin, max_iterations, normalization, reference_energy_ev, shared_beam_shape, t0_us, flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range))]
+#[pyo3(signature=(single, sample, open, edges, exposure, excluded, backgrounds, scales, isotopes, groups, densities, temperature, shape, interior_knots, nodes_per_bin, max_iterations, normalization, reference_energy_ev, shared_beam_shape, t0_us, flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference))]
 fn _counts(
     py: Python<'_>,
     single: bool,
@@ -98,62 +99,49 @@ fn _counts(
     delta_e_us: Option<f64>,
     resolution: Option<PyResolution>,
     fit_energy_range: Option<(f64, f64)>,
-) -> PyResult<Vec<(Option<PyCountsFit>, Option<String>)>> {
-    let resolution: Resolution = match resolution {
-        Some(r)
-            if [flight_path_m, delta_t_us, delta_l_m, delta_e_us]
-                .iter()
-                .all(Option::is_none) =>
-        {
-            r.into()
-        }
-        Some(_) => {
-            return Err(CountsFitError::new_err(
-                "provide a resolution object or Gaussian parameters",
-            ));
-        }
-        None => Resolution::Gaussian(
-            GaussianParams::new(
-                flight_path_m.ok_or_else(|| {
-                    CountsFitError::new_err("counts calibration requires flight_path_m")
-                })?,
-                delta_t_us.unwrap_or(0.0),
-                delta_l_m.unwrap_or(0.0),
-                delta_e_us.unwrap_or(0.0),
-            )
-            .map_err(|e| CountsFitError::new_err(e.to_string()))?,
-        ),
+    calibration: Option<PyCalibration>,
+    reference: Option<(Limits, Limits, String, Vec<Limits>, Option<GridSpec>, f64)>,
+) -> PyResult<Py<PyAny>> {
+    let table = match &resolution {
+        Some(PyResolution::Tabulated(t)) => Some(t.inner.clone()),
+        _ => None,
     };
-    let energy_scale = EnergyScale {
-        t0_us,
-        flight_path_m: resolution.flight_path_m(),
+    let calibration = if let Some(c) = calibration {
+        c.inner
+    } else {
+        let resolution: Resolution = match resolution {
+            Some(r)
+                if [flight_path_m, delta_t_us, delta_l_m, delta_e_us]
+                    .iter()
+                    .all(Option::is_none) =>
+            {
+                r.into()
+            }
+            Some(_) => {
+                return Err(CountsFitError::new_err(
+                    "provide a resolution object or Gaussian parameters",
+                ));
+            }
+            None => Resolution::Gaussian(
+                GaussianParams::new(
+                    flight_path_m.ok_or_else(|| {
+                        CountsFitError::new_err("counts calibration requires flight_path_m")
+                    })?,
+                    delta_t_us.unwrap_or(0.0),
+                    delta_l_m.unwrap_or(0.0),
+                    delta_e_us.unwrap_or(0.0),
+                )
+                .map_err(|e| CountsFitError::new_err(e.to_string()))?,
+            ),
+        };
+        let energy_scale = EnergyScale {
+            t0_us,
+            flight_path_m: resolution.flight_path_m(),
+        };
+        Calibration::new(energy_scale, resolution)
     };
-    let calibration = Calibration::new(energy_scale, resolution);
-    let members: Vec<_> = match (isotopes, groups) {
-        (Some(isotopes), None) => isotopes
-            .into_iter()
-            .map(|iso| vec![(iso.inner, 1.0)])
-            .collect(),
-        (None, Some(groups)) => groups
-            .into_iter()
-            .map(|group| {
-                group
-                    .resonance_data
-                    .into_iter()
-                    .zip(group.inner.members())
-                    .map(|(s, (_, f))| {
-                        Ok((
-                            s.ok_or_else(|| {
-                                CountsFitError::new_err("load every group member before fitting")
-                            })?,
-                            *f,
-                        ))
-                    })
-                    .collect::<PyResult<Vec<_>>>()
-            })
-            .collect::<PyResult<_>>()?,
-        _ => return Err(CountsFitError::new_err("provide isotopes or groups")),
-    };
+    let energy_scale = calibration.energy_scale;
+    let members = members(isotopes, groups)?;
     if members.len() != densities.len() {
         return Err(CountsFitError::new_err(
             "one density per component is required",
@@ -213,7 +201,45 @@ fn _counts(
             })
             .collect(),
     };
-    py.detach(|| {
+    if let Some((t0, path, family, shape, synthesis, reference_ev)) = reference {
+        if !single {
+            return Err(CountsFitError::new_err(
+                "calibration needs one reference spectrum",
+            ));
+        }
+        let shape: Vec<_> = shape.into_iter().map(parameter).collect();
+        let bad_shape = |_| CountsFitError::new_err("wrong number of calibration shape parameters");
+        let kernel =
+            match family.as_str() {
+                "gaussian" => CalibrationKernel::Gaussian(shape.try_into().map_err(bad_shape)?),
+                "tabulated" => CalibrationKernel::Tabulated {
+                    table: table.ok_or_else(|| {
+                        CountsFitError::new_err("tabulated calibration requires a table")
+                    })?,
+                    reference_ev,
+                    widths: shape.try_into().map_err(bad_shape)?,
+                },
+                "moderator" => CalibrationKernel::Moderator {
+                    grid: grid(synthesis.ok_or_else(|| {
+                        CountsFitError::new_err("moderator requires synthesis grid")
+                    })?),
+                    pulse: shape.try_into().map_err(bad_shape)?,
+                },
+                _ => return Err(CountsFitError::new_err("unknown calibration family")),
+            };
+        let reference = Reference {
+            composition: config.groups.clone(),
+            temperature_k: temperature.0,
+            t0_us: parameter(t0),
+            flight_path_m: parameter(path),
+            kernel,
+        };
+        let inner = py
+            .detach(|| calibrate_counts(&cube.regions[0], &reference, &config))
+            .map_err(error)?;
+        return PyCalibration { inner }.into_py_any(py);
+    }
+    let result: Vec<(Option<PyCountsFit>, Option<String>)> = py.detach(|| -> PyResult<_> {
         if single {
             let fit = fit_counts(&cube.regions[0], &calibration, &config).map_err(error)?;
             Ok(vec![(Some(fit.into()), None)])
@@ -228,7 +254,8 @@ fn _counts(
                 })
                 .collect())
         }
-    })
+    })?;
+    result.into_py_any(py)
 }
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
