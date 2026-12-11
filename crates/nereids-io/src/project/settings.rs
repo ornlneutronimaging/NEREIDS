@@ -57,6 +57,7 @@ impl Default for SpectrumSettings {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TransmissionSettings {
+    pub instrument: Option<TransmissionInstrument>,
     pub spectrum: SpectrumSettings,
     pub background: [FitParameter; 5],
     pub time_zero_us: Option<FitParameter>,
@@ -67,11 +68,29 @@ impl Default for TransmissionSettings {
     fn default() -> Self {
         Self {
             spectrum: SpectrumSettings::default(),
+            instrument: None,
             background: [FitParameter::Fixed(0.); 5],
             time_zero_us: None,
             flight_path_m: None,
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum TransmissionInstrument {
+    Measured(SavedResolution),
+    Gaussian([FitParameter; 3]),
+    Tabulated {
+        energies: Vec<f64>,
+        kernels: Vec<(Vec<f64>, Vec<f64>)>,
+        reference_ev: f64,
+        width: [FitParameter; 2],
+    },
+    Moderator {
+        energy_bounds: [f64; 2],
+        grid_shape: [usize; 2],
+        shape: [FitParameter; 6],
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -153,6 +172,7 @@ fn read<T: DeserializeOwned>(file: &hdf5::File, path: &str) -> Result<T, IoError
 }
 
 pub(super) fn write_analysis(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError> {
+    validate(snap)?;
     store(file, "config/transmission", &snap.transmission)?;
     store(file, "config/counts", &snap.counts)?;
     if let Some(cal) = &snap.calibration {
@@ -186,14 +206,6 @@ pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Re
     snap.counts = read(file, "config/counts")?;
     if file.link_exists("calibration") {
         let cal: SavedCalibration = read(file, "calibration")?;
-        let n = cal.roles.len();
-        if cal.values.len() != n
-            || cal.bounds.len() != n
-            || cal.covariance.len() != n
-            || cal.covariance.iter().any(|row| row.len() != n)
-        {
-            return Err(hdf5_err("calibration", "invalid covariance dimensions"));
-        }
         snap.calibration = Some(cal);
     }
     if file.link_exists("data/bin_edges_us") {
@@ -207,7 +219,7 @@ pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Re
         validate_edges(&edges)?;
         snap.measured_edges_us = Some(edges);
     }
-    Ok(())
+    validate(snap)
 }
 
 pub(super) fn migrate(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoError> {
@@ -225,11 +237,22 @@ pub(super) fn migrate(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(
         ("kl_polish_override", "kl_enable_polish_override"),
     ]
     .into_iter()
-    .filter(|(key, _)| attrs.iter().any(|a| a == key))
+    .filter(|(key, name)| attrs.iter().any(|a| a == key || a == name))
     .map(|(_, name)| name)
     .collect();
     if !dropped.is_empty() {
         snap.load_notice = Some(format!("Ignored retired settings: {}", dropped.join(", ")));
+    }
+    if snap.fit_input.is_empty() {
+        snap.fit_input = if snap.open_beam_path.is_some()
+            || snap.hdf5_ob_path.is_some()
+            || snap.open_beam_data.is_some()
+        {
+            "raw_counts"
+        } else {
+            "normalized_transmission"
+        }
+        .into();
     }
     let temperature = if snap.fit_temperature {
         FitParameter::Free {
@@ -278,20 +301,13 @@ pub(super) fn migrate(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(
             });
         }
     }
-    #[derive(Deserialize)]
-    struct Member {
-        a: u32,
-        ratio: f64,
-    }
-    for i in 0..snap.isotope_group_z.len() {
+    for (i, members) in snap.isotope_compositions()?.into_iter().enumerate() {
         if snap.isotope_group_enabled[i] {
-            let members: Vec<Member> = serde_json::from_str(&snap.isotope_group_members_json[i])
-                .map_err(|e| hdf5_err("isotope group", e))?;
             spectrum.groups.push(FitGroup {
                 name: snap.isotope_group_names[i].clone(),
                 members: members
                     .into_iter()
-                    .map(|m| (snap.isotope_group_z[i], m.a, m.ratio))
+                    .map(|m| (m.z.unwrap_or(snap.isotope_group_z[i]), m.a, m.ratio))
                     .collect(),
                 density: density(snap.isotope_group_density[i]),
             });
@@ -318,6 +334,128 @@ pub(super) fn migrate(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(
     }
     if snap.spectrum_kind == "bin_edges" && snap.spectrum_unit == "tof_us" {
         snap.measured_edges_us.clone_from(&snap.spectrum_values);
+    }
+    Ok(())
+}
+
+fn validate_parameter(p: FitParameter) -> bool {
+    match p {
+        FitParameter::Fixed(x) => x.is_finite(),
+        FitParameter::Free {
+            start,
+            lower,
+            upper,
+        } => {
+            start.is_finite()
+                && lower.is_none_or(|l| l.is_finite() && l <= start)
+                && upper.is_none_or(|u| u.is_finite() && u >= start)
+                && lower.zip(upper).is_none_or(|(l, u)| l < u)
+        }
+    }
+}
+
+fn validate(snap: &ProjectSnapshot) -> Result<(), IoError> {
+    for spec in [&snap.transmission.spectrum, &snap.counts.spectrum] {
+        if !validate_parameter(spec.temperature)
+            || !spec.normalization.iter().copied().all(validate_parameter)
+            || spec
+                .reference_ev
+                .is_some_and(|e| !(e.is_finite() && e > 0.))
+            || spec
+                .energy_range_ev
+                .is_some_and(|(lo, hi)| !(lo.is_finite() && hi.is_finite() && lo > 0. && lo <= hi))
+            || spec.groups.iter().enumerate().any(|(i, g)| {
+                g.name.is_empty()
+                    || spec.groups[..i].iter().any(|prior| prior.name == g.name)
+                    || g.members.is_empty()
+                    || !validate_parameter(g.density)
+                    || g.members.iter().any(|&(z, a, f)| {
+                        nereids_core::types::Isotope::new(z, a).is_err() || !f.is_finite() || f < 0.
+                    })
+                    || (g.members.iter().map(|m| m.2).sum::<f64>() - 1.).abs() > 1e-10
+            })
+        {
+            return Err(hdf5_err(
+                "fit settings",
+                "invalid parameter, isotope fraction or energy range",
+            ));
+        }
+    }
+    if !snap
+        .transmission
+        .background
+        .into_iter()
+        .chain(snap.transmission.time_zero_us)
+        .chain(snap.transmission.flight_path_m)
+        .chain(snap.counts.background_scales)
+        .all(validate_parameter)
+    {
+        return Err(hdf5_err(
+            "fit settings",
+            "invalid geometry or background parameter",
+        ));
+    }
+    if let Some(edges) = &snap.measured_edges_us {
+        validate_edges(edges)?;
+        let n = edges.len() - 1;
+        if snap
+            .sample_data
+            .iter()
+            .chain(&snap.open_beam_data)
+            .any(|v| v.dim().0 != n)
+            || (!snap.counts.spectrum.excluded.is_empty()
+                && snap.counts.spectrum.excluded.len() != n)
+            || snap
+                .counts
+                .background
+                .iter()
+                .flatten()
+                .any(|b| b.len() != n)
+        {
+            return Err(hdf5_err(
+                "bin_edges_us",
+                "inconsistent count or exclusion axes",
+            ));
+        }
+    }
+    if let Some(c) = &snap.calibration {
+        let n = c.roles.len();
+        let roles = [
+            "TimeZero",
+            "FlightPath",
+            "TimingWidth",
+            "PathWidth",
+            "DecayTime",
+            "WidthScale",
+            "WidthExponent",
+            "AlphaSqrt",
+            "AlphaConstant",
+            "Beta",
+            "StorageFraction",
+            "BurstSigma",
+            "ChannelFwhm",
+        ];
+        if !c.time_zero_us.is_finite()
+            || !(c.flight_path_m.is_finite() && c.flight_path_m > 0.)
+            || !(c.resolution_path_m.is_finite() && c.resolution_path_m > 0.)
+            || c.roles
+                .iter()
+                .enumerate()
+                .any(|(i, r)| !roles.contains(&r.as_str()) || c.roles[..i].contains(r))
+            || c.bounds
+                .iter()
+                .flatten()
+                .any(|s| s != "Lower" && s != "Upper")
+            || c.values.len() != n
+            || c.bounds.len() != n
+            || c.covariance.len() != n
+            || c.values.iter().any(|x| !x.is_finite())
+            || c.covariance
+                .iter()
+                .any(|row| row.len() != n || row.iter().flatten().any(|x| !x.is_finite()))
+        {
+            return Err(hdf5_err("calibration", "invalid geometry or covariance"));
+        }
     }
     Ok(())
 }

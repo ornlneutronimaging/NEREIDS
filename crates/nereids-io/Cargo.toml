@@ -23,6 +23,6 @@ thiserror = { workspace = true }
 tiff = { workspace = true }
 hdf5 = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
-serde_json = { workspace = true, optional = true }
+serde_json = { workspace = true, features = ["float_roundtrip"], optional = true }
 nereids-endf = { workspace = true }
 tempfile = "3"

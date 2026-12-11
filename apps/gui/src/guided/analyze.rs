@@ -1,10 +1,9 @@
-mod ticks;
-use ticks::{draw_aligned_tick_row, draw_dragged_resonance_ruler};
-mod spectrum;
-use spectrum::{compact_isotope_label_from_name, isotope_track_label, spectrum_panel};
-mod results;
-use results::{fit_info_button, fit_info_drawer, isotope_track_picker};
 mod image;
+mod results;
+mod run;
+mod spectrum;
+mod ticks;
+
 use crate::fit_display::SpectrumDisplay;
 use crate::state::{AppState, EndfStatus, FitInput, InputMode, RoiSelection, SpectrumAxis};
 use crate::transmission::Settings;
@@ -16,12 +15,14 @@ use crate::widgets::image_view::{
 use egui_plot::{Corner, Line, Plot, PlotPoints, PlotTransform, Points, VLine};
 use image::image_panel;
 use ndarray::Axis;
+use results::{fit_info_button, fit_info_drawer, isotope_track_picker};
+use spectrum::{compact_isotope_label_from_name, isotope_track_label, spectrum_panel};
+use ticks::{draw_aligned_tick_row, draw_dragged_resonance_ruler};
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 
-mod run;
 use run::calibrate_pixel;
 pub(crate) use run::{Selection, run};
 

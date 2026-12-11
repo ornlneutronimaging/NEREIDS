@@ -16,7 +16,6 @@ apps/gui/src/guided/wizard.rs
 apps/gui/src/logging.rs
 apps/gui/src/main.rs
 apps/gui/src/pipeline.rs
-apps/gui/src/project.rs
 apps/gui/src/state.rs
 apps/gui/src/studio/mod.rs
 apps/gui/src/telemetry.rs
@@ -37,7 +36,6 @@ crates/nereids-io/src/daslogs.rs
 crates/nereids-io/src/error.rs
 crates/nereids-io/src/export.rs
 crates/nereids-io/src/lib.rs
-crates/nereids-io/src/project.rs
 crates/nereids-io/src/runlog.rs
 crates/nereids-io/src/tof.rs
 crates/nereids-physics/src/lib.rs

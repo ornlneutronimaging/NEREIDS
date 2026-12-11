@@ -332,12 +332,12 @@ fn poll_pending_tasks(state: &mut AppState) {
                             }
                         }
                     }
-                    // Also check group members (z on group, a on member)
                     for group in &mut state.isotope_groups {
-                        if group.z != fetch.z {
-                            continue;
-                        }
-                        if let Some(member) = group.members.iter_mut().find(|m| m.a == fetch.a) {
+                        if let Some(member) = group
+                            .members
+                            .iter_mut()
+                            .find(|m| (m.z, m.a) == (fetch.z, fetch.a))
+                        {
                             match &fetch.result {
                                 Ok(data) => {
                                     member.resonance_data = Some(data.clone());

@@ -4,7 +4,7 @@ use Parameter::{Fixed, Free};
 use ndarray::{Array2, ArrayView3};
 use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
-use nereids_io::project::settings::FitParameter;
+use nereids_io::project::settings::{FitParameter, TransmissionInstrument};
 use nereids_physics::resolution::Resolution;
 use nereids_transmission::fit::*;
 use nereids_transmission::{Instrument, Layout, Normalization, Parameter, Role};
@@ -14,6 +14,8 @@ pub(crate) struct Settings {
     members: Vec<Vec<(ResonanceData, f64)>>,
     times: Vec<f64>,
     excluded: Vec<bool>,
+    reference_ev: Option<f64>,
+    normalization_scale: EnergyScale,
     layout: Layout,
     scale: EnergyScale,
 }
@@ -50,6 +52,41 @@ fn parameter(p: FitParameter) -> Parameter {
         ),
     }
 }
+fn instrument(saved: TransmissionInstrument, path: f64) -> Result<Instrument, String> {
+    use nereids_physics::resolution::{TabulatedResolution, ikeda_carpenter::SynthesisGrid};
+    Ok(match saved {
+        TransmissionInstrument::Measured(res) => {
+            Instrument::Fixed(crate::project_calibration::resolution(res, path)?)
+        }
+        TransmissionInstrument::Gaussian(p) => Instrument::Gaussian(p.map(parameter)),
+        TransmissionInstrument::Tabulated {
+            energies,
+            kernels,
+            reference_ev,
+            width,
+        } => Instrument::Tabulated {
+            base: TabulatedResolution::from_kernels(energies, kernels, path)
+                .map_err(|e| e.to_string())?
+                .into(),
+            reference_ev,
+            width: width.map(parameter),
+        },
+        TransmissionInstrument::Moderator {
+            energy_bounds: [e_min_ev, e_max_ev],
+            grid_shape: [n_energies, n_tau],
+            shape,
+        } => Instrument::Moderator {
+            grid: SynthesisGrid {
+                e_min_ev,
+                e_max_ev,
+                n_energies,
+                n_tau,
+            },
+            shape: shape.map(parameter),
+        },
+    })
+}
+
 fn free(start: f64, lower: f64, upper: f64) -> Parameter {
     Free {
         start,
@@ -125,6 +162,9 @@ impl Settings {
         if members.is_empty() {
             return Err("Select a loaded isotope or group".into());
         }
+        if let Some(saved) = panel.instrument {
+            layout.instrument = instrument(saved, scale.flight_path_m)?;
+        }
         layout.temperature_k = parameter(spectrum.temperature);
         if let Some(p) = panel.time_zero_us {
             layout.time_zero_us = parameter(p);
@@ -151,6 +191,8 @@ impl Settings {
             members,
             times,
             excluded,
+            reference_ev: spectrum.reference_ev,
+            normalization_scale: measured_scale,
             layout,
             scale,
         })
@@ -158,10 +200,19 @@ impl Settings {
     pub(crate) fn names(&self) -> &[String] {
         &self.names
     }
-    pub(crate) fn exclude(&mut self, missing: &[bool]) {
+    pub(crate) fn exclude(&mut self, missing: &[bool]) -> Result<(), String> {
         for (excluded, missing) in self.excluded.iter_mut().zip(missing) {
             *excluded |= missing;
         }
+        self.layout.normalization = Normalization::new(
+            self.layout.normalization.coefficients,
+            self.reference_ev,
+            &self.times,
+            self.normalization_scale,
+            Some(&self.excluded),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        Ok(())
     }
     fn groups(&self) -> Vec<Vec<(&ResonanceData, f64)>> {
         self.members
@@ -200,8 +251,12 @@ impl Settings {
             temperature_k: value(self.layout.temperature_k),
         };
         let mut layout = self.layout.clone();
-        let t = self.scale.t0_us;
-        let path = self.scale.flight_path_m;
+        let scale = state
+            .calibration
+            .as_ref()
+            .map_or(self.scale, |c| c.energy_scale);
+        let t = scale.t0_us;
+        let path = scale.flight_path_m;
         layout.time_zero_us = if state.transmission_settings.spectrum.calibrate_time_zero {
             free(t, t - 10., t + 10.)
         } else {
@@ -212,20 +267,24 @@ impl Settings {
         } else {
             Fixed(path)
         };
-        if state.resolution_enabled {
-            layout.instrument = match &state.resolution_mode {
-                crate::state::ResolutionMode::Gaussian {
-                    delta_t_us,
-                    delta_l_m,
-                } => {
-                    Instrument::Gaussian([free(*delta_t_us, 0., 20.), Fixed(*delta_l_m), Fixed(0.)])
-                }
-                crate::state::ResolutionMode::Tabulated { data, .. } => Instrument::Tabulated {
-                    base: data.clone().ok_or("Load a resolution table")?,
+        if state.resolution_enabled || state.calibration.is_some() {
+            layout.instrument = match layout.instrument {
+                Instrument::Fixed(Resolution::Gaussian(g)) => Instrument::Gaussian([
+                    if g.delta_t_us() > 0. {
+                        free(g.delta_t_us(), 0., 20.)
+                    } else {
+                        Fixed(0.)
+                    },
+                    Fixed(g.delta_l_m()),
+                    Fixed(g.delta_e_us()),
+                ]),
+                Instrument::Fixed(Resolution::Tabulated(base)) => Instrument::Tabulated {
+                    base,
                     reference_ev: layout.normalization.reference_ev,
                     width: [free(1., 0.1, 10.), free(0., -1., 1.)],
                 },
-            }
+                other => other,
+            };
         }
         calibrate_transmission(
             &self.data(y, sigma),
@@ -496,9 +555,18 @@ mod tests {
             }],
             ..Default::default()
         };
+        state.transmission_settings.instrument = Some(TransmissionInstrument::Gaussian([
+            FitParameter::Fixed(1.5),
+            FitParameter::Fixed(0.03),
+            FitParameter::Fixed(0.),
+        ]));
         state.beamline.flight_path_m = 20.;
         state.beamline.delay_us = 2.;
         let config = Settings::new(&state, &[1., 4., 9., 16., 25.], None).unwrap();
+        assert!(matches!(
+            config.layout.instrument,
+            Instrument::Gaussian([Fixed(1.5), Fixed(0.03), Fixed(0.)])
+        ));
         assert_eq!(config.names, ["Fe-56"]);
         assert_eq!(config.excluded, [true, false, false, false, true]);
         assert!(matches!(

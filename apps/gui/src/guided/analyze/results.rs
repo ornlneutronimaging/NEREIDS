@@ -97,7 +97,7 @@ pub(super) fn isotope_track_picker(ctx: &egui::Context, state: &mut AppState) {
             for member in &group.members {
                 if member.resonance_data.is_some() {
                     entries.push(PickerRow {
-                        z: group.z,
+                        z: member.z,
                         a: member.a,
                         label: isotope_track_label(&member.symbol, member.a),
                         color: design::isotope_dot_color(&member.symbol),

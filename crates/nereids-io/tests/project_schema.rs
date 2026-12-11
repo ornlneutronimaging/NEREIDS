@@ -16,6 +16,11 @@ fn settings_calibration_and_edges() {
         density,
     });
     source.transmission.spectrum.reference_ev = Some(4.);
+    source.transmission.instrument = Some(TransmissionInstrument::Gaussian([
+        FitParameter::Fixed(1.5),
+        FitParameter::Fixed(0.03),
+        FitParameter::Fixed(0.),
+    ]));
     source.counts.spectrum.temperature = FitParameter::Fixed(315.);
     source.counts.spectrum.excluded = vec![false, true];
     source.counts.beam_shape = Some(vec![1., 2.]);
@@ -64,4 +69,29 @@ fn legacy_project_and_truncation() {
         load_project(&truncated),
         Err(IoError::Hdf5Error(_))
     ));
+}
+
+#[test]
+fn invalid_archive_retains_saved_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.h5");
+    let mut snap = ProjectSnapshot::default();
+    snap.measured_edges_us = Some(vec![10., 20.]);
+    save_project(&path, &snap).unwrap();
+    snap.measured_edges_us = Some(vec![10., 10.]);
+    assert!(matches!(
+        save_project(&path, &snap),
+        Err(IoError::Hdf5Error(_))
+    ));
+    assert_eq!(
+        load_project(&path).unwrap().measured_edges_us,
+        Some(vec![10., 20.])
+    );
+    {
+        let file = hdf5::File::open_rw(&path).unwrap();
+        let config = file.group("config").unwrap();
+        config.unlink("counts").unwrap();
+        config.new_dataset::<u32>().create("counts").unwrap();
+    }
+    assert!(matches!(load_project(&path), Err(IoError::Hdf5Error(_))));
 }

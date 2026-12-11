@@ -27,11 +27,16 @@ impl Panel {
         {
             return Err("Transmission, uncertainty and energy axis dimensions differ".into());
         }
-        let resolution = crate::widgets::design::build_resolution_function(
-            state.resolution_enabled,
-            &state.resolution_mode,
-            state.beamline.flight_path_m,
-        )?;
+        let resolution =
+            if state.calibration.is_some() || state.transmission_settings.instrument.is_some() {
+                None
+            } else {
+                crate::widgets::design::build_resolution_function(
+                    state.resolution_enabled,
+                    &state.resolution_mode,
+                    state.beamline.flight_path_m,
+                )?
+            };
         Ok(Self::Transmission(
             Settings::new(state, energies, resolution)?,
             Arc::clone(norm),
@@ -129,7 +134,7 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
         Panel::Counts(a) => a.single(state, &pixels),
         Panel::Transmission(mut settings, norm) => {
             let (y, sigma, missing) = region(&norm, &pixels);
-            settings.exclude(&missing);
+            settings.exclude(&missing)?;
             let result = settings.single(&y, &sigma)?;
             let suffix = if state.uncertainty_is_estimated {
                 " (approx.)"
@@ -169,23 +174,29 @@ fn region(norm: &NormalizedData, pixels: &[(usize, usize)]) -> (Vec<f64>, Vec<f6
     let mut sigma = vec![0.; bins];
     let mut excluded = vec![false; bins];
     for k in 0..bins {
-        let mut sum = 0.;
-        let mut weight = 0.;
-        for &(y, x) in pixels {
+        let sample = |&(y, x): &(usize, usize)| {
             let v = norm.transmission[[k, y, x]];
             let s = norm.uncertainty[[k, y, x]];
-            if v.is_finite() && s.is_finite() && s > 0. {
-                let w = s.recip().powi(2);
-                sum += v * w;
-                weight += w;
-            }
-        }
-        if weight > 0. {
-            t[k] = sum / weight;
-            sigma[k] = weight.sqrt().recip();
-        } else {
+            (v.is_finite() && s.is_finite() && s > 0.).then_some((v, s))
+        };
+        let Some(scale) = pixels
+            .iter()
+            .filter_map(sample)
+            .map(|(_, s)| s)
+            .min_by(f64::total_cmp)
+        else {
             excluded[k] = true;
+            continue;
+        };
+        let mut sum = 0.;
+        let mut weight = 0.;
+        for (v, s) in pixels.iter().filter_map(sample) {
+            let w = (scale / s).powi(2);
+            sum += v * w;
+            weight += w;
         }
+        t[k] = sum / weight;
+        sigma[k] = scale / weight.sqrt();
     }
     (t, sigma, excluded)
 }

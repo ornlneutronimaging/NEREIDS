@@ -1,0 +1,411 @@
+use super::*;
+use ndarray::{Array2, Array3};
+use nereids_io::project::{load_project, save_project, save_project_with_data};
+
+fn refit_active_mask(state: &AppState) -> Option<Array2<bool>> {
+    assert!(state.rois.is_empty());
+    state.dead_pixels.clone()
+}
+
+#[test]
+fn test_snapshot_persists_split_mask_components_no_growth_across_cycles() {
+    let mut declared = Array2::from_elem((3, 3), false);
+    declared[[0, 0]] = true;
+    let mut detected = Array2::from_elem((3, 3), false);
+    detected[[1, 1]] = true;
+
+    let mut state = AppState {
+        file_dead_pixels: Some(declared.clone()),
+        ..AppState::default()
+    };
+    assert!(
+        state
+            .set_detected_dead_pixels(Some(detected.clone()))
+            .is_none()
+    );
+
+    assert_eq!(
+        state
+            .dead_pixels
+            .as_ref()
+            .unwrap()
+            .iter()
+            .filter(|&&m| m)
+            .count(),
+        2
+    );
+
+    let snap = snapshot_from_state(&state);
+    assert_eq!(snap.dead_pixels.as_ref().unwrap(), &declared);
+    assert_eq!(snap.detected_dead_pixels.as_ref().unwrap(), &detected);
+
+    let mut restored = AppState::default();
+    state_from_snapshot(snap, &mut restored, Path::new("/nonexistent/p.nrd.h5")).unwrap();
+    assert_eq!(restored.file_dead_pixels.as_ref().unwrap(), &declared);
+    assert_eq!(restored.detected_dead_pixels.as_ref().unwrap(), &detected);
+    assert_eq!(
+        restored
+            .dead_pixels
+            .as_ref()
+            .unwrap()
+            .iter()
+            .filter(|&&m| m)
+            .count(),
+        2
+    );
+
+    assert!(
+        restored
+            .set_detected_dead_pixels(Some(detected.clone()))
+            .is_none()
+    );
+    let snap2 = snapshot_from_state(&restored);
+    assert_eq!(snap2.dead_pixels.as_ref().unwrap(), &declared);
+    assert_eq!(snap2.detected_dead_pixels.as_ref().unwrap(), &detected);
+}
+
+#[test]
+fn test_save_restore_refit_active_mask_without_raw_stacks() {
+    let mut declared = Array2::from_elem((3, 3), false);
+    declared[[0, 0]] = true;
+    let mut detected = Array2::from_elem((3, 3), false);
+    detected[[1, 1]] = true;
+
+    let mut state = AppState {
+        input_mode: InputMode::Hdf5Histogram,
+        file_dead_pixels: Some(declared.clone()),
+        ..AppState::default()
+    };
+    assert!(
+        state
+            .set_detected_dead_pixels(Some(detected.clone()))
+            .is_none()
+    );
+    let at_save_mask = refit_active_mask(&state).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("no_raw.nrd.h5");
+    save_project(&path, &snapshot_from_state(&state)).unwrap();
+
+    let mut restored = AppState::default();
+    state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
+
+    assert!(restored.sample_data.is_none());
+
+    assert_eq!(refit_active_mask(&restored).unwrap(), at_save_mask);
+
+    assert!(!restored.status_message.contains("WARNING"));
+    assert!(
+        !restored
+            .provenance_log
+            .iter()
+            .any(|e| e.message.contains("drift"))
+    );
+}
+
+#[test]
+fn test_save_restore_refit_active_mask_with_raw_stacks() {
+    let mut sample = Array3::from_elem((1, 3, 3), 100.0);
+    sample[[0, 1, 1]] = 65535.0;
+    let detected = nereids_io::reduce::detect_bad_pixels(
+        &sample,
+        None,
+        Some(nereids_io::reduce::HOT_PIXEL_K_MAD),
+    )
+    .unwrap();
+    assert!(detected[[1, 1]], "fixture must detect the railed pixel");
+
+    let mut declared = Array2::from_elem((3, 3), false);
+    declared[[0, 0]] = true;
+
+    let mut state = AppState {
+        input_mode: InputMode::Hdf5Histogram,
+        sample_data: Some(Arc::new(sample.clone())),
+        file_dead_pixels: Some(declared),
+        ..AppState::default()
+    };
+    assert!(state.set_detected_dead_pixels(Some(detected)).is_none());
+    let at_save_mask = refit_active_mask(&state).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("with_raw.nrd.h5");
+    let embedded = EmbeddedData {
+        sample: Some(&sample),
+        open_beam: None,
+        spectrum: None,
+    };
+    save_project_with_data(&path, &snapshot_from_state(&state), Some(&embedded)).unwrap();
+
+    let mut restored = AppState::default();
+    state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
+
+    assert!(restored.sample_data.is_some());
+    assert_eq!(refit_active_mask(&restored).unwrap(), at_save_mask);
+
+    assert!(!restored.status_message.contains("WARNING"));
+    assert!(
+        !restored
+            .provenance_log
+            .iter()
+            .any(|e| e.message.contains("drift"))
+    );
+}
+
+#[test]
+fn test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask() {
+    let mut sample = Array3::from_elem((1, 3, 3), 100.0);
+    sample[[0, 1, 1]] = 65535.0;
+
+    let mut stale_detected = Array2::from_elem((3, 3), false);
+    stale_detected[[0, 2]] = true;
+
+    let mut state = AppState {
+        input_mode: InputMode::Hdf5Histogram,
+        sample_data: Some(Arc::new(sample.clone())),
+        ..AppState::default()
+    };
+    assert!(
+        state
+            .set_detected_dead_pixels(Some(stale_detected.clone()))
+            .is_none()
+    );
+    let at_save_mask = refit_active_mask(&state).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("drift.nrd.h5");
+    let embedded = EmbeddedData {
+        sample: Some(&sample),
+        open_beam: None,
+        spectrum: None,
+    };
+    save_project_with_data(&path, &snapshot_from_state(&state), Some(&embedded)).unwrap();
+
+    let mut restored = AppState::default();
+    state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
+
+    assert_eq!(refit_active_mask(&restored).unwrap(), at_save_mask);
+    assert_eq!(
+        restored.detected_dead_pixels.as_ref().unwrap(),
+        &stale_detected
+    );
+
+    assert!(
+        restored.status_message.contains("WARNING"),
+        "status must surface the drift: {}",
+        restored.status_message
+    );
+    assert!(restored.status_message.contains("2 pixel(s)"));
+    assert!(
+        restored
+            .provenance_log
+            .iter()
+            .any(|e| e.message.contains("Detected-mask drift")),
+        "provenance must record the drift"
+    );
+}
+
+#[test]
+fn test_restore_mismatched_mask_pair_drop_notice_survives_provenance_replacement() {
+    let mut snap = snapshot_from_state(&AppState::default());
+
+    snap.dead_pixels = Some(Array2::from_elem((4, 4), true));
+    let mut detected = Array2::from_elem((2, 2), false);
+    detected[[0, 0]] = true;
+    snap.detected_dead_pixels = Some(detected.clone());
+
+    snap.provenance = vec![(
+        "2026-07-04 00:00:00 UTC".into(),
+        "ProjectSaved".into(),
+        "saved in an earlier session".into(),
+    )];
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mismatched_pair.nrd.h5");
+    save_project(&path, &snap).unwrap();
+
+    let mut restored = AppState::default();
+    state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
+
+    assert_eq!(refit_active_mask(&restored).unwrap(), detected);
+
+    assert!(
+        restored
+            .provenance_log
+            .iter()
+            .any(|e| e.message.contains("(4, 4)") && e.message.contains("(2, 2)")),
+        "final provenance log must carry the declared-mask drop"
+    );
+
+    assert!(
+        restored
+            .provenance_log
+            .iter()
+            .any(|e| e.message.contains("saved in an earlier session")),
+        "snapshot provenance must have replaced the session log"
+    );
+
+    assert!(
+        restored.status_message.contains("WARNING")
+            && restored.status_message.contains("(4, 4)")
+            && restored.status_message.contains("(2, 2)"),
+        "status must surface the drop: {}",
+        restored.status_message
+    );
+}
+
+#[test]
+fn test_restore_drops_wrong_geometry_detected_component_with_notice() {
+    let mut declared = Array2::from_elem((3, 3), false);
+    declared[[0, 0]] = true;
+
+    let mut snap = snapshot_from_state(&AppState::default());
+    snap.normalized = Some(Array3::from_elem((1, 3, 3), 0.5));
+    snap.dead_pixels = Some(declared.clone());
+
+    snap.detected_dead_pixels = Some(Array2::from_elem((2, 2), true));
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wrong_geom_detected.nrd.h5");
+    save_project(&path, &snap).unwrap();
+
+    let mut restored = AppState::default();
+    state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
+
+    assert!(restored.detected_dead_pixels.is_none());
+    assert_eq!(restored.file_dead_pixels.as_ref().unwrap(), &declared);
+    assert_eq!(refit_active_mask(&restored).unwrap(), declared);
+
+    let t = &restored.normalized.as_ref().unwrap().transmission;
+    let dims = (t.shape()[1], t.shape()[2]);
+    assert_eq!(restored.dead_pixels.as_ref().unwrap().dim(), dims);
+
+    let mut roi_mask = Array2::from_elem(dims, true);
+    if let Some(ref dp) = restored.dead_pixels {
+        ndarray::Zip::from(&mut roi_mask)
+            .and(dp)
+            .for_each(|m, &d| *m = *m || d);
+    }
+
+    assert!(
+        restored.status_message.contains("WARNING")
+            && restored.status_message.contains("detected mask"),
+        "status must surface the drop: {}",
+        restored.status_message
+    );
+    assert!(
+        restored
+            .provenance_log
+            .iter()
+            .any(|e| e.message.contains("detected mask") && e.message.contains("dropped")),
+        "provenance must record the drop"
+    );
+}
+
+#[test]
+fn test_restore_drops_both_wrong_geometry_mask_components() {
+    let mut snap = snapshot_from_state(&AppState::default());
+    snap.normalized = Some(Array3::from_elem((1, 3, 3), 0.5));
+    snap.dead_pixels = Some(Array2::from_elem((4, 4), true));
+    snap.detected_dead_pixels = Some(Array2::from_elem((2, 2), true));
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("both_wrong_geom.nrd.h5");
+    save_project(&path, &snap).unwrap();
+
+    let mut restored = AppState::default();
+    state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
+
+    assert!(restored.file_dead_pixels.is_none());
+    assert!(restored.detected_dead_pixels.is_none());
+    assert!(restored.dead_pixels.is_none());
+
+    assert!(
+        restored.status_message.contains("declared mask")
+            && restored.status_message.contains("detected mask"),
+        "status must surface both drops: {}",
+        restored.status_message
+    );
+    assert_eq!(
+        restored
+            .provenance_log
+            .iter()
+            .filter(|e| e.message.contains("Pixel-mask restore:"))
+            .count(),
+        2,
+        "one provenance entry per dropped component"
+    );
+}
+
+#[test]
+fn independent_panel_settings_and_session_calibration() {
+    use nereids_core::units::EnergyScale;
+    use nereids_io::project::settings::FitParameter;
+    use nereids_physics::calibration::{Calibration, CalibrationRole};
+    use nereids_physics::resolution::{GaussianParams, Resolution};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.h5");
+    let mut state = AppState::default();
+    state.set_fit_input(FitInput::NormalizedTransmission);
+    state.transmission_settings.spectrum.groups = vec![nereids_io::project::settings::FitGroup {
+        name: "Reference".into(),
+        members: vec![(26, 56, 0.25), (74, 182, 0.75)],
+        density: FitParameter::Fixed(0.2),
+    }];
+    crate::panel_settings::apply(&mut state);
+    state.temperature_k = 318.;
+    state.normalization_reference_ev = Some(3.);
+    state.set_fit_input(FitInput::RawCounts);
+    state.temperature_k = 357.;
+    state.normalization_reference_ev = Some(12.);
+    state.spectrum_unit = SpectrumUnit::TofMicroseconds;
+    state.spectrum_kind = SpectrumValueKind::BinEdges;
+    state.spectrum_values = Some(Arc::new(vec![10., 14., 21.]));
+    let mut cal = Calibration::new(
+        EnergyScale {
+            t0_us: 2.,
+            flight_path_m: 24.,
+        },
+        Resolution::Gaussian(GaussianParams::new(24., 3., 0.01, 0.).unwrap()),
+    );
+    cal.covariance_roles.push(CalibrationRole::TimeZero);
+    cal.values.push(2.);
+    cal.active_bounds.push(None);
+    cal.covariance.push(vec![Some(0.25)]);
+    state.calibration = Some(cal);
+    save_project(&path, &snapshot_from_state(&state)).unwrap();
+    let mut restored = AppState::default();
+    state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
+    assert_eq!(restored.temperature_k, 357.);
+    assert_eq!(restored.normalization_reference_ev, Some(12.));
+    assert_eq!(
+        restored.spectrum_values.as_deref().unwrap(),
+        &[10., 14., 21.]
+    );
+    restored.set_fit_input(FitInput::NormalizedTransmission);
+    assert_eq!(restored.temperature_k, 318.);
+    let panel = crate::panel_settings::transmission(&restored);
+    assert_eq!(
+        panel.spectrum.groups[0].members,
+        [(26, 56, 0.25), (74, 182, 0.75)]
+    );
+    assert_eq!(panel.spectrum.groups[0].density, FitParameter::Fixed(0.2));
+    assert_eq!(restored.normalization_reference_ev, Some(3.));
+    assert_eq!(
+        restored.counts_settings.spectrum.temperature,
+        FitParameter::Fixed(357.)
+    );
+    let cal = restored.calibration.unwrap();
+    assert_eq!(
+        cal.energy_scale,
+        EnergyScale {
+            t0_us: 2.,
+            flight_path_m: 24.
+        }
+    );
+    assert_eq!(cal.covariance_roles, [CalibrationRole::TimeZero]);
+    assert_eq!(cal.covariance, [[Some(0.25)]]);
+    let Resolution::Gaussian(g) = cal.resolution else {
+        panic!()
+    };
+    assert_eq!((g.delta_t_us(), g.delta_l_m()), (3., 0.01));
+}

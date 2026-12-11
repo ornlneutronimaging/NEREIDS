@@ -13,6 +13,11 @@ fn main() {
         density,
     });
     source.transmission.spectrum.reference_ev = Some(4.);
+    source.transmission.instrument = Some(TransmissionInstrument::Gaussian([
+        FitParameter::Fixed(1.5),
+        FitParameter::Fixed(0.03),
+        FitParameter::Fixed(0.),
+    ]));
     source.counts.spectrum.temperature = FitParameter::Fixed(315.);
     source.counts.spectrum.excluded = vec![false, true];
     source.counts.beam_shape = Some(vec![1., 2.]);

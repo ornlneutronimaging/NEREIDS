@@ -1423,3 +1423,201 @@ source = "Weights 1 and 1/4 for observations 0 and 1 give T=1/5 and sigma=sqrt(4
 ["nereids-gui::bin/nereids-gui::counts::tests::counts_configuration_from_panel"]
 kind = "closed-form"
 source = "Counts input has fixed Fe density 1/8, temperature 350 K bounded by [200,500], reference energy 5 eV and beam coefficients [1,2]."
+
+["nereids-io::project::tests::test_save_minimal"]
+kind = "closed-form"
+source = "Required HDF5 meta, config, data, intermediate, results, cache and provenance groups."
+
+["nereids-io::project::tests::test_save_with_results"]
+kind = "closed-form"
+source = "A 3 by 4 W map has density 0.001 at the first pixel."
+
+["nereids-io::project::tests::test_save_with_intermediate"]
+kind = "closed-form"
+source = "Stack dimensions [10,3,4] and five stored energy coordinates."
+
+["nereids-io::project::tests::test_save_endf_cache"]
+kind = "closed-form"
+source = "Synthetic W-182 cache contains ZA 74182 and AWR 180.948."
+
+["nereids-io::project::tests::test_save_provenance"]
+kind = "closed-form"
+source = "Two ordered records beginning at 2026-03-07T12:00:00Z."
+
+["nereids-io::project::tests::test_save_isotope_config"]
+kind = "closed-form"
+source = "Z columns [74,26] with enabled flags [1,0]."
+
+["nereids-io::project::tests::test_save_rois"]
+kind = "closed-form"
+source = "Two rectangles give rows [10,20,30,40] and [50,60,70,80]."
+
+["nereids-io::project::tests::test_save_temperature_map_present"]
+kind = "closed-form"
+source = "A 3 by 4 grid contains 295 K in the first pixel."
+
+["nereids-io::project::tests::test_save_temperature_map_absent"]
+kind = "closed-form"
+source = "Omitting the temperature map yields no temperature dataset."
+
+["nereids-io::project::tests::test_roundtrip_temperature_uncertainty_map"]
+kind = "closed-form"
+source = "A 3 by 4 uncertainty map contains 5.2 K at (0,0)."
+
+["nereids-io::project::tests::test_load_old_project_without_temperature_uncertainty"]
+kind = "closed-form"
+source = "Temperature can exist without an uncertainty dataset."
+
+["nereids-io::project::tests::test_save_beamline_config"]
+kind = "closed-form"
+source = "Flight path 15.3 m and time offset 42.5 microseconds."
+
+["nereids-io::project::tests::test_roundtrip_minimal"]
+kind = "closed-form"
+source = "Minimal project metadata and scalar beamline inputs survive the identity transformation."
+
+["nereids-io::project::tests::test_roundtrip_with_results"]
+kind = "closed-form"
+source = "Two density maps have first W value 0.001 atoms/barn."
+
+["nereids-io::project::tests::test_roundtrip_with_intermediate"]
+kind = "closed-form"
+source = "A [10,3,4] array has transmission 0.5 in the first bin."
+
+["nereids-io::project::tests::test_roundtrip_detected_dead_pixels_independent_of_declared"]
+kind = "closed-form"
+source = "Declared and detected boolean masks are separate ordered arrays."
+
+["nereids-io::project::tests::test_load_without_detected_dataset_is_declared_only"]
+kind = "closed-form"
+source = "The union of the declared mask and an absent detected mask is the declared mask."
+
+["nereids-io::project::tests::test_detected_dead_pixels_future_format_version_ignored"]
+kind = "closed-form"
+source = "An unsupported version of the detected mask does not contribute to the effective mask."
+
+["nereids-io::project::tests::test_roundtrip_endf_cache"]
+kind = "closed-form"
+source = "One synthetic W-182 cache entry with Z=74 and A=182."
+
+["nereids-io::project::tests::test_roundtrip_provenance"]
+kind = "closed-form"
+source = "Two time-ordered provenance records, first at 2026-03-07 12:00:00 UTC."
+
+["nereids-io::project::tests::test_roundtrip_isotope_config"]
+kind = "closed-form"
+source = "The W-182 and Fe-56 rows have Z=[74,26], A=[182,56]."
+
+["nereids-io::project::tests::test_roundtrip_rois"]
+kind = "closed-form"
+source = "Two rectangles preserve their ordered four half-open bounds."
+
+["nereids-io::project::tests::test_load_missing_version"]
+kind = "closed-form"
+source = "Schema version is required in an HDF5 project."
+
+["nereids-io::project::tests::test_load_future_version"]
+kind = "closed-form"
+source = "Version 99.0 lies outside the supported set {1.0,2.0}."
+
+["nereids-io::project::tests::test_roundtrip_empty_isotopes"]
+kind = "closed-form"
+source = "An empty isotope table has zero entries in every column."
+
+["nereids-io::project::tests::data::test_roundtrip_embedded_sample_only"]
+kind = "closed-form"
+source = "S(t,y,x)=12t+4y+x for a [5,3,4] sample without open beam."
+
+["nereids-io::project::tests::data::test_roundtrip_embedded_full"]
+kind = "closed-form"
+source = "S(t,y,x)=6t+3y+x+0.5 and O(t,y,x)=2(6t+3y+x) for [4,2,3] arrays."
+
+["nereids-io::project::tests::data::test_roundtrip_embedded_preserves_links"]
+kind = "closed-form"
+source = "The embedded mode retains the two supplied acquisition paths."
+
+["nereids-io::project::tests::data::test_embedded_file_size"]
+kind = "closed-form"
+source = "Uniform 100 by 10 by 10 float64 array has 80000 raw bytes and repeated symbols compress under DEFLATE (RFC 1951)."
+
+["nereids-io::project::tests::data::test_estimate_embedded_size"]
+kind = "closed-form"
+source = "Two 10 by 5 by 4 float64 arrays and eleven float64 coordinates require 411 times 8 bytes."
+
+["nereids-io::project::tests::data::test_linked_mode_no_embedded_group"]
+kind = "closed-form"
+source = "Linked acquisition mode contains no embedded acquisition arrays."
+
+["nereids-io::project::tests::data::test_embedded_missing_group_errors"]
+kind = "closed-form"
+source = "Embedded acquisition mode requires the embedded data group."
+
+["nereids-io::project::tests::data::test_embedded_wrong_dimensionality_errors"]
+kind = "closed-form"
+source = "A sample stack has rank three."
+
+["nereids-io::project::tests::data::test_roundtrip_single_fit"]
+kind = "closed-form"
+source = "Densities [0.001,0.002], standard errors [1e-5,2e-5], T=296 K and fit pixel (10,20)."
+
+["nereids-io::project::tests::data::test_roundtrip_baseline_fields"]
+kind = "closed-form"
+source = "Log-energy polynomial coefficients [1.02,-0.03,0.01] specify the global baseline."
+
+["nereids-io::project::tests::data::test_malformed_baseline_fails_closed"]
+kind = "closed-form"
+source = "A quadratic baseline requires three coefficients, a reference energy and equal map shapes."
+
+["nereids-io::project::tests::data::test_roundtrip_no_single_fit"]
+kind = "closed-form"
+source = "Absent fit inputs yield absent serialized fit outputs."
+
+["nereids-io::project::tests::data::test_roundtrip_isotope_groups"]
+kind = "closed-form"
+source = "Two natural material groups have atomic numbers [72,74]."
+
+["nereids-io::project::tests::data::test_roundtrip_workflow_mode_and_event_params"]
+kind = "closed-form"
+source = "Event input and spatial binning preserve the specified event histogram dimensions."
+
+["nereids-gui::bin/nereids-gui::project::tests::test_snapshot_persists_split_mask_components_no_growth_across_cycles"]
+kind = "closed-form"
+source = "Boolean set union is idempotent, with declared and detected components kept separately."
+
+["nereids-gui::bin/nereids-gui::project::tests::test_save_restore_refit_active_mask_without_raw_stacks"]
+kind = "closed-form"
+source = "With no raw counts the active mask equals the union of the two saved masks."
+
+["nereids-gui::bin/nereids-gui::project::tests::test_save_restore_refit_active_mask_with_raw_stacks"]
+kind = "closed-form"
+source = "A saturated (1,1) pixel remains detected after restoring the raw stack."
+
+["nereids-gui::bin/nereids-gui::project::tests::test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask"]
+kind = "closed-form"
+source = "A changed detected mask differs by symmetric difference, while the saved mask determines the fit."
+
+["nereids-gui::bin/nereids-gui::project::tests::test_restore_mismatched_mask_pair_drop_notice_survives_provenance_replacement"]
+kind = "closed-form"
+source = "Union requires equal shapes and incompatible components produce a load notice."
+
+["nereids-gui::bin/nereids-gui::project::tests::test_restore_drops_wrong_geometry_detected_component_with_notice"]
+kind = "closed-form"
+source = "Only the declared mask matches restored detector dimensions."
+
+["nereids-gui::bin/nereids-gui::project::tests::test_restore_drops_both_wrong_geometry_mask_components"]
+kind = "closed-form"
+source = "Neither mask matches the detector dimensions, so both are absent in the restored session."
+
+["nereids-gui::bin/nereids-gui::project::tests::independent_panel_settings_and_session_calibration"]
+kind = "closed-form"
+source = "Panel temperatures 318 and 357 K and reference energies 3 and 12 eV, with t0=2 microseconds, L=24 m, time variance 1/4 and detector edges [10,14,21]."
+
+["crates/nereids-io/tests/test_project_schema.py::test_project_groups"]
+kind = "other-implementation"
+fixture = "crates/nereids-io/tests/data/project-v2.h5"
+generator = "crates/nereids-io/tests/data/write_v2.rs"
+version = "nereids-io schema 2.0, h5py 3.16.0"
+
+["nereids-io::project_schema::invalid_archive_retains_saved_project"]
+kind = "closed-form"
+source = "Equal adjacent edges have zero width. A failed replacement retains [10,20], and a scalar in place of the counts group violates the schema."

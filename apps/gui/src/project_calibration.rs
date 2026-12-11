@@ -69,10 +69,8 @@ pub(crate) fn save(cal: &Calibration) -> SavedCalibration {
     }
 }
 
-pub(crate) fn load(cal: SavedCalibration) -> Result<Calibration, String> {
-    use CalibrationRole::*;
-    let path = cal.resolution_path_m;
-    let resolution = match cal.resolution {
+pub(crate) fn resolution(stored: SavedResolution, path: f64) -> Result<Resolution, String> {
+    match stored {
         SavedResolution::Gaussian { widths: [t, l, e] } => {
             GaussianParams::new(path, t, l, e).map(Resolution::Gaussian)
         }
@@ -106,7 +104,12 @@ pub(crate) fn load(cal: SavedCalibration) -> Result<Calibration, String> {
         )
         .map(|ic| Resolution::IkedaCarpenter(ic.into())),
     }
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())
+}
+
+pub(crate) fn load(cal: SavedCalibration) -> Result<Calibration, String> {
+    use CalibrationRole::*;
+    let resolution = resolution(cal.resolution, cal.resolution_path_m)?;
     let roles = [
         TimeZero,
         FlightPath,

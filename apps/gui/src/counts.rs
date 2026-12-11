@@ -90,24 +90,27 @@ impl Acquisition {
             return Err("Measured edges and paired counts have inconsistent dimensions".into());
         }
         let path = state.beamline.flight_path_m;
-        let resolution = match crate::widgets::design::build_resolution_function(
-            state.resolution_enabled,
-            &state.resolution_mode,
-            path,
-        )? {
-            Some(r) => r,
-            None => Resolution::Gaussian(
-                GaussianParams::new(path, 0.0, 0.0, 0.0).map_err(|e| e.to_string())?,
-            ),
+        let calibration = if let Some(calibration) = &state.calibration {
+            calibration.clone()
+        } else {
+            let resolution = match crate::widgets::design::build_resolution_function(
+                state.resolution_enabled,
+                &state.resolution_mode,
+                path,
+            )? {
+                Some(r) => r,
+                None => Resolution::Gaussian(
+                    GaussianParams::new(path, 0.0, 0.0, 0.0).map_err(|e| e.to_string())?,
+                ),
+            };
+            Calibration::new(
+                EnergyScale {
+                    t0_us: state.beamline.delay_us,
+                    flight_path_m: path,
+                },
+                resolution,
+            )
         };
-        let calibration = Calibration::new(
-            EnergyScale {
-                t0_us: state.beamline.delay_us,
-                flight_path_m: path,
-            },
-            resolution,
-        );
-        let calibration = state.calibration.clone().unwrap_or(calibration);
         let panel =
             if state.panels_initialized && state.fit_input != crate::state::FitInput::RawCounts {
                 state.counts_settings.clone()

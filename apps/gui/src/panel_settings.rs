@@ -57,11 +57,17 @@ fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSe
                 .filter(|g| g.enabled)
                 .map(|g| FitGroup {
                     name: g.name.clone(),
-                    members: g.members.iter().map(|m| (g.z, m.a, m.ratio)).collect(),
+                    members: g.members.iter().map(|m| (m.z, m.a, m.ratio)).collect(),
                     density: density(&g.name, g.initial_density),
                 }),
         )
         .collect();
+    settings.groups.sort_by_key(|g| {
+        old.groups
+            .iter()
+            .position(|old| old.name == g.name)
+            .unwrap_or(usize::MAX)
+    });
     settings.temperature = parameter(
         old.temperature,
         state.temperature_k,
@@ -209,23 +215,84 @@ pub(crate) fn apply(state: &mut AppState) {
                     || matches!(state.transmission_settings.flight_path_m, Some(Free { .. }));
         }
     }
+    let groups = s.groups.clone();
     for e in &mut state.isotope_entries {
-        let group = s.groups.iter().find(|g| g.name == e.symbol);
-        e.enabled = group.is_some();
-        if let Some(g) = group {
-            e.initial_density = g.density.start();
-        }
+        e.enabled = false;
     }
-    for e in &mut state.isotope_groups {
-        let group = s.groups.iter().find(|g| g.name == e.name);
-        e.enabled = group.is_some();
-        if let Some(g) = group {
-            e.initial_density = g.density.start();
-            for m in &mut e.members {
-                if let Some((_, _, f)) = g.members.iter().find(|(z, a, _)| *z == e.z && *a == m.a) {
-                    m.ratio = *f;
+    for g in &mut state.isotope_groups {
+        g.enabled = false;
+    }
+    for group in groups {
+        let Some(&(z, a, _)) = group.members.first() else {
+            continue;
+        };
+        if group.members.len() == 1
+            && let Some(e) = state
+                .isotope_entries
+                .iter_mut()
+                .find(|e| e.symbol == group.name && (e.z, e.a) == (z, a))
+        {
+            e.enabled = true;
+            e.initial_density = group.density.start();
+            continue;
+        }
+        let members = group
+            .members
+            .into_iter()
+            .map(|(z, a, ratio)| {
+                let data = member(state, z, a).ok().cloned();
+                let symbol = nereids_core::types::Isotope::new(z, a)
+                    .ok()
+                    .and_then(|i| i.element_symbol())
+                    .map_or_else(|| format!("Z{z}-{a}"), |el| format!("{el}-{a}"));
+                crate::state::GroupMemberState {
+                    z,
+                    a,
+                    ratio,
+                    symbol,
+                    endf_status: if data.is_some() {
+                        crate::state::EndfStatus::Loaded
+                    } else {
+                        crate::state::EndfStatus::Pending
+                    },
+                    resonance_data: data,
+                }
+            })
+            .collect();
+        let entry = crate::state::IsotopeGroupEntry {
+            z,
+            name: group.name,
+            members,
+            initial_density: group.density.start(),
+            enabled: true,
+        };
+        if let Some(g) = state
+            .isotope_groups
+            .iter_mut()
+            .find(|g| g.name == entry.name)
+        {
+            for m in &g.members {
+                if m.resonance_data.is_some()
+                    && !entry.members.iter().any(|n| (n.z, n.a) == (m.z, m.a))
+                    && !state
+                        .isotope_entries
+                        .iter()
+                        .any(|e| (e.z, e.a) == (m.z, m.a))
+                {
+                    state.isotope_entries.push(crate::state::IsotopeEntry {
+                        z: m.z,
+                        a: m.a,
+                        symbol: m.symbol.clone(),
+                        initial_density: 0.,
+                        enabled: false,
+                        resonance_data: m.resonance_data.clone(),
+                        endf_status: crate::state::EndfStatus::Loaded,
+                    });
                 }
             }
+            *g = entry;
+        } else {
+            state.isotope_groups.push(entry);
         }
     }
 }
@@ -244,9 +311,8 @@ pub(crate) fn member(
             state
                 .isotope_groups
                 .iter()
-                .filter(|g| g.z == z)
                 .flat_map(|g| &g.members)
-                .filter(|m| m.a == a)
+                .filter(|m| (m.z, m.a) == (z, a))
                 .find_map(|m| m.resonance_data.as_ref())
         })
         .ok_or_else(|| format!("Load resonance data for Z={z}, A={a}"))

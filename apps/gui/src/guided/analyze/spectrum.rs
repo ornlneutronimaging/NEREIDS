@@ -319,7 +319,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 for member in &group.members {
                     if let Some(data) = member.resonance_data.as_ref() {
                         strip_rows.push(TickRow {
-                            z: group.z,
+                            z: member.z,
                             a: member.a,
                             label: isotope_track_label(&member.symbol, member.a),
                             color: design::isotope_dot_color(&member.symbol),

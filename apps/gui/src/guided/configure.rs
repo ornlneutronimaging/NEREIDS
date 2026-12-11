@@ -78,6 +78,7 @@ pub fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         crate::file_dialog::ResolutionTarget::Configure,
     );
     if res.changed {
+        state.transmission_settings.instrument = None;
         state.spatial_result = None;
         state.pixel_fit_result = None;
     }
@@ -498,7 +499,7 @@ fn fetch_endf_data(state: &mut AppState) {
             if member.endf_status != EndfStatus::Pending {
                 continue;
             }
-            let isotope = match Isotope::new(group.z, member.a) {
+            let isotope = match Isotope::new(member.z, member.a) {
                 Ok(iso) => iso,
                 Err(e) => {
                     state.status_message = format!("Invalid isotope {}: {}", member.symbol, e);
@@ -515,7 +516,7 @@ fn fetch_endf_data(state: &mut AppState) {
                 continue;
             }
             work.push(design::EndfWorkItem {
-                z: group.z,
+                z: member.z,
                 a: member.a,
                 target: FetchTarget::Configure,
                 isotope,
@@ -540,11 +541,9 @@ fn fetch_endf_data(state: &mut AppState) {
             }
         }
         for group in state.isotope_groups.iter_mut() {
-            if group.z == item.z {
-                for member in &mut group.members {
-                    if member.a == item.a {
-                        member.endf_status = EndfStatus::Fetching;
-                    }
+            for member in &mut group.members {
+                if (member.z, member.a) == (item.z, item.a) {
+                    member.endf_status = EndfStatus::Fetching;
                 }
             }
         }
@@ -577,8 +576,8 @@ fn failed_isotope_keys(state: &AppState) -> Vec<(u32, u32)> {
             continue;
         }
         for m in &g.members {
-            if m.endf_status == EndfStatus::Failed && seen.insert((g.z, m.a)) {
-                failed.push((g.z, m.a));
+            if m.endf_status == EndfStatus::Failed && seen.insert((m.z, m.a)) {
+                failed.push((m.z, m.a));
             }
         }
     }
@@ -593,7 +592,7 @@ fn isotope_in_selection(state: &AppState, z: u32, a: u32) -> bool {
         || state
             .isotope_groups
             .iter()
-            .any(|g| g.z == z && g.members.iter().any(|m| m.a == a))
+            .any(|g| g.members.iter().any(|m| (m.z, m.a) == (z, a)))
 }
 
 /// Clear cached resonance data on the entry matching `(z, a)` and reset its
@@ -607,11 +606,8 @@ fn mark_isotope_pending(state: &mut AppState, z: u32, a: u32) {
         }
     }
     for g in &mut state.isotope_groups {
-        if g.z != z {
-            continue;
-        }
         for m in &mut g.members {
-            if m.a == a {
+            if (m.z, m.a) == (z, a) {
                 m.resonance_data = None;
                 m.endf_status = EndfStatus::Pending;
             }
@@ -733,6 +729,7 @@ mod tests {
 
     fn member(a: u32, sym: &str, status: EndfStatus) -> GroupMemberState {
         GroupMemberState {
+            z: 0,
             a,
             symbol: sym.into(),
             ratio: 1.0,
@@ -745,8 +742,11 @@ mod tests {
         z: u32,
         name: &str,
         enabled: bool,
-        members: Vec<GroupMemberState>,
+        mut members: Vec<GroupMemberState>,
     ) -> IsotopeGroupEntry {
+        for m in &mut members {
+            m.z = z;
+        }
         IsotopeGroupEntry {
             z,
             name: name.into(),

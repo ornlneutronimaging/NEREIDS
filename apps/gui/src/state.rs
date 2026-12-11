@@ -111,6 +111,8 @@ pub struct CachedGroupEntry {
 /// A cached group member (serializable, without resonance data).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CachedGroupMember {
+    #[serde(default)]
+    pub z: Option<u32>,
     pub a: u32,
     pub symbol: String,
     pub ratio: f64,
@@ -182,6 +184,7 @@ impl SessionCache {
                         .members
                         .iter()
                         .map(|m| CachedGroupMember {
+                            z: Some(m.z),
                             a: m.a,
                             symbol: m.symbol.clone(),
                             ratio: m.ratio,
@@ -232,6 +235,7 @@ impl SessionCache {
                     .members
                     .iter()
                     .map(|m| GroupMemberState {
+                        z: m.z.unwrap_or(g.z),
                         a: m.a,
                         symbol: m.symbol.clone(),
                         ratio: m.ratio,
@@ -1056,6 +1060,7 @@ pub struct IsotopeGroupEntry {
 
 /// State for a single member of an isotope group.
 pub struct GroupMemberState {
+    pub z: u32,
     pub a: u32,
     pub symbol: String,
     pub ratio: f64,

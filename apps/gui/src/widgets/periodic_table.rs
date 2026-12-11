@@ -985,6 +985,7 @@ fn add_element_group(state: &mut AppState, z: u32) {
     let members: Vec<GroupMemberState> = natural
         .iter()
         .map(|(iso, ratio)| GroupMemberState {
+            z: iso.z(),
             a: iso.a(),
             symbol: format!("{sym}-{}", iso.a()),
             ratio: *ratio,
