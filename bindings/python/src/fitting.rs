@@ -272,6 +272,7 @@ impl PyCalibration {
 
 #[pyclass(name = "TransmissionFit", get_all, frozen)]
 struct PyFit {
+    bin_averaged: bool,
     refinement_level: usize,
     max_grid_shift: f64,
     termination: &'static str,
@@ -296,6 +297,7 @@ struct PyFit {
 impl From<TransmissionFit> for PyFit {
     fn from(f: TransmissionFit) -> Self {
         let mut out = Self {
+            bin_averaged: f.bin_averaged,
             termination: match f.termination {
                 Termination::Statistical => "statistical",
                 Termination::StepSize => "step_size",
@@ -347,6 +349,8 @@ impl From<TransmissionFit> for PyFit {
 #[derive(FromPyObject)]
 #[pyo3(from_item_all)]
 struct Options {
+    bin_edges_us: Option<Vec<f64>>,
+    incident_flux: Option<Vec<(f64, f64)>>,
     densities: Vec<Limits>,
     temperature: Limits,
     normalization: Vec<Limits>,
@@ -463,6 +467,8 @@ fn _transmission(
         layout,
     };
     let data = TransmissionData {
+        bin_edges_us: options.bin_edges_us.as_deref(),
+        incident_flux: options.incident_flux.as_deref(),
         times_us: &times,
         transmission: &values,
         sigma: &sigma,
@@ -489,6 +495,8 @@ fn _transmission(
         }
         "map" => {
             let cube = TransmissionCube {
+                bin_edges_us: data.bin_edges_us,
+                incident_flux: data.incident_flux,
                 rows,
                 columns,
                 times_us: &times,

@@ -218,7 +218,7 @@ fn path(config: &TransmissionConfig) -> nereids_transmission::Parameter { config
 
 ```rust
 use nereids_transmission::fit::*;
-let data = TransmissionData { times_us: &[10., 11.], transmission: &[0.8, 0.9], sigma: &[0.01; 2], excluded: None };
+let data = TransmissionData { bin_edges_us: None, incident_flux: None, times_us: &[10., 11.], transmission: &[0.8, 0.9], sigma: &[0.01; 2], excluded: None };
 ```
 
 ## times_us
@@ -330,7 +330,7 @@ fn steps(fit: &TransmissionFit) -> usize { fit.iterations }
 
 ```rust
 use nereids_transmission::fit::*;
-let cube = TransmissionCube { rows: 1, columns: 2, times_us: &[100.,101.], transmission: &[0.8;4], sigma: &[0.05;4], excluded: None };
+let cube = TransmissionCube { bin_edges_us: None, incident_flux: None, rows: 1, columns: 2, times_us: &[100.,101.], transmission: &[0.8;4], sigma: &[0.05;4], excluded: None };
 ```
 
 ## rows

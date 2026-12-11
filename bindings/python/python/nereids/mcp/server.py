@@ -357,6 +357,11 @@ def _load_energy_grid(
     if path is not None:
         return _validate_array("energies", np.loadtxt(path), ndim=1)
 
+    measured = _measured_edges(data_config, arrays)
+    if measured is not None and data_config.get("flight_path_m") is not None:
+        centres = measured[:-1] + np.diff(measured) / 2
+        return np.array([nereids.tof_to_energy(t - data_config.get("delay_us", 0.), data_config["flight_path_m"]) for t in centres])
+
     start = grid_config.get("start_ev", data_config.get("energy_min_ev"))
     stop = grid_config.get("stop_ev", data_config.get("energy_max_ev"))
     n_points = grid_config.get("n_points", data_config.get("n_points", n_expected))
@@ -507,9 +512,15 @@ def _sum_detector(counts):
     return total.astype(np.uint64)
 
 
-def _counts_edges(data, arrays):
+def _measured_edges(data, arrays):
+    available = {} if arrays is None else arrays
     key = data.get("edges_key", "tof_edges_us")
-    edges = data.get("bin_edges_us", arrays.get(key))
+    edges = data.get("bin_edges_us", available.get(key, available.get("bin_edges_us")))
+    return None if edges is None else _validate_array("bin_edges_us", edges, ndim=1)
+
+
+def _counts_edges(data, arrays):
+    edges = _measured_edges(data, arrays)
     if edges is None:
         raise nereids.CountsFitError("measured detector time-bin edges in microseconds are required")
     return _validate_array("bin_edges_us", edges, ndim=1)
@@ -550,13 +561,20 @@ def _fit_energy_range(value: Any) -> tuple[float, float] | None:
     return (float(value[0]), float(value[1]))
 
 
-def _transmission_arguments(energies, fit, instrument, data):
+def _transmission_arguments(energies, fit, instrument, data, arrays=None):
     kwargs = dict(instrument) | dict(fit)
     nominal_path = data.get("flight_path_m", kwargs.get("energy_scale_flight_path_m", kwargs.get("flight_path_m")))
     if nominal_path is None:
         nominal_path = kwargs["resolution"].flight_path_m if "resolution" in kwargs else 1.
     delay = data.get("delay_us", 0.)
     times = [nereids.energy_to_tof(e, nominal_path) + delay for e in energies]
+    edges = _measured_edges(data, arrays)
+    if edges is not None:
+        if len(edges) != len(times) + 1:
+            raise ValueError("measured bin edges and spectrum differ in length")
+        if len(times) > 1 and (times[-1] > times[0]) != (edges[-1] > edges[0]):
+            edges = edges[::-1]
+        kwargs["bin_edges_us"] = edges
     if "calibration" not in kwargs:
         kwargs.setdefault("flight_path_m", nominal_path)
         kwargs.setdefault("t0_us", delay)
@@ -649,7 +667,7 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
     if hasattr(result, "half_deviance"):
         summary.update(half_deviance=result.half_deviance, fitted_background=result.fitted_background)
     else:
-        summary.update(chi_square=result.chi_square,
+        summary.update(bin_averaged=result.bin_averaged, chi_square=result.chi_square,
                        reduced_chi_squared=_finite_float_or_none(result.chi_square/result.degrees_of_freedom)
                        if result.degrees_of_freedom else None,
                        background=result.background, t0_us=result.t0_us, flight_path_m=result.flight_path_m)
@@ -746,7 +764,7 @@ def _process_single_spectrum(
             )
         if transmission.ndim != 1:
             raise ValueError("single_spectrum transmission arrays must be 1D or 3D")
-        times, kwargs = _transmission_arguments(energies, fit_config, resolution, data_config)
+        times, kwargs = _transmission_arguments(energies, fit_config, resolution, data_config, arrays)
         result = nereids.fit_transmission(times, transmission, uncertainty, **(components | kwargs))
     else:
         raise ValueError(f"unsupported single_spectrum data kind: {kind}")
@@ -929,7 +947,7 @@ def _process_density_map(
         result = nereids.map_counts(sample, open_beam, edges, **(components | kwargs))
     else:
         components, names = _counts_components(config, entries, base)
-        times, kwargs = _transmission_arguments(energies, fit_config, _resolution_kwargs(base, config), data_config)
+        times, kwargs = _transmission_arguments(energies, fit_config, _resolution_kwargs(base, config), data_config, arrays)
         result = nereids.map_transmission(times, transmission, uncertainty, **(components | kwargs))
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -941,6 +959,10 @@ def _process_density_map(
         "max_grid_shift_map": result.max_grid_shift_map,
         "isotope_names": np.asarray(names),
     }
+    if input_kind == "transmission":
+        arrays_to_save["bin_averaged"] = kwargs.get("bin_edges_us") is not None
+        if arrays_to_save["bin_averaged"]:
+            arrays_to_save["bin_edges_us"] = kwargs["bin_edges_us"]
     if input_kind == "counts":
         arrays_to_save.update(bin_edges_us=edges, half_deviance_map=result.half_deviance_map,
                               degrees_of_freedom_map=result.degrees_of_freedom_map,

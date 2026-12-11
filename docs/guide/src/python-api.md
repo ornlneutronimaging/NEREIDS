@@ -46,6 +46,18 @@ Important properties:
 
 `fit_transmission` returns densities in atoms/barn, temperature in kelvin, the three normalization coefficients and reference energy in eV. It also returns predicted transmission, chi-square, degrees of freedom, parameter roles, active bounds and unscaled covariance.
 
+Supply measured `bin_edges_us` for transmission obtained by dividing sample counts by open-beam counts. Use N+1 edges in the same order as the N observations. Passing `times_us=None` takes the bin midpoints. With edges, `fit.bin_averaged` is true. Without edges the model evaluates each supplied time as a point.
+
+The default incident flux is constant per microsecond of flight time. Supply `incident_flux=[(time_us, rate), ...]` to weight the detector-bin average by the incident spectrum. Times are on the detector clock before broadening. Rates are linearly interpolated, with constant endpoint values. The overall rate scale cancels in the ratio.
+
+For the two-resonance, 296 K example below, point-mode bias on noise-free bin-integrated data increases with bin width. Values depend on the line shapes, instrument and fit weights.
+
+| Bin width (µs) | Temperature bias (K) | Fe-56 density bias | F-19 density bias |
+|---:|---:|---:|---:|
+| 0.125 | +0.81 | -0.011% | -0.035% |
+| 0.25 | +3.00 | -0.043% | -0.120% |
+| 2 | +207.09 | -2.769% | -6.331% |
+
 ### `TransmissionMap`
 
 `map_transmission` returns density and uncertainty maps in detector coordinates, per-pixel fits and errors, and a completion flag.

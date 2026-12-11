@@ -1,7 +1,5 @@
 use crate::poisson::{PoissonError, PoissonModel};
-use crate::{
-    Beam, BeamSpline, Calibration, CountsConfig, CountsData, CountsError, FlightTimeGrid, Parameter,
-};
+use crate::{Beam, BeamSpline, Calibration, CountsConfig, CountsData, CountsError, Parameter};
 use nereids_core::units::EnergyScale;
 use nereids_physics::{doppler, xs::CrossSectionPlan};
 
@@ -89,17 +87,6 @@ impl<'a> Prepared<'a> {
             ));
         }
         let nominal = EnergyScale::nominal(path);
-        let last = edges[edges.len() - 1];
-        let (low, high) = calibration
-            .resolution
-            .detector_flight_bounds(edges[0], last)?;
-        if low <= 0.0 || !high.is_finite() {
-            return Err(CountsError::InvalidInput(
-                "resolution support exceeds positive finite flight times",
-            ));
-        }
-        let margin_below = edges[0] - low;
-        let margin_above = high - last;
         let mut plans = Vec::new();
         let mut peaks = Vec::new();
         let mut features = Vec::new();
@@ -151,38 +138,16 @@ impl<'a> Prepared<'a> {
         if config.nodes_per_bin == 0 {
             return Err(crate::GridError::ZeroNodes.into());
         }
-        let base = FlightTimeGrid::new(&edges, 1, margin_below, margin_above)?;
-        let times = base.cell_boundaries();
-        let original: Vec<_> = times.iter().rev().map(|&u| nominal.energy_ev(u)).collect();
-        let refined = nereids_physics::resolution::refine_energy_grid(
-            &original,
+        let quadrature = calibration.resolution.detector_quadrature(
+            &edges,
+            &[],
             &features,
             level,
             config.nodes_per_bin,
         )?;
-        let boundaries = refined
-            .iter()
-            .rev()
-            .map(|&e| match original.binary_search_by(|v| v.total_cmp(&e)) {
-                Ok(i) => times[times.len() - 1 - i],
-                Err(_) => nominal.tof_us(e),
-            })
-            .collect();
-        let grid = FlightTimeGrid::on_boundaries(boundaries, config.nodes_per_bin)?;
+        let grid = quadrature.grid;
+        let response = quadrature.response;
         let energies: Vec<_> = grid.nodes().iter().map(|&u| nominal.energy_ev(u)).collect();
-        let response = calibration
-            .resolution
-            .detector_bin_probabilities(grid.nodes(), &edges)?
-            .into_iter()
-            .zip(grid.weights())
-            .map(|(row, w)| {
-                row.into_iter()
-                    .enumerate()
-                    .filter(|(_, p)| *p != 0.0)
-                    .map(|(k, p)| (k, p * w))
-                    .collect()
-            })
-            .collect();
         let spline = BeamSpline::log_uniform(&grid, config.interior_knots)?;
         let basis = spline.design(grid.nodes())?;
         let fixed_spectra = if config.temperature.free() {

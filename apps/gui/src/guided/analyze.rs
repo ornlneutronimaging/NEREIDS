@@ -1983,7 +1983,9 @@ fn build_fit_config(state: &AppState) -> Result<(Settings, Range<usize>), String
     };
     let energies: Vec<f64> = full_energies[energy_range.clone()].to_vec();
 
-    let config = Settings::new(state, &energies, resolution)?;
+    let edges = crate::transmission::measured_edges(state, full_energies.len())?
+        .map(|clock| clock[energy_range.start..=energy_range.end].to_vec());
+    let config = Settings::new(state, &energies, edges, resolution)?;
     Ok((config, energy_range))
 }
 

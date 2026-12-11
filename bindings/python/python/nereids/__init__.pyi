@@ -1016,6 +1016,7 @@ class Calibration:
     def from_dict(d: dict) -> Calibration: ...
 
 class TransmissionFit:
+    bin_averaged: bool
     refinement_level: int
     max_grid_shift: float
     termination: str

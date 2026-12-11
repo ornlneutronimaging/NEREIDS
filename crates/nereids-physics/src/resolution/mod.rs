@@ -1,9 +1,13 @@
+mod detector;
+mod flight_time;
 mod gaussian;
 mod grid;
 pub mod ikeda_carpenter;
 mod prepared;
 mod tabulated;
 
+pub use detector::DetectorQuadrature;
+pub use flight_time::{FlightTimeGrid, GridError};
 pub use gaussian::GaussianParams;
 pub use grid::{WorkingGrid, refine_energy_grid, working_grid};
 pub use ikeda_carpenter::IkedaCarpenter;
@@ -13,6 +17,8 @@ pub use tabulated::TabulatedResolution;
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum ResolutionError {
+    #[error(transparent)]
+    FlightGrid(#[from] GridError),
     #[error("energies must be finite, positive and strictly increasing")]
     UnsortedEnergies,
     #[error("spectrum length differs from grid length")]

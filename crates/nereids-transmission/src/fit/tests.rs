@@ -44,6 +44,8 @@ fn layout() -> Layout {
 
 fn spectrum<'a>(times: &'a [f64], y: &'a [f64], s: &'a [f64]) -> TransmissionData<'a> {
     TransmissionData {
+        bin_edges_us: None,
+        incident_flux: None,
         times_us: times,
         transmission: y,
         sigma: s,
@@ -106,6 +108,8 @@ fn mapped_spectra_and_cancellation() {
     let mut s = [0.03; 12];
     s[4] = 0.;
     let cube = TransmissionCube {
+        bin_edges_us: None,
+        incident_flux: None,
         rows: 2,
         columns: 2,
         times_us: &t,
@@ -202,6 +206,8 @@ fn configuration_and_observation_errors() {
         Err(TransmissionError::Model(ModelError::InvalidTimes))
     ));
     let cube = TransmissionCube {
+        bin_edges_us: None,
+        incident_flux: None,
         times_us: &[400., 410.],
         transmission: &[],
         sigma: &[],

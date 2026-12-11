@@ -21,7 +21,7 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
          reference_energy_ev=None, background=(0., 0., 0., 0., 0.), t0_us=0., flight_path_m=None,
          resolution=None, family=None, shape=None, grid=None, width_reference_ev=1.,
          delta_t_us=0., delta_l_m=0., delta_e_us=0., calibration=None, excluded=None,
-         fit_energy_range=None, progress=None, dead_pixels=None):
+         fit_energy_range=None, progress=None, dead_pixels=None, bin_edges_us=None, incident_flux=None):
     if (isotopes is None) == (groups is None):
         raise ValueError("provide isotopes or groups")
     if isotopes is None:
@@ -39,6 +39,13 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
     densities = [(v, *b) if f else _limits(v) for v, f, b in zip(starts, flags, bounds, strict=True)]
     if len(densities) != n:
         raise ValueError("one density per group is required")
+    if times is None and bin_edges_us is not None:
+        edges = np.asarray(bin_edges_us, dtype=float)
+        if edges.ndim != 1 or edges.size < 2:
+            raise ValueError("bin_edges_us must be a one-dimensional axis with at least two edges")
+        times = edges[:-1] + np.diff(edges) / 2
+    if incident_flux is not None:
+        incident_flux = [tuple(pair) for pair in incident_flux]
     times = np.asarray(times, dtype=float)
     values = np.asarray(transmission, dtype=float)
     errors = np.asarray(sigma, dtype=float)
@@ -61,7 +68,7 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
         raise ValueError("reference calibration requires a known temperature")
     if shape is None:
         shape = () if family == "fixed" else (delta_t_us, delta_l_m, delta_e_us)
-    options = dict(densities=densities, temperature=(temperature_k, *temperature_bounds) if fit_temperature else _limits(temperature_k),
+    options = dict(bin_edges_us=bin_edges_us, incident_flux=incident_flux, densities=densities, temperature=(temperature_k, *temperature_bounds) if fit_temperature else _limits(temperature_k),
                    normalization=list(map(_limits, normalization)), reference_energy_ev=reference_energy_ev,
                    background=list(map(_limits, background)), t0_us=t0, flight_path_m=path, family=family,
                    shape=list(map(_limits, shape)), grid=grid, width_reference_ev=width_reference_ev)
