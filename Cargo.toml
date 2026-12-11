@@ -35,6 +35,7 @@ nereids-fitting = { version = "0.3.0", path = "crates/nereids-fitting" }
 nereids-pipeline = { version = "0.3.0", path = "crates/nereids-pipeline" }
 
 # Common external dependencies
+libm = "0.2"
 thiserror = "2"
 ndarray = "0.17"
 num-complex = "0.4"

@@ -7,7 +7,7 @@
 //! fit unknown samples ([`crate::transmission_model`] / the typed fitters).
 //!
 //! Mechanism: an outer [`crate::nelder_mead`] optimizer over the few resolution
-//! parameters; each evaluation builds a [`ResolutionFunction`] from the
+//! parameters; each evaluation builds a [`Resolution`] from the
 //! parameter vector, runs the existing [`forward_model`] at the fixed
 //! [`SampleParams`], and returns χ²/dof after analytically fitting a
 //! normalization (`anorm`) and optional low-order baseline (so a baseline offset
@@ -34,12 +34,10 @@
 
 use std::sync::Arc;
 
-use nereids_physics::ikeda_carpenter::{
+use nereids_physics::resolution::ikeda_carpenter::{
     EnergyLaw, IkedaCarpenter, IkedaCarpenterParams, SynthesisGrid,
 };
-use nereids_physics::resolution::{
-    ResolutionFunction, ResolutionParams, TOF_FACTOR, TabulatedResolution,
-};
+use nereids_physics::resolution::{GaussianParams, Resolution, TabulatedResolution};
 use nereids_physics::transmission::{InstrumentParams, SampleParams, forward_model};
 
 use crate::error::FittingError;
@@ -83,19 +81,7 @@ const IC_A1_MIN: f64 = 1e-3;
 const IC_A1_MAX: f64 = 2.0;
 /// Optimizer start for `a1` — small positive (a mostly-√E law).
 const IC_A1_X0: f64 = 0.05;
-/// Lower box bound on the storage (slow) rate `β` (µs⁻¹). Covers the
-/// canonical Ikeda–Carpenter ambient-moderator value β ≈ 0.031 µs⁻¹
-/// (NIM A239 (1985) 536; also Mantid `IkedaCarpenterPV`'s β default) with
-/// margin below it. The τ-grid is prompt-anchored and capped (nereids-physics
-/// `MAX_TAU_SAMPLES`), so the 16/β ≈ 800 µs tail at this bound stays sampled
-/// at a ≈ 0.098 µs capped step — fine enough for the default 0.35 µs (and
-/// any ≥ ~0.3 µs) PSR triangle and for prompt rates up to α ≈ 26 µs⁻¹. A
-/// fitted PSR near its 0.05 µs floor combined with β near this bound is
-/// unresolvable within the cap; such θ are treated as infeasible points
-/// (∞ objective) during the search, never as a calibration abort — see
-/// `ic_box_worst_corner_synthesizes_within_tau_cap` /
-/// `ic_unresolvable_theta_errs_in_build_resolution` /
-/// `ic_infeasible_pocket_inside_box_completes_calibration`.
+/// Minimum fitted storage rate in inverse microseconds.
 const IC_BETA_MIN: f64 = 0.02;
 /// Upper box bound on `β`: at 5 µs⁻¹ the storage tail is as fast as the
 /// prompt core itself (α range), beyond which β↔α are indistinguishable.
@@ -190,105 +176,6 @@ const POSITION_T0_US_MAX: f64 = 5.0;
 const POSITION_L_SCALE_MIN: f64 = 0.98;
 /// Upper guard-rail bound on `L_scale`; see [`POSITION_L_SCALE_MIN`].
 const POSITION_L_SCALE_MAX: f64 = 1.02;
-
-/// Map an energy grid through the SAMMY energy-scale `(t0, L_scale)`, using the
-/// SAME convention as `EnergyScaleTransmissionModel::corrected_energies`: with
-/// nominal `tof(E) = TOF_FACTOR·L/√E`, the corrected energy is
-/// `E' = (TOF_FACTOR·L·L_scale / (tof − t0))²`. Identity at `(t0, L_scale) = (0, 1)`.
-///
-/// Note the `−t0` sign (a positive `t0` is *subtracted* from the measured TOF, so
-/// it raises the corrected energy) — this is the shipped energy-scale convention,
-/// opposite to the `+t0` form used by the retired position nuisance. Errors if any
-/// corrected TOF `tof − t0 ≤ 0` (a `t0` past the shortest flight time).
-///
-/// SAMMY reference for the `−t0` sign convention: `dat/mdat0.f90:189`
-/// (`etzero = ee*(Elzero/(1−Tzero·√ee/Tttzzz))²`) — the measured TOF has TZERO
-/// subtracted before the energy conversion, so a positive `t0` raises the
-/// corrected energy. This is the canonical NEREIDS implementation of the
-/// formula; the runtime
-/// `EnergyScaleTransmissionModel::corrected_energies` is pinned bit-for-bit
-/// to it by `corrected_energy_grid_matches_energy_scale_model`, and
-/// `SpectrumFitResult::corrected_energies` (issue #634) reuses it so callers
-/// never re-derive the transform (a `+t0` slip caused a silent +400 K bias).
-pub fn corrected_energy_grid(
-    energies: &[f64],
-    t0_us: f64,
-    l_scale: f64,
-    flight_path_m: f64,
-) -> Result<Vec<f64>, FittingError> {
-    // Validate scale inputs up front (issue #634 review): the transform is
-    // EVEN in `l_scale` (`(kl·l_scale/denom)²`), so a negative `l_scale`
-    // would silently return the identical plausible grid as its positive
-    // counterpart, a NaN `l_scale` would pass the denominator-only guard and
-    // return `Ok(vec![NaN])` ("NaN bypasses guards"), and
-    // `flight_path_m = 0` with a negative fitted `t0` would return an
-    // all-zeros grid as `Ok`.  Matches the sibling fit entry points'
-    // `validate_energy_scale_params` rejection (issue #458) — this is the
-    // canonical public transform, so it must not hand back plausible
-    // garbage for invalid inputs.
-    if !t0_us.is_finite() {
-        return Err(FittingError::EvaluationFailed(format!(
-            "corrected_energy_grid: t0_us must be finite, got {t0_us}"
-        )));
-    }
-    if !l_scale.is_finite() || l_scale <= 0.0 {
-        return Err(FittingError::EvaluationFailed(format!(
-            "corrected_energy_grid: l_scale must be finite and positive, got {l_scale}"
-        )));
-    }
-    if !flight_path_m.is_finite() || flight_path_m <= 0.0 {
-        return Err(FittingError::EvaluationFailed(format!(
-            "corrected_energy_grid: flight_path_m must be finite and positive, \
-             got {flight_path_m}"
-        )));
-    }
-    // Per-bin grid validation runs BEFORE the identity shortcut so the
-    // Ok/Err contract is uniform: previously (t0=0, l_scale=1) returned a
-    // NaN/non-positive grid verbatim while any other transform rejected the
-    // same grid via the denominator guard (#634 review).  Empty grids are
-    // rejected for the same uniformity (the Python binding already errors
-    // on them; a per-bin loop is vacuous on an empty slice).
-    if energies.is_empty() {
-        return Err(FittingError::EvaluationFailed(
-            "corrected_energy_grid: energies must not be empty".into(),
-        ));
-    }
-    for (i, &e) in energies.iter().enumerate() {
-        if !e.is_finite() || e <= 0.0 {
-            return Err(FittingError::EvaluationFailed(format!(
-                "corrected_energy_grid: energies[{i}] must be finite and positive, got {e}"
-            )));
-        }
-        // Strict ascending order, matching the Python binding's standard
-        // energy-grid validation (issue #634 review): a non-monotone input
-        // would otherwise map to a plausible but non-monotone corrected axis.
-        if i > 0 && e <= energies[i - 1] {
-            return Err(FittingError::EvaluationFailed(format!(
-                "corrected_energy_grid: energies must be strictly ascending; \
-                 energies[{i}] = {e} <= energies[{}] = {}",
-                i - 1,
-                energies[i - 1],
-            )));
-        }
-    }
-    if t0_us == 0.0 && l_scale == 1.0 {
-        return Ok(energies.to_vec());
-    }
-    let kl = TOF_FACTOR * flight_path_m;
-    energies
-        .iter()
-        .map(|&e| {
-            let tof = kl / e.sqrt();
-            let denom = tof - t0_us;
-            if denom <= 0.0 || !denom.is_finite() {
-                return Err(FittingError::EvaluationFailed(
-                    "corrected TOF ≤ 0: t0 exceeds the shortest flight time".into(),
-                ));
-            }
-            Ok((kl * l_scale / denom).powi(2))
-        })
-        .collect()
-}
 
 /// The resolution-model family to calibrate.
 #[derive(Debug, Clone)]
@@ -509,7 +396,7 @@ pub struct CalibrationResult {
     /// [`prior_penalty`](Self::prior_penalty).
     pub chi2_dof: f64,
     /// The calibrated resolution, ready to pin into a sample fit.
-    pub resolution: ResolutionFunction,
+    pub resolution: Resolution,
     /// Optimizer iterations of the winning restart.
     pub iterations: usize,
     /// Whether the winning restart self-converged.
@@ -551,20 +438,20 @@ fn build_resolution(
     e_min: f64,
     e_max: f64,
     cfg: &CalibrationConfig,
-) -> Result<ResolutionFunction, FittingError> {
+) -> Result<Resolution, FittingError> {
     match family {
         ResolutionFamily::Gaussian => {
             let params =
-                ResolutionParams::new(cfg.flight_path_m, theta[0].abs(), theta[1].abs(), 0.0)
+                GaussianParams::new(cfg.flight_path_m, theta[0].abs(), theta[1].abs(), 0.0)
                     .map_err(|e| FittingError::EvaluationFailed(format!("gaussian res: {e:?}")))?;
-            Ok(ResolutionFunction::Gaussian(params))
+            Ok(Resolution::Gaussian(params))
         }
         ResolutionFamily::UdrCorr { base } => {
             let s0 = theta[0].exp().clamp(UDR_S0_MIN, UDR_S0_MAX);
             let corrected = base
                 .width_corrected(s0, theta[1], UDR_E_REF)
                 .map_err(|e| FittingError::EvaluationFailed(format!("udr_corr width: {e}")))?;
-            Ok(ResolutionFunction::Tabulated(Arc::new(corrected)))
+            Ok(Resolution::Tabulated(Arc::new(corrected)))
         }
         ResolutionFamily::IkedaCarpenter { fit_psr } => {
             // θ = [ln a0, ln a1, ln β, R, (PSR FWHM µs iff fit_psr)] — see the
@@ -600,7 +487,7 @@ fn build_resolution(
             };
             let ic = IkedaCarpenter::new(params, cfg.flight_path_m, &grid)
                 .map_err(|e| FittingError::EvaluationFailed(format!("ic res: {e:?}")))?;
-            Ok(ResolutionFunction::IkedaCarpenter(Arc::new(ic)))
+            Ok(Resolution::IkedaCarpenter(Arc::new(ic)))
         }
     }
 }
@@ -744,7 +631,7 @@ fn solve_small(a: &[f64], b: &[f64], k: usize) -> Option<Vec<f64>> {
 ///
 /// Returns the fitted shape parameters, the reduced **data** χ²/dof, the fitted (or
 /// pinned) `(t0, L_scale)`, the prior penalty, the calibrated
-/// [`ResolutionFunction`] (ready to pin), the free-parameter count
+/// [`Resolution`] (ready to pin), the free-parameter count
 /// ([`CalibrationResult::n_free_params`]), and the pinned-bound report
 /// ([`CalibrationResult::bounds_hit`]).
 ///
@@ -935,17 +822,14 @@ pub fn calibrate_resolution(
     let e_min = energies.first().copied().unwrap_or(1.0);
     let e_max = energies.last().copied().unwrap_or(1.0);
     // Feasible t0 upper bound: the corrected TOF `tof − t0` must stay positive for
-    // every energy, i.e. `t0 < min(tof) = TOF_FACTOR·L/√E_max`. Far outside ±5 µs in
+    // every energy, i.e. `t0 < min(tof)`. Far outside ±5 µs in
     // the eV regime, but clamp defensively so a wide window can never make it bite.
-    let min_tof = TOF_FACTOR * config.flight_path_m / e_max.max(1e-12).sqrt();
-    // The (pinned or prior-mean) t0 center must itself be feasible: corrected_energy_grid
-    // needs `t0 < min(tof)` for every energy. In the eV regime min_tof ≫ 5 µs, but a
-    // short flight path or very high E_max can shrink it — reject up front with a precise
-    // message instead of a late, generic "corrected TOF ≤ 0" from the final recompute.
+    let min_tof = nereids_core::units::EnergyScale::nominal(config.flight_path_m).tof_us(e_max);
+    // The time-origin center must give positive flight times.
     if config.position_t0_center_us >= min_tof {
         return Err(FittingError::InvalidConfig(format!(
             "position_t0_center_us ({:.3} µs) must be below the shortest flight time \
-             min_tof = TOF_FACTOR·L/√E_max = {min_tof:.3} µs",
+             min_tof = {min_tof:.3} µs",
             config.position_t0_center_us
         )));
     }
@@ -969,22 +853,6 @@ pub fn calibrate_resolution(
         );
         bounds.push((POSITION_L_SCALE_MIN, POSITION_L_SCALE_MAX));
     }
-    // PRE-FLIGHT the start (#645 round 3, F1): synthesize the resolution once
-    // at x0 before any optimization. A start whose kernel cannot be
-    // synthesized — e.g. any PSR triangle under ~58.6 ns: the default β/R
-    // start (β = 0.1, R = 0.1) spans a 16/β = 160 µs storage tail, capping
-    // the τ-step at 160/8191 ≈ 19.53 ns, above such a triangle's FWHM/3
-    // resolution floor (note the PSR fit-box floor 0.05 µs = 50 ns is ITSELF
-    // in this class, so a `>= PSR_FWHM_US_MIN` value check could not cover
-    // it) — passes every value-level config check above yet makes EVERY
-    // initial-simplex vertex infeasible (∞ objective): the Nelder–Mead
-    // objective range is then ∞ − ∞ = NaN, so it can never self-converge,
-    // burns max_iter, and used to die late with the generic "no
-    // finite-objective" error blaming the forward model. Reject the START
-    // precisely instead, surfacing the τ-geometry/synthesis diagnosis. A θ
-    // that becomes infeasible only DURING the search remains an ∞ point the
-    // simplex steps away from (see the objective below) — this pre-flight
-    // rejects only an infeasible start.
     if let Err(synth_err) = build_resolution(&family, &x0, e_min, e_max, config) {
         let psr_note = if matches!(family, ResolutionFamily::IkedaCarpenter { .. }) {
             format!(
@@ -1050,11 +918,18 @@ pub fn calibrate_resolution(
             let Ok(res) = build_resolution(&family, theta, e_min, e_max, config) else {
                 return Ok(f64::INFINITY);
             };
-            let inst = InstrumentParams { resolution: res };
             let (t0, l_scale) = unpack_position(theta);
+            let Ok(resolution) = res.with_flight_path(config.flight_path_m * l_scale) else {
+                return Ok(f64::INFINITY);
+            };
+            let inst = InstrumentParams { resolution };
             // Infeasible energy scale (corrected TOF ≤ 0) → step away.
-            let Ok(grid) = corrected_energy_grid(energies, t0, l_scale, config.flight_path_m)
-            else {
+            let Ok(grid) = nereids_core::units::EnergyScale::calibrate_grid(
+                energies,
+                t0,
+                l_scale,
+                config.flight_path_m,
+            ) else {
                 return Ok(f64::INFINITY);
             };
             let model = forward_model(&grid, sample, Some(&inst))
@@ -1130,13 +1005,16 @@ pub fn calibrate_resolution(
     // prior penalty, so `best.fun` is the penalized objective, not the data χ². dof
     // subtracts the linear anorm/baseline columns AND the outer-loop params
     // (resolution + any fitted position).
-    let resolution = build_resolution(&family, &best.x, e_min, e_max, config)?;
-    let grid = corrected_energy_grid(
+    let resolution = build_resolution(&family, &best.x, e_min, e_max, config)?
+        .with_flight_path(config.flight_path_m * position_l_scale)
+        .map_err(|e| FittingError::EvaluationFailed(e.to_string()))?;
+    let grid = nereids_core::units::EnergyScale::calibrate_grid(
         energies,
         position_t0_us,
         position_l_scale,
         config.flight_path_m,
-    )?;
+    )
+    .map_err(|e| FittingError::EvaluationFailed(e.into()))?;
     let inst = InstrumentParams { resolution };
     let model = forward_model(&grid, sample, Some(&inst))
         .map_err(|e| FittingError::EvaluationFailed(format!("forward: {e:?}")))?;
@@ -1198,7 +1076,7 @@ mod tests {
     /// the result's resolution — the single source of truth (raw `theta` is
     /// ln/box-encoded).
     fn decoded_ic(r: &CalibrationResult) -> (f64, f64, f64, f64, f64) {
-        let ResolutionFunction::IkedaCarpenter(ic) = &r.resolution else {
+        let Resolution::IkedaCarpenter(ic) = &r.resolution else {
             panic!("expected an IC resolution for family {}", r.family);
         };
         let p = ic.params();
@@ -1276,9 +1154,8 @@ mod tests {
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
-        let truth = ResolutionFunction::Tabulated(Arc::new(
-            base.width_corrected(1.5, 0.0, UDR_E_REF).unwrap(),
-        ));
+        let truth =
+            Resolution::Tabulated(Arc::new(base.width_corrected(1.5, 0.0, UDR_E_REF).unwrap()));
         let data = forward_model(
             &energies,
             &sample,
@@ -1305,7 +1182,7 @@ mod tests {
         let s0 = r.theta[0].exp().clamp(UDR_S0_MIN, UDR_S0_MAX);
         assert!((s0 - 1.5).abs() < 0.05, "recovered s0={s0}, expected 1.5");
         assert!(r.chi2_dof < 1e-2, "matched χ²/dof={} too high", r.chi2_dof);
-        assert!(matches!(r.resolution, ResolutionFunction::Tabulated(_)));
+        assert!(matches!(r.resolution, Resolution::Tabulated(_)));
     }
 
     #[test]
@@ -1320,7 +1197,7 @@ mod tests {
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
         let (s0_true, p_true) = (1.3, -0.5);
-        let truth = ResolutionFunction::Tabulated(Arc::new(
+        let truth = Resolution::Tabulated(Arc::new(
             base.width_corrected(s0_true, p_true, UDR_E_REF).unwrap(),
         ));
         let data = forward_model(
@@ -1360,19 +1237,13 @@ mod tests {
 
     #[test]
     fn udr_corr_recovers_independent_raw_kernel() {
-        // External-oracle coverage: the truth resolution is the RAW hand-built UDR
-        // kernel broadened directly — it does NOT pass through `width_corrected`,
-        // so truth-generation no longer shares the width-correction code with the
-        // fit. Fitting udr_corr against that base must recover the identity width
-        // (s0≈1) at χ²≈0. (The broadening OPERATOR itself is independently
-        // validated by this crate's bit-exact `broaden_presorted_reference` tests.)
         let iso_lo = synthetic_isotope(72, 178, 177.943_705, 15.0, 0.05, 0.06);
         let iso_hi = synthetic_isotope(72, 179, 178.945_823, 45.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
         // Truth = the RAW base kernel (no width_corrected call).
-        let truth = ResolutionFunction::Tabulated(Arc::new(base.clone()));
+        let truth = Resolution::Tabulated(Arc::new(base.clone()));
         let data = forward_model(
             &energies,
             &sample,
@@ -1411,9 +1282,7 @@ mod tests {
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let (dt_true, dl_true) = (1.5, 1.0e-3);
-        let truth = ResolutionFunction::Gaussian(
-            ResolutionParams::new(25.0, dt_true, dl_true, 0.0).unwrap(),
-        );
+        let truth = Resolution::Gaussian(GaussianParams::new(25.0, dt_true, dl_true, 0.0).unwrap());
         let data = forward_model(
             &energies,
             &sample,
@@ -1459,11 +1328,13 @@ mod tests {
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
         let (s0_true, t0_inject) = (1.4, 1.5_f64); // µs (energy-scale −t0 convention)
-        let truth = ResolutionFunction::Tabulated(Arc::new(
+        let truth = Resolution::Tabulated(Arc::new(
             base.width_corrected(s0_true, 0.0, UDR_E_REF).unwrap(),
         ));
         // Calibrant generated on a grid displaced by the energy-scale t0.
-        let shifted = corrected_energy_grid(&energies, t0_inject, 1.0, 25.0).unwrap();
+        let shifted =
+            nereids_core::units::EnergyScale::calibrate_grid(&energies, t0_inject, 1.0, 25.0)
+                .unwrap();
         let data = forward_model(
             &shifted,
             &sample,
@@ -1518,7 +1389,7 @@ mod tests {
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
-        let truth = ResolutionFunction::Tabulated(Arc::new(base.clone()));
+        let truth = Resolution::Tabulated(Arc::new(base.clone()));
         let data = forward_model(
             &energies,
             &sample,
@@ -1576,7 +1447,7 @@ mod tests {
             },
         )
         .unwrap();
-        let truth = ResolutionFunction::IkedaCarpenter(Arc::new(ic));
+        let truth = Resolution::IkedaCarpenter(Arc::new(ic));
         let data = forward_model(
             &energies,
             &sample,
@@ -1629,10 +1500,11 @@ mod tests {
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
         let t0_inject = 1.5_f64;
-        let truth = ResolutionFunction::Tabulated(Arc::new(
-            base.width_corrected(1.0, 0.0, UDR_E_REF).unwrap(),
-        ));
-        let shifted = corrected_energy_grid(&energies, t0_inject, 1.0, 25.0).unwrap();
+        let truth =
+            Resolution::Tabulated(Arc::new(base.width_corrected(1.0, 0.0, UDR_E_REF).unwrap()));
+        let shifted =
+            nereids_core::units::EnergyScale::calibrate_grid(&energies, t0_inject, 1.0, 25.0)
+                .unwrap();
         let data = forward_model(
             &shifted,
             &sample,
@@ -1701,7 +1573,7 @@ mod tests {
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
-        let truth = ResolutionFunction::Tabulated(Arc::new(base.clone()));
+        let truth = Resolution::Tabulated(Arc::new(base.clone()));
         let data = forward_model(
             &energies,
             &sample,
@@ -1770,7 +1642,7 @@ mod tests {
             },
         )
         .unwrap();
-        let truth = ResolutionFunction::IkedaCarpenter(Arc::new(ic));
+        let truth = Resolution::IkedaCarpenter(Arc::new(ic));
         let data = forward_model(
             &energies,
             &sample,
@@ -1808,9 +1680,8 @@ mod tests {
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..300).map(|i| 12.0 + i as f64 * 0.05).collect();
         let base = synthetic_base_udr();
-        let truth = ResolutionFunction::Tabulated(Arc::new(
-            base.width_corrected(1.2, 0.0, UDR_E_REF).unwrap(),
-        ));
+        let truth =
+            Resolution::Tabulated(Arc::new(base.width_corrected(1.2, 0.0, UDR_E_REF).unwrap()));
         let data = forward_model(
             &energies,
             &sample,
@@ -1982,7 +1853,7 @@ mod tests {
 
     #[test]
     fn invalid_flight_path_propagates_build_error() {
-        // flight_path <= 0 makes ResolutionParams::new fail on every eval, so the
+        // flight_path <= 0 makes GaussianParams::new fail on every eval, so the
         // calibration cannot build a resolution and returns an error.
         let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
@@ -2016,9 +1887,8 @@ mod tests {
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..200).map(|i| 14.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
-        let truth = ResolutionFunction::Tabulated(Arc::new(
-            base.width_corrected(1.3, 0.0, UDR_E_REF).unwrap(),
-        ));
+        let truth =
+            Resolution::Tabulated(Arc::new(base.width_corrected(1.3, 0.0, UDR_E_REF).unwrap()));
         let data = forward_model(
             &energies,
             &sample,
@@ -2078,7 +1948,7 @@ mod tests {
             },
         )
         .unwrap();
-        let truth = ResolutionFunction::IkedaCarpenter(Arc::new(ic_truth));
+        let truth = Resolution::IkedaCarpenter(Arc::new(ic_truth));
         let data = forward_model(
             &energies,
             &sample,
@@ -2160,7 +2030,7 @@ mod tests {
             },
         )
         .unwrap();
-        let truth = ResolutionFunction::IkedaCarpenter(Arc::new(ic_truth));
+        let truth = Resolution::IkedaCarpenter(Arc::new(ic_truth));
         let data = forward_model(
             &energies,
             &sample,
@@ -2217,7 +2087,7 @@ mod tests {
             },
         )
         .unwrap();
-        let truth = ResolutionFunction::IkedaCarpenter(Arc::new(ic_truth));
+        let truth = Resolution::IkedaCarpenter(Arc::new(ic_truth));
         let data = forward_model(
             &energies,
             &sample,
@@ -2234,7 +2104,7 @@ mod tests {
             &cfg,
         )
         .unwrap();
-        let ResolutionFunction::IkedaCarpenter(ic) = &r.resolution else {
+        let Resolution::IkedaCarpenter(ic) = &r.resolution else {
             panic!("expected an IC resolution");
         };
         assert!(
@@ -2280,7 +2150,7 @@ mod tests {
             },
         )
         .unwrap();
-        let truth = ResolutionFunction::IkedaCarpenter(Arc::new(ic_truth));
+        let truth = Resolution::IkedaCarpenter(Arc::new(ic_truth));
         let data = forward_model(
             &energies,
             &sample,
@@ -2403,21 +2273,6 @@ mod tests {
 
     #[test]
     fn rejects_infeasible_psr_start_width() {
-        // Review #645 round 3, F1: a nonzero PSR width in (0, ~58.6 ns)
-        // passes every value-level check (finite / sign / ceiling) yet cannot
-        // be SYNTHESIZED at the optimizer start: the default β/R start
-        // (β = 0.1, R = 0.1 > R_NEGLIGIBLE) spans a 16/β = 160 µs storage
-        // tail, capping the τ-step at 160/8191 ≈ 19.53 ns, and tau_geometry
-        // rejects any triangle whose FWHM/3 floor is below that (fwhm <
-        // ~58.6 ns). Every initial-simplex vertex was then ∞ (objective range
-        // ∞ − ∞ = NaN — no self-convergence), so the calibration burned
-        // max_iter and died with the generic "no finite-objective" error
-        // blaming the forward model. The pre-flight must reject the START
-        // precisely, surfacing the τ-geometry diagnosis and naming
-        // psr_fwhm_ns. The fit_psr arm starts AT the fit-box floor
-        // PSR_FWHM_US_MIN = 0.05 µs (50 ns), which is itself infeasible at
-        // the default start — proof that a `>= PSR_FWHM_US_MIN` value check
-        // would not be sufficient.
         let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let e: Vec<f64> = (0..60).map(|i| 15.0 + i as f64 * 0.2).collect();
@@ -2550,21 +2405,6 @@ mod tests {
 
     #[test]
     fn ic_box_worst_corner_synthesizes_within_tau_cap() {
-        // #645 F1: the calibrator's box must not abort a calibration on an
-        // unresolvable τ-grid. Worst corner of the box in the τ-cap sense:
-        // β at its floor (slow reach 16/β = 800 µs — the longest admitted
-        // storage tail, so the capped step is at its widest ≈ 0.098 µs),
-        // R = 1 (storage fully active), a1 at its ceiling and a0 at the
-        // documented physical ceiling (α ≈ 1–3 µs⁻¹ in the eV regime ⇒
-        // a0 ≈ 0.2–0.5, see IC_A0_MIN), at the calibrator's default
-        // n_tau = 500 on a representative eV-regime synthesis window. The
-        // capped step resolves both the PSR triangle box (0.35 µs default
-        // pin up to the 1 µs fitted ceiling: ≥ 3 samples per side) and any
-        // prompt core with α ≤ 18/(7 · 0.098) ≈ 26 µs⁻¹ — far above eV-regime
-        // moderator physics. (The remaining unresolvable pockets — a fitted
-        // PSR near its 0.05 µs floor together with β near its floor, or
-        // a0 driven ~50× past the physical ceiling — are handled as
-        // infeasible points, see the companion test below.)
         let cfg = CalibrationConfig::default();
         for fwhm_us in [DEFAULT_PSR_FWHM_NS * NS_TO_US, PSR_FWHM_US_MAX] {
             let corner = IkedaCarpenterParams {
@@ -2592,14 +2432,6 @@ mod tests {
 
     #[test]
     fn ic_unresolvable_theta_errs_in_build_resolution() {
-        // A θ inside the box can still be unresolvable: a fitted PSR at its
-        // 0.05 µs floor against β at its own floor needs a τ-step ≤ FWHM/3 ≈
-        // 0.017 µs across an 800 µs storage tail — past the 8192-sample cap.
-        // This test asserts the build_resolution half only: such θ must Err.
-        // The calibration-level half — the objective maps that Err to an ∞
-        // point the simplex steps away from, never aborting the calibration —
-        // is asserted by ic_infeasible_pocket_inside_box_completes_calibration
-        // below (#645 round 3, F4).
         let cfg = CalibrationConfig::default();
         let theta = [
             IC_A0_X0.ln(),
@@ -2617,18 +2449,6 @@ mod tests {
 
     #[test]
     fn ic_infeasible_pocket_inside_box_completes_calibration() {
-        // Review #645 round 3, F4 — the calibration-level half of the claim
-        // above: with fit_psr the box CONTAINS the unresolvable pocket (PSR
-        // near its 0.05 µs floor against β near its own floor), and the
-        // simplex demonstrably brushes it — the 60 ns start sits just above
-        // the ~58.6 ns feasibility edge at the default β/R start (the
-        // pre-flight passes: 60/3 = 20 ns floor > 19.53 ns capped step), so
-        // the FIRST simplex already carries an ∞ vertex: the β-decreased
-        // vertex (ln β step is negative, β 0.1 → ~0.089) widens the storage
-        // reach to ~180 µs and the capped step to ~21.9 ns, past the 20 ns
-        // floor. The optimizer must treat such vertices as infeasible points
-        // and finish: Ok, finite χ², decoded resolution inside the box. Tiny
-        // grid/iteration budget — this asserts non-abortion, not fit quality.
         let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let e: Vec<f64> = (0..60).map(|i| 15.0 + i as f64 * 0.2).collect();

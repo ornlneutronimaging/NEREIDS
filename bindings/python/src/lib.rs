@@ -54,12 +54,10 @@ use nereids_io::endf::{self, EndfLibrary, EndfRetrievalError};
 use nereids_io::normalization::{self as norm, NormalizationParams};
 use nereids_io::tof::BeamlineParams;
 use nereids_physics::doppler;
-use nereids_physics::ikeda_carpenter::{
+use nereids_physics::resolution::ikeda_carpenter::{
     EnergyLaw, IkedaCarpenter, IkedaCarpenterParams, SynthesisGrid,
 };
-use nereids_physics::resolution::{
-    self, ResolutionFunction, ResolutionParams, TabulatedResolution,
-};
+use nereids_physics::resolution::{self, GaussianParams, Resolution, TabulatedResolution};
 use nereids_physics::transmission::{self, InstrumentParams, SampleParams};
 use nereids_pipeline::detectability;
 
@@ -528,13 +526,9 @@ impl PyFitResult {
                 let e = nominal_energies.as_slice()?;
                 require_non_empty_energy_grid(e)?;
                 validate_energy_grid(e)?;
-                let corr = nereids_fitting::resolution_calib::corrected_energy_grid(
-                    e,
-                    t0,
-                    l_scale,
-                    flight_path_m,
-                )
-                .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
+                let corr =
+                    nereids_core::units::EnergyScale::calibrate_grid(e, t0, l_scale, flight_path_m)
+                        .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
                 Ok(Some(PyArray1::from_vec(py, corr)))
             }
             _ => Ok(None),
@@ -703,23 +697,26 @@ impl PyEnergyLaw {
     }
 }
 
-/// Analytical Ikeda–Carpenter instrument-resolution model.
-///
-/// Synthesizes a dense tabulated kernel at construction; pass
-/// [`IkedaCarpenter.as_tabulated`] anywhere a loaded resolution file is accepted
-/// (`forward_model`, `fit_spectrum_typed`, `calibrate_resolution`). Note that
-/// `precompute_cross_sections` does NOT take a resolution — broadening is applied
-/// after Beer–Lambert, not on the cross-sections. The synthesized kernel rides
-/// the *same* broadening path as a Monte-Carlo file, so the IC-vs-tabulated
-/// comparison differs only in kernel source.
-///
-/// Parameters: `alpha`/`r` are [`EnergyLaw`]s (fixed-or-fit general case),
-/// `beta` (1/µs) is the storage rate; optional `burst_sigma_us` (Gaussian) and
-/// `channel_fwhm_us` (triangle) fold in the proton-burst and chopper terms.
-#[pyclass(name = "IkedaCarpenter", skip_from_py_object)]
+/// Moderator resolution on the emission clock, with optional burst and channel broadening.
+#[pyclass(name = "IkedaCarpenter", from_py_object)]
 #[derive(Clone)]
 struct PyIkedaCarpenter {
     inner: Arc<IkedaCarpenter>,
+}
+
+#[derive(FromPyObject)]
+enum PyResolution {
+    Tabulated(PyTabulatedResolution),
+    Pulse(PyIkedaCarpenter),
+}
+
+impl From<PyResolution> for Resolution {
+    fn from(input: PyResolution) -> Self {
+        match input {
+            PyResolution::Tabulated(t) => Self::Tabulated(t.inner),
+            PyResolution::Pulse(p) => Self::IkedaCarpenter(p.inner),
+        }
+    }
 }
 
 #[pymethods]
@@ -790,13 +787,9 @@ impl PyIkedaCarpenter {
         }
     }
 
-    /// `(tof_offsets_us, weights)` kernel at a single energy (eV); offsets
-    /// ascending with the mode at 0, weights peak-normalized.
+    /// Sample emission delays in microseconds and densities in inverse microseconds.
     ///
-    /// Raises ``ValueError`` when the τ-grid cannot resolve the prompt core
-    /// and requested folds within the sample cap at this energy (construction
-    /// validates the reference energies; a probe energy outside their range
-    /// can still be unresolvable).
+    /// Symmetric burst or channel broadening can give negative offsets.
     fn kernel_at(&self, energy_ev: f64) -> PyResult<(Vec<f64>, Vec<f64>)> {
         self.inner
             .kernel_at(energy_ev)
@@ -1123,12 +1116,12 @@ fn cross_sections<'py>(
 ///     isotopes: List of (ResonanceData, areal_density) tuples (mutually exclusive with groups).
 ///     temperature_k: Sample temperature in Kelvin (default 293.6).
 ///     flight_path_m: Flight path in meters for Gaussian resolution (optional).
-///     delta_t_us: Timing uncertainty in microseconds (optional).
-///     delta_l_m: Path length uncertainty in meters (optional).
+///     delta_t_us: Gaussian timing W in microseconds (optional).
+///     delta_l_m: Gaussian path W in meters (optional).
 ///     delta_e_us: Exponential tail parameter in SAMMY Deltae units (optional,
 ///         default None/0.0). When non-zero, adds an exponential tail to the
 ///         resolution kernel (SAMMY Iesopr=3).
-///     resolution: TabulatedResolution from ``load_resolution()`` (optional).
+///     resolution: TabulatedResolution or IkedaCarpenter (optional).
 ///     groups: List of (IsotopeGroup, group_density) tuples (mutually exclusive with isotopes).
 ///
 /// Returns:
@@ -1143,7 +1136,7 @@ fn forward_model<'py>(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     delta_e_us: Option<f64>,
     groups: Option<Vec<(PyIsotopeGroup, f64)>>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
@@ -1294,7 +1287,7 @@ impl PyResolutionCalibration {
                 // IC: decode off the calibrated resolution — the single source
                 // of truth (never re-derive from the encoded theta by hand).
                 // The a0/a1 keys keep their pre-#642 meaning for back-compat.
-                if let ResolutionFunction::IkedaCarpenter(ic) = &self.inner.resolution {
+                if let Resolution::IkedaCarpenter(ic) = &self.inner.resolution {
                     let p = ic.params();
                     if let EnergyLaw::SqrtE { a0, a1 } = &p.alpha {
                         d.set_item("a0", *a0)?;
@@ -1327,23 +1320,31 @@ impl PyResolutionCalibration {
         self.inner.bounds_hit.clone()
     }
 
-    /// The calibrated resolution as a [`TabulatedResolution`] — pass to
-    /// `resolution=` in the fitters. `None` for the Gaussian family (use
-    /// [`Self::gaussian_params`] there).
+    /// Return the calibrated moderator for use as a fit instrument.
+    fn as_ikeda_carpenter(&self) -> Option<PyIkedaCarpenter> {
+        match &self.inner.resolution {
+            Resolution::IkedaCarpenter(ic) => Some(PyIkedaCarpenter {
+                inner: Arc::clone(ic),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Return the tabulated calibration or sampled moderator reference kernels.
     fn as_tabulated(&self) -> Option<PyTabulatedResolution> {
         match &self.inner.resolution {
-            ResolutionFunction::Tabulated(t) => Some(PyTabulatedResolution { inner: t.clone() }),
-            ResolutionFunction::IkedaCarpenter(ic) => Some(PyTabulatedResolution {
+            Resolution::Tabulated(t) => Some(PyTabulatedResolution { inner: t.clone() }),
+            Resolution::IkedaCarpenter(ic) => Some(PyTabulatedResolution {
                 inner: Arc::new(ic.tabulated().clone()),
             }),
-            ResolutionFunction::Gaussian(_) => None,
+            Resolution::Gaussian(_) => None,
         }
     }
 
     /// `(delta_t_us, delta_l_m)` for the Gaussian family; `None` otherwise.
     fn gaussian_params(&self) -> Option<(f64, f64)> {
         match &self.inner.resolution {
-            ResolutionFunction::Gaussian(p) => Some((p.delta_t_us(), p.delta_l_m())),
+            Resolution::Gaussian(p) => Some((p.delta_t_us(), p.delta_l_m())),
             _ => None,
         }
     }
@@ -1625,10 +1626,7 @@ fn tof_to_energy(tof_us: f64, flight_path_m: f64) -> PyResult<f64> {
             "flight_path_m must be positive and finite, got {flight_path_m}"
         )));
     }
-    Ok(nereids_core::constants::tof_to_energy(
-        tof_us,
-        flight_path_m,
-    ))
+    Ok(nereids_core::units::EnergyScale::nominal(flight_path_m).energy_ev(tof_us))
 }
 
 /// Convert energy (eV) to time-of-flight (μs).
@@ -1655,10 +1653,7 @@ fn energy_to_tof(energy_ev: f64, flight_path_m: f64) -> PyResult<f64> {
             "flight_path_m must be positive and finite, got {flight_path_m}"
         )));
     }
-    Ok(nereids_core::constants::energy_to_tof(
-        energy_ev,
-        flight_path_m,
-    ))
+    Ok(nereids_core::units::EnergyScale::nominal(flight_path_m).tof_us(energy_ev))
 }
 
 /// Load the selected library evaluation and verify its isotope.
@@ -1888,7 +1883,7 @@ fn require_non_empty_energy_grid(e: &[f64]) -> PyResult<()> {
     validate_energy_grid(e)
 }
 
-/// Build a `ResolutionFunction` from Python arguments.
+/// Build a `Resolution` from Python arguments.
 ///
 /// Validates mutual exclusivity (Gaussian vs. tabulated) and completeness
 /// of Gaussian parameters. Returns `None` when no resolution is requested.
@@ -1896,13 +1891,13 @@ fn build_resolution(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     delta_e_us: Option<f64>,
-) -> PyResult<Option<ResolutionFunction>> {
+) -> PyResult<Option<Resolution>> {
     let has_gaussian = flight_path_m.is_some() || delta_t_us.is_some() || delta_l_m.is_some();
     if has_gaussian && resolution.is_some() {
         return Err(pyo3::exceptions::PyValueError::new_err(
-            "Cannot specify both Gaussian resolution parameters and tabulated resolution",
+            "Cannot specify both Gaussian resolution parameters and a resolution object",
         ));
     }
     let all_gaussian = flight_path_m.is_some() && delta_t_us.is_some() && delta_l_m.is_some();
@@ -1912,12 +1907,12 @@ fn build_resolution(
         ));
     }
     if let Some(tab) = resolution {
-        Ok(Some(ResolutionFunction::Tabulated(tab.inner)))
+        Ok(Some(tab.into()))
     } else if let (Some(fp), Some(dt), Some(dl)) = (flight_path_m, delta_t_us, delta_l_m) {
         let de = delta_e_us.unwrap_or(0.0);
-        let rp = ResolutionParams::new(fp, dt, dl, de)
+        let rp = GaussianParams::new(fp, dt, dl, de)
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-        Ok(Some(ResolutionFunction::Gaussian(rp)))
+        Ok(Some(Resolution::Gaussian(rp)))
     } else {
         Ok(None)
     }
@@ -1979,8 +1974,8 @@ fn doppler_broaden<'py>(
 ///     energies: Energy grid in eV (1D numpy array, sorted ascending).
 ///     cross_sections: Values to broaden (1D numpy array, same length).
 ///     flight_path_m: Flight path length in meters (source to detector).
-///     delta_t_us: Total timing uncertainty (1σ Gaussian) in microseconds.
-///     delta_l_m: Flight path uncertainty (1σ Gaussian) in meters.
+///     delta_t_us: Gaussian timing width W = √2 σ in microseconds.
+///     delta_l_m: Gaussian flight path width W = √2 σ in meters.
 ///
 /// Returns:
 ///     1D numpy array of resolution-broadened values.
@@ -2009,10 +2004,10 @@ fn resolution_broaden<'py>(
         )));
     }
     validate_energy_grid(e)?;
-    let params = ResolutionParams::new(flight_path_m, delta_t_us, delta_l_m, delta_e_us)
+    let params = GaussianParams::new(flight_path_m, delta_t_us, delta_l_m, delta_e_us)
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
 
-    if delta_t_us == 0.0 && delta_l_m == 0.0 {
+    if delta_t_us == 0.0 && delta_l_m == 0.0 && delta_e_us == 0.0 {
         return Ok(PyArray1::from_vec(py, xs.to_vec()));
     }
 
@@ -2021,9 +2016,19 @@ fn resolution_broaden<'py>(
     let xs_owned = xs.to_vec();
 
     // Release the GIL for the resolution broadening convolution.
-    let result = py.detach(move || resolution::resolution_broaden(&e_owned, &xs_owned, &params));
+    let result =
+        py.detach(move || sampled_resolution(&Resolution::Gaussian(params), &e_owned, &xs_owned));
     let result = result.map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{}", e)))?;
     Ok(PyArray1::from_vec(py, result))
+}
+
+fn sampled_resolution(
+    res: &Resolution,
+    energies: &[f64],
+    spectrum: &[f64],
+) -> Result<Vec<f64>, resolution::ResolutionError> {
+    let grid = resolution::working_grid(energies, res)?;
+    res.broaden(&grid, &grid.extend_spectrum(spectrum)?)
 }
 
 /// Load a tabulated resolution function from a VENUS/FTS-format file.
@@ -2047,7 +2052,7 @@ fn load_resolution(path: &str, flight_path_m: f64) -> PyResult<PyTabulatedResolu
         ));
     }
 
-    let tab = TabulatedResolution::from_file(path, flight_path_m)
+    let tab = TabulatedResolution::from_text(&std::fs::read_to_string(path)?, flight_path_m)
         .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("{}", e)))?;
 
     Ok(PyTabulatedResolution {
@@ -2064,7 +2069,7 @@ fn load_resolution(path: &str, flight_path_m: f64) -> PyResult<PyTabulatedResolu
 /// Args:
 ///     energies: Energy grid in eV (1D numpy array, sorted ascending).
 ///     spectrum: Values to broaden (1D numpy array, same length).
-///     resolution: TabulatedResolution from ``load_resolution()``.
+///     resolution: TabulatedResolution or IkedaCarpenter.
 ///
 /// Returns:
 ///     1D numpy array of resolution-broadened values.
@@ -2074,7 +2079,7 @@ fn py_apply_resolution<'py>(
     py: Python<'py>,
     energies: PyReadonlyArray1<f64>,
     spectrum: PyReadonlyArray1<f64>,
-    resolution: PyTabulatedResolution,
+    resolution: PyResolution,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let e = energies.as_slice()?;
     let s = spectrum.as_slice()?;
@@ -2088,14 +2093,13 @@ fn py_apply_resolution<'py>(
     }
     validate_energy_grid(e)?;
 
-    let res_fn = ResolutionFunction::Tabulated(resolution.inner);
+    let res_fn = resolution.into();
 
     // Copy numpy slices to owned vectors so we can release the GIL.
     let e_owned = e.to_vec();
     let s_owned = s.to_vec();
 
-    // Release the GIL for the tabulated resolution broadening.
-    let result = py.detach(move || resolution::apply_resolution(&e_owned, &s_owned, &res_fn));
+    let result = py.detach(move || sampled_resolution(&res_fn, &e_owned, &s_owned));
     let result = result.map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{}", e)))?;
     Ok(PyArray1::from_vec(py, result))
 }
@@ -2722,9 +2726,9 @@ impl PyTraceDetectabilityReport {
 ///     i0: Expected counts per energy bin (for Poisson noise estimate).
 ///     temperature_k: Sample temperature in Kelvin (default 293.6).
 ///     flight_path_m: Flight path for Gaussian resolution (optional).
-///     delta_t_us: Timing uncertainty for Gaussian resolution (optional).
-///     delta_l_m: Path length uncertainty for Gaussian resolution (optional).
-///     resolution: TabulatedResolution for tabulated broadening (optional).
+///     delta_t_us: Timing W in microseconds for Gaussian resolution (optional).
+///     delta_l_m: Path W in meters for Gaussian resolution (optional).
+///     resolution: TabulatedResolution or IkedaCarpenter for instrument broadening (optional).
 ///     snr_threshold: Detection threshold in σ (default 3.0).
 ///
 /// Returns:
@@ -2743,7 +2747,7 @@ fn py_trace_detectability(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     delta_e_us: Option<f64>,
     snr_threshold: f64,
 ) -> PyResult<PyTraceDetectabilityReport> {
@@ -2823,9 +2827,9 @@ fn py_trace_detectability(
 ///     i0: Expected counts per energy bin (for Poisson noise estimate).
 ///     temperature_k: Sample temperature in Kelvin (default 293.6).
 ///     flight_path_m: Flight path for Gaussian resolution (optional).
-///     delta_t_us: Timing uncertainty for Gaussian resolution (optional).
-///     delta_l_m: Path length uncertainty for Gaussian resolution (optional).
-///     resolution: TabulatedResolution for tabulated broadening (optional).
+///     delta_t_us: Timing W in microseconds for Gaussian resolution (optional).
+///     delta_l_m: Path W in meters for Gaussian resolution (optional).
+///     resolution: TabulatedResolution or IkedaCarpenter for instrument broadening (optional).
 ///     snr_threshold: Detection threshold in σ (default 3.0).
 ///
 /// Returns:
@@ -2844,7 +2848,7 @@ fn py_trace_detectability_survey(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     delta_e_us: Option<f64>,
     snr_threshold: f64,
 ) -> PyResult<Vec<(String, PyTraceDetectabilityReport)>> {
@@ -2934,9 +2938,9 @@ fn py_trace_detectability_survey(
 ///     isotopes: List of ResonanceData objects.
 ///     temperature_k: Sample temperature in Kelvin (default 0.0).
 ///     flight_path_m: Flight path in meters for Gaussian resolution (optional).
-///     delta_t_us: Timing uncertainty in microseconds (optional).
-///     delta_l_m: Path length uncertainty in meters (optional).
-///     resolution: TabulatedResolution from ``load_resolution()`` (optional).
+///     delta_t_us: Gaussian timing W in microseconds (optional).
+///     delta_l_m: Gaussian path W in meters (optional).
+///     resolution: TabulatedResolution or IkedaCarpenter (optional).
 ///
 /// Returns:
 ///     List of 1D numpy arrays (one per isotope), each containing the broadened
@@ -2951,7 +2955,7 @@ fn precompute_cross_sections<'py>(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     delta_e_us: Option<f64>,
 ) -> PyResult<Vec<Bound<'py, PyArray1<f64>>>> {
     let e = energies.as_slice()?;
@@ -3270,7 +3274,7 @@ fn py_calibrate_energy(
     abundances: Vec<f64>,
     assumed_flight_path_m: f64,
     temperature_k: f64,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
 ) -> PyResult<PyCalibrationResult> {
     // Copy NumPy slices to owned `Vec<f64>` *before* `py.detach` so the
     // closure does not hold borrows into NumPy-owned memory across the GIL
@@ -3311,7 +3315,7 @@ fn py_calibrate_energy(
         .collect();
 
     let instrument = resolution.map(|r| nereids_physics::transmission::InstrumentParams {
-        resolution: nereids_physics::resolution::ResolutionFunction::Tabulated(r.inner.clone()),
+        resolution: r.into(),
     });
 
     let result = py.detach(move || {
@@ -4193,12 +4197,6 @@ fn py_from_transmission<'py>(
 /// `py_spatial_map_typed`, `py_fit_spectrum_typed`, and
 /// `py_fit_counts_spectrum_typed`.
 ///
-/// Issue #458: without these checks, NaN /
-/// Inf / non-positive values flowed into
-/// `EnergyScaleTransmissionModel::corrected_energies`, which divides
-/// by TOF values derived from `flight_path_m`.  Garbage inputs yielded
-/// NaN grids and confusing `PyRuntimeError`s from the solver rather
-/// than an actionable `PyValueError` at the binding boundary.
 fn validate_energy_scale_params(
     t0_init_us: f64,
     l_scale_init: f64,
@@ -4270,7 +4268,7 @@ fn build_config_from_groups(
     groups: &[PyIsotopeGroup],
     energies_vec: Vec<f64>,
     temperature_k: f64,
-    res_fn: Option<ResolutionFunction>,
+    res_fn: Option<Resolution>,
     initial_densities: Option<Vec<f64>>,
 ) -> PyResult<UnifiedFitConfig> {
     if groups.is_empty() {
@@ -4450,7 +4448,7 @@ fn spatial_result_to_py(
 ///     t0_init_us: Initial TOF offset in microseconds (default 0.0).
 ///     l_scale_init: Initial flight-path scale factor (default 1.0).
 ///     energy_scale_flight_path_m: Nominal flight path (m) for the
-///         energy-scale model. Must match the grid used to compute `energies`.
+///         energy-scale model. Defaults to the instrument path, or 25 m without an instrument.
 ///     resolution: Optional resolution function.
 ///     groups: list of IsotopeGroup objects (mutually exclusive with isotopes).
 ///     fit_anorm: Whether Anorm is free when ``background=True`` (default
@@ -4499,7 +4497,7 @@ fn spatial_result_to_py(
     fit_energy_scale = false,
     t0_init_us = 0.0,
     l_scale_init = 1.0,
-    energy_scale_flight_path_m = 25.0,
+    energy_scale_flight_path_m = None,
     resolution = None,
     flight_path_m = None,
     delta_t_us = None,
@@ -4544,8 +4542,8 @@ fn py_spatial_map_typed<'py>(
     fit_energy_scale: bool,
     t0_init_us: f64,
     l_scale_init: f64,
-    energy_scale_flight_path_m: f64,
-    resolution: Option<PyTabulatedResolution>,
+    energy_scale_flight_path_m: Option<f64>,
+    resolution: Option<PyResolution>,
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
@@ -4767,6 +4765,8 @@ fn py_spatial_map_typed<'py>(
     // in TOF and per-pixel chi2 explodes (observed on the VENUS Hf
     // 120min NEREIDS↔SAMMY parity comparison).
     if fit_energy_scale {
+        let energy_scale_flight_path_m = energy_scale_flight_path_m
+            .unwrap_or_else(|| config.resolution().map_or(25.0, Resolution::flight_path_m));
         validate_energy_scale_params(t0_init_us, l_scale_init, energy_scale_flight_path_m)?;
         config = config.with_energy_scale(t0_init_us, l_scale_init, energy_scale_flight_path_m);
     }
@@ -4892,7 +4892,7 @@ fn py_spatial_map_typed<'py>(
     fit_energy_scale = false,
     t0_init_us = 0.0,
     l_scale_init = 1.0,
-    energy_scale_flight_path_m = 25.0,
+    energy_scale_flight_path_m = None,
     c = 1.0,
     resolution = None,
     flight_path_m = None,
@@ -4935,9 +4935,9 @@ fn py_fit_counts_spectrum_typed<'py>(
     fit_energy_scale: bool,
     t0_init_us: f64,
     l_scale_init: f64,
-    energy_scale_flight_path_m: f64,
+    energy_scale_flight_path_m: Option<f64>,
     c: f64,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
@@ -5092,6 +5092,8 @@ fn py_fit_counts_spectrum_typed<'py>(
         b2_bounds, true, background, fit_anorm,
     )?;
     if fit_energy_scale {
+        let energy_scale_flight_path_m = energy_scale_flight_path_m
+            .unwrap_or_else(|| config.resolution().map_or(25.0, Resolution::flight_path_m));
         validate_energy_scale_params(t0_init_us, l_scale_init, energy_scale_flight_path_m)?;
         config = config.with_energy_scale(t0_init_us, l_scale_init, energy_scale_flight_path_m);
     }
@@ -5335,7 +5337,7 @@ fn apply_baseline(
     fit_energy_scale = false,
     t0_init_us = 0.0,
     l_scale_init = 1.0,
-    energy_scale_flight_path_m = 25.0,
+    energy_scale_flight_path_m = None,
     resolution = None,
     flight_path_m = None,
     delta_t_us = None,
@@ -5376,8 +5378,8 @@ fn py_fit_spectrum_typed<'py>(
     fit_energy_scale: bool,
     t0_init_us: f64,
     l_scale_init: f64,
-    energy_scale_flight_path_m: f64,
-    resolution: Option<PyTabulatedResolution>,
+    energy_scale_flight_path_m: Option<f64>,
+    resolution: Option<PyResolution>,
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
@@ -5536,6 +5538,8 @@ fn py_fit_spectrum_typed<'py>(
 
     // Energy-scale calibration (SAMMY TZERO equivalent)
     if fit_energy_scale {
+        let energy_scale_flight_path_m = energy_scale_flight_path_m
+            .unwrap_or_else(|| config.resolution().map_or(25.0, Resolution::flight_path_m));
         validate_energy_scale_params(t0_init_us, l_scale_init, energy_scale_flight_path_m)?;
         config = config.with_energy_scale(t0_init_us, l_scale_init, energy_scale_flight_path_m);
     }

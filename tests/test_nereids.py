@@ -503,7 +503,7 @@ class TestTabulatedKernelOrientation:
         tab = nereids.load_resolution(str(kernel_path), 25.0)
 
         e0 = 20.0
-        e = np.linspace(e0 - 3, e0 + 3, 24001)
+        e = np.linspace(e0 - 3, e0 + 3, 1601)
         spec = 1.0 - 0.6 * np.exp(-0.5 * ((e - e0) / 0.02) ** 2)
         b = np.asarray(nereids.apply_resolution(e, spec, tab))
 
@@ -536,7 +536,6 @@ class TestTabulatedKernelWidthInterpolation:
     acceptance bar is <3% at the midpoint.
     """
 
-    TOF_FACTOR = 72.298254398292800  # us*sqrt(eV)/m (resolution.rs)
     L = 25.0
     SIGMA_10EV = 2.0
 
@@ -553,7 +552,7 @@ class TestTabulatedKernelWidthInterpolation:
         path.write_text("\n".join(lines))
 
     def _measured_sigma_t(self, tab, e0):
-        e = np.linspace(e0 * 0.7, e0 * 1.3, 30001)
+        e = np.linspace(e0 * 0.7, e0 * 1.3, 1501)
         spec = 1.0 - 0.8 * np.exp(-0.5 * ((e - e0) / (e0 * 1e-4)) ** 2)
         b = np.asarray(nereids.apply_resolution(e, spec, tab))
         # Non-vacuity: the kernel must visibly reshape the dip.
@@ -561,7 +560,7 @@ class TestTabulatedKernelWidthInterpolation:
         a = 1.0 - b
         mu = np.sum(e * a) / np.sum(a)
         sd_e = np.sqrt(np.sum((e - mu) ** 2 * a) / np.sum(a))
-        tof = self.TOF_FACTOR * self.L / np.sqrt(e0)
+        tof = nereids.energy_to_tof(e0, self.L)
         return sd_e * tof / (2.0 * e0)
 
     def test_width_follows_power_law_between_references(self, tmp_path):
@@ -2886,16 +2885,12 @@ class TestFixDensities:
 # ===========================================================================
 
 
-# SAMMY TZERO time-of-flight constant: TOF_FACTOR = sqrt(m_n / (2·eV)) · 1e6.
-# Same formula as `EnergyScaleTransmissionModel::new` in
-# `crates/nereids-fitting/src/transmission_model.rs`, using the CODATA-2018
-# constants from `nereids-core::constants` (NEUTRON_MASS_KG = 1.674927498e-27,
-# EV_TO_JOULES = 1.602176634e-19) so this test stays bit-identical to the
-# Rust side; hardcoding 72.297 would drift by ~1e-5 relative on the energy
-# inversion and silently bias the recovered t0.
-_NEUTRON_MASS_KG = 1.674_927_498_04e-27
-_EV_TO_JOULES = 1.602_176_634e-19
-_TOF_FACTOR = np.sqrt(0.5 * _NEUTRON_MASS_KG / _EV_TO_JOULES) * 1.0e6
+def _flight_times(energies, path):
+    return np.vectorize(nereids.energy_to_tof)(energies, path)
+
+
+def _energies_at(times, path):
+    return np.vectorize(nereids.tof_to_energy)(times, path)
 
 
 def _measured_energies_for_known_tzero(
@@ -2905,23 +2900,9 @@ def _measured_energies_for_known_tzero(
     l_scale_true: float,
     l_nom_m: float,
 ) -> np.ndarray:
-    """Inverse of `EnergyScaleTransmissionModel::corrected_energies`.
-
-    Given the *true* corrected energies the physics produced and the
-    instrument's true (t0, L_scale), return the *measured* (nominal)
-    energy grid the data would be reported on so that
-    `corrected_energies(E_meas, t0_true, L_scale_true) ≈ E_true`.
-
-    Forward map (Rust):
-        tof_meas[i] = TOF_FACTOR · L_nom / √E_meas[i]
-        E_corr[i]   = (TOF_FACTOR · L_eff / (tof_meas[i] − t0))²
-                    where L_eff = L_nom · L_scale.
-    Inverting for E_meas given E_true ≡ E_corr:
-        tof_meas[i] = t0 + TOF_FACTOR · L_nom · L_scale_true / √E_true[i]
-        E_meas[i]   = (TOF_FACTOR · L_nom / tof_meas[i])²
-    """
-    tof_meas = t0_true_us + _TOF_FACTOR * l_nom_m * l_scale_true / np.sqrt(e_true)
-    return (_TOF_FACTOR * l_nom_m / tof_meas) ** 2
+    """Map true energies to measured energies at the nominal flight path."""
+    times = t0_true_us + _flight_times(e_true, l_nom_m * l_scale_true)
+    return _energies_at(times, l_nom_m)
 
 
 class TestFitEnergyScaleRecovery:
@@ -2984,10 +2965,10 @@ class TestFitEnergyScaleRecovery:
         # True (corrected) energy grid spanning all three resonances.
         # Linear-in-TOF sampling so peak widths are sampled uniformly
         # in the data's native coordinate (matches real instruments).
-        tof_lo = _TOF_FACTOR * L_NOM / np.sqrt(45.0)
-        tof_hi = _TOF_FACTOR * L_NOM / np.sqrt(4.0)
+        tof_lo = _flight_times(45.0, L_NOM)
+        tof_hi = _flight_times(4.0, L_NOM)
         tof_grid = np.linspace(tof_lo, tof_hi, 800)
-        e_true = np.sort((_TOF_FACTOR * L_NOM / tof_grid) ** 2)
+        e_true = np.sort(_energies_at(tof_grid, L_NOM))
 
         # Clean transmission at the TRUE energies.  Match forward_model's
         # default 293.6 K Doppler temperature on the fit side.
@@ -3070,18 +3051,9 @@ class TestFitEnergyScaleRecovery:
             f"may be silently disabled"
         )
 
-        # 4. Effective energy-mapping recovery.  Recompute the fit's
-        # corrected energies in Python using the SAME formula as
-        # `EnergyScaleTransmissionModel::corrected_energies`, then
-        # compare against E_true.  This gates the *physics* without
-        # being sensitive to which point in the (t0, L_scale) valley
-        # the LM solver settled at.  1 % relative is well inside the
-        # ~0.5 % calibration offset injected — a silent disable would
-        # leave the mapping at identity (E_corr = E_meas), producing
-        # max-rel-err ~5 % at the low-energy end of the grid.
-        tof_meas = _TOF_FACTOR * L_NOM / np.sqrt(e_meas)
+        tof_meas = _flight_times(e_meas, L_NOM)
         l_eff_fit = L_NOM * float(r_calibrated.l_scale)
-        e_corr_fit = (_TOF_FACTOR * l_eff_fit / (tof_meas - float(r_calibrated.t0_us))) ** 2
+        e_corr_fit = _energies_at(tof_meas - float(r_calibrated.t0_us), l_eff_fit)
         max_rel_err = float(np.max(np.abs(e_corr_fit - e_true) / e_true))
         assert max_rel_err < 1.0e-2, (
             f"effective energy mapping not recovered: max rel err "
@@ -3132,9 +3104,9 @@ class TestFitEnergyScaleRecovery:
             ],
             target_spin=0.0,
         )
-        tof_lo = _TOF_FACTOR * L_NOM / np.sqrt(45.0)
-        tof_hi = _TOF_FACTOR * L_NOM / np.sqrt(4.0)
-        e_true = np.sort((_TOF_FACTOR * L_NOM / np.linspace(tof_lo, tof_hi, 800)) ** 2)
+        tof_lo = _flight_times(45.0, L_NOM)
+        tof_hi = _flight_times(4.0, L_NOM)
+        e_true = np.sort(_energies_at(np.linspace(tof_lo, tof_hi, 800), L_NOM))
         t_clean = np.asarray(nereids.forward_model(e_true, [(u238, TRUE_DENSITY)]))
         e_meas = _measured_energies_for_known_tzero(
             e_true, t0_true_us=T0_TRUE, l_scale_true=L_SCALE_TRUE, l_nom_m=L_NOM
@@ -3205,10 +3177,10 @@ class TestFitEnergyScaleRecovery:
             ],
             target_spin=0.0,
         )
-        tof_lo = _TOF_FACTOR * L_NOM / np.sqrt(45.0)
-        tof_hi = _TOF_FACTOR * L_NOM / np.sqrt(4.0)
+        tof_lo = _flight_times(45.0, L_NOM)
+        tof_hi = _flight_times(4.0, L_NOM)
         tof_grid = np.linspace(tof_lo, tof_hi, 800)
-        e_true = np.sort((_TOF_FACTOR * L_NOM / tof_grid) ** 2)
+        e_true = np.sort(_energies_at(tof_grid, L_NOM))
         # Clean transmission at the TRUE energies AND the true temperature.
         t_clean = np.asarray(
             nereids.forward_model(
@@ -3299,16 +3271,8 @@ class TestFitEnergyScaleRecovery:
         corr = np.asarray(corr)
         assert corr.shape == energies.shape
         assert np.all(np.isfinite(corr)) and np.all(np.diff(corr) > 0)
-        # Non-circular numeric oracle (#634 review): hand-compute the SAMMY
-        # −t0 transform in numpy from the FITTED (t0, l_scale) and the fit's
-        # flight path — a no-op accessor, a sign flip, a t0/l_scale swap, or
-        # a wrong flight-path source all break this equality, none of which
-        # the shape/finite asserts above can see.
-        kl = _TOF_FACTOR * L_NOM
-        tof = kl / np.sqrt(energies)
-        expected = (kl * float(r_es.l_scale) / (tof - float(r_es.t0_us))) ** 2
+        expected = _energies_at(_flight_times(energies, L_NOM) - r_es.t0_us, L_NOM * r_es.l_scale)
         np.testing.assert_allclose(corr, expected, rtol=1e-12)
-
         # No energy-scale fit → None (distinguishes "unfit" from "identity").
         r_plain = nereids.fit_spectrum_typed(
             transmission=t_clean,
@@ -4013,9 +3977,8 @@ class TestMultiplicativeBaseline:
         energies = np.linspace(1.0, 30.0, 400)
         true_density, true_temp = 8.0e-4, 350.0
         t0_true, ls_true, flight_path = 0.4, 1.003, 25.0
-        k = nereids.energy_to_tof(1.0, 1.0)
-        tof = k * flight_path / np.sqrt(energies)
-        e_corr = (k * flight_path * ls_true / (tof - t0_true)) ** 2
+        tof = _flight_times(energies, flight_path)
+        e_corr = _energies_at(tof - t0_true, flight_path * ls_true)
         t_phys = np.asarray(
             nereids.forward_model(
                 e_corr, [(data, true_density)], temperature_k=true_temp

@@ -1,14 +1,7 @@
-//! Time-of-flight to energy conversion for imaging data.
-//!
-//! VENUS beamline data is recorded in time-of-flight bins. This module converts
-//! TOF bin edges/centers to neutron energy using E = ½·m_n·(L/t)².
-//!
-//! The core conversion functions live in `nereids_core::constants`; this module
-//! provides the imaging-specific wrappers for working with TOF bin arrays and
-//! spectra aligned to energy grids.
+//! Time-of-flight bin conversion for imaging data.
 
 use ndarray::Array1;
-use nereids_core::constants;
+use nereids_core::units::EnergyScale;
 
 use crate::error::IoError;
 
@@ -63,6 +56,10 @@ pub fn tof_edges_to_energy(
         ));
     }
 
+    let scale = EnergyScale {
+        t0_us: params.delay_us,
+        flight_path_m: params.flight_path_m,
+    };
     let mut energies: Vec<f64> = Vec::with_capacity(tof_edges.len());
     for (i, &tof) in tof_edges.iter().enumerate() {
         if !tof.is_finite() {
@@ -78,10 +75,7 @@ pub fn tof_edges_to_energy(
                 tof, params.delay_us, i
             )));
         }
-        energies.push(constants::tof_to_energy(
-            corrected_tof,
-            params.flight_path_m,
-        ));
+        energies.push(scale.energy_ev(tof));
     }
 
     // TOF ascending → energy descending. Reverse to get ascending energies.
@@ -162,8 +156,8 @@ mod tests {
         // Create TOF edges covering 1-100 eV energy range
         let e_low = 1.0;
         let e_high = 100.0;
-        let tof_high = constants::energy_to_tof(e_low, params.flight_path_m);
-        let tof_low = constants::energy_to_tof(e_high, params.flight_path_m);
+        let tof_high = EnergyScale::nominal(params.flight_path_m).tof_us(e_low);
+        let tof_low = EnergyScale::nominal(params.flight_path_m).tof_us(e_high);
 
         let tof_edges = linspace_tof_edges(tof_low, tof_high, 100).unwrap();
         let energy_edges = tof_edges_to_energy(&tof_edges, &params).unwrap();

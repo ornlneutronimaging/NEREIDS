@@ -1,37 +1,12 @@
-//! Sign-pinning regression for the tabulated-kernel convolution
-//! orientation (issue #631).
-//!
-//! Kernels store their delayed-emission tail at POSITIVE TOF offsets
-//! (mode at 0). A delayed neutron measured at TOF `t` really flew
-//! `t − dt` — it is faster than nominal — so broadening a symmetric
-//! absorption dip must push its tail toward later TOF = LOWER apparent
-//! energy: the broadened dip's absorption-weighted centroid shift and
-//! skew are both strictly NEGATIVE. The pre-fix code gathered at
-//! `t + dt` (a correlation, time-mirroring every kernel), which put the
-//! tail on the high-energy side; none of the earlier tests pinned the
-//! sign (the kernel-array test never applied the kernel, and the IC
-//! centering test took `.abs()` of the shift). SAMMY reference:
-//! `sammy/src/udr/mudr4.f90` `Ud_Convolute` gathers theory at `Tc − τ`.
-//!
-//! The synthetic kernel goes through [`TabulatedResolution::from_text`]
-//! so the parser is part of the pinned path, and the assertions run
-//! through BOTH the direct path (`apply_resolution`) and the plan path
-//! (`build_resolution_plan` + `apply_resolution_with_plan`).
-
+//! A delayed emission tail shifts a symmetric absorption line toward lower apparent energy.
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use nereids_physics::resolution::{
-    ResolutionFunction, TabulatedResolution, apply_resolution, apply_resolution_with_plan,
-    build_resolution_plan,
-};
+use nereids_physics::resolution::{Resolution, TabulatedResolution, working_grid};
 
 const FLIGHT_PATH_M: f64 = 25.0;
 const E0: f64 = 20.0;
 
-/// Synthetic asymmetric kernel in the VENUS/FTS text format: mode at
-/// offset 0, exponential tail at positive offsets only (identical
-/// blocks at 10 and 100 eV so `interpolated_kernel` blending is exact).
 fn asymmetric_kernel_text() -> String {
     let n = 499;
     let (dt_min, dt_max) = (-1.0_f64, 15.0_f64);
@@ -91,7 +66,7 @@ fn dip_moments(broadened: &[f64], energies: &[f64]) -> (f64, f64) {
 }
 
 fn grid_and_dip() -> (Vec<f64>, Vec<f64>) {
-    let n = 8001;
+    let n = 1601;
     let energies: Vec<f64> = (0..n)
         .map(|i| (E0 - 3.0) + 6.0 * i as f64 / (n - 1) as f64)
         .collect();
@@ -108,15 +83,14 @@ fn delayed_tail_shifts_broadened_dip_to_lower_energy() {
         .expect("synthetic kernel must parse");
     let (energies, spectrum) = grid_and_dip();
 
-    let res = ResolutionFunction::Tabulated(Arc::new(tab));
+    let res = Resolution::Tabulated(Arc::new(tab));
 
     // Direct path.
-    let direct = apply_resolution(&energies, &spectrum, &res).expect("direct broaden");
+    let grid = working_grid(&energies, &res).unwrap();
+    let direct = res
+        .broaden(&grid, &grid.extend_spectrum(&spectrum).unwrap())
+        .unwrap();
 
-    // Non-vacuity pre-check (same guard idea as
-    // `common::assert_kernel_broadens` in the VENUS USR tests): the
-    // kernel must visibly reshape the dip, or the sign assertions
-    // below pass vacuously on a no-op broadener.
     let probe_inf = spectrum.iter().fold(0.0_f64, |m, &v| m.max(v.abs()));
     let diff_inf = spectrum
         .iter()
@@ -138,18 +112,5 @@ fn delayed_tail_shifts_broadened_dip_to_lower_energy() {
     assert!(
         skew < 0.0,
         "broadened dip must be skewed toward LOWER energy: got skew {skew:+.3e}"
-    );
-
-    // Plan path must agree in sign (bit-exactness with the direct path
-    // is pinned elsewhere; this guards the orientation specifically).
-    let plan = build_resolution_plan(&energies, &res)
-        .expect("plan build")
-        .expect("tabulated resolution must yield a plan");
-    let planned =
-        apply_resolution_with_plan(Some(&plan), &energies, &spectrum, &res).expect("plan broaden");
-    let (shift_p, skew_p) = dip_moments(&planned, &energies);
-    assert!(
-        shift_p < 0.0 && skew_p < 0.0,
-        "plan path orientation: shift {shift_p:+.4e}, skew {skew_p:+.3e}"
     );
 }

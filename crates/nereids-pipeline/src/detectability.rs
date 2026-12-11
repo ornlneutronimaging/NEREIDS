@@ -27,7 +27,7 @@
 //! higher energies (e.g., Mn-55 resonance at ~337 eV).
 
 use nereids_endf::resonance::ResonanceData;
-use nereids_physics::resolution::ResolutionFunction;
+use nereids_physics::resolution::Resolution;
 use nereids_physics::transmission::{self, InstrumentParams, SampleParams, TransmissionError};
 use rayon::prelude::*;
 
@@ -85,7 +85,7 @@ pub struct TraceDetectabilityConfig<'a> {
     /// Sample temperature in Kelvin.
     pub temperature_k: f64,
     /// Optional resolution broadening function.
-    pub resolution: Option<&'a ResolutionFunction>,
+    pub resolution: Option<&'a Resolution>,
     /// Detection threshold (3.0 = standard 3σ detection limit).
     pub snr_threshold: f64,
 }

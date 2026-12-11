@@ -31,76 +31,8 @@ use rayon::prelude::*;
 use nereids_endf::resonance::ResonanceData;
 
 use crate::doppler;
-use crate::resolution::{self, ResolutionError, ResolutionFunction};
+use crate::resolution::{self, Resolution, ResolutionError, WorkingGrid};
 use crate::xs::{CrossSectionError, CrossSectionPlan};
-
-/// Build the auxiliary extended grid for resolution broadening.
-///
-/// Shared helper that extracts Gaussian resolution params and resonance info
-/// to build the extended grid with boundary extension + adaptive intermediate
-/// points.  Returns `None` if no extension is needed (no resolution, or grid
-/// unchanged).
-///
-/// Intermediate points are inserted only when the resolution broadening at
-/// the grid midpoint uses the PW-linear Gaussian path (exp tail negligible
-/// or absent).  For genuine combined-kernel cases, intermediates create
-/// non-uniform spacing transitions that degrade the Xcoef quadrature.
-fn build_aux_grid(
-    energies: &[f64],
-    instrument: Option<&InstrumentParams>,
-    resonance_data: &[&ResonanceData],
-) -> Option<(Vec<f64>, Vec<usize>)> {
-    instrument.and_then(|inst| {
-        if let ResolutionFunction::Gaussian(ref params) = inst.resolution {
-            // P-9: Check the Gaussian-to-exp-tail ratio at MULTIPLE energies
-            // to decide whether intermediates help or hurt.  The ratio C =
-            // W_g/(2·W_e) determines which broadening path is used per-energy
-            // in resolution_broaden_presorted.  When C > 2.5 the PW-linear
-            // Gaussian path is used, which benefits from intermediates.
-            //
-            // Previously checked at a single midpoint, which could make the
-            // wrong decision if the ratio crosses 2.5 within the energy range.
-            // Now checks at 5 points (lo, 25%, mid, 75%, hi) and uses
-            // intermediates if a MAJORITY of points have C > 2.5.
-            let use_intermediates = if energies.len() >= 2 {
-                let n = energies.len();
-                let check_indices = [0, n / 4, n / 2, 3 * n / 4, n - 1];
-                let n_pw_linear = check_indices
-                    .iter()
-                    .filter(|&&i| {
-                        let e = energies[i];
-                        let wg = params.gaussian_width(e);
-                        let we = params.exp_width(e);
-                        we < 1e-60 || wg / (2.0 * we) > 2.5
-                    })
-                    .count();
-                // Majority rule: use intermediates if ≥3 of 5 points qualify.
-                n_pw_linear >= 3
-            } else {
-                true
-            };
-
-            // Extract (energy_eV, gd_eV) pairs for fine-structure densification.
-            // gd = total resonance width, used by Fspken to identify regions
-            // needing denser grid points around narrow resonances.
-            // SAMMY Ref: dat/mdat4.f90 Fspken lines 243-284
-            let resonances = extract_resonance_widths(resonance_data);
-
-            let (ext_e, di) = if use_intermediates {
-                crate::auxiliary_grid::build_extended_grid(energies, Some(params), &resonances)
-            } else {
-                crate::auxiliary_grid::build_extended_grid_boundary_only(energies, Some(params))
-            };
-            if ext_e.len() > energies.len() {
-                Some((ext_e, di))
-            } else {
-                None
-            }
-        } else {
-            None
-        }
-    })
-}
 
 /// Extract (energy_eV, gd_eV) pairs from resonance data for fine-structure
 /// grid densification.
@@ -171,58 +103,6 @@ pub fn resonance_center_energies(resonance_data: &[&ResonanceData]) -> Vec<f64> 
     e
 }
 
-/// Resolve the working grid (extended grid when available, else the data grid)
-/// and the [`WorkingGridLayout`] mapping data points back into it.
-fn working_grid_layout<'a>(
-    energies: &'a [f64],
-    ext_grid: Option<&'a (Vec<f64>, Vec<usize>)>,
-) -> (&'a [f64], WorkingGridLayout) {
-    match ext_grid {
-        Some((ext_e, di)) => (
-            ext_e.as_slice(),
-            WorkingGridLayout {
-                energies: ext_e.clone(),
-                data_indices: di.clone(),
-            },
-        ),
-        None => (
-            energies,
-            WorkingGridLayout {
-                energies: energies.to_vec(),
-                data_indices: (0..energies.len()).collect(),
-            },
-        ),
-    }
-}
-
-/// Compute the working-grid layout for `(energies, instrument, resonance_data)`.
-///
-/// Returns the auxiliary extended grid (boundary extension + resonance
-/// fine-structure) when a Gaussian resolution function is active, otherwise the
-/// data grid with identity indices.  Fitting models use this to apply
-/// resolution on the same working grid [`forward_model`] uses and extract the
-/// data points last (issue #608).
-///
-/// `resonance_data` may be empty (e.g. the energy-scale model has no resonance
-/// data of its own); the auxiliary grid then carries boundary extension only,
-/// with no resonance fine-structure densification.
-///
-/// # Errors
-/// * [`TransmissionError::Resolution`] — if `instrument` is `Some` and
-///   `energies` is not sorted ascending.
-pub fn resolution_working_grid(
-    energies: &[f64],
-    instrument: Option<&InstrumentParams>,
-    resonance_data: &[&ResonanceData],
-) -> Result<WorkingGridLayout, TransmissionError> {
-    if instrument.is_some() && !energies.windows(2).all(|w| w[0] <= w[1]) {
-        return Err(ResolutionError::UnsortedEnergies.into());
-    }
-    let ext_grid = build_aux_grid(energies, instrument, resonance_data);
-    let (_, layout) = working_grid_layout(energies, ext_grid.as_ref());
-    Ok(layout)
-}
-
 /// Errors from the transmission forward model.
 #[derive(Debug)]
 pub enum TransmissionError {
@@ -270,66 +150,17 @@ impl From<ResolutionError> for TransmissionError {
     }
 }
 
-/// The working energy grid used for broadening, plus the map back to the
-/// data grid.
-///
-/// `forward_model` and the Beer-Lambert-aware transmission pipeline run
-/// Doppler/Beer-Lambert/resolution on a *working* grid — the auxiliary
-/// extended grid (boundary extension + resonance fine-structure) when a
-/// Gaussian resolution function is active, otherwise the data grid itself —
-/// and extract the data points LAST.  Fitting models that cache broadened σ
-/// for reuse across LM steps need this layout so they can reproduce the same
-/// "broaden-on-working-grid, extract-last" ordering (issue #608): the LM fit's
-/// cached / precomputed paths previously collapsed σ to the coarse data grid
-/// *before* resolution broadening, degrading the convolution near grid edges
-/// and around narrow resonances relative to [`forward_model`].
-///
-/// **Tabulated resolution has no auxiliary grid.**  `build_aux_grid` only
-/// extends the grid for [`ResolutionFunction::Gaussian`]; for tabulated
-/// kernels (and when no instrument is present) `energies` equals the data
-/// grid and `data_indices` is the identity `0..n`.  Callers can therefore
-/// continue to use a data-grid [`crate::resolution::ResolutionPlan`] for
-/// tabulated kernels — the working grid and the data grid coincide, so the
-/// plan's grid-identity check still passes.
-#[derive(Debug, Clone)]
-pub struct WorkingGridLayout {
-    /// Working-grid energies (eV, ascending).  Equals the input data grid
-    /// when no auxiliary grid was built (tabulated/no resolution).
-    pub energies: Vec<f64>,
-    /// `data_indices[i]` is the index of data energy `i` within
-    /// [`Self::energies`].  Identity (`0..n`) when no auxiliary grid.
-    pub data_indices: Vec<usize>,
-}
-
-impl WorkingGridLayout {
-    /// `true` when the working grid is the data grid itself (no auxiliary
-    /// extension was built).  In that case [`Self::extract`] is a no-op clone.
-    pub fn is_identity(&self) -> bool {
-        self.data_indices.len() == self.energies.len()
-            && self
-                .data_indices
-                .iter()
-                .enumerate()
-                .all(|(i, &idx)| i == idx)
-    }
-
-    /// Extract the data-grid points from a working-grid spectrum.
-    pub fn extract(&self, working: &[f64]) -> Vec<f64> {
-        self.data_indices.iter().map(|&i| working[i]).collect()
-    }
-}
-
 /// Working-grid Doppler-broadened cross-sections plus the data-grid map.
 ///
 /// Resolution broadening is **not** applied (issue #442: resolution is applied
 /// to the total transmission after Beer-Lambert).  The caller applies
-/// Beer-Lambert + resolution on [`WorkingGridLayout::energies`] and extracts
-/// the data points last via [`WorkingGridLayout::extract`].
+/// Beer-Lambert + resolution on [`WorkingGrid::energies`] and extracts
+/// the data points last via [`WorkingGrid::extract`].
 pub struct WorkingGridXs {
     /// Doppler-broadened σ per isotope, on the working grid.
     pub sigma: Vec<Vec<f64>>,
     /// Working-grid layout (energies + data-grid index map).
-    pub layout: WorkingGridLayout,
+    pub layout: WorkingGrid,
 }
 
 /// Working-grid Doppler-broadened cross-sections and their analytical
@@ -345,7 +176,7 @@ pub struct WorkingGridXsWithDerivative {
     /// `∂σ/∂T` per isotope, on the working grid.
     pub dsigma_dt: Vec<Vec<f64>>,
     /// Working-grid layout (energies + data-grid index map).
-    pub layout: WorkingGridLayout,
+    pub layout: WorkingGrid,
 }
 
 /// Compute transmission from cross-sections via Beer-Lambert law.
@@ -437,8 +268,21 @@ impl SampleParams {
 /// Optional instrument resolution parameters.
 #[derive(Debug, Clone)]
 pub struct InstrumentParams {
-    /// Resolution broadening function (Gaussian or tabulated).
-    pub resolution: ResolutionFunction,
+    /// Instrument detection-time distribution.
+    pub resolution: Resolution,
+}
+
+impl InstrumentParams {
+    /// Include the known resonance lines in the quadrature of the transmission spectrum.
+    pub fn spectrum_grid(
+        &self,
+        energies: &[f64],
+        materials: &[&ResonanceData],
+    ) -> Result<WorkingGrid, ResolutionError> {
+        let mut grid = resolution::working_grid(energies, &self.resolution)?;
+        grid.sample_resonances(&extract_resonance_widths(materials));
+        Ok(grid)
+    }
 }
 
 /// Compute a complete theoretical transmission spectrum.
@@ -472,50 +316,20 @@ pub fn forward_model(
         return Ok(vec![]);
     }
 
-    // Validate energy grid once before the per-isotope loop so that
-    // resolution broadening can use the presorted (unchecked) path,
-    // avoiding redundant O(N) sort checks per isotope.
-    if instrument.is_some() && !energies.windows(2).all(|w| w[0] <= w[1]) {
-        return Err(ResolutionError::UnsortedEnergies.into());
-    }
-
-    // Build auxiliary grid with boundary extension + resonance fine-structure.
-    // Collect references to avoid cloning full ResonanceData structs.
-    // SAMMY Ref: dat/mdat4.f90 Escale, Fspken, Add_Pnts
-    let active_rd: Vec<&ResonanceData> = sample
-        .isotopes()
-        .iter()
-        .filter(|(_, t)| *t > 0.0)
-        .map(|(rd, _)| rd)
-        .collect();
-    let ext_grid = build_aux_grid(energies, instrument, &active_rd);
-
-    // Compute Doppler-broadened cross-sections for all isotopes in parallel.
-    // Resolution is NOT applied here — it must be applied after Beer-Lambert
-    // on the total transmission.
-    //
-    // SAMMY Ref: DopplerAndResolutionBroadener.cpp — resolution broadening is
-    // applied to T(E), not to σ(E).  Due to Jensen's inequality (exp is
-    // convex), broadening σ before the nonlinear Beer-Lambert systematically
-    // overestimates effective cross-sections at resonance peaks.
-    //
-    // Correct pipeline:
-    //   1. Per-isotope: σ → Doppler → σ_D   (on working grid)
-    //   2. Accumulate:  attenuation = Σᵢ nᵢ·σ_{D,i}
-    //   3. Beer-Lambert: T = exp(−attenuation)
-    //   4. Resolution:  T_broad = R ⊗ T     (on working grid)
-    //   5. Extract at data positions
-    //
-    // The working grid is the extended grid (with boundary+fine-structure
-    // points) when available, otherwise the data grid.
-
-    // Determine working grid: extended grid for resolution boundary handling,
-    // or the data grid when no extension was needed.
-    let (work_energies, work_len): (&[f64], usize) = if let Some((ref ext_e, _)) = ext_grid {
-        (ext_e.as_slice(), ext_e.len())
-    } else {
-        (energies, n)
+    let layout = match instrument {
+        Some(i) => i.spectrum_grid(
+            energies,
+            &sample
+                .isotopes()
+                .iter()
+                .filter(|(_, n)| *n > 0.0)
+                .map(|(rd, _)| rd)
+                .collect::<Vec<_>>(),
+        )?,
+        None => WorkingGrid::identity(energies),
     };
+    let work_energies = &layout.energies;
+    let work_len = work_energies.len();
 
     let doppler_xs: Result<Vec<(Vec<f64>, f64)>, TransmissionError> = sample
         .isotopes()
@@ -539,17 +353,9 @@ pub fn forward_model(
     // 5. Beer-Lambert: T = exp(−attenuation)
     let transmission: Vec<f64> = total_attenuation.iter().map(|&att| (-att).exp()).collect();
 
-    // 6. Resolution broadening on total transmission, then extract at data positions.
-    if let Some(inst) = instrument {
-        let t_broadened =
-            resolution::apply_resolution_presorted(work_energies, &transmission, &inst.resolution);
-        if let Some((_, ref data_indices)) = ext_grid {
-            Ok(data_indices.iter().map(|&i| t_broadened[i]).collect())
-        } else {
-            Ok(t_broadened)
-        }
-    } else {
-        Ok(transmission)
+    match instrument {
+        Some(i) => Ok(i.resolution.broaden(&layout, &transmission)?),
+        None => Ok(transmission),
     }
 }
 
@@ -599,15 +405,7 @@ pub fn broadened_cross_sections(
     Ok(sigma.iter().map(|s| layout.extract(s)).collect())
 }
 
-/// Like [`broadened_cross_sections`] but returns the Doppler-broadened σ on the
-/// **working grid** (auxiliary extended grid when Gaussian resolution is active,
-/// else the data grid) together with the [`WorkingGridLayout`].
-///
-/// The spatial production pipeline (`spatial_map_typed`) uses this to pre-store
-/// σ on the working grid so each per-pixel `PrecomputedTransmissionModel`
-/// applies Beer-Lambert + resolution on the working grid and extracts the data
-/// points last — matching [`forward_model`] (issue #608).  Resolution is NOT
-/// applied (issue #442).
+/// Evaluate Doppler-broadened isotope cross sections on the instrument working grid.
 pub fn broadened_cross_sections_on_working_grid(
     energies: &[f64],
     resonance_data: &[ResonanceData],
@@ -668,9 +466,11 @@ fn working_grid_spectra<S: Send>(
     instrument: Option<&InstrumentParams>,
     cancel: Option<&AtomicBool>,
     spectrum: impl Fn(&ResonanceData, &[f64]) -> Result<S, CrossSectionError> + Sync,
-) -> Result<(WorkingGridLayout, Vec<S>), TransmissionError> {
-    let refs: Vec<_> = resonance_data.iter().collect();
-    let layout = resolution_working_grid(energies, instrument, &refs)?;
+) -> Result<(WorkingGrid, Vec<S>), TransmissionError> {
+    let layout = match instrument {
+        Some(i) => i.spectrum_grid(energies, &resonance_data.iter().collect::<Vec<_>>())?,
+        None => WorkingGrid::identity(energies),
+    };
     let values: Result<Vec<_>, TransmissionError> = resonance_data
         .par_iter()
         .map(|rd| {
@@ -692,53 +492,6 @@ mod tests {
     use nereids_core::types::Isotope;
     use nereids_endf::resonance::{LGroup, Resonance, ResonanceFormalism, ResonanceRange};
     use nereids_testref::fixtures::u238_single_resonance;
-
-    /// Issue #608 R2: the spatial pipeline builds the working-grid σ
-    /// (`broadened_cross_sections_on_working_grid`) and the shared layout
-    /// (`resolution_working_grid`) via SEPARATE calls — they must produce
-    /// bit-identical layouts, or per-pixel σ and the shared layout would
-    /// disagree.  Both route through `build_aux_grid` with the same arguments;
-    /// this pins that determinism against a future divergence.
-    #[test]
-    fn working_grid_layout_matches_across_separate_calls() {
-        let data = u238_single_resonance();
-        let energies: Vec<f64> = (0..401).map(|i| 4.0 + (i as f64) * 0.015).collect();
-        let inst = InstrumentParams {
-            resolution: crate::resolution::ResolutionFunction::Gaussian(
-                crate::resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
-            ),
-        };
-        let layout_a = resolution_working_grid(&energies, Some(&inst), &[&data]).unwrap();
-        let working = broadened_cross_sections_on_working_grid(
-            &energies,
-            std::slice::from_ref(&data),
-            300.0,
-            Some(&inst),
-            None,
-        )
-        .unwrap();
-        let layout_b = working.layout;
-        assert!(
-            !layout_a.is_identity(),
-            "Gaussian resolution should build a non-identity auxiliary grid"
-        );
-        assert_eq!(
-            layout_a.data_indices, layout_b.data_indices,
-            "data-index maps must match across the two builders"
-        );
-        assert_eq!(
-            layout_a.energies.len(),
-            layout_b.energies.len(),
-            "working-grid length must match"
-        );
-        for (a, b) in layout_a.energies.iter().zip(layout_b.energies.iter()) {
-            assert_eq!(
-                a.to_bits(),
-                b.to_bits(),
-                "working-grid energies must be bit-identical"
-            );
-        }
-    }
 
     #[test]
     fn test_beer_lambert_zero_thickness() {
@@ -1122,8 +875,8 @@ mod tests {
         let energies: Vec<f64> = (0..401).map(|i| 4.0 + (i as f64) * 0.015).collect();
 
         let inst = InstrumentParams {
-            resolution: resolution::ResolutionFunction::Gaussian(
-                resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+            resolution: resolution::Resolution::Gaussian(
+                resolution::GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
             ),
         };
 
@@ -1145,16 +898,19 @@ mod tests {
             .collect();
 
         // Step 3: Resolution-broaden the transmission.
-        let t_expected =
-            resolution::apply_resolution(&energies, &transmission, &inst.resolution).unwrap();
+        let t_expected = inst
+            .resolution
+            .broaden(&WorkingGrid::identity(&energies), &transmission)
+            .unwrap();
 
         // --- Wrong ordering for comparison: Resolution(σ) then Beer-Lambert ---
-        let sigma_broadened = resolution::apply_resolution(
-            &energies,
-            &sigma_d.iter().map(|s| s.total).collect::<Vec<_>>(),
-            &inst.resolution,
-        )
-        .unwrap();
+        let sigma_broadened = inst
+            .resolution
+            .broaden(
+                &WorkingGrid::identity(&energies),
+                &sigma_d.iter().map(|s| s.total).collect::<Vec<_>>(),
+            )
+            .unwrap();
         let t_wrong: Vec<f64> = sigma_broadened
             .iter()
             .map(|&s| (-thickness * s).exp())
@@ -1222,8 +978,8 @@ mod tests {
         let energies: Vec<f64> = (0..201).map(|i| 4.0 + (i as f64) * 0.025).collect();
 
         let inst = InstrumentParams {
-            resolution: resolution::ResolutionFunction::Gaussian(
-                resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+            resolution: resolution::Resolution::Gaussian(
+                resolution::GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
             ),
         };
 
@@ -1250,8 +1006,10 @@ mod tests {
         assert_eq!(xs_with_inst, xs_no_inst);
 
         // Compute what resolution-broadened σ would look like.
-        let sigma_resolved =
-            resolution::apply_resolution(&energies, &xs_no_inst[0], &inst.resolution).unwrap();
+        let sigma_resolved = inst
+            .resolution
+            .broaden(&WorkingGrid::identity(&energies), &xs_no_inst[0])
+            .unwrap();
 
         // The with-instrument result must NOT match the resolution-broadened version.
         // Near the resonance dip, resolution broadening smooths the peak — the

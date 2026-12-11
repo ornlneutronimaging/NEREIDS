@@ -16,7 +16,7 @@ use crate::widgets::image_view::{
 };
 use egui_plot::{Corner, Line, Plot, PlotPoints, PlotTransform, Points, VLine};
 use ndarray::{Axis, s};
-use nereids_physics::resolution::ResolutionFunction;
+use nereids_physics::resolution::Resolution;
 use nereids_pipeline::pipeline::{
     BackgroundConfig, InputData, SpectrumFitResult, UnifiedFitConfig,
 };
@@ -270,12 +270,6 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                  combined with Fit temperature (issue #634) for joint \
                  energy-scale + temperature thermometry.",
                 );
-                // SAMMY EMIN/EMAX-equivalent fit-energy-range restriction (#514).
-                // The checkbox toggles the `Option<(f64, f64)>` state field;
-                // toggling on initialises from the current full grid bounds
-                // so the user can narrow incrementally.  When set, the
-                // pipeline slices the data with a 5×FWHM kernel margin and
-                // the solvers mask residuals to the user's `[min, max]`.
                 let mut restrict_enabled = state.fit_energy_range.is_some();
                 let cb = ui
                     .checkbox(
@@ -283,12 +277,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                         "Restrict fit energy range (SAMMY EMIN/EMAX)",
                     )
                     .on_hover_text(
-                        "Restrict the cost function to bins inside [min, max] eV \
-                         (equivalent to SAMMY's EMIN/EMAX analysis limits).  \
-                         The resolution-kernel margin (~5×FWHM beyond each \
-                         boundary) is applied automatically so resonances \
-                         near the boundaries remain correctly broadened.  \
-                         Default: full grid.",
+                        "Fit bins inside the selected energy range. The convolution includes neighboring energies within the resolution support.",
                     );
                 if cb.changed() {
                     state.fit_energy_range = if restrict_enabled {
@@ -1917,61 +1906,11 @@ fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumFitRe
 
 // ---- Fit Helpers ----
 
-/// Number of resolution-FWHM widths to extend the fit-energy-range
-/// slice on each side as a "kernel margin" for **Gaussian** resolution.
-/// Follows the same endpoint-extension principle as SAMMY's auxiliary
-/// grid (general construction: manual Sec. III.A.2(c); the quantitative
-/// `[Emin − Wmin, Emax + Wmax]` statement, W = resolution width at each
-/// limit, appears in the Leal-Hwang procedure, Sec. III.B.2).  NEREIDS
-/// deliberately uses a conservative 5×FWHM margin so resonance
-/// shoulders just inside the boundaries are correctly broadened.  At
-/// 5×FWHM ≈ 11.8σ (FWHM = 2.3548σ) the Gaussian kernel is ~10⁻³⁰ of
-/// peak — far past the broadening footprint.
-const FIT_RANGE_MARGIN_FWHM: f64 = 5.0;
-
-/// Resolution-kernel margin (eV) to add at energy `e_ev` when slicing
-/// for the fit-energy-range filter (SAMMY EMIN/EMAX-equivalent, #514).
-///
-/// - **None**: no resolution → no broadening footprint → `0.0`.
-/// - **Gaussian**: extend by `FIT_RANGE_MARGIN_FWHM × FWHM(E)`.  The
-///   kernel has infinite tails; 5×FWHM (≈ 11.8σ) puts the residual
-///   amplitude at ~10⁻³⁰ of peak (see [`FIT_RANGE_MARGIN_FWHM`]).
-/// - **Tabulated**: use `TabulatedResolution::kernel_support_ev(E)`,
-///   the eV distance over which the discrete kernel has positive
-///   weight at `E`.  Past this distance the kernel is exactly zero,
-///   so 1× the support fully captures the broadening footprint — no
-///   safety multiplier needed.  The support maps the actual kernel
-///   offsets through the exact TOF→E relation (see
-///   `TabulatedResolution::kernel_support_ev`; it may return
-///   `f64::INFINITY` for extreme tails, which the `partition_point`
-///   slicing below clamps to the grid), so the margin tracks the
-///   loaded resolution file rather than a hand-picked constant.
-fn kernel_margin_ev(e_ev: f64, resolution: Option<&ResolutionFunction>) -> f64 {
-    match resolution {
-        None => 0.0,
-        Some(ResolutionFunction::Gaussian(p)) => FIT_RANGE_MARGIN_FWHM * p.fwhm(e_ev),
-        Some(ResolutionFunction::Tabulated(t)) => t.kernel_support_ev(e_ev),
-        // Ikeda–Carpenter rides its synthesized tabulated kernel, so its
-        // broadening footprint is the same exact support as a Monte-Carlo file.
-        Some(ResolutionFunction::IkedaCarpenter(ic)) => ic.tabulated().kernel_support_ev(e_ev),
-    }
-}
-
-/// Compute extended-margin slice indices over `energies` for the
-/// active user-specified fit range `[e_min, e_max]`, applying a
-/// `FIT_RANGE_MARGIN_FWHM`×FWHM kernel margin on each side.  Returns
-/// the half-open `[lo, hi)` index range to apply to the energy grid
-/// and per-bin data arrays before passing to `UnifiedFitConfig`.
-///
-/// Validation:
-/// - `e_min` and `e_max` must be finite and `e_min < e_max`.
-/// - The active region must overlap the loaded grid.
-/// - The resulting slice must contain ≥ 2 bins (otherwise the LM /
-///   joint-Poisson cost paths cannot fit anything).
+/// Indices of the loaded samples contributing to the fitted energy interval.
 fn fit_energy_range_indices(
     energies: &[f64],
     range: (f64, f64),
-    resolution: Option<&ResolutionFunction>,
+    resolution: Option<&Resolution>,
 ) -> Result<Range<usize>, String> {
     let (e_min, e_max) = range;
     if !e_min.is_finite() || !e_max.is_finite() {
@@ -1994,14 +1933,12 @@ fn fit_energy_range_indices(
         ));
     }
 
-    // Boundary-specific kernel margins.  At asymmetric resolution
-    // (timing / flight-path contributions scale differently with E),
-    // FWHM at e_max can be much larger than at e_min, so we compute
-    // each independently rather than using a single global margin.
-    let margin_lo = kernel_margin_ev(e_min, resolution);
-    let margin_hi = kernel_margin_ev(e_max, resolution);
-    let lo_target = e_min - margin_lo;
-    let hi_target = e_max + margin_hi;
+    let (lo_target, hi_target) = match resolution {
+        Some(r) => r
+            .energy_bounds(e_min.max(grid_lo), e_max.min(grid_hi))
+            .map_err(|e| e.to_string())?,
+        None => (e_min, e_max),
+    };
 
     // `partition_point` returns the first index where the predicate is
     // false; for a sorted ascending grid this is exactly the lower /
@@ -2013,7 +1950,7 @@ fn fit_energy_range_indices(
 
     if hi.saturating_sub(lo) < 2 {
         return Err(format!(
-            "Fit energy range [{e_min}, {e_max}] eV (with {FIT_RANGE_MARGIN_FWHM}×FWHM margin) \
+            "Fit energy range [{e_min}, {e_max}] eV with its kernel margin \
              yields fewer than 2 bins on the loaded grid"
         ));
     }
@@ -2077,12 +2014,6 @@ fn build_fit_config(state: &AppState) -> Result<(UnifiedFitConfig, Range<usize>)
         }
     }
 
-    // Resolve the fit-energy-range slice.  When `state.fit_energy_range`
-    // is `None`, we slice the entire grid (no behavioural change).
-    // Otherwise we extend the active `[E_min, E_max]` by a kernel-FWHM
-    // margin so resonance broadening at the boundaries remains correct;
-    // the solver cost paths then mask residuals back to the inner
-    // active range (SAMMY EMIN/EMAX semantics, #514).
     let resolution = design::build_resolution_function(
         state.resolution_enabled,
         &state.resolution_mode,

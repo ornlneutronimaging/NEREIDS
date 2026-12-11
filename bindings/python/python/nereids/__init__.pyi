@@ -339,14 +339,7 @@ class EnergyLaw:
         ...
 
 class IkedaCarpenter:
-    """Analytical Ikeda-Carpenter instrument-resolution model.
-
-    Synthesizes a dense tabulated kernel at construction; pass
-    :meth:`as_tabulated` anywhere a loaded resolution file is accepted
-    (``forward_model``, ``fit_spectrum_typed``, ``calibrate_resolution``).
-    Note ``precompute_cross_sections`` does NOT take a resolution -- broadening
-    is applied after Beer-Lambert, not on the cross-sections.
-    """
+    """Moderator resolution on the emission clock, with optional burst and channel broadening."""
 
     def __init__(
         self,
@@ -366,10 +359,9 @@ class IkedaCarpenter:
         ...
 
     def kernel_at(self, energy_ev: float) -> tuple[list[float], list[float]]:
-        """``(tof_offsets_us, weights)`` at one energy; mode at offset 0.
+        """Emission delays in microseconds and pulse densities in inverse microseconds.
 
-        Raises ``ValueError`` when the tau-grid cannot resolve the prompt
-        core and requested folds within the sample cap at this energy.
+        Symmetric burst or channel broadening can give negative offsets.
         """
         ...
 
@@ -456,6 +448,10 @@ class ResolutionCalibration:
         positive by construction), beta, r and psr_fwhm_us — decoded from the
         calibrated resolution itself (the raw theta is ln/box-encoded
         optimizer space)."""
+        ...
+
+    def as_ikeda_carpenter(self) -> IkedaCarpenter | None:
+        """Return the calibrated moderator for use as a fit instrument."""
         ...
 
     def as_tabulated(self) -> TabulatedResolution | None:
@@ -730,7 +726,7 @@ def forward_model(
     flight_path_m: float | None = None,
     delta_t_us: float | None = None,
     delta_l_m: float | None = None,
-    resolution: TabulatedResolution | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | None = None,
     delta_e_us: float | None = None,
     groups: list[tuple[IsotopeGroup, float]] | None = None,
 ) -> NDArray[np.float64]:
@@ -770,8 +766,8 @@ def calibrate_resolution(
     Fits the resolution parameters of ``family`` (``"gaussian"`` | ``"udr_corr"``
     | ``"ic"``) while holding the calibrant density (in ``isotopes``/``groups``)
     and ``temperature_k`` fixed. ``base_udr`` is required for ``"udr_corr"``.
-    Pin the returned resolution into a sample fit via ``.as_tabulated()`` (or
-    ``.gaussian_params()`` for the Gaussian family).
+    Use ``.as_ikeda_carpenter()`` for moderators, ``.as_tabulated()`` for tabulated
+    calibrations and ``.gaussian_params()`` for Gaussian calibrations.
 
     The ``"ic"`` family fits the full bounded moderator shape:
     ``alpha(E) = a0*sqrt(E) + a1`` (positive by construction), free bounded
@@ -887,9 +883,9 @@ def load_resolution(
 def apply_resolution(
     energies: NDArray[np.float64],
     spectrum: NDArray[np.float64],
-    resolution: TabulatedResolution,
+    resolution: TabulatedResolution | IkedaCarpenter,
 ) -> NDArray[np.float64]:
-    """Apply tabulated resolution broadening to a spectrum."""
+    """Apply tabulated or moderator resolution broadening to a spectrum."""
     ...
 
 def load_tiff_stack(
@@ -1179,7 +1175,7 @@ def trace_detectability(
     flight_path_m: float | None = None,
     delta_t_us: float | None = None,
     delta_l_m: float | None = None,
-    resolution: TabulatedResolution | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | None = None,
     delta_e_us: float | None = None,
     snr_threshold: float = 3.0,
 ) -> TraceDetectabilityReport:
@@ -1197,7 +1193,7 @@ def trace_detectability_survey(
     flight_path_m: float | None = None,
     delta_t_us: float | None = None,
     delta_l_m: float | None = None,
-    resolution: TabulatedResolution | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | None = None,
     delta_e_us: float | None = None,
     snr_threshold: float = 3.0,
 ) -> list[tuple[str, TraceDetectabilityReport]]:
@@ -1211,7 +1207,7 @@ def precompute_cross_sections(
     flight_path_m: float | None = None,
     delta_t_us: float | None = None,
     delta_l_m: float | None = None,
-    resolution: TabulatedResolution | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | None = None,
     delta_e_us: float | None = None,
 ) -> list[NDArray[np.float64]]:
     """Precompute Doppler-broadened total cross-sections.
@@ -1421,7 +1417,7 @@ def calibrate_energy(
     abundances: list[float],
     assumed_flight_path_m: float,
     temperature_k: float = 293.6,
-    resolution: TabulatedResolution | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | None = None,
 ) -> CalibrationResult:
     """Calibrate the energy axis by fitting flight path and TOF delay.
 
@@ -1498,8 +1494,8 @@ def spatial_map_typed(
     fit_energy_scale: bool = False,
     t0_init_us: float = 0.0,
     l_scale_init: float = 1.0,
-    energy_scale_flight_path_m: float = 25.0,
-    resolution: TabulatedResolution | None = None,
+    energy_scale_flight_path_m: float | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | None = None,
     flight_path_m: float | None = None,
     delta_t_us: float | None = None,
     delta_l_m: float | None = None,
@@ -1561,7 +1557,7 @@ def spatial_map_typed(
         t0_init_us: Initial TOF offset in microseconds (default 0.0).
         l_scale_init: Initial flight-path scale factor (default 1.0).
         energy_scale_flight_path_m: Nominal flight path (m) for the
-            energy-scale model (default 25.0).
+            energy-scale model. Defaults to the resolution flight path, or 25 m without an instrument.
         scale_by_chi2: For counts fits, scale inverse-Fisher uncertainties by the square root of
             deviance per degree of freedom. The default is false. Transmission fits always scale
             uncertainties by the square root of reduced chi-squared.
@@ -1593,8 +1589,8 @@ def fit_spectrum_typed(
     fit_energy_scale: bool = False,
     t0_init_us: float = 0.0,
     l_scale_init: float = 1.0,
-    energy_scale_flight_path_m: float = 25.0,
-    resolution: TabulatedResolution | None = None,
+    energy_scale_flight_path_m: float | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | None = None,
     flight_path_m: float | None = None,
     delta_t_us: float | None = None,
     delta_l_m: float | None = None,
@@ -1666,9 +1662,9 @@ def fit_counts_spectrum_typed(
     fit_energy_scale: bool = False,
     t0_init_us: float = 0.0,
     l_scale_init: float = 1.0,
-    energy_scale_flight_path_m: float = 25.0,
+    energy_scale_flight_path_m: float | None = None,
     c: float = 1.0,
-    resolution: TabulatedResolution | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | None = None,
     flight_path_m: float | None = None,
     delta_t_us: float | None = None,
     delta_l_m: float | None = None,

@@ -880,3 +880,67 @@ source = "Exact saturation of two independent bins gives b=(10001-10000)/1e-5 an
 ["nereids-counts::poisson::tests::singleton_box_and_overflow"]
 kind = "closed-form"
 source = "A singleton interval admits only its endpoint; the inverse on its zero-dimensional tangent space is empty. The scalar information (1e155)^2/1 exceeds f64::MAX."
+
+["nereids-core::units::tests::thermal_neutron_with_time_offset"]
+kind = "published"
+source = "IAEA-TECDOC-1681, p. 23 (PDF p. 33), thermal neutron velocity 2200 m/s at 0.0253 eV. Flight time over 22 m is 10 ms."
+
+["nereids-physics::resolution::tests::error_function_values"]
+kind = "other-implementation"
+source = "CPython 3.13.18 math.erfc (Darwin libSystem), scripts/resolution_reference.py."
+
+["nereids-physics::resolution::tests::emission_area_and_mean"]
+kind = "closed-form"
+source = "Ikeda and Carpenter, NIM A239 (1985), 536-544. Gamma(3, alpha) plus Bernoulli(R) times Exp(beta) gives mean 3/alpha + R/beta. Storage integral at t=1 from SciPy 1.17.1 quad, scripts/resolution_reference.py."
+
+["nereids-physics::resolution::tests::rates_on_emission_clock"]
+kind = "closed-form"
+source = "Positive gamma rate; mode of Gamma(3, alpha) = 2/alpha."
+
+["nereids-physics::resolution::tests::detector_bin_quadrature"]
+kind = "other-implementation"
+source = "scripts/resolution_reference.py, SciPy 1.17.1 integrate.quad over emission and detection times."
+
+["nereids-physics::resolution::tests::exponential_area_and_mean"]
+kind = "closed-form"
+source = "Larson ORNL/TM-9179/R8 Eq. III C1 c.2; exponential mean minus mode, computed by SciPy 1.17.1 brentq in scripts/resolution_reference.py."
+
+["nereids-physics::resolution::tests::gaussian_widths_and_quadrature"]
+kind = "closed-form"
+source = "Larson ORNL/TM-9179/R8 III.C.1.a: variance W^2/2, FWHM=2 sqrt(ln 2) W, convolution of Gaussians adds their variances."
+
+["nereids-physics::resolution::tests::rebound_path_and_window_support"]
+kind = "closed-form"
+source = "The emission delay is independent of the detector flight path; equal physical paths give identical transforms and support includes delayed arrivals."
+
+["nereids-physics::resolution::tests::delayed_linear_spectrum_at_window_edge"]
+kind = "closed-form"
+source = "Translation of a linear function by mean delay: a symmetric triangle centered at 1 us maps 0.6 + 0.1 (t - 100) to 0.5 at t = 100 us."
+
+["nereids-physics::resolution::tests::emission_mean_between_reference_energies"]
+kind = "closed-form"
+source = "Ikeda and Carpenter, NIM A 239 (1985) 536: 3/alpha(E) + R/beta = 2.5 microseconds at 9 eV."
+
+["tests/test_resolution.py::test_moderator_delay_on_linear_spectrum"]
+kind = "closed-form"
+source = "A linear source spectrum with slope 0.005 per microsecond and mean moderator delay 3/1 + 0.25/0.25 = 4 microseconds gives 0.6 - 0.005 * 4 = 0.58."
+
+["nereids-physics::resolution::tests::narrow_line_between_detector_samples"]
+kind = "closed-form"
+source = "Convolution of two exp(-x^2/W^2) Gaussians gives the quadrature width and amplitude W_line/W_combined."
+
+["nereids-physics::resolution::tests::negligible_storage_weight_keeps_finite_energy_bounds"]
+kind = "other-implementation"
+source = "scripts/resolution_reference.py, SciPy 1.17.1 gammaincc, quad and brentq for total survival equal to float epsilon with alpha=1 and R=1e-20, beta=0.001 for the prompt distribution and beta=0.025 with the 0.35-microsecond channel triangle."
+
+["nereids-physics::resolution::tests::folded_moderator_quadrature_between_references"]
+kind = "other-implementation"
+source = "scripts/resolution_reference.py, SciPy 1.17.1 gamma CDF and direct quadrature of the storage convolution and a 0.35-microsecond triangular channel at alpha=2."
+
+["nereids-physics::resolution::tests::tabulated_midpoint_preserves_delay_and_width"]
+kind = "closed-form"
+source = "Logarithmic midpoint of triangular half-widths 1 and 4 gives 2; piecewise-linear integration about the common mean 3 gives masses 1/8, 3/8, 3/8, 1/8."
+
+["nereids-physics::resolution::tests::extreme_width_and_rate_limits"]
+kind = "closed-form"
+source = "Convolution with a delta distribution preserves the exponential law. For W tending to zero the exponential bin has mass exp(-1/2)-exp(-5/2); for alpha tending to infinity and beta=R=1 the emission density at t=1 tends to exp(-1)."

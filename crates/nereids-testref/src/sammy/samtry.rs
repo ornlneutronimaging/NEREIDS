@@ -1,9 +1,8 @@
 use super::*;
 use nereids_endf::parser::parse_endf;
 use nereids_endf::resonance::ResonanceData;
-use nereids_physics::auxiliary_grid;
 use nereids_physics::doppler;
-use nereids_physics::resolution::{self, ResolutionFunction, ResolutionParams};
+use nereids_physics::resolution::{self, GaussianParams, Resolution};
 use nereids_physics::transmission::{self, InstrumentParams};
 use nereids_physics::xs::CrossSectionPlan;
 
@@ -91,16 +90,39 @@ fn validate_unbroadened_cross_sections(
 
 fn build_instrument_params(inp: &SammyInpConfig) -> Option<InstrumentParams> {
     let (flight_path, delta_t, delta_l, delta_e) = sammy_to_nereids_resolution(inp)?;
-    let res_params = ResolutionParams::new(
+    let res_params = GaussianParams::new(
         flight_path,
         delta_t.max(0.0),
         delta_l.max(0.0),
         delta_e.max(0.0),
     )
-    .expect("SAMMY resolution parameters should produce valid ResolutionParams");
+    .expect("SAMMY resolution parameters should produce valid GaussianParams");
     Some(InstrumentParams {
-        resolution: ResolutionFunction::Gaussian(res_params),
+        resolution: Resolution::Gaussian(res_params),
     })
+}
+
+fn resolved_totals(
+    energies: &[f64],
+    materials: &[ResonanceData],
+    temperature: f64,
+    instrument: Option<&InstrumentParams>,
+) -> Vec<Vec<f64>> {
+    let work = transmission::broadened_cross_sections_on_working_grid(
+        energies,
+        materials,
+        temperature,
+        instrument,
+        None,
+    )
+    .unwrap();
+    work.sigma
+        .into_iter()
+        .map(|xs| match instrument {
+            Some(i) => i.resolution.broaden(&work.layout, &xs).unwrap(),
+            None => xs,
+        })
+        .collect()
 }
 
 fn validate_broadened_cross_sections(
@@ -136,28 +158,12 @@ fn validate_broadened_cross_sections(
         let t = transmission::forward_model(&energies, &sample, instrument.as_ref()).unwrap();
         vec![t.iter().map(|&v| -v.clamp(1e-30, 1.0).ln() / nd).collect()]
     } else {
-        let mut xs = transmission::broadened_cross_sections(
+        resolved_totals(
             &energies,
             &[resonance_data],
             temperature,
             instrument.as_ref(),
-            None,
         )
-        .unwrap();
-        if let Some(ref inst) = instrument {
-            xs = xs
-                .into_iter()
-                .map(|sigma| {
-                    nereids_physics::resolution::apply_resolution(
-                        &energies,
-                        &sigma,
-                        &inst.resolution,
-                    )
-                    .unwrap()
-                })
-                .collect();
-        }
-        xs
     };
 
     let xs_total = &broadened[0];
@@ -308,23 +314,12 @@ fn validate_cross_sections_multi(
     } else {
         inp.temperature_k
     };
-    let mut broadened = transmission::broadened_cross_sections(
+    let broadened = resolved_totals(
         &energies,
         &resonance_data_vec,
         temperature,
         instrument.as_ref(),
-        None,
-    )
-    .unwrap();
-    if let Some(ref inst) = instrument {
-        broadened = broadened
-            .into_iter()
-            .map(|sigma| {
-                nereids_physics::resolution::apply_resolution(&energies, &sigma, &inst.resolution)
-                    .unwrap()
-            })
-            .collect();
-    }
+    );
 
     let n_points = energies.len();
     let mut sigma_total = vec![0.0_f64; n_points];
@@ -459,38 +454,14 @@ fn validate_broadened_fission(
 
     let instrument = build_instrument_params(inp);
 
-    let res_params = instrument.as_ref().and_then(|inst| {
-        if let ResolutionFunction::Gaussian(ref p) = inst.resolution {
-            Some(p)
-        } else {
-            None
-        }
-    });
-
-    let resonances: Vec<(f64, f64)> = resonance_data
-        .ranges
-        .first()
-        .expect("at least one resonance range")
-        .l_groups
-        .iter()
-        .flat_map(|lg| {
-            lg.resonances.iter().filter_map(|r| {
-                if r.energy > 0.0 {
-                    let total_width = r.gg + r.gn.abs() + r.gfa.abs() + r.gfb.abs();
-                    Some((r.energy, total_width))
-                } else {
-                    None
-                }
-            })
-        })
-        .collect();
-
-    let (ext_energies, data_indices) =
-        auxiliary_grid::build_extended_grid(&energies, res_params, &resonances);
+    let grid = match &instrument {
+        Some(i) => i.spectrum_grid(&energies, &[&resonance_data]).unwrap(),
+        None => resolution::WorkingGrid::identity(&energies),
+    };
 
     let after_doppler: Vec<f64> = doppler::broaden(
         &CrossSectionPlan::new(&resonance_data).unwrap(),
-        &ext_energies,
+        &grid.energies,
         inp.temperature_k,
     )
     .unwrap()
@@ -499,13 +470,10 @@ fn validate_broadened_fission(
     .map(|xs| xs.fission)
     .collect();
 
-    let broadened = if let Some(ref inst) = instrument {
-        resolution::apply_resolution(&ext_energies, &after_doppler, &inst.resolution).unwrap()
-    } else {
-        after_doppler
+    let xs_at_data = match instrument {
+        Some(inst) => inst.resolution.broaden(&grid, &after_doppler).unwrap(),
+        None => after_doppler,
     };
-
-    let xs_at_data: Vec<f64> = data_indices.iter().map(|&i| broadened[i]).collect();
 
     let xs_map: std::collections::HashMap<u64, f64> = energies
         .iter()

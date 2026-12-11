@@ -797,10 +797,7 @@ fn compute_energies(state: &AppState, n_tof: usize) -> Result<Vec<f64>, String> 
                             tof, state.beamline.delay_us, corrected
                         ));
                     }
-                    Ok(nereids_core::constants::tof_to_energy(
-                        corrected,
-                        state.beamline.flight_path_m,
-                    ))
+                    Ok(nereids_core::units::EnergyScale { t0_us: state.beamline.delay_us, flight_path_m: state.beamline.flight_path_m }.energy_ev(tof))
                 })
                 .collect::<Result<Vec<f64>, String>>()?;
             // TOF ascending → energy descending, so reverse
