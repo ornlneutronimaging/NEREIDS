@@ -10,7 +10,7 @@ use crate::widgets::image_view::{apply_colormap, data_range, render_to_rgba};
 /// with a warning badge since they are based on estimated (not measured) uncertainty.
 pub fn summary_card(
     ui: &mut egui::Ui,
-    result: &nereids_pipeline::spatial::SpatialResult,
+    result: &crate::fit_display::MapDisplay,
     uncertainty_is_estimated: bool,
     counts: Option<&crate::counts::PixelFits>,
 ) {

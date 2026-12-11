@@ -4,11 +4,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::fit_display::MapDisplay;
 use nereids_endf::resonance::ResonanceData;
 use nereids_io::normalization::NormalizedData;
 use nereids_io::project::{EmbeddedData, PROJECT_SCHEMA_VERSION, ProjectSnapshot};
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
-use nereids_pipeline::spatial::SpatialResult;
 
 use crate::state::{
     AnalysisMode, AppState, DataType, EndfStatus, FitFeedback, FitInput, FittingType,
@@ -313,7 +313,7 @@ pub fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
             FitInput::RawCounts => "raw_counts",
         }
         .into(),
-        max_iter: state.lm_config.max_iter.min(u32::MAX as usize) as u32,
+        max_iter: state.counts_max_iterations.min(u32::MAX as usize) as u32,
         temperature_k: state.temperature_k,
         fit_temperature: state.fit_temperature,
         fit_energy_scale: Some(state.fit_energy_scale),
@@ -954,7 +954,7 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
         "normalized_transmission" => FitInput::NormalizedTransmission,
         _ => FitInput::RawCounts,
     };
-    state.lm_config.max_iter = snap.max_iter as usize;
+    state.counts_max_iterations = snap.max_iter as usize;
     state.temperature_k = snap.temperature_k;
     state.fit_temperature = snap.fit_temperature;
     state.fit_energy_scale = snap.fit_energy_scale.unwrap_or(false);
@@ -1242,7 +1242,7 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
         let converged_map = snap
             .converged_map
             .unwrap_or_else(|| ndarray::Array2::from_elem((1, 1), false));
-        let result = SpatialResult {
+        let result = MapDisplay {
             density_maps,
             uncertainty_maps,
             chi_squared_map,
@@ -1251,7 +1251,7 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
             temperature_uncertainty_map: snap.temperature_uncertainty_map,
             isotope_labels: snap.result_isotope_labels.unwrap_or_else(|| {
                 // Fallback for project files created before labels were stored
-                // in SpatialResult — derive from the restored isotope entries.
+                // in MapDisplay — derive from the restored isotope entries.
                 state
                     .isotope_entries
                     .iter()
@@ -1292,7 +1292,7 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
     // 16b. Restore single-pixel fit results
     if let Some(densities) = snap.single_fit_densities {
         let uncertainties = snap.single_fit_uncertainties;
-        let result = nereids_pipeline::pipeline::SpectrumFitResult {
+        let result = crate::fit_display::SpectrumDisplay {
             densities,
             uncertainties,
             reduced_chi_squared: snap.single_fit_chi_squared.unwrap_or(f64::NAN),

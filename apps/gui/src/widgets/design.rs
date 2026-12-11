@@ -1036,115 +1036,21 @@ pub(crate) fn resonance_energy_to_axis(
     }
 }
 
-/// Parameters for building a fit overlay line.
-pub(crate) struct FitLineParams<'a> {
-    pub result: &'a nereids_pipeline::pipeline::SpectrumFitResult,
-    pub resonance_data: &'a [nereids_endf::resonance::ResonanceData],
-    pub density_indices: &'a [usize],
-    pub density_ratios: &'a [f64],
-    pub energies: &'a [f64],
-    pub temperature_k: f64,
-    pub x_values: &'a [f64],
-    pub n_plot: usize,
-    /// Instrument resolution for the fit overlay.
-    /// When `Some`, the overlay applies resolution after Beer-Lambert.
-    pub instrument: Option<std::sync::Arc<nereids_physics::transmission::InstrumentParams>>,
-    /// Optional per-bin multiplier applied to the fitted transmission
-    /// before plotting.  Use this to scale T_fit to expected sample
-    /// counts in counts-mode display: `multiplier[i] = c · OB[i, y, x]`.
-    /// Length must be ≥ `n_plot`; ignored when `None`.
-    pub y_multiplier: Option<&'a [f64]>,
-}
-
-/// Build a fit overlay line from a `SpectrumFitResult`.
-///
-/// Returns `None` if the fit didn't converge, no resonance data is provided,
-/// or model construction fails.
-///
-/// `resonance_data` should contain data for ALL fitted entities
-/// (individual isotopes + group members). `density_indices` and `density_ratios`
-/// map each resonance data entry to a density parameter index and its abundance ratio.
-pub(crate) fn build_fit_line(p: &FitLineParams<'_>) -> Option<Line<'static>> {
-    if !p.result.converged {
-        return None;
-    }
-    if p.resonance_data.is_empty() {
-        return None;
-    }
-    let resonance_data: Vec<_> = p.resonance_data.to_vec();
-    let overlay_temp = p.result.temperature_k.unwrap_or(p.temperature_k);
-    let model = nereids_fitting::transmission_model::TransmissionFitModel::new(
-        p.energies.to_vec(),
-        resonance_data,
-        overlay_temp,
-        p.instrument.clone(),
-        (p.density_indices.to_vec(), p.density_ratios.to_vec()),
-        None,
-    )
-    .ok()?;
-
-    use nereids_fitting::lm::FitModel;
-    let fitted_t = model.evaluate(&p.result.densities).ok()?;
-    let n_fit = p.n_plot.min(fitted_t.len()).min(p.x_values.len());
-    // Apply the fitted Anorm + SAMMY 6-term background polynomial so the
-    // overlay matches the actual forward model the solver fitted, not just
-    // bare Beer-Lambert transmission.
-    //
-    //   y = Anorm · T(E) + BackA + BackB/√E + BackC·√E + BackD·exp(-BackF/√E)
-    //
-    // Then `y_multiplier` (= c·OB[i] in counts mode) scales the result to
-    // the displayed y-axis.  When bg fit was absent, the pipeline emits
-    // `anorm = 1.0` and `background = [0, 0, 0]` (the joint-Poisson
-    // convention — see `fit_counts_joint_poisson`'s background readout
-    // fallback in pipeline.rs), so this reduces to bare T·multiplier — i.e.
-    // identical to the pre-fix overlay for fits without background.
-    let fit_points: PlotPoints = (0..n_fit)
-        .filter(|&i| p.x_values[i].is_finite())
-        .map(|i| {
-            let e = p.energies.get(i).copied().unwrap_or(f64::NAN);
-            let bg_poly = if e > 0.0 && e.is_finite() {
-                let sqrt_e = e.sqrt();
-                // `back_d` / `back_f` are `Option<f64>`: `None` means
-                // "exponential tail not fit" (counts-KL path, LM with
-                // `fit_back_d=false`, or a project reload that dropped
-                // the unpersisted maps).  Drop the tail term entirely
-                // in that case.  SAMMY pairs BackD/BackF, so
-                // `(Some, Some)` is the only arm that fires in
-                // practice.
-                let exp_tail = match (p.result.back_d, p.result.back_f) {
-                    (Some(bd), Some(bf)) => bd * (-bf / sqrt_e).exp(),
-                    _ => 0.0,
-                };
-                p.result.background[0]
-                    + p.result.background[1] / sqrt_e
-                    + p.result.background[2] * sqrt_e
-                    + exp_tail
-            } else {
-                // Non-positive or non-finite energy: skip the polynomial.
-                // BackB/√E and BackD·exp(-BackF/√E) blow up at E ≤ 0, and
-                // the spectrum already filters non-finite x via build_spectrum_x_axis.
-                0.0
-            };
-            let y_corrected = p.result.anorm * fitted_t[i] + bg_poly;
-            // Issue #635: the multiplicative baseline is OUTERMOST —
-            // y = B(E)·[Anorm·T + additive background] — reconstructed with
-            // the EXACT E_ref the fit used (stored on the result).  `None`
-            // (baseline not fit, or a reload that dropped it) leaves the
-            // overlay unchanged.
-            let y_corrected = match (p.result.baseline, p.result.baseline_e_ref_ev) {
-                (Some(b), Some(e_ref)) if e > 0.0 && e.is_finite() && e_ref > 0.0 => {
-                    let z = (e / e_ref).ln();
-                    (b[0] + b[1] * z + b[2] * z * z) * y_corrected
-                }
-                _ => y_corrected,
-            };
-            let y = match p.y_multiplier {
-                Some(m) if i < m.len() => m[i] * y_corrected,
-                _ => y_corrected,
-            };
-            [p.x_values[i], y]
-        })
-        .collect();
+pub(crate) fn build_fit_line(
+    state: &AppState,
+    result: &crate::fit_display::SpectrumDisplay,
+    x_values: &[f64],
+    n_plot: usize,
+) -> Option<Line<'static>> {
+    let energies = state.energies.as_ref()?;
+    let fitted = crate::transmission::fitted_spectrum(state, result, energies)?;
+    let fit_points = x_values
+        .iter()
+        .zip(fitted)
+        .take(n_plot)
+        .filter(|(x, _)| x.is_finite())
+        .map(|(&x, y)| [x, y])
+        .collect::<PlotPoints>();
     Some(
         Line::new("Fit", fit_points)
             .width(1.25)

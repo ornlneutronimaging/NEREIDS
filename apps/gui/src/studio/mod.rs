@@ -6,8 +6,6 @@
 //!   2. Mini-inspector sidebar (right, 220px, Analysis tab only)
 //!   3. Central panel with document tabs (Analysis / Forward Model / Detectability)
 
-use std::sync::Arc;
-
 use crate::guided::{detectability, forward_model, result_widgets};
 use crate::state::{AppState, Colormap, EndfStatus, SpectrumAxis, StudioDocTab};
 use crate::theme::ThemeColors;
@@ -397,31 +395,10 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
             .collect();
         Some(Line::new("Fitted transmission", pts))
     } else {
-        state.pixel_fit_result.as_ref().and_then(|result| {
-            let energies = state.energies.as_ref()?;
-            let (all_rd, density_indices, density_ratios) =
-                design::collect_all_resonance_data_with_mapping(state);
-            let instrument = design::build_resolution_function(
-                state.resolution_enabled,
-                &state.resolution_mode,
-                state.beamline.flight_path_m,
-            )
-            .ok()
-            .flatten()
-            .map(|r| Arc::new(nereids_physics::transmission::InstrumentParams { resolution: r }));
-            design::build_fit_line(&design::FitLineParams {
-                result,
-                resonance_data: &all_rd,
-                density_indices: &density_indices,
-                density_ratios: &density_ratios,
-                energies,
-                temperature_k: state.temperature_k,
-                x_values: &x_values,
-                n_plot,
-                instrument,
-                y_multiplier: None,
-            })
-        })
+        state
+            .pixel_fit_result
+            .as_ref()
+            .and_then(|result| design::build_fit_line(state, result, &x_values, n_plot))
     };
     // Spectrum plot
     let plot_height = ui.available_height().clamp(200.0, 400.0);
@@ -988,14 +965,13 @@ fn extract_pixel_fit_info(
     Some((densities, temp, chi2_r, converged))
 }
 
-/// Build the residuals cache by constructing a `TransmissionFitModel`, evaluating
-/// the forward model, and computing residuals against measured data.
+/// Compute residuals against the selected fitted spectrum.
 ///
 /// Returns `None` if any prerequisite is missing (no energies, etc.).
 fn build_residuals_cache(
     state: &AppState,
     pixel: (usize, usize),
-    densities: &[f64],
+    _densities: &[f64],
     temperature_k: f64,
     chi2_r: f64,
 ) -> Option<crate::state::CachedResiduals> {
@@ -1009,43 +985,8 @@ fn build_residuals_cache(
         return None;
     }
 
-    // Collect resonance data for all enabled isotopes and groups.
-    let (resonance_data, density_indices, density_ratios) =
-        design::collect_all_resonance_data_with_mapping(state);
-    if resonance_data.is_empty() {
-        return None;
-    }
-
-    // Guard: density parameter count must match the mapping's expected count.
-    let n_density_params = density_indices.iter().max().map_or(0, |&m| m + 1);
-    if densities.len() != n_density_params {
-        return None; // stale result with different isotope config
-    }
-
-    // Build instrument params from current resolution settings.
-    let instrument = {
-        use nereids_physics::transmission::InstrumentParams;
-        design::build_resolution_function(
-            state.resolution_enabled,
-            &state.resolution_mode,
-            state.beamline.flight_path_m,
-        )
-        .ok()?
-        .map(|resolution| std::sync::Arc::new(InstrumentParams { resolution }))
-    };
-
-    let model = nereids_fitting::transmission_model::TransmissionFitModel::new(
-        energies.clone(),
-        resonance_data,
-        temperature_k,
-        instrument,
-        (density_indices, density_ratios),
-        None,
-    )
-    .ok()?;
-
-    use nereids_fitting::lm::FitModel;
-    let fitted = model.evaluate(densities).ok()?;
+    let fit = crate::guided::analyze::selected_pixel_fit_result_for_overlay(state, py, px)?;
+    let fitted = crate::transmission::fitted_spectrum(state, &fit, energies)?;
     let n_plot = n_tof.min(energies.len()).min(fitted.len());
     if n_plot == 0 {
         return None;
@@ -1326,15 +1267,16 @@ fn solver_card(ui: &mut egui::Ui, state: &mut AppState) {
 
     design::card_with_header(ui, "Fit settings", None, |ui| {
         crate::guided::analyze::fit_input_picker(ui, state);
-        ui.horizontal(|ui| {
-            ui.label("Max iter:");
-            let prev = state.lm_config.max_iter;
-            ui.add(egui::DragValue::new(&mut state.lm_config.max_iter).range(1..=10000));
-            if state.lm_config.max_iter != prev {
-                state.mark_dirty(GuidedStep::Analyze);
-            }
-        });
-
+        if state.fit_input == crate::state::FitInput::RawCounts {
+            ui.horizontal(|ui| {
+                ui.label("Max iter:");
+                let prev = state.counts_max_iterations;
+                ui.add(egui::DragValue::new(&mut state.counts_max_iterations).range(1..=10000));
+                if state.counts_max_iterations != prev {
+                    state.mark_dirty(GuidedStep::Analyze);
+                }
+            });
+        }
         ui.horizontal(|ui| {
             ui.label("Temp:");
             let prev = state.temperature_k;

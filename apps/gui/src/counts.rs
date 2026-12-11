@@ -1,3 +1,4 @@
+use crate::fit_display::{MapDisplay, SpectrumDisplay};
 use crate::state::{AppState, EndfStatus};
 use ndarray::{Array2, Array3};
 use nereids_counts::{
@@ -5,7 +6,6 @@ use nereids_counts::{
     EnergyScale, GaussianParams, Parameter, Resolution, fit_counts, map_counts,
 };
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
-use nereids_pipeline::{pipeline::SpectrumFitResult, spatial::SpatialResult};
 use std::sync::Arc;
 
 pub(crate) struct Acquisition {
@@ -21,11 +21,6 @@ pub(crate) type PixelFits = Array2<Option<Result<CountsFit, CountsError>>>;
 
 impl Acquisition {
     pub(crate) fn new(state: &AppState) -> Result<Self, String> {
-        if state.fit_energy_scale {
-            return Err(
-                "Use calibrate_counts on a reference sample to fit the energy scale".into(),
-            );
-        }
         if !matches!(
             (state.spectrum_unit, state.spectrum_kind),
             (SpectrumUnit::TofMicroseconds, SpectrumValueKind::BinEdges)
@@ -60,8 +55,10 @@ impl Acquisition {
             },
             resolution,
         );
+        let calibration = state.calibration.clone().unwrap_or(calibration);
         let mut config = CountsConfig {
-            max_iterations: state.lm_config.max_iter,
+            reference_energy_ev: state.normalization_reference_ev,
+            max_iterations: state.counts_max_iterations,
             ..CountsConfig::default()
         };
         let mut names = vec![];
@@ -180,11 +177,59 @@ impl Acquisition {
         Ok(d)
     }
 
+    pub(crate) fn calibrate(&self, y: usize, x: usize) -> Result<Calibration, String> {
+        use nereids_counts::{CalibrationKernel, Reference, calibrate_counts};
+        let data = self.region(&[(y, x)])?;
+        let scale = self.calibration.energy_scale;
+        let free = |initial, lower, upper| Parameter {
+            initial,
+            lower,
+            upper,
+        };
+        let kernel = match &self.calibration.resolution {
+            Resolution::Gaussian(g) => CalibrationKernel::Gaussian([
+                if g.delta_t_us() > 0. {
+                    free(g.delta_t_us(), 0., 20.)
+                } else {
+                    Parameter::fixed(0.)
+                },
+                Parameter::fixed(g.delta_l_m()),
+                Parameter::fixed(g.delta_e_us()),
+            ]),
+            Resolution::Tabulated(table) => CalibrationKernel::Tabulated {
+                table: table.clone(),
+                reference_ev: self
+                    .config
+                    .reference_energy_ev
+                    .unwrap_or_else(|| table.ref_energies()[0]),
+                widths: [free(1., 0.1, 10.), free(0., -1., 1.)],
+            },
+            Resolution::IkedaCarpenter(_) => {
+                return Err("Select a Gaussian or tabulated reference kernel".into());
+            }
+        };
+        let mut composition = self.config.groups.clone();
+        for group in &mut composition {
+            group.density = Parameter::fixed(group.density.initial);
+        }
+        let reference = Reference {
+            composition,
+            temperature_k: self.config.temperature.initial,
+            t0_us: free(scale.t0_us, scale.t0_us - 10., scale.t0_us + 10.),
+            flight_path_m: free(
+                scale.flight_path_m,
+                scale.flight_path_m * 0.95,
+                scale.flight_path_m * 1.05,
+            ),
+            kernel,
+        };
+        calibrate_counts(&data, &reference, &self.config).map_err(|e| e.to_string())
+    }
     pub(crate) fn map(
         &self,
         mask: Option<&Array2<bool>>,
         progress: &dyn Fn(usize, usize),
-    ) -> Result<(SpatialResult, PixelFits), String> {
+    ) -> Result<(MapDisplay, PixelFits), String> {
         let (_, h, w) = self.sample.dim();
         if mask.is_some_and(|m| m.dim() != (h, w)) {
             return Err("Dead-pixel mask has incorrect dimensions".into());
@@ -203,7 +248,7 @@ impl Acquisition {
             .map_err(|e| e.to_string())?;
         let empty = || Array2::from_elem((h, w), f64::NAN);
         let mut results = Array2::from_elem((h, w), None);
-        let mut spatial = SpatialResult {
+        let mut spatial = MapDisplay {
             density_maps: vec![empty(); self.names.len()],
             uncertainty_maps: vec![empty(); self.names.len()],
             chi_squared_map: empty(),
@@ -286,7 +331,7 @@ pub(crate) fn single(state: &mut AppState, pixels: &[(usize, usize)]) {
                 temperature_k: Some(f.temperature_k),
                 warnings: vec![],
             });
-            state.pixel_fit_result = Some(SpectrumFitResult {
+            state.pixel_fit_result = Some(SpectrumDisplay {
                 densities: f.densities.clone(),
                 uncertainties: Some(
                     f.density_errors

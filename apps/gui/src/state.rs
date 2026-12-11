@@ -6,16 +6,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 
+use crate::fit_display::MapDisplay;
+use crate::fit_display::SpectrumDisplay;
 use nereids_endf::resonance::ResonanceData;
-use nereids_fitting::lm::LmConfig;
 use nereids_io::endf::EndfLibrary;
 use nereids_io::nexus::{Hdf5TreeEntry, NexusMetadata};
 use nereids_io::normalization::NormalizedData;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 use nereids_io::tof::BeamlineParams;
-use nereids_pipeline::detectability::TraceDetectabilityReport;
-use nereids_pipeline::pipeline::SpectrumFitResult;
-use nereids_pipeline::spatial::SpatialResult;
+use nereids_transmission::detectability::TraceMetrics;
 
 /// Lightweight session cache for persistence across app restarts.
 /// Only stores the subset of state needed to resume a previous pipeline.
@@ -755,7 +754,9 @@ pub struct AppState {
 
     // -- Fitting --
     pub temperature_k: f64,
-    pub lm_config: LmConfig,
+    pub counts_max_iterations: usize,
+    pub calibration: Option<nereids_physics::calibration::Calibration>,
+    pub normalization_reference_ev: Option<f64>,
     pub fit_temperature: bool,
     /// Fit residual energy-scale calibration (TZERO `t₀` μs + flight-path
     /// `L_scale`) as free parameters per SAMMY equivalent.  Composes with
@@ -815,14 +816,14 @@ pub struct AppState {
     pub hidden_isotope_tracks: std::collections::HashSet<(u32, u32)>,
 
     // -- Results --
-    pub pixel_fit_result: Option<SpectrumFitResult>,
+    pub pixel_fit_result: Option<SpectrumDisplay>,
     pub counts_pixel: Option<nereids_counts::CountsFit>,
     pub counts_observed: Option<nereids_counts::CountsData>,
     /// Generation counter; incremented each time `pixel_fit_result` is replaced.
     pub fit_result_gen: u64,
     /// Cached residuals for the Studio dock (keyed by `fit_result_gen` + resolution config).
     pub residuals_cache: Option<CachedResiduals>,
-    pub spatial_result: Option<SpatialResult>,
+    pub spatial_result: Option<MapDisplay>,
     pub counts_spatial: Option<crate::counts::PixelFits>,
     /// Prominent feedback from last fit attempt (pixel or ROI).
     pub last_fit_feedback: Option<FitFeedback>,
@@ -892,7 +893,7 @@ pub struct AppState {
 
     // -- Background task receivers and cancellation --
     pub pending_spatial:
-        Option<mpsc::Receiver<Result<(SpatialResult, Option<crate::counts::PixelFits>), String>>>,
+        Option<mpsc::Receiver<Result<(MapDisplay, Option<crate::counts::PixelFits>), String>>>,
     pub pending_endf: Option<mpsc::Receiver<EndfFetchResult>>,
     pub cancel_token: Arc<AtomicBool>,
 
@@ -921,7 +922,7 @@ pub struct AppState {
     pub detect_energy_min: f64,
     pub detect_energy_max: f64,
     pub detect_n_energy_points: usize,
-    pub detect_results: Vec<(String, TraceDetectabilityReport)>,
+    pub detect_results: Vec<(String, TraceMetrics)>,
     pub pending_detect_endf: Option<mpsc::Receiver<EndfFetchResult>>,
     pub is_fetching_detect_endf: bool,
     pub detect_endf_library: EndfLibrary,
@@ -1648,7 +1649,9 @@ impl Default for AppState {
             resolution_mode: ResolutionMode::default(),
 
             temperature_k: 296.0,
-            lm_config: LmConfig::default(),
+            counts_max_iterations: 200,
+            calibration: None,
+            normalization_reference_ev: None,
             fit_temperature: false,
             fit_energy_scale: false,
             fit_energy_range: None,
