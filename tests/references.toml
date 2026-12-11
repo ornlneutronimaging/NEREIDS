@@ -695,7 +695,7 @@ source = "High-energy isolated s-wave Breit-Wigner capture convolved with a Gaus
 
 ["nereids-physics::doppler::tests::sammy_ex001_capture"]
 kind = "other-implementation"
-source = "SAMMY sample ex001a.lst, 300 K capture, seven printed energy and cross-section pairs transcribed from the distributed listing."
+source = "SAMMY 8.1.pre-b1 (9ea5e187), samexm_new/ex001_new/answers/ex001a.lst and ex001a.lpt, 300 K capture. Larson ORNL/TM-9179/R8 III.A.2–3, III.B.1, 396 auxiliary points."
 
 ["nereids-physics::doppler::tests::resolution_rejects_unsorted_energies"]
 kind = "closed-form"
