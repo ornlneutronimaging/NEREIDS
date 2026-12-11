@@ -126,24 +126,19 @@ fn check(name: &str, text: &str) {
     let bounds = vec![(f64::NEG_INFINITY, f64::INFINITY); expected.len()];
     for (i, start) in starts.iter().enumerate() {
         let result = least_squares(&model, &y, &vec![1.0; y.len()], start, &bounds);
-        if i == 0 {
-            match name {
-                "BoxBOD" => {
-                    assert!(matches!(result, Err(LmError::NonFinitePrediction { .. })));
-                    continue;
-                }
-                "MGH10" | "Eckerle4" => {
-                    let Err(LmError::IterationLimit(state)) = result else {
-                        panic!("{result:?}")
-                    };
-                    println!(
-                        "{name} start 1: iteration limit at chi-square {:.12e}",
-                        state.chi_square
-                    );
-                    continue;
-                }
-                _ => {}
-            }
+        if i == 0 && name == "BoxBOD" {
+            assert!(matches!(result, Err(LmError::SingularNormalMatrix)));
+            continue;
+        }
+        if i == 0 && matches!(name, "MGH10" | "Eckerle4") {
+            let Err(LmError::IterationLimit(state)) = result else {
+                panic!("{result:?}")
+            };
+            println!(
+                "{name} start 1: iteration limit at chi-square {:.12e}",
+                state.chi_square
+            );
+            continue;
         }
         let fit = result.unwrap();
         let variance = fit.state.chi_square / fit.degrees_of_freedom as f64;

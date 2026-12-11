@@ -189,6 +189,10 @@ fn iteration_limit_state() {
     close(last.parameters[0], 2.0 / 1.001);
     close(last.chi_square, (2.0 - 2.0 / 1.001_f64).powi(2));
     assert_eq!(last.active_bounds, [ActiveBound::Free]);
+    let fit = solve(&model, &[Some(5.0)], &[1.0], &[0.0], &[(0.0, 1.0)], 1).unwrap();
+    assert_eq!(fit.state.active_bounds, [ActiveBound::Upper]);
+    assert_eq!(fit.state.chi_square, 16.0);
+    assert!(fit.covariance.is_empty());
 }
 
 #[test]
@@ -257,4 +261,39 @@ fn rounded_linear_solution() {
     let fit = least_squares(&model, &[Some(29.0)], &[1.0], &[0.0], &[OPEN]).unwrap();
     assert!((fit.state.parameters[0] - 29.0 / 7.0).abs() <= f64::EPSILON * 29.0 / 7.0);
     close(fit.covariance[0][0], 1.0 / 49.0);
+}
+
+#[test]
+fn nearly_parallel_columns() {
+    let model = Curve {
+        x: vec![-1.0, 0.0, 1.0],
+        equation: |x, p: &[f64]| {
+            let d = 1.0 + 1e-6 * x;
+            (p[0] + p[1] * d, vec![1.0, d])
+        },
+    };
+    let fit = least_squares(
+        &model,
+        &[Some(0.99), Some(-2.0), Some(1.01)],
+        &[1.0; 3],
+        &[0.0; 2],
+        &[OPEN; 2],
+    )
+    .unwrap();
+    assert!(
+        (fit.state.parameters[1] / 1e4 - 1.0).abs() < 1e-4,
+        "{fit:?}"
+    );
+    close(fit.state.chi_square, 6.0);
+}
+
+#[test]
+fn logarithm_domain() {
+    let model = Curve {
+        x: vec![0.0],
+        equation: |_, p: &[f64]| (p[0].ln(), vec![1.0 / p[0]]),
+    };
+    let fit = least_squares(&model, &[Some(-10.0)], &[1.0], &[1.0], &[OPEN]).unwrap();
+    close(fit.state.parameters[0], (-10.0_f64).exp());
+    close(fit.state.chi_square, 0.0);
 }

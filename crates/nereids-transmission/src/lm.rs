@@ -27,11 +27,11 @@ impl ActiveBound {
         }
     }
 
-    fn allows_step(self, direction: f64) -> bool {
+    fn allows_step(self, direction: f64, roundoff: f64) -> bool {
         match self {
             Self::Free => true,
-            Self::Lower => direction > 0.0,
-            Self::Upper => direction < 0.0,
+            Self::Lower => direction > roundoff,
+            Self::Upper => direction < -roundoff,
             Self::Fixed => false,
         }
     }
@@ -246,6 +246,14 @@ fn chi_square(residuals: &[f64]) -> Result<f64, LmError> {
     }
 }
 
+struct Trial {
+    parameters: Vec<f64>,
+    residuals: Vec<f64>,
+    cost: f64,
+    reduction: f64,
+    predicted: f64,
+}
+
 fn solve(
     model: &impl Model,
     data: &[Option<f64>],
@@ -293,7 +301,6 @@ fn solve(
         .iter()
         .map(|p| (f64::EPSILON * p.value.abs()) / p.sigma)
         .collect();
-    let mut relative_change = 0.0;
     let mut damping = 1.0e-3;
     let mut growth = 2.0;
     for iterations in 0..=limit {
@@ -303,8 +310,20 @@ fn solve(
             .zip(bounds)
             .map(|(&p, &b)| ActiveBound::at(p, b))
             .collect();
+        let gradient_roundoff: Vec<f64> = linear
+            .columns
+            .iter()
+            .map(|column| {
+                column
+                    .iter()
+                    .zip(&residual_roundoff)
+                    .filter(|(c, _)| **c != 0.0)
+                    .map(|(c, e)| c.abs() * e)
+                    .sum()
+            })
+            .collect();
         let mut free: Vec<_> = (0..start.len())
-            .filter(|&j| active_bounds[j].allows_step(linear.gradient[j]))
+            .filter(|&j| active_bounds[j].allows_step(linear.gradient[j], gradient_roundoff[j]))
             .collect();
         if free.len() > included {
             return Err(LmError::InsufficientPoints {
@@ -318,50 +337,76 @@ fn solve(
             iterations,
             active_bounds,
         };
-        let gradient_tolerance = f64::EPSILON.sqrt() * cost.sqrt();
-        // Require a small residual-column cosine within observation roundoff and negligible relative chi-square change.
-        let stationary = free.iter().all(|&j| {
-            let roundoff: f64 = linear.columns[j]
+        let evaluate_trial = |lambda| -> Result<Trial, LmError> {
+            let (parameters, predicted) =
+                linear.trial(&parameters, bounds, &free, lambda, &residuals)?;
+            let next = problem.residuals(&parameters)?;
+            let cost = chi_square(&next)?;
+            let reduction = residuals
                 .iter()
-                .zip(&residual_roundoff)
-                .filter(|(c, _)| **c != 0.0)
-                .map(|(c, e)| c.abs() * e)
+                .zip(&next)
+                .map(|(a, b)| (a - b) * (a + b))
                 .sum();
-            linear.gradient[j].abs() <= gradient_tolerance + roundoff
-        });
-        if stationary && relative_change <= 1.0e-12 {
-            free.retain(|&j| active_bounds[j] == ActiveBound::Free);
-            let covariance = linear.covariance(&free)?;
-            return Ok(LmFit {
-                state: state(active_bounds),
-                degrees_of_freedom: included - free.len(),
-                covariance,
-            });
+            Ok(Trial {
+                parameters,
+                residuals: next,
+                cost,
+                reduction,
+                predicted,
+            })
+        };
+        let gradient_tolerance = f64::EPSILON.sqrt() * cost.sqrt();
+        // Require a small free-column residual cosine and negligible relative chi-square change on an undamped projected step.
+        let stationary = free
+            .iter()
+            .all(|&j| linear.gradient[j].abs() <= gradient_tolerance + gradient_roundoff[j]);
+        if stationary {
+            let roundoff: f64 = residual_roundoff
+                .iter()
+                .zip(&residuals)
+                .map(|(e, r)| e * (2.0 * r.abs() + e))
+                .sum();
+            let tolerance = 1e-12 * cost + roundoff;
+            match evaluate_trial(0.0) {
+                Ok(trial)
+                    if trial.reduction.abs() <= tolerance && trial.predicted.abs() <= tolerance =>
+                {
+                    if iterations < limit && trial.cost < cost && trial.predicted > 0.0 {
+                        parameters = trial.parameters;
+                        residuals = trial.residuals;
+                        cost = trial.cost;
+                        continue;
+                    }
+                    free.retain(|&j| active_bounds[j] == ActiveBound::Free);
+                    let covariance = linear.covariance(&free)?;
+                    return Ok(LmFit {
+                        state: state(active_bounds),
+                        degrees_of_freedom: included - free.len(),
+                        covariance,
+                    });
+                }
+                Err(LmError::SingularNormalMatrix) => return Err(LmError::SingularNormalMatrix),
+                _ => {}
+            }
         }
         if iterations == limit {
             return Err(LmError::IterationLimit(state(active_bounds)));
         }
-        let (trial, predicted) = linear.trial(&parameters, bounds, &free, damping, &residuals)?;
-        let next = problem.residuals(&trial)?;
-        let next_cost = chi_square(&next)?;
-        let reduction: f64 = residuals
-            .iter()
-            .zip(&next)
-            .map(|(a, b)| (a - b) * (a + b))
-            .sum();
-        if predicted > 0.0 && reduction > 0.0 {
-            let gain = reduction / predicted;
-            relative_change = reduction / cost;
-            parameters = trial;
-            residuals = next;
-            cost = next_cost;
-            damping = (damping * (1.0 - (2.0 * gain - 1.0).powi(3)).max(1.0 / 3.0))
-                .max(f64::EPSILON.sqrt() * f64::EPSILON);
-            growth = 2.0;
-        } else {
-            relative_change = 0.0;
-            damping = (damping * growth).min(1.0 / f64::EPSILON);
-            growth *= 2.0;
+        match evaluate_trial(damping) {
+            Ok(trial) if trial.predicted > 0.0 && trial.reduction > 0.0 => {
+                let gain = trial.reduction / trial.predicted;
+                parameters = trial.parameters;
+                residuals = trial.residuals;
+                cost = trial.cost;
+                damping =
+                    (damping * (1.0 - (2.0 * gain - 1.0).powi(3)).max(1.0 / 3.0)).max(f64::EPSILON);
+                growth = 2.0;
+            }
+            Err(error) if damping >= 1.0 / f64::EPSILON => return Err(error),
+            _ => {
+                damping = (damping * growth).min(1.0 / f64::EPSILON);
+                growth *= 2.0;
+            }
         }
     }
     unreachable!()

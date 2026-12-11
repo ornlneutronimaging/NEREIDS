@@ -17,11 +17,12 @@
 "nereids-transmission::lm::tests::invalid_inputs_and_overflow" = { kind = "closed-form", source = "Finite observations and feasible starts define the weighted objective. The square of 1e300 exceeds binary64 range." }
 "nereids-transmission::lm::tests::nonfinite_model_outputs" = { kind = "closed-form", source = "A real least-squares linearization requires finite f and df/dtheta on included rows." }
 "nereids-transmission::lm::tests::singular_design" = { kind = "closed-form", source = "Two repeated rows (1,1) give determinant zero." }
-"nereids-transmission::lm::tests::iteration_limit_state" = { kind = "closed-form", source = "For y=2, f(p)=p at p=0, the damped normal equation gives p1=2/(1+0.001)." }
+"nereids-transmission::lm::tests::iteration_limit_state" = { kind = "closed-form", source = "For y=2, f(p)=p at p=0, the damped normal equation gives p1=2/(1+0.001). For y=5 on [0,1], the minimum is at p=1 with RSS=16." }
 "nereids-transmission::lm::tests::scipy_bounded_regressions" = { kind = "other-implementation", fixture = "crates/nereids-transmission/tests/data/scipy_reference.txt", generator = "crates/nereids-transmission/tests/data/scipy_reference.py", version = "SciPy 1.18.1" }
-
 "nereids-transmission::lm::tests::rounded_linear_solution" = { kind = "closed-form", source = "For y=7p=29 the solution is 29/7 rounded to binary64; its unit-weight variance is 1/49." }
 
+"nereids-transmission::lm::tests::nearly_parallel_columns" = { kind = "closed-form", source = "For x=(-1,0,1), y=(1,-2,1)+0.01x and f=a+b(1+1e-6x), orthogonality gives b=10000, a=-b and RSS=6." }
+"nereids-transmission::lm::tests::logarithm_domain" = { kind = "closed-form", source = "The real solution of log(p)=-10 is p=exp(-10)." }
 ["nereids-io::endf::tests::fe56_distribution_names"]
 kind = "published"
 source = "NNDC ENDF/B-VIII.0 neutron release notes p. 14, https://www.nndc.bnl.gov/endf-b8.0/lists/neutrons-releaseNotes.pdf; IAEA ENDF/B-VIII.0 neutron directory, https://www-nds.iaea.org/public/download-endf/ENDF-B-VIII.0/n/"
