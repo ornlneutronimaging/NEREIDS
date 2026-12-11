@@ -167,7 +167,7 @@ fn test_tr135_si28_parse() {
 }
 
 #[test]
-#[ignore = "Si and O mixture exceeds listing precision"]
+#[ignore = "normalized Si and O total exceeds listing precision"]
 fn test_tr135_si28_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr135_si28_multi_nuclide_total_xs",
@@ -193,7 +193,7 @@ fn test_tr144_al27_parse() {
 }
 
 #[test]
-#[ignore = "multiple entrance channels are not represented"]
+#[ignore = "coupled neutron entrance widths and channel radii require LRF=7"]
 fn test_tr144_al27_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr144_al27_transmission_multi_channel",
