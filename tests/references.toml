@@ -1,3 +1,4 @@
+"nereids-io::project_schema::project_permissions" = { kind = "closed-form", source = "POSIX open mode 0666 is filtered by the process umask; replacement retains its destination permissions." }
 "tests/test_mcp.py::test_calibration_requires_reference_density" = { kind = "closed-form", source = "Reference transmission calibration requires known areal density for each component." }
 "tests/test_mcp.py::test_nexus_requires_flight_path" = { kind = "closed-form", source = "Converting time of flight to energy requires a known positive flight path." }
 "tests/test_mcp.py::test_tiff_requires_frame_order" = { kind = "closed-form", source = "For positive energies detector flight time decreases with energy." }
