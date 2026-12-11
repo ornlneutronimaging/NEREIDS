@@ -1,6 +1,6 @@
 use endf_mat as elements;
 use nereids_core::types::Isotope;
-use nereids_endf::{parser::parse_endf_file2, resonance::ResonanceData};
+use nereids_endf::{parser::parse_endf, resonance::ResonanceData};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -204,8 +204,7 @@ impl EndfRetriever {
                 EndfRetrievalError::Parse(format!("ENDF file is not valid UTF-8: {e}"))
             })?
         };
-        let parsed = parse_endf_file2(&endf_text)
-            .map_err(|e| EndfRetrievalError::Parse(format!("Failed to parse ENDF file: {e}")))?;
+        let parsed = parse_endf(&endf_text)?;
         Ok((parsed.isotope, endf_text))
     }
 
@@ -242,7 +241,7 @@ pub fn load_endf_with_mat(
 }
 
 fn parse_for_isotope(text: &str, isotope: &Isotope) -> Result<ResonanceData, EndfRetrievalError> {
-    let data = parse_endf_file2(text).map_err(|e| EndfRetrievalError::Parse(e.to_string()))?;
+    let data = parse_endf(text)?;
     if data.isotope != *isotope {
         return Err(EndfRetrievalError::IsotopeMismatch {
             expected: isotope_label(isotope),
@@ -284,6 +283,8 @@ pub fn has_endf_evaluation_for(z: u32, a: u32, library: EndfLibrary) -> bool {
 
 #[derive(Debug, thiserror::Error)]
 pub enum EndfRetrievalError {
+    #[error("ENDF parse error: {0}")]
+    Evaluation(#[from] nereids_endf::parser::EndfParseError),
     #[error("Network error: {0}")]
     NetworkError(String),
 

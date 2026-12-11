@@ -136,3 +136,15 @@ source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i 
 ["nereids-physics::competitive_range::competitive_width_range_is_skipped"]
 kind = "published"
 source = "ENDF-102 Appendix D.3.1, competitive width contribution required for LRX=1; unsupported ranges are skipped."
+
+["nereids-endf::parser::records::tests::endf_number_fields"]
+kind = "published"
+source = "ENDF-102 section 0.6, eleven-column numeric fields and implicit decimal exponent."
+
+["nereids-endf::parameters::independent_parameter_tables"]
+kind = "other-implementation"
+source = "tests/data/endf/parameters/{U-238,Fe-56,Hf-177,Ta-181}.json, endf 0.1.12, scripts/endf_parameter_reference.py."
+
+["nereids-endf::parameters::refuses_reconstructed_material"]
+kind = "published"
+source = "ENDF-102 File 1 MT 451 LRP=2, resonance contributions already included in File 3."

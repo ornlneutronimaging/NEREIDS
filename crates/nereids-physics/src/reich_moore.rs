@@ -1549,7 +1549,7 @@ mod tests {
 
         let endf_text = std::fs::read_to_string(&endf_path)
             .unwrap_or_else(|e| panic!("vendored U-238 fixture missing at {endf_path:?}: {e}"));
-        let data = nereids_endf::parser::parse_endf_file2(&endf_text).unwrap();
+        let data = nereids_endf::parser::parse_endf(&endf_text).unwrap();
 
         // Compute cross-sections at several energies near the 6.674 eV resonance.
         let energies = [1.0, 5.0, 6.0, 6.5, 6.674, 7.0, 8.0, 10.0, 20.0, 50.0, 100.0];
@@ -1863,7 +1863,7 @@ mod tests {
 
         let endf_text = std::fs::read_to_string(&endf_path)
             .unwrap_or_else(|e| panic!("vendored U-238 fixture missing at {endf_path:?}: {e}"));
-        let data = nereids_endf::parser::parse_endf_file2(&endf_text).unwrap();
+        let data = nereids_endf::parser::parse_endf(&endf_text).unwrap();
 
         let energies: Vec<f64> = (0..100).map(|i| 1.0 + i as f64 * 0.5).collect();
         let grid_results = cross_sections_on_grid(&data, &energies);
@@ -2096,7 +2096,7 @@ mod tests {
     /// as normal.
     #[test]
     fn test_batch_matches_per_point_hf177_real_endf() {
-        use nereids_endf::parser::parse_endf_file2;
+        use nereids_endf::parser::parse_endf;
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
@@ -2114,7 +2114,7 @@ mod tests {
                 return;
             }
         };
-        let data = parse_endf_file2(&text).unwrap();
+        let data = parse_endf(&text).unwrap();
 
         // 500 points spanning the resolved MLBW range (up to 250 eV).
         // Focuses coverage on the analysis-relevant VENUS grid segment.

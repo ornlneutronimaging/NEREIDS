@@ -43,7 +43,7 @@ use numpy::{
 use pyo3::prelude::*;
 
 use nereids_core::types::{Isotope, IsotopeGroup};
-use nereids_endf::parser::parse_endf_file2;
+use nereids_endf::parser::parse_endf;
 use nereids_endf::resonance::{
     LGroup, Resonance, ResonanceData, ResonanceFormalism, ResonanceRange,
 };
@@ -1724,8 +1724,7 @@ fn load_endf_file(py: Python<'_>, path: &str) -> PyResult<PyResonanceData> {
         let contents = std::fs::read_to_string(&owned_path)
             .map_err(|e| (false, format!("Cannot read '{}': {}", owned_path, e)))?;
 
-        let data =
-            parse_endf_file2(&contents).map_err(|e| (true, format!("ENDF parse error: {}", e)))?;
+        let data = parse_endf(&contents).map_err(|e| (true, format!("ENDF parse error: {}", e)))?;
 
         Ok(data)
     });

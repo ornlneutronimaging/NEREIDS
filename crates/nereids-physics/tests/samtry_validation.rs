@@ -49,7 +49,7 @@
 #[path = "../../nereids-endf/src/sammy.rs"]
 mod sammy;
 
-use nereids_endf::parser::parse_endf_file2;
+use nereids_endf::parser::parse_endf;
 use nereids_endf::resonance::ResonanceData;
 use nereids_physics::auxiliary_grid;
 use nereids_physics::doppler::{self, DopplerParams};
@@ -2466,7 +2466,7 @@ fn load_samtry_endf_case(
         .unwrap_or_else(|e| panic!("failed to read answers/{plt_name}: {e}"));
 
     let inp = parse_sammy_inp(&inp_content).unwrap();
-    let rd = parse_endf_file2(&endf_content).unwrap();
+    let rd = parse_endf(&endf_content).unwrap();
     let mut plt = parse_sammy_plt(&plt_content).unwrap();
 
     // Detect plt energy unit (same logic as load_samtry_case).
@@ -2684,8 +2684,8 @@ fn test_tr129e_pu240_lfw1_lrf1_urr_parsed() {
     // match the parser.
     let dir = samtry_data_dir().join("tr129_multi_isotope_endf_total_xs");
     let endf_content = std::fs::read_to_string(dir.join("tape128_9440_2")).unwrap();
-    let rd = parse_endf_file2(&endf_content)
-        .expect("Pu-240 LFW=1/LRF=1 Case-B tape must parse end-to-end");
+    let rd =
+        parse_endf(&endf_content).expect("Pu-240 LFW=1/LRF=1 Case-B tape must parse end-to-end");
 
     // NER=2: one resolved range + one URR range.
     assert_eq!(rd.ranges.len(), 2, "Pu-240 has NER=2 (resolved + URR)");
