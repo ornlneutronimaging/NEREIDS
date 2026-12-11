@@ -149,6 +149,8 @@ def test_require_matching_edges():
 
 
 def test_normalize():
+    import inspect
+    assert inspect.signature(nr.normalize).parameters["dark_scales"].default == (1., 1.)
     sample = np.array([[[20., 40.]], [[60., 80.]]])
     beam = np.full_like(sample, 100.)
     transmission, sigma = nr.normalize(sample, beam, 4., 2.)
