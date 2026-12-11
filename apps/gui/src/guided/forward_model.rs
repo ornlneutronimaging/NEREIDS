@@ -163,7 +163,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
                         .add(
                             egui::DragValue::new(&mut entry.initial_density)
                                 .speed(0.0001)
-                                .range(1e-6..=0.05)
+                                .range(0.0..=f64::INFINITY)
                                 .max_decimals(6),
                         )
                         .changed()
@@ -176,7 +176,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
                             egui::Slider::new(&mut entry.initial_density, 1e-6..=0.05)
                                 .logarithmic(true)
                                 .show_value(false)
-                                .clamping(egui::SliderClamping::Always),
+                                .clamping(egui::SliderClamping::Edits),
                         )
                         .changed()
                     {
