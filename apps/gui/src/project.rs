@@ -11,9 +11,9 @@ use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 use nereids_pipeline::spatial::SpatialResult;
 
 use crate::state::{
-    AnalysisMode, AppState, DataType, EndfStatus, FitFeedback, FittingType, GroupMemberState,
-    GuidedStep, InputMode, IsotopeEntry, IsotopeGroupEntry, ProvenanceEvent, ProvenanceEventKind,
-    ResolutionMode, RoiSelection, SaveDataMode, UiMode,
+    AnalysisMode, AppState, DataType, EndfStatus, FitFeedback, FitInput, FittingType,
+    GroupMemberState, GuidedStep, InputMode, IsotopeEntry, IsotopeGroupEntry, ProvenanceEvent,
+    ProvenanceEventKind, ResolutionMode, RoiSelection, SaveDataMode, UiMode,
 };
 use crate::widgets::design::library_name;
 
@@ -302,6 +302,11 @@ pub fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         event_tof_max_us: state.event_tof_max_us,
         event_height: state.event_height as u32,
         event_width: state.event_width as u32,
+        fit_input: match state.fit_input {
+            FitInput::NormalizedTransmission => "normalized_transmission",
+            FitInput::RawCounts => "raw_counts",
+        }
+        .into(),
         max_iter: state.lm_config.max_iter.min(u32::MAX as usize) as u32,
         temperature_k: state.temperature_k,
         fit_temperature: state.fit_temperature,
@@ -935,6 +940,10 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
         });
     }
 
+    state.fit_input = match snap.fit_input.as_str() {
+        "normalized_transmission" => FitInput::NormalizedTransmission,
+        _ => FitInput::RawCounts,
+    };
     state.lm_config.max_iter = snap.max_iter as usize;
     state.temperature_k = snap.temperature_k;
     state.fit_temperature = snap.fit_temperature;

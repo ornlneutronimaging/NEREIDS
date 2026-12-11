@@ -1241,7 +1241,8 @@ fn beamline_card(ui: &mut egui::Ui, state: &mut AppState) {
 fn solver_card(ui: &mut egui::Ui, state: &mut AppState) {
     use crate::state::GuidedStep;
 
-    design::card_with_header(ui, "Solver", None, |ui| {
+    design::card_with_header(ui, "Fit settings", None, |ui| {
+        crate::guided::analyze::fit_input_picker(ui, state);
         ui.horizontal(|ui| {
             ui.label("Max iter:");
             let prev = state.lm_config.max_iter;

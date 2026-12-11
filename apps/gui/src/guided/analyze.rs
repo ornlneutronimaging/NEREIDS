@@ -6,7 +6,9 @@
 //! toolbar/status live outside this page; `analyze_step` works inside the
 //! remaining central viewport.
 
-use crate::state::{AppState, EndfStatus, InputMode, IsotopeEntry, RoiSelection, SpectrumAxis};
+use crate::state::{
+    AppState, EndfStatus, FitInput, InputMode, IsotopeEntry, RoiSelection, SpectrumAxis,
+};
 use crate::widgets::design::{self, NavAction};
 use crate::widgets::image_view::{
     RoiEditorResult, apply_colormap, data_range, show_image_with_roi_editor, show_viridis_image,
@@ -172,7 +174,42 @@ fn ensure_selected_pixel(state: &mut AppState) {
 
 // ---- Fit Controls ----
 
+pub(crate) fn fit_input_picker(ui: &mut egui::Ui, state: &mut AppState) {
+    let has_counts = counts_available(state);
+    let selected = if has_counts {
+        state.fit_input
+    } else {
+        FitInput::NormalizedTransmission
+    };
+    let mut choice = selected;
+    ui.horizontal(|ui| {
+        ui.label("Fit input:");
+        egui::ComboBox::from_id_salt("fit_input")
+            .selected_text(match selected {
+                FitInput::NormalizedTransmission => "Normalized transmission",
+                FitInput::RawCounts => "Raw counts",
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(
+                    &mut choice,
+                    FitInput::NormalizedTransmission,
+                    "Normalized transmission",
+                );
+                ui.add_enabled_ui(has_counts, |ui| {
+                    ui.selectable_value(&mut choice, FitInput::RawCounts, "Raw counts")
+                        .on_hover_text("Spatial counts fits use a shared mean open beam. Use normalized transmission for pixel-wise open-beam correction.");
+                });
+            });
+    });
+    if choice != selected {
+        state.fit_input = choice;
+        state.mark_dirty(crate::state::GuidedStep::Analyze);
+        clear_analyze_downstream(state);
+    }
+}
+
 fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: f32) {
+    fit_input_picker(ui, state);
     ui.horizontal(|ui| {
         ui.label("Max iter:");
         ui.add(egui::DragValue::new(&mut state.lm_config.max_iter).range(1..=10000));
@@ -289,13 +326,13 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                 if !display_as_counts(state) {
                     ui.checkbox(
                         &mut state.lm_background_enabled,
-                        "LM background (SAMMY: Anorm + BackA/B/C)",
+                        "Transmission background (SAMMY: Anorm + BackA/B/C)",
                     );
                 }
                 if display_as_counts(state) {
                     ui.checkbox(
                         &mut state.kl_background_enabled,
-                        "KL background (SAMMY: A\u{2099} + B_A + B_B/\u{221A}E + B_C\u{221A}E)",
+                        "Counts background (SAMMY: A\u{2099} + B_A + B_B/\u{221A}E + B_C\u{221A}E)",
                     );
                     ui.horizontal(|ui| {
                         ui.label("c = Q_s / Q_ob:");
@@ -1025,6 +1062,10 @@ fn clear_analyze_downstream(state: &mut AppState) {
 // ---- Spectrum Panel (Column 3) ----
 
 fn display_as_counts(state: &AppState) -> bool {
+    state.fit_input == FitInput::RawCounts && counts_available(state)
+}
+
+fn counts_available(state: &AppState) -> bool {
     state.sample_data.is_some()
         && state.open_beam_data.is_some()
         && !matches!(state.input_mode, InputMode::TransmissionTiff)
@@ -2742,4 +2783,34 @@ pub fn run_spatial_map(state: &mut AppState) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod fit_input_tests {
+    use super::*;
+
+    #[test]
+    fn saved_input_choice_selects_pair_or_normalized_data() {
+        use crate::state::{DataType, FittingType, SessionCache};
+
+        let mut state = AppState {
+            fitting_type: Some(FittingType::Spatial),
+            data_type: Some(DataType::Transmission),
+            sample_data: Some(Arc::new(ndarray::arr3(&[[[50., 100.]]]))),
+            open_beam_data: Some(Arc::new(ndarray::arr3(&[[[100., 200.]]]))),
+            ..AppState::default()
+        };
+        assert!(display_as_counts(&state));
+        state.rebuild_pipeline();
+        let mut saved = serde_json::to_value(SessionCache::from_state(&state).unwrap()).unwrap();
+        saved.as_object_mut().unwrap().remove("fit_input");
+        for (method, counts) in [("LevenbergMarquardt", false), ("PoissonKL", true)] {
+            saved["solver_method"] = method.into();
+            let cache: SessionCache = serde_json::from_value(saved.clone()).unwrap();
+            cache.apply_to(&mut state);
+            assert_eq!(display_as_counts(&state), counts);
+        }
+        state.input_mode = InputMode::TransmissionTiff;
+        assert!(!display_as_counts(&state));
+    }
 }

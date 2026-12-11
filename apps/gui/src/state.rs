@@ -25,6 +25,8 @@ pub struct SessionCache {
     pub data_type: Option<DataType>,
     pub input_mode: InputMode,
     pub analysis_mode: AnalysisMode,
+    #[serde(default, alias = "solver_method")]
+    pub fit_input: FitInput,
     /// Beamline flight path (m).
     pub flight_path_m: f64,
     /// Beamline delay (μs).
@@ -132,6 +134,7 @@ impl SessionCache {
             data_type: state.data_type,
             input_mode: state.input_mode,
             analysis_mode: state.analysis_mode,
+            fit_input: state.fit_input,
             flight_path_m: state.beamline.flight_path_m,
             delay_us: state.beamline.delay_us,
             temperature_k: state.temperature_k,
@@ -256,7 +259,7 @@ impl SessionCache {
             _ => nereids_endf::retrieval::EndfLibrary::EndfB8_0,
         };
 
-        // Restore solver method
+        state.fit_input = self.fit_input;
 
         // Restore resolution mode
         state.resolution_mode = if self.resolution_kind == "tabulated" {
@@ -359,6 +362,15 @@ pub enum InputMode {
     Hdf5Histogram,
     /// HDF5/NeXus file with raw neutron events (histogrammed on load).
     Hdf5Event,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum FitInput {
+    #[serde(alias = "LevenbergMarquardt")]
+    NormalizedTransmission,
+    #[default]
+    #[serde(alias = "PoissonKL")]
+    RawCounts,
 }
 
 /// Analysis mode — determines how fitting operates in the Analyze step.
@@ -867,6 +879,7 @@ pub struct AppState {
 
     // -- Normalize preview --
     pub analysis_mode: AnalysisMode,
+    pub fit_input: FitInput,
     pub normalize_spectrum_source: SpectrumDataSource,
     pub normalize_spectrum_axis: SpectrumAxis,
     pub tof_slice_index: usize,
@@ -1628,6 +1641,7 @@ impl Default for AppState {
             event_width: 512,
 
             analysis_mode: AnalysisMode::FullSpatialMap,
+            fit_input: FitInput::default(),
             normalize_spectrum_source: SpectrumDataSource::FullImage,
             normalize_spectrum_axis: SpectrumAxis::EnergyEv,
             tof_slice_index: 0,

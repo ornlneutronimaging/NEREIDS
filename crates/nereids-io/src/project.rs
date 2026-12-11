@@ -89,6 +89,7 @@ pub struct ProjectSnapshot {
     pub event_width: u32,
 
     // -- config/solver --
+    pub fit_input: String,
     pub max_iter: u32,
     pub temperature_k: f64,
     pub fit_temperature: bool,
@@ -284,6 +285,7 @@ impl Default for ProjectSnapshot {
             event_tof_max_us: 0.0,
             event_height: 0,
             event_width: 0,
+            fit_input: "raw_counts".into(),
             max_iter: 0,
             temperature_k: 0.0,
             fit_temperature: false,
@@ -647,6 +649,7 @@ fn write_config(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError
     let solver = config
         .create_group("solver")
         .map_err(|e| hdf5_err("create /config/solver", e))?;
+    write_str_attr(&solver, "fit_input", &snap.fit_input)?;
     write_u32_attr(&solver, "max_iter", snap.max_iter)?;
     write_f64_attr(&solver, "temperature_k", snap.temperature_k)?;
     write_bool_attr(&solver, "fit_temperature", snap.fit_temperature)?;
@@ -1389,6 +1392,13 @@ fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoEr
     let solver = config
         .group("solver")
         .map_err(|e| hdf5_err("open /config/solver", e))?;
+    snap.fit_input = read_str_attr_opt(&solver, "fit_input").unwrap_or_else(|| {
+        match read_str_attr_opt(&solver, "method").as_deref() {
+            Some("lm") => "normalized_transmission",
+            _ => "raw_counts",
+        }
+        .into()
+    });
     snap.max_iter = read_u32_attr(&solver, "max_iter")?;
     snap.temperature_k = read_f64_attr(&solver, "temperature_k")?;
     snap.fit_temperature = read_bool_attr(&solver, "fit_temperature")?;
@@ -2066,6 +2076,33 @@ mod tests {
     use hdf5::types::VarLenUnicode;
     use ndarray::{Array2, Array3};
 
+    #[test]
+    fn input_choice_from_project_method() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project.h5");
+        for (method, expected) in [
+            ("lm", "normalized_transmission"),
+            ("poisson_kl", "raw_counts"),
+        ] {
+            let snapshot = minimal_snapshot();
+            save_project(&path, &snapshot).unwrap();
+            {
+                let file = hdf5::File::open_rw(&path).unwrap();
+                let config = file.group("config").unwrap();
+                config.unlink("solver").unwrap();
+                let solver = config.create_group("solver").unwrap();
+                write_str_attr(&solver, "method", method).unwrap();
+                write_u32_attr(&solver, "max_iter", snapshot.max_iter).unwrap();
+                write_f64_attr(&solver, "temperature_k", snapshot.temperature_k).unwrap();
+                write_bool_attr(&solver, "fit_temperature", snapshot.fit_temperature).unwrap();
+            }
+            let migrated = load_project(&path).unwrap();
+            assert_eq!(migrated.fit_input, expected);
+            save_project(&path, &migrated).unwrap();
+            assert_eq!(load_project(&path).unwrap().fit_input, expected);
+        }
+    }
+
     fn minimal_snapshot() -> ProjectSnapshot {
         ProjectSnapshot {
             schema_version: PROJECT_SCHEMA_VERSION.to_string(),
@@ -2095,6 +2132,7 @@ mod tests {
             event_tof_max_us: 0.0,
             event_height: 0,
             event_width: 0,
+            fit_input: "raw_counts".into(),
             max_iter: 20,
             temperature_k: 300.0,
             fit_temperature: false,
