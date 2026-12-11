@@ -1930,7 +1930,7 @@ source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a on
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::transmission_region_on_measured_edges"]
 kind = "closed-form"
-source = "walkthrough/fixture.rs: Beer–Lambert law with 48 and 58 eV single-level Breit–Wigner resonances, Maxwellian velocity average and Gaussian time response. Thin-half region densities 0.00025 and 0.00045 atoms/barn."
+source = "walkthrough/fixture.rs: Beer–Lambert law with 48 and 58 eV single-level Breit–Wigner resonances, Maxwellian velocity average and Gaussian time response integrated over the detector bins. Thin-half region densities 0.00025 and 0.00045 atoms/barn."
 tier = "open"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::transmission_map_cancel_and_restart"]
@@ -1955,4 +1955,9 @@ tier = "open"
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::panel_settings_and_region_temperature"]
 kind = "closed-form"
 source = "walkthrough/fixture.rs: 296 K Maxwellian thermal distribution, two thin-region areal densities 0.00025 and 0.00045 atoms/barn."
-tier = "slow"
+tier = "open"
+
+["nereids-gui::bin/nereids-gui::walkthrough::experiment::counts_region_temperature"]
+kind = "closed-form"
+source = "Beer–Lambert attenuation averaged over a 296 K Maxwellian gas, Gaussian arrival-time density integrated over measured bins, and paired Poisson draws with seed 1947. Thin-region densities 0.00025 and 0.00045 atoms/barn."
+tier = "open"

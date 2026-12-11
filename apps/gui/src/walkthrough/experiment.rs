@@ -129,7 +129,7 @@ pub(super) fn region(gui: &mut Gui) {
 }
 
 #[test]
-#[ignore = "open: transmission and counts prediction grids are not converged for coarse bins; fix in progress on the fitting branch"]
+#[ignore = "open: transmission predictions require converged grids and integration over measured time bins; fix in progress on the fitting branch"]
 fn transmission_region_on_measured_edges() {
     let (mut gui, _dir) = ready();
     choose_panel(&mut gui, "Normalized transmission");
@@ -266,7 +266,7 @@ fn map(gui: &mut Gui, cancel: bool) {
 }
 
 #[test]
-#[ignore = "open: transmission and counts prediction grids are not converged for coarse bins; fix in progress on the fitting branch"]
+#[ignore = "open: transmission predictions require converged grids and integration over measured time bins; fix in progress on the fitting branch"]
 fn transmission_map_cancel_and_restart() {
     let (mut gui, _dir) = ready();
     choose_panel(&mut gui, "Normalized transmission");
@@ -285,7 +285,7 @@ fn counts_pixel_region_and_map() {
 }
 
 #[test]
-#[ignore = "slow: joint temperature and density region fit"]
+#[ignore = "open: transmission predictions require converged grids and integration over measured time bins; fix in progress on the fitting branch"]
 fn panel_settings_and_region_temperature() {
     let (mut gui, _dir) = ready();
     choose_panel(&mut gui, "Normalized transmission");
@@ -295,8 +295,21 @@ fn panel_settings_and_region_temperature() {
     assert!(!gui.state().state.fit_temperature);
     choose_panel(&mut gui, "Normalized transmission");
     assert!(gui.state().state.fit_temperature);
-    region(&mut gui);
-    fit(&mut gui, "▣", fixture::THIN, Duration::from_secs(20));
+    region_temperature(&mut gui);
+}
+
+#[test]
+#[ignore = "open: counts fit with temperature free returns singular information on two-isotope data; under diagnosis"]
+fn counts_region_temperature() {
+    let (mut gui, _dir) = ready();
+    advanced(&mut gui);
+    activate(&mut gui, Role::CheckBox, "Fit temperature");
+    region_temperature(&mut gui);
+}
+
+fn region_temperature(gui: &mut Gui) {
+    region(gui);
+    fit(gui, "▣", fixture::THIN, Duration::from_secs(20));
     let fit = gui.state().state.pixel_fit_result.as_ref().unwrap();
     let value = fit.temperature_k.unwrap();
     let error = fit.temperature_k_unc.unwrap();

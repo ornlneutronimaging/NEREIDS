@@ -43,30 +43,61 @@ fn stack(dir: &Path, name: &str) -> TiffEncoder<BufWriter<File>> {
     TiffEncoder::new(BufWriter::new(File::create(dir.join(name)).unwrap())).unwrap()
 }
 
+fn expected_counts() -> Vec<[f64; 4]> {
+    let mut bins = vec![[0.; 4]; BINS];
+    let bin_width = edge(1) - edge(0);
+    let step = bin_width / 16.;
+    let start = edge(0) - 9.;
+    let stop = edge(BINS) + 9.;
+    let flux = 16000. / bin_width;
+    let quadrature = [
+        (-0.8611363115940526, 0.3478548451374539),
+        (-0.3399810435848563, 0.6521451548625461),
+        (0.3399810435848563, 0.6521451548625461),
+        (0.8611363115940526, 0.3478548451374539),
+    ];
+    for i in 0..((stop - start) / step).round() as usize {
+        let time = start + (i as f64 + 0.5) * step;
+        let width = 1.0_f64.hypot((time - T0_US) * 0.01 / PATH_M);
+        let fe = cross_section(time, 55., 48.);
+        let f = cross_section(time, 19., 58.);
+        let transmissions = [THIN, THICK, REFERENCE].map(|d| (-d[0] * fe - d[1] * f).exp());
+        let first = ((time - 8. * width - edge(0)) / bin_width)
+            .floor()
+            .clamp(0., BINS as f64) as usize;
+        let end = ((time + 8. * width - edge(0)) / bin_width)
+            .ceil()
+            .clamp(0., BINS as f64) as usize;
+        for (bin, acc) in bins.iter_mut().enumerate().take(end).skip(first) {
+            let middle = edge(bin) + 0.5 * bin_width;
+            let probability = quadrature
+                .iter()
+                .map(|&(node, weight)| {
+                    let offset = (middle + 0.5 * bin_width * node - time) / width;
+                    weight * (-offset * offset).exp()
+                })
+                .sum::<f64>()
+                * bin_width
+                / (2. * PI.sqrt() * width);
+            let incident = flux * step * probability;
+            acc[3] += incident;
+            for (n, t) in transmissions.iter().enumerate() {
+                acc[n] += incident * t;
+            }
+        }
+    }
+    bins
+}
+
 pub(super) fn generate(dir: &Path) -> PathBuf {
     let mut rng = StdRng::seed_from_u64(1947);
     let mut sample = stack(dir, "sample.tif");
     let mut open = stack(dir, "open.tif");
     let mut reference = stack(dir, "reference.tif");
     let mut reference_open = stack(dir, "reference-open.tif");
-    let beam = Poisson::new(16000.).unwrap();
-    for bin in 0..BINS {
-        let time = (edge(bin) + edge(bin + 1)) * 0.5;
-        let width = 1.0_f64.hypot((time - T0_US) * 0.01 / PATH_M);
-        let mut mean = [0.; 3];
-        let mut weight_sum = 0.;
-        for j in -24..=24 {
-            let x = f64::from(j) * 0.25;
-            let w = (-x * x).exp();
-            let t = time + x * width;
-            let fe = cross_section(t, 55., 48.);
-            let fluorine = cross_section(t, 19., 58.);
-            for (v, density) in mean.iter_mut().zip([THIN, THICK, REFERENCE]) {
-                *v += w * (-density[0] * fe - density[1] * fluorine).exp();
-            }
-            weight_sum += w;
-        }
-        let distributions = mean.map(|m| Poisson::new(16000. * m / weight_sum).unwrap());
+    for [thin, thick, reference_counts, open_counts] in expected_counts() {
+        let beam = Poisson::new(open_counts).unwrap();
+        let distributions = [thin, thick, reference_counts].map(|m| Poisson::new(m).unwrap());
         let mut frames = [[0u32; SIDE * SIDE]; 4];
         for i in 0..SIDE * SIDE {
             let half = usize::from(i % SIDE >= SIDE / 2);
