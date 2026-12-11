@@ -367,12 +367,12 @@ pub fn detect_bad_pixels(
             )));
         }
     }
-    if let Some(k) = hot_k_mad {
-        if !(k.is_finite() && k > 0.0) {
-            return Err(IoError::InvalidParameter(format!(
-                "hot_k_mad must be finite and > 0, got {k}"
-            )));
-        }
+    if let Some(k) = hot_k_mad
+        && !(k.is_finite() && k > 0.0)
+    {
+        return Err(IoError::InvalidParameter(format!(
+            "hot_k_mad must be finite and > 0, got {k}"
+        )));
     }
 
     let mut mask = detect_dead_pixels(sample);

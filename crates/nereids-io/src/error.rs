@@ -1,5 +1,3 @@
-//! Error types for the nereids-io crate.
-
 /// Errors that can occur during I/O operations.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -58,10 +56,7 @@ pub enum IoError {
     #[error("HDF5 error: {0}")]
     Hdf5Error(String),
 
-    /// Chunked TIFF folder is internally inconsistent (ragged chunks or
-    /// duplicate (chunk, frame) pairs).  Summing across inconsistent chunks
-    /// would silently corrupt counts, so this is a hard error — never a
-    /// partial sum, never a silent fallback to plain stacking.
+    /// Chunked TIFF frames are missing or duplicated.
     #[error("Inconsistent DAQ chunks in directory {directory}: {details}")]
     ChunkMismatch { directory: String, details: String },
 

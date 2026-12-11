@@ -6,18 +6,11 @@ use ndarray::Array2;
 
 use crate::error::IoError;
 
-/// Escape a string for use in a Markdown table cell.
 fn escape_md_cell(s: &str) -> String {
     s.replace('|', "\\|").replace('\n', " ")
 }
 
-/// Export a single density map as a 32-bit float TIFF file.
-///
-/// Each pixel stores the density value (atoms/barn) as f32.  We use
-/// 32-bit rather than 64-bit floats because most image viewers
-/// (Preview, GIMP, ImageJ, Fiji) cannot open 64-bit float TIFFs.
-/// The f64→f32 conversion preserves roughly 7 significant digits of
-/// precision, which is sufficient for typical density values.
+/// Write areal density in atoms/barn as a float32 TIFF image.
 pub fn export_density_tiff(path: &Path, data: &Array2<f64>, label: &str) -> Result<(), IoError> {
     export_map_tiff(path, data, &format!("{label}_density"))
 }
@@ -34,8 +27,6 @@ pub fn export_map_tiff(path: &Path, data: &Array2<f64>, name: &str) -> Result<()
 
     let (height, width) = (data.shape()[0] as u32, data.shape()[1] as u32);
 
-    // tiff encoder expects a contiguous row-major slice; cast to f32
-    // for broad viewer compatibility.
     let pixels: Vec<f32> = data.iter().map(|&v| v as f32).collect();
     encoder
         .write_image::<tiff::encoder::colortype::Gray32Float>(width, height, &pixels)
@@ -44,36 +35,9 @@ pub fn export_map_tiff(path: &Path, data: &Array2<f64>, name: &str) -> Result<()
     Ok(())
 }
 
-/// Export all spatial mapping results to a single HDF5 file.
+/// Write fitted maps and named statistics to an HDF5 file.
 ///
-/// Layout:
-/// - `/density/{label}` — density map for each isotope
-/// - `/uncertainty/{label}` — uncertainty map for each isotope
-/// - `/chi_squared` — reduced chi-squared map
-/// - `/converged` — boolean convergence map (stored as u8: 0/1)
-/// - `/temperature` — fitted temperature map in Kelvin (when temperature fitting was enabled)
-#[cfg(feature = "hdf5")]
-pub fn export_results_hdf5(
-    path: &Path,
-    density_maps: &[Array2<f64>],
-    uncertainty_maps: &[Array2<f64>],
-    chi_squared_map: &Array2<f64>,
-    converged_map: &Array2<bool>,
-    labels: &[String],
-    temperature_map: Option<&Array2<f64>>,
-) -> Result<(), IoError> {
-    export_fit_maps_hdf5(
-        path,
-        density_maps,
-        uncertainty_maps,
-        &[("chi_squared", chi_squared_map)],
-        converged_map,
-        labels,
-        temperature_map,
-    )
-}
-
-/// Writes the fitted density maps and named goodness-of-fit statistics.
+/// Density and uncertainty datasets use isotope labels. Convergence is stored as zero or one. Optional temperature values are in kelvin.
 #[cfg(feature = "hdf5")]
 pub fn export_fit_maps_hdf5(
     path: &Path,
@@ -86,7 +50,6 @@ pub fn export_fit_maps_hdf5(
 ) -> Result<(), IoError> {
     let file = hdf5::File::create(path).map_err(|e| IoError::Hdf5Error(format!("create: {e}")))?;
 
-    // Density maps
     let density_group = file
         .create_group("density")
         .map_err(|e| IoError::Hdf5Error(format!("create group /density: {e}")))?;
@@ -104,7 +67,6 @@ pub fn export_fit_maps_hdf5(
             .map_err(|e| IoError::Hdf5Error(format!("write /density/{name}: {e}")))?;
     }
 
-    // Uncertainty maps
     let unc_group = file
         .create_group("uncertainty")
         .map_err(|e| IoError::Hdf5Error(format!("create group /uncertainty: {e}")))?;
@@ -131,7 +93,6 @@ pub fn export_fit_maps_hdf5(
             .map_err(|e| IoError::Hdf5Error(format!("write /{name}: {e}")))?;
     }
 
-    // Converged map (stored as u8)
     {
         let shape = [converged_map.shape()[0], converged_map.shape()[1]];
         let data: Vec<u8> = converged_map.iter().map(|&b| u8::from(b)).collect();
@@ -142,7 +103,6 @@ pub fn export_fit_maps_hdf5(
             .map_err(|e| IoError::Hdf5Error(format!("write /converged: {e}")))?;
     }
 
-    // Temperature map (when temperature fitting was enabled)
     if let Some(t_map) = temperature_map {
         let shape = [t_map.shape()[0], t_map.shape()[1]];
         let data: Vec<f64> = t_map.iter().copied().collect();
@@ -169,7 +129,6 @@ pub fn export_markdown_report(
     let mut report = String::new();
     report.push_str("# NEREIDS Spatial Mapping Report\n\n");
 
-    // Convergence summary
     let pct = if n_total > 0 {
         100.0 * n_converged as f64 / n_total as f64
     } else {
@@ -179,7 +138,6 @@ pub fn export_markdown_report(
         "## Convergence\n\n- Converged: {n_converged} / {n_total} ({pct:.1}%)\n\n"
     ));
 
-    // Per-isotope density statistics
     report.push_str("## Per-Isotope Density Statistics\n\n");
     report.push_str("| Isotope | Mean Density (atoms/barn) | Std Dev |\n");
     report.push_str("|---------|--------------------------|----------|\n");
@@ -204,7 +162,6 @@ pub fn export_markdown_report(
     }
     report.push('\n');
 
-    // Provenance log
     if !provenance.is_empty() {
         report.push_str("## Provenance Log\n\n");
         report.push_str("| Time | Event |\n");

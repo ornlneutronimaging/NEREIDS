@@ -441,8 +441,9 @@ fn run_health(
         power_pv: power_pv.to_string(),
         power_dip_fraction,
     };
-    let health = nereids_io::daslogs::run_health(std::path::Path::new(path), &options)
-        .map_err(map_io_error)?;
+    let health: nereids_io::daslogs::RunHealth =
+        nereids_io::daslogs::run_health(std::path::Path::new(path), &options)
+            .map_err(map_io_error)?;
     Ok(PyRunHealth {
         pause_fraction: health.pause_fraction,
         beam_dip_fraction: health.beam_dip_fraction,
@@ -574,7 +575,7 @@ impl PyRunLog {
 #[pyfunction]
 #[pyo3(signature = (path, pv))]
 fn read_run_log(py: Python<'_>, path: &str, pv: &str) -> PyResult<PyRunLog> {
-    let log =
+    let log: nereids_io::runlog::RunLog =
         nereids_io::runlog::read_run_log(std::path::Path::new(path), pv).map_err(map_io_error)?;
     Ok(PyRunLog {
         times: PyArray1::from_vec(py, log.times).unbind(),

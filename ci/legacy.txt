@@ -26,9 +26,3 @@ apps/gui/src/widgets/mod.rs
 apps/gui/src/widgets/periodic_table.rs
 apps/gui/src/widgets/statusbar.rs
 apps/gui/src/widgets/toolbar.rs
-crates/nereids-io/src/daslogs.rs
-crates/nereids-io/src/error.rs
-crates/nereids-io/src/export.rs
-crates/nereids-io/src/lib.rs
-crates/nereids-io/src/runlog.rs
-crates/nereids-io/src/tof.rs

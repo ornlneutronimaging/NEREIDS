@@ -1,6 +1,40 @@
 # Key each table by its nextest binary ID and test name (joined by ::), or its pytest node ID.
 # Set kind to closed-form, published, or other-implementation. Give source, or fixture with generator and version.
 
+"nereids-io::daslogs::tests::test_pause_fraction_basic" = { kind = "closed-form", source = "Paused for 10 seconds in a 100-second acquisition gives 0.1." }
+"nereids-io::daslogs::tests::test_absent_pause_pv_is_none" = { kind = "closed-form", source = "Absent pause records give zero entries and no fraction." }
+"nereids-io::daslogs::tests::test_single_entry_holds_whole_window" = { kind = "closed-form", source = "A single nonzero pause state persists for the entire observation, giving fraction 1." }
+"nereids-io::daslogs::tests::test_beam_dip_fraction_and_median" = { kind = "closed-form", source = "Power below 5 between 10 and 20 seconds occupies 10/40 of the run. The four samples have median 10." }
+"nereids-io::daslogs::tests::test_length_mismatch_errors" = { kind = "closed-form", source = "Three timestamps and two samples cannot form paired observations." }
+"nereids-io::daslogs::tests::test_non_ascending_time_errors" = { kind = "closed-form", source = "A transition earlier than its predecessor violates chronological order." }
+"nereids-io::daslogs::tests::test_subnormal_reconnect_records_dropped" = { kind = "closed-form", source = "After excluding subnormal entries the three samples have median 20 and zero time below half median." }
+"nereids-io::daslogs::tests::test_duration_fallback_and_zero_window" = { kind = "closed-form", source = "Latest time 20 s sets the duration and 10 paused seconds give 1/2. A zero-duration window has no defined fraction." }
+"nereids-io::daslogs::tests::test_missing_daslogs_group_all_none" = { kind = "closed-form", source = "Without transition records the counts are zero, fractions absent and stored duration 100 s." }
+"nereids-io::daslogs::tests::test_nonpositive_duration_errors" = { kind = "closed-form", source = "A time-weighted fraction requires a positive finite denominator." }
+"nereids-io::daslogs::tests::test_zero_median_power_dip_is_none" = { kind = "closed-form", source = "For a zero power median the relative dip statistic is undefined." }
+"nereids-io::daslogs::tests::test_negative_power_errors_negative_pause_allowed" = { kind = "closed-form", source = "Power must be nonnegative. A nonzero signed pause state for 10/100 seconds gives 0.1." }
+"nereids-io::daslogs::tests::test_empty_pv_is_none_other_pv_survives" = { kind = "closed-form", source = "Zero pause records have no fraction. Two equal power records have median 10 and dip fraction 0." }
+"nereids-io::daslogs::tests::test_invalid_dip_fraction_rejected" = { kind = "closed-form", source = "The relative dip criterion requires a finite positive multiplier." }
+"nereids-io::runlog::tests::step_semantics_pause_transition_log" = { kind = "closed-form", source = "Stepwise zero-valued intervals have endpoints [0,1000), [20000,21500), [42589,44100), and [44338,44339] with duration padding." }
+"nereids-io::runlog::tests::last_value_persists_to_duration_and_pre_log_time_excluded" = { kind = "closed-form", source = "A lone matching sample at 100 s in a 500 s run contributes only the final 400 s." }
+"nereids-io::runlog::tests::adjacent_matching_segments_merge" = { kind = "closed-form", source = "The union of adjacent matching intervals [0,10) and [10,20) is [0,20)." }
+"nereids-io::runlog::tests::nan_values_never_match_and_bounds_validate" = { kind = "closed-form", source = "NaN fails each inclusive comparison. Nonfinite times, decreasing times and reversed bounds violate the interval domain." }
+"nereids-io::runlog::tests::corrupt_reconnect_record_dropped_and_counted" = { kind = "closed-form", source = "Of six HDF5 records the backward timestamp and the subnormal sample are invalid, leaving four records." }
+"nereids-io::runlog::tests::read_run_log_round_trip_and_missing_pv" = { kind = "closed-form", source = "Explicit HDF5 transition values [0,1,0], run duration 44339.29 s and matching epoch determine two live intervals." }
+"nereids-io::runlog::tests::final_pulse_survives_f32_duration_quantization" = { kind = "closed-form", source = "One binary32 ULP above a rounded acquisition duration covers pulses that precede the unrounded duration." }
+"nereids-io::runlog::tests::intersect_basic_disjoint_nested_touching_and_unsorted" = { kind = "closed-form", source = "Intersection endpoints are max(left) and min(right). Empty and touching intersections contribute no interval." }
+"nereids-io::tof::tests::test_tof_to_energy_with_delay" = { kind = "closed-form", source = "E in eV equals m_n (25e6/(t-10))^2/(2 e), with m_n=1.67492749804e-27 kg and e=1.602176634e-19 J/eV." }
+"nereids-io::tof::tests::test_energy_centers_geometric_mean" = { kind = "closed-form", source = "Geometric centers are m_n (25e6)^2/(2 e t_i t_j) at adjacent times, with m_n=1.67492749804e-27 kg and e=1.602176634e-19 J/eV." }
+"nereids-io::tof::tests::test_linspace_tof_edges" = { kind = "closed-form", source = "Five equal bins from 100 to 200 have six edges and width 20." }
+"nereids-io::tof::tests::test_insufficient_edges" = { kind = "closed-form", source = "One edge defines zero bin widths. At least two edges are required." }
+"nereids-io::tof::tests::test_linspace_tof_edges_rejects_inf" = { kind = "closed-form", source = "Finite uniform bin widths require finite endpoints." }
+"nereids-io::tof::tests::test_linspace_tof_edges_rejects_nan" = { kind = "closed-form", source = "NaN endpoints do not define a uniform interval." }
+"nereids-io::tof::tests::test_tof_edges_to_energy_rejects_nan_flight_path" = { kind = "closed-form", source = "Finite neutron energy requires a positive finite flight path and a finite time offset." }
+"nereids-io::tof::tests::test_tof_edges_to_energy_rejects_nan_inf_edges" = { kind = "closed-form", source = "Finite kinetic energy conversion requires finite flight time." }
+"nereids-io::tof::tests::test_linspace_tof_edges_rejects_zero_bins" = { kind = "closed-form", source = "An interval divided into zero bins has undefined bin width." }
+"nereids-io::tof::tests::test_linspace_tof_edges_rejects_reversed_range" = { kind = "closed-form", source = "Positive uniform bin width requires a right endpoint greater than the left." }
+"nereids-io::tof::tests::test_linspace_tof_edges_rejects_negative" = { kind = "closed-form", source = "The arrival-time grid has a nonnegative lower endpoint." }
+
 "endf-mat::za::tests::test_za_known_values" = { kind = "closed-form", source = "ENDF-102 section 0.5: ZA=1000Z+A; integer division and remainder recover Z and A." }
 "endf-mat::elements::tests::test_element_symbol" = { kind = "published", source = "IUPAC Periodic Table of the Elements, atomic numbers 1\u2013118, with entry 0 reserved for the neutron." }
 "endf-mat::elements::tests::test_element_name" = { kind = "published", source = "IUPAC Periodic Table of the Elements, atomic numbers 1\u2013118, with entry 0 reserved for the neutron." }
