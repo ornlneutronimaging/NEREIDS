@@ -139,7 +139,7 @@ result = nereids.fit_counts(
 
 Provide nonnegative integer counts in increasing detector time and one more measured edge in microseconds than bins. Both arms share a fitted incident beam. The sample normalization multiplies the attenuated beam before the resolution fold.
 
-`CountsFit` includes the two predicted histograms, fitted densities, temperature, standard errors and covariance. A held parameter has an absent covariance entry. The fit reports `half_deviance` and `degrees_of_freedom`. Configuration and fit failures raise `CountsFitError`.
+`CountsFit` includes the two predicted histograms, fitted densities, temperature, standard errors and covariance. On both paths, `roles` gives the row and column order of the full covariance matrix. Rows and columns without estimated uncertainty contain NaN. Both fits report `statistic` and `degrees_of_freedom`. The statistic is the Poisson deviance (twice `half_deviance`) for counts and raw χ² for transmission. Maps expose `statistic_map` and `degrees_of_freedom_map`. Transmission’s `chi_squared_map` contains raw χ². Configuration and fit failures raise `CountsFitError`.
 
 | Option | Meaning |
 |--------|---------|

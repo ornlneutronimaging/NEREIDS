@@ -1,3 +1,10 @@
+"tests/test_counts.py::test_counts_bindings_receive_numpy" = { kind = "closed-form", source = "Single, mapped and reference-fit native inputs retain uint64 spectra in detector time order." }
+"nereids-io::project_schema::project_permissions" = { kind = "closed-form", source = "POSIX open mode 0666 is filtered by the process umask; replacement retains its destination permissions." }
+"tests/test_mcp.py::test_calibration_requires_reference_density" = { kind = "closed-form", source = "Reference transmission calibration requires known areal density for each component." }
+"tests/test_mcp.py::test_nexus_requires_flight_path" = { kind = "closed-form", source = "Converting time of flight to energy requires a known positive flight path." }
+"tests/test_mcp.py::test_tiff_requires_frame_order" = { kind = "closed-form", source = "For positive energies detector flight time decreases with energy." }
+"nereids-io::nexus::event_tests::fractional_event_seconds" = { kind = "closed-form", source = "1.25 and 1.75 ms fall on opposite sides of the 1500 us bin boundary." }
+"tests/test_mcp.py::test_single_spectrum_cube_mean" = { kind = "closed-form", source = "Independent errors give sigma(mean) = sqrt(sum(sigma_i^2))/N over valid pixels." }
 "nereids-io::tiff::tests::unsummed_frame_order" = { kind = "closed-form", source = "Numeric acquisition order places chunk 2 before 10 and frame 2 before 10." }
 "nereids-io::tiff::tests::numbered_legacy_frames" = { kind = "closed-form", source = "Numeric suffix 2 precedes 10." }
 # Key each table by its nextest binary ID and test name (joined by ::), or its pytest node ID.

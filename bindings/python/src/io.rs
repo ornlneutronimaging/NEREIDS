@@ -99,12 +99,13 @@ fn read_tof_sidecar<'py>(
 /// - `open_beam` — 3D numpy array of open-beam counts (same shape).
 /// - `pc_sample` — Proton charge for the sample measurement.
 /// - `pc_ob` — Proton charge for the open-beam measurement.
-/// - `dark_current` — Optional 2D numpy array (height, width) to subtract.
+/// - `dark_current` — Optional 2D raw dark counts (height, width).
+/// - `dark_scales` — Sample and open-beam exposures divided by dark exposure.
 ///
 /// # Returns
 ///     Tuple of (transmission, uncertainty) as 3D numpy arrays.
 #[pyfunction]
-#[pyo3(signature = (sample, open_beam, pc_sample, pc_ob, dark_current=None))]
+#[pyo3(signature = (sample, open_beam, pc_sample, pc_ob, dark_current=None, dark_scales=(1., 1.)))]
 fn normalize<'py>(
     py: Python<'py>,
     sample: PyReadonlyArray3<f64>,
@@ -112,6 +113,7 @@ fn normalize<'py>(
     pc_sample: f64,
     pc_ob: f64,
     dark_current: Option<PyReadonlyArray2<f64>>,
+    dark_scales: (f64, f64),
 ) -> PyResult<CubePair<'py>> {
     let s = sample.as_array().to_owned();
     let ob = open_beam.as_array().to_owned();
@@ -122,13 +124,30 @@ fn normalize<'py>(
         proton_charge_ob: pc_ob,
     };
 
-    let result = py.detach(move || norm::normalize(&s, &ob, &params, dc.as_ref()));
+    let result = py.detach(move || {
+        norm::normalize_with_dark_scales(&s, &ob, &params, dc.as_ref(), dark_scales.into())
+    });
     let result = result.map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{}", e)))?;
 
     Ok((
         PyArray3::from_owned_array(py, result.transmission),
         PyArray3::from_owned_array(py, result.uncertainty),
     ))
+}
+
+#[pyfunction]
+fn _region_spectrum(
+    values: PyReadonlyArray3<f64>,
+    sigma: PyReadonlyArray3<f64>,
+) -> PyResult<(Vec<f64>, Vec<f64>, Vec<bool>)> {
+    let values = values.as_array();
+    let (_, rows, columns) = values.dim();
+    norm::region_spectrum(
+        values,
+        sigma.as_array(),
+        (0..rows).flat_map(|y| (0..columns).map(move |x| (y, x))),
+    )
+    .map_err(map_io_error)
 }
 
 /// Convert TOF bin edges to energy bin centers.
@@ -728,6 +747,7 @@ fn nexus_data_to_py(py: Python<'_>, data: nereids_io::nexus::NexusHistogramData)
 }
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(_region_spectrum, m)?)?;
     m.add_class::<PyNexusMetadata>()?;
     m.add_class::<PyNexusData>()?;
     m.add_class::<PyRunHealth>()?;

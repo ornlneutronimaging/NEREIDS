@@ -397,7 +397,20 @@ pub fn save_project_with_data(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| hdf5_err("create project", e))?;
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    let permissions = {
+        use std::os::unix::fs::PermissionsExt;
+        match std::fs::metadata(path) {
+            Ok(meta) => Some(meta.permissions()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                builder.permissions(std::fs::Permissions::from_mode(0o666));
+                None
+            }
+            Err(e) => return Err(hdf5_err("project permissions", e)),
+        }
+    };
+    let tmp = builder.tempfile_in(dir).map_err(|e| hdf5_err("create project", e))?;
     let file = hdf5::File::create(tmp.path()).map_err(|e| hdf5_err("create project", e))?;
 
     write_meta(&file, snap)?;
@@ -409,6 +422,10 @@ pub fn save_project_with_data(
     write_endf_cache(&file, snap)?;
     write_provenance(&file, snap)?;
     file.close().map_err(|e| hdf5_err("close project", e))?;
+    #[cfg(unix)]
+    if let Some(permissions) = permissions {
+        tmp.as_file().set_permissions(permissions).map_err(|e| hdf5_err("project permissions", e))?;
+    }
     tmp.persist(path).map_err(|e| hdf5_err("save project", e))?;
 
     Ok(())

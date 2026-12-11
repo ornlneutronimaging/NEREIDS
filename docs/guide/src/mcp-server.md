@@ -164,7 +164,9 @@ file; real experiments normally do.
 - `transmission_npz` or `transmission`: a `.npz` file with 3D
   `transmission` and optional 3D `uncertainty` arrays.
 - `transmission_tiff` or `tiff`: a multi-frame TIFF transmission stack plus
-  an `energy_grid` entry.
+  an `energy_grid` in frame order. Set `start_ev` to the first frame’s energy,
+  `stop_ev` to the last frame’s lower energy, and `n_points` to the frame count.
+  Times and any measured time-bin edges must increase along the stack.
 - `counts_npz` or `counts`: a `.npz` file with 3D `sample_counts` and
   `open_beam_counts` arrays and their measured `tof_edges_us`.
 - `nexus_histogram` or `nexus`: sample and open-beam NeXus histogram files,

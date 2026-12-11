@@ -46,7 +46,7 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
         times = edges[:-1] + np.diff(edges) / 2
     if incident_flux is not None:
         incident_flux = [tuple(pair) for pair in incident_flux]
-    times = np.asarray(times, dtype=float)
+    times = np.asarray(times, dtype=float, order="C")
     values = np.asarray(transmission, dtype=float)
     errors = np.asarray(sigma, dtype=float)
     if times.ndim != 1 or values.ndim != (3 if mode == "map" else 1) or values.shape != errors.shape or values.shape[0] != times.size:
@@ -86,7 +86,7 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
         mask |= outside[:, None, None] if mode == "map" else outside
     args = (isotopes, groups, options, resolution, calibration, progress)
     if mode != "map":
-        return _transmission(mode, times, values, errors, mask, 1, 1, *args)
+        return _transmission(mode, times, np.ascontiguousarray(values), np.ascontiguousarray(errors), mask, 1, 1, *args)
     rows, columns = values.shape[1:]
     live = np.ones((rows, columns), dtype=bool) if dead_pixels is None else ~np.asarray(dead_pixels, dtype=bool)
     if live.shape != (rows, columns):
@@ -127,9 +127,15 @@ class TransmissionMap:
 
     @property
     def chi_squared_map(self):
-        cost = self._field("chi_square")
-        dof = self._field("degrees_of_freedom")
-        return np.divide(cost, dof, out=np.full_like(cost, np.nan), where=dof > 0)
+        return self._field("chi_square")
+
+    @property
+    def statistic_map(self):
+        return self._field("statistic")
+
+    @property
+    def degrees_of_freedom_map(self):
+        return self._field("degrees_of_freedom")
 
     @property
     def refinement_level_map(self):

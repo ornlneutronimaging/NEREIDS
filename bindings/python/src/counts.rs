@@ -6,6 +6,7 @@ use nereids_counts::{
     CountsFit, CountsGroup, EnergyScale, GaussianParams, Parameter, Reference, Resolution,
     calibrate_counts, fit_counts, map_counts,
 };
+use numpy::PyReadonlyArray2;
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -41,7 +42,9 @@ struct PyCountsFit {
     normalization: [f64; 3],
     reference_energy_ev: f64,
     fitted_background: [Option<f64>; 2],
-    covariance: Vec<Vec<Option<f64>>>,
+    covariance: Vec<Vec<f64>>,
+    roles: Vec<String>,
+    statistic: f64,
     half_deviance: f64,
     degrees_of_freedom: usize,
     active_bounds: Vec<Option<String>>,
@@ -50,6 +53,27 @@ struct PyCountsFit {
 
 impl From<CountsFit> for PyCountsFit {
     fn from(f: CountsFit) -> Self {
+        let mut roles: Vec<_> = (0..f.densities.len())
+            .map(|i| format!("Density({i})"))
+            .collect();
+        roles.push("Temperature".into());
+        let backgrounds = f.fitted_background.iter().flatten().count();
+        let beams = f.covariance.len() - roles.len() - 3 - backgrounds;
+        if beams == 1 {
+            roles.push("BeamGain".into());
+        } else {
+            roles.extend((0..beams).map(|i| format!("BeamCoefficient({i})")));
+        }
+        roles.extend((0..3).map(|i| format!("Normalization({i})")));
+        for (shape, role) in f
+            .fitted_background
+            .iter()
+            .zip(["OpenBackground", "SampleBackground"])
+        {
+            if shape.is_some() {
+                roles.push(role.into());
+            }
+        }
         Self {
             expected_open: f.expected_open,
             expected_sample: f.expected_sample,
@@ -61,7 +85,13 @@ impl From<CountsFit> for PyCountsFit {
             normalization: f.normalization,
             reference_energy_ev: f.reference_energy_ev,
             fitted_background: f.fitted_background,
-            covariance: f.covariance,
+            roles,
+            covariance: f
+                .covariance
+                .into_iter()
+                .map(|row| row.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect())
+                .collect(),
+            statistic: 2. * f.half_deviance,
             half_deviance: f.half_deviance,
             degrees_of_freedom: f.degrees_of_freedom,
             active_bounds: f
@@ -82,8 +112,8 @@ impl From<CountsFit> for PyCountsFit {
 fn _counts(
     py: Python<'_>,
     single: bool,
-    sample: Vec<Vec<u64>>,
-    open: Vec<Vec<u64>>,
+    sample: PyReadonlyArray2<u64>,
+    open: PyReadonlyArray2<u64>,
     edges: Vec<f64>,
     exposure: f64,
     excluded: Option<Vec<bool>>,
@@ -197,17 +227,20 @@ fn _counts(
             *masked |= !(lo..=hi).contains(&energy);
         }
     }
-    if sample.len() != open.len() || (single && sample.len() != 1) {
+    let sample = sample.as_array();
+    let open = open.as_array();
+    if sample.dim() != open.dim() || (single && sample.nrows() != 1) {
         return Err(CountsFitError::new_err("inconsistent region counts"));
     }
     let cube = CountsCube {
         regions: sample
+            .rows()
             .into_iter()
-            .zip(open)
+            .zip(open.rows())
             .map(|(sample, open)| CountsData {
                 bin_edges_us: edges.clone(),
-                sample,
-                open,
+                sample: sample.to_vec(),
+                open: open.to_vec(),
                 exposure_ratio: exposure,
                 background: backgrounds.clone(),
                 excluded: Some(excluded.clone()),

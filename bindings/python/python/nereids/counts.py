@@ -71,7 +71,7 @@ def _run(
         from .nereids import Calibration
         calibration = Calibration.from_dict(calibration)
     return _counts(
-        single, sample.tolist(), open_beam.tolist(), edges, c, excluded,
+        single, sample, open_beam, edges, c, excluded,
         background_shapes, background_scales, isotopes, groups, densities,
         _parameter(temperature_k, fit_temperature, temperature_bounds),
         fixed_log_beam, interior_knots, nodes_per_bin, max_iter, norm, reference_energy_ev, shared_beam_shape, t0_us,
@@ -112,6 +112,10 @@ class CountsMap:
     errors: np.ndarray
 
     @property
+    def statistic_map(self):
+        return 2 * self.half_deviance_map
+
+    @property
     def n_converged(self):
         return int(self.converged_map.sum())
 
@@ -134,7 +138,11 @@ def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None
     live = np.ones(shape, dtype=bool) if dead_pixels is None else ~np.asarray(dead_pixels, dtype=bool)
     if live.shape != shape:
         raise CountsFitError("the dead-pixel mask must have detector dimensions")
-    rows = _run(False, sample[:, live].T, open_beam[:, live].T, bin_edges_us, isotopes, **kwargs)
+    def spectra(cube):
+        if live.all():
+            return cube.reshape((cube.shape[0], -1)).T
+        return cube[:, live].T
+    rows = _run(False, spectra(sample), spectra(open_beam), bin_edges_us, isotopes, **kwargs)
     size = len(kwargs["groups"]) if isotopes is None else len(isotopes)
     densities = np.full((size, *shape), np.nan)
     errors = np.full_like(densities, np.nan)

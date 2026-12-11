@@ -54,6 +54,9 @@ def _validate_energy_grid(energy_min: float, energy_max: float, n_points: int) -
 
 def _reference_options(isotopes, config):
     options = dict(config)
+    for component in [*isotopes, *options.get("groups", [])]:
+        if not isinstance(component, dict) or not {"initial_density", "density"}.intersection(component):
+            raise ValueError("each reference isotope or group requires initial_density or density in atoms/barn")
     components, _ = _components({"groups": options.pop("groups", []), "library": options.pop("library", None)},
                                 isotopes, Path.cwd())
     resolution = options.pop("resolution", None)
@@ -73,7 +76,9 @@ def _reference_options(isotopes, config):
 @mcp.tool()
 def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_edges_us: list[float],
                      isotopes: list[dict], config: dict) -> dict:
-    """Calibrate energy scale and resolution against a known reference in raw counts."""
+    """Calibrate paired counts on measured bin edges in microseconds.
+
+    Each isotope or group requires initial_density or density in atoms/barn."""
     return nereids.calibrate_counts(sample_counts, open_beam_counts, bin_edges_us,
                                    **_reference_options(isotopes, config)).as_dict()
 
@@ -81,7 +86,9 @@ def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_
 @mcp.tool()
 def calibrate_transmission(times_us: list[float], transmission: list[float], sigma: list[float],
                            isotopes: list[dict], config: dict) -> dict:
-    """Calibrate energy scale and resolution against a known transmission reference."""
+    """Calibrate transmission on detector times in microseconds.
+
+    Each isotope or group requires initial_density or density in atoms/barn."""
     return nereids.calibrate_transmission(times_us, transmission, sigma,
                                          **_reference_options(isotopes, config)).as_dict()
 

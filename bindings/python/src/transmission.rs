@@ -323,6 +323,7 @@ struct PyFit {
     t0_us: f64,
     flight_path_m: f64,
     chi_square: f64,
+    statistic: f64,
     degrees_of_freedom: usize,
     iterations: usize,
     covariance: Vec<Vec<f64>>,
@@ -332,6 +333,19 @@ struct PyFit {
 }
 impl From<TransmissionFit> for PyFit {
     fn from(f: TransmissionFit) -> Self {
+        let n = f.parameters.len();
+        let mut covariance = vec![vec![f64::NAN; n]; n];
+        let estimated: Vec<_> = f
+            .parameters
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.standard_error.map(|_| i))
+            .collect();
+        for (&i, row) in estimated.iter().zip(&f.covariance) {
+            for (&j, &value) in estimated.iter().zip(row) {
+                covariance[i][j] = value;
+            }
+        }
         let mut out = Self {
             bin_averaged: f.bin_averaged,
             termination: match f.termination {
@@ -349,11 +363,12 @@ impl From<TransmissionFit> for PyFit {
             t0_us: 0.,
             flight_path_m: 0.,
             chi_square: f.chi_square,
+            statistic: f.chi_square,
             degrees_of_freedom: f.degrees_of_freedom,
             iterations: f.iterations,
             refinement_level: f.refinement_level,
             max_grid_shift: f.max_grid_shift,
-            covariance: f.covariance,
+            covariance,
             roles: vec![],
             values: vec![],
             active_bounds: vec![],
@@ -409,10 +424,10 @@ fn error(e: TransmissionError) -> PyErr {
 fn _transmission(
     py: Python<'_>,
     mode: &str,
-    times: Vec<f64>,
-    values: Vec<f64>,
-    sigma: Vec<f64>,
-    excluded: Option<Vec<bool>>,
+    times: numpy::PyReadonlyArray1<f64>,
+    values: numpy::PyReadonlyArray1<f64>,
+    sigma: numpy::PyReadonlyArray1<f64>,
+    excluded: numpy::PyReadonlyArray1<bool>,
     rows: usize,
     columns: usize,
     isotopes: Option<Vec<PyResonanceData>>,
@@ -422,6 +437,10 @@ fn _transmission(
     calibration: Option<PyCalibration>,
     progress: Option<Py<PyAny>>,
 ) -> PyResult<Py<PyAny>> {
+    let times = times.as_slice()?;
+    let values = values.as_slice()?;
+    let sigma = sigma.as_slice()?;
+    let excluded = excluded.as_slice()?;
     let members = members(isotopes, groups)?;
     let groups: Vec<Vec<_>> = members
         .iter()
@@ -462,17 +481,13 @@ fn _transmission(
         _ => return Err(PyValueError::new_err("unknown resolution family")),
     };
     let mut window_mask = vec![true; times.len()];
-    if let Some(mask) = &excluded {
-        if times.is_empty() || !mask.len().is_multiple_of(times.len()) {
-            return Err(PyValueError::new_err("mask length must match spectra"));
+    if times.is_empty() || !excluded.len().is_multiple_of(times.len()) {
+        return Err(PyValueError::new_err("mask length must match spectra"));
+    }
+    for pixel in excluded.chunks_exact(times.len()) {
+        for (a, b) in window_mask.iter_mut().zip(pixel) {
+            *a &= *b;
         }
-        for pixel in mask.chunks_exact(times.len()) {
-            for (a, b) in window_mask.iter_mut().zip(pixel) {
-                *a &= *b;
-            }
-        }
-    } else {
-        window_mask.fill(false);
     }
     let mut layout = Layout {
         densities: options
@@ -485,7 +500,7 @@ fn _transmission(
         normalization: Normalization::new(
             parameters(options.normalization)?,
             options.reference_energy_ev,
-            &times,
+            times,
             scale,
             Some(&window_mask),
         )
@@ -505,10 +520,10 @@ fn _transmission(
     let data = TransmissionData {
         bin_edges_us: options.bin_edges_us.as_deref(),
         incident_flux: options.incident_flux.as_deref(),
-        times_us: &times,
-        transmission: &values,
-        sigma: &sigma,
-        excluded: excluded.as_deref(),
+        times_us: times,
+        transmission: values,
+        sigma,
+        excluded: Some(excluded),
     };
     match mode {
         "fit" => PyFit::from(
@@ -536,9 +551,9 @@ fn _transmission(
                 rows,
                 columns,
                 times_us: &times,
-                transmission: &values,
-                sigma: &sigma,
-                excluded: excluded.as_deref(),
+                transmission: values,
+                sigma,
+                excluded: Some(excluded),
             };
             let (map, callback_error) = py.detach(|| {
                 let callback_error = std::cell::RefCell::new(None);

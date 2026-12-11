@@ -142,7 +142,7 @@ def _components(config, entries, base):
         name = str(spec["name"])
         groups.append(nereids.IsotopeGroup.from_data(name, members))
         names.append(name)
-        initial.append(float(spec.get("initial_density", 0.001)))
+        initial.append(float(spec.get("initial_density", spec.get("density", 0.001))))
     return {"groups": groups, "initial_densities": initial}, names
 
 
@@ -221,10 +221,15 @@ def _transmission_arguments(energies, fit, instrument, data, arrays=None):
             kwargs.setdefault("flight_path_m", nominal_path)
         kwargs.setdefault("t0_us", delay)
     times = [nereids.energy_to_tof(e, nominal_path) + delay for e in energies]
+    tiff = _normalise_kind(data.get("kind"), "") in {"transmission_tiff", "tiff"}
+    if tiff and not np.all(np.diff(times) > 0):
+        raise ValueError("set energy_grid in frame order with descending energies (start_ev > stop_ev)")
     edges = _measured_edges(data, arrays)
     if edges is not None:
         if len(edges) != len(times) + 1:
             raise ValueError("measured bin edges and spectrum differ in length")
+        if tiff and not np.all(np.diff(edges) > 0):
+            raise ValueError("supply measured time-bin edges in ascending TIFF frame order")
         if len(times) > 1 and (times[-1] > times[0]) != (edges[-1] > edges[0]):
             edges = edges[::-1]
         kwargs["bin_edges_us"] = edges
@@ -295,7 +300,7 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         if result.temperature_k is None
         else _finite_float_or_none(result.temperature_k),
     }
-    summary.update(degrees_of_freedom=result.degrees_of_freedom, normalization=result.normalization,
+    summary.update(statistic=result.statistic, degrees_of_freedom=result.degrees_of_freedom, normalization=result.normalization,
                    reference_energy_ev=result.reference_energy_ev)
     if hasattr(result, "half_deviance"):
         summary.update(half_deviance=result.half_deviance, fitted_background=result.fitted_background)
@@ -390,10 +395,13 @@ def _process_single_spectrum(
         if len(energies) != len(transmission):
             raise ValueError("energy axis and transmission lengths differ")
         if transmission.ndim == 3:
-            transmission = np.ascontiguousarray(np.nanmean(transmission, axis=(1, 2)))
-            uncertainty = np.ascontiguousarray(
-                np.sqrt(np.nanmean(np.square(uncertainty), axis=(1, 2)))
-            )
+            from ..nereids import _region_spectrum
+            roi = data_config.get("roi") or config.get("roi")
+            transmission, uncertainty, missing = _region_spectrum(
+                _apply_roi(transmission, roi), _apply_roi(uncertainty, roi))
+            transmission = np.asarray(transmission)
+            if any(missing):
+                fit_config = dict(fit_config, excluded=np.logical_or(fit_config.get("excluded", False), missing))
         if transmission.ndim != 1:
             raise ValueError("single_spectrum transmission arrays must be 1D or 3D")
         times, kwargs = _transmission_arguments(energies, fit_config, resolution, data_config, arrays)
@@ -545,12 +553,14 @@ def _process_density_map(
         )
         nereids.require_matching_edges(sample_tof_edges, open_beam_tof_edges)
         _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))
-        flight_path = float(
-            data_config.get(
-                "flight_path_m",
-                sample_data.flight_path_m or ob_data.flight_path_m or 25.0,
-            )
-        )
+        flight_path = data_config.get("flight_path_m")
+        if flight_path is None:
+            flight_path = sample_data.flight_path_m
+        if flight_path is None:
+            flight_path = ob_data.flight_path_m
+        if flight_path is None or not math.isfinite(float(flight_path)) or float(flight_path) <= 0:
+            raise ValueError("NeXus data requires a positive flight_path_m in metadata or the manifest")
+        flight_path = float(flight_path)
         delay_us = float(data_config.get("delay_us", 0.0))
         edges = sample_tof_edges
         data_config = dict(data_config, flight_path_m=flight_path, delay_us=delay_us)
@@ -579,6 +589,8 @@ def _process_density_map(
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_density_map.npz"
     arrays_to_save: dict[str, Any] = {
+        "statistic_map": result.statistic_map,
+        "degrees_of_freedom_map": result.degrees_of_freedom_map,
         "energies_ev": energies,
         "converged_map": np.asarray(result.converged_map),
         "refinement_level_map": result.refinement_level_map,

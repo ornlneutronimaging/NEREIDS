@@ -295,7 +295,8 @@ pub fn load_histogram(path: &Path, mode: MultiAngleMode) -> Result<NexusHistogra
         .into_owned();
     let n_tof = counts_f64.shape()[0];
 
-    let tof_edges_us = read_tof_axis(&hist_group)?;
+    let mut tof_edges_us = read_tof_axis(&hist_group)?;
+    correct_time_axis(&entry, &mut tof_edges_us)?;
 
     if tof_edges_us.len() != n_tof + 1 && tof_edges_us.len() != n_tof {
         return Err(IoError::InvalidParameter(format!(
@@ -383,10 +384,9 @@ pub fn load_nexus_events(
     })?;
     let tof_units = read_string_attr(&tof_ds, "units")?;
     let tof_scale = tof_scale_to_us(tof_units.as_deref())?;
-    let tof_raw: Vec<u64> = tof_ds
-        .read_1d()
-        .map_err(|e| IoError::InvalidParameter(format!("Failed to read event_time_offset: {e}")))?
-        .to_vec();
+    let tof_raw = tof_ds
+        .read_1d::<f64>()
+        .map_err(|e| IoError::InvalidParameter(format!("Failed to read event_time_offset: {e}")))?;
 
     let x_coords: Vec<f64> = neutrons
         .dataset("x")
@@ -411,7 +411,7 @@ pub fn load_nexus_events(
         )));
     }
 
-    let tof_edges_us =
+    let mut tof_edges_us =
         crate::tof::linspace_tof_edges(params.tof_min_us, params.tof_max_us, params.n_bins)?;
 
     let dt_us = (params.tof_max_us - params.tof_min_us) / params.n_bins as f64;
@@ -423,7 +423,7 @@ pub fn load_nexus_events(
     let mut dropped_spatial = 0usize;
 
     for i in 0..tof_raw.len() {
-        let tof_us = tof_raw[i] as f64 * tof_scale;
+        let tof_us = tof_raw[i] * tof_scale;
         if !tof_us.is_finite() {
             dropped_non_finite += 1;
             continue;
@@ -454,6 +454,7 @@ pub fn load_nexus_events(
         kept += 1;
     }
 
+    correct_time_axis(&entry, &mut tof_edges_us)?;
     let flight_path_m = read_f64_attr(&neutrons, "flight_path_m")
         .or_else(|| read_f64_attr(&entry, "flight_path_m"));
 
@@ -550,6 +551,27 @@ fn read_tof_axis(hist_group: &hdf5::Group) -> Result<Vec<f64>, IoError> {
     crate::spectrum::validate_monotonic(&edges)?;
 
     Ok(edges)
+}
+
+fn correct_time_axis(entry: &hdf5::Group, times: &mut [f64]) -> Result<(), IoError> {
+    let attrs = entry
+        .attr_names()
+        .map_err(|e| IoError::Hdf5Error(e.to_string()))?;
+    if attrs.iter().any(|name| name == "tof_offset_ns") {
+        let offset = entry
+            .attr("tof_offset_ns")
+            .and_then(|a| a.read_scalar::<f64>())
+            .map_err(|e| IoError::InvalidParameter(format!("invalid tof_offset_ns: {e}")))?;
+        if !offset.is_finite() {
+            return Err(IoError::InvalidParameter(
+                "tof_offset_ns must be finite".into(),
+            ));
+        }
+        for t in times {
+            *t -= offset / 1000.;
+        }
+    }
+    Ok(())
 }
 
 fn read_f64_attr(group: &hdf5::Group, name: &str) -> Option<f64> {

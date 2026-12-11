@@ -31,6 +31,21 @@ fn histogram_angles_and_axes() {
             array![[false, true], [false, false]]
         );
     }
+    let dir = tempfile::tempdir().unwrap();
+    let shifted = dir.path().join("shifted.h5");
+    std::fs::copy(&path, &shifted).unwrap();
+    {
+        let file = hdf5::File::open_rw(&shifted).unwrap();
+        file.group("entry")
+            .unwrap()
+            .new_attr::<f64>()
+            .create("tof_offset_ns")
+            .unwrap()
+            .write_scalar(&250.)
+            .unwrap();
+    }
+    let data = load_histogram(&shifted, MultiAngleMode::Sum).unwrap();
+    assert_eq!(data.tof_edges_us, [0.75, 2.75, 8.75]);
 }
 
 #[test]

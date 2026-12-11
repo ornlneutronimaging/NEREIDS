@@ -19,6 +19,26 @@ fn transmission_and_uncertainty() {
     assert_eq!(data.transmission[[0, 0, 1]], 0.);
     assert!((data.uncertainty[[0, 0, 1]] - 0.03535533905932738).abs() < 1e-15);
     assert!(data.uncertainty[[0, 0, 2]].is_infinite());
+    let dark = normalize(
+        &array![[[110.]]],
+        &array![[[120.]]],
+        &params,
+        Some(&array![[100.]]),
+    )
+    .unwrap();
+    let expected_var = (0.5_f64 / 20.).powi(2) * (110. + 0.25 * 120. + 0.25 * 100.);
+    let scaled = normalize_with_dark_scales(
+        &array![[[110.]]],
+        &array![[[120.]]],
+        &params,
+        Some(&array![[100.]]),
+        [0.5, 0.2],
+    )
+    .unwrap();
+    let r = 60_f64 / 100.;
+    let var = (0.5_f64 / 100.).powi(2) * (110. + r * r * 120. + (0.5 - 0.2 * r).powi(2) * 100.);
+    assert!((scaled.uncertainty[[0, 0, 0]].powi(2) - var).abs() < 1e-14);
+    assert!((dark.uncertainty[[0, 0, 0]].powi(2) - expected_var).abs() < 1e-14);
 }
 
 #[test]

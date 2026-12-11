@@ -94,3 +94,19 @@ fn invalid_archive_retains_saved_project() {
     }
     assert!(matches!(load_project(&path), Err(IoError::Hdf5Error(_))));
 }
+
+#[cfg(unix)]
+#[test]
+fn project_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.h5");
+    let control = dir.path().join("control");
+    std::fs::File::create(&control).unwrap();
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    save_project(&path, &ProjectSnapshot::default()).unwrap();
+    assert_eq!(mode(&path), mode(&control));
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+    save_project(&path, &ProjectSnapshot::default()).unwrap();
+    assert_eq!(mode(&path), 0o640);
+}
