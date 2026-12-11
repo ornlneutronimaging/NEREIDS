@@ -68,6 +68,22 @@ fn density_gain_and_log_transmission_variance() {
     for c in f.beam_coefficients {
         close(c, 100.0_f64.ln(), 2e-8);
     }
+
+    let mut d = data(20);
+    d.bin_edges_us = (0..=20).map(f64::from).collect();
+    let mut c = calibration();
+    c.resolution = Resolution::Gaussian(GaussianParams::new(10., 0.5, 0., 0.).unwrap());
+    let cfg = config();
+    for start in [0, 1] {
+        d.excluded = Some((0..20).map(|i| i < start).collect());
+        assert!(fit_counts(&d, &c, &cfg).is_err());
+    }
+    d.excluded = Some((0..20).map(|i| !(8..12).contains(&i) && i < 17).collect());
+    let fit = fit_counts(&d, &c, &cfg).unwrap();
+    close(fit.densities[0], -0.4_f64.ln() / 2., 1e-7);
+    for (i, &mu) in fit.expected_open.iter().enumerate() {
+        close(mu, if d.included(i) { 100. } else { 0. }, 1e-5);
+    }
 }
 
 #[test]
@@ -109,6 +125,22 @@ fn sample_normalization_and_group_density() {
     let (o2, s2) = m.predict(&p).unwrap();
     assert_eq!(o, o2);
     close(s2[0], 1.5 * s[0], 1e-13);
+
+    let mut d = data(200);
+    d.excluded = Some((0..200).map(|i| !(110..130).contains(&i)).collect());
+    let mut cfg = config();
+    cfg.beam = Beam::Free;
+    cfg.interior_knots = 5;
+    cfg.reference_energy_ev = Some(c.energy_scale.energy_ev(220.));
+    cfg.normalization[2] = Parameter::fixed(-1.);
+    let f = fit_counts(&d, &c, &cfg).unwrap();
+    assert_eq!(f.beam_coefficients.len(), 9);
+    assert!(
+        f.covariance[2..11]
+            .iter()
+            .enumerate()
+            .all(|(i, r)| r[2 + i].unwrap() > 0.)
+    );
 }
 
 #[test]
@@ -156,7 +188,7 @@ fn map_and_invalid_acquisitions() {
     zero.open.fill(0);
     zero.sample.fill(0);
     let c = calibration();
-    let cfg = config();
+    let mut cfg = config();
     let cube = CountsCube {
         regions: vec![good.clone(), zero.clone()],
     };
@@ -185,7 +217,31 @@ fn map_and_invalid_acquisitions() {
         )
         .is_err()
     );
-    let mut unident = cfg;
+    let mut masked = data(8);
+    masked.excluded = Some(vec![true; 8].into());
+    let cube = CountsCube {
+        regions: vec![masked, data(8), data(8)],
+    };
+    let map = map_counts(&cube, &c, &cfg, &|_, _| false).unwrap();
+    assert_eq!(map.fits[0].as_ref().unwrap_err(), &CountsError::NoCounts);
+    assert!(map.fits[1].as_ref().unwrap().expected_open.is_empty());
+    cfg.beam = Beam::Free;
+    cfg.shared_beam_shape = true;
+    let calls = std::cell::RefCell::new(vec![]);
+    cfg.keep_map_spectra = true;
+    let partial = map_counts(&cube, &c, &cfg, &|done, total| {
+        calls.borrow_mut().push((done, total));
+        done == 3
+    })
+    .unwrap();
+    assert_eq!(calls.into_inner(), [(0, 4), (1, 4), (2, 4), (3, 4)]);
+    assert!(!partial.complete);
+    assert_eq!(partial.fits.len(), 2);
+    assert_eq!(partial.fits[1].as_ref().unwrap().expected_sample.len(), 8);
+    let cancelled = map_counts(&cube, &c, &cfg, &|_, _| true).unwrap();
+    assert!(cancelled.fits.is_empty() && !cancelled.complete);
+
+    let mut unident = config();
     unident.temperature = Parameter {
         initial: 300.0,
         lower: 1.0,
@@ -298,7 +354,7 @@ fn thermal_jacobian_and_resonance_window() {
         lower: 10.0,
         upper: 1000.0,
     };
-    let c = calibration();
+    let mut c = calibration();
     let model = CountsModel::new(&d, &c, &cfg).unwrap();
     let mut p: Vec<_> = model.parameters.iter().map(|p| p.initial).collect();
     let jac = model.jacobian(&p).unwrap();
@@ -329,6 +385,27 @@ fn thermal_jacobian_and_resonance_window() {
             "normalization without an off-resonance bin"
         ))
     ));
+
+    let mut d = data(1);
+    d.bin_edges_us = [102., 102.5].into();
+    d.exposure_ratio = 1.;
+    let (o, s) = include_str!("model_tests/thermal_bin.csv")
+        .trim()
+        .split_once(',')
+        .unwrap();
+    d.open[0] = o.parse().unwrap();
+    d.sample[0] = s.parse().unwrap();
+    cfg.normalization[0] = Parameter::fixed(1.);
+    cfg.temperature = Parameter {
+        initial: 390.,
+        lower: 250.,
+        upper: 500.,
+    };
+    cfg.beam = Beam::FixedShape(vec![2e6_f64.ln(); 4]);
+    c.resolution = Resolution::Gaussian(GaussianParams::new(10., 0.04, 0., 0.).unwrap());
+    let fit = fit_counts(&d, &c, &cfg).unwrap();
+    close(fit.temperature_k, 400., 0.1);
+    assert!(fit.temperature_error.unwrap() > 0.);
 }
 
 #[test]
@@ -489,74 +566,6 @@ fn indistinguishable_densities_are_named() {
 }
 
 #[test]
-fn masked_early_edges_and_disjoint_runs() {
-    let mut d = data(20);
-    d.bin_edges_us = (0..=20).map(f64::from).collect();
-    let mut c = calibration();
-    c.resolution = Resolution::Gaussian(GaussianParams::new(10., 0.5, 0., 0.).unwrap());
-    let cfg = config();
-    for start in [0, 1] {
-        d.excluded = Some((0..20).map(|i| i < start).collect());
-        assert!(fit_counts(&d, &c, &cfg).is_err());
-    }
-    d.excluded = Some((0..20).map(|i| !(8..12).contains(&i) && i < 17).collect());
-    let fit = fit_counts(&d, &c, &cfg).unwrap();
-    close(fit.densities[0], -0.4_f64.ln() / 2., 1e-7);
-    for (i, &mu) in fit.expected_open.iter().enumerate() {
-        close(mu, if d.included(i) { 100. } else { 0. }, 1e-5);
-    }
-}
-
-#[test]
-fn narrow_window_five_interior_knots() {
-    let mut d = data(200);
-    d.excluded = Some((0..200).map(|i| !(110..130).contains(&i)).collect());
-    let mut cfg = config();
-    cfg.beam = Beam::Free;
-    cfg.interior_knots = 5;
-    let c = calibration();
-    cfg.reference_energy_ev = Some(c.energy_scale.energy_ev(220.));
-    cfg.normalization[2] = Parameter::fixed(-1.);
-    let f = fit_counts(&d, &c, &cfg).unwrap();
-    assert_eq!(f.beam_coefficients.len(), 9);
-    assert!(
-        f.covariance[2..11]
-            .iter()
-            .enumerate()
-            .all(|(i, r)| r[2 + i].unwrap() > 0.)
-    );
-}
-
-#[test]
-fn map_masks_progress_and_spectra() {
-    let mut masked = data(8);
-    masked.excluded = Some(vec![true; 8].into());
-    let cube = CountsCube {
-        regions: vec![masked, data(8), data(8)],
-    };
-    let c = calibration();
-    let mut cfg = config();
-    let map = map_counts(&cube, &c, &cfg, &|_, _| false).unwrap();
-    assert_eq!(map.fits[0].as_ref().unwrap_err(), &CountsError::NoCounts);
-    assert!(map.fits[1].as_ref().unwrap().expected_open.is_empty());
-    cfg.beam = Beam::Free;
-    cfg.shared_beam_shape = true;
-    let calls = std::cell::RefCell::new(vec![]);
-    cfg.keep_map_spectra = true;
-    let partial = map_counts(&cube, &c, &cfg, &|done, total| {
-        calls.borrow_mut().push((done, total));
-        done == 3
-    })
-    .unwrap();
-    assert_eq!(calls.into_inner(), [(0, 4), (1, 4), (2, 4), (3, 4)]);
-    assert!(!partial.complete);
-    assert_eq!(partial.fits.len(), 2);
-    assert_eq!(partial.fits[1].as_ref().unwrap().expected_sample.len(), 8);
-    let cancelled = map_counts(&cube, &c, &cfg, &|_, _| true).unwrap();
-    assert!(cancelled.fits.is_empty() && !cancelled.complete);
-}
-
-#[test]
 fn poisson_joint_geometry_calibration() {
     let mut d = data(30);
     d.bin_edges_us = (0..=30).map(|i| 50. + 4. * f64::from(i)).collect();
@@ -601,31 +610,4 @@ fn poisson_joint_geometry_calibration() {
     close(fitted.energy_scale.t0_us, 1.7, 3. * st);
     close(fitted.energy_scale.flight_path_m, 9.75, 3. * sl);
     close(cov[0][1].unwrap() / (st * sl), -0.97, 0.04);
-}
-
-#[test]
-fn free_temperature_with_detector_width() {
-    let mut d = data(1);
-    d.bin_edges_us = [102., 102.5].into();
-    d.exposure_ratio = 1.;
-    let (o, s) = include_str!("model_tests/thermal_bin.csv")
-        .trim()
-        .split_once(',')
-        .unwrap();
-    d.open[0] = o.parse().unwrap();
-    d.sample[0] = s.parse().unwrap();
-    let mut cfg = config();
-    cfg.groups = vec![resonance()];
-    cfg.groups[0].density = Parameter::fixed(0.00015);
-    cfg.temperature = Parameter {
-        initial: 390.,
-        lower: 250.,
-        upper: 500.,
-    };
-    cfg.beam = Beam::FixedShape(vec![2e6_f64.ln(); 4]);
-    let mut c = calibration();
-    c.resolution = Resolution::Gaussian(GaussianParams::new(10., 0.04, 0., 0.).unwrap());
-    let fit = fit_counts(&d, &c, &cfg).unwrap();
-    close(fit.temperature_k, 400., 0.1);
-    assert!(fit.temperature_error.unwrap() > 0.);
 }
