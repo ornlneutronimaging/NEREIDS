@@ -142,7 +142,7 @@ def _components(config, entries, base):
         name = str(spec["name"])
         groups.append(nereids.IsotopeGroup.from_data(name, members))
         names.append(name)
-        initial.append(float(spec.get("initial_density", 0.001)))
+        initial.append(float(spec.get("initial_density", spec.get("density", 0.001))))
     return {"groups": groups, "initial_densities": initial}, names
 
 

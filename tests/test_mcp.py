@@ -118,3 +118,14 @@ def test_nexus_requires_flight_path(tmp_path, monkeypatch):
         "kind": "nexus", "sample_path": "sample.h5", "open_beam_path": "beam.h5"}}}}
     with pytest.raises(ValueError, match="flight_path_m"):
         workflow._process_density_map(tmp_path, manifest, None, None)
+
+
+def test_calibration_requires_reference_density():
+    entry = dict(IRON)
+    del entry["initial_density"]
+    for tool, args in [(server.calibrate_transmission, ([1.], [1.], [1.])),
+                       (server.calibrate_counts, ([100], [100], [1., 2.]))]:
+        with pytest.raises(ValueError, match="initial_density.*density"):
+            tool(*args, [entry], {})
+        with pytest.raises(ValueError, match="initial_density.*density"):
+            tool(*args, [], {"groups": [{"name": "Fe", "members": [entry | {"fraction": 1.}]}]})
