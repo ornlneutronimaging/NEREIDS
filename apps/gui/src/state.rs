@@ -16,1263 +16,243 @@ use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 use nereids_io::tof::BeamlineParams;
 use nereids_transmission::detectability::TraceMetrics;
 
-/// Lightweight session cache for persistence across app restarts.
-/// Only stores the subset of state needed to resume a previous pipeline.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct SessionCache {
-    pub fitting_type: Option<FittingType>,
-    pub data_type: Option<DataType>,
-    pub input_mode: InputMode,
-    pub analysis_mode: AnalysisMode,
-    #[serde(default, alias = "solver_method")]
-    pub fit_input: FitInput,
-    /// Beamline flight path (m).
-    pub flight_path_m: f64,
-    /// Beamline delay (μs).
-    pub delay_us: f64,
-    /// Temperature (K).
-    pub temperature_k: f64,
-    /// Proton charge sample.
-    pub proton_charge_sample: f64,
-    /// Proton charge open beam.
-    pub proton_charge_ob: f64,
-    /// Isotope list: (z, a, symbol, density, enabled).
-    pub isotopes: Vec<CachedIsotope>,
-    /// ENDF library name (e.g. "ENDF/B-VIII.0").
-    pub endf_library_name: String,
-    /// Resolution broadening: "gaussian" or "tabulated".
-    pub resolution_kind: String,
-    /// Gaussian Δt (μs), only used when resolution_kind == "gaussian".
-    pub resolution_delta_t_us: f64,
-    /// Gaussian ΔL (m), only used when resolution_kind == "gaussian".
-    pub resolution_delta_l_m: f64,
-    /// Tabulated resolution file path (if applicable).
-    pub resolution_path: Option<String>,
-    /// Energy rebin factor (1 = no rebinning).
-    #[serde(default = "default_rebin_factor")]
-    pub rebin_factor: usize,
-    /// Whether rebinning has been applied.
-    #[serde(default)]
-    pub rebin_applied: bool,
-    /// Whether the sidebar is collapsed (icon-only mode).
-    #[serde(default)]
-    pub sidebar_collapsed: bool,
-    /// Vary the transmission amplitude and additive background.
-    #[serde(default, alias = "background_enabled")]
-    pub transmission_background: bool,
-    #[serde(default, alias = "kl_background_enabled")]
-    pub counts_fit_anorm: bool,
-    /// Vary the multiplicative baseline.
-    #[serde(default)]
-    pub baseline_enabled: bool,
-    #[serde(default)]
-    pub counts_charge_ratio_override: Option<f64>,
-    #[serde(default, skip_serializing)]
-    #[serde(rename = "kl_c_ratio")]
-    legacy_charge_ratio: Option<f64>,
-    /// Fit energy-scale calibration (TZERO `t₀` + flight-path `L_scale`)
-    /// as free parameters.  Composes with `fit_temperature` (issue #634).
-    #[serde(default)]
-    pub fit_energy_scale: bool,
-    /// Fit energy range restriction (SAMMY EMIN/EMAX equivalent).
-    /// `None` (default) = full grid.
-    #[serde(default)]
-    pub fit_energy_range: Option<(f64, f64)>,
-    /// Isotope groups: (z, name, members, density, enabled).
-    /// ResonanceData is not serialized — members get Pending status on restore.
-    #[serde(default)]
-    pub isotope_groups: Vec<CachedGroupEntry>,
-}
+mod session;
+pub(crate) use session::*;
 
-fn default_rebin_factor() -> usize {
-    1
-}
+mod workflow;
+pub(crate) use workflow::*;
 
-/// A cached isotope entry (serializable).
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct CachedIsotope {
-    pub z: u32,
-    pub a: u32,
-    pub symbol: String,
-    pub density: f64,
-    pub enabled: bool,
-}
-
-/// A cached isotope group entry (serializable, without resonance data).
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct CachedGroupEntry {
-    pub z: u32,
-    pub name: String,
-    pub members: Vec<CachedGroupMember>,
-    pub initial_density: f64,
-    pub enabled: bool,
-}
-
-/// A cached group member (serializable, without resonance data).
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct CachedGroupMember {
-    #[serde(default)]
-    pub z: Option<u32>,
-    pub a: u32,
-    pub symbol: String,
-    pub ratio: f64,
-}
-
-impl SessionCache {
-    /// Build a session cache from the current application state.
-    pub fn from_state(state: &AppState) -> Option<Self> {
-        // Only cache if a pipeline has been configured
-        if state.fitting_type.is_none() || state.data_type.is_none() || state.pipeline.is_empty() {
-            return None;
-        }
-        Some(Self {
-            fitting_type: state.fitting_type,
-            data_type: state.data_type,
-            input_mode: state.input_mode,
-            analysis_mode: state.analysis_mode,
-            fit_input: state.fit_input,
-            flight_path_m: state.beamline.flight_path_m,
-            delay_us: state.beamline.delay_us,
-            temperature_k: state.temperature_k,
-            proton_charge_sample: state.proton_charge_sample,
-            proton_charge_ob: state.proton_charge_ob,
-            isotopes: state
-                .isotope_entries
-                .iter()
-                .map(|e| CachedIsotope {
-                    z: e.z,
-                    a: e.a,
-                    symbol: e.symbol.clone(),
-                    density: e.initial_density,
-                    enabled: e.enabled,
-                })
-                .collect(),
-            endf_library_name: crate::widgets::design::library_name(state.endf_library).to_string(),
-            resolution_kind: match &state.resolution_mode {
-                ResolutionMode::Gaussian { .. } => "gaussian".to_string(),
-                ResolutionMode::Tabulated { .. } => "tabulated".to_string(),
-            },
-            resolution_delta_t_us: match &state.resolution_mode {
-                ResolutionMode::Gaussian { delta_t_us, .. } => *delta_t_us,
-                _ => 0.0,
-            },
-            resolution_delta_l_m: match &state.resolution_mode {
-                ResolutionMode::Gaussian { delta_l_m, .. } => *delta_l_m,
-                _ => 0.0,
-            },
-            resolution_path: match &state.resolution_mode {
-                ResolutionMode::Tabulated { path, .. } => Some(path.to_string_lossy().to_string()),
-                _ => None,
-            },
-            rebin_factor: state.rebin_factor,
-            rebin_applied: state.rebin_applied,
-            sidebar_collapsed: state.sidebar_collapsed,
-            transmission_background: state.transmission_background,
-            counts_fit_anorm: state.counts_fit_anorm,
-            baseline_enabled: state.baseline_enabled,
-            counts_charge_ratio_override: state.counts_charge_ratio_override,
-            legacy_charge_ratio: None,
-            fit_energy_scale: state.fit_energy_scale,
-            fit_energy_range: state.fit_energy_range,
-            isotope_groups: state
-                .isotope_groups
-                .iter()
-                .map(|g| CachedGroupEntry {
-                    z: g.z,
-                    name: g.name.clone(),
-                    members: g
-                        .members
-                        .iter()
-                        .map(|m| CachedGroupMember {
-                            z: Some(m.z),
-                            a: m.a,
-                            symbol: m.symbol.clone(),
-                            ratio: m.ratio,
-                        })
-                        .collect(),
-                    initial_density: g.initial_density,
-                    enabled: g.enabled,
-                })
-                .collect(),
-        })
-    }
-
-    /// Apply cached settings to app state (restores pipeline + config).
-    pub fn apply_to(&self, state: &mut AppState) {
-        state.fitting_type = self.fitting_type;
-        state.data_type = self.data_type;
-        state.input_mode = self.input_mode;
-        state.analysis_mode = self.analysis_mode;
-        state.beamline.flight_path_m = self.flight_path_m;
-        state.beamline.delay_us = self.delay_us;
-        state.temperature_k = self.temperature_k;
-        state.proton_charge_sample = self.proton_charge_sample;
-        state.proton_charge_ob = self.proton_charge_ob;
-
-        // Restore isotope entries (without resonance data — needs re-fetch)
-        state.isotope_entries = self
-            .isotopes
-            .iter()
-            .map(|c| IsotopeEntry {
-                z: c.z,
-                a: c.a,
-                symbol: c.symbol.clone(),
-                initial_density: c.density,
-                resonance_data: None,
-                enabled: c.enabled,
-                endf_status: EndfStatus::Pending,
-            })
-            .collect();
-
-        // Restore isotope groups (without resonance data — needs re-fetch)
-        state.isotope_groups = self
-            .isotope_groups
-            .iter()
-            .map(|g| IsotopeGroupEntry {
-                z: g.z,
-                name: g.name.clone(),
-                members: g
-                    .members
-                    .iter()
-                    .map(|m| GroupMemberState {
-                        z: m.z.unwrap_or(g.z),
-                        a: m.a,
-                        symbol: m.symbol.clone(),
-                        ratio: m.ratio,
-                        resonance_data: None,
-                        endf_status: EndfStatus::Pending,
-                    })
-                    .collect(),
-                initial_density: g.initial_density,
-                enabled: g.enabled,
-            })
-            .collect();
-
-        // Restore library by matching label
-        state.endf_library = match self.endf_library_name.as_str() {
-            "ENDF/B-VIII.1" => nereids_io::endf::EndfLibrary::EndfB8_1,
-            "JEFF-3.3" => nereids_io::endf::EndfLibrary::Jeff3_3,
-            "JENDL-5" => nereids_io::endf::EndfLibrary::Jendl5,
-            "TENDL-2023" => nereids_io::endf::EndfLibrary::Tendl2023,
-            "CENDL-3.2" => nereids_io::endf::EndfLibrary::Cendl3_2,
-            "ENDF/B-VIII.0" => nereids_io::endf::EndfLibrary::EndfB8_0,
-            _ => nereids_io::endf::EndfLibrary::default(),
-        };
-
-        state.fit_input = self.fit_input;
-
-        // Restore resolution mode
-        state.resolution_mode = if self.resolution_kind == "tabulated" {
-            if let Some(ref p) = self.resolution_path {
-                ResolutionMode::Tabulated {
-                    path: PathBuf::from(p),
-                    data: None, // will need re-parse on first use
-                    error: None,
-                }
-            } else {
-                ResolutionMode::Gaussian {
-                    delta_t_us: self.resolution_delta_t_us,
-                    delta_l_m: self.resolution_delta_l_m,
-                }
-            }
-        } else {
-            ResolutionMode::Gaussian {
-                delta_t_us: self.resolution_delta_t_us,
-                delta_l_m: self.resolution_delta_l_m,
-            }
-        };
-
-        // Restore rebin state
-        state.rebin_factor = self.rebin_factor;
-        state.rebin_applied = self.rebin_applied;
-
-        // Restore sidebar state
-        state.sidebar_collapsed = self.sidebar_collapsed;
-
-        // Restore background normalization state
-        state.transmission_background = self.transmission_background;
-        state.counts_fit_anorm = self.counts_fit_anorm;
-        state.baseline_enabled = self.baseline_enabled;
-        state.counts_charge_ratio_override = self
-            .counts_charge_ratio_override
-            .or_else(|| self.legacy_charge_ratio.filter(|&c| c != 1.0));
-        state.fit_energy_scale = self.fit_energy_scale;
-        state.fit_energy_range = self.fit_energy_range;
-
-        // Rebuild pipeline
-        state.rebuild_pipeline();
-    }
-
-    /// Summary label for display (e.g. "Spatial + Events, 3 isotopes").
-    pub fn summary(&self) -> String {
-        let fitting = match self.fitting_type {
-            Some(FittingType::Spatial) => "Spatial",
-            Some(FittingType::Single) => "Single",
-            None => "Unknown",
-        };
-        let data = match self.data_type {
-            Some(DataType::Events) => "Events",
-            Some(DataType::PreNormalized) => "Pre-norm",
-            Some(DataType::Transmission) => "Transmission",
-            None => "Unknown",
-        };
-        let n_iso = self.isotopes.iter().filter(|i| i.enabled).count();
-        if n_iso > 0 {
-            format!("{fitting} + {data}, {n_iso} isotope(s)")
-        } else {
-            format!("{fitting} + {data}")
-        }
-    }
-}
-
-/// Which target list an ENDF fetch result belongs to.
-///
-/// Replaces the former `is_detect_matrix: bool` flag, giving each call-site
-/// a self-documenting label instead of an opaque boolean.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FetchTarget {
-    Configure,
-    ForwardModel,
-    DetectMatrix,
-    DetectTrace,
-}
-
-/// Result of a background ENDF fetch for a single isotope.
-///
-/// Uses `(z, a)` to identify which isotope entry the result belongs to,
-/// rather than positional index which is fragile if the list is mutated
-/// during a background fetch.
-///
-/// `target` distinguishes which list the result belongs to (Configure,
-/// ForwardModel, DetectMatrix, or DetectTrace).
-pub struct EndfFetchResult {
-    pub z: u32,
-    pub a: u32,
-    pub target: FetchTarget,
-    pub symbol: String,
-    pub result: Result<ResonanceData, String>,
-}
-
-/// Input mode: which type of data is being loaded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum InputMode {
-    /// Sample TIFF stack + Open beam TIFF stack + Spectrum file.
-    TiffPair,
-    /// Pre-normalized transmission TIFF + Spectrum file.
-    TransmissionTiff,
-    /// HDF5/NeXus file with pre-histogrammed counts.
-    Hdf5Histogram,
-    /// HDF5/NeXus file with raw neutron events (histogrammed on load).
-    Hdf5Event,
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum FitInput {
-    #[serde(alias = "LevenbergMarquardt")]
-    NormalizedTransmission,
-    #[default]
-    #[serde(alias = "PoissonKL")]
-    RawCounts,
-}
-
-/// Analysis mode — determines how fitting operates in the Analyze step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum AnalysisMode {
-    /// Fit every pixel independently (full spatial map).
-    FullSpatialMap,
-    /// Average ROI into one spectrum, fit once.
-    RoiSingleSpectrum,
-    /// Bin NxN pixels, fit the binned map.
-    SpatialBinning(u8),
-}
-
-/// Data source for the normalize-preview spectrum plot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SpectrumDataSource {
-    /// Average over all pixels in the full image.
-    FullImage,
-    /// Average over the selected ROI.
-    RoiAverage,
-}
-
-/// X-axis unit for the spectrum plot in the normalize preview.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SpectrumAxis {
-    EnergyEv,
-    TofMicroseconds,
-}
-
-/// Prominent feedback from a fit operation, displayed in the Analyze controls.
-#[derive(Debug, Clone)]
-pub struct FitFeedback {
-    /// True if fit converged.
-    pub success: bool,
-    /// Summary line (e.g. "Pixel (3,5) converged, chi2_r = 1.23").
-    pub summary: String,
-    /// Per-isotope densities: (symbol, density_atoms_per_barn).
-    pub densities: Vec<(String, f64)>,
-    /// Fitted temperature (K), when temperature fitting was enabled.
-    pub temperature_k: Option<f64>,
-    /// Structured fit-configuration warnings from the pipeline (issue
-    /// #635 — e.g. the degenerate free-Anorm + free-T + free-density
-    /// trio).  Rendered as amber lines under the summary.
-    pub warnings: Vec<String>,
-}
-
-/// A single provenance event in the session audit trail.
-#[derive(Debug, Clone)]
-pub struct ProvenanceEvent {
-    pub timestamp: std::time::SystemTime,
-    pub kind: ProvenanceEventKind,
-    pub message: String,
-}
-
-/// Classification of provenance events.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProvenanceEventKind {
-    DataLoaded,
-    ConfigChanged,
-    Normalized,
-    AnalysisRun,
-    Exported,
-    ProjectSaved,
-    ProjectLoaded,
-}
-
-impl ProvenanceEvent {
-    /// Format the timestamp as "YYYY-MM-DD HH:MM:SS UTC".
-    pub fn formatted_timestamp(&self) -> String {
-        self.timestamp
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| {
-                let secs = d.as_secs();
-                // Days since epoch
-                let days = secs / 86400;
-                let time_secs = secs % 86400;
-                let h = time_secs / 3600;
-                let m = (time_secs / 60) % 60;
-                let s = time_secs % 60;
-                // Convert days to Y-M-D (civil calendar from epoch 1970-01-01)
-                let (y, mo, day) = days_to_civil(days);
-                format!("{y:04}-{mo:02}-{day:02} {h:02}:{m:02}:{s:02} UTC")
-            })
-            .unwrap_or_else(|_| "????-??-?? ??:??:?? UTC".to_string())
-    }
-}
-
-/// Convert days since Unix epoch to (year, month, day).
-///
-/// Algorithm from Howard Hinnant's `chrono`-compatible civil date conversion.
-fn days_to_civil(days: u64) -> (i32, u32, u32) {
-    let z = days as i64 + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = (z - era * 146097) as u64; // day of era [0, 146096]
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    (y as i32, m as u32, d as u32)
-}
-
-/// Available colormaps for density map rendering.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Colormap {
-    Viridis,
-    Inferno,
-    Plasma,
-    Grayscale,
-}
-
-impl Colormap {
-    pub const ALL: [Colormap; 4] = [
-        Colormap::Viridis,
-        Colormap::Inferno,
-        Colormap::Plasma,
-        Colormap::Grayscale,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Viridis => "Viridis",
-            Self::Inferno => "Inferno",
-            Self::Plasma => "Plasma",
-            Self::Grayscale => "Grayscale",
-        }
-    }
-}
-
-/// Export format for spatial mapping results.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExportFormat {
-    Tiff,
-    Hdf5,
-    Markdown,
-}
-
-impl ExportFormat {
-    pub const ALL: [ExportFormat; 3] = [
-        ExportFormat::Tiff,
-        ExportFormat::Hdf5,
-        ExportFormat::Markdown,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Tiff => "TIFF (f32)",
-            Self::Hdf5 => "HDF5",
-            Self::Markdown => "Markdown Report",
-        }
-    }
-}
-
-/// Data mode for project file save.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SaveDataMode {
-    #[default]
-    Linked,
-    Embedded,
-}
-
-/// Per-tile display settings for density map rendering.
-#[derive(Debug, Clone)]
-pub struct TileDisplayState {
-    pub colormap: Colormap,
-    pub show_colorbar: bool,
-}
-
-impl Default for TileDisplayState {
-    fn default() -> Self {
-        Self {
-            colormap: Colormap::Viridis,
-            show_colorbar: false,
-        }
-    }
-}
-
-/// Target context for the periodic table modal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PeriodicTableTarget {
-    Configure,
-    ConfigureGroup,
-    ForwardModel,
-    DetectMatrix,
-    DetectTrace,
-}
-
-/// Resolution broadening mode: parametric Gaussian or tabulated from file.
-#[derive(Clone, Debug)]
-pub enum ResolutionMode {
-    /// Analytical Gaussian: Δt (μs) and ΔL (m).
-    Gaussian { delta_t_us: f64, delta_l_m: f64 },
-    /// Tabulated from a VENUS/FTS resolution file.
-    Tabulated {
-        path: PathBuf,
-        data: Option<Arc<nereids_physics::resolution::TabulatedResolution>>,
-        error: Option<String>,
-    },
-}
-
-impl PartialEq for ResolutionMode {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (
-                Self::Gaussian {
-                    delta_t_us: dt1,
-                    delta_l_m: dl1,
-                },
-                Self::Gaussian {
-                    delta_t_us: dt2,
-                    delta_l_m: dl2,
-                },
-            ) => dt1 == dt2 && dl1 == dl2,
-            (
-                Self::Tabulated {
-                    path: p1,
-                    data: d1,
-                    error: e1,
-                },
-                Self::Tabulated {
-                    path: p2,
-                    data: d2,
-                    error: e2,
-                },
-            ) => match (d1, d2) {
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                (None, None) => p1 == p2 && e1 == e2,
-                _ => false,
-            },
-            _ => false,
-        }
-    }
-}
-
-impl Default for ResolutionMode {
-    fn default() -> Self {
-        Self::Gaussian {
-            delta_t_us: 1.0,
-            delta_l_m: 0.01,
-        }
-    }
-}
-
-/// A trace isotope entry for detectability analysis.
-pub struct DetectTraceEntry {
-    pub z: u32,
-    pub a: u32,
-    pub symbol: String,
-    pub concentration_ppm: f64,
-    pub resonance_data: Option<ResonanceData>,
-    pub endf_status: EndfStatus,
-}
-
-/// Progress state for spatial mapping.
-///
-/// Holds an `Arc<AtomicUsize>` shared with the background thread and the
-/// pixel total.  Display code reads the atomic directly each frame — no
-/// intermediate polling step, no sync issues.
-pub struct FittingProgress {
-    pub(crate) cancel: Arc<AtomicBool>,
-    counter: Arc<AtomicUsize>,
-    total: usize,
-}
-
-impl FittingProgress {
-    pub fn new(total: usize) -> (Self, Arc<AtomicUsize>) {
-        let counter = Arc::new(AtomicUsize::new(0));
-        let handle = Arc::clone(&counter);
-        (
-            Self {
-                counter,
-                total,
-                cancel: Arc::new(AtomicBool::new(false)),
-            },
-            handle,
-        )
-    }
-
-    /// Current number of completed pixels (reads atomic).
-    pub fn done(&self) -> usize {
-        self.counter.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    pub fn total(&self) -> usize {
-        self.total
-    }
-
-    pub fn fraction(&self) -> f32 {
-        self.done() as f32 / self.total.max(1) as f32
-    }
-}
-
-/// Cached residuals data for the Studio dock, avoiding per-frame model rebuild.
-#[derive(Clone, Debug)]
-pub struct CachedResiduals {
-    /// Generation counter of the `pixel_fit_result` that produced this cache.
-    pub fit_gen: u64,
-    /// Selected pixel at cache time.
-    pub pixel: (usize, usize),
-    /// Resolution enabled flag at cache time.
-    pub resolution_enabled: bool,
-    /// Resolution mode at cache time (compared via PartialEq).
-    pub resolution_mode: ResolutionMode,
-    /// Flight path at cache time (affects Gaussian resolution).
-    pub flight_path_m: f64,
-    /// Effective temperature used for the forward model overlay.
-    pub temperature_k: f64,
-    /// Reduced chi-squared (stored so display doesn't need to re-extract).
-    pub chi2_r: f64,
-    /// Residual points: (energy_ev, residual_value).
-    pub residuals: Vec<(f64, f64)>,
-    /// RMS of residuals.
-    pub rms: f64,
-    /// Maximum absolute residual.
-    pub max_abs: f64,
-    /// Number of finite residual points.
-    pub n_points: usize,
-}
+type MapResult = Result<(MapDisplay, Option<crate::counts::PixelFits>), String>;
 
 /// Main application state.
-pub struct AppState {
-    pub transmission_settings: nereids_io::project::settings::TransmissionSettings,
-    pub counts_settings: nereids_io::project::settings::CountsSettings,
-    pub panels_initialized: bool,
-    // -- Data loading --
-    pub input_mode: InputMode,
-    pub sample_path: Option<PathBuf>,
-    pub open_beam_path: Option<PathBuf>,
-    pub sample_data: Option<Arc<Array3<f64>>>,
-    pub open_beam_data: Option<Arc<Array3<f64>>>,
+pub(crate) struct AppState {
+    pub(crate) transmission_settings: nereids_io::project::settings::TransmissionSettings,
+    pub(crate) counts_settings: nereids_io::project::settings::CountsSettings,
+    pub(crate) panels_initialized: bool,
+    pub(crate) input_mode: InputMode,
+    pub(crate) sample_path: Option<PathBuf>,
+    pub(crate) open_beam_path: Option<PathBuf>,
+    pub(crate) sample_data: Option<Arc<Array3<f64>>>,
+    pub(crate) open_beam_data: Option<Arc<Array3<f64>>>,
     /// Time-of-flight axis in microseconds for the loaded open beam.
-    pub open_beam_tof_axis: Option<Arc<Vec<f64>>>,
-    pub normalized: Option<Arc<NormalizedData>>,
-    /// Effective pixel mask applied by the analysis:
-    /// `file_dead_pixels ∪ latest detection`.  Recomputed FROM SCRATCH on
-    /// every normalization via [`AppState::set_detected_dead_pixels`] —
-    /// never unioned with its own previous value, so detections can not
-    /// accumulate across open-beam swaps / re-normalizations (#646).
-    pub dead_pixels: Option<Array2<bool>>,
-    /// Declared-mask provenance (#646): the pixel mask carried by an input
-    /// artifact — the HDF5 file's dead-pixel dataset (set where the sample
-    /// is loaded: `guided::load::load_hdf5_histogram`, `guided::bin`) or a saved
-    /// project's `/intermediate/dead_pixels` (set on project restore).
-    /// Lives exactly as long as the loaded sample: cleared by
-    /// [`AppState::invalidate_results`] and the file-pick handlers.  This
-    /// is the only mask component that persists across re-normalizations;
-    /// detected masks are always recomputed
-    /// ([`AppState::set_detected_dead_pixels`] is the single site that
-    /// combines the two).
-    pub file_dead_pixels: Option<Array2<bool>>,
-    /// Detected-mask component (#646 R4, P1-1): the dead ∪ hot mask from
-    /// the most recent detection run, exactly as
-    /// [`AppState::set_detected_dead_pixels`] received it.  Kept separate
-    /// from the effective mask so project SAVE can persist it as its own
-    /// session-scoped, versioned dataset
-    /// (`/intermediate/detected_dead_pixels`): a restored project may
-    /// carry embedded normalized data WITHOUT raw stacks — detection
-    /// never re-runs there, and without this component a refit would
-    /// silently lose the dead/hot exclusions active at save time.
-    /// Restore rebuilds the effective mask as declared ∪ this component.
-    /// Cleared wherever the mask pair is cleared/replaced (load sites,
-    /// [`AppState::invalidate_results`]).
-    pub detected_dead_pixels: Option<Array2<bool>>,
+    pub(crate) open_beam_tof_axis: Option<Arc<Vec<f64>>>,
+    pub(crate) normalized: Option<Arc<NormalizedData>>,
+    /// Effective union of the declared and most recently detected pixel masks.
+    pub(crate) dead_pixels: Option<Array2<bool>>,
+    /// Dead-pixel mask declared by the input file.
+    pub(crate) file_dead_pixels: Option<Array2<bool>>,
+    /// Dead and hot pixels from the latest detection.
+    pub(crate) detected_dead_pixels: Option<Array2<bool>>,
 
-    // -- Spectrum file --
-    pub spectrum_path: Option<PathBuf>,
-    pub spectrum_values: Option<Arc<Vec<f64>>>,
-    pub spectrum_unit: SpectrumUnit,
-    pub spectrum_kind: SpectrumValueKind,
+    pub(crate) spectrum_path: Option<PathBuf>,
+    pub(crate) spectrum_values: Option<Arc<Vec<f64>>>,
+    pub(crate) spectrum_unit: SpectrumUnit,
+    pub(crate) spectrum_kind: SpectrumValueKind,
 
-    // -- Beamline parameters --
-    pub beamline: BeamlineParams,
-    pub proton_charge_sample: f64,
-    pub proton_charge_ob: f64,
+    pub(crate) beamline: BeamlineParams,
+    pub(crate) proton_charge_sample: f64,
+    pub(crate) proton_charge_ob: f64,
 
-    // -- Energy grid --
-    pub energies: Option<Vec<f64>>,
+    pub(crate) energies: Option<Vec<f64>>,
 
-    // -- Isotope selection --
-    pub isotope_entries: Vec<IsotopeEntry>,
-    pub isotope_groups: Vec<IsotopeGroupEntry>,
-    pub endf_library: EndfLibrary,
+    pub(crate) isotope_entries: Vec<IsotopeEntry>,
+    pub(crate) isotope_groups: Vec<IsotopeGroupEntry>,
+    pub(crate) endf_library: EndfLibrary,
 
-    // -- Instrument Resolution --
-    pub resolution_enabled: bool,
-    pub resolution_mode: ResolutionMode,
+    pub(crate) resolution_enabled: bool,
+    pub(crate) resolution_mode: ResolutionMode,
 
-    // -- Fitting --
-    pub temperature_k: f64,
-    pub counts_max_iterations: usize,
-    pub calibration: Option<nereids_physics::calibration::Calibration>,
-    pub normalization_reference_ev: Option<f64>,
-    pub fit_temperature: bool,
-    /// Fit residual energy-scale calibration (TZERO `t₀` μs + flight-path
-    /// `L_scale`) as free parameters per SAMMY equivalent.  Composes with
-    /// `fit_temperature` since issue #634 — the energy-scale model carries
-    /// a fitted temperature column (joint thermometry).
-    ///
-    /// Initial values: `t₀ = 0.0` and `L_scale = 1.0` (identity seeds).
-    /// The configured Delay has already been subtracted when the energy
-    /// grid was built (`nereids-io::tof::tof_edges_to_energy`), so `t₀`
-    /// represents the residual offset on top of the corrected grid;
-    /// `L_scale` multiplies the nominal `flight_path_m`.
-    pub fit_energy_scale: bool,
+    pub(crate) temperature_k: f64,
+    pub(crate) counts_max_iterations: usize,
+    pub(crate) calibration: Option<nereids_physics::calibration::Calibration>,
+    pub(crate) normalization_reference_ev: Option<f64>,
+    pub(crate) fit_temperature: bool,
+    /// Fit residual time-zero (μs) and flight-path scale.
+    pub(crate) fit_energy_scale: bool,
     /// Optional energy interval in eV for fitted detector bins.
-    pub fit_energy_range: Option<(f64, f64)>,
-    pub show_advanced_solver: bool,
+    pub(crate) fit_energy_range: Option<(f64, f64)>,
+    pub(crate) show_advanced_solver: bool,
 
-    // -- Uncertainty provenance --
-    /// True when per-bin uncertainty was estimated from transmission shape
-    /// (TransmissionTiff, HDF5 auto-prepare) rather than measured from
-    /// sample + open-beam counting statistics. When true, chi-squared
-    /// values are approximate and should be displayed with a warning.
-    pub uncertainty_is_estimated: bool,
+    /// Whether uncertainties were estimated without an open-beam measurement.
+    pub(crate) uncertainty_is_estimated: bool,
 
-    // -- Background normalization --
-    /// LM background: SAMMY 4-param model.
-    /// Model: Anorm * T_inner(E) + BackA + BackB/sqrt(E) + BackC*sqrt(E)
-    pub transmission_background: bool,
-    /// KL background: SAMMY 4-term wrapper (joint-Poisson compatible).
-    /// Model: Anorm * T_inner(E) + BackA + BackB/sqrt(E) + BackC*sqrt(E)
-    pub counts_fit_anorm: bool,
+    /// Enable the additive transmission background and normalization.
+    pub(crate) transmission_background: bool,
+    /// Fit the counts-model transmission normalization.
+    pub(crate) counts_fit_anorm: bool,
     /// Explicit sample-to-open-beam charge ratio for counts fits.
-    pub counts_charge_ratio_override: Option<f64>,
-    /// Bounded multiplicative baseline (issue #635):
-    /// B(E) = b0 + b1·ln(E/E_ref) + b2·ln²(E/E_ref), applied OUTERMOST.
-    /// When combined with a background, Anorm is held fixed (b0/Anorm are
-    /// degenerate normalizations).
-    pub baseline_enabled: bool,
+    pub(crate) counts_charge_ratio_override: Option<f64>,
+    /// Enable the multiplicative quadratic baseline in log energy.
+    pub(crate) baseline_enabled: bool,
 
-    // -- Pixel / ROI selection --
-    pub selected_pixel: Option<(usize, usize)>,
-    pub rois: Vec<RoiSelection>,
-    pub selected_roi: Option<usize>,
+    pub(crate) selected_pixel: Option<(usize, usize)>,
+    pub(crate) rois: Vec<RoiSelection>,
+    pub(crate) selected_roi: Option<usize>,
 
-    /// Snapshot of ROIs at the time spatial_map was launched.
-    /// Used to render density overlays only on fitted pixels.
-    pub fitting_rois: Vec<RoiSelection>,
+    /// Regions included when the spatial fit started.
+    pub(crate) fitting_rois: Vec<RoiSelection>,
     /// Toggle: show provenance history popup window.
-    pub show_history_window: bool,
+    pub(crate) show_history_window: bool,
     /// Toggle: show the on-demand Analyze fit-details drawer.
-    pub show_analyze_fit_info: bool,
+    pub(crate) show_analyze_fit_info: bool,
     /// Toggle: show the Analyze isotope tick-strip picker popover.
-    pub show_isotope_track_picker: bool,
-    /// Per-`(z, a)` set of isotope tick strips the user has hidden via the
-    /// picker. Hidden tracks are still part of the fit; only the diagnostic
-    /// strip is suppressed so the visible track list stays focused when many
-    /// isotopes are loaded.
-    pub hidden_isotope_tracks: std::collections::HashSet<(u32, u32)>,
+    pub(crate) show_isotope_track_picker: bool,
+    /// Hidden isotope markers indexed by atomic and mass number.
+    pub(crate) hidden_isotope_tracks: std::collections::HashSet<(u32, u32)>,
 
-    // -- Results --
-    pub pixel_fit_result: Option<SpectrumDisplay>,
-    pub counts_pixel: Option<nereids_counts::CountsFit>,
-    pub counts_observed: Option<nereids_counts::CountsData>,
+    pub(crate) pixel_fit_result: Option<SpectrumDisplay>,
+    pub(crate) counts_pixel: Option<nereids_counts::CountsFit>,
+    pub(crate) counts_observed: Option<nereids_counts::CountsData>,
     /// Generation counter; incremented each time `pixel_fit_result` is replaced.
-    pub fit_result_gen: u64,
+    pub(crate) fit_result_gen: u64,
     /// Cached residuals for the Studio dock (keyed by `fit_result_gen` + resolution config).
-    pub residuals_cache: Option<CachedResiduals>,
-    pub spatial_result: Option<MapDisplay>,
-    pub counts_spatial: Option<crate::counts::PixelFits>,
+    pub(crate) residuals_cache: Option<CachedResiduals>,
+    pub(crate) spatial_result: Option<MapDisplay>,
+    pub(crate) counts_spatial: Option<crate::counts::PixelFits>,
     /// Prominent feedback from last fit attempt (pixel or ROI).
-    pub last_fit_feedback: Option<FitFeedback>,
+    pub(crate) last_fit_feedback: Option<FitFeedback>,
 
-    // -- Pipeline / wizard --
-    pub fitting_type: Option<FittingType>,
-    pub data_type: Option<DataType>,
-    pub pipeline: Vec<PipelineEntry>,
-    pub wizard_step: u8,
+    pub(crate) fitting_type: Option<FittingType>,
+    pub(crate) data_type: Option<DataType>,
+    pub(crate) pipeline: Vec<PipelineEntry>,
+    pub(crate) wizard_step: u8,
 
-    // -- UI state --
-    pub ui_mode: UiMode,
-    pub guided_step: GuidedStep,
-    pub theme_preference: ThemePreference,
+    pub(crate) ui_mode: UiMode,
+    pub(crate) guided_step: GuidedStep,
+    pub(crate) theme_preference: ThemePreference,
     /// Cached resolved dark-mode boolean; used to skip redundant `apply_theme`.
-    pub last_applied_dark_mode: Option<bool>,
+    pub(crate) last_applied_dark_mode: Option<bool>,
     /// Whether the guided-mode sidebar is collapsed (icon-only mode).
-    pub sidebar_collapsed: bool,
-    pub active_tab: Tab,
-    pub status_message: String,
-    pub is_fitting: bool,
-    pub is_fetching_endf: bool,
+    pub(crate) sidebar_collapsed: bool,
+    pub(crate) status_message: String,
+    pub(crate) is_fitting: bool,
+    pub(crate) is_fetching_endf: bool,
     /// Cloned egui context for background threads to request repaints.
-    pub egui_ctx: Option<egui::Context>,
+    pub(crate) egui_ctx: Option<egui::Context>,
     /// Poll-based file-dialog service; picks are routed by
     /// `crate::file_dialog::dispatch_results` each frame.
-    pub file_dialogs: crate::file_dialog::FileDialogs,
-    /// Dismissible banner shown when native file dialogs are unavailable
-    /// or failed (portal/zenity chain) — #526's silent failure made
-    /// visible. Set from the startup probe and the log-bridge latch.
-    pub native_dialog_warning: Option<String>,
+    pub(crate) file_dialogs: crate::file_dialog::FileDialogs,
+    /// Dismissible native-dialog backend warning.
+    pub(crate) native_dialog_warning: Option<String>,
 
     /// Prevents auto-load retry after a loading failure; cleared when file paths change.
-    pub load_error: bool,
+    pub(crate) load_error: bool,
 
-    // -- Rebinning --
     /// Integer rebin factor (1 = no rebinning).
-    pub rebin_factor: usize,
+    pub(crate) rebin_factor: usize,
     /// True after rebinning has been applied to sample_data/open_beam_data.
-    pub rebin_applied: bool,
+    pub(crate) rebin_applied: bool,
 
-    // -- HDF5/NeXus --
-    pub hdf5_path: Option<PathBuf>,
-    /// Open beam NeXus file for HDF5 histogram/event modes.
-    /// When set, enables counts-domain fitting (T = sample/OB).
-    pub hdf5_ob_path: Option<PathBuf>,
-    pub nexus_metadata: Option<NexusMetadata>,
+    pub(crate) hdf5_path: Option<PathBuf>,
+    /// Optional open-beam file for histogram or event data.
+    pub(crate) hdf5_ob_path: Option<PathBuf>,
+    pub(crate) nexus_metadata: Option<NexusMetadata>,
     /// Inline error message from NeXus probe (shown in red below metadata).
-    pub nexus_probe_error: Option<String>,
-    pub event_n_bins: usize,
-    pub event_tof_min_us: f64,
-    pub event_tof_max_us: f64,
-    pub event_height: usize,
-    pub event_width: usize,
+    pub(crate) nexus_probe_error: Option<String>,
+    pub(crate) event_n_bins: usize,
+    pub(crate) event_tof_min_us: f64,
+    pub(crate) event_tof_max_us: f64,
+    pub(crate) event_height: usize,
+    pub(crate) event_width: usize,
 
-    // -- Normalize preview --
-    pub analysis_mode: AnalysisMode,
-    pub fit_input: FitInput,
-    pub normalize_spectrum_source: SpectrumDataSource,
-    pub normalize_spectrum_axis: SpectrumAxis,
-    pub tof_slice_index: usize,
-    pub show_resonance_dips: bool,
+    pub(crate) analysis_mode: AnalysisMode,
+    pub(crate) fit_input: FitInput,
+    pub(crate) normalize_spectrum_source: SpectrumDataSource,
+    pub(crate) normalize_spectrum_axis: SpectrumAxis,
+    pub(crate) tof_slice_index: usize,
+    pub(crate) show_resonance_dips: bool,
 
-    // -- Analyze viewer --
-    pub analyze_spectrum_axis: SpectrumAxis,
-    pub analyze_tof_slice_index: usize,
+    pub(crate) analyze_spectrum_axis: SpectrumAxis,
+    pub(crate) analyze_tof_slice_index: usize,
 
-    // -- Background task receivers and cancellation --
-    pub pending_spatial:
-        Option<mpsc::Receiver<Result<(MapDisplay, Option<crate::counts::PixelFits>), String>>>,
-    pub pending_endf: Option<mpsc::Receiver<EndfFetchResult>>,
-    pub cancel_token: Arc<AtomicBool>,
+    pub(crate) pending_spatial: Option<mpsc::Receiver<MapResult>>,
+    pub(crate) pending_endf: Option<mpsc::Receiver<EndfFetchResult>>,
+    pub(crate) cancel_token: Arc<AtomicBool>,
 
-    // -- Preview image texture --
-    pub preview_image: Option<Array2<f64>>,
-    pub map_display_isotope: usize,
+    pub(crate) preview_image: Option<Array2<f64>>,
+    pub(crate) map_display_isotope: usize,
 
-    // -- Forward Model tool --
-    pub fm_isotope_entries: Vec<IsotopeEntry>,
-    pub fm_endf_library: EndfLibrary,
-    pub pending_fm_endf: Option<mpsc::Receiver<EndfFetchResult>>,
-    pub is_fetching_fm_endf: bool,
-    pub fm_temperature_k: f64,
-    pub fm_spectrum_axis: SpectrumAxis,
-    pub fm_spectrum: Option<Vec<f64>>,
-    pub fm_per_isotope_spectra: Vec<(String, Vec<f64>)>,
-    pub fm_energies: Option<Vec<f64>>,
-    pub fm_resolution_enabled: bool,
-    pub fm_resolution_mode: ResolutionMode,
+    pub(crate) fm_isotope_entries: Vec<IsotopeEntry>,
+    pub(crate) fm_endf_library: EndfLibrary,
+    pub(crate) pending_fm_endf: Option<mpsc::Receiver<EndfFetchResult>>,
+    pub(crate) is_fetching_fm_endf: bool,
+    pub(crate) fm_temperature_k: f64,
+    pub(crate) fm_spectrum_axis: SpectrumAxis,
+    pub(crate) fm_spectrum: Option<Vec<f64>>,
+    pub(crate) fm_per_isotope_spectra: Vec<(String, Vec<f64>)>,
+    pub(crate) fm_energies: Option<Vec<f64>>,
+    pub(crate) fm_resolution_enabled: bool,
+    pub(crate) fm_resolution_mode: ResolutionMode,
 
-    // -- Detectability tool --
-    pub detect_matrix_entries: Vec<IsotopeEntry>,
-    pub detect_trace_entries: Vec<DetectTraceEntry>,
-    pub detect_snr_threshold: f64,
-    pub detect_i0: f64,
-    pub detect_energy_min: f64,
-    pub detect_energy_max: f64,
-    pub detect_n_energy_points: usize,
-    pub detect_results: Vec<(String, TraceMetrics)>,
-    pub pending_detect_endf: Option<mpsc::Receiver<EndfFetchResult>>,
-    pub is_fetching_detect_endf: bool,
-    pub detect_endf_library: EndfLibrary,
-    pub detect_temperature_k: f64,
-    pub detect_resolution_enabled: bool,
-    pub detect_resolution_mode: ResolutionMode,
+    pub(crate) detect_matrix_entries: Vec<IsotopeEntry>,
+    pub(crate) detect_trace_entries: Vec<DetectTraceEntry>,
+    pub(crate) detect_snr_threshold: f64,
+    pub(crate) detect_i0: f64,
+    pub(crate) detect_energy_min: f64,
+    pub(crate) detect_energy_max: f64,
+    pub(crate) detect_n_energy_points: usize,
+    pub(crate) detect_results: Vec<(String, TraceMetrics)>,
+    pub(crate) pending_detect_endf: Option<mpsc::Receiver<EndfFetchResult>>,
+    pub(crate) is_fetching_detect_endf: bool,
+    pub(crate) detect_endf_library: EndfLibrary,
+    pub(crate) detect_temperature_k: f64,
+    pub(crate) detect_resolution_enabled: bool,
+    pub(crate) detect_resolution_mode: ResolutionMode,
 
-    // -- Isotope density editor --
-    pub editing_isotope_density: Option<usize>,
+    pub(crate) editing_isotope_density: Option<usize>,
 
-    // -- Periodic Table modal --
-    pub periodic_table_open: bool,
-    pub periodic_table_target: PeriodicTableTarget,
-    pub periodic_table_selected_z: Option<u32>,
-    pub periodic_table_selected_isotopes: Vec<(u32, u32)>,
-    pub periodic_table_density: f64,
-    pub periodic_table_library: Option<EndfLibrary>,
-    pub periodic_table_custom_z: u32,
-    pub periodic_table_custom_a: u32,
+    pub(crate) periodic_table_open: bool,
+    pub(crate) periodic_table_target: PeriodicTableTarget,
+    pub(crate) periodic_table_selected_z: Option<u32>,
+    pub(crate) periodic_table_selected_isotopes: Vec<(u32, u32)>,
+    pub(crate) periodic_table_density: f64,
+    pub(crate) periodic_table_library: Option<EndfLibrary>,
+    pub(crate) periodic_table_custom_z: u32,
+    pub(crate) periodic_table_custom_a: u32,
 
-    // -- HDF5 tree browser --
-    pub hdf5_tree: Option<Vec<Hdf5TreeEntry>>,
+    pub(crate) hdf5_tree: Option<Vec<Hdf5TreeEntry>>,
 
-    // -- Dirty tracking for Studio re-run --
-    /// When `Some`, indicates the earliest pipeline stage that needs re-running.
-    /// Set by parameter edits in Studio; cleared after a successful re-run.
-    pub dirty_from: Option<GuidedStep>,
+    /// Earliest invalidated workflow stage.
+    pub(crate) dirty_from: Option<GuidedStep>,
 
-    // -- Studio mode --
-    pub studio_selected_tile: usize,
-    pub studio_doc_tab: StudioDocTab,
-    pub studio_dock_tab: usize,
-    pub studio_show_dock: bool,
-    pub studio_analysis_isotope: usize,
-    /// Symbol of the last-displayed isotope in Studio Analysis tab.
-    /// Used to detect when the isotope list changes under the selected index.
-    pub studio_analysis_prev_symbol: Option<String>,
+    pub(crate) studio_doc_tab: StudioDocTab,
+    pub(crate) studio_dock_tab: usize,
+    pub(crate) studio_show_dock: bool,
+    pub(crate) studio_analysis_isotope: usize,
+    /// Last isotope symbol displayed in the Studio analysis tab.
+    pub(crate) studio_analysis_prev_symbol: Option<String>,
 
-    // -- Progress --
-    pub fitting_progress: Option<FittingProgress>,
+    pub(crate) fitting_progress: Option<FittingProgress>,
 
-    // -- Provenance --
-    pub provenance_log: Vec<ProvenanceEvent>,
+    pub(crate) provenance_log: Vec<ProvenanceEvent>,
 
-    // -- Per-tile display state (indexed same as density_maps + 1 for convergence) --
-    pub tile_display: Vec<TileDisplayState>,
+    pub(crate) tile_display: Vec<TileDisplayState>,
 
-    // -- Export --
-    pub export_format: ExportFormat,
-    pub export_directory: Option<PathBuf>,
-    pub export_status: Option<String>,
+    pub(crate) export_format: ExportFormat,
+    pub(crate) export_directory: Option<PathBuf>,
+    pub(crate) export_status: Option<String>,
 
-    // -- Project file --
     /// Path of the last saved/loaded project file (.nrd.h5).
-    pub project_file_path: Option<PathBuf>,
+    pub(crate) project_file_path: Option<PathBuf>,
     /// Whether the save-mode chooser modal is open.
-    pub show_save_modal: bool,
+    pub(crate) show_save_modal: bool,
     /// Selected data mode for the next save operation.
-    pub save_data_mode: SaveDataMode,
+    pub(crate) save_data_mode: SaveDataMode,
     /// Data mode used in the last explicit save (for Cmd+S re-save).
-    pub last_save_mode: SaveDataMode,
+    pub(crate) last_save_mode: SaveDataMode,
     /// Whether a background save is in progress.
-    pub is_saving: bool,
+    pub(crate) is_saving: bool,
     /// Channel to receive the save result from the background thread.
-    pub pending_save: Option<mpsc::Receiver<Result<(PathBuf, SaveDataMode), String>>>,
+    pub(crate) pending_save: Option<mpsc::Receiver<Result<(PathBuf, SaveDataMode), String>>>,
     /// Join handle for the background save thread (used to block on shutdown).
-    pub save_join_handle: Option<std::thread::JoinHandle<()>>,
+    pub(crate) save_join_handle: Option<std::thread::JoinHandle<()>>,
 
-    // -- Session persistence --
     /// Cached session from a previous run (loaded at startup, cleared on use).
-    pub cached_session: Option<SessionCache>,
+    pub(crate) cached_session: Option<SessionCache>,
 }
 
-/// ENDF fetch lifecycle for an isotope entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum EndfStatus {
-    #[default]
-    Pending,
-    Fetching,
-    Loaded,
-    Failed,
-}
-
-/// An isotope the user wants to include in the fit.
-pub struct IsotopeEntry {
-    pub z: u32,
-    pub a: u32,
-    pub symbol: String,
-    pub initial_density: f64,
-    pub resonance_data: Option<ResonanceData>,
-    pub enabled: bool,
-    pub endf_status: EndfStatus,
-}
-
-impl IsotopeEntry {
-    /// Clone with `endf_status` normalized to match `resonance_data` presence.
-    ///
-    /// Used when copying entries between contexts (Configure → FM, Configure → Detect)
-    /// to avoid propagating stale `Fetching` or `Failed` statuses.
-    pub fn clone_with_normalized_status(&self) -> Self {
-        Self {
-            z: self.z,
-            a: self.a,
-            symbol: self.symbol.clone(),
-            initial_density: self.initial_density,
-            resonance_data: self.resonance_data.clone(),
-            enabled: self.enabled,
-            endf_status: if self.resonance_data.is_some() {
-                EndfStatus::Loaded
-            } else {
-                EndfStatus::Pending
-            },
-        }
-    }
-}
-
-/// A group of isotopes sharing one density parameter (e.g., all natural W).
-pub struct IsotopeGroupEntry {
-    pub z: u32,
-    pub name: String,
-    pub members: Vec<GroupMemberState>,
-    pub initial_density: f64,
-    pub enabled: bool,
-}
-
-/// State for a single member of an isotope group.
-pub struct GroupMemberState {
-    pub z: u32,
-    pub a: u32,
-    pub symbol: String,
-    pub ratio: f64,
-    pub resonance_data: Option<ResonanceData>,
-    pub endf_status: EndfStatus,
-}
-
-impl IsotopeGroupEntry {
-    /// Derived ENDF status: Loaded if all members Loaded, Failed if any Failed, etc.
-    pub fn overall_status(&self) -> EndfStatus {
-        if self.members.is_empty() {
-            return EndfStatus::Pending;
-        }
-        if self
-            .members
-            .iter()
-            .all(|m| m.endf_status == EndfStatus::Loaded)
-        {
-            EndfStatus::Loaded
-        } else if self
-            .members
-            .iter()
-            .any(|m| m.endf_status == EndfStatus::Failed)
-        {
-            EndfStatus::Failed
-        } else if self
-            .members
-            .iter()
-            .any(|m| m.endf_status == EndfStatus::Fetching)
-        {
-            EndfStatus::Fetching
-        } else {
-            EndfStatus::Pending
-        }
-    }
-}
-
-/// ROI rectangle in pixel coordinates.
-#[derive(Debug, Clone, Copy)]
-pub struct RoiSelection {
-    pub y_start: usize,
-    pub y_end: usize,
-    pub x_start: usize,
-    pub x_end: usize,
-}
-
-impl RoiSelection {
-    /// Check whether pixel (y, x) falls inside this ROI rectangle.
-    pub fn contains(&self, y: usize, x: usize) -> bool {
-        y >= self.y_start && y < self.y_end && x >= self.x_start && x < self.x_end
-    }
-}
-
-/// Active tab in the main view area.
-#[derive(PartialEq, Eq, Clone, Copy)]
-pub enum Tab {
-    Spectrum,
-    Map,
-}
-
-/// Application UI mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UiMode {
-    Guided,
-    Studio,
-}
-
-/// Document tab in Studio mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum StudioDocTab {
-    #[default]
-    Analysis,
-    ForwardModel,
-    Detectability,
-}
-
-/// Fitting type chosen in the wizard (Q1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum FittingType {
-    Spatial,
-    Single,
-}
-
-/// Data type chosen in the wizard (Q2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum DataType {
-    Events,
-    PreNormalized,
-    Transmission,
-}
-
-/// A single entry in the dynamic pipeline.
-#[derive(Debug, Clone, Copy)]
-pub struct PipelineEntry {
-    pub step: GuidedStep,
-    pub optional: bool,
-}
-
-/// Step within the Guided workflow.
-///
-/// The discriminant values define pipeline ordering for dirty tracking:
-/// earlier stages have lower values, so `min()` on the discriminant
-/// gives "earliest dirty stage" semantics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub enum GuidedStep {
-    Landing = 0,
-    Wizard = 1,
-    Configure = 2,
-    Load = 3,
-    Bin = 4,
-    Rebin = 5,
-    Normalize = 6,
-    Analyze = 7,
-    Results = 8,
-    ForwardModel = 9,
-    Detectability = 10,
-}
-
-impl GuidedStep {
-    /// Numeric stage index for ordering comparisons.
-    fn stage_order(self) -> u8 {
-        self as u8
-    }
-}
-
-impl GuidedStep {
-    /// Human-readable label for display.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Landing => "Home",
-            Self::Wizard => "Setup",
-            Self::Configure => "Configure",
-            Self::Load => "Load",
-            Self::Bin => "Bin",
-            Self::Rebin => "Rebin",
-            Self::Normalize => "Normalize",
-            Self::Analyze => "Analyze",
-            Self::Results => "Results",
-            Self::ForwardModel => "Forward Model",
-            Self::Detectability => "Detectability",
-        }
-    }
-
-    /// Compute the pipeline steps for the given fitting type and data type.
-    pub fn pipeline(fitting: FittingType, data: DataType) -> Vec<PipelineEntry> {
-        let req = |s| PipelineEntry {
-            step: s,
-            optional: false,
-        };
-        let opt = |s| PipelineEntry {
-            step: s,
-            optional: true,
-        };
-        match (fitting, data) {
-            (FittingType::Spatial, DataType::Events) => vec![
-                req(Self::Configure),
-                req(Self::Load),
-                req(Self::Bin),
-                req(Self::Normalize),
-                req(Self::Analyze),
-                req(Self::Results),
-            ],
-            (FittingType::Single, DataType::Events) => vec![
-                req(Self::Configure),
-                req(Self::Load),
-                req(Self::Bin),
-                req(Self::Normalize),
-                req(Self::Analyze),
-                req(Self::Results),
-            ],
-            (FittingType::Spatial, DataType::PreNormalized) => vec![
-                req(Self::Configure),
-                req(Self::Load),
-                opt(Self::Rebin),
-                req(Self::Normalize),
-                req(Self::Analyze),
-                req(Self::Results),
-            ],
-            (FittingType::Single, DataType::PreNormalized) => vec![
-                req(Self::Configure),
-                req(Self::Load),
-                opt(Self::Rebin),
-                req(Self::Normalize),
-                req(Self::Analyze),
-                req(Self::Results),
-            ],
-            (FittingType::Spatial, DataType::Transmission) => vec![
-                req(Self::Configure),
-                req(Self::Load),
-                opt(Self::Rebin),
-                req(Self::Analyze),
-                req(Self::Results),
-            ],
-            (FittingType::Single, DataType::Transmission) => vec![
-                req(Self::Configure),
-                req(Self::Load),
-                opt(Self::Rebin),
-                req(Self::Analyze),
-                req(Self::Results),
-            ],
-        }
-    }
-}
-
-/// Theme preference.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ThemePreference {
-    Auto,
-    Light,
-    Dark,
-}
+mod selection;
+pub(crate) use selection::*;
 
 impl AppState {
     pub(crate) fn counts_charge_ratio(&self) -> f64 {
@@ -1334,13 +314,9 @@ impl AppState {
         self.show_analyze_fit_info = false;
     }
 
-    /// Cancel any in-flight background tasks.
-    /// Signals the cancellation token so threads exit early, drops receivers,
-    /// and issues a fresh token for future tasks.
-    pub fn cancel_pending_tasks(&mut self) {
-        // Signal existing threads to stop
+    /// Signal current workers, drop their receivers and renew the cancellation token.
+    pub(crate) fn cancel_pending_tasks(&mut self) {
         self.cancel_token.store(true, Ordering::Relaxed);
-        // Replace with a fresh token for future tasks
         self.cancel_token = Arc::new(AtomicBool::new(false));
         self.cancel_spatial_map();
         self.pending_endf = None;
@@ -1349,10 +325,6 @@ impl AppState {
         self.is_fetching_endf = false;
         self.is_fetching_fm_endf = false;
         self.is_fetching_detect_endf = false;
-        // Note: is_saving / pending_save / save_join_handle are NOT cleared here.
-        // Save cannot be safely cancelled — the background thread must finish its
-        // HDF5 write. poll_pending_tasks handles cleanup when it completes.
-        // Reset any Fetching entries back to Pending (cancellation interrupted them)
         for e in &mut self.isotope_entries {
             if e.endf_status == EndfStatus::Fetching {
                 e.endf_status = EndfStatus::Pending;
@@ -1380,22 +352,13 @@ impl AppState {
                 e.endf_status = EndfStatus::Pending;
             }
         }
-        // Clear stale FM spectrum caches
         self.fm_spectrum = None;
         self.fm_per_isotope_spectra.clear();
-        // Clear stale detectability results
         self.detect_results.clear();
     }
 
-    /// Clear only fit / normalization-downstream state.  Use this when
-    /// something changes that invalidates the current normalization +
-    /// fit (e.g. open-beam swap) but leaves the source sample data,
-    /// spectrum values, energies, ROIs, and selection valid.
-    ///
-    /// Contrast with `invalidate_results`, which additionally nukes
-    /// the data layer (sample, spectrum, energies, preview, ROIs,
-    /// rebin state) and is appropriate when the **source** changes.
-    pub fn invalidate_fit_results(&mut self) {
+    /// Invalidate normalized data and downstream fits while retaining the input sample.
+    pub(crate) fn invalidate_fit_results(&mut self) {
         self.cancel_pending_tasks();
         self.normalized = None;
         self.pixel_fit_result = None;
@@ -1409,46 +372,12 @@ impl AppState {
         self.export_status = None;
     }
 
-    /// Recompute the effective pixel mask FROM SCRATCH (#646):
-    /// `dead_pixels = file/persisted-declared ∪ freshly detected`.
-    ///
-    /// The single site where normalization installs a detected mask — the
-    /// uniform semantics across all paths: detected masks are always
-    /// recomputed, only the declared component (`file_dead_pixels`)
-    /// persists.  Never unions with the previous `dead_pixels`, which may
-    /// hold a detection from an earlier run (e.g. before an open-beam
-    /// swap) — unioning would accumulate stale flags monotonically.
-    ///
-    /// `detected == None` means detection failed or was skipped: the
-    /// effective mask falls back to the declared component alone; a
-    /// previous detection is never kept (it may be stale for the current
-    /// open beam).  The dimension-mismatch arm is **defensive**: every
-    /// load site installs the declared mask from the same artifact the
-    /// data comes from, so in the current wiring the two components
-    /// always agree in shape.  It is reachable in principle through
-    /// state drift this method cannot rule out — e.g. a hand-edited or
-    /// corrupt project file whose declared mask was saved from a
-    /// different detector or ROI-cropped geometry than its own detected
-    /// mask / embedded data.  A declared mask that cannot apply to the
-    /// data is dropped for this recomputation (detected-only mask), and
-    /// the drop is RETURNED as a notice the caller must surface (#646
-    /// R4 F5; return-value design per review F1) — masking decisions
-    /// stay observable, never silent.
-    ///
-    /// The notice is returned rather than logged here because one
-    /// caller — project restore (`project::state_from_snapshot`, step
-    /// 15b) — runs BEFORE the snapshot's provenance history replaces
-    /// the session log wholesale (step 17), which would erase an entry
-    /// appended by this method; a `#[must_use]` return value cannot be
-    /// silently erased, and forces every caller to route the drop into
-    /// its own provenance/status surface (immediately at the
-    /// normalization sites, deferred past the log replacement on
-    /// restore).
+    /// Replace the detection component and merge it with the file mask when shapes agree.
     #[must_use = "declared-mask-drop notice: surface it (provenance/status), never drop it (#646 F1)"]
-    pub fn set_detected_dead_pixels(&mut self, detected: Option<Array2<bool>>) -> Option<String> {
-        // Keep the raw detected component (#646 R4, P1-1): project SAVE
-        // persists it as /intermediate/detected_dead_pixels so a restore
-        // without raw stacks can still rebuild the effective mask.
+    pub(crate) fn set_detected_dead_pixels(
+        &mut self,
+        detected: Option<Array2<bool>>,
+    ) -> Option<String> {
         self.detected_dead_pixels = detected.clone();
         let mut notice = None;
         self.dead_pixels = match (self.file_dead_pixels.clone(), detected) {
@@ -1458,9 +387,6 @@ impl AppState {
                     .for_each(|m, &d| *m = *m || d);
                 Some(declared)
             }
-            // Defensive arm (see rustdoc): a declared mask of a different
-            // geometry cannot apply — detected only, drop surfaced via
-            // the returned notice.
             (Some(declared), Some(det)) => {
                 notice = Some(format!(
                     "Declared pixel mask {:?} does not match the data \
@@ -1477,9 +403,8 @@ impl AppState {
         notice
     }
 
-    /// Clear pixel selection, ROI, results, normalization, and cancel pending tasks.
-    /// Called when the underlying data changes.
-    pub fn invalidate_results(&mut self) {
+    /// Cancel pending work and clear selections, normalization and results.
+    pub(crate) fn invalidate_results(&mut self) {
         self.cancel_pending_tasks();
         self.selected_pixel = None;
         self.rois.clear();
@@ -1496,15 +421,10 @@ impl AppState {
         self.energies = None;
         self.normalized = None;
         self.dead_pixels = None;
-        // The declared mask belongs to the invalidated data; every caller
-        // of invalidate_results either replaces the sample or triggers a
-        // reload, and the load sites reinstall the file-declared mask.
         self.file_dead_pixels = None;
-        // The detected component belongs to the invalidated data too.
         self.detected_dead_pixels = None;
         self.spectrum_values = None;
         self.tile_display.clear();
-        self.studio_selected_tile = 0;
         self.export_status = None;
         self.rebin_applied = false;
         self.rebin_factor = 1;
@@ -1513,7 +433,7 @@ impl AppState {
     }
 
     /// Compute the bounding box of all ROIs, or `None` if no ROIs exist.
-    pub fn bounding_roi(&self) -> Option<RoiSelection> {
+    pub(crate) fn bounding_roi(&self) -> Option<RoiSelection> {
         if self.rois.is_empty() {
             return None;
         }
@@ -1540,7 +460,7 @@ impl AppState {
     /// Uses min-semantics: if already dirty from an earlier step, keeps the
     /// earlier one. Called by Studio parameter edits to track what needs
     /// re-running.
-    pub fn mark_dirty(&mut self, step: GuidedStep) {
+    pub(crate) fn mark_dirty(&mut self, step: GuidedStep) {
         self.dirty_from = Some(match self.dirty_from {
             Some(existing) if existing.stage_order() <= step.stage_order() => existing,
             _ => step,
@@ -1548,12 +468,12 @@ impl AppState {
     }
 
     /// Clear dirty state after a successful pipeline re-run.
-    pub fn clear_dirty(&mut self) {
+    pub(crate) fn clear_dirty(&mut self) {
         self.dirty_from = None;
     }
 
     /// Append a provenance event to the session audit trail.
-    pub fn log_provenance(&mut self, kind: ProvenanceEventKind, message: impl Into<String>) {
+    pub(crate) fn log_provenance(&mut self, kind: ProvenanceEventKind, message: impl Into<String>) {
         self.provenance_log.push(ProvenanceEvent {
             timestamp: std::time::SystemTime::now(),
             kind,
@@ -1562,15 +482,14 @@ impl AppState {
     }
 
     /// Index of the current step in the pipeline, or `None` if not a pipeline step.
-    pub fn pipeline_index(&self) -> Option<usize> {
+    pub(crate) fn pipeline_index(&self) -> Option<usize> {
         self.pipeline
             .iter()
             .position(|e| e.step == self.guided_step)
     }
 
-    /// 1-based display number for a pipeline step (skipping optional steps).
-    /// Returns `None` for optional steps (displayed as "—").
-    pub fn step_display_number(&self, step: GuidedStep) -> Option<u8> {
+    /// Return the one-based number for a required step.
+    pub(crate) fn step_display_number(&self, step: GuidedStep) -> Option<u8> {
         let mut n = 0u8;
         for entry in &self.pipeline {
             if !entry.optional {
@@ -1584,7 +503,7 @@ impl AppState {
     }
 
     /// Navigate to the next step in the pipeline.
-    pub fn nav_next(&mut self) {
+    pub(crate) fn nav_next(&mut self) {
         if let Some(idx) = self.pipeline_index()
             && idx + 1 < self.pipeline.len()
         {
@@ -1593,31 +512,28 @@ impl AppState {
         }
     }
 
-    /// Navigate to the previous step in the pipeline.
-    /// From the first pipeline step, returns to the Wizard.
-    pub fn nav_prev(&mut self) {
+    /// Return to the preceding stage or the wizard at the start of the workflow.
+    pub(crate) fn nav_prev(&mut self) {
         if let Some(idx) = self.pipeline_index() {
             if idx > 0 {
                 self.guided_step = self.pipeline[idx - 1].step;
             } else {
                 self.guided_step = GuidedStep::Wizard;
-                self.wizard_step = 2; // return to Confirm page
+                self.wizard_step = 2;
             }
             self.status_message = String::new();
         }
     }
 
     /// Recompute the pipeline from the current fitting_type and data_type.
-    pub fn rebuild_pipeline(&mut self) {
+    pub(crate) fn rebuild_pipeline(&mut self) {
         if let (Some(ft), Some(dt)) = (self.fitting_type, self.data_type) {
             self.pipeline = GuidedStep::pipeline(ft, dt);
         }
     }
 
-    /// Ensure `tile_display` has enough entries for the current result.
-    /// Call after spatial analysis completes.
-    pub fn init_tile_display(&mut self, n_density_maps: usize) {
-        // +1 for convergence, +1 for temperature map (if present)
+    /// Allocate display entries for the current result tiles.
+    pub(crate) fn init_tile_display(&mut self, n_density_maps: usize) {
         let has_temp = self
             .spatial_result
             .as_ref()
@@ -1708,7 +624,6 @@ impl Default for AppState {
             theme_preference: ThemePreference::Auto,
             last_applied_dark_mode: None,
             sidebar_collapsed: false,
-            active_tab: Tab::Spectrum,
             status_message: "Ready".into(),
             is_fitting: false,
             is_fetching_endf: false,
@@ -1784,7 +699,6 @@ impl Default for AppState {
             hdf5_tree: None,
 
             dirty_from: None,
-            studio_selected_tile: 0,
             studio_doc_tab: StudioDocTab::Analysis,
             studio_dock_tab: 0,
             studio_show_dock: true,
@@ -1812,110 +726,4 @@ impl Default for AppState {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The #646 accumulation pin: re-detection REPLACES the previous
-    /// detection instead of unioning with it — only the file-declared
-    /// component persists across runs (e.g. open-beam swaps).
-    #[test]
-    fn test_set_detected_dead_pixels_no_accumulation_across_runs() {
-        let mut declared = Array2::from_elem((3, 3), false);
-        declared[[0, 0]] = true;
-        let mut state = AppState {
-            file_dead_pixels: Some(declared),
-            ..AppState::default()
-        };
-
-        // First normalization detects (1, 1).
-        let mut det1 = Array2::from_elem((3, 3), false);
-        det1[[1, 1]] = true;
-        assert!(state.set_detected_dead_pixels(Some(det1)).is_none());
-        let mask = state.dead_pixels.as_ref().unwrap();
-        assert!(mask[[0, 0]] && mask[[1, 1]]);
-        assert_eq!(mask.iter().filter(|&&m| m).count(), 2);
-
-        // OB swap: the fresh detection flags (2, 2) instead.  (1, 1) is
-        // stale and must be GONE; (0, 0) is file-declared and persists.
-        let mut det2 = Array2::from_elem((3, 3), false);
-        det2[[2, 2]] = true;
-        assert!(state.set_detected_dead_pixels(Some(det2)).is_none());
-        let mask = state.dead_pixels.as_ref().unwrap();
-        assert!(mask[[0, 0]], "file-declared flag must persist");
-        assert!(!mask[[1, 1]], "stale detection must not accumulate");
-        assert!(mask[[2, 2]], "fresh detection must be present");
-        assert_eq!(mask.iter().filter(|&&m| m).count(), 2);
-    }
-
-    /// Detection failure falls back to the declared component alone —
-    /// a previous detection is never kept.
-    #[test]
-    fn test_set_detected_dead_pixels_failure_keeps_declared_only() {
-        let mut declared = Array2::from_elem((2, 2), false);
-        declared[[0, 1]] = true;
-        let mut state = AppState {
-            file_dead_pixels: Some(declared.clone()),
-            ..AppState::default()
-        };
-
-        let mut det = Array2::from_elem((2, 2), false);
-        det[[1, 0]] = true;
-        assert!(state.set_detected_dead_pixels(Some(det)).is_none());
-        assert_eq!(
-            state
-                .dead_pixels
-                .as_ref()
-                .unwrap()
-                .iter()
-                .filter(|&&m| m)
-                .count(),
-            2
-        );
-
-        assert!(state.set_detected_dead_pixels(None).is_none());
-        assert_eq!(state.dead_pixels.as_ref().unwrap(), &declared);
-
-        // No declared mask either: the effective mask is absent, not stale.
-        state.file_dead_pixels = None;
-        assert!(state.set_detected_dead_pixels(None).is_none());
-        assert!(state.dead_pixels.is_none());
-    }
-
-    /// The DEFENSIVE dimension-mismatch arm (reachable via a
-    /// hand-edited/corrupt project whose declared mask was saved from a
-    /// different detector or ROI-cropped geometry): the inapplicable
-    /// declared mask is dropped for the recomputation (detected-only
-    /// mask) and the drop is RETURNED as a must-surface notice, never
-    /// silent (#646 R4 F5; return-value design F1).  The setter itself
-    /// no longer logs to provenance — project restore replaces the
-    /// provenance log wholesale AFTER calling it (step 17), which would
-    /// erase such an entry; see
-    /// `test_restore_mismatched_mask_pair_drop_notice_survives_provenance_replacement`
-    /// (project.rs) for the end-to-end restore-path property this
-    /// direct-call test cannot see.
-    #[test]
-    fn test_set_detected_dead_pixels_dim_mismatch_uses_detected_and_returns_notice() {
-        let mut state = AppState {
-            file_dead_pixels: Some(Array2::from_elem((4, 4), true)),
-            ..AppState::default()
-        };
-        let provenance_len_before = state.provenance_log.len();
-
-        let mut det = Array2::from_elem((2, 2), false);
-        det[[0, 0]] = true;
-        let notice = state.set_detected_dead_pixels(Some(det.clone()));
-        assert_eq!(state.dead_pixels.as_ref().unwrap(), &det);
-        // The drop is observable: the returned notice names both
-        // geometries...
-        let msg = notice.expect("dim mismatch must return a drop notice");
-        assert!(msg.contains("(4, 4)") && msg.contains("(2, 2)"), "{msg}");
-        // ...and surfacing is the CALLER's job — the setter appends
-        // nothing itself (a caller-side log would be erased by restore's
-        // provenance replacement; the return value cannot be).
-        assert_eq!(state.provenance_log.len(), provenance_len_before);
-
-        // The matching-geometry path returns no notice — no drop.
-        state.file_dead_pixels = Some(Array2::from_elem((2, 2), false));
-        assert!(state.set_detected_dead_pixels(Some(det)).is_none());
-    }
-}
+mod tests;

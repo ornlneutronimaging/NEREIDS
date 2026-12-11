@@ -1779,3 +1779,95 @@ source = "y = 4 + 2x at x = -1, 0, 1 has exactly zero residual."
 ["nereids-transmission::fit::tests::exact_two_group_densities"]
 kind = "closed-form"
 source = "Beer–Lambert product exp(-2500 n1) exp(-1000 E n2) at n1 = 0.00012 and n2 = 0.00003 atoms/barn."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_export_directory_sets_state"]
+kind = "closed-form"
+source = "Selecting the export directory gives the chosen path."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_resolution_file_bad_file_sets_error"]
+kind = "closed-form"
+source = "A missing tabulated resolution file yields an error and no table."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_save_tile_png_maps_tiles_like_studio"]
+kind = "closed-form"
+source = "For one density plus temperature, temperature is tile 1 and tile 2 is outside the map array."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_save_tile_png_refuses_stale_label"]
+kind = "closed-form"
+source = "A label differing from the selected map prevents file creation."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_save_tile_png_saves_matching_density_tile"]
+kind = "closed-form"
+source = "A matching first-density label at index zero creates the selected PNG file."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_save_tile_png_without_result_errors"]
+kind = "closed-form"
+source = "The empty map collection has no exportable tile."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_spectrum_clears_derived_data"]
+kind = "closed-form"
+source = "Replacing the axis invalidates the cached energies and normalization."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_tiff_sample_sets_path_and_invalidates"]
+kind = "closed-form"
+source = "Selecting a replacement sample clears load errors and derived data."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_without_pending_is_noop"]
+kind = "closed-form"
+source = "The empty event stream leaves an unset export directory empty."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::native_dialog_lifecycle"]
+kind = "closed-form"
+source = "A completed path is delivered once and an idle picker has no pending request. Linux also checks native, fallback, cancellation and backend-failure transitions."
+
+["nereids-gui::bin/nereids-gui::logging::tests::compute_log_dir_creates_the_directory"]
+kind = "closed-form"
+source = "The requested log directory exists in an initially empty temporary directory."
+
+["nereids-gui::bin/nereids-gui::logging::tests::compute_log_dir_surfaces_creation_error"]
+kind = "closed-form"
+source = "POSIX mkdir fails with ENOTDIR when a parent component is a regular file."
+
+["nereids-gui::bin/nereids-gui::logging::tests::compute_log_dir_tail_is_nereids_logs"]
+kind = "closed-form"
+source = "Log layout appends NEREIDS/logs to the user data root."
+
+["nereids-gui::bin/nereids-gui::logging::tests::current_utc_date_is_yyyy_mm_dd"]
+kind = "closed-form"
+source = "ISO 8601 calendar date in YYYY-MM-DD form."
+
+["nereids-gui::bin/nereids-gui::logging::tests::log_bridge_latches_only_rfd_errors"]
+kind = "closed-form"
+source = "Only native dialog backend errors enter the consume-once failure queue."
+
+["nereids-gui::bin/nereids-gui::logging::tests::log_file_path_uses_dated_filename"]
+kind = "closed-form"
+source = "The rolling log basename consists of nereids-gui, the ISO 8601 UTC date, and the log extension."
+
+["nereids-gui::bin/nereids-gui::logging::tests::log_level_hint_mapping_covers_every_level"]
+kind = "closed-form"
+source = "Standard tracing and log level correspondence with an error floor and trace default."
+
+["nereids-gui::bin/nereids-gui::state::tests::dirty_stages_retain_the_earliest_edit"]
+kind = "closed-form"
+source = "The first invalidated stage is min(Analyze, Normalize, Analyze) = Normalize."
+
+["nereids-gui::bin/nereids-gui::state::tests::test_set_detected_dead_pixels_dim_mismatch_uses_detected_and_returns_notice"]
+kind = "closed-form"
+source = "Unequal detector shapes preclude a union; only the current detection mask is valid."
+
+["nereids-gui::bin/nereids-gui::state::tests::test_set_detected_dead_pixels_failure_keeps_declared_only"]
+kind = "closed-form"
+source = "The declared mask union the empty set equals the declared mask."
+
+["nereids-gui::bin/nereids-gui::state::tests::test_set_detected_dead_pixels_no_accumulation_across_runs"]
+kind = "closed-form"
+source = "The effective mask is the union of the declared mask and the most recent detection."
+
+["nereids-gui::bin/nereids-gui::telemetry::tests::test_format_bytes"]
+kind = "closed-form"
+source = "Binary size units use powers of 1024; 1610612736 bytes equal 1.5 GiB."
+
+["nereids-gui::bin/nereids-gui::telemetry::tests::test_memory_breakdown_empty_state"]
+kind = "closed-form"
+source = "The sum of resident array sizes for an empty collection is zero."

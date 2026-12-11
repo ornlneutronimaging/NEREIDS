@@ -1,24 +1,20 @@
-//! Memory telemetry for process-level resource monitoring.
-//!
-//! Adapted from rustpix's `MemoryTelemetry` pattern.  Refreshes RSS
-//! at a fixed interval (750 ms) to avoid per-frame overhead.
+//! Process resident memory sampled at 750 ms intervals.
 
 use crate::state::AppState;
 use sysinfo::{Pid, ProcessesToUpdate, System, get_current_pid};
 
-/// Process memory telemetry, refreshed at a fixed interval.
-pub struct MemoryTelemetry {
+/// Periodically sampled process memory.
+pub(crate) struct MemoryTelemetry {
     system: System,
     pid: Option<Pid>,
     last_refresh: f64,
-    pub rss_bytes: u64,
+    pub(crate) rss_bytes: u64,
 }
 
 impl MemoryTelemetry {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut system = System::new();
         let pid = get_current_pid().ok();
-        // Initial refresh so we have data immediately.
         if let Some(pid) = pid {
             system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
         }
@@ -34,7 +30,7 @@ impl MemoryTelemetry {
     }
 
     /// Refresh process memory stats if the interval has elapsed.
-    pub fn refresh(&mut self, now: f64) {
+    pub(crate) fn refresh(&mut self, now: f64) {
         const INTERVAL: f64 = 0.75;
         if now - self.last_refresh < INTERVAL {
             return;
@@ -51,7 +47,7 @@ impl MemoryTelemetry {
 }
 
 /// Estimated buffer sizes for the tooltip breakdown.
-pub fn memory_breakdown(state: &AppState) -> Vec<(&'static str, u64)> {
+pub(crate) fn memory_breakdown(state: &AppState) -> Vec<(&'static str, u64)> {
     let mut items = Vec::new();
 
     if let Some(ref data) = state.sample_data {
@@ -64,7 +60,6 @@ pub fn memory_breakdown(state: &AppState) -> Vec<(&'static str, u64)> {
     }
     if let Some(ref norm) = state.normalized {
         let s = norm.transmission.shape();
-        // transmission + uncertainty = 2 arrays
         items.push(("Normalized", (s[0] * s[1] * s[2] * 8 * 2) as u64));
     }
     if let Some(ref result) = state.spatial_result {
@@ -73,7 +68,7 @@ pub fn memory_breakdown(state: &AppState) -> Vec<(&'static str, u64)> {
             items.push(("Density map", (s[0] * s[1] * 8) as u64));
         }
         let s = result.converged_map.shape();
-        items.push(("Convergence", (s[0] * s[1]) as u64)); // bool = 1 byte
+        items.push(("Convergence", (s[0] * s[1]) as u64));
         let s = result.chi_squared_map.shape();
         items.push(("Chi² map", (s[0] * s[1] * 8) as u64));
     }
@@ -88,7 +83,7 @@ pub fn memory_breakdown(state: &AppState) -> Vec<(&'static str, u64)> {
 }
 
 /// Format bytes as human-readable string (KB/MB/GB).
-pub fn format_bytes(bytes: u64) -> String {
+pub(crate) fn format_bytes(bytes: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = KB * 1024;
     const GB: u64 = MB * 1024;

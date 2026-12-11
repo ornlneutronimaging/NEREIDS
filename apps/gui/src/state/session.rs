@@ -1,0 +1,297 @@
+use super::*;
+
+/// Preferences and pipeline selections retained across sessions.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SessionCache {
+    pub(crate) fitting_type: Option<FittingType>,
+    pub(crate) data_type: Option<DataType>,
+    pub(crate) input_mode: InputMode,
+    pub(crate) analysis_mode: AnalysisMode,
+    #[serde(default, alias = "solver_method")]
+    pub(crate) fit_input: FitInput,
+    /// Beamline flight path (m).
+    pub(crate) flight_path_m: f64,
+    /// Beamline delay (μs).
+    pub(crate) delay_us: f64,
+    /// Temperature (K).
+    pub(crate) temperature_k: f64,
+    /// Proton charge sample.
+    pub(crate) proton_charge_sample: f64,
+    /// Proton charge open beam.
+    pub(crate) proton_charge_ob: f64,
+    /// Isotope list: (z, a, symbol, density, enabled).
+    pub(crate) isotopes: Vec<CachedIsotope>,
+    /// Selected ENDF library name.
+    pub(crate) endf_library_name: String,
+    /// Resolution broadening: "gaussian" or "tabulated".
+    pub(crate) resolution_kind: String,
+    /// Gaussian Δt (μs), only used when resolution_kind == "gaussian".
+    pub(crate) resolution_delta_t_us: f64,
+    /// Gaussian ΔL (m), only used when resolution_kind == "gaussian".
+    pub(crate) resolution_delta_l_m: f64,
+    /// Tabulated resolution file path (if applicable).
+    pub(crate) resolution_path: Option<String>,
+    /// Energy rebin factor (1 = no rebinning).
+    #[serde(default = "default_rebin_factor")]
+    pub(crate) rebin_factor: usize,
+    /// Whether rebinning has been applied.
+    #[serde(default)]
+    pub(crate) rebin_applied: bool,
+    /// Whether the sidebar is collapsed (icon-only mode).
+    #[serde(default)]
+    pub(crate) sidebar_collapsed: bool,
+    /// Vary the transmission amplitude and additive background.
+    #[serde(default, alias = "background_enabled")]
+    pub(crate) transmission_background: bool,
+    #[serde(default, alias = "kl_background_enabled")]
+    pub(crate) counts_fit_anorm: bool,
+    /// Vary the multiplicative baseline.
+    #[serde(default)]
+    pub(crate) baseline_enabled: bool,
+    #[serde(default)]
+    pub(crate) counts_charge_ratio_override: Option<f64>,
+    #[serde(default, skip_serializing)]
+    #[serde(rename = "kl_c_ratio")]
+    legacy_charge_ratio: Option<f64>,
+    /// Fit time-zero and flight-path corrections.
+    #[serde(default)]
+    pub(crate) fit_energy_scale: bool,
+    /// Optional fitted energy interval in eV.
+    #[serde(default)]
+    pub(crate) fit_energy_range: Option<(f64, f64)>,
+    /// Grouped isotope selections whose resonance data must be fetched on restore.
+    #[serde(default)]
+    pub(crate) isotope_groups: Vec<CachedGroupEntry>,
+}
+
+fn default_rebin_factor() -> usize {
+    1
+}
+
+/// A cached isotope entry (serializable).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CachedIsotope {
+    pub(crate) z: u32,
+    pub(crate) a: u32,
+    pub(crate) symbol: String,
+    pub(crate) density: f64,
+    pub(crate) enabled: bool,
+}
+
+/// A cached isotope group entry (serializable, without resonance data).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CachedGroupEntry {
+    pub(crate) z: u32,
+    pub(crate) name: String,
+    pub(crate) members: Vec<CachedGroupMember>,
+    pub(crate) initial_density: f64,
+    pub(crate) enabled: bool,
+}
+
+/// A cached group member (serializable, without resonance data).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CachedGroupMember {
+    #[serde(default)]
+    pub(crate) z: Option<u32>,
+    pub(crate) a: u32,
+    pub(crate) symbol: String,
+    pub(crate) ratio: f64,
+}
+
+impl SessionCache {
+    /// Build a session cache from the current application state.
+    pub(crate) fn from_state(state: &AppState) -> Option<Self> {
+        if state.fitting_type.is_none() || state.data_type.is_none() || state.pipeline.is_empty() {
+            return None;
+        }
+        Some(Self {
+            fitting_type: state.fitting_type,
+            data_type: state.data_type,
+            input_mode: state.input_mode,
+            analysis_mode: state.analysis_mode,
+            fit_input: state.fit_input,
+            flight_path_m: state.beamline.flight_path_m,
+            delay_us: state.beamline.delay_us,
+            temperature_k: state.temperature_k,
+            proton_charge_sample: state.proton_charge_sample,
+            proton_charge_ob: state.proton_charge_ob,
+            isotopes: state
+                .isotope_entries
+                .iter()
+                .map(|e| CachedIsotope {
+                    z: e.z,
+                    a: e.a,
+                    symbol: e.symbol.clone(),
+                    density: e.initial_density,
+                    enabled: e.enabled,
+                })
+                .collect(),
+            endf_library_name: crate::widgets::design::library_name(state.endf_library).to_string(),
+            resolution_kind: match &state.resolution_mode {
+                ResolutionMode::Gaussian { .. } => "gaussian".to_string(),
+                ResolutionMode::Tabulated { .. } => "tabulated".to_string(),
+            },
+            resolution_delta_t_us: match &state.resolution_mode {
+                ResolutionMode::Gaussian { delta_t_us, .. } => *delta_t_us,
+                _ => 0.0,
+            },
+            resolution_delta_l_m: match &state.resolution_mode {
+                ResolutionMode::Gaussian { delta_l_m, .. } => *delta_l_m,
+                _ => 0.0,
+            },
+            resolution_path: match &state.resolution_mode {
+                ResolutionMode::Tabulated { path, .. } => Some(path.to_string_lossy().to_string()),
+                _ => None,
+            },
+            rebin_factor: state.rebin_factor,
+            rebin_applied: state.rebin_applied,
+            sidebar_collapsed: state.sidebar_collapsed,
+            transmission_background: state.transmission_background,
+            counts_fit_anorm: state.counts_fit_anorm,
+            baseline_enabled: state.baseline_enabled,
+            counts_charge_ratio_override: state.counts_charge_ratio_override,
+            legacy_charge_ratio: None,
+            fit_energy_scale: state.fit_energy_scale,
+            fit_energy_range: state.fit_energy_range,
+            isotope_groups: state
+                .isotope_groups
+                .iter()
+                .map(|g| CachedGroupEntry {
+                    z: g.z,
+                    name: g.name.clone(),
+                    members: g
+                        .members
+                        .iter()
+                        .map(|m| CachedGroupMember {
+                            z: Some(m.z),
+                            a: m.a,
+                            symbol: m.symbol.clone(),
+                            ratio: m.ratio,
+                        })
+                        .collect(),
+                    initial_density: g.initial_density,
+                    enabled: g.enabled,
+                })
+                .collect(),
+        })
+    }
+
+    /// Apply cached settings to app state (restores pipeline + config).
+    pub(crate) fn apply_to(&self, state: &mut AppState) {
+        state.fitting_type = self.fitting_type;
+        state.data_type = self.data_type;
+        state.input_mode = self.input_mode;
+        state.analysis_mode = self.analysis_mode;
+        state.beamline.flight_path_m = self.flight_path_m;
+        state.beamline.delay_us = self.delay_us;
+        state.temperature_k = self.temperature_k;
+        state.proton_charge_sample = self.proton_charge_sample;
+        state.proton_charge_ob = self.proton_charge_ob;
+
+        state.isotope_entries = self
+            .isotopes
+            .iter()
+            .map(|c| IsotopeEntry {
+                z: c.z,
+                a: c.a,
+                symbol: c.symbol.clone(),
+                initial_density: c.density,
+                resonance_data: None,
+                enabled: c.enabled,
+                endf_status: EndfStatus::Pending,
+            })
+            .collect();
+
+        state.isotope_groups = self
+            .isotope_groups
+            .iter()
+            .map(|g| IsotopeGroupEntry {
+                z: g.z,
+                name: g.name.clone(),
+                members: g
+                    .members
+                    .iter()
+                    .map(|m| GroupMemberState {
+                        z: m.z.unwrap_or(g.z),
+                        a: m.a,
+                        symbol: m.symbol.clone(),
+                        ratio: m.ratio,
+                        resonance_data: None,
+                        endf_status: EndfStatus::Pending,
+                    })
+                    .collect(),
+                initial_density: g.initial_density,
+                enabled: g.enabled,
+            })
+            .collect();
+
+        state.endf_library = match self.endf_library_name.as_str() {
+            "ENDF/B-VIII.1" => nereids_io::endf::EndfLibrary::EndfB8_1,
+            "JEFF-3.3" => nereids_io::endf::EndfLibrary::Jeff3_3,
+            "JENDL-5" => nereids_io::endf::EndfLibrary::Jendl5,
+            "TENDL-2023" => nereids_io::endf::EndfLibrary::Tendl2023,
+            "CENDL-3.2" => nereids_io::endf::EndfLibrary::Cendl3_2,
+            "ENDF/B-VIII.0" => nereids_io::endf::EndfLibrary::EndfB8_0,
+            _ => nereids_io::endf::EndfLibrary::default(),
+        };
+
+        state.fit_input = self.fit_input;
+
+        state.resolution_mode = if self.resolution_kind == "tabulated" {
+            if let Some(ref p) = self.resolution_path {
+                ResolutionMode::Tabulated {
+                    path: PathBuf::from(p),
+                    data: None,
+                    error: None,
+                }
+            } else {
+                ResolutionMode::Gaussian {
+                    delta_t_us: self.resolution_delta_t_us,
+                    delta_l_m: self.resolution_delta_l_m,
+                }
+            }
+        } else {
+            ResolutionMode::Gaussian {
+                delta_t_us: self.resolution_delta_t_us,
+                delta_l_m: self.resolution_delta_l_m,
+            }
+        };
+
+        state.rebin_factor = self.rebin_factor;
+        state.rebin_applied = self.rebin_applied;
+
+        state.sidebar_collapsed = self.sidebar_collapsed;
+
+        state.transmission_background = self.transmission_background;
+        state.counts_fit_anorm = self.counts_fit_anorm;
+        state.baseline_enabled = self.baseline_enabled;
+        state.counts_charge_ratio_override = self
+            .counts_charge_ratio_override
+            .or_else(|| self.legacy_charge_ratio.filter(|&c| c != 1.0));
+        state.fit_energy_scale = self.fit_energy_scale;
+        state.fit_energy_range = self.fit_energy_range;
+
+        state.rebuild_pipeline();
+    }
+
+    /// Describe the cached workflow and isotope selection.
+    pub(crate) fn summary(&self) -> String {
+        let fitting = match self.fitting_type {
+            Some(FittingType::Spatial) => "Spatial",
+            Some(FittingType::Single) => "Single",
+            None => "Unknown",
+        };
+        let data = match self.data_type {
+            Some(DataType::Events) => "Events",
+            Some(DataType::PreNormalized) => "Pre-norm",
+            Some(DataType::Transmission) => "Transmission",
+            None => "Unknown",
+        };
+        let n_iso = self.isotopes.iter().filter(|i| i.enabled).count();
+        if n_iso > 0 {
+            format!("{fitting} + {data}, {n_iso} isotope(s)")
+        } else {
+            format!("{fitting} + {data}")
+        }
+    }
+}

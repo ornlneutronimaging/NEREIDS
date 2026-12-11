@@ -3,55 +3,55 @@
 use egui::Color32;
 
 /// Dark mode palette.
-pub mod dark {
+pub(crate) mod dark {
     use egui::Color32;
-    pub const BG: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
-    pub const BG2: Color32 = Color32::from_rgb(0x2c, 0x2c, 0x2e);
-    pub const BG3: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3c);
-    pub const FG: Color32 = Color32::from_rgb(0xf5, 0xf5, 0xf7);
-    pub const FG2: Color32 = Color32::from_rgb(0x98, 0x98, 0x9d);
-    pub const FG3: Color32 = Color32::from_rgb(0x63, 0x63, 0x66);
-    pub const ACCENT: Color32 = Color32::from_rgb(0x0a, 0x84, 0xff);
-    pub const BORDER: Color32 = Color32::from_rgb(0x48, 0x48, 0x4a);
+    pub(crate) const BG: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
+    pub(crate) const BG2: Color32 = Color32::from_rgb(0x2c, 0x2c, 0x2e);
+    pub(crate) const BG3: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3c);
+    pub(crate) const FG: Color32 = Color32::from_rgb(0xf5, 0xf5, 0xf7);
+    pub(crate) const FG2: Color32 = Color32::from_rgb(0x98, 0x98, 0x9d);
+    pub(crate) const FG3: Color32 = Color32::from_rgb(0x63, 0x63, 0x66);
+    pub(crate) const ACCENT: Color32 = Color32::from_rgb(0x0a, 0x84, 0xff);
+    pub(crate) const BORDER: Color32 = Color32::from_rgb(0x48, 0x48, 0x4a);
 }
 
 /// Light mode palette.
-pub mod light {
+pub(crate) mod light {
     use egui::Color32;
-    pub const BG: Color32 = Color32::from_rgb(0xf5, 0xf5, 0xf7);
-    pub const BG2: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
-    pub const BG3: Color32 = Color32::from_rgb(0xe8, 0xe8, 0xed);
-    pub const FG: Color32 = Color32::from_rgb(0x1d, 0x1d, 0x1f);
-    pub const FG2: Color32 = Color32::from_rgb(0x6e, 0x6e, 0x73);
-    pub const FG3: Color32 = Color32::from_rgb(0x86, 0x86, 0x8b);
-    pub const ACCENT: Color32 = Color32::from_rgb(0x00, 0x71, 0xe3);
-    pub const BORDER: Color32 = Color32::from_rgb(0xd2, 0xd2, 0xd7);
+    pub(crate) const BG: Color32 = Color32::from_rgb(0xf5, 0xf5, 0xf7);
+    pub(crate) const BG2: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
+    pub(crate) const BG3: Color32 = Color32::from_rgb(0xe8, 0xe8, 0xed);
+    pub(crate) const FG: Color32 = Color32::from_rgb(0x1d, 0x1d, 0x1f);
+    pub(crate) const FG2: Color32 = Color32::from_rgb(0x6e, 0x6e, 0x73);
+    pub(crate) const FG3: Color32 = Color32::from_rgb(0x86, 0x86, 0x8b);
+    pub(crate) const ACCENT: Color32 = Color32::from_rgb(0x00, 0x71, 0xe3);
+    pub(crate) const BORDER: Color32 = Color32::from_rgb(0xd2, 0xd2, 0xd7);
 }
 
-/// Semantic colors (fixed across themes).
-pub mod semantic {
+/// Colors shared by light and dark themes.
+pub(crate) mod semantic {
     use egui::Color32;
-    pub const GREEN: Color32 = Color32::from_rgb(0x34, 0xc7, 0x59);
-    pub const RED: Color32 = Color32::from_rgb(0xff, 0x3b, 0x30);
-    pub const ORANGE: Color32 = Color32::from_rgb(0xff, 0x95, 0x00);
-    pub const YELLOW: Color32 = Color32::from_rgb(0xff, 0xcc, 0x00);
+    pub(crate) const GREEN: Color32 = Color32::from_rgb(0x34, 0xc7, 0x59);
+    pub(crate) const RED: Color32 = Color32::from_rgb(0xff, 0x3b, 0x30);
+    pub(crate) const ORANGE: Color32 = Color32::from_rgb(0xff, 0x95, 0x00);
+    pub(crate) const YELLOW: Color32 = Color32::from_rgb(0xff, 0xcc, 0x00);
 }
 
 /// Resolved theme colors for the current mode.
 #[derive(Clone, Copy)]
-pub struct ThemeColors {
-    pub bg: Color32,
-    pub bg2: Color32,
-    pub bg3: Color32,
-    pub fg: Color32,
-    pub fg2: Color32,
-    pub fg3: Color32,
-    pub accent: Color32,
-    pub border: Color32,
+pub(crate) struct ThemeColors {
+    pub(crate) bg: Color32,
+    pub(crate) bg2: Color32,
+    pub(crate) bg3: Color32,
+    pub(crate) fg: Color32,
+    pub(crate) fg2: Color32,
+    pub(crate) fg3: Color32,
+    pub(crate) accent: Color32,
+    pub(crate) border: Color32,
 }
 
 impl ThemeColors {
-    pub fn from_dark_mode(is_dark: bool) -> Self {
+    pub(crate) fn from_dark_mode(is_dark: bool) -> Self {
         if is_dark {
             Self {
                 bg: dark::BG,
@@ -77,7 +77,7 @@ impl ThemeColors {
         }
     }
 
-    pub fn from_ctx(ctx: &egui::Context) -> Self {
+    pub(crate) fn from_ctx(ctx: &egui::Context) -> Self {
         Self::from_dark_mode(ctx.global_style().visuals.dark_mode)
     }
 }
@@ -88,7 +88,7 @@ use crate::state::ThemePreference;
 ///
 /// For `Auto`, uses the system theme if available, otherwise falls back
 /// to the current egui visuals.
-pub fn resolve_dark_mode(ctx: &egui::Context, preference: ThemePreference) -> bool {
+pub(crate) fn resolve_dark_mode(ctx: &egui::Context, preference: ThemePreference) -> bool {
     match preference {
         ThemePreference::Dark => true,
         ThemePreference::Light => false,
@@ -100,7 +100,7 @@ pub fn resolve_dark_mode(ctx: &egui::Context, preference: ThemePreference) -> bo
 }
 
 /// Apply the theme to the egui context based on user preference.
-pub fn apply_theme(ctx: &egui::Context, preference: ThemePreference) {
+pub(crate) fn apply_theme(ctx: &egui::Context, preference: ThemePreference) {
     let is_dark = resolve_dark_mode(ctx, preference);
 
     let colors = ThemeColors::from_dark_mode(is_dark);
@@ -126,7 +126,6 @@ pub fn apply_theme(ctx: &egui::Context, preference: ThemePreference) {
     visuals.selection.bg_fill = colors.accent.gamma_multiply(0.3);
     visuals.selection.stroke.color = colors.accent;
 
-    // Apple design language: 6px rounding
     let corner_radius = egui::CornerRadius::same(6);
     visuals.widgets.noninteractive.corner_radius = corner_radius;
     visuals.widgets.inactive.corner_radius = corner_radius;
@@ -140,7 +139,7 @@ pub fn apply_theme(ctx: &egui::Context, preference: ThemePreference) {
 }
 
 /// Configure font sizes (called once at startup).
-pub fn configure_fonts(ctx: &egui::Context) {
+pub(crate) fn configure_fonts(ctx: &egui::Context) {
     let mut style = (*ctx.global_style()).clone();
     style.text_styles.insert(
         egui::TextStyle::Body,

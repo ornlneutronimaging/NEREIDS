@@ -1,5 +1,3 @@
-apps/gui/src/app.rs
-apps/gui/src/file_dialog.rs
 apps/gui/src/guided/bin.rs
 apps/gui/src/guided/configure.rs
 apps/gui/src/guided/detectability.rs
@@ -13,13 +11,9 @@ apps/gui/src/guided/result_widgets.rs
 apps/gui/src/guided/results.rs
 apps/gui/src/guided/sidebar.rs
 apps/gui/src/guided/wizard.rs
-apps/gui/src/logging.rs
 apps/gui/src/main.rs
 apps/gui/src/pipeline.rs
-apps/gui/src/state.rs
 apps/gui/src/studio/mod.rs
-apps/gui/src/telemetry.rs
-apps/gui/src/theme.rs
 apps/gui/src/widgets/design.rs
 apps/gui/src/widgets/image_view.rs
 apps/gui/src/widgets/mod.rs

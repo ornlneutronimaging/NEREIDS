@@ -3,24 +3,22 @@
 use crate::guided;
 use crate::state::{
     AppState, EndfStatus, FetchTarget, GuidedStep, ProvenanceEventKind, SaveDataMode, SessionCache,
-    Tab, UiMode,
+    UiMode,
 };
 use crate::studio;
 use crate::theme;
 use crate::widgets;
 
 /// NEREIDS desktop application.
-pub struct NereidsApp {
-    pub state: AppState,
-    pub memory: crate::telemetry::MemoryTelemetry,
+pub(crate) struct NereidsApp {
+    pub(crate) state: AppState,
+    pub(crate) memory: crate::telemetry::MemoryTelemetry,
 }
 
 const SESSION_CACHE_KEY: &str = "nereids_session_cache";
 
 impl NereidsApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        // Load DejaVuSans as a fallback font for Unicode symbols (arrows, math, etc.)
-        // that egui's built-in font doesn't cover.
+    pub(crate) fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut fonts = egui::FontDefinitions::default();
         fonts.font_data.insert(
             "dejavu".to_owned(),
@@ -28,8 +26,6 @@ impl NereidsApp {
                 "../assets/DejaVuSans.ttf"
             ))),
         );
-        // Append as fallback to Proportional — egui tries fonts in order,
-        // so the default font renders most glyphs and DejaVu fills the gaps.
         fonts
             .families
             .entry(egui::FontFamily::Proportional)
@@ -39,7 +35,6 @@ impl NereidsApp {
 
         let mut state = AppState::default();
 
-        // Restore cached session from previous run (if any)
         if let Some(storage) = cc.storage
             && let Some(cache) = eframe::get_value::<SessionCache>(storage, SESSION_CACHE_KEY)
         {
@@ -56,14 +51,11 @@ impl NereidsApp {
         if let Some(cache) = SessionCache::from_state(&self.state) {
             eframe::set_value(storage, SESSION_CACHE_KEY, &cache);
         } else {
-            // Clear stale cache when no pipeline is configured
             storage.set_string(SESSION_CACHE_KEY, String::new());
         }
     }
 
     fn wait_for_background_save(&mut self) {
-        // If a background save is in progress, block until it completes
-        // to avoid corrupting the HDF5 file.
         if let Some(handle) = self.state.save_join_handle.take() {
             handle.join().ok();
         }
@@ -74,13 +66,8 @@ impl eframe::App for NereidsApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.wait_for_background_save();
 
-        // Flush pending log records before any abrupt exit. `process::exit`
-        // skips stack unwinding, so the `WorkerGuard` stashed inside
-        // `logging` would otherwise never run its Drop.
         crate::logging::shutdown();
 
-        // macOS/AppKit can abort after eframe returns from `on_exit` while
-        // tearing down winit's NSView touch-bar observer.
         #[cfg(target_os = "macos")]
         std::process::exit(0);
     }
@@ -93,25 +80,18 @@ impl eframe::App for NereidsApp {
         #[cfg(not(target_os = "macos"))]
         let _ = frame;
 
-        // egui 0.34: `App::ui` provides the whole-window `Ui`. Keep an owned
-        // Context handle for the non-panel logic (input, repaint, shortcuts)
-        // and the Window/modal calls below; panels use `show_inside(ui)`.
         let ctx = ui.ctx().clone();
 
-        // Apply theme (skip if unchanged to avoid 80+ color assignments per frame)
         let resolved = theme::resolve_dark_mode(&ctx, self.state.theme_preference);
         if self.state.last_applied_dark_mode != Some(resolved) {
             theme::apply_theme(&ctx, self.state.theme_preference);
             self.state.last_applied_dark_mode = Some(resolved);
         }
 
-        // Store context so background threads can request repaints.
         self.state.egui_ctx = Some(ctx.clone());
 
-        // Poll background tasks
         poll_pending_tasks(&mut self.state);
 
-        // Refresh memory telemetry (750ms interval)
         self.memory.refresh(ctx.input(|i| i.time));
 
         #[cfg(target_os = "macos")]
@@ -120,14 +100,10 @@ impl eframe::App for NereidsApp {
                 self.save_session_cache(storage);
             }
             self.wait_for_background_save();
-            // Flush log records before the abrupt exit (see on_exit).
             crate::logging::shutdown();
             std::process::exit(0);
         }
 
-        // Keep repainting while background work is in progress.
-        // Fitting also has a dedicated watcher thread that pokes via
-        // ctx.request_repaint(), but we keep the timer as a fallback.
         if self.state.is_fitting
             || self.state.is_fetching_endf
             || self.state.is_fetching_fm_endf
@@ -137,7 +113,6 @@ impl eframe::App for NereidsApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
 
-        // Cmd+S / Ctrl+S — save project
         if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S)) {
             let has_results = self.state.spatial_result.is_some();
             if has_results && !self.state.is_saving {
@@ -145,30 +120,18 @@ impl eframe::App for NereidsApp {
             }
         }
 
-        // Cmd+O / Ctrl+O — open project. Gated on no dialog being open:
-        // ctx.input() bypasses widget modality, so without the gate the
-        // shortcut would silently discard an in-progress in-app dialog
-        // (Linux fallback tier) that pointer input cannot bypass.
         if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::O))
             && !self.state.file_dialogs.dialog_in_flight()
         {
             crate::project::load_project_dialog(&mut self.state);
         }
 
-        // Top toolbar
         widgets::toolbar::toolbar(ui, &mut self.state);
 
-        // Dialog problems surfaced by the facade: probe/canary
-        // verdicts and native-backend failures (the facade classifies
-        // the log-bridge latch against each request's outcome).
         if let Some(msg) = self.state.file_dialogs.take_warning() {
             self.state.native_dialog_warning = Some(msg);
         }
         if let Some(msg) = &self.state.native_dialog_warning {
-            // Dismissal is recorded in a flag and applied after the
-            // panel closure so the banner text renders by reference —
-            // no per-frame clone of a message that may stay visible for
-            // many frames.
             let mut dismissed = false;
             egui::Panel::top("native_dialog_warning").show_inside(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -184,19 +147,13 @@ impl eframe::App for NereidsApp {
             }
         }
 
-        // Bottom status bar
         widgets::statusbar::status_bar(ui, &self.state, self.memory.rss_bytes);
 
-        // Main content area
         match self.state.ui_mode {
             UiMode::Guided => {
                 guided::sidebar::guided_sidebar(ui, &mut self.state);
                 guided::sidebar::history_window(&ctx, &mut self.state);
                 egui::CentralPanel::default().show_inside(ui, |ui| {
-                    // Analyze needs the real viewport height so its image
-                    // column can fill vertically (ScrollArea makes
-                    // available_height() return infinity). All other steps
-                    // use ScrollArea for overflowing content.
                     if self.state.guided_step == GuidedStep::Analyze {
                         guided::guided_content(ui, &mut self.state);
                     } else {
@@ -211,15 +168,10 @@ impl eframe::App for NereidsApp {
             }
         }
 
-        // Save-mode chooser modal
         crate::project::save_modal(&ctx, &mut self.state);
 
-        // Periodic table modal overlay
         crate::widgets::periodic_table::periodic_table_modal(&ctx, &mut self.state);
 
-        // File dialogs: drive any retained dialog, then route completed
-        // picks. Runs after all panels so results are applied exactly
-        // once per frame regardless of which panel opened the dialog.
         self.state.file_dialogs.update(&ctx);
         crate::file_dialog::dispatch_results(&mut self.state);
     }
@@ -227,7 +179,6 @@ impl eframe::App for NereidsApp {
 
 /// Poll background task channels and apply results to state.
 fn poll_pending_tasks(state: &mut AppState) {
-    // Poll spatial map result
     if let Some(ref rx) = state.pending_spatial {
         match rx.try_recv() {
             Ok(Ok((result, counts))) => {
@@ -238,12 +189,6 @@ fn poll_pending_tasks(state: &mut AppState) {
                     warnings = result.warnings.len(),
                     "spatial map completed"
                 );
-                // Surface pipeline warnings (#635, e.g. the degenerate
-                // normalization trio) in the status bar — the motivating
-                // silent failure (T -> 4471 K, chi2/nu 932) was a SPATIAL
-                // run, and the engine's stderr print never reaches desktop
-                // GUI users.  The full text renders with the spatial result
-                // (convergence summary panel).
                 state.status_message = if result.warnings.is_empty() {
                     format!(
                         "Spatial map: {}/{} converged",
@@ -269,9 +214,7 @@ fn poll_pending_tasks(state: &mut AppState) {
                 state.is_fitting = false;
                 state.fitting_progress = None;
                 state.residuals_cache = None;
-                state.active_tab = Tab::Map;
                 state.pending_spatial = None;
-                // Pipeline re-run completed successfully — clear dirty state.
                 state.clear_dirty();
             }
             Ok(Err(err_msg)) => {
@@ -290,21 +233,15 @@ fn poll_pending_tasks(state: &mut AppState) {
                 state.residuals_cache = None;
                 state.pending_spatial = None;
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {} // Still running
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
         }
     }
 
-    // Poll ENDF fetch results (streamed one per isotope, matched by (z, a))
     if let Some(ref rx) = state.pending_endf {
         let mut disconnected = false;
-        // Drain all available results this frame
         loop {
             match rx.try_recv() {
                 Ok(fetch) => {
-                    // Match by (z, a) — stable even if isotope list was mutated.
-                    // Check BOTH individual entries AND group members for every
-                    // fetch result, because the same (z, a) can appear in both
-                    // lists (e.g., W-182 individually AND as part of a W group).
                     if let Some(entry) = state
                         .isotope_entries
                         .iter_mut()
@@ -322,10 +259,6 @@ fn poll_pending_tasks(state: &mut AppState) {
                                 state.counts_spatial = None;
                             }
                             Err(msg) => {
-                                // Per-item failures stay at `debug` so a 20-isotope
-                                // batch with an expired auth token doesn't flood the
-                                // log; the batch-completion arm emits an aggregate
-                                // warn when the failed count is non-zero.
                                 tracing::debug!(symbol = %fetch.symbol, error = %msg, "ENDF fetch failed");
                                 entry.endf_status = EndfStatus::Failed;
                                 state.status_message = msg.clone();
@@ -366,7 +299,6 @@ fn poll_pending_tasks(state: &mut AppState) {
                 }
             }
         }
-        // Only finalize when the sender is dropped (thread finished)
         if disconnected {
             let loaded_count = state
                 .isotope_entries
@@ -430,7 +362,6 @@ fn poll_pending_tasks(state: &mut AppState) {
         }
     }
 
-    // Poll Forward Model ENDF fetch results (matched by (z, a))
     if let Some(ref rx) = state.pending_fm_endf {
         let mut disconnected = false;
         loop {
@@ -489,7 +420,6 @@ fn poll_pending_tasks(state: &mut AppState) {
         }
     }
 
-    // Poll Detectability ENDF fetch results (matched by (z, a) + FetchTarget)
     if let Some(ref rx) = state.pending_detect_endf {
         let mut disconnected = false;
         loop {
@@ -537,7 +467,6 @@ fn poll_pending_tasks(state: &mut AppState) {
                             }
                         }
                     }
-                    // Configure/ForwardModel results never appear on this channel
                     _ => {}
                 },
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
@@ -604,7 +533,6 @@ fn poll_pending_tasks(state: &mut AppState) {
         }
     }
 
-    // Poll project save result
     if let Some(ref rx) = state.pending_save {
         match rx.try_recv() {
             Ok(Ok((path, mode))) => {
@@ -639,7 +567,7 @@ fn poll_pending_tasks(state: &mut AppState) {
                 state.pending_save = None;
                 state.save_join_handle = None;
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {} // Still saving
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
         }
     }
 }

@@ -1,0 +1,381 @@
+use super::*;
+use crate::state::ResolutionMode;
+
+#[test]
+fn native_dialog_lifecycle() {
+    let mut dialogs = FileDialogs::default();
+    dialogs.inject(DialogIntent::ExportDirectory, PathBuf::from("/tmp/x"));
+    assert!(dialogs.take_any().is_some());
+    assert!(dialogs.take_any().is_none());
+    assert!(!dialogs.dialog_in_flight());
+    #[cfg(target_os = "linux")]
+    {
+        canary_rescues_probe_false_negative();
+        broken_canary_with_zenity_keeps_native_tier();
+        broken_canary_without_zenity_downgrades_and_reopens_in_app();
+        inconclusive_canary_surfaces_stashed_probe_warning();
+        native_pick_discards_portal_leg_latch();
+        zenity_leg_failure_downgrades_and_reopens_in_app();
+        portal_only_latch_on_cancel_keeps_native_tier();
+        second_request_while_native_pending_does_not_supersede();
+        latched_downgrade_is_never_overturned_by_canary();
+        native_chain_viability_matrix();
+    }
+}
+
+#[test]
+fn dispatch_export_directory_sets_state() {
+    let mut state = AppState::default();
+    state
+        .file_dialogs
+        .inject(DialogIntent::ExportDirectory, PathBuf::from("/tmp/exports"));
+    dispatch_results(&mut state);
+    assert_eq!(state.export_directory, Some(PathBuf::from("/tmp/exports")));
+}
+
+#[test]
+fn dispatch_without_pending_is_noop() {
+    let mut state = AppState::default();
+    dispatch_results(&mut state);
+    assert!(state.export_directory.is_none());
+}
+
+#[test]
+fn dispatch_tiff_sample_sets_path_and_invalidates() {
+    let mut state = AppState {
+        load_error: true,
+        ..Default::default()
+    };
+    state
+        .file_dialogs
+        .inject(DialogIntent::TiffSample, PathBuf::from("/data/sample.tif"));
+    dispatch_results(&mut state);
+    assert_eq!(state.sample_path, Some(PathBuf::from("/data/sample.tif")));
+    assert!(!state.load_error);
+    assert!(state.sample_data.is_none());
+    assert!(state.normalized.is_none());
+    assert!(state.spatial_result.is_none());
+}
+
+#[test]
+fn dispatch_spectrum_clears_derived_data() {
+    let mut state = AppState {
+        load_error: true,
+        ..Default::default()
+    };
+    state
+        .file_dialogs
+        .inject(DialogIntent::SpectrumFile, PathBuf::from("/data/spec.csv"));
+    dispatch_results(&mut state);
+    assert_eq!(state.spectrum_path, Some(PathBuf::from("/data/spec.csv")));
+    assert!(state.spectrum_values.is_none());
+    assert!(state.energies.is_none());
+    assert!(!state.load_error);
+}
+
+#[test]
+fn dispatch_resolution_file_bad_file_sets_error() {
+    let mut state = AppState::default();
+    let tmp = tempfile::NamedTempFile::new().expect("tempfile");
+    state.file_dialogs.inject(
+        DialogIntent::ResolutionFile(ResolutionTarget::Configure),
+        tmp.path().to_path_buf(),
+    );
+    dispatch_results(&mut state);
+    match &state.resolution_mode {
+        ResolutionMode::Tabulated { data, error, path } => {
+            assert!(data.is_none());
+            assert!(error.is_some(), "empty file must produce a parse error");
+            assert_eq!(path, tmp.path());
+        }
+        other => panic!("expected Tabulated, got {other:?}"),
+    }
+}
+
+/// Minimal fitted result for SaveTilePng dispatch tests: one 2x2
+/// density map per label, plus an optional temperature map.
+fn spatial_result_with(labels: &[&str], with_temperature: bool) -> crate::fit_display::MapDisplay {
+    let map = || ndarray::Array2::from_shape_fn((2, 2), |(y, x)| (y * 2 + x) as f64);
+    crate::fit_display::MapDisplay {
+        density_maps: labels.iter().map(|_| map()).collect(),
+        uncertainty_maps: labels.iter().map(|_| map()).collect(),
+        chi_squared_map: map(),
+
+        converged_map: ndarray::Array2::from_elem((2, 2), true),
+        temperature_map: with_temperature.then(map),
+        temperature_uncertainty_map: None,
+        isotope_labels: labels.iter().map(|s| s.to_string()).collect(),
+        anorm_map: None,
+        background_maps: None,
+        back_d_map: None,
+        back_f_map: None,
+        t0_us_map: None,
+        l_scale_map: None,
+        energy_scale_flight_path_m: None,
+        baseline_global: None,
+        baseline_e_ref_ev: None,
+        baseline_maps: None,
+        warnings: Vec::new(),
+        n_converged: 4,
+        n_total: 4,
+        n_failed: 0,
+    }
+}
+
+fn dispatch_save_tile_png(state: &mut AppState, tile_idx: usize, label: &str, path: PathBuf) {
+    state.file_dialogs.inject(
+        DialogIntent::SaveTilePng {
+            tile_idx,
+            label: label.to_string(),
+        },
+        path,
+    );
+    dispatch_results(state);
+}
+
+#[test]
+fn dispatch_save_tile_png_without_result_errors() {
+    let mut state = AppState::default();
+    dispatch_save_tile_png(
+        &mut state,
+        0,
+        "Fe56",
+        PathBuf::from("/tmp/never-written.png"),
+    );
+    assert_eq!(state.status_message, "PNG save error: no results available");
+}
+
+#[test]
+fn dispatch_save_tile_png_refuses_stale_label() {
+    let mut state = AppState {
+        spatial_result: Some(spatial_result_with(&["Fe56"], false)),
+        ..Default::default()
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("stale.png");
+    dispatch_save_tile_png(&mut state, 0, "Gd157", path.clone());
+    assert!(
+        state.status_message.starts_with("PNG not saved:"),
+        "expected refusal, got {:?}",
+        state.status_message
+    );
+    assert!(!path.exists(), "stale-label save must not write a file");
+}
+
+#[test]
+fn dispatch_save_tile_png_saves_matching_density_tile() {
+    let mut state = AppState {
+        spatial_result: Some(spatial_result_with(&["Fe56"], false)),
+        ..Default::default()
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("Fe56.png");
+    dispatch_save_tile_png(&mut state, 0, "Fe56", path.clone());
+    assert!(
+        state.status_message.starts_with("Saved PNG:"),
+        "expected success, got {:?}",
+        state.status_message
+    );
+    assert!(path.exists());
+}
+
+#[test]
+fn dispatch_save_tile_png_maps_tiles_like_studio() {
+    let mut state = AppState {
+        spatial_result: Some(spatial_result_with(&["Fe56"], true)),
+        ..Default::default()
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    let temp_path = dir.path().join("temperature.png");
+    dispatch_save_tile_png(&mut state, 1, "temperature", temp_path.clone());
+    assert!(
+        state.status_message.starts_with("Saved PNG:"),
+        "expected temperature tile at n_density to save, got {:?}",
+        state.status_message
+    );
+    assert!(temp_path.exists());
+
+    let ghost_path = dir.path().join("ghost.png");
+    dispatch_save_tile_png(&mut state, 2, "temperature", ghost_path.clone());
+    assert_eq!(
+        state.status_message,
+        "PNG save error: tile 2 no longer exists"
+    );
+    assert!(!ghost_path.exists());
+}
+
+#[cfg(target_os = "linux")]
+fn canary_rescues_probe_false_negative() {
+    let mut dialogs = FileDialogs::default();
+    dialogs.linux.tier = Some(LinuxTier::InApp);
+    dialogs.linux.canary_may_upgrade = true;
+    dialogs.linux.pending_probe_warning = Some("probe failed".into());
+    dialogs.apply_canary_verdict(CanaryVerdict::Working, false);
+    assert!(dialogs.linux.tier == Some(LinuxTier::Native));
+    assert!(dialogs.warning.is_none(), "rescued probe must not warn");
+    assert!(dialogs.linux.pending_probe_warning.is_none());
+}
+
+#[cfg(target_os = "linux")]
+fn broken_canary_with_zenity_keeps_native_tier() {
+    let mut dialogs = FileDialogs::default();
+    dialogs.linux.tier = Some(LinuxTier::Native);
+    dialogs.linux.active_native = Some(native_request(DialogIntent::ExportDirectory));
+    dialogs.apply_canary_verdict(CanaryVerdict::Broken("no backend".into()), true);
+    assert!(dialogs.linux.tier == Some(LinuxTier::Native));
+    assert!(dialogs.warning.is_none());
+    assert!(dialogs.linux.active_native.is_some());
+    assert!(dialogs.linux.active_in_app.is_none());
+}
+
+#[cfg(target_os = "linux")]
+fn broken_canary_without_zenity_downgrades_and_reopens_in_app() {
+    let mut dialogs = FileDialogs::default();
+    dialogs.linux.tier = Some(LinuxTier::Native);
+    dialogs.linux.active_native = Some(native_request(DialogIntent::ExportDirectory));
+    dialogs.apply_canary_verdict(CanaryVerdict::Broken("no backend".into()), false);
+    assert!(dialogs.linux.tier == Some(LinuxTier::InApp));
+    assert!(
+        dialogs
+            .warning
+            .as_deref()
+            .is_some_and(|w| w.contains("zenity")),
+        "warning must name the fix"
+    );
+    assert!(dialogs.linux.active_native.is_none());
+    assert!(
+        dialogs.linux.active_in_app.is_some(),
+        "pending request must reopen in-app"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn inconclusive_canary_surfaces_stashed_probe_warning() {
+    let mut dialogs = FileDialogs::default();
+    dialogs.linux.tier = Some(LinuxTier::InApp);
+    dialogs.linux.canary_may_upgrade = true;
+    dialogs.linux.pending_probe_warning = Some("probe failed".into());
+    dialogs.apply_canary_verdict(CanaryVerdict::Inconclusive, false);
+    assert!(dialogs.linux.tier == Some(LinuxTier::InApp));
+    assert_eq!(dialogs.warning.as_deref(), Some("probe failed"));
+    assert!(!dialogs.linux.canary_may_upgrade);
+}
+
+/// Build a pending request with a disconnected receiver.
+#[cfg(target_os = "linux")]
+fn native_request(intent: DialogIntent) -> NativeRequest {
+    let (_tx, rx) = std::sync::mpsc::channel();
+    NativeRequest {
+        mode: Mode::PickFile,
+        intent,
+        opts: DialogOptions::default(),
+        rx,
+        started: std::time::Instant::now(),
+        overlay_forced: false,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn native_pick_discards_portal_leg_latch() {
+    let mut dialogs = FileDialogs::default();
+    dialogs.linux.tier = Some(LinuxTier::Native);
+    dialogs.apply_native_outcome(
+        native_request(DialogIntent::ExportDirectory),
+        Some(PathBuf::from("/tmp/picked")),
+        Some("Failed to connect to session bus: org.freedesktop.DBus.Error.NoServer".into()),
+    );
+    assert_eq!(
+        dialogs.take_any(),
+        Some((DialogIntent::ExportDirectory, PathBuf::from("/tmp/picked")))
+    );
+    assert!(dialogs.linux.tier == Some(LinuxTier::Native));
+    assert!(dialogs.take_warning().is_none());
+}
+
+#[cfg(target_os = "linux")]
+fn zenity_leg_failure_downgrades_and_reopens_in_app() {
+    let mut dialogs = FileDialogs::default();
+    dialogs.linux.tier = Some(LinuxTier::Native);
+    dialogs.linux.canary_may_upgrade = true;
+    dialogs.apply_native_outcome(
+        native_request(DialogIntent::OpenProject),
+        None,
+        Some("Failed to pick file with zenity: not found".into()),
+    );
+    assert!(dialogs.linux.tier == Some(LinuxTier::InApp));
+    assert!(!dialogs.linux.canary_may_upgrade);
+    let warning = dialogs.take_warning().expect("warning must be set");
+    assert!(warning.contains("zenity"), "got {warning:?}");
+    assert!(
+        warning.contains("switched to the built-in file browser"),
+        "got {warning:?}"
+    );
+    assert!(
+        matches!(
+            &dialogs.linux.active_in_app,
+            Some((DialogIntent::OpenProject, _))
+        ),
+        "the pending request must reopen in-app"
+    );
+    assert!(dialogs.take_any().is_none());
+}
+
+#[cfg(target_os = "linux")]
+fn portal_only_latch_on_cancel_keeps_native_tier() {
+    let mut dialogs = FileDialogs::default();
+    dialogs.linux.tier = Some(LinuxTier::Native);
+    dialogs.apply_native_outcome(
+        native_request(DialogIntent::OpenProject),
+        None,
+        Some("OpenFile failed: org.freedesktop.DBus.Error.ServiceUnknown".into()),
+    );
+    assert!(dialogs.linux.tier == Some(LinuxTier::Native));
+    assert!(dialogs.take_warning().is_none());
+    assert!(dialogs.linux.active_in_app.is_none());
+    assert!(dialogs.take_any().is_none());
+}
+
+#[cfg(target_os = "linux")]
+fn second_request_while_native_pending_does_not_supersede() {
+    let mut dialogs = FileDialogs::default();
+    dialogs.linux.tier = Some(LinuxTier::Native);
+    dialogs.linux.active_native = Some(native_request(DialogIntent::OpenProject));
+    dialogs.pending = Some((DialogIntent::ExportDirectory, PathBuf::from("/tmp/x")));
+    dialogs.pick_file(DialogIntent::TiffSample, DialogOptions::default());
+    let req = dialogs
+        .linux
+        .active_native
+        .as_ref()
+        .expect("request must stay in flight");
+    assert_eq!(req.intent, DialogIntent::OpenProject);
+    assert!(req.overlay_forced, "refusal must force the overlay");
+    assert_eq!(
+        dialogs.take_any(),
+        Some((DialogIntent::ExportDirectory, PathBuf::from("/tmp/x")))
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn latched_downgrade_is_never_overturned_by_canary() {
+    let mut dialogs = FileDialogs::default();
+    dialogs.linux.tier = Some(LinuxTier::Native);
+    dialogs.apply_native_outcome(
+        native_request(DialogIntent::OpenProject),
+        None,
+        Some("Failed to pick file with zenity: exit status 1".into()),
+    );
+    assert!(dialogs.linux.tier == Some(LinuxTier::InApp));
+    dialogs.apply_canary_verdict(CanaryVerdict::Working, true);
+    assert!(dialogs.linux.tier == Some(LinuxTier::InApp));
+}
+
+#[cfg(target_os = "linux")]
+fn native_chain_viability_matrix() {
+    assert!(native_chain_viable(true, false, false).is_ok());
+    assert!(native_chain_viable(false, true, true).is_ok());
+    assert!(native_chain_viable(false, true, false).is_err());
+    assert!(native_chain_viable(false, false, true).is_err());
+    let err = native_chain_viable(false, false, false).unwrap_err();
+    assert!(err.contains("zenity"), "message must name the fix: {err}");
+}
