@@ -136,3 +136,104 @@ assert!(fit.iterations > 0);
 let fit = fit_poisson(&Rate, &[Some(5)], &[1.0], &[(1.0, 2.0)]).unwrap();
 assert_eq!(fit.active_bounds, [Some(nereids_counts::ActiveBound::Upper)]);
 ```
+
+## FlightTimeGrid
+
+```rust
+let grid = nereids_counts::FlightTimeGrid::new(&[1.0, 3.0], 1, 0.0, 0.0).unwrap();
+assert_eq!(grid.nodes(), [2.0]);
+```
+
+## GridError
+
+```rust
+use nereids_counts::{FlightTimeGrid, GridError};
+assert_eq!(FlightTimeGrid::new(&[1.0, 2.0], 0, 0.0, 0.0).unwrap_err(), GridError::ZeroNodes);
+```
+
+## new
+
+```rust
+let grid = nereids_counts::FlightTimeGrid::new(&[1.0, 3.0], 1, 0.0, 0.0).unwrap();
+let spline = nereids_counts::BeamSpline::new(&[1.0, 2.0]).unwrap();
+assert_eq!(grid.weights(), [2.0]);
+assert_eq!(spline.coefficient_count(), 4);
+```
+
+## nodes
+
+```rust
+let grid = nereids_counts::FlightTimeGrid::new(&[1.0, 3.0], 1, 0.0, 0.0).unwrap();
+assert_eq!(grid.nodes(), [2.0]);
+```
+
+## weights
+
+```rust
+let grid = nereids_counts::FlightTimeGrid::new(&[1.0, 3.0], 1, 0.0, 0.0).unwrap();
+assert_eq!(grid.weights(), [2.0]);
+```
+
+## cell_boundaries
+
+```rust
+let grid = nereids_counts::FlightTimeGrid::new(&[2.0, 4.0], 1, 0.5, 3.0).unwrap();
+assert_eq!(grid.cell_boundaries(), [1.5, 2.0, 4.0, 6.0, 7.0]);
+```
+
+## BeamSpline
+
+```rust
+let spline = nereids_counts::BeamSpline::new(&[1.0, 2.0]).unwrap();
+assert_eq!(spline.coefficient_count(), 4);
+```
+
+## SplineError
+
+```rust
+use nereids_counts::{BeamSpline, SplineError};
+assert_eq!(BeamSpline::new(&[1.0, 1.0]).unwrap_err(), SplineError::NonIncreasingKnots);
+```
+
+## log_uniform
+
+```rust
+let grid = nereids_counts::FlightTimeGrid::new(&[1.0, 3.0], 1, 0.0, 0.0).unwrap();
+let spline = nereids_counts::BeamSpline::log_uniform(&grid, 2).unwrap();
+assert_eq!(spline.coefficient_count(), 6);
+```
+
+## coefficient_count
+
+```rust
+let spline = nereids_counts::BeamSpline::new(&[1.0, 2.0]).unwrap();
+assert_eq!(spline.coefficient_count(), 4);
+```
+
+## basis
+
+```rust
+let spline = nereids_counts::BeamSpline::new(&[1.0, 2.0]).unwrap();
+assert_eq!(spline.basis(1.5).unwrap(), (0, vec![0.125, 0.375, 0.375, 0.125]));
+```
+
+## ln_phi
+
+```rust
+let spline = nereids_counts::BeamSpline::new(&[1.0, 2.0]).unwrap();
+assert_eq!(spline.ln_phi(&[0.0, 2.0, 2.0, 0.0], 1.5).unwrap(), 1.5);
+```
+
+## phi
+
+```rust
+let spline = nereids_counts::BeamSpline::new(&[1.0, 2.0]).unwrap();
+assert_eq!(spline.phi(&[0.0; 4], &[1.0, 1.5, 2.0]).unwrap(), [1.0; 3]);
+```
+
+## design
+
+```rust
+let spline = nereids_counts::BeamSpline::new(&[1.0, 2.0]).unwrap();
+assert_eq!(spline.design(&[2.0]).unwrap(), [[0.0, 0.0, 0.0, 1.0]]);
+```

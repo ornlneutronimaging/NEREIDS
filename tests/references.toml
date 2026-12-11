@@ -944,3 +944,33 @@ source = "Logarithmic midpoint of triangular half-widths 1 and 4 gives 2; piecew
 ["nereids-physics::resolution::tests::extreme_width_and_rate_limits"]
 kind = "closed-form"
 source = "Convolution with a delta distribution preserves the exponential law. For W tending to zero the exponential bin has mass exp(-1/2)-exp(-5/2); for alpha tending to infinity and beta=R=1 the emission density at t=1 tends to exp(-1)."
+
+["nereids-counts::flight_time::tests::composite_polynomial_moments"]
+kind = "closed-form"
+source = "An m-node Gauss-Legendre rule is exact through degree 2m-1. On [a,b] the integral of ((u-a)/(b-a))^k is (b-a)/(k+1); the k=0 moment is the interval length."
+
+["nereids-counts::flight_time::tests::grid_domains"]
+kind = "closed-form"
+source = "Finite strictly increasing edges, positive lower support, nonnegative finite margins and positive order define the integration cells. Adjacent floating-point times have no representable interior node."
+
+["nereids-counts::beam_spline::tests::partition_and_polynomial_reproduction"]
+kind = "closed-form"
+source = "Cubic B-splines form a partition of unity. For knots t, the linear precision coefficients are the means of consecutive triples t[i+1..i+4], and the cubic monomial blossom is their product."
+
+["nereids-counts::beam_spline::tests::geometric_knot_spacing_and_flux"]
+kind = "closed-form"
+source = "Three equally spaced interior log-time knots on [1,16] are 2,4,8. The Greville coefficients reproduce u there and the corresponding flux is exp(u)."
+
+["nereids-counts::beam_spline::tests::scipy_nonuniform_basis"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/beam_spline/scipy_basis.csv"
+generator = "crates/nereids-counts/src/beam_spline/generate.py"
+version = "SciPy 1.18.1, scipy.interpolate.BSpline"
+
+["nereids-counts::beam_spline::tests::spline_domains"]
+kind = "closed-form"
+source = "A clamped cubic over d distinct breakpoints needs d+2 finite coefficients. A basis evaluation requires a node in the closed knot range, and finite positive f64 flux excludes exp(1000) and exp(-1000)."
+
+["nereids-counts::beam_spline::tests::finite_constant_at_numeric_limit"]
+kind = "closed-form"
+source = "Partition of unity gives sum(c B_i) = c for any constant finite coefficient, including the largest finite magnitude."
