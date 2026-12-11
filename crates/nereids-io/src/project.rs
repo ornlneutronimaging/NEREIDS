@@ -27,7 +27,7 @@ use ndarray::{Array2, Array3};
 
 use nereids_endf::resonance::ResonanceData;
 
-use crate::error::IoError;
+use crate::error::{IoError, format_shape};
 
 /// Current schema version written to `/meta/version`.
 pub const PROJECT_SCHEMA_VERSION: &str = "2.0";

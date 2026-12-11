@@ -10,7 +10,7 @@ use std::path::Path;
 use hdf5::types::VarLenUnicode;
 use ndarray::{Array3, s};
 
-use crate::error::IoError;
+use crate::error::{IoError, format_shape};
 
 fn tof_scale_to_us(units: Option<&str>) -> Result<f64, IoError> {
     match units {
@@ -23,7 +23,7 @@ fn tof_scale_to_us(units: Option<&str>) -> Result<f64, IoError> {
                 "ms" | "millisecond" | "milliseconds" => Ok(1e3),
                 "s" | "sec" | "second" | "seconds" => Ok(1e6),
                 _ => Err(IoError::InvalidParameter(format!(
-                    "Unsupported NeXus TOF units attribute {raw:?}: expected one of \
+                    "Unsupported NeXus TOF units attribute '{raw}': expected one of \
                      'ns', 'us'/'µs', 'ms', 's' (case-insensitive); refusing to \
                      guess a scale factor"
                 ))),
@@ -38,7 +38,7 @@ pub(crate) fn read_string_attr(
 ) -> Result<Option<String>, IoError> {
     let names = loc.attr_names().map_err(|e| {
         IoError::InvalidParameter(format!(
-            "Failed to list attributes while looking for {name:?}: {e}"
+            "Failed to list attributes while looking for '{name}': {e}"
         ))
     })?;
     if !names.iter().any(|n| n == name) {
@@ -46,16 +46,16 @@ pub(crate) fn read_string_attr(
     }
     let attr = loc.attr(name).map_err(|e| {
         IoError::InvalidParameter(format!(
-            "Failed to open attribute {name:?} (listed but unreadable): {e}"
+            "Failed to open attribute '{name}' (listed but unreadable): {e}"
         ))
     })?;
     use hdf5::types::{FixedAscii, FixedUnicode, TypeDescriptor, VarLenAscii};
     let td = attr.dtype().and_then(|d| d.to_descriptor()).map_err(|e| {
-        IoError::InvalidParameter(format!("Failed to inspect type of attribute {name:?}: {e}"))
+        IoError::InvalidParameter(format!("Failed to inspect type of attribute '{name}': {e}"))
     })?;
     let read_err = |e: hdf5::Error| {
         IoError::InvalidParameter(format!(
-            "Failed to read string attribute {name:?}: {e} (stored as {td:?})"
+            "Failed to read string attribute '{name}': {e} (stored as {td})"
         ))
     };
     let value = match td {
@@ -83,13 +83,13 @@ pub(crate) fn read_string_attr(
         },
         TypeDescriptor::FixedAscii(n) | TypeDescriptor::FixedUnicode(n) => {
             return Err(IoError::InvalidParameter(format!(
-                "String attribute {name:?} is {n} bytes, exceeding the supported \
+                "String attribute '{name}' is {n} bytes, exceeding the supported \
                  fixed-string read buffer (1024)"
             )));
         }
         other => {
             return Err(IoError::InvalidParameter(format!(
-                "Attribute {name:?} is not a string (stored as {other:?})"
+                "Attribute '{name}' is not a string (stored as {other})"
             )));
         }
     };
@@ -239,7 +239,8 @@ pub fn load_histogram(path: &Path, mode: MultiAngleMode) -> Result<NexusHistogra
         if shape[axis] == 0 {
             return Err(IoError::InvalidParameter(format!(
                 "NeXus histogram has a zero-sized {name} axis; \
-                 /entry/histogram/counts axis {axis} must be >= 1 (shape {shape:?})"
+                 /entry/histogram/counts axis {axis} must be >= 1 (shape {})",
+                format_shape(&shape)
             )));
         }
     }
@@ -606,8 +607,8 @@ fn read_dead_pixel_mask(
     let (eh, ew) = expected_hw;
     if dead_u8.dim() != (eh, ew) {
         return Err(IoError::ShapeMismatch(format!(
-            "dead-pixel mask shape {:?} != detector spatial dimensions ({eh}, {ew})",
-            dead_u8.dim(),
+            "dead-pixel mask shape {} does not match detector spatial dimensions {eh}×{ew}",
+            format_shape(dead_u8.shape()),
         )));
     }
     Ok(Some(dead_u8.mapv(|v| v != 0)))

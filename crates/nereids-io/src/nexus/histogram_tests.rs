@@ -56,7 +56,11 @@ fn invalid_histogram_inputs() {
         ("bad_rank.h5", MultiAngleMode::Sum, "Expected 4D"),
         ("bad_axis.h5", MultiAngleMode::Sum, "TOF axis length"),
         ("bad_time.h5", MultiAngleMode::Sum, "finite and positive"),
-        ("bad_mask.h5", MultiAngleMode::Sum, "dead-pixel mask shape"),
+        (
+            "bad_mask.h5",
+            MultiAngleMode::Sum,
+            "dead-pixel mask shape 1×2",
+        ),
         ("empty_axis.h5", MultiAngleMode::Sum, "zero-sized y axis"),
         ("bad_counts.h5", MultiAngleMode::Sum, "Invalid count NaN"),
     ] {

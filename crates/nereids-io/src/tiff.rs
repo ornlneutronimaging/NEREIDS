@@ -298,8 +298,13 @@ fn read_folder(
     }
     let prefixes: BTreeSet<_> = indexed.iter().map(|i| i.2.as_str()).collect();
     if prefixes.len() > 1 {
+        let prefixes = prefixes
+            .into_iter()
+            .map(|p| if p.is_empty() { "(no prefix)" } else { p })
+            .collect::<Vec<_>>()
+            .join(", ");
         return Err(IoError::InvalidParameter(format!(
-            "Mixed TIFF frame prefixes {prefixes:?}; select one frame series"
+            "Mixed TIFF frame prefixes: {prefixes}; select one frame series"
         )));
     }
     indexed.sort();

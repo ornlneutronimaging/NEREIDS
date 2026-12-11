@@ -1,6 +1,6 @@
 use ndarray::{Array1, Array2, Array3, Axis, Zip, s};
 
-use crate::error::IoError;
+use crate::error::{IoError, format_shape};
 
 #[derive(Debug, Clone)]
 pub struct NormalizationParams {
@@ -59,9 +59,9 @@ pub fn normalize_with_dark_scales(
     }
     if sample.shape() != open_beam.shape() {
         return Err(IoError::ShapeMismatch(format!(
-            "Sample shape {:?} != open-beam shape {:?}",
-            sample.shape(),
-            open_beam.shape()
+            "Sample shape {} does not match open-beam shape {}",
+            format_shape(sample.shape()),
+            format_shape(open_beam.shape())
         )));
     }
 
@@ -80,8 +80,9 @@ pub fn normalize_with_dark_scales(
         let s_shape = sample.shape();
         if dc_shape[0] != s_shape[1] || dc_shape[1] != s_shape[2] {
             return Err(IoError::ShapeMismatch(format!(
-                "dark_current shape {:?} != spatial dimensions ({}, {})",
-                dc_shape, s_shape[1], s_shape[2],
+                "dark_current shape {} does not match spatial dimensions {}",
+                format_shape(dc_shape),
+                format_shape(&s_shape[1..]),
             )));
         }
     }

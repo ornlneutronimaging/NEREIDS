@@ -69,12 +69,31 @@ fn median_and_mad() {
 #[test]
 fn first_differing_edge() {
     let next = 2.0_f64.next_up();
-    for (ob, index, sample, beam) in [
-        (vec![1., next, 5.], 1, Some(2.), Some(next)),
-        (vec![1., 2.], 2, Some(4.), None),
-        (vec![1., 2., 4., 5.], 3, None, Some(5.)),
+    for (ob, index, sample, beam, detail) in [
+        (
+            vec![1., next, 5.],
+            1,
+            Some(2.),
+            Some(next),
+            "sample 2, open beam 2.0000000000000004",
+        ),
+        (
+            vec![1., 2.],
+            2,
+            Some(4.),
+            None,
+            "sample 4, open beam missing",
+        ),
+        (
+            vec![1., 2., 4., 5.],
+            3,
+            None,
+            Some(5.),
+            "sample missing, open beam 5",
+        ),
     ] {
         let err = require_matching_edges(&[1., 2., 4.], &ob).unwrap_err();
+        assert!(err.to_string().ends_with(detail), "{err}");
         assert!(
             matches!(err, IoError::EdgeMismatch {index:i, sample:s, open_beam:o}
             if (i,s,o) == (index,sample,beam))

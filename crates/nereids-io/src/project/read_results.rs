@@ -57,7 +57,7 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
             } else {
                 return Err(hdf5_err(
                     "project dataset",
-                    format!("unexpected shape {shape:?}"),
+                    format!("unexpected shape {}", format_shape(&shape)),
                 ));
             }
         }
@@ -109,7 +109,7 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
             } else {
                 return Err(hdf5_err(
                     "project dataset",
-                    format!("unexpected shape {shape:?}"),
+                    format!("unexpected shape {}", format_shape(&shape)),
                 ));
             }
         }
@@ -134,7 +134,7 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
         } else {
             return Err(hdf5_err(
                 "project dataset",
-                format!("unexpected shape {shape:?}"),
+                format!("unexpected shape {}", format_shape(&shape)),
             ));
         }
     }
@@ -158,7 +158,7 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
         } else {
             return Err(hdf5_err(
                 "project dataset",
-                format!("unexpected shape {shape:?}"),
+                format!("unexpected shape {}", format_shape(&shape)),
             ));
         }
     }
@@ -179,7 +179,7 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
         } else {
             return Err(hdf5_err(
                 "project dataset",
-                format!("unexpected shape {shape:?}"),
+                format!("unexpected shape {}", format_shape(&shape)),
             ));
         }
     }
@@ -200,7 +200,7 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
         } else {
             return Err(hdf5_err(
                 "project dataset",
-                format!("unexpected shape {shape:?}"),
+                format!("unexpected shape {}", format_shape(&shape)),
             ));
         }
     }
@@ -217,7 +217,7 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
         } else {
             return Err(hdf5_err(
                 "project dataset",
-                format!("unexpected shape {shape:?}"),
+                format!("unexpected shape {}", format_shape(&shape)),
             ));
         }
     }

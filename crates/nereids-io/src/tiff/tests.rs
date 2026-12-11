@@ -86,7 +86,11 @@ fn pages_and_frames() {
 
 #[test]
 fn invalid_tiff_inputs() {
-    for (open, sample) in [("ob_0001", "sample_0101"), ("ob_1_1", "sample_2_2")] {
+    for (open, sample, prefixes) in [
+        ("ob_0001", "sample_0101", "ob_, sample_"),
+        ("ob_1_1", "sample_2_2", "ob, sample"),
+        ("1", "sample_0101", "(no prefix), sample_"),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         for stem in [open, sample] {
             std::fs::copy(
@@ -95,15 +99,12 @@ fn invalid_tiff_inputs() {
             )
             .unwrap();
         }
-        let (selected, _) = load(dir.path(), Some("ob*"), &TiffOptions::default()).unwrap();
+        let (selected, _) = load(dir.path(), Some("sample*"), &TiffOptions::default()).unwrap();
         assert_eq!(selected[[0, 0, 0]], 1.);
         let message = load(dir.path(), None, &TiffOptions::default())
             .unwrap_err()
             .to_string();
-        assert!(
-            message.contains("ob") && message.contains("sample"),
-            "{message}"
-        );
+        assert!(message.contains(prefixes), "{message}");
     }
     for (name, pattern, message) in [
         ("ragged.tif", None, "Dimension mismatch at frame 1"),

@@ -163,6 +163,22 @@ fn tof_units_are_scaled_and_required() {
     let err = load_nexus_bank_spectrum(&p_none, "m", &params(2, 0.0, 1000.0), None)
         .expect_err("must refuse to guess units");
     assert!(err.to_string().contains("units"), "{err}");
+    {
+        let file = hdf5::File::open_rw(&p_none).unwrap();
+        file.dataset("entry/m/event_time_offset")
+            .unwrap()
+            .new_attr::<u16>()
+            .create("units")
+            .unwrap()
+            .write_scalar(&1)
+            .unwrap();
+    }
+    let err = load_nexus_bank_spectrum(&p_none, "m", &params(2, 0.0, 1000.0), None).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("'units' is not a string (stored as uint16)"),
+        "{err}"
+    );
 }
 
 #[test]

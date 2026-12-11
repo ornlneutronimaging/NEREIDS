@@ -1,3 +1,18 @@
+pub(crate) fn format_shape(shape: &[usize]) -> String {
+    if shape.is_empty() {
+        return "scalar".into();
+    }
+    shape
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join("×")
+}
+
+fn format_edge(value: &Option<f64>) -> String {
+    value.map_or_else(|| "missing".into(), |v| v.to_string())
+}
+
 /// Errors that can occur during I/O operations.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -32,7 +47,8 @@ pub enum IoError {
     NoMatchingFiles { directory: String, pattern: String },
 
     #[error(
-        "TOF bin edges must match at index {index}: sample {sample:?}, open beam {open_beam:?}"
+        "TOF bin edges must match at index {index}: sample {s}, open beam {ob}",
+        s = format_edge(.sample), ob = format_edge(.open_beam)
     )]
     EdgeMismatch {
         index: usize,
