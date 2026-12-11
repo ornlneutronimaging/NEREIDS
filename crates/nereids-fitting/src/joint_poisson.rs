@@ -151,14 +151,6 @@ impl<'a> JointPoissonObjective<'a> {
                 field: "transmission",
             });
         }
-        // Per-element count validation.  The entry point `joint_poisson_fit`
-        // also calls `validate_counts` up-front so the user gets the error
-        // before any LM work, but every public method that bypasses the
-        // entry point (`deviance_from_transmission`, `fisher_information`,
-        // `profile_lambda_per_bin`, …) must still reject non-finite /
-        // negative counts — the inner `binomial_deviance_term` /
-        // `xlogy_ratio` would otherwise propagate NaN past the zero-clamp
-        // (`NaN <= 0.0` is `false`) or silently swallow a negative as zero.
         validate_counts(self.o, "open_beam_counts")?;
         validate_counts(self.s, "sample_counts")?;
         Ok(())
@@ -167,29 +159,14 @@ impl<'a> JointPoissonObjective<'a> {
     /// Closed-form profile MLE for the per-bin flux: `λ̂ = c·(O+S) / (1+c·T)`.
     ///
     /// Guards: when `1 + c·T ≤ ε`, returns 0 to avoid division blow-up.
-    #[inline]
-    pub fn profile_lambda(&self, t_i: f64, o_i: f64, s_i: f64) -> f64 {
+    #[cfg(test)]
+    fn profile_lambda(&self, t_i: f64, o_i: f64, s_i: f64) -> f64 {
         let denom = 1.0 + self.c * t_i;
         if denom <= POISSON_EPSILON {
             0.0
         } else {
             self.c * (o_i + s_i) / denom
         }
-    }
-
-    /// Vector form of [`profile_lambda`](Self::profile_lambda).
-    ///
-    /// Validates `t.len() == o.len() == s.len()` and `c > 0`; returns
-    /// `FittingError::LengthMismatch` / `InvalidConfig` rather than the
-    /// previous `.zip()` truncate-and-pretend behaviour (which would
-    /// silently shrink the output to `min(t.len(), o.len(), s.len())`).
-    pub fn profile_lambda_per_bin(&self, t: &[f64]) -> Result<Vec<f64>, FittingError> {
-        self.validate_inputs(t.len())?;
-        Ok(t.iter()
-            .zip(self.o.iter())
-            .zip(self.s.iter())
-            .map(|((&ti, &oi), &si)| self.profile_lambda(ti, oi, si))
-            .collect())
     }
 
     /// Conditional binomial deviance at the given transmission vector.
@@ -2844,22 +2821,6 @@ mod tests {
         }
     }
 
-    // ==================================================================
-    // Per-element count validation propagates through `validate_inputs`.
-    //
-    // An earlier version ran `validate_counts` only at the
-    // `joint_poisson_fit` entry point.  Direct callers of
-    // `deviance_from_transmission` / `fisher_information_fd` /
-    // `profile_lambda_per_bin` (diagnostics paths) bypassed that check,
-    // so a NaN in `o` would propagate straight into the deviance sum
-    // via `NaN <= 0.0 == false` slipping past `xlogy_ratio`'s
-    // zero-branch, and a negative count would be silently swallowed as
-    // zero.  The per-element check therefore lives in
-    // `validate_inputs`, which every public method already calls.
-    // These tests run in release mode (no `debug_assert!`) and verify
-    // the typed error reaches the caller.
-    // ==================================================================
-
     /// `deviance_from_transmission` must reject a NaN open-beam count
     /// with `InvalidConfig` rather than returning `Ok(NaN)` (or, worse,
     /// `Ok(finite)` if a future `xlogy_ratio` rewrite handled NaN by
@@ -2931,9 +2892,6 @@ mod tests {
         );
     }
 
-    /// The reorientation also reaches `profile_lambda_per_bin` and
-    /// `fisher_information_fd`: every public method that calls
-    /// `validate_inputs` now picks up the per-element check.
     #[test]
     fn test_other_public_methods_reject_non_finite_counts() {
         let n_bins = 4;
@@ -2948,14 +2906,6 @@ mod tests {
             c: 1.0,
             active_mask: None,
         };
-        let t = vec![0.5; n_bins];
-
-        let err = obj.profile_lambda_per_bin(&t).unwrap_err();
-        assert!(
-            matches!(err, FittingError::InvalidConfig(_)),
-            "profile_lambda_per_bin: expected InvalidConfig; got {err:?}"
-        );
-
         let params = vec![0.5];
         let free_idx = vec![0];
         let err = obj

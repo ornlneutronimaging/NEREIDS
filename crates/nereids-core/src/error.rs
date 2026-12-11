@@ -18,6 +18,3 @@ pub enum NereidsError {
     #[error("Invalid parameter: {0}")]
     InvalidParameter(String),
 }
-
-/// Convenience type alias for NEREIDS results.
-pub type NereidsResult<T> = Result<T, NereidsError>;

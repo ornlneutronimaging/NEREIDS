@@ -170,8 +170,7 @@ const REINFLATE_STEP_FRAC: f64 = 0.25;
 const REINFLATE_STEP_ABS: f64 = 0.1;
 /// Guard-rail bound (µs) on the optional fitted TOF zero `t0`. `t0` and `L_scale`
 /// are the SAMMY *energy-scale* parameters; resolution calibration pins them by
-/// default and fits them only as an explicit, prior-constrained opt-in (see
-/// [`CalibrationConfig::with_position_prior`]). ±5 µs is a guard rail far inside
+/// default and fits them only as an explicit, prior-constrained opt-in. ±5 µs is a guard rail far inside
 /// the feasible `|t0| < min(TOF)`; the *real* constraint on `t0` is the metrology
 /// prior, not this bound.
 ///
@@ -445,8 +444,7 @@ pub struct CalibrationConfig {
     /// **Default `false`** — position is pinned at
     /// [`position_t0_center_us`](Self::position_t0_center_us) so calibration is a
     /// pure shape/width fit (matching SAMMY, where `t0`/`L` are a separate
-    /// energy-scale calibration). Opt in only *with* a metrology prior; see
-    /// [`with_position_prior`](CalibrationConfig::with_position_prior).
+    /// energy-scale calibration). Opt in only *with* a metrology prior.
     pub fit_t0: bool,
     /// Fit the flight-path scale `L_scale` as a shared energy-scale parameter.
     /// **Default `false`.** A free `L_scale` shares the asymmetric-kernel lag's
@@ -486,7 +484,6 @@ impl Default for CalibrationConfig {
             psr_fwhm_ns: DEFAULT_PSR_FWHM_NS,
             // Position is PINNED by default: pure shape/width calibration on the
             // (already energy-calibrated) grid. Energy-scale fitting is an explicit
-            // opt-in via `with_position_prior`.
             fit_t0: false,
             fit_l_scale: false,
             position_t0_center_us: 0.0,
@@ -494,32 +491,6 @@ impl Default for CalibrationConfig {
             position_t0_prior_us: None,
             position_l_scale_prior: None,
         }
-    }
-}
-
-impl CalibrationConfig {
-    /// Enable a SHARED, metrology-priored energy-scale `(t0, L_scale)` fit: sets
-    /// [`fit_t0`](Self::fit_t0)/[`fit_l_scale`](Self::fit_l_scale), the prior means
-    /// (`*_center`), and the Gaussian prior σ. Use this for joint energy-scale or
-    /// cross-family identifiability work; the default config pins position (pure
-    /// shape/width calibration). Pass the prior σ from the instrument's independent
-    /// flight-path / timing metrology — a loose σ marginalizes position (weak,
-    /// honest shape-only discrimination), a tight σ pins it.
-    #[must_use]
-    pub fn with_position_prior(
-        mut self,
-        t0_center_us: f64,
-        l_scale_center: f64,
-        sigma_t0_us: f64,
-        sigma_l_scale: f64,
-    ) -> Self {
-        self.fit_t0 = true;
-        self.fit_l_scale = true;
-        self.position_t0_center_us = t0_center_us;
-        self.position_l_scale_center = l_scale_center;
-        self.position_t0_prior_us = Some(sigma_t0_us);
-        self.position_l_scale_prior = Some(sigma_l_scale);
-        self
     }
 }
 
@@ -682,21 +653,6 @@ fn inner_ssr(data: &[f64], unc: &[f64], model: &[f64], fit_bg: bool) -> Option<(
     Some((ssr, k))
 }
 
-/// Reduced χ²/dof = [`inner_ssr`] `/ (n − k − n_res_params)`, ∞ on a singular
-/// system. `n_res_params` counts the outer-loop parameters (resolution + any free
-/// position) which are not in the linear system but still consume dof. Test-only:
-/// the calibrator minimizes raw `inner_ssr` (+ prior) and reduces at the solution.
-#[cfg(test)]
-fn inner_chi2(data: &[f64], unc: &[f64], model: &[f64], fit_bg: bool, n_res_params: usize) -> f64 {
-    match inner_ssr(data, unc, model, fit_bg) {
-        Some((ssr, k)) => {
-            let dof = data.len().saturating_sub(k + n_res_params).max(1) as f64;
-            ssr / dof
-        }
-        None => f64::INFINITY,
-    }
-}
-
 /// Gaussian-prior penalty `Σ((θ − center)/σ)²` on the fitted energy-scale
 /// `(t0, L_scale)`. Only active coordinates (fit + prior σ set) contribute; a flat
 /// (σ = `None`) or pinned coordinate contributes 0.
@@ -771,7 +727,7 @@ fn solve_small(a: &[f64], b: &[f64], k: usize) -> Option<Vec<f64>> {
 /// broadening kernel; `t0`/`L` are a *separate* energy-scale calibration).
 ///
 /// Set [`CalibrationConfig::fit_t0`]/[`fit_l_scale`](CalibrationConfig::fit_l_scale)
-/// (e.g. via [`CalibrationConfig::with_position_prior`]) to *also* fit the SHARED
+/// to fit the shared
 /// energy-scale `(t0, L_scale)` under a Gaussian metrology prior — for joint
 /// energy-scale work or a cross-family identifiability study. Do **not** fit
 /// position with a flat prior in production: the asymmetric-kernel mode→centroid
@@ -1272,7 +1228,7 @@ mod tests {
         let model = vec![0.9, 0.7, 0.5, 0.8];
         let data: Vec<f64> = model.iter().map(|m| 1.0 * m).collect();
         let unc = vec![0.01; 4];
-        assert!(inner_chi2(&data, &unc, &model, false, 0) < 1e-18);
+        assert!(inner_ssr(&data, &unc, &model, false).unwrap().0 < 1e-18);
     }
 
     /// #645 round 4, F3: a `fit_psr` starting width outside the 0.05–1 µs fit
@@ -1735,16 +1691,6 @@ mod tests {
     }
 
     #[test]
-    fn with_position_prior_builder_sets_fields() {
-        let cfg = CalibrationConfig::default().with_position_prior(0.5, 1.001, 0.3, 0.002);
-        assert!(cfg.fit_t0 && cfg.fit_l_scale);
-        assert_eq!(cfg.position_t0_center_us, 0.5);
-        assert_eq!(cfg.position_l_scale_center, 1.001);
-        assert_eq!(cfg.position_t0_prior_us, Some(0.3));
-        assert_eq!(cfg.position_l_scale_prior, Some(0.002));
-    }
-
-    #[test]
     fn fit_l_scale_only_pins_t0() {
         // Per-coordinate control: fitting ONLY L_scale (fit_t0=false) must fit
         // position_l_scale while pinning t0 at its center — locks the
@@ -2058,11 +2004,10 @@ mod tests {
         let model = vec![0.9, 0.7, 0.5, 0.8, 0.6];
         let data: Vec<f64> = model.iter().map(|m| 0.5 * m + 0.1).collect();
         let unc = vec![0.01; 5];
-        assert!(inner_chi2(&data, &unc, &model, true, 0) < 1e-12);
+        assert!(inner_ssr(&data, &unc, &model, true).unwrap().0 < 1e-12);
         // all-zero model -> singular normal equations -> infeasible (χ²=∞), so the
         // optimizer steps away rather than seeing a spuriously inflated finite χ².
-        let v = inner_chi2(&data, &unc, &[0.0; 5], false, 0);
-        assert_eq!(v, f64::INFINITY);
+        assert!(inner_ssr(&data, &unc, &[0.0; 5], false).is_none());
     }
 
     #[test]

@@ -3649,11 +3649,6 @@ class TestStubConformance:
     """Sanity checks that the runtime PyO3 export surface is reflected in
     ``bindings/python/python/nereids/__init__.pyi``.
 
-    The original M5 drift (``from_counts_with_nuisance`` exported by Rust
-    but missing from the stub) slipped past ``scripts/check_python_api_drift.py``
-    because that checker compares stub vs the curated narrative docs, not
-    stub vs the compiled extension.  These tests close that gap on the
-    runtime side.
     """
 
     def test_runtime_exports_present_in_stub(self):
@@ -3662,9 +3657,7 @@ class TestStubConformance:
         documented as an intentional omission below.
 
         This catches the inverse of the python-api.md drift check: a
-        PyO3 export that was never added to the stub at all.  Failure
-        mode prior to this regression: `from_counts_with_nuisance`
-        worked at runtime but was rejected by mypy / pyright.
+        PyO3 export that was never added to the stub at all.
         """
         import ast
         from pathlib import Path

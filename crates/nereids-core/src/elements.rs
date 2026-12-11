@@ -75,11 +75,6 @@ pub fn has_endf_evaluation(z: u32, a: u32) -> bool {
     endf_mat::has_endf_evaluation(z, a)
 }
 
-/// Compute ENDF ZA identifier: Z * 1000 + A.
-pub fn za_from_isotope(isotope: &Isotope) -> u32 {
-    endf_mat::za(isotope.z(), isotope.a())
-}
-
 /// Parse ENDF ZA identifier back to an [`Isotope`].
 ///
 /// # Errors
@@ -127,7 +122,7 @@ mod tests {
     #[test]
     fn test_za_roundtrip() {
         let iso = Isotope::new(92, 238).unwrap();
-        let za = za_from_isotope(&iso);
+        let za = endf_mat::za(iso.z(), iso.a());
         assert_eq!(za, 92238);
         let back = isotope_from_za(za).unwrap();
         assert_eq!(back, iso);
@@ -137,7 +132,7 @@ mod tests {
     fn prop_za_roundtrip_over_accepted_domain() {
         // Property: for every isotope `Isotope::new` accepts, the ZA
         // encode→decode round-trip is lossless:
-        //     isotope_from_za(za_from_isotope(iso)) == iso
+        //     isotope_from_za(endf_mat::za(iso.z(), iso.a())) == iso
         //
         // This holds precisely because `Isotope::new` now rejects A >= 1000
         // (which would carry into the Z field of `Z×1000 + A`). Exhaustively
@@ -150,7 +145,7 @@ mod tests {
                     // only claimed over the *accepted* domain.
                     continue;
                 };
-                let za = za_from_isotope(&iso);
+                let za = endf_mat::za(iso.z(), iso.a());
                 let back = isotope_from_za(za)
                     .unwrap_or_else(|e| panic!("ZA {za} failed to decode for {iso}: {e}"));
                 assert_eq!(back, iso, "round-trip mismatch at Z={z}, A={a} (ZA={za})");

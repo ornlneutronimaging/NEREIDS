@@ -95,7 +95,7 @@
 //!   (skew/tail) of the asymmetry is not absorbable by position.
 //! - **Resolution calibration** (the `nereids-fitting` calibrator) **pins** the
 //!   energy scale by default — a pure shape/width fit. It can optionally fit a
-//!   SHARED `(t0, L_scale)` under a metrology prior (`with_position_prior`) for
+//!   SHARED `(t0, L_scale)` under a metrology prior for
 //!   joint energy-scale / identifiability work. A *free, per-family* position knob
 //!   is deliberately NOT used: because the lag is the same basis as `L_scale`, a
 //!   free position lets a wrong (symmetric) family imitate the asymmetric shift

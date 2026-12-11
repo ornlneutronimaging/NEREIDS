@@ -23,7 +23,7 @@
 use nereids_endf::resonance::ResonanceFormalism;
 use nereids_endf::resonance::test_support::u238_with_formalism_wide_range;
 use nereids_physics::reich_moore;
-use nereids_physics::slbw::slbw_cross_sections;
+use nereids_physics::reich_moore::cross_sections_at_energy;
 
 /// At E = E_r the penetrability ratio is 1 by construction, so Γ_n(E_r) = GN.
 /// Below the resonance, in the 1/v regime, capture must scale as 1/√E for an
@@ -43,8 +43,8 @@ fn slbw_capture_scales_as_one_over_v_below_resonance() {
     let e_lo = 0.001_f64; // 1 meV
     let e_hi = 4.0 * e_lo; // 4 meV
 
-    let xs_lo = slbw_cross_sections(&data, e_lo);
-    let xs_hi = slbw_cross_sections(&data, e_hi);
+    let xs_lo = cross_sections_at_energy(&data, e_lo);
+    let xs_hi = cross_sections_at_energy(&data, e_hi);
 
     // For Γ_n ∝ √E and π/k² ∝ 1/E:
     //   σ_cap(E) ∝ Γ_n(E) / E ∝ √E / E = 1/√E (1/v)
@@ -83,7 +83,7 @@ fn slbw_matches_reich_moore_capture_below_resonance() {
 
     // Probe at thermal energies (well below the 6.674 eV peak).
     for &e in &[0.0253, 0.1, 0.5, 1.0, 3.0] {
-        let slbw = slbw_cross_sections(&slbw_data, e);
+        let slbw = cross_sections_at_energy(&slbw_data, e);
         let rm = reich_moore::cross_sections_at_energy(&rm_data, e);
         let denom = rm.capture.abs().max(1e-12);
         let rel = (slbw.capture - rm.capture).abs() / denom;

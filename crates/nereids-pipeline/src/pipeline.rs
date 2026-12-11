@@ -335,11 +335,6 @@ pub struct UnifiedFitConfig {
     l_scale_init: f64,
     /// Flight path in meters for TOF↔energy conversion (default from resolution or 25.0).
     flight_path_m: f64,
-    /// Method for the t0 / L_scale Jacobian columns. `None` defers to
-    /// `EnergyScaleJacobianMethod::from_env`: it uses the
-    /// `NEREIDS_TZERO_JACOBIAN` env var when set, and otherwise falls
-    /// back to `PartialGal` (the default since issue #489).
-    /// `Some(_)` bypasses both the env var and the default.
     tzero_jacobian_method: Option<nereids_fitting::transmission_model::EnergyScaleJacobianMethod>,
     /// Whether the resonance peak-match seed runs before an energy-scale fit
     /// (default `true`).  `calibrate_energy` disables it (issue #634): its
@@ -470,11 +465,6 @@ impl UnifiedFitConfig {
         })
     }
 
-    /// Override the method used for the t0 / L_scale Jacobian columns
-    /// in `EnergyScaleTransmissionModel`. `None` (default) defers to
-    /// the model's own default selection via
-    /// `EnergyScaleJacobianMethod::from_env`: `PartialGal` since issue
-    /// #489 unless overridden by `NEREIDS_TZERO_JACOBIAN`.
     #[must_use]
     pub fn with_tzero_jacobian_method(
         mut self,
@@ -651,7 +641,7 @@ impl UnifiedFitConfig {
     /// The σ + layout are not validated here (this is an infallible builder
     /// setter); shape/consistency are checked once up front in
     /// `validate_precomputed_cross_sections`, which every public entry point
-    /// (`fit_spectrum_typed`, `fit_transmission_poisson`, `spatial_map_typed`)
+    /// (`fit_spectrum_typed`, `spatial_map_typed`)
     /// calls before any forward-model build or per-pixel loop — mirroring how
     /// [`Self::with_precomputed_cross_sections`] is validated.
     #[must_use]
@@ -2264,29 +2254,6 @@ fn append_multiplicative_baseline_params(
     BaselineIndices { b0, b1, b2 }
 }
 
-/// Build an [`EnergyScaleTransmissionModel`] for the energy-scale fit branch
-/// of `fit_transmission_lm` / `fit_transmission_poisson` /
-/// `fit_counts_joint_poisson`.
-///
-/// Absorbs the 3 byte-identical construction blocks that used to live inline
-/// in each fitter (see commit `1b4131f` for the pre-extraction pattern).
-/// Stays private — internal pipeline construction detail, not part of the
-/// crate's public surface.
-///
-/// Issue #608: the energy-scale model evaluates the TRUE cross-section at the
-/// corrected energies from resonance data (matching `forward_model`) rather
-/// than interpolating a precomputed σ grid, so it is constructed from the
-/// per-isotope `config.resonance_data`, the density mapping
-/// (`config.density_indices` / `config.density_ratios`, defaulting to the
-/// identity mapping with ratio 1.0 when no groups are configured), and
-/// `config.temperature_k` for Doppler broadening.  Resolution is NOT applied
-/// here — the model applies it inside `evaluate()` on the working grid via the
-/// wrapped [`InstrumentParams`].  The per-isotope density accumulation
-/// (`params[density_indices[i]] * density_ratios[i]`) happens inside the model,
-/// so no cross-section pre-collapse is done here.
-///
-/// `t0_idx` and `ls_idx` are the parameter indices for `t0` and `l_scale`,
-/// produced by [`append_energy_scale_params`] at each fitter's setup.
 fn build_energy_scale_transmission_model(
     config: &UnifiedFitConfig,
     t0_idx: usize,

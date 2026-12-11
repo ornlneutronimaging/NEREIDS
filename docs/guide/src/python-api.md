@@ -467,6 +467,4 @@ after `pixi run build` has produced an importable wheel. Whenever
 reference and any affected sections of this curated page should be reviewed
 in the same PR.
 
-This page does not execute notebooks or compile-test Python snippets. The
-Rust quickstart on this site IS compile-tested by `cargo check --workspace
---examples` (see `crates/nereids-fitting/examples/quickstart.rs`).
+This page does not execute notebooks or compile-test Python snippets.

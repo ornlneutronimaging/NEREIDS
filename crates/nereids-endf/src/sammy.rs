@@ -14,7 +14,7 @@ use std::fmt;
 
 use nereids_core::types::Isotope;
 
-use crate::resonance::{
+use nereids_endf::resonance::{
     LGroup, RExternalEntry, Resonance, ResonanceData, ResonanceFormalism, ResonanceRange,
 };
 
@@ -1915,6 +1915,8 @@ mod tests {
 ";
         let records = parse_sammy_plt(content).unwrap();
         assert_eq!(records.len(), 2);
+        assert_eq!(records[0].uncertainty, 0.32005507);
+        assert_eq!(records[0].theory_final, 8.5014004);
         assert!((records[0].energy_kev - 1.1330168).abs() < 1e-7);
         assert!((records[0].theory_initial - 8.4964191).abs() < 1e-5);
         assert!((records[1].energy_kev - 1.1336480).abs() < 1e-7);
@@ -1951,6 +1953,7 @@ EXPLICIT
     #[test]
     fn test_parse_inp_tr007() {
         let inp = parse_sammy_inp(FE56_TR007_INP).unwrap();
+        assert_eq!(inp.title, "FE TRANSMISSION FROM 1.13 TO 1.18 KEV");
         assert_eq!(inp.isotope_symbol, "FE56");
         assert!((inp.awr - 55.9).abs() < 1e-6);
         assert!((inp.energy_min_ev - 1133.01).abs() < 1e-6);

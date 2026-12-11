@@ -675,32 +675,6 @@ impl ResonanceRange {
     }
 }
 
-/// Group resonances by their total angular momentum J value (test-only).
-///
-/// Returns a vector of `(J, resonances)` pairs. Two J values are considered
-/// equal if they differ by less than [`nereids_core::constants::QUANTUM_NUMBER_EPS`].
-///
-/// Note: The physics crate uses `group_resonances_by_j` (in `reich_moore.rs`)
-/// for cross-section precomputation, which builds per-resonance invariants
-/// directly during grouping. This function is retained for unit-level tests
-/// of the grouping logic itself.
-#[cfg(test)]
-fn group_by_j(resonances: &[Resonance]) -> Vec<(f64, Vec<&Resonance>)> {
-    let mut groups: Vec<(f64, Vec<&Resonance>)> = Vec::new();
-    for res in resonances {
-        let j = res.j;
-        if let Some(group) = groups
-            .iter_mut()
-            .find(|(gj, _)| (*gj - j).abs() < nereids_core::constants::QUANTUM_NUMBER_EPS)
-        {
-            group.1.push(res);
-        } else {
-            groups.push((j, vec![res]));
-        }
-    }
-    groups
-}
-
 impl std::fmt::Display for ResonanceData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -921,47 +895,6 @@ mod tests {
             (y - e).abs() < 1e-12,
             "INT=4 at midpoint x=1: expected y=e={e:.6}, got {y:.6}"
         );
-    }
-
-    #[test]
-    fn test_group_by_j() {
-        // Empty input
-        let groups = group_by_j(&[]);
-        assert!(groups.is_empty());
-
-        // Single resonance
-        let r1 = Resonance {
-            energy: 6.67,
-            j: 0.5,
-            gn: 0.001,
-            gg: 0.023,
-            gfa: 0.0,
-            gfb: 0.0,
-        };
-        let single = [r1.clone()];
-        let groups = group_by_j(&single);
-        assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].1.len(), 1);
-
-        // Multiple J values
-        let r2 = Resonance {
-            j: 1.5,
-            ..r1.clone()
-        };
-        let r3 = Resonance {
-            j: 0.5,
-            energy: 20.0,
-            ..r1.clone()
-        };
-        let multi = [r1, r2, r3];
-        let groups = group_by_j(&multi);
-        assert_eq!(groups.len(), 2); // J=0.5 and J=1.5
-        // J=0.5 group should have 2 resonances
-        let j05 = groups
-            .iter()
-            .find(|(j, _)| (*j - 0.5).abs() < nereids_core::constants::QUANTUM_NUMBER_EPS)
-            .unwrap();
-        assert_eq!(j05.1.len(), 2);
     }
 }
 
@@ -1346,24 +1279,6 @@ pub mod test_support {
                 2.908,
                 vec![res(10.0, 0.5, 0.5e-3, 1.0e-3)],
             ),
-        )
-    }
-
-    /// Minimal SLBW `ResonanceRange` (not a full `ResonanceData`) using
-    /// U-238-like parameters with a single 6.674 eV s-wave.  For
-    /// `slbw_cross_sections_for_range` panic tests at the range-level entry.
-    pub fn minimal_slbw_range() -> ResonanceRange {
-        make_range(
-            1e-5,
-            1e4,
-            ResonanceFormalism::SLBW,
-            0.0,
-            9.4285,
-            1,
-            0,
-            236.006,
-            0.0,
-            vec![res(6.674, 0.5, 1.493e-3, 23.0e-3)],
         )
     }
 }

@@ -1,6 +1,6 @@
 //! Independent oracle verification of the SLBW elastic cross-section.
 //!
-//! This integration test cross-checks `nereids_physics::slbw::slbw_cross_sections`
+//! This integration test cross-checks `nereids_physics::reich_moore::cross_sections_at_energy`
 //! against a direct `|1 − U_nn|²` evaluation, exercising the high-ρ regime that
 //! the existing `samtry` validation suite does not reach. It catches sign and
 //! factor errors in the resonance-potential interference term that would be
@@ -25,7 +25,7 @@ use nereids_endf::resonance::ResonanceData;
 use nereids_endf::resonance::test_support::synthetic_swave_slbw;
 use nereids_physics::channel::{pi_over_k_squared_barns, rho};
 use nereids_physics::penetrability::{penetrability, phase_shift};
-use nereids_physics::slbw::slbw_cross_sections;
+use nereids_physics::reich_moore::cross_sections_at_energy;
 
 /// Direct `|1 − U_nn|²` oracle for the elastic cross-section.
 ///
@@ -99,7 +99,7 @@ fn slbw_elastic_matches_u_matrix_oracle_high_rho_at_peak() {
     let data = synthetic_swave_slbw(236.006, 25_000.0, 1.0, 1.0, 9.4285);
     let energy_ev = 25_000.0;
 
-    let nereids = slbw_cross_sections(&data, energy_ev);
+    let nereids = cross_sections_at_energy(&data, energy_ev);
     let oracle = oracle_elastic_swave_single_resonance(&data, energy_ev);
 
     let rel_err = (nereids.elastic - oracle).abs() / oracle.abs();
@@ -129,7 +129,7 @@ fn slbw_elastic_matches_u_matrix_oracle_high_rho_off_peak() {
     let data = synthetic_swave_slbw(236.006, 25_000.0, 1.0, 1.0, 9.4285);
     let energy_ev = 25_010.0; // 10 eV off-peak ≈ 5·Γ_tot
 
-    let nereids = slbw_cross_sections(&data, energy_ev);
+    let nereids = cross_sections_at_energy(&data, energy_ev);
     let oracle = oracle_elastic_swave_single_resonance(&data, energy_ev);
 
     let rel_err = (nereids.elastic - oracle).abs() / oracle.abs();
@@ -158,7 +158,7 @@ fn slbw_elastic_matches_u_matrix_oracle_low_rho_swave() {
     let data = synthetic_swave_slbw(236.006, 6.674, 0.001, 0.025, 9.4285);
     let energy_ev = 6.674;
 
-    let nereids = slbw_cross_sections(&data, energy_ev);
+    let nereids = cross_sections_at_energy(&data, energy_ev);
     let oracle = oracle_elastic_swave_single_resonance(&data, energy_ev);
 
     let rel_err = (nereids.elastic - oracle).abs() / oracle.abs();

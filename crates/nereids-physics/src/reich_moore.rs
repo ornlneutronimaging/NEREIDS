@@ -1625,39 +1625,6 @@ mod tests {
         );
     }
 
-    /// `cross_sections_at_energy` with an SLBW-formalism range must give
-    /// the same result as `slbw::slbw_cross_sections`.
-    #[test]
-    fn test_dispatcher_slbw_matches_slbw_module() {
-        let data = u238_with_formalism(ResonanceFormalism::SLBW);
-
-        let test_energies = [0.1, 1.0, 5.0, 6.0, 6.674, 7.0, 10.0, 100.0];
-        for &e in &test_energies {
-            let via_dispatcher = cross_sections_at_energy(&data, e);
-            let via_slbw = crate::slbw::slbw_cross_sections(&data, e);
-
-            let eps = 1e-10;
-            assert!(
-                (via_dispatcher.total - via_slbw.total).abs() < eps,
-                "total mismatch at {e} eV: dispatcher={} slbw={}",
-                via_dispatcher.total,
-                via_slbw.total
-            );
-            assert!(
-                (via_dispatcher.capture - via_slbw.capture).abs() < eps,
-                "capture mismatch at {e} eV: dispatcher={} slbw={}",
-                via_dispatcher.capture,
-                via_slbw.capture
-            );
-            assert!(
-                (via_dispatcher.elastic - via_slbw.elastic).abs() < eps,
-                "elastic mismatch at {e} eV: dispatcher={} slbw={}",
-                via_dispatcher.elastic,
-                via_slbw.elastic
-            );
-        }
-    }
-
     /// For a **single isolated resonance**, MLBW and SLBW should produce
     /// identical results because the interference term (cross-resonance)
     /// vanishes when there is only one resonance per spin group.

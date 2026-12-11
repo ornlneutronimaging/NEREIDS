@@ -78,9 +78,6 @@ Maximum-likelihood fitting for low-count data where Gaussian statistics break do
 - Module: [`joint_poisson`](api/nereids_fitting/joint_poisson/) -- counts-domain
   joint-Poisson fit (conditional binomial deviance); the production path for
   counts data
-- Module: [`poisson`](api/nereids_fitting/poisson/) -- transmission-domain
-  Poisson likelihood (projected damped Gauss-Newton); used for the
-  transmission + PoissonKL combination
 - Reference: TRINIDI approach (`trinidi/reconstruct.py`)
 
 ## ENDF Nuclear Data

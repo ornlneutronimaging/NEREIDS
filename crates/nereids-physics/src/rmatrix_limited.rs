@@ -873,24 +873,6 @@ fn invert_complex_matrix_flat(
     true
 }
 
-// ── Legacy wrapper for tests (allocating version) ───────────────────────────
-#[cfg(test)]
-fn invert_complex_matrix(a: &[Vec<Complex64>], n: usize) -> Option<Vec<Vec<Complex64>>> {
-    let flat_a: Vec<Complex64> = a.iter().flat_map(|row| row.iter().copied()).collect();
-    let mut flat_out = vec![Complex64::ZERO; n * n];
-    let mut aug = vec![Complex64::ZERO; n * 2 * n];
-    let mut tmp = vec![Complex64::ZERO; 2 * n];
-    if invert_complex_matrix_flat(&flat_a, n, &mut flat_out, &mut aug, &mut tmp) {
-        Some(
-            (0..n)
-                .map(|r| flat_out[r * n..(r + 1) * n].to_vec())
-                .collect(),
-        )
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -898,21 +880,19 @@ mod tests {
     #[test]
     fn test_identity_inversion() {
         let n = 3;
-        let a: Vec<Vec<Complex64>> = (0..n)
-            .map(|r| {
-                (0..n)
-                    .map(|c| {
-                        if r == c {
-                            Complex64::new(1.0, 0.0)
-                        } else {
-                            Complex64::ZERO
-                        }
-                    })
-                    .collect()
-            })
-            .collect();
-        let inv = invert_complex_matrix(&a, n).unwrap();
-        for (r, row) in inv.iter().enumerate() {
+        let mut a = vec![Complex64::ZERO; n * n];
+        for r in 0..n {
+            a[r * n + r] = Complex64::ONE;
+        }
+        let mut inv = vec![Complex64::ZERO; n * n];
+        assert!(invert_complex_matrix_flat(
+            &a,
+            n,
+            &mut inv,
+            &mut vec![Complex64::ZERO; 2 * n * n],
+            &mut vec![Complex64::ZERO; 2 * n]
+        ));
+        for (r, row) in inv.chunks(n).enumerate() {
             for (c, val) in row.iter().enumerate() {
                 let expected = if r == c { 1.0 } else { 0.0 };
                 assert!(
@@ -935,13 +915,20 @@ mod tests {
         let a00 = Complex64::new(2.0, 1.0);
         let a01 = Complex64::new(1.0, 0.0);
         let a11 = Complex64::new(3.0, -2.0);
-        let a = vec![vec![a00, a01], vec![Complex64::ZERO, a11]];
-        let inv = invert_complex_matrix(&a, 2).unwrap();
+        let a = [a00, a01, Complex64::ZERO, a11];
+        let mut inv = [Complex64::ZERO; 4];
+        assert!(invert_complex_matrix_flat(
+            &a,
+            2,
+            &mut inv,
+            &mut [Complex64::ZERO; 8],
+            &mut [Complex64::ZERO; 4]
+        ));
 
         // Verify A · A⁻¹ ≈ I
-        let i00 = a00 * inv[0][0] + a01 * inv[1][0];
-        let i01 = a00 * inv[0][1] + a01 * inv[1][1];
-        let i11 = a11 * inv[1][1];
+        let i00 = a00 * inv[0] + a01 * inv[2];
+        let i01 = a00 * inv[1] + a01 * inv[3];
+        let i11 = a11 * inv[3];
         assert!((i00.re - 1.0).abs() < 1e-12, "i00.re = {}", i00.re);
         assert!(i00.im.abs() < 1e-12, "i00.im = {}", i00.im);
         assert!(i01.norm() < 1e-12, "i01 = {}", i01);
@@ -950,11 +937,14 @@ mod tests {
 
     #[test]
     fn test_singular_returns_none() {
-        let a = vec![
-            vec![Complex64::new(1.0, 0.0), Complex64::new(2.0, 0.0)],
-            vec![Complex64::new(2.0, 0.0), Complex64::new(4.0, 0.0)],
-        ];
-        assert!(invert_complex_matrix(&a, 2).is_none());
+        let a = [1.0, 2.0, 2.0, 4.0].map(Complex64::from);
+        assert!(!invert_complex_matrix_flat(
+            &a,
+            2,
+            &mut [Complex64::ZERO; 4],
+            &mut [Complex64::ZERO; 8],
+            &mut [Complex64::ZERO; 4]
+        ));
     }
 
     /// Hard-sphere unitarity check: with R = 0, U must equal exp(2iφ)·I
