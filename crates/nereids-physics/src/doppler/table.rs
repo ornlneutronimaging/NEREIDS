@@ -189,12 +189,16 @@ impl Table {
         }
         let first = (low / step).floor() as usize;
         let last = (high / step).floor() as usize;
+        // The narrow-kernel handover bounds how fine a high-velocity block needs to be.
+        let stride = |i: usize| 1usize << (i / super::NARROW_WIDTH_DIVISOR).max(1).ilog2();
+        let mut i = first - first % stride(first);
         let mut value = [0.; CHANNELS];
         let mut slope = [0.; CHANNELS];
-        for i in first..=last {
+        while i <= last {
+            let next = i.checked_add(stride(i))?;
             let panels = self.blocks.entry(i).or_insert_with(|| {
                 let mut a = step * i as f64;
-                let end = step * (i + 1) as f64;
+                let end = step * next as f64;
                 let floor = 1e-12
                     * plan
                         .material
@@ -223,6 +227,7 @@ impl Table {
                     panel.sum(v, u, &mut value, &mut slope);
                 }
             }
+            i = next;
         }
         let scale = 1. / (PI.sqrt() * u * v * v);
         let sigma = value.map(|s| s * scale);

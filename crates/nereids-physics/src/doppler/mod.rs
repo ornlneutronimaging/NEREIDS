@@ -44,6 +44,7 @@ pub fn doppler_width(
 }
 
 const CHANNELS: usize = 6;
+const NARROW_WIDTH_DIVISOR: usize = 1 << ((f64::MANTISSA_DIGITS - 1) / 4);
 
 fn channels(xs: CrossSections) -> [f64; CHANNELS] {
     [
@@ -89,7 +90,7 @@ pub fn broaden(
             return Err(CrossSectionError::InvalidEnergy(energy));
         }
         let v = energy.sqrt();
-        let result = if u > f64::EPSILON.sqrt().sqrt() * v {
+        let result = if u > v / NARROW_WIDTH_DIVISOR as f64 {
             table.integral(plan, &knots, v, u, temperature_k)
         } else {
             None
@@ -119,7 +120,7 @@ fn plain(
     for &energy in energies {
         let cold = plan.evaluate_one(energy)?;
         let v = energy.sqrt();
-        if u <= f64::EPSILON.sqrt().sqrt() * v {
+        if u <= v / NARROW_WIDTH_DIVISOR as f64 {
             if let Some((value, slope)) = narrow_kernel(plan, v, u, cold, knots)? {
                 sigma.push(value);
                 dsigma_dt.push(slope);
