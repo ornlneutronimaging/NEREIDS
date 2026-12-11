@@ -107,3 +107,14 @@ def test_tiff_requires_frame_order():
         _transmission_arguments([1., 2.], {}, {}, {"kind": "tiff", "flight_path_m": 10.})
     times, _ = _transmission_arguments([2., 1.], {}, {}, {"kind": "tiff", "flight_path_m": 10.})
     assert times[0] < times[1]
+
+
+def test_nexus_requires_flight_path(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from nereids.mcp import workflow
+    data = SimpleNamespace(counts=np.ones((1, 1, 1)), tof_edges_us=[1., 2.], flight_path_m=None)
+    monkeypatch.setattr(workflow.nereids, "load_nexus_histogram", lambda *a, **kw: data)
+    manifest = {"frontmatter": {"analysis": {"isotopes": [IRON], "data": {
+        "kind": "nexus", "sample_path": "sample.h5", "open_beam_path": "beam.h5"}}}}
+    with pytest.raises(ValueError, match="flight_path_m"):
+        workflow._process_density_map(tmp_path, manifest, None, None)

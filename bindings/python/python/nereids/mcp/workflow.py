@@ -553,12 +553,14 @@ def _process_density_map(
         )
         nereids.require_matching_edges(sample_tof_edges, open_beam_tof_edges)
         _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))
-        flight_path = float(
-            data_config.get(
-                "flight_path_m",
-                sample_data.flight_path_m or ob_data.flight_path_m or 25.0,
-            )
-        )
+        flight_path = data_config.get("flight_path_m")
+        if flight_path is None:
+            flight_path = sample_data.flight_path_m
+        if flight_path is None:
+            flight_path = ob_data.flight_path_m
+        if flight_path is None or not math.isfinite(float(flight_path)) or float(flight_path) <= 0:
+            raise ValueError("NeXus data requires a positive flight_path_m in metadata or the manifest")
+        flight_path = float(flight_path)
         delay_us = float(data_config.get("delay_us", 0.0))
         edges = sample_tof_edges
         data_config = dict(data_config, flight_path_m=flight_path, delay_us=delay_us)
