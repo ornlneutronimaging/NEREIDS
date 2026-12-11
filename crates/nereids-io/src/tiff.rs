@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use ndarray::{Array3, ArrayView2, s};
@@ -174,8 +174,7 @@ fn read_pages(
 
 /// Read TIFF pages or a folder of frames into a (frame, row, column) array.
 ///
-/// Frame names of the form `prefix_chunk_frame` use numeric indices. Matching chunks sum by default.
-/// Other frame names require a trailing numeric index. Each folder image must contain one grayscale frame.
+/// A single file supplies its pages in order. Multiple files must have one grayscale frame each and share a prefix with numeric frame or chunk/frame indices. Matching chunks sum by default.
 ///
 /// # Arguments
 /// * `path` — File or folder to read.
@@ -262,6 +261,18 @@ fn read_folder(
     }
 
     let n_files = paths.len();
+    if let [path] = paths.as_slice() {
+        let (pages, mut info) = read_pages(path, options.pixel_policy)?;
+        if let Some((_, chunk, _)) = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(parse_chunked_stem)
+        {
+            info.n_chunks = 1;
+            info.chunk_ids.push(chunk);
+        }
+        return Ok((pages, info));
+    }
     let mut n_clipped_pixels = 0usize;
 
     let mut indexed = Vec::with_capacity(n_files);
@@ -282,8 +293,14 @@ fn read_folder(
         };
         indexed.push((chunk, frame, prefix.to_owned(), path));
     }
+    let prefixes: BTreeSet<_> = indexed.iter().map(|i| i.2.as_str()).collect();
+    if prefixes.len() > 1 {
+        return Err(IoError::InvalidParameter(format!(
+            "Mixed TIFF frame prefixes {prefixes:?}; select one frame series"
+        )));
+    }
     indexed.sort();
-    let chunked = indexed.iter().all(|i| i.0.is_some() && i.2 == indexed[0].2);
+    let chunked = indexed.iter().all(|i| i.0.is_some());
     let mut chunks = BTreeMap::<u64, Vec<(u64, PathBuf)>>::new();
     let mut chunk_inconsistent = false;
     if chunked {

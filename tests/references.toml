@@ -1294,7 +1294,7 @@ source = "Finite strictly increasing binary64 values after scaling and final-wid
 
 ["nereids-io::tiff::tests::pages_and_frames"]
 kind = "other-implementation"
-source = "Numeric acquisition order places chunk 2 before 10 and frame 2 before 10. Numeric suffix 2 precedes 10."
+source = "The two pages in pages.tif retain their file order when selected through a folder. Numeric acquisition order places chunk 2 before 10 and frame 2 before 10."
 fixture = "tests/data/io/pages.tif"
 generator = "tests/data/io/generate.py"
 version = "tifffile 2026.11.26, NumPy 2.5.5"
