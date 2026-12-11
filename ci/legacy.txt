@@ -26,11 +26,6 @@ apps/gui/src/widgets/mod.rs
 apps/gui/src/widgets/periodic_table.rs
 apps/gui/src/widgets/statusbar.rs
 apps/gui/src/widgets/toolbar.rs
-crates/endf-mat/src/abundances.rs
-crates/endf-mat/src/elements.rs
-crates/endf-mat/src/lib.rs
-crates/endf-mat/src/mat.rs
-crates/endf-mat/src/za.rs
 crates/nereids-io/src/daslogs.rs
 crates/nereids-io/src/error.rs
 crates/nereids-io/src/export.rs

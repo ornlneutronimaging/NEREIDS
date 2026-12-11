@@ -5,7 +5,7 @@ from pathlib import Path
 SCOPE = re.compile(r"(?:crates/[^/]+/(?:src|tests)|apps/gui/src|bindings/python|tests)/.+\.(?:rs|pyi?)$")
 ROOTS = ["crates", "apps/gui/src", "bindings/python", "tests"]
 LEGACY = Path("ci/legacy.txt")
-DATA_TABLES = set()
+DATA_TABLES = {Path("crates/endf-mat/src/mat/tendl.rs")}
 
 
 def git(*args):
