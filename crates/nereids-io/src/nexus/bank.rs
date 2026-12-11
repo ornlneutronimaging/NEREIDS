@@ -60,12 +60,7 @@ pub fn load_nexus_bank_spectrum(
         Some(raw) => Some(crate::runlog::normalize_intervals(raw)?),
     };
 
-    let file = hdf5::File::open(path).map_err(|e| {
-        IoError::FileNotFound(
-            path.display().to_string(),
-            std::io::Error::other(e.to_string()),
-        )
-    })?;
+    let file = super::open_nexus(path)?;
     let group = file
         .group(&format!("entry/{bank}"))
         .map_err(|e| IoError::InvalidParameter(format!("Missing /entry/{bank} group: {e}")))?;

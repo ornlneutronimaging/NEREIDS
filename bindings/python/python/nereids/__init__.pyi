@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -254,8 +254,16 @@ class NexusData:
         """Number of rotation angles summed (1 for single-angle data)."""
         ...
     @property
-    def tof_edges_us(self) -> NDArray[np.float64]:
-        """TOF bin edges in microseconds (length = n_tof + 1)."""
+    def tof_axis_kind(self) -> Literal["edges", "centers"]:
+        """Time-axis representation, either edges or centers."""
+        ...
+    @property
+    def tof_centers_us(self) -> NDArray[np.float64] | None:
+        """Measured TOF bin centers in microseconds when present."""
+        ...
+    @property
+    def tof_edges_us(self) -> NDArray[np.float64] | None:
+        """Measured TOF bin edges in microseconds when present."""
         ...
 
 class NexusMetadata:

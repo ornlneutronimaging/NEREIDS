@@ -545,6 +545,8 @@ def _process_density_map(
         ob_data = nereids.load_nexus_histogram(str(open_beam_path), multi_angle_mode="error")
         sample = _counts_array("sample_counts", sample_data.counts, ndim=3)
         open_beam = _counts_array("open_beam_counts", ob_data.counts, ndim=3)
+        if sample_data.tof_edges_us is None or ob_data.tof_edges_us is None:
+            raise ValueError("NeXus counts require measured time-bin edges; the file supplies centers")
         sample_tof_edges = _validate_array(
             "sample_tof_edges_us", sample_data.tof_edges_us, ndim=1
         )

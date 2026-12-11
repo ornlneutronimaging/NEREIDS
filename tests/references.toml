@@ -1,3 +1,6 @@
+"tests/test_nereids.py::test_readers_release_gil" = { kind = "closed-form", source = "A runnable Python thread can execute during native file reads." }
+"tests/test_nereids.py::test_histogram_centers_and_missing_paths" = { kind = "closed-form", source = "Two bin centers describe two histogram bins; missing files raise FileNotFoundError." }
+"nereids-io::project_schema::migrate_fraction_precision" = { kind = "closed-form", source = "Normalized isotope fractions sum to one; NaN temperature is invalid." }
 "tests/test_counts.py::test_counts_bindings_receive_numpy" = { kind = "closed-form", source = "Single, mapped and reference-fit native inputs retain uint64 spectra in detector time order." }
 "nereids-io::project_schema::project_permissions" = { kind = "closed-form", source = "POSIX open mode 0666 is filtered by the process umask; replacement retains its destination permissions." }
 "tests/test_mcp.py::test_calibration_requires_reference_density" = { kind = "closed-form", source = "Reference transmission calibration requires known areal density for each component." }

@@ -303,11 +303,15 @@ pub(super) fn migrate(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(
     }
     for (i, members) in snap.isotope_compositions()?.into_iter().enumerate() {
         if snap.isotope_group_enabled[i] {
+            let total: f64 = members.iter().map(|m| m.ratio).sum();
+            if (total - 1.).abs() > 1e-6 {
+                return Err(hdf5_err("isotope group", "fractions must sum to one"));
+            }
             spectrum.groups.push(FitGroup {
                 name: snap.isotope_group_names[i].clone(),
                 members: members
                     .into_iter()
-                    .map(|m| (m.z.unwrap_or(snap.isotope_group_z[i]), m.a, m.ratio))
+                    .map(|m| (m.z.unwrap_or(snap.isotope_group_z[i]), m.a, m.ratio / total))
                     .collect(),
                 density: density(snap.isotope_group_density[i]),
             });
@@ -335,7 +339,7 @@ pub(super) fn migrate(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(
     if snap.spectrum_kind == "bin_edges" && snap.spectrum_unit == "tof_us" {
         snap.measured_edges_us.clone_from(&snap.spectrum_values);
     }
-    Ok(())
+    validate(snap)
 }
 
 fn validate_parameter(p: FitParameter) -> bool {
@@ -403,8 +407,9 @@ fn validate(snap: &ProjectSnapshot) -> Result<(), IoError> {
             .iter()
             .chain(&snap.open_beam_data)
             .any(|v| v.dim().0 != n)
-            || (!snap.counts.spectrum.excluded.is_empty()
-                && snap.counts.spectrum.excluded.len() != n)
+            || [&snap.counts.spectrum, &snap.transmission.spectrum]
+                .iter()
+                .any(|s| !s.excluded.is_empty() && s.excluded.len() != n)
             || snap
                 .counts
                 .background
