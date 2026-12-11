@@ -4,24 +4,22 @@
 
 Use the fitting crate for the measured data.
 
-```toml
-[dependencies]
-nereids-transmission = "0.3"
-nereids-counts = "0.3"
+```sh
+cargo add nereids-transmission  # normalized transmission
+cargo add nereids-counts        # sample and open-beam counts
 ```
 
-**Requirements**: Rust edition 2024 (rustc 1.85+).
+Source builds use the toolchain in `rust-toolchain.toml`.
 
 ### Optional: HDF5 support
 
 The `nereids-io` crate has an optional `hdf5` feature for NeXus file support:
 
-```toml
-[dependencies]
-nereids-io = { version = "0.1", features = ["hdf5"] }
+```sh
+cargo add nereids-io --features hdf5
 ```
 
-This requires the HDF5 C library to be installed on your system.
+The workspace builds the HDF5 C library with static linking.
 
 ## Python Bindings
 

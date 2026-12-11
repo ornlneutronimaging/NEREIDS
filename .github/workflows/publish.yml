@@ -19,6 +19,38 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  release-tag:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    outputs:
+      kind: ${{ steps.tag.outputs.kind }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - name: Check tag against package versions
+        id: tag
+        shell: python
+        run: |
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          match = re.fullmatch(r"v([0-9]+\.[0-9]+\.[0-9]+)(-?(?:rc|alpha|beta)\.?[0-9]+)?", tag)
+          if not match:
+              raise SystemExit(f"Unsupported release tag: {tag}")
+          version, candidate = match.groups()
+          for path, table in (("Cargo.toml", ("workspace", "package")),
+                              ("pyproject.toml", ("project",)),
+                              ("apps/gui/pyproject.toml", ("project",))):
+              metadata = tomllib.loads(Path(path).read_text())
+              for field in table:
+                  metadata = metadata[field]
+              if metadata["version"] != version:
+                  raise SystemExit(f"{tag} requires {path} version {version}, found {metadata['version']}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("kind=candidate" if candidate else "kind=stable", file=output)
+
   # ── Library wheels (Python bindings) ──────────────────────────────────
   build-wheels:
     name: Wheel (${{ matrix.os }}, ${{ matrix.target }})
@@ -200,9 +232,9 @@ jobs:
   # ── Publish library to PyPI ───────────────────────────────────────────
   publish-pypi:
     name: Publish to PyPI
-    needs: [build-wheels, build-sdist]
+    needs: [release-tag, build-wheels, build-sdist]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'workflow_dispatch' || github.event.inputs.dry_run != 'true')
+    if: needs.release-tag.outputs.kind == 'stable' && !inputs.dry_run
     environment:
       name: pypi
       url: https://pypi.org/p/nereids
@@ -235,9 +267,9 @@ jobs:
   # ── Publish GUI to PyPI ───────────────────────────────────────────────
   publish-gui-pypi:
     name: Publish GUI to PyPI
-    needs: [build-gui]
+    needs: [release-tag, build-gui]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'workflow_dispatch' || github.event.inputs.dry_run != 'true')
+    if: needs.release-tag.outputs.kind == 'stable' && !inputs.dry_run
     environment:
       name: pypi-gui
       url: https://pypi.org/p/nereids-gui
@@ -260,9 +292,9 @@ jobs:
   # ── Publish Rust crates to crates.io ──────────────────────────────────
   publish-crates:
     name: Publish to crates.io
-    needs: [build-wheels]
+    needs: [release-tag, build-wheels]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'workflow_dispatch' || github.event.inputs.dry_run != 'true')
+    if: needs.release-tag.outputs.kind == 'stable' && !inputs.dry_run
     environment:
       name: crates-io
       url: https://crates.io/crates/nereids-core
@@ -298,9 +330,8 @@ jobs:
   # ── GitHub Release ────────────────────────────────────────────────────
   github-release:
     name: GitHub Release
-    needs: [build-wheels, build-sdist, build-gui, build-macos-app]
+    needs: [release-tag, build-wheels, build-sdist, build-gui, build-macos-app]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
@@ -345,19 +376,14 @@ jobs:
           files: release/*
           generate_release_notes: true
           draft: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run == 'true' }}
-          prerelease: ${{ contains(github.ref, 'rc') || contains(github.ref, 'alpha') || contains(github.ref, 'beta') }}
+          prerelease: ${{ needs.release-tag.outputs.kind == 'candidate' }}
 
   # ── Update Homebrew cask ─────────────────────────────────────────────
   update-homebrew:
     name: Update Homebrew Cask
-    needs: [github-release]
+    needs: [release-tag, github-release]
     runs-on: macos-latest
-    if: >-
-      startsWith(github.ref, 'refs/tags/v') &&
-      !contains(github.ref, 'rc') &&
-      !contains(github.ref, 'alpha') &&
-      !contains(github.ref, 'beta') &&
-      (github.event_name != 'workflow_dispatch' || github.event.inputs.dry_run != 'true')
+    if: needs.release-tag.outputs.kind == 'stable' && !inputs.dry_run
     steps:
       - name: Extract version
         id: version

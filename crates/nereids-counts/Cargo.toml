@@ -4,6 +4,7 @@ description = "Poisson likelihood fitting for neutron counts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+readme.workspace = true
 repository.workspace = true
 keywords = ["neutron", "resonance", "imaging", "nereids", "physics"]
 categories = ["science"]
