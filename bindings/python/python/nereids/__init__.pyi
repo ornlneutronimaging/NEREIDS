@@ -73,7 +73,9 @@ class CountsFit:
     @property
     def refinement_level(self) -> int: ...
     @property
-    def max_grid_shift(self) -> float: ...
+    def max_grid_shift(self) -> float | None: ...
+    @property
+    def beam_shape_held(self) -> bool: ...
     @property
     def active_bounds(self) -> list[str | None]: ...
     @property
@@ -131,6 +133,8 @@ class CountsMap:
     fits: np.ndarray
     errors: np.ndarray
     complete: bool
+    @property
+    def beam_shape_held_map(self) -> np.ndarray: ...
     @property
     def statistic_map(self) -> np.ndarray: ...
     @property
@@ -432,6 +436,10 @@ class TraceDetectabilityReport:
 class TransmissionFit:
     """Weighted transmission fit with parameter estimates and covariance."""
     @property
+    def undetermined(self) -> list[str]: ...
+    @property
+    def dropped_infinite_sigma(self) -> int: ...
+    @property
     def bin_averaged(self) -> bool: ...
     @property
     def refinement_level(self) -> int: ...
@@ -489,6 +497,10 @@ class TransmissionMap:
     def refinement_level_map(self) -> np.ndarray: ...
     @property
     def background_maps(self) -> np.ndarray: ...
+    @property
+    def dropped_infinite_sigma_map(self) -> np.ndarray: ...
+    @property
+    def undetermined_map(self) -> np.ndarray: ...
     @property
     def statistic_map(self) -> np.ndarray: ...
     @property
@@ -591,6 +603,14 @@ def energy_to_tof(energy_ev: float, flight_path_m: float) -> float:
     """Convert energy (eV) to time-of-flight (μs)."""
     ...
 
+def fit_open_beam_shape(open_beam_counts: ArrayLike, bin_edges_us: ArrayLike, *, flight_path_m=None,
+                        t0_us=None, calibration=None, resolution=None, delta_t_us=None,
+                        delta_l_m=None, delta_e_us=None, interior_knots=0, nodes_per_bin=4,
+                        max_iter=200, excluded=None, open_beam_background_shape=None,
+                        open_beam_background_scale=1.) -> list[float]:
+    """Estimate log-beam spline coefficients from one open-beam spectrum on measured time bins."""
+    ...
+
 def fit_counts(
     sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None=None,
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, open_beam_background_shape: ArrayLike | None=None,
@@ -669,7 +689,7 @@ def load_tiff_stack(path: str, pixel_policy: str = 'reject') -> NDArray[np.float
 
 def map_counts(
     sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None=None,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, *, dead_pixels: ArrayLike | None=None, progress: Callable[[int, int], bool] | None=None,
+    isotopes: list[tuple[ResonanceData, float]] | None=None, *, dead_pixels: ArrayLike | None=None, progress: Callable[[int, int], bool] | None=None, keep_map_spectra: bool=False,
     open_beam_background_shape: ArrayLike | None=None,
     open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
     sample_background_scale: float | tuple[float, float, float]=1., **kwargs: Any,

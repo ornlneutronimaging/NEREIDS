@@ -39,6 +39,8 @@ def _check_manifest(tmp_path, case):
     fit = dict(fix_densities=True, normalization=[(1., .1, 2.), 0., 0.], temperature_k=0.)
     if not is_transmission:
         fit["fixed_log_beam"] = [0.] * 4
+    if case == "counts_map":
+        fit["keep_map_spectra"] = True
     if case == "missing_edges":
         del arrays["tof_edges_us"]
     if case == "mismatched_axis":
@@ -74,6 +76,15 @@ def _check_manifest(tmp_path, case):
         if case == "transmission":
             assert result["bin_averaged"]
         if mode == "density_map":
+            with np.load(result["output_npz"]) as archive:
+                assert result["complete"]
+                if is_transmission:
+                    np.testing.assert_array_equal(archive["dropped_infinite_sigma_map"], [[0, 0]])
+                    assert json.loads(archive["undetermined_map"][0, 0]) == []
+                else:
+                    np.testing.assert_array_equal(archive["beam_shape_held_map"], [[True, True]])
+                    assert archive["expected_open"].shape == archive["expected_sample"].shape == shape
+                    assert np.all(archive["expected_open"] > 0.)
             assert (result["n_converged"], result["n_failed"]) == (2, 0)
         else:
             with np.load(result["output_npz"]) as archive:
@@ -121,6 +132,8 @@ def test_nexus_requires_flight_path(tmp_path, monkeypatch):
 
 
 def test_calibration_requires_reference_density():
+    coeff = server.fit_open_beam_shape([100] * 8, list(range(99, 108)), {"flight_path_m": 10.})
+    np.testing.assert_allclose(np.exp(coeff), [100.] * 4)
     entry = dict(IRON)
     del entry["initial_density"]
     for tool, args in [(server.calibrate_transmission, ([1.], [1.], [1.])),

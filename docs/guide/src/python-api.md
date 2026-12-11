@@ -44,7 +44,7 @@ Important properties:
 
 ### `TransmissionFit`
 
-`fit_transmission` returns densities in atoms/barn, temperature in kelvin, the three normalization coefficients and reference energy in eV. It also returns predicted transmission, chi-square, degrees of freedom, parameter roles, active bounds and unscaled covariance.
+`fit_transmission` returns densities in atoms/barn, temperature in kelvin, the three normalization coefficients and reference energy in eV. `undetermined` lists free parameter roles with vanishing derivatives. `dropped_infinite_sigma` counts bins excluded for infinite uncertainty. It also returns predicted transmission, chi-square, degrees of freedom, parameter roles, active bounds and unscaled covariance.
 
 Supply measured `bin_edges_us` for transmission obtained by dividing sample counts by open-beam counts. Use N+1 edges in the same order as the N observations. Passing `times_us=None` takes the bin midpoints. With edges, `fit.bin_averaged` is true. Without edges the model evaluates each supplied time as a point.
 
@@ -183,7 +183,11 @@ result = nereids.map_counts(
 )
 ```
 
-`CountsMap` holds `half_deviance_map`, `degrees_of_freedom_map` and a fit or error for each live pixel. A truthy return from `progress(done, total)` cancels before the next fit. A pooled shape counts as one fit. Partial maps have `complete=False` and retain completed pixels. With `shared_beam_shape=True`, a pooled fit estimates the spectral shape and each region fits its own gain. Spectral shape variation across the detector can bias those fits.
+`CountsMap` holds `half_deviance_map`, `degrees_of_freedom_map` and a fit or error for each live pixel. `beam_shape_held` records whether a fit held the spectral shape fixed.
+`max_grid_shift` is `None` when the refinement check had no interior parameter.
+`fit_open_beam_shape(open_beam_counts, bin_edges_us, flight_path_m=...)` returns log-spline coefficients for `fixed_log_beam`.
+Map fits have empty predicted spectra by default. Pass `keep_map_spectra=True` to retain `expected_open` and `expected_sample` per pixel.
+A truthy return from `progress(done, total)` cancels before the next fit. A pooled shape counts as one fit. Partial maps have `complete=False` and retain completed pixels. With `shared_beam_shape=True`, a pooled fit estimates the spectral shape and each region fits its own gain. Spectral shape variation across the detector can bias those fits.
 
 Shape contract:
 

@@ -68,6 +68,13 @@ def test_weighted_normalization_and_fit_window():
     assert mapped.statistic_map[0, 0] == pytest.approx(fit.statistic)
     assert mapped.chi_squared_map[0, 0] == pytest.approx(fit.chi_square)
     assert mapped.degrees_of_freedom_map[0, 0] == fit.degrees_of_freedom == 2
+    diagnostic = nereids.fit_transmission(times, [1., 1., 1., 1.], [.01, .01, .01, np.inf],
+        [(isotope[0][0], 0.)], fix_densities=True, flight_path_m=10., temperature_k=0.,
+        normalization=[(1., .5, 2.), 0., 0.], background=[0., 0., 0., 0., (3., 0., 8.)])
+    from nereids.mcp.workflow import _fit_result_summary
+    summary = _fit_result_summary(diagnostic, ["Fe"])
+    assert summary["undetermined"] == ["Background(4)"]
+    assert summary["dropped_infinite_sigma"] == 1
     assert fit.reference_energy_ev == pytest.approx(0.5 * 1.67492749804e-27 * 1e14 / (1.602176634e-19 * times[0] * times[2]))
 
 

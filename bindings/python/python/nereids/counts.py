@@ -25,7 +25,7 @@ def _parameter(value, free, bounds):
 
 
 def _run(
-    single, sample, open_beam, edges, isotopes, *, groups=None, initial_densities=None,
+    mode, sample, open_beam, edges, isotopes, *, groups=None, initial_densities=None,
     density_free=None, density_bounds=None, fix_densities=False,
     temperature_k=293.6, fit_temperature=False, temperature_bounds=(0.0, np.inf),
     c=1.0, excluded=None, background,
@@ -36,7 +36,7 @@ def _run(
     b1_bounds=(-0.05, 0.05), b2_bounds=(-0.05, 0.05), fit_energy_scale=False,
     fit_energy_range=None, t0_us=None, flight_path_m=None, resolution=None,
     delta_t_us=None, delta_l_m=None, delta_e_us=None, calibration=None, reference=None,
-    normalization=None, progress=None,
+    normalization=None, progress=None, keep_map_spectra=False,
 ):
     if edges is None or len(edges) == sample.shape[-1]:
         raise CountsFitError("measured detector time-bin edges in microseconds are required")
@@ -75,11 +75,11 @@ def _run(
         from .nereids import Calibration
         calibration = Calibration.from_dict(calibration)
     return _counts(
-        single, sample, open_beam, edges, c, excluded,
+        mode, sample, open_beam, edges, c, excluded,
         background[0], background[1], isotopes, groups, densities,
         _parameter(temperature_k, fit_temperature, temperature_bounds),
         fixed_log_beam, interior_knots, nodes_per_bin, max_iter, norm, reference_energy_ev, shared_beam_shape, t0_us,
-        flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress,
+        flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress, keep_map_spectra,
     )
 
 
@@ -103,7 +103,7 @@ def fit_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None
     sample, open_beam = map(_integers, (sample_counts, open_beam_counts))
     if sample.ndim != 1 or open_beam.ndim != 1:
         raise CountsFitError("one-dimensional spectra are required")
-    return _run(True, sample[None, :], open_beam[None, :], bin_edges_us, isotopes,
+    return _run("fit", sample[None, :], open_beam[None, :], bin_edges_us, isotopes,
                 background=_background(open_beam_background_shape, open_beam_background_scale,
                                        sample_background_shape, sample_background_scale), **kwargs)[0][0]
 
@@ -126,6 +126,11 @@ class CountsMap:
     complete: bool = True
 
     @property
+    def beam_shape_held_map(self):
+        return np.array([f is not None and f.beam_shape_held for f in self.fits.flat],
+                        dtype=bool).reshape(self.fits.shape)
+
+    @property
     def statistic_map(self):
         return 2 * self.half_deviance_map
 
@@ -142,7 +147,7 @@ class CountsMap:
         return self.n_converged + self.n_failed
 
 
-def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, *, dead_pixels=None, progress=None,
+def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, *, dead_pixels=None, progress=None, keep_map_spectra=False,
                open_beam_background_shape=None, open_beam_background_scale=1.,
                sample_background_shape=None, sample_background_scale=1., **kwargs):
     """Fit paired cubes with axes (time bin, row, column)."""
@@ -160,10 +165,10 @@ def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None
         return cube[:, live].T
     rows, complete = [], True
     if live.any():
-        rows, complete = _run(False, spectra(sample), spectra(open_beam), bin_edges_us, isotopes,
+        rows, complete = _run("map", spectra(sample), spectra(open_beam), bin_edges_us, isotopes,
                               background=_background(open_beam_background_shape, open_beam_background_scale,
                                                      sample_background_shape, sample_background_scale),
-                              progress=progress, **kwargs)
+                              progress=progress, keep_map_spectra=keep_map_spectra, **kwargs)
     size = len(kwargs["groups"]) if isotopes is None else len(isotopes)
     densities = np.full((size, *shape), np.nan)
     errors = np.full_like(densities, np.nan)
@@ -209,7 +214,22 @@ def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=Non
     t0, path = _limits(t0_us), _limits(flight_path_m)
     reference = (t0, path, family, [_limits(p) for p in shape], grid, width_reference_ev)
     kwargs.setdefault("fix_densities", "density_free" not in kwargs)
-    return _run(True, sample[None, :], open_beam[None, :], bin_edges_us, isotopes,
+    return _run("calibrate", sample[None, :], open_beam[None, :], bin_edges_us, isotopes,
                 t0_us=t0[0], flight_path_m=None if kwargs.get("resolution") else path[0],
                 reference=reference, background=_background(open_beam_background_shape, open_beam_background_scale,
                                        sample_background_shape, sample_background_scale), **kwargs)
+
+
+def fit_open_beam_shape(open_beam_counts, bin_edges_us, *, flight_path_m=None, t0_us=None,
+                        calibration=None, resolution=None, delta_t_us=None, delta_l_m=None,
+                        delta_e_us=None, interior_knots=0, nodes_per_bin=4, max_iter=200,
+                        excluded=None, open_beam_background_shape=None, open_beam_background_scale=1.):
+    """Estimate log-beam spline coefficients from one open-beam spectrum on measured time bins."""
+    beam = _integers(open_beam_counts)
+    if beam.ndim != 1:
+        raise CountsFitError("one-dimensional open-beam counts are required")
+    return _run("open", beam[None, :], beam[None, :], bin_edges_us, [], flight_path_m=flight_path_m,
+                t0_us=t0_us, calibration=calibration, resolution=resolution, delta_t_us=delta_t_us,
+                delta_l_m=delta_l_m, delta_e_us=delta_e_us, interior_knots=interior_knots,
+                nodes_per_bin=nodes_per_bin, max_iter=max_iter, excluded=excluded,
+                background=_background(open_beam_background_shape, open_beam_background_scale, None, 1.))

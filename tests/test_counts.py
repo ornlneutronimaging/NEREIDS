@@ -93,17 +93,21 @@ def test_grouped_fixed_density_has_held_covariance():
     assert np.isnan(result.covariance[0]).all()
     assert result.statistic == pytest.approx(2 * result.half_deviance)
     assert result.expected_sample == pytest.approx([100])
+    assert result.beam_shape_held
+    assert result.max_grid_shift == pytest.approx(0.)
+    coeff = nereids.fit_open_beam_shape(np.full(8, 100), np.arange(99., 108.), flight_path_m=10.)
+    np.testing.assert_allclose(np.exp(coeff), np.full(4, 100.), rtol=1e-7)
 
 
 def test_counts_bindings_receive_numpy(monkeypatch):
     from nereids import counts
     calls = []
-    def capture(single, sample, beam, *options):
+    def capture(mode, sample, beam, *options):
         assert isinstance(sample, np.ndarray) and sample.dtype == np.uint64
         assert isinstance(beam, np.ndarray) and beam.dtype == np.uint64
         calls.append(sample.copy())
         records = [(None, None)] * len(sample)
-        return records if single else (records, True)
+        return (records, True) if mode == "map" else records
     monkeypatch.setattr(counts, "_counts", capture)
     y = np.arange(6, dtype=np.uint64)[::2]
     counts.fit_counts(y, y, range(4), [])
@@ -154,7 +158,9 @@ def test_named_arm_backgrounds():
                    sample_background_scale=3.)
     args = ([100., 101., 102., 103.], [(_isotope(), 0.)])
     single = nereids.fit_counts(sample, beam, *args, **options)
-    mapped = nereids.map_counts(sample[:, None, None], beam[:, None, None], *args, **options)
+    lean = nereids.map_counts(sample[:, None, None], beam[:, None, None], *args, **options)
+    assert lean.fits[0, 0].expected_open == lean.fits[0, 0].expected_sample == []
+    mapped = nereids.map_counts(sample[:, None, None], beam[:, None, None], *args, keep_map_spectra=True, **options)
     for fit in [single, mapped.fits[0, 0]]:
         np.testing.assert_allclose(fit.expected_open, beam, rtol=1e-7)
         np.testing.assert_allclose(fit.expected_sample, sample, rtol=1e-7)
@@ -179,7 +185,7 @@ def test_masked_window_and_grouped_shared_shape():
     assert fit.statistic == pytest.approx(0., abs=1e-10)
     trend = np.arange(-7, 8, 2)
     beam = np.stack((100 + trend, 50 - trend), axis=-1)[:, None, :]
-    mapped = nereids.map_counts(beam, beam, edges, **settings, interior_knots=2, shared_beam_shape=True)
+    mapped = nereids.map_counts(beam, beam, edges, **settings, interior_knots=2, shared_beam_shape=True, keep_map_spectra=True)
     np.testing.assert_array_equal(mapped.converged_map, [[True, True]])
     for pixel, level in enumerate([100., 50.]):
         fit = mapped.fits[0, pixel]
