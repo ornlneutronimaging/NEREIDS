@@ -67,5 +67,17 @@ def generate():
             attrs["settings"] = json.dumps(settings)
 
 
+def generate_offset_histogram():
+    with h5py.File(Path(__file__).with_name("offset-histogram.h5"), "w") as f:
+        entry = f.create_group("entry")
+        entry.attrs["tof_offset_ns"] = 250.
+        histogram = entry.create_group("histogram")
+        histogram.attrs["flight_path_m"] = 20.
+        histogram["counts"] = np.array([[[[10., 15.]]]])
+        histogram["time_of_flight"] = [1000., 3000., 9000.]
+        histogram["time_of_flight"].attrs["units"] = "ns"
+
+
 if __name__ == "__main__":
     generate()
+    generate_offset_histogram()

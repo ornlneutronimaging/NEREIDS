@@ -86,6 +86,30 @@ fn accessible_workflow_cards() {
     ] {
         gui.get(By::new().role(Role::Button).label(label));
     }
+    gui.state_mut().state.input_mode = crate::state::InputMode::Hdf5Histogram;
+    gui.run_steps(2);
+    let histogram =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/offset-histogram.h5");
+    pick(&mut gui, "Click to select NeXus/HDF5 file...", &histogram);
+    assert!(gui.state().state.normalized.is_none());
+    pick(&mut gui, "Click to select open beam...", &histogram);
+    activate(&mut gui, Role::Link, "Normalize");
+    let s = &gui.state().state;
+    assert_eq!(s.beamline.delay_us, 0.);
+    assert_eq!(
+        s.spectrum_values.as_ref().unwrap().as_slice(),
+        [0.75, 2.75, 8.75]
+    );
+    let e = |raw: f64| 0.5 * 1.67492749804e-27 * (20e6 / (raw - 0.25)).powi(2) / 1.602176634e-19;
+    for (&actual, (lo, hi)) in s
+        .energies
+        .as_ref()
+        .unwrap()
+        .iter()
+        .zip([(1., 3.), (3., 9.)])
+    {
+        assert!((actual / (e(lo) * e(hi)).sqrt() - 1.).abs() < 1e-8);
+    }
 }
 
 mod fixture;
