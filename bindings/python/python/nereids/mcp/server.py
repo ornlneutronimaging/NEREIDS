@@ -522,7 +522,7 @@ def _counts_kwargs(fit, instrument, data):
     if "fit_energy_range" in kwargs:
         kwargs["fit_energy_range"] = _fit_energy_range(kwargs["fit_energy_range"])
     kwargs.update(instrument)
-    if "resolution" not in kwargs and "flight_path_m" not in kwargs:
+    if "calibration" not in kwargs and "resolution" not in kwargs and "flight_path_m" not in kwargs:
         if "flight_path_m" not in data:
             raise ValueError("counts calibration requires flight_path_m")
         kwargs["flight_path_m"] = data["flight_path_m"]
@@ -531,6 +531,9 @@ def _counts_kwargs(fit, instrument, data):
 
 
 def _counts_energies(edges, kwargs):
+    if "calibration" in kwargs:
+        c = kwargs["calibration"]
+        return np.asarray(nereids.tof_to_energy_centers(edges, c["flight_path_m"], c["t0_us"]))[::-1]
     path = kwargs.get("flight_path_m")
     if path is None:
         path = kwargs["resolution"].flight_path_m
@@ -547,68 +550,36 @@ def _fit_energy_range(value: Any) -> tuple[float, float] | None:
     return (float(value[0]), float(value[1]))
 
 
-def _single_fit_kwargs(
-    fit_config: dict[str, Any],
-    resolution: dict[str, Any],
-    counts: bool,
-) -> dict[str, Any]:
-    keys = {
-        "temperature_k",
-        "fit_temperature",
-        "max_iter",
-        "background",
-        "fit_back_d",
-        "fit_back_f",
-        "back_d_init",
-        "back_f_init",
-        "fit_energy_scale",
-        "t0_init_us",
-        "l_scale_init",
-        "energy_scale_flight_path_m",
-        "tzero_jacobian",
-    }
-    if counts:
-        keys.update(
-            {
-                "enable_polish",
-            }
-        )
-    kwargs = {key: fit_config[key] for key in keys if key in fit_config}
-    if "fit_energy_range" in fit_config:
-        kwargs["fit_energy_range"] = _fit_energy_range(fit_config["fit_energy_range"])
-    kwargs.update(resolution)
-    return kwargs
-
-
-def _spatial_fit_kwargs(
-    fit_config: dict[str, Any],
-    resolution: dict[str, Any],
-) -> dict[str, Any]:
-    keys = {
-        "temperature_k",
-        "fit_temperature",
-        "max_iter",
-        "background",
-        # Surface the SAMMY exponential background tail
-        # (`BackD` / `BackF`) at the MCP boundary so callers can request
-        # per-pixel `back_d_map` / `back_f_map`.
-        "fit_back_d",
-        "fit_back_f",
-        "back_d_init",
-        "back_f_init",
-        "c",
-        "enable_polish",
-        "fit_energy_scale",
-        "t0_init_us",
-        "l_scale_init",
-        "energy_scale_flight_path_m",
-        "tzero_jacobian",
-    }
-    kwargs = {key: fit_config[key] for key in keys if key in fit_config}
-    if "fit_energy_range" in fit_config:
-        kwargs["fit_energy_range"] = _fit_energy_range(fit_config["fit_energy_range"])
-    kwargs.update(resolution)
-    return kwargs
+def _transmission_arguments(energies, fit, instrument, data):
+    kwargs = dict(instrument) | dict(fit)
+    nominal_path = data.get("flight_path_m", kwargs.get("energy_scale_flight_path_m", kwargs.get("flight_path_m")))
+    if nominal_path is None:
+        nominal_path = kwargs["resolution"].flight_path_m if "resolution" in kwargs else 1.
+    delay = data.get("delay_us", 0.)
+    times = [nereids.energy_to_tof(e, nominal_path) + delay for e in energies]
+    if "calibration" not in kwargs:
+        kwargs.setdefault("flight_path_m", nominal_path)
+        kwargs.setdefault("t0_us", delay)
+    geometry = kwargs.pop("fit_energy_scale", False)
+    if geometry:
+        path = kwargs.pop("energy_scale_flight_path_m", nominal_path)
+        start = kwargs.pop("l_scale_init", 1.) * path
+        offset = kwargs.pop("t0_init_us", 0.)
+        kwargs.update(flight_path_m=(start, .95 * path, 1.05 * path),
+                      t0_us=(delay + offset, delay - 10., delay + 10.))
+    if isinstance(kwargs.get("background"), bool):
+        enabled = kwargs.pop("background")
+        back = [(0., -np.inf, np.inf)] * 3 if enabled else [0.] * 3
+        for name in ("d", "f"):
+            free = kwargs.pop("fit_back_" + name, False)
+            value = kwargs.pop("back_" + name + "_init", .01 if enabled and free else 0.)
+            if free and not enabled:
+                raise ValueError("free background terms require background")
+            back.append((value, 0., np.inf) if free else value)
+        kwargs["background"] = back
+    if "fit_energy_range" in kwargs:
+        kwargs["fit_energy_range"] = _fit_energy_range(kwargs["fit_energy_range"])
+    return times, kwargs
 
 
 def _safe_npz_key(name: str) -> str:
@@ -671,22 +642,15 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         if result.temperature_k is None
         else _finite_float_or_none(result.temperature_k),
     }
+    summary.update(degrees_of_freedom=result.degrees_of_freedom, normalization=result.normalization,
+                   reference_energy_ev=result.reference_energy_ev)
     if hasattr(result, "half_deviance"):
-        summary.update(half_deviance=result.half_deviance, degrees_of_freedom=result.degrees_of_freedom,
-                       normalization=result.normalization, fitted_background=result.fitted_background)
+        summary.update(half_deviance=result.half_deviance, fitted_background=result.fitted_background)
     else:
-        summary.update(reduced_chi_squared=_finite_float_or_none(result.reduced_chi_squared),
-                       anorm=_finite_float_or_none(result.anorm),
-                       background=[_finite_float_or_none(v) for v in result.background])
-    # Fitted TZERO (t0_us, l_scale) and exponential-background (back_d, back_f)
-    # parameters are populated on FitResult when the corresponding fit flags
-    # are set in the manifest's analysis.fit block. Emit them only when present
-    # so the schema stays backwards-compatible for fits that don't enable
-    # those flags (key absent rather than null, as for optional fitted parameters).
-    for attr in ("t0_us", "l_scale", "back_d", "back_f"):
-        value = getattr(result, attr, None)
-        if value is not None:
-            summary[attr] = _finite_float_or_none(value)
+        summary.update(chi_square=result.chi_square,
+                       reduced_chi_squared=_finite_float_or_none(result.chi_square/result.degrees_of_freedom)
+                       if result.degrees_of_freedom else None,
+                       background=result.background, t0_us=result.t0_us, flight_path_m=result.flight_path_m)
     return summary
 
 
@@ -718,10 +682,7 @@ def _process_single_spectrum(
         kind = "transmission_npz"
 
     entries = _get_isotope_entries(config, frontmatter)
-    if kind in {"counts_npz", "counts"}:
-        components, names = _counts_components(config, entries, base)
-    else:
-        isotopes, names = _load_isotopes(entries, base, str(config.get("library", "endf8.1")))
+    components, names = _counts_components(config, entries, base)
     resolution = _resolution_kwargs(base, config)
 
     if kind in {"counts_npz", "counts"}:
@@ -783,14 +744,8 @@ def _process_single_spectrum(
             )
         if transmission.ndim != 1:
             raise ValueError("single_spectrum transmission arrays must be 1D or 3D")
-        kwargs = _single_fit_kwargs(fit_config, resolution, counts=False)
-        result = nereids.fit_spectrum_typed(
-            transmission=transmission,
-            uncertainty=uncertainty,
-            energies=energies,
-            isotopes=isotopes,
-            **kwargs,
-        )
+        times, kwargs = _transmission_arguments(energies, fit_config, resolution, data_config)
+        result = nereids.fit_transmission(times, transmission, uncertainty, **(components | kwargs))
     else:
         raise ValueError(f"unsupported single_spectrum data kind: {kind}")
 
@@ -863,7 +818,6 @@ def _process_density_map(
         uncertainty = _apply_roi(uncertainty, data_config.get("roi") or config.get("roi"))
         transmission, crop = _limit_pixels(transmission, max_pixels)
         uncertainty = uncertainty[:, : transmission.shape[1], : transmission.shape[2]]
-        input_data = nereids.from_transmission(transmission, uncertainty)
         input_kind = "transmission"
         c = None
     elif kind in {"transmission_tiff", "tiff"}:
@@ -897,7 +851,6 @@ def _process_density_map(
         uncertainty = _apply_roi(uncertainty, data_config.get("roi") or config.get("roi"))
         transmission, crop = _limit_pixels(transmission, max_pixels)
         uncertainty = uncertainty[:, : transmission.shape[1], : transmission.shape[2]]
-        input_data = nereids.from_transmission(transmission, uncertainty)
         input_kind = "transmission"
         c = None
     elif kind in {"counts_npz", "counts"}:
@@ -973,13 +926,9 @@ def _process_density_map(
         energies = _counts_energies(edges, kwargs)
         result = nereids.map_counts(sample, open_beam, edges, **(components | kwargs))
     else:
-        isotopes, names = _load_isotopes(entries, base, str(config.get("library", "endf8.1")))
-        initial_densities = [density for _, density in isotopes]
-        isotope_data = [data for data, _ in isotopes]
-        kwargs = _spatial_fit_kwargs(fit_config, _resolution_kwargs(base, config))
-        result = nereids.spatial_map_typed(
-            input_data, energies, isotope_data, initial_densities=initial_densities, **kwargs,
-        )
+        components, names = _counts_components(config, entries, base)
+        times, kwargs = _transmission_arguments(energies, fit_config, _resolution_kwargs(base, config), data_config)
+        result = nereids.map_transmission(times, transmission, uncertainty, **(components | kwargs))
 
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_density_map.npz"
@@ -1014,42 +963,15 @@ def _process_density_map(
             }
         )
 
-    # SpatialResult exposes per-pixel anorm / background / back_d /
-    fit_param_stats: dict[str, Any] = {}
-    anorm_map = getattr(result, "anorm_map", None)
-    if anorm_map is not None:
-        anorm_arr = np.asarray(anorm_map)
-        arrays_to_save["anorm_map"] = anorm_arr
-        fit_param_stats["anorm"] = _array_stats(anorm_arr)
-    background_maps = getattr(result, "background_maps", None)
-    if background_maps is not None:
-        bm_stats = []
-        for term_idx, bm in enumerate(background_maps):
-            bm_arr = np.asarray(bm)
-            arrays_to_save[f"background_term_{term_idx}_map"] = bm_arr
-            bm_stats.append(_array_stats(bm_arr))
-        fit_param_stats["background"] = bm_stats
-    back_d_map = getattr(result, "back_d_map", None)
-    if back_d_map is not None:
-        back_d_arr = np.asarray(back_d_map)
-        arrays_to_save["back_d_map"] = back_d_arr
-        fit_param_stats["back_d"] = _array_stats(back_d_arr)
-    back_f_map = getattr(result, "back_f_map", None)
-    if back_f_map is not None:
-        back_f_arr = np.asarray(back_f_map)
-        arrays_to_save["back_f_map"] = back_f_arr
-        fit_param_stats["back_f"] = _array_stats(back_f_arr)
-    t0_us_map = getattr(result, "t0_us_map", None)
-    if t0_us_map is not None:
-        t0_arr = np.asarray(t0_us_map)
-        arrays_to_save["t0_us_map"] = t0_arr
-        fit_param_stats["t0_us"] = _array_stats(t0_arr)
-    l_scale_map = getattr(result, "l_scale_map", None)
-    if l_scale_map is not None:
-        l_arr = np.asarray(l_scale_map)
-        arrays_to_save["l_scale_map"] = l_arr
-        fit_param_stats["l_scale"] = _array_stats(l_arr)
-
+    fit_param_stats = {}
+    if input_kind == "transmission":
+        for key in ("background", "normalization", "temperature_k", "t0_us", "flight_path_m"):
+            if key not in fit_config and not (key == "temperature_k" and fit_config.get("fit_temperature")) and not (key in ("t0_us", "flight_path_m") and fit_config.get("fit_energy_scale")):
+                continue
+            size = {"background": 5, "normalization": 3}.get(key)
+            array = result._field(key, size)
+            arrays_to_save[key + "_map"] = array
+            fit_param_stats[key] = _array_stats(array)
     np.savez_compressed(result_npz, **arrays_to_save)
 
     summary: dict[str, Any] = {
@@ -1077,7 +999,7 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
     config = _workflow_config(manifest)
     sections = (frontmatter, config, config.get("fit"), config.get("fitting"))
     removed = [
-        key for key in ("solver", "fit_domain")
+        key for key in ("solver", "fit_domain", "tzero_jacobian", "enable_polish", "fit_anorm")
         if any(isinstance(section, dict) and key in section for section in sections)
     ]
     if removed:
@@ -1215,6 +1137,28 @@ def _validate_energy_grid(energy_min: float, energy_max: float, n_points: int) -
         raise ValueError(
             f"energy_min ({energy_min}) must be less than energy_max ({energy_max})"
         )
+
+
+@mcp.tool()
+def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_edges_us: list[float],
+                     isotopes: list[dict], config: dict) -> dict:
+    """Calibrate energy scale and resolution against a known reference in raw counts."""
+    options = dict(config)
+    components, _ = _counts_components({"groups": options.pop("groups", [])}, isotopes, Path.cwd())
+    instrument = _resolution_kwargs(Path.cwd(), {"resolution": options.pop("resolution", None)})
+    return nereids.calibrate_counts(sample_counts, open_beam_counts, bin_edges_us,
+                                   **(components | instrument | options)).as_dict()
+
+
+@mcp.tool()
+def calibrate_transmission(times_us: list[float], transmission: list[float], sigma: list[float],
+                           isotopes: list[dict], config: dict) -> dict:
+    """Calibrate energy scale and resolution against a known transmission reference."""
+    options = dict(config)
+    components, _ = _counts_components({"groups": options.pop("groups", [])}, isotopes, Path.cwd())
+    instrument = _resolution_kwargs(Path.cwd(), {"resolution": options.pop("resolution", None)})
+    return nereids.calibrate_transmission(times_us, transmission, sigma,
+                                         **(components | instrument | options)).as_dict()
 
 
 @mcp.tool()

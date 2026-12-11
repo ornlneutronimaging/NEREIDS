@@ -1025,7 +1025,6 @@ class TestTiffIO:
 
         with tempfile.TemporaryDirectory() as tmpdir:
             expected = self._write_chunked_folder(tmpdir, n_frames, h, w)
-            # Evidence-shaped sidecar mirroring measured IPTS-37432 VENUS
             # autoreduce output (synthetic counts): header
             # "shutter_time,counts", first start time 1.12e-6 s (7 x the
             # 160 ns bin -- NOT zero; autoreduce drops pre-trigger bins),

@@ -64,6 +64,9 @@ def _run(
         _parameter(b1_init, baseline and fit_b1, b1_bounds),
         _parameter(b2_init, baseline and fit_b2, b2_bounds),
     ]
+    if isinstance(calibration, dict):
+        from .nereids import Calibration
+        calibration = Calibration.from_dict(calibration)
     return _counts(
         single, sample.tolist(), open_beam.tolist(), edges, c, excluded,
         background_shapes, background_scales, isotopes, groups, densities,

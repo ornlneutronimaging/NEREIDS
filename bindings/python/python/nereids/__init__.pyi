@@ -997,7 +997,19 @@ class CountsFit:
     active_bounds: list[str | None]
     iterations: int
 
-from .counts import CountsMap as CountsMap
+class CountsMap:
+    density_maps: np.ndarray
+    uncertainty_maps: np.ndarray
+    half_deviance_map: np.ndarray
+    degrees_of_freedom_map: np.ndarray
+    temperature_map: np.ndarray
+    temperature_uncertainty_map: np.ndarray
+    converged_map: np.ndarray
+    fits: np.ndarray
+    errors: np.ndarray
+    n_converged: int
+    n_failed: int
+    n_total: int
 
 def fit_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, **kwargs) -> CountsFit: ...
 
