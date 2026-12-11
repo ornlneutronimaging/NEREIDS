@@ -94,3 +94,48 @@ pub(super) fn generate(dir: &Path) -> PathBuf {
     .unwrap();
     path
 }
+
+pub(super) fn material(z: u32, a: u32) -> nereids_endf::resonance::ResonanceData {
+    use nereids_endf::resonance::{
+        LGroup, Resonance, ResonanceData, ResonanceFormalism, ResonanceRange,
+    };
+    let (mass, energy) = match (z, a) {
+        (26, 56) => (55., 48.),
+        (9, 19) => (19., 58.),
+        _ => panic!("No synthetic evaluation for ({z},{a})"),
+    };
+    ResonanceData {
+        isotope: nereids_core::types::Isotope::new(z, a).unwrap(),
+        za: z * 1000 + a,
+        awr: mass,
+        smooth: Default::default(),
+        ranges: vec![ResonanceRange {
+            energy_low: 1e-5,
+            energy_high: 1e6,
+            resolved: true,
+            formalism: ResonanceFormalism::SLBW,
+            target_spin: 0.,
+            scattering_radius: 1e-5,
+            naps: 1,
+            ap_table: None,
+            l_groups: vec![LGroup {
+                l: 0,
+                awr: mass,
+                apl: 0.,
+                qx: 0.,
+                lrx: 0,
+                resonances: vec![Resonance {
+                    energy,
+                    j: 0.5,
+                    gn: 0.15,
+                    gg: 0.8,
+                    gfa: 0.,
+                    gfb: 0.,
+                }],
+            }],
+            rml: None,
+            urr: None,
+            r_external: vec![],
+        }],
+    }
+}

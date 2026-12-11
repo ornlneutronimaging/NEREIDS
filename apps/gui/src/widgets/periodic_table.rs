@@ -213,7 +213,7 @@ pub(crate) fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                 .show(ui, |ui| {
                     for row in 0..=9 {
                         if row == 7 {
-                            ui.add_space(6.0);
+                            ui.allocate_space(egui::vec2(0.0, 6.0));
                             ui.end_row();
                             continue;
                         }

@@ -26,40 +26,45 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             .num_columns(4)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Flight Path (m):");
+                let label = ui.label("Flight Path (m):");
                 ui.add(
                     egui::DragValue::new(&mut state.beamline.flight_path_m)
                         .range(1.0..=100.0)
                         .speed(0.1),
-                );
-                ui.label("Delay (μs):");
+                )
+                .labelled_by(label.id);
+                let label = ui.label("Delay (μs):");
                 ui.add(
                     egui::DragValue::new(&mut state.beamline.delay_us)
                         .range(0.0..=1000.0)
                         .speed(0.1),
-                );
+                )
+                .labelled_by(label.id);
                 ui.end_row();
 
-                ui.label("Temperature (K):");
+                let label = ui.label("Temperature (K):");
                 ui.add(
                     egui::DragValue::new(&mut state.temperature_k)
                         .range(1.0..=5000.0)
                         .speed(1.0),
-                );
-                ui.label("PC sample:");
+                )
+                .labelled_by(label.id);
+                let label = ui.label("PC sample:");
                 ui.add(
                     egui::DragValue::new(&mut state.proton_charge_sample)
                         .range(0.001..=1e6)
                         .speed(0.01),
-                );
+                )
+                .labelled_by(label.id);
                 ui.end_row();
 
-                ui.label("PC open beam:");
+                let label = ui.label("PC open beam:");
                 ui.add(
                     egui::DragValue::new(&mut state.proton_charge_ob)
                         .range(0.001..=1e6)
                         .speed(0.01),
-                );
+                )
+                .labelled_by(label.id);
                 ui.end_row();
             });
     });
