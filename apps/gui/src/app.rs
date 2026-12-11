@@ -210,10 +210,10 @@ fn poll_pending_tasks(state: &mut AppState) {
                     ),
                 );
                 state.init_tile_display(result.density_maps.len());
+                state.clear_spectrum_fit();
                 state.spatial_result = Some(result);
                 state.is_fitting = false;
                 state.fitting_progress = None;
-                state.residuals_cache = None;
                 state.pending_spatial = None;
                 state.clear_dirty();
             }

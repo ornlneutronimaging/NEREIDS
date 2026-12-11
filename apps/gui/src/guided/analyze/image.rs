@@ -121,9 +121,7 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
         if let Some((y, x)) = clicked {
             state.selected_pixel = Some((y, x));
             state.selected_roi = None;
-            state.pixel_fit_result = None;
-            state.residuals_cache = None;
-            state.last_fit_feedback = None;
+            state.clear_spectrum_fit();
         }
     } else if let Some(ref norm) = state.normalized {
         let n_tof = norm.transmission.shape()[0];
@@ -307,28 +305,21 @@ fn apply_roi_editor_result(state: &mut AppState, result: RoiEditorResult) {
             if index < state.rois.len() {
                 state.rois[index] = new_roi;
                 state.selected_roi = Some(index);
-                state.pixel_fit_result = None;
-                state.residuals_cache = None;
-                state.last_fit_feedback = None;
-                state.show_analyze_fit_info = false;
+                state.clear_spectrum_fit();
             }
         }
         RoiEditorResult::Selected(idx) => {
             state.selected_roi = Some(idx);
-            state.pixel_fit_result = None;
-            state.residuals_cache = None;
-            state.last_fit_feedback = None;
-            state.show_analyze_fit_info = false;
+            state.clear_spectrum_fit();
         }
         RoiEditorResult::Deselected => {
             state.selected_roi = None;
+            state.clear_spectrum_fit();
         }
         RoiEditorResult::ClickedPixel(y, x) => {
             state.selected_pixel = Some((y, x));
             state.selected_roi = None;
-            state.pixel_fit_result = None;
-            state.residuals_cache = None;
-            state.last_fit_feedback = None;
+            state.clear_spectrum_fit();
         }
         RoiEditorResult::None => {}
     }

@@ -314,6 +314,15 @@ impl AppState {
         self.show_analyze_fit_info = false;
     }
 
+    pub(crate) fn clear_spectrum_fit(&mut self) {
+        self.pixel_fit_result = None;
+        self.counts_pixel = None;
+        self.counts_observed = None;
+        self.residuals_cache = None;
+        self.last_fit_feedback = None;
+        self.show_analyze_fit_info = false;
+    }
+
     /// Signal current workers, drop their receivers and renew the cancellation token.
     pub(crate) fn cancel_pending_tasks(&mut self) {
         self.cancel_token.store(true, Ordering::Relaxed);

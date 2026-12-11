@@ -217,11 +217,12 @@ fn analysis_map_column(
         let img_height = dh as f32 * scale;
 
         let strip_height = img_height.max(128.0);
+        let mut clicked = None;
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), strip_height),
             egui::Layout::left_to_right(egui::Align::TOP),
             |ui| {
-                if let Some((y, x)) = show_colormapped_image_with_roi(
+                clicked = show_colormapped_image_with_roi(
                     ui,
                     data,
                     symbols.get(tile_idx).map_or("Temperature", String::as_str),
@@ -229,18 +230,17 @@ fn analysis_map_column(
                     &[],
                     state.selected_pixel,
                 )
-                .0
-                {
-                    state.selected_pixel = Some((y, x));
-                    state.pixel_fit_result = None;
-                    state.residuals_cache = None;
-                }
+                .0;
                 if show_bar {
                     result_widgets::draw_colorbar(ui, data, colormap);
                 }
             },
         );
 
+        if let Some(pixel) = clicked {
+            state.selected_pixel = Some(pixel);
+            state.clear_spectrum_fit();
+        }
         let label = if tile_idx < n_density {
             symbols
                 .get(tile_idx)
