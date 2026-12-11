@@ -1228,24 +1228,6 @@ impl<'a> FitModel for CountsModel<'a> {
     }
 }
 
-// ── ForwardModel implementation for CountsModel (Phase 1) ────────────────
-
-impl<'a> crate::forward_model::ForwardModel for CountsModel<'a> {
-    fn predict(&self, params: &[f64]) -> Result<Vec<f64>, FittingError> {
-        self.evaluate(params)
-    }
-
-    // No analytical jacobian — uses finite differences (same as FitModel).
-
-    fn n_data(&self) -> usize {
-        self.flux.len()
-    }
-
-    fn n_params(&self) -> usize {
-        self.n_params
-    }
-}
-
 /// Fixed-flux counts model with optional α₁ / α₂ nuisance scaling of
 /// signal and detector background.
 ///
@@ -1354,20 +1336,6 @@ impl<'a> FitModel for CountsBackgroundScaleModel<'a> {
         }
 
         Some(jacobian)
-    }
-}
-
-impl<'a> crate::forward_model::ForwardModel for CountsBackgroundScaleModel<'a> {
-    fn predict(&self, params: &[f64]) -> Result<Vec<f64>, FittingError> {
-        self.evaluate(params)
-    }
-
-    fn n_data(&self) -> usize {
-        self.flux.len()
-    }
-
-    fn n_params(&self) -> usize {
-        self.n_params
     }
 }
 
@@ -1483,20 +1451,6 @@ impl<'a> FitModel for TransmissionKLBackgroundModel<'a> {
         }
 
         Some(jacobian)
-    }
-}
-
-impl<'a> crate::forward_model::ForwardModel for TransmissionKLBackgroundModel<'a> {
-    fn predict(&self, params: &[f64]) -> Result<Vec<f64>, FittingError> {
-        self.evaluate(params)
-    }
-
-    fn n_data(&self) -> usize {
-        self.inv_sqrt_energies.len()
-    }
-
-    fn n_params(&self) -> usize {
-        self.n_params
     }
 }
 
@@ -1723,10 +1677,6 @@ mod tests {
         assert!((result[0] - 55.0).abs() < 1e-10);
         assert!((result[1] - 110.0).abs() < 1e-10);
         assert!((result[2] - 165.0).abs() < 1e-10);
-        assert_eq!(
-            crate::forward_model::ForwardModel::n_params(&counts_model),
-            1
-        );
     }
 
     #[test]
@@ -1772,10 +1722,6 @@ mod tests {
         assert!((result[0] - 47.5).abs() < 1e-10);
         assert!((result[1] - 95.0).abs() < 1e-10);
         assert!((result[2] - 142.5).abs() < 1e-10);
-        assert_eq!(
-            crate::forward_model::ForwardModel::n_params(&counts_model),
-            3
-        );
     }
 
     #[test]
