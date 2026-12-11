@@ -388,8 +388,10 @@ impl PyNexusData {
 /// # Returns
 ///     NexusMetadata with has_histogram, has_events, n_events, etc.
 #[pyfunction]
-fn probe_nexus(path: &str) -> PyResult<PyNexusMetadata> {
-    let meta = nereids_io::nexus::probe_nexus(std::path::Path::new(path)).map_err(map_io_error)?;
+fn probe_nexus(py: Python<'_>, path: &str) -> PyResult<PyNexusMetadata> {
+    let meta = py
+        .detach(|| nereids_io::nexus::probe_nexus(std::path::Path::new(path)))
+        .map_err(map_io_error)?;
     Ok(PyNexusMetadata {
         has_histogram: meta.has_histogram,
         has_events: meta.has_events,
@@ -602,8 +604,9 @@ impl PyRunLog {
 #[pyfunction]
 #[pyo3(signature = (path, pv))]
 fn read_run_log(py: Python<'_>, path: &str, pv: &str) -> PyResult<PyRunLog> {
-    let log: nereids_io::runlog::RunLog =
-        nereids_io::runlog::read_run_log(std::path::Path::new(path), pv).map_err(map_io_error)?;
+    let log: nereids_io::runlog::RunLog = py
+        .detach(|| nereids_io::runlog::read_run_log(std::path::Path::new(path), pv))
+        .map_err(map_io_error)?;
     Ok(PyRunLog {
         times: PyArray1::from_vec(py, log.times).unbind(),
         values: PyArray1::from_vec(py, log.values).unbind(),
@@ -715,13 +718,16 @@ fn load_nexus_bank_spectrum(
         tof_min_us,
         tof_max_us,
     };
-    let s: nereids_io::nexus::BankSpectrum = nereids_io::nexus::load_nexus_bank_spectrum(
-        std::path::Path::new(path),
-        bank,
-        &params,
-        keep_intervals.as_deref(),
-    )
-    .map_err(map_io_error)?;
+    let s: nereids_io::nexus::BankSpectrum = py
+        .detach(|| {
+            nereids_io::nexus::load_nexus_bank_spectrum(
+                std::path::Path::new(path),
+                bank,
+                &params,
+                keep_intervals.as_deref(),
+            )
+        })
+        .map_err(map_io_error)?;
     Ok(PyBankSpectrum {
         tof_edges_us: PyArray1::from_vec(py, s.tof_edges_us).unbind(),
         counts: PyArray1::from_vec(py, s.counts).unbind(),

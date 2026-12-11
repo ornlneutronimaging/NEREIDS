@@ -18,6 +18,11 @@ fn pages_and_frames() {
         assert_eq!(counts, expected);
         assert_eq!(info.n_files, files);
     }
+    let single = tempfile::tempdir().unwrap();
+    std::fs::copy(fixture("pages.tif"), single.path().join("acquisition.tif")).unwrap();
+    let (counts, info) = load(single.path(), None, &TiffOptions::default()).unwrap();
+    assert_eq!(counts, expected);
+    assert_eq!(info.n_files, 1);
 
     let dir = tempfile::tempdir().unwrap();
     for chunk in [2, 10] {
@@ -73,6 +78,25 @@ fn pages_and_frames() {
 
 #[test]
 fn invalid_tiff_inputs() {
+    for (open, sample) in [("ob_0001", "sample_0101"), ("ob_1_1", "sample_2_2")] {
+        let dir = tempfile::tempdir().unwrap();
+        for stem in [open, sample] {
+            std::fs::copy(
+                fixture("frames/scan_1_2.tif"),
+                dir.path().join(format!("{stem}.tif")),
+            )
+            .unwrap();
+        }
+        let (selected, _) = load(dir.path(), Some("ob*"), &TiffOptions::default()).unwrap();
+        assert_eq!(selected[[0, 0, 0]], 1.);
+        let message = load(dir.path(), None, &TiffOptions::default())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains("ob") && message.contains("sample"),
+            "{message}"
+        );
+    }
     for (name, pattern, message) in [
         ("ragged.tif", None, "Dimension mismatch at frame 1"),
         ("bad_pixel.tif", None, "Bad pixel value NaN"),

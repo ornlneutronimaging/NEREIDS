@@ -47,6 +47,9 @@ def _check_manifest(tmp_path, case):
         fit["fixed_log_beam"] = [0.] * 4
     if case == "counts_map":
         fit["keep_map_spectra"] = True
+    if case == "transmission_map":
+        arrays["transmission"][0] -= .02
+        arrays["transmission"][2] += .02
     if case == "missing_edges":
         del arrays["tof_edges_us"]
     if case == "mismatched_axis":
@@ -85,6 +88,9 @@ def _check_manifest(tmp_path, case):
             with np.load(result["output_npz"]) as archive:
                 assert result["complete"]
                 if is_transmission:
+                    assert "chi_squared_map" not in archive
+                    np.testing.assert_allclose(archive["statistic_map"], [[8., 8.]])
+                    np.testing.assert_array_equal(archive["degrees_of_freedom_map"], [[2, 2]])
                     np.testing.assert_array_equal(archive["dropped_infinite_sigma_map"], [[0, 0]])
                     assert json.loads(archive["undetermined_map"][0, 0]) == []
                 else:
