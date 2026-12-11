@@ -1523,7 +1523,7 @@ source = "crates/nereids-counts/src/model_tests/detector_counts.csv from generat
 
 ["nereids-gui::bin/nereids-gui::transmission::tests::fit_options_from_settings"]
 kind = "closed-form"
-source = "At nominal path 20 m and time zero 2 microseconds, the 4 to 16 eV fit window gives reference energy sqrt(4*16)=8 eV, path bounds 19 to 21 m and time offset bounds -8 to 12 microseconds. Changing the nominal geometry moves the bounds by the same formulas. A missing path has no bounds in the saved project."
+source = "At nominal path 20 m and time zero 2 microseconds, the 4 to 16 eV fit window gives reference energy sqrt(4*16)=8 eV, path bounds 19 to 21 m and time offset bounds -8 to 12 microseconds. Changing the nominal geometry moves the bounds by the same formulas. A missing path has no bounds in the saved project. For an energy-only fit, the model clock inverts the observation clock at 1, 4 and 9 eV."
 
 ["tests/test_transmission.py::test_mcp_reference_calibration"]
 kind = "other-implementation"
@@ -1751,7 +1751,7 @@ source = "Neither mask matches the detector dimensions, so both are absent in th
 
 ["nereids-gui::bin/nereids-gui::project::tests::independent_panel_settings_and_session_calibration"]
 kind = "closed-form"
-source = "Panel temperatures 318 and 357 K and reference energies 3 and 12 eV, with t0=2 microseconds, L=24 m, time variance 1/4 and detector edges [10,14,21]."
+source = "Panel temperatures 318 and 357 K and reference energies 3 and 12 eV, with t0=2 microseconds, L=24 m, time variance 1/4 and detector edges [10,14,21]. External projects supply 4 µs and 20 m with fixed or free path. The first bin is the geometric mean of the energies at 400 and 410 µs."
 
 ["crates/nereids-io/tests/test_project_schema.py::test_project_groups"]
 kind = "other-implementation"

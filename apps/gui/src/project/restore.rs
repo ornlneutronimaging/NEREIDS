@@ -5,7 +5,7 @@ pub(super) fn state_from_snapshot(
     state: &mut AppState,
     path: &Path,
 ) -> Result<(), nereids_io::error::IoError> {
-    use nereids_io::project::ProjectMember;
+    use nereids_io::project::{ProjectMember, settings::FitParameter};
     let compositions = snap.isotope_compositions()?;
     let calibration = snap
         .calibration
@@ -90,8 +90,12 @@ pub(super) fn state_from_snapshot(
         state.event_width = 0;
     }
 
-    state.beamline.flight_path_m = snap.flight_path_m;
-    state.beamline.delay_us = snap.delay_us;
+    let saved_time = snap.transmission.time_zero_us;
+    let saved_path = snap.transmission.flight_path_m;
+    state.beamline.flight_path_m = saved_path.map_or(snap.flight_path_m, FitParameter::start);
+    state.beamline.delay_us = saved_time.map_or(snap.delay_us, FitParameter::start);
+    let geometry_changed = state.beamline.flight_path_m != snap.flight_path_m
+        || state.beamline.delay_us != snap.delay_us;
     state.proton_charge_sample = snap.proton_charge_sample;
     state.proton_charge_ob = snap.proton_charge_ob;
 
@@ -192,11 +196,49 @@ pub(super) fn state_from_snapshot(
     state.counts_max_iterations = snap.max_iter as usize;
     state.temperature_k = snap.temperature_k;
     state.fit_temperature = snap.fit_temperature;
-    state.fit_energy_scale = snap.fit_energy_scale.unwrap_or(false);
+    state.fit_energy_scale = if saved_time.is_some() || saved_path.is_some() {
+        [saved_time, saved_path]
+            .iter()
+            .any(|p| matches!(p, Some(FitParameter::Free { .. })))
+    } else {
+        snap.fit_energy_scale.unwrap_or(false)
+    };
     state.fit_energy_range = snap.fit_energy_range;
     state.uncertainty_is_estimated = snap.uncertainty_is_estimated.unwrap_or(false);
     state.panels_initialized = true;
     state.transmission_settings = snap.transmission;
+    crate::panel_settings::sync_geometry(
+        &mut state.transmission_settings,
+        state.fit_energy_scale,
+        state.beamline,
+    );
+    let mut geometry_notices = Vec::new();
+    for (name, unit, saved, current) in [
+        (
+            "time origin",
+            "µs",
+            saved_time,
+            state.transmission_settings.time_zero_us,
+        ),
+        (
+            "flight path",
+            "m",
+            saved_path,
+            state.transmission_settings.flight_path_m,
+        ),
+    ] {
+        if matches!(saved, Some(FitParameter::Free { .. })) && saved != current {
+            let message = match current {
+                Some(FitParameter::Free {
+                    lower: Some(lo),
+                    upper: Some(hi),
+                    ..
+                }) => format!("Replaced custom {name} fit bounds with {lo} to {hi} {unit}."),
+                _ => format!("Cleared {name} fit bounds because the flight path is unset."),
+            };
+            geometry_notices.push(message);
+        }
+    }
     state.counts_settings = snap.counts;
     crate::panel_settings::apply(state);
     state.counts_charge_ratio_override = snap.counts_charge_ratio_override;
@@ -327,6 +369,20 @@ pub(super) fn state_from_snapshot(
         && energies.first() < energies.last()
     {
         energies.reverse();
+    }
+
+    if geometry_changed
+        && state.spectrum_unit == SpectrumUnit::TofMicroseconds
+        && state.spectrum_values.is_some()
+        && let Some(norm) = &state.normalized
+    {
+        match crate::guided::normalize::compute_energies(state, norm.transmission.dim().0) {
+            Ok(energies) => state.energies = Some(energies),
+            Err(message) => {
+                state.energies = None;
+                geometry_notices.push(message);
+            }
+        }
     }
 
     let mut mask_notices: Vec<String> = Vec::new();
@@ -576,7 +632,11 @@ pub(super) fn state_from_snapshot(
         state.guided_step = state.pipeline[0].step;
     }
 
-    let mut status = format!("Project loaded from {}", path.display());
+    let mut status = geometry_notices.join(" ");
+    if !status.is_empty() {
+        status.push(' ');
+    }
+    status.push_str(&format!("Project loaded from {}", path.display()));
     if unnormalized_counts {
         status.push_str(" — An open beam is required to normalize and fit counts.");
     }

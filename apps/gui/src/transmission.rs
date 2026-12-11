@@ -698,6 +698,21 @@ mod tests {
             let snapshot = crate::project::snapshot_from_state(&state);
             assert_eq!(snapshot.transmission.flight_path_m.unwrap().start(), path);
         }
+        state.fit_energy_scale = false;
+        state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::EnergyEv;
+        state.beamline.flight_path_m = 0.;
+        state.transmission_settings.instrument = None;
+        state.transmission_settings.time_zero_us = Some(FitParameter::Fixed(17.));
+        state.transmission_settings.flight_path_m = Some(FitParameter::Fixed(30.));
+        let energy_only = Settings::new(&state, &[1., 4., 9.], None, None).unwrap();
+        assert!(energy_only.physical_path_m.is_none());
+        let scale = EnergyScale {
+            t0_us: value(energy_only.layout.time_zero_us),
+            flight_path_m: value(energy_only.layout.path_m),
+        };
+        for (t, e) in energy_only.times.iter().zip([1., 4., 9.]) {
+            assert!((scale.energy_ev(*t) - e).abs() < 1e-12);
+        }
         state.beamline.flight_path_m = 20.;
         state.spectrum_values = None;
         assert_eq!(config.names, ["Fe-56"]);

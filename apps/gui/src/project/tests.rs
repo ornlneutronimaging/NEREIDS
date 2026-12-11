@@ -380,6 +380,71 @@ fn independent_panel_settings_and_session_calibration() {
     cal.covariance.push(vec![Some(0.25)]);
     state.calibration = Some(cal);
     save_project(&path, &snapshot_from_state(&state)).unwrap();
+    let external = dir.path().join("external.h5");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/single-pixel.h5");
+    let mut snapshot = load_project(&fixture).unwrap();
+    snapshot.flight_path_m = 0.;
+    snapshot.delay_us = 0.;
+    snapshot.transmission.time_zero_us = Some(FitParameter::Fixed(4.));
+    for (path_setting, fit) in [
+        (FitParameter::Fixed(20.), false),
+        (
+            FitParameter::Free {
+                start: 20.,
+                lower: Some(5.),
+                upper: Some(90.),
+            },
+            true,
+        ),
+    ] {
+        snapshot.transmission.flight_path_m = Some(path_setting);
+        snapshot.fit_input = "raw_counts".into();
+        nereids_io::project::save_project_with_data(
+            &external,
+            &snapshot,
+            Some(&EmbeddedData {
+                sample: snapshot.sample_data.as_ref(),
+                open_beam: snapshot.open_beam_data.as_ref(),
+                spectrum: snapshot.spectrum_values.as_deref(),
+            }),
+        )
+        .unwrap();
+        let mut loaded = AppState::default();
+        state_from_snapshot(load_project(&external).unwrap(), &mut loaded, &external).unwrap();
+        assert_eq!(
+            (loaded.beamline.delay_us, loaded.beamline.flight_path_m),
+            (4., 20.)
+        );
+        assert_eq!(loaded.fit_energy_scale, fit);
+        assert_eq!(
+            loaded
+                .status_message
+                .contains("Replaced custom flight path fit bounds with 19 to 21 m"),
+            fit
+        );
+        let energy = |t: f64| 0.5 * 1.67492749804e-27 * (20e6 / (t - 4.)).powi(2) / 1.602176634e-19;
+        assert!(
+            (loaded.energies.as_ref().unwrap()[0] / (energy(400.) * energy(410.)).sqrt() - 1.)
+                .abs()
+                < 1e-8
+        );
+        loaded.beamline.delay_us = 7.;
+        loaded.beamline.flight_path_m = 40.;
+        let panel = snapshot_from_state(&loaded).transmission;
+        assert_eq!(panel.time_zero_us, Some(FitParameter::Fixed(7.)));
+        assert_eq!(
+            panel.flight_path_m,
+            Some(if fit {
+                FitParameter::Free {
+                    start: 40.,
+                    lower: Some(38.),
+                    upper: Some(42.),
+                }
+            } else {
+                FitParameter::Fixed(40.)
+            })
+        );
+    }
     let mut restored = AppState::default();
     state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
     assert_eq!(restored.temperature_k, 357.);

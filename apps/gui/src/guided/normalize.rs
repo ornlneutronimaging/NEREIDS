@@ -554,7 +554,7 @@ pub(crate) fn beamline_changed(state: &mut AppState) {
 }
 
 /// Compute energy bin centers using the loaded spectrum and its units.
-fn compute_energies(state: &AppState, n_tof: usize) -> Result<Vec<f64>, String> {
+pub(crate) fn compute_energies(state: &AppState, n_tof: usize) -> Result<Vec<f64>, String> {
     let values = state.spectrum_values.as_ref().ok_or_else(|| {
         "No spectrum file loaded — a spectrum file is required to define \
          the energy axis. Load a spectrum file in the Load step before \

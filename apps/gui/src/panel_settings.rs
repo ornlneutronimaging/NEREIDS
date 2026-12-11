@@ -122,30 +122,36 @@ pub(crate) fn transmission(state: &AppState) -> TransmissionSettings {
     } else {
         active_transmission(state)
     };
-    let free = |p| matches!(p, Some(Free { .. }));
-    let adjusted = free(panel.time_zero_us) || free(panel.flight_path_m);
-    if state.fit_energy_scale && state.require_flight_path().is_ok() {
-        let t = state.beamline.delay_us;
-        let l = state.beamline.flight_path_m;
-        if !adjusted || free(panel.time_zero_us) {
-            panel.time_zero_us = Some(Free {
-                start: t,
-                lower: Some(t - 10.),
-                upper: Some(t + 10.),
-            });
-        }
-        if !adjusted || free(panel.flight_path_m) {
-            panel.flight_path_m = Some(Free {
-                start: l,
-                lower: Some(l * 0.95),
-                upper: Some(l * 1.05),
-            });
-        }
-    } else if adjusted {
-        panel.time_zero_us = None;
-        panel.flight_path_m = None;
-    }
+    sync_geometry(&mut panel, state.fit_energy_scale, state.beamline);
     panel
+}
+
+pub(crate) fn sync_geometry(
+    panel: &mut TransmissionSettings,
+    fit: bool,
+    beamline: nereids_io::tof::BeamlineParams,
+) {
+    let t = beamline.delay_us;
+    let l = beamline.flight_path_m;
+    let free = |p| matches!(p, Some(Free { .. }));
+    let both = !free(panel.time_zero_us) && !free(panel.flight_path_m);
+    let setting = |old, start, lower, upper| {
+        if !l.is_finite() || l <= 0. {
+            None
+        } else if fit && (both || free(old)) {
+            Some(Free {
+                start,
+                lower: Some(lower),
+                upper: Some(upper),
+            })
+        } else if matches!(old, Some(Fixed(_))) {
+            Some(Fixed(start))
+        } else {
+            None
+        }
+    };
+    panel.time_zero_us = setting(panel.time_zero_us, t, t - 10., t + 10.);
+    panel.flight_path_m = setting(panel.flight_path_m, l, l * 0.95, l * 1.05);
 }
 
 fn active_transmission(state: &AppState) -> TransmissionSettings {

@@ -120,6 +120,13 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, state: &AppState, rss_bytes: u64) {
                         });
                         ui.separator();
                     }
+                    if state.ui_mode == UiMode::Studio || state.sidebar_collapsed {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&state.status_message).small())
+                                .truncate(),
+                        )
+                        .on_hover_text(&state.status_message);
+                    }
                 });
             });
         });
