@@ -53,14 +53,13 @@ impl Acquisition {
                 GaussianParams::new(path, 0.0, 0.0, 0.0).map_err(|e| e.to_string())?,
             ),
         };
-        let calibration = Calibration {
-            energy_scale: EnergyScale {
+        let calibration = Calibration::new(
+            EnergyScale {
                 t0_us: state.beamline.delay_us,
                 flight_path_m: path,
             },
             resolution,
-            covariance: vec![],
-        };
+        );
         let mut config = CountsConfig {
             max_iterations: state.lm_config.max_iter,
             ..CountsConfig::default()
@@ -115,12 +114,12 @@ impl Acquisition {
             };
         }
         if state.baseline_enabled {
-            config.normalization[1] = Parameter {
+            config.normalization[0] = Parameter {
                 initial: 1.0,
                 lower: 0.9,
                 upper: 1.1,
             };
-            config.normalization[2..].fill(Parameter {
+            config.normalization[1..].fill(Parameter {
                 initial: 0.0,
                 lower: -0.05,
                 upper: 0.05,
@@ -245,7 +244,7 @@ impl Acquisition {
                     .as_mut()
                     .unwrap()
                     .iter_mut()
-                    .zip(&f.normalization[1..])
+                    .zip(&f.normalization)
                 {
                     map[p] = v;
                 }
@@ -307,7 +306,7 @@ pub(crate) fn single(state: &mut AppState, pixels: &[(usize, usize)]) {
                 t0_us: None,
                 l_scale: None,
                 energy_scale_flight_path_m: None,
-                baseline: Some([f.normalization[1], f.normalization[2], f.normalization[3]]),
+                baseline: Some(f.normalization),
                 baseline_e_ref_ev: Some(f.reference_energy_ev),
                 warnings: vec![],
             });

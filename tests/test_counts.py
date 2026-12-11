@@ -24,7 +24,7 @@ def test_measured_edges_and_reference_only_geometry():
 
 def test_fixed_transmission_normalization_and_pixel_errors():
     edges = [100.0, 101.0]
-    kwargs = dict(flight_path_m=10, c=2, fit_anorm=True, fixed_log_beam=[0.0] * 4)
+    kwargs = dict(flight_path_m=10, c=2, baseline=True, fit_b1=False, fit_b2=False, b0_bounds=(0.01, 2.0), fixed_log_beam=[0.0] * 4)
     fit = nereids.fit_counts([80], [100], edges, [], **kwargs)
     assert fit.normalization[0] == pytest.approx(0.4)
     assert fit.half_deviance == pytest.approx(0.0, abs=1e-11)

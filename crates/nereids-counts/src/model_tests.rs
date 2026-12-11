@@ -24,11 +24,10 @@ fn group(sigma: f64) -> CountsGroup {
     CountsGroup::new(vec![(Arc::new(s), 1.0)], 0.1)
 }
 fn calibration() -> Calibration {
-    Calibration {
-        energy_scale: EnergyScale::nominal(10.0),
-        resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()),
-        covariance: vec![],
-    }
+    Calibration::new(
+        EnergyScale::nominal(10.0),
+        Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()),
+    )
 }
 fn data(n: usize) -> CountsData {
     CountsData {
@@ -90,6 +89,19 @@ fn sample_normalization_and_group_density() {
     };
     let f = fit_counts(&d, &c, &cfg).unwrap();
     close(f.normalization[0], 0.8, 1e-8);
+    close(
+        f.reference_energy_ev,
+        c.energy_scale.energy_ev(100.5),
+        1e-12,
+    );
+    cfg.nodes_per_bin = 1;
+    cfg.reference_energy_ev = Some(c.energy_scale.energy_ev(100.5) / std::f64::consts::E);
+    cfg.normalization[1] = Parameter::fixed(0.12);
+    cfg.normalization[2] = Parameter::fixed(-0.02);
+    let curved = fit_counts(&d, &c, &cfg).unwrap();
+    close(curved.normalization[0], 0.7, 1e-8);
+    assert_eq!(curved.reference_energy_ev, cfg.reference_energy_ev.unwrap());
+    cfg.normalization[1..].fill(Parameter::fixed(0.));
     let m = CountsModel::new(&d, &c, &cfg).unwrap();
     let mut p: Vec<_> = m.parameters.iter().map(|p| p.initial).collect();
     let (o, s) = m.predict(&p).unwrap();
@@ -314,7 +326,7 @@ fn thermal_jacobian_and_resonance_window() {
     assert!(matches!(
         fit_counts(&d, &c, &cfg),
         Err(CountsError::Unidentifiable(
-            "Anorm without an off-resonance bin"
+            "normalization without an off-resonance bin"
         ))
     ));
 }

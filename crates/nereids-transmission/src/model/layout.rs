@@ -46,6 +46,52 @@ pub struct Normalization {
     pub coefficients: [Parameter; 3],
 }
 
+impl Normalization {
+    /// Resolve the reference energy at the geometric midpoint of included detector energies when omitted.
+    pub fn new(
+        coefficients: [Parameter; 3],
+        reference_ev: Option<f64>,
+        times_us: &[f64],
+        scale: nereids_core::units::EnergyScale,
+        excluded: Option<&[bool]>,
+    ) -> Result<Self, ModelError> {
+        if excluded.is_some_and(|m| m.len() != times_us.len()) {
+            return Err(ModelError::InvalidConfiguration(
+                "normalization mask length",
+            ));
+        }
+        let reference_ev = match reference_ev {
+            Some(e) => e,
+            None => {
+                let mut lo = f64::INFINITY;
+                let mut hi = 0.0_f64;
+                for (_, t) in times_us
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !excluded.is_some_and(|m| m[*i]))
+                {
+                    let e = scale.energy_ev(*t);
+                    if !e.is_finite() || e <= 0. {
+                        return Err(ModelError::InvalidTimes);
+                    }
+                    lo = lo.min(e);
+                    hi = hi.max(e);
+                }
+                lo.sqrt() * hi.sqrt()
+            }
+        };
+        if !reference_ev.is_finite() || reference_ev <= 0. {
+            return Err(ModelError::InvalidConfiguration(
+                "normalization reference energy",
+            ));
+        }
+        Ok(Self {
+            reference_ev,
+            coefficients,
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Instrument {
     Fixed(Resolution),
@@ -115,6 +161,13 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// Fix the instrument and energy scale to values measured on a reference.
+    pub fn apply_calibration(&mut self, calibration: &nereids_physics::calibration::Calibration) {
+        self.time_zero_us = Parameter::Fixed(calibration.energy_scale.t0_us);
+        self.path_m = Parameter::Fixed(calibration.energy_scale.flight_path_m);
+        self.instrument = Instrument::Fixed(calibration.resolution.clone());
+    }
+
     pub(crate) fn entries(&self) -> Vec<(Role, Parameter)> {
         let mut e: Vec<_> = self
             .densities

@@ -1,6 +1,7 @@
 use crate::model::CountsModel;
 use crate::poisson::{PoissonError, PoissonModel, fit_poisson};
 use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsGroup, Parameter};
+use crate::{CalibrationBound, CalibrationRole};
 use nereids_core::units::EnergyScale;
 use nereids_physics::resolution::ikeda_carpenter::{IkedaCarpenterParams, SynthesisGrid};
 use nereids_physics::resolution::{
@@ -64,14 +65,13 @@ impl Reference {
             )),
         }
         .with_flight_path(path)?;
-        Ok(Calibration {
-            energy_scale: EnergyScale {
+        Ok(Calibration::new(
+            EnergyScale {
                 t0_us: p[0],
                 flight_path_m: path,
             },
             resolution,
-            covariance: vec![],
-        })
+        ))
     }
 }
 
@@ -152,7 +152,6 @@ pub fn calibrate_counts(
     for p in &geometry {
         p.validate()?;
     }
-    let n = geometry.len();
     let model = CalibrationModel {
         data,
         config,
@@ -180,9 +179,36 @@ pub fn calibrate_counts(
         model.config.max_iterations,
     )?;
     let mut result = reference.calibration(&fit.parameters)?;
-    result.covariance = fit.covariance[..n]
+    use CalibrationRole::*;
+    let widths: &[CalibrationRole] = match reference.kernel {
+        CalibrationKernel::Gaussian(_) => &[TimingWidth, PathWidth, DecayTime],
+        CalibrationKernel::Tabulated { .. } => &[WidthScale, WidthExponent],
+        CalibrationKernel::Moderator { .. } => &[AlphaConstant, Beta, StorageFraction],
+    };
+    let indices: Vec<_> = model
+        .geometry
         .iter()
-        .map(|r| r[..n].to_vec())
+        .enumerate()
+        .filter(|(_, p)| p.free())
+        .map(|(i, _)| i)
+        .collect();
+    let roles: Vec<_> = [TimeZero, FlightPath]
+        .into_iter()
+        .chain(widths.iter().copied())
+        .collect();
+    result.covariance_roles = indices.iter().map(|&i| roles[i]).collect();
+    result.values = indices.iter().map(|&i| fit.parameters[i]).collect();
+    result.active_bounds = indices
+        .iter()
+        .map(|&i| match fit.active_bounds[i] {
+            Some(crate::ActiveBound::Lower) => Some(CalibrationBound::Lower),
+            Some(crate::ActiveBound::Upper) => Some(CalibrationBound::Upper),
+            _ => None,
+        })
+        .collect();
+    result.covariance = indices
+        .iter()
+        .map(|&i| indices.iter().map(|&j| fit.covariance[i][j]).collect())
         .collect();
     Ok(result)
 }

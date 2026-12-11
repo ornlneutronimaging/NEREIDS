@@ -301,11 +301,15 @@ fn gaussian_calibration() {
     assert!((g.delta_t_us() - width).abs() < 0.15);
     assert_eq!(
         c.covariance_roles,
-        [Role::TimeZero, Role::FlightPath, Role::Resolution(0)]
+        [
+            CalibrationRole::TimeZero,
+            CalibrationRole::FlightPath,
+            CalibrationRole::TimingWidth
+        ]
     );
     for (i, row) in c.covariance.iter().enumerate() {
         assert_eq!(row.len(), 3);
-        assert!(row[i] > 0.);
+        assert!(row[i].unwrap() > 0.);
     }
 }
 
@@ -569,4 +573,88 @@ fn errors_identify_physical_inputs() {
         }),
         Err(TransmissionError::InvalidInput)
     ));
+}
+
+#[test]
+fn prompt_moderator_reference() {
+    use nereids_physics::resolution::ikeda_carpenter::SynthesisGrid;
+    let scale = EnergyScale::nominal(25.);
+    let foil = material(
+        (0..2801)
+            .rev()
+            .map(|i| {
+                let t = 70. + f64::from(i) * 0.03;
+                let deficit = 0.6 * (-((t - 106.) / 1.7).powi(2)).exp()
+                    + 0.4 * (-((t - 123.) / 2.2).powi(2)).exp();
+                (scale.energy_ev(t), -(-deficit).ln_1p())
+            })
+            .collect(),
+    );
+    let (t, y): (Vec<f64>, Vec<f64>) = include_str!("../../tests/data/zero_storage.csv")
+        .lines()
+        .map(|s| {
+            let (t, y) = s.split_once(',').unwrap();
+            (t.parse::<f64>().unwrap(), y.parse::<f64>().unwrap())
+        })
+        .unzip();
+    let mut l = layout();
+    l.time_zero_us = Free {
+        start: 0.05,
+        lower: -2.,
+        upper: 2.,
+    };
+    l.path_m = Free {
+        start: 25.,
+        lower: 24.,
+        upper: 26.,
+    };
+    l.instrument = Instrument::Moderator {
+        grid: SynthesisGrid {
+            e_min_ev: scale.energy_ev(160.),
+            e_max_ev: scale.energy_ev(65.),
+            n_energies: 2,
+            n_tau: 32,
+        },
+        shape: [
+            Fixed(0.),
+            Fixed(1.5),
+            Fixed(0.35),
+            Free {
+                start: 0.08,
+                lower: 0.,
+                upper: 1.,
+            },
+            Fixed(0.),
+            Fixed(0.),
+        ],
+    };
+    let cal = calibrate_transmission(
+        &spectrum(&t, &y, &vec![0.002; t.len()]),
+        &Reference {
+            densities: &[1.],
+            temperature_k: 0.,
+        },
+        &TransmissionConfig {
+            groups: &[vec![(&foil, 1.)]],
+            layout: l,
+        },
+    )
+    .unwrap();
+    let i = cal
+        .covariance_roles
+        .iter()
+        .position(|&r| r == CalibrationRole::StorageFraction)
+        .unwrap();
+    let fraction = cal.values[i];
+    let error = cal.covariance[i][i].map(f64::sqrt);
+    eprintln!(
+        "zero storage: {fraction}, error {error:?}, bound {:?}",
+        cal.active_bounds[i]
+    );
+    if fraction == 0. {
+        assert_eq!(cal.active_bounds[i], Some(CalibrationBound::Lower));
+    } else {
+        assert_eq!(cal.active_bounds[i], None);
+        assert!(fraction <= error.unwrap());
+    }
 }

@@ -31,7 +31,7 @@ struct PyCountsFit {
     temperature_k: f64,
     temperature_uncertainty: Option<f64>,
     beam_coefficients: Vec<f64>,
-    normalization: [f64; 4],
+    normalization: [f64; 3],
     reference_energy_ev: f64,
     fitted_background: [Option<f64>; 2],
     covariance: Vec<Vec<Option<f64>>>,
@@ -69,7 +69,7 @@ impl From<CountsFit> for PyCountsFit {
 
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature=(single, sample, open, edges, exposure, excluded, backgrounds, scales, isotopes, groups, densities, temperature, shape, interior_knots, nodes_per_bin, max_iterations, normalization, shared_beam_shape, t0_us, flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range))]
+#[pyo3(signature=(single, sample, open, edges, exposure, excluded, backgrounds, scales, isotopes, groups, densities, temperature, shape, interior_knots, nodes_per_bin, max_iterations, normalization, reference_energy_ev, shared_beam_shape, t0_us, flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range))]
 fn _counts(
     py: Python<'_>,
     single: bool,
@@ -88,7 +88,8 @@ fn _counts(
     interior_knots: usize,
     nodes_per_bin: usize,
     max_iterations: usize,
-    normalization: [Limits; 4],
+    normalization: [Limits; 3],
+    reference_energy_ev: Option<f64>,
     shared_beam_shape: bool,
     t0_us: f64,
     flight_path_m: Option<f64>,
@@ -127,11 +128,7 @@ fn _counts(
         t0_us,
         flight_path_m: resolution.flight_path_m(),
     };
-    let calibration = Calibration {
-        energy_scale,
-        resolution,
-        covariance: vec![],
-    };
+    let calibration = Calibration::new(energy_scale, resolution);
     let members: Vec<_> = match (isotopes, groups) {
         (Some(isotopes), None) => isotopes
             .into_iter()
@@ -177,6 +174,7 @@ fn _counts(
         nodes_per_bin,
         max_iterations,
         normalization: normalization.map(parameter),
+        reference_energy_ev,
         background_scales: scales.map(parameter),
         shared_beam_shape,
     };

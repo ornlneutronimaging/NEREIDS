@@ -1,7 +1,5 @@
 use crate::{GridError, SplineError};
-use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
-use nereids_physics::resolution::Resolution;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]
@@ -67,8 +65,9 @@ pub struct CountsConfig {
     pub interior_knots: usize,
     pub nodes_per_bin: usize,
     pub max_iterations: usize,
-    /// Parameter order is Anorm, b0, b1, b2 for the quadratic in log energy.
-    pub normalization: [Parameter; 4],
+    /// Constant, slope and curvature in ln(E / reference_energy_ev).
+    pub normalization: [Parameter; 3],
+    pub reference_energy_ev: Option<f64>,
     pub background_scales: [Parameter; 2],
     /// Pooling the beam shape can bias fits where the spectrum shape varies across the detector.
     pub shared_beam_shape: bool,
@@ -85,10 +84,10 @@ impl Default for CountsConfig {
             max_iterations: 200,
             normalization: [
                 Parameter::fixed(1.0),
-                Parameter::fixed(1.0),
                 Parameter::fixed(0.0),
                 Parameter::fixed(0.0),
             ],
+            reference_energy_ev: None,
             background_scales: [Parameter::fixed(1.0); 2],
             shared_beam_shape: false,
         }
@@ -106,13 +105,6 @@ pub struct CountsData {
 }
 
 #[derive(Clone, Debug)]
-pub struct Calibration {
-    pub energy_scale: EnergyScale,
-    pub resolution: Resolution,
-    pub covariance: Vec<Vec<Option<f64>>>,
-}
-
-#[derive(Clone, Debug)]
 pub struct CountsFit {
     pub expected_open: Vec<f64>,
     pub expected_sample: Vec<f64>,
@@ -121,7 +113,7 @@ pub struct CountsFit {
     pub temperature_k: f64,
     pub temperature_error: Option<f64>,
     pub beam_coefficients: Vec<f64>,
-    pub normalization: [f64; 4],
+    pub normalization: [f64; 3],
     pub reference_energy_ev: f64,
     pub fitted_background: [Option<f64>; 2],
     /// Covariance order is densities, temperature, beam coefficients or gain, normalization, then present backgrounds.

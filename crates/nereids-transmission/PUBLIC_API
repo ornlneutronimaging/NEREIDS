@@ -415,7 +415,7 @@ fn instrument_path(c: &Calibration) -> f64 { c.resolution.flight_path_m() }
 
 ```rust
 use nereids_transmission::fit::*;
-fn covariance_index(c: &Calibration, role: nereids_transmission::Role) -> Option<usize> { c.covariance_roles.iter().position(|&r| r == role) }
+fn covariance_index(c: &Calibration, role: CalibrationRole) -> Option<usize> { c.covariance_roles.iter().position(|&r| r == role) }
 ```
 
 ## detectability
@@ -542,4 +542,43 @@ fn transmitting_fraction(r: &TraceMetrics) -> f64 { 1. - r.opaque_fraction }
 ```rust
 use nereids_transmission::detectability::*;
 fn result(report: TraceReport) -> Option<f64> { report.ok().map(|r| r.peak_snr) }
+```
+
+## predict_transmission
+
+```rust
+use nereids_transmission::fit::*;
+fn spectrum(times_us: &[f64], config: &TransmissionConfig) -> Result<Vec<f64>, TransmissionError> {
+    predict_transmission(times_us, config)
+}
+```
+
+## predicted
+
+```rust
+use nereids_transmission::fit::TransmissionFit;
+fn fitted(fit: &TransmissionFit) -> &[f64] { &fit.predicted }
+```
+
+## reference_energy_ev
+
+```rust
+use nereids_transmission::fit::TransmissionFit;
+fn reference(fit: &TransmissionFit) -> f64 { fit.reference_energy_ev }
+```
+
+## apply_calibration
+
+```rust
+use nereids_transmission::{Layout,fit::Calibration};
+fn apply(layout: &mut Layout, cal: &Calibration) { layout.apply_calibration(cal); }
+```
+
+## new
+
+```rust
+use nereids_transmission::{Normalization,Parameter::Fixed,fit::Calibration};
+fn unity(cal: &Calibration) -> Normalization {
+    Normalization::new([Fixed(1.),Fixed(0.),Fixed(0.)], None, &[100.,101.], cal.energy_scale, None).unwrap()
+}
 ```

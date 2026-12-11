@@ -204,7 +204,7 @@ impl<'a> CountsModel<'a> {
         }
         if config.normalization[0].free() && !outside {
             return Err(CountsError::Unidentifiable(
-                "Anorm without an off-resonance bin",
+                "normalization without an off-resonance bin",
             ));
         }
         parameters.push(config.temperature);
@@ -245,17 +245,18 @@ impl<'a> CountsModel<'a> {
             };
             count
         ]);
+        let reference_energy = config
+            .reference_energy_ev
+            .unwrap_or_else(|| min.sqrt() * max.sqrt());
+        if !reference_energy.is_finite() || reference_energy <= 0. {
+            return Err(CountsError::InvalidInput(
+                "normalization reference energy must be finite and positive",
+            ));
+        }
         let norm_start = parameters.len();
         for p in config.normalization {
             p.validate()?;
             parameters.push(p);
-        }
-        if config.normalization[0].free()
-            && config.normalization[1..]
-                .iter()
-                .all(|p| p.free() || p.initial == 0.0)
-        {
-            return Err(CountsError::Unidentifiable("Anorm and baseline scale"));
         }
         for (shape, &p) in data.background.iter().zip(&config.background_scales) {
             if shape.is_some() {
@@ -284,7 +285,7 @@ impl<'a> CountsModel<'a> {
             parameters,
             beam_start,
             norm_start,
-            reference_energy: min.sqrt() * max.sqrt(),
+            reference_energy,
         })
     }
 
@@ -312,7 +313,7 @@ impl<'a> CountsModel<'a> {
             &owned
         };
         let beam = &p[self.beam_start..self.norm_start];
-        let norm = &p[self.norm_start..self.norm_start + 4];
+        let norm = &p[self.norm_start..self.norm_start + 3];
         for (j, &energy) in self.prepared.energies.iter().enumerate() {
             let basis = &self.prepared.basis[j];
             let (coeff, gain) = match &self.config.beam {
@@ -323,15 +324,10 @@ impl<'a> CountsModel<'a> {
             let tau: f64 = sigma.iter().zip(p).map(|(s, n)| s[j] * n).sum();
             let trans = (-tau).exp();
             let z = (energy / self.reference_energy).ln();
-            let baseline = norm[1] + z * (norm[2] + z * norm[3]);
+            let baseline = norm[0] + z * (norm[1] + z * norm[2]);
             let attenuated = self.data.exposure_ratio * flux * trans;
-            let sample = attenuated * norm[0] * baseline;
-            if !flux.is_finite()
-                || flux <= 0.0
-                || !sample.is_finite()
-                || baseline <= 0.0
-                || norm[0] <= 0.0
-            {
+            let sample = attenuated * baseline;
+            if !flux.is_finite() || flux <= 0.0 || !sample.is_finite() || baseline <= 0.0 {
                 return Err(CountsError::InvalidPrediction);
             }
             let dt: f64 = dsigma.iter().zip(p).map(|(s, n)| s[j] * n).sum();
@@ -348,10 +344,7 @@ impl<'a> CountsModel<'a> {
                     row[i] -= s * sigma[i][j];
                 }
                 row[groups] -= s * dt;
-                for (i, &v) in [baseline, norm[0], norm[0] * z, norm[0] * z * z]
-                    .iter()
-                    .enumerate()
-                {
+                for (i, &v) in [1., z, z * z].iter().enumerate() {
                     row[self.norm_start + i] += w * attenuated * v;
                 }
                 for i in 0..beam.len() {
@@ -365,7 +358,7 @@ impl<'a> CountsModel<'a> {
                 }
             }
         }
-        let mut i = self.norm_start + 4;
+        let mut i = self.norm_start + 3;
         for (arm, shape) in self.data.background.iter().enumerate() {
             if let Some(shape) = shape {
                 for (k, &v) in shape.iter().enumerate() {

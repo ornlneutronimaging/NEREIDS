@@ -31,7 +31,7 @@ def _run(
     c=1.0, excluded=None, background_shapes=(None, None),
     background_scales=((1.0, 1.0, 1.0), (1.0, 1.0, 1.0)),
     fixed_log_beam=None, interior_knots=0, max_iter=200, nodes_per_bin=4, shared_beam_shape=False,
-    background=False, fit_anorm=None, anorm_init=1.0, anorm_bounds=(1e-10, np.inf),
+    reference_energy_ev=None,
     baseline=False, fit_b0=True, fit_b1=True, fit_b2=True,
     b0_init=1.0, b1_init=0.0, b2_init=0.0, b0_bounds=(0.9, 1.1),
     b1_bounds=(-0.05, 0.05), b2_bounds=(-0.05, 0.05), fit_energy_scale=False,
@@ -59,7 +59,6 @@ def _run(
         raise CountsFitError("one density, bound pair and fit flag per component are required")
     densities = [_parameter(v, f, b) for v, f, b in zip(values, flags, bounds)]
     norm = [
-        _parameter(anorm_init, background if fit_anorm is None else fit_anorm, anorm_bounds),
         _parameter(b0_init, baseline and fit_b0, b0_bounds),
         _parameter(b1_init, baseline and fit_b1, b1_bounds),
         _parameter(b2_init, baseline and fit_b2, b2_bounds),
@@ -68,7 +67,7 @@ def _run(
         single, sample.tolist(), open_beam.tolist(), edges, c, excluded,
         background_shapes, background_scales, isotopes, groups, densities,
         _parameter(temperature_k, fit_temperature, temperature_bounds),
-        fixed_log_beam, interior_knots, nodes_per_bin, max_iter, norm, shared_beam_shape, t0_us,
+        fixed_log_beam, interior_knots, nodes_per_bin, max_iter, norm, reference_energy_ev, shared_beam_shape, t0_us,
         flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range,
     )
 

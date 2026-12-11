@@ -66,7 +66,7 @@ fn solve(
         Beam::Free => p[model.beam_start..model.norm_start].to_vec(),
         Beam::FixedShape(shape) => shape.iter().map(|s| s + p[model.beam_start]).collect(),
     };
-    let mut scales = p[model.norm_start + 4..].iter().copied();
+    let mut scales = p[model.norm_start + 3..].iter().copied();
     let fitted_background =
         std::array::from_fn(|i| data.background[i].as_ref().and_then(|_| scales.next()));
     let (expected_open, expected_sample) = model.predict(p)?;

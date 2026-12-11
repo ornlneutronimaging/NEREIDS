@@ -3,10 +3,12 @@ use crate::model::TransmissionModel;
 use crate::{Layout, Parameter, Role};
 use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
+#[cfg(test)]
 use nereids_physics::resolution::Resolution;
 
 pub use crate::lm::ActiveBound;
 pub use crate::model::ModelError;
+pub use nereids_physics::calibration::{Calibration, CalibrationBound, CalibrationRole};
 
 #[derive(Debug)]
 pub struct LastIterate {
@@ -54,6 +56,8 @@ pub struct Estimate {
 
 #[derive(Debug)]
 pub struct TransmissionFit {
+    pub reference_energy_ev: f64,
+    pub predicted: Vec<f64>,
     pub parameters: Vec<Estimate>,
     /// Unscaled covariance in parameter order over entries with a standard error.
     pub covariance: Vec<Vec<f64>>,
@@ -63,6 +67,7 @@ pub struct TransmissionFit {
 }
 
 struct Prepared<'a> {
+    reference_energy_ev: f64,
     model: TransmissionModel<'a>,
     entries: Vec<(Role, Parameter)>,
     start: Vec<f64>,
@@ -147,6 +152,7 @@ impl<'a> Prepared<'a> {
             .unzip();
         Ok(Self {
             model,
+            reference_energy_ev: layout.normalization.reference_ev,
             entries: layout.entries(),
             start,
             bounds,
@@ -266,6 +272,11 @@ impl<'a> Prepared<'a> {
             .map_err(|e| self.error(e))?;
         let parameters = self.estimates(&fit.state, &fit.covariance);
         Ok(TransmissionFit {
+            reference_energy_ev: self.reference_energy_ev,
+            predicted: self
+                .model
+                .predict(&fit.state.parameters)
+                .map_err(TransmissionError::Model)?,
             parameters,
             covariance: fit.covariance,
             chi_square: fit.state.chi_square,
@@ -359,12 +370,12 @@ pub struct Reference<'a> {
     pub temperature_k: f64,
 }
 
-#[derive(Debug)]
-pub struct Calibration {
-    pub energy_scale: EnergyScale,
-    pub resolution: Resolution,
-    pub covariance_roles: Vec<Role>,
-    pub covariance: Vec<Vec<f64>>,
+pub fn predict_transmission(
+    times_us: &[f64],
+    config: &TransmissionConfig<'_>,
+) -> Result<Vec<f64>, TransmissionError> {
+    let p = Prepared::new(times_us, config)?;
+    p.model.predict(&p.start).map_err(TransmissionError::Model)
 }
 
 pub fn calibrate_transmission(
@@ -417,29 +428,57 @@ pub fn calibrate_transmission(
         .instrument
         .build(&widths, scale.flight_path_m)
         .map_err(TransmissionError::Model)?;
-    let (indices, covariance_roles): (Vec<_>, Vec<_>) = fit
-        .parameters
+    let mut result = Calibration::new(scale, resolution);
+    use CalibrationRole::*;
+    let widths: &[CalibrationRole] = match config.layout.instrument {
+        crate::Instrument::Fixed(_) => &[],
+        crate::Instrument::Gaussian(_) => &[TimingWidth, PathWidth, DecayTime],
+        crate::Instrument::Tabulated { .. } => &[WidthScale, WidthExponent],
+        crate::Instrument::Moderator { .. } => &[
+            AlphaSqrt,
+            AlphaConstant,
+            Beta,
+            StorageFraction,
+            BurstSigma,
+            ChannelFwhm,
+        ],
+    };
+    let mut free_column = 0;
+    let mut indices = Vec::new();
+    for p in &fit.parameters {
+        let index = p.standard_error.map(|_| {
+            let col = free_column;
+            free_column += 1;
+            col
+        });
+        if p.bound == ActiveBound::Fixed {
+            continue;
+        }
+        let role = match p.role {
+            Role::TimeZero => TimeZero,
+            Role::FlightPath => FlightPath,
+            Role::Resolution(i) => widths[i],
+            _ => continue,
+        };
+        result.covariance_roles.push(role);
+        result.values.push(p.value);
+        result.active_bounds.push(match p.bound {
+            ActiveBound::Lower => Some(CalibrationBound::Lower),
+            ActiveBound::Upper => Some(CalibrationBound::Upper),
+            _ => None,
+        });
+        indices.push(index);
+    }
+    result.covariance = indices
         .iter()
-        .filter(|p| p.standard_error.is_some())
-        .enumerate()
-        .filter(|(_, p)| {
-            matches!(
-                p.role,
-                Role::TimeZero | Role::FlightPath | Role::Resolution(_)
-            )
+        .map(|&i| {
+            indices
+                .iter()
+                .map(|&j| Some(fit.covariance[i?][j?]))
+                .collect()
         })
-        .map(|(i, p)| (i, p.role))
-        .unzip();
-    let covariance = indices
-        .iter()
-        .map(|&i| indices.iter().map(|&j| fit.covariance[i][j]).collect())
         .collect();
-    Ok(Calibration {
-        energy_scale: scale,
-        resolution,
-        covariance_roles,
-        covariance,
-    })
+    Ok(result)
 }
 
 #[cfg(test)]

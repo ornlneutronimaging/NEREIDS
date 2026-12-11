@@ -94,3 +94,10 @@ use nereids_physics::resolution::WorkingGrid;
 let grid = WorkingGrid::identity(&[1.0, 2.0]);
 assert_eq!(grid.extract(&[0.4, 0.6]), [0.4, 0.6]);
 ```
+
+## calibration
+
+```rust
+use nereids_physics::calibration::Calibration;
+fn roles(c: &Calibration) -> usize { c.covariance_roles.len() }
+```
