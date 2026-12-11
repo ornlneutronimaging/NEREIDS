@@ -17,6 +17,16 @@ def _reference():
     return [(isotope, .00015)], times, np.exp(-.00015 * xs), np.full(times.shape, .001)
 
 
+def _counts_reference():
+    path = Path(__file__).resolve().parents[1] / "crates/nereids-counts/src/model_tests/detector_counts.csv"
+    counts = np.rint(np.loadtxt(path, delimiter=",") * 1e7).astype(np.uint64)
+    boundaries = np.array([0, 4, 5, 6, 10])
+    edges = 97. + boundaries
+    beam, sample = np.add.reduceat(counts, boundaries[:-1], axis=0).T
+    coeff = .32 * (np.linspace(edges[0] - 7*.6 - 38*.7, edges[-1] + 7*.6 + .7, 4) - 102.)
+    return edges, beam, sample, coeff
+
+
 def test_weighted_normalization_and_fit_window():
     isotope, times, _, sigma = _reference()
     times, sigma = times[:4], sigma[:4] * [2, 4, 1, 0]
@@ -47,10 +57,8 @@ def test_calibration_exchange():
                 normalization=[(1., .01, 3.), (0.,)*3, (0.,)*3])
     fit = nereids.fit_counts([80], [100], [100., 101.], [], **args)
     assert fit.normalization[0] == pytest.approx(.8)
-    path = Path(__file__).resolve().parents[1] / "crates/nereids-counts/src/model_tests/detector_counts.csv"
-    beam, sample = np.rint(np.loadtxt(path, delimiter=",").T * 1e7).astype(np.uint64)
-    coeff = .32 * (np.linspace(97 - 7*.6 - 38*.7, 107 + 7*.6 + .7, 4) - 102.)
-    c = nereids.calibrate_counts(sample, beam, np.arange(97, 108.), isotope, temperature_k=0.,
+    edges, beam, sample, coeff = _counts_reference()
+    c = nereids.calibrate_counts(sample, beam, edges, isotope, temperature_k=0.,
                                 t0_us=(.04, -.3, .3), flight_path_m=10., shape=(.6, 0., .7),
                                 nodes_per_bin=12, fixed_log_beam=coeff, c=1.3)
     assert c.t0_us == pytest.approx(0., abs=2e-6)
@@ -72,10 +80,8 @@ def test_mcp_reference_calibration():
                                       dict(temperature_k=0., t0_us=(.02,-.3,.3), flight_path_m=(10.001,9.9,10.1)))
     assert c["t0_us"] == pytest.approx(0., abs=.002)
     assert c["flight_path_m"] == pytest.approx(10., abs=.0002)
-    path = Path(__file__).resolve().parents[1] / "crates/nereids-counts/src/model_tests/detector_counts.csv"
-    beam, sample = np.rint(np.loadtxt(path, delimiter=",").T * 1e7).astype(np.uint64)
-    coeff = .32 * (np.linspace(97 - 7*.6 - 38*.7, 107 + 7*.6 + .7, 4) - 102.)
-    c = server.calibrate_counts(sample.tolist(), beam.tolist(), list(range(97,108)), [entry],
+    edges, beam, sample, coeff = _counts_reference()
+    c = server.calibrate_counts(sample.tolist(), beam.tolist(), edges.tolist(), [entry],
                                 dict(temperature_k=0., t0_us=(.04,-.3,.3), flight_path_m=10., shape=(.6,0.,.7),
                                      fixed_log_beam=coeff.tolist(), nodes_per_bin=12, c=1.3))
     assert c["t0_us"] == pytest.approx(0., abs=2e-6)
