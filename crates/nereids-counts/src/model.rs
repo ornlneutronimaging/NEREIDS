@@ -8,14 +8,22 @@ use nereids_physics::{doppler, xs::CrossSectionPlan};
 type GroupPlan<'a> = Vec<(CrossSectionPlan<'a>, f64)>;
 type Spectra = (Vec<Vec<f64>>, Vec<Vec<f64>>);
 
-pub(crate) struct CountsModel<'a> {
-    data: &'a CountsData,
-    config: &'a CountsConfig,
+pub(crate) struct Prepared<'a> {
+    edges: Vec<f64>,
+    nominal: EnergyScale,
+    peaks: Vec<f64>,
+    coefficients: usize,
     plans: Vec<GroupPlan<'a>>,
     energies: Vec<f64>,
     response: Vec<Vec<(usize, f64)>>,
     basis: Vec<Vec<f64>>,
     fixed_spectra: Option<Spectra>,
+}
+
+pub(crate) struct CountsModel<'a> {
+    data: &'a CountsData,
+    config: &'a CountsConfig,
+    prepared: std::sync::Arc<Prepared<'a>>,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) beam_start: usize,
     pub(crate) norm_start: usize,
@@ -41,9 +49,9 @@ fn spectra(plans: &[GroupPlan<'_>], energies: &[f64], temp: f64) -> Result<Spect
     Ok((values, slopes))
 }
 
-impl<'a> CountsModel<'a> {
+impl<'a> Prepared<'a> {
     pub(crate) fn new(
-        data: &'a CountsData,
+        data: &CountsData,
         calibration: &Calibration,
         config: &'a CountsConfig,
     ) -> Result<Self, CountsError> {
@@ -97,7 +105,6 @@ impl<'a> CountsModel<'a> {
             .collect();
         let spline = BeamSpline::log_uniform(&grid, config.interior_knots)?;
         let basis = spline.design(grid.nodes())?;
-        let mut parameters = Vec::new();
         let mut plans = Vec::new();
         let mut peaks = Vec::new();
         for group in &config.groups {
@@ -127,27 +134,62 @@ impl<'a> CountsModel<'a> {
                 }
             }
             plans.push(plan);
-            parameters.push(group.density);
         }
         config.temperature.validate()?;
         if config.temperature.lower < 0.0 {
             return Err(CountsError::InvalidInput("temperature must be nonnegative"));
         }
+        let fixed_spectra = if config.temperature.free() {
+            None
+        } else {
+            Some(spectra(&plans, &energies, config.temperature.initial)?)
+        };
+        Ok(Self {
+            nominal,
+            edges,
+            peaks,
+            coefficients: spline.coefficient_count(),
+            plans,
+            energies,
+            response,
+            basis,
+            fixed_spectra,
+        })
+    }
+}
+
+impl<'a> CountsModel<'a> {
+    pub(crate) fn new(
+        data: &'a CountsData,
+        calibration: &Calibration,
+        config: &'a CountsConfig,
+    ) -> Result<Self, CountsError> {
+        let prepared = std::sync::Arc::new(Prepared::new(data, calibration, config)?);
+        Self::for_region(data, config, prepared)
+    }
+
+    pub(crate) fn for_region(
+        data: &'a CountsData,
+        config: &'a CountsConfig,
+        prepared: std::sync::Arc<Prepared<'a>>,
+    ) -> Result<Self, CountsError> {
+        let mut parameters: Vec<_> = config.groups.iter().map(|g| g.density).collect();
         let mut in_resonance = false;
         let mut outside = false;
         let mut min = f64::INFINITY;
         let mut max = 0.0_f64;
-        for (i, cell) in edges
+        for (i, cell) in prepared
+            .edges
             .windows(2)
             .enumerate()
             .filter(|(i, _)| data.included(*i))
         {
-            let e = nominal.energy_ev(cell[0].midpoint(cell[1]));
+            let e = prepared.nominal.energy_ev(cell[0].midpoint(cell[1]));
             min = min.min(e);
             max = max.max(e);
-            let hit = peaks.iter().any(|&peak| {
-                let time = nominal.tof_us(peak);
-                time >= edges[i] && time < edges[i + 1]
+            let hit = prepared.peaks.iter().any(|&peak| {
+                let time = prepared.nominal.tof_us(peak);
+                time >= prepared.edges[i] && time < prepared.edges[i + 1]
             });
             in_resonance |= hit;
             outside |= !hit;
@@ -167,7 +209,7 @@ impl<'a> CountsModel<'a> {
         }
         parameters.push(config.temperature);
         let beam_start = parameters.len();
-        let n = spline.coefficient_count();
+        let n = prepared.coefficients;
         let (count, initial) = match &config.beam {
             Beam::Free => {
                 let total: f64 = data
@@ -177,7 +219,8 @@ impl<'a> CountsModel<'a> {
                     .filter(|(i, _)| data.included(*i))
                     .map(|(_, y)| *y as f64)
                     .sum();
-                let width: f64 = edges
+                let width: f64 = prepared
+                    .edges
                     .windows(2)
                     .enumerate()
                     .filter(|(i, _)| data.included(*i))
@@ -234,19 +277,10 @@ impl<'a> CountsModel<'a> {
                 "more free parameters than included bins",
             ));
         }
-        let fixed_spectra = if config.temperature.free() {
-            None
-        } else {
-            Some(spectra(&plans, &energies, config.temperature.initial)?)
-        };
         Ok(Self {
             data,
             config,
-            plans,
-            energies,
-            response,
-            basis,
-            fixed_spectra,
+            prepared,
             parameters,
             beam_start,
             norm_start,
@@ -269,18 +303,18 @@ impl<'a> CountsModel<'a> {
         } else {
             vec![]
         };
-        let groups = self.plans.len();
+        let groups = self.prepared.plans.len();
         let owned;
-        let (sigma, dsigma) = if let Some(xs) = &self.fixed_spectra {
+        let (sigma, dsigma) = if let Some(xs) = &self.prepared.fixed_spectra {
             xs
         } else {
-            owned = spectra(&self.plans, &self.energies, p[groups])?;
+            owned = spectra(&self.prepared.plans, &self.prepared.energies, p[groups])?;
             &owned
         };
         let beam = &p[self.beam_start..self.norm_start];
         let norm = &p[self.norm_start..self.norm_start + 4];
-        for (j, &energy) in self.energies.iter().enumerate() {
-            let basis = &self.basis[j];
+        for (j, &energy) in self.prepared.energies.iter().enumerate() {
+            let basis = &self.prepared.basis[j];
             let (coeff, gain) = match &self.config.beam {
                 Beam::Free => (beam, 0.0),
                 Beam::FixedShape(c) => (c.as_slice(), beam[0]),
@@ -301,7 +335,7 @@ impl<'a> CountsModel<'a> {
                 return Err(CountsError::InvalidPrediction);
             }
             let dt: f64 = dsigma.iter().zip(p).map(|(s, n)| s[j] * n).sum();
-            for &(k, w) in &self.response[j] {
+            for &(k, w) in &self.prepared.response[j] {
                 let o = w * flux;
                 let s = w * sample;
                 means[k] += o;

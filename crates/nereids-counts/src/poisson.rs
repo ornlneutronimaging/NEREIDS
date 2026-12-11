@@ -329,8 +329,8 @@ pub(crate) fn fit_poisson(
     counts: &[Option<u64>],
     start: &[f64],
     bounds: &[(f64, f64)],
+    max_iterations: usize,
 ) -> Result<PoissonFit, PoissonError> {
-    const MAX_ITERATIONS: usize = 200;
     if start.len() != bounds.len() {
         return Err(PoissonError::InvalidDimensions);
     }
@@ -351,7 +351,7 @@ pub(crate) fn fit_poisson(
         }
         parameters.push(x.clamp(lo, hi));
     }
-    for iterations in 0..=MAX_ITERATIONS {
+    for iterations in 0..=max_iterations {
         let expected = model.expected(&parameters)?;
         let deviance = half_deviance(counts, &expected)?;
         let active = parameters
@@ -370,7 +370,7 @@ pub(crate) fn fit_poisson(
         // scoring step must offer no deviance decrease beyond round-off.
         let stationary = !scoring.irregular
             && Cholesky::factor(&scoring.information, 0.0)?.score_norm(&scoring.score) <= 1e-4;
-        if iterations == MAX_ITERATIONS && !stationary {
+        if iterations == max_iterations && !stationary {
             return Err(PoissonError::IterationLimit(
                 scoring.result(parameters, active, deviance, included, iterations)?,
             ));
@@ -379,7 +379,7 @@ pub(crate) fn fit_poisson(
         if stationary && trial == parameters {
             return scoring.result(parameters, active, deviance, included, iterations);
         }
-        if iterations == MAX_ITERATIONS {
+        if iterations == max_iterations {
             return Err(PoissonError::IterationLimit(
                 scoring.result(parameters, active, deviance, included, iterations)?,
             ));

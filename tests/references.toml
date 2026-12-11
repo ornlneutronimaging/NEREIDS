@@ -1087,3 +1087,17 @@ source = "For data 1.000001 ± 0.125 at p=1, the unit-slope step predicts a chi-
 ["nereids-counts::poisson::tests::cutoff_rate_converges"]
 kind = "closed-form"
 source = "Discontinuous linear mean with a relative 1e-12 jump on either side of the exact Poisson optimum at rate one."
+
+["nereids-counts::model_tests::scipy_sloped_beam_and_reference_calibration"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/detector_counts.csv"
+generator = "crates/nereids-counts/src/model_tests/generate.py"
+version = "SciPy 1.18.1 adaptive Gauss-Kronrod quadrature of a single Breit-Wigner line and exponentially modified Gaussian delay"
+
+["nereids-counts::model_tests::thermal_jacobian_and_resonance_window"]
+kind = "consistency"
+source = "Central differences of both detector-arm predictions at 400 K with a 0.01 K perturbation; a mask admitting only the resonance bin supplies no off-resonance normalization."
+
+["nereids-counts::model_tests::pooled_shape_and_model_domains"]
+kind = "closed-form"
+source = "For spatially uniform spectral shape with gains 100 and 200 and T=0.4, both densities equal -ln(0.4)/2. No quadrature exists at order zero, negative normalization is unphysical, and a zero iteration limit preserves the initial state."

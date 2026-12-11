@@ -139,6 +139,15 @@ pub fn calibrate_counts(
     let mut config = config.clone();
     config.groups = reference.composition.clone();
     config.temperature = Parameter::fixed(reference.temperature_k);
+    if reference
+        .composition
+        .iter()
+        .any(|g| !g.density.lower.is_finite() || !g.density.upper.is_finite())
+    {
+        return Err(CountsError::InvalidInput(
+            "reference densities require a fixed value or finite tolerance",
+        ));
+    }
     let geometry = reference.geometry();
     for p in &geometry {
         p.validate()?;
@@ -163,7 +172,13 @@ pub fn calibrate_counts(
             "calibration has more unknowns than observations",
         ));
     }
-    let fit = fit_poisson(&model, &data.observed(), &start, &bounds)?;
+    let fit = fit_poisson(
+        &model,
+        &data.observed(),
+        &start,
+        &bounds,
+        model.config.max_iterations,
+    )?;
     let mut result = reference.calibration(&fit.parameters)?;
     result.covariance = fit.covariance[..n]
         .iter()

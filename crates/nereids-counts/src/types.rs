@@ -66,6 +66,7 @@ pub struct CountsConfig {
     pub beam: Beam,
     pub interior_knots: usize,
     pub nodes_per_bin: usize,
+    pub max_iterations: usize,
     /// Parameter order is Anorm, b0, b1, b2 for the quadratic in log energy.
     pub normalization: [Parameter; 4],
     pub background_scales: [Parameter; 2],
@@ -81,6 +82,7 @@ impl Default for CountsConfig {
             beam: Beam::Free,
             interior_knots: 0,
             nodes_per_bin: 4,
+            max_iterations: 200,
             normalization: [
                 Parameter::fixed(1.0),
                 Parameter::fixed(1.0),
@@ -112,6 +114,8 @@ pub struct Calibration {
 
 #[derive(Clone, Debug)]
 pub struct CountsFit {
+    pub expected_open: Vec<f64>,
+    pub expected_sample: Vec<f64>,
     pub densities: Vec<f64>,
     pub density_errors: Vec<Option<f64>>,
     pub temperature_k: f64,
@@ -170,7 +174,7 @@ impl From<nereids_physics::resolution::ResolutionError> for CountsError {
 impl CountsData {
     pub(crate) fn validate(&self) -> Result<(), CountsError> {
         let n = self.open.len();
-        if self.bin_edges_us.is_empty() {
+        if self.bin_edges_us.is_empty() || self.bin_edges_us.len() == n {
             return Err(CountsError::EdgesRequired);
         }
         if n == 0

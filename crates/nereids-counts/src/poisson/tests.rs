@@ -1,5 +1,14 @@
 use super::*;
 
+fn fit_poisson(
+    model: &impl PoissonModel,
+    counts: &[Option<u64>],
+    start: &[f64],
+    bounds: &[(f64, f64)],
+) -> Result<PoissonFit, PoissonError> {
+    super::fit_poisson(model, counts, start, bounds, 200)
+}
+
 fn close(actual: f64, expected: f64, tolerance: f64) {
     assert!(
         (actual - expected).abs() <= tolerance,
@@ -244,29 +253,27 @@ impl Curve {
 
 impl PoissonModel for Curve {
     fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
-        Ok({
-            self.x
-                .iter()
-                .map(|&x| match p {
-                    &[a, b] => (a + b * x).exp(),
-                    _ => Self::peaks(x).iter().zip(p).map(|(w, a)| w * a).sum(),
-                })
-                .collect()
-        })
+        Ok(self
+            .x
+            .iter()
+            .map(|&x| match p {
+                &[a, b] => (a + b * x).exp(),
+                _ => Self::peaks(x).iter().zip(p).map(|(w, a)| w * a).sum(),
+            })
+            .collect())
     }
     fn jacobian(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
-        Ok({
-            self.x
-                .iter()
-                .map(|&x| match p {
-                    &[a, b] => {
-                        let mu = (a + b * x).exp();
-                        vec![mu, x * mu]
-                    }
-                    _ => Self::peaks(x).to_vec(),
-                })
-                .collect()
-        })
+        Ok(self
+            .x
+            .iter()
+            .map(|&x| match p {
+                &[a, b] => {
+                    let mu = (a + b * x).exp();
+                    vec![mu, x * mu]
+                }
+                _ => Self::peaks(x).to_vec(),
+            })
+            .collect())
     }
 }
 
@@ -373,16 +380,12 @@ struct EvenMean;
 
 impl PoissonModel for EvenMean {
     fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
-        Ok({
-            let t = p[0];
-            vec![0.25 + t * t * (1.75 - 0.203125 * t * t)]
-        })
+        let t = p[0];
+        Ok(vec![0.25 + t * t * (1.75 - 0.203125 * t * t)])
     }
     fn jacobian(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
-        Ok({
-            let t = p[0];
-            vec![vec![t * (3.5 - 0.8125 * t * t)]]
-        })
+        let t = p[0];
+        Ok(vec![vec![t * (3.5 - 0.8125 * t * t)]])
     }
 }
 
@@ -399,10 +402,8 @@ struct Correlated;
 
 impl PoissonModel for Correlated {
     fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
-        Ok({
-            let base = 10000.5 + (p[0] + p[1]);
-            vec![base, base + 1e-5 * p[1]]
-        })
+        let base = 10000.5 + (p[0] + p[1]);
+        Ok(vec![base, base + 1e-5 * p[1]])
     }
     fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
         Ok(vec![vec![1.0, 1.0], vec![1.0, 1.00001]])

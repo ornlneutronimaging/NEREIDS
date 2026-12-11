@@ -1,6 +1,7 @@
-use crate::model::CountsModel;
+use crate::model::{CountsModel, Prepared};
 use crate::poisson::{PoissonError, fit_poisson};
 use crate::{Beam, Calibration, CountsConfig, CountsData, CountsError, CountsFit};
+use std::sync::Arc;
 
 impl From<PoissonError> for CountsError {
     fn from(e: PoissonError) -> Self {
@@ -46,7 +47,13 @@ fn solve(
         .iter()
         .map(|p| (p.lower, p.upper))
         .collect();
-    let fit = fit_poisson(model, &data.observed(), &start, &bounds)?;
+    let fit = fit_poisson(
+        model,
+        &data.observed(),
+        &start,
+        &bounds,
+        config.max_iterations,
+    )?;
     let p = &fit.parameters;
     let ng = config.groups.len();
     let errors: Vec<_> = fit
@@ -62,7 +69,10 @@ fn solve(
     let mut scales = p[model.norm_start + 4..].iter().copied();
     let fitted_background =
         std::array::from_fn(|i| data.background[i].as_ref().and_then(|_| scales.next()));
+    let (expected_open, expected_sample) = model.predict(p)?;
     Ok(CountsFit {
+        expected_open,
+        expected_sample,
         densities: p[..ng].to_vec(),
         density_errors: errors[..ng].to_vec(),
         temperature_k: p[ng],
@@ -107,6 +117,7 @@ pub fn map_counts(
             return Err(CountsError::InvalidInput("region detector edges differ"));
         }
     }
+    let prepared = Arc::new(Prepared::new(first, calibration, config)?);
     let mut regional = config.clone();
     if config.shared_beam_shape && matches!(config.beam, Beam::Free) {
         let mut total = first.clone();
@@ -142,13 +153,20 @@ pub fn map_counts(
                 }
             }
         }
-        regional.beam =
-            Beam::FixedShape(fit_counts(&total, calibration, config)?.beam_coefficients);
+        let pooled = CountsModel::for_region(&total, config, prepared.clone())?;
+        match solve(&pooled, &total, config) {
+            Ok(fit) => regional.beam = Beam::FixedShape(fit.beam_coefficients),
+            Err(e) => {
+                return Ok(CountsMap {
+                    fits: vec![Err(e); cube.regions.len()],
+                });
+            }
+        }
     }
     let models: Vec<_> = cube
         .regions
         .iter()
-        .map(|d| CountsModel::new(d, calibration, &regional))
+        .map(|d| CountsModel::for_region(d, &regional, prepared.clone()))
         .collect::<Result<_, _>>()?;
     let mut fits = Vec::with_capacity(models.len());
     for (i, (d, model)) in cube.regions.iter().zip(models).enumerate() {
