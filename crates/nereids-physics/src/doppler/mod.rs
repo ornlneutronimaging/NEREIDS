@@ -1,5 +1,5 @@
 use crate::xs::{CrossSectionError, CrossSectionPlan, CrossSections};
-use nereids_core::constants::BOLTZMANN_EV_PER_K;
+use nereids_core::units::BOLTZMANN_EV_PER_K;
 use std::f64::consts::PI;
 
 mod quadrature;

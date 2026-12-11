@@ -9,7 +9,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use nereids_core::constants::{EV_TO_JOULES, NEUTRON_MASS_KG};
+use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
 use nereids_fitting::joint_poisson::{self, JointPoissonFitConfig, JointPoissonObjective};
 use nereids_fitting::lm::{self, FitModel, LmConfig, LmResult};
@@ -320,9 +320,7 @@ pub struct UnifiedFitConfig {
     precomputed_resolution_plan: Option<Arc<nereids_physics::resolution::ResolutionPlan>>,
 
     // ── Energy-scale calibration (SAMMY TZERO equivalent) ──
-    /// When true, fit t₀ (μs) and L_scale (dimensionless) parameters.
-    /// These adjust the energy axis during fitting:
-    ///   E_corr = (TOF_FACTOR * L * L_scale / (t_nom - t₀))²
+    /// Fit the time origin and flight path scale.
     fit_energy_scale: bool,
     /// Initial t₀ value in microseconds (default 0.0).
     t0_init_us: f64,
@@ -1568,15 +1566,11 @@ fn peak_match_energy_scale_seed(
             _ => best[k] = Some((e_dip, depth)),
         }
     }
-    // Matched (tof_nominal, tof_measured) pairs.  The common factor
-    // `tof_factor · flight_path` must match `EnergyScaleTransmissionModel`'s
-    // `corrected_energies` (it cancels in the slope but sets the intercept t0).
-    let tof_factor = (0.5 * NEUTRON_MASS_KG / EV_TO_JOULES).sqrt() * 1.0e6;
-    let c = tof_factor * flight_path_m;
+    let scale = EnergyScale::nominal(flight_path_m);
     let pairs: Vec<(f64, f64)> = res_e
         .iter()
         .zip(best.iter())
-        .filter_map(|(&re, b)| b.map(|(e_dip, _)| (c / re.sqrt(), c / e_dip.sqrt())))
+        .filter_map(|(&re, b)| b.map(|(e_dip, _)| (scale.tof_us(re), scale.tof_us(e_dip))))
         .collect();
     if pairs.len() < 2 {
         return None;
@@ -2726,12 +2720,7 @@ pub struct SpectrumFitResult {
     /// Fitted flight-path scale factor (SAMMY TZERO L₀, dimensionless).
     /// `None` when energy-scale fitting is not enabled.
     pub l_scale: Option<f64>,
-    /// The nominal flight path (m) the energy-scale fit was configured
-    /// with — stored so [`Self::corrected_energies`] reproduces the
-    /// transform with the SAME flight path the fit used, closing the
-    /// caller-resupplied-mismatch channel (issue #634 review: a wrong but
-    /// positive flight path silently changes the t₀ term).  `None` when
-    /// energy-scale fitting is not enabled.
+    /// Nominal flight path in meters for the fitted energy scale.
     pub energy_scale_flight_path_m: Option<f64>,
     /// Conditional binomial deviance per degree of freedom for counts fits.
     pub deviance_per_dof: Option<f64>,
@@ -2763,48 +2752,6 @@ pub struct SpectrumFitResult {
     /// tracing dependency, and structured warnings survive across the
     /// PyO3 / GUI boundaries.
     pub warnings: Vec<String>,
-}
-
-impl SpectrumFitResult {
-    /// Map a nominal energy grid through the fitted SAMMY energy scale
-    /// `(t0_us, l_scale)` to the corrected (calibrated) energies the fit
-    /// evaluated the physics on (issue #634).
-    ///
-    /// This exposes the transform the fitter used so downstream code never
-    /// has to re-derive it — replicating it by hand with a `+t0` sign
-    /// (instead of the correct `−t0`) caused a silent +400 K temperature bias
-    /// in the field. It reuses the canonical
-    /// [`corrected_energy_grid`](nereids_fitting::resolution_calib::corrected_energy_grid)
-    /// (SAMMY `dat/mdat0.f90:189`, −t0 convention) with the SAME flight path
-    /// the fit was configured with (stored on the result), so a mismatched
-    /// caller-supplied flight path cannot silently skew the t₀ term.
-    ///
-    /// One divergence from the fit's internal evaluation: at a DEGENERATE
-    /// `t0` at/past the grid's shortest flight time, the model clamps `t0`
-    /// just below the limit and keeps evaluating, while this accessor
-    /// returns `Some(Err(_))` — a degenerate calibration should be
-    /// re-examined, not silently reproduced.
-    ///
-    /// Returns `None` when energy-scale fitting was not enabled — the
-    /// corrected grid would equal the input, but `None` distinguishes
-    /// "not fitted" from "fitted to the identity".
-    pub fn corrected_energies(
-        &self,
-        nominal_energies: &[f64],
-    ) -> Option<Result<Vec<f64>, PipelineError>> {
-        match (self.t0_us, self.l_scale, self.energy_scale_flight_path_m) {
-            (Some(t0), Some(l_scale), Some(flight_path_m)) => Some(
-                nereids_fitting::resolution_calib::corrected_energy_grid(
-                    nominal_energies,
-                    t0,
-                    l_scale,
-                    flight_path_m,
-                )
-                .map_err(|e| PipelineError::InvalidParameter(e.to_string())),
-            ),
-            _ => None,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -3939,13 +3886,8 @@ mod tests {
         let nominal: Vec<f64> = (0..801).map(|i| 4.0 + (i as f64) * 0.05).collect();
 
         // TRUE corrected energies: each nominal bin's true physical energy.
-        let e_true = nereids_fitting::resolution_calib::corrected_energy_grid(
-            &nominal,
-            true_t0,
-            true_l_scale,
-            flight_path,
-        )
-        .unwrap();
+        let e_true =
+            EnergyScale::calibrate_grid(&nominal, true_t0, true_l_scale, flight_path).unwrap();
         // Clean transmission at the true energies + true T, indexed by bin.
         let (t_obs, sigma) =
             synthetic_transmission_at_temp(&data, true_density, true_temp, &e_true);
@@ -4001,13 +3943,8 @@ mod tests {
         let true_l_scale = 1.004_f64;
         let flux = 1.0e4_f64;
         let nominal: Vec<f64> = (0..801).map(|i| 4.0 + (i as f64) * 0.05).collect();
-        let e_true = nereids_fitting::resolution_calib::corrected_energy_grid(
-            &nominal,
-            true_t0,
-            true_l_scale,
-            flight_path,
-        )
-        .unwrap();
+        let e_true =
+            EnergyScale::calibrate_grid(&nominal, true_t0, true_l_scale, flight_path).unwrap();
         let (t_true, _) = synthetic_transmission_at_temp(&data, true_density, true_temp, &e_true);
         let open_beam = vec![flux; t_true.len()];
         let sample_counts: Vec<f64> = t_true.iter().map(|&t| flux * t).collect();
@@ -4083,13 +4020,8 @@ mod tests {
         let true_t0 = 0.6_f64;
         let true_l_scale = 1.004_f64;
         let nominal: Vec<f64> = (0..801).map(|i| 4.0 + (i as f64) * 0.05).collect();
-        let e_true = nereids_fitting::resolution_calib::corrected_energy_grid(
-            &nominal,
-            true_t0,
-            true_l_scale,
-            flight_path,
-        )
-        .unwrap();
+        let e_true =
+            EnergyScale::calibrate_grid(&nominal, true_t0, true_l_scale, flight_path).unwrap();
         let (t_clean, sigma) =
             synthetic_transmission_at_temp(&data, true_density, true_temp, &e_true);
         // Matched Gaussian noise so both fits reach reduced_chi²≈1 and σ_T
@@ -4225,117 +4157,6 @@ mod tests {
             "independent covariance reconstruction σ_T={sigma_t_recon:.5} must match \
              the solver-reported σ_T={sigma_t_joint:.5} to <0.1%, got {rel:.3e} \
              (a mismatch means the solver read T's σ from the wrong covariance slot)"
-        );
-    }
-
-    /// Issue #634: `SpectrumFitResult::corrected_energies` reuses the canonical
-    /// transform and returns `None` when the energy scale was not fitted.
-    #[test]
-    fn test_spectrum_result_corrected_energies() {
-        let nominal: Vec<f64> = (0..50).map(|i| 5.0 + i as f64 * 0.3).collect();
-        let flight_path = 25.0;
-        let (t0, ls) = (0.4_f64, 1.003_f64);
-        // Hand-computed oracle — deliberately NOT `corrected_energy_grid`
-        // (the very helper the accessor delegates to), so a sign flip,
-        // argument swap, or wrong flight-path source in the accessor wiring
-        // cannot cancel (issue #634 review: circular-oracle gap).  Formula
-        // per SAMMY dat/mdat0.f90:189: E' = (kl·ls / (kl/√E − t0))².
-        let kl = nereids_physics::resolution::TOF_FACTOR * flight_path;
-        let expected: Vec<f64> = nominal
-            .iter()
-            .map(|&e| {
-                let tof = kl / e.sqrt();
-                (kl * ls / (tof - t0)).powi(2)
-            })
-            .collect();
-
-        let mk = |t0: Option<f64>, ls: Option<f64>, fp: Option<f64>| SpectrumFitResult {
-            densities: vec![0.001],
-            uncertainties: None,
-            reduced_chi_squared: 1.0,
-            converged: true,
-            iterations: 1,
-            temperature_k: None,
-            temperature_k_unc: None,
-            anorm: 1.0,
-            background: [0.0; 3],
-            back_d: None,
-            back_f: None,
-            t0_us: t0,
-            l_scale: ls,
-            energy_scale_flight_path_m: fp,
-            deviance_per_dof: None,
-            baseline: None,
-            baseline_e_ref_ev: None,
-            warnings: Vec::new(),
-        };
-
-        // Fitted energy scale → Some(corrected grid) == the canonical
-        // transform at the STORED flight path.
-        let got = mk(Some(t0), Some(ls), Some(flight_path))
-            .corrected_energies(&nominal)
-            .expect("Some when energy scale fitted")
-            .unwrap();
-        assert_eq!(got, expected);
-        // Not fitted → None (distinguishes "unfit" from "fitted to identity").
-        assert!(mk(None, None, None).corrected_energies(&nominal).is_none());
-        assert!(
-            mk(Some(t0), None, None)
-                .corrected_energies(&nominal)
-                .is_none()
-        );
-
-        // Invalid scale values are REJECTED, not squared into plausible
-        // grids (#634 review): the transform is even in l_scale (a negative
-        // l_scale would silently return the same grid as its positive
-        // counterpart), flight_path_m = 0 with t0 < 0 would return all
-        // zeros, and a NaN l_scale would return Ok(NaN).
-        assert!(
-            mk(Some(t0), Some(ls), Some(0.0))
-                .corrected_energies(&nominal)
-                .unwrap()
-                .is_err()
-        );
-        assert!(
-            mk(Some(t0), Some(ls), Some(-25.0))
-                .corrected_energies(&nominal)
-                .unwrap()
-                .is_err()
-        );
-        assert!(
-            mk(Some(t0), Some(-1.0), Some(flight_path))
-                .corrected_energies(&nominal)
-                .unwrap()
-                .is_err()
-        );
-        assert!(
-            mk(Some(t0), Some(f64::NAN), Some(flight_path))
-                .corrected_energies(&nominal)
-                .unwrap()
-                .is_err()
-        );
-        // A garbage NOMINAL grid is rejected too — including at the exact
-        // identity (t0=0, ls=1), which previously passed the grid through
-        // verbatim (#634 review: inconsistent Ok/Err contract).
-        assert!(
-            mk(Some(0.0), Some(1.0), Some(flight_path))
-                .corrected_energies(&[1.0, f64::NAN, 3.0])
-                .unwrap()
-                .is_err()
-        );
-        assert!(
-            mk(Some(t0), Some(ls), Some(flight_path))
-                .corrected_energies(&[0.0, 1.0])
-                .unwrap()
-                .is_err()
-        );
-        // Non-ascending grids are rejected on the Rust surface too, matching
-        // the Python binding's standard validation (#634 review R4).
-        assert!(
-            mk(Some(t0), Some(ls), Some(flight_path))
-                .corrected_energies(&[5.0, 4.0, 6.0])
-                .unwrap()
-                .is_err()
         );
     }
 

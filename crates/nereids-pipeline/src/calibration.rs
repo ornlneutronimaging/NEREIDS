@@ -3,23 +3,10 @@
 //! Finds the flight path length (L) and TOF delay (t₀) that best align
 //! a measured transmission spectrum with the ENDF resonance model.
 //!
-//! The energy-TOF relationship is:
-//!
-//!   E = C · (L / (t − t₀))²
-//!
-//! where C = mₙ / 2 ≈ 5.2276e-9 [eV·s²/m²].
-//!
-//! When L or t₀ differ from the values assumed during data reduction,
-//! resonance positions shift in the energy domain, causing catastrophic
-//! chi² degradation (e.g. 436 → 2.7 for a 0.3% L correction on VENUS).
-
-#[cfg(test)]
-use nereids_core::constants::{EV_TO_JOULES, NEUTRON_MASS_KG};
 use nereids_core::types::IsotopeGroup;
+use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
 use nereids_fitting::lm::LmConfig;
-use nereids_fitting::resolution_calib::corrected_energy_grid;
-use nereids_physics::resolution::TOF_FACTOR;
 use nereids_physics::transmission::{self, InstrumentParams, SampleParams};
 
 use crate::error::PipelineError;
@@ -240,7 +227,7 @@ fn dip_match_anchor(
         .fold(f64::INFINITY, f64::min);
     let grid_res = (e_hi - e_lo) / (n as f64 - 1.0);
     let tol = (0.5 * min_spacing).max(2.0 * grid_res);
-    let kl = TOF_FACTOR * assumed_flight_path_m;
+    let nominal = EnergyScale::nominal(assumed_flight_path_m);
     let mut candidates: Vec<(f64, usize, usize)> = Vec::new(); // (dist, res idx, dip idx)
     for (ri, &er) in res_e.iter().enumerate() {
         for (di, &d) in dips.iter().enumerate() {
@@ -260,7 +247,7 @@ fn dip_match_anchor(
         }
         res_used[ri] = true;
         dip_used[di] = true;
-        pairs.push((kl / dips[di].sqrt(), kl / res_e[ri].sqrt()));
+        pairs.push((nominal.tof_us(dips[di]), nominal.tof_us(res_e[ri])));
     }
     if pairs.len() < 2 {
         return None;
@@ -642,7 +629,8 @@ pub fn calibrate_energy(
             if i_l == 0 && i_t == 2 {
                 continue; // the identity candidate is (n_seed, seed_chi2) above
             }
-            let Ok(e_c) = corrected_energy_grid(energies_nominal, t0, ls, assumed_flight_path_m)
+            let Ok(e_c) =
+                EnergyScale::calibrate_grid(energies_nominal, t0, ls, assumed_flight_path_m)
             else {
                 continue; // degenerate candidate (t0 past the shortest TOF)
             };
@@ -679,7 +667,7 @@ pub fn calibrate_energy(
             for i_t in -5..=5_i32 {
                 let t0 = t0_a + f64::from(i_t) * 0.25;
                 let Ok(e_c) =
-                    corrected_energy_grid(energies_nominal, t0, ls, assumed_flight_path_m)
+                    EnergyScale::calibrate_grid(energies_nominal, t0, ls, assumed_flight_path_m)
                 else {
                     continue;
                 };
@@ -749,7 +737,7 @@ pub fn calibrate_energy(
         let anchor_grid = if a_t0 == 0.0 && a_ls == 1.0 {
             energies_nominal.to_vec()
         } else {
-            match corrected_energy_grid(energies_nominal, a_t0, a_ls, assumed_flight_path_m) {
+            match EnergyScale::calibrate_grid(energies_nominal, a_t0, a_ls, assumed_flight_path_m) {
                 Ok(g) => g,
                 // Degenerate anchor — the other anchor still runs; if every
                 // anchor is degenerate the no-winner guard below reports it.
@@ -828,8 +816,12 @@ pub fn calibrate_energy(
                 if t0_k.abs() < 1e-6 && (ls_k - 1.0).abs() < 1e-9 {
                     break;
                 }
-                match corrected_energy_grid(energies_nominal, t0_tot, ls_tot, assumed_flight_path_m)
-                {
+                match EnergyScale::calibrate_grid(
+                    energies_nominal,
+                    t0_tot,
+                    ls_tot,
+                    assumed_flight_path_m,
+                ) {
                     Ok(g) => grid = g,
                     Err(_) => {
                         failed = true;
@@ -865,9 +857,12 @@ pub fn calibrate_energy(
             // candidates could never latch (issue #634 review).
             for (t0_c, ls_c, fit) in candidates {
                 let n_c = fit.densities.first().copied().unwrap_or(f64::NAN) / total_abundance;
-                let Ok(e_c) =
-                    corrected_energy_grid(energies_nominal, t0_c, ls_c, assumed_flight_path_m)
-                else {
+                let Ok(e_c) = EnergyScale::calibrate_grid(
+                    energies_nominal,
+                    t0_c,
+                    ls_c,
+                    assumed_flight_path_m,
+                ) else {
                     continue;
                 };
                 let chi2_c = compute_chi2(
@@ -950,13 +945,12 @@ pub fn calibrate_energy(
     // the caller's ORIGINAL nominal grid and assumed flight path — the
     // pre-#634 output convention.
     let energies_corrected =
-        corrected_energy_grid(energies_nominal, t0_tot, ls_tot, assumed_flight_path_m).map_err(
-            |e| {
+        EnergyScale::calibrate_grid(energies_nominal, t0_tot, ls_tot, assumed_flight_path_m)
+            .map_err(|e| {
                 PipelineError::InvalidParameter(format!(
                     "calibrate_energy: degenerate calibration: {e}"
                 ))
-            },
-        )?;
+            })?;
 
     // Final chi² over VALID bins with the original grid objective
     // (`compute_chi2`), preserving the pre-#634 chi²_r semantics exactly:
@@ -1528,16 +1522,9 @@ mod tests {
         let abundances = vec![0.5, 0.5];
 
         let e_nominal: Vec<f64> = (0..150).map(|i| 5.0 + i as f64 * 0.2).collect();
-        let mass_factor = 0.5 * NEUTRON_MASS_KG / EV_TO_JOULES;
-        let tof_s: Vec<f64> = e_nominal
-            .iter()
-            .map(|&e| assumed_l * (mass_factor / e).sqrt())
-            .collect();
-        let true_t0_s = true_t0_us * 1e-6;
-        let e_true: Vec<f64> = tof_s
-            .iter()
-            .map(|&t| mass_factor * (true_l / (t - true_t0_s)).powi(2))
-            .collect();
+        let e_true =
+            EnergyScale::calibrate_grid(&e_nominal, true_t0_us, true_l / assumed_l, assumed_l)
+                .unwrap();
 
         let pairs: Vec<_> = isotopes
             .iter()

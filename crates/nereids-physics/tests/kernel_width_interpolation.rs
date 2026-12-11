@@ -20,8 +20,8 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use nereids_physics::resolution::{
-    ResolutionFunction, TOF_FACTOR, TabulatedResolution, apply_resolution,
-    apply_resolution_with_plan, build_resolution_plan,
+    ResolutionFunction, TabulatedResolution, apply_resolution, apply_resolution_with_plan,
+    build_resolution_plan,
 };
 const FLIGHT_PATH_M: f64 = 25.0;
 const SIGMA_10EV_US: f64 = 2.0;
@@ -92,7 +92,7 @@ fn measured_sigma_t(tab: &TabulatedResolution, e0: f64, use_plan: bool) -> f64 {
         / total;
     let sigma_e = var.sqrt();
     // |dt/dE| = t/(2E) at e0 maps the energy-space width back to TOF.
-    let tof = TOF_FACTOR * FLIGHT_PATH_M / e0.sqrt();
+    let tof = nereids_core::units::EnergyScale::nominal(FLIGHT_PATH_M).tof_us(e0);
     sigma_e * tof / (2.0 * e0)
 }
 

@@ -528,13 +528,9 @@ impl PyFitResult {
                 let e = nominal_energies.as_slice()?;
                 require_non_empty_energy_grid(e)?;
                 validate_energy_grid(e)?;
-                let corr = nereids_fitting::resolution_calib::corrected_energy_grid(
-                    e,
-                    t0,
-                    l_scale,
-                    flight_path_m,
-                )
-                .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
+                let corr =
+                    nereids_core::units::EnergyScale::calibrate_grid(e, t0, l_scale, flight_path_m)
+                        .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
                 Ok(Some(PyArray1::from_vec(py, corr)))
             }
             _ => Ok(None),
@@ -1625,10 +1621,7 @@ fn tof_to_energy(tof_us: f64, flight_path_m: f64) -> PyResult<f64> {
             "flight_path_m must be positive and finite, got {flight_path_m}"
         )));
     }
-    Ok(nereids_core::constants::tof_to_energy(
-        tof_us,
-        flight_path_m,
-    ))
+    Ok(nereids_core::units::EnergyScale::nominal(flight_path_m).energy_ev(tof_us))
 }
 
 /// Convert energy (eV) to time-of-flight (μs).
@@ -1655,10 +1648,7 @@ fn energy_to_tof(energy_ev: f64, flight_path_m: f64) -> PyResult<f64> {
             "flight_path_m must be positive and finite, got {flight_path_m}"
         )));
     }
-    Ok(nereids_core::constants::energy_to_tof(
-        energy_ev,
-        flight_path_m,
-    ))
+    Ok(nereids_core::units::EnergyScale::nominal(flight_path_m).tof_us(energy_ev))
 }
 
 /// Load the selected library evaluation and verify its isotope.

@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nereids_core::constants::{EV_TO_JOULES, NEUTRON_MASS_KG};
+use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
 use nereids_physics::resolution::{self, ResolutionPlan};
 use nereids_physics::transmission::{self, InstrumentParams, SampleParams};
@@ -954,24 +954,7 @@ impl<M: FitModel> FitModel for NormalizedTransmissionModel<M> {
 
 // ── Energy-scale transmission model (SAMMY TZERO equivalent) ─────────────
 
-/// Transmission model with energy-scale calibration parameters (t₀, L_scale).
-///
-/// Carries per-isotope resonance data (NOT a precomputed σ grid) and rebuilds
-/// the TRUE cross-section at the corrected energies on each evaluation
-/// (issue #608), matching `forward_model`:
-///   1. Convert nominal energy → TOF: `t = TOF_FACTOR * L / √E_nom`
-///   2. Apply calibration: `t_corr = t - t₀`,
-///      `E_corr = (TOF_FACTOR * L * L_scale / t_corr)²`
-///   3. Evaluate σ(E_corr) directly via `reich_moore` + Doppler on a working
-///      grid built from `E_corr` (auxiliary extended grid under Gaussian
-///      resolution; `E_corr` itself for tabulated / no resolution) — NOT
-///      interpolation of a fixed σ grid, which clamps at the auxiliary
-///      boundary and drops resonance fine-structure.
-///   4. Beer-Lambert + resolution on the working grid, then extract the data
-///      points last.
-///
-/// This is equivalent to SAMMY's TZERO parameters.
-///
+/// Transmission at the fitted time origin and flight path.
 pub struct EnergyScaleTransmissionModel {
     /// Resonance parameters per isotope.  Issue #608: the energy-scale model
     /// evaluates the TRUE cross-section at the corrected energies (matching
@@ -1012,8 +995,6 @@ pub struct EnergyScaleTransmissionModel {
     nominal_energies: Vec<f64>,
     /// Flight path length in meters (used for TOF↔energy conversion).
     flight_path_m: f64,
-    /// TOF factor: sqrt(m_n / (2 * eV)) in μs·√eV/m.
-    tof_factor: f64,
     /// Index of t₀ (μs) in the parameter vector.
     t0_index: usize,
     /// Index of L_scale (dimensionless) in the parameter vector.
@@ -1139,12 +1120,6 @@ impl EnergyScaleTransmissionModel {
         l_scale_index: usize,
         instrument: Option<Arc<transmission::InstrumentParams>>,
     ) -> Self {
-        // TOF_FACTOR = sqrt(m_n / (2 · eV)) · 1e6 [μs·√eV/m].
-        // Use the CODATA 2018 values from nereids-core::constants so that
-        // this model, calibration.rs, and core::tof_to_energy all agree to
-        // machine precision (previously the inline approximations differed
-        // by ~5e-5 relative, enough to visibly shift sharp resonances).
-        let tof_factor = (0.5 * NEUTRON_MASS_KG / EV_TO_JOULES).sqrt() * 1.0e6;
         Self {
             resonance_data,
             density_indices,
@@ -1155,7 +1130,6 @@ impl EnergyScaleTransmissionModel {
             temperature_index: None,
             nominal_energies,
             flight_path_m,
-            tof_factor,
             t0_index,
             l_scale_index,
             instrument,
@@ -1273,44 +1247,19 @@ impl EnergyScaleTransmissionModel {
         Some(arc)
     }
 
-    /// Compute the corrected energy grid for given (t₀, L_scale).
-    ///
-    /// **Physical bound on `t0_us`.**  The corrected TOF is `tof - t0_us`,
-    /// where `tof = tof_factor · L / √E_nom`.  For the corrected grid to
-    /// remain physical, `tof_corr > 0` must hold for every bin — i.e.
-    /// `t0_us < min_i(tof_i) = tof_factor · L / √(max E_nom)`.  The
-    /// `EnergyScaleTransmissionModel` pipeline registers `t0_us` with
-    /// bounds of ±10 μs, which safely satisfies this invariant for VENUS
-    /// (L = 25 m, E ≤ 200 eV gives `min_tof ≈ 17.7 μs`).
-    ///
-    /// As a defensive measure — if a caller ever invokes this function
-    /// with a `t0_us` that would push any bin's `tof_corr` below zero —
-    /// we clamp `t0_us` to just under `min_tof` so the corrected grid
-    /// stays monotone and physical.  This is a safety net; the expected
-    /// path is that the optimizer's parameter bounds keep `t0_us` well
-    /// below the clamp threshold.
-    fn corrected_energies(&self, t0_us: f64, l_scale: f64) -> Vec<f64> {
-        if self.nominal_energies.is_empty() {
-            return Vec::new();
-        }
-        let l_eff = self.flight_path_m * l_scale;
-        // min(tof) over the grid = tof_factor * L / sqrt(max E_nom).
-        let min_tof = self
+    fn probe_energies(&self, t0_us: f64, l_scale: f64) -> Vec<f64> {
+        let nominal = EnergyScale::nominal(self.flight_path_m);
+        let min_time = self
             .nominal_energies
-            .iter()
-            .copied()
-            .fold(f64::INFINITY, |acc, e| {
-                acc.min(self.tof_factor * self.flight_path_m / e.sqrt())
-            });
-        let t0_limit = min_tof * (1.0 - 1.0e-12);
-        let t0_clamped = t0_us.min(t0_limit);
+            .last()
+            .map_or(f64::INFINITY, |&e| nominal.tof_us(e));
+        let scale = EnergyScale {
+            t0_us: t0_us.min(min_time * (1.0 - 1e-12)),
+            flight_path_m: self.flight_path_m * l_scale,
+        };
         self.nominal_energies
             .iter()
-            .map(|&e_nom| {
-                let tof = self.tof_factor * self.flight_path_m / e_nom.sqrt();
-                let tof_corr = tof - t0_clamped;
-                (self.tof_factor * l_eff / tof_corr).powi(2)
-            })
+            .map(|&e| scale.energy_ev(nominal.tof_us(e)))
             .collect()
     }
 
@@ -1477,7 +1426,7 @@ impl FitModel for EnergyScaleTransmissionModel {
     fn evaluate(&self, params: &[f64]) -> Result<Vec<f64>, FittingError> {
         let t0 = params[self.t0_index];
         let l_scale = params[self.l_scale_index];
-        let e_corr = self.corrected_energies(t0, l_scale);
+        let e_corr = self.probe_energies(t0, l_scale);
         // Public `evaluate` uses the plan cache: downstream the
         // Jacobian (+ joint-Poisson's gradient + Fisher) will re-call
         // `evaluate` at the SAME `(t0, L_scale)` before the next LM
@@ -1504,7 +1453,7 @@ impl FitModel for EnergyScaleTransmissionModel {
 
         let t0 = params[self.t0_index];
         let l_scale = params[self.l_scale_index];
-        let e_corr = self.corrected_energies(t0, l_scale);
+        let e_corr = self.probe_energies(t0, l_scale);
         let energy_scale_method = self.jacobian_method;
         let t0_free_pos = free_param_indices
             .iter()
@@ -1533,7 +1482,7 @@ impl FitModel for EnergyScaleTransmissionModel {
             let min_tof_us = self
                 .nominal_energies
                 .iter()
-                .map(|&e| self.tof_factor * self.flight_path_m / e.sqrt())
+                .map(|&e| EnergyScale::nominal(self.flight_path_m).tof_us(e))
                 .fold(f64::INFINITY, f64::min);
             let t0_limit = min_tof_us * (1.0 - 1.0e-12);
             // Need (t0 + h) strictly below the clamp so the +h probe
@@ -1546,9 +1495,9 @@ impl FitModel for EnergyScaleTransmissionModel {
                 p_plus[self.t0_index] += h;
                 p_minus[self.t0_index] -= h;
                 let e_corr_plus =
-                    self.corrected_energies(p_plus[self.t0_index], p_plus[self.l_scale_index]);
+                    self.probe_energies(p_plus[self.t0_index], p_plus[self.l_scale_index]);
                 let e_corr_minus =
-                    self.corrected_energies(p_minus[self.t0_index], p_minus[self.l_scale_index]);
+                    self.probe_energies(p_minus[self.t0_index], p_minus[self.l_scale_index]);
                 let y_plus = match self.evaluate_at_with_cache(&p_plus, &e_corr_plus, false) {
                     Ok(v) => v,
                     Err(_) => return None,
@@ -1679,11 +1628,11 @@ impl FitModel for EnergyScaleTransmissionModel {
                             let min_tof_us = self
                                 .nominal_energies
                                 .iter()
-                                .map(|&e| self.tof_factor * self.flight_path_m / e.sqrt())
+                                .map(|&e| EnergyScale::nominal(self.flight_path_m).tof_us(e))
                                 .fold(f64::INFINITY, f64::min);
                             let t0_clamped = t0.min(min_tof_us * (1.0 - 1.0e-12));
                             for (i, &e_nom) in self.nominal_energies.iter().enumerate() {
-                                let tof_i = self.tof_factor * self.flight_path_m / e_nom.sqrt();
+                                let tof_i = EnergyScale::nominal(self.flight_path_m).tof_us(e_nom);
                                 let scale = (tof_i - t0_clamped) / l_scale;
                                 *jacobian.get_mut(i, col) = scale * partial_t0_col[i];
                             }
@@ -1730,8 +1679,8 @@ impl FitModel for EnergyScaleTransmissionModel {
                 let l_plus = p_plus[self.l_scale_index];
                 let t0_minus = p_minus[self.t0_index];
                 let l_minus = p_minus[self.l_scale_index];
-                let e_corr_plus = self.corrected_energies(t0_plus, l_plus);
-                let e_corr_minus = self.corrected_energies(t0_minus, l_minus);
+                let e_corr_plus = self.probe_energies(t0_plus, l_plus);
+                let e_corr_minus = self.probe_energies(t0_minus, l_minus);
                 let y_plus = match self.evaluate_at_with_cache(&p_plus, &e_corr_plus, false) {
                     Ok(v) => v,
                     Err(_) => return None,
@@ -3673,7 +3622,7 @@ mod tests {
         let t_col_fd: Vec<f64> = (0..energies.len()).map(|i| jac.get(i, 1)).collect();
 
         // Analytic oracle: TransmissionFitModel on the SAME corrected grid.
-        let e_corr = es.corrected_energies(t0, l_scale);
+        let e_corr = es.probe_energies(t0, l_scale);
         let oracle = TransmissionFitModel::new(
             e_corr,
             vec![data],
@@ -4329,7 +4278,7 @@ mod tests {
         let model = make_energy_scale_u238(energies.clone(), None);
 
         // With t0=0, l_scale=1: corrected energies should equal nominal
-        let e_corr = model.corrected_energies(0.0, 1.0);
+        let e_corr = model.probe_energies(0.0, 1.0);
         for (i, (&nom, &corr)) in energies.iter().zip(e_corr.iter()).enumerate() {
             assert!(
                 (nom - corr).abs() / nom < 1e-10,
@@ -4338,7 +4287,7 @@ mod tests {
         }
 
         // With l_scale > 1: all corrected energies should increase
-        let e_corr_ls = model.corrected_energies(0.0, 1.005);
+        let e_corr_ls = model.probe_energies(0.0, 1.005);
         for (i, (&nom, &corr)) in energies.iter().zip(e_corr_ls.iter()).enumerate() {
             assert!(
                 corr > nom,
@@ -4347,49 +4296,12 @@ mod tests {
         }
 
         // With t0 > 0: energies should increase (shorter effective TOF)
-        let e_corr_t0 = model.corrected_energies(1.0, 1.0);
+        let e_corr_t0 = model.probe_energies(1.0, 1.0);
         for (i, (&nom, &corr)) in energies.iter().zip(e_corr_t0.iter()).enumerate() {
             assert!(
                 corr > nom,
                 "bin {i}: t0=1.0 should increase energy, got nom={nom}, corr={corr}"
             );
-        }
-    }
-
-    #[test]
-    fn corrected_energy_grid_matches_energy_scale_model() {
-        // Pin the resolution calibrator's `corrected_energy_grid` to the runtime
-        // `EnergyScaleTransmissionModel::corrected_energies`: they are separate
-        // implementations of the SAME (t0, L_scale) energy-scale convention, and the
-        // calibrated (t0, L_scale) must be consumable by the runtime model. This test
-        // makes a future sign/numerator/L_scale/TOF_FACTOR drift in *either* fail
-        // fast, and anchors the calibrator's recovery tests (which otherwise inject
-        // and recover through the same helper — a self-consistent loop). Probes use
-        // feasible t0 (≪ min_tof) so the runtime clamp never engages and the two are
-        // bit-for-bit comparable.
-        let energies = vec![5.0, 8.0, 12.0, 20.0, 50.0, 120.0];
-        let flight = 25.0;
-        let model = make_energy_scale_u238(energies.clone(), None);
-        for &(t0, l_scale) in &[
-            (0.0, 1.0),
-            (1.5, 1.0),
-            (-2.0, 1.0),
-            (0.0, 1.005),
-            (0.0, 0.995),
-            (1.0, 1.003),
-            (-1.0, 0.997),
-        ] {
-            let runtime = model.corrected_energies(t0, l_scale);
-            let calib =
-                crate::resolution_calib::corrected_energy_grid(&energies, t0, l_scale, flight)
-                    .expect("feasible t0 must not error");
-            for (i, (&r, &c)) in runtime.iter().zip(calib.iter()).enumerate() {
-                assert!(
-                    (r - c).abs() / r < 1e-12,
-                    "convention drift at bin {i} (t0={t0}, L_scale={l_scale}): \
-                     runtime={r}, calibrator={c}"
-                );
-            }
         }
     }
 
@@ -4642,7 +4554,6 @@ mod tests {
         // *not* the older `t0 + h >= t0_limit` precompute fallthrough.
         // Specifically:
         //
-        //   - `min_tof_us = tof_factor * 25.0 / sqrt(max_E ≈ 10.0) ≈ 5.7e2 µs`
         //   - `t0 + h = 0.05 + 1e-4 = 0.0501 µs ≪ min_tof * (1 - 1e-12)`
         //
         // So `partial_gal_t0_column = Some(...)` (not `None`), the

@@ -776,3 +776,7 @@ kind = "other-implementation"
 fixture = "tests/data/rml/neutral-threshold.csv"
 generator = "scripts/rml_reference.py, neutral s-wave single-level exit cross section integrated from the channel opening with the free-gas velocity kernel and differentiated in temperature"
 version = "mpmath 1.3.0, 70 decimal digits"
+
+["nereids-core::units::tests::thermal_neutron_with_time_offset"]
+kind = "published"
+source = "IAEA-TECDOC-1681, p. 23 (PDF p. 33), thermal neutron velocity 2200 m/s at 0.0253 eV. Flight time over 22 m is 10 ms."

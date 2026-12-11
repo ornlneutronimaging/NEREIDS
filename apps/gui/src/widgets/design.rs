@@ -909,7 +909,8 @@ pub(crate) fn build_spectrum_x_axis(
                             .map(|w| {
                                 let center = 0.5 * (w[0] + w[1]);
                                 if center > 0.0 {
-                                    nereids_core::constants::energy_to_tof(center, p.flight_path_m)
+                                    nereids_core::units::EnergyScale::nominal(p.flight_path_m)
+                                        .tof_us(center)
                                         + p.delay_us
                                 } else {
                                     f64::NAN
@@ -933,7 +934,8 @@ pub(crate) fn build_spectrum_x_axis(
                             .take(p.n_tof)
                             .map(|&e| {
                                 if e > 0.0 {
-                                    nereids_core::constants::energy_to_tof(e, p.flight_path_m)
+                                    nereids_core::units::EnergyScale::nominal(p.flight_path_m)
+                                        .tof_us(e)
                                         + p.delay_us
                                 } else {
                                     f64::NAN
@@ -1011,7 +1013,13 @@ pub(crate) fn resonance_energy_to_axis(
         SpectrumAxis::TofMicroseconds => {
             let can_convert = energy_ev > 0.0 && flight_path_m.is_finite() && flight_path_m > 0.0;
             if can_convert {
-                Some(nereids_core::constants::energy_to_tof(energy_ev, flight_path_m) + delay_us)
+                Some(
+                    nereids_core::units::EnergyScale {
+                        t0_us: delay_us,
+                        flight_path_m,
+                    }
+                    .tof_us(energy_ev),
+                )
             } else if matches!(spectrum_unit, SpectrumUnit::EnergyEv) {
                 // Mirror `build_spectrum_x_axis` fallback: when TOF
                 // conversion is unavailable but input is energy-valued,

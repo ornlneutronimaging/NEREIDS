@@ -43,21 +43,9 @@
 //! exp(-x/We)·H(x).
 
 use nereids_core::constants::{DIVISION_FLOOR, NEAR_ZERO_FLOOR};
+use nereids_core::units::EnergyScale;
 use std::fmt;
 use std::sync::Arc;
-
-/// TOF conversion factor: `t (μs) = TOF_FACTOR × L (m) / √(E in eV)`.
-///
-/// Derived from t = L / √(2E/m_n), converting to microseconds:
-///   TOF_FACTOR = 1e6 / √(2 × EV_TO_JOULES / NEUTRON_MASS_KG)
-///
-/// Uses CODATA 2018 values (both exact in the 2019 SI).
-///
-/// `pub` so the analytical [`crate::ikeda_carpenter`] model and the
-/// `nereids-fitting` resolution calibrator both use the *identical* TOF↔energy
-/// constant (the calibrator's position nuisance shifts the grid in TOF) — any
-/// drift here would make the IC-vs-tabulated cross-validation unfair.
-pub const TOF_FACTOR: f64 = 72.298_254_398_292_8;
 
 /// Errors from resolution broadening operations.
 #[derive(Debug, PartialEq)]
@@ -255,7 +243,8 @@ impl ResolutionParams {
         if energy_ev <= 0.0 || self.delta_e_us <= 0.0 {
             return 0.0;
         }
-        2.0 * self.delta_e_us * energy_ev.powf(1.5) / (TOF_FACTOR * self.flight_path_m)
+        2.0 * self.delta_e_us * energy_ev
+            / EnergyScale::nominal(self.flight_path_m).tof_us(energy_ev)
     }
 
     /// Gaussian resolution width σ_E(E) in eV.
@@ -271,8 +260,8 @@ impl ResolutionParams {
         }
 
         // Timing contribution: σ_t = 2 × Δt × E^(3/2) / (TOF_FACTOR × L)
-        let timing =
-            2.0 * self.delta_t_us * energy_ev.powf(1.5) / (TOF_FACTOR * self.flight_path_m);
+        let timing = 2.0 * self.delta_t_us * energy_ev
+            / EnergyScale::nominal(self.flight_path_m).tof_us(energy_ev);
 
         // Path length contribution: σ_L = 2 × ΔL × E / L
         let path = 2.0 * self.delta_l_m * energy_ev / self.flight_path_m;
@@ -1123,7 +1112,7 @@ impl TabulatedResolution {
                 }
             }
         }
-        let t = TOF_FACTOR * self.flight_path_m / e_ev.sqrt();
+        let t = EnergyScale::nominal(self.flight_path_m).tof_us(e_ev);
         // Up-side excursion: the positive-offset (delayed-emission)
         // tail gathers theory at t − dt⁺, i.e. from HIGHER energy.
         let up = if max_dt_pos >= t {
@@ -1760,7 +1749,7 @@ impl TabulatedResolution {
                 continue;
             }
 
-            let tof_center = TOF_FACTOR * self.flight_path_m / e.sqrt();
+            let tof_center = EnergyScale::nominal(self.flight_path_m).tof_us(e);
             let (offsets, weights) = self.interpolated_kernel(e);
             let n_k = offsets.len();
             let mut bracket_hi: usize = n - 1;
@@ -1782,7 +1771,7 @@ impl TabulatedResolution {
                     continue;
                 }
 
-                let e_prime = (TOF_FACTOR * self.flight_path_m / tof_prime).powi(2);
+                let e_prime = EnergyScale::nominal(self.flight_path_m).energy_ev(tof_prime);
 
                 if e_prime < e_min || e_prime > e_max {
                     continue;
@@ -1940,7 +1929,7 @@ impl TabulatedResolution {
             // TOF at this energy: t = TOF_FACTOR * L / sqrt(E).
             // Computed here in the plan build and NOT at apply time — this
             // is the main invariant we hoist.
-            let tof_center = TOF_FACTOR * self.flight_path_m / e.sqrt();
+            let tof_center = EnergyScale::nominal(self.flight_path_m).tof_us(e);
 
             // Interpolated kernel at this target energy.  Allocates two
             // ~N_kernel Vecs; those allocations happen once per plan
@@ -1970,7 +1959,7 @@ impl TabulatedResolution {
                     continue;
                 }
 
-                let e_prime = (TOF_FACTOR * self.flight_path_m / tof_prime).powi(2);
+                let e_prime = EnergyScale::nominal(self.flight_path_m).energy_ev(tof_prime);
 
                 if e_prime < e_min || e_prime > e_max {
                     continue;
@@ -2441,7 +2430,7 @@ mod common;
 
 #[cfg(test)]
 mod test_support {
-    use super::{DIVISION_FLOOR, NEAR_ZERO_FLOOR, TOF_FACTOR, TabulatedResolution};
+    use super::{DIVISION_FLOOR, EnergyScale, NEAR_ZERO_FLOOR, TabulatedResolution};
 
     /// Thin shim exposing the crate-internal
     /// `TabulatedResolution::interpolated_kernel` to integration
@@ -2522,7 +2511,7 @@ mod test_support {
                 continue;
             }
 
-            let tof_center = TOF_FACTOR * tab.flight_path_m() / e.sqrt();
+            let tof_center = EnergyScale::nominal(tab.flight_path_m()).tof_us(e);
             let (offsets, weights) = tab.interpolated_kernel(e);
 
             let mut sum = 0.0;
@@ -2545,7 +2534,7 @@ mod test_support {
                     continue;
                 }
 
-                let e_prime = (TOF_FACTOR * tab.flight_path_m() / tof_prime).powi(2);
+                let e_prime = EnergyScale::nominal(tab.flight_path_m()).energy_ev(tof_prime);
 
                 let s = match interp_spectrum(energies, spectrum, e_prime) {
                     Some(v) => v,
@@ -2581,7 +2570,6 @@ mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nereids_core::constants;
 
     #[test]
     fn test_broaden_presorted_bit_exact_on_venus_usr() {
@@ -3212,23 +3200,6 @@ Resolution file
         let tab = common::synthetic_venus_usr_tab();
         let out = test_support::broaden_presorted_reference(&tab, &[], &[]);
         assert!(out.is_empty());
-    }
-
-    #[test]
-    fn test_tof_factor_consistency() {
-        // Verify our TOF_FACTOR matches the constants module.
-        let e = 10.0; // eV
-        let l = 25.0; // meters
-        let tof_constants = constants::energy_to_tof(e, l);
-        let tof_ours = TOF_FACTOR * l / e.sqrt();
-        let rel_diff = (tof_constants - tof_ours).abs() / tof_constants;
-        assert!(
-            rel_diff < 1e-10,
-            "TOF mismatch: constants={}, ours={}, diff={:.4}%",
-            tof_constants,
-            tof_ours,
-            rel_diff * 100.0
-        );
     }
 
     #[test]
@@ -4078,7 +4049,7 @@ Resolution file
     /// with `t = TOF_FACTOR·L/√E` — the same map the broadener applies
     /// per kernel point, so this oracle is exact by construction.
     fn exact_support(e: f64, dt_pos: f64, dt_neg: f64, l: f64) -> f64 {
-        let t = TOF_FACTOR * l / e.sqrt();
+        let t = EnergyScale::nominal(l).tof_us(e);
         let up = e * ((t / (t - dt_pos)).powi(2) - 1.0);
         let down = e * (1.0 - (t / (t + dt_neg)).powi(2));
         up.max(down)
@@ -4177,7 +4148,7 @@ Resolution file
             flight_path_m: 25.0,
         };
         let e: f64 = 100.0;
-        let linear = 2.0 * e.powf(1.5) / (TOF_FACTOR * 25.0) * 15.0;
+        let linear = 2.0 * e / EnergyScale::nominal(25.0).tof_us(e) * 15.0;
         let got = r.kernel_support_ev(e);
         assert!(
             got > linear,
@@ -4204,7 +4175,7 @@ Resolution file
             flight_path_m: 25.0,
         };
         // Choose E high enough that t = K·L/√E ≤ 10 μs.
-        let t_at = |e: f64| TOF_FACTOR * 25.0 / e.sqrt();
+        let t_at = |e: f64| EnergyScale::nominal(25.0).tof_us(e);
         let mut e: f64 = 100.0;
         while t_at(e) > 10.0 {
             e *= 10.0;

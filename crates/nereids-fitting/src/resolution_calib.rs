@@ -37,9 +37,7 @@ use std::sync::Arc;
 use nereids_physics::ikeda_carpenter::{
     EnergyLaw, IkedaCarpenter, IkedaCarpenterParams, SynthesisGrid,
 };
-use nereids_physics::resolution::{
-    ResolutionFunction, ResolutionParams, TOF_FACTOR, TabulatedResolution,
-};
+use nereids_physics::resolution::{ResolutionFunction, ResolutionParams, TabulatedResolution};
 use nereids_physics::transmission::{InstrumentParams, SampleParams, forward_model};
 
 use crate::error::FittingError;
@@ -190,105 +188,6 @@ const POSITION_T0_US_MAX: f64 = 5.0;
 const POSITION_L_SCALE_MIN: f64 = 0.98;
 /// Upper guard-rail bound on `L_scale`; see [`POSITION_L_SCALE_MIN`].
 const POSITION_L_SCALE_MAX: f64 = 1.02;
-
-/// Map an energy grid through the SAMMY energy-scale `(t0, L_scale)`, using the
-/// SAME convention as `EnergyScaleTransmissionModel::corrected_energies`: with
-/// nominal `tof(E) = TOF_FACTOR·L/√E`, the corrected energy is
-/// `E' = (TOF_FACTOR·L·L_scale / (tof − t0))²`. Identity at `(t0, L_scale) = (0, 1)`.
-///
-/// Note the `−t0` sign (a positive `t0` is *subtracted* from the measured TOF, so
-/// it raises the corrected energy) — this is the shipped energy-scale convention,
-/// opposite to the `+t0` form used by the retired position nuisance. Errors if any
-/// corrected TOF `tof − t0 ≤ 0` (a `t0` past the shortest flight time).
-///
-/// SAMMY reference for the `−t0` sign convention: `dat/mdat0.f90:189`
-/// (`etzero = ee*(Elzero/(1−Tzero·√ee/Tttzzz))²`) — the measured TOF has TZERO
-/// subtracted before the energy conversion, so a positive `t0` raises the
-/// corrected energy. This is the canonical NEREIDS implementation of the
-/// formula; the runtime
-/// `EnergyScaleTransmissionModel::corrected_energies` is pinned bit-for-bit
-/// to it by `corrected_energy_grid_matches_energy_scale_model`, and
-/// `SpectrumFitResult::corrected_energies` (issue #634) reuses it so callers
-/// never re-derive the transform (a `+t0` slip caused a silent +400 K bias).
-pub fn corrected_energy_grid(
-    energies: &[f64],
-    t0_us: f64,
-    l_scale: f64,
-    flight_path_m: f64,
-) -> Result<Vec<f64>, FittingError> {
-    // Validate scale inputs up front (issue #634 review): the transform is
-    // EVEN in `l_scale` (`(kl·l_scale/denom)²`), so a negative `l_scale`
-    // would silently return the identical plausible grid as its positive
-    // counterpart, a NaN `l_scale` would pass the denominator-only guard and
-    // return `Ok(vec![NaN])` ("NaN bypasses guards"), and
-    // `flight_path_m = 0` with a negative fitted `t0` would return an
-    // all-zeros grid as `Ok`.  Matches the sibling fit entry points'
-    // `validate_energy_scale_params` rejection (issue #458) — this is the
-    // canonical public transform, so it must not hand back plausible
-    // garbage for invalid inputs.
-    if !t0_us.is_finite() {
-        return Err(FittingError::EvaluationFailed(format!(
-            "corrected_energy_grid: t0_us must be finite, got {t0_us}"
-        )));
-    }
-    if !l_scale.is_finite() || l_scale <= 0.0 {
-        return Err(FittingError::EvaluationFailed(format!(
-            "corrected_energy_grid: l_scale must be finite and positive, got {l_scale}"
-        )));
-    }
-    if !flight_path_m.is_finite() || flight_path_m <= 0.0 {
-        return Err(FittingError::EvaluationFailed(format!(
-            "corrected_energy_grid: flight_path_m must be finite and positive, \
-             got {flight_path_m}"
-        )));
-    }
-    // Per-bin grid validation runs BEFORE the identity shortcut so the
-    // Ok/Err contract is uniform: previously (t0=0, l_scale=1) returned a
-    // NaN/non-positive grid verbatim while any other transform rejected the
-    // same grid via the denominator guard (#634 review).  Empty grids are
-    // rejected for the same uniformity (the Python binding already errors
-    // on them; a per-bin loop is vacuous on an empty slice).
-    if energies.is_empty() {
-        return Err(FittingError::EvaluationFailed(
-            "corrected_energy_grid: energies must not be empty".into(),
-        ));
-    }
-    for (i, &e) in energies.iter().enumerate() {
-        if !e.is_finite() || e <= 0.0 {
-            return Err(FittingError::EvaluationFailed(format!(
-                "corrected_energy_grid: energies[{i}] must be finite and positive, got {e}"
-            )));
-        }
-        // Strict ascending order, matching the Python binding's standard
-        // energy-grid validation (issue #634 review): a non-monotone input
-        // would otherwise map to a plausible but non-monotone corrected axis.
-        if i > 0 && e <= energies[i - 1] {
-            return Err(FittingError::EvaluationFailed(format!(
-                "corrected_energy_grid: energies must be strictly ascending; \
-                 energies[{i}] = {e} <= energies[{}] = {}",
-                i - 1,
-                energies[i - 1],
-            )));
-        }
-    }
-    if t0_us == 0.0 && l_scale == 1.0 {
-        return Ok(energies.to_vec());
-    }
-    let kl = TOF_FACTOR * flight_path_m;
-    energies
-        .iter()
-        .map(|&e| {
-            let tof = kl / e.sqrt();
-            let denom = tof - t0_us;
-            if denom <= 0.0 || !denom.is_finite() {
-                return Err(FittingError::EvaluationFailed(
-                    "corrected TOF ≤ 0: t0 exceeds the shortest flight time".into(),
-                ));
-            }
-            Ok((kl * l_scale / denom).powi(2))
-        })
-        .collect()
-}
 
 /// The resolution-model family to calibrate.
 #[derive(Debug, Clone)]
@@ -935,9 +834,9 @@ pub fn calibrate_resolution(
     let e_min = energies.first().copied().unwrap_or(1.0);
     let e_max = energies.last().copied().unwrap_or(1.0);
     // Feasible t0 upper bound: the corrected TOF `tof − t0` must stay positive for
-    // every energy, i.e. `t0 < min(tof) = TOF_FACTOR·L/√E_max`. Far outside ±5 µs in
+    // every energy, i.e. `t0 < min(tof)`. Far outside ±5 µs in
     // the eV regime, but clamp defensively so a wide window can never make it bite.
-    let min_tof = TOF_FACTOR * config.flight_path_m / e_max.max(1e-12).sqrt();
+    let min_tof = nereids_core::units::EnergyScale::nominal(config.flight_path_m).tof_us(e_max);
     // The (pinned or prior-mean) t0 center must itself be feasible: corrected_energy_grid
     // needs `t0 < min(tof)` for every energy. In the eV regime min_tof ≫ 5 µs, but a
     // short flight path or very high E_max can shrink it — reject up front with a precise
@@ -945,7 +844,7 @@ pub fn calibrate_resolution(
     if config.position_t0_center_us >= min_tof {
         return Err(FittingError::InvalidConfig(format!(
             "position_t0_center_us ({:.3} µs) must be below the shortest flight time \
-             min_tof = TOF_FACTOR·L/√E_max = {min_tof:.3} µs",
+             min_tof = {min_tof:.3} µs",
             config.position_t0_center_us
         )));
     }
@@ -1053,8 +952,12 @@ pub fn calibrate_resolution(
             let inst = InstrumentParams { resolution: res };
             let (t0, l_scale) = unpack_position(theta);
             // Infeasible energy scale (corrected TOF ≤ 0) → step away.
-            let Ok(grid) = corrected_energy_grid(energies, t0, l_scale, config.flight_path_m)
-            else {
+            let Ok(grid) = nereids_core::units::EnergyScale::calibrate_grid(
+                energies,
+                t0,
+                l_scale,
+                config.flight_path_m,
+            ) else {
                 return Ok(f64::INFINITY);
             };
             let model = forward_model(&grid, sample, Some(&inst))
@@ -1131,12 +1034,13 @@ pub fn calibrate_resolution(
     // subtracts the linear anorm/baseline columns AND the outer-loop params
     // (resolution + any fitted position).
     let resolution = build_resolution(&family, &best.x, e_min, e_max, config)?;
-    let grid = corrected_energy_grid(
+    let grid = nereids_core::units::EnergyScale::calibrate_grid(
         energies,
         position_t0_us,
         position_l_scale,
         config.flight_path_m,
-    )?;
+    )
+    .map_err(|e| FittingError::EvaluationFailed(e.into()))?;
     let inst = InstrumentParams { resolution };
     let model = forward_model(&grid, sample, Some(&inst))
         .map_err(|e| FittingError::EvaluationFailed(format!("forward: {e:?}")))?;
@@ -1463,7 +1367,9 @@ mod tests {
             base.width_corrected(s0_true, 0.0, UDR_E_REF).unwrap(),
         ));
         // Calibrant generated on a grid displaced by the energy-scale t0.
-        let shifted = corrected_energy_grid(&energies, t0_inject, 1.0, 25.0).unwrap();
+        let shifted =
+            nereids_core::units::EnergyScale::calibrate_grid(&energies, t0_inject, 1.0, 25.0)
+                .unwrap();
         let data = forward_model(
             &shifted,
             &sample,
@@ -1632,7 +1538,9 @@ mod tests {
         let truth = ResolutionFunction::Tabulated(Arc::new(
             base.width_corrected(1.0, 0.0, UDR_E_REF).unwrap(),
         ));
-        let shifted = corrected_energy_grid(&energies, t0_inject, 1.0, 25.0).unwrap();
+        let shifted =
+            nereids_core::units::EnergyScale::calibrate_grid(&energies, t0_inject, 1.0, 25.0)
+                .unwrap();
         let data = forward_model(
             &shifted,
             &sample,
