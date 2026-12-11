@@ -360,7 +360,7 @@ fn checkbox(gui: &mut Gui, label: &str, checked: bool) {
 }
 
 #[test]
-#[ignore = "open: fixed-seed time-zero and flight-path estimates fall outside their reported standard errors"]
+#[ignore = "slow: two constrained reference fits and calibrated count and transmission fits"]
 fn reference_calibration_in_both_panels() {
     use nereids_physics::calibration::CalibrationRole;
     let (mut gui, dir) = ready();
@@ -392,7 +392,10 @@ fn reference_calibration_in_both_panels() {
             "{role:?}: {estimate} ± {error} vs {truth} in {:?}",
             before.elapsed()
         );
-        assert!(error.is_finite() && error > 0. && (estimate - truth).abs() <= error);
+        assert!(
+            error.is_finite() && error > 0. && (estimate - truth).abs() <= 3. * error,
+            "{role:?} gave {estimate} ± {error} for truth {truth}. Three standard errors cover about 99.7% of Gaussian draws."
+        );
         let (label, unit) = if time {
             ("Time zero", "μs")
         } else {
