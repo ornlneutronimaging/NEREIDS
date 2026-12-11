@@ -397,11 +397,11 @@ pub(super) fn state_from_snapshot(
             && m.dim() != dims
         {
             mask_notices.push(format!(
-                "restored declared pixel mask {:?} does not match the \
-                 restored transmission geometry {:?}; declared mask \
+                "restored declared pixel mask {} does not match the \
+                 restored transmission geometry {}; declared mask \
                  dropped",
-                m.dim(),
-                dims
+                crate::fit_display::dimensions(m.shape()),
+                crate::fit_display::dimensions(&[dims.0, dims.1])
             ));
             declared = None;
         }
@@ -409,11 +409,11 @@ pub(super) fn state_from_snapshot(
             && m.dim() != dims
         {
             mask_notices.push(format!(
-                "restored detected pixel mask {:?} does not match the \
-                 restored transmission geometry {:?}; detected mask \
+                "restored detected pixel mask {} does not match the \
+                 restored transmission geometry {}; detected mask \
                  dropped",
-                m.dim(),
-                dims
+                crate::fit_display::dimensions(m.shape()),
+                crate::fit_display::dimensions(&[dims.0, dims.1])
             ));
             detected = None;
         }
@@ -454,10 +454,10 @@ pub(super) fn state_from_snapshot(
                         })
                     }
                     Ok(fresh) => Some(format!(
-                        "recomputed dead/hot detection is {:?} but the saved detected \
-                         mask is {:?}; saved mask kept active",
-                        fresh.dim(),
-                        persisted.dim()
+                        "recomputed dead/hot detection is {} but the saved detected \
+                         mask is {}; saved mask kept active",
+                        crate::fit_display::dimensions(fresh.shape()),
+                        crate::fit_display::dimensions(persisted.shape())
                     )),
                     Err(e) => Some(format!(
                         "dead/hot detection drift check failed ({e}); saved detected \

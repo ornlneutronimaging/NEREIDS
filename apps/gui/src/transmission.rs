@@ -1,3 +1,6 @@
+mod errors;
+pub(crate) use errors::fit_error;
+
 use crate::fit_display::{MapDisplay, SpectrumDisplay};
 use crate::state::AppState;
 use Parameter::{Fixed, Free};
@@ -174,7 +177,7 @@ impl Settings {
             measured_scale,
             Some(&excluded),
         )
-        .map_err(|e| format!("{e:?}"))?;
+        .map_err(errors::model_error)?;
         if let Some(c) = &state.calibration {
             layout.apply_calibration(c);
         }
@@ -216,7 +219,7 @@ impl Settings {
         };
         fit_transmission(&self.data(y, sigma), &config)
             .map(|f| self.display(&f))
-            .map_err(|e| format!("{e:?}"))
+            .map_err(fit_error)
     }
     pub(crate) fn calibrate(
         &self,
@@ -280,7 +283,7 @@ impl Settings {
                 layout,
             },
         )
-        .map_err(|e| format!("{e:?}"))
+        .map_err(fit_error)
     }
     fn display(&self, f: &TransmissionFit) -> SpectrumDisplay {
         let mut coeff = [0.; 3];
@@ -402,7 +405,7 @@ impl Settings {
             },
             &Progress { cancel: progress },
         )
-        .map_err(|e| format!("{e:?}"))?;
+        .map_err(fit_error)?;
         for (xy, fit) in coords.into_iter().zip(result.pixels) {
             let Ok(f) = fit else {
                 out.n_failed += 1;
@@ -461,7 +464,7 @@ pub(crate) fn preview(
             layout,
         },
     )
-    .map_err(|e| format!("{e:?}"))
+    .map_err(fit_error)
 }
 
 fn fit_clock(state: &AppState) -> Result<EnergyScale, &'static str> {

@@ -631,7 +631,7 @@ fn run_detectability(state: &mut AppState) {
     };
 
     let mut results = Vec::new();
-    let mut n_errors = 0usize;
+    let mut errors = Vec::new();
     for trace_entry in &state.detect_trace_entries {
         let trace_rd = match &trace_entry.resonance_data {
             Some(rd) => rd,
@@ -644,9 +644,11 @@ fn run_detectability(state: &mut AppState) {
         }) {
             Ok(report) => results.push((trace_entry.symbol.clone(), report)),
             Err(e) => {
-                state.status_message =
-                    format!("Detectability error for {}: {:?}", trace_entry.symbol, e);
-                n_errors += 1;
+                errors.push(format!(
+                    "{}: {}",
+                    trace_entry.symbol,
+                    crate::transmission::fit_error(e)
+                ));
             }
         }
     }
@@ -657,19 +659,16 @@ fn run_detectability(state: &mut AppState) {
             .unwrap_or(std::cmp::Ordering::Equal)
     });
 
-    if results.is_empty() && n_errors == 0 {
+    if results.is_empty() && errors.is_empty() {
         state.status_message = "No trace isotopes had data to analyze".into();
         return;
     }
 
     state.detect_results = results;
-    if n_errors == 0 {
+    if errors.is_empty() {
         state.status_message = "Detectability analysis complete".into();
     } else {
-        state.status_message = format!(
-            "Detectability analysis complete ({} trace(s) failed)",
-            n_errors
-        );
+        state.status_message = format!("Detectability analysis failed for {}", errors.join("; "));
     }
 }
 

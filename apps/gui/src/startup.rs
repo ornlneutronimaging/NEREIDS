@@ -21,6 +21,20 @@ fn fits_embedded_project_in_both_panels() {
         (result.densities[0] - std::f64::consts::LN_2).abs() < 1e-5,
         "{result:?}"
     );
+    state.transmission_settings.spectrum.calibrate_time_zero = false;
+    state.transmission_settings.spectrum.calibrate_flight_path = false;
+    let calibration = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
+    assert!(
+        calibration.starts_with("Reference calibration requires a known composition"),
+        "{calibration}"
+    );
+    state.normalization_reference_ev = Some(-1.);
+    run(state, Selection::Pixel);
+    assert_eq!(
+        state.status_message,
+        "Normalization needs a positive reference energy or an included energy bin."
+    );
+    state.normalization_reference_ev = None;
     state.set_fit_input(FitInput::RawCounts);
     run(state, Selection::Pixel);
     let result = state

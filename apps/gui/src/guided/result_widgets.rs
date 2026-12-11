@@ -388,7 +388,11 @@ pub(crate) fn run_export(state: &mut AppState) {
             state.export_status = Some(msg.clone());
             state.log_provenance(
                 ProvenanceEventKind::Exported,
-                format!("Exported {:?} to {}", state.export_format, dir.display()),
+                format!(
+                    "Exported {} to {}",
+                    state.export_format.label(),
+                    dir.display()
+                ),
             );
         }
         Err(e) => {

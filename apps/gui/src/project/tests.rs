@@ -239,7 +239,7 @@ fn test_restore_mismatched_mask_pair_drop_notice_survives_provenance_replacement
         restored
             .provenance_log
             .iter()
-            .any(|e| e.message.contains("(4, 4)") && e.message.contains("(2, 2)")),
+            .any(|e| e.message.contains("4 × 4") && e.message.contains("2 × 2")),
         "final provenance log must carry the declared-mask drop"
     );
 
@@ -253,8 +253,8 @@ fn test_restore_mismatched_mask_pair_drop_notice_survives_provenance_replacement
 
     assert!(
         restored.status_message.contains("WARNING")
-            && restored.status_message.contains("(4, 4)")
-            && restored.status_message.contains("(2, 2)"),
+            && restored.status_message.contains("4 × 4")
+            && restored.status_message.contains("2 × 2"),
         "status must surface the drop: {}",
         restored.status_message
     );

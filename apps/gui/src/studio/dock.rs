@@ -417,7 +417,7 @@ fn dock_provenance(ui: &mut egui::Ui, state: &AppState) {
                 crate::state::ProvenanceEventKind::ProjectLoaded => crate::theme::semantic::GREEN,
             };
             ui.label(
-                egui::RichText::new(format!("{:?}", event.kind))
+                egui::RichText::new(event.kind.label())
                     .small()
                     .color(kind_color),
             );

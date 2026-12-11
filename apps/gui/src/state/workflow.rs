@@ -91,6 +91,20 @@ pub(crate) enum ProvenanceEventKind {
     ProjectLoaded,
 }
 
+impl ProvenanceEventKind {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::DataLoaded => "Data loaded",
+            Self::ConfigChanged => "Configuration changed",
+            Self::Normalized => "Normalized",
+            Self::AnalysisRun => "Analysis run",
+            Self::Exported => "Exported",
+            Self::ProjectSaved => "Project saved",
+            Self::ProjectLoaded => "Project loaded",
+        }
+    }
+}
+
 impl ProvenanceEvent {
     /// Format the timestamp as "YYYY-MM-DD HH:MM:SS UTC".
     pub(crate) fn formatted_timestamp(&self) -> String {

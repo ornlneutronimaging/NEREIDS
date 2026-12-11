@@ -448,11 +448,11 @@ impl AppState {
             }
             (Some(declared), Some(det)) => {
                 notice = Some(format!(
-                    "Declared pixel mask {:?} does not match the data \
-                     geometry {:?}; declared mask ignored for this \
+                    "Declared pixel mask {} does not match the data \
+                     geometry {}; declared mask ignored for this \
                      recomputation — detected-only mask applied",
-                    declared.dim(),
-                    det.dim()
+                    crate::fit_display::dimensions(declared.shape()),
+                    crate::fit_display::dimensions(det.shape())
                 ));
                 Some(det)
             }

@@ -382,7 +382,7 @@ pub(crate) fn history_window(ctx: &egui::Context, state: &mut AppState) {
                 .show(ui, |ui| {
                     for event in state.provenance_log.iter().rev() {
                         let ts = event.formatted_timestamp();
-                        let kind = format!("{:?}", event.kind);
+                        let kind = event.kind.label();
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(&ts).size(11.0).weak());
                             ui.label(

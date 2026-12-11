@@ -157,14 +157,17 @@ pub(super) fn load_all_data(state: &mut AppState) {
                 state.log_provenance(
                     ProvenanceEventKind::DataLoaded,
                     format!(
-                        "Spectrum parser: {} produced {} values ({:?})",
+                        "Spectrum parser: {} produced {} values ({})",
                         if sidecar {
                             "frame starts in seconds"
                         } else {
                             "verbatim axis"
                         },
                         values.len(),
-                        state.spectrum_kind,
+                        match state.spectrum_kind {
+                            SpectrumValueKind::BinEdges => "bin edges",
+                            SpectrumValueKind::BinCenters => "bin centers",
+                        },
                     ),
                 );
                 state.spectrum_values = Some(Arc::new(values));

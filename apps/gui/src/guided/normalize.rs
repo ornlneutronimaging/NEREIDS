@@ -478,9 +478,9 @@ fn normalize_hdf5_with_ob(state: &mut AppState, energies: Vec<f64>) -> Result<()
 
     if sample_arc.shape() != ob_arc.shape() {
         let message = format!(
-            "Shape mismatch: sample {:?} vs OB {:?}",
-            sample_arc.shape(),
-            ob_arc.shape()
+            "Sample dimensions {} differ from open-beam dimensions {}.",
+            crate::fit_display::dimensions(sample_arc.shape()),
+            crate::fit_display::dimensions(ob_arc.shape())
         );
         state.open_beam_data = None;
         state.open_beam_tof_axis = None;

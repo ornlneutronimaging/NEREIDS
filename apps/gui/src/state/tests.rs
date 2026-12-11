@@ -70,7 +70,7 @@ fn test_set_detected_dead_pixels_dim_mismatch_uses_detected_and_returns_notice()
     let notice = state.set_detected_dead_pixels(Some(det.clone()));
     assert_eq!(state.dead_pixels.as_ref().unwrap(), &det);
     let msg = notice.expect("dim mismatch must return a drop notice");
-    assert!(msg.contains("(4, 4)") && msg.contains("(2, 2)"), "{msg}");
+    assert!(msg.contains("4 × 4") && msg.contains("2 × 2"), "{msg}");
     assert_eq!(state.provenance_log.len(), provenance_len_before);
 
     state.file_dead_pixels = Some(Array2::from_elem((2, 2), false));

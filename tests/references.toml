@@ -1893,7 +1893,7 @@ source = "An empty set of invalidated stages requires zero dispatches."
 
 ["nereids-gui::bin/nereids-gui::startup::fits_embedded_project_in_both_panels"]
 kind = "closed-form"
-source = "For a constant one-barn cross section, Beer-Lambert density = -ln(50/100) = ln(2); joint Poisson means equal 50 sample and 100 open-beam counts. Fixture apps/gui/tests/data/single-pixel.h5 from generate_project.py."
+source = "For a constant one-barn cross section, Beer-Lambert density = -ln(50/100) = ln(2); joint Poisson means equal 50 sample and 100 open-beam counts. Fixture apps/gui/tests/data/single-pixel.h5 from generate_project.py. A negative reference energy and a fully fixed reference calibration each give a diagnostic."
 
 ["nereids-transmission::fit::tests::geometry::reference_geometry_termination"]
 kind = "closed-form"

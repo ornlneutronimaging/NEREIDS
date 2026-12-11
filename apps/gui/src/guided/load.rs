@@ -525,7 +525,10 @@ fn show_hdf5_tree(ui: &mut egui::Ui, state: &AppState) {
                             }
                             nereids_io::nexus::Hdf5EntryKind::Dataset => {
                                 if let Some(ref shape) = entry.shape {
-                                    format!("{indent}[D] {name} {:?}", shape)
+                                    format!(
+                                        "{indent}[D] {name} ({})",
+                                        crate::fit_display::dimensions(shape)
+                                    )
                                 } else {
                                     format!("{indent}[D] {name}")
                                 }
@@ -742,9 +745,9 @@ fn validate_open_beam(state: &mut AppState) {
             Ok(())
         } else {
             Err(nereids_io::error::IoError::ShapeMismatch(format!(
-                "Open-beam shape {:?} differs from sample {:?}",
-                beam.dim(),
-                sample.dim()
+                "Open-beam dimensions {} differ from sample dimensions {}",
+                crate::fit_display::dimensions(beam.shape()),
+                crate::fit_display::dimensions(sample.shape())
             )))
         }
     });
