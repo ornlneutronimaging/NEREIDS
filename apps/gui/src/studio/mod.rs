@@ -336,12 +336,12 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
             } else {
                 norm.transmission[[i, y, x]]
             };
-            Some([x_values[i], ratio])
+            nereids_analysis::plot_point(x_values[i], ratio)
         })
         .collect();
     let measured_line = Line::new("Measured", measured_points);
     let fit_line = crate::guided::analyze::selected_pixel_fit_result_for_overlay(state, y, x)
-        .and_then(|result| design::build_fit_line(state, &result, &x_values, n_plot));
+        .and_then(|result| design::build_fit_line(&result, &x_values, n_plot));
     let plot_height = ui.available_height().clamp(200.0, 400.0);
     Plot::new("studio_spectrum")
         .height(plot_height)
@@ -357,12 +357,11 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
 
     if let Some(ref result) = state.pixel_fit_result {
         ui.separator();
+        if let Some(report) = &result.report {
+            crate::guided::result_widgets::parameter_list(ui, report);
+        }
         ui.horizontal(|ui| {
-            let (label, color) = if result.converged {
-                ("Converged", crate::theme::semantic::GREEN)
-            } else {
-                ("NOT converged", crate::theme::semantic::RED)
-            };
+            let (label, color) = crate::guided::result_widgets::fit_status(result);
             ui.label(egui::RichText::new(label).color(color).strong());
             let (gof_label, quality) = counts_fit
                 .map_or(("chi2_r", result.reduced_chi_squared), |f| {

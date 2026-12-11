@@ -7,7 +7,7 @@ use nereids_io::settings::{FitParameter, TransmissionInstrument};
 use nereids_physics::calibration::CalibrationStatistics;
 use nereids_physics::resolution::Resolution;
 use nereids_transmission::fit::*;
-use nereids_transmission::{Instrument, Layout, Normalization, Parameter, Role};
+use nereids_transmission::{Instrument, Layout, Normalization, Parameter};
 use serde::{Deserialize, Serialize};
 
 mod errors;
@@ -26,7 +26,7 @@ fn parameter(p: FitParameter) -> Parameter {
         ),
     }
 }
-fn instrument(saved: TransmissionInstrument, path: f64) -> Result<Instrument, String> {
+fn instrument(saved: TransmissionInstrument, path: f64) -> Result<Instrument, AnalysisError> {
     use nereids_physics::resolution::{TabulatedResolution, ikeda_carpenter::SynthesisGrid};
     Ok(match saved {
         TransmissionInstrument::Measured(res) => {
@@ -40,7 +40,7 @@ fn instrument(saved: TransmissionInstrument, path: f64) -> Result<Instrument, St
             width,
         } => Instrument::Tabulated {
             base: TabulatedResolution::from_kernels(energies, kernels, path)
-                .map_err(|e| e.to_string())?
+                .map_err(calibration::resolution_error)?
                 .into(),
             reference_ev,
             width: width.map(parameter),
@@ -116,10 +116,10 @@ pub fn predict(
         },
     )
     .map(|predicted| PredictionReport { predicted })
-    .map_err(analysis_error)
+    .map_err(|e| analysis_error(e, &[]))
 }
 
-fn analysis_error(error: TransmissionError) -> AnalysisError {
+fn analysis_error(error: TransmissionError, groups: &[FitGroup]) -> AnalysisError {
     use TransmissionError::*;
     if matches!(
         error,
@@ -129,26 +129,26 @@ fn analysis_error(error: TransmissionError) -> AnalysisError {
             | Model(ModelError::InvalidConfiguration(_))
             | Model(ModelError::OutsideBounds(_))
     ) {
-        return AnalysisError::Input(fit_error(error));
+        return AnalysisError::Input(fit_error(error, groups));
     }
     if matches!(error, Model(ModelError::InvalidTimes)) {
-        return AnalysisError::Geometry(fit_error(error));
+        return AnalysisError::Geometry(fit_error(error, groups));
     }
     let (bin, role) = match &error {
         InvalidSigma { point } | NonFinitePrediction { point } => (Some(*point), None),
-        NonFiniteJacobian { point, role } => (Some(*point), Some(errors::parameter(*role))),
-        LostSensitivity { role } => (None, Some(errors::parameter(*role))),
+        NonFiniteJacobian { point, role } => (Some(*point), Some(errors::parameter(*role, groups))),
+        LostSensitivity { role } => (None, Some(errors::parameter(*role, groups))),
         IterationLimit(last) => {
             return AnalysisError::Convergence {
-                message: "Increase the iteration limit or adjust the starting parameters.".into(),
+                message: "Adjust the starting parameters and retry the fit.".into(),
                 parameters: last.parameters.iter().map(|p| p.value).collect(),
-                statistic: Some(last.chi_square),
+                statistic: Some(Statistic::ChiSquare(last.chi_square)),
                 iterations: last.iterations,
             };
         }
         _ => (None, None),
     };
-    let message = fit_error(error);
+    let message = fit_error(error, groups);
     AnalysisError::Model {
         message,
         bin,
@@ -159,7 +159,7 @@ fn analysis_error(error: TransmissionError) -> AnalysisError {
 }
 
 fn fit_failure(input: &Inputs<'_>, err: TransmissionError) -> AnalysisError {
-    let mut error = analysis_error(err);
+    let mut error = analysis_error(err, &input.settings.spectrum.groups);
     if let AnalysisError::Model {
         bin: Some(bin),
         time_us,
@@ -197,8 +197,7 @@ fn layout(input: &Inputs<'_>) -> Result<Layout, AnalysisError> {
         l.path_m = parameter(p);
     }
     if let Some(i) = &s.instrument {
-        l.instrument =
-            instrument(i.clone(), input.scale.flight_path_m).map_err(AnalysisError::Input)?;
+        l.instrument = instrument(i.clone(), input.scale.flight_path_m)?;
     }
     let scale = input.calibration.map_or(input.scale, |c| c.energy_scale);
     l.normalization = Normalization::new(
@@ -208,7 +207,7 @@ fn layout(input: &Inputs<'_>) -> Result<Layout, AnalysisError> {
         scale,
         Some(&input.excluded),
     )
-    .map_err(|e| AnalysisError::Input(model_error(e)))?;
+    .map_err(|e| AnalysisError::Input(model_error(e, &s.spectrum.groups)))?;
     if let Some(c) = input.calibration {
         l.apply_calibration(c);
     }
@@ -255,11 +254,8 @@ fn report(input: &Inputs<'_>, data: &SpectrumData, f: TransmissionFit) -> FitRep
     } else {
         Some(1.)
     };
-    let name = |role| match role {
-        Role::Density(i) => input.settings.spectrum.groups[i].density_name(),
-        other => errors::parameter(other),
-    };
-    let estimates = f
+    let name = |role| errors::parameter(role, &input.settings.spectrum.groups);
+    let estimates: Vec<_> = f
         .parameters
         .iter()
         .map(|p| crate::Estimate {
@@ -281,9 +277,22 @@ fn report(input: &Inputs<'_>, data: &SpectrumData, f: TransmissionFit) -> FitRep
             .enumerate()
             .map(|(i, (a, b))| (!input.excluded[i] && !data.missing[i]).then_some(a - b)),
     );
+    let indices: Vec<_> = f
+        .parameters
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| p.standard_error.map(|_| i))
+        .collect();
+    let mut covariance = vec![vec![None; estimates.len()]; estimates.len()];
+    for (&i, row) in indices.iter().zip(&f.covariance) {
+        for (&j, &value) in indices.iter().zip(row) {
+            covariance[i][j] = variance.map(|k| k * value);
+        }
+    }
     FitReport {
         selection: data.selection.clone(),
         provenance: input.provenance.clone(),
+        covariance_names: estimates.iter().map(|e| e.name.clone()).collect(),
         estimates,
         statistic,
         degrees_of_freedom: f.degrees_of_freedom,
@@ -303,11 +312,7 @@ fn report(input: &Inputs<'_>, data: &SpectrumData, f: TransmissionFit) -> FitRep
         dropped_bins: f.dropped_infinite_sigma,
         predicted: f.predicted,
         residuals,
-        covariance: f
-            .covariance
-            .into_iter()
-            .map(|row| row.into_iter().map(|v| variance.map(|k| k * v)).collect())
-            .collect(),
+        covariance,
         reference_energy_ev: f.reference_energy_ev,
         errors_scaled_by_residual_variance: scaled,
         counts: None,
@@ -380,19 +385,23 @@ pub(super) fn map(
     let data = coords
         .iter()
         .map(|&(y, x)| spectrum(input.dataset, &Selection::Pixel(y, x)))
-        .collect::<Result<Vec<_>, _>>()?;
-    let values = data
+        .collect::<Vec<_>>();
+    let valid: Vec<_> = data.iter().filter_map(|r| r.as_ref().ok()).collect();
+    if valid.is_empty() {
+        return Ok(data.into_iter().map(|r| Err(r.unwrap_err())).collect());
+    }
+    let values = valid
         .iter()
         .flat_map(|d| d.values.iter().copied())
         .collect::<Vec<_>>();
-    let sigma = data
+    let sigma = valid
         .iter()
         .flat_map(|d| d.uncertainty.iter().copied())
         .collect::<Vec<_>>();
-    let mask = input.excluded.repeat(coords.len());
+    let mask = input.excluded.repeat(valid.len());
     let cube = TransmissionCube {
         rows: 1,
-        columns: coords.len(),
+        columns: valid.len(),
         times_us: &input.times,
         bin_edges_us: input.edges.as_deref(),
         incident_flux: None,
@@ -413,16 +422,15 @@ pub(super) fn map(
         },
     )
     .map_err(|e| fit_failure(input, e))?;
-    if !map.complete {
-        return Err(crate::run::cancelled());
-    }
-    Ok(map
-        .pixels
+    let mut fits = map.pixels.into_iter();
+    Ok(data
         .into_iter()
-        .zip(data)
-        .map(|(f, data)| {
-            f.map(|f| report(input, &data, f))
-                .map_err(|e| fit_failure(input, e))
+        .map_while(|d| match d {
+            Err(e) => Some(Err(e)),
+            Ok(d) => fits.next().map(|f| {
+                f.map(|f| report(input, &d, f))
+                    .map_err(|e| fit_failure(input, e))
+            }),
         })
         .collect())
 }
@@ -448,7 +456,10 @@ pub fn detectability(
     resolution: Option<&Resolution>,
     i0: f64,
     snr_threshold: f64,
-) -> (Vec<(String, DetectabilityReport)>, Vec<String>) {
+) -> (
+    Vec<(String, DetectabilityReport)>,
+    Vec<(String, AnalysisError)>,
+) {
     use nereids_transmission::detectability::{TraceConfig, TraceWindow, trace_detectability};
     let members = matrix.iter().map(|(rd, n)| (rd, *n)).collect::<Vec<_>>();
     let window = TraceWindow {
@@ -481,7 +492,7 @@ pub fn detectability(
                     opaque: m.opaque_fraction > 0.5,
                 },
             )),
-            Err(e) => errors.push(format!("{name}: {}", analysis_error(e))),
+            Err(e) => errors.push((name, analysis_error(e, &[]))),
         }
     }
     results.sort_by(|(_, a), (_, b)| b.peak_snr.total_cmp(&a.peak_snr));

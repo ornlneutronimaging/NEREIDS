@@ -190,7 +190,12 @@ fn poll_pending_tasks(state: &mut AppState) {
                     warnings = result.warnings.len(),
                     "spatial map completed"
                 );
-                state.status_message = if result.warnings.is_empty() {
+                state.status_message = if result.report.as_ref().is_some_and(|r| !r.complete) {
+                    format!(
+                        "Spatial mapping cancelled. Kept {} fitted pixels.",
+                        result.n_converged
+                    )
+                } else if result.warnings.is_empty() {
                     format!(
                         "Spatial map: {}/{} converged",
                         result.n_converged, result.n_total

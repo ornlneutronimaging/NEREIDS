@@ -224,29 +224,50 @@ impl FitSettings {
                 "Normalization needs a positive reference energy or an included energy bin.".into(),
             ));
         }
-        if !FitParameter::is_valid(spec.temperature)
-            || !spec
-                .normalization
-                .iter()
-                .copied()
-                .all(FitParameter::is_valid)
-            || spec
-                .energy_range_ev
-                .is_some_and(|(lo, hi)| !(lo.is_finite() && hi.is_finite() && lo > 0. && lo <= hi))
-            || spec.groups.iter().enumerate().any(|(i, g)| {
-                g.name.is_empty()
-                    || spec.groups[..i].iter().any(|prior| prior.name == g.name)
-                    || g.members.is_empty()
-                    || !FitParameter::is_valid(g.density)
-                    || g.members.iter().any(|&(z, a, f)| {
-                        nereids_core::types::Isotope::new(z, a).is_err() || !f.is_finite() || f < 0.
-                    })
-                    || (g.members.iter().map(|m| m.2).sum::<f64>() - 1.).abs() > 1e-10
-            })
+        let invalid = |message: &str| crate::records::AnalysisError::Input(message.into());
+        if !spec.temperature.is_valid() {
+            return Err(invalid("Choose a temperature start inside its bounds."));
+        }
+        if !spec.normalization.iter().all(|v| v.is_valid()) {
+            return Err(invalid("Choose normalization starts inside their bounds."));
+        }
+        if spec
+            .energy_range_ev
+            .is_some_and(|(lo, hi)| !(lo.is_finite() && hi.is_finite() && lo > 0. && lo <= hi))
         {
-            return Err(crate::records::AnalysisError::Input(
-                "Check the isotope groups, fractions, energy window and parameter bounds.".into(),
-            ));
+            return Err(invalid("Choose a positive, ordered energy window."));
+        }
+        for (index, group) in spec.groups.iter().enumerate() {
+            if group.name.is_empty() || spec.groups[..index].iter().any(|g| g.name == group.name) {
+                return Err(invalid("Give each isotope group a distinct nonempty name."));
+            }
+            if group.members.is_empty() {
+                return Err(invalid("Add an isotope to each group."));
+            }
+            if !group.density.is_valid() {
+                return Err(invalid("Choose a group density start inside its bounds."));
+            }
+            if group
+                .members
+                .iter()
+                .any(|&(z, a, _)| nereids_core::types::Isotope::new(z, a).is_err())
+            {
+                return Err(invalid(
+                    "Supply valid proton and mass numbers for each isotope.",
+                ));
+            }
+            if group
+                .members
+                .iter()
+                .any(|&(_, _, v)| !v.is_finite() || v < 0.)
+            {
+                return Err(invalid("Supply finite nonnegative isotope fractions."));
+            }
+            if (group.members.iter().map(|m| m.2).sum::<f64>() - 1.).abs() > 1e-10 {
+                return Err(invalid(
+                    "Choose isotope fractions that sum to one in each group.",
+                ));
+            }
         }
         let instrument: &[FitParameter] = match &self.instrument {
             Some(TransmissionInstrument::Gaussian(p)) => p,

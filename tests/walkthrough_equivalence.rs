@@ -2,7 +2,7 @@
 mod fixture;
 use nereids_analysis::{
     Axis, Dataset, FitGroup, FitPath, FitReport, FitSettings, Geometry, Isotopes, Measurement,
-    Param, Rect, Selection, Statistic, fit, spectrum,
+    Param, Rect, Selection, Statistic, fit,
 };
 use nereids_core::units::EnergyScale;
 use nereids_counts as counts;
@@ -40,10 +40,8 @@ fn dataset(dir: &Path, reference: bool) -> Dataset {
         measurement: Measurement::Counts {
             sample: load(sample),
             open_beam: load(open),
-            exposure_ratio: 1.,
-            backgrounds: [None, None],
+            exposure: nereids_analysis::Exposure::Override(1.),
         },
-        proton_charges: None,
         pixel_mask: None,
     }
 }
@@ -68,7 +66,49 @@ fn compare(
         .windows(2)
         .map(|e| e[0].midpoint(e[1]))
         .collect::<Vec<_>>();
-    let observed = spectrum(dataset, selection).unwrap();
+    let Measurement::Counts {
+        sample, open_beam, ..
+    } = &dataset.measurement
+    else {
+        unreachable!()
+    };
+    let pixels: Vec<_> = match selection {
+        Selection::Pixel(y, x) => vec![(*y, *x)],
+        Selection::Region(rects) => (0..sample.dim().1)
+            .flat_map(|y| (0..sample.dim().2).map(move |x| (y, x)))
+            .filter(|&(y, x)| {
+                rects
+                    .iter()
+                    .any(|r| (r.y_start..r.y_end).contains(&y) && (r.x_start..r.x_end).contains(&x))
+            })
+            .collect(),
+        Selection::Map(_) => unreachable!(),
+    };
+    let [sample, open] = [sample, open_beam].map(|arm| {
+        (0..arm.dim().0)
+            .map(|k| {
+                pixels
+                    .iter()
+                    .map(|&(y, x)| arm[[k, y, x]] as u64)
+                    .sum::<u64>()
+            })
+            .collect::<Vec<_>>()
+    });
+    let (values, sigma): (Vec<_>, Vec<_>) = sample
+        .iter()
+        .zip(&open)
+        .map(|(&s, &o)| {
+            if o == 0 {
+                return (0., f64::INFINITY);
+            }
+            let ratio = s as f64 / o as f64;
+            let variance = if s == 0 { 0.5 } else { s as f64 };
+            (
+                ratio,
+                ((1. / o as f64).powi(2) * (variance + ratio.powi(2) * o as f64)).sqrt(),
+            )
+        })
+        .unzip();
     match config.path {
         FitPath::Transmission => {
             let groups = [
@@ -108,8 +148,8 @@ fn compare(
                 times_us: &times,
                 bin_edges_us: Some(edges),
                 incident_flux: None,
-                transmission: &observed.values,
-                sigma: &observed.uncertainty,
+                transmission: &values,
+                sigma: &sigma,
                 excluded: None,
             };
             let mut direct = TransmissionConfig {
@@ -153,7 +193,6 @@ fn compare(
             assert_eq!(actual.predicted, expected.predicted);
         }
         FitPath::Counts => {
-            let [sample, open] = observed.counts.unwrap();
             let input = counts::CountsData {
                 bin_edges_us: edges.clone().into(),
                 sample,

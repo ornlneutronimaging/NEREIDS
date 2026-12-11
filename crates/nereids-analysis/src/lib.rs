@@ -6,7 +6,7 @@ pub use nereids_io::records::*;
 
 pub use axis::{Axis, Spacing, detector_time, energy_grid};
 pub use dataset::{
-    Dataset, Measurement, Rect, Selection, SpectrumData, Uncertainty, member_density,
+    Dataset, Exposure, Measurement, Rect, Selection, SpectrumData, Uncertainty, member_density,
     normalized_spectrum, region_mask, scaled_open, spectrum,
 };
 

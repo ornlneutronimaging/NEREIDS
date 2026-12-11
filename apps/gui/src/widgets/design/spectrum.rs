@@ -115,19 +115,16 @@ pub(crate) fn resonance_energy_to_axis(
 }
 
 pub(crate) fn build_fit_line(
-    state: &AppState,
     result: &crate::fit_display::SpectrumDisplay,
     x_values: &[f64],
     n_plot: usize,
 ) -> Option<Line<'static>> {
-    let energies = state.energies.as_ref()?;
-    let fitted = crate::transmission::fitted_spectrum(state, result, energies)?;
+    let fitted = &result.report.as_ref()?.predicted;
     let fit_points = x_values
         .iter()
         .zip(fitted)
         .take(n_plot)
-        .filter(|(x, _)| x.is_finite())
-        .map(|(&x, &y)| [x, y])
+        .filter_map(|(&x, &y)| nereids_analysis::plot_point(x, y))
         .collect::<PlotPoints>();
     Some(
         Line::new("Fit", fit_points)
@@ -156,10 +153,13 @@ pub(crate) fn build_resolution_function(
             delta_t_us,
             delta_l_m,
         } => nereids_analysis::calibration::gaussian(flight_path_m, *delta_t_us, *delta_l_m)
-            .map(Some),
+            .map(Some)
+            .map_err(|e| e.to_string()),
         ResolutionMode::Tabulated {
             data: Some(tab), ..
-        } => nereids_analysis::calibration::tabulated(Arc::clone(tab), flight_path_m).map(Some),
+        } => nereids_analysis::calibration::tabulated(Arc::clone(tab), flight_path_m)
+            .map(Some)
+            .map_err(|e| e.to_string()),
         ResolutionMode::Tabulated { data: None, .. } => Err("Resolution file not loaded".into()),
     }
 }

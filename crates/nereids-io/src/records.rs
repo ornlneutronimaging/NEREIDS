@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, thiserror::Error)]
 pub enum AnalysisError {
+    #[error("Analysis cancelled. Run again to finish.")]
+    Cancelled,
     #[error("{0}")]
     Input(String),
     #[error("{0}")]
@@ -21,7 +23,7 @@ pub enum AnalysisError {
     Convergence {
         message: String,
         parameters: Vec<f64>,
-        statistic: Option<f64>,
+        statistic: Option<Statistic>,
         iterations: usize,
     },
     #[error("{0}")]
@@ -36,7 +38,7 @@ pub struct Provenance {
     pub calibration: Option<SavedCalibration>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Statistic {
     ChiSquare(f64),
     Deviance(f64),
@@ -95,6 +97,8 @@ pub struct FitReport {
     pub dropped_bins: usize,
     pub predicted: Vec<f64>,
     pub residuals: Residuals,
+    #[serde(default)]
+    pub covariance_names: Vec<String>,
     pub covariance: Vec<Vec<Option<f64>>>,
     pub reference_energy_ev: f64,
     pub errors_scaled_by_residual_variance: bool,
@@ -127,12 +131,18 @@ pub struct EstimateMap {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MapReport {
+    #[serde(default = "complete_map")]
+    pub complete: bool,
     pub provenance: Arc<Provenance>,
     pub estimates: BTreeMap<String, EstimateMap>,
     pub pixels: Array2<Option<Result<Arc<FitReport>, AnalysisError>>>,
     pub statistic: Array2<Option<Statistic>>,
     pub degrees_of_freedom: Array2<Option<usize>>,
     pub status_counts: BTreeMap<String, usize>,
+}
+
+fn complete_map() -> bool {
+    true
 }
 
 impl MapReport {
@@ -199,5 +209,6 @@ pub struct Rect {
 pub enum Selection {
     Pixel(usize, usize),
     Region(Vec<Rect>),
+    /// True selects the pixel at the corresponding row and column.
     Map(Array2<bool>),
 }

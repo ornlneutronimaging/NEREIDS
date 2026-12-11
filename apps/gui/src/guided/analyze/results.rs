@@ -232,12 +232,11 @@ fn convergence_summary(ui: &mut egui::Ui, state: &AppState) {
 }
 
 fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDisplay) {
+    if let Some(report) = &result.report {
+        crate::guided::result_widgets::parameter_list(ui, report);
+    }
     ui.horizontal_wrapped(|ui| {
-        let (label, color) = if result.converged {
-            ("Converged", crate::theme::semantic::GREEN)
-        } else {
-            ("NOT converged", crate::theme::semantic::RED)
-        };
+        let (label, color) = crate::guided::result_widgets::fit_status(result);
         ui.label(egui::RichText::new(label).color(color).strong());
 
         let (gof_label, quality) = state

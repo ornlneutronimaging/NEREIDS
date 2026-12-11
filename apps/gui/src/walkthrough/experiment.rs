@@ -565,7 +565,9 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
     assert!(fit.converged && (fit.densities[0] - std::f64::consts::LN_2).abs() < 1e-5);
     assert!(fit.energy_scale_flight_path_m.is_none());
     assert!(
-        crate::transmission::fitted_spectrum(state, fit, state.energies.as_ref().unwrap())
+        fit.report
+            .as_ref()
+            .map(|r| r.predicted.as_slice())
             .unwrap()
             .iter()
             .all(|v| (v - 0.5).abs() < 1e-5)

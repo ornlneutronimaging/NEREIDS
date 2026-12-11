@@ -4,10 +4,3 @@
 use nereids_io::endf::EndfRetriever;
 let _retrieve_text = EndfRetriever::get;
 ```
-
-## average_roi
-
-```rust
-let empty = Default::default();
-assert!(nereids_io::reduce::average_roi(&empty, 0..1, 0..1).is_err());
-```

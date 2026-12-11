@@ -123,7 +123,7 @@ fn stage1_two_moat_grid(a: f64, n_a: usize, b: f64, probe: f64, control: f64) ->
 }
 
 #[test]
-fn test_average_roi() {
+fn test_region_spectrum_mean() {
     let mut data = Array3::<f64>::zeros((2, 4, 4));
     for y in 1..3 {
         for x in 1..3 {
@@ -132,7 +132,9 @@ fn test_average_roi() {
         }
     }
 
-    let avg = average_roi(&data, 1..3, 1..3).unwrap();
+    let sigma = Array3::ones(data.dim());
+    let (avg, _, _) =
+        region_spectrum(data.view(), sigma.view(), [(1, 1), (1, 2), (2, 1), (2, 2)]).unwrap();
     assert_eq!(avg.len(), 2);
     assert!((avg[0] - 100.0).abs() < 1e-10);
     assert!((avg[1] - 200.0).abs() < 1e-10);

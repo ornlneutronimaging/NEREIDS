@@ -36,13 +36,6 @@ pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
-pub(crate) fn fitted_spectrum<'a>(
-    _state: &AppState,
-    result: &'a crate::fit_display::SpectrumDisplay,
-    _energies: &[f64],
-) -> Option<&'a [f64]> {
-    Some(&result.report.as_ref()?.predicted)
-}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,7 @@
 use crate::{AnalysisError, Axis, Geometry};
 use ndarray::{Array2, Array3};
 use nereids_io::reduce;
+pub use reduce::Exposure;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -45,8 +46,7 @@ pub enum Measurement {
     Counts {
         sample: Arc<Array3<f64>>,
         open_beam: Arc<Array3<f64>>,
-        exposure_ratio: f64,
-        backgrounds: [Option<Vec<f64>>; 2],
+        exposure: Exposure,
     },
     Transmission {
         values: Arc<Array3<f64>>,
@@ -60,7 +60,6 @@ pub struct Dataset {
     pub geometry: Geometry,
     pub measurement: Measurement,
     pub pixel_mask: Option<Array2<bool>>,
-    pub proton_charges: Option<(f64, f64)>,
 }
 
 pub use nereids_io::records::{Rect, Selection};
@@ -71,7 +70,7 @@ pub struct SpectrumData {
     pub values: Vec<f64>,
     pub uncertainty: Vec<f64>,
     pub missing: Vec<bool>,
-    pub counts: Option<[Vec<u64>; 2]>,
+    pub counts: Option<[Vec<f64>; 2]>,
     pub pixels: usize,
 }
 
@@ -131,7 +130,7 @@ fn selected(
     }
     let pixels = region_mask((h, w), selection, mask)?
         .indexed_iter()
-        .filter_map(|(p, &m)| (!m).then_some(p))
+        .filter_map(|(p, &included)| included.then_some(p))
         .collect::<Vec<_>>();
     if pixels.is_empty() && !matches!(selection, Selection::Map(_)) {
         return Err(AnalysisError::Input(
@@ -162,7 +161,7 @@ pub fn spectrum(dataset: &Dataset, selection: &Selection) -> Result<SpectrumData
         Measurement::Counts {
             sample,
             open_beam,
-            exposure_ratio,
+            exposure,
             ..
         } => {
             let pixels = dataset.selected(selection)?;
@@ -172,10 +171,10 @@ pub fn spectrum(dataset: &Dataset, selection: &Selection) -> Result<SpectrumData
                 ));
             }
             let arms = [
-                reduce::pool_counts(sample.view(), &pixels)?,
-                reduce::pool_counts(open_beam.view(), &pixels)?,
+                reduce::pool_signal(sample.view(), &pixels)?,
+                reduce::pool_signal(open_beam.view(), &pixels)?,
             ];
-            let (values, uncertainty, missing) = reduce::normalize_pooled(&arms, *exposure_ratio)?;
+            let (values, uncertainty, missing) = reduce::normalize_pooled(&arms, exposure.ratio())?;
             Ok(SpectrumData {
                 selection: selection.clone(),
                 axis: dataset.axis.clone(),
@@ -263,13 +262,13 @@ pub fn region_mask(
         ));
     }
     Ok(Array2::from_shape_fn(shape, |(y, x)| {
-        dead.is_some_and(|m| m[[y, x]])
-            || match selection {
-                Selection::Pixel(r, c) => (*r, *c) != (y, x),
+        !dead.is_some_and(|m| m[[y, x]])
+            && match selection {
+                Selection::Pixel(r, c) => (*r, *c) == (y, x),
                 Selection::Map(m) => m[[y, x]],
                 Selection::Region(rects) => {
-                    !rects.is_empty()
-                        && !rects.iter().any(|r| {
+                    rects.is_empty()
+                        || rects.iter().any(|r| {
                             (r.y_start..r.y_end).contains(&y) && (r.x_start..r.x_end).contains(&x)
                         })
                 }
@@ -286,8 +285,8 @@ impl SpectrumData {
             .collect()
     }
 }
-pub fn scaled_open(open: &[u64], exposure: f64) -> Vec<f64> {
-    open.iter().map(|&v| exposure * v as f64).collect()
+pub fn scaled_open(open: &[f64], exposure: f64) -> Vec<f64> {
+    open.iter().map(|&v| exposure * v).collect()
 }
 
 pub fn member_density(group_density: f64, fraction: f64) -> f64 {

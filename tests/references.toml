@@ -1232,7 +1232,7 @@ source = "Order statistics of [1,3,5,9] give median 4. Sorted absolute deviation
 kind = "closed-form"
 source = "Elementwise exact equality, including length. The next binary64 value above 2 differs at index 1."
 
-["nereids-io::reduce::tests::test_average_roi"]
+["nereids-io::reduce::tests::test_region_spectrum_mean"]
 kind = "closed-form"
 source = "Arithmetic mean of four identical pixels at each time is the common value, 100 and 200."
 

@@ -160,7 +160,13 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         delay_us: state.geometry.time_zero_us.unwrap_or(f64::NAN),
         n_tof,
     }) else {
-        ui.label("Load and normalize data to see spectrum.");
+        if let Some(reason) = state.fit_path_requirement() {
+            ui.label(format!(
+                "{reason} Check Delay (μs) and Flight path in Configure."
+            ));
+        } else {
+            ui.label("Load and normalize data to see spectrum.");
+        }
         return;
     };
 
@@ -208,7 +214,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         )
     } else if show_counts && let Some([sample, open]) = &data.counts {
         (
-            sample.iter().map(|&v| v as f64).collect(),
+            sample.clone(),
             nereids_analysis::scaled_open(open, state.counts_charge_ratio()),
         )
     } else {
@@ -262,7 +268,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     } else {
         fit_result_for_overlay
             .as_ref()
-            .and_then(|result| design::build_fit_line(state, result, &x_values, n_plot))
+            .and_then(|result| design::build_fit_line(result, &x_values, n_plot))
     };
 
     let tof_marker_x = x_values

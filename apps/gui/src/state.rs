@@ -41,6 +41,7 @@ pub(crate) struct AppState {
     pub(crate) open_beam_tof_axis: Option<Arc<Vec<f64>>>,
     pub(crate) preparation_error: Option<String>,
     pub(crate) normalized: Option<Arc<NormalizedData>>,
+    pub(crate) preview_spectrum: Option<crate::guided::normalize::PreviewSpectrum>,
     /// Effective union of the declared and most recently detected pixel masks.
     pub(crate) dead_pixels: Option<Array2<bool>>,
     /// Dead-pixel mask declared by the input file.
@@ -285,7 +286,11 @@ impl AppState {
     }
 
     pub(crate) fn counts_charge_ratio(&self) -> f64 {
-        nereids_io::reduce::exposure_ratio(
+        self.exposure().ratio()
+    }
+
+    pub(crate) fn exposure(&self) -> nereids_analysis::Exposure {
+        nereids_analysis::Exposure::resolve(
             (self.input_mode != InputMode::TransmissionTiff)
                 .then_some((self.proton_charge_sample, self.proton_charge_ob)),
             self.counts_charge_ratio_override,
@@ -306,8 +311,15 @@ impl AppState {
     pub(crate) fn set_counts_charge_ratio_override(&mut self, ratio: Option<f64>) {
         let previous = self.counts_charge_ratio();
         self.counts_charge_ratio_override = ratio;
-        if self.fit_input == FitInput::RawCounts && self.counts_charge_ratio() != previous {
+        if self.counts_charge_ratio() != previous {
             self.clear_analyze_downstream();
+            if self.normalized.is_some()
+                && self.sample_data.is_some()
+                && self.open_beam_data.is_some()
+                && self.input_mode != InputMode::TransmissionTiff
+            {
+                crate::guided::normalize::normalize_data(self);
+            }
         }
     }
 
@@ -411,6 +423,7 @@ impl AppState {
         &mut self,
         detected: Option<Array2<bool>>,
     ) -> Option<String> {
+        self.preview_spectrum = None;
         self.detected_dead_pixels = detected.clone();
         let mut notice = None;
         self.dead_pixels = match (self.file_dead_pixels.clone(), detected) {
@@ -570,6 +583,7 @@ impl Default for AppState {
             open_beam_tof_axis: None,
             preparation_error: None,
             normalized: None,
+            preview_spectrum: None,
             dead_pixels: None,
             file_dead_pixels: None,
             detected_dead_pixels: None,

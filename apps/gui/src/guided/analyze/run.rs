@@ -29,8 +29,7 @@ fn dataset(state: &AppState, norm: Option<&NormalizedData>) -> Result<Dataset, S
         Measurement::Counts {
             sample: sample.clone(),
             open_beam: open_beam.clone(),
-            exposure_ratio: state.counts_charge_ratio(),
-            backgrounds: state.counts_settings.background_shapes.clone(),
+            exposure: state.exposure(),
         }
     } else {
         let norm = norm.ok_or("Load normalized data")?;
@@ -57,7 +56,6 @@ fn dataset(state: &AppState, norm: Option<&NormalizedData>) -> Result<Dataset, S
         geometry: state.geometry,
         measurement,
         pixel_mask: state.dead_pixels.clone(),
-        proton_charges: Some((state.proton_charge_sample, state.proton_charge_ob)),
     })
 }
 
@@ -113,7 +111,7 @@ pub(crate) fn calibrate_pixel(
     )
     .map_err(|e| e.to_string())?;
     Ok((
-        nereids_analysis::calibration::load(r.calibration.clone())?,
+        nereids_analysis::calibration::load(r.calibration.clone()).map_err(|e| e.to_string())?,
         r,
     ))
 }
@@ -253,7 +251,7 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
 }
 fn launch(state: &mut AppState, panel: Panel, mask: Array2<bool>) {
     state.cancel_spatial_map();
-    let live = mask.iter().filter(|&&m| !m).count();
+    let live = mask.iter().filter(|&&m| m).count();
     let (fitting, progress) = crate::state::FittingProgress::new(live);
     let cancel = Arc::clone(&fitting.cancel);
     let (tx, rx) = mpsc::channel();

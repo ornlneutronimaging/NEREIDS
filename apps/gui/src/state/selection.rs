@@ -95,7 +95,7 @@ impl IsotopeGroupEntry {
 }
 
 /// ROI rectangle in pixel coordinates.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RoiSelection {
     pub(crate) y_start: usize,
     pub(crate) y_end: usize,

@@ -8,10 +8,14 @@ pub enum Quality {
     Caution,
     Poor,
     Unknown,
+    Unweighted,
 }
 
 impl Quality {
-    pub fn from_reduced(value: Option<f64>) -> Self {
+    pub fn from_reduced(value: Option<f64>, unweighted: bool) -> Self {
+        if unweighted {
+            return Self::Unweighted;
+        }
         match value {
             Some(v) if v.is_finite() && v >= 0. => {
                 if v < 2. {
@@ -25,6 +29,26 @@ impl Quality {
             _ => Self::Unknown,
         }
     }
+}
+
+pub fn fit_caution(report: &FitReport) -> Option<&'static str> {
+    if !report.undetermined.is_empty() {
+        Some("Fit has undetermined parameters")
+    } else if report
+        .estimates
+        .iter()
+        .any(|e| matches!(e.bound, Bound::Lower | Bound::Upper))
+    {
+        Some("Fit reached a parameter bound")
+    } else if report.dropped_bins > 0 {
+        Some("Fit excluded bins with missing uncertainty")
+    } else {
+        None
+    }
+}
+
+pub fn plot_point(x: f64, y: f64) -> Option<[f64; 2]> {
+    (x.is_finite() && y.is_finite()).then_some([x, y])
 }
 
 pub(crate) fn residuals(values: impl Iterator<Item = Option<f64>>) -> Residuals {
@@ -42,11 +66,13 @@ pub(crate) fn residuals(values: impl Iterator<Item = Option<f64>>) -> Residuals 
     }
 }
 pub(crate) fn collect_map(
+    complete: bool,
     provenance: Arc<Provenance>,
     shape: (usize, usize),
     fits: impl IntoIterator<Item = ((usize, usize), Result<FitReport, AnalysisError>)>,
 ) -> MapReport {
     let mut out = MapReport {
+        complete,
         provenance,
         estimates: BTreeMap::new(),
         pixels: Array2::from_elem(shape, None),
@@ -74,6 +100,7 @@ pub(crate) fn collect_map(
                 }
                 "fitted"
             }
+            Err(AnalysisError::Cancelled) => "cancelled",
             Err(AnalysisError::Input(_)) => "input",
             Err(AnalysisError::Geometry(_)) => "geometry",
             Err(AnalysisError::Model { .. }) => "model",

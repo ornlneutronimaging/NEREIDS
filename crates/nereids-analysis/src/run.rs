@@ -19,16 +19,16 @@ impl FlightPathReason {
     pub const fn message(self) -> &'static str {
         match self {
             Self::MeasuredTime => {
-                "A flight path is required to convert measured times to energy. Enter it in Configure."
+                "A flight path is required to convert measured times to energy. Supply its value in metres."
             }
             Self::Calibration => {
-                "A flight path is required to apply the reference calibration. Enter it in Configure."
+                "A flight path is required to apply the reference calibration. Supply its value in metres."
             }
             Self::Broadening => {
-                "A flight path is required for instrument broadening. Enter it in Configure."
+                "A flight path is required for instrument broadening. Supply its value in metres."
             }
             Self::EnergyScale => {
-                "A flight path is required to fit the energy scale. Enter it in Configure."
+                "A flight path is required to fit the energy scale. Supply its value in metres."
             }
         }
     }
@@ -39,7 +39,7 @@ impl FlightPathReason {
         {
             Some(self.message())
         } else if !geometry.time_zero_us.is_some_and(f64::is_finite) {
-            Some("Enter a time origin in Configure.")
+            Some("Enter the detector time origin in microseconds.")
         } else {
             None
         }
@@ -174,16 +174,15 @@ impl<'a> Inputs<'a> {
         let path = self.scale.flight_path_m;
         let resolution = match &self.settings.instrument {
             None => Resolution::Gaussian(
-                GaussianParams::new(path, 0., 0., 0.)
-                    .map_err(|e| AnalysisError::Geometry(e.to_string()))?,
+                GaussianParams::new(path, 0., 0., 0.).map_err(calibration::resolution_error)?,
             ),
             Some(nereids_io::settings::TransmissionInstrument::Measured(saved)) => {
-                calibration::resolution(saved.clone(), path).map_err(AnalysisError::Geometry)?
+                calibration::resolution(saved.clone(), path)?
             }
             Some(nereids_io::settings::TransmissionInstrument::Gaussian(p)) => {
                 Resolution::Gaussian(
                     GaussianParams::new(path, p[0].start(), p[1].start(), p[2].start())
-                        .map_err(|e| AnalysisError::Geometry(e.to_string()))?,
+                        .map_err(calibration::resolution_error)?,
                 )
             }
             Some(nereids_io::settings::TransmissionInstrument::Tabulated {
@@ -198,7 +197,7 @@ impl<'a> Inputs<'a> {
                     path,
                 )
                 .and_then(|t| t.width_corrected(width[0].start(), width[1].start(), *reference_ev))
-                .map_err(|e| AnalysisError::Input(format!("Check the tabulated pulse. {e}")))?;
+                .map_err(calibration::resolution_error)?;
                 Resolution::Tabulated(Arc::new(table))
             }
             Some(nereids_io::settings::TransmissionInstrument::Moderator {
@@ -224,8 +223,7 @@ impl<'a> Inputs<'a> {
                         grid_shape: *grid_shape,
                     },
                     path,
-                )
-                .map_err(|e| AnalysisError::Input(format!("Check the moderator pulse. {e}")))?
+                )?
             }
         };
         Ok(Calibration::new(self.scale, resolution))
@@ -241,13 +239,12 @@ pub fn fit(
     progress: &Progress<'_>,
 ) -> Result<FitReport, AnalysisError> {
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
-    let data = spectrum(dataset, selection)?;
     if progress(0, settings.max_iterations, None) {
         return Err(cancelled());
     }
     match settings.path {
-        FitPath::Transmission => transmission::fit(&inputs, &data),
-        FitPath::Counts => counts::fit(&inputs, &data),
+        FitPath::Transmission => transmission::fit(&inputs, &spectrum(dataset, selection)?),
+        FitPath::Counts => counts::fit(&inputs, selection),
     }
 }
 
@@ -261,13 +258,12 @@ pub fn calibrate(
 ) -> Result<CalibrationReport, AnalysisError> {
     dataset.geometry.scale(true)?;
     let inputs = Inputs::new(dataset, reference, settings, calibration)?;
-    let data = spectrum(dataset, selection)?;
     if progress(0, settings.max_iterations, None) {
         return Err(cancelled());
     }
     let (mut cal, stats) = match settings.path {
-        FitPath::Transmission => transmission::calibrate(&inputs, &data)?,
-        FitPath::Counts => counts::calibrate(&inputs, &data)?,
+        FitPath::Transmission => transmission::calibrate(&inputs, &spectrum(dataset, selection)?)?,
+        FitPath::Counts => counts::calibrate(&inputs, selection)?,
     };
     let unweighted = matches!(
         dataset.measurement,
@@ -310,17 +306,14 @@ pub fn map(
         }
     };
     let (_, h, w) = dataset.shape();
+    let complete = fits.len() == coords.len();
     Ok(crate::report::collect_map(
+        complete,
         inputs.provenance,
         (h, w),
         coords.into_iter().zip(fits),
     ))
 }
 pub(crate) fn cancelled() -> AnalysisError {
-    AnalysisError::Convergence {
-        message: "Analysis cancelled. Run again to finish.".into(),
-        parameters: vec![],
-        statistic: None,
-        iterations: 0,
-    }
+    AnalysisError::Cancelled
 }

@@ -1,4 +1,22 @@
+use crate::AnalysisError;
 use nereids_core::units::EnergyScale;
+
+pub(crate) fn resolution_error(
+    error: nereids_physics::resolution::ResolutionError,
+) -> AnalysisError {
+    use nereids_physics::resolution::ResolutionError::*;
+    match error {
+        InvalidFlightPath => {
+            AnalysisError::Geometry("Supply a finite positive flight path.".into())
+        }
+        InvalidTime | FlightGrid(_) => {
+            AnalysisError::Geometry(format!("Check the detector times and bin edges. {error}"))
+        }
+        _ => AnalysisError::Input(format!(
+            "Check the pulse shape and resolution grid. {error}"
+        )),
+    }
+}
 use nereids_io::settings::{SavedCalibration, SavedLaw, SavedResolution};
 use nereids_physics::calibration::{Calibration, CalibrationBound, CalibrationRole};
 use nereids_physics::resolution::ikeda_carpenter::{
@@ -73,7 +91,7 @@ pub fn save(cal: &Calibration) -> SavedCalibration {
     }
 }
 
-pub fn resolution(stored: SavedResolution, path: f64) -> Result<Resolution, String> {
+pub fn resolution(stored: SavedResolution, path: f64) -> Result<Resolution, AnalysisError> {
     match stored {
         SavedResolution::Gaussian { widths: [t, l, e] } => {
             GaussianParams::new(path, t, l, e).map(Resolution::Gaussian)
@@ -108,10 +126,10 @@ pub fn resolution(stored: SavedResolution, path: f64) -> Result<Resolution, Stri
         )
         .map(|ic| Resolution::IkedaCarpenter(ic.into())),
     }
-    .map_err(|e| e.to_string())
+    .map_err(resolution_error)
 }
 
-pub fn load(cal: SavedCalibration) -> Result<Calibration, String> {
+pub fn load(cal: SavedCalibration) -> Result<Calibration, AnalysisError> {
     use CalibrationRole::*;
     let resolution = resolution(cal.resolution, cal.resolution_path_m)?;
     let roles = [
@@ -137,7 +155,9 @@ pub fn load(cal: SavedCalibration) -> Result<Calibration, String> {
                 .iter()
                 .copied()
                 .find(|r| format!("{r:?}") == *s)
-                .ok_or_else(|| format!("Unknown calibration role {s}"))
+                .ok_or_else(|| {
+                    AnalysisError::Input(format!("Check the unknown calibration parameter {s}."))
+                })
         })
         .collect::<Result<_, _>>()?;
     let active_bounds = cal
@@ -147,11 +167,15 @@ pub fn load(cal: SavedCalibration) -> Result<Calibration, String> {
             None => Ok(None),
             Some("Lower") => Ok(Some(CalibrationBound::Lower)),
             Some("Upper") => Ok(Some(CalibrationBound::Upper)),
-            Some(s) => Err(format!("Unknown calibration bound {s}")),
+            Some(s) => Err(AnalysisError::Input(format!(
+                "Check the unknown calibration bound {s}."
+            ))),
         })
         .collect::<Result<_, _>>()?;
-    if cal.flight_path_m <= 0. {
-        return Err("Invalid calibrated flight path".into());
+    if !(cal.flight_path_m.is_finite() && cal.flight_path_m > 0.) {
+        return Err(AnalysisError::Geometry(
+            "Supply a positive calibrated flight path.".into(),
+        ));
     }
     Ok(Calibration {
         energy_scale: EnergyScale {
@@ -181,16 +205,16 @@ pub fn standard_errors(calibration: &Calibration) -> Vec<Option<f64>> {
         .collect()
 }
 
-pub fn gaussian(path: f64, time: f64, length: f64) -> Result<Resolution, String> {
+pub fn gaussian(path: f64, time: f64, length: f64) -> Result<Resolution, AnalysisError> {
     GaussianParams::new(path, time, length, 0.)
         .map(Resolution::Gaussian)
-        .map_err(|e| format!("Invalid resolution parameters: {e}"))
+        .map_err(resolution_error)
 }
 pub fn tabulated(
     table: std::sync::Arc<TabulatedResolution>,
     path: f64,
-) -> Result<Resolution, String> {
+) -> Result<Resolution, AnalysisError> {
     Resolution::Tabulated(table)
         .with_flight_path(path)
-        .map_err(|e| e.to_string())
+        .map_err(resolution_error)
 }

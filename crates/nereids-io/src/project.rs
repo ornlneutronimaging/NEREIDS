@@ -383,7 +383,7 @@ pub fn estimate_embedded_size(
     (raw, compressed)
 }
 
-/// Write a project snapshot to an HDF5 file at `path` (linked mode).
+/// Write a project snapshot to an HDF5 file at `path`.
 pub fn save_project(path: &Path, snap: &ProjectSnapshot) -> Result<(), IoError> {
     let embedded = (snap.data_mode == "embedded").then(|| EmbeddedData {
         sample: snap.sample_data.as_ref(),
@@ -578,7 +578,18 @@ pub fn load_project(path: &Path) -> Result<ProjectSnapshot, IoError> {
     read_intermediate(&file, &mut snap)?;
     read_results(&file, &mut snap)?;
     if snap.schema_version == PROJECT_SCHEMA_VERSION {
-        snap.reports = reports::load(&file)?;
+        match reports::load(&file) {
+            Ok(reports) => snap.reports = reports,
+            Err(error) => {
+                let notice = snap.load_notice.get_or_insert_with(String::new);
+                if !notice.is_empty() {
+                    notice.push(' ');
+                }
+                notice.push_str(&format!(
+                    "Saved analysis results could not be read. {error}"
+                ));
+            }
+        }
     }
     read_endf_cache_into(&file, &mut snap)?;
     read_provenance_into(&file, &mut snap)?;

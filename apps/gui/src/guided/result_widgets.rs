@@ -53,10 +53,15 @@ pub(crate) fn summary_card(
                     } else {
                         ui.label(format!("Mean {}: {:.4}", gof_label, mean_chi2));
                     }
-                    let chi2_variant =
-                        badge(nereids_analysis::Quality::from_reduced(Some(mean_chi2)));
-                    let chi2_text = format!("{:.2}", mean_chi2);
-                    design::badge(ui, &chi2_text, chi2_variant);
+                    let quality = nereids_analysis::Quality::from_reduced(
+                        Some(mean_chi2),
+                        uncertainty_is_estimated && counts.is_none(),
+                    );
+                    if quality == nereids_analysis::Quality::Unweighted {
+                        ui.label("Not judged: unweighted fit");
+                    } else {
+                        design::badge(ui, &format!("{mean_chi2:.2}"), badge(quality));
+                    }
                 });
                 if uncertainty_is_estimated {
                     ui.label(
@@ -247,7 +252,14 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
     }
 
     let converged = result.converged_map[[y, x]];
-    let conv_badge = if converged {
+    let report = result
+        .report
+        .as_ref()
+        .and_then(|map| map.pixel(y, x))
+        .and_then(|r| r.as_ref().ok());
+    let conv_badge = if let Some(message) = report.and_then(|r| nereids_analysis::fit_caution(r)) {
+        Some((message, BadgeVariant::Orange))
+    } else if converged {
         Some(("Converged", BadgeVariant::Green))
     } else {
         Some(("NOT converged", BadgeVariant::Red))
@@ -258,6 +270,9 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
         &format!("Pixel Inspector ({}, {})", y, x),
         conv_badge,
         |ui| {
+            if let Some(report) = report {
+                parameter_list(ui, report);
+            }
             let (pixel_label, chi) = if let Some(fits) = &state.counts_spatial {
                 match &fits[[y, x]] {
                     Some(Ok(f)) => ("Half deviance", f.half_deviance),
@@ -526,4 +541,46 @@ fn export_markdown(
     )
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+pub(crate) fn fit_status(
+    result: &crate::fit_display::SpectrumDisplay,
+) -> (&'static str, egui::Color32) {
+    if let Some(message) = result
+        .report
+        .as_deref()
+        .and_then(nereids_analysis::fit_caution)
+    {
+        (message, crate::theme::semantic::ORANGE)
+    } else if result.converged {
+        ("Converged", crate::theme::semantic::GREEN)
+    } else {
+        ("NOT converged", crate::theme::semantic::RED)
+    }
+}
+
+pub(crate) fn parameter_list(ui: &mut egui::Ui, report: &nereids_analysis::FitReport) {
+    use nereids_analysis::Bound;
+    for e in report.estimates.iter().filter(|e| e.bound != Bound::Fixed) {
+        let state = if report.undetermined.contains(&e.name) {
+            "undetermined"
+        } else {
+            match e.bound {
+                Bound::Free => "free",
+                Bound::Lower => "at lower bound",
+                Bound::Upper => "at upper bound",
+                Bound::Fixed => unreachable!(),
+            }
+        };
+        let error = e
+            .standard_error
+            .map_or_else(|| "unavailable".into(), |s| format!("{s:.4e}"));
+        ui.label(format!(
+            "{} = {:.4e}, standard error {error} ({state})",
+            e.name, e.value
+        ));
+    }
+    if report.dropped_bins > 0 {
+        ui.label(format!("Dropped bins: {}", report.dropped_bins));
+    }
 }

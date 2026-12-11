@@ -55,7 +55,8 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
                         state.ui_mode = UiMode::Guided;
                     }
 
-                    let has_results = state.spatial_result.is_some() || state.pixel_fit_result.is_some();
+                    let has_results =
+                        state.spatial_result.is_some() || state.pixel_fit_result.is_some();
                     if has_results {
                         if state.is_saving {
                             ui.add_enabled(false, egui::Button::new("\u{1F4BE} Saving..."));
@@ -69,8 +70,12 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) {
                     }
 
                     if state.is_fitting && ui.button("Cancel map").clicked() {
-                        state.cancel_spatial_map();
-                        state.status_message = "Spatial mapping cancelled.".into();
+                        if let Some(progress) = &state.fitting_progress {
+                            progress
+                                .cancel
+                                .store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        state.status_message = "Stopping spatial mapping…".into();
                     }
                     if state.is_fitting {
                         if let Some(ref fp) = state.fitting_progress {

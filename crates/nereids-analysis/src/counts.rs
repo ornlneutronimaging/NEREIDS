@@ -17,7 +17,7 @@ fn error(e: CountsError) -> AnalysisError {
         } => AnalysisError::Convergence {
             message: "Increase the iteration limit or adjust the starting parameters.".into(),
             parameters,
-            statistic: Some(half_deviance),
+            statistic: Some(Statistic::Deviance(2. * half_deviance)),
             iterations,
         },
         CountsError::EdgesRequired | CountsError::NoCounts | CountsError::InvalidInput(_) => {
@@ -83,11 +83,11 @@ fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> {
     })
 }
 
-fn region(input: &Inputs<'_>, s: &SpectrumData) -> Result<CountsData, AnalysisError> {
+fn region(input: &Inputs<'_>, selection: &Selection) -> Result<CountsData, AnalysisError> {
     let Measurement::Counts {
-        exposure_ratio,
-        backgrounds,
-        ..
+        exposure,
+        sample,
+        open_beam,
     } = &input.dataset.measurement
     else {
         return Err(AnalysisError::Input(
@@ -97,22 +97,34 @@ fn region(input: &Inputs<'_>, s: &SpectrumData) -> Result<CountsData, AnalysisEr
     let edges = input.edges.as_ref().ok_or_else(|| {
         AnalysisError::Input("Supply measured detector time-bin edges in microseconds.".into())
     })?;
-    let [sample, open] = s
-        .counts
-        .as_ref()
-        .ok_or_else(|| AnalysisError::Input("Supply sample and open-beam counts.".into()))?;
+    if sample.dim() != open_beam.dim() {
+        return Err(AnalysisError::Input(
+            "Supply paired sample and open-beam cubes with the same dimensions.".into(),
+        ));
+    }
+    let pixels = input.dataset.selected(selection)?;
     Ok(CountsData {
-        sample: sample.clone(),
-        open: open.clone(),
+        sample: nereids_io::reduce::pool_counts(sample.view(), &pixels)?,
+        open: nereids_io::reduce::pool_counts(open_beam.view(), &pixels)?,
         bin_edges_us: edges.clone().into(),
-        exposure_ratio: *exposure_ratio,
+        exposure_ratio: exposure.ratio(),
         excluded: Some(input.excluded.clone().into()),
-        background: backgrounds.each_ref().map(|shape| {
-            shape
-                .as_ref()
-                .map(|v| v.iter().map(|b| b * s.pixels as f64).collect::<Arc<_>>())
+        background: input.settings.background_shapes.each_ref().map(|shape| {
+            shape.as_ref().map(|v| {
+                v.iter()
+                    .map(|b| b * pixels.len() as f64)
+                    .collect::<Arc<_>>()
+            })
         }),
     })
+}
+
+fn ratio(sample: f64, open: f64, exposure: f64) -> f64 {
+    if open > 0. {
+        sample / (exposure * open)
+    } else {
+        f64::NAN
+    }
 }
 
 fn report(
@@ -154,7 +166,7 @@ fn report(
             .zip(f.fitted_background)
             .filter_map(|(name, v)| v.map(|v| (name.into(), v))),
     );
-    let estimates = values
+    let estimates: Vec<_> = values
         .into_iter()
         .enumerate()
         .map(|(i, (name, value))| Estimate {
@@ -182,7 +194,7 @@ fn report(
         .expected_sample
         .iter()
         .zip(&f.expected_open)
-        .map(|(&s, &o)| s / (data.exposure_ratio * o))
+        .map(|(&s, &o)| ratio(s, o, data.exposure_ratio))
         .collect::<Vec<_>>();
     let residuals = crate::report::residuals(
         data.sample
@@ -192,12 +204,13 @@ fn report(
             .enumerate()
             .map(|(i, ((&s, &o), &p))| {
                 (!input.excluded[i] && o > 0)
-                    .then(|| s as f64 / (data.exposure_ratio * o as f64) - p)
+                    .then(|| ratio(s as f64, o as f64, data.exposure_ratio) - p)
             }),
     );
     FitReport {
         selection,
         provenance: input.provenance.clone(),
+        covariance_names: estimates.iter().map(|e| e.name.clone()).collect(),
         estimates,
         statistic: Statistic::Deviance(2. * f.half_deviance),
         degrees_of_freedom: f.degrees_of_freedom,
@@ -225,9 +238,13 @@ fn report(
                 .sample
                 .iter()
                 .zip(&data.open)
-                .map(|(&s, &o)| s as f64 / (data.exposure_ratio * o as f64))
+                .map(|(&s, &o)| ratio(s as f64, o as f64, data.exposure_ratio))
                 .collect(),
-            scaled_open: scaled_open(&data.open, data.exposure_ratio),
+            scaled_open: data
+                .open
+                .iter()
+                .map(|&v| data.exposure_ratio * v as f64)
+                .collect(),
             open_residuals: residual(&data.open, &f.expected_open),
             sample_residuals: residual(&data.sample, &f.expected_sample),
             expected_open: f.expected_open,
@@ -240,16 +257,16 @@ fn report(
     }
 }
 
-pub(super) fn fit(input: &Inputs<'_>, s: &SpectrumData) -> Result<FitReport, AnalysisError> {
-    let data = region(input, s)?;
+pub(super) fn fit(input: &Inputs<'_>, selection: &Selection) -> Result<FitReport, AnalysisError> {
+    let data = region(input, selection)?;
     let config = config(input)?;
     let f = fit_counts(&data, &input.counts_calibration()?, &config).map_err(error)?;
-    Ok(report(s.selection.clone(), input, &data, &config, f))
+    Ok(report(selection.clone(), input, &data, &config, f))
 }
 
 pub(super) fn calibrate(
     input: &Inputs<'_>,
-    s: &SpectrumData,
+    selection: &Selection,
 ) -> Result<(Calibration, CalibrationStatistics), AnalysisError> {
     let c = input.counts_calibration()?;
     let config = config(input)?;
@@ -293,7 +310,7 @@ pub(super) fn calibrate(
         },
         kernel,
     };
-    calibrate_counts(&region(input, s)?, &reference, &config).map_err(error)
+    calibrate_counts(&region(input, selection)?, &reference, &config).map_err(error)
 }
 
 pub(super) fn map(
@@ -306,14 +323,9 @@ pub(super) fn map(
     let total = coords.len();
     if config.shared_beam_shape && matches!(config.beam, Beam::Free) {
         if progress(0, total, None) {
-            return Err(crate::run::cancelled());
+            return Ok(vec![]);
         }
-        let Measurement::Counts {
-            open_beam,
-            backgrounds,
-            ..
-        } = &input.dataset.measurement
-        else {
+        let Measurement::Counts { open_beam, .. } = &input.dataset.measurement else {
             return Err(AnalysisError::Input(
                 "Supply sample and open-beam counts.".into(),
             ));
@@ -328,7 +340,7 @@ pub(super) fn map(
             exposure_ratio: 1.,
             excluded: Some(input.excluded.clone().into()),
             background: [
-                backgrounds[0]
+                input.settings.background_shapes[0]
                     .as_ref()
                     .map(|b| b.iter().map(|v| v * total as f64).collect()),
                 None,
@@ -341,12 +353,12 @@ pub(super) fn map(
     for chunk in coords.chunks(8) {
         let regions = chunk
             .iter()
-            .map(|&(y, x)| region(input, &spectrum(input.dataset, &Selection::Pixel(y, x))?))
+            .map(|&(y, x)| region(input, &Selection::Pixel(y, x)))
             .collect::<Vec<_>>();
         if regions.iter().any(Result::is_err) {
             for (&(y, x), region) in chunk.iter().zip(regions) {
                 if progress(fits.len(), total, None) {
-                    return Err(crate::run::cancelled());
+                    return Ok(fits);
                 }
                 fits.push(region.and_then(|d| {
                     fit_counts(&d, &calibration, &config)
@@ -367,15 +379,15 @@ pub(super) fn map(
             (i < n || base + i == total) && progress(base + i, total, None)
         })
         .map_err(error)?;
-        if !part.complete {
-            return Err(crate::run::cancelled());
-        }
         fits.extend(part.fits.into_iter().zip(&cube.regions).zip(chunk).map(
             |((f, d), &(y, x))| {
                 f.map(|f| report(Selection::Pixel(y, x), input, d, &config, f))
                     .map_err(error)
             },
         ));
+        if !part.complete {
+            break;
+        }
     }
     Ok(fits)
 }

@@ -9,8 +9,6 @@ use nereids_io::endf::EndfLibrary;
 use std::sync::Arc;
 use std::sync::mpsc;
 
-/// Fraction of opaque energy bins above which we show a warning.
-
 /// Draw the Detectability tool content.
 pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
@@ -648,7 +646,14 @@ fn run_detectability(state: &mut AppState) {
     if errors.is_empty() {
         state.status_message = "Detectability analysis complete".into();
     } else {
-        state.status_message = format!("Detectability analysis failed for {}", errors.join("; "));
+        state.status_message = format!(
+            "Detectability analysis failed for {}",
+            errors
+                .iter()
+                .map(|(name, e)| format!("{name}: {e}"))
+                .collect::<Vec<_>>()
+                .join("; ")
+        );
     }
 }
 

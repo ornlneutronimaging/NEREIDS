@@ -17,7 +17,6 @@ fn transmission() -> Dataset {
             uncertainty: Uncertainty::Supplied(Arc::new(arr3(&[[[3., 4.]], [[4., 3.]]]))),
         },
         pixel_mask: None,
-        proton_charges: None,
     }
 }
 
@@ -82,8 +81,7 @@ fn detector_clock_and_selection() {
     d.measurement = Measurement::Counts {
         sample: Arc::new(arr3(&[[[1., 9.]], [[3., 1.]]])),
         open_beam: Arc::new(arr3(&[[[2., 10.]], [[8., 2.]]])),
-        exposure_ratio: 2.,
-        backgrounds: [None, None],
+        exposure: Exposure::Override(2.),
     };
     let pooled = spectrum(&d, &selection).unwrap();
     assert_eq!(pooled.values, [5. / 12., 0.2]);
@@ -102,7 +100,7 @@ fn detector_clock_and_selection() {
         (None, None, 1.),
         (Some((12., 2.)), Some(0.5), 0.5),
     ] {
-        assert_eq!(nereids_io::reduce::exposure_ratio(charges, over), expected);
+        assert_eq!(Exposure::resolve(charges, over).ratio(), expected);
     }
 }
 
@@ -144,6 +142,7 @@ fn defaults_and_quality() {
         assert_eq!(s.background, [Param::Fixed(0.); 5]);
         assert!(s.instrument.is_none());
     }
+    assert_eq!(Quality::from_reduced(Some(0.01), true), Quality::Unweighted);
     for statistic in [
         Statistic::ChiSquare as fn(f64) -> Statistic,
         Statistic::Deviance,
@@ -154,7 +153,10 @@ fn defaults_and_quality() {
             (4., 2, Quality::Caution),
             (10., 2, Quality::Poor),
         ] {
-            assert_eq!(Quality::from_reduced(statistic(v).reduced(dof)), expected);
+            assert_eq!(
+                Quality::from_reduced(statistic(v).reduced(dof), false),
+                expected
+            );
         }
     }
 }
@@ -224,11 +226,9 @@ fn embedded_project_matches_library_calls() {
         measurement: Measurement::Counts {
             sample,
             open_beam: open,
-            exposure_ratio: 1.,
-            backgrounds: [None, None],
+            exposure: Exposure::Override(1.),
         },
         pixel_mask: None,
-        proton_charges: Some((1., 1.)),
     };
     let rd = Arc::new(project.endf_cache[0].1.clone());
     let isotopes = Isotopes::from([((26, 56), rd.clone())]);
@@ -238,7 +238,49 @@ fn embedded_project_matches_library_calls() {
     let no_progress = |_: usize, _: usize, _: Option<f64>| false;
     let tf = fit(&d, &selection, &isotopes, t, None, &no_progress).unwrap();
     let cf = fit(&d, &selection, &isotopes, c, None, &no_progress).unwrap();
-    let data = spectrum(&d, &selection).unwrap();
+    let Measurement::Counts {
+        sample, open_beam, ..
+    } = &d.measurement
+    else {
+        unreachable!()
+    };
+    let pixels: Vec<_> = match &selection {
+        Selection::Pixel(y, x) => vec![(*y, *x)],
+        Selection::Region(rects) => (0..sample.dim().1)
+            .flat_map(|y| (0..sample.dim().2).map(move |x| (y, x)))
+            .filter(|&(y, x)| {
+                rects
+                    .iter()
+                    .any(|r| (r.y_start..r.y_end).contains(&y) && (r.x_start..r.x_end).contains(&x))
+            })
+            .collect(),
+        Selection::Map(_) => unreachable!(),
+    };
+    let [sample, open] = [sample, open_beam].map(|arm| {
+        (0..arm.dim().0)
+            .map(|k| {
+                pixels
+                    .iter()
+                    .map(|&(y, x)| arm[[k, y, x]] as u64)
+                    .sum::<u64>()
+            })
+            .collect::<Vec<_>>()
+    });
+    let (values, sigma): (Vec<_>, Vec<_>) = sample
+        .iter()
+        .zip(&open)
+        .map(|(&s, &o)| {
+            if o == 0 {
+                return (0., f64::INFINITY);
+            }
+            let ratio = s as f64 / o as f64;
+            let variance = if s == 0 { 0.5 } else { s as f64 };
+            (
+                ratio,
+                ((1. / o as f64).powi(2) * (variance + ratio.powi(2) * o as f64)).sqrt(),
+            )
+        })
+        .unzip();
     let scale = d.geometry.scale(true).unwrap();
     let layout = Layout {
         densities: vec![T::Free {
@@ -265,8 +307,8 @@ fn embedded_project_matches_library_calls() {
         times_us: &times,
         bin_edges_us: Some(&edges),
         incident_flux: None,
-        transmission: &data.values,
-        sigma: &data.uncertainty,
+        transmission: &values,
+        sigma: &sigma,
         excluded: None,
     };
     let direct = fit_transmission(
@@ -325,7 +367,7 @@ fn embedded_project_matches_library_calls() {
     {
         assert_eq!(a.map(|v| v * variance), *b);
     }
-    let [sample, open] = data.counts.unwrap();
+
     let cd = CountsData {
         sample,
         open,
@@ -363,7 +405,7 @@ fn embedded_project_matches_library_calls() {
     let arms = cf.counts.as_ref().unwrap();
     assert_eq!(arms.expected_open, direct.expected_open);
     assert_eq!(arms.expected_sample, direct.expected_sample);
-    let mask = Array2::from_elem((1, 1), false);
+    let mask = Array2::from_elem((1, 1), true);
     for (config, single) in [(t, &tf), (c, &cf)] {
         let m = map(&d, &mask, &isotopes, config, None, &no_progress).unwrap();
         let pixel = m.pixel(0, 0).unwrap().as_ref().unwrap();
@@ -405,7 +447,7 @@ fn embedded_project_matches_library_calls() {
         let calls = std::cell::RefCell::new(Vec::new());
         let map = map(
             &tiled,
-            &Array2::from_elem((1, 9), false),
+            &Array2::from_elem((1, 9), true),
             &isotopes,
             &map_config,
             None,
@@ -432,7 +474,7 @@ fn embedded_project_matches_library_calls() {
     Arc::make_mut(sample)[[0, 0, 4]] = -1.;
     let partial = map(
         &corrupt,
-        &Array2::from_elem((1, 9), false),
+        &Array2::from_elem((1, 9), true),
         &isotopes,
         &map_config,
         None,
@@ -442,9 +484,32 @@ fn embedded_project_matches_library_calls() {
     assert_eq!(partial.status_counts["fitted"], 8);
     assert!(partial.pixel(0, 4).unwrap().is_err());
     for settings in [t, c] {
+        let stopped = map(
+            &tiled,
+            &Array2::from_elem((1, 9), true),
+            &isotopes,
+            settings,
+            None,
+            &|i, _, _| i == 2,
+        )
+        .unwrap();
+        assert!(!stopped.complete);
+        assert_eq!(stopped.status_counts["fitted"], 2);
+        let bad = map(
+            &corrupt,
+            &Array2::from_elem((1, 9), true),
+            &isotopes,
+            settings,
+            None,
+            &no_progress,
+        )
+        .unwrap();
+        assert!(bad.complete);
+        assert!(bad.pixel(0, 4).unwrap().is_err());
+        assert_eq!(bad.status_counts["fitted"], 8);
         let empty = map(
             &d,
-            &Array2::from_elem((1, 1), true),
+            &Array2::from_elem((1, 1), false),
             &isotopes,
             settings,
             None,
@@ -454,6 +519,13 @@ fn embedded_project_matches_library_calls() {
         assert_eq!(empty.status_counts["masked"], 1);
         assert!(empty.pixel(0, 0).is_none());
     }
+    let Measurement::Counts { sample, .. } = &mut corrupt.measurement else {
+        unreachable!()
+    };
+    Arc::make_mut(sample)[[0, 0, 4]] = 1.5;
+    let pixel = Selection::Pixel(0, 4);
+    assert!(fit(&corrupt, &pixel, &isotopes, c, None, &no_progress).is_err());
+    assert!(fit(&corrupt, &pixel, &isotopes, t, None, &no_progress).is_ok());
     project.reports.fit = Some(Arc::new(tf));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("fit.h5");
