@@ -47,6 +47,14 @@ def test_density_map_and_cancellation():
     assert not fit.complete and fit.n_converged == 2 and fit.n_failed == 0
     np.testing.assert_allclose(fit.density_maps[0, 0], .00015, rtol=1e-5)
 
+    flat = np.broadcast_to([[[.5, 1., 9.]]], (len(times), 1, 3))
+    errors = np.broadcast_to([[[1., 2., 1.]]], flat.shape)
+    region = nereids.map_transmission(times, flat, errors, [(isotope[0][0], 0.)], temperature_k=0.,
+                                      fix_densities=True, flight_path_m=10., normalization=[(1., 0., 10.), 0., 0.],
+                                      region_mask=[[True, True, False]])
+    assert region.region_fit.normalization[0] == pytest.approx(.6)
+    np.testing.assert_allclose(region.normalization_maps[0], .6)
+
 
 def test_calibration_exchange():
     isotope, times, values, sigma = _reference()

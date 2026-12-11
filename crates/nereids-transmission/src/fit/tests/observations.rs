@@ -192,3 +192,51 @@ fn resolved_bin_jacobian() {
         }
     }
 }
+
+#[test]
+fn region_weighted_normalization() {
+    let m = flat(1.);
+    let mut cfg = TransmissionConfig {
+        groups: &[vec![(&m, 1.)]],
+        layout: layout(),
+    };
+    cfg.layout.densities[0] = Fixed(0.);
+    cfg.layout.normalization.coefficients[0] = Parameter::density(1.);
+    let cube = TransmissionCube {
+        rows: 1,
+        columns: 3,
+        times_us: &[400., 410.],
+        bin_edges_us: None,
+        incident_flux: None,
+        transmission: &[0.5, 0.5, 1., 1., 9., 9.],
+        sigma: &[1., 1., 2., 2., 1., 1.],
+        excluded: None,
+    };
+    let map = map_transmission_with_region(
+        &cube,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+        Some(&RegionNuisance {
+            pixels: &[true, true, false],
+            normalization: true,
+            background: false,
+            temperature: false,
+        }),
+    )
+    .unwrap();
+    let region = map.region_fit.unwrap();
+    let norm = region
+        .parameters
+        .iter()
+        .find(|p| p.role == Role::Normalization(0))
+        .unwrap();
+    assert!((norm.value - 0.6).abs() < 1e-12);
+    assert_eq!(norm.bound, ActiveBound::Free);
+    for fit in map.pixels {
+        let fit = fit.unwrap();
+        assert_eq!(fit.predicted, region.predicted);
+        assert!(fit.parameters.iter().all(|p| p.bound == ActiveBound::Fixed));
+    }
+}

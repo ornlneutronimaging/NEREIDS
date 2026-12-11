@@ -556,81 +556,11 @@ fn fit_cached<'a>(
     Ok(fit)
 }
 
-pub struct TransmissionCube<'a> {
-    pub rows: usize,
-    pub columns: usize,
-    /// One shared detector axis for pixel-major spectra in row-major pixel order.
-    pub times_us: &'a [f64],
-    /// Measured time-bin edges in microseconds, in observation order.
-    pub bin_edges_us: Option<&'a [f64]>,
-    /// Incident rate versus unbroadened detector-clock time (µs), linearly interpolated with constant endpoints.
-    pub incident_flux: Option<&'a [(f64, f64)]>,
-    pub transmission: &'a [f64],
-    pub sigma: &'a [f64],
-    pub excluded: Option<&'a [bool]>,
-}
-
-pub struct Progress<'a> {
-    /// Called with completed and total pixels before each fit; true requests cancellation.
-    pub cancel: &'a dyn Fn(usize, usize) -> bool,
-}
-
-#[derive(Debug)]
-pub struct TransmissionMap {
-    pub rows: usize,
-    pub columns: usize,
-    pub pixels: Vec<Result<TransmissionFit, TransmissionError>>,
-    pub complete: bool,
-}
-
-pub fn map_transmission(
-    cube: &TransmissionCube<'_>,
-    config: &TransmissionConfig<'_>,
-    progress: &Progress<'_>,
-) -> Result<TransmissionMap, TransmissionError> {
-    let count = cube
-        .rows
-        .checked_mul(cube.columns)
-        .filter(|&n| n > 0)
-        .ok_or(TransmissionError::InvalidInput)?;
-    let n = cube.times_us.len();
-    let len = count
-        .checked_mul(n)
-        .ok_or(TransmissionError::InvalidInput)?;
-    if cube.transmission.len() != len
-        || cube.sigma.len() != len
-        || cube.excluded.is_some_and(|m| m.len() != len)
-    {
-        return Err(TransmissionError::InvalidInput);
-    }
-    let pixel = |i| {
-        let range = i * n..(i + 1) * n;
-        TransmissionData {
-            times_us: cube.times_us,
-            bin_edges_us: cube.bin_edges_us,
-            incident_flux: cube.incident_flux,
-            transmission: &cube.transmission[range.clone()],
-            sigma: &cube.sigma[range.clone()],
-            excluded: cube.excluded.map(|m| &m[range]),
-        }
-    };
-    let mut levels = Vec::new();
-    let mut previous = Vec::new();
-    let mut pixels = Vec::new();
-    for i in 0..count {
-        if (progress.cancel)(i, count) {
-            break;
-        }
-        let data = pixel(i);
-        pixels.push(fit_cached(&data, config, &mut levels, &mut previous));
-    }
-    Ok(TransmissionMap {
-        rows: cube.rows,
-        columns: cube.columns,
-        complete: pixels.len() == count,
-        pixels,
-    })
-}
+mod map;
+pub use map::{
+    Progress, RegionNuisance, TransmissionCube, TransmissionMap, map_transmission,
+    map_transmission_with_region,
+};
 
 pub struct Reference<'a> {
     /// Known areal densities in configuration group order, in atoms per barn.

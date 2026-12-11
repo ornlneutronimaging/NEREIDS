@@ -1041,6 +1041,7 @@ class TransmissionFit:
     flight_path_m: float
 
 class TransmissionMap:
+    region_fit: TransmissionFit | None
     refinement_level_map: np.ndarray
     max_grid_shift_map: np.ndarray
     density_maps: np.ndarray

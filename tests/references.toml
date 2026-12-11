@@ -1426,3 +1426,7 @@ source = "For seven counts, a rate bounded above by two has no interior covarian
 ["nereids-transmission::fit::tests::observations::resolved_bin_jacobian"]
 kind = "consistency"
 source = "Symmetric parameter perturbations of the bin-integrated SLBW prediction with Doppler broadening, Gaussian resolution, log-energy normalization and additive background."
+
+["nereids-transmission::fit::tests::observations::region_weighted_normalization"]
+kind = "closed-form"
+source = "Inverse-variance pooling of 0.5 and 1 at uncertainties 1 and 2 gives normalization 0.6."
