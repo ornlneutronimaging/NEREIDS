@@ -41,6 +41,7 @@ fn resonant_point_quadrature() {
 #[test]
 fn resonant_bin_quadrature() {
     negligible_pre_origin_tail();
+    moderator_and_tabulated_cutoffs();
     let narrow = Resolution::Gaussian(GaussianParams::new(25., 0.00005, 0., 0.0005).unwrap());
     let axis: Vec<_> = (0..=100).map(|i| 220. + f64::from(i) * 0.03).collect();
     let cells = [0, 1].map(|level| {
@@ -154,4 +155,59 @@ fn negligible_pre_origin_tail() {
         refine_energy_grid(&[1., 2.], &[], 20, 4),
         Err(ResolutionError::GridNotConverged { level: 20 })
     ));
+}
+
+fn moderator_and_tabulated_cutoffs() {
+    let scale = EnergyScale::nominal(25.);
+    let kernel = |late| {
+        (
+            vec![0., 10., 20., 180., 200., 220., 400.],
+            vec![0., 1., 0., 0., late, 0., 0.],
+        )
+    };
+    let tab = Resolution::Tabulated(Arc::new(
+        TabulatedResolution::from_kernels(
+            vec![scale.energy_ev(100.), scale.energy_ev(60.)],
+            vec![kernel(0.0001), kernel(1e-16)],
+            25.,
+        )
+        .unwrap(),
+    ));
+    let edges: Vec<_> = (0..=80).map(|j| 120. + f64::from(j) * 4.).collect();
+    let first = tab.detector_axis_bounds(&edges[..2]).unwrap().0;
+    let all = tab.detector_axis_bounds(&edges).unwrap().0;
+    assert!((95. ..101.).contains(&first));
+    assert!((60. ..62.).contains(&all));
+
+    let grid = SynthesisGrid {
+        e_min_ev: 0.1,
+        e_max_ev: 2000.,
+        n_energies: 4,
+        n_tau: 80,
+    };
+    for burst_sigma_us in [None, Some(0.5)] {
+        let params = IkedaCarpenterParams {
+            alpha: EnergyLaw::SqrtE { a0: 0.03, a1: 0.4 },
+            burst_sigma_us,
+            ..IkedaCarpenterParams::constant(1., 0.05, 0.4)
+        };
+        let ic = IkedaCarpenter::new(params, 25., &grid).unwrap();
+        let tail = ic.decreasing_after();
+        for energy in [0.01, 1., 16., 100., 1e4] {
+            let k = ic.kernel(energy);
+            let mut previous = k.probability(tail, tail + 1.);
+            for step in 1..=100 {
+                let t = tail + f64::from(step);
+                let next = k.probability(t, t + 1.);
+                assert!(next <= previous + 4. * f64::EPSILON);
+                previous = next;
+            }
+        }
+        let res = Resolution::IkedaCarpenter(Arc::new(ic));
+        let edges = [400., 416., 417., 431., 475.];
+        assert_eq!(
+            res.detector_axis_bounds(&edges).unwrap().0,
+            res.detector_axis_bounds(&edges[..2]).unwrap().0
+        );
+    }
 }

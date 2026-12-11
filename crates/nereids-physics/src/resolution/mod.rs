@@ -184,6 +184,11 @@ impl Resolution {
         };
         let rule = FlightTimeGrid::on_boundaries(vec![0., 1.], 12)?;
         let scale = EnergyScale::nominal(self.flight_path_m());
+        let decreasing_after = match self {
+            Self::Gaussian(_) => 0.,
+            Self::Tabulated(t) => t.decreasing_after(None),
+            Self::IkedaCarpenter(ic) => ic.decreasing_after(),
+        };
         let mut cut = early;
         for bin in edges.windows(2) {
             let limit = 1e-8 * (bin[1] - bin[0]);
@@ -236,8 +241,7 @@ impl Resolution {
                 }
                 mass += panel;
             }
-            // Gaussian and exponential-Gaussian delay densities decrease to the right of their mode at zero.
-            if matches!(self, Self::Gaussian(_)) {
+            if bin[0] - cut >= decreasing_after {
                 break;
             }
         }

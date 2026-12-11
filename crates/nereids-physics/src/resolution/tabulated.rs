@@ -15,6 +15,7 @@ struct Integral {
     area: Vec<f64>,
     centroid: f64,
     sigma: f64,
+    last_rise_us: f64,
 }
 
 impl Integral {
@@ -37,6 +38,7 @@ impl Integral {
                 area,
                 centroid: x[0],
                 sigma: 0.0,
+                last_rise_us: x[0],
             });
         }
         if !moments.iter().all(|x| x.is_finite()) || moments[0] <= 0.0 {
@@ -48,6 +50,10 @@ impl Integral {
         Ok(Self {
             area,
             centroid: x[0] + mean,
+            last_rise_us: y
+                .windows(2)
+                .rposition(|w| w[1] > w[0])
+                .map_or(x[0], |j| x[j + 1]),
             sigma: (moments[2] / moments[0] - mean * mean).max(0.0).sqrt(),
         })
     }
@@ -276,6 +282,27 @@ impl TabulatedResolution {
         let weight = y[j] + (y[j + 1] - y[j]) * h / (x[j + 1] - x[j]);
         let area = &self.integrals[i].area;
         (area[j] + h * (y[j] + weight) * 0.5) / area[area.len() - 1]
+    }
+
+    pub(super) fn decreasing_after(&self, moment_bounds: Option<(f64, f64)>) -> f64 {
+        let (mean, width) = moment_bounds.unwrap_or_else(|| {
+            self.integrals
+                .iter()
+                .fold((f64::NEG_INFINITY, 0_f64), |(m, w), v| {
+                    (m.max(v.centroid), w.max(v.sigma))
+                })
+        });
+        self.integrals
+            .iter()
+            .map(|v| {
+                let scale = if v.sigma > 0. {
+                    (width / v.sigma).max(1.)
+                } else {
+                    1.
+                };
+                mean + scale * (v.last_rise_us - v.centroid).max(0.)
+            })
+            .fold(mean, f64::max)
     }
 
     pub(super) fn standardized_support(&self, i: usize) -> (f64, f64) {
