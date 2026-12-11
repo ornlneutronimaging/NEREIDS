@@ -106,6 +106,8 @@ pub struct CountsData {
 
 #[derive(Clone, Debug)]
 pub struct CountsFit {
+    pub refinement_level: usize,
+    pub max_grid_shift: f64,
     pub expected_open: Vec<f64>,
     pub expected_sample: Vec<f64>,
     pub densities: Vec<f64>,
@@ -132,10 +134,14 @@ pub enum CountsError {
     InvalidInput(&'static str),
     #[error("fit cannot identify {0}")]
     Unidentifiable(&'static str),
+    #[error("fit cannot identify {0}")]
+    UnidentifiableParameters(String),
     #[error("no included counts")]
     NoCounts,
     #[error("invalid expected counts or derivatives")]
     InvalidPrediction,
+    #[error("grid refinement shifts a parameter by {max_grid_shift} standard errors")]
+    GridNotConverged { max_grid_shift: f64 },
     #[error("no feasible descent step")]
     NoDescent,
     #[error("iteration limit reached at half deviance {half_deviance}")]

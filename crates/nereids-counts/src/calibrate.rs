@@ -75,24 +75,27 @@ impl Reference {
     }
 }
 
+#[derive(Clone)]
 struct CalibrationModel<'a> {
+    level: usize,
     data: &'a CountsData,
     config: CountsConfig,
     reference: &'a Reference,
     geometry: Vec<Parameter>,
+    parameter_names: &'a [String],
 }
 
 impl CalibrationModel<'_> {
     fn predict(&self, p: &[f64]) -> Result<Vec<f64>, CountsError> {
         let c = self.reference.calibration(p)?;
-        let model = CountsModel::new(self.data, &c, &self.config)?;
+        let model = CountsModel::at_level(self.data, &c, &self.config, self.level)?;
         let (mut open, sample) = model.predict(&p[self.geometry.len()..])?;
         open.extend(sample);
         Ok(open)
     }
     fn derivatives(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, CountsError> {
         let c = self.reference.calibration(p)?;
-        let model = CountsModel::new(self.data, &c, &self.config)?;
+        let model = CountsModel::at_level(self.data, &c, &self.config, self.level)?;
         let n = self.geometry.len();
         let mut rows = model
             .jacobian(&p[n..])?
@@ -111,7 +114,10 @@ impl CalibrationModel<'_> {
             right[i] = (p[i] + h).min(bound.upper);
             let width = right[i] - left[i];
             if width <= 0.0 {
-                return Err(CountsError::Unidentifiable("calibration displacement"));
+                return Err(CountsError::UnidentifiableParameters(format!(
+                    "{} at the supplied displacement bounds",
+                    self.parameter_names[i]
+                )));
             }
             let l = self.predict(&left)?;
             let r = self.predict(&right)?;
@@ -123,6 +129,9 @@ impl CalibrationModel<'_> {
     }
 }
 impl PoissonModel for CalibrationModel<'_> {
+    fn singular_information(&self, columns: &[usize]) -> PoissonError {
+        crate::fit::singular_parameters(self.parameter_names, columns)
+    }
     fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
         self.predict(p).map_err(PoissonError::Model)
     }
@@ -152,49 +161,75 @@ pub fn calibrate_counts(
     for p in &geometry {
         p.validate()?;
     }
-    let model = CalibrationModel {
-        data,
-        config,
-        reference,
-        geometry,
-    };
-    let mut start: Vec<_> = model.geometry.iter().map(|p| p.initial).collect();
-    let mut bounds: Vec<_> = model.geometry.iter().map(|p| (p.lower, p.upper)).collect();
+    let mut start: Vec<_> = geometry.iter().map(|p| p.initial).collect();
+    let mut bounds: Vec<_> = geometry.iter().map(|p| (p.lower, p.upper)).collect();
     let initial = reference.calibration(&start)?;
-    let counts_model = CountsModel::new(data, &initial, &model.config)?;
+    let counts_model = CountsModel::new(data, &initial, &config)?;
     for p in &counts_model.parameters {
         start.push(p.initial);
         bounds.push((p.lower, p.upper));
     }
-    if bounds.iter().filter(|(lo, hi)| lo < hi).count() > data.observed().iter().flatten().count() {
-        return Err(CountsError::Unidentifiable(
-            "calibration has more unknowns than observations",
-        ));
-    }
-    let fit = fit_poisson(
-        &model,
-        &data.observed(),
-        &start,
-        &bounds,
-        model.config.max_iterations,
-    )?;
-    let mut result = reference.calibration(&fit.parameters)?;
     use CalibrationRole::*;
     let widths: &[CalibrationRole] = match reference.kernel {
         CalibrationKernel::Gaussian(_) => &[TimingWidth, PathWidth, DecayTime],
         CalibrationKernel::Tabulated { .. } => &[WidthScale, WidthExponent],
         CalibrationKernel::Moderator { .. } => &[AlphaConstant, Beta, StorageFraction],
     };
+    let roles: Vec<_> = [TimeZero, FlightPath]
+        .into_iter()
+        .chain(widths.iter().copied())
+        .collect();
+    let mut parameter_names: Vec<_> = roles.iter().map(|role| format!("{role:?}")).collect();
+    parameter_names.extend(crate::fit::counts_parameter_names(
+        &config,
+        data,
+        counts_model.norm_start - counts_model.beam_start,
+    ));
+    let observed = data.observed();
+    crate::fit::check_observations(
+        bounds.iter().map(|(lo, hi)| lo < hi),
+        observed.iter().flatten().count(),
+        || parameter_names.clone(),
+    )?;
+    let mut model = CalibrationModel {
+        level: 0,
+        data,
+        config,
+        reference,
+        geometry,
+        parameter_names: &parameter_names,
+    };
+    let fit = loop {
+        let fit = fit_poisson(
+            &model,
+            &observed,
+            &start,
+            &bounds,
+            model.config.max_iterations,
+        )?;
+        let fine = CalibrationModel {
+            level: model.level + 1,
+            ..model.clone()
+        };
+        let shift = crate::fit::grid_shift(&model, &fine, &observed, &fit)?;
+        if shift <= 0.1 {
+            break fit;
+        }
+        if model.level == 3 {
+            return Err(CountsError::GridNotConverged {
+                max_grid_shift: shift,
+            });
+        }
+        start = fit.parameters;
+        model = fine;
+    };
+    let mut result = reference.calibration(&fit.parameters)?;
     let indices: Vec<_> = model
         .geometry
         .iter()
         .enumerate()
         .filter(|(_, p)| p.free())
         .map(|(i, _)| i)
-        .collect();
-    let roles: Vec<_> = [TimeZero, FlightPath]
-        .into_iter()
-        .chain(widths.iter().copied())
         .collect();
     result.covariance_roles = indices.iter().map(|&i| roles[i]).collect();
     result.values = indices.iter().map(|&i| fit.parameters[i]).collect();

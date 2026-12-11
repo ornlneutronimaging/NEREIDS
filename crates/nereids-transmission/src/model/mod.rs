@@ -1,3 +1,4 @@
+mod bins;
 mod layout;
 pub use layout::{Instrument, Layout, Normalization, Parameter, Role};
 
@@ -57,9 +58,33 @@ impl<'a> Values<'a> {
 }
 
 struct Geometry {
-    grid: WorkingGrid,
-    resolution: Resolution,
+    sampling: Sampling,
     basis: Vec<(f64, f64)>,
+}
+
+enum Sampling {
+    Points(WorkingGrid, Resolution),
+    Bins(bins::BinResponse),
+}
+impl Sampling {
+    fn energies(&self) -> &[f64] {
+        match self {
+            Self::Points(grid, _) => &grid.energies,
+            Self::Bins(b) => &b.energies,
+        }
+    }
+    fn broaden<'a>(&self, values: &'a [f64]) -> Result<Cow<'a, [f64]>, ModelError> {
+        match self {
+            Self::Points(grid, r) => Ok(Cow::Owned(r.broaden(grid, values)?)),
+            Self::Bins(_) => Ok(Cow::Borrowed(values)),
+        }
+    }
+    fn observations(&self, values: Vec<f64>) -> Vec<f64> {
+        match self {
+            Self::Points(_, _) => values,
+            Self::Bins(b) => b.average(&values),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -77,6 +102,11 @@ struct Column {
 
 pub(crate) struct TransmissionModel<'a> {
     times_us: Vec<f64>,
+    edges: Option<Vec<f64>>,
+    flux: Option<Vec<(f64, f64)>>,
+    features: Vec<(f64, f64)>,
+    source_breaks: Vec<f64>,
+    level: usize,
     reversed: bool,
     layout: Layout,
     plans: Vec<Vec<(CrossSectionPlan<'a>, f64)>>,
@@ -97,10 +127,51 @@ impl<'a> TransmissionModel<'a> {
         groups: &[Vec<(&'a ResonanceData, f64)>],
         layout: Layout,
     ) -> Result<Self, ModelError> {
+        Self::at_level(times_us, groups, layout, 0, None, None)
+    }
+
+    pub(crate) fn at_level(
+        times_us: &[f64],
+        groups: &[Vec<(&'a ResonanceData, f64)>],
+        layout: Layout,
+        level: usize,
+        edges: Option<&[f64]>,
+        flux: Option<&[(f64, f64)]>,
+    ) -> Result<Self, ModelError> {
         if times_us.is_empty() || !times_us.iter().all(|t| t.is_finite()) {
             return Err(ModelError::InvalidTimes);
         }
         let reversed = times_us.len() > 1 && times_us[0] < times_us[1];
+        if let Some(e) = edges {
+            let ascending = e.first() < e.last();
+            if e.len() != times_us.len() + 1
+                || !e.iter().all(|x| x.is_finite())
+                || (times_us.len() > 1 && ascending != reversed)
+                || !e.windows(2).zip(times_us).all(|(w, &t)| {
+                    t > w[0].min(w[1]) && t < w[0].max(w[1]) && (w[0] < w[1]) == ascending
+                })
+            {
+                return Err(ModelError::InvalidTimes);
+            }
+        }
+        if let Some(f) = flux
+            && (edges.is_none()
+                || f.is_empty()
+                || f.iter()
+                    .any(|&(t, v)| !t.is_finite() || !v.is_finite() || v < 0.)
+                || f.windows(2).any(|w| w[0].0 >= w[1].0))
+        {
+            return Err(ModelError::InvalidConfiguration(
+                "incident flux requires bins and an increasing finite time axis with nonnegative rates",
+            ));
+        }
+        let edges = edges.map(|e| {
+            let mut v = e.to_vec();
+            if e[0] > e[1] {
+                v.reverse();
+            }
+            v
+        });
         let mut times_us = times_us.to_vec();
         if reversed {
             times_us.reverse();
@@ -117,6 +188,11 @@ impl<'a> TransmissionModel<'a> {
                 "groups, densities or reference energy",
             ));
         }
+        let minimum_temperature = match layout.temperature_k {
+            Parameter::Fixed(t) | Parameter::Free { lower: t, .. } => t.max(0.),
+        };
+        let mut features = Vec::new();
+        let mut source_breaks = Vec::new();
         let mut plans = Vec::new();
         for group in groups {
             if group.iter().any(|(_, f)| !f.is_finite() || *f < 0.0)
@@ -124,13 +200,27 @@ impl<'a> TransmissionModel<'a> {
             {
                 return Err(ModelError::InvalidConfiguration("isotope fractions"));
             }
-            plans.push(
-                group
-                    .iter()
-                    .filter(|(_, f)| *f > 0.0)
-                    .map(|(data, f)| Ok((CrossSectionPlan::new(data)?, *f)))
-                    .collect::<Result<_, ModelError>>()?,
-            );
+            let mut members = Vec::new();
+            for &(data, fraction) in group.iter().filter(|(_, f)| *f > 0.) {
+                let plan = CrossSectionPlan::new(data)?;
+                if edges.is_some() {
+                    source_breaks.extend(plan.integration_breaks());
+                }
+                for (centre, natural) in plan.features()? {
+                    let width = if centre > 0. {
+                        natural.max(doppler::doppler_width(
+                            centre,
+                            data.awr,
+                            minimum_temperature,
+                        )?)
+                    } else {
+                        natural
+                    };
+                    features.push((centre, width));
+                }
+                members.push((plan, fraction));
+            }
+            plans.push(members);
         }
         let mut start = Vec::new();
         let mut columns = Vec::new();
@@ -158,6 +248,11 @@ impl<'a> TransmissionModel<'a> {
         }
         let mut result = Self {
             times_us,
+            source_breaks,
+            features,
+            edges,
+            flux: flux.map(<[_]>::to_vec),
+            level,
             reversed,
             layout,
             plans,
@@ -242,20 +337,38 @@ impl<'a> TransmissionModel<'a> {
                 .instrument
                 .build(v.widths, v.scale.flight_path_m)?,
         };
-        let grid = working_grid(&energies, &resolution)?;
-        let basis = energies
+        let sampling = if let Some(edges) = &self.edges {
+            Sampling::Bins(bins::BinResponse::new(
+                edges,
+                self.flux.as_deref(),
+                v.scale,
+                &resolution,
+                &self.features,
+                &self.source_breaks,
+                self.level,
+            )?)
+        } else {
+            let smooth_gaussian = self.features.is_empty()
+                && matches!(&resolution, Resolution::Gaussian(g) if g.delta_e_us() == 0.);
+            let level = self.level + usize::from(smooth_gaussian);
+            Sampling::Points(
+                working_grid(&energies, &resolution, &self.features, level)?,
+                resolution,
+            )
+        };
+        let basis_energies = match &sampling {
+            Sampling::Points(_, _) => energies.as_slice(),
+            Sampling::Bins(b) => &b.energies,
+        };
+        let basis = basis_energies
             .iter()
             .map(|e| ((e / self.layout.normalization.reference_ev).ln(), e.sqrt()))
             .collect();
-        Ok(Geometry {
-            grid,
-            resolution,
-            basis,
-        })
+        Ok(Geometry { sampling, basis })
     }
 
     fn cross_sections(&self, g: &Geometry, v: &Values<'_>) -> Result<Vec<GroupXs>, ModelError> {
-        let energies = &g.grid.energies;
+        let energies = g.sampling.energies();
         let mut groups = Vec::new();
         for plans in &self.plans {
             let mut sigma = vec![0.0; energies.len()];
@@ -310,7 +423,7 @@ impl<'a> TransmissionModel<'a> {
             Some(x) => Cow::Borrowed(x.as_slice()),
             None => Cow::Owned(self.baseline(g, &v)),
         };
-        let bare: Vec<_> = (0..g.grid.energies.len())
+        let bare: Vec<_> = (0..g.sampling.energies().len())
             .map(|i| {
                 let depth: f64 = xs
                     .iter()
@@ -326,9 +439,9 @@ impl<'a> TransmissionModel<'a> {
                 .iter()
                 .any(|c| matches!(c.role, Role::Normalization(_)))
         {
-            g.resolution.broaden(&g.grid, &bare)?
+            g.sampling.broaden(&bare)?
         } else {
-            Vec::new()
+            Cow::Borrowed(&[][..])
         };
         let mut out = if derivatives {
             vec![0.0; self.times_us.len() * p.len()]
@@ -359,7 +472,8 @@ impl<'a> TransmissionModel<'a> {
                     _ => None,
                 };
                 let blurred = physical
-                    .map(|x| g.resolution.broaden(&g.grid, &x))
+                    .as_ref()
+                    .map(|x| g.sampling.broaden(x))
                     .transpose()?;
                 if matches!(
                     c.role,
@@ -370,8 +484,11 @@ impl<'a> TransmissionModel<'a> {
                     }
                     continue;
                 }
-                for (i, &(z, root)) in g.basis.iter().enumerate() {
-                    let d = match c.role {
+                let values = g
+                    .basis
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &(z, root))| match c.role {
                         Role::Density(_) | Role::Temperature => {
                             baseline[i].0 * blurred.as_ref().unwrap()[i]
                         }
@@ -381,13 +498,20 @@ impl<'a> TransmissionModel<'a> {
                             [1.0, 1.0 / root, root, tail, -v.background[3] * tail / root][k]
                         }
                         _ => unreachable!(),
-                    };
+                    })
+                    .collect();
+                for (i, d) in g.sampling.observations(values).into_iter().enumerate() {
                     out[self.row(i) * p.len() + j] = d;
                 }
             }
         } else {
-            for (i, (&t, &(n, b))) in convolved.iter().zip(baseline.iter()).enumerate() {
-                out[self.row(i)] = n * t + b;
+            let values = convolved
+                .iter()
+                .zip(baseline.iter())
+                .map(|(&t, &(n, b))| n * t + b)
+                .collect();
+            for (i, y) in g.sampling.observations(values).into_iter().enumerate() {
+                out[self.row(i)] = y;
             }
         }
         if out.iter().all(|x| x.is_finite()) {

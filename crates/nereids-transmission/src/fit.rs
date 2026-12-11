@@ -30,6 +30,7 @@ pub enum TransmissionError {
     SingularNormalMatrix,
     ArithmeticOverflow,
     IterationLimit(LastIterate),
+    GridNotConverged { max_grid_shift: f64 },
 }
 
 pub struct TransmissionConfig<'a> {
@@ -40,6 +41,10 @@ pub struct TransmissionConfig<'a> {
 
 pub struct TransmissionData<'a> {
     pub times_us: &'a [f64],
+    /// Measured time-bin edges in microseconds, in observation order.
+    pub bin_edges_us: Option<&'a [f64]>,
+    /// Incident rate versus unbroadened detector-clock time (µs), linearly interpolated with constant endpoints.
+    pub incident_flux: Option<&'a [(f64, f64)]>,
     pub transmission: &'a [f64],
     pub sigma: &'a [f64],
     /// True excludes the observation from the fit.
@@ -56,6 +61,9 @@ pub struct Estimate {
 
 #[derive(Debug)]
 pub struct TransmissionFit {
+    pub bin_averaged: bool,
+    pub refinement_level: usize,
+    pub max_grid_shift: f64,
     pub termination: Termination,
     pub reference_energy_ev: f64,
     pub predicted: Vec<f64>,
@@ -81,7 +89,11 @@ struct LineCoverage {
     from_previous: bool,
 }
 
-fn line_coverage(times: &[f64], config: &TransmissionConfig<'_>) -> Option<Vec<LineCoverage>> {
+fn line_coverage(
+    times: &[f64],
+    edges: Option<&[f64]>,
+    config: &TransmissionConfig<'_>,
+) -> Option<Vec<LineCoverage>> {
     let layout = &config.layout;
     if matches!(layout.temperature_k, Parameter::Fixed(_)) {
         return None;
@@ -134,7 +146,7 @@ fn line_coverage(times: &[f64], config: &TransmissionConfig<'_>) -> Option<Vec<L
             .iter()
             .enumerate()
             .map(|(i, &time)| LineCoverage {
-                at_point: contains(time, time),
+                at_point: edges.map_or_else(|| contains(time, time), |e| contains(e[i], e[i + 1])),
                 from_previous: i > 0 && contains(times[i - 1], time),
             })
             .collect(),
@@ -142,10 +154,22 @@ fn line_coverage(times: &[f64], config: &TransmissionConfig<'_>) -> Option<Vec<L
 }
 
 impl<'a> Prepared<'a> {
+    #[cfg(test)]
     fn new(times: &[f64], config: &TransmissionConfig<'a>) -> Result<Self, TransmissionError> {
+        Self::at_level(times, config, 0, None, None)
+    }
+
+    fn at_level(
+        times: &[f64],
+        config: &TransmissionConfig<'a>,
+        level: usize,
+        edges: Option<&[f64]>,
+        flux: Option<&[(f64, f64)]>,
+    ) -> Result<Self, TransmissionError> {
         let layout = &config.layout;
-        let model = TransmissionModel::new(times, config.groups, layout.clone())
-            .map_err(TransmissionError::Model)?;
+        let model =
+            TransmissionModel::at_level(times, config.groups, layout.clone(), level, edges, flux)
+                .map_err(TransmissionError::Model)?;
         let (start, bounds) = layout
             .free_parameters()
             .into_iter()
@@ -157,7 +181,7 @@ impl<'a> Prepared<'a> {
             entries: layout.entries(),
             start,
             bounds,
-            lines: line_coverage(times, config),
+            lines: line_coverage(times, edges, config),
         })
     }
 
@@ -262,23 +286,67 @@ impl<'a> Prepared<'a> {
         }
     }
 
-    fn solve(&self, data: &TransmissionData<'_>) -> Result<TransmissionFit, TransmissionError> {
+    fn solve(
+        &self,
+        data: &TransmissionData<'_>,
+        start: &[f64],
+        fine: &Self,
+        level: usize,
+    ) -> Result<TransmissionFit, TransmissionError> {
         let y: Vec<_> = data
             .transmission
             .iter()
             .enumerate()
             .map(|(i, &x)| (!data.excluded.is_some_and(|m| m[i])).then_some(x))
             .collect();
-        let fit = least_squares(&self.model, &y, data.sigma, &self.start, &self.bounds)
+        let fit = least_squares(&self.model, &y, data.sigma, start, &self.bounds)
             .map_err(|e| self.error(e))?;
         let parameters = self.estimates(&fit.state, &fit.covariance);
+        let p = &fit.state.parameters;
+        let predicted = self.model.predict(p).map_err(TransmissionError::Model)?;
+        let finer = fine.model.predict(p).map_err(TransmissionError::Model)?;
+        let free: Vec<_> = fit
+            .state
+            .active_bounds
+            .iter()
+            .enumerate()
+            .filter_map(|(j, &b)| (b == ActiveBound::Free).then_some(j))
+            .collect();
+        let mut max_grid_shift: f64 = 0.;
+        if !free.is_empty() && finer != predicted {
+            let jacobian = self.model.jacobian(p).map_err(TransmissionError::Model)?;
+            let mut score = vec![0.; free.len()];
+            for (i, row) in jacobian
+                .chunks_exact(p.len())
+                .enumerate()
+                .filter(|(i, _)| y[*i].is_some())
+            {
+                let delta = (finer[i] - predicted[i]) / data.sigma[i];
+                for (s, &j) in score.iter_mut().zip(&free) {
+                    *s += (row[j] / data.sigma[i]) * delta;
+                }
+            }
+            for (i, row) in fit.covariance.iter().enumerate() {
+                let shift = row
+                    .iter()
+                    .zip(&score)
+                    .map(|(a, b)| a * b)
+                    .sum::<f64>()
+                    .abs()
+                    / row[i].sqrt();
+                if !shift.is_finite() {
+                    return Err(TransmissionError::ArithmeticOverflow);
+                }
+                max_grid_shift = max_grid_shift.max(shift);
+            }
+        }
         Ok(TransmissionFit {
+            bin_averaged: data.bin_edges_us.is_some(),
+            refinement_level: level,
+            max_grid_shift,
             termination: fit.termination,
             reference_energy_ev: self.reference_energy_ev,
-            predicted: self
-                .model
-                .predict(&fit.state.parameters)
-                .map_err(TransmissionError::Model)?,
+            predicted,
             parameters,
             covariance: fit.covariance,
             chi_square: fit.state.chi_square,
@@ -288,13 +356,55 @@ impl<'a> Prepared<'a> {
     }
 }
 
+fn checked_fit<'a>(
+    data: &TransmissionData<'_>,
+    config: &TransmissionConfig<'a>,
+    levels: &mut Vec<Prepared<'a>>,
+) -> Result<TransmissionFit, TransmissionError> {
+    let mut start = levels[0].start.clone();
+    let mut level = 0;
+    loop {
+        if levels.len() == level + 1 {
+            levels.push(Prepared::at_level(
+                data.times_us,
+                config,
+                level + 1,
+                data.bin_edges_us,
+                data.incident_flux,
+            )?);
+        }
+        let fit = levels[level].solve(data, &start, &levels[level + 1], level)?;
+        if fit.max_grid_shift <= 0.1 {
+            return Ok(fit);
+        }
+        if level == 5 {
+            return Err(TransmissionError::GridNotConverged {
+                max_grid_shift: fit.max_grid_shift,
+            });
+        }
+        level += 1;
+        start = fit
+            .parameters
+            .iter()
+            .filter(|p| p.bound != ActiveBound::Fixed)
+            .map(|p| p.value)
+            .collect();
+    }
+}
+
 pub fn fit_transmission(
     data: &TransmissionData<'_>,
     config: &TransmissionConfig<'_>,
 ) -> Result<TransmissionFit, TransmissionError> {
-    let problem = Prepared::new(data.times_us, config)?;
+    let problem = Prepared::at_level(
+        data.times_us,
+        config,
+        0,
+        data.bin_edges_us,
+        data.incident_flux,
+    )?;
     problem.validate(data)?;
-    problem.solve(data)
+    checked_fit(data, config, &mut vec![problem])
 }
 
 pub struct TransmissionCube<'a> {
@@ -302,6 +412,10 @@ pub struct TransmissionCube<'a> {
     pub columns: usize,
     /// One shared detector axis for pixel-major spectra in row-major pixel order.
     pub times_us: &'a [f64],
+    /// Measured time-bin edges in microseconds, in observation order.
+    pub bin_edges_us: Option<&'a [f64]>,
+    /// Incident rate versus unbroadened detector-clock time (µs), linearly interpolated with constant endpoints.
+    pub incident_flux: Option<&'a [(f64, f64)]>,
     pub transmission: &'a [f64],
     pub sigma: &'a [f64],
     pub excluded: Option<&'a [bool]>,
@@ -340,23 +454,32 @@ pub fn map_transmission(
     {
         return Err(TransmissionError::InvalidInput);
     }
-    let problem = Prepared::new(cube.times_us, config)?;
+    let problem = Prepared::at_level(
+        cube.times_us,
+        config,
+        0,
+        cube.bin_edges_us,
+        cube.incident_flux,
+    )?;
     let pixel = |i| {
         let range = i * n..(i + 1) * n;
         TransmissionData {
             times_us: cube.times_us,
+            bin_edges_us: cube.bin_edges_us,
+            incident_flux: cube.incident_flux,
             transmission: &cube.transmission[range.clone()],
             sigma: &cube.sigma[range.clone()],
             excluded: cube.excluded.map(|m| &m[range]),
         }
     };
     let checks: Vec<_> = (0..count).map(|i| problem.validate(&pixel(i))).collect();
+    let mut levels = vec![problem];
     let mut pixels = Vec::new();
     for (i, check) in checks.into_iter().enumerate() {
         if (progress.cancel)(i, count) {
             break;
         }
-        pixels.push(check.and_then(|()| problem.solve(&pixel(i))));
+        pixels.push(check.and_then(|()| checked_fit(&pixel(i), config, &mut levels)));
     }
     Ok(TransmissionMap {
         rows: cube.rows,
@@ -376,7 +499,16 @@ pub fn predict_transmission(
     times_us: &[f64],
     config: &TransmissionConfig<'_>,
 ) -> Result<Vec<f64>, TransmissionError> {
-    let p = Prepared::new(times_us, config)?;
+    predict_sampled_transmission(times_us, None, None, config)
+}
+
+pub fn predict_sampled_transmission(
+    times_us: &[f64],
+    bin_edges_us: Option<&[f64]>,
+    incident_flux: Option<&[(f64, f64)]>,
+    config: &TransmissionConfig<'_>,
+) -> Result<Vec<f64>, TransmissionError> {
+    let p = Prepared::at_level(times_us, config, 0, bin_edges_us, incident_flux)?;
     p.model.predict(&p.start).map_err(TransmissionError::Model)
 }
 

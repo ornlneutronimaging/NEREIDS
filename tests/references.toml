@@ -1961,3 +1961,79 @@ tier = "open"
 kind = "closed-form"
 source = "Beer–Lambert attenuation averaged over a 296 K Maxwellian gas, Gaussian arrival-time density integrated over measured bins, and paired Poisson draws with seed 1947. Thin-region densities 0.00025 and 0.00045 atoms/barn."
 tier = "open"
+
+["nereids-transmission::fit::tests::grid::joint_grid_recovery"]
+tier = "slow"
+kind = "other-implementation"
+fixture = "crates/nereids-transmission/tests/data/grid_points.csv"
+generator = "crates/nereids-transmission/tests/data/grid_quadrature.py"
+version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947."
+
+["nereids-transmission::fit::tests::grid::grid_limit_returns_shift"]
+tier = "slow"
+kind = "other-implementation"
+fixture = "crates/nereids-transmission/tests/data/grid_points.csv"
+generator = "crates/nereids-transmission/tests/data/grid_quadrature.py"
+version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947."
+
+["nereids-counts::model_tests::grid::joint_grid_recovery"]
+tier = "slow"
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/grid_counts.csv"
+generator = "crates/nereids-transmission/tests/data/grid_quadrature.py"
+version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947."
+
+["nereids-counts::model_tests::grid::poisson_grid_recovery"]
+tier = "slow"
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/grid_counts.csv"
+generator = "crates/nereids-transmission/tests/data/grid_quadrature.py"
+version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947."
+
+["nereids-physics::resolution::tests::gaussian_quadratic_moment"]
+kind = "closed-form"
+source = "Gaussian second central moment of the exp(-x²/W²) density is W²/2. Folding (E−10)² at e therefore gives (e−10)² + W²/2."
+
+["nereids-counts::model_tests::pooled_temperature_region"]
+tier = "slow"
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/temperature_region.csv"
+generator = "Headless GUI synthetic acquisition, seed 1947. Gaussian bin-integrated means with 296 K Fe-56 and F-19 at 250 and 450 micro-atoms/barn, sampled as Poisson counts and summed over 35 pixels. Columns are open and sample counts in 240 equal detector bins from 221 to 281 microseconds."
+version = "GUI harness 87ecb94d with bin-integrated Gaussian source"
+
+["nereids-counts::model_tests::indistinguishable_densities_are_named"]
+kind = "closed-form"
+source = "For identical cross sections, transmission depends only on the sum of the two densities. Their Fisher columns are equal. The gain is independently determined by the open beam."
+
+["nereids-counts::poisson::tests::transient_zero_column"]
+kind = "closed-form"
+source = "Means 10+x and 10+xy match 12 and 16 at x=2, y=3. At x=0 the y column vanishes. The variance of y is (16+9*12)/4 at the optimum."
+
+["tests/test_transmission.py::test_bin_flux_and_orientation"]
+kind = "closed-form"
+source = "A delta response integrates the background 1/t to log(b/a)/(b−a) with flat flux and 2/(a+b) with incident rate proportional to t."
+
+["tests/test_transmission.py::test_common_bin_integrals"]
+tier = "slow"
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/grid_counts.csv"
+generator = "crates/nereids-transmission/tests/data/grid_quadrature.py"
+version = "SciPy 1.18.1, thermal and detector response integration at 296 K. Both fits use the same rounded sample and open means."
+
+["nereids-physics::resolution::tests::refinement::resonant_point_quadrature"]
+kind = "other-implementation"
+fixture = "crates/nereids-physics/tests/data/voigt_reference.csv"
+generator = "crates/nereids-physics/tests/data/voigt_reference.py"
+version = "SciPy 1.18.1 Voigt profile of a Lorentzian with 0.08 eV half-width and a Gaussian detector response."
+
+["nereids-physics::resolution::tests::refinement::resonant_bin_quadrature"]
+kind = "other-implementation"
+fixture = "crates/nereids-physics/tests/data/voigt_reference.csv"
+generator = "crates/nereids-physics/tests/data/voigt_reference.py"
+version = "SciPy 1.18.1 quadrature of the Voigt profile over four detector-time bins."
+
+["nereids-physics::resolution::tests::refinement::resonant_tail_moment"]
+kind = "other-implementation"
+fixture = "crates/nereids-physics/tests/data/voigt_reference.csv"
+generator = "crates/nereids-physics/tests/data/voigt_reference.py"
+version = "SciPy 1.18.1 root of the ex-Gaussian mode equation and analytic second moment of independent Gaussian and exponential delays."

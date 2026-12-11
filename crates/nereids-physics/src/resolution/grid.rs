@@ -8,13 +8,26 @@ pub struct WorkingGrid {
     pub energies: Vec<f64>,
     pub data_indices: Vec<usize>,
     pub(super) prepared: Option<Arc<Prepared>>,
+    pub(super) quadratic: bool,
 }
 
 impl WorkingGrid {
+    pub(super) fn curvature_weights(&self, j: usize) -> (usize, f64, f64) {
+        let k = (j - j % 2).min(self.energies.len() - 3);
+        let a = self.energies[k + 1] - self.energies[k];
+        let b = self.energies[k + 2] - self.energies[k + 1];
+        let h = self.energies[j + 1] - self.energies[j];
+        if a.min(b) < f64::EPSILON.sqrt() * a.max(b) {
+            return (k, 0., 0.);
+        }
+        let scale = 2. * h / (a + b);
+        (k, scale * (h / a), scale * (h / b))
+    }
     pub fn identity(energies: &[f64]) -> Self {
         Self {
             energies: energies.to_vec(),
             prepared: None,
+            quadratic: false,
             data_indices: (0..energies.len()).collect(),
         }
     }
@@ -68,6 +81,7 @@ impl WorkingGrid {
         }
         if !extra.is_empty() {
             let data = self.extract(base);
+            self.quadratic = false;
             self.energies.extend(extra);
             self.energies.sort_unstable_by(f64::total_cmp);
             self.energies.dedup();
@@ -109,9 +123,79 @@ impl WorkingGrid {
     }
 }
 
+pub fn refine_energy_grid(
+    edges: &[f64],
+    features: &[(f64, f64)],
+    level: usize,
+    nodes_per_cell: usize,
+) -> Result<Vec<f64>, ResolutionError> {
+    // Eight cubic samples per width keep the 296 K bin-integral bias below 0.001 K.
+    refine_intervals(edges, features, level, nodes_per_cell, 8.)
+}
+
+pub(super) fn refine_intervals(
+    edges: &[f64],
+    features: &[(f64, f64)],
+    level: usize,
+    nodes_per_cell: usize,
+    intervals_per_width: f64,
+) -> Result<Vec<f64>, ResolutionError> {
+    if nodes_per_cell == 0
+        || edges.is_empty()
+        || edges.iter().any(|&e| !e.is_finite() || e <= 0.0)
+        || edges.windows(2).any(|e| e[0] >= e[1])
+        || features
+            .iter()
+            .any(|&(c, w)| !c.is_finite() || !w.is_finite() || w < 0.0)
+    {
+        return Err(ResolutionError::GridRange);
+    }
+    let divisions = 1usize
+        .checked_shl(u32::try_from(level).map_err(|_| ResolutionError::GridRange)?)
+        .ok_or(ResolutionError::GridRange)?;
+    let gauss_gap = std::f64::consts::FRAC_PI_2 / nodes_per_cell as f64;
+    let mut out = vec![edges[0]];
+    let mut right = Vec::new();
+    for pair in edges.windows(2) {
+        right.push(pair[1]);
+        let mut a = pair[0];
+        while let Some(b) = right.pop() {
+            let gap = (b - a) * (gauss_gap * (b / a)).min(1.);
+            let fine = features.iter().any(|&(c, w)| {
+                let distance = (a - c).max(c - b).max(0.);
+                w > 0. && gap * intervals_per_width > w.max(distance)
+            });
+            if fine {
+                let mid = a.midpoint(b);
+                if mid == a || mid == b {
+                    return Err(ResolutionError::GridRange);
+                }
+                right.push(b);
+                right.push(mid);
+            } else {
+                if divisions > 1_000_000usize.saturating_sub(out.len()) {
+                    return Err(ResolutionError::GridRange);
+                }
+                for k in 1..divisions {
+                    let e = (b - a).mul_add(k as f64 / divisions as f64, a);
+                    if e <= *out.last().unwrap() || e >= b {
+                        return Err(ResolutionError::GridRange);
+                    }
+                    out.push(e);
+                }
+                out.push(b);
+                a = b;
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub fn working_grid(
     energies: &[f64],
     resolution: &Resolution,
+    features: &[(f64, f64)],
+    level: usize,
 ) -> Result<WorkingGrid, ResolutionError> {
     if energies.iter().any(|e| !e.is_finite() || *e <= 0.0)
         || energies.windows(2).any(|e| e[1] <= e[0])
@@ -167,8 +251,21 @@ pub fn working_grid(
     let mut grid = WorkingGrid {
         prepared: None,
         energies: work,
+        quadratic: false,
         data_indices: (start..start + energies.len()).collect(),
     };
+    let point = matches!(resolution, Resolution::Gaussian(g)
+        if g.delta_t_us() == 0. && g.delta_l_m() == 0. && g.delta_e_us() == 0.);
+    if !point && (level > 0 || !features.is_empty()) && (low_extent > 0.0 || high_extent > 0.0) {
+        grid.quadratic = matches!(resolution, Resolution::Gaussian(_));
+        // Sixteen quadratic intervals per width keep the 296 K point bias below 0.005 K.
+        grid.energies = refine_intervals(&grid.energies, features, level, 1, 16.)?;
+        grid.quadratic &= grid.energies.len() >= 3;
+        grid.data_indices = energies
+            .iter()
+            .map(|e| grid.energies.partition_point(|x| x < e))
+            .collect();
+    }
     grid.prepared = Some(Arc::new(Prepared::new(&grid, resolution)));
     Ok(grid)
 }

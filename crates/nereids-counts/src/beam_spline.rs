@@ -59,6 +59,14 @@ impl BeamSpline {
         let edges = grid.cell_boundaries();
         let first = edges[0];
         let last = edges[edges.len() - 1];
+        Self::on_interval(first, last, interior_count)
+    }
+
+    pub(crate) fn on_interval(
+        first: f64,
+        last: f64,
+        interior_count: usize,
+    ) -> Result<Self, SplineError> {
         let count = interior_count
             .checked_add(2)
             .ok_or(SplineError::UnrepresentableSpline)?;
@@ -79,6 +87,10 @@ impl BeamSpline {
         }
         knots.push(last);
         Self::new(&knots)
+    }
+
+    pub(crate) fn interior_knots(&self) -> &[f64] {
+        &self.knots[4..self.knots.len() - 4]
     }
 
     pub fn coefficient_count(&self) -> usize {

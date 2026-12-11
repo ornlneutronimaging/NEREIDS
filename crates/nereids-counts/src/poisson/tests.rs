@@ -474,3 +474,24 @@ fn cutoff_rate_converges() {
     assert!((fit.parameters[0] - 1.0).abs() <= 3e-12);
     assert!(fit.iterations < 10);
 }
+
+#[test]
+fn transient_zero_column() {
+    struct Product;
+    impl PoissonModel for Product {
+        fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+            Ok(vec![10. + p[0], 10. + p[0] * p[1]])
+        }
+        fn jacobian(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+            Ok(vec![vec![1., 0.], vec![p[1], p[0]]])
+        }
+    }
+    let observed = [Some(12), Some(16)];
+    let bounds = [(0., 10.); 2];
+    let fit = fit_poisson(&Product, &observed, &[0., 1.], &bounds).unwrap();
+    close(fit.parameters[0], 2., 1e-10);
+    close(fit.parameters[1], 3., 1e-10);
+    close(fit.covariance[1][1].unwrap(), (16. + 9. * 12.) / 4., 1e-8);
+    let err = super::fit_poisson(&Product, &observed, &[0., 1.], &bounds, 0).unwrap_err();
+    assert!(matches!(err, PoissonError::IterationLimit(_)));
+}

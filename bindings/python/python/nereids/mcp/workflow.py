@@ -15,6 +15,7 @@ from .manifest import (
     _get_fit_config,
     _get_isotope_entries,
     _load_energy_grid,
+    _measured_edges,
     _normalise_kind,
     _normalise_mode,
     _npz_arrays,
@@ -162,8 +163,7 @@ def _sum_detector(counts):
 
 
 def _counts_edges(data, arrays):
-    key = data.get("edges_key", "tof_edges_us")
-    edges = data.get("bin_edges_us", arrays.get(key))
+    edges = _measured_edges(data, arrays)
     if edges is None:
         raise nereids.CountsFitError("measured detector time-bin edges in microseconds are required")
     return _validate_array("bin_edges_us", edges, ndim=1)
@@ -203,7 +203,7 @@ def _fit_energy_range(value: Any) -> tuple[float, float] | None:
     return (float(value[0]), float(value[1]))
 
 
-def _transmission_arguments(energies, fit, instrument, data):
+def _transmission_arguments(energies, fit, instrument, data, arrays=None):
     kwargs = dict(instrument) | dict(fit)
     calibration = kwargs.get("calibration")
     if calibration is not None:
@@ -221,6 +221,13 @@ def _transmission_arguments(energies, fit, instrument, data):
             kwargs.setdefault("flight_path_m", nominal_path)
         kwargs.setdefault("t0_us", delay)
     times = [nereids.energy_to_tof(e, nominal_path) + delay for e in energies]
+    edges = _measured_edges(data, arrays)
+    if edges is not None:
+        if len(edges) != len(times) + 1:
+            raise ValueError("measured bin edges and spectrum differ in length")
+        if len(times) > 1 and (times[-1] > times[0]) != (edges[-1] > edges[0]):
+            edges = edges[::-1]
+        kwargs["bin_edges_us"] = edges
     if "fit_energy_range" in kwargs:
         kwargs["fit_energy_range"] = _fit_energy_range(kwargs["fit_energy_range"])
     return times, kwargs
@@ -282,6 +289,8 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         "density_fits": entries,
         "converged": bool(getattr(result, "converged", True)),
         "iterations": int(result.iterations),
+        "refinement_level": result.refinement_level,
+        "max_grid_shift": result.max_grid_shift,
         "temperature_k": None
         if result.temperature_k is None
         else _finite_float_or_none(result.temperature_k),
@@ -291,7 +300,7 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
     if hasattr(result, "half_deviance"):
         summary.update(half_deviance=result.half_deviance, fitted_background=result.fitted_background)
     else:
-        summary.update(chi_square=result.chi_square,
+        summary.update(bin_averaged=result.bin_averaged, chi_square=result.chi_square,
                        reduced_chi_squared=_finite_float_or_none(result.chi_square/result.degrees_of_freedom)
                        if result.degrees_of_freedom else None,
                        background=result.background, t0_us=result.t0_us, flight_path_m=result.flight_path_m)
@@ -387,7 +396,7 @@ def _process_single_spectrum(
             )
         if transmission.ndim != 1:
             raise ValueError("single_spectrum transmission arrays must be 1D or 3D")
-        times, kwargs = _transmission_arguments(energies, fit_config, resolution, data_config)
+        times, kwargs = _transmission_arguments(energies, fit_config, resolution, data_config, arrays)
         result = nereids.fit_transmission(times, transmission, uncertainty, **(components | kwargs))
     else:
         raise ValueError(f"unsupported single_spectrum data kind: {kind}")
@@ -562,7 +571,7 @@ def _process_density_map(
         energies = _counts_energies(edges, kwargs)
         result = nereids.map_counts(sample, open_beam, edges, **(components | kwargs))
     else:
-        times, kwargs = _transmission_arguments(energies, fit_config, _resolution_kwargs(base, config), data_config)
+        times, kwargs = _transmission_arguments(energies, fit_config, _resolution_kwargs(base, config), data_config, arrays)
         result = nereids.map_transmission(times, transmission, uncertainty, **(components | kwargs))
 
     if output_dir is None:
@@ -572,9 +581,15 @@ def _process_density_map(
     arrays_to_save: dict[str, Any] = {
         "energies_ev": energies,
         "converged_map": np.asarray(result.converged_map),
+        "refinement_level_map": result.refinement_level_map,
+        "max_grid_shift_map": result.max_grid_shift_map,
         "fit_errors": np.asarray([str(e) if e is not None else "" for e in result.errors.flat]).reshape(result.errors.shape),
         "isotope_names": np.asarray(names),
     }
+    if input_kind == "transmission":
+        arrays_to_save["bin_averaged"] = kwargs.get("bin_edges_us") is not None
+        if arrays_to_save["bin_averaged"]:
+            arrays_to_save["bin_edges_us"] = kwargs["bin_edges_us"]
     if input_kind == "counts":
         arrays_to_save.update(bin_edges_us=edges, half_deviance_map=result.half_deviance_map,
                               degrees_of_freedom_map=result.degrees_of_freedom_map)

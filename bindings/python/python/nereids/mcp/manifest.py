@@ -292,6 +292,13 @@ def _require_npz_keys(
         )
 
 
+def _measured_edges(data, arrays):
+    available = {} if arrays is None else arrays
+    key = data.get("edges_key", "tof_edges_us")
+    edges = data.get("bin_edges_us", available.get(key, available.get("bin_edges_us")))
+    return None if edges is None else _validate_array("bin_edges_us", edges, ndim=1)
+
+
 def _load_energy_grid(
     base: Path,
     data_config: dict[str, Any],
@@ -321,6 +328,11 @@ def _load_energy_grid(
     path = _resolve_path(base, grid_config.get("path"))
     if path is not None:
         return _validate_array("energies", np.loadtxt(path), ndim=1)
+
+    measured = _measured_edges(data_config, arrays)
+    if measured is not None and data_config.get("flight_path_m") is not None:
+        centres = measured[:-1] + np.diff(measured) / 2
+        return np.array([nereids.tof_to_energy(t - data_config.get("delay_us", 0.), data_config["flight_path_m"]) for t in centres])
 
     start = grid_config.get("start_ev", data_config.get("energy_min_ev"))
     stop = grid_config.get("stop_ev", data_config.get("energy_max_ev"))

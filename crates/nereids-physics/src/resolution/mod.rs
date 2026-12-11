@@ -1,11 +1,15 @@
+mod detector;
+mod flight_time;
 mod gaussian;
 mod grid;
 pub mod ikeda_carpenter;
 mod prepared;
 mod tabulated;
 
+pub use detector::DetectorQuadrature;
+pub use flight_time::{FlightTimeGrid, GridError};
 pub use gaussian::GaussianParams;
-pub use grid::{WorkingGrid, working_grid};
+pub use grid::{WorkingGrid, refine_energy_grid, working_grid};
 pub use ikeda_carpenter::IkedaCarpenter;
 use nereids_core::units::EnergyScale;
 use std::sync::Arc;
@@ -13,6 +17,8 @@ pub use tabulated::TabulatedResolution;
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum ResolutionError {
+    #[error(transparent)]
+    FlightGrid(#[from] GridError),
     #[error("energies must be finite, positive and strictly increasing")]
     UnsortedEnergies,
     #[error("spectrum length differs from grid length")]
@@ -168,10 +174,21 @@ impl Resolution {
             return Err(ResolutionError::InvalidTime);
         }
         let scale = EnergyScale::nominal(self.flight_path_m());
+        let constant = match self {
+            Self::Gaussian(g) if g.delta_l_m() == 0. => Some(Kernel::Gaussian(g.kernel(1.))),
+            _ => None,
+        };
         Ok(flight_times_us
             .iter()
             .map(|&t| {
-                let kernel = self.kernel(t, scale.energy_ev(t));
+                let variable;
+                let kernel = match &constant {
+                    Some(k) => k,
+                    None => {
+                        variable = self.kernel(t, scale.energy_ev(t));
+                        &variable
+                    }
+                };
                 bin_edges_us
                     .windows(2)
                     .map(|b| kernel.probability(b[0] - t, b[1] - t))
@@ -227,11 +244,22 @@ impl Resolution {
                     let t = scale.tof_us(e);
                     let mut sum = 0.0;
                     let mut mass = 0.0;
-                    g.kernel(t)
-                        .energy_intervals(e, 2.0 * e / t, &grid.energies, |j, p, upper| {
+                    g.kernel(t).energy_intervals(
+                        e,
+                        2.0 * e / t,
+                        &grid.energies,
+                        grid.quadratic && grid.energies.len() >= 3,
+                        |j, p, upper, curvature| {
                             sum += (p - upper) * spectrum[j] + upper * spectrum[j + 1];
+                            if curvature != 0. {
+                                let (k, left, right) = grid.curvature_weights(j);
+                                sum -= curvature
+                                    * (left * (spectrum[k] - spectrum[k + 1])
+                                        + right * (spectrum[k + 2] - spectrum[k + 1]));
+                            }
                             mass += p;
-                        });
+                        },
+                    );
                     if mass > 0.0 { sum / mass } else { spectrum[i] }
                 })
                 .collect());

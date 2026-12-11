@@ -1,7 +1,5 @@
 use crate::poisson::{PoissonError, PoissonModel};
-use crate::{
-    Beam, BeamSpline, Calibration, CountsConfig, CountsData, CountsError, FlightTimeGrid, Parameter,
-};
+use crate::{Beam, BeamSpline, Calibration, CountsConfig, CountsData, CountsError, Parameter};
 use nereids_core::units::EnergyScale;
 use nereids_physics::{doppler, xs::CrossSectionPlan};
 
@@ -30,13 +28,24 @@ pub(crate) struct CountsModel<'a> {
     pub(crate) reference_energy: f64,
 }
 
-fn spectra(plans: &[GroupPlan<'_>], energies: &[f64], temp: f64) -> Result<Spectra, CountsError> {
+fn spectra(
+    plans: &[GroupPlan<'_>],
+    energies: &[f64],
+    temp: f64,
+    fixed: bool,
+) -> Result<Spectra, CountsError> {
     let mut values = Vec::new();
     let mut slopes = Vec::new();
     for group in plans {
         let mut value = vec![0.0; energies.len()];
         let mut slope = vec![0.0; energies.len()];
         for (plan, fraction) in group {
+            if fixed && temp == 0. {
+                for (v, xs) in value.iter_mut().zip(plan.evaluate(energies)?) {
+                    *v += fraction * xs.total;
+                }
+                continue;
+            }
             let xs = doppler::broaden(plan, energies, temp)?;
             for j in 0..energies.len() {
                 value[j] += fraction * xs.sigma[j].total;
@@ -54,6 +63,7 @@ impl<'a> Prepared<'a> {
         data: &CountsData,
         calibration: &Calibration,
         config: &'a CountsConfig,
+        level: usize,
     ) -> Result<Self, CountsError> {
         data.validate()?;
         let scale = calibration.energy_scale;
@@ -77,36 +87,10 @@ impl<'a> Prepared<'a> {
             ));
         }
         let nominal = EnergyScale::nominal(path);
-        let last = edges[edges.len() - 1];
-        let (low, high) = calibration
-            .resolution
-            .detector_flight_bounds(edges[0], last)?;
-        if low <= 0.0 || !high.is_finite() {
-            return Err(CountsError::InvalidInput(
-                "resolution support exceeds positive finite flight times",
-            ));
-        }
-        let margin_below = edges[0] - low;
-        let margin_above = high - last;
-        let grid = FlightTimeGrid::new(&edges, config.nodes_per_bin, margin_below, margin_above)?;
-        let energies: Vec<_> = grid.nodes().iter().map(|&u| nominal.energy_ev(u)).collect();
-        let response = calibration
-            .resolution
-            .detector_bin_probabilities(grid.nodes(), &edges)?
-            .into_iter()
-            .zip(grid.weights())
-            .map(|(row, w)| {
-                row.into_iter()
-                    .enumerate()
-                    .filter(|(_, p)| *p != 0.0)
-                    .map(|(k, p)| (k, p * w))
-                    .collect()
-            })
-            .collect();
-        let spline = BeamSpline::log_uniform(&grid, config.interior_knots)?;
-        let basis = spline.design(grid.nodes())?;
         let mut plans = Vec::new();
         let mut peaks = Vec::new();
+        let mut features = Vec::new();
+        let mut source_knots = Vec::new();
         for group in &config.groups {
             group.density.validate()?;
             if group
@@ -121,7 +105,26 @@ impl<'a> Prepared<'a> {
             }
             let mut plan = Vec::new();
             for (isotope, f) in &group.members {
-                plan.push((CrossSectionPlan::new(isotope)?, *f));
+                let material = CrossSectionPlan::new(isotope)?;
+                source_knots.extend(
+                    material
+                        .integration_breaks()
+                        .into_iter()
+                        .map(|e| nominal.tof_us(e)),
+                );
+                for (centre, natural) in material.features()? {
+                    let width = if centre > 0. {
+                        natural.max(doppler::doppler_width(
+                            centre,
+                            isotope.awr,
+                            config.temperature.lower,
+                        )?)
+                    } else {
+                        natural
+                    };
+                    features.push((centre, width));
+                }
+                plan.push((material, *f));
                 for range in isotope.ranges.iter().filter(|r| r.resolved) {
                     for l in &range.l_groups {
                         peaks.extend(l.resonances.iter().map(|r| r.energy));
@@ -139,10 +142,38 @@ impl<'a> Prepared<'a> {
         if config.temperature.lower < 0.0 {
             return Err(CountsError::InvalidInput("temperature must be nonnegative"));
         }
+        if config.nodes_per_bin == 0 {
+            return Err(crate::GridError::ZeroNodes.into());
+        }
+        let (first, last) = calibration
+            .resolution
+            .detector_flight_bounds(edges[0], edges[edges.len() - 1])?;
+        let spline = BeamSpline::on_interval(first, last, config.interior_knots)?;
+        if features.is_empty() {
+            source_knots.clear();
+        } else {
+            source_knots.extend(spline.interior_knots());
+        }
+        let quadrature = calibration.resolution.detector_quadrature(
+            &edges,
+            &source_knots,
+            &features,
+            level,
+            config.nodes_per_bin,
+        )?;
+        let grid = quadrature.grid;
+        let response = quadrature.response;
+        let energies: Vec<_> = grid.nodes().iter().map(|&u| nominal.energy_ev(u)).collect();
+        let basis = spline.design(grid.nodes())?;
         let fixed_spectra = if config.temperature.free() {
             None
         } else {
-            Some(spectra(&plans, &energies, config.temperature.initial)?)
+            Some(spectra(
+                &plans,
+                &energies,
+                config.temperature.initial,
+                true,
+            )?)
         };
         Ok(Self {
             nominal,
@@ -164,7 +195,16 @@ impl<'a> CountsModel<'a> {
         calibration: &Calibration,
         config: &'a CountsConfig,
     ) -> Result<Self, CountsError> {
-        let prepared = std::sync::Arc::new(Prepared::new(data, calibration, config)?);
+        Self::at_level(data, calibration, config, 0)
+    }
+
+    pub(crate) fn at_level(
+        data: &'a CountsData,
+        calibration: &Calibration,
+        config: &'a CountsConfig,
+        level: usize,
+    ) -> Result<Self, CountsError> {
+        let prepared = std::sync::Arc::new(Prepared::new(data, calibration, config, level)?);
         Self::for_region(data, config, prepared)
     }
 
@@ -273,11 +313,9 @@ impl<'a> CountsModel<'a> {
             .enumerate()
             .filter(|(i, _)| data.included(*i))
             .count();
-        if parameters.iter().filter(|p| p.free()).count() > bins {
-            return Err(CountsError::Unidentifiable(
-                "more free parameters than included bins",
-            ));
-        }
+        crate::fit::check_observations(parameters.iter().map(|p| p.free()), bins, || {
+            crate::fit::counts_parameter_names(config, data, count)
+        })?;
         Ok(Self {
             data,
             config,
@@ -309,7 +347,12 @@ impl<'a> CountsModel<'a> {
         let (sigma, dsigma) = if let Some(xs) = &self.prepared.fixed_spectra {
             xs
         } else {
-            owned = spectra(&self.prepared.plans, &self.prepared.energies, p[groups])?;
+            owned = spectra(
+                &self.prepared.plans,
+                &self.prepared.energies,
+                p[groups],
+                false,
+            )?;
             &owned
         };
         let beam = &p[self.beam_start..self.norm_start];
@@ -384,6 +427,14 @@ impl<'a> CountsModel<'a> {
 }
 
 impl PoissonModel for CountsModel<'_> {
+    fn singular_information(&self, columns: &[usize]) -> PoissonError {
+        let names = crate::fit::counts_parameter_names(
+            self.config,
+            self.data,
+            self.norm_start - self.beam_start,
+        );
+        crate::fit::singular_parameters(&names, columns)
+    }
     fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
         let (mut o, s) = self.predict(p).map_err(PoissonError::Model)?;
         o.extend(s);

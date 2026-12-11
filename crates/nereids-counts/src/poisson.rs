@@ -3,6 +3,9 @@ mod linear;
 use linear::Cholesky;
 
 pub(crate) trait PoissonModel {
+    fn singular_information(&self, _columns: &[usize]) -> PoissonError {
+        PoissonError::SingularInformation
+    }
     fn expected(&self, parameters: &[f64]) -> Result<Vec<f64>, PoissonError>;
     /// Returns one row of partial derivatives per bin, in parameter order.
     fn jacobian(&self, parameters: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError>;
@@ -203,39 +206,33 @@ impl Scoring {
         })
     }
 
-    fn result(
+    fn fill_covariance(
         &self,
-        parameters: Vec<f64>,
-        active_bounds: Vec<Option<ActiveBound>>,
-        half_deviance: f64,
-        included: usize,
-        iterations: usize,
-    ) -> Result<PoissonFit, PoissonError> {
+        model: &impl PoissonModel,
+        fit: &mut PoissonFit,
+    ) -> Result<(), PoissonError> {
         let interior: Vec<_> = self
             .free
             .iter()
             .enumerate()
-            .filter_map(|(k, &i)| active_bounds[i].is_none().then_some(k))
+            .filter_map(|(k, &i)| fit.active_bounds[i].is_none().then_some(k))
             .collect();
         let matrix: Vec<Vec<_>> = interior
             .iter()
             .map(|&i| interior.iter().map(|&j| self.information[i][j]).collect())
             .collect();
-        let inverse = Cholesky::factor(&matrix, 0.0)?.inverse()?;
-        let mut covariance = vec![vec![None; parameters.len()]; parameters.len()];
+        let inverse = Cholesky::factor(&matrix, 0.0)
+            .map_err(|indices| {
+                let columns: Vec<_> = indices.iter().map(|&i| self.free[interior[i]]).collect();
+                model.singular_information(&columns)
+            })?
+            .inverse()?;
         for (i, &k) in interior.iter().enumerate() {
             for (j, &l) in interior.iter().enumerate() {
-                covariance[self.free[k]][self.free[l]] = Some(inverse[i][j]);
+                fit.covariance[self.free[k]][self.free[l]] = Some(inverse[i][j]);
             }
         }
-        Ok(PoissonFit {
-            parameters,
-            half_deviance,
-            degrees_of_freedom: included - interior.len(),
-            covariance,
-            iterations,
-            active_bounds,
-        })
+        Ok(())
     }
 
     fn step(
@@ -303,7 +300,10 @@ impl Scoring {
             return search(&direction)?.ok_or(PoissonError::NoDescent);
         }
         for damping in [0.0, 1e-4, 1e-2, 1.0, 100.0, 1e4] {
-            let direction = Cholesky::factor(&self.information, damping)?.solve(&self.score)?;
+            let Ok(factor) = Cholesky::factor(&self.information, damping) else {
+                continue;
+            };
+            let direction = factor.solve(&self.score)?;
             if let Some(step) = search(&direction)? {
                 return Ok(step);
             }
@@ -312,7 +312,13 @@ impl Scoring {
             .score
             .iter()
             .enumerate()
-            .map(|(i, &s)| s / self.information[i][i])
+            .map(|(i, &s)| {
+                if s == 0.0 {
+                    0.0
+                } else {
+                    s / self.information[i][i]
+                }
+            })
             .collect();
         if diagonal.iter().all(|v| v.is_finite()) {
             return search(&diagonal)?.ok_or(PoissonError::NoDescent);
@@ -366,25 +372,47 @@ pub(crate) fn fit_poisson(
             &active,
             included,
         )?;
+        let factor = Cholesky::factor(&scoring.information, 0.0);
         // The projected score must be within 1e-4 Fisher standard errors and a full
         // scoring step must offer no deviance decrease beyond round-off.
         let stationary = !scoring.irregular
-            && Cholesky::factor(&scoring.information, 0.0)?.score_norm(&scoring.score) <= 1e-4;
-        if iterations == max_iterations && !stationary {
-            return Err(PoissonError::IterationLimit(
-                scoring.result(parameters, active, deviance, included, iterations)?,
-            ));
+            && factor
+                .as_ref()
+                .is_ok_and(|f| f.score_norm(&scoring.score) <= 1e-4);
+        let mut converged = false;
+        if stationary || iterations < max_iterations {
+            let (trial, _) = scoring
+                .step(model, counts, &parameters, bounds, deviance, stationary)
+                .map_err(|e| match (&e, &factor) {
+                    (PoissonError::NoDescent, Err(indices)) => {
+                        let columns: Vec<_> = indices.iter().map(|&i| scoring.free[i]).collect();
+                        model.singular_information(&columns)
+                    }
+                    _ => e,
+                })?;
+            converged = stationary && trial == parameters;
+            if !converged && iterations < max_iterations {
+                parameters = trial;
+                continue;
+            }
         }
-        let (trial, _) = scoring.step(model, counts, &parameters, bounds, deviance, stationary)?;
-        if stationary && trial == parameters {
-            return scoring.result(parameters, active, deviance, included, iterations);
+        let degrees_of_freedom = included - active.iter().filter(|b| b.is_none()).count();
+        let mut fit = PoissonFit {
+            covariance: vec![vec![None; parameters.len()]; parameters.len()],
+            parameters,
+            active_bounds: active,
+            half_deviance: deviance,
+            degrees_of_freedom,
+            iterations,
+        };
+        if converged || factor.is_ok() {
+            scoring.fill_covariance(model, &mut fit)?;
         }
-        if iterations == max_iterations {
-            return Err(PoissonError::IterationLimit(
-                scoring.result(parameters, active, deviance, included, iterations)?,
-            ));
-        }
-        parameters = trial;
+        return if converged {
+            Ok(fit)
+        } else {
+            Err(PoissonError::IterationLimit(fit))
+        };
     }
     unreachable!()
 }

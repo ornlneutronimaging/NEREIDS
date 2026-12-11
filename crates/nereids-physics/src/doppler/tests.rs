@@ -102,7 +102,7 @@ fn sammy_ex001_capture() {
 fn resolution_rejects_unsorted_energies() {
     use crate::resolution::{GaussianParams, Resolution, ResolutionError};
     let resolution = Resolution::Gaussian(GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap());
-    let result = crate::resolution::working_grid(&[2.0, 1.0], &resolution);
+    let result = crate::resolution::working_grid(&[2.0, 1.0], &resolution, &[], 0);
     assert!(matches!(result, Err(ResolutionError::UnsortedEnergies)));
 }
 

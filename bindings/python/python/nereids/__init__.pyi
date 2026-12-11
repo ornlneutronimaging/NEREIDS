@@ -71,6 +71,10 @@ class Calibration:
 class CountsFit:
     """Poisson fit estimates, uncertainties and expected counts in acquisition order."""
     @property
+    def refinement_level(self) -> int: ...
+    @property
+    def max_grid_shift(self) -> float: ...
+    @property
     def active_bounds(self) -> list[str | None]: ...
     @property
     def beam_coefficients(self) -> list[float]: ...
@@ -108,8 +112,11 @@ class CountsMap:
     def __init__(
         self, density_maps: np.ndarray, uncertainty_maps: np.ndarray, half_deviance_map: np.ndarray,
         degrees_of_freedom_map: np.ndarray, temperature_map: np.ndarray, temperature_uncertainty_map: np.ndarray,
+        refinement_level_map: np.ndarray, max_grid_shift_map: np.ndarray,
         converged_map: np.ndarray, fits: np.ndarray, errors: np.ndarray,
     ) -> None: ...
+    refinement_level_map: np.ndarray
+    max_grid_shift_map: np.ndarray
     density_maps: np.ndarray
     uncertainty_maps: np.ndarray
     half_deviance_map: np.ndarray
@@ -410,6 +417,12 @@ class TraceDetectabilityReport:
 class TransmissionFit:
     """Weighted transmission fit with parameter estimates and covariance."""
     @property
+    def bin_averaged(self) -> bool: ...
+    @property
+    def refinement_level(self) -> int: ...
+    @property
+    def max_grid_shift(self) -> float: ...
+    @property
     def active_bounds(self) -> list[str]: ...
     @property
     def background(self) -> list[float]: ...
@@ -453,6 +466,10 @@ class TransmissionMap:
     errors: np.ndarray
     complete: bool
     n_groups: int
+    @property
+    def max_grid_shift_map(self) -> np.ndarray: ...
+    @property
+    def refinement_level_map(self) -> np.ndarray: ...
     @property
     def background_maps(self) -> np.ndarray: ...
     @property

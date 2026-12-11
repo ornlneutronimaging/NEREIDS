@@ -13,6 +13,7 @@ pub(crate) struct Settings {
     names: Vec<String>,
     members: Vec<Vec<(ResonanceData, f64)>>,
     times: Vec<f64>,
+    edges: Option<Vec<f64>>,
     excluded: Vec<bool>,
     reference_ev: Option<f64>,
     normalization_scale: EnergyScale,
@@ -117,6 +118,7 @@ impl Settings {
     pub(crate) fn new(
         state: &AppState,
         energies: &[f64],
+        edges: Option<Vec<f64>>,
         resolution: Option<Resolution>,
     ) -> Result<Self, String> {
         let scale = EnergyScale {
@@ -190,6 +192,7 @@ impl Settings {
             names,
             members,
             times,
+            edges,
             excluded,
             reference_ev: spectrum.reference_ev,
             normalization_scale: measured_scale,
@@ -223,6 +226,8 @@ impl Settings {
     fn data<'a>(&'a self, y: &'a [f64], sigma: &'a [f64]) -> TransmissionData<'a> {
         TransmissionData {
             times_us: &self.times,
+            bin_edges_us: self.edges.as_deref(),
+            incident_flux: None,
             transmission: y,
             sigma,
             excluded: Some(&self.excluded),
@@ -389,6 +394,8 @@ impl Settings {
         let mask = self.excluded.repeat(coords.len());
         let cube = TransmissionCube {
             times_us: &self.times,
+            bin_edges_us: self.edges.as_deref(),
+            incident_flux: None,
             rows: 1,
             columns: coords.len(),
             transmission: &values,
@@ -461,6 +468,33 @@ pub(crate) fn preview(
     .map_err(|e| format!("{e:?}"))
 }
 
+pub(crate) fn measured_edges(state: &AppState, n: usize) -> Result<Option<Vec<f64>>, String> {
+    use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
+    Ok(
+        match (
+            &state.spectrum_values,
+            state.spectrum_unit,
+            state.spectrum_kind,
+        ) {
+            (Some(values), unit, SpectrumValueKind::BinEdges) => {
+                if values.len() != n + 1 {
+                    return Err("Energy grid and measured bin edges differ in length".into());
+                }
+                let scale = nereids_core::units::EnergyScale {
+                    t0_us: state.beamline.delay_us,
+                    flight_path_m: state.beamline.flight_path_m,
+                };
+                let clock: Vec<_> = match unit {
+                    SpectrumUnit::TofMicroseconds => values.as_ref().clone(),
+                    SpectrumUnit::EnergyEv => values.iter().map(|&e| scale.tof_us(e)).collect(),
+                };
+                Some(clock)
+            }
+            _ => None,
+        },
+    )
+}
+
 pub(crate) fn fitted_spectrum(
     state: &AppState,
     result: &SpectrumDisplay,
@@ -518,8 +552,16 @@ pub(crate) fn fitted_spectrum(
         *p = Fixed(b);
     }
     let groups = materials.iter().map(|r| vec![(r, 1.)]).collect::<Vec<_>>();
-    predict_transmission(
+    let edges = measured_edges(state, times.len()).ok()?.map(|clock| {
+        clock
+            .into_iter()
+            .map(|t| t - state.beamline.delay_us)
+            .collect::<Vec<_>>()
+    });
+    predict_sampled_transmission(
         &times,
+        edges.as_deref(),
+        None,
         &TransmissionConfig {
             groups: &groups,
             layout,
@@ -568,7 +610,7 @@ mod tests {
         ]));
         state.beamline.flight_path_m = 20.;
         state.beamline.delay_us = 2.;
-        let config = Settings::new(&state, &[1., 4., 9., 16., 25.], None).unwrap();
+        let config = Settings::new(&state, &[1., 4., 9., 16., 25.], None, None).unwrap();
         assert!(matches!(
             config.layout.instrument,
             Instrument::Gaussian([Fixed(1.5), Fixed(0.03), Fixed(0.)])

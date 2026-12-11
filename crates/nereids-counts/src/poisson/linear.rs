@@ -6,9 +6,17 @@ pub(super) struct Cholesky {
 }
 
 impl Cholesky {
-    pub(super) fn factor(matrix: &[Vec<f64>], damping: f64) -> Result<Self, PoissonError> {
+    pub(super) fn factor(matrix: &[Vec<f64>], damping: f64) -> Result<Self, Vec<usize>> {
         let n = matrix.len();
-        let scale: Vec<_> = (0..n).map(|i| matrix[i][i].sqrt()).collect();
+        let scale: Vec<_> = (0..n)
+            .map(|i| {
+                if matrix[i][i] == 0.0 {
+                    1.0
+                } else {
+                    matrix[i][i].sqrt()
+                }
+            })
+            .collect();
         let mut lower = vec![vec![0.0; n]; n];
         for i in 0..n {
             for j in 0..=i {
@@ -16,8 +24,16 @@ impl Cholesky {
                 let entry = matrix[i][j] / scale[i] / scale[j] - product;
                 lower[i][j] = if i == j {
                     let pivot = entry + damping;
+                    // Unit-diagonal scaling bounds dot-product round-off by order n times epsilon.
                     if !pivot.is_finite() || pivot <= n as f64 * f64::EPSILON {
-                        return Err(PoissonError::SingularInformation);
+                        let mut relation = lower[i][..i].to_vec();
+                        solve_transpose(&lower, &mut relation);
+                        let magnitude = relation.iter().fold(1.0_f64, |a, x| a.max(x.abs()));
+                        let mut columns: Vec<_> = (0..i)
+                            .filter(|&k| relation[k].abs() > magnitude * n as f64 * f64::EPSILON)
+                            .collect();
+                        columns.push(i);
+                        return Err(columns);
                     }
                     pivot.sqrt()
                 } else {
@@ -43,12 +59,8 @@ impl Cholesky {
     }
 
     pub(super) fn solve(&self, rhs: &[f64]) -> Result<Vec<f64>, PoissonError> {
-        let n = rhs.len();
         let mut x = self.forward(rhs);
-        for i in (0..n).rev() {
-            let product: f64 = (i + 1..n).map(|j| self.lower[j][i] * x[j]).sum();
-            x[i] = (x[i] - product) / self.lower[i][i];
-        }
+        solve_transpose(&self.lower, &mut x);
         x.iter_mut().zip(&self.scale).for_each(|(v, s)| *v /= s);
         if x.iter().all(|v| v.is_finite()) {
             Ok(x)
@@ -66,5 +78,12 @@ impl Cholesky {
             inverse.push(self.solve(&unit)?);
         }
         Ok(inverse)
+    }
+}
+
+fn solve_transpose(lower: &[Vec<f64>], x: &mut [f64]) {
+    for i in (0..x.len()).rev() {
+        let product: f64 = (i + 1..x.len()).map(|j| lower[j][i] * x[j]).sum();
+        x[i] = (x[i] - product) / lower[i][i];
     }
 }

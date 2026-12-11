@@ -29,6 +29,8 @@ fn parameter((initial, lower, upper): Limits) -> Parameter {
 /// Poisson fit estimates, uncertainties and expected counts in acquisition order.
 #[pyclass(name = "CountsFit", get_all, frozen)]
 struct PyCountsFit {
+    refinement_level: usize,
+    max_grid_shift: f64,
     expected_open: Vec<f64>,
     expected_sample: Vec<f64>,
     densities: Vec<f64>,
@@ -68,6 +70,8 @@ impl From<CountsFit> for PyCountsFit {
                 .map(|a| a.map(|b| format!("{b:?}")))
                 .collect(),
             iterations: f.iterations,
+            refinement_level: f.refinement_level,
+            max_grid_shift: f.max_grid_shift,
         }
     }
 }

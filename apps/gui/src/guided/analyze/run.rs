@@ -37,8 +37,9 @@ impl Panel {
                     state.beamline.flight_path_m,
                 )?
             };
+        let edges = crate::transmission::measured_edges(state, energies.len())?;
         Ok(Self::Transmission(
-            Settings::new(state, energies, resolution)?,
+            Settings::new(state, energies, edges, resolution)?,
             Arc::clone(norm),
         ))
     }
