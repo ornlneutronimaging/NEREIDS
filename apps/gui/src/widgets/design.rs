@@ -12,9 +12,9 @@ use crate::theme::{ThemeColors, semantic};
 use egui::{Color32, CornerRadius, Margin, Rect, Response, RichText, Sense, Shadow, Stroke, Ui};
 use egui_plot::{Line, PlotPoints, VLine};
 use nereids_core::types::Isotope;
-use nereids_endf::retrieval::EndfLibrary;
+use nereids_io::endf::EndfLibrary;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
-use nereids_physics::resolution::{ResolutionFunction, ResolutionParams, TabulatedResolution};
+use nereids_physics::resolution::{GaussianParams, Resolution, TabulatedResolution};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
@@ -635,13 +635,15 @@ pub fn resolution_card(
                 let prev_dt = *delta_t_us;
                 let prev_dl = *delta_l_m;
                 ui.horizontal(|ui| {
-                    ui.label("\u{0394}t (\u{03bc}s):");
+                    ui.label("Timing W (µs)")
+                        .on_hover_text("Gaussian width W = √2 σ");
                     ui.add(
                         egui::DragValue::new(delta_t_us)
                             .speed(0.1)
                             .range(0.0..=100.0),
                     );
-                    ui.label("\u{0394}L (m):");
+                    ui.label("Path W (m)")
+                        .on_hover_text("Gaussian width W = √2 σ");
                     ui.add(
                         egui::DragValue::new(delta_l_m)
                             .speed(0.001)
@@ -709,15 +711,13 @@ pub fn apply_resolution_file(
     file: std::path::PathBuf,
     flight_path_m: f64,
 ) -> bool {
-    let (data, error) = match file.to_str() {
-        Some(path_str) => match TabulatedResolution::from_file(path_str, flight_path_m) {
-            Ok(tab) => (Some(Arc::new(tab)), None),
-            Err(e) => (None, Some(format!("{e}"))),
-        },
-        None => (
-            None,
-            Some("File path is not valid UTF-8; please choose a different file".into()),
-        ),
+    let (data, error) = match std::fs::read_to_string(&file)
+        .map_err(|e| e.to_string())
+        .and_then(|text| {
+            TabulatedResolution::from_text(&text, flight_path_m).map_err(|e| e.to_string())
+        }) {
+        Ok(tab) => (Some(Arc::new(tab)), None),
+        Err(e) => (None, Some(e)),
     };
     *mode = ResolutionMode::Tabulated {
         path: file,
@@ -781,30 +781,12 @@ pub(crate) fn endf_fetch_worker(
     cancel: Arc<AtomicBool>,
     tx: mpsc::Sender<EndfFetchResult>,
 ) {
-    let retriever = nereids_endf::retrieval::EndfRetriever::new();
     for (idx, item) in work.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let Some(mat) = nereids_endf::retrieval::mat_number(&item.isotope, item.library) else {
-            // Defensive: should be unreachable — callers pre-filter by mat_number
-            let _ = tx.send(EndfFetchResult {
-                z: item.z,
-                a: item.a,
-                target: item.target,
-                symbol: item.symbol.clone(),
-                result: Err(format!(
-                    "No MAT number for {} — isotope not in ENDF database",
-                    item.symbol
-                )),
-            });
-            continue;
-        };
-        let result = match retriever.get_endf_file(&item.isotope, item.library, mat) {
-            Ok((_path, endf_text)) => match nereids_endf::parser::parse_endf_file2(&endf_text) {
-                Ok(data) => Ok(data),
-                Err(e) => Err(format!("Parse error for {}: {e}", item.symbol)),
-            },
+        let result = match nereids_io::endf::load_endf(&item.isotope, item.library) {
+            Ok(data) => Ok(data),
             Err(e) => {
                 let blocked = e.is_remote_access_blocked();
                 let msg = format!("Fetch error for {}: {e}", item.symbol);
@@ -849,7 +831,7 @@ pub(crate) fn endf_fetch_worker(
     }
 }
 
-/// Build an `Option<ResolutionFunction>` from the current resolution settings.
+/// Build an `Option<Resolution>` from the current resolution settings.
 ///
 /// Returns `Ok(None)` if resolution is disabled, `Ok(Some(..))` on success,
 /// or `Err(msg)` if parameters are invalid or a file isn't loaded.
@@ -857,7 +839,7 @@ pub(crate) fn build_resolution_function(
     enabled: bool,
     mode: &ResolutionMode,
     flight_path_m: f64,
-) -> Result<Option<ResolutionFunction>, String> {
+) -> Result<Option<Resolution>, String> {
     if !enabled {
         return Ok(None);
     }
@@ -866,13 +848,16 @@ pub(crate) fn build_resolution_function(
             delta_t_us,
             delta_l_m,
         } => {
-            let params = ResolutionParams::new(flight_path_m, *delta_t_us, *delta_l_m, 0.0)
+            let params = GaussianParams::new(flight_path_m, *delta_t_us, *delta_l_m, 0.0)
                 .map_err(|e| format!("Invalid resolution parameters: {e}"))?;
-            Ok(Some(ResolutionFunction::Gaussian(params)))
+            Ok(Some(Resolution::Gaussian(params)))
         }
         ResolutionMode::Tabulated {
             data: Some(tab), ..
-        } => Ok(Some(ResolutionFunction::Tabulated(Arc::clone(tab)))),
+        } => Resolution::Tabulated(Arc::clone(tab))
+            .with_flight_path(flight_path_m)
+            .map(Some)
+            .map_err(|e| e.to_string()),
         ResolutionMode::Tabulated { data: None, .. } => Err("Resolution file not loaded".into()),
     }
 }
@@ -927,7 +912,8 @@ pub(crate) fn build_spectrum_x_axis(
                             .map(|w| {
                                 let center = 0.5 * (w[0] + w[1]);
                                 if center > 0.0 {
-                                    nereids_core::constants::energy_to_tof(center, p.flight_path_m)
+                                    nereids_core::units::EnergyScale::nominal(p.flight_path_m)
+                                        .tof_us(center)
                                         + p.delay_us
                                 } else {
                                     f64::NAN
@@ -951,7 +937,8 @@ pub(crate) fn build_spectrum_x_axis(
                             .take(p.n_tof)
                             .map(|&e| {
                                 if e > 0.0 {
-                                    nereids_core::constants::energy_to_tof(e, p.flight_path_m)
+                                    nereids_core::units::EnergyScale::nominal(p.flight_path_m)
+                                        .tof_us(e)
                                         + p.delay_us
                                 } else {
                                     f64::NAN
@@ -1029,7 +1016,13 @@ pub(crate) fn resonance_energy_to_axis(
         SpectrumAxis::TofMicroseconds => {
             let can_convert = energy_ev > 0.0 && flight_path_m.is_finite() && flight_path_m > 0.0;
             if can_convert {
-                Some(nereids_core::constants::energy_to_tof(energy_ev, flight_path_m) + delay_us)
+                Some(
+                    nereids_core::units::EnergyScale {
+                        t0_us: delay_us,
+                        flight_path_m,
+                    }
+                    .tof_us(energy_ev),
+                )
             } else if matches!(spectrum_unit, SpectrumUnit::EnergyEv) {
                 // Mirror `build_spectrum_x_axis` fallback: when TOF
                 // conversion is unavailable but input is energy-valued,
@@ -1086,7 +1079,6 @@ pub(crate) fn build_fit_line(p: &FitLineParams<'_>) -> Option<Line<'static>> {
         overlay_temp,
         p.instrument.clone(),
         (p.density_indices.to_vec(), p.density_ratios.to_vec()),
-        None,
         None,
     )
     .ok()?;

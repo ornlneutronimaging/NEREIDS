@@ -32,7 +32,7 @@
 use std::path::PathBuf;
 
 use crate::state::{AppState, InputMode, SaveDataMode};
-use nereids_endf::retrieval::EndfLibrary;
+use nereids_io::endf::EndfLibrary;
 
 /// Which UI feature requested the dialog — routes the picked path in
 /// [`dispatch_results`].

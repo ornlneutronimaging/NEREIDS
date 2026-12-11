@@ -962,7 +962,6 @@ fn build_residuals_cache(
         instrument,
         (density_indices, density_ratios),
         None,
-        None,
     )
     .ok()?;
 

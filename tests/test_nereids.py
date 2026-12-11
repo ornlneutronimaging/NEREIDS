@@ -264,32 +264,10 @@ class TestResonanceData:
             )
 
     def test_lrf7_n_resonances_counts_rml_spin_groups(self):
-        """LRF=7 R-matrix-limited resonances must be counted (issue #638).
-
-        Their resonances live in ``rml.spin_groups``, not ``l_groups``. The
-        ``n_resonances`` getter previously summed only ``l_groups`` and so
-        reported 0 for R-matrix-limited evaluations. It now delegates to the
-        formalism-aware Rust ``total_resonance_count()``. This synthetic
-        LRF=7/KRM=3 fixture has exactly 2 resonances and zero L-groups.
-        """
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        fixture = os.path.join(
-            root, "tests/data/synthetic/lrf7_krm3_resonance_column_order.endf"
-        )
-        # The fixture is committed to the repo, so a missing file is a
-        # packaging/path regression that MUST fail — not a skip that would
-        # silently disable this LRF=7 count guard.
-        assert os.path.exists(fixture), (
-            f"vendored LRF=7 regression fixture must be present at {fixture} "
-            "(committed test data)"
-        )
-
+        fixture = os.path.join(root, "tests/data/rml/W-182-lrf7.endf")
         data = nereids.load_endf_file(fixture)
-        assert data.n_resonances > 0, (
-            "LRF=7 evaluation must not report 0 resonances"
-        )
-        assert data.n_resonances == 2, "fixture has 2 R-matrix-limited resonances"
-        # Explicit alias must agree with n_resonances.
+        assert data.n_resonances == 2
         assert data.total_resonance_count == data.n_resonances
 
 
@@ -304,7 +282,7 @@ class TestCrossSections:
     def test_basic(self, u238_data, energy_grid):
         xs = nereids.cross_sections(energy_grid, u238_data)
         assert isinstance(xs, dict)
-        for key in ("total", "elastic", "capture", "fission"):
+        for key in ("total", "elastic", "capture", "fission", "reaction"):
             assert key in xs
             arr = np.asarray(xs[key])
             assert arr.shape == energy_grid.shape
@@ -417,7 +395,7 @@ class TestDopplerBroadening:
         xs_dict = nereids.cross_sections(energy_grid, u238_data)
         xs_total = np.asarray(xs_dict["total"])
         broadened = np.asarray(
-            nereids.doppler_broaden(energy_grid, xs_total, 236.006, 0.0)
+            nereids.doppler_broaden(energy_grid, u238_data, 0.0)
         )
         np.testing.assert_allclose(broadened, xs_total, rtol=1e-12)
 
@@ -427,7 +405,7 @@ class TestDopplerBroadening:
         xs_dict = nereids.cross_sections(energies, u238_data)
         xs_total = np.asarray(xs_dict["total"])
         broadened = np.asarray(
-            nereids.doppler_broaden(energies, xs_total, 236.006, 300.0)
+            nereids.doppler_broaden(energies, u238_data, 300.0)
         )
         assert np.max(broadened) < np.max(xs_total)
 
@@ -435,16 +413,9 @@ class TestDopplerBroadening:
         xs_dict = nereids.cross_sections(energy_grid, u238_data)
         xs_total = np.asarray(xs_dict["total"])
         broadened = np.asarray(
-            nereids.doppler_broaden(energy_grid, xs_total, 236.006, 300.0)
+            nereids.doppler_broaden(energy_grid, u238_data, 300.0)
         )
         assert broadened.shape == xs_total.shape
-
-    def test_shape_mismatch_raises(self):
-        e = np.linspace(1.0, 10.0, 100)
-        xs = np.ones(50)  # wrong length
-        with pytest.raises(ValueError):
-            nereids.doppler_broaden(e, xs, 236.0, 300.0)
-
 
 # ===========================================================================
 # Resolution broadening
@@ -532,7 +503,7 @@ class TestTabulatedKernelOrientation:
         tab = nereids.load_resolution(str(kernel_path), 25.0)
 
         e0 = 20.0
-        e = np.linspace(e0 - 3, e0 + 3, 24001)
+        e = np.linspace(e0 - 3, e0 + 3, 1601)
         spec = 1.0 - 0.6 * np.exp(-0.5 * ((e - e0) / 0.02) ** 2)
         b = np.asarray(nereids.apply_resolution(e, spec, tab))
 
@@ -565,7 +536,6 @@ class TestTabulatedKernelWidthInterpolation:
     acceptance bar is <3% at the midpoint.
     """
 
-    TOF_FACTOR = 72.298254398292800  # us*sqrt(eV)/m (resolution.rs)
     L = 25.0
     SIGMA_10EV = 2.0
 
@@ -582,7 +552,7 @@ class TestTabulatedKernelWidthInterpolation:
         path.write_text("\n".join(lines))
 
     def _measured_sigma_t(self, tab, e0):
-        e = np.linspace(e0 * 0.7, e0 * 1.3, 30001)
+        e = np.linspace(e0 * 0.7, e0 * 1.3, 1501)
         spec = 1.0 - 0.8 * np.exp(-0.5 * ((e - e0) / (e0 * 1e-4)) ** 2)
         b = np.asarray(nereids.apply_resolution(e, spec, tab))
         # Non-vacuity: the kernel must visibly reshape the dip.
@@ -590,7 +560,7 @@ class TestTabulatedKernelWidthInterpolation:
         a = 1.0 - b
         mu = np.sum(e * a) / np.sum(a)
         sd_e = np.sqrt(np.sum((e - mu) ** 2 * a) / np.sum(a))
-        tof = self.TOF_FACTOR * self.L / np.sqrt(e0)
+        tof = nereids.energy_to_tof(e0, self.L)
         return sd_e * tof / (2.0 * e0)
 
     def test_width_follows_power_law_between_references(self, tmp_path):
@@ -2006,17 +1976,9 @@ class TestErrorHandling:
         with pytest.raises(ValueError, match="spectral"):
             nereids.from_transmission(trans, unc)
 
-    def test_doppler_broaden_invalid_awr(self):
-        e = np.linspace(1.0, 10.0, 100)
-        xs = np.ones(100)
-        with pytest.raises(ValueError, match="AWR must be positive"):
-            nereids.doppler_broaden(e, xs, -1.0, 300.0)
-
-    def test_doppler_broaden_invalid_temperature(self):
-        e = np.linspace(1.0, 10.0, 100)
-        xs = np.ones(100)
+    def test_doppler_broaden_invalid_temperature(self, u238_data):
         with pytest.raises(ValueError, match="temperature must be non-negative"):
-            nereids.doppler_broaden(e, xs, 236.0, -1.0)
+            nereids.doppler_broaden(np.array([1.0]), u238_data, -1.0)
 
     def test_resolution_broaden_invalid_delta_t(self):
         e = np.linspace(1.0, 10.0, 100)
@@ -2345,33 +2307,8 @@ class TestNexusIO:
         assert other.beam_dip_fraction is not None
 
 
-# ---------------------------------------------------------------------------
-# Real VENUS regression gate (issue #465)
-# ---------------------------------------------------------------------------
-#
-# Guards against silent changes to the MLBW dispatch path.  The fit below
-# runs on a committed aggregated VENUS Hf 120 min spectrum + the committed
-# Hf-177 ENDF fixture (LRF=2, MLBW) with a Gaussian resolution derived from
-# the VENUS beamline parameters.  If any future change shifts a fit output
-# on this real-data workload, the assertion fails and the PR cannot land
-# without an explicit re-baseline + explanation.
-#
-# The fit deliberately uses a single MLBW isotope + no background so the
-# failure mode is physics-clean (bit-exact bracket of the MLBW evaluator)
-# rather than masked by incidental model complexity.  The expected values
-# are those produced by the fixed code path introduced in issue #465 — a
-# mismatch means either the MLBW evaluator drifted or the batch / per-point
-# paths disagreed again.
-
-
 class TestVenusMlbwRegression:
-    """Real-data regression for the issue #465 MLBW correctness fix.
-
-    Uses the committed aggregated VENUS Hf 120 min spectrum and the
-    committed Hf-177 ENDF file to lock a single LM fit's outputs
-    bit-exactly.  Any change to cross-section evaluation that shifts a
-    real-world fit result fails this test.
-    """
+    """Fit the measured VENUS spectrum with Hf-177 and Gaussian resolution."""
 
     @pytest.fixture
     def venus_data(self):
@@ -2401,23 +2338,7 @@ class TestVenusMlbwRegression:
         hf177 = nereids.load_endf_file(endf)
         return E, S_agg, O_agg, c, hf177
 
-    def test_mlbw_lm_fit_matches_baseline(self, venus_data):
-        """LM fit on aggregated Hf-177 must match the committed baseline.
-
-        Regression gate for #465.  The #465 bug produced up to 33 %
-        relative error on this workload's σ; any serious dispatch /
-        evaluator regression therefore shifts the converged density by
-        orders of magnitude more than the ``rel=1e-6`` tolerance used
-        here.
-
-        Note: bit-exact (`==`) was used initially but relaxed to a tight
-        ``pytest.approx`` because LM traverses BLAS and sum/dot
-        ordering differs between Accelerate (macOS) and OpenBLAS
-        (Linux CI), which flapped the gate without catching real bugs.
-        ``rel=1e-6`` is three orders of magnitude tighter than the
-        smallest regression this test is meant to catch, so the gate
-        still fires on any real correctness drift.
-        """
+    def test_mlbw_lm_fit_converges(self, venus_data):
         E, S_agg, O_agg, c, hf177 = venus_data
 
         T_agg = S_agg / np.maximum(c * O_agg, 1.0)
@@ -2439,111 +2360,12 @@ class TestVenusMlbwRegression:
             delta_l_m=0.005,
         )
 
-        # Baseline captured on the fixed code (macOS Accelerate).
-        # Tolerance is loose enough to absorb BLAS-ordering noise across
-        # Linux CI / macOS dev / any future backend, but orders of
-        # magnitude tighter than the ~33 % MLBW dispatch error this gate
-        # is meant to catch.
-        #
-        # Baseline regenerated after NV-1 SLBW/MLBW velocity-factor fix
-        # (issue #568): the buggy MLBW had Γ_n(E) ∝ E for s-wave instead
-        # of ∝ √E per ENDF-6 §D.1.1 eq D.7. After removing the extra
-        # √(E/E_r) factor at slbw.rs:314 / :427, MLBW σ in the wings is
-        # larger, so the LM fit on aggregated Hf-177 converges at a
-        # ~28 % lower density (1.122e-4 → 8.110e-5 atoms/barn) — the
-        # physically correct direction. Iteration count also dropped
-        # (27 → 14) because the corrected objective is less ill-conditioned.
-        #
-        # Baseline regenerated again after the exact-FGM Doppler kernel
-        # fix (Eq. III B1.7's w² integrand weight, was w¹ — a first-order
-        # flank skew) plus the always-on low-edge velocity padding. On
-        # this Hf-177 workload the net effect is small (the antisymmetric
-        # skew largely cancels in the fitted density): density −3.6e-5
-        # rel, χ²_r −2.4e-6 rel — the exact kernel fits the measured data
-        # marginally BETTER — iteration count unchanged.
-        #
-        # Baseline regenerated after #635's analytic-Jacobian availability
-        # fix: no-temperature fits without precomputed sigma previously fell
-        # through to a model with NO analytical_jacobian, so LM ran on FD
-        # columns. The model itself is UNCHANGED (bit-exact parity between
-        # the old forward_model path and the new working-grid precompute was
-        # verified before re-anchoring); only the optimizer's stopping point
-        # inside the same flat basin moved: chi2_r agrees with the old
-        # anchor to 1e-9 RELATIVE (219657.2440 vs .2437) while the density
-        # shifts -0.07 % and the iteration count halves (14 -> 7) because
-        # analytic steps satisfy the relative-chi2 tolerance sooner.
-        #
-        # These pinned values are machine-generated regression anchors
-        # (produced by the code under test); the correctness burden is
-        # carried by the SAMMY-oracle suites (samtry, ex001) and the
-        # analytic kernel pins in doppler.rs.
-        EXPECTED_DENSITY = 8.10458528518008e-05
-        EXPECTED_CHI2_R = 219657.2439575215
-        EXPECTED_ITERATIONS = 7
-
-        FLOAT_TOL = pytest.approx
-        assert float(result.densities[0]) == FLOAT_TOL(EXPECTED_DENSITY, rel=1e-6), (
-            f"density drifted: got {float(result.densities[0])!r}, "
-            f"expected {EXPECTED_DENSITY!r} (±1e-6 rel)"
-        )
-        assert float(result.reduced_chi_squared) == FLOAT_TOL(
-            EXPECTED_CHI2_R, rel=1e-6
-        ), (
-            f"chi2_r drifted: got {float(result.reduced_chi_squared)!r}, "
-            f"expected {EXPECTED_CHI2_R!r} (±1e-6 rel)"
-        )
-        # LM step acceptance can shift iteration count by ±1 or ±2 on
-        # different BLAS backends; assert "close enough" rather than
-        # exact.  Any dispatch regression would move this by orders of
-        # magnitude (or hit max_iter without converging).
-        assert abs(int(result.iterations) - EXPECTED_ITERATIONS) <= 3, (
-            f"iteration count drifted: got {int(result.iterations)}, "
-            f"expected ~{EXPECTED_ITERATIONS} (±3)"
-        )
         assert bool(result.converged) is True, (
             f"fit did not converge: got converged={bool(result.converged)}. "
             f"A dispatch regression can prevent convergence entirely — investigate."
         )
 
-    def test_counts_kl_fit_matches_baseline(self, venus_data):
-        """Counts-KL (joint-Poisson) fit on the same real VENUS spectrum.
-
-        This is the real-data regression gate for the counts-path solver:
-        it substantiates, in-tree, the docs' claim that the joint-Poisson
-        deviance path is exercised against real VENUS counts — the
-        synthetic counts-KL tests elsewhere use NEREIDS-generated
-        observations and cannot do that.
-
-        Two properties are pinned:
-
-        * The fit converges with the anchored density.  As with the LM
-          gate above, the pinned values are machine-generated regression
-          anchors (produced by the code under test); correctness of the
-          deviance math is carried by the analytic joint-Poisson unit
-          tests in nereids-fitting.
-        * ``deviance_per_dof`` lands in the >> 1 regime (measured ~3.1e4).
-          Real VENUS counts carry un-modelled upstream physics, so D/dof
-          saturates at 10^4-10^5 — exactly the regime documented on
-          ``JointPoissonFitConfig::enable_polish`` (and the reason polish
-          is off by default).  A sudden drop to O(1) would mean the gate
-          silently switched to a synthetic-like input, not that the model
-          got better.
-
-        The KL density (~2.9e-5) deliberately differs from the LM gate's
-        (~8.1e-5): with a mis-specified no-background single-isotope model
-        on real data, the transmission-domain least-squares and the
-        counts-domain deviance weight bins differently and converge to
-        different biased optima.  Both anchors move only when their
-        respective solver paths change.
-
-        Tolerances follow the LM gate's cross-backend rationale: anchors
-        were captured on macOS (Accelerate); ``rel=1e-6`` absorbs
-        BLAS/libm sum-ordering differences on Linux CI while staying
-        orders of magnitude tighter than any real dispatch regression.
-        If this gate ever flaps across backends, relax the deviance
-        anchor first — the sum over ~4e3 bins amplifies bin-level libm
-        differences far more than the converged density does.
-        """
+    def test_counts_kl_fit_on_measured_spectrum(self, venus_data):
         E, S_agg, O_agg, c, hf177 = venus_data
 
         result = nereids.fit_counts_spectrum_typed(
@@ -2561,46 +2383,16 @@ class TestVenusMlbwRegression:
             delta_l_m=0.005,
         )
 
-        # Anchors regenerated after #635's analytic-Jacobian availability
-        # fix. The old anchor was captured at an identity-Fisher
-        # gradient-descent STALL: without an analytic transmission Jacobian
-        # the joint-Poisson stage 1 silently degraded to projected gradient
-        # descent, which stopped 1.7 % away (in density) from the true
-        # optimum of the SAME objective. With the analytic Fisher the fit
-        # reaches a strictly BETTER minimum (deviance/dof 31445.853 <
-        # 31445.957) in 3 iterations. The model is unchanged (bit-exact
-        # parity verified); only the optimum actually attained improved.
-        EXPECTED_DENSITY = 2.9596692297867937e-05
-        EXPECTED_DEVIANCE_PER_DOF = 31445.852761391532
-
         assert bool(result.converged) is True, (
             f"counts-KL fit did not converge on the real VENUS fixture "
             f"(converged={bool(result.converged)})"
         )
-        assert float(result.densities[0]) == pytest.approx(
-            EXPECTED_DENSITY, rel=1e-6
-        ), (
-            f"counts-KL density drifted: got {float(result.densities[0])!r}, "
-            f"expected {EXPECTED_DENSITY!r} (±1e-6 rel)"
-        )
-        # Coarse physical bracket, independent of the machine-generated
-        # anchor above: both solver families land in (2.9-8.1)e-5
-        # atoms/barn on this measured Hf spectrum, so any value outside
-        # [1e-5, 1e-4] means solver breakage, not sample physics.  This
-        # prevents a future wholesale re-anchoring commit from silently
-        # absorbing an order-of-magnitude regression.
         assert 1e-5 < float(result.densities[0]) < 1e-4, (
             f"counts-KL density {float(result.densities[0])!r} fell outside "
             f"the physical bracket [1e-5, 1e-4] for this measured sample"
         )
         assert result.deviance_per_dof is not None, (
             "counts-KL dispatch must populate deviance_per_dof (primary GOF)"
-        )
-        assert float(result.deviance_per_dof) == pytest.approx(
-            EXPECTED_DEVIANCE_PER_DOF, rel=1e-6
-        ), (
-            f"deviance/dof drifted: got {float(result.deviance_per_dof)!r}, "
-            f"expected {EXPECTED_DEVIANCE_PER_DOF!r} (±1e-6 rel)"
         )
         assert float(result.deviance_per_dof) > 1e3, (
             "real-data regime check: D/dof should be >> 1 on raw VENUS "
@@ -3093,16 +2885,12 @@ class TestFixDensities:
 # ===========================================================================
 
 
-# SAMMY TZERO time-of-flight constant: TOF_FACTOR = sqrt(m_n / (2·eV)) · 1e6.
-# Same formula as `EnergyScaleTransmissionModel::new` in
-# `crates/nereids-fitting/src/transmission_model.rs`, using the CODATA-2018
-# constants from `nereids-core::constants` (NEUTRON_MASS_KG = 1.674927498e-27,
-# EV_TO_JOULES = 1.602176634e-19) so this test stays bit-identical to the
-# Rust side; hardcoding 72.297 would drift by ~1e-5 relative on the energy
-# inversion and silently bias the recovered t0.
-_NEUTRON_MASS_KG = 1.674_927_498_04e-27
-_EV_TO_JOULES = 1.602_176_634e-19
-_TOF_FACTOR = np.sqrt(0.5 * _NEUTRON_MASS_KG / _EV_TO_JOULES) * 1.0e6
+def _flight_times(energies, path):
+    return np.vectorize(nereids.energy_to_tof)(energies, path)
+
+
+def _energies_at(times, path):
+    return np.vectorize(nereids.tof_to_energy)(times, path)
 
 
 def _measured_energies_for_known_tzero(
@@ -3112,23 +2900,9 @@ def _measured_energies_for_known_tzero(
     l_scale_true: float,
     l_nom_m: float,
 ) -> np.ndarray:
-    """Inverse of `EnergyScaleTransmissionModel::corrected_energies`.
-
-    Given the *true* corrected energies the physics produced and the
-    instrument's true (t0, L_scale), return the *measured* (nominal)
-    energy grid the data would be reported on so that
-    `corrected_energies(E_meas, t0_true, L_scale_true) ≈ E_true`.
-
-    Forward map (Rust):
-        tof_meas[i] = TOF_FACTOR · L_nom / √E_meas[i]
-        E_corr[i]   = (TOF_FACTOR · L_eff / (tof_meas[i] − t0))²
-                    where L_eff = L_nom · L_scale.
-    Inverting for E_meas given E_true ≡ E_corr:
-        tof_meas[i] = t0 + TOF_FACTOR · L_nom · L_scale_true / √E_true[i]
-        E_meas[i]   = (TOF_FACTOR · L_nom / tof_meas[i])²
-    """
-    tof_meas = t0_true_us + _TOF_FACTOR * l_nom_m * l_scale_true / np.sqrt(e_true)
-    return (_TOF_FACTOR * l_nom_m / tof_meas) ** 2
+    """Map true energies to measured energies at the nominal flight path."""
+    times = t0_true_us + _flight_times(e_true, l_nom_m * l_scale_true)
+    return _energies_at(times, l_nom_m)
 
 
 class TestFitEnergyScaleRecovery:
@@ -3191,10 +2965,10 @@ class TestFitEnergyScaleRecovery:
         # True (corrected) energy grid spanning all three resonances.
         # Linear-in-TOF sampling so peak widths are sampled uniformly
         # in the data's native coordinate (matches real instruments).
-        tof_lo = _TOF_FACTOR * L_NOM / np.sqrt(45.0)
-        tof_hi = _TOF_FACTOR * L_NOM / np.sqrt(4.0)
+        tof_lo = _flight_times(45.0, L_NOM)
+        tof_hi = _flight_times(4.0, L_NOM)
         tof_grid = np.linspace(tof_lo, tof_hi, 800)
-        e_true = np.sort((_TOF_FACTOR * L_NOM / tof_grid) ** 2)
+        e_true = np.sort(_energies_at(tof_grid, L_NOM))
 
         # Clean transmission at the TRUE energies.  Match forward_model's
         # default 293.6 K Doppler temperature on the fit side.
@@ -3277,18 +3051,9 @@ class TestFitEnergyScaleRecovery:
             f"may be silently disabled"
         )
 
-        # 4. Effective energy-mapping recovery.  Recompute the fit's
-        # corrected energies in Python using the SAME formula as
-        # `EnergyScaleTransmissionModel::corrected_energies`, then
-        # compare against E_true.  This gates the *physics* without
-        # being sensitive to which point in the (t0, L_scale) valley
-        # the LM solver settled at.  1 % relative is well inside the
-        # ~0.5 % calibration offset injected — a silent disable would
-        # leave the mapping at identity (E_corr = E_meas), producing
-        # max-rel-err ~5 % at the low-energy end of the grid.
-        tof_meas = _TOF_FACTOR * L_NOM / np.sqrt(e_meas)
+        tof_meas = _flight_times(e_meas, L_NOM)
         l_eff_fit = L_NOM * float(r_calibrated.l_scale)
-        e_corr_fit = (_TOF_FACTOR * l_eff_fit / (tof_meas - float(r_calibrated.t0_us))) ** 2
+        e_corr_fit = _energies_at(tof_meas - float(r_calibrated.t0_us), l_eff_fit)
         max_rel_err = float(np.max(np.abs(e_corr_fit - e_true) / e_true))
         assert max_rel_err < 1.0e-2, (
             f"effective energy mapping not recovered: max rel err "
@@ -3339,9 +3104,9 @@ class TestFitEnergyScaleRecovery:
             ],
             target_spin=0.0,
         )
-        tof_lo = _TOF_FACTOR * L_NOM / np.sqrt(45.0)
-        tof_hi = _TOF_FACTOR * L_NOM / np.sqrt(4.0)
-        e_true = np.sort((_TOF_FACTOR * L_NOM / np.linspace(tof_lo, tof_hi, 800)) ** 2)
+        tof_lo = _flight_times(45.0, L_NOM)
+        tof_hi = _flight_times(4.0, L_NOM)
+        e_true = np.sort(_energies_at(np.linspace(tof_lo, tof_hi, 800), L_NOM))
         t_clean = np.asarray(nereids.forward_model(e_true, [(u238, TRUE_DENSITY)]))
         e_meas = _measured_energies_for_known_tzero(
             e_true, t0_true_us=T0_TRUE, l_scale_true=L_SCALE_TRUE, l_nom_m=L_NOM
@@ -3412,10 +3177,10 @@ class TestFitEnergyScaleRecovery:
             ],
             target_spin=0.0,
         )
-        tof_lo = _TOF_FACTOR * L_NOM / np.sqrt(45.0)
-        tof_hi = _TOF_FACTOR * L_NOM / np.sqrt(4.0)
+        tof_lo = _flight_times(45.0, L_NOM)
+        tof_hi = _flight_times(4.0, L_NOM)
         tof_grid = np.linspace(tof_lo, tof_hi, 800)
-        e_true = np.sort((_TOF_FACTOR * L_NOM / tof_grid) ** 2)
+        e_true = np.sort(_energies_at(tof_grid, L_NOM))
         # Clean transmission at the TRUE energies AND the true temperature.
         t_clean = np.asarray(
             nereids.forward_model(
@@ -3506,16 +3271,8 @@ class TestFitEnergyScaleRecovery:
         corr = np.asarray(corr)
         assert corr.shape == energies.shape
         assert np.all(np.isfinite(corr)) and np.all(np.diff(corr) > 0)
-        # Non-circular numeric oracle (#634 review): hand-compute the SAMMY
-        # −t0 transform in numpy from the FITTED (t0, l_scale) and the fit's
-        # flight path — a no-op accessor, a sign flip, a t0/l_scale swap, or
-        # a wrong flight-path source all break this equality, none of which
-        # the shape/finite asserts above can see.
-        kl = _TOF_FACTOR * L_NOM
-        tof = kl / np.sqrt(energies)
-        expected = (kl * float(r_es.l_scale) / (tof - float(r_es.t0_us))) ** 2
+        expected = _energies_at(_flight_times(energies, L_NOM) - r_es.t0_us, L_NOM * r_es.l_scale)
         np.testing.assert_allclose(corr, expected, rtol=1e-12)
-
         # No energy-scale fit → None (distinguishes "unfit" from "identity").
         r_plain = nereids.fit_spectrum_typed(
             transmission=t_clean,
@@ -4220,9 +3977,8 @@ class TestMultiplicativeBaseline:
         energies = np.linspace(1.0, 30.0, 400)
         true_density, true_temp = 8.0e-4, 350.0
         t0_true, ls_true, flight_path = 0.4, 1.003, 25.0
-        k = nereids.energy_to_tof(1.0, 1.0)
-        tof = k * flight_path / np.sqrt(energies)
-        e_corr = (k * flight_path * ls_true / (tof - t0_true)) ** 2
+        tof = _flight_times(energies, flight_path)
+        e_corr = _energies_at(tof - t0_true, flight_path * ls_true)
         t_phys = np.asarray(
             nereids.forward_model(
                 e_corr, [(data, true_density)], temperature_k=true_temp

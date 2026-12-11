@@ -1,0 +1,15 @@
+[package]
+name = "nereids-testref"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nereids-core = { workspace = true }
+nereids-endf = { workspace = true }
+endf-mat = { workspace = true }
+
+[dev-dependencies]
+nereids-physics = { workspace = true }
+serde_json = { workspace = true }

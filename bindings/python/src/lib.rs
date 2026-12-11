@@ -42,26 +42,22 @@ use numpy::{
 };
 use pyo3::prelude::*;
 
-use nereids_core::elements;
 use nereids_core::types::{Isotope, IsotopeGroup};
-use nereids_endf::parser::parse_endf_file2;
 use nereids_endf::resonance::{
     LGroup, Resonance, ResonanceData, ResonanceFormalism, ResonanceRange,
 };
-use nereids_endf::retrieval::{EndfLibrary, EndfRetriever, mat_number};
 use nereids_fitting::resolution_calib::{
     CalibrationConfig, DEFAULT_PSR_FWHM_NS, NS_TO_US, PSR_FWHM_PIN_CEILING_US, ResolutionFamily,
     UDR_S0_MAX, UDR_S0_MIN, calibrate_resolution as rust_calibrate_resolution,
 };
+use nereids_io::endf::{self, EndfLibrary, EndfRetrievalError};
 use nereids_io::normalization::{self as norm, NormalizationParams};
 use nereids_io::tof::BeamlineParams;
-use nereids_physics::doppler::{self, DopplerParams};
-use nereids_physics::ikeda_carpenter::{
+use nereids_physics::doppler;
+use nereids_physics::resolution::ikeda_carpenter::{
     EnergyLaw, IkedaCarpenter, IkedaCarpenterParams, SynthesisGrid,
 };
-use nereids_physics::resolution::{
-    self, ResolutionFunction, ResolutionParams, TabulatedResolution,
-};
+use nereids_physics::resolution::{self, GaussianParams, Resolution, TabulatedResolution};
 use nereids_physics::transmission::{self, InstrumentParams, SampleParams};
 use nereids_pipeline::detectability;
 
@@ -192,23 +188,13 @@ fn parse_library_name(library: &str) -> PyResult<EndfLibrary> {
     }
 }
 
-/// Load and parse ENDF resonance data for a single isotope.
-///
-/// This helper encapsulates the retrieval + parse logic shared between
-/// `load_endf` and `PyIsotopeGroup.load_endf`. It does NOT hold the GIL
-/// and must be called from a `py.detach()` / `py.allow_threads()` closure.
-fn load_and_parse_endf(
-    isotope: &Isotope,
-    lib: EndfLibrary,
-    mat_num: u32,
-) -> Result<ResonanceData, (bool, String)> {
-    let retriever = EndfRetriever::new();
-    let (_path, contents) = retriever
-        .get_endf_file(isotope, lib, mat_num)
-        .map_err(|e| (false, format!("{}", e)))?;
-    let data =
-        parse_endf_file2(&contents).map_err(|e| (true, format!("ENDF parse error: {}", e)))?;
-    Ok(data)
+fn endf_error(error: EndfRetrievalError) -> PyErr {
+    use pyo3::exceptions::{PyConnectionError, PyOSError, PyValueError};
+    match error {
+        e if e.is_unavailable() => PyConnectionError::new_err(e.to_string()),
+        EndfRetrievalError::Io(e) => PyOSError::new_err(e.to_string()),
+        e => PyValueError::new_err(e.to_string()),
+    }
 }
 
 /// Python wrapper for isotope groups.
@@ -275,7 +261,9 @@ impl PyIsotopeGroup {
         })
     }
 
-    /// Fetch ENDF data for all members.
+    /// Fetch and validate ENDF data for all members.
+    ///
+    /// Raises ConnectionError for an unavailable service, OSError for cache access, and ValueError for an invalid isotope or evaluation.
     ///
     /// Args:
     ///     library: ENDF library name (default "endf8.1").
@@ -283,53 +271,16 @@ impl PyIsotopeGroup {
     fn load_endf(&mut self, py: Python<'_>, library: Option<&str>) -> PyResult<()> {
         let lib = parse_library_name(library.unwrap_or("endf8.1"))?;
 
-        // Collect (isotope, mat) pairs for all members up front.
-        let members: Vec<(Isotope, u32)> = self
-            .inner
-            .members()
-            .iter()
-            .map(|(iso, _)| {
-                let mat_num = mat_number(iso, lib).ok_or_else(|| {
-                    pyo3::exceptions::PyValueError::new_err(format!(
-                        "MAT number not found for Z={} A={}; cannot fetch ENDF data",
-                        iso.z(),
-                        iso.a(),
-                    ))
-                })?;
-                Ok((*iso, mat_num))
+        let members = self.inner.members();
+        let data = py
+            .detach(|| {
+                members
+                    .iter()
+                    .map(|(iso, _)| endf::load_endf(iso, lib).map(|data| Some(Arc::new(data))))
+                    .collect::<Result<Vec<_>, _>>()
             })
-            .collect::<PyResult<Vec<_>>>()?;
-
-        // Release the GIL for the network I/O + parsing.
-        let results: Vec<Result<ResonanceData, (bool, String)>> = py.detach(move || {
-            members
-                .iter()
-                .map(|(iso, mat)| load_and_parse_endf(iso, lib, *mat))
-                .collect()
-        });
-
-        // Stage all results first — if any failed, return error without
-        // modifying self.resonance_data (atomic update).
-        let staged: Vec<Arc<ResonanceData>> = results
-            .into_iter()
-            .enumerate()
-            .map(|(i, result)| {
-                result.map(|d| Arc::new(d)).map_err(|(is_parse, msg)| {
-                    let member = &self.inner.members()[i];
-                    let prefix = format!("Z={} A={}: ", member.0.z(), member.0.a());
-                    if is_parse {
-                        pyo3::exceptions::PyValueError::new_err(prefix + &msg)
-                    } else {
-                        pyo3::exceptions::PyRuntimeError::new_err(prefix + &msg)
-                    }
-                })
-            })
-            .collect::<PyResult<Vec<_>>>()?;
-        // All succeeded — swap in atomically.
-        for (i, data) in staged.into_iter().enumerate() {
-            self.resonance_data[i] = Some(data);
-        }
-
+            .map_err(endf_error)?;
+        self.resonance_data = data;
         Ok(())
     }
 
@@ -575,13 +526,9 @@ impl PyFitResult {
                 let e = nominal_energies.as_slice()?;
                 require_non_empty_energy_grid(e)?;
                 validate_energy_grid(e)?;
-                let corr = nereids_fitting::resolution_calib::corrected_energy_grid(
-                    e,
-                    t0,
-                    l_scale,
-                    flight_path_m,
-                )
-                .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
+                let corr =
+                    nereids_core::units::EnergyScale::calibrate_grid(e, t0, l_scale, flight_path_m)
+                        .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
                 Ok(Some(PyArray1::from_vec(py, corr)))
             }
             _ => Ok(None),
@@ -750,23 +697,26 @@ impl PyEnergyLaw {
     }
 }
 
-/// Analytical Ikeda–Carpenter instrument-resolution model.
-///
-/// Synthesizes a dense tabulated kernel at construction; pass
-/// [`IkedaCarpenter.as_tabulated`] anywhere a loaded resolution file is accepted
-/// (`forward_model`, `fit_spectrum_typed`, `calibrate_resolution`). Note that
-/// `precompute_cross_sections` does NOT take a resolution — broadening is applied
-/// after Beer–Lambert, not on the cross-sections. The synthesized kernel rides
-/// the *same* broadening path as a Monte-Carlo file, so the IC-vs-tabulated
-/// comparison differs only in kernel source.
-///
-/// Parameters: `alpha`/`r` are [`EnergyLaw`]s (fixed-or-fit general case),
-/// `beta` (1/µs) is the storage rate; optional `burst_sigma_us` (Gaussian) and
-/// `channel_fwhm_us` (triangle) fold in the proton-burst and chopper terms.
-#[pyclass(name = "IkedaCarpenter", skip_from_py_object)]
+/// Moderator resolution on the emission clock, with optional burst and channel broadening.
+#[pyclass(name = "IkedaCarpenter", from_py_object)]
 #[derive(Clone)]
 struct PyIkedaCarpenter {
     inner: Arc<IkedaCarpenter>,
+}
+
+#[derive(FromPyObject)]
+enum PyResolution {
+    Tabulated(PyTabulatedResolution),
+    Pulse(PyIkedaCarpenter),
+}
+
+impl From<PyResolution> for Resolution {
+    fn from(input: PyResolution) -> Self {
+        match input {
+            PyResolution::Tabulated(t) => Self::Tabulated(t.inner),
+            PyResolution::Pulse(p) => Self::IkedaCarpenter(p.inner),
+        }
+    }
 }
 
 #[pymethods]
@@ -837,13 +787,9 @@ impl PyIkedaCarpenter {
         }
     }
 
-    /// `(tof_offsets_us, weights)` kernel at a single energy (eV); offsets
-    /// ascending with the mode at 0, weights peak-normalized.
+    /// Sample emission delays in microseconds and densities in inverse microseconds.
     ///
-    /// Raises ``ValueError`` when the τ-grid cannot resolve the prompt core
-    /// and requested folds within the sample cap at this energy (construction
-    /// validates the reference energies; a probe energy outside their range
-    /// can still be unresolvable).
+    /// Symmetric burst or channel broadening can give negative offsets.
     fn kernel_at(&self, energy_ev: f64) -> PyResult<(Vec<f64>, Vec<f64>)> {
         self.inner
             .kernel_at(energy_ev)
@@ -1114,51 +1060,44 @@ impl PySpatialResult {
 ///     data: ResonanceData for the isotope.
 ///
 /// Returns:
-///     Dictionary with 'total', 'elastic', 'capture', 'fission' arrays.
+///     Dictionary with 'total', 'elastic', 'capture', 'fission', and 'reaction' arrays.
 ///
 /// Raises:
 ///     ValueError: If the grid contains NaN/∞, non-positive entries, or
-///         is not strictly ascending.
+///         is not strictly ascending, or a resonance range is unsupported at a requested energy.
 #[pyfunction]
 fn cross_sections<'py>(
     py: Python<'py>,
     energies: PyReadonlyArray1<f64>,
     data: &PyResonanceData,
 ) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
-    // Validate the full grid up front so invalid input surfaces as ValueError
-    // rather than a release-mode `PanicException` from the per-point
-    // `assert!(energy_ev.is_finite() && energy_ev > 0.0)` guards added to
-    // the SLBW / RML / URR leaf paths.  Sibling PyO3 entries
-    // (`doppler_broaden`, `resolution_broaden`, `forward_model`, etc.)
-    // already validate via this same helper; this entry was the lone gap.
     let e_slice = energies.as_slice()?;
     validate_energy_grid(e_slice)?;
     let e_owned = e_slice.to_vec();
     let res_data = data.inner.clone();
 
-    // Release the GIL for the cross-section computation.
-    // Use cross_sections_on_grid() which precomputes J-group data once,
-    // rather than recomputing per energy point via cross_sections_at_energy().
-    let (total, elastic, capture, fission) = py.detach(move || {
-        let results = nereids_physics::reich_moore::cross_sections_on_grid(&res_data, &e_owned);
-        let mut total = Vec::with_capacity(results.len());
-        let mut elastic = Vec::with_capacity(results.len());
-        let mut capture = Vec::with_capacity(results.len());
-        let mut fission = Vec::with_capacity(results.len());
-        for xs in results {
-            total.push(xs.total);
-            elastic.push(xs.elastic);
-            capture.push(xs.capture);
-            fission.push(xs.fission);
-        }
-        (total, elastic, capture, fission)
-    });
+    let results = py
+        .detach(move || nereids_physics::xs::CrossSectionPlan::new(&res_data)?.evaluate(&e_owned))
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    let mut total = Vec::with_capacity(results.len());
+    let mut elastic = Vec::with_capacity(results.len());
+    let mut capture = Vec::with_capacity(results.len());
+    let mut fission = Vec::with_capacity(results.len());
+    let mut reaction = Vec::with_capacity(results.len());
+    for xs in results {
+        reaction.push(xs.reaction);
+        total.push(xs.total);
+        elastic.push(xs.elastic);
+        capture.push(xs.capture);
+        fission.push(xs.fission);
+    }
 
     let dict = pyo3::types::PyDict::new(py);
     dict.set_item("total", PyArray1::from_vec(py, total))?;
     dict.set_item("elastic", PyArray1::from_vec(py, elastic))?;
     dict.set_item("capture", PyArray1::from_vec(py, capture))?;
     dict.set_item("fission", PyArray1::from_vec(py, fission))?;
+    dict.set_item("reaction", PyArray1::from_vec(py, reaction))?;
     Ok(dict)
 }
 
@@ -1177,12 +1116,12 @@ fn cross_sections<'py>(
 ///     isotopes: List of (ResonanceData, areal_density) tuples (mutually exclusive with groups).
 ///     temperature_k: Sample temperature in Kelvin (default 293.6).
 ///     flight_path_m: Flight path in meters for Gaussian resolution (optional).
-///     delta_t_us: Timing uncertainty in microseconds (optional).
-///     delta_l_m: Path length uncertainty in meters (optional).
+///     delta_t_us: Gaussian timing W in microseconds (optional).
+///     delta_l_m: Gaussian path W in meters (optional).
 ///     delta_e_us: Exponential tail parameter in SAMMY Deltae units (optional,
 ///         default None/0.0). When non-zero, adds an exponential tail to the
 ///         resolution kernel (SAMMY Iesopr=3).
-///     resolution: TabulatedResolution from ``load_resolution()`` (optional).
+///     resolution: TabulatedResolution or IkedaCarpenter (optional).
 ///     groups: List of (IsotopeGroup, group_density) tuples (mutually exclusive with isotopes).
 ///
 /// Returns:
@@ -1197,7 +1136,7 @@ fn forward_model<'py>(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     delta_e_us: Option<f64>,
     groups: Option<Vec<(PyIsotopeGroup, f64)>>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
@@ -1348,7 +1287,7 @@ impl PyResolutionCalibration {
                 // IC: decode off the calibrated resolution — the single source
                 // of truth (never re-derive from the encoded theta by hand).
                 // The a0/a1 keys keep their pre-#642 meaning for back-compat.
-                if let ResolutionFunction::IkedaCarpenter(ic) = &self.inner.resolution {
+                if let Resolution::IkedaCarpenter(ic) = &self.inner.resolution {
                     let p = ic.params();
                     if let EnergyLaw::SqrtE { a0, a1 } = &p.alpha {
                         d.set_item("a0", *a0)?;
@@ -1381,23 +1320,31 @@ impl PyResolutionCalibration {
         self.inner.bounds_hit.clone()
     }
 
-    /// The calibrated resolution as a [`TabulatedResolution`] — pass to
-    /// `resolution=` in the fitters. `None` for the Gaussian family (use
-    /// [`Self::gaussian_params`] there).
+    /// Return the calibrated moderator for use as a fit instrument.
+    fn as_ikeda_carpenter(&self) -> Option<PyIkedaCarpenter> {
+        match &self.inner.resolution {
+            Resolution::IkedaCarpenter(ic) => Some(PyIkedaCarpenter {
+                inner: Arc::clone(ic),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Return the tabulated calibration or sampled moderator reference kernels.
     fn as_tabulated(&self) -> Option<PyTabulatedResolution> {
         match &self.inner.resolution {
-            ResolutionFunction::Tabulated(t) => Some(PyTabulatedResolution { inner: t.clone() }),
-            ResolutionFunction::IkedaCarpenter(ic) => Some(PyTabulatedResolution {
+            Resolution::Tabulated(t) => Some(PyTabulatedResolution { inner: t.clone() }),
+            Resolution::IkedaCarpenter(ic) => Some(PyTabulatedResolution {
                 inner: Arc::new(ic.tabulated().clone()),
             }),
-            ResolutionFunction::Gaussian(_) => None,
+            Resolution::Gaussian(_) => None,
         }
     }
 
     /// `(delta_t_us, delta_l_m)` for the Gaussian family; `None` otherwise.
     fn gaussian_params(&self) -> Option<(f64, f64)> {
         match &self.inner.resolution {
-            ResolutionFunction::Gaussian(p) => Some((p.delta_t_us(), p.delta_l_m())),
+            Resolution::Gaussian(p) => Some((p.delta_t_us(), p.delta_l_m())),
             _ => None,
         }
     }
@@ -1679,10 +1626,7 @@ fn tof_to_energy(tof_us: f64, flight_path_m: f64) -> PyResult<f64> {
             "flight_path_m must be positive and finite, got {flight_path_m}"
         )));
     }
-    Ok(nereids_core::constants::tof_to_energy(
-        tof_us,
-        flight_path_m,
-    ))
+    Ok(nereids_core::units::EnergyScale::nominal(flight_path_m).energy_ev(tof_us))
 }
 
 /// Convert energy (eV) to time-of-flight (μs).
@@ -1709,24 +1653,19 @@ fn energy_to_tof(energy_ev: f64, flight_path_m: f64) -> PyResult<f64> {
             "flight_path_m must be positive and finite, got {flight_path_m}"
         )));
     }
-    Ok(nereids_core::constants::energy_to_tof(
-        energy_ev,
-        flight_path_m,
-    ))
+    Ok(nereids_core::units::EnergyScale::nominal(flight_path_m).tof_us(energy_ev))
 }
 
-/// Load ENDF resonance data for an isotope from the IAEA database.
+/// Load the selected library evaluation and verify its isotope.
 ///
-/// Downloads and parses the ENDF file, caching it locally at
-/// ``~/.cache/nereids/endf/`` for subsequent calls.
+/// Raises ConnectionError for an unavailable service, OSError for cache access, and ValueError for an invalid isotope or evaluation.
 ///
 /// Args:
 ///     z: Atomic number (e.g. 92 for uranium).
 ///     a: Mass number (e.g. 238).
 ///     library: ENDF library name. One of "endf8.0", "endf8.1" (default),
 ///              "jeff3.3", "jendl5", "tendl2023", "cendl3.2".
-///     mat: ENDF MAT (material) number. If None, looks up from built-in table
-///          (~40 common isotopes). Provide explicitly for uncommon isotopes.
+///     mat: ENDF material number. The library table supplies the default.
 ///
 /// Returns:
 ///     ResonanceData parsed from the ENDF file.
@@ -1744,49 +1683,21 @@ fn load_endf(
     let isotope = Isotope::new(z, a)
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Invalid isotope: {}", e)))?;
 
-    let mat_num = match mat {
-        Some(m) => m,
-        None => mat_number(&isotope, lib).ok_or_else(|| {
-            pyo3::exceptions::PyValueError::new_err(format!(
-                "MAT number not found for Z={} A={}; provide mat= explicitly",
-                z, a
-            ))
-        })?,
-    };
-
-    // Release the GIL for the network I/O (download / cache lookup) and
-    // ENDF file parsing.  All types captured by the closure are Send.
-    //
-    // We tag errors so we can map retrieval failures → PyRuntimeError and
-    // parse failures → PyValueError (preserving the pre-GIL-release contract).
-    let result: Result<ResonanceData, (bool, String)> =
-        py.detach(move || load_and_parse_endf(&isotope, lib, mat_num));
-
-    let data = result.map_err(|(is_parse, msg)| {
-        if is_parse {
-            pyo3::exceptions::PyValueError::new_err(msg)
-        } else {
-            pyo3::exceptions::PyRuntimeError::new_err(msg)
-        }
-    })?;
-
-    // Validate that the parsed ENDF data matches the requested isotope.
-    if data.isotope.z() != z || data.isotope.a() != a {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "ENDF data mismatch: requested Z={} A={} but file contains Z={} A={}",
-            z,
-            a,
-            data.isotope.z(),
-            data.isotope.a()
-        )));
-    }
+    let data = py
+        .detach(|| match mat {
+            Some(mat) => endf::load_endf_with_mat(&isotope, lib, mat),
+            None => endf::load_endf(&isotope, lib),
+        })
+        .map_err(endf_error)?;
 
     Ok(PyResonanceData {
         inner: Arc::new(data),
     })
 }
 
-/// Load ENDF resonance data from a local file.
+/// Load a local ENDF text file or ZIP archive.
+///
+/// Raises OSError if the file cannot be read and ValueError if the evaluation is invalid.
 ///
 /// Args:
 ///     path: Path to an ENDF-format file on disk.
@@ -1795,27 +1706,9 @@ fn load_endf(
 ///     ResonanceData parsed from the file.
 #[pyfunction]
 fn load_endf_file(py: Python<'_>, path: &str) -> PyResult<PyResonanceData> {
-    // Release the GIL for the file I/O and ENDF parsing.
-    // Tag errors: false = I/O, true = parse.
-    let owned_path = path.to_owned();
-    let result: Result<ResonanceData, (bool, String)> = py.detach(move || {
-        let contents = std::fs::read_to_string(&owned_path)
-            .map_err(|e| (false, format!("Cannot read '{}': {}", owned_path, e)))?;
-
-        let data =
-            parse_endf_file2(&contents).map_err(|e| (true, format!("ENDF parse error: {}", e)))?;
-
-        Ok(data)
-    });
-
-    let data = result.map_err(|(is_parse, msg)| {
-        if is_parse {
-            pyo3::exceptions::PyValueError::new_err(msg)
-        } else {
-            pyo3::exceptions::PyIOError::new_err(msg)
-        }
-    })?;
-
+    let (data, _) = py
+        .detach(|| endf::EndfRetriever::read_local(std::path::Path::new(path)))
+        .map_err(endf_error)?;
     Ok(PyResonanceData {
         inner: Arc::new(data),
     })
@@ -1910,6 +1803,7 @@ fn create_resonance_data(
 
     Ok(PyResonanceData {
         inner: Arc::new(ResonanceData {
+            smooth: Default::default(),
             isotope: Isotope::new(z, a).map_err(|e| {
                 pyo3::exceptions::PyValueError::new_err(format!("Invalid isotope: {}", e))
             })?,
@@ -1989,7 +1883,7 @@ fn require_non_empty_energy_grid(e: &[f64]) -> PyResult<()> {
     validate_energy_grid(e)
 }
 
-/// Build a `ResolutionFunction` from Python arguments.
+/// Build a `Resolution` from Python arguments.
 ///
 /// Validates mutual exclusivity (Gaussian vs. tabulated) and completeness
 /// of Gaussian parameters. Returns `None` when no resolution is requested.
@@ -1997,13 +1891,13 @@ fn build_resolution(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     delta_e_us: Option<f64>,
-) -> PyResult<Option<ResolutionFunction>> {
+) -> PyResult<Option<Resolution>> {
     let has_gaussian = flight_path_m.is_some() || delta_t_us.is_some() || delta_l_m.is_some();
     if has_gaussian && resolution.is_some() {
         return Err(pyo3::exceptions::PyValueError::new_err(
-            "Cannot specify both Gaussian resolution parameters and tabulated resolution",
+            "Cannot specify both Gaussian resolution parameters and a resolution object",
         ));
     }
     let all_gaussian = flight_path_m.is_some() && delta_t_us.is_some() && delta_l_m.is_some();
@@ -2013,85 +1907,60 @@ fn build_resolution(
         ));
     }
     if let Some(tab) = resolution {
-        Ok(Some(ResolutionFunction::Tabulated(tab.inner)))
+        Ok(Some(tab.into()))
     } else if let (Some(fp), Some(dt), Some(dl)) = (flight_path_m, delta_t_us, delta_l_m) {
         let de = delta_e_us.unwrap_or(0.0);
-        let rp = ResolutionParams::new(fp, dt, dl, de)
+        let rp = GaussianParams::new(fp, dt, dl, de)
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-        Ok(Some(ResolutionFunction::Gaussian(rp)))
+        Ok(Some(Resolution::Gaussian(rp)))
     } else {
         Ok(None)
     }
 }
 
-/// Apply Free Gas Model (FGM) Doppler broadening to a cross-section array.
+/// Integrate the free-gas cross section for one isotope and reaction channel.
 ///
-/// Convolves the input cross-sections with a Gaussian kernel whose width
-/// depends on the sample temperature and atomic weight ratio. This is the
-/// same broadening applied internally by `forward_model()`, but exposed here
-/// so users can broaden individual components (capture, elastic, fission)
-/// independently.
-///
-/// Args:
-///     energies: Energy grid in eV (1D numpy array, sorted ascending).
-///     cross_sections: Cross-sections in barns (1D numpy array, same length).
-///     awr: Atomic weight ratio (target mass / neutron mass).
-///     temperature_k: Sample temperature in Kelvin.
-///
-/// Returns:
-///     1D numpy array of Doppler-broadened cross-sections in barns.
-///
-/// Reference:
-///     SAMMY Manual Section III.B.1 (Free-Gas Model of Doppler Broadening).
-///     Exact FGM kernel: Eq. III B1.7 with the w²-weighted integrand —
-///     the same weighting as SAMMY's Dopfgm (the numerical quadrature
-///     differs).
-///
-/// Edge behavior:
-///     Near both grid edges, sigma beyond the supplied grid is
-///     extrapolated by the 1/v law; edge points whose Doppler window is
-///     both grid-truncated and under-resolved (fewer than 3 nodes) are
-///     returned unbroadened, matching SAMMY.
+/// Energies are positive, increasing values in eV. The temperature is in kelvin.
+/// The result contains one cross section in barns per energy.
 #[pyfunction]
-#[pyo3(signature = (energies, cross_sections, awr, temperature_k))]
+#[pyo3(signature = (energies, data, temperature_k, channel="total"))]
 fn doppler_broaden<'py>(
     py: Python<'py>,
     energies: PyReadonlyArray1<f64>,
-    cross_sections: PyReadonlyArray1<f64>,
-    awr: f64,
+    data: &PyResonanceData,
     temperature_k: f64,
+    channel: &str,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let e = energies.as_slice()?;
-    let xs = cross_sections.as_slice()?;
-
-    if e.len() != xs.len() {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "energies length ({}) must match cross_sections length ({})",
-            e.len(),
-            xs.len(),
-        )));
-    }
     validate_energy_grid(e)?;
-
-    if temperature_k == 0.0 {
-        return Ok(PyArray1::from_vec(py, xs.to_vec()));
-    }
-
-    let params = DopplerParams::new(temperature_k, awr).map_err(|e| {
-        pyo3::exceptions::PyValueError::new_err(format!("invalid DopplerParams: {e}"))
-    })?;
-
-    // Copy numpy slices to owned vectors so we can release the GIL.
-    let e_owned = e.to_vec();
-    let xs_owned = xs.to_vec();
-
-    // Release the GIL for the Doppler broadening convolution.
-    let result = py.detach(move || {
-        doppler::doppler_broaden(&e_owned, &xs_owned, &params)
-            .map_err(|e| format!("doppler_broaden failed: {e}"))
-    });
-    let result = result.map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
-    Ok(PyArray1::from_vec(py, result))
+    let select: fn(nereids_physics::xs::CrossSections) -> f64 = match channel {
+        "total" => |xs| xs.total,
+        "elastic" => |xs| xs.elastic,
+        "capture" => |xs| xs.capture,
+        "fission" => |xs| xs.fission,
+        "reaction" => |xs| xs.reaction,
+        _ => {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "expected total, elastic, capture, fission or reaction",
+            ));
+        }
+    };
+    let energies = e.to_vec();
+    let material = data.inner.clone();
+    let values = py
+        .detach(move || {
+            let plan = nereids_physics::xs::CrossSectionPlan::new(&material)?;
+            if temperature_k == 0.0 {
+                plan.evaluate(&energies)
+            } else {
+                doppler::broaden(&plan, &energies, temperature_k).map(|spectrum| spectrum.sigma)
+            }
+        })
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    Ok(PyArray1::from_vec(
+        py,
+        values.into_iter().map(select).collect(),
+    ))
 }
 
 /// Apply Gaussian resolution broadening to a cross-section or spectrum array.
@@ -2105,8 +1974,8 @@ fn doppler_broaden<'py>(
 ///     energies: Energy grid in eV (1D numpy array, sorted ascending).
 ///     cross_sections: Values to broaden (1D numpy array, same length).
 ///     flight_path_m: Flight path length in meters (source to detector).
-///     delta_t_us: Total timing uncertainty (1σ Gaussian) in microseconds.
-///     delta_l_m: Flight path uncertainty (1σ Gaussian) in meters.
+///     delta_t_us: Gaussian timing width W = √2 σ in microseconds.
+///     delta_l_m: Gaussian flight path width W = √2 σ in meters.
 ///
 /// Returns:
 ///     1D numpy array of resolution-broadened values.
@@ -2135,10 +2004,10 @@ fn resolution_broaden<'py>(
         )));
     }
     validate_energy_grid(e)?;
-    let params = ResolutionParams::new(flight_path_m, delta_t_us, delta_l_m, delta_e_us)
+    let params = GaussianParams::new(flight_path_m, delta_t_us, delta_l_m, delta_e_us)
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
 
-    if delta_t_us == 0.0 && delta_l_m == 0.0 {
+    if delta_t_us == 0.0 && delta_l_m == 0.0 && delta_e_us == 0.0 {
         return Ok(PyArray1::from_vec(py, xs.to_vec()));
     }
 
@@ -2147,9 +2016,19 @@ fn resolution_broaden<'py>(
     let xs_owned = xs.to_vec();
 
     // Release the GIL for the resolution broadening convolution.
-    let result = py.detach(move || resolution::resolution_broaden(&e_owned, &xs_owned, &params));
+    let result =
+        py.detach(move || sampled_resolution(&Resolution::Gaussian(params), &e_owned, &xs_owned));
     let result = result.map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{}", e)))?;
     Ok(PyArray1::from_vec(py, result))
+}
+
+fn sampled_resolution(
+    res: &Resolution,
+    energies: &[f64],
+    spectrum: &[f64],
+) -> Result<Vec<f64>, resolution::ResolutionError> {
+    let grid = resolution::working_grid(energies, res)?;
+    res.broaden(&grid, &grid.extend_spectrum(spectrum)?)
 }
 
 /// Load a tabulated resolution function from a VENUS/FTS-format file.
@@ -2173,7 +2052,7 @@ fn load_resolution(path: &str, flight_path_m: f64) -> PyResult<PyTabulatedResolu
         ));
     }
 
-    let tab = TabulatedResolution::from_file(path, flight_path_m)
+    let tab = TabulatedResolution::from_text(&std::fs::read_to_string(path)?, flight_path_m)
         .map_err(|e| pyo3::exceptions::PyIOError::new_err(format!("{}", e)))?;
 
     Ok(PyTabulatedResolution {
@@ -2190,7 +2069,7 @@ fn load_resolution(path: &str, flight_path_m: f64) -> PyResult<PyTabulatedResolu
 /// Args:
 ///     energies: Energy grid in eV (1D numpy array, sorted ascending).
 ///     spectrum: Values to broaden (1D numpy array, same length).
-///     resolution: TabulatedResolution from ``load_resolution()``.
+///     resolution: TabulatedResolution or IkedaCarpenter.
 ///
 /// Returns:
 ///     1D numpy array of resolution-broadened values.
@@ -2200,7 +2079,7 @@ fn py_apply_resolution<'py>(
     py: Python<'py>,
     energies: PyReadonlyArray1<f64>,
     spectrum: PyReadonlyArray1<f64>,
-    resolution: PyTabulatedResolution,
+    resolution: PyResolution,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let e = energies.as_slice()?;
     let s = spectrum.as_slice()?;
@@ -2214,14 +2093,13 @@ fn py_apply_resolution<'py>(
     }
     validate_energy_grid(e)?;
 
-    let res_fn = ResolutionFunction::Tabulated(resolution.inner);
+    let res_fn = resolution.into();
 
     // Copy numpy slices to owned vectors so we can release the GIL.
     let e_owned = e.to_vec();
     let s_owned = s.to_vec();
 
-    // Release the GIL for the tabulated resolution broadening.
-    let result = py.detach(move || resolution::apply_resolution(&e_owned, &s_owned, &res_fn));
+    let result = py.detach(move || sampled_resolution(&res_fn, &e_owned, &s_owned));
     let result = result.map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{}", e)))?;
     Ok(PyArray1::from_vec(py, result))
 }
@@ -2703,7 +2581,7 @@ fn tof_to_energy_centers<'py>(
 #[pyfunction]
 #[pyo3(name = "element_symbol")]
 fn py_element_symbol(z: u32) -> Option<String> {
-    elements::element_symbol(z).map(|s| s.to_string())
+    endf_mat::element_symbol(z).map(|s| s.to_string())
 }
 
 /// Get the element name for a given atomic number Z.
@@ -2716,7 +2594,7 @@ fn py_element_symbol(z: u32) -> Option<String> {
 #[pyfunction]
 #[pyo3(name = "element_name")]
 fn py_element_name(z: u32) -> Option<String> {
-    elements::element_name(z).map(|s| s.to_string())
+    endf_mat::element_name(z).map(|s| s.to_string())
 }
 
 /// Parse an isotope string like "U-238" into (Z, A).
@@ -2729,7 +2607,7 @@ fn py_element_name(z: u32) -> Option<String> {
 #[pyfunction]
 #[pyo3(name = "parse_isotope_str")]
 fn py_parse_isotope_str(s: &str) -> Option<(u32, u32)> {
-    elements::parse_isotope_str(s).map(|iso| (iso.z(), iso.a()))
+    Isotope::parse(s).map(|iso| (iso.z(), iso.a()))
 }
 
 /// Get the natural isotopic abundance for a specific isotope.
@@ -2745,7 +2623,7 @@ fn py_parse_isotope_str(s: &str) -> Option<(u32, u32)> {
 fn py_natural_abundance(z: u32, a: u32) -> Option<f64> {
     Isotope::new(z, a)
         .ok()
-        .and_then(|iso| elements::natural_abundance(&iso))
+        .and_then(|iso| iso.natural_abundance())
 }
 
 /// Get all naturally occurring isotopes for an element.
@@ -2758,7 +2636,7 @@ fn py_natural_abundance(z: u32, a: u32) -> Option<f64> {
 #[pyfunction]
 #[pyo3(name = "natural_isotopes")]
 fn py_natural_isotopes(z: u32) -> Vec<((u32, u32), f64)> {
-    elements::natural_isotopes(z)
+    nereids_core::types::Isotope::natural_isotopes(z)
         .into_iter()
         .map(|(iso, frac)| ((iso.z(), iso.a()), frac))
         .collect()
@@ -2848,9 +2726,9 @@ impl PyTraceDetectabilityReport {
 ///     i0: Expected counts per energy bin (for Poisson noise estimate).
 ///     temperature_k: Sample temperature in Kelvin (default 293.6).
 ///     flight_path_m: Flight path for Gaussian resolution (optional).
-///     delta_t_us: Timing uncertainty for Gaussian resolution (optional).
-///     delta_l_m: Path length uncertainty for Gaussian resolution (optional).
-///     resolution: TabulatedResolution for tabulated broadening (optional).
+///     delta_t_us: Timing W in microseconds for Gaussian resolution (optional).
+///     delta_l_m: Path W in meters for Gaussian resolution (optional).
+///     resolution: TabulatedResolution or IkedaCarpenter for instrument broadening (optional).
 ///     snr_threshold: Detection threshold in σ (default 3.0).
 ///
 /// Returns:
@@ -2869,7 +2747,7 @@ fn py_trace_detectability(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     delta_e_us: Option<f64>,
     snr_threshold: f64,
 ) -> PyResult<PyTraceDetectabilityReport> {
@@ -2949,9 +2827,9 @@ fn py_trace_detectability(
 ///     i0: Expected counts per energy bin (for Poisson noise estimate).
 ///     temperature_k: Sample temperature in Kelvin (default 293.6).
 ///     flight_path_m: Flight path for Gaussian resolution (optional).
-///     delta_t_us: Timing uncertainty for Gaussian resolution (optional).
-///     delta_l_m: Path length uncertainty for Gaussian resolution (optional).
-///     resolution: TabulatedResolution for tabulated broadening (optional).
+///     delta_t_us: Timing W in microseconds for Gaussian resolution (optional).
+///     delta_l_m: Path W in meters for Gaussian resolution (optional).
+///     resolution: TabulatedResolution or IkedaCarpenter for instrument broadening (optional).
 ///     snr_threshold: Detection threshold in σ (default 3.0).
 ///
 /// Returns:
@@ -2970,7 +2848,7 @@ fn py_trace_detectability_survey(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     delta_e_us: Option<f64>,
     snr_threshold: f64,
 ) -> PyResult<Vec<(String, PyTraceDetectabilityReport)>> {
@@ -3060,9 +2938,9 @@ fn py_trace_detectability_survey(
 ///     isotopes: List of ResonanceData objects.
 ///     temperature_k: Sample temperature in Kelvin (default 0.0).
 ///     flight_path_m: Flight path in meters for Gaussian resolution (optional).
-///     delta_t_us: Timing uncertainty in microseconds (optional).
-///     delta_l_m: Path length uncertainty in meters (optional).
-///     resolution: TabulatedResolution from ``load_resolution()`` (optional).
+///     delta_t_us: Gaussian timing W in microseconds (optional).
+///     delta_l_m: Gaussian path W in meters (optional).
+///     resolution: TabulatedResolution or IkedaCarpenter (optional).
 ///
 /// Returns:
 ///     List of 1D numpy arrays (one per isotope), each containing the broadened
@@ -3077,7 +2955,7 @@ fn precompute_cross_sections<'py>(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     delta_e_us: Option<f64>,
 ) -> PyResult<Vec<Bound<'py, PyArray1<f64>>>> {
     let e = energies.as_slice()?;
@@ -3396,7 +3274,7 @@ fn py_calibrate_energy(
     abundances: Vec<f64>,
     assumed_flight_path_m: f64,
     temperature_k: f64,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
 ) -> PyResult<PyCalibrationResult> {
     // Copy NumPy slices to owned `Vec<f64>` *before* `py.detach` so the
     // closure does not hold borrows into NumPy-owned memory across the GIL
@@ -3437,7 +3315,7 @@ fn py_calibrate_energy(
         .collect();
 
     let instrument = resolution.map(|r| nereids_physics::transmission::InstrumentParams {
-        resolution: nereids_physics::resolution::ResolutionFunction::Tabulated(r.inner.clone()),
+        resolution: r.into(),
     });
 
     let result = py.detach(move || {
@@ -4319,12 +4197,6 @@ fn py_from_transmission<'py>(
 /// `py_spatial_map_typed`, `py_fit_spectrum_typed`, and
 /// `py_fit_counts_spectrum_typed`.
 ///
-/// Issue #458: without these checks, NaN /
-/// Inf / non-positive values flowed into
-/// `EnergyScaleTransmissionModel::corrected_energies`, which divides
-/// by TOF values derived from `flight_path_m`.  Garbage inputs yielded
-/// NaN grids and confusing `PyRuntimeError`s from the solver rather
-/// than an actionable `PyValueError` at the binding boundary.
 fn validate_energy_scale_params(
     t0_init_us: f64,
     l_scale_init: f64,
@@ -4396,7 +4268,7 @@ fn build_config_from_groups(
     groups: &[PyIsotopeGroup],
     energies_vec: Vec<f64>,
     temperature_k: f64,
-    res_fn: Option<ResolutionFunction>,
+    res_fn: Option<Resolution>,
     initial_densities: Option<Vec<f64>>,
 ) -> PyResult<UnifiedFitConfig> {
     if groups.is_empty() {
@@ -4576,7 +4448,7 @@ fn spatial_result_to_py(
 ///     t0_init_us: Initial TOF offset in microseconds (default 0.0).
 ///     l_scale_init: Initial flight-path scale factor (default 1.0).
 ///     energy_scale_flight_path_m: Nominal flight path (m) for the
-///         energy-scale model. Must match the grid used to compute `energies`.
+///         energy-scale model. Defaults to the instrument path, or 25 m without an instrument.
 ///     resolution: Optional resolution function.
 ///     groups: list of IsotopeGroup objects (mutually exclusive with isotopes).
 ///     fit_anorm: Whether Anorm is free when ``background=True`` (default
@@ -4625,7 +4497,7 @@ fn spatial_result_to_py(
     fit_energy_scale = false,
     t0_init_us = 0.0,
     l_scale_init = 1.0,
-    energy_scale_flight_path_m = 25.0,
+    energy_scale_flight_path_m = None,
     resolution = None,
     flight_path_m = None,
     delta_t_us = None,
@@ -4670,8 +4542,8 @@ fn py_spatial_map_typed<'py>(
     fit_energy_scale: bool,
     t0_init_us: f64,
     l_scale_init: f64,
-    energy_scale_flight_path_m: f64,
-    resolution: Option<PyTabulatedResolution>,
+    energy_scale_flight_path_m: Option<f64>,
+    resolution: Option<PyResolution>,
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
@@ -4777,8 +4649,7 @@ fn py_spatial_map_typed<'py>(
         let iso_names: Vec<String> = isotopes
             .iter()
             .map(|i| {
-                let sym =
-                    nereids_core::elements::element_symbol(i.inner.isotope.z()).unwrap_or("?");
+                let sym = i.inner.isotope.element_symbol().unwrap_or("?");
                 format!("{}-{}", sym, i.inner.isotope.a())
             })
             .collect();
@@ -4894,6 +4765,8 @@ fn py_spatial_map_typed<'py>(
     // in TOF and per-pixel chi2 explodes (observed on the VENUS Hf
     // 120min NEREIDS↔SAMMY parity comparison).
     if fit_energy_scale {
+        let energy_scale_flight_path_m = energy_scale_flight_path_m
+            .unwrap_or_else(|| config.resolution().map_or(25.0, Resolution::flight_path_m));
         validate_energy_scale_params(t0_init_us, l_scale_init, energy_scale_flight_path_m)?;
         config = config.with_energy_scale(t0_init_us, l_scale_init, energy_scale_flight_path_m);
     }
@@ -5019,7 +4892,7 @@ fn py_spatial_map_typed<'py>(
     fit_energy_scale = false,
     t0_init_us = 0.0,
     l_scale_init = 1.0,
-    energy_scale_flight_path_m = 25.0,
+    energy_scale_flight_path_m = None,
     c = 1.0,
     resolution = None,
     flight_path_m = None,
@@ -5062,9 +4935,9 @@ fn py_fit_counts_spectrum_typed<'py>(
     fit_energy_scale: bool,
     t0_init_us: f64,
     l_scale_init: f64,
-    energy_scale_flight_path_m: f64,
+    energy_scale_flight_path_m: Option<f64>,
     c: f64,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
@@ -5158,8 +5031,7 @@ fn py_fit_counts_spectrum_typed<'py>(
         let iso_names: Vec<String> = isotopes
             .iter()
             .map(|(d, _)| {
-                let sym =
-                    nereids_core::elements::element_symbol(d.inner.isotope.z()).unwrap_or("?");
+                let sym = d.inner.isotope.element_symbol().unwrap_or("?");
                 format!("{}-{}", sym, d.inner.isotope.a())
             })
             .collect();
@@ -5220,6 +5092,8 @@ fn py_fit_counts_spectrum_typed<'py>(
         b2_bounds, true, background, fit_anorm,
     )?;
     if fit_energy_scale {
+        let energy_scale_flight_path_m = energy_scale_flight_path_m
+            .unwrap_or_else(|| config.resolution().map_or(25.0, Resolution::flight_path_m));
         validate_energy_scale_params(t0_init_us, l_scale_init, energy_scale_flight_path_m)?;
         config = config.with_energy_scale(t0_init_us, l_scale_init, energy_scale_flight_path_m);
     }
@@ -5463,7 +5337,7 @@ fn apply_baseline(
     fit_energy_scale = false,
     t0_init_us = 0.0,
     l_scale_init = 1.0,
-    energy_scale_flight_path_m = 25.0,
+    energy_scale_flight_path_m = None,
     resolution = None,
     flight_path_m = None,
     delta_t_us = None,
@@ -5504,8 +5378,8 @@ fn py_fit_spectrum_typed<'py>(
     fit_energy_scale: bool,
     t0_init_us: f64,
     l_scale_init: f64,
-    energy_scale_flight_path_m: f64,
-    resolution: Option<PyTabulatedResolution>,
+    energy_scale_flight_path_m: Option<f64>,
+    resolution: Option<PyResolution>,
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
@@ -5595,8 +5469,7 @@ fn py_fit_spectrum_typed<'py>(
         let iso_names: Vec<String> = isotopes
             .iter()
             .map(|(d, _)| {
-                let sym =
-                    nereids_core::elements::element_symbol(d.inner.isotope.z()).unwrap_or("?");
+                let sym = d.inner.isotope.element_symbol().unwrap_or("?");
                 format!("{}-{}", sym, d.inner.isotope.a())
             })
             .collect();
@@ -5665,6 +5538,8 @@ fn py_fit_spectrum_typed<'py>(
 
     // Energy-scale calibration (SAMMY TZERO equivalent)
     if fit_energy_scale {
+        let energy_scale_flight_path_m = energy_scale_flight_path_m
+            .unwrap_or_else(|| config.resolution().map_or(25.0, Resolution::flight_path_m));
         validate_energy_scale_params(t0_init_us, l_scale_init, energy_scale_flight_path_m)?;
         config = config.with_energy_scale(t0_init_us, l_scale_init, energy_scale_flight_path_m);
     }

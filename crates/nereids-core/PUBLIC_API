@@ -1,0 +1,52 @@
+## MAX_MASS_NUMBER
+
+```rust
+use nereids_core::types::Isotope;
+assert!(Isotope::new(1, Isotope::MAX_MASS_NUMBER + 1).is_err());
+```
+
+## SampleComponent
+
+```rust
+use nereids_core::types::{Isotope, SampleComponent};
+let fe = Isotope::parse("Fe-56").unwrap();
+assert_eq!(SampleComponent::new(fe, 0.02).unwrap().isotope(), &fe);
+```
+
+## areal_density
+
+```rust
+use nereids_core::types::{Isotope, SampleComponent};
+let sample = SampleComponent::new(Isotope::parse("Fe-56").unwrap(), 0.02).unwrap();
+assert_eq!(sample.areal_density(), 0.02);
+```
+
+## SampleLayer
+
+```rust
+use nereids_core::types::{Isotope, SampleComponent, SampleLayer};
+let sample = SampleComponent::new(Isotope::parse("Fe-56").unwrap(), 0.02).unwrap();
+assert_eq!(SampleLayer::new(vec![sample], 295.0).unwrap().temperature_k(), 295.0);
+```
+
+## components
+
+```rust
+use nereids_core::types::{Isotope, SampleComponent, SampleLayer};
+let sample = SampleComponent::new(Isotope::parse("Fe-56").unwrap(), 0.02).unwrap();
+assert_eq!(SampleLayer::new(vec![sample], 295.0).unwrap().components().len(), 1);
+```
+
+## SampleError
+
+```rust
+use nereids_core::types::{SampleLayer, SampleError};
+assert_eq!(SampleLayer::new(vec![], 295.0).unwrap_err(), SampleError::EmptyComponents);
+```
+
+## NEUTRON_MASS_AMU
+
+```rust
+use nereids_core::units::NEUTRON_MASS_AMU;
+assert!((1.0086..1.0087).contains(&NEUTRON_MASS_AMU));
+```

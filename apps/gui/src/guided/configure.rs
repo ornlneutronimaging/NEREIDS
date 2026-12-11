@@ -2,7 +2,7 @@
 
 use crate::state::{AppState, EndfStatus, FetchTarget, GuidedStep, PeriodicTableTarget};
 use crate::widgets::design::{self, ChipAction, NavAction};
-use nereids_endf::retrieval::EndfLibrary;
+use nereids_io::endf::EndfLibrary;
 use std::sync::Arc;
 use std::sync::mpsc;
 
@@ -452,7 +452,7 @@ fn density_edit_window(ui: &mut egui::Ui, state: &mut AppState) {
 
 fn fetch_endf_data(state: &mut AppState) {
     use nereids_core::types::Isotope;
-    use nereids_endf::retrieval;
+    use nereids_io::endf as retrieval;
 
     let mut work: Vec<design::EndfWorkItem> = Vec::new();
     let mut failed_indices: Vec<usize> = Vec::new();
@@ -619,15 +619,10 @@ fn mark_isotope_pending(state: &mut AppState, z: u32, a: u32) {
     }
 }
 
-/// Render the offline-fallback hint that lists the exact cache-file path for
-/// every Failed isotope under the active library, so users can `cp` a
-/// manually-downloaded ENDF straight into place (issue #523). Paths come from
-/// the free `default_cache_file_path` helper to avoid the per-frame
-/// `EndfRetriever::new()` cost that would otherwise build a reqwest client +
-/// TLS context just to read the cache layout.
+/// Show the cache destination for each failed isotope.
 fn render_failed_cache_hint(ui: &mut egui::Ui, state: &AppState) {
     use nereids_core::types::Isotope;
-    use nereids_endf::retrieval::default_cache_file_path;
+    use nereids_io::endf::default_cache_file_path;
 
     const MAX_LINES: usize = 3;
     let library = state.endf_library;
@@ -683,33 +678,24 @@ fn install_local_endf_dialog(state: &mut AppState) {
     );
 }
 
-/// Manual ENDF upload escape hatch (issue #523): install a local
-/// `.endf`/`.zip` into the cache for whichever already-added isotope it
-/// describes. The retriever's `peek_local_endf` reads, extracts, and
-/// parses the file exactly once to discover its (Z, A); we then look
-/// that (Z, A) up in the user's selection and write the cached body
-/// directly — no trial-install loop, no re-extraction.
+/// Install a local evaluation for a selected isotope.
 pub(crate) fn install_local_endf(
     state: &mut AppState,
     path: &std::path::Path,
     library: EndfLibrary,
 ) {
-    use nereids_core::types::Isotope;
-    use nereids_endf::retrieval::EndfRetriever;
+    use nereids_io::endf::EndfRetriever;
 
-    let (file_isotope, endf_text) = match EndfRetriever::peek_local_endf(path) {
+    let (data, endf_text) = match EndfRetriever::read_local(path) {
         Ok(v) => v,
         Err(e) => {
             state.status_message = format!("Could not read local ENDF: {e}");
             return;
         }
     };
-    let (z, a) = (file_isotope.z(), file_isotope.a());
-    let label = format!(
-        "{}-{}",
-        nereids_core::elements::element_symbol(z).unwrap_or("?"),
-        a,
-    );
+    let isotope = data.isotope;
+    let (z, a) = (isotope.z(), isotope.a());
+    let label = format!("{}-{a}", isotope.element_symbol().unwrap_or("?"));
 
     if !isotope_in_selection(state, z, a) {
         state.status_message = format!(
@@ -718,21 +704,12 @@ pub(crate) fn install_local_endf(
         return;
     }
 
-    let isotope = match Isotope::new(z, a) {
-        Ok(iso) => iso,
-        Err(e) => {
-            state.status_message = format!("Invalid isotope {label}: {e}");
-            return;
-        }
-    };
     let retriever = EndfRetriever::new();
     if let Err(e) = retriever.install_endf_text(&isotope, library, &endf_text) {
         state.status_message = format!("Could not install local ENDF for {label}: {e}");
         return;
     }
 
-    // Reset the matching entry to Pending so the auto-fetch loop runs it
-    // through the retriever, which now hits the cache slot we just populated.
     mark_isotope_pending(state, z, a);
     state.status_message = format!("Loaded local ENDF for {label}");
 }

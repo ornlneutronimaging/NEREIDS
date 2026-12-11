@@ -11,7 +11,7 @@ use crate::state::{
 };
 use egui::{Color32, CornerRadius};
 use nereids_core::types::Isotope;
-use nereids_endf::retrieval::{self, EndfLibrary};
+use nereids_io::endf::{self as retrieval, EndfLibrary};
 
 // ---------------------------------------------------------------------------
 // Element categories for color coding
@@ -260,7 +260,7 @@ pub fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
 
                         for col in 0..18 {
                             if let Some(z) = element_at(row, col) {
-                                let sym = nereids_core::elements::element_symbol(z).unwrap_or("??");
+                                let sym = endf_mat::element_symbol(z).unwrap_or("??");
                                 let cat = element_category(z);
                                 let bg = cat.color();
 
@@ -305,8 +305,8 @@ pub fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
             // --- ConfigureGroup: element-level group add (no individual isotope selection) ---
             if state.periodic_table_target == PeriodicTableTarget::ConfigureGroup {
                 if let Some(z) = state.periodic_table_selected_z {
-                    let name = nereids_core::elements::element_name(z).unwrap_or("Unknown");
-                    let sym = nereids_core::elements::element_symbol(z).unwrap_or("??");
+                    let name = endf_mat::element_name(z).unwrap_or("Unknown");
+                    let sym = endf_mat::element_symbol(z).unwrap_or("??");
                     ui.label(
                         egui::RichText::new(format!("Z={z}  {sym} - {name}"))
                             .strong()
@@ -325,7 +325,7 @@ pub fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                         .get_or_insert(target_library(state));
                     let known_a: std::collections::HashSet<u32> =
                         retrieval::known_isotopes_for(z, lib).into_iter().collect();
-                    let natural = nereids_core::elements::natural_isotopes(z);
+                    let natural = nereids_core::types::Isotope::natural_isotopes(z);
                     let missing_a: Vec<u32> = natural
                         .iter()
                         .map(|(iso, _)| iso.a())
@@ -438,8 +438,8 @@ pub fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                     *state.periodic_table_library.get_or_insert(target)
                 };
                 if let Some(z) = state.periodic_table_selected_z {
-                    let name = nereids_core::elements::element_name(z).unwrap_or("Unknown");
-                    let sym = nereids_core::elements::element_symbol(z).unwrap_or("??");
+                    let name = endf_mat::element_name(z).unwrap_or("Unknown");
+                    let sym = endf_mat::element_symbol(z).unwrap_or("??");
                     ui.label(
                         egui::RichText::new(format!("Z={z}  {sym} - {name}"))
                             .strong()
@@ -454,10 +454,11 @@ pub fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                     let known_mass_numbers = retrieval::known_isotopes_for(z, lib);
                     let known_a: std::collections::HashSet<u32> =
                         known_mass_numbers.iter().copied().collect();
-                    let natural: Vec<(Isotope, f64)> = nereids_core::elements::natural_isotopes(z)
-                        .into_iter()
-                        .filter(|(iso, _)| known_a.contains(&iso.a()))
-                        .collect();
+                    let natural: Vec<(Isotope, f64)> =
+                        nereids_core::types::Isotope::natural_isotopes(z)
+                            .into_iter()
+                            .filter(|(iso, _)| known_a.contains(&iso.a()))
+                            .collect();
                     let known: Vec<Isotope> = known_mass_numbers
                         .iter()
                         .filter_map(|&a| Isotope::new(z, a).ok())
@@ -525,7 +526,7 @@ pub fn periodic_table_modal(ctx: &egui::Context, state: &mut AppState) {
                         }
                         let cz = state.periodic_table_custom_z;
                         let ca = state.periodic_table_custom_a;
-                        let csym = nereids_core::elements::element_symbol(cz).unwrap_or("??");
+                        let csym = endf_mat::element_symbol(cz).unwrap_or("??");
                         let has_eval = retrieval::has_endf_evaluation_for(cz, ca, lib);
                         let lib_label = super::design::library_name(lib);
                         ui.horizontal(|ui| {
@@ -751,7 +752,7 @@ fn add_selected_isotopes(state: &mut AppState) {
     let mut skipped_dup = 0usize;
     let mut skipped_group = 0usize;
     for (z, a) in &selected {
-        let sym = nereids_core::elements::element_symbol(*z).unwrap_or("??");
+        let sym = endf_mat::element_symbol(*z).unwrap_or("??");
         let symbol = format!("{}-{}", sym, a);
         match state.periodic_table_target {
             PeriodicTableTarget::Configure => {
@@ -917,7 +918,7 @@ fn add_element_group(state: &mut AppState, z: u32) {
     let lib = state
         .periodic_table_library
         .unwrap_or_else(|| target_library(state));
-    let natural = nereids_core::elements::natural_isotopes(z);
+    let natural = nereids_core::types::Isotope::natural_isotopes(z);
     if natural.is_empty() {
         return;
     }
@@ -948,7 +949,7 @@ fn add_element_group(state: &mut AppState, z: u32) {
                 .any(|e| e.z == z && e.a == iso.a())
         })
         .map(|(iso, _)| {
-            let sym = nereids_core::elements::element_symbol(z).unwrap_or("??");
+            let sym = endf_mat::element_symbol(z).unwrap_or("??");
             format!("{sym}-{}", iso.a())
         })
         .collect();
@@ -980,7 +981,7 @@ fn add_element_group(state: &mut AppState, z: u32) {
         }
     }
 
-    let sym = nereids_core::elements::element_symbol(z).unwrap_or("??");
+    let sym = endf_mat::element_symbol(z).unwrap_or("??");
     let members: Vec<GroupMemberState> = natural
         .iter()
         .map(|(iso, ratio)| GroupMemberState {

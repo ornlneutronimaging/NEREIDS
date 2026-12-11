@@ -1,0 +1,135 @@
+## SmoothCrossSections
+
+```rust
+use nereids_endf::resonance::*;
+let by_mt = SmoothCrossSections::new();
+assert!(by_mt.get(&102).is_none());
+```
+
+## ExternalBackground
+
+```rust
+use nereids_endf::background::ExternalBackground;
+assert_eq!(ExternalBackground::default().evaluate(1.0), 0.0);
+```
+
+## UrrJGroup
+
+```rust
+use nereids_endf::resonance::*;
+fn spin(group: &UrrJGroup) -> f64 { group.j }
+```
+
+## UrrLGroup
+
+```rust
+use nereids_endf::resonance::*;
+fn orbital_momentum(group: &UrrLGroup) -> u32 { group.l }
+```
+
+## resonance_count
+
+```rust
+use nereids_endf::resonance::*;
+fn count(range: &ResonanceRange) -> usize { range.resonance_count() }
+```
+
+## e_up
+
+```rust
+use nereids_endf::background::ExternalBackground;
+assert_eq!(ExternalBackground::default().e_up, 0.0);
+```
+
+## r_con
+
+```rust
+use nereids_endf::background::ExternalBackground;
+assert_eq!(ExternalBackground::default().r_con, 0.0);
+```
+
+## r_lin
+
+```rust
+use nereids_endf::background::ExternalBackground;
+assert_eq!(ExternalBackground::default().r_lin, 0.0);
+```
+
+## r_quad
+
+```rust
+use nereids_endf::background::ExternalBackground;
+assert_eq!(ExternalBackground::default().r_quad, 0.0);
+```
+
+## s_con
+
+```rust
+use nereids_endf::background::ExternalBackground;
+assert_eq!(ExternalBackground::default().s_con, 0.0);
+```
+
+## s_lin
+
+```rust
+use nereids_endf::background::ExternalBackground;
+assert_eq!(ExternalBackground::default().s_lin, 0.0);
+```
+
+## ap
+
+```rust
+use nereids_endf::resonance::*;
+fn ap(entry: &UrrData) -> f64 { entry.ap }
+```
+
+## amun
+
+```rust
+use nereids_endf::resonance::*;
+fn amun(entry: &UrrJGroup) -> f64 { entry.amun }
+```
+
+## amuf
+
+```rust
+use nereids_endf::resonance::*;
+fn amuf(entry: &UrrJGroup) -> f64 { entry.amuf }
+```
+
+## boundaries
+
+```rust
+use nereids_endf::resonance::*;
+fn regions(table: &Tab1) -> usize { table.boundaries.len() }
+```
+
+## interp_codes
+
+```rust
+use nereids_endf::resonance::*;
+fn regions(table: &Tab1) -> usize { table.interp_codes.len() }
+```
+
+## self_shielding_only
+
+```rust
+use nereids_endf::resonance::UrrData;
+fn file3_contains_dilute_cross_section(range: &UrrData) -> bool {
+    range.self_shielding_only
+}
+```
+
+## Level
+
+```rust
+use nereids_endf::rml::Level;
+fn radiative_width_ev(level: &Level) -> f64 { level.gamma_gamma }
+```
+
+## e_high
+
+```rust
+use nereids_endf::resonance::UrrData;
+fn energy_window(urr: &UrrData) -> (f64, f64) { (urr.e_low, urr.e_high) }
+```

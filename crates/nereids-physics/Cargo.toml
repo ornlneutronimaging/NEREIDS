@@ -11,11 +11,11 @@ categories = ["science"]
 [dependencies]
 nereids-core = { workspace = true }
 nereids-endf = { workspace = true }
+libm = { workspace = true }
+thiserror = { workspace = true }
 num-complex = { workspace = true }
 rayon = { workspace = true }
 
 [dev-dependencies]
-# Exposes `nereids_endf::resonance::test_support` — synthetic
-# `ResonanceData` builders shared with sibling crates' tests.
-nereids-endf = { workspace = true, features = ["test-support"] }
+nereids-testref = { workspace = true }
 

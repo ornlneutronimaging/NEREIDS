@@ -32,13 +32,16 @@ application, and Python bindings.
 |-------|---------|
 | [`endf-mat`](api/endf_mat/) | Zero-dependency lookup tables: element symbols, MAT numbers, natural abundances, ZA encoding |
 | [`nereids-core`](api/nereids_core/) | Core types (`Isotope`, `Resonance`), physical constants, element data, error types |
-| [`nereids-endf`](api/nereids_endf/) | ENDF file retrieval from IAEA, local caching, File 2 resonance parameter parsing |
+| [`nereids-endf`](api/nereids_endf/) | File 2 resonance parameters and File 3 cross sections |
 | [`nereids-physics`](api/nereids_physics/) | Cross-section calculation (Reich-Moore, SLBW, RML, URR), Doppler/resolution broadening, Beer-Lambert transmission |
-| [`nereids-io`](api/nereids_io/) | TIFF stack and NeXus/HDF5 loading, TOF-to-energy conversion, normalization, export |
+| [`nereids-io`](api/nereids_io/) | ENDF retrieval and caching, TIFF stack and NeXus/HDF5 loading, TOF-to-energy conversion, normalization, export |
+| `nereids-testref` | SAMMY reference readers and fixtures for tests only |
 | [`nereids-fitting`](api/nereids_fitting/) | Levenberg-Marquardt transmission fits and joint-Poisson counts fits |
 | [`nereids-pipeline`](api/nereids_pipeline/) | Single-spectrum fitting, per-pixel spatial mapping (rayon), trace detectability |
 | `nereids-python` | PyO3 Python bindings (not published to crates.io) |
 | `nereids-gui` | egui desktop application (not published to crates.io) |
+
+The parser retains File 3 cross sections by reaction MT. For a Breit-Wigner range with LRX=1, the evaluator includes the resonances below the lowest competitive threshold. At or above that threshold, `CrossSectionPlan` returns `CrossSectionError::UnsupportedRange` with the energy and range index.
 
 ## Data Flow
 
@@ -54,7 +57,8 @@ Normalization (sample / open_beam → transmission)     [nereids-io]
 Energy conversion (TOF bin edges → energy centers)    [nereids-io]
     │
     ▼
-ENDF data (fetch resonance parameters from IAEA)      [nereids-endf]
+ENDF text retrieval and caching                       [nereids-io]
+File 2 parameters and File 3 cross sections           [nereids-endf]
     │
     ▼
 Forward model (cross-sections → broadening → T(E))    [nereids-physics]

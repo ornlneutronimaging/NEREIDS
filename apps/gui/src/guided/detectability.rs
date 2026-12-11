@@ -4,7 +4,7 @@
 use crate::state::{AppState, EndfStatus, FetchTarget, GuidedStep, PeriodicTableTarget};
 use crate::widgets::design;
 use egui_plot::{HLine, Line, Plot, PlotPoints};
-use nereids_endf::retrieval::EndfLibrary;
+use nereids_io::endf::EndfLibrary;
 use std::sync::Arc;
 use std::sync::mpsc;
 
@@ -125,7 +125,7 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
                     if z_changed || a_changed {
                         matrix.symbol = format!(
                             "{}-{}",
-                            nereids_core::elements::element_symbol(matrix.z).unwrap_or("??"),
+                            endf_mat::element_symbol(matrix.z).unwrap_or("??"),
                             matrix.a
                         );
                         matrix.resonance_data = None;
@@ -222,7 +222,7 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
                     if z_changed || a_changed {
                         entry.symbol = format!(
                             "{}-{}",
-                            nereids_core::elements::element_symbol(entry.z).unwrap_or("??"),
+                            endf_mat::element_symbol(entry.z).unwrap_or("??"),
                             entry.a
                         );
                         entry.resonance_data = None;
@@ -708,7 +708,7 @@ pub(crate) fn copy_config_to_detect_matrix(state: &mut AppState) {
 /// list mutations during the background fetch.
 pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
     use nereids_core::types::Isotope;
-    use nereids_endf::retrieval;
+    use nereids_io::endf as retrieval;
 
     let mut work: Vec<design::EndfWorkItem> = Vec::new();
     let mut failed_matrix: Vec<usize> = Vec::new();

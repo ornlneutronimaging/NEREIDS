@@ -20,21 +20,22 @@ temp file litter, and monolithic commits.
 
 ## Decision
 
-We adopt a Cargo workspace with six core library crates, one Python binding crate,
-and one GUI application crate:
+We adopt a Cargo workspace with six library crates, a private reference crate for tests,
+a Python binding crate, and a GUI application crate.
 
 ```
 nereids-core       Core types, physical constants, error types, traits
-nereids-endf       ENDF file retrieval, caching, resonance parameter parsing
+nereids-endf       ENDF File 2 resonance parameters and File 3 cross sections
 nereids-physics    Cross-section (Reich-Moore), broadening, transmission model
-nereids-io         TIFF/NeXus data loading, VENUS normalization
+nereids-io         ENDF retrieval and caching, TIFF/NeXus data loading, VENUS normalization
 nereids-fitting    Optimization (LM least-squares, Poisson/KL)
 nereids-pipeline   End-to-end orchestration, spatial mapping, sparsity handling
+nereids-testref    SAMMY readers and resonance fixtures for tests only
 nereids-python     PyO3 thin wrapper (bindings/python)
 nereids-gui        egui desktop application (apps/gui)
 ```
 
-Dependency flow is strictly acyclic: core ← endf ← physics, core ← io,
+Dependency flow is strictly acyclic: core ← endf ← physics, endf ← io,
 physics ← fitting, all ← pipeline ← bindings/apps.
 
 ## Physics Reference

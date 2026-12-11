@@ -1,0 +1,270 @@
+use crate::xs::{CrossSectionError, CrossSectionPlan, CrossSections};
+use nereids_core::units::BOLTZMANN_EV_PER_K;
+use std::f64::consts::PI;
+
+mod quadrature;
+
+/// Cross sections in barns and temperature derivatives in barns per kelvin.
+pub struct Broadened {
+    pub sigma: Vec<CrossSections>,
+    pub dsigma_dt: Vec<CrossSections>,
+}
+
+/// Return the free-gas Gaussian energy width in eV.
+pub fn doppler_width(
+    energy_ev: f64,
+    awr: f64,
+    temperature_k: f64,
+) -> Result<f64, CrossSectionError> {
+    if !energy_ev.is_finite() || energy_ev <= 0.0 {
+        return Err(CrossSectionError::InvalidEnergy(energy_ev));
+    }
+    if !awr.is_finite() || awr <= 0.0 {
+        return Err(CrossSectionError::InvalidData(
+            "expected a positive finite mass ratio",
+        ));
+    }
+    if !temperature_k.is_finite() || temperature_k < 0.0 {
+        return Err(CrossSectionError::InvalidData(
+            "temperature must be non-negative and finite",
+        ));
+    }
+    let width =
+        2.0 * BOLTZMANN_EV_PER_K.sqrt() * energy_ev.sqrt() * (temperature_k.sqrt() / awr.sqrt());
+    if !width.is_finite() {
+        return Err(CrossSectionError::InvalidData(
+            "free-gas width exceeds the numeric range",
+        ));
+    }
+    Ok(width)
+}
+
+const CHANNELS: usize = 6;
+
+fn channels(xs: CrossSections) -> [f64; CHANNELS] {
+    [
+        xs.total,
+        xs.elastic,
+        xs.capture,
+        xs.fission,
+        xs.reaction,
+        xs.other_reactions,
+    ]
+}
+
+fn cross_sections(values: &[f64]) -> CrossSections {
+    CrossSections {
+        total: values[0],
+        elastic: values[1],
+        capture: values[2],
+        fission: values[3],
+        reaction: values[4],
+        other_reactions: values[5],
+    }
+}
+
+/// Integrate the free-gas kernel at each requested laboratory energy in eV.
+///
+/// At zero kelvin the value is the unbroadened cross section. The right
+/// temperature derivative requires a locally smooth velocity-weighted cross section.
+pub fn broaden(
+    plan: &CrossSectionPlan<'_>,
+    energies: &[f64],
+    temperature_k: f64,
+) -> Result<Broadened, CrossSectionError> {
+    let u = doppler_width(1.0, plan.material.awr, temperature_k)? / 2.0;
+    let mut sigma = Vec::with_capacity(energies.len());
+    let mut dsigma_dt = Vec::with_capacity(energies.len());
+    let knots = integration_knots(plan);
+    for &energy in energies {
+        let cold = plan.evaluate_one(energy)?;
+        let v = energy.sqrt();
+        if u <= f64::EPSILON.sqrt().sqrt() * v {
+            if let Some((value, slope)) = narrow_kernel(plan, v, u, cold, &knots)? {
+                sigma.push(value);
+                dsigma_dt.push(slope);
+                continue;
+            }
+            if v + u == v {
+                return Err(CrossSectionError::InvalidData("unresolved Doppler width"));
+            }
+        }
+        let z = v / u;
+        let lower = (-z).max(-12.0);
+        let upper = 12.0;
+        let integrand = |x: f64| {
+            let w = u.mul_add(x, v);
+            let xs = channels(plan.evaluate_one(w * w)?);
+            let q = 4.0 * z * (w / u);
+            let difference = -(-q).exp_m1();
+            let image = if q.is_infinite() { 0.0 } else { q * (-q).exp() };
+            // Larson, ORNL/TM-9179/R8, Eq. III B1.7: the reflected velocity has negative weight.
+            let weight = (-x * x).exp() / PI.sqrt() * (w / v);
+            Ok(std::array::from_fn(|i| {
+                let kernel = if i < CHANNELS {
+                    difference
+                } else {
+                    (x * x - 0.5) * difference - image
+                };
+                weight * (kernel * (w / v)) * xs[i % CHANNELS]
+            }))
+        };
+        let mut a = lower;
+        let mut integral = [0.0; 2 * CHANNELS];
+        let first = knots.partition_point(|w| *w <= u.mul_add(lower, v));
+        for b in knots[first..]
+            .iter()
+            .map(|w| (w - v) / u)
+            .take_while(|&x| x < upper)
+            .chain([upper])
+        {
+            if b > a {
+                let panel = quadrature::integrate(&integrand, a, b, 0)?;
+                for (sum, term) in integral.iter_mut().zip(panel) {
+                    *sum += term;
+                }
+                a = b;
+            }
+        }
+        for d in &mut integral[CHANNELS..] {
+            *d /= temperature_k;
+        }
+        if !integral.iter().all(|x| x.is_finite()) {
+            return Err(CrossSectionError::InvalidData(
+                "non-finite Doppler integral",
+            ));
+        }
+        sigma.push(cross_sections(&integral[..CHANNELS]));
+        dsigma_dt.push(cross_sections(&integral[CHANNELS..]));
+    }
+    Ok(Broadened { sigma, dsigma_dt })
+}
+
+fn integration_knots(plan: &CrossSectionPlan<'_>) -> Vec<f64> {
+    let data = plan.material;
+    let mut points = Vec::new();
+    for r in &data.ranges {
+        points.extend([r.energy_low, r.energy_high]);
+        for group in &r.l_groups {
+            if group.lrx == 1 && group.awr > 0.0 {
+                points.push(-group.qx * (group.awr + 1.0) / group.awr);
+            }
+            for peak in &group.resonances {
+                let width = peak.gn.abs() + peak.gg.abs() + peak.gfa.abs() + peak.gfb.abs();
+                points.extend([peak.energy - width, peak.energy, peak.energy + width]);
+            }
+        }
+        if let Some(rml) = &r.rml {
+            for g in &rml.spin_groups {
+                for channel in &g.channels {
+                    let threshold = -channel.q * (rml.awr + 1.0) / rml.awr;
+                    if r.energy_low < threshold && threshold < r.energy_high {
+                        points.push(threshold);
+                    }
+                }
+                for peak in &g.resonances {
+                    let width = peak.gamma_gamma.abs()
+                        + peak
+                            .widths
+                            .iter()
+                            .map(|w| if rml.reduced_widths { w * w } else { w.abs() })
+                            .sum::<f64>();
+                    points.extend([peak.energy - width, peak.energy, peak.energy + width]);
+                }
+            }
+        }
+        if let Some(urr) = &r.urr {
+            for g in &urr.l_groups {
+                for spin in &g.j_groups {
+                    points.extend(&spin.energies);
+                }
+            }
+        }
+    }
+    for tab in data
+        .smooth
+        .values()
+        .chain(data.ranges.iter().filter_map(|r| r.ap_table.as_ref()))
+    {
+        points.extend(tab.points.iter().map(|p| p.0));
+    }
+    points.retain(|e| *e > 0.0 && e.is_finite());
+    for e in &mut points {
+        *e = e.sqrt();
+    }
+    points.sort_unstable_by(f64::total_cmp);
+    points.dedup();
+    points
+}
+
+fn narrow_kernel(
+    plan: &CrossSectionPlan<'_>,
+    v: f64,
+    u: f64,
+    cold: CrossSections,
+    knots: &[f64],
+) -> Result<Option<(CrossSections, CrossSections)>, CrossSectionError> {
+    let mut h = 0.25 * v;
+    let below = knots.partition_point(|w| *w < v);
+    let above = knots.partition_point(|w| *w <= v);
+    for w in below
+        .checked_sub(1)
+        .and_then(|i| knots.get(i))
+        .into_iter()
+        .chain(knots.get(above))
+    {
+        h = h.min(0.5 * (w - v).abs());
+    }
+    let weighted = |w: f64| -> Result<_, CrossSectionError> {
+        Ok(channels(plan.evaluate_one(w * w)?).map(|xs| xs * (w / v).powi(2)))
+    };
+    let center = channels(cold);
+    let curvature = |h: f64| -> Result<[f64; CHANNELS], CrossSectionError> {
+        let left = weighted(v - h)?;
+        let right = weighted(v + h)?;
+        Ok(std::array::from_fn(|i| {
+            ((right[i] - center[i]) + (left[i] - center[i])) / h / h
+        }))
+    };
+    let mut coarse = curvature(h)?;
+    let mut previous: Option<[f64; CHANNELS]> = None;
+    for _ in 0..16 {
+        h *= 0.5;
+        if h < 12.0 * u {
+            return Ok(None);
+        }
+        if v + h == v || v - h == v {
+            break;
+        }
+        let fine = curvature(h)?;
+        // Gaussian moments of the quartic through v, v±h and v±2h.
+        let second: [f64; CHANNELS] =
+            std::array::from_fn(|i| fine[i] + (fine[i] - coarse[i]) / 3.0);
+        let fourth_u2: [f64; CHANNELS] =
+            std::array::from_fn(|i| 4.0 * (coarse[i] - fine[i]) * (u / h).powi(2));
+        let slope = std::array::from_fn(|i| second[i] + fourth_u2[i] / 4.0);
+        if previous.is_some_and(|last| {
+            (0..CHANNELS).all(|i| {
+                let roundoff = 32.0 * f64::EPSILON * center[i].abs() / h / h;
+                (slope[i] - last[i]).abs() <= 1e-5 * slope[i].abs() + roundoff
+            })
+        }) {
+            let factor = BOLTZMANN_EV_PER_K / (4.0 * plan.material.awr);
+            let derivative = slope.map(|d| d * factor);
+            let value: [f64; CHANNELS] = std::array::from_fn(|i| {
+                center[i] + u * u * (second[i] / 4.0 + fourth_u2[i] / 32.0)
+            });
+            if derivative.iter().chain(&value).all(|x| x.is_finite()) {
+                return Ok(Some((cross_sections(&value), cross_sections(&derivative))));
+            }
+        }
+        previous = Some(slope);
+        coarse = fine;
+    }
+    Err(CrossSectionError::InvalidData(
+        "unresolved narrow-kernel derivative",
+    ))
+}
+
+#[cfg(test)]
+mod tests;

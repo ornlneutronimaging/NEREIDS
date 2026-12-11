@@ -403,6 +403,7 @@ pub fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         single_fit_baseline,
         single_fit_baseline_e_ref_ev,
         endf_cache,
+        endf_cache_notices: Vec::new(),
         provenance,
     }
 }
@@ -856,12 +857,12 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
 
     // 6. Restore ENDF library
     state.endf_library = match snap.endf_library.as_str() {
-        "ENDF/B-VIII.1" => nereids_endf::retrieval::EndfLibrary::EndfB8_1,
-        "JEFF-3.3" => nereids_endf::retrieval::EndfLibrary::Jeff3_3,
-        "JENDL-5" => nereids_endf::retrieval::EndfLibrary::Jendl5,
-        "TENDL-2023" => nereids_endf::retrieval::EndfLibrary::Tendl2023,
-        "CENDL-3.2" => nereids_endf::retrieval::EndfLibrary::Cendl3_2,
-        _ => nereids_endf::retrieval::EndfLibrary::EndfB8_0,
+        "ENDF/B-VIII.1" => nereids_io::endf::EndfLibrary::EndfB8_1,
+        "JEFF-3.3" => nereids_io::endf::EndfLibrary::Jeff3_3,
+        "JENDL-5" => nereids_io::endf::EndfLibrary::Jendl5,
+        "TENDL-2023" => nereids_io::endf::EndfLibrary::Tendl2023,
+        "CENDL-3.2" => nereids_io::endf::EndfLibrary::Cendl3_2,
+        _ => nereids_io::endf::EndfLibrary::EndfB8_0,
     };
 
     // 7. ENDF cache priority — build lookup from snapshot
@@ -1393,7 +1394,7 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
     if !missing.is_empty() {
         status.push_str(&format!(" (missing files: {})", missing.join(", ")));
     }
-    for msg in &mask_notices {
+    for msg in mask_notices.iter().chain(&snap.endf_cache_notices) {
         status.push_str(&format!(" — WARNING: {msg}"));
     }
     if let Some(ref msg) = detected_drift {

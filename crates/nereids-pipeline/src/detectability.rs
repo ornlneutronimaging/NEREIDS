@@ -26,9 +26,8 @@
 //! VENUS can resolve up to ~1 keV, so many more pairs become accessible at
 //! higher energies (e.g., Mn-55 resonance at ~337 eV).
 
-use nereids_core::elements;
 use nereids_endf::resonance::ResonanceData;
-use nereids_physics::resolution::ResolutionFunction;
+use nereids_physics::resolution::Resolution;
 use nereids_physics::transmission::{self, InstrumentParams, SampleParams, TransmissionError};
 use rayon::prelude::*;
 
@@ -86,7 +85,7 @@ pub struct TraceDetectabilityConfig<'a> {
     /// Sample temperature in Kelvin.
     pub temperature_k: f64,
     /// Optional resolution broadening function.
-    pub resolution: Option<&'a ResolutionFunction>,
+    pub resolution: Option<&'a Resolution>,
     /// Detection threshold (3.0 = standard 3σ detection limit).
     pub snr_threshold: f64,
 }
@@ -267,7 +266,9 @@ pub fn trace_detectability_survey(
     let mut results: Vec<(String, TraceDetectabilityReport)> = trace_candidates
         .par_iter()
         .map(|trace| {
-            let name = elements::element_symbol(trace.isotope.z())
+            let name = trace
+                .isotope
+                .element_symbol()
                 .map(|sym| format!("{}-{}", sym, trace.isotope.a()))
                 .unwrap_or_else(|| format!("Z{}-{}", trace.isotope.z(), trace.isotope.a()));
 
@@ -291,7 +292,7 @@ pub fn trace_detectability_survey(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nereids_endf::resonance::test_support::synthetic_isotope;
+    use nereids_testref::fixtures::synthetic_isotope;
 
     // --- Offline synthetic tests (no network required) ---
 
@@ -299,9 +300,9 @@ mod tests {
     #[test]
     fn test_synthetic_peak_snr() {
         // Matrix: weak resonance at 20 eV
-        let matrix = synthetic_isotope(74, 182, 20.0, 1e-3, 0.05);
+        let matrix = synthetic_isotope(74, 182, 181.948_204, 20.0, 1e-3, 0.05);
         // Trace: strong resonance at 8 eV (should dominate the |ΔT| spectrum)
-        let trace = synthetic_isotope(72, 178, 8.0, 0.5, 0.05);
+        let trace = synthetic_isotope(72, 178, 177.943_705, 8.0, 0.5, 0.05);
 
         let energies: Vec<f64> = (0..500).map(|i| 1.0 + (i as f64) * 49.0 / 499.0).collect();
 
@@ -342,11 +343,11 @@ mod tests {
     /// Survey sorting with synthetic isotopes (offline).
     #[test]
     fn test_synthetic_survey_sorting() {
-        let matrix = synthetic_isotope(74, 182, 20.0, 1e-3, 0.05);
+        let matrix = synthetic_isotope(74, 182, 181.948_204, 20.0, 1e-3, 0.05);
         // Strong trace (big resonance at 8 eV)
-        let strong_trace = synthetic_isotope(72, 178, 8.0, 0.5, 0.05);
+        let strong_trace = synthetic_isotope(72, 178, 177.943_705, 8.0, 0.5, 0.05);
         // Weak trace (tiny resonance at 30 eV)
-        let weak_trace = synthetic_isotope(26, 56, 30.0, 1e-5, 0.01);
+        let weak_trace = synthetic_isotope(26, 56, 55.934_936, 30.0, 1e-5, 0.01);
 
         let energies: Vec<f64> = (0..500).map(|i| 1.0 + (i as f64) * 49.0 / 499.0).collect();
 
@@ -383,9 +384,9 @@ mod tests {
     #[test]
     fn test_multi_matrix_baseline() {
         // Two matrix isotopes with resonances at different energies
-        let matrix_a = synthetic_isotope(74, 182, 20.0, 1e-3, 0.05);
-        let matrix_b = synthetic_isotope(26, 56, 35.0, 2e-3, 0.04);
-        let trace = synthetic_isotope(72, 178, 8.0, 0.5, 0.05);
+        let matrix_a = synthetic_isotope(74, 182, 181.948_204, 20.0, 1e-3, 0.05);
+        let matrix_b = synthetic_isotope(26, 56, 55.934_936, 35.0, 2e-3, 0.04);
+        let trace = synthetic_isotope(72, 178, 177.943_705, 8.0, 0.5, 0.05);
 
         let energies: Vec<f64> = (0..500).map(|i| 1.0 + (i as f64) * 49.0 / 499.0).collect();
 
@@ -437,8 +438,8 @@ mod tests {
     #[test]
     fn test_opaque_matrix_flags_high_opaque_fraction() {
         // Matrix with a strong resonance at 20 eV and very high density (1.0 at/barn)
-        let matrix = synthetic_isotope(74, 182, 20.0, 0.5, 0.05);
-        let trace = synthetic_isotope(72, 178, 8.0, 0.5, 0.05);
+        let matrix = synthetic_isotope(74, 182, 181.948_204, 20.0, 0.5, 0.05);
+        let trace = synthetic_isotope(72, 178, 177.943_705, 8.0, 0.5, 0.05);
 
         let energies: Vec<f64> = (0..500).map(|i| 1.0 + (i as f64) * 49.0 / 499.0).collect();
 
@@ -471,8 +472,8 @@ mod tests {
     /// Normal density: opaque_fraction should be 0 or very small.
     #[test]
     fn test_normal_density_not_opaque() {
-        let matrix = synthetic_isotope(74, 182, 20.0, 1e-3, 0.05);
-        let trace = synthetic_isotope(72, 178, 8.0, 0.5, 0.05);
+        let matrix = synthetic_isotope(74, 182, 181.948_204, 20.0, 1e-3, 0.05);
+        let trace = synthetic_isotope(72, 178, 177.943_705, 8.0, 0.5, 0.05);
 
         let energies: Vec<f64> = (0..500).map(|i| 1.0 + (i as f64) * 49.0 / 499.0).collect();
 

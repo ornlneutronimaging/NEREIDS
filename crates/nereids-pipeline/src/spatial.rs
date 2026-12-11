@@ -8,10 +8,7 @@ use rayon::prelude::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use nereids_physics::resolution::build_resolution_plan;
-use nereids_physics::transmission::{
-    InstrumentParams, broadened_cross_sections_on_working_grid, unbroadened_cross_sections,
-};
+use nereids_physics::transmission::{InstrumentParams, broadened_cross_sections_on_working_grid};
 
 use crate::error::PipelineError;
 use crate::pipeline::SpectrumFitResult;
@@ -106,12 +103,7 @@ pub struct SpatialResult {
     /// `Some` when `config.fit_energy_scale` is true; `None` otherwise.
     /// NaN at pixels where `converged_map` is `false`.
     pub l_scale_map: Option<Array2<f64>>,
-    /// Nominal flight path (m) the energy-scale fit was configured with —
-    /// recorded AT FIT TIME so downstream consumers (e.g. the GUI overlay's
-    /// per-pixel `SpectrumFitResult::corrected_energies`) reproduce the
-    /// transform with the fit's own flight path even if the live beamline
-    /// setting is edited afterwards (issue #634 review).  `Some` when
-    /// `config.fit_energy_scale` is true; `None` otherwise.
+    /// Nominal flight path in metres used for the per-pixel energy calibration.
     pub energy_scale_flight_path_m: Option<f64>,
     /// Global multiplicative-baseline coefficients `[b0, b1, b2]` (issue
     /// #635).  `Some` when a baseline was configured with
@@ -320,6 +312,7 @@ fn validate_spatial_fit_preflight(
     // properties, and the free-Anorm degeneracy is a config property) —
     // hoist them so the caller gets one clear error instead of an all-NaN
     // map with n_failed == n_total.
+    config.validate_resolution_path()?;
     validate_multiplicative_baseline(config)?;
 
     if input.is_counts() {
@@ -937,80 +930,46 @@ pub fn spatial_map_typed(
         }
     };
 
-    // Gaussian resolution needs cross sections on the extended energy grid.
     let instrument = config.resolution().map(|r| InstrumentParams {
         resolution: r.clone(),
     });
 
-    // Determine the working-grid layout FIRST, cheaply (no Doppler
-    // broadening): `resolution_working_grid` only builds the auxiliary grid
-    // geometry (boundary extension + resonance fine-structure) — it does NOT
-    // evaluate or broaden σ.  When the layout is the identity (tabulated / no
-    // resolution) the working grid IS the data grid, so no working-grid σ is
-    // needed and we must NOT pay for the full per-isotope
-    // `broadened_cross_sections_on_working_grid` just to discover the layout
-    // is trivial.  Only the genuine Gaussian aux-grid case below runs the
-    // expensive broadening.
-    let rd_refs: Vec<&_> = config.resonance_data().iter().collect();
-    let layout = nereids_physics::transmission::resolution_working_grid(
-        config.energies(),
-        instrument.as_ref(),
-        &rd_refs,
-    )
-    .map_err(PipelineError::Transmission)?;
-    let aux_grid_active = !layout.is_identity();
-
-    // (xs = data-grid σ, work_xs = working-grid σ when an aux grid exists).
-    let (xs, work_xs) = match config.precomputed_cross_sections().cloned() {
-        // Caller supplied data-grid σ.  When a Gaussian aux grid exists we
-        // still need working-grid σ for the #608-correct path, so recompute it
-        // from resonance data (the data-grid σ alone cannot be de-extracted
-        // back onto the aux grid).  When no aux grid exists the supplied σ is
-        // already the working-grid σ and we skip Doppler broadening entirely.
-        Some(cached) if !aux_grid_active => (cached, None),
-        Some(cached) => {
-            let working = broadened_cross_sections_on_working_grid(
-                config.energies(),
-                config.resonance_data(),
-                config.temperature_k(),
-                instrument.as_ref(),
-                cancel,
-            )?;
-            (cached, Some(Arc::new(working.sigma)))
-        }
-        None => {
-            let working = broadened_cross_sections_on_working_grid(
-                config.energies(),
-                config.resonance_data(),
-                config.temperature_k(),
-                instrument.as_ref(),
-                cancel,
-            )?;
-            if aux_grid_active {
-                // Aux grid: extract the data-grid σ; keep the working σ.
-                let data_xs: Vec<Vec<f64>> = working
-                    .sigma
-                    .iter()
-                    .map(|s| working.layout.extract(s))
-                    .collect();
-                (Arc::new(data_xs), Some(Arc::new(working.sigma)))
-            } else {
-                // Working grid == data grid: σ is the data-grid σ directly.
-                (Arc::new(working.sigma), None)
-            }
+    let cached = config.precomputed_cross_sections().cloned();
+    let (xs, work_xs, work_layout) = if let Some(xs) = &cached
+        && instrument.is_none()
+    {
+        (Arc::clone(xs), None, None)
+    } else {
+        let working = broadened_cross_sections_on_working_grid(
+            config.energies(),
+            config.resonance_data(),
+            config.temperature_k(),
+            instrument.as_ref(),
+            cancel,
+        )?;
+        if working.layout.is_identity() {
+            (
+                cached.unwrap_or_else(|| Arc::new(working.sigma)),
+                None,
+                None,
+            )
+        } else {
+            let xs = cached.unwrap_or_else(|| {
+                Arc::new(
+                    working
+                        .sigma
+                        .iter()
+                        .map(|s| working.layout.extract(s))
+                        .collect(),
+                )
+            });
+            (
+                xs,
+                Some(Arc::new(working.sigma)),
+                Some(Arc::new(working.layout)),
+            )
         }
     };
-
-    // Working-grid layout (energies + data-index map) shared across pixels,
-    // reusing the layout computed above.  Only attached when a Gaussian aux
-    // grid is active so the per-pixel precomputed model extracts data points
-    // after resolution; `None` for tabulated / no resolution.
-    let work_layout: Option<Arc<nereids_physics::transmission::WorkingGridLayout>> =
-        if work_xs.is_some() {
-            Some(Arc::new(layout))
-        } else {
-            None
-        };
 
     // When groups are active and temperature is NOT being fitted, collapse
     // per-member broadened XS into per-group σ_eff once here.  This avoids
@@ -1036,70 +995,22 @@ pub fn spatial_map_typed(
         }
     };
     let xs = collapse(&xs);
-    let work_xs = work_xs.as_ref().map(collapse);
-
-    // Build the resolution broadening plan once for the shared grid.
-    //
-    // The plan is valid for any per-pixel fit that applies resolution
-    // on the (fixed) data energy grid — i.e. every spatial dispatch
-    // EXCEPT the energy-scale (TZERO) path, where the grid changes
-    // per (t0, l_scale) trial.  In that case the plan would always
-    // miss so we skip the build; `EnergyScaleTransmissionModel` runs
-    // the non-plan broadening path (see its `evaluate_at` comment).
-    //
-    // `build_resolution_plan` returns `None` for Gaussian resolution
-    // (no worthwhile cache at this level) and `Some(plan)` for
-    // tabulated kernels.  The error branch fires only on an unsorted
-    // grid; when `precomputed_cross_sections` is already cached
-    // (`config.precomputed_cross_sections().is_some()`), the
-    // `broadened_cross_sections` call above is skipped, so the plan
-    // build here is the *first* sort-check in that path.  Wrapping
-    // the `ResolutionError` via `TransmissionError::from` keeps the
-    // outward-facing error variant (`PipelineError::Transmission`)
-    // consistent regardless of cache state.
-    let resolution_plan: Option<Arc<nereids_physics::resolution::ResolutionPlan>> =
-        if !config.fit_energy_scale() {
-            match config.resolution() {
-                // Route the unsorted-grid failure through
-                // `TransmissionError::Resolution` so callers observe
-                // the same error variant whether or not
-                // `precomputed_cross_sections` is cached (the non-
-                // cached path already surfaces this via
-                // `broadened_cross_sections`).
-                Some(res) => build_resolution_plan(config.energies(), res)
-                    .map_err(|e| {
-                        PipelineError::Transmission(
-                            nereids_physics::transmission::TransmissionError::from(e),
-                        )
-                    })?
-                    .map(Arc::new),
-                None => None,
+    let mut work_xs = work_xs.as_ref().map(collapse);
+    if config.precomputed_cross_sections().is_some()
+        && let (Some(work), Some(layout)) = (&mut work_xs, &work_layout)
+    {
+        for (extended, row) in Arc::make_mut(work).iter_mut().zip(xs.iter()) {
+            for (&i, &value) in layout.data_indices.iter().zip(row) {
+                extended[i] = value;
             }
-        } else {
-            None
-        };
+        }
+    }
 
-    // Precompute unbroadened (base) cross-sections for temperature fitting.
-    // This avoids 74× overhead from redundant Reich-Moore evaluation per
-    // KL iteration (112ms Reich-Moore vs 1.5ms Doppler rebroadening).
     let fast_config = if config.fit_temperature() {
-        // Bare `?`: the `From<TransmissionError>` impl maps
-        // `TransmissionError::Cancelled` to `PipelineError::Cancelled`,
-        // keeping the documented uniform-Cancelled contract when the user
-        // cancels during this (expensive) Reich-Moore precompute.  A
-        // `.map_err(PipelineError::Transmission)` here would bypass that
-        // conversion and surface cancellation as an error.
-        let base_xs: Vec<Vec<f64>> =
-            unbroadened_cross_sections(config.energies(), config.resonance_data(), cancel)?;
-        let mut cfg = config
+        config
             .clone()
             .with_precomputed_cross_sections(xs)
-            .with_precomputed_base_xs(Arc::new(base_xs))
-            .with_compute_covariance(true);
-        if let Some(plan) = resolution_plan.clone() {
-            cfg = cfg.with_precomputed_resolution_plan(plan);
-        }
-        cfg
+            .with_compute_covariance(true)
     } else {
         // For non-temperature path: xs is already collapsed to σ_eff when
         // groups are active, so clear group mapping to prevent double-collapse
@@ -1112,17 +1023,8 @@ pub fn spatial_map_typed(
         let mut cfg = cfg
             .with_precomputed_cross_sections(xs)
             .with_compute_covariance(true);
-        // Issue #608: attach the working-grid σ + layout for the Gaussian
-        // aux-grid path so each per-pixel `PrecomputedTransmissionModel` applies
-        // resolution on the working grid and extracts the data points last.
-        // `with_precomputed_cross_sections` (above) clears any stale work σ, so
-        // this must come AFTER it.  `None` for tabulated / no resolution (the
-        // model uses the data-grid σ directly).
         if let (Some(work_xs), Some(layout)) = (work_xs.clone(), work_layout.clone()) {
             cfg = cfg.with_precomputed_work_cross_sections(work_xs, layout);
-        }
-        if let Some(plan) = resolution_plan.clone() {
-            cfg = cfg.with_precomputed_resolution_plan(plan);
         }
         cfg
     };
@@ -1492,9 +1394,7 @@ mod tests {
     use nereids_fitting::transmission_model::PrecomputedTransmissionModel;
 
     use crate::pipeline::UnifiedFitConfig;
-    use nereids_endf::resonance::test_support::{
-        synthetic_single_resonance, u238_single_resonance,
-    };
+    use nereids_testref::fixtures::{synthetic_single_resonance, u238_single_resonance};
 
     /// Build a synthetic transmission stack of shape `(n_e, height, width)`
     /// where every pixel holds the same spectrum for a known density.
@@ -1502,6 +1402,7 @@ mod tests {
         res_data: &nereids_endf::resonance::ResonanceData,
         true_density: f64,
         energies: &[f64],
+        temperature_k: f64,
         height: usize,
         width: usize,
     ) -> (Array3<f64>, Array3<f64>) {
@@ -1509,7 +1410,7 @@ mod tests {
         let xs = nereids_physics::transmission::broadened_cross_sections(
             energies,
             std::slice::from_ref(res_data),
-            0.0,
+            temperature_k,
             None,
             None,
         )
@@ -1519,7 +1420,6 @@ mod tests {
             density_indices: Arc::new(vec![0]),
             energies: None,
             instrument: None,
-            resolution_plan: None,
 
             work_layout: None,
         };
@@ -1545,7 +1445,7 @@ mod tests {
         true_density: f64,
         energies: &[f64],
     ) -> (Array3<f64>, Array3<f64>) {
-        synthetic_grid_transmission(res_data, true_density, energies, 4, 4)
+        synthetic_grid_transmission(res_data, true_density, energies, 0.0, 4, 4)
     }
 
     /// Build a 4x4 synthetic counts stack from known density.
@@ -1715,7 +1615,7 @@ mod tests {
         let energies: Vec<f64> = (0..101).map(|i| 1.0 + (i as f64) * 0.1).collect();
         // A wide grid: many real LM fits, so the watcher reliably flips
         // `cancel` mid-run (after pixel 1, with dozens of pixels left to skip).
-        let (t_3d, u_3d) = synthetic_grid_transmission(&data, 0.0005, &energies, 1, 64);
+        let (t_3d, u_3d) = synthetic_grid_transmission(&data, 0.0005, &energies, 0.0, 1, 64);
 
         let config = UnifiedFitConfig::new(
             energies,
@@ -1783,79 +1683,6 @@ mod tests {
         );
     }
 
-    /// Cancellation during the `fit_temperature` precompute must surface
-    /// as `Err(Cancelled)`, not `Err(Transmission(Cancelled))`.
-    ///
-    /// The expensive Reich-Moore base-XS precompute
-    /// (`unbroadened_cross_sections`) polls `cancel` internally and
-    /// returns `TransmissionError::Cancelled`; the documented contract is
-    /// that every cancellation path yields `PipelineError::Cancelled`
-    /// (the `From<TransmissionError>` impl performs that mapping — a
-    /// `.map_err(PipelineError::Transmission)` on the call site would
-    /// bypass it and turn a clean user cancel into an error toast).
-    ///
-    /// Window engineering, so the flip deterministically lands inside
-    /// the `unbroadened_cross_sections` call rather than some other
-    /// (already correctly mapped) cancellation poll: the caller supplies
-    /// precomputed broadened cross-sections, which removes the earlier
-    /// expensive broadened-XS window entirely, and the energy grid is
-    /// dense enough that the base-XS precompute takes tens of
-    /// milliseconds while the watcher flips `cancel` a few ms in.
-    /// Wherever the flip lands the correct result is `Err(Cancelled)`,
-    /// so the assertion can never flake — only the discrimination
-    /// margin varies.  (Mutation-checked: restoring the `map_err` makes
-    /// this test fail.)
-    #[test]
-    fn test_fit_temperature_precompute_cancellation_maps_to_cancelled() {
-        use std::sync::atomic::AtomicBool;
-
-        let data = u238_single_resonance();
-        // Dense grid: make the base-XS (Reich-Moore) precompute long
-        // enough that a few-ms cancel lands inside it on any realistic
-        // machine.
-        let n_e = 100_001usize;
-        let energies: Vec<f64> = (0..n_e).map(|i| 1.0 + (i as f64) * 2e-4).collect();
-        let (t_3d, u_3d) = synthetic_grid_transmission(&data, 0.0005, &energies, 2, 2);
-
-        // Caller-supplied broadened XS (values irrelevant — the fit is
-        // cancelled before any pixel is evaluated) skip the broadened
-        // precompute, so the only long-running pre-sweep stage left is
-        // the fit_temperature base-XS precompute under test.
-        let precomputed_xs = vec![vec![0.0f64; n_e]];
-
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![data],
-            vec!["U-238".into()],
-            293.6,
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        .with_fit_temperature(true)
-        .with_precomputed_cross_sections(precomputed_xs.into());
-
-        let input = InputData3D::Transmission {
-            transmission: t_3d.view(),
-            uncertainty: u_3d.view(),
-        };
-
-        let cancel = AtomicBool::new(false);
-        let result = std::thread::scope(|s| {
-            s.spawn(|| {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-                cancel.store(true, Ordering::Relaxed);
-            });
-            spatial_map_typed(&input, &config, None, Some(&cancel), None)
-        });
-
-        assert!(
-            matches!(result, Err(PipelineError::Cancelled)),
-            "cancellation during the fit_temperature precompute must map to \
-             Err(Cancelled), got {result:?}"
-        );
-    }
-
     /// Build a minimal synthetic tabulated resolution kernel.  Two
     /// reference energies × a 5-point triangular offset-weight block
     /// is enough to exercise the plan build + apply hot path without
@@ -1889,21 +1716,9 @@ mod tests {
             .to_string()
     }
 
-    /// Gate: end-to-end smoke + determinism test for the per-pixel
-    /// spatial path with an attached resolution plan (tabulated
-    /// kernel).  Asserts that `spatial_map_typed` runs to
-    /// completion, most pixels converge, the recovered mean density
-    /// is sensible on the synthetic fixture, and every converged
-    /// pixel in the 4×4 crop produces a bit-identical density (no
-    /// plan-cache state leaks across the rayon fanout).
-    ///
-    /// Exact `apply_resolution` / `apply_resolution_with_plan`
-    /// equivalence is covered bit-for-bit by the unit tests in
-    /// `resolution.rs`; this spatial test only confirms that plan
-    /// attachment does not disturb the higher-level dispatch.
     #[test]
-    fn test_spatial_map_typed_with_resolution_plan_converges_and_is_deterministic() {
-        use nereids_physics::resolution::{ResolutionFunction, TabulatedResolution};
+    fn test_spatial_map_typed_with_tabulated_resolution_converges_and_is_deterministic() {
+        use nereids_physics::resolution::{Resolution, TabulatedResolution};
 
         let data = u238_single_resonance();
         let true_density = 0.0005;
@@ -1911,7 +1726,7 @@ mod tests {
         let (t_3d, u_3d) = synthetic_4x4_transmission(&data, true_density, &energies);
 
         let tab = TabulatedResolution::from_text(&synthetic_tabulated_text(), 25.0).unwrap();
-        let resolution = ResolutionFunction::Tabulated(Arc::new(tab));
+        let resolution = Resolution::Tabulated(Arc::new(tab));
 
         let config = UnifiedFitConfig::new(
             energies.clone(),
@@ -1928,33 +1743,28 @@ mod tests {
             uncertainty: u_3d.view(),
         };
 
-        let result_with_plan = spatial_map_typed(&input, &config, None, None, None).unwrap();
-        assert_eq!(result_with_plan.n_total, 16);
+        let result_with_resolution = spatial_map_typed(&input, &config, None, None, None).unwrap();
+        assert_eq!(result_with_resolution.n_total, 16);
         assert!(
-            result_with_plan.n_converged >= 14,
-            "plan path: {} / 16 pixels converged",
-            result_with_plan.n_converged,
+            result_with_resolution.n_converged >= 14,
+            "tabulated resolution: {} / 16 pixels converged",
+            result_with_resolution.n_converged,
         );
 
-        let d = &result_with_plan.density_maps[0];
-        let conv = &result_with_plan.converged_map;
+        let d = &result_with_resolution.density_maps[0];
+        let conv = &result_with_resolution.converged_map;
         let mean: f64 = d
             .iter()
             .zip(conv.iter())
             .filter(|(_, c)| **c)
             .map(|(d, _)| *d)
             .sum::<f64>()
-            / result_with_plan.n_converged.max(1) as f64;
+            / result_with_resolution.n_converged.max(1) as f64;
         assert!(
             (mean - true_density).abs() / true_density < 0.10,
-            "mean density with plan: {mean}, true: {true_density}"
+            "mean density with resolution: {mean}, true: {true_density}"
         );
 
-        // Every converged pixel in the 4x4 crop shares the identical
-        // input spectrum, so every density-map entry must be bit-
-        // equal to every other converged entry.  This catches any
-        // plan-cache corruption that would leak pixel-specific state
-        // across the rayon fanout.
         let reference = d
             .iter()
             .zip(conv.iter())
@@ -1966,24 +1776,16 @@ mod tests {
                 assert_eq!(
                     cell.to_bits(),
                     reference.to_bits(),
-                    "plan cache leaked pixel-specific state: density cell {cell} != reference {reference}"
+                    "density cell {cell} != reference {reference}"
                 );
             }
         }
     }
 
-    /// Issue #608: the GAUSSIAN-resolution spatial path — `spatial_map_typed`'s
-    /// `aux_grid_active` branch (work σ via `broadened_cross_sections_on_working_grid`,
-    /// per-pixel injection through `with_precomputed_work_cross_sections`) plus
-    /// `build_transmission_model`'s working-grid selection — is the bulk of the
-    /// #608 wiring but had no integration test (only the Tabulated/plan path,
-    /// above, was covered).  Mirror that test with `ResolutionFunction::Gaussian`,
-    /// data generated by `forward_model` WITH the same Gaussian (so the fit can
-    /// recover density), a ‖kernel − none‖ non-vacuity pre-check, and per-pixel
-    /// density recovery + determinism assertions.
+    /// Recover spatial densities from a Gaussian-broadened transmission spectrum.
     #[test]
     fn test_spatial_map_typed_gaussian_aux_grid_recovers_density() {
-        use nereids_physics::resolution::{ResolutionFunction, ResolutionParams};
+        use nereids_physics::resolution::{GaussianParams, Resolution};
         use nereids_physics::transmission::{SampleParams, forward_model};
 
         let data = u238_single_resonance(); // resonance @ ~6.674 eV
@@ -1991,9 +1793,7 @@ mod tests {
         let temperature = 300.0;
         let energies: Vec<f64> = (0..101).map(|i| 1.0 + (i as f64) * 0.1).collect();
         let inst = Arc::new(InstrumentParams {
-            resolution: ResolutionFunction::Gaussian(
-                ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
-            ),
+            resolution: Resolution::Gaussian(GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap()),
         });
 
         // Synthetic data CONSISTENT with a Gaussian-broadened forward model, so
@@ -2033,8 +1833,8 @@ mod tests {
             vec![data],
             vec!["U-238".into()],
             temperature,
-            Some(ResolutionFunction::Gaussian(
-                ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+            Some(Resolution::Gaussian(
+                GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
             )),
             vec![0.001],
         )
@@ -2094,7 +1894,7 @@ mod tests {
     /// σ to hit the `Some(cached)` arm.
     #[test]
     fn test_spatial_map_typed_gaussian_aux_grid_with_precomputed_sigma() {
-        use nereids_physics::resolution::{ResolutionFunction, ResolutionParams};
+        use nereids_physics::resolution::{GaussianParams, Resolution};
         use nereids_physics::transmission::{
             SampleParams, broadened_cross_sections, forward_model,
         };
@@ -2104,9 +1904,7 @@ mod tests {
         let temperature = 300.0;
         let energies: Vec<f64> = (0..101).map(|i| 1.0 + (i as f64) * 0.1).collect();
         let inst = Arc::new(InstrumentParams {
-            resolution: ResolutionFunction::Gaussian(
-                ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
-            ),
+            resolution: Resolution::Gaussian(GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap()),
         });
         let sample = SampleParams::new(temperature, vec![(data.clone(), true_density)]).unwrap();
         let t_1d = forward_model(&energies, &sample, Some(&inst)).unwrap();
@@ -2136,8 +1934,8 @@ mod tests {
             vec![data],
             vec!["U-238".into()],
             temperature,
-            Some(ResolutionFunction::Gaussian(
-                ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+            Some(Resolution::Gaussian(
+                GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
             )),
             vec![0.001],
         )
@@ -3313,7 +3111,7 @@ mod tests {
     fn test_spatial_map_typed_allows_energy_scale_with_temperature() {
         let rd = u238_single_resonance();
         let energies: Vec<f64> = (0..51).map(|i| 1.0 + (i as f64) * 0.2).collect();
-        let (t_3d, u_3d) = synthetic_4x4_transmission(&rd, 0.001, &energies);
+        let (t_3d, u_3d) = synthetic_grid_transmission(&rd, 0.001, &energies, 300.0, 4, 4);
         let data = InputData3D::Transmission {
             transmission: t_3d.view(),
             uncertainty: u_3d.view(),
@@ -3987,7 +3785,6 @@ mod tests {
             density_indices: Arc::new(vec![0]),
             energies: None,
             instrument: None,
-            resolution_plan: None,
 
             work_layout: None,
         };
@@ -4211,7 +4008,7 @@ mod tests {
         // error rather than silently falling back to per-pixel baselines.
         let data = u238_single_resonance();
         let energies: Vec<f64> = (0..101).map(|i| 1.0 + (i as f64) * 0.1).collect();
-        let (t_3d, sigma_3d) = synthetic_grid_transmission(&data, 0.002, &energies, 2, 2);
+        let (t_3d, sigma_3d) = synthetic_grid_transmission(&data, 0.002, &energies, 0.0, 2, 2);
         let e_ref = nereids_fitting::transmission_model::baseline_reference_energy(&energies);
         let mut t_bl = t_3d.clone();
         for y in 0..2 {
@@ -4251,7 +4048,7 @@ mod tests {
     fn spatial_rejects_free_anorm_with_baseline_up_front() {
         let data = u238_single_resonance();
         let energies: Vec<f64> = (0..11).map(|i| 1.0 + (i as f64) * 0.1).collect();
-        let (t_3d, sigma_3d) = synthetic_grid_transmission(&data, 0.002, &energies, 2, 2);
+        let (t_3d, sigma_3d) = synthetic_grid_transmission(&data, 0.002, &energies, 0.0, 2, 2);
         let config = UnifiedFitConfig::new(
             energies,
             vec![data],
@@ -4283,7 +4080,7 @@ mod tests {
         // warning on the SpatialResult even when pixels fail to converge.
         let data = u238_single_resonance();
         let energies: Vec<f64> = (0..101).map(|i| 1.0 + (i as f64) * 0.1).collect();
-        let (t_3d, sigma_3d) = synthetic_grid_transmission(&data, 0.002, &energies, 2, 2);
+        let (t_3d, sigma_3d) = synthetic_grid_transmission(&data, 0.002, &energies, 0.0, 2, 2);
         let config = UnifiedFitConfig::new(
             energies,
             vec![data],

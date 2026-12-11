@@ -19,18 +19,18 @@
 
 use std::sync::Arc;
 
-use nereids_endf::resonance::test_support::synthetic_isotope_multi;
 use nereids_fitting::lm::{self, LmConfig};
 use nereids_fitting::parameters::{FitParameter, ParameterSet};
 use nereids_fitting::resolution_calib::{
     CalibrationConfig, ResolutionFamily, calibrate_resolution,
 };
 use nereids_fitting::transmission_model::TransmissionFitModel;
-use nereids_physics::ikeda_carpenter::{
+use nereids_physics::resolution::Resolution;
+use nereids_physics::resolution::ikeda_carpenter::{
     EnergyLaw, IkedaCarpenter, IkedaCarpenterParams, SynthesisGrid,
 };
-use nereids_physics::resolution::ResolutionFunction;
 use nereids_physics::transmission::{InstrumentParams, SampleParams, forward_model};
+use nereids_testref::fixtures::synthetic_isotope_multi;
 use rand::SeedableRng;
 use rand_chacha::ChaCha12Rng;
 use rand_distr::{Distribution, Normal};
@@ -64,6 +64,7 @@ fn closed_loop(t_true_k: f64) {
     let ta181 = synthetic_isotope_multi(
         73,
         181,
+        180.947_996,
         &[
             (10.36, 0.003, 0.058),
             (24.0, 0.009, 0.060),
@@ -117,7 +118,7 @@ fn closed_loop(t_true_k: f64) {
     )
     .unwrap();
     let inst_truth = InstrumentParams {
-        resolution: ResolutionFunction::IkedaCarpenter(Arc::new(ic_truth)),
+        resolution: Resolution::IkedaCarpenter(Arc::new(ic_truth)),
     };
     // FGM Doppler broadening at t_true_k is applied inside forward_model.
     let clean = forward_model(&energies, &sample, Some(&inst_truth)).unwrap();
@@ -170,7 +171,7 @@ fn closed_loop(t_true_k: f64) {
     );
     // Decoded recovery (loose windows: β and R act jointly via the storage
     // tail, so their marginals are broad under noise).
-    let ResolutionFunction::IkedaCarpenter(ic_cal) = &cal.resolution else {
+    let Resolution::IkedaCarpenter(ic_cal) = &cal.resolution else {
         panic!("expected an IC resolution");
     };
     let p = ic_cal.params();
@@ -217,7 +218,6 @@ fn closed_loop(t_true_k: f64) {
         })),
         (vec![0], vec![1.0]),
         Some(1), // params[1] = temperature
-        None,
     )
     .unwrap();
     let mut params = ParameterSet::new(vec![

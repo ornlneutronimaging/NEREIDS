@@ -14,9 +14,7 @@ nereids-endf = { workspace = true }
 nereids-physics = { workspace = true }
 
 [dev-dependencies]
-# Exposes `nereids_endf::resonance::test_support` — synthetic
-# `ResonanceData` builders shared with sibling crates' tests.
-nereids-endf = { workspace = true, features = ["test-support"] }
+nereids-testref = { workspace = true }
 # Seeded synthetic noise for the IC closed-loop acceptance test (#642).
 # rand_chacha pins the stream algorithm (ChaCha12): StdRng's stream is
 # documented unstable across rand versions and would silently change the

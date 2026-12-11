@@ -9,7 +9,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use nereids_core::constants::{EV_TO_JOULES, NEUTRON_MASS_KG};
+use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
 use nereids_fitting::joint_poisson::{self, JointPoissonFitConfig, JointPoissonObjective};
 use nereids_fitting::lm::{self, FitModel, LmConfig, LmResult};
@@ -18,7 +18,7 @@ use nereids_fitting::transmission_model::{
     EnergyScaleTransmissionModel, MultiplicativeBaselineModel, NormalizedTransmissionModel,
     PrecomputedTransmissionModel, TransmissionFitModel,
 };
-use nereids_physics::resolution::ResolutionFunction;
+use nereids_physics::resolution::Resolution;
 use nereids_physics::transmission::InstrumentParams;
 
 use crate::error::PipelineError;
@@ -29,7 +29,7 @@ use crate::error::PipelineError;
 /// Gaussian-resolution path.
 type PrecomputedWorkXs = (
     Arc<Vec<Vec<f64>>>,
-    Arc<nereids_physics::transmission::WorkingGridLayout>,
+    Arc<nereids_physics::resolution::WorkingGrid>,
 );
 
 /// SAMMY-style normalization and background configuration.
@@ -264,7 +264,7 @@ pub struct UnifiedFitConfig {
     resonance_data: Vec<ResonanceData>,
     isotope_names: Vec<String>,
     temperature_k: f64,
-    resolution: Option<ResolutionFunction>,
+    resolution: Option<Resolution>,
     initial_densities: Vec<f64>,
     fit_temperature: bool,
     compute_covariance: bool,
@@ -292,38 +292,11 @@ pub struct UnifiedFitConfig {
 
     // ── Precomputed caches (injected by spatial_map_typed) ──
     precomputed_cross_sections: Option<Arc<Vec<Vec<f64>>>>,
-    /// Doppler-broadened σ on the **working grid** + the working-grid layout,
-    /// injected by [`spatial_map_typed`] for the fixed-calibration /
-    /// fixed-temperature precomputed path (issue #608).
-    ///
-    /// When a Gaussian resolution function is active, the working grid is the
-    /// auxiliary extended grid (boundary extension + resonance fine-structure);
-    /// storing σ there lets each per-pixel [`PrecomputedTransmissionModel`]
-    /// apply Beer-Lambert + resolution on the working grid and extract the data
-    /// points last — matching `forward_model`.  For tabulated / no resolution
-    /// the working grid IS the data grid and this is `None` (the model uses the
-    /// data-grid `precomputed_cross_sections` directly).
-    ///
-    /// `precomputed_cross_sections` still carries the **data-grid** σ for the
-    /// shape validation; this field is the separate
-    /// working-grid copy consumed only by `build_transmission_model`'s
-    /// precomputed branch.
+    /// Cross sections sampled at the extended working energies.
     precomputed_work_cross_sections: Option<PrecomputedWorkXs>,
-    precomputed_base_xs: Option<Arc<Vec<Vec<f64>>>>,
-    /// Resolution broadening plan built once for `(energies, resolution)`.
-    ///
-    /// Populated by [`spatial_map_typed`] when the data grid is shared
-    /// across every pixel, so each per-pixel fit reuses a single
-    /// hoisted TOF / kernel-interpolation / bracket table instead of
-    /// rebuilding it every broadening call.  `None` ⇒ the fit-model
-    /// layer falls back to the per-call broadening path with byte-
-    /// identical output.
-    precomputed_resolution_plan: Option<Arc<nereids_physics::resolution::ResolutionPlan>>,
 
     // ── Energy-scale calibration (SAMMY TZERO equivalent) ──
-    /// When true, fit t₀ (μs) and L_scale (dimensionless) parameters.
-    /// These adjust the energy axis during fitting:
-    ///   E_corr = (TOF_FACTOR * L * L_scale / (t_nom - t₀))²
+    /// Fit the time origin and flight path scale.
     fit_energy_scale: bool,
     /// Initial t₀ value in microseconds (default 0.0).
     t0_init_us: f64,
@@ -342,24 +315,7 @@ pub struct UnifiedFitConfig {
     energy_scale_seed_enabled: bool,
 
     // ── Fit energy range restriction (SAMMY EMIN/EMAX equivalent) ──
-    /// User-specified fit-energy-range restriction.  When `Some((min,
-    /// max))`, the configured `energies` grid is expected to extend
-    /// beyond `[min, max]` by a kernel-margin (~5×FWHM); the GUI / pre-
-    /// processing layer slices the input data to that extended grid
-    /// before constructing this config.  The solver cost functions
-    /// (LM transmission and joint-Poisson PBD) mask residuals outside
-    /// `[min, max]` to zero so resonance contributions just inside the
-    /// boundaries are correctly broadened.
-    ///
-    /// `None` (default) = full grid, no masking.  Reduced χ² / dof
-    /// counts are computed against the active bin count when masking
-    /// is in effect.  SAMMY equivalent: the `EMIN` / `EMAX` analysis
-    /// limits (INPut-file card set 2, manual Table VI A.1); the kernel
-    /// margin follows the same endpoint-extension principle as SAMMY's
-    /// auxiliary grid (general construction Sec. III.A.2(c); the
-    /// quantitative `[Emin − Wmin, Emax + Wmax]` statement is in the
-    /// Leal-Hwang procedure, Sec. III.B.2), with a deliberately
-    /// conservative 5×FWHM margin.
+    /// Optional energy interval in eV used for residuals and degrees of freedom.
     fit_energy_range: Option<(f64, f64)>,
 
     // ── Isotope group mapping (optional) ──
@@ -399,7 +355,7 @@ impl UnifiedFitConfig {
         resonance_data: Vec<ResonanceData>,
         isotope_names: Vec<String>,
         temperature_k: f64,
-        resolution: Option<ResolutionFunction>,
+        resolution: Option<Resolution>,
         initial_densities: Vec<f64>,
     ) -> Result<Self, FitConfigError> {
         if energies.is_empty() {
@@ -444,8 +400,6 @@ impl UnifiedFitConfig {
             counts_enable_polish: None,
             precomputed_cross_sections: None,
             precomputed_work_cross_sections: None,
-            precomputed_base_xs: None,
-            precomputed_resolution_plan: None,
 
             fit_energy_scale: false,
             t0_init_us: 0.0,
@@ -533,10 +487,8 @@ impl UnifiedFitConfig {
 
     /// Restrict the fit cost function to bins inside `[min_eV, max_eV]`
     /// (SAMMY EMIN/EMAX equivalent).  The configured `energies` grid is
-    /// expected to extend by ~5×FWHM beyond `[min, max]` on each side
-    /// (the GUI / pre-processing layer handles this); the LM and
-    /// joint-Poisson cost paths mask residuals outside `[min, max]` to
-    /// zero so resonance broadening at the boundaries is correct.
+    /// extended according to the kernel support. The LM and joint-Poisson
+    /// costs mask residuals outside the active interval.
     /// `None` (default) = full grid, no masking.
     ///
     /// Validates the range up-front so non-finite or reversed bounds
@@ -607,53 +559,14 @@ impl UnifiedFitConfig {
         self
     }
 
-    /// Attach the **working-grid** Doppler-broadened σ + its layout for the
-    /// fixed-calibration / fixed-temperature precomputed path (issue #608).
-    ///
-    /// When set, `build_transmission_model` builds a
-    /// [`PrecomputedTransmissionModel`] whose σ live on the working grid and
-    /// whose `evaluate` / `analytical_jacobian` apply resolution on the working
-    /// grid and extract the data points last — matching `forward_model`.  The
-    /// data-grid `precomputed_cross_sections` must still be set (for the
-    /// shape validation); for tabulated / no
-    /// resolution the working grid equals the data grid and this is left
-    /// `None`.
-    ///
-    /// The σ + layout are not validated here (this is an infallible builder
-    /// setter); shape/consistency are checked once up front in
-    /// `validate_precomputed_cross_sections`, which every public entry point
-    /// (`fit_spectrum_typed`, `spatial_map_typed`)
-    /// calls before any forward-model build or per-pixel loop — mirroring how
-    /// [`Self::with_precomputed_cross_sections`] is validated.
+    /// Cross sections sampled at the extended working energies.
     #[must_use]
     pub fn with_precomputed_work_cross_sections(
         mut self,
         xs: Arc<Vec<Vec<f64>>>,
-        layout: Arc<nereids_physics::transmission::WorkingGridLayout>,
+        layout: Arc<nereids_physics::resolution::WorkingGrid>,
     ) -> Self {
         self.precomputed_work_cross_sections = Some((xs, layout));
-        self
-    }
-
-    #[must_use]
-    pub fn with_precomputed_base_xs(mut self, xs: Arc<Vec<Vec<f64>>>) -> Self {
-        self.precomputed_base_xs = Some(xs);
-        self
-    }
-
-    /// Attach a prebuilt resolution plan for the config's energy grid.
-    ///
-    /// The caller (typically `spatial_map_typed`) must ensure that
-    /// `plan.target_energies()` equals `self.energies()`, otherwise
-    /// the fit-model layer will return either a length-mismatch
-    /// error or `ResolutionError::PlanGridMismatch` (for a different
-    /// same-length grid) on the first broadening call.
-    #[must_use]
-    pub fn with_precomputed_resolution_plan(
-        mut self,
-        plan: Arc<nereids_physics::resolution::ResolutionPlan>,
-    ) -> Self {
-        self.precomputed_resolution_plan = Some(plan);
         self
     }
 
@@ -732,7 +645,6 @@ impl UnifiedFitConfig {
         // Clear stale caches — the isotope set changed.
         self.precomputed_cross_sections = None;
         self.precomputed_work_cross_sections = None;
-        self.precomputed_base_xs = None;
         Ok(self)
     }
 
@@ -750,7 +662,7 @@ impl UnifiedFitConfig {
     pub fn temperature_k(&self) -> f64 {
         self.temperature_k
     }
-    pub fn resolution(&self) -> Option<&ResolutionFunction> {
+    pub fn resolution(&self) -> Option<&Resolution> {
         self.resolution.as_ref()
     }
     pub fn initial_densities(&self) -> &[f64] {
@@ -773,6 +685,19 @@ impl UnifiedFitConfig {
     pub fn counts_enable_polish(&self) -> Option<bool> {
         self.counts_enable_polish
     }
+    pub(crate) fn validate_resolution_path(&self) -> Result<(), PipelineError> {
+        if self.fit_energy_scale
+            && let Some(r) = self.resolution()
+            && (r.flight_path_m() - self.flight_path_m).abs()
+                > 16.0 * f64::EPSILON * self.flight_path_m
+        {
+            return Err(PipelineError::InvalidParameter(
+                "energy scale and resolution require the same nominal flight path".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Whether SAMMY TZERO energy-scale calibration is enabled
     /// (see [`Self::with_energy_scale`]).
     pub fn fit_energy_scale(&self) -> bool {
@@ -894,6 +819,7 @@ pub fn fit_spectrum_typed(
     input: &InputData,
     config: &UnifiedFitConfig,
 ) -> Result<SpectrumFitResult, PipelineError> {
+    config.validate_resolution_path()?;
     let n_e = config.energies().len();
 
     // Validate temperature when fitting is requested
@@ -1577,15 +1503,11 @@ fn peak_match_energy_scale_seed(
             _ => best[k] = Some((e_dip, depth)),
         }
     }
-    // Matched (tof_nominal, tof_measured) pairs.  The common factor
-    // `tof_factor · flight_path` must match `EnergyScaleTransmissionModel`'s
-    // `corrected_energies` (it cancels in the slope but sets the intercept t0).
-    let tof_factor = (0.5 * NEUTRON_MASS_KG / EV_TO_JOULES).sqrt() * 1.0e6;
-    let c = tof_factor * flight_path_m;
+    let scale = EnergyScale::nominal(flight_path_m);
     let pairs: Vec<(f64, f64)> = res_e
         .iter()
         .zip(best.iter())
-        .filter_map(|(&re, b)| b.map(|(e_dip, _)| (c / re.sqrt(), c / e_dip.sqrt())))
+        .filter_map(|(&re, b)| b.map(|(e_dip, _)| (scale.tof_us(re), scale.tof_us(e_dip))))
         .collect();
     if pairs.len() < 2 {
         return None;
@@ -2278,166 +2200,79 @@ fn build_transmission_model(
     temperature_index: Option<usize>,
 ) -> Result<Box<dyn FitModel>, PipelineError> {
     let n_params = config.n_density_params();
-
-    // Fixed-temperature fits reuse the working-grid cross sections for the analytic Jacobian.
-    //
-    // Before issue #635 this case fell through to `TransmissionFitModel`,
-    // whose constructor only builds `base_xs` when a temperature index is
-    // present — so `analytical_jacobian` returned `None` and every
-    // downstream consumer silently degraded to finite differences.  For
-    // the LM path that is a hidden slowdown; for the joint-Poisson
-    // stage-1 the degradation is to an IDENTITY-Fisher fallback (plain
-    // projected gradient descent), which crawls once the parameter vector
-    // couples several correlated columns (density + b0/b1/b2 of the
-    // multiplicative baseline needed >3000 iterations to cross a valley
-    // damped-Fisher clears in tens).  σ is computed once per fit — the
-    // same work `TransmissionFitModel` would have done lazily on its
-    // first `evaluate()`.
-    let computed_xs_storage;
-    let effective_precomputed: Option<&Arc<Vec<Vec<f64>>>> = if config.fit_temperature {
-        None
-    } else if let Some(xs) = &config.precomputed_cross_sections {
-        Some(xs)
-    } else {
-        let instrument = config
-            .resolution
-            .clone()
-            .map(|r| Arc::new(InstrumentParams { resolution: r }));
-        let working = nereids_physics::transmission::broadened_cross_sections_on_working_grid(
-            config.energies(),
-            &config.resonance_data,
-            config.temperature_k,
-            instrument.as_deref(),
-            None,
-        )
-        .map_err(PipelineError::Transmission)?;
-        if working.layout.is_identity() {
-            // Tabulated / no resolution: the working grid IS the data grid.
-            computed_xs_storage = Arc::new(working.sigma);
-            Some(&computed_xs_storage)
-        } else {
-            // Gaussian aux grid (#608): resolution must be applied on the
-            // working grid and the data points extracted last.  Collapse
-            // per-isotope σ into per-parameter σ_eff (identity mapping when
-            // no groups are configured), then build the model directly with
-            // the working σ + layout.
-            let (density_indices, density_ratios) = (
-                config
-                    .density_indices
-                    .clone()
-                    .unwrap_or_else(|| (0..n_params).collect()),
-                config
-                    .density_ratios
-                    .clone()
-                    .unwrap_or_else(|| vec![1.0; config.resonance_data.len()]),
-            );
-            // Guard the collapse against length mismatch BEFORE zipping —
-            // Iterator::zip silently truncates to the shortest input, which
-            // would under-sum σ_eff.  The sibling `collapse_by_groups`
-            // closure below applies the same three-way equality check
-            // (review R3: one-path-hardened / parallel-path-missed).
-            if density_indices.len() != working.sigma.len()
-                || density_ratios.len() != working.sigma.len()
-            {
-                return Err(PipelineError::InvalidParameter(format!(
-                    "density mapping length mismatch: {} density_indices / {} \
-                     density_ratios for {} per-isotope cross-section rows",
-                    density_indices.len(),
-                    density_ratios.len(),
-                    working.sigma.len(),
-                )));
+    let instrument = config
+        .resolution
+        .clone()
+        .map(|resolution| Arc::new(InstrumentParams { resolution }));
+    if !config.fit_temperature {
+        let collapse = |rows: Arc<Vec<Vec<f64>>>| -> Result<Arc<Vec<Vec<f64>>>, PipelineError> {
+            let (Some(indices), Some(ratios)) = (&config.density_indices, &config.density_ratios)
+            else {
+                return Ok(rows);
+            };
+            if indices.len() != ratios.len() || indices.iter().any(|i| *i >= n_params) {
+                return Err(PipelineError::InvalidParameter(
+                    "invalid isotope density mapping".into(),
+                ));
             }
-            let n_e = working.sigma[0].len();
-            let mut eff = vec![vec![0.0f64; n_e]; n_params];
-            for ((&idx, &ratio), member_xs) in density_indices
-                .iter()
-                .zip(density_ratios.iter())
-                .zip(working.sigma.iter())
-            {
-                for (j, &sigma) in member_xs.iter().enumerate() {
-                    eff[idx][j] += ratio * sigma;
+            if rows.len() != indices.len() {
+                if rows.len() == n_params {
+                    return Ok(rows);
+                }
+                return Err(PipelineError::InvalidParameter(
+                    "cross-section rows do not match the isotope groups".into(),
+                ));
+            }
+            let mut grouped = vec![vec![0.0; rows[0].len()]; n_params];
+            for ((&index, &ratio), row) in indices.iter().zip(ratios).zip(rows.iter()) {
+                for (total, value) in grouped[index].iter_mut().zip(row) {
+                    *total += ratio * value;
                 }
             }
-            return Ok(Box::new(PrecomputedTransmissionModel {
-                cross_sections: Arc::new(eff),
-                density_indices: Arc::new((0..n_params).collect()),
-                energies: instrument
-                    .as_ref()
-                    .map(|_| Arc::new(config.energies.clone())),
-                instrument,
-                resolution_plan: None,
-
-                work_layout: Some(Arc::new(working.layout)),
-            }));
-        }
-    };
-
-    if !config.fit_temperature
-        && let Some(xs) = effective_precomputed
-    {
-        // When groups are active, compute σ_eff per group from member XS.
-        // For ungrouped isotopes, this is a no-op (identity mapping, ratio=1.0).
-        // Only collapse when XS is per-member (shape matches mapping); if XS is
-        // already group-collapsed (len == n_params), this is a clone.
-        let collapse_by_groups = |xs: &Arc<Vec<Vec<f64>>>| -> Arc<Vec<Vec<f64>>> {
-            if let (Some(di), Some(dr)) = (&config.density_indices, &config.density_ratios)
-                && xs.len() == di.len()
-                && di.len() == dr.len()
-            {
-                let n_e = xs[0].len();
-                let mut eff = vec![vec![0.0f64; n_e]; n_params];
-                for ((&idx, &ratio), member_xs) in di.iter().zip(dr.iter()).zip(xs.iter()) {
-                    for (j, &sigma) in member_xs.iter().enumerate() {
-                        eff[idx][j] += ratio * sigma;
+            Ok(Arc::new(grouped))
+        };
+        let supplied = config
+            .precomputed_cross_sections
+            .clone()
+            .map(&collapse)
+            .transpose()?;
+        let (cross_sections, work_layout) = if let Some((rows, layout)) =
+            &config.precomputed_work_cross_sections
+        {
+            (collapse(Arc::clone(rows))?, Some(Arc::clone(layout)))
+        } else if let Some(rows) = &supplied
+            && instrument.is_none()
+        {
+            (Arc::clone(rows), None)
+        } else {
+            let working = nereids_physics::transmission::broadened_cross_sections_on_working_grid(
+                config.energies(),
+                &config.resonance_data,
+                config.temperature_k,
+                instrument.as_deref(),
+                None,
+            )?;
+            let mut rows = collapse(Arc::new(working.sigma))?;
+            if let Some(data) = supplied {
+                for (row, input) in Arc::make_mut(&mut rows).iter_mut().zip(data.iter()) {
+                    for (&i, &value) in working.layout.data_indices.iter().zip(input) {
+                        row[i] = value;
                     }
                 }
-                return Arc::new(eff);
             }
-            Arc::clone(xs)
-        };
-
-        // Issue #608: prefer the WORKING-grid σ + layout when the spatial
-        // builder injected it (Gaussian resolution → auxiliary extended grid).
-        // The model then applies resolution on the working grid and extracts
-        // the data points last.  When absent (tabulated / no resolution) the
-        // working grid is the data grid: use the data-grid σ with no layout.
-        let (effective_xs, work_layout): (
-            Arc<Vec<Vec<f64>>>,
-            Option<Arc<nereids_physics::transmission::WorkingGridLayout>>,
-        ) = match &config.precomputed_work_cross_sections {
-            Some((work_xs, layout)) => (collapse_by_groups(work_xs), Some(Arc::clone(layout))),
-            None => (collapse_by_groups(xs), None),
-        };
-        // Issue #442: pass energies + instrument so evaluate() applies
-        // resolution after Beer-Lambert on total transmission.
-        let instrument = config
-            .resolution
-            .clone()
-            .map(|r| Arc::new(InstrumentParams { resolution: r }));
-        let resolution_plan = if instrument.is_some() {
-            config.precomputed_resolution_plan.clone()
-        } else {
-            None
+            (rows, Some(Arc::new(working.layout)))
         };
         return Ok(Box::new(PrecomputedTransmissionModel {
-            cross_sections: effective_xs,
+            cross_sections,
             density_indices: Arc::new((0..n_params).collect()),
             energies: instrument
                 .as_ref()
                 .map(|_| Arc::new(config.energies.clone())),
             instrument,
-            resolution_plan,
-
             work_layout,
         }));
     }
 
-    let instrument = config
-        .resolution
-        .clone()
-        .map(|r| Arc::new(InstrumentParams { resolution: r }));
-
-    let base_xs = config.precomputed_base_xs.clone();
     let density_ratios = config
         .density_ratios
         .clone()
@@ -2446,23 +2281,14 @@ fn build_transmission_model(
         .density_indices
         .clone()
         .unwrap_or_else(|| (0..n_density_params).collect());
-    let resolution_plan = if instrument.is_some() {
-        config.precomputed_resolution_plan.clone()
-    } else {
-        None
-    };
-    Ok(Box::new(
-        TransmissionFitModel::new(
-            config.energies.clone(),
-            config.resonance_data.clone(),
-            config.temperature_k,
-            instrument,
-            (density_indices, density_ratios),
-            temperature_index,
-            base_xs,
-        )?
-        .with_resolution_plan(resolution_plan),
-    ))
+    Ok(Box::new(TransmissionFitModel::new(
+        config.energies.clone(),
+        config.resonance_data.clone(),
+        config.temperature_k,
+        instrument,
+        (density_indices, density_ratios),
+        temperature_index,
+    )?))
 }
 
 /// Uncertainty of the full-layout parameter `full_index`, read from the
@@ -2750,12 +2576,7 @@ pub struct SpectrumFitResult {
     /// Fitted flight-path scale factor (SAMMY TZERO L₀, dimensionless).
     /// `None` when energy-scale fitting is not enabled.
     pub l_scale: Option<f64>,
-    /// The nominal flight path (m) the energy-scale fit was configured
-    /// with — stored so [`Self::corrected_energies`] reproduces the
-    /// transform with the SAME flight path the fit used, closing the
-    /// caller-resupplied-mismatch channel (issue #634 review: a wrong but
-    /// positive flight path silently changes the t₀ term).  `None` when
-    /// energy-scale fitting is not enabled.
+    /// Nominal flight path in meters for the fitted energy scale.
     pub energy_scale_flight_path_m: Option<f64>,
     /// Conditional binomial deviance per degree of freedom for counts fits.
     pub deviance_per_dof: Option<f64>,
@@ -2789,60 +2610,18 @@ pub struct SpectrumFitResult {
     pub warnings: Vec<String>,
 }
 
-impl SpectrumFitResult {
-    /// Map a nominal energy grid through the fitted SAMMY energy scale
-    /// `(t0_us, l_scale)` to the corrected (calibrated) energies the fit
-    /// evaluated the physics on (issue #634).
-    ///
-    /// This exposes the transform the fitter used so downstream code never
-    /// has to re-derive it — replicating it by hand with a `+t0` sign
-    /// (instead of the correct `−t0`) caused a silent +400 K temperature bias
-    /// in the field. It reuses the canonical
-    /// [`corrected_energy_grid`](nereids_fitting::resolution_calib::corrected_energy_grid)
-    /// (SAMMY `dat/mdat0.f90:189`, −t0 convention) with the SAME flight path
-    /// the fit was configured with (stored on the result), so a mismatched
-    /// caller-supplied flight path cannot silently skew the t₀ term.
-    ///
-    /// One divergence from the fit's internal evaluation: at a DEGENERATE
-    /// `t0` at/past the grid's shortest flight time, the model clamps `t0`
-    /// just below the limit and keeps evaluating, while this accessor
-    /// returns `Some(Err(_))` — a degenerate calibration should be
-    /// re-examined, not silently reproduced.
-    ///
-    /// Returns `None` when energy-scale fitting was not enabled — the
-    /// corrected grid would equal the input, but `None` distinguishes
-    /// "not fitted" from "fitted to the identity".
-    pub fn corrected_energies(
-        &self,
-        nominal_energies: &[f64],
-    ) -> Option<Result<Vec<f64>, PipelineError>> {
-        match (self.t0_us, self.l_scale, self.energy_scale_flight_path_m) {
-            (Some(t0), Some(l_scale), Some(flight_path_m)) => Some(
-                nereids_fitting::resolution_calib::corrected_energy_grid(
-                    nominal_energies,
-                    t0,
-                    l_scale,
-                    flight_path_m,
-                )
-                .map_err(|e| PipelineError::InvalidParameter(e.to_string())),
-            ),
-            _ => None,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nereids_endf::resonance::test_support::{
-        hf178_mlbw_two_resonances, synthetic_single_resonance, u238_single_resonance,
-        u238_three_resonances,
-    };
     use nereids_fitting::lm::FitModel;
     use nereids_fitting::transmission_model::{
         EnergyScaleJacobianMethod, EnergyScaleTransmissionModel,
     };
     use nereids_physics::transmission as phys_transmission;
+    use nereids_testref::fixtures::{
+        hf178_mlbw_two_resonances, synthetic_single_resonance, u238_single_resonance,
+        u238_three_resonances,
+    };
 
     /// Gauss–Jordan inverse of a small dense matrix (test-only; the crate's
     /// `invert_matrix` is `pub(crate)` in nereids-fitting and unreachable here).
@@ -3188,7 +2967,6 @@ mod tests {
             density_indices: Arc::new(vec![0]),
             energies: None,
             instrument: None,
-            resolution_plan: None,
 
             work_layout: None,
         };
@@ -3557,7 +3335,6 @@ mod tests {
             density_indices: Arc::new(vec![0]),
             energies: None,
             instrument: None,
-            resolution_plan: None,
 
             work_layout: None,
         };
@@ -3941,7 +3718,7 @@ mod tests {
     /// so a no-op fit cannot pass (non-vacuity).
     ///
     /// Oracle-dependency note: the truth grid is built with the SAME
-    /// `corrected_energy_grid` transform the fitter is pinned to, so a
+    /// energy calibration the fitter is pinned to, so a
     /// sign/convention error in that shared transform would cancel here.
     /// The convention itself is covered independently: the Python
     /// `TestFitEnergyScaleRecovery` derives measured energies through a
@@ -3963,13 +3740,8 @@ mod tests {
         let nominal: Vec<f64> = (0..801).map(|i| 4.0 + (i as f64) * 0.05).collect();
 
         // TRUE corrected energies: each nominal bin's true physical energy.
-        let e_true = nereids_fitting::resolution_calib::corrected_energy_grid(
-            &nominal,
-            true_t0,
-            true_l_scale,
-            flight_path,
-        )
-        .unwrap();
+        let e_true =
+            EnergyScale::calibrate_grid(&nominal, true_t0, true_l_scale, flight_path).unwrap();
         // Clean transmission at the true energies + true T, indexed by bin.
         let (t_obs, sigma) =
             synthetic_transmission_at_temp(&data, true_density, true_temp, &e_true);
@@ -4025,13 +3797,8 @@ mod tests {
         let true_l_scale = 1.004_f64;
         let flux = 1.0e4_f64;
         let nominal: Vec<f64> = (0..801).map(|i| 4.0 + (i as f64) * 0.05).collect();
-        let e_true = nereids_fitting::resolution_calib::corrected_energy_grid(
-            &nominal,
-            true_t0,
-            true_l_scale,
-            flight_path,
-        )
-        .unwrap();
+        let e_true =
+            EnergyScale::calibrate_grid(&nominal, true_t0, true_l_scale, flight_path).unwrap();
         let (t_true, _) = synthetic_transmission_at_temp(&data, true_density, true_temp, &e_true);
         let open_beam = vec![flux; t_true.len()];
         let sample_counts: Vec<f64> = t_true.iter().map(|&t| flux * t).collect();
@@ -4107,13 +3874,8 @@ mod tests {
         let true_t0 = 0.6_f64;
         let true_l_scale = 1.004_f64;
         let nominal: Vec<f64> = (0..801).map(|i| 4.0 + (i as f64) * 0.05).collect();
-        let e_true = nereids_fitting::resolution_calib::corrected_energy_grid(
-            &nominal,
-            true_t0,
-            true_l_scale,
-            flight_path,
-        )
-        .unwrap();
+        let e_true =
+            EnergyScale::calibrate_grid(&nominal, true_t0, true_l_scale, flight_path).unwrap();
         let (t_clean, sigma) =
             synthetic_transmission_at_temp(&data, true_density, true_temp, &e_true);
         // Matched Gaussian noise so both fits reach reduced_chi²≈1 and σ_T
@@ -4252,117 +4014,6 @@ mod tests {
         );
     }
 
-    /// Issue #634: `SpectrumFitResult::corrected_energies` reuses the canonical
-    /// transform and returns `None` when the energy scale was not fitted.
-    #[test]
-    fn test_spectrum_result_corrected_energies() {
-        let nominal: Vec<f64> = (0..50).map(|i| 5.0 + i as f64 * 0.3).collect();
-        let flight_path = 25.0;
-        let (t0, ls) = (0.4_f64, 1.003_f64);
-        // Hand-computed oracle — deliberately NOT `corrected_energy_grid`
-        // (the very helper the accessor delegates to), so a sign flip,
-        // argument swap, or wrong flight-path source in the accessor wiring
-        // cannot cancel (issue #634 review: circular-oracle gap).  Formula
-        // per SAMMY dat/mdat0.f90:189: E' = (kl·ls / (kl/√E − t0))².
-        let kl = nereids_physics::resolution::TOF_FACTOR * flight_path;
-        let expected: Vec<f64> = nominal
-            .iter()
-            .map(|&e| {
-                let tof = kl / e.sqrt();
-                (kl * ls / (tof - t0)).powi(2)
-            })
-            .collect();
-
-        let mk = |t0: Option<f64>, ls: Option<f64>, fp: Option<f64>| SpectrumFitResult {
-            densities: vec![0.001],
-            uncertainties: None,
-            reduced_chi_squared: 1.0,
-            converged: true,
-            iterations: 1,
-            temperature_k: None,
-            temperature_k_unc: None,
-            anorm: 1.0,
-            background: [0.0; 3],
-            back_d: None,
-            back_f: None,
-            t0_us: t0,
-            l_scale: ls,
-            energy_scale_flight_path_m: fp,
-            deviance_per_dof: None,
-            baseline: None,
-            baseline_e_ref_ev: None,
-            warnings: Vec::new(),
-        };
-
-        // Fitted energy scale → Some(corrected grid) == the canonical
-        // transform at the STORED flight path.
-        let got = mk(Some(t0), Some(ls), Some(flight_path))
-            .corrected_energies(&nominal)
-            .expect("Some when energy scale fitted")
-            .unwrap();
-        assert_eq!(got, expected);
-        // Not fitted → None (distinguishes "unfit" from "fitted to identity").
-        assert!(mk(None, None, None).corrected_energies(&nominal).is_none());
-        assert!(
-            mk(Some(t0), None, None)
-                .corrected_energies(&nominal)
-                .is_none()
-        );
-
-        // Invalid scale values are REJECTED, not squared into plausible
-        // grids (#634 review): the transform is even in l_scale (a negative
-        // l_scale would silently return the same grid as its positive
-        // counterpart), flight_path_m = 0 with t0 < 0 would return all
-        // zeros, and a NaN l_scale would return Ok(NaN).
-        assert!(
-            mk(Some(t0), Some(ls), Some(0.0))
-                .corrected_energies(&nominal)
-                .unwrap()
-                .is_err()
-        );
-        assert!(
-            mk(Some(t0), Some(ls), Some(-25.0))
-                .corrected_energies(&nominal)
-                .unwrap()
-                .is_err()
-        );
-        assert!(
-            mk(Some(t0), Some(-1.0), Some(flight_path))
-                .corrected_energies(&nominal)
-                .unwrap()
-                .is_err()
-        );
-        assert!(
-            mk(Some(t0), Some(f64::NAN), Some(flight_path))
-                .corrected_energies(&nominal)
-                .unwrap()
-                .is_err()
-        );
-        // A garbage NOMINAL grid is rejected too — including at the exact
-        // identity (t0=0, ls=1), which previously passed the grid through
-        // verbatim (#634 review: inconsistent Ok/Err contract).
-        assert!(
-            mk(Some(0.0), Some(1.0), Some(flight_path))
-                .corrected_energies(&[1.0, f64::NAN, 3.0])
-                .unwrap()
-                .is_err()
-        );
-        assert!(
-            mk(Some(t0), Some(ls), Some(flight_path))
-                .corrected_energies(&[0.0, 1.0])
-                .unwrap()
-                .is_err()
-        );
-        // Non-ascending grids are rejected on the Rust surface too, matching
-        // the Python binding's standard validation (#634 review R4).
-        assert!(
-            mk(Some(t0), Some(ls), Some(flight_path))
-                .corrected_energies(&[5.0, 4.0, 6.0])
-                .unwrap()
-                .is_err()
-        );
-    }
-
     /// Energy-scale fitting returns t0_us and l_scale in the result.
     #[test]
     fn test_energy_scale_returns_fitted_params() {
@@ -4386,6 +4037,11 @@ mod tests {
             transmission: t_obs,
             uncertainty: sigma,
         };
+        let mut mismatched = config.clone();
+        let kernel = nereids_physics::resolution::GaussianParams::new(26.0, 0.5, 0.0, 0.0).unwrap();
+        mismatched.resolution = Some(Resolution::Gaussian(kernel));
+        assert!(matches!(fit_spectrum_typed(&input, &mismatched),
+            Err(PipelineError::InvalidParameter(msg)) if msg.contains("nominal flight path")));
         let result = fit_spectrum_typed(&input, &config).unwrap();
         assert!(result.converged, "Fit should converge");
         assert!(
@@ -5090,18 +4746,18 @@ mod tests {
     /// `ShapeMismatch` instead of a per-pixel panic.
     #[test]
     fn validate_precomputed_work_cross_sections_error_branches() {
-        use nereids_physics::transmission::WorkingGridLayout;
+        use nereids_physics::resolution::WorkingGrid;
         let data = u238_single_resonance();
         let energies: Vec<f64> = (0..11).map(|i| 1.0 + (i as f64) * 0.1).collect();
         let n_e = energies.len();
         let n_work = n_e + 2; // a non-identity aux grid
         let good_layout = || {
-            Arc::new(WorkingGridLayout {
+            Arc::new(WorkingGrid {
                 energies: (0..n_work).map(|i| 1.0 + (i as f64) * 0.09).collect(),
                 data_indices: (0..n_e).collect(),
             })
         };
-        let cfg = |work_xs: Vec<Vec<f64>>, layout: Arc<WorkingGridLayout>| {
+        let cfg = |work_xs: Vec<Vec<f64>>, layout: Arc<WorkingGrid>| {
             UnifiedFitConfig::new(
                 energies.clone(),
                 vec![data.clone()],
@@ -5138,13 +4794,13 @@ mod tests {
             "rows but",
         );
         // layout maps a different number of data points than config.energies
-        let short = Arc::new(WorkingGridLayout {
+        let short = Arc::new(WorkingGrid {
             energies: (0..n_work).map(|i| 1.0 + (i as f64) * 0.09).collect(),
             data_indices: (0..n_e - 1).collect(),
         });
         expect(&cfg(vec![vec![1.0; n_work]], short), "layout maps");
         // layout index out of range for the working grid
-        let oor = Arc::new(WorkingGridLayout {
+        let oor = Arc::new(WorkingGrid {
             energies: (0..n_work).map(|i| 1.0 + (i as f64) * 0.09).collect(),
             data_indices: {
                 let mut v: Vec<usize> = (0..n_e).collect();
@@ -6073,8 +5729,8 @@ mod tests {
         }
 
         // Arm 2: Gaussian resolution (auxiliary extended working grid, #608).
-        let res = nereids_physics::resolution::ResolutionFunction::Gaussian(
-            nereids_physics::resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+        let res = nereids_physics::resolution::Resolution::Gaussian(
+            nereids_physics::resolution::GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
         );
         let config_res = UnifiedFitConfig::new(
             energies.clone(),
@@ -6091,6 +5747,23 @@ mod tests {
         let sample_res = SampleParams::new(293.6, vec![(data.clone(), density)]).unwrap();
         let t_fwd_res =
             phys_transmission::forward_model(&energies, &sample_res, Some(&inst)).unwrap();
+        let data_xs = phys_transmission::broadened_cross_sections(
+            &energies,
+            std::slice::from_ref(&data),
+            293.6,
+            None,
+            None,
+        )
+        .unwrap();
+        let from_samples = build_transmission_model(
+            &config_res.with_precomputed_cross_sections(Arc::new(data_xs)),
+            1,
+            None,
+        )
+        .unwrap()
+        .evaluate(&[density])
+        .unwrap();
+        assert_eq!(from_samples, t_fwd_res);
         assert_eq!(t_model_res.len(), t_fwd_res.len());
         for (i, (a, b)) in t_model_res.iter().zip(t_fwd_res.iter()).enumerate() {
             assert_eq!(
@@ -6100,13 +5773,6 @@ mod tests {
             );
         }
 
-        // Arm 3 (review R3): tabulated resolution — build_aux_grid returns
-        // None for ResolutionFunction::Tabulated, so this exercises the
-        // identity-layout arm WITH an instrument attached (the working
-        // grid IS the data grid; resolution applies on it after
-        // Beer-Lambert).  A plausible production input now that tabulated
-        // VENUS kernels landed (#631), and the arm the two pins above do
-        // not cover.
         let tab_text = "header\n---\n\
              5.0 0.0\n\
              -0.01 0.0\n\
@@ -6123,7 +5789,7 @@ mod tests {
              0.02 0.0\n";
         let tab = nereids_physics::resolution::TabulatedResolution::from_text(tab_text, 25.0)
             .expect("synthetic tabulated kernel parses");
-        let res_tab = nereids_physics::resolution::ResolutionFunction::Tabulated(Arc::new(tab));
+        let res_tab = nereids_physics::resolution::Resolution::Tabulated(Arc::new(tab));
         let config_tab = UnifiedFitConfig::new(
             energies.clone(),
             vec![data.clone()],

@@ -1,2 +1,933 @@
 # Key each table by its nextest binary ID and test name (joined by ::), or its pytest node ID.
 # Set kind to closed-form, published, or other-implementation. Give source, or fixture with generator and version.
+
+["nereids-io::endf::tests::fe56_distribution_names"]
+kind = "published"
+source = "NNDC ENDF/B-VIII.0 neutron release notes p. 14, https://www.nndc.bnl.gov/endf-b8.0/lists/neutrons-releaseNotes.pdf; IAEA ENDF/B-VIII.0 neutron directory, https://www-nds.iaea.org/public/download-endf/ENDF-B-VIII.0/n/"
+
+["nereids-core::types::tests::test_isotope_rejects_z_greater_than_a"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_isotope_rejects_zero_mass_number"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_isotope_rejects_mass_number_too_large"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_deserialize_rejects_mass_number_too_large"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_isotope_valid"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_isotope_neutron"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_deserialize_valid_isotope"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_deserialize_invalid_isotope_z_greater_than_a"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_deserialize_invalid_isotope_zero_mass"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_sample_component_valid"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_component_zero_density"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_component_rejects_negative_density"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_component_rejects_nan_density"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_component_rejects_infinite_density"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_valid"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_rejects_empty_components"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_rejects_nan_temperature"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_rejects_infinite_temperature"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_rejects_negative_temperature"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_zero_temperature_allowed"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_natural_group_w"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_natural_group_au_monoisotopic"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_natural_group_unknown_z"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_subset_group_eu"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_subset_group_invalid_a"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_subset_group_empty"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_subset_group_rejects_duplicate_mass"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_custom_group"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_custom_group_auto_normalizes"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_custom_group_rejects_bad_sum"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_custom_group_rejects_negative_ratio"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_custom_group_rejects_empty"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-physics::competitive_range::closed_competitive_channel_preserves_the_isolated_peak"]
+kind = "closed-form"
+source = "ENDF-102 D.2, D.4 and D.124 at E=Er=4 eV, spin weight 1 and zero phase shift: 4 pi Gn/(k² G). CODATA 2018 gives k=0.00035148923025358825 fm⁻¹ for AWRI=4."
+
+["nereids-physics::competitive_range::first_open_competitive_group_is_reported_at_threshold"]
+kind = "published"
+source = "ENDF-102 Appendix D.3.1.A, Eqs. D.123–124. For QX=-8 eV and AWRI=4 the lab threshold is exactly 10 eV. The evaluator omits open competitive channels."
+
+["nereids-physics::competitive_range::mixed_ranges_recover_the_u238_peak"]
+kind = "closed-form"
+source = "ENDF-102 D.2 and D.4 at Er=6.674 eV, g=1: 4 pi/k² [sin²(ka) + Gn/G cos(2ka)] = 23994.27212570158 barns for AWR=236.006, a=9.4285 fm, Gn=0.001493 and Gg=0.023 eV."
+
+["nereids-endf::parser::records::tests::endf_number_fields"]
+kind = "published"
+source = "ENDF-102 section 0.6, eleven-column numeric fields and implicit decimal exponent."
+
+["nereids-endf::parser::parameters::independent_parameter_tables"]
+kind = "other-implementation"
+source = "tests/data/endf/parameters/{U-238,Fe-56,Hf-177,Ta-181}.json, endf 0.1.12, scripts/endf_parameter_reference.py."
+
+["nereids-endf::parser::parameters::refuses_reconstructed_material"]
+kind = "published"
+source = "ENDF-102 File 1 MT 451 LRP=2, resonance contributions already included in File 3."
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr007_fe56_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr007_fe56_transmission_doppler_resolution/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr007_fe56_broadened"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr007_fe56_transmission_doppler_resolution/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr008_ni58_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr008_ni58_transmission_hega/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr008_ni58_broadened"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr008_ni58_transmission_hega/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr006_ni60_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr006_ni60_transmission_gaussian_print/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr006_ni60_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr006_ni60_transmission_gaussian_print/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr004_ni60_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr004_ni60_transmission_gaussian/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr004_ni60_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr004_ni60_transmission_gaussian/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr004_ni60_transmission"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr004_ni60_transmission_gaussian/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr015_ni58_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr015_ni58_transmission_energy_unc/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr015_ni58_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr015_ni58_transmission_energy_unc/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr016_ni58_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr016_ni58_transmission_partial_deriv/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr016_ni58_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr016_ni58_transmission_partial_deriv/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr019_u235_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr019_u235_transmission_fission/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr019_u235_broadened"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr019_u235_transmission_fission/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr012_ni58_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr012_ni58_transmission_hega/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr012_ni58_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr012_ni58_transmission_hega/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr018_u235_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr018_u235_transmission_no_broadening/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr018_u235_unbroadened"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr018_u235_transmission_no_broadening/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr010_zr_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr010_zr_multi_isotope_transmission/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr010_zr_broadened"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr010_zr_multi_isotope_transmission/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr009_pu239_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr009_pu239_fission_hega/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr009_pu239_fission_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr009_pu239_fission_hega/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr005_am241_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr005_am241_fission_hega/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr005_am241_fission_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr005_am241_fission_hega/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr011_fe54_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr011_fe54_transmission_long_run/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr011_fe54_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr011_fe54_transmission_long_run/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr029_ni58_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr029_ni58_transmission_abundance_var/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr029_ni58_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr029_ni58_transmission_abundance_var/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr030_ni58_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr030_ni58_transmission_spin_removal/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr030_ni58_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr030_ni58_transmission_spin_removal/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr028_pu241_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr028_pu241_total_xs_no_broadening/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr028_pu241_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr028_pu241_total_xs_no_broadening/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr034_cu_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr034_cu_transmission_dual_isotope/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr034_cu_unbroadened"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr034_cu_transmission_dual_isotope/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr024_natfe_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr024_natfe_transmission_multi_isotope/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr024_natfe_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr024_natfe_transmission_multi_isotope/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr022_fe56_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr022_fe56_transmission_exp_tail/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr022_fe56_broadened"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr022_fe56_transmission_exp_tail/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr025_fe56_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr025_fe56_transmission_mlbw_compare/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr025_fe56_broadened"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr025_fe56_transmission_mlbw_compare/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr037_ni60_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr037_ni60_transmission_reconstruct/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr037_ni60_unbroadened"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr037_ni60_transmission_reconstruct/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr040_fe54_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr040_fe54_transmission_gaussian/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr040_fe54_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr040_fe54_transmission_gaussian/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr041_ni58_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr041_ni58_transmission_ipq/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr041_ni58_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr041_ni58_transmission_ipq/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr047_fe56_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr047_fe56_transmission_cooled/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr047_fe56_broadened"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr047_fe56_transmission_cooled/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr055_natfe_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr055_natfe_total_xs_multi_isotope/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr055_natfe_unbroadened"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr055_natfe_total_xs_multi_isotope/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr101_al27_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr101_al27_total_xs_new_format/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr101_al27_unbroadened"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr101_al27_total_xs_new_format/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr122_fe56_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr122_fe56_transmission_new_spingroup/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr122_fe56_broadened"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr122_fe56_transmission_new_spingroup/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr050_co59_endf_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr050_co59_transmission_endf/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr050_co59_endf_transmission"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr050_co59_transmission_endf/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr067_ni60_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr067_ni60_total_xs_new_spingroup/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr067_ni60_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr067_ni60_total_xs_new_spingroup/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr098_u238_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr098_u238_transmission_clm/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr117_ni58_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr117_ni58_transmission_orr_pup/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr117_ni58_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr117_ni58_transmission_orr_pup/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr129a_pu242_endf_total_xs"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr129_multi_isotope_endf_total_xs/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr129c_na23_endf_total_xs"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr129_multi_isotope_endf_total_xs/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr129e_pu240_lfw1_lrf1_urr_parsed"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr129_multi_isotope_endf_total_xs/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr129g_am241_endf_total_xs"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr129_multi_isotope_endf_total_xs/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr168a_fe56_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr168_fe56_transmission_pup/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr168a_fe56_broadened"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr168_fe56_transmission_pup/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr168c_fe56_broadened"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr168_fe56_transmission_pup/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr132_al_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr132_al_dummy_fitting/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr132_al_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr132_al_dummy_fitting/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr135_si28_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr135_si28_multi_nuclide_total_xs/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr135_si28_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr135_si28_multi_nuclide_total_xs/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr144_al27_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr144_al27_transmission_multi_channel/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr144_al27_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr144_al27_transmission_multi_channel/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr151_ni58_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr151_ni58_transmission_uncertainty/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr151_ni58_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr151_ni58_transmission_uncertainty/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr157_u238_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr157_u238_transmission_broadening_options/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr157_u238_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr157_u238_transmission_broadening_options/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr162_rh103_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr162_rh103_total_xs_t0_l0/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr162_rh103_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr162_rh103_total_xs_t0_l0/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr165_pseudo_al_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr165_pseudo_al_total_xs/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr165_pseudo_al_broadened"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr165_pseudo_al_total_xs/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr166_al27_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr166_al27_total_xs_no_cutoff/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr166_al27_broadened"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr166_al27_total_xs_no_cutoff/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr179_pu240_parse"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr179_pu240_total_xs_fission/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr179_pu240_broadened"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr179_pu240_total_xs_fission/"
+
+["nereids-testref::sammy::tests::parameter_flags_select_input_or_card_value"]
+kind = "published"
+source = "SAMMY manual ORNL/TM-9179/R8, Table VI.B.2 card set 4, flag -2 selects the INPut parameter."
+
+["nereids-testref::sammy::tests::tr168c_printed_conditions"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY tr168c original listing; scripts/sammy_lpt_reference.py records the SAMMY version, printed precision and SHA-256 in tr168_fe56_transmission_pup/answers/rcc-conditions.json. Listing required on server."
+
+["nereids-io::endf::tests::cached_material_identity_and_io_errors"]
+kind = "other-implementation"
+source = "ENDF/B-VIII.0 Fe-56 evaluation in tests/data/endf/parameters/Fe-56.endf, verified by endf 0.1.12."
+
+["nereids-testref::sammy::tests::broadening_conditions_from_parameter_cards"]
+kind = "published"
+source = "ORNL/TM-9179/R8 Table VI B.2 and Fortran formatted numeric input, applied to tr022, tr098 and tr157 cards in tests/data/samtry/."
+
+["nereids-endf::parser::parameters::independent_rml_section"]
+kind = "published"
+source = "ENDF-102 Section 2.2.1.6; W-182 ENDF/B-VIII.0, MAT 7431, first positive s-wave resonance."
+
+["nereids-endf::parser::parameters::single_material_cardinality"]
+kind = "published"
+source = "ENDF-102 File 2 section 2.1, isotope count and scattering-radius-only CONT layout; this parser accepts one material and one isotope."
+
+["nereids-endf::resonance::tests::tab1_interpolation_laws"]
+kind = "published"
+source = "ENDF-102 section 0.5, interpolation laws INT=1 through 5 and discontinuities."
+
+["nereids-endf::resonance::tests::midpoint_external_r_matrix"]
+kind = "published"
+source = "ORNL/TM-9179/R8, Eq. II B1 d.1. At the midpoint the logarithm vanishes and the linear strength contribution is -s1 (Eup - Elow)."
+
+["nereids-io::endf::tests::read_local_archive"]
+kind = "other-implementation"
+source = "tests/data/endf/parameters/Fe-56.zip, generated by CPython 3.12.16 zipfile from the ENDF/B-VIII.0 Fe-56 extract with scripts/endf_parameter_reference.py --extract --zip."
+
+["nereids-testref::sammy::tests::tr157a_printed_conditions"]
+tier = "open"
+kind = "other-implementation"
+source = "SAMMY tr157a original listing, extracted by scripts/sammy_lpt_reference.py --case tr157a with SAMMY version, precision and SHA-256 in tr157_u238_transmission_broadening_options/answers/raa-conditions.json. Listing required on server."
+
+["nereids-endf::parser::parameters::unresolved_fission_flag_layouts"]
+kind = "published"
+source = "ENDF-102 section 2.3, LRU=2 LRF=1, cases A and B. LSSF occupies L1 of the spin and radius record."
+
+["nereids-physics::xs::channel::tests::test_wave_number_u238"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D.1, neutron laboratory wave number k, rho = ka and g = (2J+1)/(2(2I+1)); CODATA 2018."
+
+["nereids-physics::xs::channel::tests::test_rho_u238"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D.1, neutron laboratory wave number k, rho = ka and g = (2J+1)/(2(2I+1)); CODATA 2018."
+
+["nereids-physics::xs::channel::tests::test_statistical_weight"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D.1, neutron laboratory wave number k, rho = ka and g = (2J+1)/(2(2I+1)); CODATA 2018."
+
+["nereids-physics::xs::channel::tests::test_pi_over_k2_u238"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D.1, neutron laboratory wave number k, rho = ka and g = (2J+1)/(2(2I+1)); CODATA 2018."
+
+["nereids-physics::xs::channel::tests::test_k_squared_negative_energy"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D.1, neutron laboratory wave number k, rho = ka and g = (2J+1)/(2(2I+1)); CODATA 2018."
+
+["nereids-physics::xs::channel::tests::test_wave_number_from_cm_negative_energy"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D.1, neutron laboratory wave number k, rho = ka and g = (2J+1)/(2(2I+1)); CODATA 2018."
+
+["nereids-physics::xs::penetrability::tests::test_penetrability_l0"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_penetrability_l1"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_penetrability_l2"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_shift_factor_l0"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_shift_factor_l1"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_phase_shift_l0"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_phase_shift_l1"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_phase_shift_small_rho"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_shift_factor_closed_l0"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_shift_factor_closed_l1_continuity"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_shift_factor_closed_l1_exact"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_shift_factor_closed_l2_exact"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_phase_shift_continuous_across_pole"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::slbw_elastic_oracle::slbw_elastic_matches_u_matrix_oracle_high_rho_at_peak"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, isolated s-wave scattering from pi g |1-U|^2 / k^2."
+
+["nereids-physics::slbw_elastic_oracle::slbw_elastic_matches_u_matrix_oracle_high_rho_off_peak"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, isolated s-wave scattering from pi g |1-U|^2 / k^2."
+
+["nereids-physics::slbw_elastic_oracle::slbw_elastic_matches_u_matrix_oracle_low_rho_swave"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, isolated s-wave scattering from pi g |1-U|^2 / k^2."
+
+["nereids-physics::slbw_velocity_factor::slbw_capture_scales_as_one_over_v_below_resonance"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, isolated s-wave capture tail is proportional to 1/v at E much less than Er."
+
+["nereids-physics::slbw_velocity_factor::mlbw_capture_scales_as_one_over_v_below_resonance"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, isolated s-wave capture tail is proportional to 1/v at E much less than Er."
+
+["nereids-physics::xs::tests::empty_spin_channels_scatter"]
+kind = "closed-form"
+source = "ENDF-102 section 2.4.20, Eq. 2.9: 4 pi (2l+1) sin²(phi_l) / k². CODATA 2018 at 4 eV and AWR=4."
+
+["nereids-physics::xs::tests::file_three_background_in_its_energy_interval"]
+kind = "closed-form"
+source = "ENDF-102 sections 0.5 and 3.4: linear interpolation within the MT table and MT1 = MT2 + MT3."
+
+["nereids-physics::xs::tests::unresolved_file_three_ownership"]
+kind = "closed-form"
+source = "ENDF-102 section 2.3, LSSF=0 versus LSSF=1; for zero compound widths the s-wave potential cross section is 4 pi a²."
+
+["nereids-physics::xs::tests::neutral_channel_functions_at_unit_radius"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere functions for l = 0, 1, 2, 3 at rho = 1."
+
+["nereids-physics::xs::tests::thermal_capture_hafnium_and_tantalum"]
+kind = "published"
+source = "Mughabghab, Atlas of Neutron Resonances, as tabulated in Evaluation of Neutron Nuclear Data on Hafnium Isotopes for JENDL-4, Table 3: Hf-177 375 ± 10 b (quoted uncertainty). Barry et al., Ann. Nucl. Energy 208 (2024) 110778, Table 1: Ta-181 ENDF/B-VIII.0 21.1 b (0.05 b rounding), Atlas 2018 20.4 ± 0.3 b. The library lies outside the Atlas uncertainty."
+
+["nereids-testref::sammy::unbroadened::tr101_aluminum_p_waves"]
+kind = "other-implementation"
+source = "SAMMY samtry distributed answer tests/data/samtry/tr101_al27_total_xs_new_format/answers/raa.plt (Th_initial, keV); fixture revision v0.3.0 of the NEREIDS distribution."
+
+["nereids-testref::sammy::unbroadened::tr037_nickel_reconstruction"]
+kind = "other-implementation"
+source = "SAMMY samtry distributed answer tests/data/samtry/tr037_ni60_transmission_reconstruct/answers/r06.plt (reconstructed total, eV); fixture revision v0.3.0 of the NEREIDS distribution."
+
+["nereids-testref::sammy::unbroadened::tr050_cobalt_total"]
+kind = "other-implementation"
+source = "SAMMY samtry distributed answer tests/data/samtry/tr050_co59_transmission_endf/answers/raa.plt (Th_initial, keV); fixture revision v0.3.0 of the NEREIDS distribution."
+
+["nereids-physics::xs::tests::file_three_owns_the_upper_resonance_limit"]
+kind = "published"
+source = "File 3 MT1 at the right limit of the last File 2 range in the distributed ENDF evaluations: Ta-181 at 5000 eV, 21.32 b; Hf-177 at 50000 eV, 9.728018 b."
+
+["nereids-physics::xs::tests::two_levels_interfere_in_one_spin_group"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, MLBW elastic collision matrix at zero phase. At the midpoint of two equal running widths the dispersive terms cancel and |1-U|² = (Gn G / (delta²+G²/4))²."
+
+["nereids-physics::doppler::tests::free_gas_moments"]
+kind = "closed-form"
+source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7: 1/v invariance and constant times (1+1/(2z²))erf(z)+exp(-z²)/(sqrt(pi)z). scripts/doppler_reference.py, mpmath 1.4.1."
+
+["nereids-physics::doppler::tests::isolated_capture_voigt"]
+kind = "other-implementation"
+source = "High-energy isolated s-wave Breit-Wigner capture convolved with a Gaussian; Faddeeva function and its temperature derivative from scripts/doppler_reference.py, mpmath 1.4.1."
+
+["nereids-physics::doppler::tests::sammy_ex001_capture"]
+tier = "slow"
+kind = "other-implementation"
+source = "SAMMY 8.1.pre-b1 (9ea5e187), samexm_new/ex001_new/answers/ex001a.lst and ex001a.lpt, 300 K capture. Larson ORNL/TM-9179/R8 III.A.2–3, III.B.1, 396 auxiliary points."
+
+["nereids-physics::doppler::tests::resolution_rejects_unsorted_energies"]
+kind = "closed-form"
+source = "The resolution convolution requires ordered energies; (2 eV, 1 eV) violates E[i] <= E[i+1]."
+
+["tests/test_doppler_channels.py::test_doppler_channel_selection"]
+kind = "closed-form"
+source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7 in the zero-temperature limit gives the pointwise cross section of each channel."
+
+["nereids-physics::doppler::tests::narrow_free_gas_moments"]
+kind = "closed-form"
+source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7: for constant sigma near E and small kT/AE the slope tends to k sigma/(2AE)."
+
+["nereids-physics::doppler::tests::unsupported_interval_inside_kernel"]
+kind = "closed-form"
+source = "The positive free-gas integration weight at 6.674 eV overlaps the unsupported interval [6.70, 6.71] eV at 300 K."
+
+["nereids-physics::doppler::tests::cold_resonance_capture_slope"]
+kind = "closed-form"
+source = "Single s-wave capture with Γn proportional to sqrt(E). The Gaussian heat equation gives k/(4Av²) times the second velocity derivative of v²σ. scripts/doppler_reference.py, mpmath 1.4.1."
+
+["nereids-physics::doppler::tests::cold_multichannel_capture_slope"]
+kind = "closed-form"
+source = "Single-level capture and the Gaussian heat equation, with total fission width split over one or two channels. scripts/doppler_reference.py, mpmath 1.4.1."
+
+["nereids-physics::xs::limited_tests::radial_functions"]
+kind = "other-implementation"
+source = "tests/data/rml/coulomb.csv and whittaker.csv; scripts/rml_reference.py, mpmath 1.3.0, 70 decimal digits."
+
+["nereids-physics::xs::limited_tests::equivalent_material_sections"]
+kind = "other-implementation"
+source = "tests/data/rml/Fe-56.csv and W-182.csv; scripts/rml_reference.py, mpmath 1.3.0. ENDF/B-VIII.0 two s-wave levels, MAT 2631 and 7431."
+
+["nereids-physics::xs::limited_tests::single_level_and_closed_exit"]
+kind = "closed-form"
+source = "ENDF-102 Eqs. D.47-D.54. Single level with open or closed exit; decaying s-wave gives S = -kappa a."
+
+["nereids-physics::xs::limited_tests::empty_group_phase"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D: zero levels, sigma_el = 4 pi sin(ka)^2 / k^2."
+
+["nereids-physics::xs::limited_tests::sammy_oxygen_alpha"]
+tier = "open"
+kind = "other-implementation"
+fixture = "tests/data/rml/tr091/alpha.csv"
+generator = "scripts/sammy_rml_reference.py --listing sammy/samtry/tr091/answers/rj.lst; tr091j uses tr091h SAMMY.NDF from t091h.inp, t091g.par, t091g.ndf"
+version = "SAMMY 8.1.0, RNSD/SAMMY c974c02c5ccf4ae81f1114ce92d95d9b490236d1"
+
+["nereids-physics::xs::limited_tests::coincident_elastic_levels"]
+kind = "closed-form"
+source = "ENDF-102 Eqs. D.47-D.54, coincident real poles spanning all active channels give U=-I at resonance for zero channel phases and shifts. Elastic scattering is 4 pi/k^2 and transfer vanishes."
+
+["nereids-physics::xs::limited_tests::charged_exit_across_threshold"]
+kind = "other-implementation"
+fixture = "tests/data/rml/charged-level.csv"
+generator = "scripts/rml_reference.py, single-level collision matrix with Coulomb and Whittaker radial functions; charged-widths.csv holds the partial widths at the pole"
+version = "mpmath 1.3.0, 70 decimal digits"
+
+["nereids-io::project::cache_tests::obsolete_rml_cache_drops_only_its_isotope"]
+kind = "closed-form"
+source = "Set difference on two cached isotopes: retain Fe-56 and report only W-182. tests/data/rml/W-182-cache.json is the layout serialized by ee2cf88f from W-182-lrf7.endf with PNT=0 for the photon pair."
+
+["nereids-physics::xs::limited_tests::broadened_weak_charged_exit"]
+kind = "other-implementation"
+fixture = "tests/data/rml/charged-doppler.csv"
+generator = "scripts/rml_reference.py, zero-temperature velocity curvature and 16-point Gauss-Hermite velocity integral with temperature derivative for the charged exit at 230 keV"
+version = "mpmath 1.3.0, 70 decimal digits"
+
+["nereids-physics::xs::limited_tests::broadened_neutral_exit_threshold"]
+kind = "other-implementation"
+fixture = "tests/data/rml/neutral-threshold.csv"
+generator = "scripts/rml_reference.py, neutral s-wave single-level exit cross section integrated from the channel opening with the free-gas velocity kernel and differentiated in temperature"
+version = "mpmath 1.3.0, 70 decimal digits"
+
+["nereids-core::units::tests::thermal_neutron_with_time_offset"]
+kind = "published"
+source = "IAEA-TECDOC-1681, p. 23 (PDF p. 33), thermal neutron velocity 2200 m/s at 0.0253 eV. Flight time over 22 m is 10 ms."
+
+["nereids-physics::resolution::tests::error_function_values"]
+kind = "other-implementation"
+source = "CPython 3.13.18 math.erfc (Darwin libSystem), scripts/resolution_reference.py."
+
+["nereids-physics::resolution::tests::emission_area_and_mean"]
+kind = "closed-form"
+source = "Ikeda and Carpenter, NIM A239 (1985), 536-544. Gamma(3, alpha) plus Bernoulli(R) times Exp(beta) gives mean 3/alpha + R/beta. Storage integral at t=1 from SciPy 1.17.1 quad, scripts/resolution_reference.py."
+
+["nereids-physics::resolution::tests::rates_on_emission_clock"]
+kind = "closed-form"
+source = "Positive gamma rate; mode of Gamma(3, alpha) = 2/alpha."
+
+["nereids-physics::resolution::tests::detector_bin_quadrature"]
+kind = "other-implementation"
+source = "scripts/resolution_reference.py, SciPy 1.17.1 integrate.quad over emission and detection times."
+
+["nereids-physics::resolution::tests::exponential_area_and_mean"]
+kind = "closed-form"
+source = "Larson ORNL/TM-9179/R8 Eq. III C1 c.2; exponential mean minus mode, computed by SciPy 1.17.1 brentq in scripts/resolution_reference.py."
+
+["nereids-physics::resolution::tests::gaussian_widths_and_quadrature"]
+kind = "closed-form"
+source = "Larson ORNL/TM-9179/R8 III.C.1.a: variance W^2/2, FWHM=2 sqrt(ln 2) W, convolution of Gaussians adds their variances."
+
+["nereids-physics::resolution::tests::rebound_path_and_window_support"]
+kind = "closed-form"
+source = "The emission delay is independent of the detector flight path; equal physical paths give identical transforms and support includes delayed arrivals."
+
+["nereids-physics::resolution::tests::delayed_linear_spectrum_at_window_edge"]
+kind = "closed-form"
+source = "Translation of a linear function by mean delay: a symmetric triangle centered at 1 us maps 0.6 + 0.1 (t - 100) to 0.5 at t = 100 us."
+
+["nereids-physics::resolution::tests::emission_mean_between_reference_energies"]
+kind = "closed-form"
+source = "Ikeda and Carpenter, NIM A 239 (1985) 536: 3/alpha(E) + R/beta = 2.5 microseconds at 9 eV."
+
+["tests/test_resolution.py::test_moderator_delay_on_linear_spectrum"]
+kind = "closed-form"
+source = "A linear source spectrum with slope 0.005 per microsecond and mean moderator delay 3/1 + 0.25/0.25 = 4 microseconds gives 0.6 - 0.005 * 4 = 0.58."
+
+["nereids-physics::resolution::tests::narrow_line_between_detector_samples"]
+kind = "closed-form"
+source = "Convolution of two exp(-x^2/W^2) Gaussians gives the quadrature width and amplitude W_line/W_combined."
+
+["nereids-physics::resolution::tests::negligible_storage_weight_keeps_finite_energy_bounds"]
+kind = "other-implementation"
+source = "scripts/resolution_reference.py, SciPy 1.17.1 gammaincc, quad and brentq for total survival equal to float epsilon with alpha=1 and R=1e-20, beta=0.001 for the prompt distribution and beta=0.025 with the 0.35-microsecond channel triangle."
+
+["nereids-physics::resolution::tests::folded_moderator_quadrature_between_references"]
+kind = "other-implementation"
+source = "scripts/resolution_reference.py, SciPy 1.17.1 gamma CDF and direct quadrature of the storage convolution and a 0.35-microsecond triangular channel at alpha=2."
+
+["nereids-physics::resolution::tests::tabulated_midpoint_preserves_delay_and_width"]
+kind = "closed-form"
+source = "Logarithmic midpoint of triangular half-widths 1 and 4 gives 2; piecewise-linear integration about the common mean 3 gives masses 1/8, 3/8, 3/8, 1/8."
+
+["nereids-physics::resolution::tests::extreme_width_and_rate_limits"]
+kind = "closed-form"
+source = "Convolution with a delta distribution preserves the exponential law. For W tending to zero the exponential bin has mass exp(-1/2)-exp(-5/2); for alpha tending to infinity and beta=R=1 the emission density at t=1 tends to exp(-1)."
+
+["nereids-testref::sammy::tests::isotopic_abundance_assignments"]
+kind = "published"
+source = "ORNL/TM-9179/R8, Tables VI A.1 and VI B.2, isotopic abundances and IFLISO, applied to tests/data/samtry/tr007_fe56_transmission_doppler_resolution/."
+
+["nereids-fitting::resolution_calib::tests::bounds_hit_reports_pinned_parameter"]
+tier = "open"
+kind = "closed-form"
+source = "The synthetic zero-tail response has storage fraction R = 0, the lower parameter bound."

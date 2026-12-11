@@ -1,0 +1,393 @@
+use super::ikeda_carpenter::{EnergyLaw, IkedaCarpenterParams, SynthesisGrid, ic_pulse};
+use super::*;
+
+fn instrument(path: f64) -> Resolution {
+    Resolution::Gaussian(GaussianParams::new(path, 1.0, 0.0, 0.0).unwrap())
+}
+
+fn pulse(path: f64) -> Resolution {
+    let grid = SynthesisGrid {
+        e_min_ev: 1.0,
+        e_max_ev: 150.0,
+        n_energies: 2,
+        n_tau: 4001,
+    };
+    let params = IkedaCarpenterParams::constant(1.0, 0.25, 0.25);
+    Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(params, path, &grid).unwrap()))
+}
+
+fn triangle(path: f64) -> Resolution {
+    Resolution::Tabulated(Arc::new(
+        TabulatedResolution::from_text("delay\n----\n1 0\n-1 0\n1 1\n3 0", path).unwrap(),
+    ))
+}
+
+#[test]
+fn error_function_values() {
+    for (x, reference) in [
+        (-6.0, 2.0),
+        (-1.0, 1.842700792949715),
+        (0.0, 1.0),
+        (1.0, 0.15729920705028513),
+        (6.0, 2.1519736712498916e-17),
+        (26.0, 5.663192408856143e-296),
+    ] {
+        let got = gaussian::complementary_error(x);
+        assert!((got - reference).abs() <= 3.0 * f64::EPSILON * reference);
+    }
+}
+
+#[test]
+fn emission_area_and_mean() {
+    let (alpha, beta, r) = (1.0, 0.25, 0.25);
+    let h = 0.005;
+    let mut area = 0.0;
+    let mut first = 0.0;
+    for i in 0..40000 {
+        let t = (i as f64 + 0.5) * h;
+        let mass = ic_pulse(alpha, beta, r, t) * h;
+        area += mass;
+        first += t * mass;
+    }
+    assert!((area - 1.0).abs() < 1e-10);
+    assert!((first - 3.0 / alpha - r / beta).abs() < 1e-10);
+    for u in [-0.049, 0.0, 0.049] {
+        let alpha = 1.0 + u;
+        let expected = match u {
+            x if x < 0.0 => 0.054711124225500625,
+            0.0 => 0.06131324019524039,
+            _ => 0.06822444551951594,
+        };
+        assert!((ic_pulse(alpha, 1.0, 1.0, 1.0) - expected).abs() < 4e-16);
+    }
+}
+
+#[test]
+fn rates_on_emission_clock() {
+    let grid = SynthesisGrid {
+        e_min_ev: 1.0,
+        e_max_ev: 10.0,
+        n_energies: 2,
+        n_tau: 1001,
+    };
+    for rate in [0.0, -1.0, f64::INFINITY, f64::NAN] {
+        let p = IkedaCarpenterParams::constant(rate, 0.1, 0.0);
+        assert!(matches!(
+            IkedaCarpenter::new(p, 25.0, &grid),
+            Err(ResolutionError::InvalidRate)
+        ));
+    }
+    let p = IkedaCarpenterParams {
+        alpha: EnergyLaw::Const(1e-10),
+        ..IkedaCarpenterParams::constant(1.0, 1.0, 0.0)
+    };
+    let ic = IkedaCarpenter::new(p, 25.0, &grid).unwrap();
+    let (x, y) = ic.kernel_at(1.0).unwrap();
+    let mode = y
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .unwrap()
+        .0;
+    assert!((x[mode] - 2e10).abs() <= x[1] - x[0]);
+}
+
+#[test]
+fn detector_bin_quadrature() {
+    let cases = [
+        (
+            instrument(25.0),
+            [
+                0.07864960352514258,
+                0.42135039647485745,
+                0.42135039647485745,
+                0.07863855827664329,
+                1.1045248499292724e-5,
+                1.0442224e-45,
+                0.0,
+            ],
+            2e-13,
+        ),
+        (
+            Resolution::Gaussian(GaussianParams::new(25.0, 1.0, 0.0, 2.0).unwrap()),
+            [
+                0.08628288883562563,
+                0.23790017031937574,
+                0.25196472545642884,
+                0.2677140689482987,
+                0.15142318290964438,
+                0.0047149635305598755,
+                6.567706172422854e-14,
+            ],
+            2e-13,
+        ),
+        (
+            triangle(25.0),
+            [0.0, 0.125, 0.375, 0.5, 0.0, 0.0, 0.0],
+            1e-14,
+        ),
+        (
+            pulse(25.0),
+            [
+                0.0,
+                0.0,
+                0.06160766777248299,
+                0.4058481392551616,
+                0.4821171817330822,
+                0.05042682996382404,
+                1.8127544918397058e-7,
+            ],
+            2e-13,
+        ),
+    ];
+    let edges = [-12., -1., 0., 1., 3., 10., 60., 160.].map(|x| 200. + x);
+    for (resolution, reference, tolerance) in cases {
+        let rows = resolution
+            .detector_bin_probabilities(&[200.], &edges)
+            .unwrap();
+        for (p, q) in rows[0].iter().zip(reference) {
+            assert!((p - q).abs() < tolerance, "{p} != {q}");
+        }
+        assert!((rows[0].iter().sum::<f64>() - 1.0).abs() < 1e-12);
+        let whole = resolution
+            .detector_bin_probabilities(&[200.], &[-1e300, 1e300])
+            .unwrap();
+        assert_eq!(whole[0], [1.0]);
+    }
+}
+
+#[test]
+fn exponential_area_and_mean() {
+    let resolution = Resolution::Gaussian(GaussianParams::new(25., 1., 0., 2.).unwrap());
+    let edges: Vec<_> = (-1500..=10000).map(|i| 100. + i as f64 * 0.01).collect();
+    let mass = resolution
+        .detector_bin_probabilities(&[100.], &edges)
+        .unwrap();
+    let mean: f64 = mass[0]
+        .iter()
+        .zip(edges.windows(2))
+        .map(|(p, t)| p * (0.5 * (t[0] + t[1]) - 100.))
+        .sum();
+    assert!((mass[0].iter().sum::<f64>() - 1.).abs() < 1e-12);
+    assert!((mean - (2. - 0.8390281953653043)).abs() < 1e-11);
+}
+
+#[test]
+fn gaussian_widths_and_quadrature() {
+    let scale = EnergyScale::nominal(25.);
+    let center = 10.;
+    let jac = 2. * center / scale.tof_us(center);
+    let w = 0.02;
+    let width = jac * w;
+    let energies: Vec<_> = (-250..=250)
+        .map(|i| center + width * i as f64 / 40.)
+        .collect();
+    let mut impulse = vec![0.; energies.len()];
+    impulse[250] = 1.;
+    for g in [
+        GaussianParams::new(25., w, 0., 0.).unwrap(),
+        GaussianParams::from_sigma(25., w / 2.0_f64.sqrt(), 0., 0.).unwrap(),
+        GaussianParams::from_fwhm(25., 2. * std::f64::consts::LN_2.sqrt() * w, 0., 0.).unwrap(),
+    ] {
+        let res = Resolution::Gaussian(g);
+        let grid = working_grid(&energies, &res).unwrap();
+        let y = res
+            .broaden(&grid, &grid.extend_spectrum(&impulse).unwrap())
+            .unwrap();
+        let variance = y
+            .iter()
+            .zip(&energies)
+            .map(|(p, e)| p * (e - center).powi(2))
+            .sum::<f64>()
+            / y.iter().sum::<f64>();
+        assert!((variance / (width * width) - (0.5 + 1.0 / (6.0 * 40.0_f64.powi(2)))).abs() < 2e-6);
+        let line: Vec<_> = grid
+            .energies
+            .iter()
+            .map(|e| (-((e - center) / width).powi(2)).exp())
+            .collect();
+        let broadened = res.broaden(&grid, &line).unwrap();
+        let z = (energies[290] - center) / width;
+        assert!((broadened[290] - (-z * z / 2.).exp() / 2.0_f64.sqrt()).abs() < 5e-5);
+    }
+}
+
+#[test]
+fn rebound_path_and_window_support() {
+    for build in [instrument as fn(f64) -> Resolution, triangle, pulse] {
+        let rebound = build(25.).with_flight_path(26.).unwrap();
+        let true_path = build(26.);
+        let energies: Vec<_> = (0..81).map(|i| 10. + i as f64 * 0.01).collect();
+        let a = working_grid(&energies, &rebound).unwrap();
+        let b = working_grid(&energies, &true_path).unwrap();
+        assert!(a.energies.last() > energies.last());
+        assert_eq!(a.energies, b.energies);
+        let y: Vec<_> = a
+            .energies
+            .iter()
+            .map(|e| (-10. * (e - 10.9).powi(2)).exp())
+            .collect();
+        assert_eq!(
+            rebound.broaden(&a, &y).unwrap(),
+            true_path.broaden(&b, &y).unwrap()
+        );
+    }
+}
+
+#[test]
+fn delayed_linear_spectrum_at_window_edge() {
+    let scale = EnergyScale::nominal(25.);
+    let data: Vec<_> = (0..=100)
+        .rev()
+        .map(|i| scale.energy_ev(100. + i as f64 * 0.01))
+        .collect();
+    let res = triangle(25.);
+    let grid = working_grid(&data, &res).unwrap();
+    let values: Vec<_> = grid
+        .energies
+        .iter()
+        .map(|e| 0.6 + 0.1 * (scale.tof_us(*e) - 100.))
+        .collect();
+    let y = res.broaden(&grid, &values).unwrap();
+    assert!((y.last().unwrap() - 0.5).abs() < 1e-5);
+}
+
+#[test]
+fn emission_mean_between_reference_energies() {
+    let params = IkedaCarpenterParams {
+        alpha: EnergyLaw::SqrtE { a0: 0.5, a1: 0.5 },
+        ..IkedaCarpenterParams::constant(1.0, 0.25, 0.25)
+    };
+    let grid = SynthesisGrid {
+        e_min_ev: 1.0,
+        e_max_ev: 100.0,
+        n_energies: 2,
+        n_tau: 600,
+    };
+    let res =
+        Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(params, 25.0, &grid).unwrap()));
+    let flight = EnergyScale::nominal(25.0).tof_us(9.0);
+    let edges: Vec<_> = (0..=16000).map(|i| flight + i as f64 * 0.01).collect();
+    let mass = res.detector_bin_probabilities(&[flight], &edges).unwrap();
+    let mean: f64 = mass[0]
+        .iter()
+        .enumerate()
+        .map(|(i, p)| p * (i as f64 + 0.5) * 0.01)
+        .sum();
+    assert!((mean - 2.5).abs() < 1e-9);
+}
+
+#[test]
+fn narrow_line_between_detector_samples() {
+    let center = 10.0;
+    let extent = 0.01;
+    let line_width = 0.0003;
+    let scale = EnergyScale::nominal(25.0);
+    let w = 0.001 * scale.tof_us(center) / (2.0 * center);
+    let res = Resolution::Gaussian(GaussianParams::new(25.0, w, 0.0, 0.0).unwrap());
+    for count in [10, 1000] {
+        let data: Vec<_> = (0..=count)
+            .map(|i| center - extent + 0.0005 + 2.0 * extent * i as f64 / count as f64)
+            .collect();
+        let mut grid = working_grid(&data, &res).unwrap();
+        grid.sample_resonances(&[(center, line_width)]);
+        let input: Vec<_> = grid
+            .energies
+            .iter()
+            .map(|e| (-((e - center) / line_width).powi(2)).exp())
+            .collect();
+        let result = res.broaden(&grid, &input).unwrap();
+        let target = data[count / 2];
+        let combined = line_width.hypot(2.0 * target / scale.tof_us(target) * w);
+        let expected = line_width / combined * (-((target - center) / combined).powi(2)).exp();
+        assert!((result[count / 2] - expected).abs() < 0.0005);
+    }
+}
+
+#[test]
+fn negligible_storage_weight_keeps_finite_energy_bounds() {
+    let g = SynthesisGrid {
+        e_min_ev: 1.0,
+        e_max_ev: 100.0,
+        n_tau: 128,
+        n_energies: 2,
+    };
+    let r = Resolution::IkedaCarpenter(Arc::new(
+        IkedaCarpenter::new(IkedaCarpenterParams::constant(1.0, 0.001, 1e-20), 25.0, &g).unwrap(),
+    ));
+    let scale = EnergyScale::nominal(25.0);
+    let e = scale.energy_ev(200.0);
+    let (_, upper) = r.energy_bounds(e, e).unwrap();
+    let quantile = 42.91560742312621;
+    assert!((200.0 - scale.tof_us(upper) - quantile).abs() < 1e-8);
+    let channel = 0.35;
+    let params = IkedaCarpenterParams {
+        channel_fwhm_us: Some(channel),
+        ..IkedaCarpenterParams::constant(1.0, 0.025, 1e-20)
+    };
+    let folded =
+        Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(params, 25.0, &g).unwrap()));
+    let (_, upper) = folded.energy_bounds(e, e).unwrap();
+    let horizon = 200.0 - scale.tof_us(upper);
+    assert!(
+        (horizon - 42.92530304643272).abs() < 0.15,
+        "horizon {horizon}"
+    );
+}
+
+#[test]
+fn folded_moderator_quadrature_between_references() {
+    let params = IkedaCarpenterParams {
+        alpha: EnergyLaw::SqrtE { a0: 0.5, a1: 0.5 },
+        channel_fwhm_us: Some(0.35),
+        ..IkedaCarpenterParams::constant(1., 0.25, 0.25)
+    };
+    let grid = SynthesisGrid {
+        e_min_ev: 1.,
+        e_max_ev: 81.,
+        n_energies: 16,
+        n_tau: 600,
+    };
+    let res =
+        Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(params, 25., &grid).unwrap()));
+    let t = EnergyScale::nominal(25.).tof_us(9.);
+    let edges = [t, t + 1., t + 3.];
+    let bins = res.detector_bin_probabilities(&[t], &edges).unwrap();
+    for (p, expected) in bins[0]
+        .iter()
+        .zip([0.24774321964783583, 0.5300509194261223])
+    {
+        assert!((p - expected).abs() < 0.001);
+    }
+}
+
+#[test]
+fn tabulated_midpoint_preserves_delay_and_width() {
+    let table = TabulatedResolution::from_kernels(
+        vec![1.0, 16.0],
+        vec![
+            (vec![2.0, 3.0, 4.0], vec![0.0, 1.0, 0.0]),
+            (vec![-1.0, 3.0, 7.0], vec![0.0, 1.0, 0.0]),
+        ],
+        25.0,
+    )
+    .unwrap();
+    let resolution = Resolution::Tabulated(Arc::new(table));
+    let t = EnergyScale::nominal(25.0).tof_us(4.0);
+    let edges = [t + 1.0, t + 2.0, t + 3.0, t + 4.0, t + 5.0];
+    let masses = resolution.detector_bin_probabilities(&[t], &edges).unwrap();
+    for (p, expected) in masses[0].iter().zip([0.125, 0.375, 0.375, 0.125]) {
+        assert!((p - expected).abs() < 1e-13);
+    }
+}
+
+#[test]
+fn extreme_width_and_rate_limits() {
+    let r = Resolution::Gaussian(GaussianParams::new(25.0, 1e-320, 0.0, 2.0).unwrap());
+    let p = r
+        .detector_bin_probabilities(&[200.0], &[201.0, 205.0])
+        .unwrap()[0][0];
+    assert!((p - ((-0.5_f64).exp() - (-2.5_f64).exp())).abs() < 1e-14);
+    let p = ikeda_carpenter::ic_pulse(1e155, 1.0, 1.0, 1.0);
+    assert!((p - (-1.0_f64).exp()).abs() < 1e-14);
+}

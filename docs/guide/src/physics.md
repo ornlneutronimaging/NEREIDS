@@ -1,43 +1,34 @@
 # Physics Reference
 
-NEREIDS implements exact SAMMY physics for neutron resonance imaging. This
-chapter is a navigation guide to the rustdoc API documentation, not a
-standalone physics textbook.
-
-All implementations reference specific sections of the SAMMY manual and
-SAMMY Fortran source files. See the rustdoc for each module for detailed
-equations and citations.
+Use one cross-section plan per material for a single energy or an energy grid.
+Energies are in eV and cross sections are in barns. See the [cross-section API](api/nereids_physics/xs/).
 
 ## Cross-Section Formalisms
 
-| Formalism | ENDF LRF | Module | SAMMY Reference |
-|-----------|----------|--------|-----------------|
-| Reich-Moore | LRF=3 | [`reich_moore`](api/nereids_physics/reich_moore/) | Manual Sec. II, `rml/` |
-| Breit-Wigner (single- and multi-level) | LRF=1,2 | [`slbw`](api/nereids_physics/slbw/) | Manual Sec. II, `mlb/` |
-| R-Matrix Limited | LRF=7 | [`rmatrix_limited`](api/nereids_physics/rmatrix_limited/) | Manual Sec. II |
-| Unresolved Resonance Region | LRU=2 | [`urr`](api/nereids_physics/urr/) | Manual Sec. VIII.A, `acs/` (FITACS) |
+| Formalism | ENDF flag | SAMMY manual |
+|-----------|-----------|--------------|
+| Single- and multi-level Breit-Wigner | LRF=1, 2 | Section II |
+| Reich-Moore | LRF=3 | Section II |
+| R-matrix limited | LRF=7 | Section II |
+| Unresolved average | LRU=2 | Section VIII.A |
 
-The `urr` module computes energy-averaged Hauser-Feshbach cross-sections from
-the average resonance parameters. The width-fluctuation correction is not yet
-implemented: the `AMUN`/`AMUF` degrees of freedom are parsed from ENDF File 2
-but not yet used in the cross-section computation.
-
-The [`penetrability`](api/nereids_physics/penetrability/) and
-[`channel`](api/nereids_physics/channel/) modules provide the underlying
-nuclear physics: hard-sphere phase shifts, penetrability factors, wave numbers,
-and statistical spin weights.
+The plan adds File 3 backgrounds to resolved and unresolved cross sections.
+In an unresolved range with LSSF=1, File 3 supplies the full cross section.
+Unresolved averages with LSSF=0 omit the width-fluctuation correction.
+At the upper end of the last resonance range, a File 3 table that extends beyond the boundary supplies its right-hand value.
 
 ## Broadening Models
 
 ### Doppler Broadening
 
-Free Gas Model (FGM) convolution accounting for thermal motion of target nuclei.
+The free-gas kernel integrates the isotope cross section over relative velocity.
+The requested energies determine where the spectrum is reported. The adaptive
+quadrature evaluates the resonance formula at its own nodes.
 
-- Module: [`doppler`](api/nereids_physics/doppler/)
-- SAMMY reference: `fgm/` module (Dopfgm), manual Sec. III.B.1
-- Key function: `doppler_broaden()` — exact Free Gas Model convolution
-  integral in velocity space (manual Eq. III B1.7, w²-weighted integrand);
-  no psi/chi (Voigt) approximation is used
+Rust callers use `doppler::broaden` for cross sections and their temperature
+derivatives. Python callers use `doppler_broaden(energies, data, temperature_k,
+channel="total")` for one channel in barns. The kernel is given in the SAMMY
+manual, Eq. III B1.7.
 
 ### Resolution Broadening
 

@@ -204,13 +204,13 @@ endf-mat              ENDF MAT lookup tables (no deps of its own; used by core +
 
 nereids-core          Shared types, physical constants, isotope registry
     |
-nereids-endf          ENDF file retrieval, parsing, resonance data
+nereids-endf          ENDF File 2 resonance parameters and File 3 cross sections
     |
 nereids-physics       Cross-sections, broadening, transmission model
     |
 nereids-fitting       LM and Poisson/KL optimizers
     |
-nereids-io            TIFF/NeXus I/O, TOF normalization, rebinning
+nereids-io            ENDF retrieval and caching, TIFF/NeXus I/O, TOF normalization, rebinning
     |
 nereids-pipeline      End-to-end orchestration, spatial mapping (rayon)
     |
@@ -222,9 +222,10 @@ nereids-pipeline      End-to-end orchestration, spatial mapping (rayon)
 |-------|-------------|
 | `endf-mat` | ENDF MAT number lookup, element symbols, natural isotopic abundances |
 | `nereids-core` | Core types, physical constants, traits |
-| `nereids-endf` | ENDF file retrieval, caching, resonance parameter parsing |
+| `nereids-endf` | ENDF File 2 resonance parameters and File 3 cross sections |
 | `nereids-physics` | Cross-section calculation, broadening, transmission model |
-| `nereids-io` | TIFF/NeXus data I/O, VENUS normalization |
+| `nereids-testref` | SAMMY readers and fixtures for tests only |
+| `nereids-io` | ENDF retrieval and caching, TIFF/NeXus data I/O, VENUS normalization |
 | `nereids-fitting` | Optimization engine (LM, Poisson/KL) |
 | `nereids-pipeline` | End-to-end orchestration and spatial mapping |
 | `nereids-python` | PyO3 Python bindings for Jupyter |

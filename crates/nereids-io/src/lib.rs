@@ -25,6 +25,7 @@
 
 #[cfg(feature = "hdf5")]
 pub mod daslogs;
+pub mod endf;
 pub mod error;
 pub mod export;
 #[cfg(feature = "hdf5")]

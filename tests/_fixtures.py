@@ -1,9 +1,4 @@
-"""Shared synthetic-fixture builders for the Python test suite.
-
-Energy 6.674 aligns to the Rust-side ``u238_single_resonance()`` in
-``nereids_endf::resonance::test_support`` (architecture-audit F13:
-fixes the historical Python ``6.67`` vs Rust ``6.674`` drift).
-"""
+"""Synthetic resonance data for the Python and MCP tests."""
 
 import nereids
 

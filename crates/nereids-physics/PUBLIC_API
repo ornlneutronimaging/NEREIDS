@@ -1,0 +1,96 @@
+## evaluate_one
+
+```rust
+use nereids_physics::xs::CrossSectionPlan;
+fn thermal_capture(plan: &CrossSectionPlan<'_>) -> Result<f64, nereids_physics::xs::CrossSectionError> {
+    Ok(plan.evaluate_one(0.0253)?.capture)
+}
+```
+
+## CrossSections
+
+```rust
+use nereids_physics::xs::CrossSections;
+let xs = CrossSections::default();
+assert_eq!(xs.reaction, xs.total - xs.elastic);
+```
+
+## CrossSectionError
+
+```rust
+use nereids_physics::xs::CrossSectionError;
+let error = CrossSectionError::InvalidEnergy(-1.0);
+assert!(error.to_string().contains("-1"));
+```
+
+## doppler_width
+
+```rust
+use nereids_physics::doppler::doppler_width;
+assert!((doppler_width(6.674, 236.006, 300.0).unwrap() - 0.05408).abs() < 0.00001);
+```
+
+## Broadened
+
+```rust
+use nereids_physics::doppler::Broadened;
+fn channel_lengths(result: &Broadened) {
+    assert_eq!(result.sigma.len(), result.dsigma_dt.len());
+}
+```
+
+## other_reactions
+
+```rust
+use nereids_physics::xs::CrossSections;
+assert_eq!(CrossSections::default().other_reactions, 0.0);
+```
+
+## detector_bin_probabilities
+
+```rust
+use nereids_physics::resolution::{GaussianParams, Resolution};
+let detector = Resolution::Gaussian(GaussianParams::new(25.0, 1.0, 0.0, 0.0).unwrap());
+let mass = detector.detector_bin_probabilities(&[10.0], &[0.0, 10.0, 20.0]).unwrap();
+assert_eq!(mass[0], [0.5, 0.5]);
+```
+
+## from_sigma
+
+```rust
+use nereids_physics::resolution::GaussianParams;
+let g = GaussianParams::from_sigma(25.0, 1.0, 0.0, 0.0).unwrap();
+assert_eq!(g.delta_t_us(), 2.0_f64.sqrt());
+```
+
+## from_fwhm
+
+```rust
+use nereids_physics::resolution::GaussianParams;
+let width = 2.0 * 2.0_f64.ln().sqrt();
+assert_eq!(GaussianParams::from_fwhm(25.0, width, 0.0, 0.0).unwrap().delta_t_us(), 1.0);
+```
+
+## from_kernels
+
+```rust
+use nereids_physics::resolution::TabulatedResolution;
+let table = TabulatedResolution::from_kernels(vec![1.0], vec![(vec![2.0], vec![1.0])], 25.0).unwrap();
+assert_eq!(table.kernels()[0].0, [2.0]);
+```
+
+## constant
+
+```rust
+use nereids_physics::resolution::ikeda_carpenter::IkedaCarpenterParams;
+let pulse = IkedaCarpenterParams::constant(1.0, 0.25, 0.5);
+assert_eq!(pulse.alpha.eval(10.0), 1.0);
+```
+
+## identity
+
+```rust
+use nereids_physics::resolution::WorkingGrid;
+let grid = WorkingGrid::identity(&[1.0, 2.0]);
+assert_eq!(grid.extract(&[0.4, 0.6]), [0.4, 0.6]);
+```

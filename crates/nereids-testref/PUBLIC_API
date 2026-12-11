@@ -1,0 +1,392 @@
+## fixtures
+
+```rust
+use nereids_testref::fixtures;
+assert_eq!(fixtures::u238_single_resonance().za, 92238);
+```
+
+## u238_single_resonance
+
+```rust
+use nereids_testref::fixtures::u238_single_resonance;
+assert!(u238_single_resonance().total_resonance_count() > 0);
+```
+
+## u238_three_resonances
+
+```rust
+use nereids_testref::fixtures::u238_three_resonances;
+assert!(u238_three_resonances().total_resonance_count() > 0);
+```
+
+## hf177_mlbw_two_resonances_high_j
+
+```rust
+use nereids_testref::fixtures::hf177_mlbw_two_resonances_high_j;
+assert!(hf177_mlbw_two_resonances_high_j().total_resonance_count() > 0);
+```
+
+## hf178_mlbw_two_resonances
+
+```rust
+use nereids_testref::fixtures::hf178_mlbw_two_resonances;
+assert!(hf178_mlbw_two_resonances().total_resonance_count() > 0);
+```
+
+## ex001_hydrogen_single_resonance
+
+```rust
+use nereids_testref::fixtures::ex001_hydrogen_single_resonance;
+assert!(ex001_hydrogen_single_resonance().total_resonance_count() > 0);
+```
+
+## u238_with_formalism
+
+```rust
+use nereids_testref::fixtures::u238_with_formalism;
+assert!(u238_with_formalism(nereids_testref::fixtures::u238_single_resonance().ranges[0].formalism).total_resonance_count() > 0);
+```
+
+## u238_with_formalism_wide_range
+
+```rust
+use nereids_testref::fixtures::u238_with_formalism_wide_range;
+assert!(u238_with_formalism_wide_range(nereids_testref::fixtures::hf178_mlbw_two_resonances().ranges[0].formalism).total_resonance_count() > 0);
+```
+
+## synthetic_isotope
+
+```rust
+use nereids_testref::fixtures::synthetic_isotope;
+assert!(synthetic_isotope(26, 56, 55.935, 10.0, 0.01, 0.1).total_resonance_count() > 0);
+```
+
+## synthetic_isotope_multi
+
+```rust
+use nereids_testref::fixtures::synthetic_isotope_multi;
+assert!(synthetic_isotope_multi(26, 56, 55.935, &[(10.0, 0.01, 0.1)]).total_resonance_count() > 0);
+```
+
+## synthetic_swave_slbw
+
+```rust
+use nereids_testref::fixtures::synthetic_swave_slbw;
+assert!(synthetic_swave_slbw(55.45, 10.0, 0.01, 0.1, 5.0).total_resonance_count() > 0);
+```
+
+## synthetic_single_resonance
+
+```rust
+use nereids_testref::fixtures::synthetic_single_resonance;
+assert!(synthetic_single_resonance(26, 56, 55.45, 10.0).total_resonance_count() > 0);
+```
+
+## SingleResonanceParams
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## single_resonance
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## energy
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## gamma_n
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## gamma_g
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## j
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## l
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## awr
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## target_spin
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## scattering_radius
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## sammy
+
+```rust
+use nereids_testref::sammy::*;
+use nereids_testref::sammy;
+assert!(sammy::read_case(std::path::Path::new("missing-samtry-case")).is_err());
+```
+
+## read_case
+
+```rust
+use nereids_testref::sammy::*;
+let case = read_case(std::path::Path::new("missing-samtry-case"));
+assert!(case.is_err());
+```
+
+## SammyCase
+
+```rust
+use nereids_testref::sammy::*;
+fn isotope_count(case: &SammyCase) -> usize { case.resonance_data.len() }
+```
+
+## SammyParseError
+
+```rust
+use nereids_testref::sammy::*;
+fn describe(error: &SammyParseError) -> String { error.to_string() }
+```
+
+## SammyInpConfig
+
+```rust
+use nereids_testref::sammy::*;
+fn temperature(conditions: &SammyInpConfig) -> f64 { conditions.temperature_k }
+```
+
+## SammyObservationType
+
+```rust
+use nereids_testref::sammy::*;
+let observable = SammyObservationType::Transmission;
+assert_ne!(observable, SammyObservationType::Fission);
+```
+
+## SammyPltRecord
+
+```rust
+use nereids_testref::sammy::*;
+fn energy(record: &SammyPltRecord) -> f64 { record.energy_kev }
+```
+
+## resonance_data
+
+```rust
+use nereids_testref::sammy::*;
+fn isotope_count(case: &SammyCase) -> usize { case.resonance_data.len() }
+```
+
+## reference_curve
+
+```rust
+use nereids_testref::sammy::*;
+fn curve_size(case: &SammyCase) -> usize { case.reference_curve.len() }
+```
+
+## conditions
+
+```rust
+use nereids_testref::sammy::*;
+fn temperature(case: &SammyCase) -> f64 { case.conditions.temperature_k }
+```
+
+## isotope_symbol
+
+```rust
+use nereids_testref::sammy::*;
+fn isotope_symbol(case: &SammyCase) -> &str { &case.conditions.isotope_symbol }
+```
+
+## title
+
+```rust
+use nereids_testref::sammy::*;
+fn title(case: &SammyCase) -> &str { &case.conditions.title }
+```
+
+## energy_min_ev
+
+```rust
+use nereids_testref::sammy::*;
+fn energy_min_ev(case: &SammyCase) -> f64 { case.conditions.energy_min_ev }
+```
+
+## energy_max_ev
+
+```rust
+use nereids_testref::sammy::*;
+fn energy_max_ev(case: &SammyCase) -> f64 { case.conditions.energy_max_ev }
+```
+
+## temperature_k
+
+```rust
+use nereids_testref::sammy::*;
+fn temperature_k(case: &SammyCase) -> f64 { case.conditions.temperature_k }
+```
+
+## flight_path_m
+
+```rust
+use nereids_testref::sammy::*;
+fn flight_path_m(case: &SammyCase) -> f64 { case.conditions.flight_path_m }
+```
+
+## delta_l_sammy
+
+```rust
+use nereids_testref::sammy::*;
+fn delta_l_sammy(case: &SammyCase) -> f64 { case.conditions.delta_l_sammy }
+```
+
+## delta_e_sammy
+
+```rust
+use nereids_testref::sammy::*;
+fn delta_e_sammy(case: &SammyCase) -> f64 { case.conditions.delta_e_sammy }
+```
+
+## delta_g_sammy
+
+```rust
+use nereids_testref::sammy::*;
+fn delta_g_sammy(case: &SammyCase) -> f64 { case.conditions.delta_g_sammy }
+```
+
+## scattering_radius_fm
+
+```rust
+use nereids_testref::sammy::*;
+fn scattering_radius_fm(case: &SammyCase) -> f64 { case.conditions.scattering_radius_fm }
+```
+
+## thickness_atoms_barn
+
+```rust
+use nereids_testref::sammy::*;
+fn thickness_atoms_barn(case: &SammyCase) -> f64 { case.conditions.thickness_atoms_barn }
+```
+
+## no_broadening
+
+```rust
+use nereids_testref::sammy::*;
+fn no_broadening(case: &SammyCase) -> bool { case.conditions.no_broadening }
+```
+
+## observation_type
+
+```rust
+use nereids_testref::sammy::*;
+fn observation_type(case: &SammyCase) -> SammyObservationType { case.conditions.observation_type }
+```
+
+## energy_kev
+
+```rust
+use nereids_testref::sammy::*;
+fn energy_kev(point: &SammyPltRecord) -> f64 { point.energy_kev }
+```
+
+## data
+
+```rust
+use nereids_testref::sammy::*;
+fn data(point: &SammyPltRecord) -> f64 { point.data }
+```
+
+## uncertainty
+
+```rust
+use nereids_testref::sammy::*;
+fn uncertainty(point: &SammyPltRecord) -> f64 { point.uncertainty }
+```
+
+## theory_initial
+
+```rust
+use nereids_testref::sammy::*;
+fn theory_initial(point: &SammyPltRecord) -> f64 { point.theory_initial }
+```
+
+## theory_final
+
+```rust
+use nereids_testref::sammy::*;
+fn theory_final(point: &SammyPltRecord) -> f64 { point.theory_final }
+```
+
+## high_energy_gaussian
+
+```rust
+use nereids_testref::sammy::SammyInpConfig;
+fn uses_hega(input: &SammyInpConfig) -> bool { input.high_energy_gaussian }
+```
+
+## low_energy_cutoff
+
+```rust
+use nereids_testref::sammy::SammyInpConfig;
+fn above_cutoff(input: &SammyInpConfig, energy_ev: f64) -> bool { energy_ev >= input.low_energy_cutoff }
+```
+
+## channel_widths
+
+```rust
+use nereids_testref::sammy::SammyInpConfig;
+fn time_bins(input: &SammyInpConfig) -> &[(f64, f64)] { &input.channel_widths }
+```
+
+## time_calibration
+
+```rust
+use nereids_testref::sammy::SammyInpConfig;
+fn fitted_path(input: &SammyInpConfig) -> f64 {
+    input.flight_path_m * input.time_calibration.map_or(1.0, |(_, factor)| factor)
+}
+```

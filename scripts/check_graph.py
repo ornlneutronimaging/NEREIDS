@@ -1,9 +1,6 @@
 import json
 import re
 import subprocess
-from pathlib import Path
-
-from check_sources import legacy
 
 LAYERS = {"endf-mat", "nereids-core", "nereids-endf", "nereids-physics"}
 PATHS = {"nereids-transmission", "nereids-counts"}
@@ -18,16 +15,15 @@ def metadata():
 
 def check(packages):
     workspace = {p["name"] for p in packages}
-    legacy_retrieval = Path("crates/nereids-endf/src/retrieval.rs") in legacy()
     for package in packages:
         name = package["name"]
-        if name not in LAYERS | PATHS | {"nereids-fitting"}:
-            continue
         for dep in package["dependencies"]:
             other = dep["name"]
             if dep["kind"] == "dev" and name not in PATHS:
                 continue
-            if name == "nereids-endf" and legacy_retrieval and other in {"dirs", "zip", "reqwest"}:
+            if other == "nereids-testref" and dep["kind"] != "dev":
+                raise SystemExit(f"{name} may use {other} only for tests")
+            if name not in LAYERS | PATHS | {"nereids-fitting"}:
                 continue
             if ADAPTER.fullmatch(other) or (other in workspace and other not in LAYERS):
                 raise SystemExit(f"{name} cannot depend on {other}")

@@ -11,6 +11,7 @@ name = "nereids-gui"
 path = "src/main.rs"
 
 [dependencies]
+endf-mat = { workspace = true }
 nereids-core = { workspace = true }
 nereids-endf = { workspace = true }
 nereids-physics = { workspace = true }
