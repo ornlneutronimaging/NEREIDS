@@ -136,7 +136,17 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
     match panel {
         Panel::Counts(a) => a.single(state, &pixels),
         Panel::Transmission(mut settings, norm) => {
-            let (y, sigma, missing) = region(&norm, &pixels);
+            let (y, sigma, missing) = match selection {
+                Selection::Region => region(state, &norm, &pixels)?,
+                Selection::Pixel => {
+                    let (y, x) = pixels[0];
+                    let t = norm.transmission.slice(ndarray::s![.., y, x]).to_vec();
+                    let s = norm.uncertainty.slice(ndarray::s![.., y, x]).to_vec();
+                    let missing = s.iter().map(|v| *v == f64::INFINITY).collect();
+                    (t, s, missing)
+                }
+                Selection::Map => unreachable!(),
+            };
             settings.exclude(&missing)?;
             let result = settings.single(&y, &sigma)?;
             let suffix = if state.uncertainty_is_estimated {
@@ -182,39 +192,41 @@ pub(super) fn region_mask(state: &AppState, height: usize, width: usize) -> Arra
 }
 
 pub(super) fn region(
+    state: &AppState,
     norm: &NormalizedData,
     pixels: &[(usize, usize)],
-) -> (Vec<f64>, Vec<f64>, Vec<bool>) {
-    let bins = norm.transmission.dim().0;
-    let mut t = vec![0.; bins];
-    let mut sigma = vec![0.; bins];
-    let mut excluded = vec![false; bins];
-    for k in 0..bins {
-        let sample = |&(y, x): &(usize, usize)| {
-            let v = norm.transmission[[k, y, x]];
-            let s = norm.uncertainty[[k, y, x]];
-            (v.is_finite() && s.is_finite() && s > 0.).then_some((v, s))
-        };
-        let Some(scale) = pixels
-            .iter()
-            .filter_map(sample)
-            .map(|(_, s)| s)
-            .min_by(f64::total_cmp)
-        else {
-            excluded[k] = true;
-            continue;
-        };
-        let mut sum = 0.;
-        let mut weight = 0.;
-        for (v, s) in pixels.iter().filter_map(sample) {
-            let w = (scale / s).powi(2);
-            sum += v * w;
-            weight += w;
+) -> Result<(Vec<f64>, Vec<f64>, Vec<bool>), String> {
+    if state.input_mode != crate::state::InputMode::TransmissionTiff
+        && let (Some(sample), Some(open)) = (&state.sample_data, &state.open_beam_data)
+    {
+        if sample.dim() != open.dim() || sample.dim() != norm.transmission.dim() {
+            return Err("Counts and transmission dimensions differ".into());
         }
-        t[k] = sum / weight;
-        sigma[k] = scale / weight.sqrt();
+        let (bins, _, _) = sample.dim();
+        let mut sums = ndarray::Array3::zeros((bins, 1, 1));
+        let mut beam = ndarray::Array3::zeros((bins, 1, 1));
+        for &(y, x) in pixels {
+            sums.slice_mut(ndarray::s![.., 0, 0])
+                .scaled_add(1., &sample.slice(ndarray::s![.., y, x]));
+            beam.slice_mut(ndarray::s![.., 0, 0])
+                .scaled_add(1., &open.slice(ndarray::s![.., y, x]));
+        }
+        let params = nereids_io::reduce::NormalizationParams {
+            proton_charge_sample: state.proton_charge_sample,
+            proton_charge_ob: state.proton_charge_ob,
+        };
+        let data = nereids_io::reduce::normalize(&sums, &beam, &params, None)
+            .map_err(|e| e.to_string())?;
+        let sigma: Vec<_> = data.uncertainty.into_iter().collect();
+        let missing = sigma.iter().map(|v| *v == f64::INFINITY).collect();
+        return Ok((data.transmission.into_iter().collect(), sigma, missing));
     }
-    (t, sigma, excluded)
+    nereids_io::reduce::region_spectrum(
+        norm.transmission.view(),
+        norm.uncertainty.view(),
+        pixels.iter().copied(),
+    )
+    .map_err(|e| e.to_string())
 }
 
 fn launch(state: &mut AppState, panel: Panel, mask: Array2<bool>) {
@@ -288,8 +300,9 @@ mod tests {
             transmission: ndarray::arr3(&[[[0., 1.]], [[1., 1.]]]),
             uncertainty: ndarray::arr3(&[[[1., 2.]], [[f64::INFINITY, 0.]]]),
         };
-        let (t, s, missing) = region(&norm, &[(0, 0), (0, 1)]);
         let mut state = AppState::default();
+        let pixels = [(0, 0), (0, 1)];
+        let (t, s, missing) = region(&state, &norm, &pixels).unwrap();
         state.rois = [0..1, 0..2]
             .map(|x| crate::state::RoiSelection {
                 x_start: x.start,
@@ -298,16 +311,23 @@ mod tests {
                 y_end: 1,
             })
             .to_vec();
-        let plotted = super::super::spectrum::region_transmission(&state, &norm);
-        assert_eq!(plotted[0], 0.2);
+        let plotted = super::super::spectrum::region_transmission(&state, &norm).unwrap();
+        assert_eq!(plotted[0], 0.5);
         assert!(plotted[1].is_nan());
         state.dead_pixels = Some(ndarray::arr2(&[[true, false]]));
         assert_eq!(
-            super::super::spectrum::region_transmission(&state, &norm)[0],
+            super::super::spectrum::region_transmission(&state, &norm).unwrap()[0],
             1.
         );
         assert_eq!(missing, [false, true]);
-        assert_eq!(t[0], 0.2);
-        assert!((s[0] - (4_f64 / 5.).sqrt()).abs() < 1e-14);
+        assert_eq!(t[0], 0.5);
+        assert!((s[0] - 5_f64.sqrt() / 2.).abs() < 1e-14);
+        state.sample_data = Some(Arc::new(ndarray::arr3(&[[[1., 9.]], [[1., 2.]]])));
+        state.open_beam_data = Some(Arc::new(ndarray::arr3(&[[[2., 10.]], [[0., 0.]]])));
+        state.proton_charge_sample = 2.;
+        let (t, s, missing) = region(&state, &norm, &pixels).unwrap();
+        assert_eq!(missing, [false, true]);
+        assert!((t[0] - 5. / 12.).abs() < 1e-14);
+        assert!((s[0] - t[0] * (1_f64 / 10. + 1. / 12.).sqrt()).abs() < 1e-14);
     }
 }

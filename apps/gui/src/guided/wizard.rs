@@ -371,7 +371,7 @@ fn limitations_for(fitting: FittingType, data: DataType) -> Vec<&'static str> {
             "ROI crops the result region (each pixel fitted independently).",
         ],
         (FittingType::Single, DataType::Transmission) => vec![
-            "Transmission spectra use inverse-variance weights.",
+            "Usable pixels contribute equally to each transmission bin.",
             "ROI determines which pixels are accumulated into the single spectrum.",
         ],
     }
