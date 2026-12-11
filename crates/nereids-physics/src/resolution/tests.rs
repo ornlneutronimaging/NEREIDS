@@ -426,6 +426,11 @@ fn prepared_rows_match_plain_at_window_edges() {
 
 #[test]
 fn broaden_uses_current_grid_and_kernel() {
+    let delta = Resolution::Gaussian(GaussianParams::new(25., 0., 0., 0.).unwrap());
+    for t in 400..600 {
+        let e = EnergyScale::nominal(25.).energy_ev(f64::from(t));
+        assert_eq!(working_grid(&[e], &delta, &[], 0).unwrap().energies, [e]);
+    }
     let energies = [9.8, 9.9, 10., 10.1, 10.2];
     let original = instrument(25.);
     let mut grid = working_grid(&energies, &original, &[], 0).unwrap();
