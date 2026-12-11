@@ -12,14 +12,19 @@ impl BinResponse {
         scale: EnergyScale,
         resolution: &Resolution,
         features: &[(f64, f64)],
+        source_breaks: &[f64],
         level: usize,
     ) -> Result<Self, ModelError> {
         let flight: Vec<_> = edges.iter().map(|t| t - scale.t0_us).collect();
-        let knots: Vec<_> = flux
+        let mut knots: Vec<_> = flux
             .unwrap_or_default()
             .iter()
             .map(|&(t, _)| t - scale.t0_us)
             .collect();
+        if !features.is_empty() {
+            let nominal = EnergyScale::nominal(scale.flight_path_m);
+            knots.extend(source_breaks.iter().map(|&e| nominal.tof_us(e)));
+        }
         let q = resolution.detector_quadrature(&flight, &knots, features, level, 4)?;
         let mut rows = vec![Vec::new(); edges.len() - 1];
         let nominal = EnergyScale::nominal(scale.flight_path_m);

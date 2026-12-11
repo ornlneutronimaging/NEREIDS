@@ -1,0 +1,99 @@
+use super::*;
+
+fn reference() -> Vec<f64> {
+    include_str!("../../../tests/data/voigt_reference.csv")
+        .lines()
+        .map(|v| v.parse().unwrap())
+        .collect()
+}
+
+#[test]
+fn resonant_point_quadrature() {
+    let res = Resolution::Gaussian(GaussianParams::new(25., 2.5, 0., 0.).unwrap());
+    let energies = [9.92, 10., 10.08];
+    let line = [(10., 0.16)];
+    let profile = |e: &f64| 1. / (1. + ((e - 10.) / 0.08).powi(2));
+    let mut fine = working_grid(&energies, &res, &[], 0).unwrap();
+    fine.energies = grid::refine_intervals(&fine.energies, &line, 0, 1, 96.).unwrap();
+    fine.data_indices = energies
+        .iter()
+        .map(|e| fine.energies.partition_point(|x| x < e))
+        .collect();
+    let oracle = res
+        .broaden_plain(
+            &fine,
+            &fine.energies.iter().map(profile).collect::<Vec<_>>(),
+        )
+        .unwrap();
+    for level in [0, 2] {
+        let grid = working_grid(&energies, &res, &line, level).unwrap();
+        let values: Vec<_> = grid.energies.iter().map(profile).collect();
+        let actual = res.broaden(&grid, &values).unwrap();
+        let plain = res.broaden_plain(&grid, &values).unwrap();
+        for (k, target) in reference()[..3].iter().enumerate() {
+            assert!((actual[k] - plain[k]).abs() < 1e-13);
+            assert!((actual[k] - target).abs() < if level == 0 { 5e-5 } else { 5e-7 });
+            assert!((actual[k] - oracle[k]).abs() < 1e-4);
+        }
+    }
+}
+
+#[test]
+fn resonant_bin_quadrature() {
+    let res = Resolution::Gaussian(GaussianParams::new(25., 0.8, 0., 0.).unwrap());
+    let edges = [97., 98.5, 99.7, 100.4, 102.7];
+    let scale = EnergyScale::nominal(25.);
+    let centre = scale.energy_ev(100.);
+    let line = [(centre, 0.74 * 2. * centre / 100.)];
+    let profile = |t: f64| 1. / (1. + ((t - 100.) / 0.37).powi(2));
+    let (lo, hi) = res.detector_flight_bounds(edges[0], edges[4]).unwrap();
+    let fine = grid::refine_intervals(
+        &[scale.energy_ev(hi), scale.energy_ev(lo)],
+        &line,
+        0,
+        1,
+        96.,
+    )
+    .unwrap();
+    let times = fine.iter().rev().map(|&e| scale.tof_us(e)).collect();
+    let fine = FlightTimeGrid::on_boundaries(times, 4).unwrap();
+    let plain = res
+        .detector_bin_probabilities(fine.nodes(), &edges)
+        .unwrap();
+    let mut oracle = [0.; 4];
+    for ((&t, &w), row) in fine.nodes().iter().zip(fine.weights()).zip(plain) {
+        for (sum, p) in oracle.iter_mut().zip(row) {
+            *sum += w * profile(t) * p;
+        }
+    }
+    for level in [0, 2] {
+        let q = res
+            .detector_quadrature(&edges, &[], &line, level, 4)
+            .unwrap();
+        let mut actual = [0.; 4];
+        for (&t, row) in q.grid.nodes().iter().zip(q.response) {
+            for (k, w) in row {
+                actual[k] += w * profile(t);
+            }
+        }
+        for (k, target) in reference()[3..7].iter().enumerate() {
+            assert!((oracle[k] - target).abs() < 1e-10);
+            assert!((actual[k] - oracle[k]).abs() < if level == 0 { 2e-5 } else { 2e-8 });
+        }
+    }
+}
+
+#[test]
+fn resonant_tail_moment() {
+    let res = Resolution::Gaussian(GaussianParams::new(25., 1.2, 0., 0.85).unwrap());
+    let grid = working_grid(&[9.92, 10., 10.08], &res, &[(10., 0.16)], 0).unwrap();
+    let spectrum: Vec<_> = grid.energies.iter().map(|e| (e - 10.).powi(2)).collect();
+    for (actual, expected) in res
+        .broaden(&grid, &spectrum)
+        .unwrap()
+        .iter()
+        .zip(&reference()[7..])
+    {
+        assert!((actual - expected).abs() < 1e-11);
+    }
+}

@@ -54,9 +54,9 @@ For the two-resonance, 296 K example below, point-mode bias on noise-free bin-in
 
 | Bin width (µs) | Temperature bias (K) | Fe-56 density bias | F-19 density bias |
 |---:|---:|---:|---:|
-| 0.125 | +0.81 | -0.011% | -0.035% |
-| 0.25 | +3.00 | -0.043% | -0.120% |
-| 2 | +207.09 | -2.769% | -6.331% |
+| 0.125 | +0.84 | -0.010% | -0.035% |
+| 0.25 | +3.03 | -0.043% | -0.120% |
+| 2 | +207.13 | -2.769% | -6.331% |
 
 ### `TransmissionMap`
 

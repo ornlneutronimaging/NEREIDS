@@ -90,6 +90,7 @@ impl<'a> Prepared<'a> {
         let mut plans = Vec::new();
         let mut peaks = Vec::new();
         let mut features = Vec::new();
+        let mut source_knots = Vec::new();
         for group in &config.groups {
             group.density.validate()?;
             if group
@@ -105,6 +106,12 @@ impl<'a> Prepared<'a> {
             let mut plan = Vec::new();
             for (isotope, f) in &group.members {
                 let material = CrossSectionPlan::new(isotope)?;
+                source_knots.extend(
+                    material
+                        .integration_breaks()
+                        .into_iter()
+                        .map(|e| nominal.tof_us(e)),
+                );
                 for (centre, natural) in material.features()? {
                     let width = if centre > 0. {
                         natural.max(doppler::doppler_width(
@@ -138,9 +145,18 @@ impl<'a> Prepared<'a> {
         if config.nodes_per_bin == 0 {
             return Err(crate::GridError::ZeroNodes.into());
         }
+        let (first, last) = calibration
+            .resolution
+            .detector_flight_bounds(edges[0], edges[edges.len() - 1])?;
+        let spline = BeamSpline::on_interval(first, last, config.interior_knots)?;
+        if features.is_empty() {
+            source_knots.clear();
+        } else {
+            source_knots.extend(spline.interior_knots());
+        }
         let quadrature = calibration.resolution.detector_quadrature(
             &edges,
-            &[],
+            &source_knots,
             &features,
             level,
             config.nodes_per_bin,
@@ -148,7 +164,6 @@ impl<'a> Prepared<'a> {
         let grid = quadrature.grid;
         let response = quadrature.response;
         let energies: Vec<_> = grid.nodes().iter().map(|&u| nominal.energy_ev(u)).collect();
-        let spline = BeamSpline::log_uniform(&grid, config.interior_knots)?;
         let basis = spline.design(grid.nodes())?;
         let fixed_spectra = if config.temperature.free() {
             None

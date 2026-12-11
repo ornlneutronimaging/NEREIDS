@@ -56,7 +56,9 @@ fn joint_grid_recovery() {
 #[test]
 #[ignore = "slow: successive refinements of the joint thermometry fit"]
 fn grid_limit_returns_shift() {
-    assert!(matches!(joint(2., 1e-8),
+    let fit = joint(2., 1e-8).unwrap();
+    assert!(fit.refinement_level > 0 && fit.max_grid_shift <= 0.1);
+    assert!(matches!(joint(2., 1e-12),
         Err(TransmissionError::GridNotConverged { max_grid_shift }) if max_grid_shift > 0.1
     ));
 }

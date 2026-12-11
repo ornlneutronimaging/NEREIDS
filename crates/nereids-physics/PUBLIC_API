@@ -161,3 +161,12 @@ let r = Resolution::Gaussian(GaussianParams::new(25., 1., 0., 0.).unwrap());
 let (lo, hi) = r.detector_flight_bounds(99., 101.).unwrap();
 assert!(lo < 99. && hi > 101.);
 ```
+
+## integration_breaks
+
+```rust
+use nereids_physics::xs::CrossSectionPlan;
+fn interior(plan: &CrossSectionPlan<'_>, lo: f64, hi: f64) -> Vec<f64> {
+    plan.integration_breaks().into_iter().filter(|&e| lo < e && e < hi).collect()
+}
+```

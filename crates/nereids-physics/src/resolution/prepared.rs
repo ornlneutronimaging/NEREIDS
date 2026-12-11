@@ -73,7 +73,11 @@ impl Prepared {
                         &grid.energies,
                         grid.quadratic,
                         |j, p, upper, curvature| {
-                            let pair = j - j % 2;
+                            let pair = if grid.quadratic {
+                                (j - j % 2).min(grid.energies.len() - 3)
+                            } else {
+                                j
+                            };
                             let first = if grid.quadratic { pair } else { j };
                             let last = if grid.quadratic { pair + 2 } else { j + 1 };
                             let begin = entries.first().map_or(first, |&(i, _)| i);
@@ -83,9 +87,10 @@ impl Prepared {
                             entries[j - begin].1 += p - upper;
                             entries[j + 1 - begin].1 += upper;
                             if curvature != 0. {
-                                entries[pair - begin].1 -= curvature;
-                                entries[pair + 1 - begin].1 += 2. * curvature;
-                                entries[pair + 2 - begin].1 -= curvature;
+                                let (_, left, right) = grid.curvature_weights(j);
+                                entries[pair - begin].1 -= left * curvature;
+                                entries[pair + 1 - begin].1 += (left + right) * curvature;
+                                entries[pair + 2 - begin].1 -= right * curvature;
                             }
                         },
                     );

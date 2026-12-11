@@ -234,42 +234,71 @@ impl Gaussian {
                 return;
             }
         }
+        if self.width > 0. {
+            let half = self.width / (2. * std::f64::consts::PI.sqrt());
+            let edge = |e: f64| {
+                let t = (e - center) / jacobian + self.mode;
+                let z = t / self.width;
+                let tail = if self.decay > 0. {
+                    0.5 * scaled_tail(z, 0.5 * self.width / self.decay, t / self.decay)
+                } else {
+                    0.
+                };
+                (t, 0.5 * complementary_error(z.abs()), (-z * z).exp(), tail)
+            };
+            let mut left = edge(energies[start]);
+            for j in start..end {
+                let right = edge(energies[j + 1]);
+                let (a, na, ea, ta) = left;
+                let (b, nb, eb, tb) = right;
+                left = right;
+                let normal = if a >= 0. {
+                    na - nb
+                } else if b <= 0. {
+                    nb - na
+                } else {
+                    1. - na - nb
+                };
+                let mass = (normal + ta - tb).clamp(0., 1.);
+                if mass == 0. {
+                    continue;
+                }
+                let width = (energies[j + 1] - energies[j]) / jacobian;
+                let g1 = half * (ea - eb) - a * normal;
+                let m1 = g1 + self.decay * mass - width * tb;
+                let upper = (m1 / width).clamp(0., mass);
+                let curve = if quadratic {
+                    // The ex-Gaussian density satisfies K + τ K′ = G.
+                    let g2 = self.width * self.width * 0.5 * normal - width * half * eb - a * g1;
+                    let m2 = g2 + 2. * self.decay * m1 - width * width * tb;
+                    (0.5 * (upper - m2 / (width * width))).clamp(0., mass / 8.)
+                } else {
+                    0.
+                };
+                visit(j, mass, upper, curve);
+            }
+            return;
+        }
         for j in start..end {
             let a = (energies[j] - center) / jacobian;
             let b = (energies[j + 1] - center) / jacobian;
-            let p = self.probability(a, b);
-            if p <= 0.0 {
+            let mass = self.probability(a, b);
+            if mass <= 0. {
                 continue;
             }
+            let t = a.max(0.);
             let width = b - a;
-            let moment = if self.width == 0.0 {
-                let t = a.max(0.0);
-                (t - a) * p + self.decay * p - (b - t) * (-b / self.decay).exp()
+            let end_mass = (-b / self.decay).exp();
+            let m1 = (t - a) * mass + self.decay * mass - (b - t) * end_mass;
+            let upper = (m1 / width).clamp(0., mass);
+            let curve = if quadratic {
+                let m2 = (t - a).powi(2) * (-t / self.decay).exp() + 2. * self.decay * m1
+                    - width * width * end_mass;
+                (0.5 * (upper - m2 / (width * width))).clamp(0., mass / 8.)
             } else {
-                let za = (a + self.mode) / self.width;
-                let zb = (b + self.mode) / self.width;
-                let normal_mass = if za > 0.0 {
-                    0.5 * (complementary_error(za) - complementary_error(zb))
-                } else {
-                    0.5 * (complementary_error(-zb) - complementary_error(-za))
-                };
-                let mut moment = self.width / (2.0 * std::f64::consts::PI.sqrt())
-                    * ((-za * za).exp() - (-zb * zb).exp())
-                    - (a + self.mode) * normal_mass;
-                if self.decay > 0.0 {
-                    moment += self.decay * p
-                        - 0.5
-                            * width
-                            * scaled_tail(
-                                zb,
-                                0.5 * self.width / self.decay,
-                                (b + self.mode) / self.decay,
-                            );
-                }
-                moment
+                0.
             };
-            let upper = (moment / width).clamp(0.0, p);
-            visit(j, p, upper, 0.);
+            visit(j, mass, upper, curve);
         }
     }
 

@@ -105,6 +105,7 @@ pub(crate) struct TransmissionModel<'a> {
     edges: Option<Vec<f64>>,
     flux: Option<Vec<(f64, f64)>>,
     features: Vec<(f64, f64)>,
+    source_breaks: Vec<f64>,
     level: usize,
     reversed: bool,
     layout: Layout,
@@ -191,6 +192,7 @@ impl<'a> TransmissionModel<'a> {
             Parameter::Fixed(t) | Parameter::Free { lower: t, .. } => t.max(0.),
         };
         let mut features = Vec::new();
+        let mut source_breaks = Vec::new();
         let mut plans = Vec::new();
         for group in groups {
             if group.iter().any(|(_, f)| !f.is_finite() || *f < 0.0)
@@ -201,6 +203,9 @@ impl<'a> TransmissionModel<'a> {
             let mut members = Vec::new();
             for &(data, fraction) in group.iter().filter(|(_, f)| *f > 0.) {
                 let plan = CrossSectionPlan::new(data)?;
+                if edges.is_some() {
+                    source_breaks.extend(plan.integration_breaks());
+                }
                 for (centre, natural) in plan.features()? {
                     let width = if centre > 0. {
                         natural.max(doppler::doppler_width(
@@ -243,6 +248,7 @@ impl<'a> TransmissionModel<'a> {
         }
         let mut result = Self {
             times_us,
+            source_breaks,
             features,
             edges,
             flux: flux.map(<[_]>::to_vec),
@@ -338,6 +344,7 @@ impl<'a> TransmissionModel<'a> {
                 v.scale,
                 &resolution,
                 &self.features,
+                &self.source_breaks,
                 self.level,
             )?)
         } else {

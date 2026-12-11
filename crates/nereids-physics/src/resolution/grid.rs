@@ -12,6 +12,17 @@ pub struct WorkingGrid {
 }
 
 impl WorkingGrid {
+    pub(super) fn curvature_weights(&self, j: usize) -> (usize, f64, f64) {
+        let k = (j - j % 2).min(self.energies.len() - 3);
+        let a = self.energies[k + 1] - self.energies[k];
+        let b = self.energies[k + 2] - self.energies[k + 1];
+        let h = self.energies[j + 1] - self.energies[j];
+        if a.min(b) < f64::EPSILON.sqrt() * a.max(b) {
+            return (k, 0., 0.);
+        }
+        let scale = 2. * h / (a + b);
+        (k, scale * (h / a), scale * (h / b))
+    }
     pub fn identity(energies: &[f64]) -> Self {
         Self {
             energies: energies.to_vec(),
@@ -118,6 +129,17 @@ pub fn refine_energy_grid(
     level: usize,
     nodes_per_cell: usize,
 ) -> Result<Vec<f64>, ResolutionError> {
+    // Eight cubic samples per width keep the 296 K bin-integral bias below 0.001 K.
+    refine_intervals(edges, features, level, nodes_per_cell, 8.)
+}
+
+pub(super) fn refine_intervals(
+    edges: &[f64],
+    features: &[(f64, f64)],
+    level: usize,
+    nodes_per_cell: usize,
+    intervals_per_width: f64,
+) -> Result<Vec<f64>, ResolutionError> {
     if nodes_per_cell == 0
         || edges.is_empty()
         || edges.iter().any(|&e| !e.is_finite() || e <= 0.0)
@@ -141,8 +163,7 @@ pub fn refine_energy_grid(
             let gap = (b - a) * (gauss_gap * (b / a)).min(1.);
             let fine = features.iter().any(|&(c, w)| {
                 let distance = (a - c).max(c - b).max(0.);
-                // At 96 intervals per width the two-line temperature bias is below 0.04 K; at 64 it exceeds 0.06 K.
-                w > 0. && gap * 96. > w.max(distance)
+                w > 0. && gap * intervals_per_width > w.max(distance)
             });
             if fine {
                 let mid = a.midpoint(b);
@@ -236,10 +257,10 @@ pub fn working_grid(
     let point = matches!(resolution, Resolution::Gaussian(g)
         if g.delta_t_us() == 0. && g.delta_l_m() == 0. && g.delta_e_us() == 0.);
     if !point && (level > 0 || !features.is_empty()) && (low_extent > 0.0 || high_extent > 0.0) {
-        grid.quadratic = level > 0
-            && features.is_empty()
-            && matches!(resolution, Resolution::Gaussian(g) if g.delta_e_us() == 0.);
-        grid.energies = refine_energy_grid(&grid.energies, features, level, 1)?;
+        grid.quadratic = matches!(resolution, Resolution::Gaussian(_));
+        // Sixteen quadratic intervals per width keep the 296 K point bias below 0.005 K.
+        grid.energies = refine_intervals(&grid.energies, features, level, 1, 16.)?;
+        grid.quadratic &= grid.energies.len() >= 3;
         grid.data_indices = energies
             .iter()
             .map(|e| grid.energies.partition_point(|x| x < e))

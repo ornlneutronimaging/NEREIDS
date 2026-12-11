@@ -248,13 +248,14 @@ impl Resolution {
                         e,
                         2.0 * e / t,
                         &grid.energies,
-                        grid.quadratic && grid.energies.len() % 2 == 1,
+                        grid.quadratic && grid.energies.len() >= 3,
                         |j, p, upper, curvature| {
                             sum += (p - upper) * spectrum[j] + upper * spectrum[j + 1];
                             if curvature != 0. {
-                                let k = j - j % 2;
+                                let (k, left, right) = grid.curvature_weights(j);
                                 sum -= curvature
-                                    * (spectrum[k] - 2. * spectrum[k + 1] + spectrum[k + 2]);
+                                    * (left * (spectrum[k] - spectrum[k + 1])
+                                        + right * (spectrum[k + 2] - spectrum[k + 1]));
                             }
                             mass += p;
                         },

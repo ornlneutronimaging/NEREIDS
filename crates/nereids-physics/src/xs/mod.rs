@@ -213,6 +213,34 @@ impl<'a> CrossSectionPlan<'a> {
         })
     }
 
+    /// Return positive table knots and range boundaries in eV for integration panels.
+    pub fn integration_breaks(&self) -> Vec<f64> {
+        let mut breaks = Vec::new();
+        for table in self.material.smooth.values() {
+            breaks.extend(table.points.iter().map(|p| p.0));
+        }
+        for range in &self.material.ranges {
+            breaks.extend([range.energy_low, range.energy_high]);
+            if let Some(table) = &range.ap_table {
+                breaks.extend(table.points.iter().map(|p| p.0));
+            }
+            for background in &range.r_external {
+                breaks.extend([background.e_low, background.e_up]);
+            }
+            if let Some(urr) = &range.urr {
+                for l in &urr.l_groups {
+                    for group in &l.j_groups {
+                        breaks.extend(&group.energies);
+                    }
+                }
+            }
+        }
+        breaks.retain(|e| e.is_finite() && *e > 0.);
+        breaks.sort_unstable_by(f64::total_cmp);
+        breaks.dedup();
+        breaks
+    }
+
     /// Return resolved resonance centres and total natural widths in eV, including out-of-window poles.
     pub fn features(&self) -> Result<Vec<(f64, f64)>, CrossSectionError> {
         let mut lines = Vec::new();
