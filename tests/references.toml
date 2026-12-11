@@ -1781,7 +1781,7 @@ source = "Selecting the export directory gives the chosen path."
 
 ["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_resolution_file_bad_file_sets_error"]
 kind = "closed-form"
-source = "A missing tabulated resolution file yields an error and no table."
+source = "An unknown flight path leaves the selected resolution untouched. With a positive path, an empty tabulated resolution file yields a parse error and no table."
 
 ["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_save_tile_png_maps_tiles_like_studio"]
 kind = "closed-form"
@@ -1940,7 +1940,7 @@ tier = "slow"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::forward_and_trace_tools"]
 kind = "closed-form"
-source = "Beer–Lambert optical depth is 0.4 + 0.25(0.4 + 2×0.6) = 0.8 for one- and two-barn members with common mass. Matrix density is 0.65 atoms/barn and trace density is 1000 ppm of the matrix. Maxwellian factor is 1+kT/(2AE), SNR=contrast sqrt(I0/T)."
+source = "Beer–Lambert optical depth is 0.4 + 0.25(0.4 + 2×0.6) = 0.8 for one- and two-barn members with common mass. Matrix density is 0.65 atoms/barn and trace density is 1000 ppm of the matrix. Maxwellian factor is 1+kT/(2AE), SNR=contrast sqrt(I0/T). Enabled broadening requires a flight path and a valid resolution."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::counts_pixel_region_and_map"]
 kind = "closed-form"

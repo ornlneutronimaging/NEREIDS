@@ -255,6 +255,9 @@ pub(crate) struct AppState {
 mod selection;
 pub(crate) use selection::*;
 
+pub(crate) const BROADENING_PATH_REQUIRED: &str =
+    "A flight path is required for instrument broadening. Enter it in Configure.";
+
 impl AppState {
     pub(crate) fn require_flight_path(&self) -> Result<f64, &'static str> {
         let path = self.beamline.flight_path_m;

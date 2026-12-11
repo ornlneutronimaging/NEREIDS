@@ -545,6 +545,9 @@ pub(crate) fn charges_changed(state: &mut AppState) {
 }
 
 pub(crate) fn beamline_changed(state: &mut AppState) {
+    state.fm_spectrum = None;
+    state.fm_per_isotope_spectra.clear();
+    state.detect_results.clear();
     state.clear_analyze_downstream();
     state.mark_dirty(crate::state::GuidedStep::Normalize);
     if let Some(norm) = &state.normalized {

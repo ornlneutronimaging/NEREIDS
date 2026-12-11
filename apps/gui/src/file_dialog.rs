@@ -623,7 +623,10 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
 fn on_resolution_file_picked(state: &mut AppState, target: ResolutionTarget, path: PathBuf) {
     use crate::state::ResolutionMode;
 
-    let flight_path_m = state.beamline.flight_path_m;
+    let Ok(flight_path_m) = state.require_flight_path() else {
+        state.status_message = crate::state::BROADENING_PATH_REQUIRED.into();
+        return;
+    };
     let (mode, invalidate): (&mut ResolutionMode, fn(&mut AppState)) = match target {
         ResolutionTarget::Configure => (&mut state.resolution_mode, |s| {
             s.transmission_settings.instrument = None;

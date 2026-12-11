@@ -712,4 +712,28 @@ fn forward_and_trace_tools() {
     assert!((report.peak_snr - snr).abs() < 1e-9);
     assert!((report.peak_delta_t_per_ppm * ppm - contrast).abs() < 1e-11);
     eprintln!("Trace contrast = {contrast}, SNR = {}", report.peak_snr);
+    activate(&mut gui, Role::Link, "Forward Model");
+    activate(&mut gui, Role::CheckBox, "Enable broadening");
+    activate(&mut gui, Role::RadioButton, "From file");
+    assert!(gui.state().state.fm_spectrum.is_none());
+    assert_eq!(
+        gui.state().state.status_message,
+        "Resolution file not loaded"
+    );
+    activate(&mut gui, Role::Link, "Configure");
+    number(&mut gui, "Flight Path (m):", 0.);
+    activate(&mut gui, Role::Link, "Detectability");
+    activate(&mut gui, Role::CheckBox, "Enable broadening");
+    press(&mut gui, "Run Analysis");
+    assert_eq!(
+        gui.state().state.status_message,
+        crate::state::BROADENING_PATH_REQUIRED
+    );
+    assert!(gui.state().state.detect_results.is_empty());
+    activate(&mut gui, Role::Link, "Forward Model");
+    assert!(gui.state().state.fm_spectrum.is_none());
+    assert_eq!(
+        gui.state().state.status_message,
+        crate::state::BROADENING_PATH_REQUIRED
+    );
 }

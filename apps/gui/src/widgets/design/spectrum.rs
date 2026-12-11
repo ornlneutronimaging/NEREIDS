@@ -213,3 +213,37 @@ pub(crate) fn collect_all_resonance_data_with_mapping(
     }
     (all_rd, indices, ratios)
 }
+
+/// Build an `Option<Resolution>` from the current resolution settings.
+///
+/// Returns `Ok(None)` if resolution is disabled, `Ok(Some(..))` on success,
+/// or `Err(msg)` if parameters are invalid or a file isn't loaded.
+pub(crate) fn build_resolution_function(
+    enabled: bool,
+    mode: &ResolutionMode,
+    flight_path_m: f64,
+) -> Result<Option<Resolution>, String> {
+    if !enabled {
+        return Ok(None);
+    }
+    if !flight_path_m.is_finite() || flight_path_m <= 0. {
+        return Err(crate::state::BROADENING_PATH_REQUIRED.into());
+    }
+    match mode {
+        ResolutionMode::Gaussian {
+            delta_t_us,
+            delta_l_m,
+        } => {
+            let params = GaussianParams::new(flight_path_m, *delta_t_us, *delta_l_m, 0.0)
+                .map_err(|e| format!("Invalid resolution parameters: {e}"))?;
+            Ok(Some(Resolution::Gaussian(params)))
+        }
+        ResolutionMode::Tabulated {
+            data: Some(tab), ..
+        } => Resolution::Tabulated(Arc::clone(tab))
+            .with_flight_path(flight_path_m)
+            .map(Some)
+            .map_err(|e| e.to_string()),
+        ResolutionMode::Tabulated { data: None, .. } => Err("Resolution file not loaded".into()),
+    }
+}

@@ -615,7 +615,8 @@ fn run_detectability(state: &mut AppState) {
         Ok(rf) => rf,
         Err(msg) => {
             state.status_message = msg;
-            None
+            state.detect_results.clear();
+            return;
         }
     };
 

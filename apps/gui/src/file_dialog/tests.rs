@@ -77,6 +77,30 @@ fn dispatch_spectrum_clears_derived_data() {
 fn dispatch_resolution_file_bad_file_sets_error() {
     let mut state = AppState::default();
     let tmp = tempfile::NamedTempFile::new().expect("tempfile");
+    for target in [
+        ResolutionTarget::Configure,
+        ResolutionTarget::ForwardModel,
+        ResolutionTarget::Detectability,
+    ] {
+        state
+            .file_dialogs
+            .inject(DialogIntent::ResolutionFile(target), tmp.path().to_owned());
+        dispatch_results(&mut state);
+        assert_eq!(state.status_message, crate::state::BROADENING_PATH_REQUIRED);
+        assert!(matches!(
+            state.resolution_mode,
+            ResolutionMode::Gaussian { .. }
+        ));
+        assert!(matches!(
+            state.fm_resolution_mode,
+            ResolutionMode::Gaussian { .. }
+        ));
+        assert!(matches!(
+            state.detect_resolution_mode,
+            ResolutionMode::Gaussian { .. }
+        ));
+    }
+    state.beamline.flight_path_m = 20.;
     state.file_dialogs.inject(
         DialogIntent::ResolutionFile(ResolutionTarget::Configure),
         tmp.path().to_path_buf(),

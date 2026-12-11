@@ -8,7 +8,6 @@ use crate::widgets::design;
 use egui_plot::{Line, Plot, PlotPoints};
 use nereids_io::endf::EndfLibrary;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
-use nereids_physics::resolution::Resolution;
 use std::sync::Arc;
 use std::sync::mpsc;
 
@@ -57,19 +56,6 @@ pub(crate) fn forward_model_step(ui: &mut egui::Ui, state: &mut AppState) {
     ui.add_space(12.0);
 
     fm_isotopes_card(ui, state);
-}
-
-/// Return the configured resolution and any validation warning.
-pub(crate) fn fm_instrument(state: &AppState) -> (Option<Resolution>, Option<String>) {
-    match design::build_resolution_function(
-        state.fm_resolution_enabled,
-        &state.fm_resolution_mode,
-        state.beamline.flight_path_m,
-    ) {
-        Ok(Some(resolution)) => (Some(resolution), None),
-        Ok(None) => (None, None),
-        Err(e) => (None, Some(format!("{e} \u{2014} broadening disabled"))),
-    }
 }
 
 /// Resolution card using the shared design widget.
@@ -315,10 +301,18 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     }
 
     if state.fm_spectrum.is_none() {
-        let (instrument, res_warning) = fm_instrument(state);
-        if let Some(msg) = res_warning {
-            state.status_message = msg;
-        }
+        let instrument = match design::build_resolution_function(
+            state.fm_resolution_enabled,
+            &state.fm_resolution_mode,
+            state.beamline.flight_path_m,
+        ) {
+            Ok(instrument) => instrument,
+            Err(message) => {
+                ui.label(&message);
+                state.status_message = message;
+                return;
+            }
+        };
         let isotopes: Vec<_> = enabled
             .iter()
             .map(|(_, rd, density)| ((*rd).clone(), *density))
