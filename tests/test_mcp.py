@@ -29,20 +29,22 @@ def _check_manifest(tmp_path, case):
     mode = "density_map" if case.endswith("_map") else "single_spectrum"
     shape = (3, 1, 2) if mode == "density_map" else (3,)
     kind = "transmission_npz" if is_transmission else "counts_npz"
-    centres_us = np.array([100.5, 101.5, 102.5])
-    energies = 0.5 * 1.67492749804e-27 * (1e7 / centres_us)**2 / 1.602176634e-19
+    flight_path_m, delay_us = 10., 0.
+    energies = np.array([51., 50., 49.])
+    edges_ev = np.append(energies + .5, energies[-1] - .5)
+    edges_us = delay_us + 1e6 * flight_path_m * np.sqrt(1.67492749804e-27 / (2 * 1.602176634e-19 * edges_ev))
     arrays = dict(energies_ev=energies, transmission=np.full(shape, .8),
                   uncertainty=np.full(shape, .01), sample_counts=np.full(shape, 80),
-                  open_beam_counts=np.full(shape, 100), tof_edges_us=[100., 101., 102., 103.])
+                  open_beam_counts=np.full(shape, 100), tof_edges_us=edges_us)
     fit = dict(fix_densities=True, normalization=[(1., .1, 2.), 0., 0.], temperature_k=0.)
     if not is_transmission:
         fit["fixed_log_beam"] = [0.] * 4
     if case == "missing_edges":
         del arrays["tof_edges_us"]
     if case == "mismatched_axis":
-        arrays["energies_ev"] = [49., 50., 51.]
+        arrays["energies_ev"] = energies + 5.
     if case == "bad_edges":
-        arrays["tof_edges_us"][2] = 99.
+        arrays["tof_edges_us"][2] = edges_us[0]
     if case == "invalid_sigma":
         arrays["uncertainty"][0] = 0.
     if case == "negative_counts":
@@ -54,7 +56,7 @@ def _check_manifest(tmp_path, case):
     if case != "missing_file":
         np.savez(tmp_path / "measurement.npz", **arrays)
     config = dict(mode=("typo" if case == "bad_mode" else mode), isotopes=[IRON], fit=fit,
-                  data=dict(kind=kind, path="measurement.npz", flight_path_m=10.))
+                  data=dict(kind=kind, path="measurement.npz", flight_path_m=flight_path_m, delay_us=delay_us))
     if case == "output_file":
         config["output_dir"] = "measurement.npz"
     path = tmp_path / "manifest_intermediate.md"
