@@ -1,0 +1,91 @@
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import nereids
+
+
+def _isotope():
+    return nereids.create_resonance_data(26, 56, 55, 1e-5, [(50.0, 0.5, 0.15, 0.8)], formalism="slbw")
+
+
+def test_measured_edges_and_reference_only_geometry():
+    counts = np.array([10, 20, 30, 40])
+    for edges in (None, [101, 102, 103, 104]):
+        with pytest.raises(nereids.CountsFitError, match="edges"):
+            nereids.fit_counts(counts, counts, edges, [])
+    with pytest.raises(nereids.CountsFitError, match="edges"):
+        nereids.fit_counts(counts, counts, energies=np.arange(4), isotopes=[])
+    with pytest.raises(nereids.CountsFitError, match="calibrate_counts"):
+        nereids.fit_counts(counts, counts, np.arange(100, 105), [], fit_energy_scale=True)
+
+
+def test_fixed_transmission_normalization_and_pixel_errors():
+    edges = [100.0, 101.0]
+    kwargs = dict(flight_path_m=10, c=2, fit_anorm=True, fixed_log_beam=[0.0] * 4)
+    fit = nereids.fit_counts([80], [100], edges, [], **kwargs)
+    assert fit.normalization[0] == pytest.approx(0.4)
+    assert fit.half_deviance == pytest.approx(0.0, abs=1e-11)
+    assert fit.degrees_of_freedom == 0
+    result = nereids.map_counts([[[80, 0]]], [[[100, 0]]], edges, [], **kwargs)
+    assert result.n_converged == 1
+    assert result.n_failed == 1
+    assert isinstance(result.errors[0, 1], nereids.CountsFitError)
+    assert "no included counts" in str(result.errors[0, 1])
+    assert result.fits[0, 0].normalization[0] == pytest.approx(0.4)
+
+
+@pytest.mark.skipif(os.getenv("NEREIDS_COUNTS_COVERAGE") != "1", reason="server statistical tier")
+def test_joint_density_temperature_coverage():
+    path = Path(__file__).resolve().parents[1] / "crates/nereids-counts/src/model_tests/thermal_counts.csv"
+    means = np.loadtxt(path, delimiter=",")
+    edges = np.linspace(98, 106, 33)
+    isotope = _isotope()
+    rng = np.random.default_rng(17531)
+    covered = np.zeros(2, dtype=int)
+    for _ in range(160):
+        open_beam, sample = rng.poisson(means).T
+        fit = nereids.fit_counts(sample, open_beam, edges, [(isotope, 0.00014)],
+                                 temperature_k=350, fit_temperature=True, flight_path_m=10,
+                                 fixed_log_beam=[np.log(2e6)] * 4)
+        covered += [abs(fit.densities[0] - 0.00015) <= fit.uncertainties[0],
+                    abs(fit.temperature_k - 400) <= fit.temperature_uncertainty]
+    assert np.all((covered >= 88) & (covered <= 129)), covered
+
+
+@pytest.mark.skipif(not os.getenv("NEREIDS_COUNTS_CUBE"), reason="server measured-data tier")
+def test_measured_counts_cube():
+    with np.load(os.environ["NEREIDS_COUNTS_CUBE"], allow_pickle=False) as cube:
+        isotope = nereids.load_endf_file(str(cube["endf_file"].item()))
+        result = nereids.map_counts(cube["sample_counts"], cube["open_beam_counts"],
+                                    cube["tof_edges_us"], [(isotope, float(cube["density_start"]))],
+                                    c=float(cube["exposure_ratio"]), flight_path_m=float(cube["flight_path_m"]))
+    assert result.n_converged > 0
+    assert np.all(result.half_deviance_map[result.converged_map] >= 0)
+
+
+def test_measured_histogram_requires_recorded_edges():
+    filename = Path(__file__).parent / "data/venus/aggregated_hf_120min.npz"
+    with np.load(filename) as archive:
+        sample, beam = archive["sample_counts"], archive["open_beam_counts"]
+        with pytest.raises(nereids.CountsFitError, match="edges"):
+            nereids.fit_counts(sample, beam, archive["energies_ev"], [])
+        if edges_file := os.getenv("NEREIDS_MEASURED_EDGES"):
+            measured_edges = np.load(edges_file, allow_pickle=False)
+            isotope = nereids.load_endf_file(str(Path(__file__).parent / "data/endf/Hf-177.endf"))
+            result = nereids.fit_counts(sample[::-1], beam[::-1], measured_edges,
+                                        [(isotope, 1e-5)], c=float(archive["pc_ratio"]),
+                                        flight_path_m=25, delta_t_us=0.5, delta_l_m=0.005)
+            assert 1e-5 < result.densities[0] < 1e-4
+
+
+def test_grouped_fixed_density_has_held_covariance():
+    group = nereids.IsotopeGroup.from_data("mixture", [(_isotope(), 0.25), (_isotope(), 0.75)])
+    result = nereids.fit_counts([100], [100], [100, 101], groups=[group],
+                                initial_densities=[0.0], fix_densities=True,
+                                temperature_k=0, flight_path_m=10, fixed_log_beam=[0.0] * 4)
+    assert result.densities == [0.0]
+    assert result.covariance[0][0] is None
+    assert result.expected_sample == pytest.approx([100])

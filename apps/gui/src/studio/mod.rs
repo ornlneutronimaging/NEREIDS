@@ -348,40 +348,81 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
-    // Measured spectrum
+    let counts_fit = state.counts_pixel.as_ref().or_else(|| {
+        state
+            .counts_spatial
+            .as_ref()?
+            .get((y, x))?
+            .as_ref()?
+            .as_ref()
+            .ok()
+    });
+    let mut x_values = x_values;
+    if counts_fit.is_some() && state.analyze_spectrum_axis == SpectrumAxis::EnergyEv {
+        x_values.reverse();
+    }
     let measured_points: PlotPoints = (0..n_plot)
         .filter(|&i| x_values[i].is_finite())
-        .map(|i| [x_values[i], norm.transmission[[i, y, x]]])
+        .filter_map(|i| {
+            let ratio = if counts_fit.is_some() {
+                let (sample, open) = match state
+                    .counts_pixel
+                    .as_ref()
+                    .and(state.counts_observed.as_ref())
+                {
+                    Some(d) => (d.sample[i] as f64, d.open[i] as f64),
+                    None => (
+                        state.sample_data.as_ref()?[[i, y, x]],
+                        state.open_beam_data.as_ref()?[[i, y, x]],
+                    ),
+                };
+                if open == 0.0 {
+                    return None;
+                }
+                sample / (state.counts_charge_ratio() * open)
+            } else {
+                norm.transmission[[i, y, x]]
+            };
+            Some([x_values[i], ratio])
+        })
         .collect();
     let measured_line = Line::new("Measured", measured_points);
-
-    // Fit curve (if available)
-    let fit_line = state.pixel_fit_result.as_ref().and_then(|result| {
-        let energies = state.energies.as_ref()?;
-        let (all_rd, density_indices, density_ratios) =
-            design::collect_all_resonance_data_with_mapping(state);
-        let instrument = design::build_resolution_function(
-            state.resolution_enabled,
-            &state.resolution_mode,
-            state.beamline.flight_path_m,
-        )
-        .ok()
-        .flatten()
-        .map(|r| Arc::new(nereids_physics::transmission::InstrumentParams { resolution: r }));
-        design::build_fit_line(&design::FitLineParams {
-            result,
-            resonance_data: &all_rd,
-            density_indices: &density_indices,
-            density_ratios: &density_ratios,
-            energies,
-            temperature_k: state.temperature_k,
-            x_values: &x_values,
-            n_plot,
-            instrument,
-            y_multiplier: None,
+    let fit_line = if let Some(f) = counts_fit {
+        let c = state.counts_charge_ratio();
+        let pts: PlotPoints = x_values
+            .iter()
+            .zip(f.expected_sample.iter().zip(&f.expected_open))
+            .filter(|(_, (_, o))| **o > 0.0)
+            .map(|(&x, (&s, &o))| [x, s / (c * o)])
+            .collect();
+        Some(Line::new("Fitted transmission", pts))
+    } else {
+        state.pixel_fit_result.as_ref().and_then(|result| {
+            let energies = state.energies.as_ref()?;
+            let (all_rd, density_indices, density_ratios) =
+                design::collect_all_resonance_data_with_mapping(state);
+            let instrument = design::build_resolution_function(
+                state.resolution_enabled,
+                &state.resolution_mode,
+                state.beamline.flight_path_m,
+            )
+            .ok()
+            .flatten()
+            .map(|r| Arc::new(nereids_physics::transmission::InstrumentParams { resolution: r }));
+            design::build_fit_line(&design::FitLineParams {
+                result,
+                resonance_data: &all_rd,
+                density_indices: &density_indices,
+                density_ratios: &density_ratios,
+                energies,
+                temperature_k: state.temperature_k,
+                x_values: &x_values,
+                n_plot,
+                instrument,
+                y_multiplier: None,
+            })
         })
-    });
-
+    };
     // Spectrum plot
     let plot_height = ui.available_height().clamp(200.0, 400.0);
     Plot::new("studio_spectrum")
@@ -406,21 +447,17 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
                 ("NOT converged", crate::theme::semantic::RED)
             };
             ui.label(egui::RichText::new(label).color(color).strong());
-            let gof_label = if result.deviance_per_dof.is_some() {
-                "D/dof"
-            } else {
-                "chi2_r"
-            };
+            let (gof_label, quality) = counts_fit
+                .map_or(("chi2_r", result.reduced_chi_squared), |f| {
+                    ("Half deviance", f.half_deviance)
+                });
             if state.uncertainty_is_estimated {
                 ui.label(
-                    egui::RichText::new(format!(
-                        "{} = {:.4} (approx.)",
-                        gof_label, result.reduced_chi_squared
-                    ))
-                    .color(crate::theme::semantic::ORANGE),
+                    egui::RichText::new(format!("{} = {:.4} (approx.)", gof_label, quality))
+                        .color(crate::theme::semantic::ORANGE),
                 );
             } else {
-                ui.label(format!("{} = {:.4}", gof_label, result.reduced_chi_squared));
+                ui.label(format!("{} = {:.4}", gof_label, quality));
             }
             ui.label(format!("iter = {}", result.iterations));
             if let Some(t) = result.temperature_k {
@@ -777,6 +814,48 @@ fn dock_residuals(ui: &mut egui::Ui, state: &mut AppState) {
         }
     };
 
+    let counts = state.counts_pixel.as_ref().or_else(|| {
+        state
+            .counts_spatial
+            .as_ref()?
+            .get((py, px))?
+            .as_ref()?
+            .as_ref()
+            .ok()
+    });
+    if let Some(fit) = counts {
+        let Some(sample) = state.sample_data.as_ref() else {
+            return;
+        };
+        let observed = state
+            .counts_pixel
+            .as_ref()
+            .and(state.counts_observed.as_ref());
+        let points: egui_plot::PlotPoints = fit
+            .expected_sample
+            .iter()
+            .enumerate()
+            .filter_map(|(k, mu)| {
+                let y = match observed {
+                    Some(d) if d.excluded.as_ref().is_some_and(|mask| mask[k]) => return None,
+                    Some(d) => d.sample[k] as f64,
+                    None => *sample.get((k, py, px))?,
+                };
+                Some([k as f64, y - mu])
+            })
+            .collect();
+        ui.label(format!(
+            "Half deviance {:.4}, {} degrees of freedom",
+            fit.half_deviance, fit.degrees_of_freedom
+        ));
+        egui_plot::Plot::new("counts_residuals")
+            .x_axis_label("Detector bin")
+            .y_axis_label("Sample counts − expected")
+            .show(ui, |plot| {
+                plot.line(egui_plot::Line::new("Residual", points))
+            });
+        return;
+    }
     // Extract densities, temperature, chi2, and convergence from either
     // pixel_fit_result (priority) or spatial_result.
     let pixel_info = extract_pixel_fit_info(state, py, px);
@@ -1132,7 +1211,12 @@ fn parameter_sidebar(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.add_space(6.0);
 
                 if let Some(ref result) = state.spatial_result {
-                    result_widgets::summary_card(ui, result, state.uncertainty_is_estimated);
+                    result_widgets::summary_card(
+                        ui,
+                        result,
+                        state.uncertainty_is_estimated && state.counts_spatial.is_none(),
+                        state.counts_spatial.as_ref(),
+                    );
                 }
             });
         });

@@ -1,0 +1,240 @@
+use super::{PyIsotopeGroup, PyResolution, PyResonanceData};
+use nereids_counts::{
+    Beam, Calibration, CountsConfig, CountsCube, CountsData, CountsError, CountsFit, CountsGroup,
+    EnergyScale, GaussianParams, Parameter, Resolution, fit_counts, map_counts,
+};
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+
+pyo3::create_exception!(nereids, CountsFitError, PyValueError);
+
+fn error(e: CountsError) -> PyErr {
+    CountsFitError::new_err(e.to_string())
+}
+
+type Limits = (f64, f64, f64);
+
+fn parameter((initial, lower, upper): Limits) -> Parameter {
+    Parameter {
+        initial,
+        lower,
+        upper,
+    }
+}
+
+#[pyclass(name = "CountsFit", get_all, frozen)]
+struct PyCountsFit {
+    expected_open: Vec<f64>,
+    expected_sample: Vec<f64>,
+    densities: Vec<f64>,
+    uncertainties: Vec<Option<f64>>,
+    temperature_k: f64,
+    temperature_uncertainty: Option<f64>,
+    beam_coefficients: Vec<f64>,
+    normalization: [f64; 4],
+    reference_energy_ev: f64,
+    fitted_background: [Option<f64>; 2],
+    covariance: Vec<Vec<Option<f64>>>,
+    half_deviance: f64,
+    degrees_of_freedom: usize,
+    active_bounds: Vec<Option<String>>,
+    iterations: usize,
+}
+
+impl From<CountsFit> for PyCountsFit {
+    fn from(f: CountsFit) -> Self {
+        Self {
+            expected_open: f.expected_open,
+            expected_sample: f.expected_sample,
+            densities: f.densities,
+            uncertainties: f.density_errors,
+            temperature_k: f.temperature_k,
+            temperature_uncertainty: f.temperature_error,
+            beam_coefficients: f.beam_coefficients,
+            normalization: f.normalization,
+            reference_energy_ev: f.reference_energy_ev,
+            fitted_background: f.fitted_background,
+            covariance: f.covariance,
+            half_deviance: f.half_deviance,
+            degrees_of_freedom: f.degrees_of_freedom,
+            active_bounds: f
+                .active_bounds
+                .into_iter()
+                .map(|a| a.map(|b| format!("{b:?}")))
+                .collect(),
+            iterations: f.iterations,
+        }
+    }
+}
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature=(single, sample, open, edges, exposure, excluded, backgrounds, scales, isotopes, groups, densities, temperature, shape, interior_knots, nodes_per_bin, max_iterations, normalization, shared_beam_shape, t0_us, flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range))]
+fn _counts(
+    py: Python<'_>,
+    single: bool,
+    sample: Vec<Vec<u64>>,
+    open: Vec<Vec<u64>>,
+    edges: Vec<f64>,
+    exposure: f64,
+    excluded: Option<Vec<bool>>,
+    backgrounds: [Option<Vec<f64>>; 2],
+    scales: [Limits; 2],
+    isotopes: Option<Vec<PyResonanceData>>,
+    groups: Option<Vec<PyIsotopeGroup>>,
+    densities: Vec<Limits>,
+    temperature: Limits,
+    shape: Option<Vec<f64>>,
+    interior_knots: usize,
+    nodes_per_bin: usize,
+    max_iterations: usize,
+    normalization: [Limits; 4],
+    shared_beam_shape: bool,
+    t0_us: f64,
+    flight_path_m: Option<f64>,
+    delta_t_us: Option<f64>,
+    delta_l_m: Option<f64>,
+    delta_e_us: Option<f64>,
+    resolution: Option<PyResolution>,
+    fit_energy_range: Option<(f64, f64)>,
+) -> PyResult<Vec<(Option<PyCountsFit>, Option<String>)>> {
+    let resolution: Resolution = match resolution {
+        Some(r)
+            if [flight_path_m, delta_t_us, delta_l_m, delta_e_us]
+                .iter()
+                .all(Option::is_none) =>
+        {
+            r.into()
+        }
+        Some(_) => {
+            return Err(CountsFitError::new_err(
+                "provide a resolution object or Gaussian parameters",
+            ));
+        }
+        None => Resolution::Gaussian(
+            GaussianParams::new(
+                flight_path_m.ok_or_else(|| {
+                    CountsFitError::new_err("counts calibration requires flight_path_m")
+                })?,
+                delta_t_us.unwrap_or(0.0),
+                delta_l_m.unwrap_or(0.0),
+                delta_e_us.unwrap_or(0.0),
+            )
+            .map_err(|e| CountsFitError::new_err(e.to_string()))?,
+        ),
+    };
+    let energy_scale = EnergyScale {
+        t0_us,
+        flight_path_m: resolution.flight_path_m(),
+    };
+    let calibration = Calibration {
+        energy_scale,
+        resolution,
+        covariance: vec![],
+    };
+    let members: Vec<_> = match (isotopes, groups) {
+        (Some(isotopes), None) => isotopes
+            .into_iter()
+            .map(|iso| vec![(iso.inner, 1.0)])
+            .collect(),
+        (None, Some(groups)) => groups
+            .into_iter()
+            .map(|group| {
+                group
+                    .resonance_data
+                    .into_iter()
+                    .zip(group.inner.members())
+                    .map(|(s, (_, f))| {
+                        Ok((
+                            s.ok_or_else(|| {
+                                CountsFitError::new_err("load every group member before fitting")
+                            })?,
+                            *f,
+                        ))
+                    })
+                    .collect::<PyResult<Vec<_>>>()
+            })
+            .collect::<PyResult<_>>()?,
+        _ => return Err(CountsFitError::new_err("provide isotopes or groups")),
+    };
+    if members.len() != densities.len() {
+        return Err(CountsFitError::new_err(
+            "one density per component is required",
+        ));
+    }
+    let config = CountsConfig {
+        groups: members
+            .into_iter()
+            .zip(densities)
+            .map(|(members, p)| CountsGroup {
+                members,
+                density: parameter(p),
+            })
+            .collect(),
+        temperature: parameter(temperature),
+        beam: shape.map_or(Beam::Free, Beam::FixedShape),
+        interior_knots,
+        nodes_per_bin,
+        max_iterations,
+        normalization: normalization.map(parameter),
+        background_scales: scales.map(parameter),
+        shared_beam_shape,
+    };
+    if edges.is_empty() {
+        return Err(error(CountsError::EdgesRequired));
+    }
+    let mut excluded = excluded.unwrap_or_else(|| vec![false; edges.len() - 1]);
+    if excluded.len() != edges.len() - 1 {
+        return Err(CountsFitError::new_err(
+            "one exclusion flag per measured bin is required",
+        ));
+    }
+    if let Some((lo, hi)) = fit_energy_range {
+        if !lo.is_finite() || !hi.is_finite() || lo <= 0.0 || lo > hi {
+            return Err(CountsFitError::new_err("invalid fit energy range"));
+        }
+        for (masked, bin) in excluded.iter_mut().zip(edges.windows(2)) {
+            let energy = energy_scale.energy_ev(bin[0].midpoint(bin[1]));
+            *masked |= !(lo..=hi).contains(&energy);
+        }
+    }
+    if sample.len() != open.len() || (single && sample.len() != 1) {
+        return Err(CountsFitError::new_err("inconsistent region counts"));
+    }
+    let cube = CountsCube {
+        regions: sample
+            .into_iter()
+            .zip(open)
+            .map(|(sample, open)| CountsData {
+                bin_edges_us: edges.clone(),
+                sample,
+                open,
+                exposure_ratio: exposure,
+                background: backgrounds.clone(),
+                excluded: Some(excluded.clone()),
+            })
+            .collect(),
+    };
+    py.detach(|| {
+        if single {
+            let fit = fit_counts(&cube.regions[0], &calibration, &config).map_err(error)?;
+            Ok(vec![(Some(fit.into()), None)])
+        } else {
+            let map = map_counts(&cube, &calibration, &config, &|_, _| {}).map_err(error)?;
+            Ok(map
+                .fits
+                .into_iter()
+                .map(|r| match r {
+                    Ok(f) => (Some(f.into()), None),
+                    Err(e) => (None, Some(e.to_string())),
+                })
+                .collect())
+        }
+    })
+}
+
+pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyCountsFit>()?;
+    m.add("CountsFitError", m.py().get_type::<CountsFitError>())?;
+    m.add_function(wrap_pyfunction!(_counts, m)?)
+}

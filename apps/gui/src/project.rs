@@ -161,7 +161,10 @@ pub fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         (
             Some(sr.density_maps.clone()),
             Some(sr.uncertainty_maps.clone()),
-            Some(sr.chi_squared_map.clone()),
+            state
+                .counts_spatial
+                .is_none()
+                .then(|| sr.chi_squared_map.clone()),
             Some(sr.converged_map.clone()),
             sr.temperature_map.clone(),
             sr.temperature_uncertainty_map.clone(),
@@ -218,7 +221,10 @@ pub fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         (
             Some(pfr.densities.clone()),
             pfr.uncertainties.clone(),
-            Some(pfr.reduced_chi_squared),
+            state
+                .counts_pixel
+                .is_none()
+                .then_some(pfr.reduced_chi_squared),
             pfr.temperature_k,
             pfr.temperature_k_unc,
             Some(pfr.converged),
@@ -315,7 +321,7 @@ pub fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         uncertainty_is_estimated: Some(state.uncertainty_is_estimated),
         lm_background_enabled: Some(state.lm_background_enabled),
         baseline_enabled: Some(state.baseline_enabled),
-        kl_background_enabled: Some(state.kl_background_enabled),
+        kl_background_enabled: Some(state.counts_fit_anorm),
         counts_charge_ratio_override: state.counts_charge_ratio_override,
         resolution_enabled: state.resolution_enabled,
         resolution_kind: resolution_kind.into(),
@@ -762,6 +768,9 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
     // The handle will be joined in on_exit() before the process terminates.
 
     // 1. Clear derived state
+    state.counts_spatial = None;
+    state.counts_pixel = None;
+    state.counts_observed = None;
     state.spatial_result = None;
     state.pixel_fit_result = None;
     state.last_fit_feedback = None;
@@ -956,7 +965,7 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
     // without it a reloaded project shows baseline results while a refit
     // silently runs Anorm-free with no baseline.  Pre-#635 files: false.
     state.baseline_enabled = snap.baseline_enabled.unwrap_or(false);
-    state.kl_background_enabled = snap.kl_background_enabled.unwrap_or(false);
+    state.counts_fit_anorm = snap.kl_background_enabled.unwrap_or(false);
     state.counts_charge_ratio_override = snap.counts_charge_ratio_override;
 
     // 10. Restore resolution
@@ -1227,9 +1236,9 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
                 .map(|m| ndarray::Array2::zeros(m.raw_dim()))
                 .collect()
         });
-        let chi_squared_map = snap
-            .chi_squared_map
-            .unwrap_or_else(|| ndarray::Array2::zeros((1, 1)));
+        let chi_squared_map = snap.chi_squared_map.unwrap_or_else(|| {
+            ndarray::Array2::from_elem(density_maps.first().map_or((0, 0), |m| m.dim()), f64::NAN)
+        });
         let converged_map = snap
             .converged_map
             .unwrap_or_else(|| ndarray::Array2::from_elem((1, 1), false));
@@ -1237,10 +1246,6 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
             density_maps,
             uncertainty_maps,
             chi_squared_map,
-            // Project-file restores predate the D/dof map; leave None until
-            // we decide whether to persist it (low priority — the map is
-            // reproducible by re-running spatial_map_typed).
-            deviance_per_dof_map: None,
             converged_map,
             temperature_map: snap.temperature_map,
             temperature_uncertainty_map: snap.temperature_uncertainty_map,
@@ -1307,7 +1312,7 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
             t0_us: None,
             l_scale: None,
             energy_scale_flight_path_m: None,
-            deviance_per_dof: None,
+
             // #635: restore the fitted baseline so the overlay applies the
             // same B(E) the fit used.  Pre-#635 project files read as None.
             baseline: snap.single_fit_baseline,
@@ -1326,7 +1331,9 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
             } else {
                 ""
             };
-            let summary = if result.converged {
+            let summary = if result.converged && !result.reduced_chi_squared.is_finite() {
+                "Converged".to_string()
+            } else if result.converged {
                 format!(
                     "Converged, chi2_r = {:.4}{}",
                     result.reduced_chi_squared, chi2_suffix

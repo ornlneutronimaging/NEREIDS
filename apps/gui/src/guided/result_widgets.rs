@@ -12,6 +12,7 @@ pub fn summary_card(
     ui: &mut egui::Ui,
     result: &nereids_pipeline::spatial::SpatialResult,
     uncertainty_is_estimated: bool,
+    counts: Option<&crate::counts::PixelFits>,
 ) {
     let pct = if result.n_total > 0 {
         100.0 * result.n_converged as f64 / result.n_total as f64
@@ -36,22 +37,25 @@ pub fn summary_card(
                 result.n_converged, result.n_total, pct
             ));
 
-            // Mean GOF.  Label swaps to "D/dof" for the counts-KL
-            // dispatch (when deviance_per_dof_map is populated) —
-            // the counts-path GOF naming.
-            let gof_label = if result.deviance_per_dof_map.is_some() {
-                "D/dof"
+            let (gof_label, chi2_vals): (_, Vec<f64>) = if let Some(fits) = counts {
+                (
+                    "Half deviance",
+                    fits.iter()
+                        .flatten()
+                        .filter_map(|r| r.as_ref().ok().map(|f| f.half_deviance))
+                        .collect(),
+                )
             } else {
-                "chi2_r"
+                (
+                    "chi2_r",
+                    result
+                        .chi_squared_map
+                        .iter()
+                        .copied()
+                        .filter(|c| c.is_finite())
+                        .collect(),
+                )
             };
-            let chi2_vals: Vec<f64> = result
-                .chi_squared_map
-                .iter()
-                .zip(result.converged_map.iter())
-                .filter(|&(_, &conv)| conv)
-                .map(|(&c, _)| c)
-                .filter(|&c| c.is_finite())
-                .collect();
             if !chi2_vals.is_empty() {
                 let mean_chi2: f64 = chi2_vals.iter().sum::<f64>() / chi2_vals.len() as f64;
                 ui.horizontal(|ui| {
@@ -319,17 +323,18 @@ pub fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
         &format!("Pixel Inspector ({}, {})", y, x),
         conv_badge,
         |ui| {
-            let pixel_label = if result.deviance_per_dof_map.is_some() {
-                "D/dof"
+            let (pixel_label, chi) = if let Some(fits) = &state.counts_spatial {
+                match &fits[[y, x]] {
+                    Some(Ok(f)) => ("Half deviance", f.half_deviance),
+                    Some(Err(e)) => {
+                        ui.label(e.to_string());
+                        ("Half deviance", f64::NAN)
+                    }
+                    None => ("Half deviance", f64::NAN),
+                }
             } else {
-                "chi2_r"
+                ("chi2_r", result.chi_squared_map[[y, x]])
             };
-            // Per-pixel maps carry NaN at unconverged pixels (NaN-on-failure
-            // contract from #458 / PR-A B1/B2). Render an em-dash placeholder
-            // instead of the literal string "NaN" so the inspector stays
-            // legible — the "NOT converged" badge above already tells the
-            // user the fit failed.
-            let chi = result.chi_squared_map[[y, x]];
             if state.uncertainty_is_estimated {
                 let text = if chi.is_finite() {
                     format!("{pixel_label} = {chi:.4} (approx.)")
@@ -428,6 +433,7 @@ pub fn run_export(state: &mut AppState) {
             &density_maps,
             &uncertainty_maps,
             &chi_squared_map,
+            state.counts_spatial.as_ref(),
             &converged_map,
             &labels,
             temperature_map.as_ref(),
@@ -480,16 +486,37 @@ fn export_hdf5(
     density_maps: &[ndarray::Array2<f64>],
     uncertainty_maps: &[ndarray::Array2<f64>],
     chi_squared_map: &ndarray::Array2<f64>,
+    counts: Option<&crate::counts::PixelFits>,
     converged_map: &ndarray::Array2<bool>,
     labels: &[String],
     temperature_map: Option<&ndarray::Array2<f64>>,
 ) -> Result<String, String> {
     let path = dir.join("nereids_results.hdf5");
-    nereids_io::export::export_results_hdf5(
+    let half_deviance;
+    let degrees_of_freedom;
+    let stats = if let Some(fits) = counts {
+        half_deviance = fits.map(|r| {
+            r.as_ref()
+                .and_then(|r| r.as_ref().ok())
+                .map_or(f64::NAN, |f| f.half_deviance)
+        });
+        degrees_of_freedom = fits.map(|r| {
+            r.as_ref()
+                .and_then(|r| r.as_ref().ok())
+                .map_or(f64::NAN, |f| f.degrees_of_freedom as f64)
+        });
+        vec![
+            ("half_deviance", &half_deviance),
+            ("degrees_of_freedom", &degrees_of_freedom),
+        ]
+    } else {
+        vec![("chi_squared", chi_squared_map)]
+    };
+    nereids_io::export::export_fit_maps_hdf5(
         &path,
         density_maps,
         uncertainty_maps,
-        chi_squared_map,
+        &stats,
         converged_map,
         labels,
         temperature_map,

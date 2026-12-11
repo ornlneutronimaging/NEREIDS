@@ -934,7 +934,7 @@ mod tests {
             density_maps: labels.iter().map(|_| map()).collect(),
             uncertainty_maps: labels.iter().map(|_| map()).collect(),
             chi_squared_map: map(),
-            deviance_per_dof_map: None,
+
             converged_map: ndarray::Array2::from_elem((2, 2), true),
             temperature_map: with_temperature.then(map),
             temperature_uncertainty_map: None,

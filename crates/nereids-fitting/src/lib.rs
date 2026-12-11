@@ -5,7 +5,6 @@
 //! ## Modules
 //! - [`active_mask`] — Active-bin masking for fit-energy-range restriction
 //! - [`error`] — Error types for the fitting crate
-//! - [`joint_poisson`] — Joint-Poisson profile binomial deviance (counts path)
 //! - [`lm`] — Levenberg-Marquardt least-squares optimizer
 //! - [`nelder_mead`] — Bounded Nelder-Mead polish optimizer
 //! - [`parameters`] — Fit parameter types, bounds, constraints
@@ -19,7 +18,6 @@
 
 pub mod active_mask;
 pub mod error;
-pub mod joint_poisson;
 pub mod lm;
 pub mod nelder_mead;
 pub mod parameters;

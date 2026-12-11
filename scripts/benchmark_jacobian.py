@@ -14,8 +14,9 @@ import nereids
 
 # ── Shared setup ──────────────────────────────────────────────────────
 
-ENERGIES = np.linspace(1.0, 50.0, 300)
 FLIGHT_PATH_M = 25.0
+TIME_EDGES_US = np.linspace(255.0, 1800.0, 301)
+ENERGIES = np.asarray(nereids.tof_to_energy_centers(TIME_EDGES_US, FLIGHT_PATH_M, 0.0))
 DELTA_T_US = 0.3
 DELTA_L_M = 0.01
 TEMP_K = 293.6
@@ -69,7 +70,7 @@ PATHS = [
 
 def run_fit(input_type, background, fit_temperature,
             T_noisy, sigma, counts_sample, counts_ob, temperature_k):
-    """Run a single fit and return (densities, temperature, chi2, converged, elapsed)."""
+    """Run a single fit and return (densities, temperature, goodness per dof, converged, elapsed)."""
     kwargs = dict(
         temperature_k=temperature_k if not fit_temperature else TEMP_K,
         fit_temperature=fit_temperature,
@@ -87,28 +88,15 @@ def run_fit(input_type, background, fit_temperature,
                 initial_densities=[TRUE_DENSITY],
                 **kwargs,
             )
-        else:  # counts
-            # Use spatial_map_typed with from_counts for counts path
-            T_3d = counts_sample[:, None, None].copy()
-            ob_3d = counts_ob[:, None, None].copy()
-            data = nereids.from_counts(T_3d, ob_3d)
-            map_result = nereids.spatial_map_typed(
-                data, ENERGIES,
-                groups=[group_hf],
-                initial_densities=[TRUE_DENSITY],
-                **kwargs,
+            quality = result.reduced_chi_squared
+            converged = result.converged
+        else:
+            result = nereids.fit_counts(
+                counts_sample[::-1], counts_ob[::-1], TIME_EDGES_US,
+                groups=[group_hf], initial_densities=[TRUE_DENSITY], **kwargs,
             )
-            # Extract single-pixel result
-            class _R:
-                pass
-            result = _R()
-            result.densities = [float(m[0, 0]) for m in map_result.density_maps]
-            result.reduced_chi_squared = float(np.asarray(map_result.chi_squared_map)[0, 0])
-            result.converged = bool(np.asarray(map_result.converged_map)[0, 0])
-            result.temperature_k = (
-                float(map_result.temperature_map[0, 0])
-                if map_result.temperature_map is not None else None
-            )
+            quality = 2 * result.half_deviance / max(result.degrees_of_freedom, 1)
+            converged = True
     except Exception as e:
         elapsed = time.perf_counter() - t0
         return None, None, None, False, elapsed, str(e)
@@ -116,9 +104,7 @@ def run_fit(input_type, background, fit_temperature,
     elapsed = time.perf_counter() - t0
     density = result.densities[0]
     temp = getattr(result, "temperature_k", None)
-    chi2 = result.reduced_chi_squared
-    conv = result.converged
-    return density, temp, chi2, conv, elapsed, None
+    return density, temp, quality, converged, elapsed, None
 
 
 # ── Run benchmark ─────────────────────────────────────────────────────
@@ -139,12 +125,12 @@ def main():
 
     # Header
     print(f"{'Path':<22} {'I0':>4} {'Density':>10} {'D_err%':>8} "
-          f"{'Temp':>8} {'T_err':>8} {'Chi2':>8} {'Conv':>5} {'Time':>8} {'Error'}")
+          f"{'Temp':>8} {'T_err':>8} {'GOF/dof':>8} {'Conv':>5} {'Time':>8} {'Error'}")
     print("-" * 120)
 
     for path_name, input_type, background, fit_temperature in PATHS:
         for I0 in I0_VALUES:
-            densities, temps, chi2s, times = [], [], [], []
+            densities, temps, qualities, times = [], [], [], []
             all_conv = True
             error_msg = None
 
@@ -165,7 +151,7 @@ def main():
                 densities.append(d)
                 if t is not None:
                     temps.append(t)
-                chi2s.append(c2)
+                qualities.append(c2)
                 times.append(elapsed)
                 if not conv:
                     all_conv = False
@@ -187,7 +173,7 @@ def main():
                 t_str = "—"
                 t_err = "—"
 
-            mean_c2 = np.mean(chi2s)
+            mean_c2 = np.mean(qualities)
             mean_time = np.mean(times)
 
             print(f"{path_name:<22} {I0:>4} {mean_d:>10.6f} {d_err:>7.1f}% "
@@ -216,7 +202,7 @@ def main():
             **RESOLUTION_KWARGS,
         ))
         # For counts path, use very high I0 to approximate noiseless
-        counts_s = (10000 * T_true).astype(float)
+        counts_s = np.rint(10000 * T_true).astype(np.uint64)
         counts_ob = np.full_like(T_true, 10000.0)
 
         d, t, c2, conv, elapsed, err = run_fit(

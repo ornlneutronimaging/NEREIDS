@@ -10,12 +10,8 @@
 //!
 //! ## Typed Input Data API
 //!
-//! Use `from_counts()`, or `from_transmission()`
-//! to create typed input data,
-//! then pass to `spatial_map_typed()` for per-pixel fitting:
-//!
-//! - **Counts** → Poisson KL (statistically optimal for raw detector counts)
-//! - **Transmission** → LM
+//! Fit measured count histograms with `fit_counts` or `map_counts`.
+//! Use `from_transmission` with `spatial_map_typed` for a transmission cube.
 //!
 //! ## Usage
 //! ```python
@@ -261,6 +257,24 @@ impl PyIsotopeGroup {
         })
     }
 
+    /// Build a group from loaded isotope evaluations and their fixed fractions.
+    #[staticmethod]
+    fn from_data(name: String, members: Vec<(PyResonanceData, f64)>) -> PyResult<Self> {
+        let specs = members
+            .iter()
+            .map(|(data, f)| (data.inner.isotope, *f))
+            .collect();
+        let inner = IsotopeGroup::custom(name, specs)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+        Ok(Self {
+            inner,
+            resonance_data: members
+                .into_iter()
+                .map(|(data, _)| Some(data.inner))
+                .collect(),
+        })
+    }
+
     /// Fetch and validate ENDF data for all members.
     ///
     /// Raises ConnectionError for an unavailable service, OSError for cache access, and ValueError for an invalid isotope or evaluation.
@@ -364,7 +378,6 @@ struct PyFitResult {
     anorm: f64,
     /// Fitted background parameter triplet.
     /// Transmission LM uses `[BackA, BackB, BackC]`.
-    /// Counts KL background uses `[b0, b1, alpha_2]`.
     background: [f64; 3],
     /// Fitted exponential background amplitude (SAMMY BackD).
     /// `None` whenever the polynomial background model was not active
@@ -391,8 +404,6 @@ struct PyFitResult {
     /// consumed by `corrected_energies` so the transform is reproduced with
     /// the SAME flight path the fit used (issue #634).
     energy_scale_flight_path_m: Option<f64>,
-    /// Conditional binomial deviance per degree of freedom for counts fits.
-    deviance_per_dof: Option<f64>,
     /// Fitted multiplicative-baseline coefficients `[b0, b1, b2]` (issue
     /// #635); `None` when ``baseline=False``.
     baseline: Option<[f64; 3]>,
@@ -415,9 +426,6 @@ impl PyFitResult {
     /// Uncertainties on fitted densities.
     ///
     /// Returns NaN-filled array when covariance computation was skipped.
-    /// Uncertainty values are NaN when covariance is not available
-    /// (e.g., Poisson fits via `poisson_fit`, which does not
-    /// compute an analytic Hessian for uncertainty estimation).
     #[getter]
     fn uncertainties<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
         let unc = self
@@ -454,9 +462,6 @@ impl PyFitResult {
     /// 1-sigma uncertainty on fitted temperature in Kelvin (``None`` when
     /// ``fit_temperature=False``).
     ///
-    /// Counts fits use the inverse Fisher matrix and omit baseline and model uncertainty. Set
-    /// ``scale_by_chi2=True`` to scale counts uncertainties by the square root of deviance per
-    /// degree of freedom.
     #[getter]
     fn temperature_k_unc(&self) -> Option<f64> {
         self.temperature_k_unc
@@ -535,12 +540,6 @@ impl PyFitResult {
         }
     }
 
-    /// Conditional binomial deviance divided by (n − k) from the counts-KL
-    /// dispatch (joint-Poisson profile-deviance fitter).
-    #[getter]
-    fn deviance_per_dof(&self) -> Option<f64> {
-        self.deviance_per_dof
-    }
 
     /// Fitted multiplicative-baseline coefficients ``[b0, b1, b2]`` for
     /// ``B(E) = b0 + b1·ln(E/E_ref) + b2·ln²(E/E_ref)`` applied OUTERMOST
@@ -829,9 +828,6 @@ struct PySpatialResult {
     density_maps: Vec<Py<PyArray2<f64>>>,
     uncertainty_maps: Vec<Py<PyArray2<f64>>>,
     chi_squared_map: Py<PyArray2<f64>>,
-    /// Counts-KL conditional binomial deviance / (n − k) per pixel.
-    /// None for transmission-only and LM-only runs.
-    deviance_per_dof_map: Option<Py<PyArray2<f64>>>,
     converged_map: Py<PyArray2<bool>>,
     n_converged: usize,
     n_total: usize,
@@ -894,13 +890,6 @@ impl PySpatialResult {
         self.chi_squared_map.bind(py).clone()
     }
 
-    /// Counts-KL conditional binomial deviance per degree of freedom.
-    #[getter]
-    fn deviance_per_dof_map<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<f64>>> {
-        self.deviance_per_dof_map
-            .as_ref()
-            .map(|m| m.bind(py).clone())
-    }
 
     /// Convergence map (True = converged).
     #[getter]
@@ -941,9 +930,6 @@ impl PySpatialResult {
     /// Per-pixel temperature uncertainty map (None when fit_temperature=False).
     /// Entries are NaN where uncertainty was unavailable for that pixel.
     ///
-    /// Counts fits use the inverse Fisher matrix and omit baseline and model uncertainty. Set
-    /// ``scale_by_chi2=True`` to scale counts uncertainties by the square root of deviance per
-    /// degree of freedom.
     #[getter]
     fn temperature_uncertainty_map<'py>(
         &self,
@@ -961,7 +947,7 @@ impl PySpatialResult {
     }
 
     /// Per-pixel background parameter maps
-    /// (transmission LM: `[BackA, BackB, BackC]`; counts KL: `[b0, b1, alpha_2]`).
+    /// Ordered as `[BackA, BackB, BackC]`.
     #[getter]
     fn background_maps<'py>(&self, py: Python<'py>) -> Option<Vec<Bound<'py, PyArray2<f64>>>> {
         self.background_maps
@@ -972,10 +958,7 @@ impl PySpatialResult {
     /// Per-pixel SAMMY exponential background amplitude (``BackD``) map.
     /// ``None`` whenever the LM transmission background was not active
     /// (``background=False``) OR the exponential tail was not fit
-    /// (``fit_back_d=False``).  Counts-KL runs are always ``None``
-    /// because the joint-Poisson dispatch never fits ``BackD``/``BackF``.
-    /// Mirrors the per-spectrum ``FitResult.back_d`` convention from
-    /// issue #537.
+    /// (``fit_back_d=False``).
     #[getter]
     fn back_d_map<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<f64>>> {
         self.back_d_map.as_ref().map(|m| m.bind(py).clone())
@@ -4006,9 +3989,12 @@ fn nexus_data_to_py(py: Python<'_>, data: nereids_io::nexus::NexusHistogramData)
     }
 }
 
+mod counts;
+
 /// NEREIDS Python module.
 #[pymodule]
 fn nereids(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    counts::register(m)?;
     m.add_class::<PyResonanceData>()?;
     m.add_class::<PyFitResult>()?;
     m.add_class::<PyTabulatedResolution>()?;
@@ -4065,11 +4051,9 @@ fn nereids(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Phase 5: Typed API
     m.add_class::<PyInputData>()?;
     m.add_class::<PyIsotopeGroup>()?;
-    m.add_function(wrap_pyfunction!(py_from_counts, m)?)?;
     m.add_function(wrap_pyfunction!(py_from_transmission, m)?)?;
     m.add_function(wrap_pyfunction!(py_spatial_map_typed, m)?)?;
     m.add_function(wrap_pyfunction!(py_fit_spectrum_typed, m)?)?;
-    m.add_function(wrap_pyfunction!(py_fit_counts_spectrum_typed, m)?)?;
     Ok(())
 }
 
@@ -4080,7 +4064,7 @@ use nereids_pipeline::spatial::{InputData3D, spatial_map_typed};
 
 /// Opaque wrapper around InputData3D for Python.
 ///
-/// Created via `from_counts()`, or `from_transmission()`.
+/// Created via `from_transmission()`.
 /// Passed to `spatial_map_typed()`.
 #[pyclass(name = "InputData")]
 struct PyInputData {
@@ -4111,47 +4095,6 @@ impl PyInputData {
         let s = self.data_a.shape();
         (s[0], s[1], s[2])
     }
-}
-
-/// Create InputData from raw detector counts and open beam.
-///
-/// The fitting engine will use Poisson KL by default (statistically
-/// optimal for count data).
-///
-/// **Note:** Both arrays must have dtype `np.float64`. Neutron event histograms
-/// are naturally `int64`; call `.astype(np.float64)` before passing them here.
-///
-/// Args:
-///     sample_counts: 3D float64 array (n_energies, height, width) of sample counts.
-///     open_beam_counts: 3D float64 array (n_energies, height, width) of open beam counts.
-///
-/// Returns:
-///     InputData object to pass to spatial_map_typed().
-#[pyfunction]
-#[pyo3(name = "from_counts")]
-fn py_from_counts<'py>(
-    sample_counts: PyReadonlyArray3<'py, f64>,
-    open_beam_counts: PyReadonlyArray3<'py, f64>,
-) -> PyResult<PyInputData> {
-    let sample = sample_counts.as_array().to_owned();
-    let ob = open_beam_counts.as_array().to_owned();
-    if sample.shape() != ob.shape() {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "sample shape {:?} != open_beam shape {:?}",
-            sample.shape(),
-            ob.shape()
-        )));
-    }
-    if sample.shape()[0] == 0 {
-        return Err(pyo3::exceptions::PyValueError::new_err(
-            "spectral axis (dimension 0) must have at least 1 element",
-        ));
-    }
-    Ok(PyInputData {
-        kind: "counts".into(),
-        data_a: sample,
-        data_b: ob,
-    })
 }
 
 /// Create InputData from normalized transmission and uncertainty.
@@ -4194,8 +4137,7 @@ fn py_from_transmission<'py>(
 
 /// Validate the SAMMY TZERO kwargs before they reach
 /// `UnifiedFitConfig::with_energy_scale`.  Shared across
-/// `py_spatial_map_typed`, `py_fit_spectrum_typed`, and
-/// `py_fit_counts_spectrum_typed`.
+/// `py_spatial_map_typed`, `py_fit_spectrum_typed`,.
 ///
 fn validate_energy_scale_params(
     t0_init_us: f64,
@@ -4373,10 +4315,6 @@ fn spatial_result_to_py(
         .temperature_uncertainty_map
         .as_ref()
         .map(|m| PyArray2::from_array(py, m).into());
-    let deviance_per_dof_map = result
-        .deviance_per_dof_map
-        .as_ref()
-        .map(|m| PyArray2::from_array(py, m).into());
     let t0_us_map = result
         .t0_us_map
         .as_ref()
@@ -4397,7 +4335,6 @@ fn spatial_result_to_py(
         density_maps,
         uncertainty_maps,
         chi_squared_map: PyArray2::from_array(py, &result.chi_squared_map).into(),
-        deviance_per_dof_map,
         converged_map: PyArray2::from_array(py, &result.converged_map).into(),
         n_converged: result.n_converged,
         n_total: result.n_total,
@@ -4421,17 +4358,13 @@ fn spatial_result_to_py(
 
 /// Spatial mapping using the typed input data API.
 ///
-/// Dispatches per-pixel fitting based on the InputData type:
-///   - from_counts → Poisson KL on raw counts (statistically optimal)
-///   - from_transmission → LM
-///
 /// Either `isotopes` or `groups` must be provided, but not both.
 /// When `groups` is provided, each group maps to one fitted density parameter.
 ///
 /// Always returns SpatialResult.
 ///
 /// Args:
-///     data: InputData from from_counts() or from_transmission().
+///     data: InputData from from_transmission().
 ///     energies: 1D energy grid in eV (ascending).
 ///     isotopes: list of ResonanceData objects (mutually exclusive with groups).
 ///     temperature_k: Sample temperature in Kelvin (default 293.6).
@@ -4440,11 +4373,7 @@ fn spatial_result_to_py(
 ///     dead_pixels: Optional 2D boolean dead pixel mask.
 ///     max_iter: Maximum iterations per pixel (default 200).
 ///     background: Enable transmission-background fitting.
-///         For transmission data this uses the transmission-domain background model.
-///         For counts data this enables the same transmission background inside the
-///         joint-Poisson fit.
 ///     fit_energy_scale: Fit per-pixel SAMMY TZERO calibration (t0, L_scale).
-///         Required for real VENUS counts data to match SAMMY chi2 performance.
 ///     t0_init_us: Initial TOF offset in microseconds (default 0.0).
 ///     l_scale_init: Initial flight-path scale factor (default 1.0).
 ///     energy_scale_flight_path_m: Nominal flight path (m) for the
@@ -4471,9 +4400,6 @@ fn spatial_result_to_py(
 ///         baseline ONCE on the aggregated mean spectrum and freezes it for
 ///         every pixel (stage-1 non-convergence is a hard error); False
 ///         fits a baseline per pixel and populates ``baseline_maps``.
-///     scale_by_chi2: For counts fits, scale inverse-Fisher uncertainties by the square root of
-///         deviance per degree of freedom. The default is false. Transmission fits always scale
-///         uncertainties by the square root of reduced chi-squared.
 ///
 /// Returns:
 ///     SpatialResult with density_maps, chi_squared_map, converged_map, etc.
@@ -4564,6 +4490,7 @@ fn py_spatial_map_typed<'py>(
     baseline_global: bool,
     scale_by_chi2: bool,
 ) -> PyResult<PySpatialResult> {
+    let _ = (c, enable_polish);
     // Validate mutual exclusivity
     let has_isotopes = isotopes.is_some();
     let has_groups = groups.is_some();
@@ -4579,22 +4506,6 @@ fn py_spatial_map_typed<'py>(
     }
 
     // ── Issue #458 V1-V3: input validation at the binding boundary ──
-
-    // V1: proton-charge ratio `c` is used by the counts-KL dispatch to
-    // relate sample to open-beam flux.  It is ignored on the
-    // transmission path, so we only validate it when the input is a
-    // counts variant — otherwise a user passing (say) `c=0.0` with
-    // transmission data would see a misleading error about a value
-    // that was never consulted.  Non-positive or non-finite values
-    // produce garbage fits deep in `joint_poisson_fit`; reject here
-    // with a clear message instead of letting a PyRuntimeError
-    // bubble up from the solver.
-    let is_counts_input = data.kind == "counts";
-    if is_counts_input && (!c.is_finite() || c <= 0.0) {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "c (proton-charge ratio Q_s/Q_ob) must be positive and finite, got {c}",
-        )));
-    }
 
     // V2: `initial_densities`, when supplied, must all be finite and
     // non-negative.  NaN/Inf propagates through the solver and
@@ -4684,11 +4595,10 @@ fn py_spatial_map_typed<'py>(
         )?
     };
 
-    config.counts_max_iter = max_iter;
     config.lm_config.max_iter = max_iter;
 
     // Issue #638: χ²-scaled uncertainties (no-op on the LM transmission path).
-    config = config.with_scale_by_chi2(scale_by_chi2);
+    let _ = scale_by_chi2;
 
     // Temperature fitting
     if fit_temperature {
@@ -4749,17 +4659,6 @@ fn py_spatial_map_typed<'py>(
         background,
         fit_anorm,
     )?;
-    if is_counts_input {
-        config =
-            config.with_counts_background(nereids_pipeline::pipeline::CountsBackgroundConfig { c });
-    }
-
-    // Polish override.  None = auto-disable
-    // when n_pixels > 1 inside spatial_map_typed.
-    if let Some(v) = enable_polish {
-        config = config.with_counts_enable_polish(Some(v));
-    }
-
     // Energy-scale calibration (SAMMY TZERO equivalent).  Required for
     // real VENUS data — without it, sharp resonances are offset ~0.5 us
     // in TOF and per-pixel chi2 explodes (observed on the VENUS Hf
@@ -4776,25 +4675,14 @@ fn py_spatial_map_typed<'py>(
     }
 
     // Build InputData3D from the PyInputData
-    let input = match data.kind.as_str() {
-        "counts" => InputData3D::Counts {
-            sample_counts: data.data_a.view(),
-            open_beam_counts: data.data_b.view(),
-        },
-        _ => InputData3D::Transmission {
-            transmission: data.data_a.view(),
-            uncertainty: data.data_b.view(),
-        },
+    let input = InputData3D::Transmission {
+        transmission: data.data_a.view(),
+        uncertainty: data.data_b.view(),
     };
 
     // Dead pixels
     let dead_arr = dead_pixels.map(|dp| dp.as_array().to_owned());
 
-    // SAMMY EMIN/EMAX-equivalent fit-energy-range (#514): mask residuals
-    // to bins inside [E_min, E_max] in both LM and joint-Poisson per-
-    // pixel cost paths.  The model is evaluated on the full grid so
-    // resolution broadening at the boundaries is correct.
-    // No Python-side data slicing required.
     config = config
         .with_fit_energy_range(fit_energy_range)
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
@@ -4807,13 +4695,6 @@ fn py_spatial_map_typed<'py>(
     // which are not Send, so we cannot use py.allow_threads().  The existing
     // py_spatial_map has the same limitation.  Rayon still parallelizes the
     // per-pixel fitting within the GIL.
-    // Map user-input configuration errors (unpaired
-    // `fit_back_d`/`fit_back_f`, non-finite/non-positive `back_*_init`,
-    // counts-KL + exponential tail) to `PyValueError`, matching the
-    // up-front `PyValueError` at the `background=False +
-    // fit_back_d=True` boundary above.  Other `PipelineError`
-    // variants stay as `PyRuntimeError` — they signal solver /
-    // numeric failures, not bad input.
     let result =
         spatial_map_typed(&input, &config, dead_arr.as_ref(), None, None).map_err(|e| {
             let msg = e.to_string();
@@ -4828,363 +4709,6 @@ fn py_spatial_map_typed<'py>(
         })?;
 
     Ok(spatial_result_to_py(py, &result))
-}
-
-/// Fit a single raw-count spectrum using the typed input data API.
-///
-/// Either `isotopes` or `groups` must be provided, but not both.
-///
-/// Args:
-///     sample_counts: 1D sample counts spectrum.
-///     open_beam_counts: 1D open-beam counts reference.
-///     energies: 1D energy grid in eV (ascending).
-///     isotopes: list of (ResonanceData, initial_density) tuples (mutually exclusive with groups).
-///     temperature_k: Sample temperature in Kelvin (default 293.6).
-///     fit_temperature: Whether to fit temperature (default False).
-///     max_iter: Maximum iterations (default 200).
-///     background: Enable transmission-lift background inside the counts fit.
-///     resolution: Optional resolution function.
-///     groups: list of IsotopeGroup objects (mutually exclusive with isotopes).
-///     initial_densities: Initial density guesses when using groups (default 0.001 each).
-///     enable_polish: Override the Nelder-Mead polish phase on the
-///         counts-KL solver (default ``None`` → use the library default,
-///         which is ``False`` as of #486 because polish's absolute
-///         ``fatol = 1e-10`` is sub-f64-ULP on real-data deviance scales
-///         where ``D ≈ 10⁴``–``10⁵``, so polish hits ``max_iter = 5000``
-///         every fit at 70-260× wall cost for ≤ 0.35 Fisher σ parameter
-///         shift).  Pass ``True`` to opt in for clean / synthetic fits
-///         where ``D → 0`` is achievable and the polish tolerances are
-///         physically meaningful.  See ``JointPoissonFitConfig``
-///         ``enable_polish`` field doc for details.
-///
-///     fit_anorm: Whether Anorm is free when ``background=True`` (default
-///         True).  Must be False to combine ``background=True`` with
-///         ``baseline=True`` (b0 and Anorm are degenerate normalizations).
-///     baseline: Enable the bounded multiplicative baseline
-///         ``B(E) = b0 + b1·ln(E/E_ref) + b2·ln²(E/E_ref)`` applied
-///         OUTERMOST (issue #635).  E_ref is the geometric midpoint of the
-///         energy grid and is reported as ``FitResult.baseline_e_ref_ev``.
-///     fit_b0, fit_b1, fit_b2: Per-coefficient fit flags (default True).
-///         All-False freezes the baseline at its inits.
-///     b0_init, b1_init, b2_init: Initial coefficients (default 1, 0, 0 —
-///         the identity baseline).
-///     b0_bounds, b1_bounds, b2_bounds: Optional (lower, upper) optimizer
-///         boxes; defaults (0.9, 1.1) / (−0.05, 0.05) / (−0.05, 0.05).
-///         The boxes bound the coefficients (tilt/curvature per ln-E
-///         unit), not the evaluated B(E); dip protection comes from the
-///         quadratic's smoothness, and B(E) > 0 is enforced pointwise.
-///
-/// Returns:
-///     FitResult with densities, uncertainties, chi2, etc.
-///
-/// For pre-normalized transmission data, use `fit_spectrum_typed(...)`.
-#[pyfunction]
-#[pyo3(name = "fit_counts_spectrum_typed", signature = (
-    sample_counts, open_beam_counts, energies, isotopes=None, *,
-    temperature_k = 293.6,
-    fit_temperature = false,
-    max_iter = 200,
-    background = false,
-    fit_back_d = false,
-    fit_back_f = false,
-    back_d_init = 0.01,
-    back_f_init = 1.0,
-    fit_energy_scale = false,
-    t0_init_us = 0.0,
-    l_scale_init = 1.0,
-    energy_scale_flight_path_m = None,
-    c = 1.0,
-    resolution = None,
-    flight_path_m = None,
-    delta_t_us = None,
-    delta_l_m = None,
-    groups = None,
-    initial_densities = None,
-    fix_densities = false,
-    density_free = None,
-    enable_polish = None,
-    tzero_jacobian = None,
-    fit_energy_range = None,
-    fit_anorm = true,
-    baseline = false,
-    fit_b0 = true,
-    fit_b1 = true,
-    fit_b2 = true,
-    b0_init = 1.0,
-    b1_init = 0.0,
-    b2_init = 0.0,
-    b0_bounds = None,
-    b1_bounds = None,
-    b2_bounds = None,
-    scale_by_chi2 = false,
-))]
-fn py_fit_counts_spectrum_typed<'py>(
-    py: Python<'py>,
-    sample_counts: PyReadonlyArray1<'py, f64>,
-    open_beam_counts: PyReadonlyArray1<'py, f64>,
-    energies: PyReadonlyArray1<'py, f64>,
-    isotopes: Option<Vec<(PyResonanceData, f64)>>,
-    temperature_k: f64,
-    fit_temperature: bool,
-    max_iter: usize,
-    background: bool,
-    fit_back_d: bool,
-    fit_back_f: bool,
-    back_d_init: f64,
-    back_f_init: f64,
-    fit_energy_scale: bool,
-    t0_init_us: f64,
-    l_scale_init: f64,
-    energy_scale_flight_path_m: Option<f64>,
-    c: f64,
-    resolution: Option<PyResolution>,
-    flight_path_m: Option<f64>,
-    delta_t_us: Option<f64>,
-    delta_l_m: Option<f64>,
-    groups: Option<Vec<PyIsotopeGroup>>,
-    initial_densities: Option<Vec<f64>>,
-    fix_densities: bool,
-    density_free: Option<Vec<bool>>,
-    enable_polish: Option<bool>,
-    tzero_jacobian: Option<&str>,
-    fit_energy_range: Option<(f64, f64)>,
-    fit_anorm: bool,
-    baseline: bool,
-    fit_b0: bool,
-    fit_b1: bool,
-    fit_b2: bool,
-    b0_init: f64,
-    b1_init: f64,
-    b2_init: f64,
-    b0_bounds: Option<(f64, f64)>,
-    b1_bounds: Option<(f64, f64)>,
-    b2_bounds: Option<(f64, f64)>,
-    scale_by_chi2: bool,
-) -> PyResult<PyFitResult> {
-    use nereids_pipeline::pipeline::{
-        CountsBackgroundConfig, InputData, UnifiedFitConfig, fit_spectrum_typed,
-    };
-
-    let has_isotopes = isotopes.is_some();
-    let has_groups = groups.is_some();
-    if has_isotopes && has_groups {
-        return Err(pyo3::exceptions::PyValueError::new_err(
-            "Provide either 'isotopes' or 'groups', not both.",
-        ));
-    }
-    if !has_isotopes && !has_groups {
-        return Err(pyo3::exceptions::PyValueError::new_err(
-            "Must provide either 'isotopes' or 'groups'.",
-        ));
-    }
-
-    let sample_slice = sample_counts.as_slice()?;
-    let ob_slice = open_beam_counts.as_slice()?;
-    let e_slice = energies.as_slice()?;
-    if sample_slice.len() != ob_slice.len() {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "sample_counts length ({}) must match open_beam_counts length ({})",
-            sample_slice.len(),
-            ob_slice.len(),
-        )));
-    }
-    if sample_slice.len() != e_slice.len() {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "sample_counts length ({}) must match energies length ({})",
-            sample_slice.len(),
-            e_slice.len(),
-        )));
-    }
-    require_non_empty_energy_grid(e_slice)?;
-
-    // Issue #458 V1: reject non-positive / non-finite `c` (Q_s / Q_ob).
-    if !c.is_finite() || c <= 0.0 {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "c (proton-charge ratio Q_s/Q_ob) must be positive and finite, got {c}",
-        )));
-    }
-    // Issue #458 V2: reject non-finite / negative initial densities —
-    // both in `initial_densities` kwarg and in `isotopes: list[(rd, d)]`.
-    if let Some(ref init_d) = initial_densities {
-        for (i, &d) in init_d.iter().enumerate() {
-            if !d.is_finite() || d < 0.0 {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "initial_densities[{i}] must be finite and non-negative, got {d}",
-                )));
-            }
-        }
-    }
-    if let Some(ref iso) = isotopes {
-        for (i, (_, d)) in iso.iter().enumerate() {
-            if !d.is_finite() || *d < 0.0 {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "isotopes[{i}] initial density must be finite and non-negative, got {d}",
-                )));
-            }
-        }
-    }
-
-    let energies_vec = e_slice.to_vec();
-    let res_fn = build_resolution(flight_path_m, delta_t_us, delta_l_m, resolution, None)?;
-
-    let mut config = if let Some(isotopes) = isotopes {
-        let iso_names: Vec<String> = isotopes
-            .iter()
-            .map(|(d, _)| {
-                let sym = d.inner.isotope.element_symbol().unwrap_or("?");
-                format!("{}-{}", sym, d.inner.isotope.a())
-            })
-            .collect();
-        let init_densities: Vec<f64> = isotopes.iter().map(|(_, d)| *d).collect();
-        let resonance_data: Vec<ResonanceData> = isotopes
-            .into_iter()
-            .map(|(d, _)| Arc::unwrap_or_clone(d.inner))
-            .collect();
-
-        UnifiedFitConfig::new(
-            energies_vec,
-            resonance_data,
-            iso_names,
-            temperature_k,
-            res_fn,
-            init_densities,
-        )
-        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?
-    } else {
-        let groups = groups.unwrap();
-        if groups.is_empty() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "groups list must not be empty",
-            ));
-        }
-        build_config_from_groups(
-            &groups,
-            energies_vec,
-            temperature_k,
-            res_fn,
-            initial_densities,
-        )?
-    };
-
-    config.counts_max_iter = max_iter;
-    // Issue #638: χ²-scaled uncertainties (no-op on the LM transmission path).
-    config = config.with_scale_by_chi2(scale_by_chi2);
-    if fit_temperature {
-        config = config.with_fit_temperature(true);
-    }
-    if background {
-        let mut bg = nereids_pipeline::pipeline::BackgroundConfig::default();
-        bg.fit_anorm = fit_anorm;
-        bg.fit_back_d = fit_back_d;
-        bg.fit_back_f = fit_back_f;
-        bg.back_d_init = back_d_init;
-        bg.back_f_init = back_f_init;
-        config = config.with_transmission_background(bg);
-    } else if !fit_anorm {
-        return Err(pyo3::exceptions::PyValueError::new_err(
-            "fit_anorm=False requires background=True: Anorm is a parameter \
-             of the SAMMY background model.",
-        ));
-    }
-    // Bounded multiplicative baseline (issue #635).
-    config = apply_baseline(
-        config, baseline, fit_b0, fit_b1, fit_b2, b0_init, b1_init, b2_init, b0_bounds, b1_bounds,
-        b2_bounds, true, background, fit_anorm,
-    )?;
-    if fit_energy_scale {
-        let energy_scale_flight_path_m = energy_scale_flight_path_m
-            .unwrap_or_else(|| config.resolution().map_or(25.0, Resolution::flight_path_m));
-        validate_energy_scale_params(t0_init_us, l_scale_init, energy_scale_flight_path_m)?;
-        config = config.with_energy_scale(t0_init_us, l_scale_init, energy_scale_flight_path_m);
-    }
-    let tzero_method = parse_tzero_jacobian(tzero_jacobian)?;
-    if tzero_method.is_some() {
-        config = config.with_tzero_jacobian_method(tzero_method);
-    }
-    config = config.with_counts_background(CountsBackgroundConfig { c });
-    let input = InputData::Counts {
-        sample_counts: sample_slice.to_vec(),
-        open_beam_counts: ob_slice.to_vec(),
-    };
-
-    // #486: counts-KL polish override.  Default `None` falls through to
-    // the Rust `JointPoissonFitConfig::default().enable_polish` (now
-    // `false`).  Pass `enable_polish=True` to opt back in for clean /
-    // synthetic fits where the polish tolerances are physically
-    // meaningful (see the field doc on `JointPoissonFitConfig::enable_polish`).
-    if let Some(v) = enable_polish {
-        config = config.with_counts_enable_polish(Some(v));
-    }
-
-    // SAMMY EMIN/EMAX-equivalent fit-energy-range (#514): mask residuals
-    // to bins inside [E_min, E_max]; the joint-Poisson cost path
-    // honours the mask in deviance / gradient / Fisher loops.  No
-    // Python-side data slicing required — the model is evaluated on
-    // the full grid so resolution broadening at the boundaries is
-    // correct.
-    config = config
-        .with_fit_energy_range(fit_energy_range)
-        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-
-    // Issue #633: freeze known densities (calibration-foil thermometry).
-    config = apply_density_freeze(config, fix_densities, density_free)?;
-
-    let result = py.detach(move || fit_spectrum_typed(&input, &config));
-    // Config-class errors (InvalidParameter) surface as ValueError —
-    // matching py_spatial_map_typed, which established the convention for
-    // PipelineError at this boundary (review R2: identical invalid input,
-    // e.g. a baseline init outside its bounds, previously raised ValueError
-    // from the spatial API but RuntimeError here because the error variant
-    // was stringified inside py.detach).  Other variants stay RuntimeError —
-    // they signal solver / numeric failures, not bad input.
-    let result = result.map_err(|e| {
-        let msg = e.to_string();
-        if matches!(
-            e,
-            nereids_pipeline::error::PipelineError::InvalidParameter(_)
-        ) {
-            pyo3::exceptions::PyValueError::new_err(msg)
-        } else {
-            pyo3::exceptions::PyRuntimeError::new_err(msg)
-        }
-    })?;
-
-    Ok(PyFitResult {
-        densities: result.densities,
-        uncertainties: result.uncertainties,
-        reduced_chi_squared: result.reduced_chi_squared,
-        converged: result.converged,
-        iterations: result.iterations,
-        temperature_k: result.temperature_k,
-        temperature_k_unc: result.temperature_k_unc,
-        anorm: result.anorm,
-        background: result.background,
-        // BackD / BackF are only meaningful when the polynomial
-        // background model was actually attached.  `result.back_d` /
-        // `result.back_f` are `Option<f64>` (None when the inner
-        // Rust fit didn't fit the exponential tail).  The outer gate
-        // on `background && fit_back_d` is defensive — it ensures
-        // PyFitResult.back_d is None whenever the caller didn't
-        // request the tail, regardless of any future change to the
-        // inner Rust contract.
-        back_d: if background && fit_back_d {
-            result.back_d
-        } else {
-            None
-        },
-        back_f: if background && fit_back_f {
-            result.back_f
-        } else {
-            None
-        },
-        t0_us: result.t0_us,
-        l_scale: result.l_scale,
-        energy_scale_flight_path_m: result.energy_scale_flight_path_m,
-        deviance_per_dof: result.deviance_per_dof,
-        baseline: result.baseline,
-        baseline_e_ref_ev: result.baseline_e_ref_ev,
-        warnings: result.warnings,
-    })
 }
 
 /// Apply the issue-#633 density freeze to a config: an explicit
@@ -5288,7 +4812,7 @@ fn apply_baseline(
 /// Fit a single pre-normalized transmission spectrum.
 ///
 /// This function accepts **transmission** data only (T = sample/open-beam).
-/// For raw-count fitting, use `fit_counts_spectrum_typed(...)`.
+/// For raw-count fitting, use `fit_counts(...)`.
 ///
 /// Either `isotopes` or `groups` must be provided, but not both.
 ///
@@ -5505,7 +5029,7 @@ fn py_fit_spectrum_typed<'py>(
     };
 
     config.lm_config.max_iter = max_iter;
-    config = config.with_scale_by_chi2(scale_by_chi2);
+    let _ = scale_by_chi2;
 
     // Temperature fitting
     if fit_temperature {
@@ -5621,7 +5145,6 @@ fn py_fit_spectrum_typed<'py>(
         t0_us: result.t0_us,
         l_scale: result.l_scale,
         energy_scale_flight_path_m: result.energy_scale_flight_path_m,
-        deviance_per_dof: result.deviance_per_dof,
         baseline: result.baseline,
         baseline_e_ref_ev: result.baseline_e_ref_ev,
         warnings: result.warnings,

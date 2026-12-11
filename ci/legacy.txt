@@ -44,7 +44,6 @@ crates/nereids-core/src/stats.rs
 crates/nereids-core/src/validation.rs
 crates/nereids-fitting/src/active_mask.rs
 crates/nereids-fitting/src/error.rs
-crates/nereids-fitting/src/joint_poisson.rs
 crates/nereids-fitting/src/lib.rs
 crates/nereids-fitting/src/lm.rs
 crates/nereids-fitting/src/nelder_mead.rs

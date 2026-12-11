@@ -426,7 +426,7 @@ class TestManifestWorkflowTools:
         assert stats["mean"] == pytest.approx(true_density, rel=0.15)
         assert (tmp_path / "output" / "nereids_density_map.npz").exists()
 
-    def test_nexus_density_map_aligns_counts_with_ascending_energy(
+    def test_nexus_density_map_preserves_detector_time_order(
         self, tmp_path, monkeypatch
     ):
         sample_path = tmp_path / "sample.nxs"
@@ -446,17 +446,13 @@ class TestManifestWorkflowTools:
                 flight_path_m=25.0,
             )
 
-        def fake_from_counts(sample, open_beam):
+        def fake_map_counts(sample, open_beam, edges, isotopes, **kwargs):
             captured["sample"] = np.asarray(sample).copy()
             captured["open_beam"] = np.asarray(open_beam).copy()
-            return {"sample": sample, "open_beam": open_beam}
-
-        def fake_spatial_map_typed(
-            input_data, energies, isotope_data, initial_densities, **kwargs
-        ):
-            captured["energies"] = np.asarray(energies).copy()
+            captured["edges"] = np.asarray(edges).copy()
             return SimpleNamespace(
-                chi_squared_map=np.zeros((1, 1)),
+                half_deviance_map=np.zeros((1,1)), degrees_of_freedom_map=np.ones((1,1)),
+                errors=np.full((1,1),None),
                 converged_map=np.ones((1, 1), dtype=bool),
                 deviance_per_dof_map=None,
                 density_maps=[np.full((1, 1), 0.002)],
@@ -472,8 +468,7 @@ class TestManifestWorkflowTools:
             "tof_to_energy_centers",
             lambda edges, flight_path, delay_us=0.0: np.asarray([1.0, 4.0, 9.0]),
         )
-        monkeypatch.setattr(nereids, "from_counts", fake_from_counts)
-        monkeypatch.setattr(nereids, "spatial_map_typed", fake_spatial_map_typed)
+        monkeypatch.setattr(nereids, "map_counts", fake_map_counts)
 
         _write_json_frontmatter_manifest(
             tmp_path,
@@ -494,8 +489,8 @@ class TestManifestWorkflowTools:
         result = process_resonance_dataset(str(tmp_path))
 
         assert result["success"] is True
-        np.testing.assert_allclose(captured["energies"], [1.0, 4.0, 9.0])
-        np.testing.assert_allclose(captured["sample"][:, 0, 0], [10.0, 40.0, 90.0])
+        np.testing.assert_allclose(captured["edges"], [1.,2.,3.,4.])
+        np.testing.assert_allclose(captured["sample"][:, 0, 0], [90.0, 40.0, 10.0])
 
     def test_process_rejects_mismatched_counts_shapes(self, tmp_path):
         np.savez(
@@ -733,7 +728,7 @@ class TestManifestWorkflowTools:
         assert summary["density_fits"][0]["density_atoms_per_barn"] is None
         assert summary["density_fits"][0]["uncertainty_atoms_per_barn"] is None
         assert summary["reduced_chi_squared"] is None
-        assert summary["deviance_per_dof"] is None
+        assert "half_deviance" not in summary
         json.dumps(_json_safe(summary), allow_nan=False)
 
     def test_fit_summary_emits_energy_scale_and_background_fields(self):

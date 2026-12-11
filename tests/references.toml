@@ -1072,6 +1072,50 @@ source = "One-standard-deviation Gaussian coverage erf(1/sqrt(2))=0.682689492, w
 kind = "closed-form"
 source = "A reference with zero areal density has no foil attenuation. Energies must be finite and strictly positive, and the trace areal density c*1e-6*sum(n) must be representable. With only t0 and path free, solver column 1 denotes path."
 
+["nereids-counts::model_tests::scipy_sloped_beam_and_reference_calibration"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/detector_counts.csv"
+generator = "crates/nereids-counts/src/model_tests/generate.py"
+version = "SciPy 1.18.1 adaptive Gauss-Kronrod quadrature of a single Breit-Wigner line and exponentially modified Gaussian delay"
+
+["tests/test_counts.py::test_measured_edges_and_reference_only_geometry"]
+kind = "closed-form"
+source = "A histogram with K bins has K+1 measured edges; geometry is fixed in the counts likelihood."
+
+["tests/test_counts.py::test_fixed_transmission_normalization_and_pixel_errors"]
+kind = "closed-form"
+source = "For T=1, fitted Anorm=S/(c O)=0.4, and both fitted means equal observations. A zero-count region cannot estimate a beam gain."
+
+["tests/test_counts.py::test_joint_density_temperature_coverage"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/thermal_counts.csv"
+generator = "crates/nereids-counts/src/model_tests/generate.py"
+version = "SciPy 1.18.1 Gauss-Hermite quadrature, 400 K, n=0.00015, 160 independent Poisson draws with seed 17531. Acceptance interval 88 to 129 of 160 for nominal 68.27% marginal coverage."
+
+["tests/test_counts.py::test_measured_counts_cube"]
+kind = "closed-form"
+source = "Poisson deviance is nonnegative at every valid fitted pixel. Server supplies the measured cube and independent evaluation."
+
+["nereids-counts::model_tests::thermal_jacobian_and_resonance_window"]
+kind = "consistency"
+source = "Central differences of both detector-arm predictions at 400 K with a 0.01 K perturbation; a mask admitting only the resonance bin supplies no off-resonance normalization."
+
+["nereids-counts::model_tests::pooled_shape_and_model_domains"]
+kind = "closed-form"
+source = "For spatially uniform spectral shape with gains 100 and 200 and T=0.4, both densities equal -ln(0.4)/2. No quadrature exists at order zero, negative normalization is unphysical, and a zero iteration limit preserves the initial state."
+
+["nereids-counts::poisson::tests::cutoff_rate_converges"]
+kind = "closed-form"
+source = "Discontinuous linear mean with a relative 1e-12 jump on either side of the exact Poisson optimum at rate one."
+
+["tests/test_counts.py::test_measured_histogram_requires_recorded_edges"]
+kind = "closed-form"
+source = "A histogram with K counts and K energy centers supplies no measured time-bin boundaries."
+
+["tests/test_counts.py::test_grouped_fixed_density_has_held_covariance"]
+kind = "closed-form"
+source = "At fixed zero group density the transmission is unity and the held parameter has no estimated variance."
+
 ["nereids-transmission::lm::tests::discontinuous_prediction_at_the_mean"]
 kind = "closed-form"
 source = "For two equally weighted observations 1 ± a, the smooth constant model has mean 1, residual variance 2a² and standard error a = 1e-5. The piecewise prediction has a multiplicative perturbation of ±1e-12."
@@ -1083,21 +1127,3 @@ source = "Optical depth -ln(1 - d) for two Gaussian dips. Gaussian convolution c
 ["nereids-transmission::lm::tests::uphill_jump_rejects_small_predicted_gain"]
 kind = "closed-form"
 source = "For data 1.000001 ± 0.125 at p=1, the unit-slope step predicts a chi-square decrease of 2e-12. Multiplying the prediction by 1.001 above p=1 raises chi-square by more than 2e-6 at the trial point, and every positive step is uphill."
-
-["nereids-counts::poisson::tests::cutoff_rate_converges"]
-kind = "closed-form"
-source = "Discontinuous linear mean with a relative 1e-12 jump on either side of the exact Poisson optimum at rate one."
-
-["nereids-counts::model_tests::scipy_sloped_beam_and_reference_calibration"]
-kind = "other-implementation"
-fixture = "crates/nereids-counts/src/model_tests/detector_counts.csv"
-generator = "crates/nereids-counts/src/model_tests/generate.py"
-version = "SciPy 1.18.1 adaptive Gauss-Kronrod quadrature of a single Breit-Wigner line and exponentially modified Gaussian delay"
-
-["nereids-counts::model_tests::thermal_jacobian_and_resonance_window"]
-kind = "consistency"
-source = "Central differences of both detector-arm predictions at 400 K with a 0.01 K perturbation; a mask admitting only the resonance bin supplies no off-resonance normalization."
-
-["nereids-counts::model_tests::pooled_shape_and_model_domains"]
-kind = "closed-form"
-source = "For spatially uniform spectral shape with gains 100 and 200 and T=0.4, both densities equal -ln(0.4)/2. No quadrature exists at order zero, negative normalization is unphysical, and a zero iteration limit preserves the initial state."

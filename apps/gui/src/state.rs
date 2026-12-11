@@ -61,16 +61,16 @@ pub struct SessionCache {
     /// LM background enabled (SAMMY 4-param).
     #[serde(default, alias = "background_enabled")]
     pub lm_background_enabled: bool,
-    /// KL background enabled (b₀ + b₁/√E).
-    #[serde(default)]
-    pub kl_background_enabled: bool,
+    #[serde(default, alias = "kl_background_enabled")]
+    pub counts_fit_anorm: bool,
     /// Bounded multiplicative baseline enabled (issue #635).
     #[serde(default)]
     pub baseline_enabled: bool,
     #[serde(default)]
     pub counts_charge_ratio_override: Option<f64>,
     #[serde(default, skip_serializing)]
-    kl_c_ratio: Option<f64>,
+    #[serde(rename = "kl_c_ratio")]
+    legacy_charge_ratio: Option<f64>,
     /// Fit energy-scale calibration (TZERO `t₀` + flight-path `L_scale`)
     /// as free parameters.  Composes with `fit_temperature` (issue #634).
     #[serde(default)]
@@ -167,10 +167,10 @@ impl SessionCache {
             rebin_applied: state.rebin_applied,
             sidebar_collapsed: state.sidebar_collapsed,
             lm_background_enabled: state.lm_background_enabled,
-            kl_background_enabled: state.kl_background_enabled,
+            counts_fit_anorm: state.counts_fit_anorm,
             baseline_enabled: state.baseline_enabled,
             counts_charge_ratio_override: state.counts_charge_ratio_override,
-            kl_c_ratio: None,
+            legacy_charge_ratio: None,
             fit_energy_scale: state.fit_energy_scale,
             fit_energy_range: state.fit_energy_range,
             isotope_groups: state
@@ -287,11 +287,11 @@ impl SessionCache {
 
         // Restore background normalization state
         state.lm_background_enabled = self.lm_background_enabled;
-        state.kl_background_enabled = self.kl_background_enabled;
+        state.counts_fit_anorm = self.counts_fit_anorm;
         state.baseline_enabled = self.baseline_enabled;
         state.counts_charge_ratio_override = self
             .counts_charge_ratio_override
-            .or_else(|| self.kl_c_ratio.filter(|&c| c != 1.0));
+            .or_else(|| self.legacy_charge_ratio.filter(|&c| c != 1.0));
         state.fit_energy_scale = self.fit_energy_scale;
         state.fit_energy_range = self.fit_energy_range;
 
@@ -785,7 +785,7 @@ pub struct AppState {
     pub lm_background_enabled: bool,
     /// KL background: SAMMY 4-term wrapper (joint-Poisson compatible).
     /// Model: Anorm * T_inner(E) + BackA + BackB/sqrt(E) + BackC*sqrt(E)
-    pub kl_background_enabled: bool,
+    pub counts_fit_anorm: bool,
     /// Explicit sample-to-open-beam charge ratio for counts fits.
     pub counts_charge_ratio_override: Option<f64>,
     /// Bounded multiplicative baseline (issue #635):
@@ -816,11 +816,14 @@ pub struct AppState {
 
     // -- Results --
     pub pixel_fit_result: Option<SpectrumFitResult>,
+    pub counts_pixel: Option<nereids_counts::CountsFit>,
+    pub counts_observed: Option<nereids_counts::CountsData>,
     /// Generation counter; incremented each time `pixel_fit_result` is replaced.
     pub fit_result_gen: u64,
     /// Cached residuals for the Studio dock (keyed by `fit_result_gen` + resolution config).
     pub residuals_cache: Option<CachedResiduals>,
     pub spatial_result: Option<SpatialResult>,
+    pub counts_spatial: Option<crate::counts::PixelFits>,
     /// Prominent feedback from last fit attempt (pixel or ROI).
     pub last_fit_feedback: Option<FitFeedback>,
 
@@ -888,7 +891,8 @@ pub struct AppState {
     pub analyze_tof_slice_index: usize,
 
     // -- Background task receivers and cancellation --
-    pub pending_spatial: Option<mpsc::Receiver<Result<SpatialResult, String>>>,
+    pub pending_spatial:
+        Option<mpsc::Receiver<Result<(SpatialResult, Option<crate::counts::PixelFits>), String>>>,
     pub pending_endf: Option<mpsc::Receiver<EndfFetchResult>>,
     pub cancel_token: Arc<AtomicBool>,
 
@@ -1305,7 +1309,10 @@ impl AppState {
             self.status_message = "Spatial mapping cancelled.".into();
         }
         self.pixel_fit_result = None;
+        self.counts_pixel = None;
+        self.counts_observed = None;
         self.spatial_result = None;
+        self.counts_spatial = None;
         self.residuals_cache = None;
         self.last_fit_feedback = None;
         self.fitting_rois.clear();
@@ -1377,8 +1384,11 @@ impl AppState {
         self.cancel_pending_tasks();
         self.normalized = None;
         self.pixel_fit_result = None;
+        self.counts_pixel = None;
+        self.counts_observed = None;
         self.residuals_cache = None;
         self.spatial_result = None;
+        self.counts_spatial = None;
         self.last_fit_feedback = None;
         self.fitting_rois.clear();
         self.export_status = None;
@@ -1460,8 +1470,11 @@ impl AppState {
         self.rois.clear();
         self.selected_roi = None;
         self.pixel_fit_result = None;
+        self.counts_pixel = None;
+        self.counts_observed = None;
         self.residuals_cache = None;
         self.spatial_result = None;
+        self.counts_spatial = None;
         self.last_fit_feedback = None;
         self.fitting_rois.clear();
         self.preview_image = None;
@@ -1642,7 +1655,7 @@ impl Default for AppState {
             show_advanced_solver: false,
             uncertainty_is_estimated: false,
             lm_background_enabled: false,
-            kl_background_enabled: false,
+            counts_fit_anorm: false,
             baseline_enabled: false,
             counts_charge_ratio_override: None,
 
@@ -1656,9 +1669,12 @@ impl Default for AppState {
             hidden_isotope_tracks: std::collections::HashSet::new(),
 
             pixel_fit_result: None,
+            counts_pixel: None,
+            counts_observed: None,
             fit_result_gen: 0,
             residuals_cache: None,
             spatial_result: None,
+            counts_spatial: None,
             last_fit_feedback: None,
 
             fitting_type: None,

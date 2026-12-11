@@ -787,45 +787,6 @@ class TestSpatialMapTransmission:
 class TestSpatialMapCounts:
     """Tests for spatial_map_typed() with from_counts (Poisson KL solver)."""
 
-    def test_counts_spatial_map(self, u238_data):
-        """Poisson spatial map with synthetic count data."""
-        energies = np.linspace(1.0, 30.0, 150)
-        true_density = 0.002
-        flux = 5000.0
-        n_e = len(energies)
-        ny, nx = 2, 2
-
-        # Use default temperature (293.6 K) for consistency
-        t_1d = np.asarray(
-            nereids.forward_model(energies, [(u238_data, true_density)])
-        )
-
-        rng = np.random.default_rng(999)
-        open_beam = np.full((n_e, ny, nx), flux)
-        sample = np.zeros((n_e, ny, nx))
-        for y in range(ny):
-            for x in range(nx):
-                sample[:, y, x] = rng.poisson(flux * t_1d).astype(float)
-
-        data = nereids.from_counts(sample, open_beam)
-        result = nereids.spatial_map_typed(
-            data,
-            energies,
-            [u238_data],
-            max_iter=50,
-        )
-        # Should return SpatialResult (typed API always returns SpatialResult)
-        assert hasattr(result, "density_maps")
-        assert hasattr(result, "chi_squared_map")
-        assert hasattr(result, "converged_map")
-
-        density_maps = result.density_maps
-        assert len(density_maps) == 1
-        dmap = np.asarray(density_maps[0])
-        assert dmap.shape == (ny, nx)
-
-        # Density recovery: Poisson is noisier, so use wider tolerance
-        np.testing.assert_allclose(dmap, true_density, rtol=0.5)
 
     def test_spatial_rejects_non_positive_c(self, u238_data):
         """Issue #458 V1: spatial_map_typed must reject c <= 0 or NaN at the
@@ -835,13 +796,9 @@ class TestSpatialMapCounts:
         n_e = len(energies)
         sample = np.full((n_e, 2, 2), 100.0)
         ob = np.full((n_e, 2, 2), 200.0)
-        data = nereids.from_counts(sample, ob)
-
-        for bad_c in (0.0, -1.0, float("nan"), float("inf")):
-            with pytest.raises(ValueError, match="c.*positive and finite"):
-                nereids.spatial_map_typed(
-                    data, energies, [u238_data], c=bad_c, max_iter=5
-                )
+        for bad_c in (0.0, -1.0, np.nan, np.inf):
+            with pytest.raises(nereids.CountsFitError, match="exposure ratio"):
+                nereids.map_counts(sample, ob, np.arange(n_e+1)+100, [(u238_data,0.001)], c=bad_c, flight_path_m=10)
 
     def test_spatial_c_validation_scoped_to_counts(self, u238_data):
         """Issue #458 V1: `c` is only consumed on counts
@@ -868,17 +825,9 @@ class TestSpatialMapCounts:
         n_e = len(energies)
         sample = np.full((n_e, 2, 2), 100.0)
         ob = np.full((n_e, 2, 2), 200.0)
-        data = nereids.from_counts(sample, ob)
-
-        for bad in ([float("nan")], [-0.001], [0.001, float("inf")]):
-            with pytest.raises(ValueError, match="initial_densities.*finite and non-negative"):
-                nereids.spatial_map_typed(
-                    data,
-                    energies,
-                    [u238_data] if len(bad) == 1 else [u238_data, u238_data],
-                    initial_densities=bad,
-                    max_iter=5,
-                )
+        for bad in (np.nan, -0.001, np.inf):
+            with pytest.raises(nereids.CountsFitError, match="bounds"):
+                nereids.map_counts(sample, ob, np.arange(n_e+1)+100, [(u238_data,bad)], flight_path_m=10)
 
     def test_spatial_rejects_shape_mismatches(self, u238_data):
         """Issue #458 V3: spatial_map_typed must reject energies and
@@ -888,23 +837,11 @@ class TestSpatialMapCounts:
         n_e = len(energies)
         sample = np.full((n_e, 3, 4), 100.0)
         ob = np.full((n_e, 3, 4), 200.0)
-        data = nereids.from_counts(sample, ob)
-
-        # energies length mismatch
-        short_energies = energies[:10]
-        with pytest.raises(ValueError, match="energies length.*data spectral axis length"):
-            nereids.spatial_map_typed(data, short_energies, [u238_data], max_iter=5)
-
-        # dead_pixels shape mismatch
-        wrong_mask = np.zeros((5, 5), dtype=bool)
-        with pytest.raises(ValueError, match="dead_pixels shape.*data spatial dims"):
-            nereids.spatial_map_typed(
-                data,
-                energies,
-                [u238_data],
-                dead_pixels=wrong_mask,
-                max_iter=5,
-            )
+        with pytest.raises(nereids.CountsFitError, match="length"):
+            nereids.map_counts(sample, ob, [100,101], [(u238_data,0.001)], flight_path_m=10)
+        with pytest.raises(nereids.CountsFitError, match="mask"):
+            nereids.map_counts(sample, ob, np.arange(n_e+1)+100, [(u238_data,0.001)],
+                               flight_path_m=10, dead_pixels=np.zeros((5,5),dtype=bool))
 
     def test_spatial_rejects_bad_tzero_params(self, u238_data):
         """Issue #458: when `fit_energy_scale=True`,
@@ -1002,9 +939,8 @@ class TestSpatialMapBadValues:
         sample = np.full((n_e, 2, 2), 100.0)
         ob = np.full((n_e, 2, 2), 200.0)
         sample[5, 0, 1] = np.nan
-        data = nereids.from_counts(sample, ob)
-        with pytest.raises(ValueError, match="sample_counts"):
-            nereids.spatial_map_typed(data, energies, [u238_data], max_iter=10)
+        with pytest.raises(nereids.CountsFitError, match="counts"):
+            nereids.map_counts(sample, ob, np.arange(n_e+1)+100, [(u238_data,0.001)], flight_path_m=10)
 
     def test_rejects_negative_sample(self, u238_data):
         energies = self._energies()
@@ -1012,9 +948,8 @@ class TestSpatialMapBadValues:
         sample = np.full((n_e, 2, 2), 100.0)
         ob = np.full((n_e, 2, 2), 200.0)
         sample[3, 1, 0] = -1.0
-        data = nereids.from_counts(sample, ob)
-        with pytest.raises(ValueError, match="sample_counts"):
-            nereids.spatial_map_typed(data, energies, [u238_data], max_iter=10)
+        with pytest.raises(nereids.CountsFitError, match="counts"):
+            nereids.map_counts(sample, ob, np.arange(n_e+1)+100, [(u238_data,0.001)], flight_path_m=10)
 
     def test_rejects_inf_open_beam(self, u238_data):
         # A single bad open-beam bin would poison the spatially-averaged flux
@@ -1024,9 +959,8 @@ class TestSpatialMapBadValues:
         sample = np.full((n_e, 2, 2), 100.0)
         ob = np.full((n_e, 2, 2), 200.0)
         ob[7, 0, 0] = np.inf
-        data = nereids.from_counts(sample, ob)
-        with pytest.raises(ValueError, match="open_beam_counts"):
-            nereids.spatial_map_typed(data, energies, [u238_data], max_iter=10)
+        with pytest.raises(nereids.CountsFitError, match="counts"):
+            nereids.map_counts(sample, ob, np.arange(n_e+1)+100, [(u238_data,0.001)], flight_path_m=10)
 
     def test_rejects_nan_transmission(self, u238_data):
         energies = self._energies()
@@ -1070,177 +1004,6 @@ class TestSpatialMapBadValues:
 
 class TestFitCountsSpectrumTyped:
     """Tests for the single-spectrum counts-KL binding."""
-
-    def test_enable_polish_kwarg_accepted_and_toggles_behavior(self, u238_data):
-        """Issue #486: `enable_polish` kwarg must be accepted on the
-        Python `fit_counts_spectrum_typed` binding, default `None` must
-        fall through to the library default (now ``False``), and
-        explicit ``True``/``False`` must produce different iteration
-        counts on a synthetic case.
-
-        This is the regression test guarding against a future binding
-        refactor silently dropping the kwarg or stranding the override
-        plumbing.
-        """
-        # Tiny synthetic counts setup — uses the U-238 single-resonance
-        # fixture so the test runs without ENDF retrieval.
-        energies = np.linspace(1.0, 30.0, 200)
-        true_density = 0.0008
-        flux = 1000.0  # open-beam mean cts/bin
-
-        t_1d = np.asarray(
-            nereids.forward_model(energies, [(u238_data, true_density)])
-        )
-        rng = np.random.default_rng(20260424)
-        open_beam = rng.poisson(np.full_like(t_1d, flux)).astype(float)
-        sample = rng.poisson(flux * t_1d).astype(float)
-        # Floor open_beam at 1 to avoid divide-by-zero in the c-norm path.
-        open_beam = np.maximum(open_beam, 1.0)
-
-        kwargs = dict(
-            sample_counts=sample,
-            open_beam_counts=open_beam,
-            energies=energies,
-            isotopes=[(u238_data, true_density)],
-
-            c=1.0,
-            temperature_k=293.6,
-            max_iter=200,
-        )
-
-        # Default kwarg → library default (False post-#486) → fast.
-        r_default = nereids.fit_counts_spectrum_typed(**kwargs)
-        # Explicit False → same path as default, gates against future drift.
-        r_off = nereids.fit_counts_spectrum_typed(**kwargs, enable_polish=False)
-        # Explicit True → opt-in polish → must run more iterations than
-        # polish-off on a regime where polish has any room to move
-        # (NM still runs even if it doesn't improve, so iter count
-        # rises by polish_iters >= 1).
-        r_on = nereids.fit_counts_spectrum_typed(**kwargs, enable_polish=True)
-
-        # All three must converge / produce a valid result.
-        for r in (r_default, r_off, r_on):
-            assert r.densities[0] > 0.0
-            assert r.iterations > 0
-
-        # Default == explicit-False: the kwarg's `None` path must not
-        # accidentally toggle polish on.
-        assert r_default.iterations == r_off.iterations, (
-            f"enable_polish=None must match enable_polish=False; "
-            f"got iter None={r_default.iterations} False={r_off.iterations}"
-        )
-
-        # Explicit True must produce more iterations than False — polish
-        # is the only stage that runs after Gauss-Newton convergence,
-        # so any non-zero polish_iters bumps the summed iteration count.
-        assert r_on.iterations > r_off.iterations, (
-            f"enable_polish=True must run more iterations than =False; "
-            f"got True={r_on.iterations} False={r_off.iterations}"
-        )
-
-        # All three should agree on the converged density to within
-        # Fisher σ — polish should not move the answer beyond solver
-        # noise on this synthetic case (matches issue #486 ablation
-        # finding: shift ≤ 0.35 σ on every parameter / scenario).
-        d_off = float(r_off.densities[0])
-        d_on = float(r_on.densities[0])
-        sigma = float(r_on.uncertainties[0])
-        if np.isfinite(sigma) and sigma > 0.0:
-            assert abs(d_on - d_off) / sigma < 1.0, (
-                f"polish moved density beyond 1σ: "
-                f"|Δn|/σ = {abs(d_on - d_off) / sigma:.3f}"
-            )
-
-    def test_tzero_jacobian_kwarg_accepted_and_alias_resolution(self, u238_data):
-        """Issue #489: `tzero_jacobian` kwarg must be accepted on the
-        Python `fit_counts_spectrum_typed` binding, default `None` must
-        defer to the library default (PartialGal post-#489), explicit
-        ``"fd2"`` / ``"partial_gal"`` must be accepted, and underscore +
-        dash aliases must resolve identically.  The legacy ``"chain"`` /
-        ``"frozen-r"`` FrozenResolutionChainRule method was removed in #608
-        and must now be rejected.
-
-        Guards against a future binding refactor silently dropping the
-        kwarg or stranding the override plumbing — same defect class
-        as the ``enable_polish`` kwarg test above.
-        """
-        energies = np.linspace(1.0, 30.0, 200)
-        true_density = 0.0008
-        flux = 1000.0
-
-        t_1d = np.asarray(
-            nereids.forward_model(energies, [(u238_data, true_density)])
-        )
-        rng = np.random.default_rng(20260426)
-        open_beam = rng.poisson(np.full_like(t_1d, flux)).astype(float)
-        sample = rng.poisson(flux * t_1d).astype(float)
-        open_beam = np.maximum(open_beam, 1.0)
-
-        kwargs = dict(
-            sample_counts=sample,
-            open_beam_counts=open_beam,
-            energies=energies,
-            isotopes=[(u238_data, true_density)],
-
-            c=1.0,
-            temperature_k=293.6,
-            max_iter=200,
-            fit_energy_scale=True,
-            t0_init_us=0.0,
-            l_scale_init=1.0,
-        )
-
-        # Default kwarg None == explicit "partial_gal" (post-#489 default).
-        r_default = nereids.fit_counts_spectrum_typed(**kwargs)
-        r_pg = nereids.fit_counts_spectrum_typed(
-            **kwargs, tzero_jacobian="partial_gal"
-        )
-        # Underscore / dash aliases.
-        r_pg_dash = nereids.fit_counts_spectrum_typed(
-            **kwargs, tzero_jacobian="partial-gal"
-        )
-        # Explicit FD2 opt-out.
-        r_fd2 = nereids.fit_counts_spectrum_typed(**kwargs, tzero_jacobian="fd2")
-        r_fd2_dash = nereids.fit_counts_spectrum_typed(
-            **kwargs, tzero_jacobian="finite-difference"
-        )
-        # All variants must produce a valid result.
-        for r in (
-            r_default,
-            r_pg,
-            r_pg_dash,
-            r_fd2,
-            r_fd2_dash,
-        ):
-            assert r.densities[0] > 0.0
-            assert r.iterations > 0
-            assert np.isfinite(r.t0_us)
-            assert np.isfinite(r.l_scale)
-
-        # Default == explicit "partial_gal": the None path must defer
-        # to PartialGal, not FD2 or chain.
-        assert r_default.densities[0] == r_pg.densities[0], (
-            f"tzero_jacobian=None must match =\"partial_gal\"; got "
-            f"None={r_default.densities[0]} pg={r_pg.densities[0]}"
-        )
-        assert r_default.t0_us == r_pg.t0_us
-        assert r_default.l_scale == r_pg.l_scale
-
-        # Underscore / dash aliases must resolve identically.
-        assert r_pg.densities[0] == r_pg_dash.densities[0]
-        assert r_fd2.densities[0] == r_fd2_dash.densities[0]
-
-        # The FrozenResolutionChainRule method was removed in #608; its legacy
-        # aliases must now be rejected like any other invalid value.
-        for removed in ("chain", "frozen-r", "frozen_r"):
-            with pytest.raises(ValueError, match="tzero_jacobian must be one of"):
-                nereids.fit_counts_spectrum_typed(**kwargs, tzero_jacobian=removed)
-
-        # Invalid value must raise ValueError listing the supported set.
-        with pytest.raises(ValueError, match="tzero_jacobian must be one of"):
-            nereids.fit_counts_spectrum_typed(
-                **kwargs, tzero_jacobian="not-a-real-method"
-            )
 
 
 # ===========================================================================
@@ -2262,11 +2025,9 @@ class TestNexusIO:
         _create_synthetic_nexus_histogram(path, n_tof=n_tof, height=h, width=w)
         data = nereids.load_nexus_histogram(path)
         assert data.counts.shape == (n_tof, h, w)
-        # Verify the loaded data can be used in from_counts
-        sample = data.counts
-        ob = np.full_like(sample, 100.0)  # synthetic OB
-        input_data = nereids.from_counts(sample, ob)
-        assert input_data is not None  # successfully created InputData
+        result = nereids.map_counts(data.counts, np.full_like(data.counts,100), data.tof_edges_us,
+                                   [], flight_path_m=25.0)
+        assert result.n_total == h*w
 
     def test_run_health_daslogs(self, tmp_path):
         """T49: run_health reads DASlogs pause/power via last-value-held
@@ -2363,41 +2124,6 @@ class TestVenusMlbwRegression:
         assert bool(result.converged) is True, (
             f"fit did not converge: got converged={bool(result.converged)}. "
             f"A dispatch regression can prevent convergence entirely — investigate."
-        )
-
-    def test_counts_kl_fit_on_measured_spectrum(self, venus_data):
-        E, S_agg, O_agg, c, hf177 = venus_data
-
-        result = nereids.fit_counts_spectrum_typed(
-            S_agg,
-            O_agg,
-            E,
-            isotopes=[(hf177, 1.0e-5)],
-
-            temperature_k=293.6,
-            max_iter=200,
-            background=False,
-            c=c,
-            flight_path_m=25.0,
-            delta_t_us=0.5,
-            delta_l_m=0.005,
-        )
-
-        assert bool(result.converged) is True, (
-            f"counts-KL fit did not converge on the real VENUS fixture "
-            f"(converged={bool(result.converged)})"
-        )
-        assert 1e-5 < float(result.densities[0]) < 1e-4, (
-            f"counts-KL density {float(result.densities[0])!r} fell outside "
-            f"the physical bracket [1e-5, 1e-4] for this measured sample"
-        )
-        assert result.deviance_per_dof is not None, (
-            "counts-KL dispatch must populate deviance_per_dof (primary GOF)"
-        )
-        assert float(result.deviance_per_dof) > 1e3, (
-            "real-data regime check: D/dof should be >> 1 on raw VENUS "
-            "counts (un-modelled upstream physics); an O(1) value means "
-            "the gate is no longer fitting real data"
         )
 
 
@@ -2619,130 +2345,6 @@ class TestFixDensities:
             f"frozen density must report NaN σ, got {r.uncertainties[0]}"
         )
 
-    def test_fix_densities_counts_path_holds_density_and_reports_uncertainty(
-        self, u238_data
-    ):
-        """The counts KL fitter (``fit_counts_spectrum_typed``) must also hold
-        a frozen density, report NaN for its 1-σ (no covariance column), and
-        report a finite temperature σ. Exercises the counts uncertainty loop
-        directly — the transmission tests never touch it (the CHANGELOG's
-        "every fitter" claim)."""
-        energies = np.linspace(1.0, 30.0, 300)
-        true_density = 8.0e-4
-        true_temp = 350.0
-        flux = 5000.0
-        t_1d = np.asarray(
-            nereids.forward_model(
-                energies, [(u238_data, true_density)], temperature_k=true_temp
-            )
-        )
-        rng = np.random.default_rng(20260703)
-        open_beam = np.maximum(
-            rng.poisson(np.full_like(t_1d, flux)).astype(float), 1.0
-        )
-        sample = rng.poisson(flux * t_1d).astype(float)
-        r = nereids.fit_counts_spectrum_typed(
-            sample_counts=sample,
-            open_beam_counts=open_beam,
-            energies=energies,
-            isotopes=[(u238_data, true_density)],
-
-            c=1.0,
-            temperature_k=300.0,
-            fit_temperature=True,
-            fix_densities=True,
-            max_iter=200,
-        )
-        assert bool(r.converged) is True
-        assert r.densities[0] == true_density, "frozen density must not move"
-        # R1 counts-loop regression: frozen density → NaN σ, not a
-        # neighbouring free parameter's error bar.
-        assert np.isnan(float(r.uncertainties[0])), (
-            f"frozen density must report NaN σ, got {r.uncertainties[0]}"
-        )
-        assert r.temperature_k_unc is not None
-        assert np.isfinite(r.temperature_k_unc) and r.temperature_k_unc > 0.0, (
-            "counts frozen-density temperature σ must be finite positive, "
-            f"got {r.temperature_k_unc}"
-        )
-
-    def test_scale_by_chi2_inflates_counts_uncertainty(self, u238_data):
-        """Issue #638: ``scale_by_chi2=True`` inflates the covariance-only
-        uncertainties by exactly ``sqrt(deviance_per_dof)`` on the counts-KL
-        (joint-Poisson) path, and ``scale_by_chi2=False`` reproduces the default
-        (no regression)."""
-        energies = np.linspace(1.0, 30.0, 300)
-        true_density = 8.0e-4
-        true_temp = 350.0
-        flux = 5000.0
-        t_1d = np.asarray(
-            nereids.forward_model(
-                energies, [(u238_data, true_density)], temperature_k=true_temp
-            )
-        )
-        rng = np.random.default_rng(20260706)
-        open_beam = np.maximum(
-            rng.poisson(np.full_like(t_1d, flux)).astype(float), 1.0
-        )
-        sample = rng.poisson(flux * t_1d).astype(float)
-
-        def run(scale):
-            return nereids.fit_counts_spectrum_typed(
-                sample_counts=sample,
-                open_beam_counts=open_beam,
-                energies=energies,
-                isotopes=[(u238_data, true_density)],
-
-                c=1.0,
-                temperature_k=300.0,
-                fit_temperature=True,
-                max_iter=200,
-                scale_by_chi2=scale,
-            )
-
-        unscaled = run(False)
-        scaled = run(True)
-        assert bool(unscaled.converged) and bool(scaled.converged)
-
-        # The flag only rescales the post-convergence covariance, so the fit
-        # itself (parameters, deviance) is identical between the two runs.
-        dpd = unscaled.deviance_per_dof
-        assert dpd is not None and np.isfinite(dpd) and dpd > 0.0, (
-            f"counts-KL must report a valid deviance_per_dof, got {dpd}"
-        )
-        factor = float(np.sqrt(dpd))
-        # reduced_chi_squared mirrors deviance_per_dof on this path.
-        assert float(unscaled.reduced_chi_squared) == pytest.approx(dpd, rel=1e-9)
-
-        # Temperature σ scales by exactly sqrt(deviance_per_dof).
-        t_un = float(unscaled.temperature_k_unc)
-        t_sc = float(scaled.temperature_k_unc)
-        assert t_sc == pytest.approx(t_un * factor, rel=1e-6), (
-            f"σ_T: scaled {t_sc} must equal unscaled {t_un} × {factor}"
-        )
-
-        # Free-density σ scales by the same factor.
-        d_un = float(unscaled.uncertainties[0])
-        d_sc = float(scaled.uncertainties[0])
-        assert np.isfinite(d_un) and d_un > 0.0
-        assert d_sc == pytest.approx(d_un * factor, rel=1e-6)
-
-        # No regression: scale_by_chi2=False (the default) reproduces a plain
-        # flag-absent fit bit-for-bit.
-        default = nereids.fit_counts_spectrum_typed(
-            sample_counts=sample,
-            open_beam_counts=open_beam,
-            energies=energies,
-            isotopes=[(u238_data, true_density)],
-
-            c=1.0,
-            temperature_k=300.0,
-            fit_temperature=True,
-            max_iter=200,
-        )
-        assert float(default.temperature_k_unc) == t_un, (
-            "default (flag absent) must equal scale_by_chi2=False"
-        )
 
     def test_fix_densities_spatial_map_holds_density(self, u238_data):
         """``spatial_map_typed`` must freeze densities per pixel: the frozen
@@ -3074,85 +2676,6 @@ class TestFitEnergyScaleRecovery:
             f"got {float(r_calibrated.l_scale):.6f}, truth {L_SCALE_TRUE}"
         )
 
-    def test_recovers_injected_t0_and_l_scale_counts_kl(self):
-        """Issue #608: the KL/counts energy-scale path must also recover an
-        injected (t0, L_scale) calibration from the production cold start
-        (t0=0, L_scale=1).  The physically-exact true-σ EnergyScale model makes
-        the calibration χ² razor-thin around the truth (a cold-start LM lands in
-        a wrong minimum), so the resonance peak-matching seed in `pipeline.rs`
-        puts the optimizer in the global-min basin.  This is the KL analogue of
-        `test_recovers_injected_t0_and_l_scale` (the LM path); the GUI uses KL
-        for counts data, so this path must be robust too.
-
-        Gated on the recovered *density* — a clean physical observable that only
-        recovers when the calibration does (at the wrong cold-start minimum the
-        density is tens of percent off) — plus a finite, near-truth L_scale.
-        """
-        L_NOM = 25.0
-        T0_TRUE = 0.5  # μs
-        L_SCALE_TRUE = 1.005
-        TRUE_DENSITY = 3.0e-4
-        u238 = nereids.create_resonance_data(
-            z=92,
-            a=238,
-            awr=236.006,
-            scattering_radius=9.48,
-            resonances=[
-                (6.67, 0.5, 0.0015, 0.023),
-                (20.87, 0.5, 0.0103, 0.026),
-                (36.68, 0.5, 0.0344, 0.027),
-            ],
-            target_spin=0.0,
-        )
-        tof_lo = _flight_times(45.0, L_NOM)
-        tof_hi = _flight_times(4.0, L_NOM)
-        e_true = np.sort(_energies_at(np.linspace(tof_lo, tof_hi, 800), L_NOM))
-        t_clean = np.asarray(nereids.forward_model(e_true, [(u238, TRUE_DENSITY)]))
-        e_meas = _measured_energies_for_known_tzero(
-            e_true, t0_true_us=T0_TRUE, l_scale_true=L_SCALE_TRUE, l_nom_m=L_NOM
-        )
-
-        rng = np.random.default_rng(20260601)
-        flux = 5000.0
-        open_beam = np.maximum(
-            rng.poisson(np.full_like(t_clean, flux)).astype(float), 1.0
-        )
-        sample = rng.poisson(flux * t_clean).astype(float)
-
-        r = nereids.fit_counts_spectrum_typed(
-            sample_counts=sample,
-            open_beam_counts=open_beam,
-            energies=e_meas,
-            isotopes=[(u238, TRUE_DENSITY)],
-
-            c=1.0,
-            temperature_k=293.6,
-            max_iter=200,
-            fit_energy_scale=True,
-            t0_init_us=0.0,
-            l_scale_init=1.0,
-            energy_scale_flight_path_m=L_NOM,
-        )
-
-        assert bool(r.converged) is True, (
-            f"KL calibrated fit did not converge: iters={int(r.iterations)}"
-        )
-        assert r.t0_us is not None and np.isfinite(float(r.t0_us))
-        assert r.l_scale is not None and np.isfinite(float(r.l_scale))
-        # Density recovers only if the calibration does; at the wrong
-        # cold-start minimum it is tens of percent off, so this fires if the
-        # peak-match seed fails to reach the global-min basin.
-        dens_rel_err = abs(float(r.densities[0]) - TRUE_DENSITY) / TRUE_DENSITY
-        assert dens_rel_err < 0.05, (
-            f"recovered density {float(r.densities[0]):.4e} is {dens_rel_err:.1%} from "
-            f"truth {TRUE_DENSITY:.1e} — energy-scale calibration not recovered from "
-            f"the cold start (peak-match seed regression?)"
-        )
-        l_scale_rel_err = abs(float(r.l_scale) - L_SCALE_TRUE) / L_SCALE_TRUE
-        assert l_scale_rel_err < 1.0e-2, (
-            f"L_scale rel err {l_scale_rel_err:.3e} exceeds 1 %: "
-            f"got {float(r.l_scale):.6f}, truth {L_SCALE_TRUE}"
-        )
 
     def test_recovers_t0_l_scale_and_temperature_jointly(self):
         """Issue #634: fit_energy_scale + fit_temperature recover the injected
@@ -3922,7 +3445,6 @@ class TestCalibrateResolution:
         ), f"psr_fwhm_ns/fit_psr must trail the signature: {sig}"
 
 
-
 # ===========================================================================
 # Bounded multiplicative baseline (#635)
 # ===========================================================================
@@ -4050,39 +3572,6 @@ class TestMultiplicativeBaseline:
         assert abs(r.temperature_k - true_temp) < 5.0
         assert r.warnings == []
 
-    def test_baseline_counts_kl_recovers_coefficients(self, u238_data):
-        energies = np.linspace(1.0, 30.0, 300)
-        true_density = 8.0e-4
-        flux = 5000.0
-        t_clean = np.asarray(
-            nereids.forward_model(energies, [(u238_data, true_density)])
-        )
-        curve, _ = _baseline_curve(energies)
-        rng = np.random.default_rng(20260705)
-        open_beam = np.maximum(
-            rng.poisson(np.full_like(t_clean, flux)).astype(float), 1.0
-        )
-        sample = rng.poisson(flux * t_clean * curve).astype(float)
-
-        r = nereids.fit_counts_spectrum_typed(
-            sample_counts=sample,
-            open_beam_counts=open_beam,
-            energies=energies,
-            isotopes=[(u238_data, true_density)],
-
-            fix_densities=True,
-            baseline=True,
-            max_iter=500,
-        )
-        assert bool(r.converged) is True
-        assert r.deviance_per_dof is not None
-        assert r.baseline is not None
-        # Poisson noise at 5000 counts/bin: coefficients recover to a few
-        # times the shot-noise floor.
-        for i, (fitted, truth) in enumerate(zip(r.baseline, _BL_TRUE)):
-            assert abs(fitted - truth) < 2e-2, (
-                f"baseline[{i}] = {fitted} vs truth {truth}"
-            )
 
     def test_baseline_none_when_disabled(self, u238_data):
         energies = np.linspace(1.0, 30.0, 200)
@@ -4111,15 +3600,6 @@ class TestMultiplicativeBaseline:
             nereids.fit_spectrum_typed(
                 transmission=t,
                 uncertainty=sigma,
-                energies=energies,
-                isotopes=[(u238_data, 0.001)],
-                background=True,
-                baseline=True,
-            )
-        with pytest.raises(ValueError, match="fit_anorm=False"):
-            nereids.fit_counts_spectrum_typed(
-                sample_counts=np.full_like(energies, 900.0),
-                open_beam_counts=np.full_like(energies, 1000.0),
                 energies=energies,
                 isotopes=[(u238_data, 0.001)],
                 background=True,

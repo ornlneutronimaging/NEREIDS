@@ -11,10 +11,8 @@
 //! parameter vector, runs the existing [`forward_model`] at the fixed
 //! [`SampleParams`], and returns χ²/dof after analytically fitting a
 //! normalization (`anorm`) and optional low-order baseline (so a baseline offset
-//! does not leak into the resolution). Calibration is once-per-experiment, so a
-//! derivative-free outer loop — not LM resolution-Jacobians — is the right tool;
-//! this mirrors the established outer-loop pattern in
-//! [`crate::joint_poisson`]'s polish stage.
+//! does not leak into the resolution).
+
 //!
 //! Families ([`ResolutionFamily`]):
 //! - **Gaussian** — fit `(Δt, ΔL)`.

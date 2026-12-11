@@ -174,9 +174,6 @@ class FitResult:
     def temperature_k_unc(self) -> float | None:
         """1-sigma uncertainty on fitted temperature (None when fit_temperature=False).
 
-        Counts fits use the inverse Fisher matrix and omit baseline and model uncertainty. Set
-        ``scale_by_chi2=True`` to scale counts uncertainties by the square root of deviance per
-        degree of freedom.
         """
         ...
 
@@ -225,14 +222,6 @@ class FitResult:
         """
         ...
 
-    @property
-    def deviance_per_dof(self) -> float | None:
-        """Conditional binomial deviance / (n - k) from the counts-KL
-        dispatch (joint-Poisson profile-deviance fitter).
-
-        Conditional binomial deviance per degree of freedom for counts fits.
-        """
-        ...
 
     @property
     def baseline(self) -> list[float] | None:
@@ -478,15 +467,9 @@ class SpatialResult:
 
     @property
     def chi_squared_map(self) -> NDArray[np.float64]:
-        """Reduced chi-squared map.  For the counts-KL dispatch this mirrors
-        ``deviance_per_dof_map`` (back-compat)."""
+        """Reduced chi-squared map."""
         ...
 
-    @property
-    def deviance_per_dof_map(self) -> NDArray[np.float64] | None:
-        """Counts-KL conditional binomial deviance / (n − k) per pixel.
-        Transmission fits report reduced chi-squared in ``chi_squared_map``."""
-        ...
 
     @property
     def converged_map(self) -> NDArray[np.bool_]:
@@ -523,9 +506,6 @@ class SpatialResult:
         """Per-pixel temperature uncertainty map (None when fit_temperature=False).
         Entries are NaN where uncertainty was unavailable for that pixel.
 
-        Counts fits use the inverse Fisher matrix and omit baseline and model uncertainty. Set
-        ``scale_by_chi2=True`` to scale counts uncertainties by the square root of deviance per
-        degree of freedom.
         """
         ...
 
@@ -545,10 +525,7 @@ class SpatialResult:
 
         ``None`` whenever the polynomial transmission background was
         not active (``background=False``) OR the exponential tail was
-        not fit (``fit_back_d=False``).  For counts inputs the map is
-        always ``None`` — the joint-Poisson dispatch (counts-KL) never
-        fits BackD/BackF, and the spatial pipeline rejects counts +
-        ``fit_back_d=True`` up-front."""
+        not fit (``fit_back_d=False``)."""
         ...
 
     @property
@@ -605,6 +582,9 @@ class IsotopeGroup:
     the effective cross-section sigma_eff(E) = sum(f_i * sigma_i(E)) reduces
     the group to a single virtual isotope with one free density parameter.
     """
+
+    @staticmethod
+    def from_data(name: str, members: list[tuple[ResonanceData, float]]) -> IsotopeGroup: ...
 
     @staticmethod
     def natural(z: int) -> IsotopeGroup:
@@ -1434,7 +1414,7 @@ def calibrate_energy(
 class InputData:
     """Opaque typed input data for spatial mapping.
 
-    Created via ``from_counts()`` or ``from_transmission()``.
+    Created via ``from_transmission()``.
     Passed to ``spatial_map_typed()``.
     """
 
@@ -1447,18 +1427,6 @@ class InputData:
     def shape(self) -> tuple[int, int, int]:
         """(n_energies, height, width)."""
         ...
-
-
-def from_counts(
-    sample_counts: NDArray[np.float64],
-    open_beam_counts: NDArray[np.float64],
-) -> InputData:
-    """Create InputData from raw detector counts and open beam.
-
-    The fitting engine uses Poisson KL by default (statistically
-    optimal for count data).
-    """
-    ...
 
 
 def from_transmission(
@@ -1521,10 +1489,8 @@ def spatial_map_typed(
     Either ``isotopes`` or ``groups`` must be provided, but not both.
     When ``groups`` is provided, each group maps to one fitted density parameter.
 
-    The fit uses joint-Poisson for counts and Levenberg-Marquardt for transmission.
-
     Args:
-        data: InputData from from_counts() or from_transmission().
+        data: InputData from from_transmission().
         fix_densities: Freeze all densities at their initial values across
             every pixel (per-pixel temperature-only fits with a known
             calibration-foil density — the fastest thermometry path).
@@ -1543,13 +1509,6 @@ def spatial_map_typed(
             are set (BackF's Jacobian column zeros out at BackD ≈ 0,
             and BackD becomes a constant duplicate of BackA at
             BackF ≈ 0).
-        c: Proton-charge ratio ``Q_s / Q_ob`` for the counts-KL dispatch.
-            Default 1.0 (assumes caller PC-normalized
-            the flux already).  Applies only to counts.
-        enable_polish: Override the Nelder-Mead polish flag.  ``None``
-            (default) = the dispatcher auto-disables polish when
-            ``n_pixels > 1`` (polish costs ~1000 s per pixel
-            on realistic data).  ``True`` forces polish on, ``False`` off.
         fit_energy_scale: Fit per-pixel SAMMY TZERO calibration
             (t0 and L_scale).  Required for real VENUS data to match SAMMY
             chi-squared performance — without it, sharp resonances are
@@ -1558,12 +1517,7 @@ def spatial_map_typed(
         l_scale_init: Initial flight-path scale factor (default 1.0).
         energy_scale_flight_path_m: Nominal flight path (m) for the
             energy-scale model. Defaults to the resolution flight path, or 25 m without an instrument.
-        scale_by_chi2: For counts fits, scale inverse-Fisher uncertainties by the square root of
-            deviance per degree of freedom. The default is false. Transmission fits always scale
-            uncertainties by the square root of reduced chi-squared.
 
-    Always returns SpatialResult.  For counts-KL runs,
-    ``SpatialResult.deviance_per_dof_map`` is populated as the primary GOF.
     When ``fit_energy_scale=True``, per-pixel ``t0_us_map`` and
     ``l_scale_map`` are populated on the returned SpatialResult.  When
     ``background=True`` with ``fit_back_d=True`` / ``fit_back_f=True``,
@@ -1616,7 +1570,7 @@ def fit_spectrum_typed(
     """Fit a single pre-normalized transmission spectrum.
 
     This function accepts **transmission** data only (T = sample/open-beam).
-    For raw-count fitting, use ``fit_counts_spectrum_typed(...)``.
+    For raw-count fitting, use ``fit_counts(...)``.
 
     Either ``isotopes`` or ``groups`` must be provided, but not both.
     When ``groups`` is provided, each group maps to one fitted density parameter.
@@ -1645,97 +1599,27 @@ def fit_spectrum_typed(
     ...
 
 
-def fit_counts_spectrum_typed(
-    sample_counts: NDArray[np.float64],
-    open_beam_counts: NDArray[np.float64],
-    energies: NDArray[np.float64],
-    isotopes: list[tuple[ResonanceData, float]] | None = None,
-    *,
-    temperature_k: float = 293.6,
-    fit_temperature: bool = False,
-    max_iter: int = 200,
-    background: bool = False,
-    fit_back_d: bool = False,
-    fit_back_f: bool = False,
-    back_d_init: float = 0.01,
-    back_f_init: float = 1.0,
-    fit_energy_scale: bool = False,
-    t0_init_us: float = 0.0,
-    l_scale_init: float = 1.0,
-    energy_scale_flight_path_m: float | None = None,
-    c: float = 1.0,
-    resolution: TabulatedResolution | IkedaCarpenter | None = None,
-    flight_path_m: float | None = None,
-    delta_t_us: float | None = None,
-    delta_l_m: float | None = None,
-    groups: list[IsotopeGroup] | None = None,
-    initial_densities: list[float] | None = None,
-    fix_densities: bool = False,
-    density_free: list[bool] | None = None,
-    enable_polish: bool | None = None,
-    tzero_jacobian: str | None = None,
-    fit_energy_range: tuple[float, float] | None = None,
-    fit_anorm: bool = True,
-    baseline: bool = False,
-    fit_b0: bool = True,
-    fit_b1: bool = True,
-    fit_b2: bool = True,
-    b0_init: float = 1.0,
-    b1_init: float = 0.0,
-    b2_init: float = 0.0,
-    b0_bounds: tuple[float, float] | None = None,
-    b1_bounds: tuple[float, float] | None = None,
-    b2_bounds: tuple[float, float] | None = None,
-    scale_by_chi2: bool = False,
-) -> FitResult:
-    """Fit a single raw-count spectrum (sample + open-beam counts).
+class CountsFitError(ValueError): ...
 
-    The joint-Poisson fit uses the exposure ratio c = Q_sample / Q_open_beam.
+class CountsFit:
+    expected_open: list[float]
+    expected_sample: list[float]
+    densities: list[float]
+    uncertainties: list[float | None]
+    temperature_k: float
+    temperature_uncertainty: float | None
+    beam_coefficients: list[float]
+    normalization: list[float]
+    reference_energy_ev: float
+    fitted_background: list[float | None]
+    covariance: list[list[float | None]]
+    half_deviance: float
+    degrees_of_freedom: int
+    active_bounds: list[str | None]
+    iterations: int
 
-    For pre-normalized transmission data, use ``fit_spectrum_typed(...)``.
+from .counts import CountsMap as CountsMap
 
-    Either ``isotopes`` or ``groups`` must be provided, but not both.
-    When ``groups`` is provided, each group maps to one fitted density parameter.
+def fit_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, **kwargs) -> CountsFit: ...
 
-    Args:
-        sample_counts: 1D sample counts spectrum.
-        open_beam_counts: 1D open-beam counts reference.
-        energies: 1D energy grid in eV (ascending).
-        isotopes: List of (ResonanceData, initial_density) tuples.
-        temperature_k: Sample temperature in Kelvin (default 293.6).
-        fit_temperature: Whether to fit temperature (default False).
-        max_iter: Maximum iterations (default 200).
-        background: Enable the SAMMY-style transmission-background
-            wrapper inside the counts-KL fit (A_n + B_A + B_B/√E + B_C√E).
-        c: Proton-charge ratio ``Q_s / Q_ob``.  Default
-            1.0 assumes the caller has already PC-normalized the flux.
-            For raw VENUS-style counts, set this to the actual ratio
-            (typically ~5–6).  Used by the counts-KL dispatch; ignored
-            by the LM path.
-        resolution: Optional resolution function.
-        groups: List of IsotopeGroup objects (mutually exclusive with isotopes).
-        initial_densities: Initial density guesses when using groups.
-        fix_densities: Freeze all densities at their initial values and fit
-            only the remaining free parameters (temperature / energy scale).
-            The standard resonance-thermometry workflow when the areal density
-            is known from a calibration foil.
-        density_free: Per-density free/fixed mask (``free[i] == False`` freezes
-            density ``i``); length must equal the number of density parameters.
-            Mutually exclusive with ``fix_densities``.
-        enable_polish: Override the Nelder-Mead polish flag for the
-            counts-KL solver.  ``None`` (default) falls through to the
-            library default — currently ``False`` (#486) because the
-            polish ``fatol = 1e-10`` is sub-ULP on real counts data
-            where ``D`` saturates at ``10⁴``-``10⁵`` and burns
-            ``max_iter = 5000`` for ≤ 0.35 Fisher σ parameter
-            movement.  Pass ``True`` to opt in for synthetic / clean
-            (``D ≈ 1``) regimes where the absolute tolerance is
-            physically meaningful; ``False`` to force off explicitly.
-        scale_by_chi2: When ``True``, inflate the covariance-only
-            uncertainties (incl. ``temperature_k_unc``) by ``sqrt(chi2/dof)``
-            at the converged point, turning the inverse-Fisher lower bound into
-            a goodness-of-fit-scaled estimate. Scales sigma by sqrt of the
-            counts joint-Poisson ``deviance_per_dof`` this result reports.
-            Default ``False`` (issue #638).
-    """
-    ...
+def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, *, dead_pixels=None, **kwargs) -> CountsMap: ...
