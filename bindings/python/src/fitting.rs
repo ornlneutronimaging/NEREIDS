@@ -270,6 +270,28 @@ impl PyCalibration {
     }
 }
 
+pub(super) fn calibration_result(
+    py: Python<'_>,
+    (inner, quality): (
+        Calibration,
+        nereids_physics::calibration::CalibrationStatistics,
+    ),
+) -> PyResult<Py<PyAny>> {
+    use nereids_physics::calibration::FitStatistic;
+    let stats = PyDict::new(py);
+    match quality.statistic {
+        FitStatistic::ChiSquare(x) => stats.set_item("chi_square", x)?,
+        FitStatistic::Deviance(x) => stats.set_item("deviance", x)?,
+    }
+    stats.set_item("degrees_of_freedom", quality.degrees_of_freedom)?;
+    stats.set_item("termination", quality.termination)?;
+    stats.set_item("iterations", quality.iterations)?;
+    stats.set_item("refinement_level", quality.refinement_level)?;
+    stats.set_item("max_grid_shift", quality.max_grid_shift)?;
+    stats.set_item("reference_energy_ev", quality.reference_energy_ev)?;
+    (PyCalibration { inner }, stats).into_py_any(py)
+}
+
 #[pyclass(name = "TransmissionFit", get_all, frozen)]
 struct PyFit {
     undetermined: Vec<String>,
@@ -491,12 +513,11 @@ fn _transmission(
                 densities: &densities,
                 temperature_k: options.temperature.0,
             };
-            PyCalibration {
-                inner: py
-                    .detach(|| calibrate_transmission(&data, &reference, &config))
+            calibration_result(
+                py,
+                py.detach(|| calibrate_transmission(&data, &reference, &config))
                     .map_err(error)?,
-            }
-            .into_py_any(py)
+            )
         }
         "map" => {
             let cube = TransmissionCube {

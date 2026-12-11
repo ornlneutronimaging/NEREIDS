@@ -291,7 +291,7 @@ fn gaussian_calibration() {
         Fixed(0.),
         Fixed(0.),
     ]);
-    let c = calibrate_transmission(
+    let (c, quality) = calibrate_transmission(
         &spectrum(&t, &y, &vec![1e-4; t.len()]),
         &Reference {
             densities: &[1.],
@@ -300,6 +300,11 @@ fn gaussian_calibration() {
         &cfg,
     )
     .unwrap();
+    assert_eq!(quality.degrees_of_freedom, t.len() - 3);
+    assert!(
+        matches!(quality.statistic, nereids_physics::calibration::FitStatistic::ChiSquare(x) if x > 0. && x.is_finite())
+    );
+    assert!(quality.max_grid_shift.is_some_and(|x| x <= 0.1));
     let Resolution::Gaussian(g) = c.resolution else {
         panic!()
     };
@@ -649,7 +654,7 @@ fn prompt_moderator_reference() {
             Fixed(0.),
         ],
     };
-    let cal = calibrate_transmission(
+    let (cal, _) = calibrate_transmission(
         &spectrum(&t, &y, &vec![0.002; t.len()]),
         &Reference {
             densities: &[1.],

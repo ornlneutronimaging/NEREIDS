@@ -48,3 +48,20 @@ impl Calibration {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug)]
+pub enum FitStatistic {
+    ChiSquare(f64),
+    Deviance(f64),
+}
+
+#[derive(Clone, Debug)]
+pub struct CalibrationStatistics {
+    pub statistic: FitStatistic,
+    pub degrees_of_freedom: usize,
+    pub termination: &'static str,
+    pub iterations: usize,
+    pub refinement_level: usize,
+    pub max_grid_shift: Option<f64>,
+    pub reference_energy_ev: f64,
+}

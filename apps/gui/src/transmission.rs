@@ -178,7 +178,13 @@ impl Settings {
         y: &[f64],
         sigma: &[f64],
         state: &AppState,
-    ) -> Result<Calibration, String> {
+    ) -> Result<
+        (
+            Calibration,
+            nereids_physics::calibration::CalibrationStatistics,
+        ),
+        String,
+    > {
         let groups = self.groups();
         let densities: Vec<_> = self.layout.densities.iter().copied().map(value).collect();
         let reference = Reference {

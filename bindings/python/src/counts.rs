@@ -252,7 +252,7 @@ fn _counts(
         let inner = py
             .detach(|| calibrate_counts(&cube.regions[0], &reference, &config))
             .map_err(error)?;
-        return PyCalibration { inner }.into_py_any(py);
+        return super::fitting::calibration_result(py, inner);
     }
     let result: Vec<(Option<PyCountsFit>, Option<String>)> = py.detach(|| -> PyResult<_> {
         if single {

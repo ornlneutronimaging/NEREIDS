@@ -3,6 +3,7 @@ use crate::model::TransmissionModel;
 use crate::{Layout, Parameter, Role};
 use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
+use nereids_physics::calibration::{CalibrationStatistics, FitStatistic};
 #[cfg(test)]
 use nereids_physics::resolution::Resolution;
 
@@ -672,7 +673,7 @@ pub fn calibrate_transmission(
     data: &TransmissionData<'_>,
     reference: &Reference<'_>,
     config: &TransmissionConfig<'_>,
-) -> Result<Calibration, TransmissionError> {
+) -> Result<(Calibration, CalibrationStatistics), TransmissionError> {
     let mut layout = config.layout.clone();
     let total: f64 = reference.densities.iter().sum();
     if !total.is_finite()
@@ -768,7 +769,21 @@ pub fn calibrate_transmission(
                 .collect()
         })
         .collect();
-    Ok(result)
+    Ok((
+        result,
+        CalibrationStatistics {
+            statistic: FitStatistic::ChiSquare(fit.chi_square),
+            degrees_of_freedom: fit.degrees_of_freedom,
+            termination: match fit.termination {
+                Termination::Statistical => "statistical",
+                Termination::StepSize => "step_size",
+            },
+            iterations: fit.iterations,
+            refinement_level: fit.refinement_level,
+            max_grid_shift: fit.max_grid_shift,
+            reference_energy_ev: fit.reference_energy_ev,
+        },
+    ))
 }
 
 #[cfg(test)]

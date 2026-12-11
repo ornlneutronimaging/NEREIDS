@@ -336,7 +336,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                 if ui.button("Calibrate on selected reference pixel").clicked(){
                     let result=calibrate_pixel(state);
                     match result{
-                        Ok(c)=>{state.calibration=Some(c);state.clear_analyze_downstream();state.status_message="Reference calibration applied".into();}
+                        Ok((c, quality))=>{state.calibration=Some(c);state.clear_analyze_downstream();state.status_message=format!("Reference calibration applied. {:?}, {} degrees of freedom, {} termination", quality.statistic, quality.degrees_of_freedom, quality.termination);}
                         Err(e)=>state.status_message=e,
                     }
                 }
@@ -1989,7 +1989,15 @@ fn build_fit_config(state: &AppState) -> Result<(Settings, Range<usize>), String
     Ok((config, energy_range))
 }
 
-fn calibrate_pixel(state: &AppState) -> Result<nereids_physics::calibration::Calibration, String> {
+fn calibrate_pixel(
+    state: &AppState,
+) -> Result<
+    (
+        nereids_physics::calibration::Calibration,
+        nereids_physics::calibration::CalibrationStatistics,
+    ),
+    String,
+> {
     let (y, x) = state.selected_pixel.ok_or("Select a reference pixel")?;
     if display_as_counts(state) {
         return crate::counts::Acquisition::new(state)?.calibrate(y, x);

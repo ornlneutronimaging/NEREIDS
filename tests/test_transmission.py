@@ -50,8 +50,9 @@ def test_density_map_and_cancellation():
 
 def test_calibration_exchange():
     isotope, times, values, sigma = _reference()
-    c = nereids.calibrate_transmission(times, values, sigma, isotope, temperature_k=0.,
+    c, stats = nereids.calibrate_transmission(times, values, sigma, isotope, temperature_k=0.,
                                       t0_us=(.02, -.3, .3), flight_path_m=(10.001, 9.9, 10.1))
+    assert stats["chi_square"] >= 0 and stats["degrees_of_freedom"] == len(times)-2
     assert c.t0_us == pytest.approx(0., abs=.002)
     assert c.flight_path_m == pytest.approx(10., abs=.0002)
     args = dict(calibration=nereids.Calibration.from_dict(c.as_dict()), fixed_log_beam=[0.] * 4,
@@ -59,9 +60,10 @@ def test_calibration_exchange():
     fit = nereids.fit_counts([80], [100], [100., 101.], [], **args)
     assert fit.normalization[0] == pytest.approx(.8)
     edges, beam, sample, coeff = _counts_reference()
-    c = nereids.calibrate_counts(sample, beam, edges, isotope, temperature_k=0.,
+    c, stats = nereids.calibrate_counts(sample, beam, edges, isotope, temperature_k=0.,
                                 t0_us=(.04, -.3, .3), flight_path_m=10., shape=(.6, 0., .7),
                                 nodes_per_bin=12, fixed_log_beam=coeff, c=1.3)
+    assert stats["deviance"] >= 0 and stats["termination"] == "stationary"
     assert c.t0_us == pytest.approx(0., abs=2e-6)
     result = nereids.fit_transmission(times, np.full_like(times, .8), sigma, [(isotope[0][0], 0.)],
                                      calibration=c.as_dict(), temperature_k=0., fix_densities=True,
@@ -79,13 +81,13 @@ def test_mcp_reference_calibration():
         "resonances": [[50., .5, .15, .8]]}}
     c = server.calibrate_transmission(times.tolist(), y.tolist(), sigma.tolist(), [entry],
                                       dict(temperature_k=0., t0_us=(.02,-.3,.3), flight_path_m=(10.001,9.9,10.1)))
-    assert c["t0_us"] == pytest.approx(0., abs=.002)
-    assert c["flight_path_m"] == pytest.approx(10., abs=.0002)
+    assert c["calibration"]["t0_us"] == pytest.approx(0., abs=.002)
+    assert c["calibration"]["flight_path_m"] == pytest.approx(10., abs=.0002)
     edges, beam, sample, coeff = _counts_reference()
     c = server.calibrate_counts(sample.tolist(), beam.tolist(), edges.tolist(), [entry],
                                 dict(temperature_k=0., t0_us=(.04,-.3,.3), flight_path_m=10., shape=(.6,0.,.7),
                                      fixed_log_beam=coeff.tolist(), nodes_per_bin=12, c=1.3))
-    assert c["t0_us"] == pytest.approx(0., abs=2e-6)
+    assert c["calibration"]["t0_us"] == pytest.approx(0., abs=2e-6)
 
 
 def test_bin_flux_and_orientation():
