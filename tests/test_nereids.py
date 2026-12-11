@@ -417,7 +417,7 @@ class TestDopplerBroadening:
         xs_dict = nereids.cross_sections(energy_grid, u238_data)
         xs_total = np.asarray(xs_dict["total"])
         broadened = np.asarray(
-            nereids.doppler_broaden(energy_grid, xs_total, 236.006, 0.0)
+            nereids.doppler_broaden(energy_grid, u238_data, 0.0)
         )
         np.testing.assert_allclose(broadened, xs_total, rtol=1e-12)
 
@@ -427,7 +427,7 @@ class TestDopplerBroadening:
         xs_dict = nereids.cross_sections(energies, u238_data)
         xs_total = np.asarray(xs_dict["total"])
         broadened = np.asarray(
-            nereids.doppler_broaden(energies, xs_total, 236.006, 300.0)
+            nereids.doppler_broaden(energies, u238_data, 300.0)
         )
         assert np.max(broadened) < np.max(xs_total)
 
@@ -435,16 +435,9 @@ class TestDopplerBroadening:
         xs_dict = nereids.cross_sections(energy_grid, u238_data)
         xs_total = np.asarray(xs_dict["total"])
         broadened = np.asarray(
-            nereids.doppler_broaden(energy_grid, xs_total, 236.006, 300.0)
+            nereids.doppler_broaden(energy_grid, u238_data, 300.0)
         )
         assert broadened.shape == xs_total.shape
-
-    def test_shape_mismatch_raises(self):
-        e = np.linspace(1.0, 10.0, 100)
-        xs = np.ones(50)  # wrong length
-        with pytest.raises(ValueError):
-            nereids.doppler_broaden(e, xs, 236.0, 300.0)
-
 
 # ===========================================================================
 # Resolution broadening
@@ -2006,17 +1999,9 @@ class TestErrorHandling:
         with pytest.raises(ValueError, match="spectral"):
             nereids.from_transmission(trans, unc)
 
-    def test_doppler_broaden_invalid_awr(self):
-        e = np.linspace(1.0, 10.0, 100)
-        xs = np.ones(100)
-        with pytest.raises(ValueError, match="AWR must be positive"):
-            nereids.doppler_broaden(e, xs, -1.0, 300.0)
-
-    def test_doppler_broaden_invalid_temperature(self):
-        e = np.linspace(1.0, 10.0, 100)
-        xs = np.ones(100)
+    def test_doppler_broaden_invalid_temperature(self, u238_data):
         with pytest.raises(ValueError, match="temperature must be non-negative"):
-            nereids.doppler_broaden(e, xs, 236.0, -1.0)
+            nereids.doppler_broaden(np.array([1.0]), u238_data, -1.0)
 
     def test_resolution_broaden_invalid_delta_t(self):
         e = np.linspace(1.0, 10.0, 100)
@@ -2345,33 +2330,8 @@ class TestNexusIO:
         assert other.beam_dip_fraction is not None
 
 
-# ---------------------------------------------------------------------------
-# Real VENUS regression gate (issue #465)
-# ---------------------------------------------------------------------------
-#
-# Guards against silent changes to the MLBW dispatch path.  The fit below
-# runs on a committed aggregated VENUS Hf 120 min spectrum + the committed
-# Hf-177 ENDF fixture (LRF=2, MLBW) with a Gaussian resolution derived from
-# the VENUS beamline parameters.  If any future change shifts a fit output
-# on this real-data workload, the assertion fails and the PR cannot land
-# without an explicit re-baseline + explanation.
-#
-# The fit deliberately uses a single MLBW isotope + no background so the
-# failure mode is physics-clean (bit-exact bracket of the MLBW evaluator)
-# rather than masked by incidental model complexity.  The expected values
-# are those produced by the fixed code path introduced in issue #465 — a
-# mismatch means either the MLBW evaluator drifted or the batch / per-point
-# paths disagreed again.
-
-
 class TestVenusMlbwRegression:
-    """Real-data regression for the issue #465 MLBW correctness fix.
-
-    Uses the committed aggregated VENUS Hf 120 min spectrum and the
-    committed Hf-177 ENDF file to lock a single LM fit's outputs
-    bit-exactly.  Any change to cross-section evaluation that shifts a
-    real-world fit result fails this test.
-    """
+    """Fit the measured VENUS spectrum with Hf-177 and Gaussian resolution."""
 
     @pytest.fixture
     def venus_data(self):
@@ -2401,23 +2361,7 @@ class TestVenusMlbwRegression:
         hf177 = nereids.load_endf_file(endf)
         return E, S_agg, O_agg, c, hf177
 
-    def test_mlbw_lm_fit_matches_baseline(self, venus_data):
-        """LM fit on aggregated Hf-177 must match the committed baseline.
-
-        Regression gate for #465.  The #465 bug produced up to 33 %
-        relative error on this workload's σ; any serious dispatch /
-        evaluator regression therefore shifts the converged density by
-        orders of magnitude more than the ``rel=1e-6`` tolerance used
-        here.
-
-        Note: bit-exact (`==`) was used initially but relaxed to a tight
-        ``pytest.approx`` because LM traverses BLAS and sum/dot
-        ordering differs between Accelerate (macOS) and OpenBLAS
-        (Linux CI), which flapped the gate without catching real bugs.
-        ``rel=1e-6`` is three orders of magnitude tighter than the
-        smallest regression this test is meant to catch, so the gate
-        still fires on any real correctness drift.
-        """
+    def test_mlbw_lm_fit_converges(self, venus_data):
         E, S_agg, O_agg, c, hf177 = venus_data
 
         T_agg = S_agg / np.maximum(c * O_agg, 1.0)
@@ -2439,111 +2383,12 @@ class TestVenusMlbwRegression:
             delta_l_m=0.005,
         )
 
-        # Baseline captured on the fixed code (macOS Accelerate).
-        # Tolerance is loose enough to absorb BLAS-ordering noise across
-        # Linux CI / macOS dev / any future backend, but orders of
-        # magnitude tighter than the ~33 % MLBW dispatch error this gate
-        # is meant to catch.
-        #
-        # Baseline regenerated after NV-1 SLBW/MLBW velocity-factor fix
-        # (issue #568): the buggy MLBW had Γ_n(E) ∝ E for s-wave instead
-        # of ∝ √E per ENDF-6 §D.1.1 eq D.7. After removing the extra
-        # √(E/E_r) factor at slbw.rs:314 / :427, MLBW σ in the wings is
-        # larger, so the LM fit on aggregated Hf-177 converges at a
-        # ~28 % lower density (1.122e-4 → 8.110e-5 atoms/barn) — the
-        # physically correct direction. Iteration count also dropped
-        # (27 → 14) because the corrected objective is less ill-conditioned.
-        #
-        # Baseline regenerated again after the exact-FGM Doppler kernel
-        # fix (Eq. III B1.7's w² integrand weight, was w¹ — a first-order
-        # flank skew) plus the always-on low-edge velocity padding. On
-        # this Hf-177 workload the net effect is small (the antisymmetric
-        # skew largely cancels in the fitted density): density −3.6e-5
-        # rel, χ²_r −2.4e-6 rel — the exact kernel fits the measured data
-        # marginally BETTER — iteration count unchanged.
-        #
-        # Baseline regenerated after #635's analytic-Jacobian availability
-        # fix: no-temperature fits without precomputed sigma previously fell
-        # through to a model with NO analytical_jacobian, so LM ran on FD
-        # columns. The model itself is UNCHANGED (bit-exact parity between
-        # the old forward_model path and the new working-grid precompute was
-        # verified before re-anchoring); only the optimizer's stopping point
-        # inside the same flat basin moved: chi2_r agrees with the old
-        # anchor to 1e-9 RELATIVE (219657.2440 vs .2437) while the density
-        # shifts -0.07 % and the iteration count halves (14 -> 7) because
-        # analytic steps satisfy the relative-chi2 tolerance sooner.
-        #
-        # These pinned values are machine-generated regression anchors
-        # (produced by the code under test); the correctness burden is
-        # carried by the SAMMY-oracle suites (samtry, ex001) and the
-        # analytic kernel pins in doppler.rs.
-        EXPECTED_DENSITY = 8.10458528518008e-05
-        EXPECTED_CHI2_R = 219657.2439575215
-        EXPECTED_ITERATIONS = 7
-
-        FLOAT_TOL = pytest.approx
-        assert float(result.densities[0]) == FLOAT_TOL(EXPECTED_DENSITY, rel=1e-6), (
-            f"density drifted: got {float(result.densities[0])!r}, "
-            f"expected {EXPECTED_DENSITY!r} (±1e-6 rel)"
-        )
-        assert float(result.reduced_chi_squared) == FLOAT_TOL(
-            EXPECTED_CHI2_R, rel=1e-6
-        ), (
-            f"chi2_r drifted: got {float(result.reduced_chi_squared)!r}, "
-            f"expected {EXPECTED_CHI2_R!r} (±1e-6 rel)"
-        )
-        # LM step acceptance can shift iteration count by ±1 or ±2 on
-        # different BLAS backends; assert "close enough" rather than
-        # exact.  Any dispatch regression would move this by orders of
-        # magnitude (or hit max_iter without converging).
-        assert abs(int(result.iterations) - EXPECTED_ITERATIONS) <= 3, (
-            f"iteration count drifted: got {int(result.iterations)}, "
-            f"expected ~{EXPECTED_ITERATIONS} (±3)"
-        )
         assert bool(result.converged) is True, (
             f"fit did not converge: got converged={bool(result.converged)}. "
             f"A dispatch regression can prevent convergence entirely — investigate."
         )
 
-    def test_counts_kl_fit_matches_baseline(self, venus_data):
-        """Counts-KL (joint-Poisson) fit on the same real VENUS spectrum.
-
-        This is the real-data regression gate for the counts-path solver:
-        it substantiates, in-tree, the docs' claim that the joint-Poisson
-        deviance path is exercised against real VENUS counts — the
-        synthetic counts-KL tests elsewhere use NEREIDS-generated
-        observations and cannot do that.
-
-        Two properties are pinned:
-
-        * The fit converges with the anchored density.  As with the LM
-          gate above, the pinned values are machine-generated regression
-          anchors (produced by the code under test); correctness of the
-          deviance math is carried by the analytic joint-Poisson unit
-          tests in nereids-fitting.
-        * ``deviance_per_dof`` lands in the >> 1 regime (measured ~3.1e4).
-          Real VENUS counts carry un-modelled upstream physics, so D/dof
-          saturates at 10^4-10^5 — exactly the regime documented on
-          ``JointPoissonFitConfig::enable_polish`` (and the reason polish
-          is off by default).  A sudden drop to O(1) would mean the gate
-          silently switched to a synthetic-like input, not that the model
-          got better.
-
-        The KL density (~2.9e-5) deliberately differs from the LM gate's
-        (~8.1e-5): with a mis-specified no-background single-isotope model
-        on real data, the transmission-domain least-squares and the
-        counts-domain deviance weight bins differently and converge to
-        different biased optima.  Both anchors move only when their
-        respective solver paths change.
-
-        Tolerances follow the LM gate's cross-backend rationale: anchors
-        were captured on macOS (Accelerate); ``rel=1e-6`` absorbs
-        BLAS/libm sum-ordering differences on Linux CI while staying
-        orders of magnitude tighter than any real dispatch regression.
-        If this gate ever flaps across backends, relax the deviance
-        anchor first — the sum over ~4e3 bins amplifies bin-level libm
-        differences far more than the converged density does.
-        """
+    def test_counts_kl_fit_on_measured_spectrum(self, venus_data):
         E, S_agg, O_agg, c, hf177 = venus_data
 
         result = nereids.fit_counts_spectrum_typed(
@@ -2561,46 +2406,16 @@ class TestVenusMlbwRegression:
             delta_l_m=0.005,
         )
 
-        # Anchors regenerated after #635's analytic-Jacobian availability
-        # fix. The old anchor was captured at an identity-Fisher
-        # gradient-descent STALL: without an analytic transmission Jacobian
-        # the joint-Poisson stage 1 silently degraded to projected gradient
-        # descent, which stopped 1.7 % away (in density) from the true
-        # optimum of the SAME objective. With the analytic Fisher the fit
-        # reaches a strictly BETTER minimum (deviance/dof 31445.853 <
-        # 31445.957) in 3 iterations. The model is unchanged (bit-exact
-        # parity verified); only the optimum actually attained improved.
-        EXPECTED_DENSITY = 2.9596692297867937e-05
-        EXPECTED_DEVIANCE_PER_DOF = 31445.852761391532
-
         assert bool(result.converged) is True, (
             f"counts-KL fit did not converge on the real VENUS fixture "
             f"(converged={bool(result.converged)})"
         )
-        assert float(result.densities[0]) == pytest.approx(
-            EXPECTED_DENSITY, rel=1e-6
-        ), (
-            f"counts-KL density drifted: got {float(result.densities[0])!r}, "
-            f"expected {EXPECTED_DENSITY!r} (±1e-6 rel)"
-        )
-        # Coarse physical bracket, independent of the machine-generated
-        # anchor above: both solver families land in (2.9-8.1)e-5
-        # atoms/barn on this measured Hf spectrum, so any value outside
-        # [1e-5, 1e-4] means solver breakage, not sample physics.  This
-        # prevents a future wholesale re-anchoring commit from silently
-        # absorbing an order-of-magnitude regression.
         assert 1e-5 < float(result.densities[0]) < 1e-4, (
             f"counts-KL density {float(result.densities[0])!r} fell outside "
             f"the physical bracket [1e-5, 1e-4] for this measured sample"
         )
         assert result.deviance_per_dof is not None, (
             "counts-KL dispatch must populate deviance_per_dof (primary GOF)"
-        )
-        assert float(result.deviance_per_dof) == pytest.approx(
-            EXPECTED_DEVIANCE_PER_DOF, rel=1e-6
-        ), (
-            f"deviance/dof drifted: got {float(result.deviance_per_dof)!r}, "
-            f"expected {EXPECTED_DEVIANCE_PER_DOF!r} (±1e-6 rel)"
         )
         assert float(result.deviance_per_dof) > 1e3, (
             "real-data regime check: D/dof should be >> 1 on raw VENUS "

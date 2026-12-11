@@ -179,12 +179,11 @@ pub(super) fn reich_moore_spin_group_precomputed(
     let x_real = p_l * x_unscaled_real / l_denom;
     let x_imag = p_l * x_unscaled_imag / l_denom;
     let x = Complex64::new(x_real, x_imag);
-    let phase = Complex64::new((2.0 * phi_l).cos(), -(2.0 * phi_l).sin());
-    let u = phase * (1.0 + 2.0 * Complex64::i() * x);
-    let sigma_total = g_j * 2.0 * pi_over_k2 * (1.0 - u.re);
-    let one_minus_u = 1.0 - u;
+    let one_minus_u = one_minus_u_nn(phi_l, x);
+    let sigma_total = g_j * 2.0 * pi_over_k2 * one_minus_u.re;
     let sigma_elastic = g_j * pi_over_k2 * one_minus_u.norm_sqr();
-    let sigma_capture = sigma_total - sigma_elastic;
+    let absorption = 4.0 * p_l * r_imag / ((1.0 + p_l * r_imag).powi(2) + (p_l * r_real).powi(2));
+    let sigma_capture = g_j * pi_over_k2 * absorption;
     (sigma_total, sigma_elastic, sigma_capture, 0.0)
 }
 #[allow(clippy::too_many_arguments)]
@@ -254,15 +253,14 @@ pub(super) fn reich_moore_2ch_precomputed(
             x_mat[i][j] = sqrt_p[i] * q[i][j] * sqrt_p[j] / l_vals[i];
         }
     }
-    let phase2 = Complex64::new((2.0 * phi_l).cos(), -(2.0 * phi_l).sin());
     let phase1 = Complex64::new(phi_l.cos(), -phi_l.sin());
 
-    let u_nn = phase2 * (1.0 + 2.0 * Complex64::i() * x_mat[0][0]);
+    let one_minus_u = one_minus_u_nn(phi_l, x_mat[0][0]);
     let u_nf = phase1 * 2.0 * Complex64::i() * x_mat[0][1];
-    let sigma_total = g_j * 2.0 * pi_over_k2 * (1.0 - u_nn.re);
-    let sigma_elastic = g_j * pi_over_k2 * (1.0 - u_nn).norm_sqr();
+    let sigma_total = g_j * 2.0 * pi_over_k2 * one_minus_u.re;
+    let sigma_elastic = g_j * pi_over_k2 * one_minus_u.norm_sqr();
     let sigma_fission = g_j * pi_over_k2 * u_nf.norm_sqr();
-    let sigma_capture = sigma_total - sigma_elastic - sigma_fission;
+    let sigma_capture = g_j * pi_over_k2 * capture_probability(p_l, &r_mat, &y_inv);
 
     (sigma_total, sigma_elastic, sigma_capture, sigma_fission)
 }
@@ -328,19 +326,40 @@ pub(super) fn reich_moore_3ch_precomputed(
             x_mat[i][j] = sqrt_p[i] * q[i][j] * sqrt_p[j] / l_vals[i];
         }
     }
-    let phase2 = Complex64::new((2.0 * phi_l).cos(), -(2.0 * phi_l).sin());
     let phase1 = Complex64::new(phi_l.cos(), -phi_l.sin());
 
-    let u_nn = phase2 * (1.0 + 2.0 * Complex64::i() * x_mat[0][0]);
+    let one_minus_u = one_minus_u_nn(phi_l, x_mat[0][0]);
     let u_nf1 = phase1 * 2.0 * Complex64::i() * x_mat[0][1];
     let u_nf2 = phase1 * 2.0 * Complex64::i() * x_mat[0][2];
-    let sigma_total = g_j * 2.0 * pi_over_k2 * (1.0 - u_nn.re);
-    let sigma_elastic = g_j * pi_over_k2 * (1.0 - u_nn).norm_sqr();
+    let sigma_total = g_j * 2.0 * pi_over_k2 * one_minus_u.re;
+    let sigma_elastic = g_j * pi_over_k2 * one_minus_u.norm_sqr();
     let sigma_fission = g_j * pi_over_k2 * (u_nf1.norm_sqr() + u_nf2.norm_sqr());
-    let sigma_capture = sigma_total - sigma_elastic - sigma_fission;
+    let sigma_capture = g_j * pi_over_k2 * capture_probability(p_l, &r_mat, &y_inv);
 
     (sigma_total, sigma_elastic, sigma_capture, sigma_fission)
 }
+
+fn capture_probability<const N: usize>(
+    penetrability: f64,
+    r: &[[Complex64; N]; N],
+    inverse: &[[Complex64; N]; N],
+) -> f64 {
+    // The collision-matrix flux deficit is 4/P_n times (Y⁻¹ e_n)† Im(R) (Y⁻¹ e_n).
+    let mut absorption = 0.0;
+    for (i, row) in r.iter().enumerate() {
+        for (j, element) in row.iter().enumerate() {
+            absorption += (inverse[i][0].conj() * inverse[j][0]).re * element.im;
+        }
+    }
+    4.0 * absorption / penetrability
+}
+
+fn one_minus_u_nn(phi: f64, x: Complex64) -> Complex64 {
+    let (sin_phi, cos_phi) = phi.sin_cos();
+    let phase = Complex64::new(cos_phi, -sin_phi);
+    2.0 * Complex64::i() * phase * (sin_phi - phase * x)
+}
+
 fn invert_3x3(m: [[Complex64; 3]; 3]) -> Option<[[Complex64; 3]; 3]> {
     let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
         - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])

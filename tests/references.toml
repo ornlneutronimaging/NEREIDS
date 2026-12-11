@@ -708,3 +708,39 @@ source = "File 3 MT1 at the right limit of the last File 2 range in the distribu
 ["nereids-physics::xs::tests::two_levels_interfere_in_one_spin_group"]
 kind = "closed-form"
 source = "ENDF-102 Appendix D, MLBW elastic collision matrix at zero phase. At the midpoint of two equal running widths the dispersive terms cancel and |1-U|² = (Gn G / (delta²+G²/4))²."
+
+["nereids-physics::doppler::tests::free_gas_moments"]
+kind = "closed-form"
+source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7: 1/v invariance and constant times (1+1/(2z²))erf(z)+exp(-z²)/(sqrt(pi)z). scripts/doppler_reference.py, mpmath 1.4.1."
+
+["nereids-physics::doppler::tests::isolated_capture_voigt"]
+kind = "other-implementation"
+source = "High-energy isolated s-wave Breit-Wigner capture convolved with a Gaussian; Faddeeva function and its temperature derivative from scripts/doppler_reference.py, mpmath 1.4.1."
+
+["nereids-physics::doppler::tests::sammy_ex001_capture"]
+kind = "other-implementation"
+source = "SAMMY sample ex001a.lst, 300 K capture, seven printed energy and cross-section pairs transcribed from the distributed listing."
+
+["nereids-physics::doppler::tests::resolution_rejects_unsorted_energies"]
+kind = "closed-form"
+source = "The resolution convolution requires ordered energies; (2 eV, 1 eV) violates E[i] <= E[i+1]."
+
+["tests/test_doppler_channels.py::test_doppler_channel_selection"]
+kind = "closed-form"
+source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7 in the zero-temperature limit gives the pointwise cross section of each channel."
+
+["nereids-physics::doppler::tests::narrow_free_gas_moments"]
+kind = "closed-form"
+source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7: for constant sigma near E and small kT/AE the slope tends to k sigma/(2AE)."
+
+["nereids-physics::doppler::tests::unsupported_interval_inside_kernel"]
+kind = "closed-form"
+source = "The positive free-gas integration weight at 6.674 eV overlaps the unsupported interval [6.70, 6.71] eV at 300 K."
+
+["nereids-physics::doppler::tests::cold_resonance_capture_slope"]
+kind = "closed-form"
+source = "Single s-wave capture with Γn proportional to sqrt(E). The Gaussian heat equation gives k/(4Av²) times the second velocity derivative of v²σ. scripts/doppler_reference.py, mpmath 1.4.1."
+
+["nereids-physics::doppler::tests::cold_multichannel_capture_slope"]
+kind = "closed-form"
+source = "Single-level capture and the Gaussian heat equation, with total fission width split over one or two channels. scripts/doppler_reference.py, mpmath 1.4.1."

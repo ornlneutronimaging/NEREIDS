@@ -21,13 +21,14 @@ At the upper end of the last resonance range, a File 3 table that extends beyond
 
 ### Doppler Broadening
 
-Free Gas Model (FGM) convolution accounting for thermal motion of target nuclei.
+The free-gas kernel integrates the isotope cross section over relative velocity.
+The requested energies determine where the spectrum is reported. The adaptive
+quadrature evaluates the resonance formula at its own nodes.
 
-- Module: [`doppler`](api/nereids_physics/doppler/)
-- SAMMY reference: `fgm/` module (Dopfgm), manual Sec. III.B.1
-- Key function: `doppler_broaden()` — exact Free Gas Model convolution
-  integral in velocity space (manual Eq. III B1.7, w²-weighted integrand);
-  no psi/chi (Voigt) approximation is used
+Rust callers use `doppler::broaden` for cross sections and their temperature
+derivatives. Python callers use `doppler_broaden(energies, data, temperature_k,
+channel="total")` for one channel in barns. The kernel is given in the SAMMY
+manual, Eq. III B1.7.
 
 ### Resolution Broadening
 

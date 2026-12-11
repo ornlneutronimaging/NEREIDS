@@ -22,3 +22,19 @@ use nereids_physics::xs::CrossSectionError;
 let error = CrossSectionError::InvalidEnergy(-1.0);
 assert!(error.to_string().contains("-1"));
 ```
+
+## doppler_width
+
+```rust
+use nereids_physics::doppler::doppler_width;
+assert!((doppler_width(6.674, 236.006, 300.0).unwrap() - 0.05408).abs() < 0.00001);
+```
+
+## Broadened
+
+```rust
+use nereids_physics::doppler::Broadened;
+fn channel_lengths(result: &Broadened) {
+    assert_eq!(result.sigma.len(), result.dsigma_dt.len());
+}
+```

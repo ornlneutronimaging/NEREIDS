@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Doppler broadening integrates the resonance formula at each requested energy.
+  Python callers pass isotope data and an optional channel to `doppler_broaden`.
+  On the measured Hf regression spectrum, least-squares areal density changes
+  from 8.10458528518e-5 to 8.11541229787e-5 atoms/barn (+0.13%). The counts
+  fit changes from 2.95966922979e-5 to 2.96023393437e-5 atoms/barn (+0.02%).
+
 ## [0.3.0] - 2026-07-07
 
 ### Added

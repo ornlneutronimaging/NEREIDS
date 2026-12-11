@@ -11,9 +11,7 @@ mod unresolved;
 use crate::rmatrix_limited;
 use nereids_core::constants::QUANTUM_NUMBER_EPS;
 use nereids_endf::resonance::Resonance;
-use nereids_endf::resonance::{
-    ResonanceData, ResonanceFormalism, ResonanceRange, RmlRange, SmoothCrossSections,
-};
+use nereids_endf::resonance::{ResonanceData, ResonanceFormalism, ResonanceRange, RmlRange};
 use resolved::Orbital;
 use unresolved::Unresolved;
 
@@ -102,7 +100,7 @@ struct Range<'a> {
 
 /// Energy-independent parameters for one ENDF material.
 pub struct CrossSectionPlan<'a> {
-    smooth: &'a SmoothCrossSections,
+    pub(crate) material: &'a ResonanceData,
     ranges: Vec<Range<'a>>,
 }
 
@@ -222,7 +220,7 @@ impl<'a> CrossSectionPlan<'a> {
             });
         }
         Ok(Self {
-            smooth: &data.smooth,
+            material: data,
             ranges,
         })
     }
@@ -248,7 +246,7 @@ impl<'a> CrossSectionPlan<'a> {
             return Err(CrossSectionError::InvalidEnergy(energy_ev));
         }
         let smooth = |mt| {
-            self.smooth.get(&mt).and_then(|tab| {
+            self.material.smooth.get(&mt).and_then(|tab| {
                 let points = &tab.points;
                 (energy_ev >= points[0].0 && energy_ev <= points[points.len() - 1].0)
                     .then(|| tab.evaluate(energy_ev))
@@ -300,7 +298,10 @@ impl<'a> CrossSectionPlan<'a> {
                 xs.elastic += e;
                 xs.capture += c;
                 xs.fission += f;
-                xs.reaction += t - e;
+                xs.reaction += match plan.formalism {
+                    Formalism::Resolved(_) => c + f,
+                    _ => t - e,
+                };
             };
             match &plan.formalism {
                 Formalism::Resolved(groups) => {

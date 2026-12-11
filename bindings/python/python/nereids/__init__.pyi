@@ -859,19 +859,11 @@ def beer_lambert(
 
 def doppler_broaden(
     energies: NDArray[np.float64],
-    cross_sections: NDArray[np.float64],
-    awr: float,
+    data: ResonanceData,
     temperature_k: float,
+    channel: str = "total",
 ) -> NDArray[np.float64]:
-    """Apply Free Gas Model (FGM) Doppler broadening to a cross-section array.
-
-    Exact FGM kernel (SAMMY manual Eq. III B1.7, w²-weighted integrand —
-    the same weighting as SAMMY's Dopfgm; the numerical quadrature differs).
-    Near the grid edges sigma is 1/v-extrapolated beyond the supplied grid;
-    edge points whose Doppler window is both grid-truncated and
-    under-resolved (fewer than 3 nodes) are returned unbroadened, matching
-    SAMMY.
-    """
+    """Return the broadened total, elastic, capture, fission, or reaction cross section in barns."""
     ...
 
 def resolution_broaden(

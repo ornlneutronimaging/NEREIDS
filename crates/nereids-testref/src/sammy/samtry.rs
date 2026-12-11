@@ -2,7 +2,7 @@ use super::*;
 use nereids_endf::parser::parse_endf;
 use nereids_endf::resonance::ResonanceData;
 use nereids_physics::auxiliary_grid;
-use nereids_physics::doppler::{self, DopplerParams};
+use nereids_physics::doppler;
 use nereids_physics::resolution::{self, ResolutionFunction, ResolutionParams};
 use nereids_physics::transmission::{self, InstrumentParams};
 use nereids_physics::xs::CrossSectionPlan;
@@ -488,20 +488,16 @@ fn validate_broadened_fission(
     let (ext_energies, data_indices) =
         auxiliary_grid::build_extended_grid(&energies, res_params, &resonances);
 
-    let unbroadened: Vec<f64> = CrossSectionPlan::new(&resonance_data)
-        .unwrap()
-        .evaluate(&ext_energies)
-        .unwrap()
-        .into_iter()
-        .map(|xs| xs.fission)
-        .collect();
-
-    let after_doppler = if inp.temperature_k > 0.0 {
-        let params = DopplerParams::new(inp.temperature_k, resonance_data.awr).unwrap();
-        doppler::doppler_broaden(&ext_energies, &unbroadened, &params).unwrap()
-    } else {
-        unbroadened
-    };
+    let after_doppler: Vec<f64> = doppler::broaden(
+        &CrossSectionPlan::new(&resonance_data).unwrap(),
+        &ext_energies,
+        inp.temperature_k,
+    )
+    .unwrap()
+    .sigma
+    .into_iter()
+    .map(|xs| xs.fission)
+    .collect();
 
     let broadened = if let Some(ref inst) = instrument {
         resolution::apply_resolution(&ext_energies, &after_doppler, &inst.resolution).unwrap()

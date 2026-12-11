@@ -53,7 +53,7 @@ use nereids_fitting::resolution_calib::{
 use nereids_io::endf::{self, EndfLibrary, EndfRetrievalError};
 use nereids_io::normalization::{self as norm, NormalizationParams};
 use nereids_io::tof::BeamlineParams;
-use nereids_physics::doppler::{self, DopplerParams};
+use nereids_physics::doppler;
 use nereids_physics::ikeda_carpenter::{
     EnergyLaw, IkedaCarpenter, IkedaCarpenterParams, SynthesisGrid,
 };
@@ -1923,74 +1923,49 @@ fn build_resolution(
     }
 }
 
-/// Apply Free Gas Model (FGM) Doppler broadening to a cross-section array.
+/// Integrate the free-gas cross section for one isotope and reaction channel.
 ///
-/// Convolves the input cross-sections with a Gaussian kernel whose width
-/// depends on the sample temperature and atomic weight ratio. This is the
-/// same broadening applied internally by `forward_model()`, but exposed here
-/// so users can broaden individual components (capture, elastic, fission)
-/// independently.
-///
-/// Args:
-///     energies: Energy grid in eV (1D numpy array, sorted ascending).
-///     cross_sections: Cross-sections in barns (1D numpy array, same length).
-///     awr: Atomic weight ratio (target mass / neutron mass).
-///     temperature_k: Sample temperature in Kelvin.
-///
-/// Returns:
-///     1D numpy array of Doppler-broadened cross-sections in barns.
-///
-/// Reference:
-///     SAMMY Manual Section III.B.1 (Free-Gas Model of Doppler Broadening).
-///     Exact FGM kernel: Eq. III B1.7 with the w²-weighted integrand —
-///     the same weighting as SAMMY's Dopfgm (the numerical quadrature
-///     differs).
-///
-/// Edge behavior:
-///     Near both grid edges, sigma beyond the supplied grid is
-///     extrapolated by the 1/v law; edge points whose Doppler window is
-///     both grid-truncated and under-resolved (fewer than 3 nodes) are
-///     returned unbroadened, matching SAMMY.
+/// Energies are positive, increasing values in eV. The temperature is in kelvin.
+/// The result contains one cross section in barns per energy.
 #[pyfunction]
-#[pyo3(signature = (energies, cross_sections, awr, temperature_k))]
+#[pyo3(signature = (energies, data, temperature_k, channel="total"))]
 fn doppler_broaden<'py>(
     py: Python<'py>,
     energies: PyReadonlyArray1<f64>,
-    cross_sections: PyReadonlyArray1<f64>,
-    awr: f64,
+    data: &PyResonanceData,
     temperature_k: f64,
+    channel: &str,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let e = energies.as_slice()?;
-    let xs = cross_sections.as_slice()?;
-
-    if e.len() != xs.len() {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "energies length ({}) must match cross_sections length ({})",
-            e.len(),
-            xs.len(),
-        )));
-    }
     validate_energy_grid(e)?;
-
-    if temperature_k == 0.0 {
-        return Ok(PyArray1::from_vec(py, xs.to_vec()));
-    }
-
-    let params = DopplerParams::new(temperature_k, awr).map_err(|e| {
-        pyo3::exceptions::PyValueError::new_err(format!("invalid DopplerParams: {e}"))
-    })?;
-
-    // Copy numpy slices to owned vectors so we can release the GIL.
-    let e_owned = e.to_vec();
-    let xs_owned = xs.to_vec();
-
-    // Release the GIL for the Doppler broadening convolution.
-    let result = py.detach(move || {
-        doppler::doppler_broaden(&e_owned, &xs_owned, &params)
-            .map_err(|e| format!("doppler_broaden failed: {e}"))
-    });
-    let result = result.map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
-    Ok(PyArray1::from_vec(py, result))
+    let select: fn(nereids_physics::xs::CrossSections) -> f64 = match channel {
+        "total" => |xs| xs.total,
+        "elastic" => |xs| xs.elastic,
+        "capture" => |xs| xs.capture,
+        "fission" => |xs| xs.fission,
+        "reaction" => |xs| xs.reaction,
+        _ => {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "expected total, elastic, capture, fission or reaction",
+            ));
+        }
+    };
+    let energies = e.to_vec();
+    let material = data.inner.clone();
+    let values = py
+        .detach(move || {
+            let plan = nereids_physics::xs::CrossSectionPlan::new(&material)?;
+            if temperature_k == 0.0 {
+                plan.evaluate(&energies)
+            } else {
+                doppler::broaden(&plan, &energies, temperature_k).map(|spectrum| spectrum.sigma)
+            }
+        })
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    Ok(PyArray1::from_vec(
+        py,
+        values.into_iter().map(select).collect(),
+    ))
 }
 
 /// Apply Gaussian resolution broadening to a cross-section or spectrum array.

@@ -65,14 +65,12 @@ crates/nereids-io/src/spectrum.rs
 crates/nereids-io/src/tiff_stack.rs
 crates/nereids-io/src/tof.rs
 crates/nereids-physics/src/auxiliary_grid.rs
-crates/nereids-physics/src/doppler.rs
 crates/nereids-physics/src/ikeda_carpenter.rs
 crates/nereids-physics/src/lib.rs
 crates/nereids-physics/src/resolution.rs
 crates/nereids-physics/src/rmatrix_limited.rs
 crates/nereids-physics/src/transmission.rs
 crates/nereids-physics/tests/common/mod.rs
-crates/nereids-physics/tests/doppler_validation.rs
 crates/nereids-physics/tests/kernel_orientation.rs
 crates/nereids-physics/tests/kernel_width_interpolation.rs
 crates/nereids-pipeline/src/calibration.rs

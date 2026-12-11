@@ -1069,7 +1069,6 @@ pub(crate) fn build_fit_line(p: &FitLineParams<'_>) -> Option<Line<'static>> {
         p.instrument.clone(),
         (p.density_indices.to_vec(), p.density_ratios.to_vec()),
         None,
-        None,
     )
     .ok()?;
 

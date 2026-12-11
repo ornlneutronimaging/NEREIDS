@@ -218,7 +218,6 @@ fn closed_loop(t_true_k: f64) {
         })),
         (vec![0], vec![1.0]),
         Some(1), // params[1] = temperature
-        None,
     )
     .unwrap();
     let mut params = ParameterSet::new(vec![

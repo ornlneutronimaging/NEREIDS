@@ -9,9 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use nereids_physics::resolution::build_resolution_plan;
-use nereids_physics::transmission::{
-    InstrumentParams, broadened_cross_sections_on_working_grid, unbroadened_cross_sections,
-};
+use nereids_physics::transmission::{InstrumentParams, broadened_cross_sections_on_working_grid};
 
 use crate::error::PipelineError;
 use crate::pipeline::SpectrumFitResult;
@@ -1079,22 +1077,10 @@ pub fn spatial_map_typed(
             None
         };
 
-    // Precompute unbroadened (base) cross-sections for temperature fitting.
-    // This avoids 74× overhead from redundant Reich-Moore evaluation per
-    // KL iteration (112ms Reich-Moore vs 1.5ms Doppler rebroadening).
     let fast_config = if config.fit_temperature() {
-        // Bare `?`: the `From<TransmissionError>` impl maps
-        // `TransmissionError::Cancelled` to `PipelineError::Cancelled`,
-        // keeping the documented uniform-Cancelled contract when the user
-        // cancels during this (expensive) Reich-Moore precompute.  A
-        // `.map_err(PipelineError::Transmission)` here would bypass that
-        // conversion and surface cancellation as an error.
-        let base_xs: Vec<Vec<f64>> =
-            unbroadened_cross_sections(config.energies(), config.resonance_data(), cancel)?;
         let mut cfg = config
             .clone()
             .with_precomputed_cross_sections(xs)
-            .with_precomputed_base_xs(Arc::new(base_xs))
             .with_compute_covariance(true);
         if let Some(plan) = resolution_plan.clone() {
             cfg = cfg.with_precomputed_resolution_plan(plan);
@@ -1500,6 +1486,7 @@ mod tests {
         res_data: &nereids_endf::resonance::ResonanceData,
         true_density: f64,
         energies: &[f64],
+        temperature_k: f64,
         height: usize,
         width: usize,
     ) -> (Array3<f64>, Array3<f64>) {
@@ -1507,7 +1494,7 @@ mod tests {
         let xs = nereids_physics::transmission::broadened_cross_sections(
             energies,
             std::slice::from_ref(res_data),
-            0.0,
+            temperature_k,
             None,
             None,
         )
@@ -1543,7 +1530,7 @@ mod tests {
         true_density: f64,
         energies: &[f64],
     ) -> (Array3<f64>, Array3<f64>) {
-        synthetic_grid_transmission(res_data, true_density, energies, 4, 4)
+        synthetic_grid_transmission(res_data, true_density, energies, 0.0, 4, 4)
     }
 
     /// Build a 4x4 synthetic counts stack from known density.
@@ -1713,7 +1700,7 @@ mod tests {
         let energies: Vec<f64> = (0..101).map(|i| 1.0 + (i as f64) * 0.1).collect();
         // A wide grid: many real LM fits, so the watcher reliably flips
         // `cancel` mid-run (after pixel 1, with dozens of pixels left to skip).
-        let (t_3d, u_3d) = synthetic_grid_transmission(&data, 0.0005, &energies, 1, 64);
+        let (t_3d, u_3d) = synthetic_grid_transmission(&data, 0.0005, &energies, 0.0, 1, 64);
 
         let config = UnifiedFitConfig::new(
             energies,
@@ -1778,79 +1765,6 @@ mod tests {
             saw_cancelled,
             "all 5 attempts completed the whole sweep before the cancellation \
              flip became visible — enlarge the pixel grid for this runner"
-        );
-    }
-
-    /// Cancellation during the `fit_temperature` precompute must surface
-    /// as `Err(Cancelled)`, not `Err(Transmission(Cancelled))`.
-    ///
-    /// The expensive Reich-Moore base-XS precompute
-    /// (`unbroadened_cross_sections`) polls `cancel` internally and
-    /// returns `TransmissionError::Cancelled`; the documented contract is
-    /// that every cancellation path yields `PipelineError::Cancelled`
-    /// (the `From<TransmissionError>` impl performs that mapping — a
-    /// `.map_err(PipelineError::Transmission)` on the call site would
-    /// bypass it and turn a clean user cancel into an error toast).
-    ///
-    /// Window engineering, so the flip deterministically lands inside
-    /// the `unbroadened_cross_sections` call rather than some other
-    /// (already correctly mapped) cancellation poll: the caller supplies
-    /// precomputed broadened cross-sections, which removes the earlier
-    /// expensive broadened-XS window entirely, and the energy grid is
-    /// dense enough that the base-XS precompute takes tens of
-    /// milliseconds while the watcher flips `cancel` a few ms in.
-    /// Wherever the flip lands the correct result is `Err(Cancelled)`,
-    /// so the assertion can never flake — only the discrimination
-    /// margin varies.  (Mutation-checked: restoring the `map_err` makes
-    /// this test fail.)
-    #[test]
-    fn test_fit_temperature_precompute_cancellation_maps_to_cancelled() {
-        use std::sync::atomic::AtomicBool;
-
-        let data = u238_single_resonance();
-        // Dense grid: make the base-XS (Reich-Moore) precompute long
-        // enough that a few-ms cancel lands inside it on any realistic
-        // machine.
-        let n_e = 100_001usize;
-        let energies: Vec<f64> = (0..n_e).map(|i| 1.0 + (i as f64) * 2e-4).collect();
-        let (t_3d, u_3d) = synthetic_grid_transmission(&data, 0.0005, &energies, 2, 2);
-
-        // Caller-supplied broadened XS (values irrelevant — the fit is
-        // cancelled before any pixel is evaluated) skip the broadened
-        // precompute, so the only long-running pre-sweep stage left is
-        // the fit_temperature base-XS precompute under test.
-        let precomputed_xs = vec![vec![0.0f64; n_e]];
-
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![data],
-            vec!["U-238".into()],
-            293.6,
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        .with_fit_temperature(true)
-        .with_precomputed_cross_sections(precomputed_xs.into());
-
-        let input = InputData3D::Transmission {
-            transmission: t_3d.view(),
-            uncertainty: u_3d.view(),
-        };
-
-        let cancel = AtomicBool::new(false);
-        let result = std::thread::scope(|s| {
-            s.spawn(|| {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-                cancel.store(true, Ordering::Relaxed);
-            });
-            spatial_map_typed(&input, &config, None, Some(&cancel), None)
-        });
-
-        assert!(
-            matches!(result, Err(PipelineError::Cancelled)),
-            "cancellation during the fit_temperature precompute must map to \
-             Err(Cancelled), got {result:?}"
         );
     }
 
@@ -3311,7 +3225,7 @@ mod tests {
     fn test_spatial_map_typed_allows_energy_scale_with_temperature() {
         let rd = u238_single_resonance();
         let energies: Vec<f64> = (0..51).map(|i| 1.0 + (i as f64) * 0.2).collect();
-        let (t_3d, u_3d) = synthetic_4x4_transmission(&rd, 0.001, &energies);
+        let (t_3d, u_3d) = synthetic_grid_transmission(&rd, 0.001, &energies, 300.0, 4, 4);
         let data = InputData3D::Transmission {
             transmission: t_3d.view(),
             uncertainty: u_3d.view(),
@@ -4209,7 +4123,7 @@ mod tests {
         // error rather than silently falling back to per-pixel baselines.
         let data = u238_single_resonance();
         let energies: Vec<f64> = (0..101).map(|i| 1.0 + (i as f64) * 0.1).collect();
-        let (t_3d, sigma_3d) = synthetic_grid_transmission(&data, 0.002, &energies, 2, 2);
+        let (t_3d, sigma_3d) = synthetic_grid_transmission(&data, 0.002, &energies, 0.0, 2, 2);
         let e_ref = nereids_fitting::transmission_model::baseline_reference_energy(&energies);
         let mut t_bl = t_3d.clone();
         for y in 0..2 {
@@ -4249,7 +4163,7 @@ mod tests {
     fn spatial_rejects_free_anorm_with_baseline_up_front() {
         let data = u238_single_resonance();
         let energies: Vec<f64> = (0..11).map(|i| 1.0 + (i as f64) * 0.1).collect();
-        let (t_3d, sigma_3d) = synthetic_grid_transmission(&data, 0.002, &energies, 2, 2);
+        let (t_3d, sigma_3d) = synthetic_grid_transmission(&data, 0.002, &energies, 0.0, 2, 2);
         let config = UnifiedFitConfig::new(
             energies,
             vec![data],
@@ -4281,7 +4195,7 @@ mod tests {
         // warning on the SpatialResult even when pixels fail to converge.
         let data = u238_single_resonance();
         let energies: Vec<f64> = (0..101).map(|i| 1.0 + (i as f64) * 0.1).collect();
-        let (t_3d, sigma_3d) = synthetic_grid_transmission(&data, 0.002, &energies, 2, 2);
+        let (t_3d, sigma_3d) = synthetic_grid_transmission(&data, 0.002, &energies, 0.0, 2, 2);
         let config = UnifiedFitConfig::new(
             energies,
             vec![data],

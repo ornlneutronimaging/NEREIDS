@@ -309,7 +309,6 @@ pub struct UnifiedFitConfig {
     /// working-grid copy consumed only by `build_transmission_model`'s
     /// precomputed branch.
     precomputed_work_cross_sections: Option<PrecomputedWorkXs>,
-    precomputed_base_xs: Option<Arc<Vec<Vec<f64>>>>,
     /// Resolution broadening plan built once for `(energies, resolution)`.
     ///
     /// Populated by [`spatial_map_typed`] when the data grid is shared
@@ -444,7 +443,6 @@ impl UnifiedFitConfig {
             counts_enable_polish: None,
             precomputed_cross_sections: None,
             precomputed_work_cross_sections: None,
-            precomputed_base_xs: None,
             precomputed_resolution_plan: None,
 
             fit_energy_scale: false,
@@ -635,12 +633,6 @@ impl UnifiedFitConfig {
         self
     }
 
-    #[must_use]
-    pub fn with_precomputed_base_xs(mut self, xs: Arc<Vec<Vec<f64>>>) -> Self {
-        self.precomputed_base_xs = Some(xs);
-        self
-    }
-
     /// Attach a prebuilt resolution plan for the config's energy grid.
     ///
     /// The caller (typically `spatial_map_typed`) must ensure that
@@ -732,7 +724,6 @@ impl UnifiedFitConfig {
         // Clear stale caches — the isotope set changed.
         self.precomputed_cross_sections = None;
         self.precomputed_work_cross_sections = None;
-        self.precomputed_base_xs = None;
         Ok(self)
     }
 
@@ -2280,19 +2271,6 @@ fn build_transmission_model(
     let n_params = config.n_density_params();
 
     // Fixed-temperature fits reuse the working-grid cross sections for the analytic Jacobian.
-    //
-    // Before issue #635 this case fell through to `TransmissionFitModel`,
-    // whose constructor only builds `base_xs` when a temperature index is
-    // present — so `analytical_jacobian` returned `None` and every
-    // downstream consumer silently degraded to finite differences.  For
-    // the LM path that is a hidden slowdown; for the joint-Poisson
-    // stage-1 the degradation is to an IDENTITY-Fisher fallback (plain
-    // projected gradient descent), which crawls once the parameter vector
-    // couples several correlated columns (density + b0/b1/b2 of the
-    // multiplicative baseline needed >3000 iterations to cross a valley
-    // damped-Fisher clears in tens).  σ is computed once per fit — the
-    // same work `TransmissionFitModel` would have done lazily on its
-    // first `evaluate()`.
     let computed_xs_storage;
     let effective_precomputed: Option<&Arc<Vec<Vec<f64>>>> = if config.fit_temperature {
         None
@@ -2437,7 +2415,6 @@ fn build_transmission_model(
         .clone()
         .map(|r| Arc::new(InstrumentParams { resolution: r }));
 
-    let base_xs = config.precomputed_base_xs.clone();
     let density_ratios = config
         .density_ratios
         .clone()
@@ -2459,7 +2436,6 @@ fn build_transmission_model(
             instrument,
             (density_indices, density_ratios),
             temperature_index,
-            base_xs,
         )?
         .with_resolution_plan(resolution_plan),
     ))

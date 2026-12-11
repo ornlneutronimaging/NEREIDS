@@ -328,12 +328,6 @@ pub struct TransmissionFitModel {
     /// and included as a free parameter in the fit. The Doppler broadening
     /// kernel is recomputed at each `evaluate()` call.
     temperature_index: Option<usize>,
-    /// Cached unbroadened (Reich-Moore) cross-sections, computed once in
-    /// `new()` when `temperature_index` is `Some`. Eliminates redundant
-    /// O(N_energy × N_resonances) computation on every `evaluate()` call.
-    /// Wrapped in `Arc` so `spatial_map` can share a single allocation across
-    /// all per-pixel `TransmissionFitModel` instances without deep cloning.
-    base_xs: Option<Arc<Vec<Vec<f64>>>>,
     /// Cached broadened cross-sections from the last `evaluate()` call, on the
     /// **working grid** (auxiliary extended grid when Gaussian resolution is
     /// active, else the data grid).  Used by `analytical_jacobian()` to provide
@@ -343,10 +337,7 @@ pub struct TransmissionFitModel {
     /// `FitModel::evaluate` takes `&self`.  Safe because `TransmissionFitModel`
     /// is constructed per-pixel and never shared across threads.
     cached_broadened_xs: RefCell<Option<Rc<Vec<Vec<f64>>>>>,
-    /// Cached analytical temperature derivative ∂σ/∂T, on the **working grid**,
-    /// computed on-demand by `analytical_jacobian()` when the temperature
-    /// column is needed.  Invalidated when temperature changes (cleared in
-    /// `evaluate()`).
+    /// Temperature derivatives on the working grid.
     cached_dxs_dt: RefCell<Option<Rc<Vec<Vec<f64>>>>>,
     /// Working-grid layout (energies + data-index map) matching
     /// `cached_broadened_xs` / `cached_dxs_dt`.  Resolution broadening is
@@ -369,13 +360,9 @@ pub struct TransmissionFitModel {
 impl TransmissionFitModel {
     /// Create a validated `TransmissionFitModel`.
     ///
-    /// When `external_base_xs` is `Some`, uses those precomputed unbroadened
-    /// cross-sections instead of computing them (expensive Reich-Moore).
-    /// `spatial_map` precomputes once for all pixels and passes them here.
-    ///
     /// # Errors
     /// Returns `FittingError::InvalidConfig` if `temperature_index` overlaps
-    /// with `density_indices`, or if `external_base_xs` has a mismatched shape.
+    /// with `density_indices` or the isotope mapping has an invalid length.
     pub fn new(
         energies: Vec<f64>,
         resonance_data: Vec<ResonanceData>,
@@ -383,7 +370,6 @@ impl TransmissionFitModel {
         instrument: Option<Arc<InstrumentParams>>,
         density_mapping: (Vec<usize>, Vec<f64>),
         temperature_index: Option<usize>,
-        external_base_xs: Option<Arc<Vec<Vec<f64>>>>,
     ) -> Result<Self, FittingError> {
         let (density_indices, density_ratios) = density_mapping;
         if density_indices.len() != resonance_data.len() {
@@ -407,37 +393,6 @@ impl TransmissionFitModel {
                 "temperature_index must not overlap with density_indices".into(),
             ));
         }
-        // Validate external base XS shape before accepting.
-        if let Some(ref xs) = external_base_xs {
-            if xs.len() != resonance_data.len() {
-                return Err(FittingError::InvalidConfig(format!(
-                    "external_base_xs has {} isotopes but resonance_data has {}",
-                    xs.len(),
-                    resonance_data.len(),
-                )));
-            }
-            for (i, row) in xs.iter().enumerate() {
-                if row.len() != energies.len() {
-                    return Err(FittingError::InvalidConfig(format!(
-                        "external_base_xs[{i}] has {} energies but expected {}",
-                        row.len(),
-                        energies.len(),
-                    )));
-                }
-            }
-        }
-        let base_xs = match external_base_xs {
-            Some(xs) => Some(xs),
-            None if temperature_index.is_some() => Some(Arc::new(
-                transmission::unbroadened_cross_sections(&energies, &resonance_data, None)
-                    .map_err(|e| {
-                        FittingError::InvalidConfig(format!(
-                            "failed to compute unbroadened cross-sections: {e}"
-                        ))
-                    })?,
-            )),
-            None => None,
-        };
         Ok(Self {
             energies,
             resonance_data,
@@ -446,7 +401,6 @@ impl TransmissionFitModel {
             density_indices,
             density_ratios,
             temperature_index,
-            base_xs,
             cached_broadened_xs: RefCell::new(None),
             cached_dxs_dt: RefCell::new(None),
             cached_work_layout: RefCell::new(None),
@@ -487,34 +441,14 @@ impl FitModel for TransmissionFitModel {
             None => self.temperature_k,
         };
 
-        if let Some(ref base_xs) = self.base_xs {
-            // Fast path: reuse cached unbroadened XS, only redo Doppler + Beer-Lambert.
-            // Validate temperature (same rules as SampleParams::new in the slow path)
-            // so the optimizer can't silently evaluate an unphysical model.
+        if self.temperature_index.is_some() {
             if !temperature_k.is_finite() || temperature_k < 0.0 {
                 return Err(FittingError::EvaluationFailed(format!(
                     "Invalid temperature: {temperature_k} K (must be finite and non-negative)"
                 )));
             }
 
-            // Compute broadened XS on the WORKING grid (or reuse cache if
-            // temperature unchanged).  Caching avoids redundant Doppler
-            // broadening on rejected LM steps (same T, different lambda) and
-            // enables analytical_jacobian() to read the broadened σ for the
-            // density columns AND to build the inner derivative on the same
-            // working grid.
-            //
-            // Issue #608: Doppler + Beer-Lambert + resolution all run on the
-            // working grid (auxiliary extended grid when Gaussian resolution is
-            // active), with the data points extracted LAST — matching
-            // forward_model.  The previous cached path collapsed σ to the
-            // coarse data grid before resolution, degrading the convolution.
-            //
-            // Derivative ∂σ/∂T is computed on-demand in analytical_jacobian(),
-            // NOT here — evaluate() is called many times during line search
-            // trials, and the derivative overhead would dominate.
-            let (broadened_xs, layout) = if (temperature_k - self.cached_temperature.get()).abs()
-                < 1e-15
+            let (broadened_xs, layout) = if temperature_k == self.cached_temperature.get()
                 && self.cached_broadened_xs.borrow().is_some()
             {
                 (
@@ -522,20 +456,19 @@ impl FitModel for TransmissionFitModel {
                     Rc::clone(self.cached_work_layout.borrow().as_ref().unwrap()),
                 )
             } else {
-                let working = transmission::broadened_cross_sections_from_base_on_working_grid(
+                let working = transmission::broadened_with_derivative_on_working_grid(
                     &self.energies,
-                    base_xs,
                     &self.resonance_data,
                     temperature_k,
                     self.instrument.as_deref(),
+                    None,
                 )
                 .map_err(|e| FittingError::EvaluationFailed(e.to_string()))?;
                 let xs = Rc::new(working.sigma);
                 let layout = Rc::new(working.layout);
                 *self.cached_broadened_xs.borrow_mut() = Some(Rc::clone(&xs));
                 *self.cached_work_layout.borrow_mut() = Some(Rc::clone(&layout));
-                // Invalidate derivative cache — temperature changed, old ∂σ/∂T stale.
-                *self.cached_dxs_dt.borrow_mut() = None;
+                *self.cached_dxs_dt.borrow_mut() = Some(Rc::new(working.dsigma_dt));
                 self.cached_temperature.set(temperature_k);
                 (xs, layout)
             };
@@ -598,40 +531,17 @@ impl FitModel for TransmissionFitModel {
 
     /// Analytical Jacobian for the transmission model with temperature fitting.
     ///
-    /// When `base_xs` is available (temperature fitting path):
-    /// - **Density columns**: `∂T/∂nᵢ = -σᵢ(E)·T(E)` using cached broadened XS
-    ///   from the most recent `evaluate()` call.  Same formula as
-    ///   `PrecomputedTransmissionModel`, zero extra broadening calls.
-    /// - **Temperature column**: analytical chain rule via on-demand `∂σ/∂T`.
-    ///   `∂T/∂T_temp = -T(E) · Σᵢ nᵢ·rᵢ·∂σᵢ/∂T`.  The derivative is
-    ///   computed once per temperature via
-    ///   `broadened_cross_sections_with_analytical_derivative_from_base()`
-    ///   and cached until temperature changes.  Costs one broadening call
-    ///   per Jacobian (same as the old FD approach, but exact).
+    /// With the linear resolution operator R, the density column is
+    /// R[−T Σᵢ rᵢ σᵢ] and the temperature column is R[−T Σᵢ nᵢ rᵢ ∂σᵢ/∂T].
     ///
-    /// Returns `None` for the no-base_xs path (full forward model), which
-    /// falls back to finite-difference in the LM solver.
-    /// Analytical Jacobian for density and temperature fitting.
-    ///
-    /// Without resolution:
-    ///   ∂T/∂N_g = -(Σ_{i∈g} rᵢ σᵢ) · T
-    ///   ∂T/∂Temp = -T · Σᵢ nᵢ rᵢ ∂σᵢ/∂T
-    ///
-    /// With resolution (R is a linear operator):
-    ///   ∂T_obs/∂N_g = R\[-(Σ_{i∈g} rᵢ σᵢ) · T\]
-    ///   ∂T_obs/∂Temp = R\[-T · Σᵢ nᵢ rᵢ ∂σᵢ/∂T\]
-    ///
-    /// Returns `None` only when `base_xs` is not available (full forward
-    /// model path falls back to FD) or when the temperature cache is stale.
+    /// # Returns
+    /// Returns `None` if the fit has no cached spectrum at the requested temperature.
     fn analytical_jacobian(
         &self,
         params: &[f64],
         free_param_indices: &[usize],
         y_current: &[f64],
     ) -> Option<FlatMatrix> {
-        // Only provide analytical Jacobian when base_xs is available
-        // (temperature-fitting fast path with cached broadened XS).
-        let _base_xs_guard = self.base_xs.as_ref()?;
         let cached_xs = self.cached_broadened_xs.borrow();
         let broadened_xs = cached_xs.as_ref()?;
         // Working-grid layout matching the cached σ (issue #608).  Inner
@@ -643,7 +553,7 @@ impl FitModel for TransmissionFitModel {
         // Guard: verify the cache matches the current parameter temperature.
         if let Some(ti) = self.temperature_index {
             let param_temp = params[ti];
-            if (param_temp - self.cached_temperature.get()).abs() > 1e-15 {
+            if param_temp != self.cached_temperature.get() {
                 return None;
             }
         }
@@ -722,24 +632,6 @@ impl FitModel for TransmissionFitModel {
 
         // ── Temperature column: ∂T/∂Temp or ∂T_obs/∂Temp ──
         if let Some(col) = temp_col {
-            // Compute ∂σ/∂T (on the working grid) on-demand if not cached.
-            {
-                let needs_compute = self.cached_dxs_dt.borrow().as_ref().is_none();
-                if needs_compute {
-                    let base_xs = self.base_xs.as_ref()?;
-                    let temperature_k = self.cached_temperature.get();
-                    let working =
-                        transmission::broadened_cross_sections_with_analytical_derivative_from_base_on_working_grid(
-                            &self.energies,
-                            base_xs,
-                            &self.resonance_data,
-                            temperature_k,
-                            self.instrument.as_deref(),
-                        )
-                        .ok()?;
-                    *self.cached_dxs_dt.borrow_mut() = Some(Rc::new(working.dsigma_dt));
-                }
-            }
             let cached_dxs = self.cached_dxs_dt.borrow();
             let dxs_dt = cached_dxs.as_ref()?;
 
@@ -2355,7 +2247,6 @@ mod tests {
             None,
             (vec![0], vec![1.0]),
             None,
-            None,
         )
         .unwrap();
 
@@ -2439,7 +2330,6 @@ mod tests {
             None,
             (vec![0, 1], vec![1.0, 1.0]),
             None,
-            None,
         )
         .unwrap();
 
@@ -2502,7 +2392,6 @@ mod tests {
             None,
             (vec![0], vec![1.0]),
             Some(1),
-            None,
         )
         .unwrap();
 
@@ -2513,7 +2402,6 @@ mod tests {
             300.0,
             None,
             (vec![0], vec![1.0]),
-            None,
             None,
         )
         .unwrap();
@@ -2553,7 +2441,6 @@ mod tests {
             None,
             (vec![0], vec![1.0]),
             Some(1), // params[1] = temperature
-            None,
         )
         .unwrap();
 
@@ -2645,7 +2532,6 @@ mod tests {
             None,
             (vec![0], vec![1.0]),
             Some(1), // params[1] = temperature
-            None,
         )
         .unwrap();
 
@@ -2660,13 +2546,11 @@ mod tests {
         assert_eq!(jac.nrows, y.len());
         assert_eq!(jac.ncols, 2);
 
-        // Central-difference reference.
-        let h = 1e-6f64;
-        for (col, &p_idx) in free.iter().enumerate() {
+        for (col, (&p_idx, step)) in free.iter().zip([1e-7, 0.1]).enumerate() {
             let mut p_plus = params;
             let mut p_minus = params;
-            p_plus[p_idx] += h * (1.0 + params[p_idx].abs());
-            p_minus[p_idx] -= h * (1.0 + params[p_idx].abs());
+            p_plus[p_idx] += step;
+            p_minus[p_idx] -= step;
 
             let y_plus = model.evaluate(&p_plus).unwrap();
             let y_minus = model.evaluate(&p_minus).unwrap();
@@ -2688,7 +2572,7 @@ mod tests {
                 let scale = fd.abs().max(ana.abs()).max(1e-10);
                 assert!(
                     err / scale < 0.01,
-                    "Jacobian mismatch (row {i}, col {col}): FD={fd:.8}, analytical={ana:.8}, \
+                    "Jacobian mismatch (row {i}, col {col}): FD={fd:.8e}, analytical={ana:.8e}, \
                      rel_err={:.4}",
                     err / scale,
                 );
@@ -2711,7 +2595,6 @@ mod tests {
             None,
             (vec![0], vec![1.0]),
             Some(1),
-            None,
         )
         .unwrap();
 
@@ -2859,7 +2742,7 @@ mod tests {
                 let scale = fd.abs().max(ana.abs()).max(1e-10);
                 assert!(
                     err / scale < 1e-4,
-                    "Jacobian mismatch (row {i}, col {col}): FD={fd:.8}, analytical={ana:.8}, \
+                    "Jacobian mismatch (row {i}, col {col}): FD={fd:.8e}, analytical={ana:.8e}, \
                      rel_err={:.6}",
                     err / scale,
                 );
@@ -3503,7 +3386,6 @@ mod tests {
             Some(inst),
             (vec![0], vec![1.0]),
             Some(1), // temperature_index = 1
-            None,
         )
         .unwrap();
 
@@ -3558,7 +3440,6 @@ mod tests {
             None,
             (vec![0], vec![1.0]),
             Some(1),
-            None,
         )
         .unwrap();
 
@@ -3603,22 +3484,19 @@ mod tests {
             Some(Arc::clone(&inst)),
             (vec![0], vec![1.0]),
             Some(1), // temperature_index
-            None,
         )
         .unwrap();
 
         // params = [density, temperature]
         let t_model = model.evaluate(&[thickness, temperature]).unwrap();
 
-        // Compare on interior (skip boundary effects from extended grid
-        // differences between forward_model and broadened_cross_sections_from_base).
-        let interior = 20..energies.len() - 20;
-        let mut max_err = 0.0f64;
-        for i in interior {
-            max_err = max_err.max((t_ref[i] - t_model[i]).abs());
-        }
+        let max_err = t_ref
+            .iter()
+            .zip(&t_model)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f64::max);
         assert!(
-            max_err < 0.02,
+            max_err < 1e-12,
             "TransmissionFitModel temperature path with resolution should match \
              forward_model.  Max error = {max_err}"
         );
@@ -3645,7 +3523,6 @@ mod tests {
             None,
             (vec![0], vec![1.0]),
             Some(1),
-            None,
         )
         .unwrap();
 
@@ -3804,7 +3681,6 @@ mod tests {
             None,
             (vec![d_idx], vec![1.0]),
             Some(t_idx),
-            None,
         )
         .unwrap();
         // Oracle params: [density, temperature] (no t0/l_scale); T at index 1.
@@ -3935,7 +3811,6 @@ mod tests {
             Some(Arc::clone(&inst)),
             (vec![0], vec![1.0]),
             Some(1), // temperature_index → exercises the cached temperature path
-            None,
         )
         .unwrap();
         let t_model = model.evaluate(&[thickness, temperature]).unwrap();
@@ -3972,7 +3847,6 @@ mod tests {
             Some(Arc::clone(&inst)),
             (vec![0], vec![1.0]),
             Some(1),
-            None,
         )
         .unwrap();
 
@@ -4204,7 +4078,6 @@ mod tests {
             Some(inst),
             (vec![0], vec![1.0]),
             Some(1),
-            None,
         )
         .unwrap();
         let t_res = model_res.evaluate(&[thickness, temperature]).unwrap();
@@ -4217,7 +4090,6 @@ mod tests {
             None,
             (vec![0], vec![1.0]),
             Some(1),
-            None,
         )
         .unwrap();
         let t_no = model_no.evaluate(&[thickness, temperature]).unwrap();
