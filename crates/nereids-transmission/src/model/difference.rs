@@ -1,0 +1,101 @@
+use super::*;
+
+impl TransmissionModel<'_> {
+    pub(super) fn difference(
+        &self,
+        p: &[f64],
+        j: usize,
+        base: &Geometry,
+    ) -> Result<Vec<f64>, ModelError> {
+        let c = &self.columns[j];
+        let x = p[j];
+        // A path perturbation of L Δt/t shifts a spectral feature by one detector bin.
+        let scale = if c.role == Role::FlightPath && self.times_us.len() > 1 {
+            let full = self.expand(p)?;
+            let t0 = Values::new(&full, self.plans.len()).scale.t0_us;
+            self.times_us
+                .windows(2)
+                .map(|w| x * (w[0] - w[1]) / (w[0] - t0))
+                .fold(x, f64::min)
+        } else {
+            x.abs().max(1.0)
+        };
+        let nominal = f64::EPSILON.cbrt() * scale;
+        let lower = x - c.lower;
+        let upper = c.upper - x;
+        let central = lower >= nominal && upper >= nominal;
+        let (left, right) = if central {
+            (x - nominal, x + nominal)
+        } else {
+            let far = if upper >= lower {
+                (x + 2. * nominal).min(c.upper)
+            } else {
+                (x - 2. * nominal).max(c.lower)
+            };
+            (x.midpoint(far), far)
+        };
+        if left == x || right == x || left == right {
+            return Err(ModelError::DifferenceStep(c.role));
+        }
+        let moderator = matches!(self.layout.instrument, Instrument::Moderator(_));
+        if moderator && matches!(c.role, Role::Resolution(4 | 5)) && !c.variance && x == 0. {
+            return Ok(vec![0.; self.times_us.len()]);
+        }
+        let shared;
+        let geometry = if moderator && matches!(c.role, Role::Resolution(_)) && self.edges.is_some()
+        {
+            let mut probes = Vec::new();
+            for value in [left, right] {
+                let mut trial = p.to_vec();
+                trial[j] = value;
+                let full = self.expand(&trial)?;
+                let v = Values::new(&full, self.plans.len());
+                probes.push(
+                    self.layout
+                        .instrument
+                        .build(v.widths, v.scale.flight_path_m)?,
+                );
+            }
+            let full = self.expand(p)?;
+            shared = self.geometry(&Values::new(&full, self.plans.len()), None, &probes)?;
+            &shared
+        } else {
+            base
+        };
+        let probe = |value| {
+            let mut trial = p.to_vec();
+            trial[j] = value;
+            self.evaluate(&trial, false, Some(geometry))
+        };
+        let mut samples = Vec::new();
+        let mut domain = None;
+        for value in [left, right] {
+            match probe(value) {
+                Ok(y) => samples.push((value, y)),
+                Err(e @ ModelError::Resolution(ResolutionError::PreOrigin { .. })) => {
+                    domain = Some(e)
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        if samples.is_empty() {
+            return Err(domain.unwrap());
+        }
+        if samples.len() == 2 && central {
+            let (b, yb) = samples.pop().unwrap();
+            let (a, ya) = samples.pop().unwrap();
+            return Ok(yb.iter().zip(ya).map(|(y, z)| (y - z) / (b - a)).collect());
+        }
+        let base = probe(x)?;
+        let (first, y) = samples.remove(0);
+        let h = first - x;
+        let mut slope: Vec<_> = y.iter().zip(&base).map(|(y, z)| (y - z) / h).collect();
+        if let Some((second, y)) = samples.pop() {
+            let k = second - x;
+            for ((m, y), z) in slope.iter_mut().zip(y).zip(base) {
+                *m += (*m - (y - z) / k) * h / (k - h);
+            }
+        }
+        Ok(slope)
+    }
+}

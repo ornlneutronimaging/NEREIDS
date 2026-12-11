@@ -1,3 +1,4 @@
+mod moderator;
 use super::*;
 use Parameter::{Fixed, Free};
 use nereids_core::types::Isotope;
@@ -547,7 +548,7 @@ fn gaussian_geometry_columns() {
     )
     .unwrap();
     let Sampling::Bins(bins) = model
-        .geometry(&Values::new(&model.start, 1), None)
+        .geometry(&Values::new(&model.start, 1), None, &[])
         .unwrap()
         .sampling
     else {
@@ -555,6 +556,7 @@ fn gaussian_geometry_columns() {
     };
     assert!(bins.source_energies.iter().any(|&e| e > 2514.));
     compare_direct(&model, &[300., 0., 25., 2.4], &limited, &mid, Some(&early));
+    moderator::storage_column(&limited,&mid,&early);
     let built = SPECTRUM_BUILDS.get();
     let warm = TransmissionModel::at_level(
         &centres,

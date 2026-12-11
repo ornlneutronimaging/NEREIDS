@@ -20,6 +20,7 @@ pub enum CalibrationRole {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CalibrationBound {
+    Undetermined,
     Lower,
     Upper,
 }

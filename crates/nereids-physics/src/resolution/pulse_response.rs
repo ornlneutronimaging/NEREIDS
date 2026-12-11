@@ -145,6 +145,9 @@ impl PulseResponse {
 
     pub(super) fn apply(&self, values: &[f64]) -> Vec<f64> {
         let mut states = vec![[0.; 3]; self.rates.len()];
+        let nonnegative = values.iter().all(|&v| v >= 0.);
+        let mut last = vec![f64::NEG_INFINITY; self.rates.len() / ORDER];
+        let mut last_slow = f64::NEG_INFINITY;
         let mut slow = 0.;
         let mut previous = 0.;
         let mut start = 0;
@@ -153,12 +156,16 @@ impl PulseResponse {
             if i > 0 {
                 let dt = self.edges[i] - self.edges[i - 1];
                 if self.beta > 0. {
-                    slow *= (-self.beta * dt).exp();
+                    slow = if self.beta * (self.edges[i] - last_slow) > 700. {
+                        0.
+                    } else {
+                        slow * (-self.beta * dt).exp()
+                    };
                 }
                 let cached = self.attenuation.get(&dt.to_bits());
                 for (j, (&rate, [s0, s1, s2])) in self.rates.iter().zip(&mut states).enumerate() {
                     let d = rate * dt;
-                    if d > 745. {
+                    if rate * (self.edges[i] - last[j / ORDER]) > 700. {
                         *s0 = 0.;
                         *s1 = 0.;
                         *s2 = 0.;
@@ -179,6 +186,13 @@ impl PulseResponse {
             }
             let mut incident = 0.;
             for (event, &v) in self.events[start..end].iter().zip(&values[start..end]) {
+                if v == 0. {
+                    continue;
+                }
+                last[event.group] = self.edges[i];
+                if event.storage != 0. {
+                    last_slow = self.edges[i];
+                }
                 incident += v * event.weight;
                 for (state, p) in states[event.group * ORDER..].iter_mut().zip(&event.prompt) {
                     for j in 0..3 {
@@ -188,7 +202,8 @@ impl PulseResponse {
             }
             let survival = slow + states.iter().map(|s| s[0]).sum::<f64>();
             if i > 0 {
-                bins.push(incident + (previous - survival));
+                let bin = incident + (previous - survival);
+                bins.push(if nonnegative { bin.max(0.) } else { bin });
             }
             previous = survival;
             start = end;

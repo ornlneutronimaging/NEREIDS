@@ -1,6 +1,10 @@
 use crate::model::ModelError;
 
 pub(crate) trait Model {
+    fn pre_origin_binding(&self, _p: &[f64], _limit: f64) -> Result<bool, ModelError> {
+        Ok(false)
+    }
+
     /// Writes one prediction per observation in data order.
     fn predict(&self, parameters: &[f64], values: &mut [f64]) -> Result<(), ModelError>;
 
@@ -66,6 +70,7 @@ pub(crate) struct LmFit {
 #[derive(Debug)]
 pub(crate) enum LmError {
     Model(ModelError),
+    PreOriginLimit(nereids_physics::resolution::ResolutionError),
     InvalidInput,
     InvalidSigma { point: usize },
     NonFinitePrediction { point: usize },
@@ -492,6 +497,15 @@ fn solve(
             }
         }
         if iterations == limit {
+            if let Some(LmError::Model(ModelError::Resolution(
+                e @ nereids_physics::resolution::ResolutionError::PreOrigin { limit, .. },
+            ))) = trial_error
+                && model
+                    .pre_origin_binding(&parameters, limit)
+                    .map_err(LmError::Model)?
+            {
+                return Err(LmError::PreOriginLimit(e));
+            }
             return Err(LmError::IterationLimit(state(active_bounds)));
         }
         match step(damping).and_then(evaluate) {
@@ -519,7 +533,12 @@ fn solve(
                 if damping >= 1.0 / f64::EPSILON
                     && let Some(error) = trial_error.take()
                 {
-                    return Err(error);
+                    return Err(match error {
+                        LmError::Model(ModelError::Resolution(
+                            e @ nereids_physics::resolution::ResolutionError::PreOrigin { .. },
+                        )) => LmError::PreOriginLimit(e),
+                        e => e,
+                    });
                 }
                 damping = (damping * growth).min(1.0 / f64::EPSILON);
                 growth *= 2.0;

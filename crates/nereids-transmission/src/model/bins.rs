@@ -21,6 +21,7 @@ impl BinResponse {
         source_breaks: &[f64],
         level: usize,
         pre_origin_limit: f64,
+        probes: &[Resolution],
     ) -> Result<Self, ModelError> {
         let flight: Vec<_> = edges.iter().map(|t| t - scale.t0_us).collect();
         let mut knots: Vec<_> = flux
@@ -32,13 +33,14 @@ impl BinResponse {
             let nominal = EnergyScale::nominal(scale.flight_path_m);
             knots.extend(source_breaks.iter().map(|&e| nominal.tof_us(e)));
         }
-        let q = resolution.detector_quadrature_with_limit(
+        let q = resolution.stencil_quadrature(
             &flight,
             &knots,
             features,
             level,
             4,
             pre_origin_limit,
+            probes,
         )?;
         Self::from_grid(q, flux, scale)
     }

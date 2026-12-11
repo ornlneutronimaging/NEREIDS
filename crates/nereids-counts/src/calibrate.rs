@@ -4,7 +4,6 @@ use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsGroup, Par
 use crate::{CalibrationBound, CalibrationRole, CountsFit};
 use nereids_core::units::EnergyScale;
 use nereids_physics::calibration::{CalibrationStatistics, FitStatistic};
-use nereids_physics::doppler::SourceSpectrum;
 use nereids_physics::resolution::{GaussianParams, Moderator, Resolution, TabulatedResolution};
 use std::sync::Arc;
 
@@ -42,6 +41,9 @@ impl Reference {
         });
         p
     }
+    fn variance(&self, i: usize) -> bool {
+        matches!(&self.kernel, CalibrationKernel::Moderator(m) if (6..8).contains(&i) && m.shape[i-2].free() && m.shape[i-2].initial>0.)
+    }
     fn calibration(&self, p: &[f64]) -> Result<Calibration, CountsError> {
         let path = p[1];
         let resolution = match &self.kernel {
@@ -57,7 +59,16 @@ impl Reference {
                 p[3],
                 *reference_ev,
             )?)),
-            CalibrationKernel::Moderator(m) => m.resolution(&p[2..8], path)?,
+            CalibrationKernel::Moderator(m) => {
+                let mut shape = [0.; 6];
+                shape.copy_from_slice(&p[2..8]);
+                for (j, v) in shape.iter_mut().enumerate() {
+                    if self.variance(j + 2) {
+                        *v = v.sqrt();
+                    }
+                }
+                m.resolution(&shape, path)?
+            }
             CalibrationKernel::Fixed(r) => r.clone(),
         }
         .with_flight_path(path)?;
@@ -134,11 +145,52 @@ impl CalibrationModel<'_> {
                     self.parameter_names[i]
                 )));
             }
-            let (l, r, width) = match (self.predict(&left), self.predict(&right)) {
+            let is_shape =
+                i >= 2 && matches!(self.reference.kernel, CalibrationKernel::Moderator(_));
+            if is_shape && i >= 6 && !self.reference.variance(i) && p[i] == 0. {
+                continue;
+            }
+            let base = self.reference.calibration(p)?;
+            let probes = if is_shape {
+                vec![
+                    self.reference.calibration(&left)?.resolution,
+                    self.reference.calibration(&right)?.resolution,
+                ]
+            } else {
+                vec![]
+            };
+            let predict = |values: &[f64]| {
+                if !is_shape {
+                    return self.predict(values);
+                }
+                let c = self.reference.calibration(values)?;
+                let prepared = Prepared::with_stencil(
+                    self.data,
+                    &c,
+                    self.config,
+                    self.level,
+                    Some(&self.plans),
+                    Some(&self.sources),
+                    &base.resolution,
+                    &probes,
+                )?;
+                let model = CountsModel::for_region(self.data, self.config, Arc::new(prepared))?;
+                let (mut open, sample) = model.predict(&values[n..])?;
+                open.extend(sample);
+                Ok(open)
+            };
+            let feasible = |v: &[f64]| match predict(v) {
+                Err(CountsError::Resolution(
+                    e @ nereids_physics::resolution::ResolutionError::PreOrigin { .. },
+                )) => Ok(Err(e)),
+                Err(e) => Err(e),
+                Ok(y) => Ok(Ok(y)),
+            };
+            let (l, r, width) = match (feasible(&left)?, feasible(&right)?) {
                 (Ok(l), Ok(r)) => (l, r, width),
-                (Err(_), Ok(r)) if right[i] > p[i] => (self.predict(p)?, r, right[i] - p[i]),
-                (Ok(l), Err(_)) if left[i] < p[i] => (l, self.predict(p)?, p[i] - left[i]),
-                (Err(e), _) | (_, Err(e)) => return Err(e),
+                (Err(_), Ok(r)) if right[i] > p[i] => (predict(p)?, r, right[i] - p[i]),
+                (Ok(l), Err(_)) if left[i] < p[i] => (l, predict(p)?, p[i] - left[i]),
+                (Err(e), _) | (_, Err(e)) => return Err(e.into()),
             };
             for (row, (a, b)) in rows.iter_mut().zip(l.into_iter().zip(r)) {
                 row[i] = (b - a) / width;
@@ -148,6 +200,13 @@ impl CalibrationModel<'_> {
     }
 }
 impl PoissonModel for CalibrationModel<'_> {
+    fn pre_origin_binding(&self, p: &[f64]) -> Result<bool, PoissonError> {
+        let fraction = self
+            .prepare(p)
+            .map_err(PoissonError::Model)?
+            .max_pre_origin_fraction();
+        Ok(fraction >= self.config.pre_origin_limit * (1. - f64::EPSILON.sqrt()))
+    }
     fn singular_information(&self, columns: &[usize]) -> PoissonError {
         crate::fit::singular_parameters(self.parameter_names, columns)
     }
@@ -205,9 +264,14 @@ fn fit_reference(
     config: &CountsConfig,
     keep_spectra: Option<bool>,
 ) -> Result<(Calibration, CalibrationStatistics, Option<CountsFit>), CountsError> {
-    let geometry = reference.geometry();
-    for p in &geometry {
+    let mut geometry = reference.geometry();
+    for (i, p) in geometry.iter_mut().enumerate() {
         p.validate()?;
+        if reference.variance(i) {
+            p.initial = p.initial.powi(2);
+            p.lower = p.lower.max(0.).powi(2);
+            p.upper = p.upper.powi(2);
+        }
     }
     let mut start: Vec<_> = geometry.iter().map(|p| p.initial).collect();
     let mut bounds: Vec<_> = geometry.iter().map(|p| (p.lower, p.upper)).collect();
@@ -227,24 +291,7 @@ fn fit_reference(
                 .collect::<Result<_, CountsError>>()
         })
         .collect::<Result<_, _>>()?;
-    let sources_at = |level| -> Result<Arc<Sources>, CountsError> {
-        let t = reference.temperature_k;
-        Ok(Arc::new(
-            plans
-                .iter()
-                .map(|g| {
-                    g.iter()
-                        .map(|(plan, _)| {
-                            #[cfg(test)]
-                            crate::model::SPECTRUM_BUILDS
-                                .set(crate::model::SPECTRUM_BUILDS.get() + 1);
-                            Ok(SourceSpectrum::new(Arc::clone(plan), t, level, [t, t])?)
-                        })
-                        .collect::<Result<_, CountsError>>()
-                })
-                .collect::<Result<_, _>>()?,
-        ))
-    };
+    let sources_at = |level| Prepared::sources_at(&plans, reference.temperature_k, level);
     let sources = sources_at(0)?;
     let prepared = Prepared::with_plans(data, &initial, config, 0, Some(&plans), Some(&sources))?;
     let prepared = Arc::new(prepared);
@@ -287,7 +334,7 @@ fn fit_reference(
         geometry,
         parameter_names: &parameter_names,
     };
-    let (fit, max_grid_shift) = loop {
+    let (mut fit, max_grid_shift) = loop {
         let fit = fit_poisson(
             &model,
             &observed,
@@ -323,11 +370,32 @@ fn fit_reference(
         .filter(|(_, p)| p.free())
         .map(|(i, _)| i)
         .collect();
+    let fitted = model.prepare(&fit.parameters)?;
+    for i in 0..model.geometry.len() {
+        if reference.variance(i) {
+            fit.parameters[i] = fit.parameters[i].sqrt();
+            if fit.active_bounds[i].is_none() {
+                let scale = 2. * fit.parameters[i];
+                for column in &mut fit.covariance[i] {
+                    *column = column.map(|x| x / scale);
+                }
+                for row in &mut fit.covariance {
+                    row[i] = row[i].map(|x| x / scale);
+                }
+            }
+        }
+    }
     result.covariance_roles = indices.iter().map(|&i| roles[i]).collect();
     result.values = indices.iter().map(|&i| fit.parameters[i]).collect();
     result.active_bounds = indices
         .iter()
         .map(|&i| match fit.active_bounds[i] {
+            _ if matches!(reference.kernel, CalibrationKernel::Moderator(_))
+                && i >= 6
+                && model.geometry[i].initial == 0. =>
+            {
+                Some(CalibrationBound::Undetermined)
+            }
             Some(crate::ActiveBound::Lower) => Some(CalibrationBound::Lower),
             Some(crate::ActiveBound::Upper) => Some(CalibrationBound::Upper),
             _ => None,
@@ -337,7 +405,6 @@ fn fit_reference(
         .iter()
         .map(|&i| indices.iter().map(|&j| fit.covariance[i][j]).collect())
         .collect();
-    let fitted = model.prepare(&fit.parameters)?;
     let stats = CalibrationStatistics {
         statistic: FitStatistic::Deviance(2. * fit.half_deviance),
         degrees_of_freedom: fit.degrees_of_freedom,

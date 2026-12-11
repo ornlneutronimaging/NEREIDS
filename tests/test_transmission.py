@@ -161,6 +161,10 @@ def test_calibration_exchange():
                                 isotope, **sample_options, shape=(.48, .27, .2, (0., 0., .3), 0., 0.))
     assert fitted.roles[-1] == "StorageFraction"
     assert fitted.fitted_calibration.as_dict()["values"][0] == pytest.approx(.13, abs=1e-5)
+    cube = initial[:, None, None]
+    with pytest.raises(nereids.CountsFitError, match="Calibrate the moderator shape first"):
+        nereids.map_counts(cube, cube, e, isotope, **sample_options,
+                           shape=(.48, .27, .2, (0., 0., .3), 0., 0.))
     with pytest.raises(ValueError, match="127.800000.*pre_origin_limit"):
         nereids.calibrate_counts(counts, counts, edges, [], t0_us=0., flight_path_m=25.,
                                  pre_origin_limit=1e-8, fixed_log_beam=[0.] * 4, **pulse)
@@ -199,6 +203,34 @@ def test_mcp_reference_calibration(tmp_path):
 
 
 
+def _moderator_width_recovery(isotopes, counts_path):
+    edges = np.arange(100., 105.01, .5)
+    dummy = np.full(len(edges)-1, 500_000_000)
+    sigma = np.full(len(dummy), .001)
+    common = dict(family="moderator", temperature_k=0., flight_path_m=10., grid=(5., 300., 2, 32))
+    beam = [np.log(1e9)] * 4
+    for index in [4, 5]:
+        for truth, start, bound in [(.05, .2, None), (0., .2, "Lower"), (.05, 0., "Undetermined")]:
+            shape = [.48, .27, .2, 0., 0., 0.]
+            origin = (.001, -.1, .1) if truth == 0. else 0.
+            shape[index] = truth
+            if counts_path:
+                data = nereids.fit_counts(dummy, dummy, edges, isotopes, fix_densities=True,
+                                          fixed_log_beam=beam, shape=shape, **common)
+                shape[index] = (start, 0., 1.)
+                cal, _ = nereids.calibrate_counts(np.rint(data.expected_sample), np.rint(data.expected_open),
+                                                  edges, isotopes, t0_us=origin, fixed_log_beam=beam, shape=shape, **common)
+            else:
+                data = nereids.fit_transmission(None, dummy, sigma, isotopes, bin_edges_us=edges,
+                                               fix_densities=True, shape=shape, **common)
+                shape[index] = (start, 0., 1.)
+                cal, _ = nereids.calibrate_transmission(None, data.predicted, sigma, isotopes,
+                                                       bin_edges_us=edges, t0_us=origin, shape=shape, **common)
+            assert cal.as_dict()["values"][-1] == pytest.approx(truth if bound is None else 0., abs=2e-6)
+            assert cal.active_bounds == ([None, bound] if truth == 0. else [bound])
+            assert abs(cal.t0_us) < 1e-6
+
+
 @pytest.mark.parametrize("free_time, free_path", [(True, False), (False, True), (True, True), (False, False)],
                          ids=["time", "path", "time_and_path", "resolution"])
 def test_reference_geometry_transmission(free_time, free_path):
@@ -211,6 +243,8 @@ def test_reference_geometry_transmission(free_time, free_path):
     calibration, stats = nereids.calibrate_transmission(times, y, sigma, isotope, temperature_k=0., **geometry)
     assert calibration.t0_us == pytest.approx(0., abs=.002)
     assert calibration.flight_path_m == pytest.approx(10., abs=.0002)
+    if width_only:
+        _moderator_width_recovery(isotope, False)
 
 
 @pytest.mark.parametrize("free_time, free_path", [(True, False), (False, True), (True, True), (False, False)],
@@ -228,6 +262,8 @@ def test_reference_geometry_counts(free_time, free_path):
     )
     assert result.t0_us == pytest.approx(0., abs=.002)
     assert result.flight_path_m == pytest.approx(10., abs=.0002)
+    if not (free_time or free_path):
+        _moderator_width_recovery(isotope, True)
 
 
 
@@ -267,6 +303,7 @@ def test_bin_flux_and_orientation():
 
 @pytest.mark.skipif(os.getenv("NEREIDS_BIN_QUADRATURE") != "1", reason="slow: joint thermometry on paired detector arms")
 def test_common_bin_integrals():
+    _pre_origin_calibration()
     isotopes = [(nereids.create_resonance_data(z, a, mass, 1e-5, [(e, .5, .15, .8)], formalism="slbw"), start)
                 for z, a, mass, e, start in [(26, 56, 55, 48, .00022), (9, 19, 19, 58, .00040)]]
     path = Path(__file__).resolve().parents[1] / "crates/nereids-counts/src/model_tests/grid_counts.csv"
@@ -285,3 +322,34 @@ def test_common_bin_integrals():
             np.testing.assert_allclose(fit.densities, [.00025, .00045], rtol=1e-5, atol=0)
             assert abs(fit.temperature_k-296.) < .05
             assert fit.max_grid_shift <= .1
+
+
+def _pre_origin_calibration():
+    material = nereids.create_resonance_data(26, 56, 55., 1e-5, [(195., .5, .3, 2.)], formalism="slbw")
+    isotopes = [(material, .00015)]
+    edges = 127.8 + .16*np.arange(12)
+    dummy = np.full(11, 1_600_000)
+    sigma = np.full(11, 1e-5)
+    options = dict(family="moderator", flight_path_m=25., temperature_k=0., grid=(5., 300., 3, 32))
+    beam = [np.log(1e7)]*4
+    for rate in [.102, .098]:
+        truth = (.48, .27, rate, .13, 0., 0.)
+        predicted = nereids.fit_transmission(None, dummy, sigma, isotopes, bin_edges_us=edges,
+                                             fix_densities=True, shape=truth, **options).predicted
+        counts = nereids.fit_counts(dummy, dummy, edges, isotopes, fix_densities=True,
+                                    fixed_log_beam=beam, shape=truth, **options)
+        fit = dict(**options, pre_origin_limit=3.76233598875614e-7*(1+1e-6),
+                   shape=(.48, .27, (.1, .08, .2), .13, 0., 0.))
+        def transmission():
+            return nereids.calibrate_transmission(None, predicted, sigma, isotopes, bin_edges_us=edges, **fit)
+        def paired():
+            return nereids.calibrate_counts(np.rint(counts.expected_sample), np.rint(counts.expected_open),
+                                            edges, isotopes, t0_us=0., fixed_log_beam=beam, **fit)
+        for call, error in [(transmission, nereids.TransmissionPreOriginLimitError),
+                            (paired, nereids.CountsPreOriginLimitError)]:
+            if rate > .1:
+                cal, _ = call()
+                assert cal.as_dict()["values"][0] == pytest.approx(rate, abs=2e-5)
+            else:
+                with pytest.raises(error, match="pressing against.*127.800000.*pre_origin_limit"):
+                    call()

@@ -155,6 +155,10 @@ pub enum CountsError {
     InvalidPrediction,
     #[error("grid refinement shifts a parameter by {max_grid_shift} standard errors")]
     GridNotConverged { max_grid_shift: f64 },
+    #[error(transparent)]
+    Resolution(nereids_physics::resolution::ResolutionError),
+    #[error("The fit is pressing against the pre-origin limit. {0}")]
+    PreOriginLimit(nereids_physics::resolution::ResolutionError),
     #[error("no feasible descent step")]
     NoDescent,
     #[error("iteration limit reached at half deviance {half_deviance}")]
@@ -178,7 +182,7 @@ impl From<nereids_physics::xs::CrossSectionError> for CountsError {
 }
 impl From<nereids_physics::resolution::ResolutionError> for CountsError {
     fn from(e: nereids_physics::resolution::ResolutionError) -> Self {
-        Self::Physics(e.to_string())
+        Self::Resolution(e)
     }
 }
 

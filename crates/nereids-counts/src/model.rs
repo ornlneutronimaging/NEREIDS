@@ -1,7 +1,7 @@
 use crate::poisson::{PoissonError, PoissonModel};
 use crate::{Beam, BeamSpline, Calibration, CountsConfig, CountsData, CountsError, Parameter};
 use nereids_core::units::EnergyScale;
-use nereids_physics::resolution::DetectorQuadrature;
+use nereids_physics::resolution::{DetectorQuadrature, Resolution};
 use nereids_physics::{doppler, xs::CrossSectionPlan};
 
 use std::sync::{Arc, Mutex};
@@ -91,6 +91,32 @@ fn spectra(
 }
 
 impl<'a> Prepared<'a> {
+    pub(crate) fn sources_at(
+        plans: &[GroupPlan<'a>],
+        t: f64,
+        level: usize,
+    ) -> Result<Arc<Sources<'a>>, CountsError> {
+        Ok(Arc::new(
+            plans
+                .iter()
+                .map(|g| {
+                    g.iter()
+                        .map(|(plan, _)| {
+                            #[cfg(test)]
+                            crate::model::SPECTRUM_BUILDS
+                                .set(crate::model::SPECTRUM_BUILDS.get() + 1);
+                            Ok(doppler::SourceSpectrum::new(
+                                Arc::clone(plan),
+                                t,
+                                level,
+                                [t, t],
+                            )?)
+                        })
+                        .collect::<Result<_, CountsError>>()
+                })
+                .collect::<Result<_, _>>()?,
+        ))
+    }
     pub(crate) fn new(
         data: &CountsData,
         calibration: &Calibration,
@@ -107,6 +133,29 @@ impl<'a> Prepared<'a> {
         level: usize,
         shared: Option<&[GroupPlan<'a>]>,
         sources: Option<&Sources>,
+    ) -> Result<Self, CountsError> {
+        Self::with_stencil(
+            data,
+            calibration,
+            config,
+            level,
+            shared,
+            sources,
+            &calibration.resolution,
+            &[],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn with_stencil(
+        data: &CountsData,
+        calibration: &Calibration,
+        config: &'a CountsConfig,
+        level: usize,
+        shared: Option<&[GroupPlan<'a>]>,
+        sources: Option<&Sources>,
+        layout: &Resolution,
+        probes: &[Resolution],
     ) -> Result<Self, CountsError> {
         data.validate()?;
         let scale = calibration.energy_scale;
@@ -217,9 +266,8 @@ impl<'a> Prepared<'a> {
             let mut first = f64::INFINITY;
             let mut last = f64::NEG_INFINITY;
             for &(start, end) in &runs {
-                let (low, high) = calibration
-                    .resolution
-                    .detector_window(&edges[start..=end], config.pre_origin_limit)?
+                let (low, high) = layout
+                    .stencil_window(&edges[start..=end], config.pre_origin_limit, probes)?
                     .bounds;
                 if low <= 0. || !high.is_finite() {
                     return Err(nereids_physics::resolution::ResolutionError::GridRange.into());
@@ -237,14 +285,20 @@ impl<'a> Prepared<'a> {
         let mut nodes = Vec::new();
         let mut run_starts = Vec::new();
         for (start, end) in runs {
-            let quadrature = calibration.resolution.detector_quadrature_with_limit(
+            let quadrature = layout.stencil_quadrature(
                 &edges[start..=end],
                 &source_knots,
                 &features,
                 level,
                 config.nodes_per_bin,
                 config.pre_origin_limit,
+                probes,
             )?;
+            let quadrature = if probes.is_empty() {
+                quadrature
+            } else {
+                quadrature.translated_response(&calibration.resolution, &edges[start..=end], 0.)?
+            };
             let boundaries = quadrature.grid.cell_boundaries();
             first = first.min(boundaries[0]);
             last = last.max(boundaries[boundaries.len() - 1]);
@@ -261,6 +315,15 @@ impl<'a> Prepared<'a> {
         let energies: Vec<_> = nodes.iter().map(|&u| nominal.energy_ev(u)).collect();
         let spline = BeamSpline::on_interval(first, last, config.interior_knots)?;
         let basis = spline.design(&nodes)?;
+        let moderator_sources = if sources.is_none()
+            && !config.temperature.free()
+            && matches!(calibration.resolution, Resolution::IkedaCarpenter(_))
+        {
+            Some(Self::sources_at(&plans, config.temperature.initial, level)?)
+        } else {
+            None
+        };
+        let sources = sources.or(moderator_sources.as_deref());
         let fixed_spectra = if config.temperature.free() {
             None
         } else {

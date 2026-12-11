@@ -448,6 +448,9 @@ struct Options {
 }
 fn error(e: TransmissionError) -> PyErr {
     match e {
+        TransmissionError::PreOriginLimit(e) => TransmissionPreOriginLimitError::new_err(format!(
+            "The fit is pressing against the pre-origin limit. {e}"
+        )),
         TransmissionError::Model(ModelError::Resolution(e)) => PyValueError::new_err(e.to_string()),
         other => PyValueError::new_err(format!("{other:?}")),
     }
@@ -706,7 +709,13 @@ fn preview(
     .map_err(error)
 }
 
+pyo3::create_exception!(nereids, TransmissionPreOriginLimitError, PyValueError);
+
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add(
+        "TransmissionPreOriginLimitError",
+        m.py().get_type::<TransmissionPreOriginLimitError>(),
+    )?;
     m.add_class::<PyTraceDetectabilityReport>()?;
     m.add_function(wrap_pyfunction!(forward_model, m)?)?;
     m.add_function(wrap_pyfunction!(py_trace_detectability, m)?)?;

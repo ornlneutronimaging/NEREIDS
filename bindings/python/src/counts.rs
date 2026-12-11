@@ -13,8 +13,13 @@ use pyo3::prelude::*;
 
 pyo3::create_exception!(nereids, CountsFitError, PyValueError);
 
+pyo3::create_exception!(nereids, CountsPreOriginLimitError, CountsFitError);
+
 fn error(e: CountsError) -> PyErr {
-    CountsFitError::new_err(e.to_string())
+    match e {
+        CountsError::PreOriginLimit(_) => CountsPreOriginLimitError::new_err(e.to_string()),
+        _ => CountsFitError::new_err(e.to_string()),
+    }
 }
 
 type ReferenceSpec = (Limits, Limits, String, Vec<Limits>, Option<GridSpec>, f64);
@@ -31,6 +36,7 @@ fn parameter((initial, lower, upper): Limits) -> Parameter {
 #[pyclass(name = "CountsFit", get_all, frozen)]
 struct PyCountsFit {
     fitted_calibration: Option<PyCalibration>,
+    undetermined: Vec<String>,
     max_pre_origin_fraction: f64,
     refinement_level: usize,
     max_grid_shift: Option<f64>,
@@ -83,6 +89,16 @@ impl From<CountsFit> for PyCountsFit {
         }
         roles.extend(shape_roles.iter().map(|r| format!("{r:?}")));
         Self {
+            undetermined: f
+                .fitted_calibration
+                .as_ref()
+                .into_iter()
+                .flat_map(|c| c.covariance_roles.iter().zip(&c.active_bounds))
+                .filter_map(|(role, bound)| {
+                    (*bound == Some(nereids_physics::calibration::CalibrationBound::Undetermined))
+                        .then(|| format!("{role:?}"))
+                })
+                .collect(),
             fitted_calibration: f.fitted_calibration.map(|inner| PyCalibration { inner }),
             max_pre_origin_fraction: f.max_pre_origin_fraction,
             beam_shape_held: f.beam_shape_held,
@@ -348,6 +364,10 @@ fn _counts(
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyCountsFit>()?;
+    m.add(
+        "CountsPreOriginLimitError",
+        m.py().get_type::<CountsPreOriginLimitError>(),
+    )?;
     m.add("CountsFitError", m.py().get_type::<CountsFitError>())?;
     m.add_function(wrap_pyfunction!(_counts, m)?)
 }

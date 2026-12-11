@@ -66,14 +66,6 @@ pub(super) struct TableKernel<'a> {
 }
 
 impl TableKernel<'_> {
-    pub(super) fn set_moments(&mut self, mean: f64, sigma: f64) {
-        for ((i, _, scale), shift) in self.components.iter_mut().zip(self.shifts.iter_mut()) {
-            let moments = &self.table.integrals[*i];
-            *scale = sigma / moments.sigma;
-            *shift = mean - *scale * moments.centroid;
-        }
-    }
-
     pub(super) fn support(&self) -> (f64, f64) {
         let mut lo = f64::INFINITY;
         let mut hi = f64::NEG_INFINITY;
@@ -303,26 +295,6 @@ impl TabulatedResolution {
                 mean + scale * (v.last_rise_us - v.centroid).max(0.)
             })
             .fold(mean, f64::max)
-    }
-
-    pub(super) fn standardized_support(&self, i: usize) -> (f64, f64) {
-        let moments = &self.integrals[i];
-        let (x, y) = &self.kernels[i];
-        let tolerance = moments.area.last().unwrap() * f64::EPSILON;
-        let mut tail = 0.0;
-        let mut last = x.len() - 1;
-        while last > 0 {
-            let next = tail + (x[last] - x[last - 1]) * (y[last] + y[last - 1]) * 0.5;
-            if next > tolerance {
-                break;
-            }
-            tail = next;
-            last -= 1;
-        }
-        (
-            (x[0] - moments.centroid) / moments.sigma,
-            (x[last] - moments.centroid) / moments.sigma,
-        )
     }
 
     pub(super) fn flight_bounds(&self, early: f64, late: f64) -> (f64, f64) {

@@ -1122,7 +1122,7 @@ source = "scripts/resolution_reference.py, SciPy 1.17.1 gammaincc, quad and bren
 
 ["nereids-physics::resolution::tests::folded_moderator_quadrature_between_references"]
 kind = "other-implementation"
-source = "scripts/resolution_reference.py, SciPy 1.17.1 gamma CDF and direct quadrature of the storage convolution and a 0.35-microsecond triangular channel at alpha=2."
+source = "scripts/resolution_reference.py, SciPy 1.17.1 gamma CDF and direct quadrature of the storage convolution and a 0.35-microsecond triangular channel at alpha=2. scripts/moderator_bin_reference.py generates crates/nereids-physics/tests/data/moderator_bins.csv by Gauss-Legendre integration over incident time and emission delay with the Erlang density and its exponential storage convolution (SciPy 1.18.1 hyp1f1)."
 
 ["nereids-physics::resolution::tests::tabulated_midpoint_preserves_delay_and_width"]
 kind = "closed-form"
@@ -2048,7 +2048,7 @@ version = "CPython 3.15, 512 midpoint panels per detector bin"
 
 ["nereids-transmission::model::tests::gaussian_geometry_columns"]
 kind = "closed-form"
-source = "Gaussian line convolved with Gaussian resolution: deficit A w exp(-(E-c)^2/V)/sqrt(V), V=w^2+(2 E)^2 ((dt/t)^2+(dL/L)^2), E proportional to (L/t)^2. Differentiate in time origin, path and Gaussian widths at an integer padding interval count. The mode-centered exponential tail has zero first derivative at zero decay. Binned derivatives of all five geometry parameters are compared with central differences on independently rebuilt grids at two refinements. A free time origin must admit both derivative probes when the first bin starts at 83 us. Fixed-geometry predictions give direct comparisons for tabulated, moderator and Gaussian decay kernels, including a 2.4 us decay above the material range."
+source = "Gaussian line convolved with Gaussian resolution: deficit A w exp(-(E-c)^2/V)/sqrt(V), V=w^2+(2 E)^2 ((dt/t)^2+(dL/L)^2), E proportional to (L/t)^2. Differentiate in time origin, path and Gaussian widths at an integer padding interval count. The mode-centered exponential tail has zero first derivative at zero decay. Binned derivatives of all five geometry parameters are compared with central differences on independently rebuilt grids at two refinements. A free time origin must admit both derivative probes when the first bin starts at 83 us. At the 195 eV resonance the R column at zero is compared with refined common-grid predictions. The truncated objective is checked at R=0.13. Fixed-geometry predictions give direct comparisons for tabulated, moderator and Gaussian decay kernels, including a 2.4 us decay above the material range."
 
 ["nereids-counts::model_tests::grid::saturated_detector_bins"]
 kind = "other-implementation"

@@ -66,7 +66,7 @@ T = nereids.forward_model(energies, [(hf, 5e-5)], temperature_k=300.0, resolutio
 `ic.kernel_at(energy_ev)` returns the `(tof_offsets_us, weights)` kernel at one
 energy for inspection.
 
-A moderator calibration shares its synthesized table across geometry probes, refinement levels and map pixels with the same shape and synthesis grid. Pass the returned calibration object to either fitter to retain the moderator law.
+A moderator calibration shares its pulse parameters and delay bounds across geometry probes, refinement levels and map pixels with the same shape and synthesis grid. Sampled tables are constructed on request. Pass the returned calibration object to either fitter to retain the moderator law.
 
 ## Calibrate on a reference
 
@@ -90,12 +90,14 @@ For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isot
 | `alpha_constant` | Intercept of α(E) | µs⁻¹ |
 | `beta` | Inverse storage lifetime | µs⁻¹, positive |
 | `storage_fraction` | Stored fraction | 0 to 1 |
-| `burst_sigma_us` | Gaussian burst standard deviation | µs, nonnegative |
-| `channel_fwhm_us` | Triangular channel FWHM | µs, nonnegative |
+| `burst_sigma_us` | Gaussian burst standard deviation (start above zero to fit) | µs, nonnegative |
+| `channel_fwhm_us` | Triangular channel FWHM (start above zero to fit) | µs, nonnegative |
 
 The prompt rate must stay positive on the synthesis grid. For example, `shape=(0.48, 0.27, 0.1, (0.13, 0., 0.3), 0., 0.)` fits the stored fraction. A zero stored fraction gives pure prompt emission.
 
-For time-bin fits, `pre_origin_limit` sets the maximum fraction of a flat incident beam's bin response that may come from negative flight times. The default is `1e-6`. Fits expose `max_pre_origin_fraction` and calibrations include it in the statistics dictionary. Point-sampled transmission fits report zero. The fraction measures truncation of the incident-time domain and uses the moderator shape at the upper reference energy below the origin.
+A symmetric fold changes the response quadratically near zero width. A free width started at zero is undetermined. Positive starts are fitted in squared width and returned in microseconds. Counts maps take a fixed moderator calibration shared by all pixels. Calibrate a representative spectrum first when the shape is unknown.
+
+For time-bin fits, `pre_origin_limit` sets the maximum fraction of a flat incident beam's bin response that may come from negative flight times. The default is `1e-6` for all kernel families. An optimum constrained by this limit raises `CountsPreOriginLimitError` or `TransmissionPreOriginLimitError` with the limiting bin and possible remedies. Fits expose `max_pre_origin_fraction` and calibrations include it in the statistics dictionary. Point-sampled transmission fits report zero. The fraction measures truncation of the incident-time domain and uses the moderator shape at the upper reference energy below the origin.
 
 
 ## Choosing a calibrant (important)

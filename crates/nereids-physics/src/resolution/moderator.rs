@@ -1,20 +1,23 @@
 use super::ikeda_carpenter::{EnergyLaw, IkedaCarpenter, IkedaCarpenterParams, SynthesisGrid};
 use super::{Resolution, ResolutionError};
 use crate::calibration::CalibrationRole;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex, OnceLock,
+    atomic::{AtomicUsize, Ordering},
+};
 
 /// Slowing-down slope and intercept, storage rate and fraction, burst sigma and channel FWHM.
 #[derive(Clone, Debug)]
 pub struct Moderator<P> {
     grid: SynthesisGrid,
     pub shape: [P; 6],
-    cache: Arc<Mutex<PulseCache>>,
+    cache: Arc<PulseCache>,
 }
 
 #[derive(Default, Debug)]
 struct PulseCache {
-    entry: Option<([f64; 6], Resolution)>,
-    builds: usize,
+    entry: Mutex<Option<([f64; 6], Arc<OnceLock<Result<Resolution, ResolutionError>>>)>>,
+    builds: AtomicUsize,
 }
 
 impl<P> Moderator<P> {
@@ -27,7 +30,7 @@ impl<P> Moderator<P> {
     }
 
     pub fn synthesis_count(&self) -> usize {
-        self.cache.lock().unwrap().builds
+        self.cache.builds.load(Ordering::Relaxed)
     }
 
     pub const ROLES: [CalibrationRole; 6] = {
@@ -52,23 +55,36 @@ impl<P> Moderator<P> {
             ));
         };
         let key = [a0, a1, beta, fraction, burst, channel];
-        let mut cache = self.cache.lock().unwrap();
-        if let Some((previous, resolution)) = &cache.entry
-            && previous == &key
-        {
-            return resolution.with_flight_path(path);
+        if !path.is_finite() || path <= 0. {
+            return Err(ResolutionError::InvalidFlightPath);
         }
-        let params = IkedaCarpenterParams {
-            alpha: EnergyLaw::SqrtE { a0, a1 },
-            beta,
-            r: EnergyLaw::Const(fraction),
-            burst_sigma_us: Some(burst),
-            channel_fwhm_us: Some(channel),
+        let cell = {
+            let mut entry = self
+                .cache
+                .entry
+                .lock()
+                .map_err(|_| ResolutionError::CacheUnavailable)?;
+            if entry.as_ref().is_none_or(|(k, _)| *k != key) {
+                *entry = Some((key, Arc::new(OnceLock::new())));
+            }
+            Arc::clone(&entry.as_ref().unwrap().1)
         };
-        let resolution =
-            Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(params, path, &self.grid)?));
-        cache.builds += 1;
-        cache.entry = Some((key, resolution.clone()));
-        Ok(resolution)
+        cell.get_or_init(|| {
+            let params = IkedaCarpenterParams {
+                alpha: EnergyLaw::SqrtE { a0, a1 },
+                beta,
+                r: EnergyLaw::Const(fraction),
+                burst_sigma_us: Some(burst),
+                channel_fwhm_us: Some(channel),
+            };
+            let resolution = Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(
+                params, path, &self.grid,
+            )?));
+            self.cache.builds.fetch_add(1, Ordering::Relaxed);
+            Ok(resolution)
+        })
+        .as_ref()
+        .map_err(Clone::clone)?
+        .with_flight_path(path)
     }
 }

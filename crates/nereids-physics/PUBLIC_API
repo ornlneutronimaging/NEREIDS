@@ -202,3 +202,13 @@ let pulse = Resolution::Gaussian(GaussianParams::new(25., 0., 0., 0.)?);
 assert_eq!(pulse.detector_axis_bounds(&[100., 101., 102.])?, (100., 102.));
 # Ok::<(), nereids_physics::resolution::ResolutionError>(())
 ```
+
+## detector_quadrature_with_limit
+
+```rust
+use nereids_physics::resolution::{GaussianParams, Resolution};
+let source = Resolution::Gaussian(GaussianParams::new(25., 0., 0., 0.)?);
+let response = source.detector_quadrature_with_limit(&[100., 101.], &[], &[], 0, 4, 1e-8)?;
+assert_eq!(response.max_pre_origin_fraction, 0.);
+# Ok::<(), nereids_physics::resolution::ResolutionError>(())
+```

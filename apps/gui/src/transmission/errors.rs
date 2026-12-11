@@ -37,6 +37,7 @@ pub(super) fn model_error(error: ModelError) -> String {
 
 pub(crate) fn fit_error(error: TransmissionError) -> String {
     match error {
+        TransmissionError::PreOriginLimit(error) => format!("The fit is pressing against the pre-origin limit. {error}"),
         TransmissionError::Model(error) => model_error(error),
         TransmissionError::InvalidInput => "Check the lengths and values of the transmission inputs.".into(),
         TransmissionError::NoResonance => "The included energy bins contain no resonance.".into(),

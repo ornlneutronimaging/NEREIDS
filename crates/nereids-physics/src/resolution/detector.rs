@@ -64,6 +64,7 @@ impl Resolution {
             order,
             super::DEFAULT_PRE_ORIGIN_LIMIT,
             false,
+            &[],
         )
     }
 
@@ -87,7 +88,43 @@ impl Resolution {
             order,
             pre_origin_limit,
             true,
+            &[],
         )
+    }
+
+    /// Prepare a single flight-time layout covering the feasible pulse shapes in a difference stencil.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stencil_quadrature(
+        &self,
+        edges: &[f64],
+        knots: &[f64],
+        features: &[(f64, f64)],
+        level: usize,
+        order: usize,
+        limit: f64,
+        probes: &[Resolution],
+    ) -> Result<DetectorQuadrature, ResolutionError> {
+        self.quadrature(edges, knots, features, level, order, limit, true, probes)
+    }
+
+    pub fn stencil_window(
+        &self,
+        edges: &[f64],
+        limit: f64,
+        probes: &[Resolution],
+    ) -> Result<super::DetectorWindow, ResolutionError> {
+        let mut window = self.detector_window(edges, limit)?;
+        for probe in probes {
+            match probe.detector_window(edges, limit) {
+                Ok(next) => {
+                    window.bounds.0 = window.bounds.0.min(next.bounds.0);
+                    window.bounds.1 = window.bounds.1.max(next.bounds.1);
+                }
+                Err(ResolutionError::PreOrigin { .. }) => (),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(window)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -100,12 +137,13 @@ impl Resolution {
         order: usize,
         pre_origin_limit: f64,
         compact: bool,
+        probes: &[Resolution],
     ) -> Result<DetectorQuadrature, ResolutionError> {
         if edges.len() < 2 || source_knots_us.iter().any(|t| !t.is_finite()) {
             return Err(ResolutionError::InvalidTime);
         }
         let last = edges[edges.len() - 1];
-        let window = self.detector_window(edges, pre_origin_limit)?;
+        let window = self.stencil_window(edges, pre_origin_limit, probes)?;
         let (low, high) = window.bounds;
         if low <= 0. || !high.is_finite() {
             return Err(ResolutionError::GridRange);
@@ -225,7 +263,7 @@ impl Kernel<'_> {
 }
 
 impl DetectorQuadrature {
-    fn on_grid(
+    pub(super) fn on_grid(
         resolution: &Resolution,
         edges: &[f64],
         grid: FlightTimeGrid,

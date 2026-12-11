@@ -313,6 +313,15 @@ pub fn map_counts(
     config: &CountsConfig,
     progress: &Progress<'_>,
 ) -> Result<CountsMap, CountsError> {
+    if config
+        .moderator
+        .as_ref()
+        .is_some_and(|m| m.shape.iter().any(|p| p.free()))
+    {
+        return Err(CountsError::InvalidInput(
+            "Calibrate the moderator shape first and pass the fixed calibration to the counts map.",
+        ));
+    }
     let first = cube
         .regions
         .first()

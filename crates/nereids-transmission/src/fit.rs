@@ -20,6 +20,7 @@ pub struct LastIterate {
 
 #[derive(Debug)]
 pub enum TransmissionError {
+    PreOriginLimit(nereids_physics::resolution::ResolutionError),
     InvalidInput,
     Model(ModelError),
     NoResonance,
@@ -126,6 +127,7 @@ pub struct TransmissionFit {
 }
 
 struct Prepared<'a> {
+    variance: Vec<usize>,
     reference_energy_ev: f64,
     segments: Vec<(std::ops::Range<usize>, TransmissionModel<'a>)>,
     bins: usize,
@@ -257,12 +259,36 @@ impl<'a> Prepared<'a> {
             .map_err(TransmissionError::from)?;
             segments.push((start..i, model));
         }
-        let (start, bounds) = layout
-            .free_parameters()
+        let free = layout.free_parameters();
+        let variance: Vec<_> = free
+            .iter()
+            .enumerate()
+            .filter_map(|(j, (role, x, _))| {
+                (matches!(layout.instrument, crate::Instrument::Moderator(_))
+                    && matches!(role, Role::Resolution(4 | 5))
+                    && *x > 0.)
+                    .then_some(j)
+            })
+            .collect();
+        for (_, model) in &mut segments {
+            model.use_variances(&variance);
+        }
+        let (start, bounds) = free
             .into_iter()
-            .map(|(_, x, b)| (x, b))
+            .enumerate()
+            .map(|(j, (_, x, (lo, hi)))| {
+                (
+                    x,
+                    if variance.contains(&j) {
+                        (lo.max(0.).powi(2), hi.powi(2))
+                    } else {
+                        (lo, hi)
+                    },
+                )
+            })
             .unzip();
         Ok(Self {
+            variance,
             segments,
             bins: times.len(),
             reference_energy_ev: layout.normalization.reference_ev,
@@ -330,44 +356,6 @@ impl<'a> Prepared<'a> {
         Ok(())
     }
 
-    fn estimates(
-        &self,
-        state: &LmState,
-        covariance: &[Vec<f64>],
-        undetermined: &[usize],
-    ) -> Vec<Estimate> {
-        let mut fitted = state
-            .parameters
-            .iter()
-            .copied()
-            .zip(state.active_bounds.iter().copied())
-            .enumerate();
-        let mut errors = covariance.iter().enumerate().map(|(i, row)| row[i].sqrt());
-        self.entries
-            .iter()
-            .map(|&(role, parameter)| {
-                let (value, bound, identified) = match parameter {
-                    Parameter::Fixed(x) => (x, ActiveBound::Fixed, false),
-                    Parameter::Free { .. } => {
-                        let (j, (x, b)) = fitted.next().unwrap();
-                        (x, b, !undetermined.contains(&j))
-                    }
-                };
-                let standard_error = if identified && bound == ActiveBound::Free {
-                    errors.next()
-                } else {
-                    None
-                };
-                Estimate {
-                    role,
-                    value,
-                    bound,
-                    standard_error,
-                }
-            })
-            .collect()
-    }
-
     fn error(&self, error: LmError) -> TransmissionError {
         let free_role = |parameter| {
             self.entries
@@ -382,6 +370,7 @@ impl<'a> Prepared<'a> {
                 role: free_role(parameter),
             },
             LmError::Model(e) => e.into(),
+            LmError::PreOriginLimit(e) => TransmissionError::PreOriginLimit(e),
             LmError::InvalidInput => TransmissionError::InvalidInput,
             LmError::InvalidSigma { point } => TransmissionError::InvalidSigma { point },
             LmError::NonFinitePrediction { point } => {
@@ -419,9 +408,12 @@ impl<'a> Prepared<'a> {
             .enumerate()
             .map(|(i, &x)| (!data.excluded.is_some_and(|m| m[i])).then_some(x))
             .collect();
-        let fit =
-            least_squares(self, &y, data.sigma, start, &self.bounds).map_err(|e| self.error(e))?;
-        let parameters = self.estimates(&fit.state, &fit.covariance, &fit.undetermined);
+        let mut start = start.to_vec();
+        for &j in &self.variance {
+            start[j] = start[j].powi(2);
+        }
+        let mut fit =
+            least_squares(self, &y, data.sigma, &start, &self.bounds).map_err(|e| self.error(e))?;
         let p = &fit.state.parameters;
         let predicted = self.evaluate(p, false).map_err(TransmissionError::from)?;
         let finer = fine.evaluate(p, false).map_err(TransmissionError::from)?;
@@ -466,6 +458,17 @@ impl<'a> Prepared<'a> {
                 max_grid_shift = max_grid_shift.max(shift);
             }
         }
+        for (row, &i) in fit.covariance.iter_mut().zip(&free) {
+            for (v, &j) in row.iter_mut().zip(&free) {
+                if self.variance.contains(&i) {
+                    *v /= 2. * p[i].sqrt();
+                }
+                if self.variance.contains(&j) {
+                    *v /= 2. * p[j].sqrt();
+                }
+            }
+        }
+        let parameters = self.estimates(&fit.state, &fit.covariance, &fit.undetermined);
         let mut max_pre_origin_fraction = 0.0_f64;
         for (range, model) in &self.segments {
             let mask = data.excluded.map(|m| &m[range.clone()]);
@@ -498,6 +501,15 @@ impl<'a> Prepared<'a> {
 }
 
 impl crate::lm::Model for Prepared<'_> {
+    fn pre_origin_binding(&self, p: &[f64], limit: f64) -> Result<bool, ModelError> {
+        for (_, model) in &self.segments {
+            if model.pre_origin_fraction(p, None)? >= limit * (1. - f64::EPSILON.sqrt()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn predict(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
         out.copy_from_slice(&self.evaluate(p, false)?);
         Ok(())
@@ -611,6 +623,7 @@ fn fit_cached<'a>(
     Ok(fit)
 }
 
+mod estimates;
 mod map;
 pub use map::{
     Progress, RegionNuisance, TransmissionCube, TransmissionMap, map_transmission,
@@ -741,6 +754,7 @@ pub fn calibrate_transmission(
         result.covariance_roles.push(role);
         result.values.push(p.value);
         result.active_bounds.push(match p.bound {
+            _ if fit.undetermined.contains(&p.role) => Some(CalibrationBound::Undetermined),
             ActiveBound::Lower => Some(CalibrationBound::Lower),
             ActiveBound::Upper => Some(CalibrationBound::Upper),
             _ => None,

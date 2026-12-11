@@ -3,6 +3,10 @@ mod linear;
 use linear::Cholesky;
 
 pub(crate) trait PoissonModel {
+    fn pre_origin_binding(&self, _p: &[f64]) -> Result<bool, PoissonError> {
+        Ok(false)
+    }
+
     fn singular_information(&self, _columns: &[usize]) -> PoissonError {
         PoissonError::SingularInformation
     }
@@ -243,8 +247,10 @@ impl Scoring {
         bounds: &Bounds,
         deviance: f64,
         stationary: bool,
+        constraint: &mut Option<PoissonError>,
     ) -> Result<(Vec<f64>, f64), PoissonError> {
-        let search = |direction: &[f64]| -> Result<Option<(Vec<f64>, f64)>, PoissonError> {
+        *constraint = None;
+        let mut search = |direction: &[f64]| -> Result<Option<(Vec<f64>, f64)>, PoissonError> {
             let mut fraction = 1.0;
             for _ in 0..64 {
                 let mut trial = parameters.to_vec();
@@ -269,6 +275,12 @@ impl Scoring {
                         }
                         Ok(value) if value < deviance => {
                             return Ok(Some((trial, value)));
+                        }
+                        Err(PoissonError::Model(crate::CountsError::Resolution(
+                            e @ nereids_physics::resolution::ResolutionError::PreOrigin { .. },
+                        ))) => {
+                            *constraint =
+                                Some(PoissonError::Model(crate::CountsError::PreOriginLimit(e)));
                         }
                         Ok(_)
                         | Err(
@@ -297,7 +309,8 @@ impl Scoring {
                     }
                 })
                 .collect();
-            return search(&direction)?.ok_or(PoissonError::NoDescent);
+            return search(&direction)?
+                .ok_or_else(|| constraint.take().unwrap_or(PoissonError::NoDescent));
         }
         for damping in [0.0, 1e-4, 1e-2, 1.0, 100.0, 1e4] {
             let Ok(factor) = Cholesky::factor(&self.information, damping) else {
@@ -321,7 +334,8 @@ impl Scoring {
             })
             .collect();
         if diagonal.iter().all(|v| v.is_finite()) {
-            return search(&diagonal)?.ok_or(PoissonError::NoDescent);
+            return search(&diagonal)?
+                .ok_or_else(|| constraint.take().unwrap_or(PoissonError::NoDescent));
         }
         Err(PoissonError::NumericalRange)
     }
@@ -357,6 +371,7 @@ pub(crate) fn fit_poisson(
         }
         parameters.push(x.clamp(lo, hi));
     }
+    let mut constraint = None;
     for iterations in 0..=max_iterations {
         let expected = model.expected(&parameters)?;
         let deviance = half_deviance(counts, &expected)?;
@@ -382,7 +397,15 @@ pub(crate) fn fit_poisson(
         let mut converged = false;
         if stationary || iterations < max_iterations {
             let (trial, _) = scoring
-                .step(model, counts, &parameters, bounds, deviance, stationary)
+                .step(
+                    model,
+                    counts,
+                    &parameters,
+                    bounds,
+                    deviance,
+                    stationary,
+                    &mut constraint,
+                )
                 .map_err(|e| match (&e, &factor) {
                     (PoissonError::NoDescent, Err(indices)) => {
                         let columns: Vec<_> = indices.iter().map(|&i| scoring.free[i]).collect();
@@ -411,6 +434,9 @@ pub(crate) fn fit_poisson(
         return if converged {
             Ok(fit)
         } else {
+            if constraint.is_some() && model.pre_origin_binding(&fit.parameters)? {
+                return Err(constraint.unwrap());
+            }
             Err(PoissonError::IterationLimit(fit))
         };
     }

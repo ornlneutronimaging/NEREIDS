@@ -1,5 +1,6 @@
 mod detector;
 mod flight_time;
+mod folded_pulse;
 mod gaussian;
 mod grid;
 pub mod ikeda_carpenter;
@@ -46,6 +47,20 @@ pub enum ResolutionError {
     InvalidTime,
     #[error("resolution support exceeds the representable working grid")]
     GridRange,
+    #[error(
+        "The bin from {low:.6} to {high:.6} µs after time zero ({energy:.6} eV) has {fraction:.16e} of its response before the origin, exceeding the limit {limit:.16e}. {remedy}, exclude bins starting before {cutoff:.4} µs, or increase pre_origin_limit to accept the omission."
+    )]
+    PreOrigin {
+        low: f64,
+        high: f64,
+        energy: f64,
+        fraction: f64,
+        limit: f64,
+        cutoff: f64,
+        remedy: &'static str,
+    },
+    #[error("unable to access the cached moderator pulse")]
+    CacheUnavailable,
     #[error("quadrature cell limit reached at refinement level {level}")]
     GridNotConverged { level: usize },
     #[error("{0}")]
@@ -63,7 +78,7 @@ enum Kernel<'a> {
     Gaussian(gaussian::Gaussian),
     Tabulated(tabulated::TableKernel<'a>),
     Pulse(ikeda_carpenter::Pulse),
-    Blend(ikeda_carpenter::Pulse, tabulated::TableKernel<'a>, f64),
+    Folded(folded_pulse::FoldedPulse),
 }
 
 impl Kernel<'_> {
@@ -71,10 +86,7 @@ impl Kernel<'_> {
         match self {
             Self::Gaussian(k) => k.support(),
             Self::Pulse(k) => (0.0, k.horizon()),
-            Self::Blend(p, t, _) => {
-                let (lo, hi) = t.support();
-                (lo.min(0.), hi.max(p.horizon()))
-            }
+            Self::Folded(k) => k.support(),
             Self::Tabulated(k) => k.support(),
         }
     }
@@ -82,10 +94,7 @@ impl Kernel<'_> {
         match self {
             Self::Gaussian(k) => k.probability(lo, hi),
             Self::Pulse(k) => k.probability(lo, hi),
-            Self::Blend(p, t, w) => {
-                let base = p.probability(lo, hi);
-                w.mul_add((t.cdf(hi) - t.cdf(lo)).max(0.) - base, base)
-            }
+            Self::Folded(k) => (k.survival(lo) - k.survival(hi)).max(0.),
             Self::Tabulated(k) => (k.cdf(hi) - k.cdf(lo)).max(0.0),
         }
     }
@@ -108,7 +117,7 @@ impl Resolution {
             match &mut result {
                 Self::Gaussian(g) => g.flight_path_m = path,
                 Self::Tabulated(t) => Arc::make_mut(t).flight_path_m = path,
-                Self::IkedaCarpenter(ic) => Arc::make_mut(ic).tabulated.flight_path_m = path,
+                Self::IkedaCarpenter(ic) => Arc::make_mut(ic).flight_path_m = path,
             }
         }
         Ok(result)
@@ -258,8 +267,18 @@ impl Resolution {
                     * (b - a)
             };
             let omitted = |start: f64| -> f64 {
-                if let Kernel::Pulse(pulse) = &origin {
-                    return pulse.mean_survival(start, width, &rule);
+                match &origin {
+                    Kernel::Pulse(p) => {
+                        return p.mean_survival(start, width, &rule, 2. * p.horizon(), |t| {
+                            p.survival(t)
+                        });
+                    }
+                    Kernel::Folded(f) => {
+                        return f
+                            .pulse
+                            .mean_survival(start, width, &rule, f.support().1, |t| f.survival(t));
+                    }
+                    _ => (),
                 }
                 (0..16)
                     .map(|i| {
@@ -289,16 +308,22 @@ impl Resolution {
                     }
                 }
                 let energy = scale.energy_ev(bin[0].midpoint(bin[1]));
-                let change = if matches!(self, Self::IkedaCarpenter(_)) {
-                    "Shorten the storage lifetime, reduce the storage fraction"
-                } else {
-                    "Narrow the pulse"
+                let remedy = match self {
+                    Self::IkedaCarpenter(ic) if ic.params().r.eval(ic.energy(f64::MAX)) > 0. => {
+                        "Shorten the storage lifetime or reduce the storage fraction"
+                    }
+                    Self::IkedaCarpenter(_) => "Increase the slowing-down rate",
+                    _ => "Narrow the pulse",
                 };
-                let cutoff = (right * 1e4).ceil() / 1e4;
-                return Err(ResolutionError::InvalidFormat(format!(
-                    "The bin from {:.6} to {:.6} µs after time zero ({energy:.6} eV) has {fraction:.8e} of its response before the origin, exceeding the limit {pre_origin_limit:.8e}. {change}, exclude bins starting before {cutoff:.4} µs, or increase pre_origin_limit to accept the omission.",
-                    bin[0], bin[1]
-                )));
+                return Err(ResolutionError::PreOrigin {
+                    low: bin[0],
+                    high: bin[1],
+                    energy,
+                    fraction,
+                    limit: pre_origin_limit,
+                    cutoff: (right * 1e4).ceil() / 1e4,
+                    remedy,
+                });
             }
             let limit = pre_origin_limit.min(1e-8) * width;
             let mut mass = 0.;
