@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import tomllib
@@ -16,21 +17,58 @@ def run(command, **kwargs):
     return subprocess.run(command, text=True, **kwargs)
 
 
-def rust_tests(packages, pattern):
-    scope = [arg for p in packages for arg in ("-p", p)] if packages else ["--workspace", "--exclude", "nereids-python"]
+def nextest_suites(scope):
     listing = subprocess.check_output(["cargo", "nextest", "list", "--build-jobs", "2", *scope,
                                        "--message-format", "json"], text=True)
     targets = {p["id"]: p["targets"] for p in metadata()}
+    for binary, suite in json.loads(listing)["rust-suites"].items():
+        name, entry = suite_target(targets[suite["package-id"]], suite)
+        kind = suite["kind"]
+        selector = ["--lib"] if kind == "lib" else [f"--{kind}", name]
+        ignored = [case for case, data in suite["testcases"].items() if data["ignored"]]
+        yield binary, suite["package-name"], selector, entry, ignored
+
+
+def libtest_suites(scope):
+    packages = {p["id"]: p["name"] for p in metadata()}
+    artifacts = subprocess.check_output(["cargo", "test", "-j", "2", *scope, "--no-run",
+                                         "--message-format=json-render-diagnostics"], text=True)
+    for line in artifacts.splitlines():
+        artifact = json.loads(line)
+        if (artifact["reason"] != "compiler-artifact" or not artifact["profile"]["test"]
+                or not artifact["executable"]):
+            continue
+        package = packages[artifact["package_id"]]
+        target = artifact["target"]
+        name = target["name"]
+        kind = target["kind"][0]
+        if kind in ("lib", "rlib", "cdylib", "dylib", "staticlib", "proc-macro"):
+            binary, selector = package, ["--lib"]
+        else:
+            binary = f"{package}::{name}" if kind == "test" else f"{package}::{kind}/{name}"
+            selector = [f"--{kind}", name]
+        listing = subprocess.check_output([artifact["executable"], "--list", "--ignored", "--format", "terse"],
+                                          cwd=Path(artifact["manifest_path"]).parent, text=True)
+        ignored = []
+        for row in listing.splitlines():
+            case, sep, label = row.rpartition(": ")
+            if not sep or label not in ("test", "benchmark"):
+                raise SystemExit(f"{binary}: unexpected libtest listing row {row!r}")
+            ignored.append(case)
+        yield binary, package, selector, Path(target["src_path"]).relative_to(Path.cwd()), ignored
+
+
+def rust_tests(packages, pattern):
+    scope = [arg for p in packages for arg in ("-p", p)] if packages else ["--workspace", "--exclude", "nereids-python"]
+    discover = nextest_suites if shutil.which("cargo-nextest") else libtest_suites
     annotations = rust_annotations(workspace_files())
     manifest = tomllib.loads(MANIFEST.read_text())
     groups = []
-    for binary, suite in json.loads(listing)["rust-suites"].items():
-        kind = suite["kind"]
-        name, entry = suite_target(targets[suite["package-id"]], suite)
+    for binary, package, selector, entry, ignored in discover(scope):
         slow = []
         opened = {}
-        for case, data in suite["testcases"].items():
-            if not data["ignored"] or pattern not in case:
+        for case in ignored:
+            if pattern not in case:
                 continue
             reason = annotations.get((owner(entry, case), case.split("::")[-1]))
             key = f"{binary}::{case}"
@@ -41,8 +79,7 @@ def rust_tests(packages, pattern):
             else:
                 opened[case] = reason
         if slow or opened:
-            selector = ["--lib"] if kind == "lib" else [f"--{kind}", name]
-            command = ["cargo", "test", "-j", "2", "-p", suite["package-name"], *selector]
+            command = ["cargo", "test", "-j", "2", "-p", package, *selector]
             groups.append((binary, command, slow, opened))
 
     print("Required Rust tests", flush=True)
