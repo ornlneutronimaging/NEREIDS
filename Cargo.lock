@@ -2821,7 +2821,6 @@ dependencies = [
 name = "nereids-pipeline"
 version = "0.3.0"
 dependencies = [
- "endf-mat",
  "ndarray",
  "nereids-core",
  "nereids-endf",

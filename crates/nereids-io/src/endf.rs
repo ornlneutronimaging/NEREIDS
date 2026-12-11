@@ -1,4 +1,3 @@
-use endf_mat as elements;
 use nereids_core::types::Isotope;
 use nereids_endf::{parser::parse_endf, resonance::ResonanceData};
 use std::fs;
@@ -52,7 +51,7 @@ impl EndfLibrary {
     }
 
     fn zip_filename(&self, isotope: &Isotope, mat: u32) -> String {
-        let sym = elements::element_symbol(isotope.z()).unwrap_or("X");
+        let sym = isotope.element_symbol().unwrap_or("X");
         let z = isotope.z();
         let a = isotope.a();
         match self {
@@ -72,7 +71,7 @@ fn default_cache_dir(library: EndfLibrary) -> PathBuf {
 }
 
 pub fn default_cache_file_path(isotope: &Isotope, library: EndfLibrary) -> PathBuf {
-    let sym = elements::element_symbol(isotope.z()).unwrap_or("X");
+    let sym = isotope.element_symbol().unwrap_or("X");
     default_cache_dir(library).join(format!("{}-{}.endf", sym, isotope.a()))
 }
 
@@ -99,7 +98,7 @@ impl EndfRetriever {
     }
 
     fn cache_file_path(&self, isotope: &Isotope, library: EndfLibrary) -> PathBuf {
-        let sym = elements::element_symbol(isotope.z()).unwrap_or("X");
+        let sym = isotope.element_symbol().unwrap_or("X");
         let filename = format!("{}-{}.endf", sym, isotope.a());
         self.cache_dir(library).join(filename)
     }
@@ -468,7 +467,7 @@ fn nndc_endf_url(isotope: &Isotope, library: EndfLibrary) -> Option<String> {
         EndfLibrary::EndfB8_1 => "ENDF-B-VIII.1",
         _ => return None,
     };
-    let sym = elements::element_symbol(isotope.z())?;
+    let sym = isotope.element_symbol()?;
     Some(format!(
         "{NNDC_ENDF_BASE_URL}/{version}/n-{z:03}_{sym}_{a:03}.endf",
         z = isotope.z(),
@@ -493,7 +492,7 @@ fn has_cloudflare_challenge(response: &reqwest::blocking::Response) -> bool {
 fn isotope_label(isotope: &Isotope) -> String {
     format!(
         "{}-{}",
-        elements::element_symbol(isotope.z()).unwrap_or("?"),
+        isotope.element_symbol().unwrap_or("?"),
         isotope.a()
     )
 }

@@ -4681,7 +4681,7 @@ fn py_spatial_map_typed<'py>(
         let iso_names: Vec<String> = isotopes
             .iter()
             .map(|i| {
-                let sym = endf_mat::element_symbol(i.inner.isotope.z()).unwrap_or("?");
+                let sym = i.inner.isotope.element_symbol().unwrap_or("?");
                 format!("{}-{}", sym, i.inner.isotope.a())
             })
             .collect();
@@ -5061,7 +5061,7 @@ fn py_fit_counts_spectrum_typed<'py>(
         let iso_names: Vec<String> = isotopes
             .iter()
             .map(|(d, _)| {
-                let sym = endf_mat::element_symbol(d.inner.isotope.z()).unwrap_or("?");
+                let sym = d.inner.isotope.element_symbol().unwrap_or("?");
                 format!("{}-{}", sym, d.inner.isotope.a())
             })
             .collect();
@@ -5497,7 +5497,7 @@ fn py_fit_spectrum_typed<'py>(
         let iso_names: Vec<String> = isotopes
             .iter()
             .map(|(d, _)| {
-                let sym = endf_mat::element_symbol(d.inner.isotope.z()).unwrap_or("?");
+                let sym = d.inner.isotope.element_symbol().unwrap_or("?");
                 format!("{}-{}", sym, d.inner.isotope.a())
             })
             .collect();

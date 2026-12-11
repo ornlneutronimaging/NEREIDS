@@ -266,7 +266,9 @@ pub fn trace_detectability_survey(
     let mut results: Vec<(String, TraceDetectabilityReport)> = trace_candidates
         .par_iter()
         .map(|trace| {
-            let name = endf_mat::element_symbol(trace.isotope.z())
+            let name = trace
+                .isotope
+                .element_symbol()
                 .map(|sym| format!("{}-{}", sym, trace.isotope.a()))
                 .unwrap_or_else(|| format!("Z{}-{}", trace.isotope.z(), trace.isotope.a()));
 

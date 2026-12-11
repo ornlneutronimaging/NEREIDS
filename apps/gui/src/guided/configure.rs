@@ -695,7 +695,7 @@ pub(crate) fn install_local_endf(
     };
     let isotope = data.isotope;
     let (z, a) = (isotope.z(), isotope.a());
-    let label = format!("{}-{}", endf_mat::element_symbol(z).unwrap_or("?"), a,);
+    let label = format!("{}-{a}", isotope.element_symbol().unwrap_or("?"));
 
     if !isotope_in_selection(state, z, a) {
         state.status_message = format!(

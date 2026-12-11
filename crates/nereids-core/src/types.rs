@@ -76,6 +76,10 @@ impl Isotope {
         Self::new(endf_mat::z_from_za(za), endf_mat::a_from_za(za))
     }
 
+    pub fn element_symbol(&self) -> Option<&'static str> {
+        endf_mat::element_symbol(self.z)
+    }
+
     pub fn natural_abundance(&self) -> Option<f64> {
         endf_mat::natural_abundance(self.z, self.a)
     }
