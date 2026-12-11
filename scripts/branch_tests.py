@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import subprocess
 import sys
@@ -37,6 +38,7 @@ def python_cases(files, reasons):
 
 
 def owner(entry, name):
+    entry = Path(os.path.normpath(entry))
     base = entry.parent
     source = entry
     for part in name.split("::")[:-1]:

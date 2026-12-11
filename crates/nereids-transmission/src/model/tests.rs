@@ -386,6 +386,195 @@ fn moderator_rates_and_physical_path() {
 
 #[test]
 fn gaussian_geometry_columns() {
+    use nereids_physics::resolution::TabulatedResolution;
+    let mut tungsten = nereids_endf::parser::parse_endf(include_str!(
+        "../../../../tests/data/rml/W-182-lrf3.endf"
+    ))
+    .unwrap();
+    let remote: Vec<_> = (0..2000).map(|i| (100_000. + f64::from(i), 0.01)).collect();
+    tungsten.smooth.insert(
+        1,
+        Tab1 {
+            boundaries: vec![remote.len()],
+            interp_codes: vec![2],
+            points: remote,
+        },
+    );
+    let mut remote_level = tungsten.ranges[0].l_groups[0].resonances[0].clone();
+    remote_level.energy = 80000.;
+    tungsten.ranges[0].l_groups[0].resonances.push(remote_level);
+    let centre = EnergyScale::nominal(25.).tof_us(21.05962);
+    let edges: Vec<_> = (0..=12)
+        .map(|i| centre + (f64::from(i) - 6.) * 0.16)
+        .collect();
+    let centres: Vec<_> = edges.windows(2).map(|p| p[0].midpoint(p[1])).collect();
+    let mut layout_w = layout();
+    layout_w.densities[0] = Fixed(0.0001);
+    layout_w.time_zero_us = Free {
+        start: 0.,
+        lower: f64::NEG_INFINITY,
+        upper: f64::INFINITY,
+    };
+    layout_w.path_m = Free {
+        start: 25.,
+        lower: 0.,
+        upper: f64::INFINITY,
+    };
+    layout_w.instrument = Instrument::Gaussian([
+        Free {
+            start: 0.1,
+            lower: 0.05,
+            upper: 0.2,
+        },
+        Fixed(0.),
+        Fixed(0.),
+    ]);
+    layout_w.temperature_k = Free {
+        start: 300.,
+        lower: 77.,
+        upper: 1000.,
+    };
+    let tabulated =
+        TabulatedResolution::from_text("delay\n----\n1 0\n-1 0\n1 1\n3 0", 25.).unwrap();
+    let moderator = Instrument::Moderator {
+        grid: nereids_physics::resolution::ikeda_carpenter::SynthesisGrid {
+            e_min_ev: 1.,
+            e_max_ev: 100.,
+            n_energies: 2,
+            n_tau: 32,
+        },
+        shape: [0., 1.5, 0.35, 0.1, 0., 0.].map(Fixed),
+    };
+    let decay = Instrument::Gaussian([
+        Fixed(0.),
+        Fixed(0.),
+        Free {
+            start: 0.12,
+            lower: 0.,
+            upper: 20.,
+        },
+    ]);
+    let compare_direct = |model: &TransmissionModel<'_>,
+                          p: &[f64],
+                          material: &ResonanceData,
+                          times: &[f64],
+                          edges: Option<&[f64]>| {
+        let full = model.expand(p).unwrap();
+        let v = Values::new(&full, 1);
+        let mut direct = model.layout.clone();
+        direct.path_m = Fixed(v.scale.flight_path_m);
+        direct.time_zero_us = Fixed(v.scale.t0_us);
+        direct.instrument = Instrument::Fixed(
+            direct
+                .instrument
+                .build(v.widths, v.scale.flight_path_m)
+                .unwrap(),
+        );
+        let fixed =
+            TransmissionModel::at_level(times, &[vec![(material, 1.)]], direct, 0, edges, None)
+                .unwrap();
+        let expected = fixed.predict(&[v.temperature]).unwrap();
+        let actual = model.predict(p).unwrap();
+        assert_eq!(expected.len(), actual.len());
+        for (a, b) in actual.iter().zip(expected) {
+            assert!((a - b).abs() <= 1e-6, "lazy {a} vs direct {b}");
+        }
+    };
+    for (instrument, binned) in [
+        (
+            Instrument::Fixed(Resolution::Tabulated(Arc::new(tabulated.clone()))),
+            false,
+        ),
+        (
+            Instrument::Tabulated {
+                base: Arc::new(tabulated),
+                reference_ev: 20.,
+                width: [Fixed(1.), Fixed(0.)],
+            },
+            true,
+        ),
+        (moderator, true),
+        (decay, true),
+    ] {
+        let mut config = layout_w.clone();
+        config.instrument = instrument;
+        let model = TransmissionModel::at_level(
+            &centres,
+            &[vec![(&tungsten, 1.)]],
+            config,
+            0,
+            binned.then_some(edges.as_slice()),
+            None,
+        )
+        .unwrap();
+        let p = model
+            .columns
+            .iter()
+            .map(|c| model.start[c.index])
+            .collect::<Vec<_>>();
+        compare_direct(
+            &model,
+            &p,
+            &tungsten,
+            &centres,
+            binned.then_some(edges.as_slice()),
+        );
+    }
+    let mut limited = tungsten.clone();
+    limited.smooth.clear();
+    limited.ranges[0].energy_high = 2500.;
+    limited.ranges[0].l_groups[0].resonances.truncate(1);
+    limited.ranges[0].l_groups[0].resonances[0].energy = 195.;
+    let early: Vec<_> = (0..=12).map(|i| 127.8 + f64::from(i) * 0.16).collect();
+    let mid: Vec<_> = early.windows(2).map(|w| w[0].midpoint(w[1])).collect();
+    let mut decaying = layout_w.clone();
+    decaying.instrument = Instrument::Gaussian([
+        Fixed(0.12),
+        Fixed(0.),
+        Free {
+            start: 2.4,
+            lower: 2.,
+            upper: 3.,
+        },
+    ]);
+    let model = TransmissionModel::at_level(
+        &mid,
+        &[vec![(&limited, 1.)]],
+        decaying,
+        0,
+        Some(&early),
+        None,
+    )
+    .unwrap();
+    let Sampling::Bins(bins) = model
+        .geometry(&Values::new(&model.start, 1), None)
+        .unwrap()
+        .sampling
+    else {
+        unreachable!()
+    };
+    assert!(bins.source_energies.iter().any(|&e| e > 2514.));
+    compare_direct(&model, &[300., 0., 25., 2.4], &limited, &mid, Some(&early));
+    let built = SPECTRUM_BUILDS.get();
+    let warm = TransmissionModel::at_level(
+        &centres,
+        &[vec![(&tungsten, 1.)]],
+        layout_w,
+        0,
+        Some(&edges),
+        None,
+    )
+    .unwrap();
+    let original = [300., 0.01, 25.01, 0.11];
+    let first = warm.predict(&original).unwrap();
+    warm.predict(&[300., 0.01, 29., 0.11]).unwrap();
+    assert_eq!(warm.predict(&original).unwrap(), first);
+    warm.jacobian(&[300., 0.01, 25.01, 0.11]).unwrap();
+    assert_eq!(SPECTRUM_BUILDS.get(), built + 1);
+    warm.predict(&[301., 0.01, 25.01, 0.11]).unwrap();
+    assert_eq!(SPECTRUM_BUILDS.get(), built + 2);
+    assert_eq!(warm.predict(&original).unwrap(), first);
+    assert_eq!(SPECTRUM_BUILDS.get(), built + 3);
     let center = 10.;
     let width = 0.025;
 
@@ -472,7 +661,10 @@ fn gaussian_geometry_columns() {
         )
         .unwrap()
     });
+    let prepared = SPECTRUM_BUILDS.get();
+    models[1].predict(&parameters).unwrap();
     let jac = models[1].jacobian(&parameters).unwrap();
+    assert_eq!(SPECTRUM_BUILDS.get(), prepared);
     for j in 0..5 {
         let h = 1e-4 * parameters[j].abs().max(1.);
         let mut left = parameters;

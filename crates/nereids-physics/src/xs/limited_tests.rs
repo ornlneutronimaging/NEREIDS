@@ -268,6 +268,11 @@ fn broadened_neutral_exit_threshold() {
     pole.energy = 12.0;
     pole.gamma_gamma = 0.125;
     pole.widths = vec![0.5, 0.00625];
+    let threshold = 8. * (rml.awr + 1.) / rml.awr;
+    crate::doppler::tests::compare_oracle(
+        &data,
+        &[threshold - 0.01, threshold, threshold + 0.01, 12.],
+    );
     let plan = CrossSectionPlan::new(&data).unwrap();
     for [energy, temperature, value, slope] in rows(include_str!(
         "../../../../tests/data/rml/neutral-threshold.csv"

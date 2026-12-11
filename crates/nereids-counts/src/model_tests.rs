@@ -407,7 +407,10 @@ fn thermal_jacobian_and_resonance_window() {
     let mut c = calibration();
     let model = CountsModel::new(&d, &c, &cfg).unwrap();
     let mut p: Vec<_> = model.parameters.iter().map(|p| p.initial).collect();
+    let built = crate::model::SPECTRUM_BUILDS.get();
     let jac = model.jacobian(&p).unwrap();
+    model.predict(&p).unwrap();
+    assert_eq!(crate::model::SPECTRUM_BUILDS.get(), built + 1);
     p[1] -= 0.01;
     let (_, a) = model.predict(&p).unwrap();
     p[1] += 0.02;
@@ -657,7 +660,12 @@ fn poisson_joint_geometry_calibration() {
         },
         kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.); 3]),
     };
-    let (fitted, _) = calibrate_counts(&d, &r, &config()).unwrap();
+    let built = crate::model::SPECTRUM_BUILDS.get();
+    let (fitted, stats) = calibrate_counts(&d, &r, &config()).unwrap();
+    assert_eq!(
+        crate::model::SPECTRUM_BUILDS.get() - built,
+        stats.refinement_level + 2
+    );
     assert_eq!(
         fitted.covariance_roles,
         [CalibrationRole::TimeZero, CalibrationRole::FlightPath]

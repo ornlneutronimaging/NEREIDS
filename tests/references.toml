@@ -902,16 +902,16 @@ source = "ENDF-102 Appendix D, MLBW elastic collision matrix at zero phase. At t
 
 ["nereids-physics::doppler::tests::free_gas_moments"]
 kind = "closed-form"
-source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7: 1/v invariance and constant times (1+1/(2z²))erf(z)+exp(-z²)/(sqrt(pi)z). scripts/doppler_reference.py, mpmath 1.4.1."
+source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7: 1/v invariance and constant times (1+1/(2z²))erf(z)+exp(-z²)/(sqrt(pi)z). scripts/doppler_reference.py, mpmath 1.4.1. W-182 LRF=7 and Fe-56 LRF=3 use the direct Gauss-Kronrod oracle for every channel and slope."
 
 ["nereids-physics::doppler::tests::isolated_capture_voigt"]
 kind = "other-implementation"
-source = "High-energy isolated s-wave Breit-Wigner capture convolved with a Gaussian; Faddeeva function and its temperature derivative from scripts/doppler_reference.py, mpmath 1.4.1."
+source = "High-energy isolated s-wave Breit-Wigner capture convolved with a Gaussian; Faddeeva function and its temperature derivative from scripts/doppler_reference.py, mpmath 1.4.1. The 21.122 eV wing comparison uses direct integration with a natural width one fifth of the 77 K Doppler width and Beer–Lambert peak optical depths 300 and 1000."
 
 ["nereids-physics::doppler::tests::sammy_ex001_capture"]
 tier = "slow"
 kind = "other-implementation"
-source = "SAMMY 8.1.pre-b1 (9ea5e187), samexm_new/ex001_new/answers/ex001a.lst and ex001a.lpt, 300 K capture. Larson ORNL/TM-9179/R8 III.A.2–3, III.B.1, 396 auxiliary points."
+source = "SAMMY 8.1.pre-b1 (9ea5e187), samexm_new/ex001_new/answers/ex001a.lst and ex001a.lpt, 300 K capture. Larson ORNL/TM-9179/R8 III.A.2–3, III.B.1, 396 auxiliary points. Co-59 tr050 and Na-23 tr129 multi-level spectra use direct adaptive Gauss-Kronrod integration of Eq. III.B.1.7 as the oracle."
 
 ["nereids-physics::doppler::tests::resolution_rejects_unsorted_energies"]
 kind = "closed-form"
@@ -927,7 +927,7 @@ source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7: for constant sigma near E and s
 
 ["nereids-physics::doppler::tests::unsupported_interval_inside_kernel"]
 kind = "closed-form"
-source = "The positive free-gas integration weight at 6.674 eV overlaps the unsupported interval [6.70, 6.71] eV at 300 K."
+source = "The positive free-gas integration weight at 6.674 eV overlaps the unsupported interval [6.70, 6.71] eV at 300 K. Outside the kernel support, direct broadening supplies the reference for a bounded range, the zero-lower-limit tr047 material and probes just beyond the unsupported range."
 
 ["nereids-physics::doppler::tests::cold_resonance_capture_slope"]
 kind = "closed-form"
@@ -2025,7 +2025,7 @@ version = "SciPy 1.18.1 Voigt profile of a Lorentzian with 0.08 eV half-width an
 kind = "other-implementation"
 fixture = "crates/nereids-physics/tests/data/voigt_reference.csv"
 generator = "crates/nereids-physics/tests/data/voigt_reference.py"
-version = "SciPy 1.18.1 quadrature of the Voigt profile over four detector-time bins and the flat-flux mass over positive flight times for a path-dependent exponentially modified Gaussian."
+version = "SciPy 1.18.1 quadrature of the Voigt profile over four detector-time bins and the flat-flux mass over positive flight times for a path-dependent exponentially modified Gaussian. Each detector energy requests at most one eight-sample source panel, including with remote resonance and File 3 data."
 
 ["nereids-physics::resolution::tests::refinement::resonant_tail_moment"]
 kind = "other-implementation"
@@ -2048,7 +2048,7 @@ version = "CPython 3.15, 512 midpoint panels per detector bin"
 
 ["nereids-transmission::model::tests::gaussian_geometry_columns"]
 kind = "closed-form"
-source = "Gaussian line convolved with Gaussian resolution: deficit A w exp(-(E-c)^2/V)/sqrt(V), V=w^2+(2 E)^2 ((dt/t)^2+(dL/L)^2), E proportional to (L/t)^2. Differentiate in time origin, path and Gaussian widths at an integer padding interval count. The mode-centered exponential tail has zero first derivative at zero decay. Binned derivatives of all five geometry parameters are compared with central differences on independently rebuilt grids at two refinements. A free time origin must admit both derivative probes when the first bin starts at 83 us."
+source = "Gaussian line convolved with Gaussian resolution: deficit A w exp(-(E-c)^2/V)/sqrt(V), V=w^2+(2 E)^2 ((dt/t)^2+(dL/L)^2), E proportional to (L/t)^2. Differentiate in time origin, path and Gaussian widths at an integer padding interval count. The mode-centered exponential tail has zero first derivative at zero decay. Binned derivatives of all five geometry parameters are compared with central differences on independently rebuilt grids at two refinements. A free time origin must admit both derivative probes when the first bin starts at 83 us. Fixed-geometry predictions give direct comparisons for tabulated, moderator and Gaussian decay kernels, including a 2.4 us decay above the material range."
 
 ["nereids-counts::model_tests::grid::saturated_detector_bins"]
 kind = "other-implementation"
@@ -2061,3 +2061,8 @@ kind = "other-implementation"
 fixture = "crates/nereids-transmission/tests/data/saturated.csv"
 generator = "crates/nereids-transmission/tests/data/saturated.py"
 version = "SciPy 1.18.1, SLBW and Voigt attenuation with Gaussian and exponentially modified Gaussian bin probabilities, integrated by composite 20-point Gauss-Legendre quadrature."
+
+["nereids-gui::doppler_speed::seeded_multilevel_detector_timing"]
+tier = "slow"
+kind = "consistency"
+source = "tests/doppler_speed.rs, LCG seed 0x6d38e7b514ace910, multiplier 6364136223846793005, increment 1. Four hundred Reich-Moore levels with mean spacing 4 eV and widths near 60 meV. Beer-Lambert means at 296 K and 0.00018 atoms/barn define the synthetic recovery values."

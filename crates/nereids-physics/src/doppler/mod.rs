@@ -3,6 +3,10 @@ use nereids_core::units::BOLTZMANN_EV_PER_K;
 use std::f64::consts::PI;
 
 mod quadrature;
+mod source;
+mod table;
+pub use source::SourceSpectrum;
+pub(crate) use table::Table;
 
 /// Cross sections in barns and temperature derivatives in barns per kelvin.
 pub struct Broadened {
@@ -40,6 +44,7 @@ pub fn doppler_width(
 }
 
 const CHANNELS: usize = 6;
+const NARROW_WIDTH_DIVISOR: usize = 1 << ((f64::MANTISSA_DIGITS - 1) / 4);
 
 fn channels(xs: CrossSections) -> [f64; CHANNELS] {
     [
@@ -72,15 +77,54 @@ pub fn broaden(
     energies: &[f64],
     temperature_k: f64,
 ) -> Result<Broadened, CrossSectionError> {
+    let u = doppler_width(1., plan.material.awr, temperature_k)? / 2.;
+    let mut table = plan
+        .doppler
+        .lock()
+        .map_err(|_| CrossSectionError::InvalidData("Doppler table lock poisoned"))?;
+    let knots = table
+        .knots
+        .get_or_insert_with(|| integration_knots(plan).into())
+        .clone();
+    let mut sigma = Vec::with_capacity(energies.len());
+    let mut dsigma_dt = Vec::with_capacity(energies.len());
+    for &energy in energies {
+        if !energy.is_finite() || energy <= 0. {
+            return Err(CrossSectionError::InvalidEnergy(energy));
+        }
+        let v = energy.sqrt();
+        let result = if u > v / NARROW_WIDTH_DIVISOR as f64 {
+            table.integral(plan, &knots, v, u, temperature_k)
+        } else {
+            None
+        };
+        let (value, slope) = match result {
+            Some(pair) => pair?,
+            None => {
+                let result = plain(plan, &[energy], temperature_k, &knots)?;
+                (result.sigma[0], result.dsigma_dt[0])
+            }
+        };
+        sigma.push(value);
+        dsigma_dt.push(slope);
+    }
+    Ok(Broadened { sigma, dsigma_dt })
+}
+
+fn plain(
+    plan: &CrossSectionPlan<'_>,
+    energies: &[f64],
+    temperature_k: f64,
+    knots: &[f64],
+) -> Result<Broadened, CrossSectionError> {
     let u = doppler_width(1.0, plan.material.awr, temperature_k)? / 2.0;
     let mut sigma = Vec::with_capacity(energies.len());
     let mut dsigma_dt = Vec::with_capacity(energies.len());
-    let knots = integration_knots(plan);
     for &energy in energies {
         let cold = plan.evaluate_one(energy)?;
         let v = energy.sqrt();
-        if u <= f64::EPSILON.sqrt().sqrt() * v {
-            if let Some((value, slope)) = narrow_kernel(plan, v, u, cold, &knots)? {
+        if u <= v / NARROW_WIDTH_DIVISOR as f64 {
+            if let Some((value, slope)) = narrow_kernel(plan, v, u, cold, knots)? {
                 sigma.push(value);
                 dsigma_dt.push(slope);
                 continue;
@@ -267,4 +311,4 @@ fn narrow_kernel(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

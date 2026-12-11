@@ -196,7 +196,7 @@ thread_local! { static PREPARED_BUILDS: std::cell::Cell<usize> = const { std::ce
 impl<'a> Prepared<'a> {
     #[cfg(test)]
     fn new(times: &[f64], config: &TransmissionConfig<'a>) -> Result<Self, TransmissionError> {
-        Self::at_level(times, config, 0, None, None, None)
+        Self::at_level(times, config, 0, None, None, None, None)
     }
 
     fn at_level(
@@ -206,6 +206,7 @@ impl<'a> Prepared<'a> {
         edges: Option<&[f64]>,
         flux: Option<&[(f64, f64)]>,
         excluded: Option<&[bool]>,
+        previous: Option<&Self>,
     ) -> Result<Self, TransmissionError> {
         #[cfg(test)]
         PREPARED_BUILDS.set(PREPARED_BUILDS.get() + 1);
@@ -215,7 +216,7 @@ impl<'a> Prepared<'a> {
         {
             return Err(TransmissionError::InvalidInput);
         }
-        let mut segments = Vec::new();
+        let mut segments: Vec<(std::ops::Range<usize>, TransmissionModel)> = Vec::new();
         let mut i = 0;
         while i < times.len() {
             if excluded.is_some_and(|m| m[i]) {
@@ -226,13 +227,17 @@ impl<'a> Prepared<'a> {
             while i < times.len() && !excluded.is_some_and(|m| m[i]) {
                 i += 1;
             }
-            let model = TransmissionModel::at_level(
+            let model = TransmissionModel::with_plans(
                 &times[start..i],
                 config.groups,
                 layout.clone(),
                 level,
                 edges.map(|e| &e[start..=i]),
                 flux,
+                previous
+                    .and_then(|p| p.segments.first())
+                    .or_else(|| segments.first())
+                    .map(|(_, m)| &m.plans),
             )
             .map_err(TransmissionError::from)?;
             segments.push((start..i, model));
@@ -498,6 +503,7 @@ fn checked_fit<'a>(
                 data.bin_edges_us,
                 data.incident_flux,
                 domain_excluded,
+                levels.first(),
             )?);
         }
         let fit = levels[level].solve(data, &start, &levels[level + 1], level)?;
@@ -569,6 +575,7 @@ fn fit_cached<'a>(
             data.bin_edges_us,
             data.incident_flux,
             domain_excluded,
+            None,
         )?);
     }
     levels[0].validate(data)?;

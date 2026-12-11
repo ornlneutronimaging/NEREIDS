@@ -4,15 +4,21 @@ use nereids_core::units::EnergyScale;
 use nereids_physics::resolution::DetectorQuadrature;
 use nereids_physics::{doppler, xs::CrossSectionPlan};
 
-type GroupPlan<'a> = Vec<(CrossSectionPlan<'a>, f64)>;
+use std::sync::{Arc, Mutex};
+
+pub(crate) type GroupPlan<'a> = Vec<(Arc<CrossSectionPlan<'a>>, f64)>;
+pub(crate) type Sources<'a> = Vec<Vec<doppler::SourceSpectrum<'a>>>;
 type Spectra = (Vec<Vec<f64>>, Vec<Vec<f64>>);
+#[cfg(test)]
+thread_local! { pub(crate) static SPECTRUM_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 pub(crate) struct Prepared<'a> {
     edges: Vec<f64>,
     nominal: EnergyScale,
     peaks: Vec<f64>,
     coefficients: usize,
-    plans: Vec<GroupPlan<'a>>,
+    pub(crate) plans: Vec<GroupPlan<'a>>,
+    cached_spectra: Mutex<Option<(f64, Arc<Spectra>)>>,
     energies: Vec<f64>,
     source_energies: Vec<f64>,
     quadratures: Vec<DetectorQuadrature>,
@@ -37,6 +43,7 @@ fn spectra(
     temp: f64,
     fixed: bool,
     quadratures: &[DetectorQuadrature],
+    sources: Option<&Sources>,
 ) -> Result<Spectra, CountsError> {
     let project = |values: Vec<f64>| -> Result<Vec<f64>, CountsError> {
         if let [q] = quadratures {
@@ -51,10 +58,20 @@ fn spectra(
     };
     let mut values = Vec::new();
     let mut slopes = Vec::new();
-    for group in plans {
+    for (k, group) in plans.iter().enumerate() {
         let mut value = vec![0.0; energies.len()];
         let mut slope = vec![0.0; energies.len()];
-        for (plan, fraction) in group {
+        for (i, (plan, fraction)) in group.iter().enumerate() {
+            if let Some(sources) = sources {
+                for (j, &e) in energies.iter().enumerate() {
+                    let [s, d] = sources[k][i].at(e)?;
+                    value[j] += fraction * s;
+                    slope[j] += fraction * d;
+                }
+                continue;
+            }
+            #[cfg(test)]
+            SPECTRUM_BUILDS.set(SPECTRUM_BUILDS.get() + 1);
             if fixed && temp == 0. {
                 for (v, xs) in value.iter_mut().zip(plan.evaluate(energies)?) {
                     *v += fraction * xs.total;
@@ -79,6 +96,17 @@ impl<'a> Prepared<'a> {
         calibration: &Calibration,
         config: &'a CountsConfig,
         level: usize,
+    ) -> Result<Self, CountsError> {
+        Self::with_plans(data, calibration, config, level, None, None)
+    }
+
+    pub(crate) fn with_plans(
+        data: &CountsData,
+        calibration: &Calibration,
+        config: &'a CountsConfig,
+        level: usize,
+        shared: Option<&[GroupPlan<'a>]>,
+        sources: Option<&Sources>,
     ) -> Result<Self, CountsError> {
         data.validate()?;
         let scale = calibration.energy_scale;
@@ -125,7 +153,7 @@ impl<'a> Prepared<'a> {
         let mut peaks = Vec::new();
         let mut features = Vec::new();
         let mut source_knots = Vec::new();
-        for group in &config.groups {
+        for (k, group) in config.groups.iter().enumerate() {
             group.density.validate()?;
             if group
                 .members
@@ -139,7 +167,10 @@ impl<'a> Prepared<'a> {
             }
             let mut plan = Vec::new();
             for (isotope, f) in &group.members {
-                let material = CrossSectionPlan::new(isotope)?;
+                let material = match shared {
+                    Some(plans) => plans[k][plan.len()].0.clone(),
+                    None => Arc::new(CrossSectionPlan::new(isotope)?),
+                };
                 source_knots.extend(
                     material
                         .integration_breaks()
@@ -245,6 +276,7 @@ impl<'a> Prepared<'a> {
                 config.temperature.initial,
                 true,
                 &quadratures,
+                sources,
             )?)
         };
         Ok(Self {
@@ -259,26 +291,19 @@ impl<'a> Prepared<'a> {
             source_energies,
             basis,
             fixed_spectra,
+            cached_spectra: Mutex::default(),
         })
     }
 }
 
 impl<'a> CountsModel<'a> {
+    #[cfg(test)]
     pub(crate) fn new(
         data: &'a CountsData,
         calibration: &Calibration,
         config: &'a CountsConfig,
     ) -> Result<Self, CountsError> {
-        Self::at_level(data, calibration, config, 0)
-    }
-
-    pub(crate) fn at_level(
-        data: &'a CountsData,
-        calibration: &Calibration,
-        config: &'a CountsConfig,
-        level: usize,
-    ) -> Result<Self, CountsError> {
-        let prepared = std::sync::Arc::new(Prepared::new(data, calibration, config, level)?);
+        let prepared = Arc::new(Prepared::new(data, calibration, config, 0)?);
         Self::for_region(data, config, prepared)
     }
 
@@ -421,13 +446,21 @@ impl<'a> CountsModel<'a> {
         let (sigma, dsigma) = if let Some(xs) = &self.prepared.fixed_spectra {
             xs
         } else {
-            owned = spectra(
-                &self.prepared.plans,
-                &self.prepared.source_energies,
-                p[groups],
-                false,
-                &self.prepared.quadratures,
-            )?;
+            let mut cache = self.prepared.cached_spectra.lock().unwrap();
+            if cache.as_ref().is_none_or(|(t, _)| *t != p[groups]) {
+                *cache = Some((
+                    p[groups],
+                    Arc::new(spectra(
+                        &self.prepared.plans,
+                        &self.prepared.source_energies,
+                        p[groups],
+                        false,
+                        &self.prepared.quadratures,
+                        None,
+                    )?),
+                ));
+            }
+            owned = cache.as_ref().unwrap().1.clone();
             &owned
         };
         let beam = &p[self.beam_start..self.norm_start];
