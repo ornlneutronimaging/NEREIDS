@@ -178,7 +178,7 @@ fn read_pages(
 ///
 /// # Arguments
 /// * `path` — File or folder to read.
-/// * `pattern` — Optional case-insensitive folder filename glob.
+/// * `pattern` — Optional case-insensitive folder filename glob. Folder scans skip dot-prefixed names.
 /// * `options` — Pixel policy and acquisition chunk handling.
 ///
 /// # Returns
@@ -227,6 +227,10 @@ fn read_folder(
     let mut paths: Vec<_> = entries
         .iter()
         .filter_map(|entry| {
+            let name = entry.file_name();
+            if name.as_encoded_bytes().starts_with(b".") {
+                return None;
+            }
             let p = entry.path();
             if !p.is_file() {
                 return None;
@@ -240,8 +244,7 @@ fn read_folder(
                 return None;
             }
             if let Some(pat) = pattern {
-                let matches = entry
-                    .file_name()
+                let matches = name
                     .to_str()
                     .map(|name| glob_match(pat, name))
                     .unwrap_or(false);

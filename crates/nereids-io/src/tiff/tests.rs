@@ -20,9 +20,16 @@ fn pages_and_frames() {
     }
     let single = tempfile::tempdir().unwrap();
     std::fs::copy(fixture("pages.tif"), single.path().join("acquisition.tif")).unwrap();
+    for name in ["._acquisition.tif", ".preview.tiff"] {
+        std::fs::write(single.path().join(name), b"hidden metadata").unwrap();
+    }
     let (counts, info) = load(single.path(), None, &TiffOptions::default()).unwrap();
     assert_eq!(counts, expected);
     assert_eq!(info.n_files, 1);
+    assert!(matches!(
+        load(single.path(), Some(".*"), &TiffOptions::default()),
+        Err(IoError::NoMatchingFiles { .. })
+    ));
 
     let dir = tempfile::tempdir().unwrap();
     for chunk in [2, 10] {
@@ -65,6 +72,7 @@ fn pages_and_frames() {
             dir.path().join(format!("img_{frame}.tif")),
         )
         .unwrap();
+        std::fs::write(dir.path().join(format!("._img_{frame}.tif")), b"metadata").unwrap();
     }
     let (cube, _) = load(dir.path(), None, &TiffOptions::default()).unwrap();
     assert_eq!(cube.slice(s![.., 0, 0]).to_vec(), [1., 7.]);
