@@ -1346,3 +1346,11 @@ kind = "other-implementation"
 fixture = "crates/nereids-transmission/tests/data/weight_bias.csv"
 generator = "crates/nereids-transmission/tests/data/weight_bias.py"
 version = "SciPy 1.18.1 independent free-gas and detector quadrature, independent Poisson arms from NumPy PCG64 seed 1947. The linearized weighted fit projects the bin displacement −(1+2T)/B onto the two density derivatives, with expected open count B."
+
+["nereids-transmission::fit::tests::observations::excluded_times_and_bin_edges"]
+kind = "closed-form"
+source = "Beer-Lambert attenuation for unit cross section on two disjoint bins."
+
+["tests/test_transmission.py::test_energy_window_before_origin"]
+kind = "closed-form"
+source = "Single-level Breit-Wigner attenuation restricted to positive flight times."

@@ -80,7 +80,8 @@ pub struct TransmissionFit {
 
 struct Prepared<'a> {
     reference_energy_ev: f64,
-    model: TransmissionModel<'a>,
+    segments: Vec<(std::ops::Range<usize>, TransmissionModel<'a>)>,
+    bins: usize,
     entries: Vec<(Role, Parameter)>,
     start: Vec<f64>,
     bounds: Vec<(f64, f64)>,
@@ -159,7 +160,7 @@ fn line_coverage(
 impl<'a> Prepared<'a> {
     #[cfg(test)]
     fn new(times: &[f64], config: &TransmissionConfig<'a>) -> Result<Self, TransmissionError> {
-        Self::at_level(times, config, 0, None, None)
+        Self::at_level(times, config, 0, None, None, None)
     }
 
     fn at_level(
@@ -168,24 +169,64 @@ impl<'a> Prepared<'a> {
         level: usize,
         edges: Option<&[f64]>,
         flux: Option<&[(f64, f64)]>,
+        excluded: Option<&[bool]>,
     ) -> Result<Self, TransmissionError> {
         let layout = &config.layout;
-        let model =
-            TransmissionModel::at_level(times, config.groups, layout.clone(), level, edges, flux)
-                .map_err(TransmissionError::Model)?;
+        if edges.is_some_and(|e| e.len() != times.len() + 1)
+            || excluded.is_some_and(|m| m.len() != times.len())
+        {
+            return Err(TransmissionError::InvalidInput);
+        }
+        let mut segments = Vec::new();
+        let mut i = 0;
+        while i < times.len() {
+            if excluded.is_some_and(|m| m[i]) {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < times.len() && !excluded.is_some_and(|m| m[i]) {
+                i += 1;
+            }
+            let model = TransmissionModel::at_level(
+                &times[start..i],
+                config.groups,
+                layout.clone(),
+                level,
+                edges.map(|e| &e[start..=i]),
+                flux,
+            )
+            .map_err(TransmissionError::Model)?;
+            segments.push((start..i, model));
+        }
         let (start, bounds) = layout
             .free_parameters()
             .into_iter()
             .map(|(_, x, b)| (x, b))
             .unzip();
         Ok(Self {
-            model,
+            segments,
+            bins: times.len(),
             reference_energy_ev: layout.normalization.reference_ev,
             entries: layout.entries(),
             start,
             bounds,
             lines: line_coverage(times, edges, config),
         })
+    }
+
+    fn evaluate(&self, p: &[f64], derivatives: bool) -> Result<Vec<f64>, ModelError> {
+        let width = if derivatives { p.len() } else { 1 };
+        let mut output = vec![f64::NAN; self.bins * width];
+        for (range, model) in &self.segments {
+            let values = if derivatives {
+                model.jacobian(p)?
+            } else {
+                model.predict(p)?
+            };
+            output[range.start * width..range.end * width].copy_from_slice(&values);
+        }
+        Ok(output)
     }
 
     fn validate(&self, data: &TransmissionData<'_>) -> Result<(), TransmissionError> {
@@ -302,12 +343,12 @@ impl<'a> Prepared<'a> {
             .enumerate()
             .map(|(i, &x)| (!data.excluded.is_some_and(|m| m[i])).then_some(x))
             .collect();
-        let fit = least_squares(&self.model, &y, data.sigma, start, &self.bounds)
-            .map_err(|e| self.error(e))?;
+        let fit =
+            least_squares(self, &y, data.sigma, start, &self.bounds).map_err(|e| self.error(e))?;
         let parameters = self.estimates(&fit.state, &fit.covariance);
         let p = &fit.state.parameters;
-        let predicted = self.model.predict(p).map_err(TransmissionError::Model)?;
-        let finer = fine.model.predict(p).map_err(TransmissionError::Model)?;
+        let predicted = self.evaluate(p, false).map_err(TransmissionError::Model)?;
+        let finer = fine.evaluate(p, false).map_err(TransmissionError::Model)?;
         let free: Vec<_> = fit
             .state
             .active_bounds
@@ -316,8 +357,12 @@ impl<'a> Prepared<'a> {
             .filter_map(|(j, &b)| (b == ActiveBound::Free).then_some(j))
             .collect();
         let mut max_grid_shift: f64 = 0.;
-        if !free.is_empty() && finer != predicted {
-            let jacobian = self.model.jacobian(p).map_err(TransmissionError::Model)?;
+        if !free.is_empty()
+            && y.iter()
+                .enumerate()
+                .any(|(i, y)| y.is_some() && finer[i] != predicted[i])
+        {
+            let jacobian = self.evaluate(p, true).map_err(TransmissionError::Model)?;
             let mut score = vec![0.; free.len()];
             for (i, row) in jacobian
                 .chunks_exact(p.len())
@@ -359,6 +404,19 @@ impl<'a> Prepared<'a> {
     }
 }
 
+impl crate::lm::Model for Prepared<'_> {
+    fn predict(&self, p: &[f64], out: &mut [f64]) {
+        if let Ok(v) = self.evaluate(p, false) {
+            out.copy_from_slice(&v);
+        }
+    }
+    fn jacobian(&self, p: &[f64], out: &mut [f64]) {
+        if let Ok(v) = self.evaluate(p, true) {
+            out.copy_from_slice(&v);
+        }
+    }
+}
+
 fn checked_fit<'a>(
     data: &TransmissionData<'_>,
     config: &TransmissionConfig<'a>,
@@ -374,6 +432,7 @@ fn checked_fit<'a>(
                 level + 1,
                 data.bin_edges_us,
                 data.incident_flux,
+                data.excluded,
             )?);
         }
         let fit = levels[level].solve(data, &start, &levels[level + 1], level)?;
@@ -399,15 +458,26 @@ pub fn fit_transmission(
     data: &TransmissionData<'_>,
     config: &TransmissionConfig<'_>,
 ) -> Result<TransmissionFit, TransmissionError> {
-    let problem = Prepared::at_level(
-        data.times_us,
-        config,
-        0,
-        data.bin_edges_us,
-        data.incident_flux,
-    )?;
-    problem.validate(data)?;
-    checked_fit(data, config, &mut vec![problem])
+    fit_cached(data, config, &mut Vec::new())
+}
+
+fn fit_cached<'a>(
+    data: &TransmissionData<'_>,
+    config: &TransmissionConfig<'a>,
+    levels: &mut Vec<Prepared<'a>>,
+) -> Result<TransmissionFit, TransmissionError> {
+    if levels.is_empty() {
+        levels.push(Prepared::at_level(
+            data.times_us,
+            config,
+            0,
+            data.bin_edges_us,
+            data.incident_flux,
+            data.excluded,
+        )?);
+    }
+    levels[0].validate(data)?;
+    checked_fit(data, config, levels)
 }
 
 pub struct TransmissionCube<'a> {
@@ -457,13 +527,6 @@ pub fn map_transmission(
     {
         return Err(TransmissionError::InvalidInput);
     }
-    let problem = Prepared::at_level(
-        cube.times_us,
-        config,
-        0,
-        cube.bin_edges_us,
-        cube.incident_flux,
-    )?;
     let pixel = |i| {
         let range = i * n..(i + 1) * n;
         TransmissionData {
@@ -475,14 +538,19 @@ pub fn map_transmission(
             excluded: cube.excluded.map(|m| &m[range]),
         }
     };
-    let checks: Vec<_> = (0..count).map(|i| problem.validate(&pixel(i))).collect();
-    let mut levels = vec![problem];
+    let mut levels = Vec::new();
+    let mut previous = None;
     let mut pixels = Vec::new();
-    for (i, check) in checks.into_iter().enumerate() {
+    for i in 0..count {
         if (progress.cancel)(i, count) {
             break;
         }
-        pixels.push(check.and_then(|()| checked_fit(&pixel(i), config, &mut levels)));
+        let data = pixel(i);
+        if previous != data.excluded {
+            levels.clear();
+        }
+        previous = data.excluded;
+        pixels.push(fit_cached(&data, config, &mut levels));
     }
     Ok(TransmissionMap {
         rows: cube.rows,
@@ -511,8 +579,22 @@ pub fn predict_sampled_transmission(
     incident_flux: Option<&[(f64, f64)]>,
     config: &TransmissionConfig<'_>,
 ) -> Result<Vec<f64>, TransmissionError> {
-    let p = Prepared::at_level(times_us, config, 0, bin_edges_us, incident_flux)?;
-    p.model.predict(&p.start).map_err(TransmissionError::Model)
+    let model = TransmissionModel::at_level(
+        times_us,
+        config.groups,
+        config.layout.clone(),
+        0,
+        bin_edges_us,
+        incident_flux,
+    )
+    .map_err(TransmissionError::Model)?;
+    let start = config
+        .layout
+        .free_parameters()
+        .into_iter()
+        .map(|(_, x, _)| x)
+        .collect::<Vec<_>>();
+    model.predict(&start).map_err(TransmissionError::Model)
 }
 
 pub fn calibrate_transmission(
