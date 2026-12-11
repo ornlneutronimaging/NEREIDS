@@ -110,3 +110,18 @@ def test_counts_bindings_receive_numpy(monkeypatch):
     counts.map_counts(y[:, None, None], y[:, None, None], range(4), [])
     for row in calls:
         np.testing.assert_array_equal(row, y[None, :])
+
+
+def test_reference_resolution_arguments(tmp_path):
+    options = dict(isotopes=[(_isotope(), 0.)], temperature_k=0., t0_us=0.,
+                   fixed_log_beam=[0.] * 4)
+    def calibrate(**instrument):
+        return nereids.calibrate_counts([100, 100], [100, 100], [99., 100., 101.],
+                                        **options, **instrument).as_dict()
+    gaussian = calibrate(flight_path_m=10., delta_t_us=.6, delta_l_m=.01, delta_e_us=.7)
+    assert gaussian["gaussian"] == pytest.approx([.6, .01, .7])
+    table = tmp_path / "delay.txt"
+    table.write_text("triangular\n-----\n50.0 0\n-1 0\n0 1\n1 0\n\n100.0 0\n-1 0\n0 1\n1 0\n")
+    record = calibrate(resolution=nereids.load_resolution(str(table), 10.))
+    assert record["flight_path_m"] == 10.
+    assert record["ref_energies"] == [50., 100.]

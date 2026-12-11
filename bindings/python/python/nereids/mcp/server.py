@@ -62,14 +62,12 @@ def _reference_options(isotopes, config):
     resolution = options.pop("resolution", None)
     if resolution:
         instrument = _resolution_kwargs(Path.cwd(), {"resolution": resolution})
-        if table := instrument.get("resolution"):
-            options.setdefault("family", "tabulated")
-            options.setdefault("flight_path_m", table.flight_path_m)
-            options.setdefault("shape", [1., 0.])
-            options["resolution"] = table
-        elif instrument:
-            options.setdefault("flight_path_m", instrument["flight_path_m"])
-            options.setdefault("shape", [instrument[k] for k in ("delta_t_us", "delta_l_m", "delta_e_us")])
+        for key, value in instrument.items():
+            if key == "flight_path_m" and key in options:
+                continue
+            if key in options:
+                raise ValueError(f"duplicate resolution setting {key}")
+            options[key] = value
     return components | options
 
 

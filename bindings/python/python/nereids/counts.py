@@ -167,14 +167,23 @@ def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None
 
 
 def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=None, *,
-                     t0_us, flight_path_m, family="gaussian", shape=(0., 0., 0.),
+                     t0_us, flight_path_m=None, family=None, shape=None,
                      grid=None, width_reference_ev=1.0, **kwargs):
     """Fit an instrument to reference counts on measured time-bin edges."""
-    from .transmission import _limits
+    from .transmission import _limits, _resolution_shape
 
     sample, open_beam = map(_integers, (sample_counts, open_beam_counts))
     if sample.ndim != 1 or open_beam.ndim != 1:
         raise CountsFitError("one-dimensional spectra are required")
+    resolution = kwargs.get("resolution")
+    if kwargs.get("calibration") is not None:
+        raise ValueError("specify a calibration or instrument parameters")
+    if flight_path_m is None:
+        if resolution is None:
+            raise ValueError("detector times require a flight path or reference calibration")
+        flight_path_m = resolution.flight_path_m
+    widths = tuple(kwargs.pop(key, None) for key in ("delta_t_us", "delta_l_m", "delta_e_us"))
+    family, shape = _resolution_shape("calibrate", family, resolution, shape, widths)
     t0, path = _limits(t0_us), _limits(flight_path_m)
     reference = (t0, path, family, [_limits(p) for p in shape], grid, width_reference_ev)
     kwargs.setdefault("fix_densities", "density_free" not in kwargs)
