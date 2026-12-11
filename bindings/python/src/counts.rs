@@ -31,7 +31,7 @@ fn parameter((initial, lower, upper): Limits) -> Parameter {
 #[pyclass(name = "CountsFit", get_all, frozen)]
 struct PyCountsFit {
     refinement_level: usize,
-    max_grid_shift: f64,
+    max_grid_shift: Option<f64>,
     expected_open: Vec<f64>,
     expected_sample: Vec<f64>,
     densities: Vec<f64>,
@@ -208,6 +208,7 @@ fn _counts(
         reference_energy_ev,
         background_scales: scales.map(parameter),
         shared_beam_shape,
+        keep_map_spectra: false,
     };
     if edges.is_empty() {
         return Err(error(CountsError::EdgesRequired));
@@ -232,6 +233,9 @@ fn _counts(
     if sample.dim() != open.dim() || (single && sample.nrows() != 1) {
         return Err(CountsFitError::new_err("inconsistent region counts"));
     }
+    let edges: std::sync::Arc<[f64]> = edges.into();
+    let excluded: std::sync::Arc<[bool]> = excluded.into();
+    let backgrounds = backgrounds.map(|shape| shape.map(std::sync::Arc::<[f64]>::from));
     let cube = CountsCube {
         regions: sample
             .rows()
@@ -257,6 +261,24 @@ fn _counts(
         let bad_shape = |_| CountsFitError::new_err("wrong number of calibration shape parameters");
         let kernel =
             match family.as_str() {
+                "fixed" => {
+                    let table = match &calibration.resolution {
+                        Resolution::Tabulated(t) => t.clone(),
+                        Resolution::IkedaCarpenter(pulse) => {
+                            std::sync::Arc::new(pulse.tabulated().clone())
+                        }
+                        Resolution::Gaussian(_) => {
+                            return Err(CountsFitError::new_err(
+                                "fixed resolution requires an instrument",
+                            ));
+                        }
+                    };
+                    CalibrationKernel::Tabulated {
+                        table,
+                        reference_ev,
+                        widths: [Parameter::fixed(1.), Parameter::fixed(0.)],
+                    }
+                }
                 "gaussian" => CalibrationKernel::Gaussian(shape.try_into().map_err(bad_shape)?),
                 "tabulated" => CalibrationKernel::Tabulated {
                     table: table.ok_or_else(|| {
@@ -280,9 +302,15 @@ fn _counts(
             flight_path_m: parameter(path),
             kernel,
         };
-        let inner = py
+        let mut inner = py
             .detach(|| calibrate_counts(&cube.regions[0], &reference, &config))
             .map_err(error)?;
+        if family == "fixed" {
+            inner.resolution = calibration
+                .resolution
+                .with_flight_path(inner.energy_scale.flight_path_m)
+                .map_err(|e| CountsFitError::new_err(e.to_string()))?;
+        }
         return PyCalibration { inner }.into_py_any(py);
     }
     let result: Vec<(Option<PyCountsFit>, Option<String>)> = py.detach(|| -> PyResult<_> {
@@ -290,7 +318,7 @@ fn _counts(
             let fit = fit_counts(&cube.regions[0], &calibration, &config).map_err(error)?;
             Ok(vec![(Some(fit.into()), None)])
         } else {
-            let map = map_counts(&cube, &calibration, &config, &|_, _| {}).map_err(error)?;
+            let map = map_counts(&cube, &calibration, &config, &|_, _| false).map_err(error)?;
             Ok(map
                 .fits
                 .into_iter()

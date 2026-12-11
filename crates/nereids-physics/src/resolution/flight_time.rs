@@ -134,6 +134,17 @@ impl FlightTimeGrid {
         })
     }
 
+    pub(super) fn translated(&self, shift: f64) -> Result<Self, GridError> {
+        if self.boundaries[0] + shift <= 0. || !shift.is_finite() {
+            return Err(GridError::NonPositiveTime);
+        }
+        Ok(Self {
+            nodes: self.nodes.iter().map(|t| t + shift).collect(),
+            weights: self.weights.clone(),
+            boundaries: self.boundaries.iter().map(|t| t + shift).collect(),
+        })
+    }
+
     pub fn nodes(&self) -> &[f64] {
         &self.nodes
     }

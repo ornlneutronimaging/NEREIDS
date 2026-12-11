@@ -291,7 +291,7 @@ impl Settings {
             grid: Some(crate::fit_display::GridDiagnostics {
                 bin_averaged: f.bin_averaged,
                 level: f.refinement_level,
-                max_shift: f.max_grid_shift,
+                max_shift: f.max_grid_shift.into(),
             }),
             iterations: f.iterations,
             termination: Some(match f.termination {

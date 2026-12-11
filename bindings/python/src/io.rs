@@ -41,7 +41,8 @@ fn _read_tiff<'py>(
         sum_chunks,
         pixel_policy: parse_pixel_policy(pixel_policy)?,
     };
-    let (arr, info) = nereids_io::tiff::load(std::path::Path::new(path), pattern, &options)
+    let (arr, info) = py
+        .detach(|| nereids_io::tiff::load(std::path::Path::new(path), pattern, &options))
         .map_err(map_io_error)?;
     let d = pyo3::types::PyDict::new(py);
     d.set_item("n_files", info.n_files)?;
@@ -346,8 +347,12 @@ impl PyNexusMetadata {
 struct PyNexusData {
     /// 3D counts array with shape (n_tof, height, width).
     counts: Py<PyArray3<f64>>,
-    /// TOF bin edges in microseconds (length = n_tof + 1).
-    tof_edges_us: Py<PyArray1<f64>>,
+    /// Measured TOF bin edges in microseconds when present.
+    tof_edges_us: Option<Py<PyArray1<f64>>>,
+    /// Measured TOF bin centers in microseconds when present.
+    tof_centers_us: Option<Py<PyArray1<f64>>>,
+    /// Time-axis representation, either edges or centers.
+    tof_axis_kind: &'static str,
     /// Flight path in metres from file metadata, if present.
     flight_path_m: Option<f64>,
     /// Detector mask with true for dead pixels.
@@ -502,7 +507,8 @@ fn load_nexus_histogram(
             )));
         }
     };
-    let data = nereids_io::nexus::load_histogram(std::path::Path::new(path), mode)
+    let data = py
+        .detach(|| nereids_io::nexus::load_histogram(std::path::Path::new(path), mode))
         .map_err(map_io_error)?;
     Ok(nexus_data_to_py(py, data))
 }
@@ -540,7 +546,8 @@ fn load_nexus_events(
         height,
         width,
     };
-    let data = nereids_io::nexus::load_nexus_events(std::path::Path::new(path), &params)
+    let data = py
+        .detach(|| nereids_io::nexus::load_nexus_events(std::path::Path::new(path), &params))
         .map_err(map_io_error)?;
     Ok(nexus_data_to_py(py, data))
 }
@@ -733,9 +740,18 @@ fn nexus_data_to_py(py: Python<'_>, data: nereids_io::nexus::NexusHistogramData)
         .as_ref()
         .map(|s| (Some(s.total), Some(s.kept)))
         .unwrap_or((None, None));
+    let edges = data.tof_edges_us.len() == data.counts.dim().0 + 1;
+    let axis = PyArray1::from_vec(py, data.tof_edges_us).unbind();
+    let (tof_edges_us, tof_centers_us) = if edges {
+        (Some(axis), None)
+    } else {
+        (None, Some(axis))
+    };
     PyNexusData {
         counts: PyArray3::from_owned_array(py, data.counts).unbind(),
-        tof_edges_us: PyArray1::from_vec(py, data.tof_edges_us).unbind(),
+        tof_edges_us,
+        tof_centers_us,
+        tof_axis_kind: if edges { "edges" } else { "centers" },
         flight_path_m: data.flight_path_m,
         dead_pixels: data
             .dead_pixels

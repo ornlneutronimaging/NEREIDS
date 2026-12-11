@@ -161,14 +161,16 @@ pub struct EventRetentionStats {
     pub dropped_spatial: usize,
 }
 
+fn open_nexus(path: &Path) -> Result<hdf5::File, IoError> {
+    hdf5::File::open(path).map_err(|err| match std::fs::metadata(path) {
+        Err(source) => IoError::FileNotFound(path.display().to_string(), source),
+        Ok(_) => IoError::Hdf5Error(err.to_string()),
+    })
+}
+
 /// Read histogram and event metadata without loading detector counts.
 pub fn probe_nexus(path: &Path) -> Result<NexusMetadata, IoError> {
-    let file = hdf5::File::open(path).map_err(|e| {
-        IoError::FileNotFound(
-            path.display().to_string(),
-            std::io::Error::other(e.to_string()),
-        )
-    })?;
+    let file = open_nexus(path)?;
 
     let entry = file
         .group("entry")
@@ -203,12 +205,7 @@ pub enum MultiAngleMode {
 ///
 /// The angle mode selects one projection, sums all projections, or requires a single projection. An axis can contain bin edges or bin centers.
 pub fn load_histogram(path: &Path, mode: MultiAngleMode) -> Result<NexusHistogramData, IoError> {
-    let file = hdf5::File::open(path).map_err(|e| {
-        IoError::FileNotFound(
-            path.display().to_string(),
-            std::io::Error::other(e.to_string()),
-        )
-    })?;
+    let file = open_nexus(path)?;
 
     let entry = file
         .group("entry")
@@ -364,12 +361,7 @@ pub fn load_nexus_events(
         )));
     }
 
-    let file = hdf5::File::open(path).map_err(|e| {
-        IoError::FileNotFound(
-            path.display().to_string(),
-            std::io::Error::other(e.to_string()),
-        )
-    })?;
+    let file = open_nexus(path)?;
 
     let entry = file
         .group("entry")

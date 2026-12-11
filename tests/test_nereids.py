@@ -225,3 +225,53 @@ def test_intervals_where():
 
 def test_intervals_intersect():
     assert nr.intervals_intersect([(0., 2.), (4., 5.)], [(1., 4.)]) == [(1., 2.)]
+
+
+def test_histogram_centers_and_missing_paths(tmp_path):
+    import h5py
+    path = tmp_path / "centers.h5"
+    with h5py.File(path, "w") as f:
+        h = f.create_group("entry/histogram")
+        h["counts"] = np.ones((1, 1, 1, 2))
+        h["time_of_flight"] = [1000., 3000.]
+    data = nr.load_nexus_histogram(str(path))
+    assert data.tof_axis_kind == "centers"
+    assert data.tof_edges_us is None
+    np.testing.assert_array_equal(data.tof_centers_us, [1., 3.])
+    missing = str(tmp_path / "absent.h5")
+    for load, args in [(nr.probe_nexus, ()), (nr.load_nexus_histogram, ()),
+                       (nr.load_nexus_events, (2, 1., 3., 1, 2)),
+                       (nr.load_nexus_bank_spectrum, ("monitor", 2, 1., 3.))]:
+        with pytest.raises(FileNotFoundError):
+            load(missing, *args)
+
+
+def test_readers_release_gil():
+    import sys
+    import threading
+
+    calls = [lambda: nr.nereids._read_tiff(str(DATA / "io/pages.tif"), None, True, "allow"),
+             lambda: nr.load_nexus_histogram(str(DATA / "io/angles.h5"), "sum"),
+             lambda: nr.load_nexus_events(str(DATA / "io/events.h5"), 2, 1., 3., 1, 2)]
+    previous = sys.getswitchinterval()
+    try:
+        sys.setswitchinterval(10.)
+        for read in calls:
+            ready, start, ran = (threading.Event() for _ in range(3))
+            def witness():
+                ready.set()
+                start.wait()
+                ran.set()
+            thread = threading.Thread(target=witness)
+            thread.start()
+            ready.wait()
+            start.set()
+            for _ in range(10):
+                read()
+                if ran.is_set():
+                    break
+            observed = ran.is_set()
+            thread.join()
+            assert observed
+    finally:
+        sys.setswitchinterval(previous)

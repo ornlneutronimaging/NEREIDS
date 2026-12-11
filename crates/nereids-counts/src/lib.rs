@@ -6,7 +6,7 @@ mod poisson;
 mod types;
 
 pub use beam_spline::{BeamSpline, SplineError};
-pub use fit::{CountsCube, CountsMap, Progress, fit_counts, map_counts};
+pub use fit::{CountsCube, CountsMap, Progress, fit_counts, fit_open_beam_shape, map_counts};
 pub use flight_time::{FlightTimeGrid, GridError};
 pub use poisson::ActiveBound;
 pub use types::*;
