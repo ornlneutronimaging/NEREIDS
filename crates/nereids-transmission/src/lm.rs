@@ -398,14 +398,10 @@ fn solve(
                     && active_bounds[j].allows_step(linear.gradient[j], gradient_roundoff[j])
             })
             .collect();
-        let interior = active_bounds
-            .iter()
-            .filter(|&&b| b == ActiveBound::Free)
-            .count();
-        if free.len().max(interior) > included {
+        if free.len() > included {
             return Err(LmError::InsufficientPoints {
                 included,
-                free: free.len().max(interior),
+                free: free.len(),
             });
         }
         let state = |active_bounds| LmState {
@@ -496,13 +492,7 @@ fn solve(
             }
         }
         if iterations == limit {
-            return Err(trial_error.unwrap_or_else(|| {
-                if singular {
-                    LmError::SingularNormalMatrix
-                } else {
-                    LmError::IterationLimit(state(active_bounds))
-                }
-            }));
+            return Err(LmError::IterationLimit(state(active_bounds)));
         }
         match step(damping).and_then(evaluate) {
             Ok(trial) if trial.predicted > 0.0 && trial.reduction > 0.0 => {

@@ -194,10 +194,7 @@ fn configuration_and_observation_errors() {
     data.excluded = Some(&[true, false]);
     assert!(matches!(
         fit_transmission(&data, &cfg),
-        Err(TransmissionError::InsufficientPoints {
-            included: 1,
-            free: 2
-        })
+        Err(TransmissionError::NoResonance)
     ));
     data.sigma = &[0.1];
     assert!(matches!(

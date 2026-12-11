@@ -12,7 +12,7 @@
 "nereids-transmission::lm::nist::eckerle4" = { kind = "published", source = "NIST StRD Eckerle4, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Eckerle4.dat" }
 "nereids-transmission::lm::tests::weighted_normal_equations" = { kind = "closed-form", source = "For x=(0,1,2), weights=(1,1/4,1), y=(1,2,5), XTWX=[[9,9],[9,17]]/4 and XTWy=[13,21]/2." }
 "nereids-transmission::lm::tests::upper_bound_covariance" = { kind = "closed-form", source = "With slope 1, intercept is sum(w*(y-x))/sum(w)=17/9 and its variance is 1/sum(w)=4/9." }
-"nereids-transmission::lm::tests::insufficient_points_and_fixed_parameter" = { kind = "closed-form", source = "Rank(X) <= number of included rows. Fixing slope at zero leaves a single unit column of variance one." }
+"nereids-transmission::lm::tests::insufficient_points_and_fixed_parameter" = { kind = "closed-form", source = "Rank(X) <= number of included rows. At x=0 the slope column vanishes, leaving an intercept of unit variance whether the slope is fixed or free." }
 "nereids-transmission::lm::tests::invalid_standard_deviations" = { kind = "closed-form", source = "Gaussian diagonal precision weights 1/sigma^2 require finite positive standard deviations." }
 "nereids-transmission::lm::tests::invalid_inputs_and_overflow" = { kind = "closed-form", source = "Finite observations and feasible starts define the weighted objective. The square of 1e300 exceeds binary64 range." }
 "nereids-transmission::lm::tests::nonfinite_model_outputs" = { kind = "closed-form", source = "A real least-squares linearization requires finite f and df/dtheta on included rows." }
@@ -1104,7 +1104,7 @@ source = "For constant flux and cross section, n=-ln(S/(c O))/sigma and Var(ln T
 
 ["nereids-counts::model_tests::sample_normalization_and_group_density"]
 kind = "closed-form"
-source = "Grouped sigma=0.25(2)+0.75(6)=5 barns. With known T=1/2 and c=2, N=S/(c O T)=0.8. At z=1 and coefficients (c0,0.12,-0.02), c0=0.7. Cubic splines have four plus the number of interior knots coefficients. Positive Fisher variances require all nine basis functions to be observed."
+source = "Grouped sigma=0.25(2)+0.75(6)=5 barns. With known T=1/2 and c=2, N=S/(c O T)=0.8. At z=1 and coefficients (c0,0.12,-0.02), c0=0.7. Cubic splines have four plus the number of interior knots coefficients. Positive Fisher variances require all nine basis functions to be observed. Eight interior knots are log-uniform between the retained flight bounds."
 
 ["nereids-counts::model_tests::delta_bins_and_analytic_jacobian"]
 kind = "consistency"
@@ -1128,11 +1128,11 @@ source = "Beer-Lambert T=exp(-2.5*0.4), Var(n)=1/sum((2.5*T/s)^2). Weighted norm
 
 ["nereids-transmission::fit::tests::mapped_spectra_and_cancellation"]
 kind = "closed-form"
-source = "At constant unit cross section the bounded solution is max(0,-ln(T)) independently at each pixel. A zero standard deviation invalidates that pixel, and cancellation after two records gives a two-pixel prefix. Infinite variance gives zero inverse-variance weight. Each remaining unit-cross-section observation gives density minus log transmission. The first regional mean is (0.5+1)/2 with uncertainty hypot(3,4)/2 = 2.5. The second has one contributor at 0.25 with uncertainty 2.5. Their fitted constant is 0.5 with standard error 2.5/sqrt(2). A bin excluded throughout the region consumes no observation. A zero-column exponent and a bound-constrained normalization have no interior regional standard error."
+source = "At constant unit cross section the bounded solution is max(0,-ln(T)) independently at each pixel. A zero standard deviation invalidates that pixel, and cancellation after two records gives a two-pixel prefix. Infinite variance gives zero inverse-variance weight. Each remaining unit-cross-section observation gives density minus log transmission. The first regional mean is (0.5+1)/2 with uncertainty hypot(3,4)/2 = 2.5. The second has one contributor at 0.25 with uncertainty 2.5. Their fitted constant is 0.5 with standard error 2.5/sqrt(2). A bin excluded throughout the region consumes no observation. A zero-column exponent and a bound-constrained normalization have no interior regional standard error. Globally weightless early bins yield the same domain as in a single fit."
 
 ["nereids-transmission::fit::tests::configuration_and_observation_errors"]
 kind = "closed-form"
-source = "Weighted least squares needs positive sigmas, matching observation lengths, distinct detector times, and at least one included observation per free parameter. A constant cross section has no resolved line and fixed flight geometry cannot be calibrated. Beer-Lambert attenuation for unit cross section on two disjoint bins."
+source = "Weighted least squares needs positive sigmas, matching observation lengths, distinct detector times, and at least one included observation per independently determined free parameter. A constant cross section has no resolved line and fixed flight geometry cannot be calibrated. Beer-Lambert attenuation for unit cross section on two disjoint bins."
 
 ["nereids-transmission::fit::tests::gaussian_calibration"]
 kind = "closed-form"
@@ -1358,7 +1358,7 @@ version = "CPython 3.15, 512 midpoint panels per detector bin"
 
 ["nereids-transmission::model::tests::gaussian_geometry_columns"]
 kind = "closed-form"
-source = "Gaussian line convolved with Gaussian resolution: deficit A w exp(-(E-c)^2/V)/sqrt(V), V=w^2+(2 E)^2 ((dt/t)^2+(dL/L)^2), E proportional to (L/t)^2. Differentiate in time origin, path and Gaussian widths at an integer padding interval count. The mode-centered exponential tail has zero first derivative at zero decay. Binned derivatives of all five geometry parameters are compared with central differences on independently rebuilt grids at two refinements."
+source = "Gaussian line convolved with Gaussian resolution: deficit A w exp(-(E-c)^2/V)/sqrt(V), V=w^2+(2 E)^2 ((dt/t)^2+(dL/L)^2), E proportional to (L/t)^2. Differentiate in time origin, path and Gaussian widths at an integer padding interval count. The mode-centered exponential tail has zero first derivative at zero decay. Binned derivatives of all five geometry parameters are compared with central differences on independently rebuilt grids at two refinements. A free time origin must admit both derivative probes when the first bin starts at 83 us."
 
 ["nereids-counts::model_tests::grid::saturated_detector_bins"]
 kind = "other-implementation"

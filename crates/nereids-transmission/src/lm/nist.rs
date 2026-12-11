@@ -129,6 +129,13 @@ fn check(name: &str, text: &str) {
     for (i, start) in starts.iter().enumerate() {
         let result = least_squares(&model, &y, &vec![1.0; y.len()], start, &bounds);
         if i == 0 && name == "BoxBOD" {
+            let plateau = y.iter().flatten().sum::<f64>() / y.len() as f64;
+            assert!(
+                model
+                    .x
+                    .iter()
+                    .all(|&x| model.equation(x, &[plateau, start[1]]).1[1] > 0.)
+            );
             assert!(matches!(
                 result,
                 Err(LmError::LostSensitivity { parameter: 1 })

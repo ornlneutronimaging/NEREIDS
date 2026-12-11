@@ -190,6 +190,9 @@ fn line_coverage(
     )
 }
 
+#[cfg(test)]
+thread_local! { static PREPARED_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 impl<'a> Prepared<'a> {
     #[cfg(test)]
     fn new(times: &[f64], config: &TransmissionConfig<'a>) -> Result<Self, TransmissionError> {
@@ -204,6 +207,8 @@ impl<'a> Prepared<'a> {
         flux: Option<&[(f64, f64)]>,
         excluded: Option<&[bool]>,
     ) -> Result<Self, TransmissionError> {
+        #[cfg(test)]
+        PREPARED_BUILDS.set(PREPARED_BUILDS.get() + 1);
         let layout = &config.layout;
         if edges.is_some_and(|e| e.len() != times.len() + 1)
             || excluded.is_some_and(|m| m.len() != times.len())
@@ -290,7 +295,7 @@ impl<'a> Prepared<'a> {
             }
             previous_included = true;
         }
-        if count < self.start.len() {
+        if count == 0 && !self.start.is_empty() {
             return Err(TransmissionError::InsufficientPoints {
                 included: count,
                 free: self.start.len(),
@@ -519,6 +524,12 @@ pub fn fit_transmission(
     data: &TransmissionData<'_>,
     config: &TransmissionConfig<'_>,
 ) -> Result<TransmissionFit, TransmissionError> {
+    if data
+        .bin_edges_us
+        .is_some_and(|e| e.len() != data.times_us.len() + 1)
+    {
+        return Err(TransmissionError::InvalidInput);
+    }
     crate::model::validate_axis(data.times_us, data.bin_edges_us)?;
     fit_cached(data, config, &mut Vec::new(), None)
 }

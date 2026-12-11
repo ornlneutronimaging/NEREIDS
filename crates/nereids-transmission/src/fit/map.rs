@@ -65,7 +65,8 @@ pub fn map_transmission_with_region(
     let len = count
         .checked_mul(n)
         .ok_or(TransmissionError::InvalidInput)?;
-    if cube.transmission.len() != len
+    if cube.bin_edges_us.is_some_and(|e| e.len() != n + 1)
+        || cube.transmission.len() != len
         || cube.sigma.len() != len
         || cube.excluded.is_some_and(|m| m.len() != len)
     {

@@ -194,10 +194,9 @@ def fit_transmission(times_us, transmission, sigma, isotopes=None, **kwargs):
 def map_transmission(times_us, transmission, sigma, isotopes=None, **kwargs):
     """Fit a (time, row, column) cube with optional progress and cancellation.
 
-    Bins with infinite uncertainty in every pixel are excluded from the model domain.
-    With region_mask, pixel errors omit the uncertainty of held regional estimates.
-    Each held_nuisance entry identifies the role, its regional bound and whether it
-    has an interior standard error.
+    Bins with infinite uncertainty throughout the cube are excluded from the model.
+    With region_mask, pixel errors omit regional estimation uncertainty.
+    Each held_nuisance entry gives the role, regional bound and whether an interior standard error exists.
     """
     return _run("map", times_us, transmission, sigma, isotopes, **kwargs)
 
