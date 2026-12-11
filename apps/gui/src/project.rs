@@ -13,7 +13,7 @@ use nereids_pipeline::spatial::SpatialResult;
 use crate::state::{
     AnalysisMode, AppState, DataType, EndfStatus, FitFeedback, FittingType, GroupMemberState,
     GuidedStep, InputMode, IsotopeEntry, IsotopeGroupEntry, ProvenanceEvent, ProvenanceEventKind,
-    ResolutionMode, RoiSelection, SaveDataMode, SolverMethod, UiMode,
+    ResolutionMode, RoiSelection, SaveDataMode, UiMode,
 };
 use crate::widgets::design::library_name;
 
@@ -37,11 +37,6 @@ pub fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         Some(DataType::Transmission) => "transmission",
         None => "unknown",
     };
-    let solver_method = match state.solver_method {
-        SolverMethod::LevenbergMarquardt => "lm",
-        SolverMethod::PoissonKL => "poisson_kl",
-    };
-
     let (resolution_kind, delta_t_us, delta_l_m, tabulated_path) = match &state.resolution_mode {
         ResolutionMode::Gaussian {
             delta_t_us: dt,
@@ -307,7 +302,6 @@ pub fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         event_tof_max_us: state.event_tof_max_us,
         event_height: state.event_height as u32,
         event_width: state.event_width as u32,
-        solver_method: solver_method.into(),
         max_iter: state.lm_config.max_iter.min(u32::MAX as usize) as u32,
         temperature_k: state.temperature_k,
         fit_temperature: state.fit_temperature,
@@ -318,7 +312,6 @@ pub fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         baseline_enabled: Some(state.baseline_enabled),
         kl_background_enabled: Some(state.kl_background_enabled),
         kl_c_ratio: Some(state.kl_c_ratio),
-        kl_enable_polish_override: Some(state.kl_enable_polish_override),
         resolution_enabled: state.resolution_enabled,
         resolution_kind: resolution_kind.into(),
         delta_t_us,
@@ -942,11 +935,6 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
         });
     }
 
-    // 9. Restore solver
-    state.solver_method = match snap.solver_method.as_str() {
-        "poisson_kl" => SolverMethod::PoissonKL,
-        _ => SolverMethod::LevenbergMarquardt,
-    };
     state.lm_config.max_iter = snap.max_iter as usize;
     state.temperature_k = snap.temperature_k;
     state.fit_temperature = snap.fit_temperature;
@@ -960,7 +948,6 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
     state.baseline_enabled = snap.baseline_enabled.unwrap_or(false);
     state.kl_background_enabled = snap.kl_background_enabled.unwrap_or(false);
     state.kl_c_ratio = snap.kl_c_ratio.unwrap_or(1.0);
-    state.kl_enable_polish_override = snap.kl_enable_polish_override.unwrap_or(None);
 
     // 10. Restore resolution
     state.resolution_enabled = snap.resolution_enabled;

@@ -322,7 +322,7 @@ class TestManifestWorkflowTools:
                 "mode": "single_spectrum",
                 "data": {"kind": "transmission_npz", "path": "spectrum.npz"},
                 "isotopes": [_synthetic_u238_entry()],
-                "fit": {"solver": "lm", "max_iter": 5},
+                "fit": {"max_iter": 5},
                 "resolution": {"kind": "none"},
             },
         )
@@ -355,7 +355,7 @@ class TestManifestWorkflowTools:
                 "mode": "single_spectrum",
                 "data": {"kind": "transmission_npz", "path": "spectrum.npz"},
                 "isotopes": [_synthetic_u238_entry(initial_density=0.001)],
-                "fit": {"solver": "lm", "max_iter": 50},
+                "fit": {"max_iter": 50},
                 "resolution": {"kind": "none"},
                 "output": {"directory": "output"},
             },
@@ -390,7 +390,7 @@ class TestManifestWorkflowTools:
                 "mode": "density_map",
                 "data": {"kind": "transmission_npz", "path": "density-map.npz"},
                 "isotopes": [_synthetic_u238_entry(initial_density=0.001)],
-                "fit": {"solver": "lm", "max_iter": 50},
+                "fit": {"max_iter": 50},
                 "resolution": {"kind": "none"},
                 "output": {"directory": "output"},
             },
@@ -463,7 +463,7 @@ class TestManifestWorkflowTools:
                     "open_beam_path": open_beam_path.name,
                 },
                 "isotopes": [_synthetic_u238_entry(initial_density=0.001)],
-                "fit": {"solver": "lm", "max_iter": 5},
+                "fit": {"max_iter": 5},
                 "resolution": {"kind": "none"},
                 "output": {"directory": "output"},
             },
@@ -488,7 +488,7 @@ class TestManifestWorkflowTools:
                 "mode": "single_spectrum",
                 "data": {"kind": "counts_npz", "path": "counts.npz"},
                 "isotopes": [_synthetic_u238_entry()],
-                "fit": {"solver": "lm", "max_iter": 5},
+                "fit": {"max_iter": 5},
                 "resolution": {"kind": "none"},
             },
         )
@@ -510,7 +510,7 @@ class TestManifestWorkflowTools:
                 "mode": "single_spectrum",
                 "data": {"kind": "counts_npz", "path": "counts.npz"},
                 "isotopes": [_synthetic_u238_entry()],
-                "fit": {"solver": "lm", "max_iter": 5},
+                "fit": {"max_iter": 5},
                 "resolution": {"kind": "none"},
             },
         )
@@ -534,7 +534,7 @@ class TestManifestWorkflowTools:
                 "mode": "density_map",
                 "data": {"kind": "transmission_npz", "path": "density-map.npz"},
                 "isotopes": [_synthetic_u238_entry()],
-                "fit": {"solver": "lm", "max_iter": 5},
+                "fit": {"max_iter": 5},
                 "resolution": {"kind": "none"},
             },
         )
@@ -556,7 +556,7 @@ class TestManifestWorkflowTools:
                 "mode": "density_map",
                 "data": {"kind": "counts_npz", "path": "density-map.npz"},
                 "isotopes": [_synthetic_u238_entry()],
-                "fit": {"solver": "lm", "max_iter": 5},
+                "fit": {"max_iter": 5},
                 "resolution": {"kind": "none"},
             },
         )
@@ -579,7 +579,7 @@ class TestManifestWorkflowTools:
                 "mode": "density_map",
                 "data": {"kind": "transmission_npz", "path": "density-map.npz"},
                 "isotopes": [_synthetic_u238_entry()],
-                "fit": {"solver": "lm", "max_iter": 5},
+                "fit": {"max_iter": 5},
                 "resolution": {"kind": "none"},
             },
         )
@@ -607,7 +607,7 @@ class TestManifestWorkflowTools:
                     "roi": {"x0": 1, "y0": 0, "width": 2, "height": 1},
                 },
                 "isotopes": [_synthetic_u238_entry()],
-                "fit": {"solver": "lm", "max_iter": 5},
+                "fit": {"max_iter": 5},
                 "resolution": {"kind": "none"},
             },
         )
@@ -646,7 +646,7 @@ class TestManifestWorkflowTools:
                     "open_beam_path": open_beam_path.name,
                 },
                 "isotopes": [_synthetic_u238_entry()],
-                "fit": {"solver": "lm", "max_iter": 5},
+                "fit": {"max_iter": 5},
                 "resolution": {"kind": "none"},
             },
         )
@@ -683,7 +683,7 @@ class TestManifestWorkflowTools:
                 "mode": "single_spectrum",
                 "data": {"kind": "transmission_npz"},
                 "isotopes": [_synthetic_u238_entry()],
-                "fit": {"solver": "lm", "max_iter": 5},
+                "fit": {"max_iter": 5},
                 "resolution": {"kind": "none"},
             },
         )
@@ -796,7 +796,7 @@ class TestManifestWorkflowTools:
             uncertainty=sigma,
             energies=energies,
             isotopes=[(isotope, 1.0e-3)],
-            solver="lm",
+
             temperature_k=293.6,
             max_iter=100,
             background=True,
@@ -841,7 +841,7 @@ class TestManifestWorkflowTools:
             uncertainty=sigma,
             energies=energies,
             isotopes=[(isotope, 1.0e-3)],
-            solver="lm",
+
             temperature_k=293.6,
             max_iter=80,
             # Note: background=True so the polynomial background runs,
@@ -896,7 +896,7 @@ class TestManifestWorkflowTools:
             uncertainty=sigma,
             energies=energies,
             isotopes=[(isotope, 1.0e-3)],
-            solver="lm",
+
             temperature_k=293.6,
             max_iter=80,
             # The contradictory combination under test: per-term
@@ -944,7 +944,7 @@ class TestManifestWorkflowTools:
                 "data": {"kind": "transmission_npz", "path": "spectrum.npz"},
                 "isotopes": [_synthetic_u238_entry(initial_density=true_density)],
                 "fit": {
-                    "solver": "lm",
+
                     "max_iter": 80,
                     "background": True,
                     "fit_back_d": True,
@@ -998,7 +998,7 @@ class TestManifestWorkflowTools:
                 "data": {"kind": "transmission_npz", "path": "density-map.npz"},
                 "isotopes": [_synthetic_u238_entry(initial_density=true_density)],
                 "fit": {
-                    "solver": "lm",
+
                     "max_iter": 80,
                     "background": True,
                     "fit_energy_scale": True,
@@ -1041,7 +1041,7 @@ class TestManifestWorkflowTools:
             energies,
             [isotope],
             initial_densities=[true_density],
-            solver="lm",
+
             temperature_k=293.6,
             max_iter=80,
             background=True,
@@ -1099,7 +1099,7 @@ class TestManifestWorkflowTools:
                 "mode": "density_map",
                 "data": {"kind": "transmission_npz", "path": "density-map.npz"},
                 "isotopes": [_synthetic_u238_entry(initial_density=true_density)],
-                "fit": {"solver": "lm", "max_iter": 50},
+                "fit": {"max_iter": 50},
                 "resolution": {"kind": "none"},
                 "output": {"directory": "output"},
             },

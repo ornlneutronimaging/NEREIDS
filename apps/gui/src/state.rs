@@ -39,8 +39,6 @@ pub struct SessionCache {
     pub isotopes: Vec<CachedIsotope>,
     /// ENDF library name (e.g. "ENDF/B-VIII.0").
     pub endf_library_name: String,
-    /// Solver method.
-    pub solver_method: CachedSolverMethod,
     /// Resolution broadening: "gaussian" or "tabulated".
     pub resolution_kind: String,
     /// Gaussian Δt (μs), only used when resolution_kind == "gaussian".
@@ -71,11 +69,6 @@ pub struct SessionCache {
     /// Defaults to 1.0 (caller PC-normalized the flux upstream).
     #[serde(default = "default_kl_c_ratio")]
     pub kl_c_ratio: f64,
-    /// Counts-KL Nelder-Mead polish override.  `None` = dispatcher
-    /// auto-disables polish for multi-pixel spatial fits.
-    /// `Some(true/false)` forces polish on/off.
-    #[serde(default)]
-    pub kl_enable_polish_override: Option<bool>,
     /// Fit energy-scale calibration (TZERO `t₀` + flight-path `L_scale`)
     /// as free parameters.  Composes with `fit_temperature` (issue #634).
     #[serde(default)]
@@ -92,13 +85,6 @@ pub struct SessionCache {
 
 fn default_rebin_factor() -> usize {
     1
-}
-
-/// Serializable solver method for session cache.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub enum CachedSolverMethod {
-    LevenbergMarquardt,
-    PoissonKL,
 }
 
 /// Default for SessionCache::kl_c_ratio when a saved session predates the field.
@@ -163,10 +149,6 @@ impl SessionCache {
                 })
                 .collect(),
             endf_library_name: crate::widgets::design::library_name(state.endf_library).to_string(),
-            solver_method: match state.solver_method {
-                SolverMethod::LevenbergMarquardt => CachedSolverMethod::LevenbergMarquardt,
-                SolverMethod::PoissonKL => CachedSolverMethod::PoissonKL,
-            },
             resolution_kind: match &state.resolution_mode {
                 ResolutionMode::Gaussian { .. } => "gaussian".to_string(),
                 ResolutionMode::Tabulated { .. } => "tabulated".to_string(),
@@ -190,7 +172,6 @@ impl SessionCache {
             kl_background_enabled: state.kl_background_enabled,
             baseline_enabled: state.baseline_enabled,
             kl_c_ratio: state.kl_c_ratio,
-            kl_enable_polish_override: state.kl_enable_polish_override,
             fit_energy_scale: state.fit_energy_scale,
             fit_energy_range: state.fit_energy_range,
             isotope_groups: state
@@ -276,10 +257,6 @@ impl SessionCache {
         };
 
         // Restore solver method
-        state.solver_method = match self.solver_method {
-            CachedSolverMethod::LevenbergMarquardt => SolverMethod::LevenbergMarquardt,
-            CachedSolverMethod::PoissonKL => SolverMethod::PoissonKL,
-        };
 
         // Restore resolution mode
         state.resolution_mode = if self.resolution_kind == "tabulated" {
@@ -314,7 +291,6 @@ impl SessionCache {
         state.kl_background_enabled = self.kl_background_enabled;
         state.baseline_enabled = self.baseline_enabled;
         state.kl_c_ratio = self.kl_c_ratio;
-        state.kl_enable_polish_override = self.kl_enable_polish_override;
         state.fit_energy_scale = self.fit_energy_scale;
         state.fit_energy_range = self.fit_energy_range;
 
@@ -394,13 +370,6 @@ pub enum AnalysisMode {
     RoiSingleSpectrum,
     /// Bin NxN pixels, fit the binned map.
     SpatialBinning(u8),
-}
-
-/// Solver method for fitting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SolverMethod {
-    LevenbergMarquardt,
-    PoissonKL,
 }
 
 /// Data source for the normalize-preview spectrum plot.
@@ -769,7 +738,6 @@ pub struct AppState {
     // -- Fitting --
     pub temperature_k: f64,
     pub lm_config: LmConfig,
-    pub solver_method: SolverMethod,
     pub fit_temperature: bool,
     /// Fit residual energy-scale calibration (TZERO `t₀` μs + flight-path
     /// `L_scale`) as free parameters per SAMMY equivalent.  Composes with
@@ -810,12 +778,6 @@ pub struct AppState {
     /// upstream.  For raw-count VENUS data, set to the actual
     /// Q_sample/Q_open_beam ratio (typically ~5–6).
     pub kl_c_ratio: f64,
-    /// Override for Nelder-Mead polish on the counts-KL path.  `None`
-    /// lets `spatial_map_typed` auto-disable polish when n_pixels > 1
-    /// (measured ~17 min/pixel polish cost).  `Some(true)` forces
-    /// polish on even at spatial scale (research use only);
-    /// `Some(false)` forces off.
-    pub kl_enable_polish_override: Option<bool>,
     /// Bounded multiplicative baseline (issue #635):
     /// B(E) = b0 + b1·ln(E/E_ref) + b2·ln²(E/E_ref), applied OUTERMOST.
     /// When combined with a background, Anorm is held fixed (b0/Anorm are
@@ -1612,7 +1574,6 @@ impl Default for AppState {
 
             temperature_k: 296.0,
             lm_config: LmConfig::default(),
-            solver_method: SolverMethod::PoissonKL,
             fit_temperature: false,
             fit_energy_scale: false,
             fit_energy_range: None,
@@ -1622,7 +1583,6 @@ impl Default for AppState {
             kl_background_enabled: false,
             baseline_enabled: false,
             kl_c_ratio: 1.0,
-            kl_enable_polish_override: None,
 
             selected_pixel: None,
             rois: Vec::new(),

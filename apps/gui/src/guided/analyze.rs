@@ -6,9 +6,7 @@
 //! toolbar/status live outside this page; `analyze_step` works inside the
 //! remaining central viewport.
 
-use crate::state::{
-    AppState, EndfStatus, InputMode, IsotopeEntry, RoiSelection, SolverMethod, SpectrumAxis,
-};
+use crate::state::{AppState, EndfStatus, InputMode, IsotopeEntry, RoiSelection, SpectrumAxis};
 use crate::widgets::design::{self, NavAction};
 use crate::widgets::image_view::{
     RoiEditorResult, apply_colormap, data_range, show_image_with_roi_editor, show_viridis_image,
@@ -18,7 +16,7 @@ use egui_plot::{Corner, Line, Plot, PlotPoints, PlotTransform, Points, VLine};
 use ndarray::{Axis, s};
 use nereids_physics::resolution::ResolutionFunction;
 use nereids_pipeline::pipeline::{
-    BackgroundConfig, InputData, SolverConfig, SpectrumFitResult, UnifiedFitConfig,
+    BackgroundConfig, InputData, SpectrumFitResult, UnifiedFitConfig,
 };
 use std::ops::Range;
 use std::sync::Arc;
@@ -175,43 +173,10 @@ fn ensure_selected_pixel(state: &mut AppState) {
 // ---- Fit Controls ----
 
 fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: f32) {
-    // -- Solver configuration --
-    let method_text = match state.solver_method {
-        SolverMethod::LevenbergMarquardt => "Levenberg-Marquardt",
-        SolverMethod::PoissonKL => "Poisson KL",
-    };
-    let draw_method = |ui: &mut egui::Ui, state: &mut AppState| {
-        ui.label("Method:");
-        egui::ComboBox::from_id_salt("solver_method")
-            .selected_text(method_text)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(
-                    &mut state.solver_method,
-                    SolverMethod::LevenbergMarquardt,
-                    "Levenberg-Marquardt",
-                );
-                ui.selectable_value(
-                    &mut state.solver_method,
-                    SolverMethod::PoissonKL,
-                    "Poisson KL",
-                );
-            });
-    };
-    let draw_max_iter = |ui: &mut egui::Ui, state: &mut AppState| {
+    ui.horizontal(|ui| {
         ui.label("Max iter:");
         ui.add(egui::DragValue::new(&mut state.lm_config.max_iter).range(1..=10000));
-    };
-
-    if ui.available_width() >= 330.0 {
-        ui.horizontal(|ui| {
-            draw_method(ui, state);
-            ui.separator();
-            draw_max_iter(ui, state);
-        });
-    } else {
-        ui.horizontal(|ui| draw_method(ui, state));
-        ui.horizontal(|ui| draw_max_iter(ui, state));
-    }
+    });
 
     // Advanced solver controls (collapsible)
     let auto_show_advanced = available_height_hint > 300.0;
@@ -236,7 +201,6 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
         // "GUI state management lesson") is the cleanest way.
         let prev_kl_background_enabled = state.kl_background_enabled;
         let prev_kl_c_ratio = state.kl_c_ratio;
-        let prev_kl_polish = state.kl_enable_polish_override;
         let prev_fit_temperature = state.fit_temperature;
         let prev_fit_energy_scale = state.fit_energy_scale;
         let prev_fit_energy_range = state.fit_energy_range;
@@ -322,13 +286,13 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                     });
                     state.fit_energy_range = Some((min_ev, max_ev));
                 }
-                if matches!(state.solver_method, SolverMethod::LevenbergMarquardt) {
+                if !display_as_counts(state) {
                     ui.checkbox(
                         &mut state.lm_background_enabled,
                         "LM background (SAMMY: Anorm + BackA/B/C)",
                     );
                 }
-                if matches!(state.solver_method, SolverMethod::PoissonKL) {
+                if display_as_counts(state) {
                     ui.checkbox(
                         &mut state.kl_background_enabled,
                         "KL background (SAMMY: A\u{2099} + B_A + B_B/\u{221A}E + B_C\u{221A}E)",
@@ -345,39 +309,6 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                          Leave at 1.0 when the caller has already \
                          PC-normalized the flux.",
                         );
-                    });
-                    // Polish override.  For spatial maps the
-                    // default (None = auto-disable when n_pixels > 1) is the
-                    // right choice.  Exposing an explicit toggle is
-                    // research-oriented; wire as a tri-state via ComboBox
-                    // so the distinction between "auto" and "forced off" is
-                    // visible.
-                    ui.horizontal(|ui| {
-                        ui.label("Polish:");
-                        let selected = match state.kl_enable_polish_override {
-                            None => "Auto (on for single / off for spatial)",
-                            Some(true) => "On (forced)",
-                            Some(false) => "Off (forced)",
-                        };
-                        egui::ComboBox::from_id_salt("kl_polish_override")
-                            .selected_text(selected)
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut state.kl_enable_polish_override,
-                                    None,
-                                    "Auto",
-                                );
-                                ui.selectable_value(
-                                    &mut state.kl_enable_polish_override,
-                                    Some(true),
-                                    "On (forced)",
-                                );
-                                ui.selectable_value(
-                                    &mut state.kl_enable_polish_override,
-                                    Some(false),
-                                    "Off (forced)",
-                                );
-                            });
                     });
                 }
                 ui.checkbox(
@@ -406,7 +337,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                             .range(1e-12..=1.0),
                     );
                 });
-                if state.solver_method == SolverMethod::LevenbergMarquardt {
+                if !display_as_counts(state) {
                     ui.horizontal(|ui| {
                         ui.label("Lambda init:");
                         ui.add(
@@ -436,7 +367,6 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
         // edge case, then exact compare for the bool / Option<bool>.
         let solver_changed = state.kl_background_enabled != prev_kl_background_enabled
             || state.kl_c_ratio.to_bits() != prev_kl_c_ratio.to_bits()
-            || state.kl_enable_polish_override != prev_kl_polish
             || state.fit_temperature != prev_fit_temperature
             || state.fit_energy_scale != prev_fit_energy_scale
             || state.fit_energy_range != prev_fit_energy_range
@@ -2252,15 +2182,8 @@ fn build_fit_config(state: &AppState) -> Result<(UnifiedFitConfig, Range<usize>)
 
     config = config.with_compute_covariance(state.lm_config.compute_covariance);
 
-    let solver = if state.solver_method == SolverMethod::PoissonKL {
-        SolverConfig::PoissonKL(nereids_fitting::poisson::PoissonConfig {
-            max_iter: state.lm_config.max_iter,
-            ..Default::default()
-        })
-    } else {
-        SolverConfig::LevenbergMarquardt(state.lm_config.clone())
-    };
-    config = config.with_solver(solver);
+    config.counts_max_iter = state.lm_config.max_iter;
+    config.lm_config = state.lm_config.clone();
 
     if state.fit_temperature {
         config = config.with_fit_temperature(true);
@@ -2289,9 +2212,10 @@ fn build_fit_config(state: &AppState) -> Result<(UnifiedFitConfig, Range<usize>)
     // Background: solver-aware.  Both LM and counts-KL use the SAMMY
     // 4-term wrapper (Anorm + BackA + BackB/√E + BackC·√E).  Post P2.2,
     // the KL path routes through joint-Poisson with this wrapper too.
-    let bg_enabled = match state.solver_method {
-        SolverMethod::LevenbergMarquardt => state.lm_background_enabled,
-        SolverMethod::PoissonKL => state.kl_background_enabled,
+    let bg_enabled = if display_as_counts(state) {
+        state.kl_background_enabled
+    } else {
+        state.lm_background_enabled
     };
     if bg_enabled {
         config = config.with_transmission_background(BackgroundConfig {
@@ -2310,19 +2234,11 @@ fn build_fit_config(state: &AppState) -> Result<(UnifiedFitConfig, Range<usize>)
         );
     }
 
-    // Counts-KL options: proton-charge ratio + polish override.  Both
-    // are no-ops for the LM dispatch.
-    if matches!(state.solver_method, SolverMethod::PoissonKL) {
-        if (state.kl_c_ratio - 1.0).abs() > 1e-12 {
-            config =
-                config.with_counts_background(nereids_pipeline::pipeline::CountsBackgroundConfig {
-                    c: state.kl_c_ratio,
-                    ..Default::default()
-                });
-        }
-        if state.kl_enable_polish_override.is_some() {
-            config = config.with_counts_enable_polish(state.kl_enable_polish_override);
-        }
+    if display_as_counts(state) {
+        config =
+            config.with_counts_background(nereids_pipeline::pipeline::CountsBackgroundConfig {
+                c: state.kl_c_ratio,
+            });
     }
 
     // Attach the user-specified fit-energy range (provenance + solver
@@ -2421,7 +2337,7 @@ fn fit_pixel(state: &mut AppState) {
 
     // Use counts-domain input only when the solver is Poisson KL AND both
     // sample and open beam are available. LM always uses Transmission.
-    let use_counts = matches!(state.solver_method, SolverMethod::PoissonKL);
+    let use_counts = display_as_counts(state);
     let input = if use_counts
         && let (Some(sample), Some(open_beam)) = (&state.sample_data, &state.open_beam_data)
     {
@@ -2599,7 +2515,7 @@ fn fit_roi(state: &mut AppState) {
 
     // Use counts-domain only when the solver is Poisson KL AND both
     // sample and open beam are available. LM always uses Transmission.
-    let use_counts = matches!(state.solver_method, SolverMethod::PoissonKL);
+    let use_counts = display_as_counts(state);
     let roi_input = if use_counts
         && let (Some(sample), Some(open_beam)) = (&state.sample_data, &state.open_beam_data)
     {
@@ -2740,6 +2656,7 @@ pub fn run_spatial_map(state: &mut AppState) {
     let (fp, progress) = crate::state::FittingProgress::new(n_live);
     state.fitting_progress = Some(fp);
     let sample_data = state.sample_data.clone();
+    let use_counts = display_as_counts(state);
     let open_beam_data = state.open_beam_data.clone();
 
     // Clone the egui context so the background thread can poke the GUI
@@ -2812,7 +2729,6 @@ pub fn run_spatial_map(state: &mut AppState) {
         // here we slice the per-pixel data views to the same axis-0 range
         // so the pipeline's shape-validation passes and per-pixel fits see
         // a grid consistent with the configured `energies`.
-        let use_counts = matches!(config.solver(), SolverConfig::PoissonKL(_));
         let input = if use_counts
             && let (Some(sample), Some(open_beam)) = (&sample_data, &open_beam_data)
         {

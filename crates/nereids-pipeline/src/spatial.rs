@@ -45,10 +45,7 @@ pub struct SpatialResult {
     /// exposed as [`Self::deviance_per_dof_map`].
     /// NaN at pixels where `converged_map` is `false`.
     pub chi_squared_map: Array2<f64>,
-    /// Per-pixel conditional binomial deviance `D/(n−k)` map.  `Some` when
-    /// the effective per-pixel solver is the counts-KL dispatch
-    /// (joint-Poisson); `None` for LM-only runs and transmission+PoissonKL
-    /// where Pearson χ²/dof is the GOF.
+    /// Conditional binomial deviance per degree of freedom for counts fits.
     /// NaN at pixels where `converged_map` is `false`.
     pub deviance_per_dof_map: Option<Array2<f64>>,
     /// Convergence map (true = converged).
@@ -164,7 +161,7 @@ pub struct SpatialResult {
 // ── Phase 3: InputData3D + spatial_map_typed ─────────────────────────────
 
 use crate::pipeline::{
-    InputData, MultiplicativeBaselineConfig, SolverConfig, UnifiedFitConfig, count_free_params,
+    InputData, MultiplicativeBaselineConfig, UnifiedFitConfig, count_free_params,
     degenerate_normalization_warning, fit_spectrum_typed, required_active_bins,
     validate_multiplicative_baseline, validate_transmission_background,
 };
@@ -185,12 +182,6 @@ pub enum InputData3D<'a> {
         sample_counts: ArrayView3<'a, f64>,
         open_beam_counts: ArrayView3<'a, f64>,
     },
-    /// Raw detector counts with explicit nuisance spectra.
-    CountsWithNuisance {
-        sample_counts: ArrayView3<'a, f64>,
-        flux: ArrayView3<'a, f64>,
-        background: ArrayView3<'a, f64>,
-    },
 }
 
 impl InputData3D<'_> {
@@ -199,35 +190,15 @@ impl InputData3D<'_> {
         let s = match self {
             Self::Transmission { transmission, .. } => transmission.shape(),
             Self::Counts { sample_counts, .. } => sample_counts.shape(),
-            Self::CountsWithNuisance { sample_counts, .. } => sample_counts.shape(),
         };
         (s[0], s[1], s[2])
     }
 
-    /// `true` when the input is a counts variant (Counts or CountsWithNuisance)
-    /// — i.e. the per-pixel dispatch goes through the counts-KL path
-    /// (joint-Poisson deviance) rather than transmission.
     pub fn is_counts(&self) -> bool {
-        matches!(self, Self::Counts { .. } | Self::CountsWithNuisance { .. })
+        matches!(self, Self::Counts { .. })
     }
 }
 
-/// Spatial mapping using the typed input data API.
-///
-/// Dispatches per-pixel fitting based on the `InputData3D` variant:
-/// - **Transmission**: per-pixel LM (or KL, opt-in) on transmission values.
-/// - **Counts**: per-pixel counts-KL dispatch (joint-Poisson conditional
-///   binomial deviance) on the sample cube, paired
-///   against the **spatially-averaged open-beam flux**.  See the inline
-///   comment on `averaged_flux` for the rationale: this is a deliberate
-///   bias-variance trade that reduces per-pixel OB shot-noise at the
-///   cost of the exact per-pixel paired joint-Poisson observation model.
-///   Callers needing the exact paired form should supply per-pixel
-///   nuisance spectra via [`InputData3D::CountsWithNuisance`] instead.
-/// - **CountsWithNuisance**: per-pixel counts-KL dispatch with the
-///   caller-supplied per-pixel flux and background cubes.  No averaging.
-///
-/// Always returns [`SpatialResult`].
 /// Apply the multi-pixel polish auto-disable rule.
 ///
 /// For `n_pixels > 1`, return a config with `counts_enable_polish`
@@ -251,16 +222,6 @@ fn apply_spatial_polish_default(config: UnifiedFitConfig, n_pixels: usize) -> Un
 /// `Err(_) => failed_count += 1` swallow at the bottom of the loop.
 ///
 /// Every gate here mirrors a per-pixel `Err(PipelineError::InvalidParameter)`
-/// raised inside `fit_spectrum_typed` / `fit_transmission_poisson` /
-/// `fit_counts_joint_poisson` whose decision depends only on
-/// `(input variant, config)` — i.e. fires identically for every pixel.
-/// Per-pixel error variants (numerical fit failure, per-pixel detector
-/// background contamination on `CountsWithNuisance`) intentionally stay
-/// inside the closure where they correctly produce a NaN-only single
-/// pixel rather than a whole-map error.
-///
-/// The error messages here are kept byte-identical to the originating
-/// per-pixel sites so the user-facing diagnostic does not bifurcate
 /// based on whether the call came through the single-spectrum or
 /// spatial entry point.
 fn validate_spatial_fit_preflight(
@@ -322,30 +283,6 @@ fn validate_spatial_fit_preflight(
         }
     }
 
-    // Resolve `SolverConfig::Auto` against the input variant — counts
-    // → PoissonKL, transmission → LM.  `effective_solver` lives on
-    // `UnifiedFitConfig` but takes the 1D `InputData`; inline the
-    // resolution here so we do not have to materialise a 1D stub.
-    let is_counts = input.is_counts();
-    let is_kl = matches!(config.solver(), SolverConfig::PoissonKL(_))
-        || (matches!(config.solver(), SolverConfig::Auto) && is_counts);
-
-    // Gate: transmission + Poisson-KL solver path does not honour
-    // `fit_energy_range` — `fit_transmission_poisson` rejects this
-    // combination per-pixel (`pipeline.rs::fit_transmission_poisson`).
-    // Without hoisting, every pixel errors and the spatial layer
-    // hides the dispatch-level incompatibility.  Counts-KL (joint-
-    // Poisson) and LM transmission both honour the mask correctly,
-    // so this gate is scoped to the transmission + KL combination.
-    if !is_counts && is_kl && config.fit_energy_range().is_some() {
-        return Err(PipelineError::InvalidParameter(
-            "fit_energy_range is not supported for the transmission + \
-             Poisson-KL solver path. Use joint-Poisson (provide sample + \
-             open-beam counts) or switch to the LM transmission solver."
-                .into(),
-        ));
-    }
-
     // Gate: `fit_energy_range` selects fewer active bins than the
     // dispatch can solve.  The active-mask + grid are shared by every
     // pixel, so the per-pixel `n_active < required` rejection in the
@@ -374,11 +311,7 @@ fn validate_spatial_fit_preflight(
         );
         let required = required_active_bins(config);
         if n_active < required {
-            // Mirror the per-pixel string from whichever path the
-            // dispatcher would actually take.  LM and joint-Poisson
-            // both reach this branch; transmission + Poisson-KL is
-            // already rejected by the previous gate above.
-            let path_msg = if is_counts && is_kl {
+            let path_msg = if input.is_counts() {
                 "joint-Poisson"
             } else {
                 "LM transmission"
@@ -400,24 +333,8 @@ fn validate_spatial_fit_preflight(
     // map with n_failed == n_total.
     validate_multiplicative_baseline(config)?;
 
-    // ── Counts-KL (joint-Poisson) whole-config gates ────────────────
-    // Every gate below mirrors a per-pixel rejection in
-    // `pipeline.rs::fit_counts_joint_poisson`.  All fire identically
-    // across the map because they depend only on shared config flags
-    // (alpha fitting, B_A/B/C interlock, `c` value); per-pixel
-    // detector-background contamination is *not* hoisted because
-    // `CountsWithNuisance` carries per-pixel `background` slices and
-    // contamination is a legitimately per-pixel signal.
-    if is_counts && is_kl {
+    if input.is_counts() {
         if let Some(bg) = config.counts_background() {
-            if bg.fit_alpha_1 || bg.fit_alpha_2 {
-                return Err(PipelineError::InvalidParameter(
-                    "joint-Poisson solver does not support fit_alpha_1/fit_alpha_2: \
-                     the profile lambda-hat absorbs the global flux scale (alpha_1 redundant); \
-                     alpha_2 / B_det wiring is not yet implemented."
-                        .into(),
-                ));
-            }
             // `c` defaults to `1.0` when absent, matching the
             // `.unwrap_or(1.0)` in `fit_counts_joint_poisson`; only an
             // explicit non-finite or non-positive `c` is rejected.
@@ -455,23 +372,16 @@ fn validate_spatial_fit_preflight(
 /// Aggregation conventions (must mirror the per-pixel dispatch):
 /// - **Transmission**: per-bin mean transmission over live pixels, with the
 ///   standard error of the mean `√(Σσ²)/n` as the aggregated 1-σ.
-/// - **Counts**: per-bin mean sample counts, paired against the SAME
-///   spatially-averaged open-beam flux the per-pixel KL dispatch uses
-///   (`averaged_flux`); routed as `CountsWithNuisance` + zero background
-///   for the KL solver exactly like the rayon closure.  Mean counts are
-///   non-integer, which the binomial deviance handles exactly.
-/// - **CountsWithNuisance**: per-bin means of all three caller cubes.
+/// - **Counts**: per-bin mean sample and open-beam counts over live pixels.
 ///
 /// Non-convergence is a HARD error by design: silently falling back to
 /// per-pixel baselines would reintroduce the +150 K low-count temperature
 /// bias the global mode exists to remove.
-#[allow(clippy::too_many_arguments)]
 fn fit_global_baseline_stage1(
     input: &InputData3D<'_>,
     fast_config: &UnifiedFitConfig,
     data_a: &Array3<f64>,
     data_b: &Array3<f64>,
-    data_c: Option<&Array3<f64>>,
     pixel_coords: &[(usize, usize)],
     averaged_flux: Option<&[f64]>,
 ) -> Result<[f64; 3], PipelineError> {
@@ -508,33 +418,11 @@ fn fit_global_baseline_stage1(
                 uncertainty: se,
             }
         }
-        InputData3D::Counts { .. } => {
-            let mean_s = mean_over(data_a);
-            let flux = averaged_flux
-                .expect("averaged_flux is Some for InputData3D::Counts")
-                .to_vec();
-            // Mirror the per-pixel dispatch: KL → CountsWithNuisance with
-            // the averaged flux + zero background; LM → raw Counts.
-            let effective = fast_config.effective_solver(&InputData::Counts {
-                sample_counts: mean_s.clone(),
-                open_beam_counts: flux.clone(),
-            });
-            match effective {
-                SolverConfig::PoissonKL(_) => InputData::CountsWithNuisance {
-                    sample_counts: mean_s,
-                    flux,
-                    background: vec![0.0f64; n_e],
-                },
-                _ => InputData::Counts {
-                    sample_counts: mean_s,
-                    open_beam_counts: flux,
-                },
-            }
-        }
-        InputData3D::CountsWithNuisance { .. } => InputData::CountsWithNuisance {
+        InputData3D::Counts { .. } => InputData::Counts {
             sample_counts: mean_over(data_a),
-            flux: mean_over(data_b),
-            background: mean_over(data_c.expect("CountsWithNuisance carries a background cube")),
+            open_beam_counts: averaged_flux
+                .expect("counts have averaged open-beam flux")
+                .to_vec(),
         },
     };
 
@@ -664,9 +552,6 @@ fn check_cube(
 /// - **counts / open-beam / flux** are checked on **all bins** — raw detector
 ///   quantities, where a bad value anywhere is an upstream bug (matching the
 ///   all-bins `validate_counts`).
-/// - **background** (CountsWithNuisance) is checked **finite, all bins**,
-///   closing the `NaN.abs() > 1e-12 == false` finiteness leak in the
-///   per-pixel detector-background gate.
 fn validate_spatial_data_values(
     input: &InputData3D<'_>,
     live_pixels: &[(usize, usize)],
@@ -711,33 +596,6 @@ fn validate_spatial_data_values(
                 None,
             )?;
         }
-        InputData3D::CountsWithNuisance {
-            sample_counts,
-            flux,
-            background,
-        } => {
-            check_cube(
-                sample_counts,
-                "sample_counts",
-                CubeDomain::FiniteNonNegative,
-                live_pixels,
-                None,
-            )?;
-            check_cube(
-                flux,
-                "flux",
-                CubeDomain::FiniteNonNegative,
-                live_pixels,
-                None,
-            )?;
-            check_cube(
-                background,
-                "background",
-                CubeDomain::Finite,
-                live_pixels,
-                None,
-            )?;
-        }
     }
     Ok(())
 }
@@ -755,11 +613,7 @@ fn validate_spatial_data_values(
 ///
 /// # Input modes
 ///
-/// `input` selects the per-pixel objective: pre-normalized
-/// [`InputData3D::Transmission`] (+ per-bin uncertainty),
-/// [`InputData3D::Counts`] (sample + open-beam), or
-/// [`InputData3D::CountsWithNuisance`] (sample + flux + background
-/// nuisance arms; counts-domain solvers only).
+/// Transmission inputs use LM. Counts inputs use the joint-Poisson objective.
 ///
 /// # Validation (all up-front, before any pixel is fitted)
 ///
@@ -773,15 +627,6 @@ fn validate_spatial_data_values(
 ///   map.  For transmission inputs
 ///   with a `fit_energy_range`, the value checks are scoped to the
 ///   active bins — out-of-range bins may contain NaN by design.
-/// * Known-degenerate configurations are rejected with a diagnostic
-///   rather than letting every pixel fail into an all-NaN map:
-///   counts + LM + `fit_energy_scale` (numerically ill-conditioned
-///   per-pixel — issue #458 B3) and `CountsWithNuisance` with an LM
-///   solver (requires a counts-domain solver).
-///   `transmission_background` settings are validated here for the
-///   same reason.  (`fit_energy_scale` together with `fit_temperature`
-///   is SUPPORTED since issue #634 — the energy-scale model carries a
-///   fitted temperature column.)
 ///
 /// Per-pixel fit *failures* after validation are not errors: the pixel
 /// is recorded as NaN in the maps, `converged_map` is `false` there,
@@ -847,26 +692,6 @@ pub fn spatial_map_typed(
                 )));
             }
         }
-        InputData3D::CountsWithNuisance {
-            sample_counts,
-            flux,
-            background,
-        } => {
-            if flux.shape() != sample_counts.shape() {
-                return Err(PipelineError::ShapeMismatch(format!(
-                    "flux shape {:?} != sample shape {:?}",
-                    flux.shape(),
-                    sample_counts.shape(),
-                )));
-            }
-            if background.shape() != sample_counts.shape() {
-                return Err(PipelineError::ShapeMismatch(format!(
-                    "background shape {:?} != sample shape {:?}",
-                    background.shape(),
-                    sample_counts.shape(),
-                )));
-            }
-        }
     }
     if let Some(dp) = dead_pixels
         && dp.shape() != [height, width]
@@ -875,62 +700,6 @@ pub fn spatial_map_typed(
             "dead_pixels shape {:?} != spatial dimensions ({height}, {width})",
             dp.shape(),
         )));
-    }
-
-    // Reject known-broken configurations at entry.
-    //
-    // Issue #458 B3: per-pixel LM with `fit_energy_scale=True` on
-    // counts data is numerically ill-conditioned.  On real VENUS Hf
-    // 120 min, only ~8 % of pixels converged; `t0` drifts to the
-    // ±10 µs bounds while `density` absorbs the compensating shift
-    // (4-order-of-magnitude errors).  Reject upfront with a pointer
-    // to the global-calibration workaround.
-    //
-    // Note: the LM-on-transmission path with `fit_energy_scale=True`
-    // has the same structural issue, but is left unblocked here —
-    // per-pixel transmission has higher SNR per bin (pre-normalised
-    // by open-beam) and this combination is sometimes useful for
-    // calibration crosschecks.  The config still produces NaN maps
-    // for failed pixels thanks to B1 gating.
-    if input.is_counts()
-        && matches!(config.solver(), SolverConfig::LevenbergMarquardt(_))
-        && config.fit_energy_scale()
-    {
-        return Err(PipelineError::InvalidParameter(
-            "spatial_map_typed: solver='lm' + fit_energy_scale=true on counts input is \
-             numerically unstable per-pixel (issue #458 B3). Recommended workaround: fit \
-             TZERO once on the aggregated spectrum via fit_counts_spectrum_typed, then \
-             build the corrected energy grid and pass it to spatial_map_typed with \
-             fit_energy_scale=false. For counts data, solver='kl' (or 'auto') is robust \
-             with per-pixel TZERO fitting."
-                .into(),
-        ));
-    }
-
-    // Issue #634: `fit_energy_scale` + `fit_temperature` is now supported —
-    // `EnergyScaleTransmissionModel` wires a fitted temperature column, so
-    // per-pixel `fit_spectrum_typed` handles the combination and no spatial
-    // guard is needed. (The #458 B3 guard above — LM + fit_energy_scale on
-    // counts — is a separate, still-active numerical-stability restriction.)
-
-    // `fit_spectrum_typed` rejects `CountsWithNuisance + LM` per-pixel
-    // (see `validate_input_solver` in `pipeline.rs` — "CountsWithNuisance
-    // requires a counts-domain solver"), but per-pixel errors here are
-    // swallowed as `n_failed` and `spatial_map_typed` returns
-    // `Ok(SpatialResult)` with all-NaN maps.  Hoist the rejection so
-    // callers get a clear diagnostic instead of a silently-failed
-    // spatial result.
-    if matches!(input, InputData3D::CountsWithNuisance { .. })
-        && matches!(config.solver(), SolverConfig::LevenbergMarquardt(_))
-    {
-        return Err(PipelineError::InvalidParameter(
-            "spatial_map_typed: InputData3D::CountsWithNuisance requires a counts-domain \
-             solver (joint-Poisson via SolverConfig::PoissonKL or SolverConfig::Auto); \
-             SolverConfig::LevenbergMarquardt cannot use the user-supplied nuisance \
-             parameters (alpha_1, alpha_2).  Choose a counts-domain solver, or drop the \
-             nuisance arm by passing `InputData3D::Counts` instead."
-                .into(),
-        ));
     }
 
     // Validate `transmission_background` BackD/BackF here rather than
@@ -972,16 +741,12 @@ pub fn spatial_map_typed(
         // exponential tail — `fit_counts_joint_poisson` rejects
         // `fit_back_d || fit_back_f` per pixel.  Surface up-front so the
         // user gets a clear diagnostic instead of an all-NaN map.
-        if (bg.fit_back_d || bg.fit_back_f)
-            && input.is_counts()
-            && !matches!(config.solver(), SolverConfig::LevenbergMarquardt(_))
-        {
+        if (bg.fit_back_d || bg.fit_back_f) && input.is_counts() {
             return Err(PipelineError::InvalidParameter(
                 "spatial_map_typed: transmission_background with fit_back_d=true / \
                  fit_back_f=true cannot be combined with the counts-KL (joint-Poisson) \
                  dispatch. The joint-Poisson solver does not fit the SAMMY exponential \
-                 tail. Either switch to SolverConfig::LevenbergMarquardt or disable the \
-                 exponential tail (fit_back_d=false, fit_back_f=false)."
+                 tail. Disable fit_back_d and fit_back_f."
                     .into(),
             ));
         }
@@ -992,16 +757,6 @@ pub fn spatial_map_typed(
     // into an all-NaN `SpatialResult`.  See
     // `validate_spatial_fit_preflight` for the full gate list and
     // per-gate rationale.  Must run before any rayon work.
-    //
-    // Ordering note: the preflight runs *after* the dispatch /
-    // solver-compatibility guards above (CountsWithNuisance + LM,
-    // transmission_background BackD/BackF interlocks, …).  The
-    // fit-range, temperature and
-    // alpha gates inside the preflight only meaningfully apply once
-    // the input → solver dispatch is known to be valid; otherwise
-    // a downstream "LM transmission active-bin" message would
-    // shadow the more fundamental "CountsWithNuisance requires a
-    // counts-domain solver" diagnostic.
     validate_spatial_fit_preflight(input, config)?;
 
     // Reject a malformed caller-supplied precomputed cross-section stack once,
@@ -1038,18 +793,6 @@ pub fn spatial_map_typed(
         .transmission_background()
         .is_some_and(|bg| bg.fit_back_f);
 
-    // Whether the per-pixel dispatch routes through the counts-KL
-    // (joint-Poisson) solver.  True iff the input is counts AND the
-    // effective solver is either explicit `PoissonKL` or `Auto`
-    // (Auto resolves to PoissonKL on counts input).  When false (LM
-    // dispatch on counts, or any transmission input), per-pixel
-    // SpectrumFitResult.deviance_per_dof is `None`, so the spatial
-    // deviance_per_dof_map should also be `None` — otherwise GUI /
-    // Python consumers using `is_some()` to label GOF as "D/dof"
-    // would mislabel an all-NaN map.
-    let dispatches_to_counts_kl =
-        input.is_counts() && !matches!(config.solver(), SolverConfig::LevenbergMarquardt(_));
-
     // Issue #635: baseline output shape.  Global mode → scalar
     // `baseline_global`; per-pixel mode → `baseline_maps`.
     let baseline_global_mode = config
@@ -1078,7 +821,7 @@ pub fn spatial_map_typed(
                 .map(|_| Array2::from_elem((height, width), f64::NAN))
                 .collect(),
             chi_squared_map: Array2::from_elem((height, width), f64::NAN),
-            deviance_per_dof_map: if dispatches_to_counts_kl {
+            deviance_per_dof_map: if input.is_counts() {
                 Some(Array2::from_elem((height, width), f64::NAN))
             } else {
                 None
@@ -1174,7 +917,7 @@ pub fn spatial_map_typed(
     validate_spatial_data_values(input, &pixel_coords, value_active_mask.as_deref())?;
 
     // Transpose data to (height, width, n_energies) for cache locality.
-    let (data_a, data_b, data_c) = match input {
+    let (data_a, data_b) = match input {
         InputData3D::Transmission {
             transmission,
             uncertainty,
@@ -1187,7 +930,7 @@ pub fn spatial_map_typed(
                 .permuted_axes([1, 2, 0])
                 .as_standard_layout()
                 .into_owned();
-            (a, b, None)
+            (a, b)
         }
         InputData3D::Counts {
             sample_counts,
@@ -1201,26 +944,7 @@ pub fn spatial_map_typed(
                 .permuted_axes([1, 2, 0])
                 .as_standard_layout()
                 .into_owned();
-            (a, b, None)
-        }
-        InputData3D::CountsWithNuisance {
-            sample_counts,
-            flux,
-            background,
-        } => {
-            let a = sample_counts
-                .permuted_axes([1, 2, 0])
-                .as_standard_layout()
-                .into_owned();
-            let b = flux
-                .permuted_axes([1, 2, 0])
-                .as_standard_layout()
-                .into_owned();
-            let c = background
-                .permuted_axes([1, 2, 0])
-                .as_standard_layout()
-                .into_owned();
-            (a, b, Some(c))
+            (a, b)
         }
     };
 
@@ -1661,15 +1385,6 @@ pub fn spatial_map_typed(
     //    (`λ̂_i = c·(O_i + S_i) / (1 + c·T_i)`), a noisy per-pixel
     //    `O_i` propagates directly into `λ̂_i`, which in turn inflates
     //    the deviance without improving density recovery.
-    //
-    //
-    // **If this isn't the right assumption for your data** — e.g. you
-    // have a genuinely spatially-varying beam profile and pre-estimated
-    // per-pixel flux + detector-background spectra — use
-    // [`InputData3D::CountsWithNuisance`] instead.  That variant
-    // bypasses the averaging and pairs each pixel's sample with the
-    // caller-supplied per-pixel flux and bg spectra.
-    //
     let averaged_flux: Option<Vec<f64>> = if matches!(input, InputData3D::Counts { .. }) {
         let n_e = data_b.shape()[2]; // data_b is transposed: (h, w, n_e)
         let mut flux = vec![0.0f64; n_e];
@@ -1702,11 +1417,6 @@ pub fn spatial_map_typed(
     } else {
         None
     };
-    let background_zeros: Vec<f64> = if matches!(input, InputData3D::Counts { .. }) {
-        vec![0.0f64; data_b.shape()[2]]
-    } else {
-        Vec::new()
-    };
 
     // ── Issue #635: two-stage global multiplicative baseline ──
     //
@@ -1732,7 +1442,6 @@ pub fn spatial_map_typed(
                     &fast_config,
                     &data_a,
                     &data_b,
-                    data_c.as_ref(),
                     &pixel_coords,
                     averaged_flux.as_deref(),
                 )?
@@ -1772,48 +1481,12 @@ pub fn spatial_map_typed(
 
             // Build per-pixel 1D InputData
             let pixel_input = match input {
-                InputData3D::Counts { .. } => {
-                    let ob_spectrum: Vec<f64> = data_b.slice(s![y, x, ..]).to_vec();
-
-                    // Sample counts flow through unsanitised: NaN / negative
-                    // values are rejected up-front by
-                    // `validate_spatial_data_values`, so the per-pixel
-                    // `v.max(0.0)` clamp that used to conceal them (and pass a
-                    // bogus 0 through the joint-Poisson `validate_counts`
-                    // guard) is gone.
-                    //
-                    // Check effective solver: KL uses CountsWithNuisance
-                    // (averaged flux), LM uses raw Counts (auto-converts to
-                    // transmission inside fit_spectrum_typed).
-                    let effective = fast_config.effective_solver(&InputData::Counts {
-                        sample_counts: spectrum_a.clone(),
-                        open_beam_counts: ob_spectrum.clone(),
-                    });
-                    match effective {
-                        SolverConfig::PoissonKL(_) => InputData::CountsWithNuisance {
-                            sample_counts: spectrum_a,
-                            flux: averaged_flux.as_ref().unwrap().clone(),
-                            // Raw-count spatial path currently assumes zero
-                            // detector background unless the caller provides
-                            // explicit nuisance spectra.
-                            background: background_zeros.clone(),
-                        },
-                        _ => InputData::Counts {
-                            sample_counts: spectrum_a,
-                            open_beam_counts: ob_spectrum,
-                        },
-                    }
-                }
-                InputData3D::CountsWithNuisance { .. } => InputData::CountsWithNuisance {
-                    // Sample flows through unsanitised — bad values are
-                    // rejected up-front by `validate_spatial_data_values`.
+                InputData3D::Counts { .. } => InputData::Counts {
                     sample_counts: spectrum_a,
-                    flux: data_b.slice(s![y, x, ..]).to_vec(),
-                    background: data_c
+                    open_beam_counts: averaged_flux
                         .as_ref()
-                        .expect("CountsWithNuisance requires background cube")
-                        .slice(s![y, x, ..])
-                        .to_vec(),
+                        .expect("counts have averaged open-beam flux")
+                        .clone(),
                 },
                 InputData3D::Transmission { .. } => {
                     // Uncertainty flows through unsanitised: a zero / negative
@@ -1867,7 +1540,7 @@ pub fn spatial_map_typed(
         .map(|_| Array2::from_elem((height, width), f64::NAN))
         .collect();
     let mut chi_squared_map = Array2::from_elem((height, width), f64::NAN);
-    let mut deviance_per_dof_map: Option<Array2<f64>> = if dispatches_to_counts_kl {
+    let mut deviance_per_dof_map: Option<Array2<f64>> = if input.is_counts() {
         Some(Array2::from_elem((height, width), f64::NAN))
     } else {
         None
@@ -2050,10 +1723,9 @@ mod tests {
     use super::*;
     use ndarray::{Array2, Array3};
     use nereids_fitting::lm::{FitModel, LmConfig};
-    use nereids_fitting::poisson::PoissonConfig;
     use nereids_fitting::transmission_model::PrecomputedTransmissionModel;
 
-    use crate::pipeline::{SolverConfig, UnifiedFitConfig};
+    use crate::pipeline::UnifiedFitConfig;
     use nereids_endf::resonance::test_support::{
         synthetic_single_resonance, u238_single_resonance,
     };
@@ -2148,8 +1820,7 @@ mod tests {
             None,
             vec![0.001],
         )
-        .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
+        .unwrap();
 
         let input = InputData3D::Transmission {
             transmission: t_3d.view(),
@@ -2191,8 +1862,7 @@ mod tests {
             None,
             vec![0.001],
         )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()));
+        .unwrap();
 
         let input = InputData3D::Counts {
             sample_counts: sample.view(),
@@ -2243,7 +1913,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         .with_precomputed_cross_sections(bad_xs);
 
         let input = InputData3D::Transmission {
@@ -2291,8 +1960,7 @@ mod tests {
             None,
             vec![0.001],
         )
-        .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
+        .unwrap();
 
         let input = InputData3D::Transmission {
             transmission: t_3d.view(),
@@ -2399,7 +2067,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         .with_fit_temperature(true)
         .with_precomputed_cross_sections(precomputed_xs.into());
 
@@ -2489,8 +2156,7 @@ mod tests {
             Some(resolution),
             vec![0.001],
         )
-        .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
+        .unwrap();
 
         let input = InputData3D::Transmission {
             transmission: t_3d.view(),
@@ -2607,8 +2273,7 @@ mod tests {
             )),
             vec![0.001],
         )
-        .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
+        .unwrap();
 
         let input = InputData3D::Transmission {
             transmission: t_3d.view(),
@@ -2712,8 +2377,7 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_precomputed_cross_sections(Arc::new(data_sigma))
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
+        .with_precomputed_cross_sections(Arc::new(data_sigma));
         let input = InputData3D::Transmission {
             transmission: t_3d.view(),
             uncertainty: u_3d.view(),
@@ -2807,58 +2471,6 @@ mod tests {
         assert_eq!(result.n_total, 8, "Only 8 live pixels");
     }
 
-    /// Counts-KL + `fit_alpha_2=true` (and the symmetric `fit_alpha_1`
-    /// case) is a whole-config rejection that fires identically on
-    /// every pixel.  Previously this test codified the silent swallow:
-    /// the spatial layer returned `Ok(SpatialResult)` with `n_failed =
-    /// n_total` and an all-NaN density map, hiding the actionable
-    /// `joint-Poisson does not support fit_alpha_*` diagnostic from
-    /// the caller.  After the preflight hoist, the spatial call
-    /// surfaces the same `Err(InvalidParameter)` the single-spectrum
-    /// fitter would have raised — Python maps it to `PyValueError`.
-    #[test]
-    fn test_spatial_map_rejects_counts_kl_alpha_up_front() {
-        let data = u238_single_resonance();
-        let true_density = 0.0005;
-        let energies: Vec<f64> = (0..51).map(|i| 1.0 + (i as f64) * 0.2).collect();
-        let (sample, ob) = synthetic_4x4_counts(&data, true_density, &energies, 1000.0);
-
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![data],
-            vec!["U-238".into()],
-            0.0,
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
-        .with_counts_background(crate::pipeline::CountsBackgroundConfig {
-            alpha_1_init: 1.0,
-            alpha_2_init: 1.0,
-            fit_alpha_1: false,
-            fit_alpha_2: true,
-            c: 1.0,
-        });
-
-        let input = InputData3D::Counts {
-            sample_counts: sample.view(),
-            open_beam_counts: ob.view(),
-        };
-
-        let err = spatial_map_typed(&input, &config, None, None, None)
-            .expect_err("counts-KL with fit_alpha_2 must be rejected up-front");
-        let msg = err.to_string();
-        assert!(
-            matches!(err, PipelineError::InvalidParameter(_)),
-            "expected InvalidParameter, got {err:?}"
-        );
-        assert!(
-            msg.contains("fit_alpha_1") || msg.contains("fit_alpha_2"),
-            "error must name the offending flag, got: {msg}"
-        );
-    }
-
     /// Spatial map with isotope groups: 2 isotopes in 1 group on a 2×2 grid.
     /// Verifies group-level density recovery and that only 1 density map is returned.
     #[test]
@@ -2912,8 +2524,7 @@ mod tests {
         )
         .unwrap()
         .with_groups(&[(&group, &[rd1, rd2])], vec![0.001])
-        .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
+        .unwrap();
 
         let input = InputData3D::Transmission {
             transmission: t_3d.view(),
@@ -2974,8 +2585,7 @@ mod tests {
             None,
             vec![0.0005],
         )
-        .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
+        .unwrap();
 
         let result = spatial_map_typed(&data, &config, None, None, None).unwrap();
         assert!(result.n_converged > 0, "some pixels should converge");
@@ -3022,8 +2632,7 @@ mod tests {
             None,
             vec![0.0005],
         )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()));
+        .unwrap();
 
         let result = spatial_map_typed(&data, &config, None, None, None).unwrap();
         assert!(result.n_converged > 0);
@@ -3073,7 +2682,6 @@ mod tests {
             vec![0.0005],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         .with_fit_temperature(true);
 
         let result = spatial_map_typed(&data, &config, None, None, None).unwrap();
@@ -3133,10 +2741,10 @@ mod tests {
             vec![0.1], // 100× true — LM can't reach optimum in 1 iter.
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig {
+        .with_lm_config(LmConfig {
             max_iter: 1,
             ..Default::default()
-        }))
+        })
         .with_transmission_background(crate::pipeline::BackgroundConfig::default());
 
         let result = spatial_map_typed(&data, &config, None, None, None).unwrap();
@@ -3307,10 +2915,10 @@ mod tests {
             vec![true_density],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig {
+        .with_lm_config(LmConfig {
             max_iter: 500,
             ..LmConfig::default()
-        }))
+        })
         .with_transmission_background(bg);
 
         let result = spatial_map_typed(&data, &config, None, None, None).unwrap();
@@ -3387,7 +2995,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_counts_background(crate::pipeline::CountsBackgroundConfig::default());
         let result = spatial_map_typed(&data, &config, None, None, None).unwrap();
         assert!(
@@ -3620,7 +3227,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_transmission_background(bg);
         let err = spatial_map_typed(&data, &config, None, None, None)
             .expect_err("counts-KL + fit_back_d/fit_back_f must be rejected up-front");
@@ -3628,105 +3234,6 @@ mod tests {
         assert!(
             msg.contains("counts-KL") || msg.contains("joint-Poisson"),
             "error must reference the counts-KL incompatibility, got: {msg}"
-        );
-    }
-
-    /// `CountsWithNuisance + LM` is rejected up-front so the caller
-    /// does not get an all-NaN spatial result from per-pixel `n_failed`
-    /// swallowing.  `fit_spectrum_typed` rejects this combo per-pixel;
-    /// the hoisted spatial-level rejection surfaces the same diagnostic
-    /// at the boundary instead of pretending the fit ran.
-    #[test]
-    fn test_spatial_map_counts_with_nuisance_plus_lm_rejected_up_front() {
-        use ndarray::Array3;
-        let rd = u238_single_resonance();
-        let energies: Vec<f64> = (0..51).map(|i| 1.0 + (i as f64) * 0.2).collect();
-        let (sample, _ob) = synthetic_4x4_counts(&rd, 0.0005, &energies, 1000.0);
-        // `CountsWithNuisance` carries (sample, flux, background) per
-        // pixel.  The validation under test fires before any field is
-        // consumed, so synthetic flat 4x4 arrays suffice.
-        let flux: Array3<f64> = Array3::from_elem((energies.len(), 4, 4), 1000.0);
-        let background: Array3<f64> = Array3::from_elem((energies.len(), 4, 4), 0.0);
-        let data = InputData3D::CountsWithNuisance {
-            sample_counts: sample.view(),
-            flux: flux.view(),
-            background: background.view(),
-        };
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![rd],
-            vec!["U-238".into()],
-            0.0,
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
-        let err = spatial_map_typed(&data, &config, None, None, None)
-            .expect_err("CountsWithNuisance + LM must be rejected up-front");
-        let msg = err.to_string();
-        assert!(
-            msg.contains("CountsWithNuisance") && msg.contains("counts-domain"),
-            "error must mention CountsWithNuisance + counts-domain requirement, got: {msg}"
-        );
-    }
-
-    /// Diagnostic-priority regression: when a config violates both a
-    /// dispatch-level guard (e.g. `CountsWithNuisance + LM` is
-    /// rejected because LM cannot consume the nuisance arm) AND a
-    /// downstream preflight gate (e.g. `fit_energy_range` selects too
-    /// few active bins), the user must see the *dispatch* mismatch
-    /// first — the fit-range / temperature gates only meaningfully
-    /// apply once the dispatch is known to be valid.  Otherwise an
-    /// "LM transmission active-bin" message shadows the more
-    /// fundamental "requires a counts-domain solver" diagnostic.
-    #[test]
-    fn test_spatial_map_reports_solver_mismatch_before_fit_range_gate() {
-        use ndarray::Array3;
-        let rd = u238_single_resonance();
-        let energies: Vec<f64> = (0..51).map(|i| 1.0 + (i as f64) * 0.2).collect();
-        let (sample, _ob) = synthetic_4x4_counts(&rd, 0.0005, &energies, 1000.0);
-        let flux: Array3<f64> = Array3::from_elem((energies.len(), 4, 4), 1000.0);
-        let background: Array3<f64> = Array3::from_elem((energies.len(), 4, 4), 0.0);
-        let data = InputData3D::CountsWithNuisance {
-            sample_counts: sample.view(),
-            flux: flux.view(),
-            background: background.view(),
-        };
-        // Combine the dispatch-level violation (LM + CountsWithNuisance)
-        // with a downstream preflight violation (too-narrow
-        // `fit_energy_range` selecting < 2 active bins on the configured
-        // 0.2 eV grid).  Either guard could fire, but the dispatch
-        // mismatch is the actionable cause; the fit-range gate would
-        // never matter because the dispatch never reaches LM with this
-        // input.
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![rd],
-            vec!["U-238".into()],
-            0.0,
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
-        .with_fit_energy_range(Some((5.0, 5.05)))
-        .unwrap();
-
-        let err = spatial_map_typed(&data, &config, None, None, None)
-            .expect_err("CountsWithNuisance + LM + narrow fit_energy_range must be rejected");
-        let msg = err.to_string();
-        assert!(
-            matches!(err, PipelineError::InvalidParameter(_)),
-            "expected InvalidParameter, got {err:?}"
-        );
-        assert!(
-            msg.contains("CountsWithNuisance") && msg.contains("counts-domain"),
-            "error must surface the solver mismatch (not the fit-range gate), got: {msg}"
-        );
-        assert!(
-            !msg.contains("active bin"),
-            "error must not be the downstream fit-range diagnostic, got: {msg}"
         );
     }
 
@@ -3767,7 +3274,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_counts_background(crate::pipeline::CountsBackgroundConfig {
             c: c_val,
             ..Default::default()
@@ -3879,8 +3385,7 @@ mod tests {
             None,
             vec![0.001],
         )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()));
+        .unwrap();
 
         let input = InputData3D::Counts {
             sample_counts: sample.view(),
@@ -3891,52 +3396,6 @@ mod tests {
         // All 16 live pixels should have a finite D/dof value.
         let dpd = r.deviance_per_dof_map.as_ref().unwrap();
         assert!(dpd.iter().all(|v| v.is_finite()));
-    }
-
-    /// `(Counts, LM)` spatial dispatch must NOT allocate a
-    /// `deviance_per_dof_map` — the per-pixel LM path doesn't populate
-    /// `deviance_per_dof`, so an `Some(all-NaN)` map would mislead GUI /
-    /// Python consumers that switch the GOF label on `is_some()`.
-    #[test]
-    fn test_spatial_map_typed_counts_lm_no_deviance_map() {
-        let data = u238_single_resonance();
-        let energies: Vec<f64> = (0..51).map(|i| 1.0 + (i as f64) * 0.1).collect();
-        let (t_3d, _) = synthetic_4x4_transmission(&data, 0.0005, &energies);
-        let n_e = energies.len();
-        let mut sample = Array3::zeros((n_e, 4, 4));
-        let open_beam = Array3::from_elem((n_e, 4, 4), 500.0);
-        for y in 0..4 {
-            for x in 0..4 {
-                for i in 0..n_e {
-                    sample[[i, y, x]] = 500.0 * t_3d[[i, y, x]];
-                }
-            }
-        }
-
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![data],
-            vec!["U-238".into()],
-            0.0,
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        // Force LM (counts → transmission conversion under the hood); no
-        // deviance is computed by that dispatch.
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
-
-        let input = InputData3D::Counts {
-            sample_counts: sample.view(),
-            open_beam_counts: open_beam.view(),
-        };
-        let r = spatial_map_typed(&input, &config, None, None, None).unwrap();
-        assert!(
-            r.deviance_per_dof_map.is_none(),
-            "(Counts, LM) must not allocate deviance_per_dof_map (would mislabel GOF in GUI)"
-        );
-        // chi_squared_map (Pearson) is the GOF on the LM path.
-        assert!(r.chi_squared_map.iter().any(|v| v.is_finite()));
     }
 
     /// Transmission input must never produce a `deviance_per_dof_map`
@@ -3988,7 +3447,6 @@ mod tests {
             vec![0.0005],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         .with_energy_scale(0.0, 1.0, 25.0);
 
         let result = spatial_map_typed(&data, &config, None, None, None).unwrap();
@@ -4047,50 +3505,11 @@ mod tests {
             None,
             vec![0.0005],
         )
-        .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
+        .unwrap();
 
         let result = spatial_map_typed(&data, &config, None, None, None).unwrap();
         assert!(result.t0_us_map.is_none());
         assert!(result.l_scale_map.is_none());
-    }
-
-    /// `(Counts + LM + fit_energy_scale=true)` must be rejected at
-    /// `spatial_map_typed` entry (issue #458 B3).  The combination
-    /// passed silently before and produced 92 % non-convergence with
-    /// garbage parameter values on real VENUS data.
-    #[test]
-    fn test_spatial_map_typed_rejects_counts_lm_with_energy_scale() {
-        let rd = u238_single_resonance();
-        let energies: Vec<f64> = (0..51).map(|i| 1.0 + (i as f64) * 0.2).collect();
-        let (sample, ob) = synthetic_4x4_counts(&rd, 0.001, &energies, 1000.0);
-        let data = InputData3D::Counts {
-            sample_counts: sample.view(),
-            open_beam_counts: ob.view(),
-        };
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![rd],
-            vec!["U-238".into()],
-            0.0,
-            None,
-            vec![0.0005],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
-        .with_energy_scale(0.0, 1.0, 25.0);
-
-        let err = spatial_map_typed(&data, &config, None, None, None)
-            .expect_err("LM + counts + fit_energy_scale must be rejected");
-        let msg = err.to_string();
-        assert!(
-            msg.contains("fit_energy_scale") && msg.contains("lm"),
-            "error message should name both culprits, got: {msg}"
-        );
-        assert!(
-            msg.contains("#458"),
-            "error message should reference the tracking issue, got: {msg}"
-        );
     }
 
     /// `(Counts + KL + fit_energy_scale=true)` is allowed — KL is
@@ -4113,7 +3532,6 @@ mod tests {
             vec![0.0005],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_energy_scale(0.0, 1.0, 25.0);
 
         let result = spatial_map_typed(&data, &config, None, None, None)
@@ -4147,7 +3565,6 @@ mod tests {
             vec![0.0005],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         .with_fit_temperature(true)
         .with_energy_scale(0.0, 1.0, 25.0);
 
@@ -4208,7 +3625,6 @@ mod tests {
             vec![0.0005],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         .with_energy_scale(0.0, 1.0, 25.0);
 
         let result = spatial_map_typed(&data, &config, None, None, None)
@@ -4248,7 +3664,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         .with_fit_temperature(true);
 
         let err = spatial_map_typed(&data, &config, None, None, None)
@@ -4261,45 +3676,6 @@ mod tests {
         assert!(
             msg.contains("temperature") && msg.contains("1.0"),
             "error must mention the 1.0 K floor, got: {msg}"
-        );
-    }
-
-    #[test]
-    fn test_spatial_map_transmission_poisson_rejects_fit_energy_range_up_front() {
-        let rd = u238_single_resonance();
-        let energies: Vec<f64> = (0..51).map(|i| 1.0 + (i as f64) * 0.2).collect();
-        let (t_3d, u_3d) = synthetic_4x4_transmission(&rd, 0.001, &energies);
-        let data = InputData3D::Transmission {
-            transmission: t_3d.view(),
-            uncertainty: u_3d.view(),
-        };
-        // Transmission + Poisson-KL + any `fit_energy_range` is
-        // unsupported because the transmission-domain `poisson_fit`
-        // does not honour the active mask.  The per-pixel rejection
-        // would otherwise silently produce an all-NaN map.
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![rd],
-            vec!["U-238".into()],
-            0.0,
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
-        .with_fit_energy_range(Some((2.0, 8.0)))
-        .unwrap();
-
-        let err = spatial_map_typed(&data, &config, None, None, None)
-            .expect_err("transmission + Poisson-KL + fit_energy_range must be rejected up-front");
-        let msg = err.to_string();
-        assert!(
-            matches!(err, PipelineError::InvalidParameter(_)),
-            "expected InvalidParameter, got {err:?}"
-        );
-        assert!(
-            msg.contains("fit_energy_range") && msg.contains("Poisson-KL"),
-            "error must name the incompatibility, got: {msg}"
         );
     }
 
@@ -4324,7 +3700,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         .with_fit_energy_range(Some((5.0, 5.05)))
         .unwrap();
 
@@ -4359,7 +3734,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_fit_energy_range(Some((5.0, 5.05)))
         .unwrap();
 
@@ -4398,7 +3772,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_counts_background(crate::pipeline::CountsBackgroundConfig {
             c: -1.0,
             ..Default::default()
@@ -4447,7 +3820,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_transmission_background(bg);
 
         let err = spatial_map_typed(&data, &config, None, None, None)
@@ -4503,7 +3875,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         .with_fit_temperature(true)
         .with_transmission_background(bg)
         .with_fit_energy_range(Some((5.0, 5.5)))
@@ -4549,7 +3920,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
     }
 
     fn kl_counts_config(
@@ -4565,7 +3935,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
     }
 
     #[test]
@@ -4689,65 +4058,6 @@ mod tests {
             assert!(
                 err.to_string().contains("open_beam_counts"),
                 "error must name the open_beam_counts cube, got: {err}"
-            );
-        }
-    }
-
-    #[test]
-    fn test_spatial_counts_with_nuisance_rejects_bad_flux() {
-        let energies: Vec<f64> = (0..51).map(|i| 1.0 + (i as f64) * 0.2).collect();
-        for bad in [f64::NAN, -1.0] {
-            let data = u238_single_resonance();
-            let (sample, _ob) = synthetic_4x4_counts(&data, 0.0005, &energies, 1000.0);
-            let mut flux = Array3::from_elem((energies.len(), 4, 4), 1000.0);
-            let background = Array3::from_elem((energies.len(), 4, 4), 0.0);
-            flux[[4, 2, 1]] = bad;
-            let config = kl_counts_config(energies.clone(), data);
-            let input = InputData3D::CountsWithNuisance {
-                sample_counts: sample.view(),
-                flux: flux.view(),
-                background: background.view(),
-            };
-            let err = spatial_map_typed(&input, &config, None, None, None)
-                .expect_err("bad flux must be rejected up-front");
-            assert!(
-                matches!(err, PipelineError::InvalidParameter(_)),
-                "got {err:?}"
-            );
-            assert!(
-                err.to_string().contains("flux"),
-                "error must name the flux cube, got: {err}"
-            );
-        }
-    }
-
-    #[test]
-    fn test_spatial_counts_with_nuisance_rejects_nonfinite_background() {
-        // Background is validated finite (sign deferred to the per-pixel
-        // detector-background gate); this closes the `NaN.abs() > 1e-12 ==
-        // false` finiteness leak in that gate at the boundary.
-        let energies: Vec<f64> = (0..51).map(|i| 1.0 + (i as f64) * 0.2).collect();
-        for bad in [f64::NAN, f64::INFINITY] {
-            let data = u238_single_resonance();
-            let (sample, _ob) = synthetic_4x4_counts(&data, 0.0005, &energies, 1000.0);
-            let flux = Array3::from_elem((energies.len(), 4, 4), 1000.0);
-            let mut background = Array3::from_elem((energies.len(), 4, 4), 0.0);
-            background[[2, 3, 3]] = bad;
-            let config = kl_counts_config(energies.clone(), data);
-            let input = InputData3D::CountsWithNuisance {
-                sample_counts: sample.view(),
-                flux: flux.view(),
-                background: background.view(),
-            };
-            let err = spatial_map_typed(&input, &config, None, None, None)
-                .expect_err("non-finite background must be rejected up-front");
-            assert!(
-                matches!(err, PipelineError::InvalidParameter(_)),
-                "got {err:?}"
-            );
-            assert!(
-                err.to_string().contains("background"),
-                "error must name the background cube, got: {err}"
             );
         }
     }
@@ -4960,7 +4270,6 @@ mod tests {
             vec![true_density],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_fit_temperature(true)
         .with_fix_densities(true);
 
@@ -5049,7 +4358,6 @@ mod tests {
             vec![0.002],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_fit_temperature(true)
         .with_fix_densities(true)
         .with_multiplicative_baseline(crate::pipeline::MultiplicativeBaselineConfig {
@@ -5110,7 +4418,6 @@ mod tests {
             vec![0.002],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_fix_densities(true)
         .with_multiplicative_baseline(crate::pipeline::MultiplicativeBaselineConfig::default());
         let input = InputData3D::Counts {
@@ -5165,10 +4472,10 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig {
+        .with_lm_config(LmConfig {
             max_iter: 1,
             ..LmConfig::default()
-        }))
+        })
         .with_multiplicative_baseline(crate::pipeline::MultiplicativeBaselineConfig::default());
         let input = InputData3D::Transmission {
             transmission: t_bl.view(),
@@ -5196,7 +4503,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         // fit_anorm defaults to true — the rejected degenerate combination.
         .with_transmission_background(crate::pipeline::BackgroundConfig::default())
         .with_multiplicative_baseline(crate::pipeline::MultiplicativeBaselineConfig::default());
@@ -5229,10 +4535,10 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig {
+        .with_lm_config(LmConfig {
             max_iter: 2,
             ..LmConfig::default()
-        }))
+        })
         .with_fit_temperature(true)
         .with_transmission_background(crate::pipeline::BackgroundConfig::default());
         let input = InputData3D::Transmission {

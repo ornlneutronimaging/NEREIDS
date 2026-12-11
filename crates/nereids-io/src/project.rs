@@ -89,8 +89,6 @@ pub struct ProjectSnapshot {
     pub event_width: u32,
 
     // -- config/solver --
-    /// "lm" | "poisson_kl"
-    pub solver_method: String,
     pub max_iter: u32,
     pub temperature_k: f64,
     pub fit_temperature: bool,
@@ -246,11 +244,6 @@ pub struct ProjectSnapshot {
     /// `None` for project files predating the field; restore-side
     /// defaults to 1.0.
     pub kl_c_ratio: Option<f64>,
-    /// Counts-KL Nelder-Mead polish override.  `None` =
-    /// dispatcher auto-disable for multi-pixel; `Some(true/false)` =
-    /// forced.  Outer `Option` distinguishes "not stored" from
-    /// "explicitly None".
-    pub kl_enable_polish_override: Option<Option<bool>>,
 
     // -- endf_cache --
     /// (symbol, resonance_data) pairs for offline loading.
@@ -291,7 +284,6 @@ impl Default for ProjectSnapshot {
             event_tof_max_us: 0.0,
             event_height: 0,
             event_width: 0,
-            solver_method: String::new(),
             max_iter: 0,
             temperature_k: 0.0,
             fit_temperature: false,
@@ -355,7 +347,6 @@ impl Default for ProjectSnapshot {
             kl_background_enabled: None,
             baseline_enabled: None,
             kl_c_ratio: None,
-            kl_enable_polish_override: None,
             endf_cache: vec![],
             provenance: vec![],
         }
@@ -656,7 +647,6 @@ fn write_config(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError
     let solver = config
         .create_group("solver")
         .map_err(|e| hdf5_err("create /config/solver", e))?;
-    write_str_attr(&solver, "method", &snap.solver_method)?;
     write_u32_attr(&solver, "max_iter", snap.max_iter)?;
     write_f64_attr(&solver, "temperature_k", snap.temperature_k)?;
     write_bool_attr(&solver, "fit_temperature", snap.fit_temperature)?;
@@ -684,16 +674,6 @@ fn write_config(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError
     }
     if let Some(c) = snap.kl_c_ratio {
         write_f64_attr(&solver, "kl_c_ratio", c)?;
-    }
-    // Tri-state polish override is encoded as a string attribute so the
-    // distinction between "auto" (None) and "Some(false)" is preserved.
-    if let Some(polish) = snap.kl_enable_polish_override {
-        let s = match polish {
-            None => "auto",
-            Some(true) => "on",
-            Some(false) => "off",
-        };
-        write_str_attr(&solver, "kl_polish_override", s)?;
     }
 
     // Resolution
@@ -1409,7 +1389,6 @@ fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoEr
     let solver = config
         .group("solver")
         .map_err(|e| hdf5_err("open /config/solver", e))?;
-    snap.solver_method = read_str_attr(&solver, "method")?;
     snap.max_iter = read_u32_attr(&solver, "max_iter")?;
     snap.temperature_k = read_f64_attr(&solver, "temperature_k")?;
     snap.fit_temperature = read_bool_attr(&solver, "fit_temperature")?;
@@ -1429,14 +1408,6 @@ fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoEr
     snap.baseline_enabled = read_bool_attr(&solver, "baseline_enabled").ok();
     snap.kl_background_enabled = read_bool_attr(&solver, "kl_background_enabled").ok();
     snap.kl_c_ratio = read_f64_attr(&solver, "kl_c_ratio").ok();
-    snap.kl_enable_polish_override =
-        read_str_attr(&solver, "kl_polish_override")
-            .ok()
-            .map(|s| match s.as_str() {
-                "on" => Some(true),
-                "off" => Some(false),
-                _ => None,
-            });
 
     // Resolution
     let res = config
@@ -2124,7 +2095,6 @@ mod tests {
             event_tof_max_us: 0.0,
             event_height: 0,
             event_width: 0,
-            solver_method: "lm".into(),
             max_iter: 20,
             temperature_k: 300.0,
             fit_temperature: false,
@@ -2188,7 +2158,6 @@ mod tests {
             kl_background_enabled: None,
             baseline_enabled: None,
             kl_c_ratio: None,
-            kl_enable_polish_override: None,
             endf_cache: vec![],
             provenance: vec![],
         }
@@ -2489,7 +2458,6 @@ mod tests {
         assert!((loaded.delay_us - snap.delay_us).abs() < 1e-10);
         assert!((loaded.proton_charge_sample - snap.proton_charge_sample).abs() < 1e-10);
         assert!((loaded.proton_charge_ob - snap.proton_charge_ob).abs() < 1e-10);
-        assert_eq!(loaded.solver_method, snap.solver_method);
         assert_eq!(loaded.max_iter, snap.max_iter);
         assert!((loaded.temperature_k - snap.temperature_k).abs() < 1e-10);
         assert_eq!(loaded.fit_temperature, snap.fit_temperature);

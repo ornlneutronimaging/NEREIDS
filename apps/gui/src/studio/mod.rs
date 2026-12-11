@@ -1239,35 +1239,9 @@ fn beamline_card(ui: &mut egui::Ui, state: &mut AppState) {
 
 /// Editable solver parameters card.
 fn solver_card(ui: &mut egui::Ui, state: &mut AppState) {
-    use crate::state::{GuidedStep, SolverMethod};
+    use crate::state::GuidedStep;
 
     design::card_with_header(ui, "Solver", None, |ui| {
-        ui.horizontal(|ui| {
-            ui.label("Method:");
-            let prev = state.solver_method;
-            egui::ComboBox::from_id_salt("studio_solver_method")
-                .selected_text(match state.solver_method {
-                    SolverMethod::LevenbergMarquardt => "LM",
-                    SolverMethod::PoissonKL => "Poisson KL",
-                })
-                .width(90.0)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut state.solver_method,
-                        SolverMethod::LevenbergMarquardt,
-                        "Levenberg-Marquardt",
-                    );
-                    ui.selectable_value(
-                        &mut state.solver_method,
-                        SolverMethod::PoissonKL,
-                        "Poisson KL",
-                    );
-                });
-            if state.solver_method != prev {
-                state.mark_dirty(GuidedStep::Analyze);
-            }
-        });
-
         ui.horizontal(|ui| {
             ui.label("Max iter:");
             let prev = state.lm_config.max_iter;

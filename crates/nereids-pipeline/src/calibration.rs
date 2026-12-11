@@ -23,9 +23,7 @@ use nereids_physics::resolution::TOF_FACTOR;
 use nereids_physics::transmission::{self, InstrumentParams, SampleParams};
 
 use crate::error::PipelineError;
-use crate::pipeline::{
-    InputData, SolverConfig, SpectrumFitResult, UnifiedFitConfig, fit_spectrum_typed,
-};
+use crate::pipeline::{InputData, SpectrumFitResult, UnifiedFitConfig, fit_spectrum_typed};
 
 /// Neutron mass constant: C = m_n / (2 · eV) ≈ 5.2276e-9 eV·s²/m².
 ///
@@ -558,7 +556,7 @@ pub fn calibrate_energy(
         .map_err(|e| PipelineError::InvalidParameter(format!("calibrate_energy: {e}")))?
         .with_groups(&group_pairs, vec![d_init])
         .map_err(|e| PipelineError::InvalidParameter(format!("calibrate_energy: {e}")))?
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig {
+        .with_lm_config(LmConfig {
             // Small first steps (issue #634): at saturated sharp dips the
             // true (t0, L_scale) pit is sub-0.3 µs narrow while the
             // along-valley Jacobian is near-singular — the default
@@ -569,7 +567,7 @@ pub fn calibrate_energy(
             // back down once inside the basin.
             lambda_init: 1.0e2,
             ..LmConfig::default()
-        }))
+        })
         .with_energy_scale(0.0, 1.0, assumed_flight_path_m)
         // The anchor stages already seed (t0, L_scale); the fitters' internal
         // peak-match seed mislocates saturated flat-bottom dips and would
