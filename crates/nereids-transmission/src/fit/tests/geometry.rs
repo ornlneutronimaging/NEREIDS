@@ -38,11 +38,19 @@ fn reference_geometry_termination() {
         lower: 9.9,
         upper: 10.1,
     };
-    let cfg = TransmissionConfig {
+    let mut cfg = TransmissionConfig {
         groups: &[vec![(&iron, 1.)]],
         layout: l,
     };
-    for y in [exact, exact.map(|x| (x * 1e8).round() / 1e8)] {
+    let rounded = exact.map(|x| (x * 1e8).round() / 1e8);
+    let free_path = cfg.layout.path_m;
+    for (path, y) in [
+        (free_path, exact),
+        (free_path, rounded),
+        (Fixed(10.), exact),
+        (Fixed(10.), rounded),
+    ] {
+        cfg.layout.path_m = path;
         let fit = fit_transmission(&spectrum(&times, &y, &[0.001; 41]), &cfg).unwrap();
         let value = |role| {
             fit.parameters

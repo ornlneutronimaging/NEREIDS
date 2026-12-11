@@ -488,8 +488,14 @@ impl<'a> TransmissionModel<'a> {
             let mut dt = vec![0.0; energies.len()];
             for (i, (plan, f)) in plans.iter().enumerate() {
                 if let Some((_, s)) = &*sources {
+                    let measured =
+                        matches!(&g.sampling, Sampling::Points(grid, _) if grid.is_identity());
                     for (j, &energy) in energies.iter().enumerate() {
-                        let [value, slope] = s[k][i].at(energy)?;
+                        let [value, slope] = if measured {
+                            s[k][i].at_time(g.scale, self.times_us[j])?
+                        } else {
+                            s[k][i].at(energy)?
+                        };
                         sigma[j] += f * value;
                         dt[j] += f * slope;
                     }

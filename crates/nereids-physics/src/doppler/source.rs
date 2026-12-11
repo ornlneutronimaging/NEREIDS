@@ -1,5 +1,6 @@
 use super::table::{X, weights};
 use super::{CrossSectionError, CrossSectionPlan, broaden, doppler_width, integration_knots};
+use nereids_core::units::EnergyScale;
 
 /// Total cross sections and slopes on a detector-independent velocity mesh.
 pub struct SourceSpectrum {
@@ -169,6 +170,29 @@ impl SourceSpectrum {
 
     /// Interpolate the total in barns and its temperature slope in barns per kelvin.
     pub fn at(&self, energy: f64) -> Result<[f64; 2], CrossSectionError> {
+        self.interpolate(energy, |mid, w| w - mid)
+    }
+
+    /// Interpolate the total and temperature slope at a detector time in microseconds.
+    pub fn at_time(&self, scale: EnergyScale, time: f64) -> Result<[f64; 2], CrossSectionError> {
+        let numerator = EnergyScale::nominal(scale.flight_path_m).tof_us(1.);
+        let flight = time - scale.t0_us;
+        // Residual of the rounded flight time, in microseconds (FastTwoSum).
+        let residual = if time.abs() >= scale.t0_us.abs() {
+            (time - flight) - scale.t0_us
+        } else {
+            time - (flight + scale.t0_us)
+        };
+        self.interpolate(scale.energy_ev(time), |mid, _| {
+            (-mid).mul_add(residual, (-mid).mul_add(flight, numerator)) / flight
+        })
+    }
+
+    fn interpolate(
+        &self,
+        energy: f64,
+        offset: impl FnOnce(f64, f64) -> f64,
+    ) -> Result<[f64; 2], CrossSectionError> {
         if energy <= 0. || !energy.is_finite() {
             return Err(CrossSectionError::InvalidEnergy(energy));
         }
@@ -190,13 +214,15 @@ impl SourceSpectrum {
         }
         let a = self.boundaries[end - 1];
         let b = self.boundaries[end];
-        let t = (w - a.midpoint(b)) / (0.5 * (b - a));
+        let mid = a.midpoint(b);
+        let t = offset(mid, w) / (0.5 * (b - a));
         let sample = self.panels[end - 1].as_ref().map_err(Clone::clone)?;
+        let centre = sample[4];
         let mut sum = [0.; 2];
         for (ys, c) in sample.iter().zip(weights(t)) {
-            sum[0] += ys[0] * c;
-            sum[1] += ys[1] * c;
+            sum[0] = (ys[0] - centre[0]).mul_add(c, sum[0]);
+            sum[1] = (ys[1] - centre[1]).mul_add(c, sum[1]);
         }
-        Ok(sum.map(|s| s / w))
+        Ok(std::array::from_fn(|i| (centre[i] + sum[i]) / w))
     }
 }
