@@ -18,6 +18,25 @@ def _reference():
     return [(isotope, .00015)], times, np.exp(-.00015 * xs), np.full(times.shape, .001)
 
 
+def test_exact_two_group_densities():
+    energies = np.linspace(43., 57., 81)
+    times = np.array([nereids.energy_to_tof(e, 10.) for e in energies])
+    groups = []
+    for mass, resonance in [(56, 50.), (57, 54.)]:
+        isotope = nereids.create_resonance_data(
+            26, mass, mass - 1., 1e-5, [(resonance, .5, .15, .8)], formalism="slbw"
+        )
+        groups.append(nereids.IsotopeGroup.from_data(f"Fe-{mass}", [(isotope, 1.)]))
+    densities = [.00012, .00003]
+    observed = nereids.forward_model(energies, groups=list(zip(groups, densities)), temperature_k=0.)
+    fit = nereids.fit_transmission(
+        times, observed, np.full(times.shape, .002), groups=groups,
+        initial_densities=[.0001, .0001], flight_path_m=10., temperature_k=0.
+    )
+    np.testing.assert_allclose(fit.densities, densities, rtol=1e-12, atol=0.)
+    assert fit.chi_square < 1e-20
+
+
 def test_weighted_normalization_and_fit_window():
     isotope, times, _, sigma = _reference()
     times, sigma = times[:4], sigma[:4] * [2, 4, 1, 0]
