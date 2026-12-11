@@ -658,3 +658,56 @@ fn prompt_moderator_reference() {
         assert!(fraction <= error.unwrap());
     }
 }
+
+#[test]
+fn independent_geometry_calibration() {
+    let m = material(vec![(0.01, 0.01), (100., 100.)]);
+    let t: Vec<f64> = (0..30).map(|i| 400. + 7. * f64::from(i)).collect();
+    let y: Vec<_> = t
+        .iter()
+        .map(|&time| {
+            let v = 25e6 / (time - 2.);
+            let transmission = (-0.1 * 0.5 * 1.67492749804e-27 * v * v / 1.602176634e-19).exp();
+            (transmission * 1e8).round() / 1e8
+        })
+        .collect();
+    for (t0, path, role) in [
+        (
+            Free {
+                start: 1.,
+                lower: -5.,
+                upper: 5.,
+            },
+            Fixed(25.),
+            CalibrationRole::TimeZero,
+        ),
+        (
+            Fixed(2.),
+            Free {
+                start: 24.9,
+                lower: 24.,
+                upper: 26.,
+            },
+            CalibrationRole::FlightPath,
+        ),
+    ] {
+        let mut layout = layout();
+        layout.time_zero_us = t0;
+        layout.path_m = path;
+        let result = calibrate_transmission(
+            &spectrum(&t, &y, &[0.001; 30]),
+            &Reference {
+                densities: &[0.1],
+                temperature_k: 0.,
+            },
+            &TransmissionConfig {
+                groups: &[vec![(&m, 1.)]],
+                layout,
+            },
+        )
+        .unwrap();
+        assert_eq!(result.covariance_roles, [role]);
+        assert!((result.energy_scale.t0_us - 2.).abs() < 1e-5);
+        assert!((result.energy_scale.flight_path_m - 25.).abs() < 1e-6);
+    }
+}
