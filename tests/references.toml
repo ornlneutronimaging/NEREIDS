@@ -1352,7 +1352,7 @@ version = "SciPy 1.18.1 independent free-gas and detector quadrature, independen
 ["nereids-counts::model_tests::poisson_joint_geometry_calibration"]
 kind = "other-implementation"
 fixture = "crates/nereids-counts/src/model_tests/geometry_counts.csv"
-generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, rate 12000/us and transmission exp(-0.02 E) at t0 = 1.7 us and L = 9.75 m. Poisson draws use exponential arrivals with seed 979."
+generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, rate 12000/us and transmission exp(-0.02 E) at t0 = 1.7 us and L = 9.75 m. Poisson draws use exponential arrivals with seed 979. Analytic derivatives of the integrated means give the Fisher standard errors after profiling the shared log beam gain."
 version = "CPython 3.15, 512 midpoint panels per detector bin"
 
 

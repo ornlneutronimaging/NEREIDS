@@ -24,14 +24,45 @@ def calibration():
             n += 1
         return n
 
-    def transmission(t):
-        energy = TOF * (9.75 / (t - 1.7)) ** 2
-        return math.exp(-0.02 * energy)
+    t0, path, rate = 1.7, 9.75, 12000
 
+    def depth(t):
+        return 0.02 * TOF * (path / (t - t0)) ** 2
+
+    def transmission(t):
+        return math.exp(-depth(t))
+
+    information = [[0.] * 3 for _ in range(3)]
+    counts = []
+    for a in range(50, 170, 4):
+        def integral(f):
+            return rate * integrate(f, a, a + 4, 512)
+
+        sample = integral(transmission)
+        beam = 4 * rate
+        counts.append((poisson(beam), poisson(sample)))
+        gradient = (
+            integral(lambda t: -2 * depth(t) * transmission(t) / (t - t0)),
+            integral(lambda t: -2 * depth(t) * transmission(t) / path),
+            sample,
+        )
+        for i in range(3):
+            for j in range(3):
+                information[i][j] += gradient[i] * gradient[j] / sample
+        information[2][2] += beam
+
+    # Profile the common log beam gain using the Schur complement.
+    profiled = [[information[i][j] - information[i][2] * information[j][2] / information[2][2]
+                 for j in range(2)] for i in range(2)]
+    a, b = profiled[0]
+    c = profiled[1][1]
+    determinant = a * c - b * b
+    se_t0 = math.sqrt(c / determinant)
+    se_path = math.sqrt(a / determinant)
     with (ROOT / "geometry_counts.csv").open("w") as out:
-        for a in range(50, 170, 4):
-            mean = 12000 * integrate(transmission, a, a + 4, 512)
-            print(poisson(48000), poisson(mean), sep=",", file=out)
+        print(f"# se_t0_us,se_flight_path_m={se_t0:.15g},{se_path:.15g}", file=out)
+        for row in counts:
+            print(*row, sep=",", file=out)
 
 
 def thermometry():

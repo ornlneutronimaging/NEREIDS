@@ -595,10 +595,17 @@ fn poisson_joint_geometry_calibration() {
     let mut d = data(30);
     d.bin_edges_us = (0..=30).map(|i| 50. + 4. * f64::from(i)).collect();
     d.exposure_ratio = 1.;
-    for (i, row) in include_str!("model_tests/geometry_counts.csv")
-        .lines()
-        .enumerate()
-    {
+    let mut fixture = include_str!("model_tests/geometry_counts.csv").lines();
+    let (se_t0, se_path) = fixture
+        .next()
+        .unwrap()
+        .strip_prefix("# se_t0_us,se_flight_path_m=")
+        .unwrap()
+        .split_once(',')
+        .unwrap();
+    let se_t0: f64 = se_t0.parse().unwrap();
+    let se_path: f64 = se_path.parse().unwrap();
+    for (i, row) in fixture.enumerate() {
         let (o, s) = row.split_once(',').unwrap();
         d.open[i] = o.parse().unwrap();
         d.sample[i] = s.parse().unwrap();
@@ -632,6 +639,8 @@ fn poisson_joint_geometry_calibration() {
     );
     let cov = &fitted.covariance;
     let (st, sl) = (cov[0][0].unwrap().sqrt(), cov[1][1].unwrap().sqrt());
+    close(st, se_t0, 0.2 * se_t0);
+    close(sl, se_path, 0.2 * se_path);
     close(fitted.energy_scale.t0_us, 1.7, 3. * st);
     close(fitted.energy_scale.flight_path_m, 9.75, 3. * sl);
     close(cov[0][1].unwrap() / (st * sl), -0.97, 0.04);
