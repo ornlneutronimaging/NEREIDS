@@ -30,7 +30,7 @@ fn refine_times(
     order: usize,
 ) -> Result<Vec<f64>, ResolutionError> {
     let original: Vec<_> = times.iter().rev().map(|&t| scale.energy_ev(t)).collect();
-    Ok(refine_intervals(&original, features, level, order, 20.)?
+    Ok(refine_intervals(&original, features, level, order, 12.)?
         .iter()
         .rev()
         .map(|&e| match original.binary_search_by(|x| x.total_cmp(&e)) {
@@ -80,6 +80,7 @@ impl Resolution {
         );
         let boundaries = refine_times(&panels, scale, features, level, 4)?;
         let grid = FlightTimeGrid::on_boundaries(boundaries, 4)?;
+        let fixed = split_times(times, grid.cell_boundaries());
         let mut transitions = Vec::new();
         for (i, &edge) in edges.iter().enumerate() {
             let (early, late) = self.kernel(edge, scale.energy_ev(edge)).support();
@@ -87,15 +88,24 @@ impl Resolution {
             let adjacent =
                 (edge - edges[i.saturating_sub(1)]).max(edges[(i + 1).min(edges.len() - 1)] - edge);
             if step > 0. && step < adjacent {
-                transitions.extend((0..=24).map(|j| edge - late + f64::from(j) * step));
+                transitions.extend((0..=24).map(|j| (edge - late + f64::from(j) * step, step)));
             }
         }
-        let detector_cells =
-            refine_times(&split_times(times, &transitions), scale, &[], level, order)?;
-        let integration = FlightTimeGrid::on_boundaries(
-            split_times(detector_cells, grid.cell_boundaries()),
-            order.max(4),
-        )?;
+        transitions.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let mut knots = Vec::new();
+        for (t, step) in transitions {
+            let i = fixed.partition_point(|&x| x < t);
+            if i > 0
+                && i < fixed.len()
+                && t - fixed[i - 1] >= 0.6 * step
+                && fixed[i] - t >= 0.6 * step
+                && knots.last().is_none_or(|&x| t - x >= 0.6 * step)
+            {
+                knots.push(t);
+            }
+        }
+        let detector_cells = refine_times(&split_times(fixed, &knots), scale, &[], level, order)?;
+        let integration = FlightTimeGrid::on_boundaries(detector_cells, order.max(4))?;
         Ok(DetectorQuadrature::on_grid(
             self,
             edges,
