@@ -177,6 +177,7 @@ pub(super) fn load_all_data(state: &mut AppState) {
 pub(crate) fn on_tiff_sample_picked(state: &mut AppState, path: std::path::PathBuf) {
     state.sample_path = Some(path);
     state.sample_data = None;
+    state.preparation_error = None;
     state.normalized = None;
     state.dead_pixels = None;
     state.file_dead_pixels = None;
@@ -192,6 +193,7 @@ pub(crate) fn on_tiff_open_beam_picked(state: &mut AppState, path: std::path::Pa
     state.open_beam_path = Some(path);
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
+    state.preparation_error = None;
     state.normalized = None;
     state.dead_pixels = None;
     state.file_dead_pixels = None;
@@ -210,6 +212,7 @@ pub(crate) fn on_spectrum_picked(state: &mut AppState, path: std::path::PathBuf)
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
     state.energies = None;
+    state.preparation_error = None;
     state.normalized = None;
     state.load_error = false;
 }

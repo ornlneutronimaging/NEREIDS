@@ -25,6 +25,7 @@ pub(super) fn state_from_snapshot(
     state.spatial_result = None;
     state.pixel_fit_result = None;
     state.last_fit_feedback = None;
+    state.preparation_error = None;
     state.normalized = None;
     state.energies = None;
     state.preview_image = None;

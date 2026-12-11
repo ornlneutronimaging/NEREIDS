@@ -1307,7 +1307,7 @@ version = "tifffile 2026.11.26, NumPy 2.5.5"
 
 ["nereids-gui::bin/nereids-gui::guided::rebin::tests::raw_counts_and_bin_edges"]
 kind = "closed-form"
-source = "T = (1+81)/(10+90) = 0.82; sigma = 0.82 sqrt(1/82 + 1/100) = 0.1221638244326036. Outer energy boundaries are 1 and 8 eV."
+source = "T = (1+81)/(10+90) = 0.82; sigma = 0.82 sqrt(1/82 + 1/100) = 0.1221638244326036. Outer energy boundaries are 1 and 8 eV. TOF preparation reuses an error until entry of the missing path."
 
 ["nereids-gui::bin/nereids-gui::guided::load::tests::open_beam_grid_in_either_load_order"]
 kind = "closed-form"

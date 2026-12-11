@@ -74,7 +74,12 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.label(label);
             } else if state.sample_data.is_some() && state.spectrum_values.is_some() {
                 prepare_transmission(state);
-                ui.label(&state.status_message);
+                ui.label(
+                    state
+                        .preparation_error
+                        .as_ref()
+                        .unwrap_or(&state.status_message),
+                );
             } else {
                 ui.label("Load data first (Step 1).");
             }
@@ -414,69 +419,65 @@ pub(crate) fn normalize_data(state: &mut AppState) {
 }
 
 pub(crate) fn prepare_transmission(state: &mut AppState) {
-    if state.input_mode != InputMode::TransmissionTiff {
-        if state.open_beam_data.is_some() {
-            normalize_hdf5_with_ob(state);
-        } else {
-            state.status_message = "An open beam is required to normalize and fit counts.".into();
-        }
+    if state.preparation_error.is_some() || (state.normalized.is_some() && state.energies.is_some())
+    {
         return;
     }
+    if let Err(message) = prepare(state) {
+        state.status_message.clone_from(&message);
+        state.preparation_error = Some(message);
+    }
+}
 
-    let Some(sample) = state.sample_data.as_deref() else {
-        return;
-    };
-    let sample = sample.clone();
-    state.dead_pixels = None;
-    state.file_dead_pixels = None;
-    state.detected_dead_pixels = None;
-
-    let n_tof = sample.shape()[0];
-    let uncertainty = ndarray::Array3::from_elem(sample.raw_dim(), 1.0);
-
-    match compute_energies(state, n_tof) {
-        Ok(energies) => state.energies = Some(energies),
-        Err(e) => {
-            state.status_message = format!("Energy conversion: {}", e);
-            return;
-        }
+fn prepare(state: &mut AppState) -> Result<(), String> {
+    if state.input_mode != InputMode::TransmissionTiff && state.open_beam_data.is_none() {
+        return Err("An open beam is required to normalize and fit counts.".into());
+    }
+    let sample = state
+        .sample_data
+        .as_deref()
+        .ok_or("Load sample data first.")?;
+    let energies = compute_energies(state, sample.dim().0)?;
+    if state.input_mode != InputMode::TransmissionTiff {
+        return normalize_hdf5_with_ob(state, energies);
     }
 
     state.normalized = Some(Arc::new(nereids_io::reduce::NormalizedData {
-        transmission: sample,
-        uncertainty,
+        transmission: sample.clone(),
+        uncertainty: ndarray::Array3::from_elem(sample.raw_dim(), 1.0),
     }));
+    state.energies = Some(energies);
+    state.dead_pixels = None;
+    state.file_dead_pixels = None;
+    state.detected_dead_pixels = None;
     state.uncertainty_is_estimated = true;
     state.log_provenance(
         ProvenanceEventKind::Normalized,
         "Transmission data prepared (uniform σ=1 — no open-beam data)",
     );
     state.status_message = "Transmission ready (uniform weighting — chi² is approximate)".into();
+    Ok(())
 }
 
 /// Normalize sample counts by open-beam counts with Poisson uncertainty.
-pub(crate) fn normalize_hdf5_with_ob(state: &mut AppState) {
-    if state.spectrum_unit == SpectrumUnit::TofMicroseconds
-        && let Err(message) = state.require_flight_path()
-    {
-        state.status_message = message.into();
-        return;
-    }
+fn normalize_hdf5_with_ob(state: &mut AppState, energies: Vec<f64>) -> Result<(), String> {
     state.cancel_pending_tasks();
     state.pixel_fit_result = None;
     state.spatial_result = None;
 
-    let sample_arc = match state.sample_data {
-        Some(ref d) => Arc::clone(d),
-        None => return,
-    };
-    let ob_arc = match state.open_beam_data {
-        Some(ref d) => Arc::clone(d),
-        None => return,
-    };
+    let sample_arc = state
+        .sample_data
+        .as_ref()
+        .ok_or("Load sample data first.")?
+        .clone();
+    let ob_arc = state
+        .open_beam_data
+        .as_ref()
+        .ok_or("Load open beam data first.")?
+        .clone();
 
     if sample_arc.shape() != ob_arc.shape() {
-        state.status_message = format!(
+        let message = format!(
             "Shape mismatch: sample {:?} vs OB {:?}",
             sample_arc.shape(),
             ob_arc.shape()
@@ -484,22 +485,15 @@ pub(crate) fn normalize_hdf5_with_ob(state: &mut AppState) {
         state.open_beam_data = None;
         state.open_beam_tof_axis = None;
         state.hdf5_ob_path = None;
-        return;
+        return Err(message);
     }
-
-    let n_tof = sample_arc.shape()[0];
 
     let params = nereids_io::reduce::NormalizationParams {
         proton_charge_sample: state.proton_charge_sample,
         proton_charge_ob: state.proton_charge_ob,
     };
-    let normalized = match nereids_io::reduce::normalize(&sample_arc, &ob_arc, &params, None) {
-        Ok(data) => data,
-        Err(e) => {
-            state.status_message = format!("Normalization failed: {e}");
-            return;
-        }
-    };
+    let normalized = nereids_io::reduce::normalize(&sample_arc, &ob_arc, &params, None)
+        .map_err(|e| format!("Normalization failed: {e}"))?;
     let (mask_notice, mask_err) = match nereids_io::reduce::detect_bad_pixels(
         &sample_arc,
         Some(ob_arc.as_ref()),
@@ -512,14 +506,7 @@ pub(crate) fn normalize_hdf5_with_ob(state: &mut AppState) {
         state.log_provenance(ProvenanceEventKind::ConfigChanged, notice);
     }
 
-    match compute_energies(state, n_tof) {
-        Ok(energies) => state.energies = Some(energies),
-        Err(e) => {
-            state.status_message = format!("Energy conversion: {}", e);
-            return;
-        }
-    }
-
+    state.energies = Some(energies);
     state.normalized = Some(Arc::new(normalized));
     state.uncertainty_is_estimated = false;
     state.log_provenance(
@@ -534,9 +521,11 @@ pub(crate) fn normalize_hdf5_with_ob(state: &mut AppState) {
             e
         ),
     };
+    Ok(())
 }
 
 pub(crate) fn charges_changed(state: &mut AppState) {
+    state.preparation_error = None;
     if state.input_mode != InputMode::TransmissionTiff {
         state.normalized = None;
         state.clear_analyze_downstream();
@@ -550,6 +539,7 @@ pub(crate) fn beamline_changed(state: &mut AppState) {
     state.detect_results.clear();
     state.clear_analyze_downstream();
     state.mark_dirty(crate::state::GuidedStep::Normalize);
+    state.preparation_error = None;
     if let Some(norm) = &state.normalized {
         match compute_energies(state, norm.transmission.dim().0) {
             Ok(energies) => state.energies = Some(energies),

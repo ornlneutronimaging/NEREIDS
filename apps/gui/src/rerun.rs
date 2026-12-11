@@ -73,6 +73,7 @@ fn run_rebin(state: &mut AppState) -> Result<(), String> {
 fn run_normalize(state: &mut AppState) -> Result<(), String> {
     use crate::state::InputMode;
 
+    state.preparation_error = None;
     state.normalized = None;
     state.energies = None;
 

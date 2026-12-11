@@ -36,6 +36,7 @@ pub(crate) struct AppState {
     pub(crate) open_beam_data: Option<Arc<Array3<f64>>>,
     /// Time-of-flight axis in microseconds for the loaded open beam.
     pub(crate) open_beam_tof_axis: Option<Arc<Vec<f64>>>,
+    pub(crate) preparation_error: Option<String>,
     pub(crate) normalized: Option<Arc<NormalizedData>>,
     /// Effective union of the declared and most recently detected pixel masks.
     pub(crate) dead_pixels: Option<Array2<bool>>,
@@ -382,6 +383,7 @@ impl AppState {
     /// Invalidate normalized data and downstream fits while retaining the input sample.
     pub(crate) fn invalidate_fit_results(&mut self) {
         self.cancel_pending_tasks();
+        self.preparation_error = None;
         self.normalized = None;
         self.pixel_fit_result = None;
         self.counts_pixel = None;
@@ -441,6 +443,7 @@ impl AppState {
         self.fitting_rois.clear();
         self.preview_image = None;
         self.energies = None;
+        self.preparation_error = None;
         self.normalized = None;
         self.dead_pixels = None;
         self.file_dead_pixels = None;
@@ -578,6 +581,7 @@ impl Default for AppState {
             sample_data: None,
             open_beam_data: None,
             open_beam_tof_axis: None,
+            preparation_error: None,
             normalized: None,
             dead_pixels: None,
             file_dead_pixels: None,
