@@ -1,9 +1,10 @@
+use nereids_endf::background::ExternalBackground;
 use std::fmt;
 
 use nereids_core::types::Isotope;
 
 use nereids_endf::resonance::{
-    LGroup, RExternalEntry, Resonance, ResonanceData, ResonanceFormalism, ResonanceRange,
+    LGroup, Resonance, ResonanceData, ResonanceFormalism, ResonanceRange,
 };
 
 #[derive(Debug)]

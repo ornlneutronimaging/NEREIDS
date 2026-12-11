@@ -2,16 +2,16 @@
 
 mod breit_wigner;
 pub(crate) mod channel;
-pub(crate) mod coulomb;
+mod charged;
+mod limited;
 pub(crate) mod penetrability;
 mod reich;
 mod resolved;
 mod unresolved;
 
-use crate::rmatrix_limited;
 use nereids_core::constants::QUANTUM_NUMBER_EPS;
 use nereids_endf::resonance::Resonance;
-use nereids_endf::resonance::{ResonanceData, ResonanceFormalism, ResonanceRange, RmlRange};
+use nereids_endf::resonance::{ResonanceData, ResonanceFormalism, ResonanceRange};
 use resolved::Orbital;
 use unresolved::Unresolved;
 
@@ -23,6 +23,8 @@ pub struct CrossSections {
     pub fission: f64,
     /// Nonelastic cross section in barns.
     pub reaction: f64,
+    /// Nonelastic cross section excluding capture and fission, in barns.
+    pub other_reactions: f64,
 }
 
 type Components = (f64, f64, f64, f64);
@@ -86,7 +88,7 @@ fn group_resonances<R>(
 
 enum Formalism<'a> {
     Resolved(Vec<Orbital>),
-    Limited(&'a RmlRange),
+    Limited(limited::Limited<'a>),
     Unresolved(Unresolved),
     SmoothOnly,
     Unsupported,
@@ -188,21 +190,7 @@ impl<'a> CrossSectionPlan<'a> {
                     }
                     ResonanceFormalism::RMatrixLimited => {
                         let rml = range.rml.as_deref().unwrap();
-                        if !matches!(rml.krm, 2 | 3)
-                            || rml.spin_groups.iter().any(|g| {
-                                g.channels
-                                    .iter()
-                                    .any(|c| c.particle_pair_idx >= rml.particle_pairs.len())
-                                    || g.resonances
-                                        .iter()
-                                        .any(|r| r.widths.len() != g.channels.len())
-                            })
-                        {
-                            return Err(CrossSectionError::InvalidData(
-                                "invalid limited R-matrix channels",
-                            ));
-                        }
-                        Formalism::Limited(rml)
+                        Formalism::Limited(limited::Limited::new(rml, range.target_spin)?)
                     }
                     _ => Formalism::Resolved(
                         range
@@ -270,12 +258,18 @@ impl<'a> CrossSectionPlan<'a> {
         let capture = file_capture.unwrap_or_default();
         let fission = file_fission.unwrap_or_default();
         let total = file_total.unwrap_or_else(|| elastic + nonelastic.unwrap_or(capture + fission));
+        let reaction = nonelastic.unwrap_or(total - elastic);
         let mut xs = CrossSections {
             total,
             elastic,
             capture,
             fission,
-            reaction: nonelastic.unwrap_or(total - elastic),
+            reaction,
+            other_reactions: if nonelastic.is_some() || file_total.is_some() {
+                reaction - (capture + fission)
+            } else {
+                0.0
+            },
         };
         for (range_index, plan) in self.ranges.iter().enumerate() {
             let r = plan.data;
@@ -309,11 +303,20 @@ impl<'a> CrossSectionPlan<'a> {
                         add(group.evaluate(r, energy_ev));
                     }
                 }
-                Formalism::Limited(rml) => add(rmatrix_limited::cross_sections_for_rml_range(
-                    rml, energy_ev,
-                )),
+                Formalism::Limited(plan) => {
+                    let limited = plan.evaluate(energy_ev)?;
+                    xs.total += limited.total;
+                    xs.elastic += limited.elastic;
+                    xs.capture += limited.capture;
+                    xs.fission += limited.fission;
+                    xs.reaction += limited.reaction;
+                    xs.other_reactions += limited.other_reactions;
+                }
                 Formalism::Unresolved(urr) => {
-                    add(urr.evaluate(energy_ev, r.scattering_radius_at(energy_ev)))
+                    let (components, competitive) =
+                        urr.evaluate(energy_ev, r.scattering_radius_at(energy_ev));
+                    add(components);
+                    xs.other_reactions += competitive;
                 }
                 Formalism::SmoothOnly => (),
                 Formalism::Unsupported => {
@@ -331,3 +334,6 @@ impl<'a> CrossSectionPlan<'a> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod limited_tests;

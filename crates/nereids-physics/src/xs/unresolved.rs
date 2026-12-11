@@ -90,7 +90,7 @@ impl Unresolved {
         })
     }
 
-    pub(super) fn evaluate(&self, energy: f64, radius: f64) -> Components {
+    pub(super) fn evaluate(&self, energy: f64, radius: f64) -> (Components, f64) {
         let mut elastic = 4.0 * PI * radius.powi(2) / 100.0;
         let mut capture = 0.0;
         let mut fission = 0.0;
@@ -116,10 +116,13 @@ impl Unresolved {
             competitive += scale * gx / gamma;
         }
         (
-            elastic + capture + fission + competitive,
-            elastic,
-            capture,
-            fission,
+            (
+                elastic + capture + fission + competitive,
+                elastic,
+                capture,
+                fission,
+            ),
+            competitive,
         )
     }
 }

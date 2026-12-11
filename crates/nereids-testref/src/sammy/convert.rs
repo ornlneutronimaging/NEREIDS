@@ -306,7 +306,7 @@ pub(super) fn sammy_to_resonance_data_multi(
                 && let Some(params) = par.r_external.get(&sg.index)
             {
                 let j = sg.j + sg_j_offset.get(&sg.index).copied().unwrap_or(0.0);
-                r_external_entries.push(RExternalEntry {
+                r_external_entries.push(ExternalBackground {
                     l: sg.l,
                     j,
                     e_low: params[0],

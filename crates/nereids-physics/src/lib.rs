@@ -7,7 +7,6 @@ pub mod auxiliary_grid;
 pub mod doppler;
 pub mod ikeda_carpenter;
 pub mod resolution;
-mod rmatrix_limited;
 pub mod transmission;
 pub mod xs;
 

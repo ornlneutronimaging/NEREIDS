@@ -68,7 +68,6 @@ crates/nereids-physics/src/auxiliary_grid.rs
 crates/nereids-physics/src/ikeda_carpenter.rs
 crates/nereids-physics/src/lib.rs
 crates/nereids-physics/src/resolution.rs
-crates/nereids-physics/src/rmatrix_limited.rs
 crates/nereids-physics/src/transmission.rs
 crates/nereids-physics/tests/common/mod.rs
 crates/nereids-physics/tests/kernel_orientation.rs

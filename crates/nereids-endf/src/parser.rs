@@ -60,7 +60,7 @@ pub fn parse_endf(text: &str) -> Result<ResonanceData, EndfParseError> {
             return Err(invalid("unsupported LFW"));
         }
         for _ in 0..checked_count(iso.n1, "NER")? {
-            if let Some(range) = read_range(&lines, &mut pos, iso.l2, head.c2)? {
+            if let Some(range) = read_range(&lines, &mut pos, iso.l2)? {
                 ranges.push(range);
             }
         }
@@ -104,7 +104,6 @@ fn read_range(
     lines: &[&str],
     pos: &mut usize,
     lfw: i32,
-    awr: f64,
 ) -> Result<Option<ResonanceRange>, EndfParseError> {
     let header = parse_cont(lines, pos)?;
     if header.c1 >= header.c2 || !matches!(header.n1, 0 | 1) {
@@ -138,7 +137,7 @@ fn read_range(
         (1, 1) => read_resolved(&mut ctx, ResonanceFormalism::SLBW)?,
         (1, 2) => read_resolved(&mut ctx, ResonanceFormalism::MLBW)?,
         (1, 3) => read_resolved(&mut ctx, ResonanceFormalism::ReichMoore)?,
-        (1, 7) => rml::read(&mut ctx, awr)?,
+        (1, 7) => rml::read(&mut ctx)?,
         (2, lrf @ (1 | 2)) => unresolved::read(&mut ctx, lrf, lfw)?,
         _ => return Err(invalid("unsupported LRU/LRF combination")),
     };

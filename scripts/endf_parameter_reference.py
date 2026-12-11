@@ -48,34 +48,14 @@ def parameter_table(path):
     }
 
 
-def rml_table(path):
-    from endf.mf2 import parse_mf2
-    with path.open(encoding="ascii") as section:
-        header = parse_mf2(section)
-    region = header["isotopes"][0]["ranges"][0]
-    spin = region["spin_groups"][0]
-    return {
-        "reader": f"endf {version('endf')}",
-        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-        "KRM": region["KRM"],
-        "NPP": region["NPP"],
-        "AJ": spin["AJ"],
-        "NRS": spin["NRS"],
-        "first_energy": spin["ER"][0],
-        "first_capture": spin["GAM"][0, 0],
-        "channel_radius_fm": 10 * spin["channels"]["APT"][-1],
-    }
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("evaluation", type=Path)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--extract", action="store_true")
-    parser.add_argument("--rml-section", action="store_true")
     parser.add_argument("--zip", action="store_true", help="archive the extracted section")
     args = parser.parse_args()
-    table = rml_table(args.evaluation) if args.rml_section else parameter_table(args.evaluation)
+    table = parameter_table(args.evaluation)
     stem = args.evaluation.stem
     (args.destination / f"{stem}.json").write_text(json.dumps(table, indent=1) + "\n")
     if args.extract:

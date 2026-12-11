@@ -137,38 +137,31 @@ fn refuses_reconstructed_material() {
 
 #[test]
 fn independent_rml_section() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data");
-    let stem = "lrf7_krm3_resonance_column_order";
-    let source = fs::read_to_string(root.join("synthetic").join(format!("{stem}.endf"))).unwrap();
-    let reference: Value = serde_json::from_slice(
-        &fs::read(root.join("endf/parameters").join(format!("{stem}.json"))).unwrap(),
-    )
-    .unwrap();
-    let data = parse_endf(&source).unwrap();
+    let text = include_str!("../../../../tests/data/rml/W-182-lrf7.endf");
+    let data = parse_endf(text).unwrap();
     let rml = data.ranges[0].rml.as_ref().unwrap();
     let group = &rml.spin_groups[0];
-    assert_eq!(rml.krm as u64, reference["KRM"].as_u64().unwrap());
-    assert_eq!(
-        rml.particle_pairs.len() as u64,
-        reference["NPP"].as_u64().unwrap()
-    );
-    assert_eq!(group.j, reference["AJ"].as_f64().unwrap());
-    assert_eq!(
-        group.resonances.len() as u64,
-        reference["NRS"].as_u64().unwrap()
-    );
-    assert_eq!(
-        group.resonances[0].energy,
-        reference["first_energy"].as_f64().unwrap()
-    );
-    assert_eq!(
-        group.resonances[0].gamma_gamma,
-        reference["first_capture"].as_f64().unwrap()
-    );
-    assert_eq!(
-        group.channels[0].true_radius,
-        reference["channel_radius_fm"].as_f64().unwrap()
-    );
+    assert_eq!(group.resonances.len(), 2);
+    assert_eq!(group.channels.len(), 1);
+    assert!(group.channels[0].calculate_penetrability);
+    assert_eq!(group.channels[0].mt, 2);
+    assert_eq!(group.resonances[0].widths, [0.001566199]);
+    assert_eq!(group.resonances[0].gamma_gamma, 0.04507779);
+    for (line, field, value) in [
+        (3, 3, "2"),
+        (3, 5, "1"),
+        (9, 2, "1"),
+        (9, 3, "1"),
+        (6, 1, "2"),
+        (8, 1, "0.5"),
+        (10, 0, "0"),
+        (10, 0, "1.5"),
+        (12, 5, "1"),
+    ] {
+        let mut rows: Vec<_> = text.lines().map(String::from).collect();
+        rows[line].replace_range(field * 11..(field + 1) * 11, &format!("{value:>11}"));
+        assert!(parse_endf(&rows.join("\n")).is_err());
+    }
 }
 
 #[test]

@@ -1,294 +1,177 @@
 use super::*;
+use crate::rml::{ChannelGroup, Level, ReactionChannel, RmlRange};
 
-pub(super) fn read(
-    ctx: &mut RangeParseContext<'_>,
-    awr: f64,
-) -> Result<ResonanceRange, EndfParseError> {
-    let cont = parse_cont(ctx.lines, ctx.pos)?;
-    let target_spin = cont.c1;
-    let scattering_radius = cont.c2 * ENDF_RADIUS_TO_FM;
-    let ifg = cont.l1;
-    if ifg != 0 {
-        return Err(EndfParseError::UnsupportedFormat(format!(
-            "LRF=7 IFG={ifg} is not supported (only IFG=0)"
-        )));
+struct Pair {
+    mt: u32,
+    mass: f64,
+    charge: f64,
+    q: f64,
+    penetration: bool,
+    shift: bool,
+}
+
+fn integer(value: f64) -> Result<u32, EndfParseError> {
+    if value.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&value) {
+        return Err(invalid("invalid LRF=7 integer"));
     }
-    let krm = cont.l2 as u32;
-    if krm != 2 && krm != 3 {
-        return Err(EndfParseError::UnsupportedFormat(format!(
-            "LRF=7 KRM={krm} is not supported (only KRM=2 and KRM=3)"
-        )));
+    Ok(value as u32)
+}
+
+pub(super) fn read(ctx: &mut RangeParseContext<'_>) -> Result<ResonanceRange, EndfParseError> {
+    let header = parse_cont(ctx.lines, ctx.pos)?;
+    if !(0..=1).contains(&header.l1) || header.l2 != 3 || header.n2 != 0 || ctx.ap_table.is_some() {
+        return Err(invalid(
+            "LRF=7 requires Reich-Moore, nonrelativistic kinematics and channel radii",
+        ));
     }
-    let njs = checked_count(cont.n1, "NJS")?;
-    let krl = cont.n2;
-    if krl != 0 {
-        return Err(EndfParseError::UnsupportedFormat(format!(
-            "LRF=7 KRL={krl} (relativistic kinematics) is not supported (only KRL=0)"
-        )));
+    let reduced_widths = header.l1 == 1;
+    let groups_count = checked_count(header.n1, "NJS")?;
+    let list = parse_cont(ctx.lines, ctx.pos)?;
+    let count = checked_count(list.l1, "NPP")?;
+    if count == 0 || list.n1 != 12 * list.l1 || list.n2 != 2 * list.l1 || groups_count == 0 {
+        return Err(invalid("invalid LRF=7 particle-pair or group count"));
     }
-
-    let pp_cont = parse_cont(ctx.lines, ctx.pos)?;
-    let npp = checked_count(pp_cont.l1, "NPP")?;
-    let pp_values = parse_list_values(ctx.lines, ctx.pos, npp * 12)?;
-
-    fn pp_int_flag(value: f64, field: &str, idx: usize) -> Result<i32, EndfParseError> {
-        if !value.is_finite() || value.fract() != 0.0 {
-            return Err(EndfParseError::UnsupportedFormat(format!(
-                "LRF=7 particle pair {idx}: {field}={value} is not a finite integer"
-            )));
-        }
-        Ok(value as i32)
-    }
-
-    let mut particle_pairs = Vec::with_capacity(npp);
-    for i in 0..npp {
-        let b = i * 12;
-        particle_pairs.push(ParticlePair {
-            ma: pp_values[b],
-            mb: pp_values[b + 1],
-            za: pp_values[b + 2],
-            zb: pp_values[b + 3],
-            ia: pp_values[b + 4],
-            ib: pp_values[b + 5],
-            q: pp_values[b + 6],
-            pnt: pp_int_flag(pp_values[b + 7], "PNT", i)?,
-            shf: pp_int_flag(pp_values[b + 8], "SHF", i)?,
-            mt: pp_values[b + 9] as u32,
-            pa: pp_values[b + 10],
-            pb: pp_values[b + 11],
-        });
-    }
-
-    for (i, pp) in particle_pairs.iter().enumerate() {
-        if pp.pnt != 0 && pp.pnt != 1 {
-            return Err(EndfParseError::UnsupportedFormat(format!(
-                "LRF=7 particle pair {i}: PNT={} is not supported (only PNT=0 \
-                 and PNT=1; SAMMY rejects Lpent outside {{0,1}})",
-                pp.pnt
-            )));
-        }
-        if pp.ma < 0.5 && pp.pnt != 0 {
-            return Err(EndfParseError::UnsupportedFormat(format!(
-                "LRF=7 particle pair {i}: massless pair (MA={}) with PNT={} is \
-                 invalid; a photon/eliminated channel must have PNT=0",
-                pp.ma, pp.pnt
-            )));
-        }
-        if pp.pnt == 1 {
-            let reduced_mass = pp.ma * pp.mb / (pp.ma + pp.mb);
-            if !(pp.ma.is_finite()
-                && pp.mb.is_finite()
-                && pp.ma > 0.0
-                && pp.mb > 0.0
-                && reduced_mass.is_finite()
-                && reduced_mass > 0.0)
-            {
-                return Err(EndfParseError::UnsupportedFormat(format!(
-                    "LRF=7 particle pair {i}: PNT=1 requires finite positive masses \
-                     yielding a finite reduced mass (MA={}, MB={})",
-                    pp.ma, pp.mb
-                )));
-            }
-        }
-        if pp.za.abs() > 0.5 && pp.zb.abs() > 0.5 && pp.shf == 1 {
-            return Err(EndfParseError::UnsupportedFormat(format!(
-                "LRF=7 particle pair {i}: Coulomb channel (za={}, zb={}) with \
-                 SHF=1 is not supported; closed-channel Coulomb shift at \
-                 imaginary rho is not yet implemented",
-                pp.za, pp.zb
-            )));
-        }
-    }
-
-    let mut spin_groups = Vec::with_capacity(njs);
-
-    for _ in 0..njs {
-        let sg_cont = parse_cont(ctx.lines, ctx.pos)?;
-        let aj = sg_cont.c1;
-        let pj = sg_cont.c2;
-        let kbk = sg_cont.l1;
-        let kps = sg_cont.l2;
-
-        if kbk != 0 {
-            let nch_plus_one_raw = sg_cont.n2;
-            return Err(EndfParseError::UnsupportedFormat(format!(
-                "Unsupported LRF=7 R-external background with KBK={kbk} \
-                 for spin group with NCH+1={nch_plus_one_raw}."
-            )));
-        }
-
-        if kps != 0 {
-            let nch_plus_one_raw = sg_cont.n2;
-            return Err(EndfParseError::UnsupportedFormat(format!(
-                "LRF=7 KPS={kps} != 0 (tabulated penetrability/phase-shift override) \
-                 for spin group with NCH+1={nch_plus_one_raw}"
-            )));
-        }
-
-        let j = aj.abs();
-        let parity = if pj != 0.0 {
-            pj.signum()
-        } else if aj < 0.0 {
-            -1.0
-        } else {
-            1.0
+    let mut entrance = None;
+    let mut pairs = Vec::new();
+    for row in parse_list_values(ctx.lines, ctx.pos, 12 * count)?
+        .as_chunks::<12>()
+        .0
+    {
+        let mt = integer(row[9])?;
+        let penetration = match row[7] {
+            -1.0 => false,
+            0.0 => !matches!(mt, 19 | 102),
+            1.0 => true,
+            _ => return Err(invalid("invalid LRF=7 PNT")),
         };
-        let npl = checked_count(sg_cont.n1, "NPL")?;
-        let nch_plus_one = checked_count(sg_cont.n2, "NCH+1")?;
-
-        if nch_plus_one <= 1 {
-            return Err(EndfParseError::UnsupportedFormat(format!(
-                "RML spin-group LIST: NCH+1 must be >= 2, got NCH+1={nch_plus_one}"
-            )));
-        }
-        let nch = nch_plus_one - 1;
-
-        let sg_values = parse_list_values(ctx.lines, ctx.pos, npl)?;
-
-        let expected_npl = 6 * (nch + 1);
-        if npl < expected_npl {
-            return Err(EndfParseError::UnsupportedFormat(format!(
-                "LRF=7 spin-group LIST: NPL={npl} < 6*(NCH+1)={expected_npl}"
-            )));
-        }
-
-        let npp = particle_pairs.len();
-        let mut channels = Vec::with_capacity(nch);
-        for c in 0..nch {
-            let b = 6 + c * 6;
-            let ipp_raw = sg_values[b] as usize;
-            if ipp_raw == 0 || ipp_raw > npp {
-                return Err(EndfParseError::UnsupportedFormat(format!(
-                    "LRF=7 spin-group channel IPP={ipp_raw} is out of range 1..={npp}"
-                )));
-            }
-            channels.push(RmlChannel {
-                particle_pair_idx: ipp_raw - 1,
-                l: sg_values[b + 1] as u32,
-                channel_spin: sg_values[b + 2],
-                boundary: sg_values[b + 3],
-                effective_radius: sg_values[b + 4] * ENDF_RADIUS_TO_FM,
-                true_radius: sg_values[b + 5] * ENDF_RADIUS_TO_FM,
-            });
-        }
-
-        for ch in &mut channels {
-            if ch.effective_radius == 0.0 {
-                ch.effective_radius = scattering_radius;
-            }
-            if ch.true_radius == 0.0 {
-                ch.true_radius = scattering_radius;
-            }
-        }
-
-        let res_cont = parse_cont(ctx.lines, ctx.pos)?;
-        let nrs = checked_count(res_cont.l2, "NRS")?;
-        let nx = checked_count(res_cont.n2, "NX")?;
-        let res_npl = checked_count(res_cont.n1, "NPL")?;
-        if res_npl != 6 * nx {
-            return Err(EndfParseError::UnsupportedFormat(format!(
-                "LRF=7 resonance LIST: N1 ({res_npl}) != 6 * N2 ({}); ENDF-6 §2.2.1.6 \
-                 requires NPL = 6*NX for the packed-row layout",
-                6 * nx
-            )));
-        }
-        if nrs > 0 && nx % nrs != 0 {
-            return Err(EndfParseError::UnsupportedFormat(format!(
-                "LRF=7 resonance LIST: N2/NX ({nx}) is not a multiple of L2/NRS ({nrs}); \
-                 ENDF-6 §2.2.1.6 requires NX = NRS * ceil(stride/6) where stride is \
-                 NCH+1 for KRM=2 and NCH+2 for KRM=3"
-            )));
-        }
-        if nrs == 0 && nx != 1 {
-            return Err(EndfParseError::UnsupportedFormat(format!(
-                "LRF=7 resonance LIST: NRS=0 requires NX=1 (single zero-filler row \
-                 per ENDF-6 §2.2.1.6); got NX={nx}"
-            )));
-        }
-        let res_values = parse_list_values(ctx.lines, ctx.pos, res_npl)?;
-
-        let min_stride = if krm == 3 { nch + 2 } else { nch + 1 };
-        let stride = if nrs == 0 {
-            min_stride
-        } else {
-            if res_npl % nrs != 0 {
-                return Err(EndfParseError::UnsupportedFormat(format!(
-                    "LRF=7 resonance block NPL={res_npl} is not divisible by NRS={nrs}"
-                )));
-            }
-            let s = res_npl / nrs;
-            if s < min_stride {
-                return Err(EndfParseError::UnsupportedFormat(format!(
-                    "LRF=7 resonance stride={s} < {}={min_stride} \
-                     (KRM={krm}, NPL={res_npl}, NRS={nrs})",
-                    if krm == 3 { "NCH+2" } else { "NCH+1" }
-                )));
-            }
-            s
+        let shift = match row[8] {
+            -1.0 | 0.0 => false,
+            1.0 => true,
+            _ => return Err(invalid("invalid LRF=7 SHF")),
         };
-        let mut resonances = Vec::with_capacity(nrs);
-        for r in 0..nrs {
-            let b = r * stride;
-            let (widths, gamma_gamma) = if krm == 3 {
-                let need = b + 2 + nch;
-                if need > res_values.len() {
-                    return Err(EndfParseError::UnsupportedFormat(format!(
-                        "LRF=7 KRM=3 resonance row {r}: need {need} values, \
-                         have {} (stride={stride}, NCH={nch})",
-                        res_values.len()
-                    )));
-                }
-                let gamma_gamma = res_values[b + 1];
-                let widths = res_values[b + 2..b + 2 + nch].to_vec();
-                (widths, gamma_gamma)
+        let (ma, mb) = (row[0], row[1]);
+        if ma < 0.0
+            || mb < 0.0
+            || row[2] < 0.0
+            || row[3] < 0.0
+            || ((penetration || shift) && (ma == 0.0 || mb == 0.0))
+            || (mt == 102 && (penetration || shift))
+        {
+            return Err(invalid("invalid LRF=7 particle pair"));
+        }
+        if mt == 2 {
+            if ma != 1.0 || row[2] != 0.0 || mb <= 0.0 || row[6] != 0.0 || entrance.is_some() {
+                return Err(invalid("ambiguous neutron entrance pair"));
+            }
+            entrance = Some((mb, row[5].abs()));
+        }
+        pairs.push(Pair {
+            mt,
+            mass: if ma == 0.0 || mb == 0.0 {
+                0.0
             } else {
-                let need = b + 1 + nch;
-                if need > res_values.len() {
-                    return Err(EndfParseError::UnsupportedFormat(format!(
-                        "LRF=7 KRM=2 resonance row {r}: need {need} values, \
-                         have {} (stride={stride}, NCH={nch})",
-                        res_values.len()
-                    )));
-                }
-                (res_values[b + 1..b + 1 + nch].to_vec(), 0.0)
-            };
-            resonances.push(RmlResonance {
-                energy: res_values[b],
-                widths,
-                gamma_gamma,
-            });
-        }
-
-        spin_groups.push(SpinGroup {
-            j,
-            parity,
-            channels,
-            resonances,
-            has_background_correction: false,
+                ma / (1.0 + ma / mb)
+            },
+            charge: row[2] * row[3],
+            q: row[6],
+            penetration,
+            shift,
         });
     }
-
-    let rml = RmlRange {
-        target_spin,
-        awr,
-        scattering_radius,
-        krm,
-        particle_pairs,
-        spin_groups,
-    };
-
+    let (awr, target_spin) = entrance.ok_or_else(|| invalid("missing neutron entrance pair"))?;
+    let mut groups = Vec::new();
+    for _ in 0..groups_count {
+        let spin = parse_cont(ctx.lines, ctx.pos)?;
+        let nch = checked_count(spin.n2, "NCH")?;
+        if nch == 0 || spin.n1 != spin.n2 * 6 || spin.l1 != 0 || spin.l2 != 0 {
+            return Err(invalid("invalid LRF=7 channel list or unsupported KBK/KPS"));
+        }
+        let mut capture = None;
+        let mut channels = Vec::new();
+        for (column, row) in parse_list_values(ctx.lines, ctx.pos, 6 * nch)?
+            .as_chunks::<6>()
+            .0
+            .iter()
+            .enumerate()
+        {
+            let pair = integer(row[0])?
+                .checked_sub(1)
+                .and_then(|i| pairs.get(i as usize))
+                .ok_or_else(|| invalid("invalid LRF=7 particle-pair index"))?;
+            if pair.mt == 102 {
+                if capture.replace(column).is_some() {
+                    return Err(invalid("multiple eliminated capture channels"));
+                }
+                continue;
+            }
+            let l = integer(row[1])?;
+            if row[4] < 0.0 || row[5] < 0.0 {
+                return Err(invalid("negative LRF=7 radius"));
+            }
+            channels.push(ReactionChannel {
+                mt: pair.mt,
+                reduced_mass: pair.mass,
+                charge_product: pair.charge,
+                q: pair.q,
+                calculate_penetrability: pair.penetration,
+                calculate_shift: pair.shift,
+                l,
+                channel_spin: row[2].abs(),
+                boundary: row[3],
+                effective_radius: row[4] * ENDF_RADIUS_TO_FM,
+                true_radius: row[5] * ENDF_RADIUS_TO_FM,
+            });
+        }
+        let list = parse_cont(ctx.lines, ctx.pos)?;
+        let nrs = checked_count(list.l2, "NRS")?;
+        let stride = (nch + 1).div_ceil(6) * 6;
+        let nx = (stride / 6 * nrs).max(1);
+        if checked_count(list.n2, "NX")? != nx || checked_count(list.n1, "NPL")? != 6 * nx {
+            return Err(invalid("invalid LRF=7 resonance list length"));
+        }
+        let values = parse_list_values(ctx.lines, ctx.pos, 6 * nx)?;
+        let mut levels = Vec::new();
+        for row in values.chunks_exact(stride).take(nrs) {
+            let mut widths = row[1..=nch].to_vec();
+            let gamma = capture.map_or(0.0, |column| widths.remove(column));
+            let gamma_gamma = if reduced_widths {
+                2.0 * gamma * gamma
+            } else {
+                gamma.abs()
+            };
+            levels.push(Level {
+                energy: row[0],
+                gamma_gamma,
+                widths,
+            });
+        }
+        groups.push(ChannelGroup {
+            j: spin.c1.abs(),
+            parity: if spin.c1 < 0.0 || (spin.c1 == 0.0 && spin.c2 < 0.0) {
+                -1
+            } else {
+                1
+            },
+            channels,
+            resonances: levels,
+        });
+    }
     Ok(ResonanceRange {
         energy_low: ctx.energy_low,
         energy_high: ctx.energy_high,
         resolved: true,
         formalism: ResonanceFormalism::RMatrixLimited,
         target_spin,
-        scattering_radius,
+        scattering_radius: 0.0,
         naps: ctx.naps,
-        ap_table: ctx.ap_table.take(),
+        ap_table: None,
         l_groups: Vec::new(),
-        rml: Some(Box::new(rml)),
+        rml: Some(Box::new(RmlRange {
+            awr,
+            reduced_widths,
+            spin_groups: groups,
+        })),
         urr: None,
-        r_external: vec![],
+        r_external: Vec::new(),
     })
 }

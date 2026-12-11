@@ -1,3 +1,5 @@
+use crate::background::ExternalBackground;
+use crate::rml::RmlRange;
 use nereids_core::types::Isotope;
 use serde::{Deserialize, Serialize};
 
@@ -211,7 +213,7 @@ pub struct ResonanceRange {
     pub urr: Option<Box<UrrData>>,
     /// R-external (background R-matrix) entries per spin group.
     #[serde(default)]
-    pub r_external: Vec<RExternalEntry>,
+    pub r_external: Vec<ExternalBackground>,
 }
 
 /// Parameters grouped by orbital angular momentum L.
@@ -248,137 +250,6 @@ pub struct Resonance {
     pub gfa: f64,
     /// Second fission width (eV).
     pub gfb: f64,
-}
-
-/// R-external (background R-matrix) parameters for a single spin group channel.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct RExternalEntry {
-    /// Orbital angular momentum L of the spin group.
-    pub l: u32,
-    /// Total angular momentum J (signed, per SAMMY convention).
-    pub j: f64,
-    /// Lower energy bound (eV).
-    pub e_low: f64,
-    /// Upper energy bound (eV).
-    pub e_up: f64,
-    /// Constant term in R-matrix polynomial.
-    pub r_con: f64,
-    /// Linear coefficient (eV⁻¹).
-    pub r_lin: f64,
-    /// Constant logarithmic coefficient.
-    pub s_con: f64,
-    /// Linear logarithmic coefficient (eV⁻¹).
-    pub s_lin: f64,
-    /// Quadratic coefficient (eV⁻²).
-    pub r_quad: f64,
-}
-
-impl RExternalEntry {
-    /// Evaluate R_ext(E) at the given energy.
-    pub fn evaluate(&self, energy_ev: f64) -> f64 {
-        let e = energy_ev;
-        let mut r = self.r_con + self.r_lin * e + self.r_quad * e * e;
-
-        let e_up_diff = self.e_up - e;
-        let e_low_diff = e - self.e_low;
-        if e_up_diff > 0.0 && e_low_diff > 0.0 {
-            let log_val = (e_up_diff / e_low_diff).ln();
-            r -= (self.s_con + self.s_lin * e) * log_val;
-            r -= self.s_lin * (self.e_up - self.e_low);
-        }
-
-        r
-    }
-}
-
-/// Particle pair definition for LRF=7 R-Matrix Limited.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ParticlePair {
-    /// Mass of particle a (neutron = 1.0, in neutron mass units).
-    pub ma: f64,
-    /// Mass of particle b (target nucleus, in neutron mass units).
-    pub mb: f64,
-    /// Charge number Z of particle a, as stored in the ENDF LRF=7 particle-pair list.
-    pub za: f64,
-    /// Charge number Z of particle b (target or recoil), as stored in ENDF LRF=7.
-    pub zb: f64,
-    /// Spin of particle a (1/2 for neutron).
-    pub ia: f64,
-    /// Spin of particle b (target spin I).
-    pub ib: f64,
-    /// Q-value for this reaction (eV).
-    pub q: f64,
-    /// ENDF penetrability flag PNT.
-    pub pnt: i32,
-    /// Shift factor flag.
-    pub shf: i32,
-    /// ENDF MT number identifying the reaction (2=elastic, 18=fission, 102=capture).
-    pub mt: u32,
-    /// Parity of particle a.
-    pub pa: f64,
-    /// Parity of particle b.
-    pub pb: f64,
-}
-
-/// A single reaction channel within an LRF=7 spin group.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RmlChannel {
-    /// Index into the parent `RmlRange::particle_pairs` vector.
-    pub particle_pair_idx: usize,
-    /// Orbital angular momentum quantum number L.
-    pub l: u32,
-    /// Channel spin S = |I ± 1/2|.
-    pub channel_spin: f64,
-    /// Channel boundary condition B.
-    pub boundary: f64,
-    /// Effective channel radius APE (fm), used to compute the hard-sphere phase φ_l.
-    pub effective_radius: f64,
-    /// True channel radius APT (fm), used to compute penetrability P_l and shift S_l.
-    pub true_radius: f64,
-}
-
-/// A single resonance in LRF=7 format.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RmlResonance {
-    /// Resonance energy (eV).
-    pub energy: f64,
-    /// Signed channel widths in square-root eV for KRM=2 and eV for KRM=3.
-    pub widths: Vec<f64>,
-    /// Capture (gamma) width Γ_γ (eV) for KRM=3 Reich-Moore approximation.
-    pub gamma_gamma: f64,
-}
-
-/// A spin group (J, π) in LRF=7 R-Matrix Limited format.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SpinGroup {
-    /// Total angular momentum J.
-    pub j: f64,
-    /// Parity: +1.0 (even) or -1.0 (odd).
-    pub parity: f64,
-    /// Reaction channels for this spin group.
-    pub channels: Vec<RmlChannel>,
-    /// Resonances in this spin group.
-    pub resonances: Vec<RmlResonance>,
-    /// True when the ENDF file contained KBK > 0 or KPS > 0 background correction records for this spin group.
-    #[serde(default)]
-    pub has_background_correction: bool,
-}
-
-/// Complete R-Matrix Limited data for one energy range (LRF=7).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RmlRange {
-    /// Target spin I.
-    pub target_spin: f64,
-    /// Atomic weight ratio (mass of target / neutron mass).
-    pub awr: f64,
-    /// Global scattering radius AP (fm).
-    pub scattering_radius: f64,
-    /// R-matrix type flag from ENDF CONT header.
-    pub krm: u32,
-    /// Particle pair definitions (NPP entries).
-    pub particle_pairs: Vec<ParticlePair>,
-    /// Spin groups (NJS entries), one per (J, π) combination.
-    pub spin_groups: Vec<SpinGroup>,
 }
 
 /// File 3 cross sections in barns, indexed by reaction MT.
@@ -483,7 +354,7 @@ mod tests {
 
     #[test]
     fn midpoint_external_r_matrix() {
-        let external = RExternalEntry {
+        let external = ExternalBackground {
             l: 0,
             j: 0.5,
             e_low: 1.0,

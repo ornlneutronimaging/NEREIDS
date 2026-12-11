@@ -38,3 +38,10 @@ fn channel_lengths(result: &Broadened) {
     assert_eq!(result.sigma.len(), result.dsigma_dt.len());
 }
 ```
+
+## other_reactions
+
+```rust
+use nereids_physics::xs::CrossSections;
+assert_eq!(CrossSections::default().other_reactions, 0.0);
+```
