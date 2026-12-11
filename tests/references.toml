@@ -1100,7 +1100,7 @@ source = "For alpha(E)=0.5 sqrt(E)+1, alpha(4)=2. A normalized moderator kernel 
 
 ["nereids-counts::model_tests::density_gain_and_log_transmission_variance"]
 kind = "closed-form"
-source = "For constant flux and cross section, n=-ln(S/(c O))/sigma and Var(ln T)=1/S+1/O on each included interval. The beam rate is O/width. Excluded bins contribute zero expected counts."
+source = "For constant flux and cross section, n=-ln(S/(c O))/sigma and Var(ln T)=1/S+1/O on each included interval. The beam rate is O/width. Excluded bins contribute zero expected counts. Near-zero resolved flight times with positive open flux and finite attenuation yield positive means in both arms."
 
 ["nereids-counts::model_tests::sample_normalization_and_group_density"]
 kind = "closed-form"

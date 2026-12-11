@@ -69,6 +69,20 @@ fn density_gain_and_log_transmission_variance() {
         close(c, 100.0_f64.ln(), 2e-8);
     }
 
+    let d = data(4);
+    let mut c = calibration();
+    c.resolution = Resolution::Gaussian(GaussianParams::new(10., 14.27, 0.01, 0.).unwrap());
+    let mut cfg = config();
+    cfg.groups = vec![resonance()];
+    let model = CountsModel::new(&d, &c, &cfg).unwrap();
+    let p: Vec<_> = model.parameters.iter().map(|v| v.initial).collect();
+    let (open, sample) = model.predict(&p).unwrap();
+    assert!(
+        open.iter()
+            .chain(&sample)
+            .all(|&mu| mu.is_finite() && mu > 0.)
+    );
+
     let mut d = data(20);
     d.bin_edges_us = (0..=20).map(f64::from).collect();
     let mut c = calibration();

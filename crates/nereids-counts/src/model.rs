@@ -179,23 +179,27 @@ impl<'a> Prepared<'a> {
         if config.nodes_per_bin == 0 {
             return Err(crate::GridError::ZeroNodes.into());
         }
-        let mut first = f64::INFINITY;
-        let mut last = f64::NEG_INFINITY;
-        for &(start, end) in &runs {
-            let (low, high) = calibration
-                .resolution
-                .detector_flight_bounds(edges[start], edges[end])?;
-            if low <= 0. || !high.is_finite() {
-                return Err(nereids_physics::resolution::ResolutionError::GridRange.into());
-            }
-            first = first.min(low);
-            last = last.max(high);
-        }
-        let spline = BeamSpline::on_interval(first, last, config.interior_knots)?;
         if features.is_empty() {
             source_knots.clear();
         }
-        source_knots.extend(spline.interior_knots());
+        if config.interior_knots != 0 {
+            let mut first = f64::INFINITY;
+            let mut last = f64::NEG_INFINITY;
+            for &(start, end) in &runs {
+                let (low, high) = calibration
+                    .resolution
+                    .detector_flight_bounds(edges[start], edges[end])?;
+                if low <= 0. || !high.is_finite() {
+                    return Err(nereids_physics::resolution::ResolutionError::GridRange.into());
+                }
+                first = first.min(low);
+                last = last.max(high);
+            }
+            let knots = BeamSpline::on_interval(first, last, config.interior_knots)?;
+            source_knots.extend(knots.interior_knots());
+        }
+        let mut first = f64::INFINITY;
+        let mut last = f64::NEG_INFINITY;
         let mut quadratures = Vec::new();
         let mut source_energies = Vec::new();
         let mut nodes = Vec::new();
@@ -208,6 +212,9 @@ impl<'a> Prepared<'a> {
                 level,
                 config.nodes_per_bin,
             )?;
+            let boundaries = quadrature.grid.cell_boundaries();
+            first = first.min(boundaries[0]);
+            last = last.max(boundaries[boundaries.len() - 1]);
             nodes.extend_from_slice(quadrature.grid.nodes());
             source_energies.extend(
                 quadrature
@@ -227,6 +234,7 @@ impl<'a> Prepared<'a> {
             quadratures.push(quadrature);
         }
         let energies: Vec<_> = nodes.iter().map(|&u| nominal.energy_ev(u)).collect();
+        let spline = BeamSpline::on_interval(first, last, config.interior_knots)?;
         let basis = spline.design(&nodes)?;
         let fixed_spectra = if config.temperature.free() {
             None
