@@ -13,9 +13,9 @@ def _warnings(info):
     if info["n_unrecognized_files"]:
         examples = ", ".join(info["unrecognized_examples"])
         warn(f"{info['n_unrecognized_files']} file(s) did not match the chunk naming pattern ({examples}); "
-             "frames loaded in lexicographic order", stacklevel=3)
+             "frames loaded in numeric acquisition order", stacklevel=3)
     if info["chunk_inconsistent"]:
-        warn("DAQ chunks are internally inconsistent; loaded in lexicographic order", stacklevel=3)
+        warn("DAQ chunks are internally inconsistent; loaded in numeric acquisition order", stacklevel=3)
     if info["n_clipped_pixels"]:
         warn(f"{info['n_clipped_pixels']} negative pixel(s) clipped to 0.0", stacklevel=3)
 

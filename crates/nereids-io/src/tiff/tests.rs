@@ -55,3 +55,48 @@ fn invalid_tiff_inputs() {
         assert!(err.to_string().contains(message), "{err}");
     }
 }
+
+#[test]
+fn unsummed_frame_order() {
+    let dir = tempfile::tempdir().unwrap();
+    for chunk in [2, 10] {
+        for frame in [2, 10] {
+            std::fs::copy(
+                fixture(&format!("frames/scan_1_{frame}.tif")),
+                dir.path().join(format!("scan_{chunk}_{frame}.tif")),
+            )
+            .unwrap();
+        }
+    }
+    let options = TiffOptions {
+        sum_chunks: false,
+        ..Default::default()
+    };
+    for expected in [vec![1., 7., 1., 7.], vec![1., 7., 7.]] {
+        let (cube, _) = load(dir.path(), None, &options).unwrap();
+        assert_eq!(cube.slice(s![.., 0, 0]).to_vec(), expected);
+        if expected.len() == 4 {
+            std::fs::remove_file(dir.path().join("scan_10_2.tif")).unwrap();
+        }
+    }
+}
+
+#[test]
+fn numbered_legacy_frames() {
+    let dir = tempfile::tempdir().unwrap();
+    for frame in [2, 10] {
+        std::fs::copy(
+            fixture(&format!("frames/scan_1_{frame}.tif")),
+            dir.path().join(format!("img_{frame}.tif")),
+        )
+        .unwrap();
+    }
+    let (cube, _) = load(dir.path(), None, &TiffOptions::default()).unwrap();
+    assert_eq!(cube.slice(s![.., 0, 0]).to_vec(), [1., 7.]);
+    std::fs::copy(
+        fixture("frames/scan_1_2.tif"),
+        dir.path().join("unknown.tif"),
+    )
+    .unwrap();
+    assert!(load(dir.path(), None, &TiffOptions::default()).is_err());
+}

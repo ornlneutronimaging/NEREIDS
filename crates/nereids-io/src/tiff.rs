@@ -20,7 +20,7 @@ pub enum PixelValuePolicy {
 
 #[derive(Debug, Clone, Copy)]
 pub struct TiffOptions {
-    /// Sum matching frame indices across acquisition chunks, or concatenate files in filename order.
+    /// Sum matching frame indices across acquisition chunks, or concatenate files in numeric acquisition order.
     pub sum_chunks: bool,
     /// Policy for negative and non-finite input.
     pub pixel_policy: PixelValuePolicy,
@@ -54,8 +54,6 @@ pub struct TiffLoadInfo {
     /// Whether unsummed chunks contain missing or duplicate frame indices.
     pub chunk_inconsistent: bool,
 }
-
-const MAX_UNRECOGNIZED_EXAMPLES: usize = 3;
 
 fn enforce_pixel_policy(
     pixels: &mut [f64],
@@ -177,7 +175,7 @@ fn read_pages(
 /// Read TIFF pages or a folder of frames into a (frame, row, column) array.
 ///
 /// Frame names of the form `prefix_chunk_frame` use numeric indices. Matching chunks sum by default.
-/// Other folders use lexicographic order. Each folder image must contain one grayscale frame.
+/// Other frame names require a trailing numeric index. Each folder image must contain one grayscale frame.
 ///
 /// # Arguments
 /// * `path` — File or folder to read.
@@ -266,95 +264,72 @@ fn read_folder(
     let n_files = paths.len();
     let mut n_clipped_pixels = 0usize;
 
-    match detect_chunk_layout(dir, &paths, options.sum_chunks)? {
-        ChunkLayout::Legacy {
-            n_unrecognized_files,
-            unrecognized_examples,
-        } => {
-            paths.sort();
-            let arr = load_frames_from_paths(&paths, options.pixel_policy, &mut n_clipped_pixels)?;
-            Ok((
-                arr,
-                TiffLoadInfo {
-                    n_files,
-                    n_chunks: 0,
-                    chunk_ids: Vec::new(),
-                    chunks_summed: false,
-                    n_clipped_pixels,
-                    n_unrecognized_files,
-                    unrecognized_examples,
-                    chunk_inconsistent: false,
-                },
-            ))
-        }
-        ChunkLayout::InconsistentChunks { chunk_ids } => {
-            let n_chunks = chunk_ids.len();
-            paths.sort();
-            let arr = load_frames_from_paths(&paths, options.pixel_policy, &mut n_clipped_pixels)?;
-            Ok((
-                arr,
-                TiffLoadInfo {
-                    n_files,
-                    n_chunks,
-                    chunk_ids,
-                    chunks_summed: false,
-                    n_clipped_pixels,
-                    n_unrecognized_files: 0,
-                    unrecognized_examples: Vec::new(),
-                    chunk_inconsistent: true,
-                },
-            ))
-        }
-        ChunkLayout::Chunked(chunks) => {
-            let chunk_ids: Vec<u64> = chunks.keys().copied().collect();
-            let n_chunks = chunks.len();
-            if n_chunks == 1 || options.sum_chunks {
-                let arr =
-                    load_chunked_sum(dir, &chunks, options.pixel_policy, &mut n_clipped_pixels)?;
-                Ok((
-                    arr,
-                    TiffLoadInfo {
-                        n_files,
-                        n_chunks,
-                        chunk_ids,
-                        chunks_summed: n_chunks > 1,
-                        n_clipped_pixels,
-                        n_unrecognized_files: 0,
-                        unrecognized_examples: Vec::new(),
-                        chunk_inconsistent: false,
-                    },
+    let mut indexed = Vec::with_capacity(n_files);
+    for path in paths.drain(..) {
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let (prefix, chunk, frame) = if let Some((prefix, chunk, frame)) = parse_chunked_stem(stem)
+        {
+            (prefix, Some(chunk), frame)
+        } else {
+            let prefix = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+            let frame = parse_ascii_digits(&stem[prefix.len()..]).ok_or_else(|| {
+                IoError::InvalidParameter(format!(
+                    "TIFF frame {} needs a numeric index",
+                    path.display()
                 ))
-            } else {
-                paths.sort();
-                let arr =
-                    load_frames_from_paths(&paths, options.pixel_policy, &mut n_clipped_pixels)?;
-                Ok((
-                    arr,
-                    TiffLoadInfo {
-                        n_files,
-                        n_chunks,
-                        chunk_ids,
-                        chunks_summed: false,
-                        n_clipped_pixels,
-                        n_unrecognized_files: 0,
-                        unrecognized_examples: Vec::new(),
-                        chunk_inconsistent: false,
-                    },
-                ))
-            }
-        }
+            })?;
+            (prefix, None, frame)
+        };
+        indexed.push((chunk, frame, prefix.to_owned(), path));
     }
-}
-
-enum ChunkLayout {
-    Legacy {
-        n_unrecognized_files: usize,
-        unrecognized_examples: Vec<String>,
-    },
-    InconsistentChunks {
-        chunk_ids: Vec<u64>,
-    },
-    Chunked(BTreeMap<u64, Vec<(u64, PathBuf)>>),
+    indexed.sort();
+    let chunked = indexed.iter().all(|i| i.0.is_some() && i.2 == indexed[0].2);
+    let mut chunks = BTreeMap::<u64, Vec<(u64, PathBuf)>>::new();
+    let mut chunk_inconsistent = false;
+    if chunked {
+        for (chunk, frame, _, path) in indexed {
+            chunks
+                .entry(chunk.unwrap())
+                .or_default()
+                .push((frame, path.clone()));
+            paths.push(path);
+        }
+        if let Err(details) = validate_chunk_consistency(&mut chunks) {
+            if options.sum_chunks {
+                return Err(IoError::ChunkMismatch {
+                    directory: dir.display().to_string(),
+                    details,
+                });
+            }
+            chunk_inconsistent = true;
+        }
+    } else {
+        if indexed.iter().any(|i| i.0.is_some()) || indexed.windows(2).any(|p| p[0].1 == p[1].1) {
+            return Err(IoError::InvalidParameter(
+                "Ambiguous TIFF acquisition indices; select one frame series".into(),
+            ));
+        }
+        paths.extend(indexed.into_iter().map(|i| i.3));
+    }
+    let chunks_summed = chunks.len() > 1 && options.sum_chunks;
+    let arr = if chunks_summed {
+        load_chunked_sum(dir, &chunks, options.pixel_policy, &mut n_clipped_pixels)?
+    } else {
+        load_frames_from_paths(&paths, options.pixel_policy, &mut n_clipped_pixels)?
+    };
+    Ok((
+        arr,
+        TiffLoadInfo {
+            n_files,
+            n_chunks: chunks.len(),
+            chunk_ids: chunks.into_keys().collect(),
+            chunks_summed,
+            n_clipped_pixels,
+            n_unrecognized_files: 0,
+            unrecognized_examples: Vec::new(),
+            chunk_inconsistent,
+        },
+    ))
 }
 
 fn parse_ascii_digits(s: &str) -> Option<u64> {
@@ -370,68 +345,6 @@ fn parse_chunked_stem(stem: &str) -> Option<(&str, u64, u64)> {
     let frame = parse_ascii_digits(frame_str)?;
     let chunk = parse_ascii_digits(chunk_str)?;
     Some((prefix, chunk, frame))
-}
-
-fn detect_chunk_layout(
-    dir: &Path,
-    paths: &[PathBuf],
-    sum_chunks: bool,
-) -> Result<ChunkLayout, IoError> {
-    let mut parsed: Vec<(&str, u64, u64, &PathBuf)> = Vec::with_capacity(paths.len());
-    let mut unrecognized: Vec<String> = Vec::new();
-    for path in paths {
-        match path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .and_then(parse_chunked_stem)
-        {
-            Some((prefix, chunk, frame)) => parsed.push((prefix, chunk, frame, path)),
-            None => unrecognized.push(
-                path.file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.to_string_lossy().into_owned()),
-            ),
-        }
-    }
-
-    if parsed.is_empty() || !unrecognized.is_empty() {
-        let (n_unrecognized_files, unrecognized_examples) = if parsed.is_empty() {
-            (0, Vec::new())
-        } else {
-            let n = unrecognized.len();
-            unrecognized.sort();
-            unrecognized.truncate(MAX_UNRECOGNIZED_EXAMPLES);
-            (n, unrecognized)
-        };
-        return Ok(ChunkLayout::Legacy {
-            n_unrecognized_files,
-            unrecognized_examples,
-        });
-    }
-
-    let first_prefix = parsed[0].0;
-    if parsed.iter().any(|(prefix, ..)| *prefix != first_prefix) {
-        return Ok(ChunkLayout::Legacy {
-            n_unrecognized_files: 0,
-            unrecognized_examples: Vec::new(),
-        });
-    }
-
-    let mut chunks: BTreeMap<u64, Vec<(u64, PathBuf)>> = BTreeMap::new();
-    for (_, chunk, frame, path) in parsed {
-        chunks.entry(chunk).or_default().push((frame, path.clone()));
-    }
-
-    match validate_chunk_consistency(&mut chunks) {
-        Ok(()) => Ok(ChunkLayout::Chunked(chunks)),
-        Err(details) if sum_chunks => Err(IoError::ChunkMismatch {
-            directory: dir.to_string_lossy().into_owned(),
-            details,
-        }),
-        Err(_) => Ok(ChunkLayout::InconsistentChunks {
-            chunk_ids: chunks.keys().copied().collect(),
-        }),
-    }
 }
 
 fn validate_chunk_consistency(
