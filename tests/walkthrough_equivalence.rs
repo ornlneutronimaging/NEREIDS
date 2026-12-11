@@ -329,7 +329,7 @@ fn seeded_walkthrough_fits() {
     for reference in [false, true] {
         let d = dataset(dir.path(), reference);
         for path in [FitPath::Transmission, FitPath::Counts] {
-            let mut config = FitSettings::for_path(path);
+            let mut config = nereids_analysis::defaults::fit(vec![], path);
             config.spectrum.calibrate_time_zero = path == FitPath::Transmission;
             config.spectrum.calibrate_flight_path = path == FitPath::Counts;
             config.spectrum.temperature = Param::Fixed(fixture::TEMPERATURE_K);

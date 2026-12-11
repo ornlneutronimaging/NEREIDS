@@ -23,6 +23,8 @@ def check(packages):
                 raise SystemExit(f"{name} cannot depend on {other}")
             if name == "nereids-analysis" and other in workspace - LAYERS - PATHS - {"nereids-io"}:
                 raise SystemExit(f"{name} cannot depend on {other}")
+            if name == "nereids-core" and other in workspace - {"endf-mat"}:
+                raise SystemExit(f"{name} cannot depend on {other}")
             if dep["kind"] == "dev" and name not in PATHS:
                 continue
             if name == "nereids-gui" and other in PATHS:

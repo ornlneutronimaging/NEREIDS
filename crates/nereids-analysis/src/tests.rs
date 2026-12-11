@@ -107,10 +107,8 @@ fn detector_clock_and_selection() {
 #[test]
 fn defaults_and_quality() {
     assert_eq!(defaults::markdown(), include_str!("../DEFAULTS.md"));
-    let d = transmission();
     for path in [FitPath::Transmission, FitPath::Counts] {
         let s = defaults::fit(
-            &d,
             vec![FitGroup {
                 name: "Fe".into(),
                 members: vec![(26, 56, 1.)],
@@ -165,7 +163,7 @@ fn defaults_and_quality() {
 fn actionable_messages() {
     let cases = [
         AnalysisError::Input("Supply an uncertainty for every observation.".into()),
-        Geometry::default().scale(true).unwrap_err(),
+        energy_scale(Geometry::default(), true).unwrap_err(),
         crate::run::cancelled(),
         AnalysisError::Model {
             message: "Check the bounds for temperature at bin 2.".into(),
@@ -196,7 +194,7 @@ fn actionable_messages() {
 #[test]
 fn embedded_project_matches_library_calls() {
     use nereids_counts::{Beam, CountsConfig, CountsData, CountsGroup, Parameter as C, fit_counts};
-    use nereids_io::project::{load_project, save_project};
+    use nereids_io::project::save_project;
     use nereids_physics::{
         calibration::Calibration,
         resolution::{GaussianParams, Resolution},
@@ -281,7 +279,7 @@ fn embedded_project_matches_library_calls() {
             )
         })
         .unzip();
-    let scale = d.geometry.scale(true).unwrap();
+    let scale = energy_scale(d.geometry, true).unwrap();
     let layout = Layout {
         densities: vec![T::Free {
             start: 0.4,

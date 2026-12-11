@@ -333,8 +333,8 @@ pub(crate) fn load_project_dialog(state: &mut AppState) {
 /// Restore a saved desktop project.
 pub(crate) fn load_project_from_path(state: &mut AppState, path: &Path) {
     tracing::info!(path = %path.display(), "loading project");
-    match nereids_io::project::load_project(path)
-        .and_then(|snap| state_from_snapshot(snap, state, path))
+    match nereids_analysis::load_project(path)
+        .and_then(|snap| state_from_snapshot(snap, state, path).map_err(Into::into))
     {
         Ok(()) => {
             tracing::info!(path = %path.display(), "project loaded");

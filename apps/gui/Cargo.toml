@@ -11,7 +11,7 @@ name = "nereids-gui"
 path = "src/main.rs"
 
 [dependencies]
-nereids-analysis.workspace = true
+nereids-analysis = { workspace = true, features = ["hdf5"] }
 endf-mat = { workspace = true }
 nereids-core = { workspace = true }
 nereids-endf = { workspace = true }

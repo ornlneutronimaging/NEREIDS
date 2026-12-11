@@ -1,5 +1,5 @@
 use crate::{AnalysisError, Geometry};
-pub use nereids_io::axis::Axis;
+use nereids_core::units::EnergyScale;
 use serde::{Deserialize, Serialize};
 pub(crate) fn exclusion_mask(
     energies: &[f64],
@@ -51,6 +51,21 @@ pub fn energy_grid(
 }
 
 pub fn detector_time(energy_ev: f64, geometry: Geometry) -> Option<f64> {
-    let t = geometry.scale(true).ok()?.tof_us(energy_ev);
+    let t = energy_scale(geometry, true).ok()?.tof_us(energy_ev);
     t.is_finite().then_some(t)
+}
+
+pub fn energy_scale(geometry: Geometry, physical: bool) -> Result<EnergyScale, AnalysisError> {
+    if !physical && (geometry.flight_path_m.is_none() || geometry.time_zero_us.is_none()) {
+        return Ok(EnergyScale::nominal(1.));
+    }
+    match (geometry.time_zero_us, geometry.flight_path_m) {
+        (Some(t), Some(l)) if t.is_finite() && l.is_finite() && l > 0. => Ok(EnergyScale {
+            t0_us: t,
+            flight_path_m: l,
+        }),
+        _ => Err(AnalysisError::Geometry(
+            "Enter a time origin and a positive flight path.".into(),
+        )),
+    }
 }

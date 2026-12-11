@@ -1,7 +1,16 @@
-use crate::{Dataset, FitGroup, FitSettings, Param};
+use crate::{FitGroup, FitSettings, Param};
 use nereids_io::settings::FitPath;
 
-pub use nereids_io::settings::TEMPERATURE_K;
+pub const TEMPERATURE_K: f64 = 293.6;
+const AMPLITUDE: Param = Param::Free {
+    start: 1.,
+    lower: Some(0.5),
+    upper: Some(1.5),
+};
+
+pub(crate) const TRANSMISSION_ITERATIONS: usize = 500;
+pub const COUNTS_ITERATIONS: usize = 200;
+pub(crate) const PRE_ORIGIN_LIMIT: f64 = 1e-6;
 pub const INITIAL_DENSITY: f64 = 1e-3;
 
 pub(crate) fn free(start: f64, lower: Option<f64>, upper: Option<f64>) -> Param {
@@ -26,7 +35,7 @@ pub fn temperature(start: f64, vary: bool) -> Param {
 
 pub fn normalization(amplitude: bool, baseline: bool) -> [Param; 3] {
     let a = if amplitude {
-        nereids_io::settings::AMPLITUDE
+        AMPLITUDE
     } else {
         Param::Fixed(1.)
     };
@@ -53,8 +62,17 @@ pub fn calibration(time: f64, path: f64) -> (Param, Param) {
     )
 }
 
-pub fn fit(_dataset: &Dataset, mut groups: Vec<FitGroup>, path: FitPath) -> FitSettings {
-    let mut settings = FitSettings::for_path(path);
+pub fn fit(mut groups: Vec<FitGroup>, path: FitPath) -> FitSettings {
+    let mut settings = FitSettings::empty(path);
+    settings.spectrum.calibrate_time_zero = true;
+    settings.spectrum.calibrate_flight_path = true;
+    settings.background_scales = [Param::Fixed(1.); 2];
+    settings.nodes_per_bin = 4;
+    settings.pre_origin_limit = PRE_ORIGIN_LIMIT;
+    settings.max_iterations = match path {
+        FitPath::Counts => COUNTS_ITERATIONS,
+        FitPath::Transmission => TRANSMISSION_ITERATIONS,
+    };
     for group in &mut groups {
         group.density = density(INITIAL_DENSITY);
     }

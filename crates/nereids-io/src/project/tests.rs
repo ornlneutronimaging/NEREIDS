@@ -2,18 +2,28 @@ use super::*;
 use hdf5::types::VarLenUnicode;
 use ndarray::{Array2, Array3};
 
+pub(super) fn load_project(path: &std::path::Path) -> Result<ProjectSnapshot, IoError> {
+    read_project(
+        path,
+        [
+            FitSettings::empty(FitPath::Transmission),
+            FitSettings::empty(FitPath::Counts),
+        ],
+    )
+}
+
 fn minimal_snapshot() -> ProjectSnapshot {
     ProjectSnapshot {
         reports: Default::default(),
         unweighted: false,
-        transmission: FitSettings::for_path(FitPath::Transmission),
+        transmission: FitSettings::empty(FitPath::Transmission),
         counts: FitSettings {
             max_iterations: 20,
             spectrum: settings::SpectrumSettings {
                 temperature: settings::FitParameter::Fixed(300.),
                 ..Default::default()
             },
-            ..FitSettings::for_path(FitPath::Counts)
+            ..FitSettings::empty(FitPath::Counts)
         },
         calibration: None,
         measured_edges_us: None,

@@ -278,11 +278,8 @@ fn launch(state: &mut AppState, panel: Panel, mask: Array2<bool>) {
             panel.calibration.as_ref(),
             &update,
         )
-        .map(|report| crate::fit_display::MapDisplay::from_report(Arc::new(report)))
-        .map_err(|e| e.to_string());
-        if !cancel.load(Ordering::Relaxed) {
-            let _ = tx.send(result);
-        }
+        .map(|report| crate::fit_display::MapDisplay::from_report(Arc::new(report)));
+        let _ = tx.send(result);
         if let Some(ctx) = ctx {
             ctx.request_repaint();
         }

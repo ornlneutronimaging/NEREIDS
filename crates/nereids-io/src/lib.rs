@@ -1,7 +1,6 @@
 //! Neutron imaging data input, reduction and export.
 
-pub mod axis;
-mod calibration_record;
+pub use nereids_core::records;
 #[cfg(feature = "hdf5")]
 pub mod daslogs;
 pub mod endf;
@@ -11,7 +10,6 @@ pub mod export;
 pub mod nexus;
 #[cfg(feature = "hdf5")]
 pub mod project;
-pub mod records;
 pub mod reduce;
 #[cfg(feature = "hdf5")]
 pub mod runlog;

@@ -618,10 +618,11 @@ pub(crate) fn compute_energies(state: &AppState, n_tof: usize) -> Result<Vec<f64
             .require_flight_path()
             .map_err(|_| crate::state::MEASURED_TIME_PATH_REQUIRED)?;
     }
-    let scale = state
-        .geometry
-        .scale(state.axis.unit == SpectrumUnit::TofMicroseconds)
-        .map_err(|e| e.to_string())?;
+    let scale = nereids_analysis::energy_scale(
+        state.geometry,
+        state.axis.unit == SpectrumUnit::TofMicroseconds,
+    )
+    .map_err(|e| e.to_string())?;
     let energies = state.axis.energies(scale).map_err(|e| e.to_string())?;
 
     if energies.len() != n_tof {

@@ -38,7 +38,7 @@ pub(crate) fn build_spectrum_x_axis(
                 time_zero_us: Some(p.delay_us),
                 flight_path_m: (p.flight_path_m > 0.).then_some(p.flight_path_m),
             };
-            let scale = geometry.scale(false).ok()?;
+            let scale = nereids_analysis::energy_scale(geometry, false).ok()?;
             let (mut values, label) =
                 if p.spectrum_unit == SpectrumUnit::EnergyEv && geometry.flight_path_m.is_none() {
                     (axis.energies(scale).ok()?, "Energy (eV)")

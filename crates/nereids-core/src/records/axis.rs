@@ -1,6 +1,23 @@
-use crate::records::AnalysisError;
-use crate::spectrum::{SpectrumUnit, SpectrumValueKind};
-use nereids_core::units::EnergyScale;
+use super::RecordError;
+use crate::units::EnergyScale;
+/// Whether spectrum values represent TOF or energy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SpectrumUnit {
+    /// Values are TOF bin edges/centers in microseconds.
+    TofMicroseconds,
+    /// Values are energy bin edges/centers in eV.
+    EnergyEv,
+}
+
+/// Whether values are bin edges (N+1 for N bins) or bin centers (N for N bins).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SpectrumValueKind {
+    /// N+1 values defining the boundaries of N bins.
+    BinEdges,
+    /// N values at the center of each bin.
+    BinCenters,
+}
+
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Axis {
@@ -10,7 +27,7 @@ pub struct Axis {
 }
 
 impl Axis {
-    fn times(&self, scale: EnergyScale) -> Result<Vec<f64>, AnalysisError> {
+    fn times(&self, scale: EnergyScale) -> Result<Vec<f64>, RecordError> {
         if self.values.len()
             < if self.kind == SpectrumValueKind::BinEdges {
                 2
@@ -18,7 +35,7 @@ impl Axis {
                 1
             }
         {
-            return Err(AnalysisError::Input(
+            return Err(RecordError::Input(
                 "Supply a spectrum axis for every detector bin.".into(),
             ));
         }
@@ -32,7 +49,7 @@ impl Axis {
                 if t.is_finite() && t > scale.t0_us {
                     Ok(t)
                 } else {
-                    Err(AnalysisError::Geometry(
+                    Err(RecordError::Geometry(
                         "Check the flight path, axis units and time origin.".into(),
                     ))
                 }
@@ -40,7 +57,7 @@ impl Axis {
             .collect()
     }
 
-    pub fn detector_times(&self, scale: EnergyScale) -> Result<Vec<f64>, AnalysisError> {
+    pub fn detector_times(&self, scale: EnergyScale) -> Result<Vec<f64>, RecordError> {
         let times = self.times(scale)?;
         Ok(match self.kind {
             SpectrumValueKind::BinEdges => times.windows(2).map(|w| w[0].midpoint(w[1])).collect(),
@@ -48,13 +65,13 @@ impl Axis {
         })
     }
 
-    pub fn bin_edges_us(&self, scale: EnergyScale) -> Result<Option<Vec<f64>>, AnalysisError> {
+    pub fn bin_edges_us(&self, scale: EnergyScale) -> Result<Option<Vec<f64>>, RecordError> {
         (self.kind == SpectrumValueKind::BinEdges)
             .then(|| self.times(scale))
             .transpose()
     }
 
-    pub fn energies(&self, scale: EnergyScale) -> Result<Vec<f64>, AnalysisError> {
+    pub fn energies(&self, scale: EnergyScale) -> Result<Vec<f64>, RecordError> {
         if self.unit == SpectrumUnit::EnergyEv
             && self.kind == SpectrumValueKind::BinCenters
             && self.values.iter().all(|v| v.is_finite() && *v > 0.)
@@ -69,7 +86,7 @@ impl Axis {
                 if e.is_finite() && e > 0. {
                     Ok(e)
                 } else {
-                    Err(AnalysisError::Geometry(
+                    Err(RecordError::Geometry(
                         "Enter a positive flight path and check the time origin.".into(),
                     ))
                 }

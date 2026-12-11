@@ -1,23 +1,6 @@
 use crate::error::IoError;
+pub use nereids_core::records::{SpectrumUnit, SpectrumValueKind};
 use std::path::Path;
-
-/// Whether spectrum values represent TOF or energy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum SpectrumUnit {
-    /// Values are TOF bin edges/centers in microseconds.
-    TofMicroseconds,
-    /// Values are energy bin edges/centers in eV.
-    EnergyEv,
-}
-
-/// Whether values are bin edges (N+1 for N bins) or bin centers (N for N bins).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum SpectrumValueKind {
-    /// N+1 values defining the boundaries of N bins.
-    BinEdges,
-    /// N values at the center of each bin.
-    BinCenters,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SpectrumFormat {

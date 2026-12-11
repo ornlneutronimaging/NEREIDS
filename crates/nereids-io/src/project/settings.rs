@@ -46,12 +46,23 @@ fn validate_edges(edges: &[f64]) -> Result<(), IoError> {
 
 pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoError> {
     if snap.schema_version == "2.0" {
-        let t = read(file, "config/transmission")?;
-        let c = read(file, "config/counts")?;
-        snap.transmission =
-            FitSettings::from_panels(FitPath::Transmission, &t, &CountsSettings::default());
-        snap.counts =
-            FitSettings::from_panels(FitPath::Counts, &TransmissionSettings::default(), &c);
+        let t: TransmissionSettings = read(file, "config/transmission")?;
+        let c: CountsSettings = read(file, "config/counts")?;
+        let panel = &mut snap.transmission;
+        panel.spectrum = t.spectrum;
+        panel.instrument = t.instrument;
+        panel.time_zero_us = t.time_zero_us;
+        panel.flight_path_m = t.flight_path_m;
+        panel.background = t.background;
+        let panel = &mut snap.counts;
+        panel.spectrum = c.spectrum;
+        panel.background_shapes = c.background;
+        panel.background_scales = c.background_scales;
+        panel.beam_shape = c.beam_shape;
+        panel.shared_beam_shape = c.shared_beam_shape;
+        panel.interior_knots = c.interior_knots;
+        panel.nodes_per_bin = c.nodes_per_bin;
+        panel.max_iterations = c.max_iterations;
     } else {
         let [t, c]: [FitSettings; 2] = read(file, "config/fit")?;
         if t.path != FitPath::Transmission || c.path != FitPath::Counts {
@@ -142,107 +153,7 @@ pub(super) fn migrate(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(
     if !dropped.is_empty() {
         snap.load_notice = Some(format!("Ignored retired settings: {}", dropped.join(", ")));
     }
-    if snap.fit_input.is_empty() {
-        snap.fit_input = if snap.open_beam_path.is_some()
-            || snap.hdf5_ob_path.is_some()
-            || snap.open_beam_data.is_some()
-        {
-            "raw_counts"
-        } else {
-            "normalized_transmission"
-        }
-        .into();
-    }
-    let temperature = if snap.fit_temperature {
-        FitParameter::Free {
-            start: snap.temperature_k,
-            lower: Some(1.),
-            upper: None,
-        }
-    } else {
-        FitParameter::Fixed(snap.temperature_k)
-    };
-    let mut spectrum = SpectrumSettings {
-        normalization: [
-            FitParameter::Fixed(1.),
-            FitParameter::Fixed(0.),
-            FitParameter::Fixed(0.),
-        ],
-        temperature,
-        energy_range_ev: snap.fit_energy_range,
-        ..Default::default()
-    };
-    if snap.baseline_enabled == Some(true) {
-        spectrum.normalization = [
-            FitParameter::Free {
-                start: 1.,
-                lower: Some(0.9),
-                upper: Some(1.1),
-            },
-            FitParameter::Free {
-                start: 0.,
-                lower: Some(-0.05),
-                upper: Some(0.05),
-            },
-            FitParameter::Free {
-                start: 0.,
-                lower: Some(-0.05),
-                upper: Some(0.05),
-            },
-        ];
-    }
-    let density = |start| FitParameter::Free {
-        start,
-        lower: Some(0.),
-        upper: None,
-    };
-    for i in 0..snap.isotope_z.len() {
-        if snap.isotope_enabled[i] {
-            spectrum.groups.push(FitGroup {
-                name: snap.isotope_symbol[i].clone(),
-                members: vec![(snap.isotope_z[i], snap.isotope_a[i], 1.)],
-                density: density(snap.isotope_density[i]),
-            });
-        }
-    }
-    for (i, members) in snap.isotope_compositions()?.into_iter().enumerate() {
-        if snap.isotope_group_enabled[i] {
-            let total: f64 = members.iter().map(|m| m.ratio).sum();
-            if (total - 1.).abs() > 1e-6 {
-                return Err(hdf5_err("isotope group", "fractions must sum to one"));
-            }
-            spectrum.groups.push(FitGroup {
-                name: snap.isotope_group_names[i].clone(),
-                members: members
-                    .into_iter()
-                    .map(|m| (m.z.unwrap_or(snap.isotope_group_z[i]), m.a, m.ratio / total))
-                    .collect(),
-                density: density(snap.isotope_group_density[i]),
-            });
-        }
-    }
-    snap.transmission.spectrum = spectrum.clone();
-    snap.counts.spectrum = spectrum;
-    if snap.max_iter > 0 {
-        snap.counts.max_iterations = snap.max_iter as usize;
-    }
-    if snap.fit_energy_scale == Some(true) {
-        let t = snap.delay_us;
-        let l = snap.flight_path_m;
-        snap.transmission.time_zero_us = Some(FitParameter::Free {
-            start: t,
-            lower: Some(t - 10.),
-            upper: Some(t + 10.),
-        });
-        snap.transmission.flight_path_m = Some(FitParameter::Free {
-            start: l,
-            lower: Some(l * 0.95),
-            upper: Some(l * 1.05),
-        });
-    }
-    if snap.spectrum_kind == "bin_edges" && snap.spectrum_unit == "tof_us" {
-        snap.measured_edges_us.clone_from(&snap.spectrum_values);
-    }
+
     validate(snap)
 }
 
@@ -316,4 +227,25 @@ fn validate(snap: &ProjectSnapshot) -> Result<(), IoError> {
         }
     }
     Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+struct TransmissionSettings {
+    instrument: Option<TransmissionInstrument>,
+    spectrum: SpectrumSettings,
+    background: [FitParameter; 5],
+    time_zero_us: Option<FitParameter>,
+    flight_path_m: Option<FitParameter>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+struct CountsSettings {
+    spectrum: SpectrumSettings,
+    background_scales: [FitParameter; 2],
+    background: [Option<Vec<f64>>; 2],
+    beam_shape: Option<Vec<f64>>,
+    shared_beam_shape: bool,
+    interior_knots: usize,
+    nodes_per_bin: usize,
+    max_iterations: usize,
 }

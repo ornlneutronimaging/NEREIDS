@@ -1,6 +1,7 @@
 #![cfg(feature = "hdf5")]
+use nereids_analysis::{AnalysisError, load_project};
 use nereids_io::error::IoError;
-use nereids_io::project::{ProjectSnapshot, load_project, save_project, settings::*};
+use nereids_io::project::{ProjectSnapshot, save_project, settings::*};
 
 #[test]
 fn settings_calibration_and_edges() {
@@ -59,7 +60,7 @@ fn settings_calibration_and_edges() {
     assert_eq!(saved.schema_version, "2.1");
     for version in ["v1", "v2"] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("tests/data/project-{version}.h5"));
+            .join(format!("../nereids-io/tests/data/project-{version}.h5"));
         let old = load_project(&path).unwrap();
         let migrated = dir.path().join(format!("{version}.h5"));
         save_project(&migrated, &old).unwrap();
@@ -84,7 +85,8 @@ fn settings_calibration_and_edges() {
 
 #[test]
 fn legacy_project_and_truncation() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/project-v1.h5");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../nereids-io/tests/data/project-v1.h5");
     let snap = load_project(&path).unwrap();
     assert_eq!(snap.temperature_k, 321.);
     assert_eq!(snap.counts.spectrum.temperature, FitParameter::Fixed(321.));
@@ -101,7 +103,7 @@ fn legacy_project_and_truncation() {
     std::fs::write(&truncated, &std::fs::read(path).unwrap()[..64]).unwrap();
     assert!(matches!(
         load_project(&truncated),
-        Err(IoError::Hdf5Error(_))
+        Err(AnalysisError::Io(_))
     ));
     let path = dir.path().join("legacy.h5");
     let mut snap = ProjectSnapshot::default();
@@ -188,5 +190,5 @@ fn invalid_archive_retains_saved_project() {
         config.unlink("fit").unwrap();
         config.new_dataset::<u32>().create("fit").unwrap();
     }
-    assert!(matches!(load_project(&path), Err(IoError::Hdf5Error(_))));
+    assert!(matches!(load_project(&path), Err(AnalysisError::Io(_))));
 }

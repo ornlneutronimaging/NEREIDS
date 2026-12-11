@@ -1,6 +1,7 @@
 use super::*;
 use ndarray::{Array2, Array3};
-use nereids_io::project::{load_project, save_project, save_project_with_data};
+use nereids_analysis::load_project;
+use nereids_io::project::{save_project, save_project_with_data};
 
 fn refit_active_mask(state: &AppState) -> Option<Array2<bool>> {
     assert!(state.rois.is_empty());

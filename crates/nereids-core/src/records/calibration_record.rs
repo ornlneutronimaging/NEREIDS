@@ -1,4 +1,4 @@
-use crate::settings::{SavedCalibration, SavedLaw, SavedResolution};
+use super::settings::{SavedCalibration, SavedLaw, SavedResolution};
 use serde::{Deserialize, Serialize};
 
 type Law = (String, Vec<f64>);

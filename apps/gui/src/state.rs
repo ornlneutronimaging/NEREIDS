@@ -25,7 +25,7 @@ pub(crate) use workflow::*;
 pub(crate) const MEASURED_TIME_PATH_REQUIRED: &str =
     nereids_analysis::FlightPathReason::MeasuredTime.message();
 
-type MapResult = Result<(MapDisplay, Option<crate::counts::PixelFits>), String>;
+type MapResult = Result<(MapDisplay, Option<crate::counts::PixelFits>), nereids_analysis::AnalysisError>;
 
 /// Main application state.
 pub(crate) struct AppState {
@@ -568,10 +568,12 @@ impl AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self {
-            transmission_settings: nereids_analysis::FitSettings::for_path(
+            transmission_settings: nereids_analysis::defaults::fit(
+                vec![],
                 nereids_analysis::FitPath::Transmission,
             ),
-            counts_settings: nereids_analysis::FitSettings::for_path(
+            counts_settings: nereids_analysis::defaults::fit(
+                vec![],
                 nereids_analysis::FitPath::Counts,
             ),
             panels_initialized: false,
@@ -612,7 +614,7 @@ impl Default for AppState {
             resolution_mode: ResolutionMode::default(),
 
             temperature_k: nereids_analysis::defaults::TEMPERATURE_K,
-            counts_max_iterations: 200,
+            counts_max_iterations: nereids_analysis::defaults::COUNTS_ITERATIONS,
             calibration_report: None,
             calibration: None,
             normalization_reference_ev: None,

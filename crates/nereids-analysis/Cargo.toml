@@ -6,7 +6,11 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+hdf5 = ["nereids-io/hdf5"]
+
 [dependencies]
+thiserror.workspace = true
 nereids-core.workspace = true
 nereids-endf.workspace = true
 nereids-physics.workspace = true
@@ -17,5 +21,6 @@ ndarray = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["rc"] }
 
 [dev-dependencies]
+hdf5.workspace = true
 nereids-io = { workspace = true, features = ["hdf5"]  }
 tempfile.workspace = true

@@ -108,7 +108,7 @@ pub(crate) fn collect_map(
             Err(AnalysisError::Convergence { .. }) => "convergence",
         };
         *out.status_counts.entry(status.into()).or_default() += 1;
-        out.pixels[p] = Some(fit.map(Arc::new));
+        out.pixels[p] = Some(fit.map(Arc::new).map_err(Into::into));
     }
     out.status_counts.insert("masked".into(), masked);
     out

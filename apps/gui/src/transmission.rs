@@ -93,7 +93,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let file = dir.path().join("unset-path.h5");
             nereids_io::project::save_project(&file, &snapshot).unwrap();
-            let saved = nereids_io::project::load_project(&file).unwrap();
+            let saved = nereids_analysis::load_project(&file).unwrap();
             assert_eq!(saved.transmission.flight_path_m, None);
             assert_eq!(saved.fit_energy_scale, Some(true));
         }

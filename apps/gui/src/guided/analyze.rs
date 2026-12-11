@@ -567,7 +567,7 @@ mod fit_input_tests {
             assert!(state.pending_spatial.is_none());
             assert!(!state.is_fitting);
             assert!(state.fitting_progress.is_none());
-            assert!(tx.send(Err("discarded".into())).is_err());
+            assert!(tx.send(Err(nereids_analysis::AnalysisError::Cancelled)).is_err());
         }
     }
 }

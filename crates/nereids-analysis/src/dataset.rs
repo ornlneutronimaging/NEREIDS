@@ -62,7 +62,7 @@ pub struct Dataset {
     pub pixel_mask: Option<Array2<bool>>,
 }
 
-pub use nereids_io::records::{Rect, Selection};
+use nereids_core::records::Selection;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SpectrumData {
     pub selection: Selection,

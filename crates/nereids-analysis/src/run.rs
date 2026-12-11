@@ -106,12 +106,14 @@ impl<'a> Inputs<'a> {
         settings: &'a FitSettings,
         calibration: Option<&'a Calibration>,
     ) -> Result<Self, AnalysisError> {
-        if settings.pre_origin_limit != 1e-6 {
+        if settings.pre_origin_limit != defaults::PRE_ORIGIN_LIMIT {
             return Err(AnalysisError::Input(
                 "Use the supported pulse omission limit of 1e-6.".into(),
             ));
         }
-        if settings.path == FitPath::Transmission && settings.max_iterations != 500 {
+        if settings.path == FitPath::Transmission
+            && settings.max_iterations != defaults::TRANSMISSION_ITERATIONS
+        {
             return Err(AnalysisError::Input(
                 "Use the supported transmission iteration limit of 500.".into(),
             ));
@@ -121,7 +123,7 @@ impl<'a> Inputs<'a> {
         if let Some(message) = reason.and_then(|r| r.missing(dataset.geometry)) {
             return Err(AnalysisError::Geometry(message.into()));
         }
-        let scale = dataset.geometry.scale(reason.is_some())?;
+        let scale = energy_scale(dataset.geometry, reason.is_some())?;
         let measured = calibration.map_or(scale, |c| c.energy_scale);
         let times = dataset.axis.detector_times(scale)?;
         let energies = if measured == scale {
@@ -256,7 +258,7 @@ pub fn calibrate(
     calibration: Option<&Calibration>,
     progress: &Progress<'_>,
 ) -> Result<CalibrationReport, AnalysisError> {
-    dataset.geometry.scale(true)?;
+    energy_scale(dataset.geometry, true)?;
     let inputs = Inputs::new(dataset, reference, settings, calibration)?;
     if progress(0, settings.max_iterations, None) {
         return Err(cancelled());

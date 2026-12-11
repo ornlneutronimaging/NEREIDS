@@ -248,8 +248,8 @@ impl ProjectSnapshot {
 impl Default for ProjectSnapshot {
     fn default() -> Self {
         Self {
-            transmission: FitSettings::for_path(FitPath::Transmission),
-            counts: FitSettings::for_path(FitPath::Counts),
+            transmission: FitSettings::empty(FitPath::Transmission),
+            counts: FitSettings::empty(FitPath::Counts),
             reports: Default::default(),
             unweighted: false,
             calibration: None,
@@ -557,7 +557,7 @@ fn optional_attr<T>(
 }
 
 /// Load a project snapshot from an HDF5 file at `path`.
-pub fn load_project(path: &Path) -> Result<ProjectSnapshot, IoError> {
+pub fn read_project(path: &Path, defaults: [FitSettings; 2]) -> Result<ProjectSnapshot, IoError> {
     let file = hdf5::File::open(path).map_err(|e| IoError::Hdf5Error(format!("open: {e}")))?;
 
     let mut snap = read_meta(&file)?;
@@ -567,6 +567,7 @@ pub fn load_project(path: &Path) -> Result<ProjectSnapshot, IoError> {
     ) {
         return Err(hdf5_err("unsupported project schema", &snap.schema_version));
     }
+    [snap.transmission, snap.counts] = defaults;
     read_config(&file, &mut snap)?;
     snap.isotope_compositions()?;
     read_data_links(&file, &mut snap)?;
