@@ -38,6 +38,9 @@ pub enum TransmissionError {
         included: usize,
         free: usize,
     },
+    LostSensitivity {
+        role: Role,
+    },
     SingularNormalMatrix,
     ArithmeticOverflow,
     IterationLimit(LastIterate),
@@ -341,7 +344,18 @@ impl<'a> Prepared<'a> {
     }
 
     fn error(&self, error: LmError) -> TransmissionError {
+        let free_role = |parameter| {
+            self.entries
+                .iter()
+                .filter(|(_, p)| matches!(p, Parameter::Free { .. }))
+                .nth(parameter)
+                .unwrap()
+                .0
+        };
         match error {
+            LmError::LostSensitivity { parameter } => TransmissionError::LostSensitivity {
+                role: free_role(parameter),
+            },
             LmError::Model(e) => e.into(),
             LmError::InvalidInput => TransmissionError::InvalidInput,
             LmError::InvalidSigma { point } => TransmissionError::InvalidSigma { point },
@@ -349,13 +363,10 @@ impl<'a> Prepared<'a> {
                 TransmissionError::NonFinitePrediction { point }
             }
             LmError::NonFiniteJacobian { point, parameter } => {
-                let (role, _) = self
-                    .entries
-                    .iter()
-                    .filter(|(_, p)| matches!(p, Parameter::Free { .. }))
-                    .nth(parameter)
-                    .unwrap();
-                TransmissionError::NonFiniteJacobian { point, role: *role }
+                TransmissionError::NonFiniteJacobian {
+                    point,
+                    role: free_role(parameter),
+                }
             }
             LmError::InsufficientPoints { included, free } => {
                 TransmissionError::InsufficientPoints { included, free }

@@ -129,10 +129,10 @@ fn check(name: &str, text: &str) {
     for (i, start) in starts.iter().enumerate() {
         let result = least_squares(&model, &y, &vec![1.0; y.len()], start, &bounds);
         if i == 0 && name == "BoxBOD" {
-            let fit = result.unwrap();
-            assert_eq!(fit.undetermined, [1]);
-            let mean = y.iter().flatten().sum::<f64>() / y.len() as f64;
-            assert!((fit.state.parameters[0] - mean).abs() < 1e-6);
+            assert!(matches!(
+                result,
+                Err(LmError::LostSensitivity { parameter: 1 })
+            ));
             continue;
         }
         if i == 0 && matches!(name, "MGH10" | "Eckerle4") {

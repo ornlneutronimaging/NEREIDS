@@ -71,6 +71,7 @@ pub(crate) enum LmError {
     NonFinitePrediction { point: usize },
     NonFiniteJacobian { point: usize, parameter: usize },
     InsufficientPoints { included: usize, free: usize },
+    LostSensitivity { parameter: usize },
     SingularNormalMatrix,
     ArithmeticOverflow,
     IterationLimit(LmState),
@@ -368,8 +369,12 @@ fn solve(
     let mut damping = 1.0e-3;
     let mut growth = 2.0;
     let mut trial_error = None;
+    let mut had_sensitivity = vec![false; start.len()];
     for iterations in 0..=limit {
         let linear = problem.linearize(&parameters, &residuals)?;
+        for (seen, &scale) in had_sensitivity.iter_mut().zip(&linear.scales) {
+            *seen |= scale != 0.;
+        }
         let active_bounds: Vec<_> = parameters
             .iter()
             .zip(bounds)
@@ -455,6 +460,13 @@ fn solve(
                 }
             {
                 if let Some(termination) = trial.termination(statistical, step_size, roundoff) {
+                    if let Some(parameter) = (0..start.len()).find(|&j| {
+                        had_sensitivity[j]
+                            && linear.scales[j] == 0.
+                            && active_bounds[j] != ActiveBound::Fixed
+                    }) {
+                        return Err(LmError::LostSensitivity { parameter });
+                    }
                     free.retain(|&j| active_bounds[j] == ActiveBound::Free);
                     let covariance = linear.covariance(&free)?;
                     return Ok(LmFit {
