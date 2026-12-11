@@ -35,8 +35,8 @@ export const meta = {
 //
 // args (all optional):
 //   args.domains      : string[]  subset of domain keys to audit (default: all 8)
-//   args.mode         : 'sweep' (default, whole-crate) | 'diff' (only main...HEAD)
-//   args.diffSpec     : string    diff range for mode='diff' (default 'main...HEAD')
+//   args.mode         : 'sweep' (default, whole-crate) | 'diff' (only next...HEAD)
+//   args.diffSpec     : string    diff range for mode='diff' (default 'next...HEAD')
 //   args.contextNote  : string    recent-changes context injected into prompts
 //                                  (e.g. "post audit-R3 fix batch at <sha>")
 //   args.roundNote    : string    label for the report header (e.g. "Round 4")
@@ -61,7 +61,7 @@ else if (typeof args === 'string' && args.trim().startsWith('{')) {
   }
 }
 const MODE = A.mode === 'diff' ? 'diff' : 'sweep'
-const DIFF_SPEC = A.diffSpec || 'main...HEAD'
+const DIFF_SPEC = A.diffSpec || 'next...HEAD'
 const CONTEXT_NOTE = A.contextNote || ''
 const ROUND_NOTE = A.roundNote || 'bug-hunt'
 const SKIP_CODEX = A.skipCodex === true

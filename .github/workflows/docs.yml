@@ -2,7 +2,7 @@ name: Documentation
 
 on:
   push:
-    branches: [main, v0.4.0rc1]
+    branches: [next, qa, main]
   workflow_dispatch:
 
 permissions:

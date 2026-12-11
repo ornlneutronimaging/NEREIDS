@@ -223,6 +223,6 @@ else
     echo "Next steps:"
     echo "  1. Review changes: git diff"
     echo "  2. Commit: git commit -S -am 'Bump version to $NEW_VERSION'"
-    echo "  3. Tag: git tag -s v$NEW_VERSION -m 'Release v$NEW_VERSION'"
-    echo "  4. Push: git push origin main --tags"
+    echo "  3. Open a release-preparation PR into next."
+    echo "  4. Follow docs/guide/src/releases.md to promote and tag the tested commit."
 fi

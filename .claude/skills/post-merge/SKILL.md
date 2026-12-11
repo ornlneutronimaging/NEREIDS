@@ -6,7 +6,7 @@ user-invokable: true
 
 # Post-Merge Pipeline
 
-Run after all PRs in a batch are merged. Verifies the merged main is clean,
+Run after all PRs in a batch are merged. Verifies the merged `next` commit,
 closes out tracking work, and updates project memory.
 
 ## Arguments
@@ -19,17 +19,17 @@ closes out tracking work, and updates project memory.
 
 ```bash
 git fetch origin
-git checkout main
-git pull origin main
+git checkout next
+git pull --ff-only origin next
 ```
 
-If not already on main, stash or warn before switching.
+If not already on next, stash or warn before switching.
 
 ## Step 2: Worktree & Branch Cleanup
 
 1. List worktrees: `git worktree list`
 2. For each worktree under `.claude/worktrees/`:
-   - Check if its branch is merged into main (`git branch --merged main`)
+   - Check if its branch is merged into next (`git branch --merged next`)
    - If merged: `git worktree remove {path}` then `git branch -d {branch}`
    - If not merged: warn the user — do NOT force-delete
 3. **Prune stale worktree registrations**: `git worktree prune -v`, then
@@ -58,7 +58,7 @@ pixi run clean
 pixi run build
 ```
 
-If `pixi run build` fails, diagnose and fix on main immediately.
+If `pixi run build` fails, diagnose and prepare a fix on a feature branch from next.
 
 ## Step 4: Rust Tests
 
@@ -68,7 +68,7 @@ cargo test --workspace --exclude nereids-python
 
 All tests must pass. If failures occur:
 1. Diagnose whether the failure is from our changes or pre-existing
-2. Fix on main, commit with descriptive message
+2. Commit the fix on a feature branch from next
 3. Re-run tests to confirm
 
 ## Step 5: Python Tests
@@ -84,11 +84,7 @@ If failures occur, fix, commit, push, and re-run.
 
 ## Step 6: Push Fixes (if any)
 
-If Steps 3-5 required fixes on main:
-
-```bash
-git push origin main
-```
+If Steps 3–5 required fixes, push the feature branch and open a PR into `next`.
 
 ## Step 7: Verify Issue Closure
 
@@ -139,6 +135,6 @@ Present a summary table:
 | `cargo test` | PASS — N tests (M ignored) |
 | `pixi run test-python` | PASS — N tests |
 | Issues closed | #X, #Y, #Z |
-| Fixes on main | N commits (if any) |
+| Follow-up fixes | N commits (if any) |
 
-If all gates pass: "Post-merge integration complete. Main is clean."
+If all gates pass: "Post-merge integration complete. `next` is clean."
