@@ -486,12 +486,13 @@ class TransmissionFit:
 
 class TransmissionMap:
     """Per-pixel fits, failures and cancellation status in detector coordinates."""
-    def __init__(self, fits: np.ndarray, errors: np.ndarray, complete: bool, n_groups: int, region_fit: TransmissionFit | None=None) -> None: ...
+    def __init__(self, fits: np.ndarray, errors: np.ndarray, complete: bool, n_groups: int, region_fit: TransmissionFit | None=None, held_nuisance: tuple[tuple[str, str, bool], ...]=()) -> None: ...
     fits: np.ndarray
     errors: np.ndarray
     complete: bool
     n_groups: int
     region_fit: TransmissionFit | None
+    held_nuisance: tuple[tuple[str, str, bool], ...]
     @property
     def max_grid_shift_map(self) -> np.ndarray: ...
     @property

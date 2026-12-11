@@ -451,4 +451,53 @@ fn gaussian_geometry_columns() {
             );
         }
     }
+    let m = material(vec![(0.01, 0.0001), (1e5, 1000.)]);
+    let mut layout = layout();
+    let parameters = [0., 25., 0.45, 0.18, 0.4];
+    layout.densities[0] = Fixed(1.);
+    layout.time_zero_us = free(parameters[0]);
+    layout.path_m = free(parameters[1]);
+    layout.instrument =
+        Instrument::Gaussian([parameters[2], parameters[3], parameters[4]].map(Parameter::density));
+    let edges = [102., 103., 104.5];
+    let bins = [102.5, 103.75];
+    let models = [1, 2].map(|level| {
+        TransmissionModel::at_level(
+            &bins,
+            &[vec![(&m, 1.)]],
+            layout.clone(),
+            level,
+            Some(&edges),
+            None,
+        )
+        .unwrap()
+    });
+    let jac = models[1].jacobian(&parameters).unwrap();
+    for j in 0..5 {
+        let h = 1e-4 * parameters[j].abs().max(1.);
+        let mut left = parameters;
+        let mut right = parameters;
+        left[j] -= h;
+        right[j] += h;
+        let differences = models.each_ref().map(|model| {
+            let lo = model.predict(&left).unwrap();
+            let hi = model.predict(&right).unwrap();
+            lo.iter()
+                .zip(hi)
+                .map(|(a, b)| (b - a) / (2. * h))
+                .collect::<Vec<_>>()
+        });
+        for i in 0..bins.len() {
+            let reference = differences[1][i];
+            assert!(
+                (reference - differences[0][i]).abs() < 1e-6 * reference.abs(),
+                "grid {i} {j} {differences:?}"
+            );
+            assert!(
+                (jac[i * 5 + j] - reference).abs() < 1e-4 * reference.abs(),
+                "bin {i} column {j}: {} vs {reference}",
+                jac[i * 5 + j]
+            );
+        }
+    }
 }

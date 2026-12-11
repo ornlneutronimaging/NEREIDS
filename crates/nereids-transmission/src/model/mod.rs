@@ -119,6 +119,32 @@ pub(crate) struct TransmissionModel<'a> {
     fixed_baseline: Option<Vec<(f64, f64)>>,
 }
 
+pub(crate) fn validate_axis(times_us: &[f64], edges: Option<&[f64]>) -> Result<bool, ModelError> {
+    if times_us.is_empty() || !times_us.iter().all(|t| t.is_finite()) {
+        return Err(ModelError::InvalidTimes);
+    }
+    let reversed = times_us.len() > 1 && times_us[0] < times_us[1];
+    if let Some(e) = edges {
+        let ascending = e.first() < e.last();
+        if e.len() != times_us.len() + 1
+            || !e.iter().all(|x| x.is_finite())
+            || (times_us.len() > 1 && ascending != reversed)
+            || !e.windows(2).zip(times_us).all(|(w, &t)| {
+                t > w[0].min(w[1]) && t < w[0].max(w[1]) && (w[0] < w[1]) == ascending
+            })
+        {
+            return Err(ModelError::InvalidTimes);
+        }
+    }
+    if times_us
+        .windows(2)
+        .any(|w| w[0] == w[1] || (w[0] < w[1]) != reversed)
+    {
+        return Err(ModelError::InvalidTimes);
+    }
+    Ok(reversed)
+}
+
 impl<'a> TransmissionModel<'a> {
     /// Prepare isotope groups for detector times in strictly monotone order.
     ///
@@ -139,22 +165,7 @@ impl<'a> TransmissionModel<'a> {
         edges: Option<&[f64]>,
         flux: Option<&[(f64, f64)]>,
     ) -> Result<Self, ModelError> {
-        if times_us.is_empty() || !times_us.iter().all(|t| t.is_finite()) {
-            return Err(ModelError::InvalidTimes);
-        }
-        let reversed = times_us.len() > 1 && times_us[0] < times_us[1];
-        if let Some(e) = edges {
-            let ascending = e.first() < e.last();
-            if e.len() != times_us.len() + 1
-                || !e.iter().all(|x| x.is_finite())
-                || (times_us.len() > 1 && ascending != reversed)
-                || !e.windows(2).zip(times_us).all(|(w, &t)| {
-                    t > w[0].min(w[1]) && t < w[0].max(w[1]) && (w[0] < w[1]) == ascending
-                })
-            {
-                return Err(ModelError::InvalidTimes);
-            }
-        }
+        let reversed = validate_axis(times_us, edges)?;
         if let Some(f) = flux
             && (edges.is_none()
                 || f.is_empty()
@@ -176,9 +187,6 @@ impl<'a> TransmissionModel<'a> {
         let mut times_us = times_us.to_vec();
         if reversed {
             times_us.reverse();
-        }
-        if times_us.windows(2).any(|w| w[1] >= w[0]) {
-            return Err(ModelError::InvalidTimes);
         }
         if groups.len() != layout.densities.len()
             || groups.is_empty()

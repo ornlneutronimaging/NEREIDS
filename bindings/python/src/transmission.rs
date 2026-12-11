@@ -642,7 +642,14 @@ fn _transmission(
                     Err(e) => (None, Some(format!("{e:?}"))),
                 })
                 .collect();
-            (pixels, map.complete, map.region_fit.map(PyFit::from)).into_py_any(py)
+            let held: Vec<_> = map
+                .held_nuisance
+                .into_iter()
+                .map(|(role, bound, determined)| {
+                    (format!("{role:?}"), format!("{bound:?}"), determined)
+                })
+                .collect();
+            (pixels, map.complete, map.region_fit.map(PyFit::from), held).into_py_any(py)
         }
         _ => Err(PyValueError::new_err("unknown transmission operation")),
     }

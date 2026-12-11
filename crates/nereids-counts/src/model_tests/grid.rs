@@ -94,7 +94,7 @@ fn saturated_detector_bins() {
     m.ranges[0].l_groups[0].resonances[0].gn = 0.015;
     m.ranges[0].l_groups[0].resonances[0].gg = 0.08;
 
-    let rows: Vec<[f64; 5]> =
+    let rows: Vec<[f64; 7]> =
         include_str!("../../../nereids-transmission/tests/data/saturated.csv")
             .lines()
             .map(|line| {
@@ -105,6 +105,7 @@ fn saturated_detector_bins() {
                     .unwrap()
             })
             .collect();
+    let rows = &rows[..rows.partition_point(|r| r[5] == 0.)];
     let mut worst = 0_f64;
     let mut minimum = 1_f64;
     for case in rows.chunk_by(|a, b| a[..2] == b[..2]) {

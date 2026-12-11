@@ -124,7 +124,7 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
     fits = np.full(live.shape, None)
     failures = np.full(live.shape, None)
     complete = True
-    region_fit = None
+    region_fit, held_nuisance = None, ()
     if region_mask is not None:
         region = np.asarray(region_mask, dtype=bool)
         if region.shape != live.shape or not (region & live).any():
@@ -135,10 +135,10 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
         options["region"] = (region[live].tolist(), *(name in region_parameters for name in names))
     if live.any():
         selection = None if live.all() else live.ravel()
-        results, complete, region_fit = _transmission(mode, times, values, errors, mask, 1, int(live.sum()), *args, selection)
+        results, complete, region_fit, held_nuisance = _transmission(mode, times, values, errors, mask, 1, int(live.sum()), *args, selection)
         for (y, x), (fit, error) in zip(zip(*np.nonzero(live)), results):
             fits[y, x], failures[y, x] = fit, error
-    return TransmissionMap(fits, failures, complete, n, region_fit)
+    return TransmissionMap(fits, failures, complete, n, region_fit, tuple(held_nuisance))
 
 
 @dataclass
@@ -150,6 +150,7 @@ class TransmissionMap:
     complete: bool
     n_groups: int
     region_fit: object = None
+    held_nuisance: tuple = ()
 
     def _field(self, name, size=None):
         result = np.full(self.fits.shape if size is None else (size, *self.fits.shape), np.nan)
@@ -235,7 +236,12 @@ def fit_transmission(times_us, transmission, sigma, isotopes=None, **kwargs):
 
 
 def map_transmission(times_us, transmission, sigma, isotopes=None, **kwargs):
-    """Fit a (time, row, column) cube with optional progress and cancellation."""
+    """Fit a (time, row, column) cube with optional progress and cancellation.
+
+    With region_mask, pixel errors omit the uncertainty of held regional estimates.
+    Each held_nuisance entry identifies the role, its regional bound and whether it
+    has an interior standard error.
+    """
     return _run("map", times_us, transmission, sigma, isotopes, **kwargs)
 
 

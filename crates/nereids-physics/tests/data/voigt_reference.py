@@ -21,4 +21,14 @@ mode = brentq(lambda t: erfcx(width/(2*decay)-t/width) - 2*decay/(width*np.sqrt(
 for energy in (9.92, 10., 10.08):
     slope = 2*energy**1.5 / time_scale
     rows.append((energy-10.+slope*(decay-mode))**2 + slope**2*(width**2/2+decay**2))
+from scipy.stats import exponnorm
+
+def flat_bin_mass(t, a, b):
+    width, tau = np.hypot(1., .1*t/25.), 3.
+    mode = brentq(lambda z: erfcx(width/(2*tau)-z/width) - 2*tau/(width*np.sqrt(np.pi)), 0., tau)
+    kernel = exponnorm(tau*np.sqrt(2)/width, scale=width/np.sqrt(2))
+    return kernel.cdf(b-t+mode) - kernel.cdf(a-t+mode)
+
+for a in (83., 84.):
+    rows.append(quad(flat_bin_mass, 0., 120., args=(a, a+1.), points=[a], epsabs=1e-13, epsrel=1e-13)[0])
 np.savetxt(Path(__file__).with_name("voigt_reference.csv"), rows, fmt="%.17g")

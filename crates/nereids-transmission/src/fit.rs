@@ -38,6 +38,9 @@ pub enum TransmissionError {
         included: usize,
         free: usize,
     },
+    LostSensitivity {
+        role: Role,
+    },
     SingularNormalMatrix,
     ArithmeticOverflow,
     IterationLimit(LastIterate),
@@ -341,7 +344,18 @@ impl<'a> Prepared<'a> {
     }
 
     fn error(&self, error: LmError) -> TransmissionError {
+        let free_role = |parameter| {
+            self.entries
+                .iter()
+                .filter(|(_, p)| matches!(p, Parameter::Free { .. }))
+                .nth(parameter)
+                .unwrap()
+                .0
+        };
         match error {
+            LmError::LostSensitivity { parameter } => TransmissionError::LostSensitivity {
+                role: free_role(parameter),
+            },
             LmError::Model(e) => e.into(),
             LmError::InvalidInput => TransmissionError::InvalidInput,
             LmError::InvalidSigma { point } => TransmissionError::InvalidSigma { point },
@@ -349,13 +363,10 @@ impl<'a> Prepared<'a> {
                 TransmissionError::NonFinitePrediction { point }
             }
             LmError::NonFiniteJacobian { point, parameter } => {
-                let (role, _) = self
-                    .entries
-                    .iter()
-                    .filter(|(_, p)| matches!(p, Parameter::Free { .. }))
-                    .nth(parameter)
-                    .unwrap();
-                TransmissionError::NonFiniteJacobian { point, role: *role }
+                TransmissionError::NonFiniteJacobian {
+                    point,
+                    role: free_role(parameter),
+                }
             }
             LmError::InsufficientPoints { included, free } => {
                 TransmissionError::InsufficientPoints { included, free }
@@ -469,6 +480,7 @@ fn checked_fit<'a>(
     data: &TransmissionData<'_>,
     config: &TransmissionConfig<'a>,
     levels: &mut Vec<Prepared<'a>>,
+    domain_excluded: Option<&[bool]>,
 ) -> Result<TransmissionFit, TransmissionError> {
     let mut start = levels[0].start.clone();
     let mut level = 0;
@@ -480,7 +492,7 @@ fn checked_fit<'a>(
                 level + 1,
                 data.bin_edges_us,
                 data.incident_flux,
-                data.excluded,
+                domain_excluded,
             )?);
         }
         let fit = levels[level].solve(data, &start, &levels[level + 1], level)?;
@@ -507,14 +519,15 @@ pub fn fit_transmission(
     data: &TransmissionData<'_>,
     config: &TransmissionConfig<'_>,
 ) -> Result<TransmissionFit, TransmissionError> {
-    fit_cached(data, config, &mut Vec::new(), &mut Vec::new())
+    crate::model::validate_axis(data.times_us, data.bin_edges_us)?;
+    fit_cached(data, config, &mut Vec::new(), false)
 }
 
 fn fit_cached<'a>(
     data: &TransmissionData<'_>,
     config: &TransmissionConfig<'a>,
     levels: &mut Vec<Prepared<'a>>,
-    previous: &mut Vec<bool>,
+    shared_domain: bool,
 ) -> Result<TransmissionFit, TransmissionError> {
     let n = data.times_us.len();
     if data.sigma.len() != n
@@ -532,12 +545,13 @@ fn fit_cached<'a>(
             excluded || infinite
         })
         .collect();
-    if *previous != mask {
-        levels.clear();
-        *previous = mask;
-    }
+    let domain_excluded = if shared_domain {
+        data.excluded
+    } else {
+        Some(mask.as_slice())
+    };
     let data = &TransmissionData {
-        excluded: Some(previous),
+        excluded: Some(&mask),
         ..*data
     };
     if levels.is_empty() {
@@ -547,11 +561,16 @@ fn fit_cached<'a>(
             0,
             data.bin_edges_us,
             data.incident_flux,
-            data.excluded,
+            domain_excluded,
         )?);
     }
     levels[0].validate(data)?;
-    let mut fit = checked_fit(data, config, levels)?;
+    let mut fit = checked_fit(data, config, levels, domain_excluded)?;
+    for (prediction, exclude) in fit.predicted.iter_mut().zip(mask) {
+        if exclude {
+            *prediction = f64::NAN;
+        }
+    }
     fit.dropped_infinite_sigma = dropped;
     Ok(fit)
 }

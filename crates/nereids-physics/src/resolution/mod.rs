@@ -148,6 +148,8 @@ impl Resolution {
     }
 
     /// Bounds true flight times contributing to a detector-time interval in microseconds relative to t0.
+    ///
+    /// The omitted flat-flux bin mass below zero may be at most 1e-8 times the bin width. Tabulated and moderator kernels use their zero-flight limit below the origin.
     pub fn detector_flight_bounds(
         &self,
         early: f64,
@@ -160,33 +162,41 @@ impl Resolution {
         if lo > 0. {
             return Ok((lo, hi));
         }
-        let scale = EnergyScale::nominal(self.flight_path_m());
-        let lost = |u: f64| {
-            self.kernel(
-                u,
-                if u == 0. {
-                    f64::MAX
-                } else {
-                    scale.energy_ev(u)
-                },
-            )
-            .probability(early - u, f64::INFINITY)
+        let origin = self.kernel(0., f64::MAX);
+        let extent = match self {
+            Self::Gaussian(g) => {
+                let slope = 7. * g.delta_l_m() / g.flight_path_m();
+                if slope >= 1. {
+                    return Err(ResolutionError::GridRange);
+                }
+                -lo * (1. + slope) / (1. - slope)
+            }
+            _ => (origin.support().1 - early).max(0.),
         };
-        // At most 1e-8 of the earliest bin's delay distribution may precede positive flight time.
-        if !(lost(0.) <= 1e-8) {
-            return Err(ResolutionError::GridRange);
-        }
-        let mut lower: f64 = 0.;
-        let mut upper = early;
-        for _ in 0..48 {
-            let mid = lower.midpoint(upper);
-            if lost(mid) <= 1e-8 {
-                lower = mid;
-            } else {
-                upper = mid;
+        if extent > 0. {
+            let cuts = (0..=16).map(|i| extent * (f64::from(i) / 16.)).collect();
+            let quadrature = FlightTimeGrid::on_boundaries(cuts, 12)?;
+            let lost: f64 = quadrature
+                .nodes()
+                .iter()
+                .zip(quadrature.weights())
+                .map(|(&u, &w)| {
+                    let gaussian;
+                    let kernel = match self {
+                        Self::Gaussian(g) => {
+                            gaussian = Kernel::Gaussian(g.kernel(u));
+                            &gaussian
+                        }
+                        _ => &origin,
+                    };
+                    w * kernel.probability(early + u, late + u)
+                })
+                .sum();
+            if !(lost <= 1e-8 * (late - early)) {
+                return Err(ResolutionError::GridRange);
             }
         }
-        Ok((lower.max(early * f64::EPSILON), hi))
+        Ok((early * f64::EPSILON, hi))
     }
 
     fn detector_support(&self, early: f64, late: f64) -> Result<(f64, f64), ResolutionError> {
