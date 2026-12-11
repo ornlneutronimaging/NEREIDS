@@ -80,9 +80,14 @@ impl Resolution {
                 .collect(),
             source_knots_us,
         );
-        let boundaries = refine_times(&panels, scale, features, level, 4)?;
-        let grid = FlightTimeGrid::on_boundaries(boundaries, SOURCE_ORDER)?;
-        let fixed = split_times(times, grid.cell_boundaries());
+        let boundaries = refine_times(&panels, scale, features, 0, 4)?;
+        let fixed = split_times(times, &boundaries);
+        let source_cells = if level == 0 {
+            boundaries
+        } else {
+            refine_times(&boundaries, scale, &[], level, SOURCE_ORDER)?
+        };
+        let grid = FlightTimeGrid::on_boundaries(source_cells, SOURCE_ORDER)?;
         let mut transitions = Vec::new();
         for (i, &edge) in edges.iter().enumerate() {
             let (early, late) = self.kernel(edge, scale.energy_ev(edge)).support();

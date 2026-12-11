@@ -67,10 +67,16 @@ fn resonant_bin_quadrature() {
             *sum += w * profile(t) * p;
         }
     }
-    for level in [0, 2] {
+    let mut base_cells = 0;
+    for level in [0, 1, 2] {
         let q = res
             .detector_quadrature(&edges, &[], &line, level, 4)
             .unwrap();
+        let cells = q.grid.cell_boundaries().len() - 1;
+        if level == 0 {
+            base_cells = cells;
+        }
+        assert_eq!(cells, base_cells << level);
         let mut actual = [0.; 4];
         for (&t, row) in q.grid.nodes().iter().zip(q.response) {
             for (k, w) in row {
@@ -79,7 +85,7 @@ fn resonant_bin_quadrature() {
         }
         for (k, target) in reference()[3..7].iter().enumerate() {
             assert!((oracle[k] - target).abs() < 1e-10);
-            assert!((actual[k] - oracle[k]).abs() < if level == 0 { 2e-5 } else { 2e-8 });
+            assert!((actual[k] - oracle[k]).abs() < if level < 2 { 2e-5 } else { 2e-8 });
         }
     }
 }
