@@ -309,6 +309,28 @@ def _write_json_frontmatter_manifest(tmp_path, analysis):
 
 
 class TestManifestWorkflowTools:
+    @pytest.mark.parametrize(
+        "fit",
+        [{"solver": "lm"}, {"fit_domain": "transmission"}, {"solver": "lm", "fit_domain": "transmission"}],
+    )
+    def test_removed_fit_keys_rejected_before_processing(self, tmp_path, fit):
+        np.savez(tmp_path / "counts.npz", sample_counts=[4, 8], open_beam_counts=[8, 16])
+        _write_json_frontmatter_manifest(tmp_path, {
+            "mode": "single_spectrum",
+            "data": {"kind": "counts_npz", "path": "counts.npz"},
+            "isotopes": [_synthetic_u238_entry()],
+            "fit": fit,
+        })
+        validation = validate_resonance_dataset(str(tmp_path))
+        assert not validation["valid"]
+        (message,) = validation["errors"]
+        assert all(key in message for key in fit)
+        assert "removed" in message and "counts_npz" in message and "transmission_npz" in message
+        result = process_resonance_dataset(str(tmp_path))
+        assert not result["success"]
+        assert result["validation"]["errors"] == [message]
+        assert not (tmp_path / "output").exists()
+
     def test_extract_and_validate_manifest(self, tmp_path):
         np.savez(
             tmp_path / "spectrum.npz",

@@ -1022,6 +1022,23 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
     base = Path(manifest["dataset_path"])
     frontmatter = manifest["frontmatter"]
     config = _workflow_config(manifest)
+    sections = (frontmatter, config, config.get("fit"), config.get("fitting"))
+    removed = [
+        key for key in ("solver", "fit_domain")
+        if any(isinstance(section, dict) and key in section for section in sections)
+    ]
+    if removed:
+        return {
+            "valid": False,
+            "errors": [
+                f"{', '.join(removed)} {'was' if len(removed) == 1 else 'were'} removed. "
+                "Set data.kind to transmission_npz for a normalized transmission fit "
+                "or counts_npz for a raw counts fit."
+            ],
+            "warnings": [],
+            "manifest_path": manifest["manifest_path"],
+            "dataset_path": manifest["dataset_path"],
+        }
     data_config = _get_data_config(config)
     errors: list[str] = []
     warnings: list[str] = []
