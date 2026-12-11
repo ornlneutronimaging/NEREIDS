@@ -23,7 +23,7 @@ fn tiff_load_suffix(info: &nereids_io::tiff::TiffLoadInfo) -> String {
     if info.n_unrecognized_files > 0 {
         suffix.push_str(&format!(
             ", {} file(s) did not match the chunk naming pattern (e.g. {}) — \
-             chunk detection disabled, frames concatenated lexicographically",
+             chunk detection disabled, frames concatenated in numeric acquisition order",
             info.n_unrecognized_files,
             info.unrecognized_examples.join(", "),
         ));
@@ -31,8 +31,7 @@ fn tiff_load_suffix(info: &nereids_io::tiff::TiffLoadInfo) -> String {
     if info.chunk_inconsistent {
         suffix.push_str(
             " — WARNING: DAQ chunks are internally inconsistent (ragged frame \
-             counts/sets or duplicate frames); loaded as a plain lexicographic \
-             concatenation, not summed",
+             counts/sets or duplicate frames); frames concatenated in numeric acquisition order",
         );
     }
     if info.n_clipped_pixels > 0 {

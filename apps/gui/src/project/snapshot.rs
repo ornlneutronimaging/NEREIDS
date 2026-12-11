@@ -368,6 +368,5 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         endf_cache,
         endf_cache_notices: Vec::new(),
         provenance,
-        ..ProjectSnapshot::default()
     }
 }
