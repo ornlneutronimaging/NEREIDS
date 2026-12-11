@@ -150,12 +150,7 @@ fn histogram_events(state: &mut AppState) {
                 state.beamline.flight_path_m = fp;
             }
 
-            if let Some(offset_ns) = state.nexus_metadata.as_ref().and_then(|m| m.tof_offset_ns) {
-                let delay_us = offset_ns / 1000.0;
-                if delay_us.is_finite() {
-                    state.beamline.delay_us = delay_us;
-                }
-            }
+            state.beamline.delay_us = 0.;
 
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;

@@ -169,6 +169,11 @@ fn test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask() {
             .set_detected_dead_pixels(Some(stale_detected.clone()))
             .is_none()
     );
+    state.normalized = Some(Arc::new(NormalizedData {
+        transmission: sample.clone(),
+        uncertainty: Array3::ones(sample.dim()),
+    }));
+    state.uncertainty_is_estimated = true;
     let at_save_mask = refit_active_mask(&state).unwrap();
 
     let dir = tempfile::tempdir().unwrap();
@@ -183,6 +188,8 @@ fn test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask() {
     let mut restored = AppState::default();
     state_from_snapshot(load_project(&path).unwrap(), &mut restored, &path).unwrap();
 
+    assert!(restored.normalized.is_none());
+    assert!(restored.status_message.contains("open beam is required"));
     assert_eq!(refit_active_mask(&restored).unwrap(), at_save_mask);
     assert_eq!(
         restored.detected_dead_pixels.as_ref().unwrap(),

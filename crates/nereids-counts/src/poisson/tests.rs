@@ -37,6 +37,16 @@ fn rate_and_included_bins() {
     close(fit.covariance[0][0].unwrap(), 1.0 / 3.0, 1e-12);
     assert_eq!(fit.degrees_of_freedom, 3);
     assert_eq!(fit.active_bounds, [None]);
+
+    let counts = [Some(7)];
+    let model = Rate(vec![1.]);
+    let fine = Rate(vec![1.01]);
+    let bounded = fit_poisson(&model, &counts, &[2.], &[(0., 2.)]).unwrap();
+    let shift = crate::fit::grid_shift(&model, &fine, &counts, &bounded).unwrap();
+    assert_eq!(shift, None);
+    let interior = fit_poisson(&model, &counts, &[2.], &[(0., 10.)]).unwrap();
+    let shift = crate::fit::grid_shift(&model, &model, &counts, &interior).unwrap();
+    assert_eq!(shift, Some(0.));
 }
 
 struct Arms;
@@ -396,6 +406,33 @@ fn equal_deviance_overshoot() {
         ((1.75 - (1.75_f64.powi(2) - 4.0 * 0.203125 * 1.75).sqrt()) / (2.0 * 0.203125)).sqrt();
     close(fit.parameters[0], root, 1e-7);
     close(fit.half_deviance, 0.0, 1e-14);
+
+    struct Restricted(crate::CountsError);
+    impl PoissonModel for Restricted {
+        fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+            if p[0] >= 2. {
+                return Err(PoissonError::Model(self.0.clone()));
+            }
+            Ok(vec![p[0].exp()])
+        }
+        fn jacobian(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+            Ok(vec![vec![p[0].exp()]])
+        }
+    }
+    let bounds = [(-10., 10.)];
+    for error in [
+        crate::CountsError::InvalidInput("outside time domain"),
+        crate::CountsError::Physics("nonpositive flight time".into()),
+        crate::CountsError::Spline(crate::SplineError::NonFiniteKnot),
+    ] {
+        let model = Restricted(error.clone());
+        let fit = fit_poisson(&model, &[Some(4)], &[0.], &bounds).unwrap();
+        close(fit.parameters[0], 4_f64.ln(), 1e-8);
+        assert_eq!(
+            fit_poisson(&model, &[Some(4)], &[2.], &bounds).unwrap_err(),
+            PoissonError::Model(error)
+        );
+    }
 }
 
 struct Correlated;
@@ -494,47 +531,4 @@ fn transient_zero_column() {
     close(fit.covariance[1][1].unwrap(), (16. + 9. * 12.) / 4., 1e-8);
     let err = super::fit_poisson(&Product, &observed, &[0., 1.], &bounds, 0).unwrap_err();
     assert!(matches!(err, PoissonError::IterationLimit(_)));
-}
-
-#[test]
-fn backtrack_at_model_domain_boundary() {
-    struct Restricted(crate::CountsError);
-    impl PoissonModel for Restricted {
-        fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
-            if p[0] >= 2. {
-                return Err(PoissonError::Model(self.0.clone()));
-            }
-            Ok(vec![p[0].exp()])
-        }
-        fn jacobian(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
-            Ok(vec![vec![p[0].exp()]])
-        }
-    }
-    let bounds = [(-10., 10.)];
-    for error in [
-        crate::CountsError::InvalidInput("outside time domain"),
-        crate::CountsError::Physics("nonpositive flight time".into()),
-        crate::CountsError::Spline(crate::SplineError::NonFiniteKnot),
-    ] {
-        let model = Restricted(error.clone());
-        let fit = fit_poisson(&model, &[Some(4)], &[0.], &bounds).unwrap();
-        close(fit.parameters[0], 4_f64.ln(), 1e-8);
-        assert_eq!(
-            fit_poisson(&model, &[Some(4)], &[2.], &bounds).unwrap_err(),
-            PoissonError::Model(error)
-        );
-    }
-}
-
-#[test]
-fn grid_shift_requires_an_interior_parameter() {
-    let counts = [Some(7)];
-    let model = Rate(vec![1.]);
-    let fine = Rate(vec![1.01]);
-    let bounded = fit_poisson(&model, &counts, &[2.], &[(0., 2.)]).unwrap();
-    let shift = crate::fit::grid_shift(&model, &fine, &counts, &bounded).unwrap();
-    assert_eq!(shift, None);
-    let interior = fit_poisson(&model, &counts, &[2.], &[(0., 10.)]).unwrap();
-    let shift = crate::fit::grid_shift(&model, &model, &counts, &interior).unwrap();
-    assert_eq!(shift, Some(0.));
 }

@@ -15,8 +15,6 @@ pub(crate) struct Settings {
     times: Vec<f64>,
     edges: Option<Vec<f64>>,
     excluded: Vec<bool>,
-    reference_ev: Option<f64>,
-    normalization_scale: EnergyScale,
     layout: Layout,
     scale: EnergyScale,
 }
@@ -194,28 +192,12 @@ impl Settings {
             times,
             edges,
             excluded,
-            reference_ev: spectrum.reference_ev,
-            normalization_scale: measured_scale,
             layout,
             scale,
         })
     }
     pub(crate) fn names(&self) -> &[String] {
         &self.names
-    }
-    pub(crate) fn exclude(&mut self, missing: &[bool]) -> Result<(), String> {
-        for (excluded, missing) in self.excluded.iter_mut().zip(missing) {
-            *excluded |= missing;
-        }
-        self.layout.normalization = Normalization::new(
-            self.layout.normalization.coefficients,
-            self.reference_ev,
-            &self.times,
-            self.normalization_scale,
-            Some(&self.excluded),
-        )
-        .map_err(|e| format!("{e:?}"))?;
-        Ok(())
     }
     fn groups(&self) -> Vec<Vec<(&ResonanceData, f64)>> {
         self.members

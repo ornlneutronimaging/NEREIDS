@@ -1,5 +1,6 @@
 //! Forward Model tool — independent isotope sandbox with live spectrum preview.
 
+use super::tool_groups;
 use crate::state::{
     AppState, EndfStatus, FetchTarget, GuidedStep, PeriodicTableTarget, SpectrumAxis,
 };
@@ -130,6 +131,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
             });
         });
         if state.fm_endf_library != prev_lib {
+            tool_groups::clear(&mut state.fm_groups);
             for e in &mut state.fm_isotope_entries {
                 e.resonance_data = None;
                 e.endf_status = EndfStatus::Pending;
@@ -210,6 +212,9 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
             state.fm_isotope_entries.remove(idx);
             changed = true;
         }
+        ui.add_enabled_ui(!isotope_locked, |ui| {
+            changed |= tool_groups::controls(ui, &mut state.fm_groups)
+        });
         if changed {
             state.fm_spectrum = None;
             state.fm_per_isotope_spectra.clear();
@@ -230,7 +235,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
             .fm_isotope_entries
             .iter()
             .any(|e| e.enabled && e.endf_status == EndfStatus::Pending);
-        if has_pending && !state.is_fetching_fm_endf {
+        if (has_pending || tool_groups::pending(&state.fm_groups)) && !state.is_fetching_fm_endf {
             fm_fetch_endf_data(state);
         }
         if state.is_fetching_fm_endf {
@@ -255,10 +260,28 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
 
 /// Hero spectrum plot with energy/TOF axis and per-isotope contribution lines.
 pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
+    if state
+        .fm_groups
+        .iter()
+        .any(|g| g.enabled && g.overall_status() != EndfStatus::Loaded)
+    {
+        state.fm_spectrum = None;
+        state.fm_per_isotope_spectra.clear();
+        ui.label("All members of an enabled group need ENDF data.");
+        return;
+    }
     let enabled: Vec<_> = state
         .fm_isotope_entries
         .iter()
-        .filter(|e| e.enabled && e.resonance_data.is_some())
+        .filter(|e| e.enabled)
+        .filter_map(|e| {
+            Some((
+                e.symbol.as_str(),
+                e.resonance_data.as_ref()?,
+                e.initial_density,
+            ))
+        })
+        .chain(tool_groups::materials(&state.fm_groups))
         .collect();
 
     if enabled.is_empty() {
@@ -298,7 +321,7 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         }
         let isotopes: Vec<_> = enabled
             .iter()
-            .filter_map(|e| e.resonance_data.clone().map(|rd| (rd, e.initial_density)))
+            .map(|(_, rd, density)| ((*rd).clone(), *density))
             .collect();
 
         let predict = |materials: &[(nereids_endf::resonance::ResonanceData, f64)]| {
@@ -317,9 +340,9 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
         state.fm_per_isotope_spectra.clear();
-        for (entry, material) in enabled.iter().zip(&isotopes) {
+        for ((symbol, _, _), material) in enabled.iter().zip(&isotopes) {
             match predict(std::slice::from_ref(material)) {
-                Ok(t) => state.fm_per_isotope_spectra.push((entry.symbol.clone(), t)),
+                Ok(t) => state.fm_per_isotope_spectra.push(((*symbol).into(), t)),
                 Err(e) => state.status_message = e,
             }
         }
@@ -380,6 +403,7 @@ pub(crate) fn copy_config_to_fm(state: &mut AppState) {
         .iter()
         .map(|e| e.clone_with_normalized_status())
         .collect();
+    state.fm_groups = tool_groups::copy(&state.isotope_groups);
     state.fm_endf_library = state.endf_library;
     state.fm_temperature_k = state.temperature_k;
     state.fm_resolution_enabled = state.resolution_enabled;
@@ -395,6 +419,7 @@ pub(crate) fn push_fm_to_config(state: &mut AppState) {
         .iter()
         .map(|e| e.clone_with_normalized_status())
         .collect();
+    state.isotope_groups = tool_groups::copy(&state.fm_groups);
     state.endf_library = state.fm_endf_library;
     state.temperature_k = state.fm_temperature_k;
     state.resolution_enabled = state.fm_resolution_enabled;
@@ -442,6 +467,12 @@ pub(crate) fn fm_fetch_endf_data(state: &mut AppState) {
         state.fm_isotope_entries[i].endf_status = EndfStatus::Failed;
     }
 
+    tool_groups::enqueue(
+        &mut state.fm_groups,
+        state.fm_endf_library,
+        FetchTarget::ForwardModel,
+        &mut work,
+    );
     if work.is_empty() {
         return;
     }

@@ -32,3 +32,4 @@ pub(crate) fn guided_content(ui: &mut egui::Ui, state: &mut AppState) {
         GuidedStep::Detectability => detectability::detectability_step(ui, state),
     }
 }
+pub(crate) mod tool_groups;

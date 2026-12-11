@@ -86,6 +86,30 @@ fn accessible_workflow_cards() {
     ] {
         gui.get(By::new().role(Role::Button).label(label));
     }
+    gui.state_mut().state.input_mode = crate::state::InputMode::Hdf5Histogram;
+    gui.run_steps(2);
+    let histogram =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/offset-histogram.h5");
+    pick(&mut gui, "Click to select NeXus/HDF5 file...", &histogram);
+    assert!(gui.state().state.normalized.is_none());
+    pick(&mut gui, "Click to select open beam...", &histogram);
+    activate(&mut gui, Role::Link, "Normalize");
+    let s = &gui.state().state;
+    assert_eq!(s.beamline.delay_us, 0.);
+    assert_eq!(
+        s.spectrum_values.as_ref().unwrap().as_slice(),
+        [0.75, 2.75, 8.75]
+    );
+    let e = |raw: f64| 0.5 * 1.67492749804e-27 * (20e6 / (raw - 0.25)).powi(2) / 1.602176634e-19;
+    for (&actual, (lo, hi)) in s
+        .energies
+        .as_ref()
+        .unwrap()
+        .iter()
+        .zip([(1., 3.), (3., 9.)])
+    {
+        assert!((actual / (e(lo) * e(hi)).sqrt() - 1.).abs() < 1e-8);
+    }
 }
 
 mod fixture;
@@ -231,6 +255,10 @@ fn measured_tiff_axis_and_normalization() {
     assert!((gui.state().state.energies.as_ref().unwrap()[0] / energy - 4.).abs() < 1e-10);
     activate(&mut gui, Role::Link, "Analyze");
     experiment::region(&mut gui);
+    let selected = gui.state().state.rois[0];
+    gui.state_mut().state.rois.push(selected);
+    gui.run_steps(2);
+    gui.get_by_label("Union of 2 regions");
 }
 
 fn number(gui: &mut Gui, label: &str, value: f64) {
@@ -410,6 +438,11 @@ fn both_panels_fit_and_restore_a_pixel() {
     }
     let dir = tempfile::tempdir().unwrap();
     let saved = dir.path().join("pixel.nrd.h5");
+    gui.state_mut().state.resolution_enabled = false;
+    gui.state_mut().state.resolution_mode = crate::state::ResolutionMode::Gaussian {
+        delta_t_us: 2.5,
+        delta_l_m: 0.014,
+    };
     save(&mut gui, &saved);
     let before = gui.state().state.pixel_fit_result.as_ref().unwrap().clone();
     if gui.query_by_label("Close window").is_some() {
@@ -425,6 +458,14 @@ fn both_panels_fit_and_restore_a_pixel() {
     drop(gui);
     let mut gui = start();
     pick(&mut gui, "📂 Open", &saved);
+    assert!(!gui.state().state.resolution_enabled);
+    assert!(matches!(
+        gui.state().state.resolution_mode,
+        crate::state::ResolutionMode::Gaussian {
+            delta_t_us: 2.5,
+            delta_l_m: 0.014
+        }
+    ));
     let restored = gui.state().state.pixel_fit_result.as_ref().unwrap();
     assert_eq!(restored.densities, before.densities);
     assert_eq!(restored.uncertainties, before.uncertainties);
@@ -432,11 +473,14 @@ fn both_panels_fit_and_restore_a_pixel() {
         gui.state().state.fit_input,
         crate::state::FitInput::RawCounts
     );
+    experiment::zero_open_beam_map(&mut gui);
     let state = &mut gui.state_mut().state;
     state.export_directory = Some(dir.path().to_owned());
     state.spatial_result = Some(crate::fit_display::MapDisplay {
         isotope_labels: ["Hf", "Fe-56", "W"].map(String::from).to_vec(),
         density_maps: [1., 2., 3.].map(|v| ndarray::arr2(&[[v]])).to_vec(),
+        uncertainty_maps: vec![ndarray::arr2(&[[0.1]]); 3],
+        chi_squared_map: ndarray::arr2(&[[1.]]),
         converged_map: ndarray::arr2(&[[true]]),
         ..Default::default()
     });
@@ -460,6 +504,25 @@ fn both_panels_fit_and_restore_a_pixel() {
     assert!(report.contains("| Hf | 1.000000e0 |"));
     assert!(report.contains("| Fe-56 | 2.000000e0 |"));
     assert!(report.contains("| W | 3.000000e0 |"));
+    state.export_format = crate::state::ExportFormat::Hdf5;
+    crate::guided::result_widgets::run_export(state);
+    let tree =
+        nereids_io::nexus::list_hdf5_tree(&dir.path().join("nereids_results.hdf5"), 2).unwrap();
+    for label in ["Hf", "Fe-56", "W"] {
+        for group in ["density", "uncertainty"] {
+            assert!(
+                tree.iter()
+                    .any(|entry| entry.path == format!("/{group}/{label}"))
+            );
+        }
+    }
+    state.spatial_result.as_mut().unwrap().isotope_labels[1] = "Hf".into();
+    state.export_format = crate::state::ExportFormat::Tiff;
+    let clean = tempfile::tempdir().unwrap();
+    state.export_directory = Some(clean.path().to_owned());
+    crate::guided::result_widgets::run_export(state);
+    assert!(state.export_status.as_ref().unwrap().contains("duplicate"));
+    assert_eq!(std::fs::read_dir(clean.path()).unwrap().count(), 0);
 }
 
 mod experiment;
@@ -491,16 +554,48 @@ fn forward_and_trace_tools() {
         );
     }
     eprintln!("Forward transmission = {}", curve[0]);
+    let group = crate::state::IsotopeGroupEntry {
+        z: 26,
+        name: "mixture".into(),
+        initial_density: 0.25,
+        enabled: true,
+        members: [(26, 56, 0.4), (9, 19, 0.6)]
+            .map(|(z, a, ratio)| {
+                let mut material = fe.clone();
+                material.isotope = nereids_core::types::Isotope::new(z, a).unwrap();
+                if z == 9 {
+                    for (_, value) in &mut material.smooth.get_mut(&1).unwrap().points {
+                        *value *= 2.;
+                    }
+                }
+                crate::state::GroupMemberState {
+                    z,
+                    a,
+                    ratio,
+                    symbol: format!("{}-{a}", endf_mat::element_symbol(z).unwrap()),
+                    endf_status: crate::state::EndfStatus::Loaded,
+                    resonance_data: Some(material),
+                }
+            })
+            .to_vec(),
+    };
+    gui.state_mut().state.isotope_groups.push(group);
+    press(&mut gui, "Copy from Config");
+    let state = &gui.state().state;
+    for (&v, &e) in state
+        .fm_spectrum
+        .as_ref()
+        .unwrap()
+        .iter()
+        .zip(state.fm_energies.as_ref().unwrap())
+    {
+        assert!((v - (-0.8 * sigma(fe.awr, state.fm_temperature_k, e)).exp()).abs() < 1e-9);
+    }
+    press(&mut gui, "Push to Config");
+    assert_eq!(gui.state().state.isotope_groups[0].members[1].ratio, 0.6);
     activate(&mut gui, Role::Link, "Detectability");
-    press(&mut gui, "Add Matrix Isotope...");
-    press(&mut gui, "Fe");
-    press(&mut gui, "Fe-56 (91.75%)");
-    finish_selection(
-        &mut gui,
-        "Add Selected (1)",
-        FetchTarget::DetectMatrix,
-        fe.clone(),
-    );
+    press(&mut gui, "Copy matrix from Config");
+    assert_eq!(gui.state().state.detect_groups[0].members[0].ratio, 0.4);
     press(&mut gui, "Add Trace...");
     press(&mut gui, "F");
     press(&mut gui, "F-19 (100.00%)");
@@ -517,9 +612,9 @@ fn forward_and_trace_tools() {
     let (symbol, report) = &s.detect_results[0];
     assert_eq!(symbol, "F-19");
     assert_eq!(report.energies.len(), 100);
-    let matrix = 0.005_f64;
+    let matrix = 0.65_f64;
     let ppm = 1000.;
-    let base = (-matrix * sigma(fe.awr, 296., 1.)).exp();
+    let base = (-0.8 * sigma(fe.awr, 296., 1.)).exp();
     let contrast = base * (-(-ppm * 1e-6 * matrix * sigma(19., 296., 1.)).exp_m1());
     let snr = contrast * (s.detect_i0 / base).sqrt();
     assert!((report.peak_snr - snr).abs() < 1e-9);

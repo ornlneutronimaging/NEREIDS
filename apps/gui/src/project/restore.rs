@@ -202,6 +202,7 @@ pub(super) fn state_from_snapshot(
 
     state.resolution_enabled = snap.resolution_enabled;
     state.resolution_mode = match snap.resolution_kind.as_str() {
+        "none" => ResolutionMode::default(),
         "tabulated" => {
             if let Some(p) = snap.tabulated_path {
                 ResolutionMode::Tabulated {
@@ -551,6 +552,19 @@ pub(super) fn state_from_snapshot(
 
     state.project_file_path = Some(path.to_path_buf());
 
+    let unnormalized_counts = matches!(
+        state.input_mode,
+        InputMode::Hdf5Event | InputMode::Hdf5Histogram
+    ) && state.normalized.is_some()
+        && state.open_beam_data.is_none()
+        && (state.sample_data.is_some()
+            || state.uncertainty_is_estimated && state.hdf5_ob_path.is_none());
+    if unnormalized_counts {
+        state.normalized = None;
+        state.clear_analyze_downstream();
+        state.uncertainty_is_estimated = false;
+    }
+
     if state.spatial_result.is_some() {
         state.ui_mode = UiMode::Studio;
     } else if state.normalized.is_some() {
@@ -562,6 +576,9 @@ pub(super) fn state_from_snapshot(
     }
 
     let mut status = format!("Project loaded from {}", path.display());
+    if unnormalized_counts {
+        status.push_str(" — An open beam is required to normalize and fit counts.");
+    }
     if !missing.is_empty() {
         status.push_str(&format!(" (missing files: {})", missing.join(", ")));
     }
