@@ -249,7 +249,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .collect()
     };
     let measured_points = Points::new("Measured", measured_points)
-        .radius(1.4)
+        .radius(1.4_f32)
         .color(crate::theme::semantic::RED);
 
     let ob_line = if show_counts {

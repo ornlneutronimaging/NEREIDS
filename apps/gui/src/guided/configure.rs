@@ -7,8 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 /// Draw the Configure step content.
-pub fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
-    // Content header with teleport pill
+pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             design::content_header(
@@ -22,7 +21,6 @@ pub fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         });
     });
 
-    // --- Beamline Parameters card ---
     design::card_with_header(ui, "Beamline Parameters", None, |ui| {
         egui::Grid::new("beamline_grid")
             .num_columns(4)
@@ -66,9 +64,6 @@ pub fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             });
     });
 
-    // --- Instrument Resolution card ---
-    // File picks route through the dispatcher, which mirrors this
-    // invalidation (see `file_dialog::on_resolution_file_picked`).
     let res = design::resolution_card(
         ui,
         &mut state.resolution_enabled,
@@ -83,8 +78,6 @@ pub fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         state.pixel_fit_result = None;
     }
 
-    // --- Isotopes card ---
-    // Custom header: title left, library ComboBox right
     let prev_lib = state.endf_library;
     design::card(ui, |ui| {
         ui.horizontal(|ui| {
@@ -128,7 +121,6 @@ pub fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                 });
             });
         });
-        // Library change invalidates all resonance data and stale results
         if state.endf_library != prev_lib {
             for e in &mut state.isotope_entries {
                 e.resonance_data = None;
@@ -146,7 +138,6 @@ pub fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
 
         ui.add_space(8.0);
 
-        // Isotope chips
         let chip_result = isotope_chips_flow(ui, state);
         if chip_result.changed {
             state.spatial_result = None;
@@ -155,11 +146,6 @@ pub fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
 
         ui.add_space(6.0);
 
-        // Add buttons (disabled during fetch). The local-install button also
-        // touches the shared on-disk cache, so it's gated on every ENDF fetch
-        // flag — not just Configure's — to keep manual writes from racing the
-        // Forward Model or Detectability workers reading/writing the same
-        // cache slot.
         let any_fetch_active =
             state.is_fetching_endf || state.is_fetching_fm_endf || state.is_fetching_detect_endf;
         ui.add_enabled_ui(!state.is_fetching_endf, |ui| {
@@ -168,13 +154,13 @@ pub fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                     state.periodic_table_open = true;
                     state.periodic_table_target = PeriodicTableTarget::Configure;
                     state.periodic_table_selected_z = None;
-                    state.periodic_table_density = 0.001; // at/barn default
+                    state.periodic_table_density = 0.001;
                 }
                 if ui.button("Add Element...").clicked() {
                     state.periodic_table_open = true;
                     state.periodic_table_target = PeriodicTableTarget::ConfigureGroup;
                     state.periodic_table_selected_z = None;
-                    state.periodic_table_density = 0.001; // at/barn default
+                    state.periodic_table_density = 0.001;
                 }
                 ui.add_enabled_ui(!any_fetch_active, |ui| {
                     if ui.button("Load local ENDF file\u{2026}").clicked() {
@@ -184,7 +170,6 @@ pub fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             });
         });
 
-        // Auto-fetch ENDF data when isotopes are pending
         let has_pending = state
             .isotope_entries
             .iter()
@@ -236,10 +221,8 @@ pub fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         }
     });
 
-    // Density editing popup
     density_edit_window(ui, state);
 
-    // --- Navigation buttons ---
     let has_enabled_iso = state.isotope_entries.iter().any(|e| e.enabled);
     let has_enabled_grp = state.isotope_groups.iter().any(|g| g.enabled);
     let has_enabled = has_enabled_iso || has_enabled_grp;
@@ -285,10 +268,6 @@ pub fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Isotope chips flow
-// ---------------------------------------------------------------------------
-
 struct ChipFlowResult {
     changed: bool,
 }
@@ -299,12 +278,8 @@ fn isotope_chips_flow(ui: &mut egui::Ui, state: &mut AppState) -> ChipFlowResult
     let mut changed = false;
     let locked = state.is_fetching_endf;
 
-    // Render chips in a dynamic grid that adapts to the available width.
-    // egui's horizontal_wrapped doesn't wrap Frame-based widgets, so we
-    // compute the number of columns from available width and chip size,
-    // then use egui::Grid for a clean multi-row layout.
     let avail_w = ui.available_width();
-    let chip_width = 170.0; // approximate width per chip including spacing
+    let chip_width = 170.0;
     let n_cols = ((avail_w / chip_width).floor() as usize).max(1);
 
     if locked {
@@ -319,7 +294,6 @@ fn isotope_chips_flow(ui: &mut egui::Ui, state: &mut AppState) -> ChipFlowResult
         .num_columns(n_cols)
         .spacing([6.0, 6.0])
         .show(ui, |ui| {
-            // Individual isotope chips
             for (idx, entry) in state.isotope_entries.iter_mut().enumerate() {
                 if idx > 0 && idx.is_multiple_of(n_cols) {
                     ui.end_row();
@@ -344,7 +318,6 @@ fn isotope_chips_flow(ui: &mut egui::Ui, state: &mut AppState) -> ChipFlowResult
                 }
             }
 
-            // Group chips (continue same grid)
             for (gidx, group) in state.isotope_groups.iter_mut().enumerate() {
                 let flat_idx = n_individual + gidx;
                 if flat_idx > 0 && flat_idx.is_multiple_of(n_cols) {
@@ -381,9 +354,6 @@ fn isotope_chips_flow(ui: &mut egui::Ui, state: &mut AppState) -> ChipFlowResult
         changed = true;
     }
 
-    // Click density in a chip to open the editor
-    // (Handled via right-click or double-click on the chip in the future;
-    //  for now, provide a simple "Edit densities" button if entries exist.)
     if (total > 0) && !locked && ui.small_button("Edit densities...").clicked() {
         state.editing_isotope_density = Some(0);
     }
@@ -391,15 +361,10 @@ fn isotope_chips_flow(ui: &mut egui::Ui, state: &mut AppState) -> ChipFlowResult
     ChipFlowResult { changed }
 }
 
-// ---------------------------------------------------------------------------
-// Density editing window
-// ---------------------------------------------------------------------------
-
 fn density_edit_window(ui: &mut egui::Ui, state: &mut AppState) {
     if state.editing_isotope_density.is_none() {
         return;
     }
-    // Auto-close if a fetch started while the window was open
     if state.is_fetching_endf {
         state.editing_isotope_density = None;
         return;
@@ -413,7 +378,6 @@ fn density_edit_window(ui: &mut egui::Ui, state: &mut AppState) {
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ui.ctx(), |ui| {
-            // Individual isotope densities
             for entry in state.isotope_entries.iter_mut() {
                 ui.horizontal(|ui| {
                     ui.label(&entry.symbol);
@@ -425,7 +389,6 @@ fn density_edit_window(ui: &mut egui::Ui, state: &mut AppState) {
                     );
                 });
             }
-            // Group densities
             if !state.isotope_groups.is_empty() && !state.isotope_entries.is_empty() {
                 ui.separator();
             }
@@ -489,7 +452,6 @@ fn fetch_endf_data(state: &mut AppState) {
         state.isotope_entries[i].endf_status = EndfStatus::Failed;
     }
 
-    // Also queue group members with Pending status
     let mut failed_group_members: Vec<(usize, usize)> = Vec::new();
     for (gi, group) in state.isotope_groups.iter().enumerate() {
         if !group.enabled {
@@ -533,7 +495,6 @@ fn fetch_endf_data(state: &mut AppState) {
         return;
     }
 
-    // Mark entries as Fetching before spawning the background thread
     for item in &work {
         for entry in state.isotope_entries.iter_mut() {
             if entry.z == item.z && entry.a == item.a {
@@ -559,10 +520,7 @@ fn fetch_endf_data(state: &mut AppState) {
     std::thread::spawn(move || design::endf_fetch_worker(work, cancel, tx));
 }
 
-/// Collect deduplicated `(Z, A)` coordinates of every enabled+Failed isotope
-/// in the user's selection — individual entries first, then group members.
-/// Pure read of state; lifted out of `render_failed_cache_hint` so the
-/// dedup/ordering logic can be unit-tested without an egui context.
+/// Return distinct enabled isotopes whose fetch failed, including group members.
 fn failed_isotope_keys(state: &AppState) -> Vec<(u32, u32)> {
     let mut failed: Vec<(u32, u32)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -584,9 +542,7 @@ fn failed_isotope_keys(state: &AppState) -> Vec<(u32, u32)> {
     failed
 }
 
-/// Whether `(z, a)` appears anywhere in the user's selection — individual
-/// entries or group members. The local-install dialog uses this to decide
-/// whether a peeked ENDF file routes to a real entry. Pure read; testable.
+/// Check individual and grouped selections for the isotope.
 fn isotope_in_selection(state: &AppState, z: u32, a: u32) -> bool {
     state.isotope_entries.iter().any(|e| e.z == z && e.a == a)
         || state
@@ -595,9 +551,7 @@ fn isotope_in_selection(state: &AppState, z: u32, a: u32) -> bool {
             .any(|g| g.members.iter().any(|m| (m.z, m.a) == (z, a)))
 }
 
-/// Clear cached resonance data on the entry matching `(z, a)` and reset its
-/// status to Pending so the auto-fetch loop re-reads it (now from the local
-/// cache). Hits both individual entries and group members.
+/// Discard resonance data for matching isotopes and mark them for fetching.
 fn mark_isotope_pending(state: &mut AppState, z: u32, a: u32) {
     for e in &mut state.isotope_entries {
         if e.z == z && e.a == a {
@@ -658,10 +612,7 @@ fn render_failed_cache_hint(ui: &mut egui::Ui, state: &AppState) {
     }
 }
 
-/// Open the local-ENDF picker; the pick is applied by
-/// [`install_local_endf`] via the dialog dispatcher. The target library
-/// is captured now: the dialog can resolve later, and switching the
-/// library ComboBox meanwhile must not redirect a pending install.
+/// Open a local ENDF picker for the currently selected library.
 fn install_local_endf_dialog(state: &mut AppState) {
     state.file_dialogs.pick_file(
         crate::file_dialog::DialogIntent::InstallLocalEndf {
@@ -711,169 +662,4 @@ pub(crate) fn install_local_endf(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::state::{GroupMemberState, IsotopeEntry, IsotopeGroupEntry};
-
-    fn entry(z: u32, a: u32, sym: &str, enabled: bool, status: EndfStatus) -> IsotopeEntry {
-        IsotopeEntry {
-            z,
-            a,
-            symbol: sym.into(),
-            initial_density: 0.001,
-            resonance_data: None,
-            enabled,
-            endf_status: status,
-        }
-    }
-
-    fn member(a: u32, sym: &str, status: EndfStatus) -> GroupMemberState {
-        GroupMemberState {
-            z: 0,
-            a,
-            symbol: sym.into(),
-            ratio: 1.0,
-            resonance_data: None,
-            endf_status: status,
-        }
-    }
-
-    fn group(
-        z: u32,
-        name: &str,
-        enabled: bool,
-        mut members: Vec<GroupMemberState>,
-    ) -> IsotopeGroupEntry {
-        for m in &mut members {
-            m.z = z;
-        }
-        IsotopeGroupEntry {
-            z,
-            name: name.into(),
-            members,
-            initial_density: 0.001,
-            enabled,
-        }
-    }
-
-    #[test]
-    fn failed_keys_collect_failed_entries_only() {
-        let state = AppState {
-            isotope_entries: vec![
-                entry(73, 181, "Ta-181", true, EndfStatus::Failed),
-                entry(72, 180, "Hf-180", true, EndfStatus::Loaded),
-                entry(74, 184, "W-184", true, EndfStatus::Pending),
-                entry(56, 138, "Ba-138", false, EndfStatus::Failed), // disabled, ignored
-            ],
-            ..Default::default()
-        };
-        let keys = failed_isotope_keys(&state);
-        assert_eq!(keys, vec![(73, 181)]);
-    }
-
-    #[test]
-    fn failed_keys_include_failed_group_members_and_dedup_across_lists() {
-        let state = AppState {
-            isotope_entries: vec![entry(73, 181, "Ta-181", true, EndfStatus::Failed)],
-            isotope_groups: vec![
-                group(
-                    74,
-                    "W natural",
-                    true,
-                    vec![
-                        member(182, "W-182", EndfStatus::Loaded),
-                        member(184, "W-184", EndfStatus::Failed),
-                    ],
-                ),
-                // Disabled group: members ignored even if Failed.
-                group(
-                    72,
-                    "Hf natural",
-                    false,
-                    vec![member(180, "Hf-180", EndfStatus::Failed)],
-                ),
-                // Duplicate of an individual entry — should be deduplicated.
-                group(
-                    73,
-                    "Ta dup",
-                    true,
-                    vec![member(181, "Ta-181", EndfStatus::Failed)],
-                ),
-            ],
-            ..Default::default()
-        };
-        let keys = failed_isotope_keys(&state);
-        // Ta-181 from individual entries first, then W-184 from active group;
-        // Hf-180 ignored (disabled group); Ta-181 dedup'd from second group.
-        assert_eq!(keys, vec![(73, 181), (74, 184)]);
-    }
-
-    #[test]
-    fn isotope_in_selection_matches_entries_and_group_members() {
-        let state = AppState {
-            isotope_entries: vec![entry(73, 181, "Ta-181", true, EndfStatus::Failed)],
-            isotope_groups: vec![group(
-                74,
-                "W natural",
-                true,
-                vec![
-                    member(182, "W-182", EndfStatus::Pending),
-                    member(184, "W-184", EndfStatus::Failed),
-                ],
-            )],
-            ..Default::default()
-        };
-        assert!(isotope_in_selection(&state, 73, 181), "individual entry");
-        assert!(isotope_in_selection(&state, 74, 184), "group member");
-        assert!(!isotope_in_selection(&state, 72, 180), "missing isotope");
-        // Group's (Z, members.A) is the only canonical form — a mismatched A is not in selection.
-        assert!(!isotope_in_selection(&state, 74, 200), "missing A in group");
-    }
-
-    #[test]
-    fn mark_pending_resets_status_and_data_for_entries() {
-        let mut state = AppState {
-            isotope_entries: vec![entry(73, 181, "Ta-181", true, EndfStatus::Failed)],
-            ..Default::default()
-        };
-
-        mark_isotope_pending(&mut state, 73, 181);
-        assert_eq!(state.isotope_entries[0].endf_status, EndfStatus::Pending);
-        assert!(state.isotope_entries[0].resonance_data.is_none());
-
-        // Mismatched (z, a) leaves entry alone.
-        let mut state2 = AppState {
-            isotope_entries: vec![entry(73, 181, "Ta-181", true, EndfStatus::Failed)],
-            ..Default::default()
-        };
-        mark_isotope_pending(&mut state2, 73, 180);
-        assert_eq!(state2.isotope_entries[0].endf_status, EndfStatus::Failed);
-    }
-
-    #[test]
-    fn mark_pending_resets_group_member_status_too() {
-        let mut state = AppState {
-            isotope_groups: vec![group(
-                74,
-                "W natural",
-                true,
-                vec![
-                    member(182, "W-182", EndfStatus::Loaded),
-                    member(184, "W-184", EndfStatus::Failed),
-                ],
-            )],
-            ..Default::default()
-        };
-        mark_isotope_pending(&mut state, 74, 184);
-        assert_eq!(
-            state.isotope_groups[0].members[0].endf_status,
-            EndfStatus::Loaded,
-            "W-182 untouched"
-        );
-        assert_eq!(
-            state.isotope_groups[0].members[1].endf_status,
-            EndfStatus::Pending,
-            "W-184 reset"
-        );
-    }
-}
+mod tests;

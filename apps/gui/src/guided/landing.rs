@@ -6,14 +6,12 @@ use crate::widgets::design;
 use egui::{Align, Color32, CornerRadius, Layout, Margin, RichText, Sense, Shadow, Stroke};
 
 /// Render the landing page with three entry cards in a centered grid.
-pub fn landing_step(ui: &mut egui::Ui, state: &mut AppState) {
+pub(crate) fn landing_step(ui: &mut egui::Ui, state: &mut AppState) {
     let tc = ThemeColors::from_ctx(ui.ctx());
 
-    // Center the content vertically and horizontally
     ui.with_layout(Layout::top_down(Align::Center), |ui| {
         ui.add_space(40.0);
 
-        // Title
         ui.label(RichText::new("NEREIDS").size(28.0).strong());
         ui.add_space(4.0);
         ui.label(
@@ -23,14 +21,13 @@ pub fn landing_step(ui: &mut egui::Ui, state: &mut AppState) {
         );
         ui.add_space(32.0);
 
-        // Constrain the card grid to a max width
         let avail = ui.available_width();
         let max_grid = 900.0_f32.min(avail);
 
         let cards: [(GuidedStep, &str, &str, &str); 3] = [
             (
                 GuidedStep::Wizard,
-                "\u{1F4C8}", // 📈
+                "\u{1F4C8}",
                 "Load & Fit Data",
                 "Import neutron transmission data and fit isotope \
                  densities. Supports events, histograms, and \
@@ -38,14 +35,14 @@ pub fn landing_step(ui: &mut egui::Ui, state: &mut AppState) {
             ),
             (
                 GuidedStep::ForwardModel,
-                "\u{21A6}", // ↦
+                "\u{21A6}",
                 "Forward Model",
                 "Explore theoretical transmission spectra for any combination \
                  of isotopes and densities. No data required.",
             ),
             (
                 GuidedStep::Detectability,
-                "\u{2605}", // ★
+                "\u{2605}",
                 "Detectability",
                 "Assess whether trace isotopes are detectable in a \
                  given matrix before running an experiment. \
@@ -53,7 +50,6 @@ pub fn landing_step(ui: &mut egui::Ui, state: &mut AppState) {
             ),
         ];
 
-        // Use a fixed-width sub-UI so columns divide evenly
         ui.allocate_ui(egui::vec2(max_grid, 0.0), |ui| {
             ui.columns(3, |cols| {
                 for (i, (target, icon, title, desc)) in cards.iter().enumerate() {
@@ -68,9 +64,6 @@ pub fn landing_step(ui: &mut egui::Ui, state: &mut AppState) {
             });
         });
 
-        // ── Resume bar ───────────────────────────────────
-        // Show when there's an active pipeline (within-session)
-        // or a cached session from a previous run.
         let has_active_pipeline = !state.pipeline.is_empty();
         let has_cached = state.cached_session.is_some();
 
@@ -78,7 +71,6 @@ pub fn landing_step(ui: &mut egui::Ui, state: &mut AppState) {
             ui.add_space(24.0);
 
             let summary = if has_active_pipeline {
-                // Within-session: build summary from live state
                 let fitting = match state.fitting_type {
                     Some(crate::state::FittingType::Spatial) => "Spatial",
                     Some(crate::state::FittingType::Single) => "Single",
@@ -115,7 +107,7 @@ pub fn landing_step(ui: &mut egui::Ui, state: &mut AppState) {
                     .fill(tc.bg2)
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(Margin::symmetric(16, 10))
-                    .stroke(Stroke::new(1.0, tc.border))
+                    .stroke(Stroke::new(1.0_f32, tc.border))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
@@ -130,12 +122,10 @@ pub fn landing_step(ui: &mut egui::Ui, state: &mut AppState) {
                         .inner
                     });
 
-                // Check btn_primary click (inner) OR frame background click
                 let btn_clicked = frame_out.inner;
                 let frame_clicked = frame_out.response.interact(Sense::click()).clicked();
                 if btn_clicked || frame_clicked {
                     if has_active_pipeline {
-                        // Resume within session: jump to first incomplete step
                         let target = state
                             .pipeline
                             .iter()
@@ -143,7 +133,6 @@ pub fn landing_step(ui: &mut egui::Ui, state: &mut AppState) {
                             .unwrap_or(&state.pipeline[0]);
                         state.guided_step = target.step;
                     } else if let Some(cache) = state.cached_session.take() {
-                        // Restore from persisted cache
                         cache.apply_to(state);
                         if let Some(first) = state.pipeline.first() {
                             state.guided_step = first.step;
@@ -155,7 +144,7 @@ pub fn landing_step(ui: &mut egui::Ui, state: &mut AppState) {
     });
 }
 
-/// A single landing card: icon, title, description. Returns true if clicked.
+/// Return whether the landing card was clicked.
 fn landing_card(
     ui: &mut egui::Ui,
     tc: &ThemeColors,
@@ -167,7 +156,7 @@ fn landing_card(
         .fill(tc.bg2)
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::same(20))
-        .stroke(Stroke::new(1.0, tc.border))
+        .stroke(Stroke::new(1.0_f32, tc.border))
         .shadow(Shadow {
             offset: [0, 1],
             blur: 3,

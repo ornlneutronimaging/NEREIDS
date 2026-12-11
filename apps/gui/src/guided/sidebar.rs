@@ -5,7 +5,7 @@ use crate::theme::{ThemeColors, semantic};
 use egui::{Align, Color32, CornerRadius, Layout, Margin, RichText, Sense, Stroke};
 
 /// Render the guided mode sidebar with step navigation.
-pub fn guided_sidebar(ui: &mut egui::Ui, state: &mut AppState) {
+pub(crate) fn guided_sidebar(ui: &mut egui::Ui, state: &mut AppState) {
     let colors = ThemeColors::from_ctx(ui.ctx());
     let force_compact = state.guided_step == GuidedStep::Analyze;
     let panel_width = if state.sidebar_collapsed || force_compact {
@@ -26,7 +26,7 @@ pub fn guided_sidebar(ui: &mut egui::Ui, state: &mut AppState) {
             egui::Frame::NONE
                 .fill(colors.bg)
                 .inner_margin(margin)
-                .stroke(Stroke::new(1.0, colors.border)),
+                .stroke(Stroke::new(1.0_f32, colors.border)),
         )
         .show_inside(ui, |ui| {
             if state.sidebar_collapsed || force_compact {
@@ -61,7 +61,6 @@ fn collapsed_sidebar(
         ui.add_space(2.0);
     }
 
-    // Tools
     if !state.pipeline.is_empty()
         && !matches!(state.guided_step, GuidedStep::Landing | GuidedStep::Wizard)
     {
@@ -78,7 +77,6 @@ fn collapsed_sidebar(
         }
     }
 
-    // History icon at bottom
     ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
         if !state.provenance_log.is_empty() {
             let n = state.provenance_log.len();
@@ -95,7 +93,6 @@ fn collapsed_sidebar(
 
 /// Expanded sidebar: collapse button + full step labels (240px wide).
 fn expanded_sidebar(ui: &mut egui::Ui, state: &mut AppState, colors: &ThemeColors) {
-    // Collapse toggle (right-aligned)
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
@@ -115,7 +112,6 @@ fn expanded_sidebar(ui: &mut egui::Ui, state: &mut AppState, colors: &ThemeColor
     let on_landing_or_wizard =
         matches!(state.guided_step, GuidedStep::Landing | GuidedStep::Wizard);
 
-    // ── Dynamic pipeline steps or placeholder ────────────
     if state.pipeline.is_empty() {
         ui.label(
             RichText::new("WELCOME")
@@ -130,7 +126,6 @@ fn expanded_sidebar(ui: &mut egui::Ui, state: &mut AppState, colors: &ThemeColor
                 .color(colors.fg3),
         );
     } else if on_landing_or_wizard {
-        // Dimmed previous pipeline — user navigated Home
         ui.label(
             RichText::new("PREVIOUS")
                 .size(10.0)
@@ -168,7 +163,6 @@ fn expanded_sidebar(ui: &mut egui::Ui, state: &mut AppState, colors: &ThemeColor
         }
     }
 
-    // ── Tools section ─────
     if !state.pipeline.is_empty() && !on_landing_or_wizard {
         ui.add_space(12.0);
         ui.separator();
@@ -196,7 +190,6 @@ fn expanded_sidebar(ui: &mut egui::Ui, state: &mut AppState, colors: &ThemeColor
         }
     }
 
-    // ── Status + History ────────────
     ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
         ui.add_space(4.0);
         ui.label(
@@ -241,7 +234,6 @@ fn collapsed_step_badge(
         .corner_radius(CornerRadius::same(7))
         .inner_margin(Margin::symmetric(8, 6))
         .show(ui, |ui| {
-            // Center the badge
             ui.with_layout(Layout::top_down(Align::Center), |ui| {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
                 let center = rect.center();
@@ -268,7 +260,7 @@ fn collapsed_step_badge(
                     );
                 } else {
                     ui.painter()
-                        .circle_stroke(center, 10.0, Stroke::new(1.0, colors.border));
+                        .circle_stroke(center, 10.0, Stroke::new(1.0_f32, colors.border));
                     ui.painter().text(
                         center,
                         egui::Align2::CENTER_CENTER,
@@ -358,7 +350,7 @@ fn step_icon(step: GuidedStep) -> &'static str {
 }
 
 /// Render the provenance history popup window (call from top-level update).
-pub fn history_window(ctx: &egui::Context, state: &mut AppState) {
+pub(crate) fn history_window(ctx: &egui::Context, state: &mut AppState) {
     if !state.show_history_window || state.provenance_log.is_empty() {
         return;
     }
@@ -404,13 +396,13 @@ pub fn history_window(ctx: &egui::Context, state: &mut AppState) {
 fn kind_color(kind: crate::state::ProvenanceEventKind) -> Color32 {
     use crate::state::ProvenanceEventKind::*;
     match kind {
-        DataLoaded => Color32::from_rgb(0x00, 0x7a, 0xff), // blue
+        DataLoaded => Color32::from_rgb(0x00, 0x7a, 0xff),
         ConfigChanged => semantic::YELLOW,
         Normalized => semantic::GREEN,
-        AnalysisRun => Color32::from_rgb(0xaf, 0x52, 0xde), // purple
+        AnalysisRun => Color32::from_rgb(0xaf, 0x52, 0xde),
         Exported => semantic::GREEN,
-        ProjectSaved => Color32::from_rgb(0x00, 0x7a, 0xff), // blue
-        ProjectLoaded => Color32::from_rgb(0x00, 0x7a, 0xff), // blue
+        ProjectSaved => Color32::from_rgb(0x00, 0x7a, 0xff),
+        ProjectLoaded => Color32::from_rgb(0x00, 0x7a, 0xff),
     }
 }
 
@@ -439,7 +431,6 @@ fn pipeline_step_row(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
 
-                // Step badge (20×20)
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
                 let center = rect.center();
                 let icon = step_icon(step);
@@ -464,9 +455,8 @@ fn pipeline_step_row(
                         Color32::WHITE,
                     );
                 } else {
-                    // Pending: outlined icon, not a filled status dot.
                     ui.painter()
-                        .circle_stroke(center, 10.0, Stroke::new(1.0, colors.border));
+                        .circle_stroke(center, 10.0, Stroke::new(1.0_f32, colors.border));
                     ui.painter().text(
                         center,
                         egui::Align2::CENTER_CENTER,
@@ -476,7 +466,6 @@ fn pipeline_step_row(
                     );
                 }
 
-                // Title + subtitle + optional tag
                 ui.vertical(|ui| {
                     let title_color = if is_active { Color32::WHITE } else { colors.fg };
                     ui.horizontal(|ui| {
@@ -529,7 +518,6 @@ fn dimmed_pipeline_step_row(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
 
-                // Dimmed number badge (16×16, smaller)
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
                 let center = rect.center();
 
@@ -590,7 +578,6 @@ fn tool_row(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
 
-                // Icon badge (20×20)
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
                 let badge_color = if is_active {
                     Color32::from_white_alpha(60)
@@ -611,7 +598,6 @@ fn tool_row(
                     icon_color,
                 );
 
-                // Title + subtitle
                 ui.vertical(|ui| {
                     let title_color = if is_active { Color32::WHITE } else { colors.fg };
                     ui.label(RichText::new(title).color(title_color).strong());
@@ -690,7 +676,7 @@ fn step_subtitle(step: GuidedStep, state: &AppState) -> String {
 }
 
 /// Check whether a guided step has been completed based on state (public accessor).
-pub fn step_is_complete_pub(step: GuidedStep, state: &AppState) -> bool {
+pub(crate) fn step_is_complete_pub(step: GuidedStep, state: &AppState) -> bool {
     step_is_complete(step, state)
 }
 
@@ -710,7 +696,6 @@ fn step_is_complete(step: GuidedStep, state: &AppState) -> bool {
                 state.sample_data.is_some() && state.spectrum_values.is_some()
             }
             InputMode::Hdf5Event => {
-                // Events: only need file selected; histogramming is in Bin step
                 state.hdf5_path.is_some()
                     && state.nexus_metadata.as_ref().is_some_and(|m| m.has_events)
             }
@@ -728,7 +713,7 @@ fn step_is_complete(step: GuidedStep, state: &AppState) -> bool {
         GuidedStep::Analyze => state.pixel_fit_result.is_some() || state.spatial_result.is_some(),
         GuidedStep::Results => state.pixel_fit_result.is_some() || state.spatial_result.is_some(),
         GuidedStep::Bin => state.sample_data.is_some(),
-        GuidedStep::Rebin => true, // optional, skip counts as done
+        GuidedStep::Rebin => true,
         GuidedStep::Landing | GuidedStep::Wizard => false,
         GuidedStep::ForwardModel | GuidedStep::Detectability => false,
     }

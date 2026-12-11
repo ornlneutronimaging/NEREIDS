@@ -1,23 +1,23 @@
 //! Guided mode: wizard-style workflow with numbered steps.
 
-pub mod analyze;
-pub mod bin;
-pub mod configure;
-pub mod detectability;
-pub mod forward_model;
-pub mod landing;
-pub mod load;
-pub mod normalize;
-pub mod rebin;
-pub mod result_widgets;
-pub mod results;
-pub mod sidebar;
-pub mod wizard;
+pub(crate) mod analyze;
+pub(crate) mod bin;
+pub(crate) mod configure;
+pub(crate) mod detectability;
+pub(crate) mod forward_model;
+pub(crate) mod landing;
+pub(crate) mod load;
+pub(crate) mod normalize;
+pub(crate) mod rebin;
+pub(crate) mod result_widgets;
+pub(crate) mod results;
+pub(crate) mod sidebar;
+pub(crate) mod wizard;
 
 use crate::state::{AppState, GuidedStep};
 
 /// Render the guided mode content area for the current step.
-pub fn guided_content(ui: &mut egui::Ui, state: &mut AppState) {
+pub(crate) fn guided_content(ui: &mut egui::Ui, state: &mut AppState) {
     match state.guided_step {
         GuidedStep::Landing => landing::landing_step(ui, state),
         GuidedStep::Wizard => wizard::wizard_step(ui, state),

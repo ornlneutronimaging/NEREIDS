@@ -12,8 +12,7 @@ use std::sync::mpsc;
 const OPAQUE_WARN_FRACTION: f64 = 0.5;
 
 /// Draw the Detectability tool content.
-pub fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
-    // -- Header row --
+pub(crate) fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
         design::content_header(ui, "Detectability", "Trace element sensitivity analysis");
     });
@@ -23,33 +22,26 @@ pub fn detectability_step(ui: &mut egui::Ui, state: &mut AppState) {
 
     ui.add_space(8.0);
 
-    // -- ENDF library selector (shared by matrix + trace) --
     let isotope_locked = state.is_fetching_detect_endf;
     detect_library_selector(ui, state, isotope_locked);
 
     ui.add_space(8.0);
 
-    // -- Matrix isotopes card --
     detect_matrix_card(ui, state, isotope_locked);
     ui.add_space(8.0);
 
-    // -- Trace isotopes card --
     detect_trace_card(ui, state, isotope_locked);
     ui.add_space(8.0);
 
-    // -- Resolution card --
     detect_resolution_card(ui, state);
     ui.add_space(8.0);
 
-    // -- Advanced config --
     detect_advanced_config(ui, state);
     ui.add_space(8.0);
 
-    // -- Fetch ENDF + Run buttons --
     detect_action_buttons(ui, state);
     ui.add_space(12.0);
 
-    // -- Results: hero stats + verdict table + spectrum --
     detect_results_panel(ui, state);
 }
 
@@ -94,7 +86,6 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
         let mut matrix_remove = None;
         for (idx, matrix) in state.detect_matrix_entries.iter_mut().enumerate() {
             ui.horizontal(|ui| {
-                // Colored dot
                 let dot_color = design::isotope_dot_color(&matrix.symbol);
                 let (dot_rect, _) =
                     ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
@@ -148,7 +139,6 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
                     }
                 });
 
-                // ENDF status badge
                 match matrix.endf_status {
                     EndfStatus::Loaded => design::badge(ui, "OK", design::BadgeVariant::Green),
                     EndfStatus::Fetching => {
@@ -176,10 +166,7 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
                 state.periodic_table_open = true;
                 state.periodic_table_target = PeriodicTableTarget::DetectMatrix;
                 state.periodic_table_selected_z = None;
-                // ~mm-scale metal foil (~5e-3 at/barn); a realistic sample
-                // rather than a vanishingly thin one, while staying thin
-                // enough to avoid an opaque baseline for typical matrices.
-                state.periodic_table_density = 0.005; // at/barn default
+                state.periodic_table_density = 0.005;
             }
         });
     });
@@ -191,7 +178,6 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
         let mut to_remove = None;
         for (idx, entry) in state.detect_trace_entries.iter_mut().enumerate() {
             ui.horizontal(|ui| {
-                // Colored dot
                 let dot_color = design::isotope_dot_color(&entry.symbol);
                 let (dot_rect, _) =
                     ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
@@ -270,7 +256,7 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
                 state.periodic_table_open = true;
                 state.periodic_table_target = PeriodicTableTarget::DetectTrace;
                 state.periodic_table_selected_z = None;
-                state.periodic_table_density = 1000.0; // ppm default
+                state.periodic_table_density = 1000.0;
             }
         });
     });
@@ -367,7 +353,6 @@ pub(crate) fn detect_advanced_config(ui: &mut egui::Ui, state: &mut AppState) {
 
 /// Fetch ENDF + Run Analysis buttons.
 pub(crate) fn detect_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
-    // Auto-fetch ENDF data when entries are pending
     let has_pending = state
         .detect_matrix_entries
         .iter()
@@ -440,7 +425,6 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
         return;
     }
 
-    // Summary banner
     let n_total = state.detect_results.len();
     let n_detect = state
         .detect_results
@@ -465,7 +449,6 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
     design::badge(ui, &summary, summary_variant);
     ui.add_space(8.0);
 
-    // Hero stat row — best result
     if let Some((best_name, best)) = state.detect_results.iter().max_by(|(_, a), (_, b)| {
         a.peak_snr
             .partial_cmp(&b.peak_snr)
@@ -485,7 +468,6 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
 
     ui.add_space(8.0);
 
-    // Opaque matrix warning
     let max_opaque = state
         .detect_results
         .iter()
@@ -504,7 +486,6 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
         ui.add_space(4.0);
     }
 
-    // Verdict table with badges
     design::card_with_header(ui, "Verdict Table", None, |ui| {
         egui::Grid::new("detect_verdict_grid")
             .striped(true)
@@ -536,7 +517,6 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
 
     ui.add_space(12.0);
 
-    // Delta-T spectrum plot
     if state
         .detect_results
         .iter()
@@ -555,7 +535,6 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
                 .y_axis_label("|\u{0394}T|")
                 .legend(egui_plot::Legend::default())
                 .show(ui, |plot_ui| {
-                    // Detection threshold line: snr_threshold / sqrt(i0)
                     let threshold = state.detect_snr_threshold / state.detect_i0.sqrt();
                     plot_ui.hline(
                         HLine::new("threshold", threshold)
@@ -576,7 +555,7 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
                             .map(|i| [report.energies[i], report.delta_t_spectrum[i]])
                             .collect();
                         let color = design::isotope_dot_color(name);
-                        plot_ui.line(Line::new(name.as_str(), points).color(color).width(1.5));
+                        plot_ui.line(Line::new(name.as_str(), points).color(color).width(1.5_f32));
                     }
                 });
         });
@@ -613,7 +592,6 @@ fn run_detectability(state: &mut AppState) {
         .map(|i| e_min * (e_max / e_min).powf(i as f64 / (n - 1).max(1) as f64))
         .collect();
 
-    // Build resolution function if enabled
     let res_fn = match design::build_resolution_function(
         state.detect_resolution_enabled,
         &state.detect_resolution_mode,
@@ -657,7 +635,6 @@ fn run_detectability(state: &mut AppState) {
         }
     }
 
-    // Sort by peak_snr descending
     results.sort_by(|(_, a), (_, b)| {
         b.peak_snr
             .partial_cmp(&a.peak_snr)
@@ -696,8 +673,6 @@ pub(crate) fn copy_config_to_detect_matrix(state: &mut AppState) {
     state.detect_endf_library = state.endf_library;
     state.detect_results.clear();
 
-    // If the library changed, invalidate trace entries so they get re-fetched
-    // from the new library (same pattern as detect_library_selector).
     if library_changed {
         for t in &mut state.detect_trace_entries {
             t.resonance_data = None;
@@ -809,7 +784,6 @@ pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
                     }
                 }
             }
-            // Configure/ForwardModel items are never in this work list
             _ => {}
         }
     }

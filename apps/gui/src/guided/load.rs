@@ -1,7 +1,4 @@
 //! Step 1: Data loading — multi-format TIFF + spectrum file input.
-//!
-//! Prototype: `.content-area` → cards with drop zones, auto-load,
-//! format hints, and a Continue button with data guard.
 
 use std::sync::Arc;
 
@@ -26,10 +23,9 @@ const INPUT_MODES: [InputMode; 4] = [
 ];
 
 /// Draw the Load step content.
-pub fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
+pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
     design::content_header(ui, "Load Data", "Select input format and load files");
 
-    // Input mode tabs — invalidate results when switching modes
     let mut tab_idx = INPUT_MODES
         .iter()
         .position(|&m| m == state.input_mode)
@@ -53,7 +49,6 @@ pub fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
         InputMode::Hdf5Event => hdf5_event_tab(ui, state),
     }
 
-    // ── Navigation ─────────────────────────────────────────────
     ui.add_space(12.0);
     let can_continue = has_required_data(state);
     let nav_hint = if state.load_error {
@@ -87,14 +82,10 @@ fn has_required_data(state: &AppState) -> bool {
         }
         InputMode::Hdf5Histogram => state.sample_data.is_some() && state.spectrum_values.is_some(),
         InputMode::Hdf5Event => {
-            // For events, we only need the file selected here;
-            // histogramming happens in the Bin step.
             state.hdf5_path.is_some() && state.nexus_metadata.as_ref().is_some_and(|m| m.has_events)
         }
     }
 }
-
-// ── TIFF Pair tab ──────────────────────────────────────────────
 
 /// TIFF Pair tab: Sample + Open Beam drop zones + Spectrum.
 fn tiff_pair_tab(ui: &mut egui::Ui, state: &mut AppState) {
@@ -127,7 +118,6 @@ fn tiff_pair_tab(ui: &mut egui::Ui, state: &mut AppState) {
         spectrum_section(ui, state);
     });
 
-    // Auto-load when all files are selected
     let can_load = state.sample_path.is_some()
         && state.open_beam_path.is_some()
         && state.spectrum_path.is_some()
@@ -141,8 +131,6 @@ fn tiff_pair_tab(ui: &mut egui::Ui, state: &mut AppState) {
     show_loaded_info(ui, state);
 }
 
-// ── Transmission TIFF tab ──────────────────────────────────────
-
 /// Transmission TIFF tab: pre-normalized TIFF + Spectrum.
 fn transmission_tiff_tab(ui: &mut egui::Ui, state: &mut AppState) {
     design::card(ui, |ui| {
@@ -153,8 +141,6 @@ fn transmission_tiff_tab(ui: &mut egui::Ui, state: &mut AppState) {
         );
         ui.add_space(8.0);
 
-        // Same destination + invalidation as the raw sample stack, so the
-        // pick shares DialogIntent::TiffSample.
         tiff_drop_zone(
             ui,
             &mut state.file_dialogs,
@@ -167,7 +153,6 @@ fn transmission_tiff_tab(ui: &mut egui::Ui, state: &mut AppState) {
         spectrum_section(ui, state);
     });
 
-    // Auto-load when all files are selected
     let can_load = state.sample_path.is_some()
         && state.spectrum_path.is_some()
         && state.sample_data.is_none()
@@ -179,8 +164,6 @@ fn transmission_tiff_tab(ui: &mut egui::Ui, state: &mut AppState) {
     load_status_ui(ui, state);
     show_loaded_info(ui, state);
 }
-
-// ── Drop zone + folder fallback ────────────────────────────────
 
 /// TIFF drop zone: click-to-browse file, with "or browse folder" link below.
 ///
@@ -214,13 +197,10 @@ fn tiff_drop_zone(
             },
         );
     }
-    // Secondary: folder browse
     if ui.small_button("or browse folder\u{2026}").clicked() {
         dialogs.pick_folder(intent, Default::default());
     }
 }
-
-// ── Spectrum section ───────────────────────────────────────────
 
 /// Simplified spectrum file section: drop zone, no unit/kind toggles.
 fn spectrum_section(ui: &mut egui::Ui, state: &mut AppState) {
@@ -253,7 +233,6 @@ fn spectrum_section(ui: &mut egui::Ui, state: &mut AppState) {
         );
     }
 
-    // Show parsed info (no unit/kind toggles — auto-detected in load_all_data)
     if let Some(ref vals) = state.spectrum_values {
         ui.label(
             egui::RichText::new(format!("Parsed: {} values", vals.len()))
@@ -262,8 +241,6 @@ fn spectrum_section(ui: &mut egui::Ui, state: &mut AppState) {
         );
     }
 }
-
-// ── Loaded info ────────────────────────────────────────────────
 
 /// Display loaded data info with a Reload button.
 fn show_loaded_info(ui: &mut egui::Ui, state: &mut AppState) {
@@ -294,7 +271,6 @@ fn show_loaded_info(ui: &mut egui::Ui, state: &mut AppState) {
             .color(tc.fg2),
         );
     }
-    // Reload button: force re-read from disk
     if ui.small_button("\u{21bb} Reload").clicked() {
         state.sample_data = None;
         state.open_beam_data = None;
@@ -304,8 +280,6 @@ fn show_loaded_info(ui: &mut egui::Ui, state: &mut AppState) {
         state.invalidate_results();
     }
 }
-
-// ── HDF5 Histogram tab ────────────────────────────────────────
 
 /// HDF5 Histogram tab: load pre-histogrammed NeXus data.
 fn hdf5_histogram_tab(ui: &mut egui::Ui, state: &mut AppState) {
@@ -320,12 +294,10 @@ fn hdf5_histogram_tab(ui: &mut egui::Ui, state: &mut AppState) {
         show_nexus_metadata(ui, state);
     });
 
-    // Open beam file (optional — enables counts-domain KL fitting)
     hdf5_ob_picker(ui, state);
 
     show_hdf5_tree(ui, state);
 
-    // Auto-load histogram when file is selected and has histogram data
     let can_load = state.hdf5_path.is_some()
         && state
             .nexus_metadata
@@ -341,8 +313,6 @@ fn hdf5_histogram_tab(ui: &mut egui::Ui, state: &mut AppState) {
     show_loaded_info(ui, state);
 }
 
-// ── HDF5 Event tab ─────────────────────────────────────────────
-
 /// HDF5 Event tab: load raw neutron events and histogram them.
 fn hdf5_event_tab(ui: &mut egui::Ui, state: &mut AppState) {
     design::card(ui, |ui| {
@@ -356,7 +326,6 @@ fn hdf5_event_tab(ui: &mut egui::Ui, state: &mut AppState) {
         show_nexus_metadata(ui, state);
     });
 
-    // Open beam file (optional — enables counts-domain KL fitting)
     hdf5_ob_picker(ui, state);
 
     show_hdf5_tree(ui, state);
@@ -364,9 +333,7 @@ fn hdf5_event_tab(ui: &mut egui::Ui, state: &mut AppState) {
     show_loaded_info(ui, state);
 }
 
-/// Optional open beam NeXus file picker for HDF5 modes.
-/// When provided, enables proper normalization (T = sample/OB) and
-/// counts-domain KL fitting.
+/// Select an optional open beam for normalization and counts fitting.
 fn hdf5_ob_picker(ui: &mut egui::Ui, state: &mut AppState) {
     design::card(ui, |ui| {
         ui.label(
@@ -383,10 +350,6 @@ fn hdf5_ob_picker(ui: &mut egui::Ui, state: &mut AppState) {
             .unwrap_or_else(|| "Click to select open beam...".to_string());
         let resp = design::drop_zone(ui, loaded, &display, "Open beam HDF5 (.h5, .hdf5, .nxs)");
         if resp.clicked() {
-            // Capture the interpretation inputs (mode + binning) at
-            // click time — see the `DialogIntent::Hdf5OpenBeam` doc
-            // comment. Params are captured unconditionally: cheap, and
-            // correct regardless of which mode is active at resolution.
             state.file_dialogs.pick_file(
                 DialogIntent::Hdf5OpenBeam {
                     mode: state.input_mode,
@@ -408,15 +371,11 @@ fn hdf5_ob_picker(ui: &mut egui::Ui, state: &mut AppState) {
             state.hdf5_ob_path = None;
             state.open_beam_data = None;
             state.open_beam_tof_axis = None;
-            // Same reasoning as the load path above — OB removal
-            // invalidates downstream fit/normalization state only.
             state.invalidate_fit_results();
             state.status_message = "Open beam cleared".into();
         }
     });
 }
-
-// ── HDF5 shared helpers ────────────────────────────────────────
 
 /// HDF5 file drop zone with auto-probe on selection.
 fn hdf5_drop_zone(ui: &mut egui::Ui, state: &mut AppState) {
@@ -445,7 +404,6 @@ fn hdf5_drop_zone(ui: &mut egui::Ui, state: &mut AppState) {
 
 /// Display probed NeXus metadata (or inline probe error).
 fn show_nexus_metadata(ui: &mut egui::Ui, state: &AppState) {
-    // Show probe error inline in red
     if let Some(ref err) = state.nexus_probe_error {
         ui.add_space(4.0);
         ui.label(
@@ -540,8 +498,6 @@ fn show_hdf5_tree(ui: &mut egui::Ui, state: &AppState) {
         });
 }
 
-// ── Data loading logic ─────────────────────────────────────────
-
 /// Show load error with retry button.
 fn load_status_ui(ui: &mut egui::Ui, state: &mut AppState) {
     if state.load_error {
@@ -568,14 +524,10 @@ fn load_hdf5_histogram(state: &mut AppState) {
 
     state.invalidate_results();
 
-    // Issue #430: explicit opt-in to the legacy sum-over-angles
-    // behaviour on the sample-data load.  The status banner below
-    // tells the user how many angles were combined.
     match nereids_io::nexus::load_histogram(&path, nereids_io::nexus::MultiAngleMode::Sum) {
         Ok(data) => {
             let shape = data.counts.shape();
             state.preview_image = Some(data.counts.sum_axis(ndarray::Axis(0)));
-            // D-5: Report rotation angle count when angles were collapsed.
             let angle_note = if data.n_rotation_angles > 1 {
                 format!(
                     " ({} rotation angles summed — multi-angle analysis not yet supported, \
@@ -615,13 +567,6 @@ fn load_hdf5_histogram(state: &mut AppState) {
                 }
             }
 
-            // Declared-mask provenance (#646): the file-declared mask gets
-            // its own field (assigned unconditionally — a file without a
-            // mask must not inherit a previous file's), and the effective
-            // mask starts as exactly that.  Every normalization recomputes
-            // dead_pixels = declared ∪ detected from scratch
-            // (AppState::set_detected_dead_pixels).  No detection has run
-            // on the fresh data yet.
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;
             state.detected_dead_pixels = None;
@@ -644,253 +589,9 @@ fn load_hdf5_histogram(state: &mut AppState) {
     }
 }
 
-/// Format the chunk-summing / chunk-concatenation / stray-file /
-/// inconsistent-chunk / pixel-clipping provenance suffix for a TIFF load, or
-/// an empty string when nothing noteworthy happened.
-fn tiff_load_suffix(info: &nereids_io::tiff::TiffLoadInfo) -> String {
-    let mut suffix = String::new();
-    if info.n_chunks > 1 {
-        let ids = info
-            .chunk_ids
-            .iter()
-            .map(|id| id.to_string())
-            .collect::<Vec<String>>()
-            .join(", ");
-        if info.chunks_summed {
-            suffix.push_str(&format!(", summed {} DAQ chunks ({ids})", info.n_chunks));
-        } else {
-            // Transmission mode loads with sum_chunks=false; without this
-            // line a mis-picked raw chunked run folder loads as a k×
-            // concatenated stack with zero provenance — the only downstream
-            // symptom is a spectrum-count mismatch that never mentions
-            // chunks.
-            suffix.push_str(&format!(
-                ", detected {} DAQ chunks ({ids}) — NOT summed (transmission \
-                 mode); frames are concatenated",
-                info.n_chunks,
-            ));
-        }
-    }
-    if info.n_unrecognized_files > 0 {
-        suffix.push_str(&format!(
-            ", {} file(s) did not match the chunk naming pattern (e.g. {}) — \
-             chunk detection disabled, frames concatenated lexicographically",
-            info.n_unrecognized_files,
-            info.unrecognized_examples.join(", "),
-        ));
-    }
-    if info.chunk_inconsistent {
-        // The files ARE chunk-patterned but internally inconsistent (ragged
-        // frame counts/sets or a duplicate (chunk, frame) pair).  Under the
-        // default summing path this is a hard error; because transmission
-        // mode loads with sum_chunks=false, it instead loaded verbatim as a
-        // lexicographic concatenation — which the operator must see, since a
-        // ragged raw run folder that would otherwise fail is now a silent
-        // plain stack whose only symptom is a spectrum-count mismatch.
-        suffix.push_str(
-            " — WARNING: DAQ chunks are internally inconsistent (ragged frame \
-             counts/sets or duplicate frames); loaded as a plain lexicographic \
-             concatenation, not summed",
-        );
-    }
-    if info.n_clipped_pixels > 0 {
-        suffix.push_str(&format!(
-            ", {} negative pixels clipped to 0",
-            info.n_clipped_pixels
-        ));
-    }
-    suffix
-}
-
-/// Load all data: TIFF stacks + spectrum file with validation and auto-detect.
-fn load_all_data(state: &mut AppState) {
-    state.invalidate_results();
-
-    // Pre-normalized transmission stacks legitimately contain small
-    // negative values (noise around zero), so they bypass the raw-counts
-    // pixel guard; raw counts keep the strict default.  Chunk summing is
-    // likewise counts semantics: element-wise summing k per-chunk
-    // *transmission* stacks yields values near k (e.g. ~2.0 for 2 chunks),
-    // which is physically meaningless — so TransmissionTiff mode also
-    // disables it, exactly mirroring the pixel-policy switch.
-    let options = if state.input_mode == InputMode::TransmissionTiff {
-        nereids_io::tiff::TiffOptions {
-            pixel_policy: nereids_io::tiff::PixelValuePolicy::Allow,
-            sum_chunks: false,
-        }
-    } else {
-        // Raw counts: Reject bad pixels, sum DAQ chunks (the defaults).
-        nereids_io::tiff::TiffOptions::default()
-    };
-
-    // Load sample TIFF (auto-detect file vs directory)
-    if let Some(ref path) = state.sample_path {
-        match nereids_io::tiff::load(path, None, &options) {
-            Ok((data, info)) => {
-                state.preview_image = Some(data.sum_axis(Axis(0)));
-                let n_frames = data.shape()[0];
-                state.log_provenance(
-                    ProvenanceEventKind::DataLoaded,
-                    format!(
-                        "Loaded sample TIFF: {n_frames} frames from {}{}",
-                        path.display(),
-                        tiff_load_suffix(&info),
-                    ),
-                );
-                state.sample_data = Some(Arc::new(data));
-                state.status_message = "Sample loaded".into();
-            }
-            Err(e) => {
-                state.status_message = format!("Failed to load sample: {}", e);
-                state.load_error = true;
-                return;
-            }
-        }
-    }
-
-    // Load open beam (TiffPair mode only)
-    if state.input_mode == InputMode::TiffPair
-        && let Some(ref path) = state.open_beam_path
-    {
-        match nereids_io::tiff::load(path, None, &options) {
-            Ok((data, info)) => {
-                let suffix = tiff_load_suffix(&info);
-                if !suffix.is_empty() {
-                    state.log_provenance(
-                        ProvenanceEventKind::DataLoaded,
-                        format!(
-                            "Loaded open-beam TIFF: {} frames from {}{}",
-                            data.shape()[0],
-                            path.display(),
-                            suffix,
-                        ),
-                    );
-                }
-                state.open_beam_data = Some(Arc::new(data));
-                state.status_message = "Sample and open beam loaded".into();
-            }
-            Err(e) => {
-                state.status_message = format!("Failed to load open beam: {}", e);
-                state.sample_data = None; // Clear partial data
-                state.load_error = true;
-                return;
-            }
-        }
-    }
-
-    // Validate frame count consistency between sample and open beam
-    if let (Some(sample), Some(ob)) = (&state.sample_data, &state.open_beam_data)
-        && sample.shape()[0] != ob.shape()[0]
-    {
-        state.status_message = format!(
-            "Frame count mismatch: sample has {} frames, open beam has {}",
-            sample.shape()[0],
-            ob.shape()[0]
-        );
-        state.sample_data = None;
-        state.open_beam_data = None;
-        state.open_beam_tof_axis = None;
-        state.load_error = true;
-        return;
-    }
-
-    // Parse spectrum file with auto-detect bin type
-    if let Some(ref path) = state.spectrum_path {
-        use nereids_io::spectrum::{SpectrumFormat, SpectrumValueKind};
-        let sidecar = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.to_lowercase().ends_with("_spectra.txt"));
-        let format = if sidecar {
-            SpectrumFormat::FrameStartsSeconds
-        } else {
-            SpectrumFormat::AxisValues
-        };
-        let n_frames = state.sample_data.as_ref().map(|d| d.shape()[0]);
-        match nereids_io::spectrum::read(path, format, n_frames) {
-            Ok(values) => {
-                state.spectrum_kind = if sidecar || n_frames == Some(values.len() - 1) {
-                    SpectrumValueKind::BinEdges
-                } else if n_frames == Some(values.len()) {
-                    SpectrumValueKind::BinCenters
-                } else {
-                    state.status_message =
-                        "Load sample frames to identify spectrum edges or centers".into();
-                    state.load_error = true;
-                    return;
-                };
-                state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
-                state.log_provenance(
-                    ProvenanceEventKind::DataLoaded,
-                    format!(
-                        "Spectrum parser: {} produced {} values ({:?})",
-                        if sidecar {
-                            "frame starts in seconds"
-                        } else {
-                            "verbatim axis"
-                        },
-                        values.len(),
-                        state.spectrum_kind,
-                    ),
-                );
-                state.spectrum_values = Some(Arc::new(values));
-                state.status_message = "All data loaded".into();
-            }
-            Err(e) => {
-                state.status_message = format!("Failed to parse spectrum: {}", e);
-                state.load_error = true;
-            }
-        }
-    }
-}
-
-// ── Dialog-dispatch handlers ───────────────────────────────────
-// Invoked from `crate::file_dialog::dispatch_results` when a Load-step
-// picker resolves. Each mirrors the invalidation set the corresponding
-// inline block used before the picks were routed through the facade.
-
-/// Sample TIFF stack picked (raw pair tab), or pre-normalized
-/// transmission stack picked — both land in `sample_path` with the same
-/// downstream invalidation.
-pub(crate) fn on_tiff_sample_picked(state: &mut AppState, path: std::path::PathBuf) {
-    state.sample_path = Some(path);
-    state.sample_data = None;
-    state.normalized = None;
-    state.dead_pixels = None;
-    state.file_dead_pixels = None;
-    state.detected_dead_pixels = None;
-    state.energies = None;
-    state.pixel_fit_result = None;
-    state.spatial_result = None;
-    state.load_error = false;
-}
-
-/// Open-beam TIFF stack picked.
-pub(crate) fn on_tiff_open_beam_picked(state: &mut AppState, path: std::path::PathBuf) {
-    state.open_beam_path = Some(path);
-    state.open_beam_data = None;
-    state.open_beam_tof_axis = None;
-    state.normalized = None;
-    state.dead_pixels = None;
-    state.file_dead_pixels = None;
-    state.detected_dead_pixels = None;
-    state.energies = None;
-    state.pixel_fit_result = None;
-    state.spatial_result = None;
-    state.load_error = false;
-}
-
-/// TOF spectrum file picked.
-pub(crate) fn on_spectrum_picked(state: &mut AppState, path: std::path::PathBuf) {
-    state.spectrum_path = Some(path);
-    state.spectrum_values = None;
-    state.sample_data = None;
-    state.open_beam_data = None;
-    state.open_beam_tof_axis = None;
-    state.energies = None;
-    state.normalized = None;
-    state.load_error = false;
-}
+mod tiff;
+use tiff::load_all_data;
+pub(crate) use tiff::{on_spectrum_picked, on_tiff_open_beam_picked, on_tiff_sample_picked};
 
 /// Sample NeXus/HDF5 file picked: reset derived state, probe the file,
 /// and build the tree view.
@@ -904,7 +605,6 @@ pub(crate) fn on_hdf5_sample_picked(state: &mut AppState, file: std::path::PathB
     state.load_error = false;
     state.nexus_probe_error = None;
 
-    // Probe the file immediately
     match nereids_io::nexus::probe_nexus(&file) {
         Ok(meta) => {
             if let Some(shape) = meta.histogram_shape {
@@ -921,16 +621,13 @@ pub(crate) fn on_hdf5_sample_picked(state: &mut AppState, file: std::path::PathB
         }
     }
 
-    // Build HDF5 tree structure for browser display
     match nereids_io::nexus::list_hdf5_tree(&file, 3) {
         Ok(tree) => state.hdf5_tree = Some(tree),
         Err(_) => state.hdf5_tree = None,
     }
 }
 
-/// Optional open-beam NeXus/HDF5 file picked: load (event or histogram
-/// per the mode captured at request time), validate against the
-/// current sample, and install.
+/// Load the open beam with the captured binning and check its axes against the sample.
 pub(crate) fn on_hdf5_ob_picked(
     state: &mut AppState,
     path: std::path::PathBuf,

@@ -1871,3 +1871,23 @@ source = "Binary size units use powers of 1024; 1610612736 bytes equal 1.5 GiB."
 ["nereids-gui::bin/nereids-gui::telemetry::tests::test_memory_breakdown_empty_state"]
 kind = "closed-form"
 source = "The sum of resident array sizes for an empty collection is zero."
+
+["nereids-gui::bin/nereids-gui::guided::configure::tests::failed_keys_collect_failed_entries_only"]
+kind = "closed-form"
+source = "Set intersection of enabled isotope keys and failed isotope keys."
+
+["nereids-gui::bin/nereids-gui::guided::configure::tests::failed_keys_include_failed_group_members_and_dedup_across_lists"]
+kind = "closed-form"
+source = "Set union of enabled failed isotope keys in the individual and grouped selections."
+
+["nereids-gui::bin/nereids-gui::guided::configure::tests::isotope_in_selection_matches_entries_and_group_members"]
+kind = "closed-form"
+source = "Membership in the union of individual and grouped isotope identifiers."
+
+["nereids-gui::bin/nereids-gui::guided::configure::tests::mark_pending_resets_group_member_status_too"]
+kind = "closed-form"
+source = "Invalidating an isotope key includes every matching group member."
+
+["nereids-gui::bin/nereids-gui::guided::configure::tests::mark_pending_resets_status_and_data_for_entries"]
+kind = "closed-form"
+source = "Invalidating an individual isotope removes the cached resonance data for that key."

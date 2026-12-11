@@ -8,9 +8,8 @@ use crate::widgets::design;
 use egui::{Color32, CornerRadius, Margin, RichText, Stroke};
 
 /// Render the decision wizard (dispatches to the current sub-step).
-pub fn wizard_step(ui: &mut egui::Ui, state: &mut AppState) {
+pub(crate) fn wizard_step(ui: &mut egui::Ui, state: &mut AppState) {
     ui.vertical(|ui| {
-        // Breadcrumb bar
         breadcrumb_bar(ui, state);
         ui.add_space(12.0);
 
@@ -21,8 +20,6 @@ pub fn wizard_step(ui: &mut egui::Ui, state: &mut AppState) {
         }
     });
 }
-
-// ── Breadcrumb ──────────────────────────────────────────────────
 
 fn breadcrumb_bar(ui: &mut egui::Ui, state: &mut AppState) {
     let tc = ThemeColors::from_ctx(ui.ctx());
@@ -46,14 +43,13 @@ fn breadcrumb_bar(ui: &mut egui::Ui, state: &mut AppState) {
                 .stroke(if is_active || is_past {
                     Stroke::NONE
                 } else {
-                    Stroke::new(1.0, tc.border)
+                    Stroke::new(1.0_f32, tc.border)
                 })
                 .show(ui, |ui| {
                     ui.label(RichText::new(*label).size(11.0).strong().color(text_color));
                 })
                 .response;
 
-            // Allow clicking past breadcrumbs to go back
             if is_past && resp.interact(egui::Sense::click()).clicked() {
                 state.wizard_step = idx as u8;
             }
@@ -65,8 +61,6 @@ fn breadcrumb_bar(ui: &mut egui::Ui, state: &mut AppState) {
     });
 }
 
-// ── Q1: Fitting Type ────────────────────────────────────────────
-
 fn wizard_q1(ui: &mut egui::Ui, state: &mut AppState) {
     design::content_header(
         ui,
@@ -74,7 +68,6 @@ fn wizard_q1(ui: &mut egui::Ui, state: &mut AppState) {
         "This determines how results are presented and how ROI is interpreted.",
     );
 
-    // Spatial option
     let selected_spatial = state.fitting_type == Some(FittingType::Spatial);
     if wizard_option_card(
         ui,
@@ -89,7 +82,6 @@ fn wizard_q1(ui: &mut egui::Ui, state: &mut AppState) {
         state.wizard_step = 1;
     }
 
-    // Single option
     let selected_single = state.fitting_type == Some(FittingType::Single);
     if wizard_option_card(
         ui,
@@ -110,8 +102,6 @@ fn wizard_q1(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
-// ── Q2: Data Format ─────────────────────────────────────────────
-
 fn wizard_q2(ui: &mut egui::Ui, state: &mut AppState) {
     design::content_header(
         ui,
@@ -119,7 +109,6 @@ fn wizard_q2(ui: &mut egui::Ui, state: &mut AppState) {
         "This determines which processing steps are needed before fitting.",
     );
 
-    // Events
     let selected_events = state.data_type == Some(DataType::Events);
     if wizard_option_card(
         ui,
@@ -134,7 +123,6 @@ fn wizard_q2(ui: &mut egui::Ui, state: &mut AppState) {
         state.wizard_step = 2;
     }
 
-    // Pre-normalized
     let selected_prenorm = state.data_type == Some(DataType::PreNormalized);
     if wizard_option_card(
         ui,
@@ -145,12 +133,10 @@ fn wizard_q2(ui: &mut egui::Ui, state: &mut AppState) {
         selected_prenorm,
     ) {
         state.data_type = Some(DataType::PreNormalized);
-        // Default to TiffPair; user can switch to Hdf5Histogram in Load step
         state.input_mode = InputMode::TiffPair;
         state.wizard_step = 2;
     }
 
-    // Transmission
     let selected_trans = state.data_type == Some(DataType::Transmission);
     if wizard_option_card(
         ui,
@@ -171,11 +157,8 @@ fn wizard_q2(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
-// ── Q3: Confirm ─────────────────────────────────────────────────
-
 fn wizard_confirm(ui: &mut egui::Ui, state: &mut AppState) {
     let (Some(ft), Some(dt)) = (state.fitting_type, state.data_type) else {
-        // Should not reach Confirm without both selections — redirect to Q1
         state.wizard_step = 0;
         return;
     };
@@ -201,14 +184,12 @@ fn wizard_confirm(ui: &mut egui::Ui, state: &mut AppState) {
 
     let steps = GuidedStep::pipeline(ft, dt);
 
-    // Pipeline steps — full-width card with numbered vertical list
     design::card_with_header(ui, "Pipeline Steps", None, |ui| {
-        ui.set_min_width(full_w - 36.0); // card has 16px padding + border
+        ui.set_min_width(full_w - 36.0);
         for (i, entry) in steps.iter().enumerate() {
             let label = entry.step.label();
             let opt_tag = if entry.optional { "  (optional)" } else { "" };
             ui.horizontal(|ui| {
-                // Step number chip
                 let fill = if entry.optional { tc.bg3 } else { tc.accent };
                 let text_color = if entry.optional {
                     tc.fg
@@ -239,18 +220,16 @@ fn wizard_confirm(ui: &mut egui::Ui, state: &mut AppState) {
         }
     });
 
-    // Inline chip summary (compact visual)
     pipeline_chips(ui, &steps);
     ui.add_space(14.0);
 
-    // Limitations — full-width card
     let limitations = limitations_for(ft, dt);
     if !limitations.is_empty() {
         egui::Frame::NONE
             .fill(tc.bg2)
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::same(16))
-            .stroke(Stroke::new(1.0, tc.accent))
+            .stroke(Stroke::new(1.0_f32, tc.accent))
             .show(ui, |ui| {
                 ui.set_min_width(full_w - 38.0);
                 ui.label(
@@ -270,16 +249,14 @@ fn wizard_confirm(ui: &mut egui::Ui, state: &mut AppState) {
         ui.add_space(14.0);
     }
 
-    // Action buttons
     ui.horizontal(|ui| {
         if ui.button("\u{2190} Change").clicked() {
             state.wizard_step = 1;
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if design::btn_primary(ui, "Start \u{2192}").clicked() {
-                // fitting_type and data_type are already set by Q1/Q2
                 state.rebuild_pipeline();
-                state.cached_session = None; // new pipeline supersedes cache
+                state.cached_session = None;
                 if let Some(first) = state.pipeline.first() {
                     state.guided_step = first.step;
                 }
@@ -287,8 +264,6 @@ fn wizard_confirm(ui: &mut egui::Ui, state: &mut AppState) {
         });
     });
 }
-
-// ── Helpers ─────────────────────────────────────────────────────
 
 /// Render pipeline chips joined by arrows.
 fn pipeline_chips(ui: &mut egui::Ui, steps: &[PipelineEntry]) {
@@ -320,7 +295,7 @@ fn pipeline_chips(ui: &mut egui::Ui, steps: &[PipelineEntry]) {
     });
 }
 
-/// A clickable wizard option card. Returns `true` if clicked.
+/// Return whether the option card was clicked.
 fn wizard_option_card(
     ui: &mut egui::Ui,
     title: &str,
@@ -331,9 +306,9 @@ fn wizard_option_card(
     let tc = ThemeColors::from_ctx(ui.ctx());
     let fill = if selected { tc.bg3 } else { tc.bg2 };
     let border = if selected {
-        Stroke::new(2.0, tc.accent)
+        Stroke::new(2.0_f32, tc.accent)
     } else {
-        Stroke::new(1.0, tc.border)
+        Stroke::new(1.0_f32, tc.border)
     };
 
     let full_w = ui.available_width();

@@ -11,7 +11,7 @@ use crate::theme::ThemeColors;
 use crate::widgets::design;
 
 /// Render the Bin step.
-pub fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
+pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
     design::content_header(
         ui,
         "Bin Events",
@@ -70,7 +70,6 @@ pub fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
             });
         });
 
-        // Show result summary if histogrammed
         if let Some(ref data) = state.sample_data {
             let shape = data.shape();
             let bins = format!("{}", shape[0]);
@@ -158,11 +157,6 @@ fn histogram_events(state: &mut AppState) {
                 }
             }
 
-            // Declared-mask provenance (#646) — same contract as the
-            // histogram load site (guided::load::load_hdf5_histogram): the
-            // file-declared mask is assigned unconditionally to its own
-            // field, and normalization recomputes the effective mask via
-            // AppState::set_detected_dead_pixels.
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;
             state.detected_dead_pixels = None;

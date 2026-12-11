@@ -1,16 +1,3 @@
-apps/gui/src/guided/bin.rs
-apps/gui/src/guided/configure.rs
-apps/gui/src/guided/detectability.rs
-apps/gui/src/guided/forward_model.rs
-apps/gui/src/guided/landing.rs
-apps/gui/src/guided/load.rs
-apps/gui/src/guided/mod.rs
-apps/gui/src/guided/normalize.rs
-apps/gui/src/guided/rebin.rs
-apps/gui/src/guided/result_widgets.rs
-apps/gui/src/guided/results.rs
-apps/gui/src/guided/sidebar.rs
-apps/gui/src/guided/wizard.rs
 apps/gui/src/main.rs
 apps/gui/src/pipeline.rs
 apps/gui/src/studio/mod.rs

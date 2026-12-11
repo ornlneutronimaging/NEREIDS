@@ -177,7 +177,7 @@ fn fit_feedback_panel(ui: &mut egui::Ui, state: &AppState) {
     };
     egui::Frame::default()
         .fill(bg_color)
-        .stroke(egui::Stroke::new(1.5, border_color))
+        .stroke(egui::Stroke::new(1.5_f32, border_color))
         .corner_radius(4.0)
         .inner_margin(6.0)
         .show(ui, |ui| {

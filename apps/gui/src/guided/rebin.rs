@@ -8,7 +8,7 @@ use crate::widgets::design;
 use nereids_io::spectrum::SpectrumValueKind;
 
 /// Render the Rebin step.
-pub fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
+pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
     design::content_header(
         ui,
         "Rebin Energy Axis",
@@ -20,7 +20,6 @@ pub fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
     design::card_with_header(ui, "Rebinning", None, |ui| {
         let tc = ThemeColors::from_ctx(ui.ctx());
 
-        // Current bin count
         if let Some(n) = n_bins {
             ui.label(format!("Current bins: {n}"));
         } else {
@@ -32,7 +31,6 @@ pub fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
         ui.add_space(4.0);
 
         if state.rebin_applied {
-            // Show applied state
             ui.horizontal(|ui| {
                 design::badge(
                     ui,
@@ -40,7 +38,6 @@ pub fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                     design::BadgeVariant::Green,
                 );
                 if ui.button("Undo").clicked() {
-                    // Clear data to trigger auto-load from disk
                     state.sample_data = None;
                     state.open_beam_data = None;
                     state.open_beam_tof_axis = None;
@@ -53,14 +50,12 @@ pub fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                         crate::state::ProvenanceEventKind::ConfigChanged,
                         "Rebin undone — reloading original data",
                     );
-                    // Navigate back to Load so auto-load re-triggers
                     state.guided_step = crate::state::GuidedStep::Load;
                 }
             });
         } else if let Err(message) = rebin_inputs(state) {
             ui.label(egui::RichText::new(message).color(tc.fg3));
         } else {
-            // Factor selector
             ui.horizontal(|ui| {
                 ui.label("Factor:");
                 ui.add(
@@ -79,7 +74,6 @@ pub fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                 }
             });
 
-            // Preview result
             if state.rebin_factor > 1 {
                 let n_new = n.div_ceil(state.rebin_factor);
                 ui.label(
@@ -91,25 +85,22 @@ pub fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
 
             ui.add_space(4.0);
 
-            // Apply button
             let can_apply = state.rebin_factor > 1 && state.sample_data.is_some();
             ui.add_enabled_ui(can_apply, |ui| {
-                if ui.button("Apply Rebinning").clicked() {
-                    if let Err(message) = apply_rebin(state) {
-                        state.status_message = message;
-                    }
+                if ui.button("Apply Rebinning").clicked()
+                    && let Err(message) = apply_rebin(state)
+                {
+                    state.status_message = message;
                 }
             });
         }
     });
 
-    // Stat row
     if let Some(n) = n_bins {
         let label = format!("{n}");
         design::stat_row(ui, &[(&label, "energy bins")]);
     }
 
-    // Nav buttons — always passable (optional step)
     match design::nav_buttons(ui, Some("\u{2190} Back"), "Continue \u{2192}", true, "") {
         design::NavAction::Back => state.nav_prev(),
         design::NavAction::Continue => state.nav_next(),

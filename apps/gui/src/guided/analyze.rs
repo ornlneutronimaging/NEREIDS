@@ -265,9 +265,8 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                     state.normalization_reference_ev=if automatic {None} else {Some(1.)};
                     state.clear_analyze_downstream();
                 }
-                if let Some(e)=state.normalization_reference_ev.as_mut(){
-                    if ui.add(egui::DragValue::new(e).range(1e-12..=1e9).suffix(" eV")).changed(){state.clear_analyze_downstream();}
-                }
+                if let Some(e)=state.normalization_reference_ev.as_mut()
+                    && ui.add(egui::DragValue::new(e).range(1e-12..=1e9).suffix(" eV")).changed(){state.clear_analyze_downstream();}
                 let calibration = if display_as_counts(state) { &mut state.counts_settings.spectrum } else { &mut state.transmission_settings.spectrum };
                 ui.checkbox(&mut calibration.calibrate_time_zero, "Calibrate time zero");
                 ui.checkbox(&mut calibration.calibrate_flight_path, "Calibrate flight path");

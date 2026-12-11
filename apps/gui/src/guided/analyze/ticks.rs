@@ -27,7 +27,7 @@ pub(super) fn draw_aligned_tick_row(
     painter.rect_stroke(
         track_rect,
         2.0,
-        egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+        egui::Stroke::new(1.0_f32, ui.visuals().widgets.noninteractive.bg_stroke.color),
         egui::StrokeKind::Inside,
     );
 
@@ -67,7 +67,7 @@ pub(super) fn draw_aligned_tick_row(
                         egui::pos2(x_pos, track_rect.top()),
                         egui::pos2(x_pos, track_rect.bottom()),
                     ],
-                    egui::Stroke::new(1.0, row.color),
+                    egui::Stroke::new(1.0_f32, row.color),
                 );
             }
         }
@@ -175,7 +175,7 @@ pub(super) fn draw_dragged_resonance_ruler(
     ));
     painter.line_segment(
         [egui::pos2(x, frame.top()), egui::pos2(x, frame.bottom())],
-        egui::Stroke::new(2.0, ruler.color),
+        egui::Stroke::new(2.0_f32, ruler.color),
     );
     painter.text(
         egui::pos2(x + 6.0, pointer_y),

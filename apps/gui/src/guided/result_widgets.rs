@@ -8,7 +8,7 @@ use crate::widgets::image_view::{apply_colormap, data_range, render_to_rgba};
 ///
 /// When `uncertainty_is_estimated` is true, chi-squared values are displayed
 /// with a warning badge since they are based on estimated (not measured) uncertainty.
-pub fn summary_card(
+pub(crate) fn summary_card(
     ui: &mut egui::Ui,
     result: &crate::fit_display::MapDisplay,
     uncertainty_is_estimated: bool,
@@ -91,7 +91,6 @@ pub fn summary_card(
                 }
             }
 
-            // Mean temperature (if available)
             if let Some(ref t_map) = result.temperature_map {
                 let (sum_t, count_t) = t_map.iter().zip(result.converged_map.iter()).fold(
                     (0.0_f64, 0_usize),
@@ -109,7 +108,6 @@ pub fn summary_card(
                 }
             }
 
-            // Per-isotope mean density
             for (i, label) in result.isotope_labels.iter().enumerate() {
                 if i < result.density_maps.len() {
                     let map = &result.density_maps[i];
@@ -136,7 +134,7 @@ pub fn summary_card(
 /// references held by the caller (density map data lives in spatial_result).
 /// The PNG save itself happens in [`save_tile_png`] when the dialog
 /// resolves through the dispatcher.
-pub fn tile_toolbelt(
+pub(crate) fn tile_toolbelt(
     ui: &mut egui::Ui,
     tile_idx: usize,
     label: &str,
@@ -144,7 +142,6 @@ pub fn tile_toolbelt(
     dialogs: &mut crate::file_dialog::FileDialogs,
 ) {
     ui.horizontal(|ui| {
-        // Colormap selector
         if let Some(tile) = tile_display.get_mut(tile_idx) {
             let current_label = tile.colormap.label();
             egui::ComboBox::from_id_salt(format!("cmap_{tile_idx}"))
@@ -156,11 +153,9 @@ pub fn tile_toolbelt(
                     }
                 });
 
-            // Colorbar toggle
             ui.checkbox(&mut tile.show_colorbar, "Bar");
         }
 
-        // Save PNG button
         if ui.small_button("Save PNG").clicked() {
             dialogs.save_file(
                 crate::file_dialog::DialogIntent::SaveTilePng {
@@ -177,14 +172,7 @@ pub fn tile_toolbelt(
     });
 }
 
-/// Save the tile's map (density map, or the temperature map for the
-/// index one past the densities) as a colormapped PNG. Dispatch handler
-/// for [`crate::file_dialog::DialogIntent::SaveTilePng`]; the dialog can
-/// resolve frames after it was opened, so the map is re-derived from the
-/// CURRENT `spatial_result` with the same tile mapping the Studio
-/// analysis column uses, and the carried `label` must still name the
-/// tile at `tile_idx` — otherwise the results changed under the open
-/// dialog and saving would write the wrong map.
+/// Save a density or temperature tile as a colormapped PNG.
 pub(crate) fn save_tile_png(
     state: &mut AppState,
     tile_idx: usize,
@@ -196,9 +184,6 @@ pub(crate) fn save_tile_png(
             state.status_message = "PNG save error: no results available".into();
             return;
         };
-        // Mirror of the Studio analysis column's tile mapping:
-        // 0..n_density = isotopes, n_density = temperature (if present),
-        // anything past that does not exist.
         let n_density = result.density_maps.len().min(result.isotope_labels.len());
         let (data, current_label) = if tile_idx < n_density {
             (
@@ -239,7 +224,7 @@ pub(crate) fn save_tile_png(
 }
 
 /// Draw a vertical colorbar gradient strip next to an image.
-pub fn draw_colorbar(ui: &mut egui::Ui, data: &ndarray::Array2<f64>, colormap: Colormap) {
+pub(crate) fn draw_colorbar(ui: &mut egui::Ui, data: &ndarray::Array2<f64>, colormap: Colormap) {
     let bar_width = 16.0;
     let bar_height = 128.0;
     let n_steps = 64;
@@ -253,10 +238,8 @@ pub fn draw_colorbar(ui: &mut egui::Ui, data: &ndarray::Array2<f64>, colormap: C
     let rect = response.rect;
     let bar_rect = egui::Rect::from_min_size(rect.min, egui::Vec2::new(bar_width, bar_height));
 
-    // Draw gradient steps
     let step_height = bar_height / n_steps as f32;
     for i in 0..n_steps {
-        // Map from top (high) to bottom (low)
         let t = 1.0 - (i as f64 / (n_steps - 1) as f64);
         let (r, g, b) = apply_colormap(colormap, t);
         let y0 = bar_rect.top() + i as f32 * step_height;
@@ -267,15 +250,13 @@ pub fn draw_colorbar(ui: &mut egui::Ui, data: &ndarray::Array2<f64>, colormap: C
         painter.rect_filled(step_rect, 0.0, egui::Color32::from_rgb(r, g, b));
     }
 
-    // Border
     painter.rect_stroke(
         bar_rect,
         0.0,
-        egui::Stroke::new(1.0, egui::Color32::GRAY),
+        egui::Stroke::new(1.0_f32, egui::Color32::GRAY),
         egui::StrokeKind::Outside,
     );
 
-    // Min/max labels
     let label_x = bar_rect.right() + 4.0;
     painter.text(
         egui::pos2(label_x, bar_rect.top()),
@@ -294,7 +275,7 @@ pub fn draw_colorbar(ui: &mut egui::Ui, data: &ndarray::Array2<f64>, colormap: C
 }
 
 /// Pixel inspector: shows per-isotope density at the selected pixel.
-pub fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
+pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
     let (y, x) = match state.selected_pixel {
         Some(px) => px,
         None => return,
@@ -305,7 +286,6 @@ pub fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
         None => return,
     };
 
-    // Check bounds
     let shape = result.converged_map.shape();
     if y >= shape[0] || x >= shape[1] {
         return;
@@ -391,32 +371,14 @@ pub fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
 }
 
 /// Execute the export based on the selected format.
-pub fn run_export(state: &mut AppState) {
+pub(crate) fn run_export(state: &mut AppState) {
     let dir = match state.export_directory {
         Some(ref d) => d.clone(),
         None => return,
     };
 
-    // Extract data needed from spatial_result
-    let (
-        density_maps,
-        uncertainty_maps,
-        chi_squared_map,
-        converged_map,
-        temperature_map,
-        n_converged,
-        n_total,
-    ) = match state.spatial_result {
-        Some(ref r) => (
-            r.density_maps.clone(),
-            r.uncertainty_maps.clone(),
-            r.chi_squared_map.clone(),
-            r.converged_map.clone(),
-            r.temperature_map.clone(),
-            r.n_converged,
-            r.n_total,
-        ),
-        None => return,
+    let Some(maps) = state.spatial_result.as_ref() else {
+        return;
     };
 
     let labels: Vec<String> = state
@@ -427,24 +389,20 @@ pub fn run_export(state: &mut AppState) {
         .collect();
 
     let result = match state.export_format {
-        ExportFormat::Tiff => export_tiff(&dir, &density_maps, &labels, temperature_map.as_ref()),
-        ExportFormat::Hdf5 => export_hdf5(
+        ExportFormat::Tiff => export_tiff(
             &dir,
-            &density_maps,
-            &uncertainty_maps,
-            &chi_squared_map,
-            state.counts_spatial.as_ref(),
-            &converged_map,
+            &maps.density_maps,
             &labels,
-            temperature_map.as_ref(),
+            maps.temperature_map.as_ref(),
         ),
+        ExportFormat::Hdf5 => export_hdf5(&dir, maps, state.counts_spatial.as_ref(), &labels),
         ExportFormat::Markdown => export_markdown(
             &dir,
             &labels,
-            &density_maps,
-            &converged_map,
-            n_converged,
-            n_total,
+            &maps.density_maps,
+            &maps.converged_map,
+            maps.n_converged,
+            maps.n_total,
             &state.provenance_log,
         ),
     };
@@ -483,13 +441,9 @@ fn export_tiff(
 
 fn export_hdf5(
     dir: &std::path::Path,
-    density_maps: &[ndarray::Array2<f64>],
-    uncertainty_maps: &[ndarray::Array2<f64>],
-    chi_squared_map: &ndarray::Array2<f64>,
+    maps: &crate::fit_display::MapDisplay,
     counts: Option<&crate::counts::PixelFits>,
-    converged_map: &ndarray::Array2<bool>,
     labels: &[String],
-    temperature_map: Option<&ndarray::Array2<f64>>,
 ) -> Result<String, String> {
     let path = dir.join("nereids_results.hdf5");
     let half_deviance;
@@ -510,16 +464,16 @@ fn export_hdf5(
             ("degrees_of_freedom", &degrees_of_freedom),
         ]
     } else {
-        vec![("chi_squared", chi_squared_map)]
+        vec![("chi_squared", &maps.chi_squared_map)]
     };
     nereids_io::export::export_fit_maps_hdf5(
         &path,
-        density_maps,
-        uncertainty_maps,
+        &maps.density_maps,
+        &maps.uncertainty_maps,
         &stats,
-        converged_map,
+        &maps.converged_map,
         labels,
-        temperature_map,
+        maps.temperature_map.as_ref(),
     )
     .map_err(|e| e.to_string())?;
     Ok(format!("Exported HDF5 to {}", path.display()))
