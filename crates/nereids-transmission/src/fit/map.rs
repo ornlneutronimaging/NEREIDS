@@ -82,7 +82,8 @@ pub fn map_transmission_with_region(
             return Err(TransmissionError::InvalidInput);
         }
         let mut mean = vec![0.; n];
-        let mut sigma = vec![f64::INFINITY; n];
+        let mut sigma = vec![0_f64; n];
+        let mut contributors = vec![0_usize; n];
         for (index, &selected) in region.pixels.iter().enumerate() {
             if !selected {
                 continue;
@@ -100,11 +101,16 @@ pub fn map_transmission_with_region(
                 if !x.is_finite() {
                     return Err(TransmissionError::InvalidInput);
                 }
-                let unit = s.min(sigma[i]);
-                let a = (unit / sigma[i]).powi(2);
-                let b = (unit / s).powi(2);
-                mean[i] = mean[i] * (a / (a + b)) + x * (b / (a + b));
-                sigma[i] = unit / (a + b).sqrt();
+                contributors[i] += 1;
+                let count = contributors[i] as f64;
+                let previous = (count - 1.) / count;
+                mean[i] = mean[i] * previous + x / count;
+                sigma[i] = (sigma[i] * previous).hypot(s / count);
+            }
+        }
+        for (s, count) in sigma.iter_mut().zip(contributors) {
+            if count == 0 {
+                *s = f64::INFINITY;
             }
         }
         let fit = fit_transmission(

@@ -187,7 +187,7 @@ pub(super) fn resolved_bin_jacobian() {
     }
 }
 
-pub(super) fn region_weighted_normalization() {
+pub(super) fn region_mean_normalization() {
     let m = flat(1.);
     let mut cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],
@@ -198,11 +198,21 @@ pub(super) fn region_weighted_normalization() {
     let cube = TransmissionCube {
         rows: 1,
         columns: 3,
-        times_us: &[400., 410.],
+        times_us: &[400., 410., 420.],
         bin_edges_us: None,
         incident_flux: None,
-        transmission: &[0.5, 0.5, 1., 1., 9., 9.],
-        sigma: &[1., 1., 2., 2., 1., 1.],
+        transmission: &[0.5, 0.25, 0., 1., f64::NAN, 0., 9., 9., 9.],
+        sigma: &[
+            3.,
+            2.5,
+            f64::INFINITY,
+            4.,
+            f64::INFINITY,
+            f64::INFINITY,
+            1.,
+            1.,
+            1.,
+        ],
         excluded: None,
     };
     let map = map_transmission_with_region(
@@ -225,11 +235,22 @@ pub(super) fn region_weighted_normalization() {
         .iter()
         .find(|p| p.role == Role::Normalization(0))
         .unwrap();
-    assert!((norm.value - 0.6).abs() < 1e-12);
+    // The two bin means (0.75 and 0.25) each have standard uncertainty 2.5.
+    assert!((norm.value - 0.5).abs() < 1e-12);
+    assert!((norm.standard_error.unwrap() - 2.5 / 2.0_f64.sqrt()).abs() < 1e-12);
+    assert!((region.chi_square - 0.02).abs() < 1e-12);
+    assert_eq!(region.dropped_infinite_sigma, 1);
+    assert!(region.predicted[2].is_nan());
     assert_eq!(norm.bound, ActiveBound::Free);
-    for fit in map.pixels {
+    for (fit, uncertainties) in map.pixels.into_iter().zip(cube.sigma.chunks_exact(3)) {
         let fit = fit.unwrap();
-        assert_eq!(fit.predicted, region.predicted);
+        for (&value, &s) in fit.predicted.iter().zip(uncertainties) {
+            if s.is_finite() {
+                assert_eq!(value, norm.value);
+            } else {
+                assert!(value.is_nan());
+            }
+        }
         assert!(fit.parameters.iter().all(|p| p.bound == ActiveBound::Fixed));
     }
 }

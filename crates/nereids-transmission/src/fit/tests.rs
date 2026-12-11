@@ -100,7 +100,7 @@ fn density_variance_and_weighted_normalization() {
 #[test]
 fn mapped_spectra_and_cancellation() {
     observations::infinite_sigma_per_pixel();
-    observations::region_weighted_normalization();
+    observations::region_mean_normalization();
     let m = flat(1.);
     let cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],

@@ -57,8 +57,8 @@ def test_density_map_and_cancellation():
     region = nereids.map_transmission(times, flat, errors, [(isotope[0][0], 0.)], temperature_k=0.,
                                       fix_densities=True, flight_path_m=10., normalization=[(1., 0., 10.), 0., 0.],
                                       region_mask=[[True, True, False]])
-    assert region.region_fit.normalization[0] == pytest.approx(.6)
-    np.testing.assert_allclose(region.normalization_maps[0], .6)
+    assert region.region_fit.normalization[0] == pytest.approx(.75)
+    np.testing.assert_allclose(region.normalization_maps[0], .75)
 
 
 def test_calibration_exchange():
