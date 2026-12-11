@@ -367,6 +367,7 @@ fn solve(
         .collect();
     let mut damping = 1.0e-3;
     let mut growth = 2.0;
+    let mut trial_error = None;
     for iterations in 0..=limit {
         let linear = problem.linearize(&parameters, &residuals)?;
         let active_bounds: Vec<_> = parameters
@@ -446,7 +447,10 @@ fn solve(
             if (statistical.is_some() || step_size.is_some())
                 && let Some(trial) = match evaluate((parameters_gn, predicted)) {
                     Ok(t) => Some(t),
-                    Err(e @ LmError::Model(_)) => return Err(e),
+                    Err(e @ LmError::Model(_)) => {
+                        trial_error = Some(e);
+                        None
+                    }
                     Err(_) => None,
                 }
             {
@@ -466,6 +470,7 @@ fn solve(
                     });
                 }
                 if trial.reduction > roundoff && iterations < limit {
+                    trial_error = None;
                     parameters = trial.parameters;
                     residuals = trial.residuals;
                     cost = trial.cost;
@@ -474,14 +479,17 @@ fn solve(
             }
         }
         if iterations == limit {
-            return Err(if singular {
-                LmError::SingularNormalMatrix
-            } else {
-                LmError::IterationLimit(state(active_bounds))
-            });
+            return Err(trial_error.unwrap_or_else(|| {
+                if singular {
+                    LmError::SingularNormalMatrix
+                } else {
+                    LmError::IterationLimit(state(active_bounds))
+                }
+            }));
         }
         match step(damping).and_then(evaluate) {
             Ok(trial) if trial.predicted > 0.0 && trial.reduction > 0.0 => {
+                trial_error = None;
                 let gain = trial.reduction / trial.predicted;
                 parameters = trial.parameters;
                 residuals = trial.residuals;
@@ -490,12 +498,22 @@ fn solve(
                     (damping * (1.0 - (2.0 * gain - 1.0).powi(3)).max(1.0 / 3.0)).max(f64::EPSILON);
                 growth = 2.0;
             }
-            Err(e @ LmError::Model(_)) => return Err(e),
-            _ if singular && damping >= 1.0 / f64::EPSILON => {
-                return Err(LmError::SingularNormalMatrix);
-            }
-            Err(error) if damping >= 1.0 / f64::EPSILON => return Err(error),
-            _ => {
+            rejected => {
+                if let Err(e @ LmError::Model(_)) = rejected {
+                    trial_error = Some(e);
+                } else if damping >= 1.0 / f64::EPSILON && trial_error.is_none() {
+                    if singular {
+                        return Err(LmError::SingularNormalMatrix);
+                    }
+                    if let Err(error) = rejected {
+                        return Err(error);
+                    }
+                }
+                if damping >= 1.0 / f64::EPSILON
+                    && let Some(error) = trial_error.take()
+                {
+                    return Err(error);
+                }
                 damping = (damping * growth).min(1.0 / f64::EPSILON);
                 growth *= 2.0;
             }

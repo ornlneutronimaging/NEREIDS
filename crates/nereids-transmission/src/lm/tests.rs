@@ -144,6 +144,26 @@ fn invalid_inputs_and_overflow() {
 
 #[test]
 fn nonfinite_model_outputs() {
+    struct Width(f64);
+    impl Model for Width {
+        fn predict(&self, p: &[f64], values: &mut [f64]) -> Result<(), ModelError> {
+            if p[0] > self.0 {
+                return Err(ModelError::InvalidTimes);
+            }
+            values[0] = p[0].powi(2);
+            Ok(())
+        }
+        fn jacobian(&self, p: &[f64], values: &mut [f64]) -> Result<(), ModelError> {
+            values[0] = 2. * p[0];
+            Ok(())
+        }
+    }
+    let fit = |maximum| least_squares(&Width(maximum), &[Some(1.)], &[1.], &[0.1], &[OPEN]);
+    close(fit(1.5).unwrap().state.parameters[0], 1.);
+    assert!(matches!(
+        fit(0.1),
+        Err(LmError::Model(ModelError::InvalidTimes))
+    ));
     let run = |value, derivative| {
         let model = Curve {
             x: vec![0.0],
