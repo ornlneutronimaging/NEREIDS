@@ -555,3 +555,77 @@ fn map_masks_progress_and_spectra() {
     let cancelled = map_counts(&cube, &c, &cfg, &|_, _| true).unwrap();
     assert!(cancelled.fits.is_empty() && !cancelled.complete);
 }
+
+#[test]
+fn poisson_joint_geometry_calibration() {
+    let mut d = data(30);
+    d.bin_edges_us = (0..=30).map(|i| 50. + 4. * f64::from(i)).collect();
+    d.exposure_ratio = 1.;
+    for (i, row) in include_str!("model_tests/geometry_counts.csv")
+        .lines()
+        .enumerate()
+    {
+        let (o, s) = row.split_once(',').unwrap();
+        d.open[i] = o.parse().unwrap();
+        d.sample[i] = s.parse().unwrap();
+    }
+    let mut material = group(0.);
+    Arc::make_mut(&mut material.members[0].0)
+        .smooth
+        .get_mut(&1)
+        .unwrap()
+        .points = vec![(1., 1.), (1000., 1000.)];
+    material.density = Parameter::fixed(0.02);
+    let r = Reference {
+        composition: vec![material],
+        temperature_k: 0.,
+        t0_us: Parameter {
+            initial: -1.,
+            lower: -10.,
+            upper: 10.,
+        },
+        flight_path_m: Parameter {
+            initial: 10.,
+            lower: 9.,
+            upper: 11.,
+        },
+        kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.); 3]),
+    };
+    let fitted = calibrate_counts(&d, &r, &config()).unwrap();
+    assert_eq!(
+        fitted.covariance_roles,
+        [CalibrationRole::TimeZero, CalibrationRole::FlightPath]
+    );
+    let cov = &fitted.covariance;
+    let (st, sl) = (cov[0][0].unwrap().sqrt(), cov[1][1].unwrap().sqrt());
+    close(fitted.energy_scale.t0_us, 1.7, 3. * st);
+    close(fitted.energy_scale.flight_path_m, 9.75, 3. * sl);
+    close(cov[0][1].unwrap() / (st * sl), -0.97, 0.04);
+}
+
+#[test]
+fn free_temperature_with_detector_width() {
+    let mut d = data(1);
+    d.bin_edges_us = [102., 102.5].into();
+    d.exposure_ratio = 1.;
+    let (o, s) = include_str!("model_tests/thermal_bin.csv")
+        .trim()
+        .split_once(',')
+        .unwrap();
+    d.open[0] = o.parse().unwrap();
+    d.sample[0] = s.parse().unwrap();
+    let mut cfg = config();
+    cfg.groups = vec![resonance()];
+    cfg.groups[0].density = Parameter::fixed(0.00015);
+    cfg.temperature = Parameter {
+        initial: 390.,
+        lower: 250.,
+        upper: 500.,
+    };
+    cfg.beam = Beam::FixedShape(vec![2e6_f64.ln(); 4]);
+    let mut c = calibration();
+    c.resolution = Resolution::Gaussian(GaussianParams::new(10., 0.04, 0., 0.).unwrap());
+    let fit = fit_counts(&d, &c, &cfg).unwrap();
+    close(fit.temperature_k, 400., 0.1);
+    assert!(fit.temperature_error.unwrap() > 0.);
+}
