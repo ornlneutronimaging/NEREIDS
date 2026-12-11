@@ -31,7 +31,11 @@ pub(super) fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Resu
         .group("beamline")
         .map_err(|e| hdf5_err("open /config/beamline", e))?;
     snap.flight_path_m = read_f64_attr(&bl, "flight_path_m")?;
-    snap.delay_us = read_f64_attr(&bl, "delay_us")?;
+    snap.delay_us = if snap.schema_version == "2.1" {
+        optional_attr(&bl, "delay_us", read_f64_attr)?.unwrap_or(f64::NAN)
+    } else {
+        read_f64_attr(&bl, "delay_us")?
+    };
     snap.proton_charge_sample = read_f64_attr(&bl, "proton_charge_sample")?;
     snap.proton_charge_ob = read_f64_attr(&bl, "proton_charge_ob")?;
 

@@ -595,10 +595,10 @@ fn load_hdf5_histogram(state: &mut AppState) {
                 && fp.is_finite()
                 && fp > 0.0
             {
-                state.beamline.flight_path_m = fp;
+                state.geometry.flight_path_m = Some(fp);
             }
 
-            state.beamline.delay_us = 0.;
+            state.geometry.time_zero_us = Some(0.);
 
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;
@@ -627,12 +627,11 @@ use tiff::load_all_data;
 pub(crate) use tiff::{on_spectrum_picked, on_tiff_open_beam_picked, on_tiff_sample_picked};
 
 fn reset_nexus_flight_path(state: &mut AppState) {
-    state.beamline.flight_path_m = state
+    state.geometry.flight_path_m = state
         .nexus_metadata
         .as_ref()
         .and_then(|m| m.flight_path_m)
-        .filter(|p| p.is_finite() && *p > 0.)
-        .unwrap_or_default();
+        .filter(|p| p.is_finite() && *p > 0.);
 }
 
 /// Sample NeXus/HDF5 file picked: reset derived state, probe the file,

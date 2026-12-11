@@ -74,7 +74,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        state.beamline.flight_path_m = 15.;
+        state.geometry.flight_path_m = Some(15.);
         state.counts_settings.spectrum.temperature = Free {
             start: 350.,
             lower: Some(200.),

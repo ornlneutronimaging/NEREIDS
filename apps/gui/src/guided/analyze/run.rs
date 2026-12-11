@@ -51,7 +51,18 @@ fn dataset(state: &AppState, norm: Option<&NormalizedData>) -> Result<Dataset, S
             uncertainty,
         }
     };
-    let axis = if state.spectrum_values().is_some() {
+    let axis = measured_axis(state)?;
+    Ok(Dataset {
+        axis,
+        geometry: state.geometry,
+        measurement,
+        pixel_mask: state.dead_pixels.clone(),
+        proton_charges: Some((state.proton_charge_sample, state.proton_charge_ob)),
+    })
+}
+
+fn measured_axis(state: &AppState) -> Result<nereids_analysis::Axis, String> {
+    Ok(if state.spectrum_values().is_some() {
         state.axis.clone()
     } else {
         nereids_analysis::Axis {
@@ -59,13 +70,6 @@ fn dataset(state: &AppState, norm: Option<&NormalizedData>) -> Result<Dataset, S
             unit: SpectrumUnit::EnergyEv,
             kind: SpectrumValueKind::BinCenters,
         }
-    };
-    Ok(Dataset {
-        axis,
-        geometry: crate::panel_settings::geometry(state),
-        measurement,
-        pixel_mask: state.dead_pixels.clone(),
-        proton_charges: Some((state.proton_charge_sample, state.proton_charge_ob)),
     })
 }
 
@@ -141,6 +145,22 @@ pub(crate) fn display_spectrum(
     norm: &NormalizedData,
     selection: Target,
 ) -> Result<nereids_analysis::SpectrumData, String> {
+    if state.input_mode == crate::state::InputMode::TransmissionTiff
+        || state.sample_data.is_none()
+        || state.open_beam_data.is_none()
+    {
+        if state.uncertainty_is_estimated {
+            Uncertainty::from_input(None, state.unweighted).map_err(|e| e.to_string())?;
+        }
+        return nereids_analysis::normalized_spectrum(
+            &measured_axis(state)?,
+            state.dead_pixels.as_ref(),
+            &selection,
+            norm,
+            state.uncertainty_is_estimated,
+        )
+        .map_err(|e| e.to_string());
+    }
     let data = dataset(state, Some(norm))?;
     nereids_analysis::spectrum(&data, &selection).map_err(|e| e.to_string())
 }

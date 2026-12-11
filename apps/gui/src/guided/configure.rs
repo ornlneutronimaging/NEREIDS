@@ -6,10 +6,11 @@ use nereids_io::endf::EndfLibrary;
 use std::sync::Arc;
 use std::sync::mpsc;
 
-pub(crate) fn flight_path_field(ui: &mut egui::Ui, path: &mut f64) {
+pub(crate) fn flight_path_field(ui: &mut egui::Ui, entered: &mut Option<f64>) {
+    let mut path = entered.unwrap_or_default();
     let label = ui.label("Flight Path (m):");
     ui.add(
-        egui::DragValue::new(path)
+        egui::DragValue::new(&mut path)
             .speed(0.1)
             .range(0.0..=f64::MAX)
             .custom_formatter(|value, decimals| {
@@ -28,6 +29,32 @@ pub(crate) fn flight_path_field(ui: &mut egui::Ui, path: &mut f64) {
             }),
     )
     .labelled_by(label.id);
+    *entered = (path > 0.).then_some(path);
+}
+
+pub(crate) fn time_zero_field(ui: &mut egui::Ui, label: &str, value: &mut Option<f64>) {
+    let id = ui.label(label).id;
+    let empty = value.is_none();
+    let mut current = value.unwrap_or_default();
+    let widget = egui::DragValue::from_get_set(|new| {
+        if let Some(v) = new {
+            current = v;
+            *value = v.is_finite().then_some(v);
+        }
+        current
+    })
+    .speed(0.1)
+    .custom_formatter(move |v, decimals| {
+        if empty {
+            String::new()
+        } else {
+            egui::emath::format_with_decimals_in_range(v, decimals)
+        }
+    });
+    let response = ui.add(widget).labelled_by(id);
+    if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        *value = Some(current);
+    }
 }
 
 /// Draw the Configure step content.
@@ -45,7 +72,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         });
     });
 
-    let previous_beamline = state.beamline;
+    let previous_beamline = state.geometry;
     let previous_charges = (state.proton_charge_sample, state.proton_charge_ob);
     design::card_with_header(ui, "Beamline Parameters", None, |ui| {
         if let Some(reason) = state.fit_path_requirement() {
@@ -55,14 +82,8 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             .num_columns(4)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
-                flight_path_field(ui, &mut state.beamline.flight_path_m);
-                let label = ui.label("Delay (μs):");
-                ui.add(
-                    egui::DragValue::new(&mut state.beamline.delay_us)
-                        .range(0.0..=1000.0)
-                        .speed(0.1),
-                )
-                .labelled_by(label.id);
+                flight_path_field(ui, &mut state.geometry.flight_path_m);
+                time_zero_field(ui, "Delay (μs):", &mut state.geometry.time_zero_us);
                 ui.end_row();
 
                 let label = ui.label("Temperature (K):");
@@ -92,9 +113,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             });
     });
 
-    if previous_beamline.flight_path_m != state.beamline.flight_path_m
-        || previous_beamline.delay_us != state.beamline.delay_us
-    {
+    if previous_beamline != state.geometry {
         super::normalize::beamline_changed(state);
     }
     if previous_charges != (state.proton_charge_sample, state.proton_charge_ob) {
@@ -105,7 +124,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         ui,
         &mut state.resolution_enabled,
         &mut state.resolution_mode,
-        state.beamline.flight_path_m,
+        state.geometry.flight_path_m.unwrap_or_default(),
         &mut state.file_dialogs,
         crate::file_dialog::ResolutionTarget::Configure,
     );

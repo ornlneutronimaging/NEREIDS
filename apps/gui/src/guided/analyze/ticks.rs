@@ -46,8 +46,8 @@ pub(super) fn draw_aligned_tick_row(
                     res.energy,
                     state.analyze_spectrum_axis,
                     state.axis.unit,
-                    state.beamline.flight_path_m,
-                    state.beamline.delay_us,
+                    state.geometry.flight_path_m.unwrap_or_default(),
+                    state.geometry.time_zero_us.unwrap_or(f64::NAN),
                 ) else {
                     continue;
                 };

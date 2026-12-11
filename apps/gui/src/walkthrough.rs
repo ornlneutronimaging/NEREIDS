@@ -95,7 +95,7 @@ fn accessible_workflow_cards() {
     pick(&mut gui, "Click to select open beam...", &histogram);
     activate(&mut gui, Role::Link, "Normalize");
     let s = &gui.state().state;
-    assert_eq!(s.beamline.delay_us, 0.);
+    assert_eq!(s.geometry.time_zero_us.unwrap_or(f64::NAN), 0.);
     assert_eq!(s.spectrum_values().unwrap().as_slice(), [0.75, 2.75, 8.75]);
     let e = |raw: f64| 0.5 * 1.67492749804e-27 * (20e6 / (raw - 0.25)).powi(2) / 1.602176634e-19;
     for (&actual, (lo, hi)) in s
@@ -107,7 +107,7 @@ fn accessible_workflow_cards() {
     {
         assert!((actual / e((lo + hi) / 2.) - 1.).abs() < 1e-8);
     }
-    assert_eq!(s.beamline.flight_path_m, 20.);
+    assert_eq!(s.geometry.flight_path_m.unwrap_or_default(), 20.);
     missing_flight_path(&mut gui);
 }
 
@@ -237,7 +237,7 @@ fn measured_tiff_axis_and_normalization() {
     ] {
         let state = &mut gui.state_mut().state;
         state.invalidate_results();
-        state.beamline.flight_path_m = 0.;
+        state.geometry.flight_path_m = None;
         state.guided_step = GuidedStep::Normalize;
         state.input_mode = mode;
         state.sample_data = Some(std::sync::Arc::new(ndarray::Array3::from_elem(
@@ -267,6 +267,7 @@ fn measured_tiff_axis_and_normalization() {
             let mut session = crate::state::SessionCache::from_state(state).unwrap();
             session.input_mode = crate::state::InputMode::TransmissionTiff;
             session.flight_path_m = 15.;
+            session.delay_us = Some(0.);
             session.apply_to(state);
         }
         let state = &mut gui.state_mut().state;
@@ -293,6 +294,7 @@ fn measured_tiff_axis_and_normalization() {
     state.guided_step = GuidedStep::Configure;
     gui.run_steps(2);
     number(&mut gui, "Flight Path (m):", fixture::PATH_M);
+    number(&mut gui, "Delay (μs):", 0.);
     activate(&mut gui, Role::Link, "Load");
     pick(
         &mut gui,
@@ -448,8 +450,11 @@ fn configure(gui: &mut Gui) {
     press(gui, "F");
     select_material(gui, 9, 19, "Add F Group", FetchTarget::Configure);
     let s = &gui.state().state;
-    assert_eq!(s.beamline.delay_us, fixture::T0_US);
-    assert_eq!(s.beamline.flight_path_m, fixture::PATH_M);
+    assert_eq!(s.geometry.time_zero_us.unwrap_or(f64::NAN), fixture::T0_US);
+    assert_eq!(
+        s.geometry.flight_path_m.unwrap_or_default(),
+        fixture::PATH_M
+    );
     assert_eq!(s.isotope_entries[0].symbol, "Fe-56");
     assert_eq!(s.isotope_groups[0].members[0].ratio, 1.);
     assert!(

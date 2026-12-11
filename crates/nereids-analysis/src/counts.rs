@@ -20,6 +20,11 @@ fn error(e: CountsError) -> AnalysisError {
             statistic: Some(half_deviance),
             iterations,
         },
+        CountsError::EdgesRequired | CountsError::NoCounts | CountsError::InvalidInput(_) => {
+            AnalysisError::Input(format!(
+                "Check the counts, measured edges and fit settings. {e}"
+            ))
+        }
         e => AnalysisError::Model {
             message: format!("Check the counts and fit settings. {e}"),
             bin: None,
@@ -123,7 +128,7 @@ fn report(
         .groups
         .iter()
         .zip(f.densities.iter().copied())
-        .map(|(g, v)| (g.name.clone(), v))
+        .map(|(g, v)| (g.density_name(), v))
         .collect::<Vec<_>>();
     values.push(("temperature".into(), f.temperature_k));
     match &config.beam {
@@ -303,12 +308,32 @@ pub(super) fn map(
         if progress(0, total, None) {
             return Err(crate::run::cancelled());
         }
-        let (_, h, w) = input.dataset.shape();
-        let mut mask = ndarray::Array2::from_elem((h, w), true);
-        for &p in coords {
-            mask[p] = false;
-        }
-        let pooled = region(input, &spectrum(input.dataset, &Selection::Map(mask))?)?;
+        let Measurement::Counts {
+            open_beam,
+            backgrounds,
+            ..
+        } = &input.dataset.measurement
+        else {
+            return Err(AnalysisError::Input(
+                "Supply sample and open-beam counts.".into(),
+            ));
+        };
+        let edges = input.edges.as_ref().ok_or_else(|| {
+            AnalysisError::Input("Supply measured detector time-bin edges in microseconds.".into())
+        })?;
+        let pooled = CountsData {
+            open: nereids_io::reduce::pool_counts(open_beam.view(), coords)?,
+            sample: vec![],
+            bin_edges_us: edges.clone().into(),
+            exposure_ratio: 1.,
+            excluded: Some(input.excluded.clone().into()),
+            background: [
+                backgrounds[0]
+                    .as_ref()
+                    .map(|b| b.iter().map(|v| v * total as f64).collect()),
+                None,
+            ],
+        };
         config.beam =
             Beam::FixedShape(fit_open_beam_shape(pooled, &calibration, &config).map_err(error)?);
     }
@@ -317,8 +342,26 @@ pub(super) fn map(
         let regions = chunk
             .iter()
             .map(|&(y, x)| region(input, &spectrum(input.dataset, &Selection::Pixel(y, x))?))
-            .collect::<Result<_, _>>()?;
-        let cube = CountsCube { regions };
+            .collect::<Vec<_>>();
+        if regions.iter().any(Result::is_err) {
+            for (&(y, x), region) in chunk.iter().zip(regions) {
+                if progress(fits.len(), total, None) {
+                    return Err(crate::run::cancelled());
+                }
+                fits.push(region.and_then(|d| {
+                    fit_counts(&d, &calibration, &config)
+                        .map(|f| report(Selection::Pixel(y, x), input, &d, &config, f))
+                        .map_err(error)
+                }));
+            }
+            if fits.len() == total {
+                progress(total, total, None);
+            }
+            continue;
+        }
+        let cube = CountsCube {
+            regions: regions.into_iter().collect::<Result<_, _>>()?,
+        };
         let base = fits.len();
         let part = map_counts(&cube, &calibration, &config, &|i, n| {
             (i < n || base + i == total) && progress(base + i, total, None)

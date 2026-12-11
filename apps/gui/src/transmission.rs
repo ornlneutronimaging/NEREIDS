@@ -104,8 +104,8 @@ mod tests {
             assert_eq!(saved.transmission.flight_path_m, None);
             assert_eq!(saved.fit_energy_scale, Some(true));
         }
-        state.beamline.flight_path_m = 20.;
-        state.beamline.delay_us = 2.;
+        state.geometry.flight_path_m = Some(20.);
+        state.geometry.time_zero_us = Some(2.);
         let config =
             crate::panel_settings::settings(&state, nereids_analysis::FitPath::Transmission)
                 .unwrap();

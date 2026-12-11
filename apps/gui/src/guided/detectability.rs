@@ -286,7 +286,7 @@ pub(crate) fn detect_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
         ui,
         &mut state.detect_resolution_enabled,
         &mut state.detect_resolution_mode,
-        state.beamline.flight_path_m,
+        state.geometry.flight_path_m.unwrap_or_default(),
         &mut state.file_dialogs,
         crate::file_dialog::ResolutionTarget::Detectability,
     );
@@ -612,7 +612,7 @@ fn run_detectability(state: &mut AppState) {
     let res_fn = match design::build_resolution_function(
         state.detect_resolution_enabled,
         &state.detect_resolution_mode,
-        state.beamline.flight_path_m,
+        state.geometry.flight_path_m.unwrap_or_default(),
     ) {
         Ok(rf) => rf,
         Err(msg) => {

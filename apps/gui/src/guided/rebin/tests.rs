@@ -29,7 +29,8 @@ fn raw_counts_and_bin_edges() {
     state.status_message = "Unchanged inputs".into();
     super::super::normalize::prepare_transmission(&mut state);
     assert_eq!(state.status_message, "Unchanged inputs");
-    state.beamline.flight_path_m = 12.;
+    state.geometry.flight_path_m = Some(12.);
+    state.geometry.time_zero_us = Some(0.);
     super::super::normalize::beamline_changed(&mut state);
     super::super::normalize::prepare_transmission(&mut state);
     assert!(

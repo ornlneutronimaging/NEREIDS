@@ -11,7 +11,7 @@ pub(crate) struct SessionCache {
     /// Beamline flight path (m).
     pub(crate) flight_path_m: f64,
     /// Beamline delay (μs).
-    pub(crate) delay_us: f64,
+    pub(crate) delay_us: Option<f64>,
     /// Temperature (K).
     pub(crate) temperature_k: f64,
     /// Proton charge sample.
@@ -109,8 +109,8 @@ impl SessionCache {
             data_type: state.data_type,
             input_mode: state.input_mode,
             fit_input: state.fit_input,
-            flight_path_m: state.beamline.flight_path_m,
-            delay_us: state.beamline.delay_us,
+            flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
+            delay_us: state.geometry.time_zero_us,
             temperature_k: state.temperature_k,
             proton_charge_sample: state.proton_charge_sample,
             proton_charge_ob: state.proton_charge_ob,
@@ -182,8 +182,8 @@ impl SessionCache {
         state.data_type = self.data_type;
         state.preparation_error = None;
         state.input_mode = self.input_mode;
-        state.beamline.flight_path_m = self.flight_path_m;
-        state.beamline.delay_us = self.delay_us;
+        state.geometry.flight_path_m = (self.flight_path_m > 0.).then_some(self.flight_path_m);
+        state.geometry.time_zero_us = self.delay_us;
         state.temperature_k = self.temperature_k;
         state.proton_charge_sample = self.proton_charge_sample;
         state.proton_charge_ob = self.proton_charge_ob;

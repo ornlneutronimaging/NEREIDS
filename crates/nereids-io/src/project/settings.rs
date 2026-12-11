@@ -247,49 +247,10 @@ pub(super) fn migrate(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(
 }
 
 fn validate(snap: &ProjectSnapshot) -> Result<(), IoError> {
-    for spec in [&snap.transmission.spectrum, &snap.counts.spectrum] {
-        if !FitParameter::is_valid(spec.temperature)
-            || !spec
-                .normalization
-                .iter()
-                .copied()
-                .all(FitParameter::is_valid)
-            || spec
-                .reference_ev
-                .is_some_and(|e| !(e.is_finite() && e > 0.))
-            || spec
-                .energy_range_ev
-                .is_some_and(|(lo, hi)| !(lo.is_finite() && hi.is_finite() && lo > 0. && lo <= hi))
-            || spec.groups.iter().enumerate().any(|(i, g)| {
-                g.name.is_empty()
-                    || spec.groups[..i].iter().any(|prior| prior.name == g.name)
-                    || g.members.is_empty()
-                    || !FitParameter::is_valid(g.density)
-                    || g.members.iter().any(|&(z, a, f)| {
-                        nereids_core::types::Isotope::new(z, a).is_err() || !f.is_finite() || f < 0.
-                    })
-                    || (g.members.iter().map(|m| m.2).sum::<f64>() - 1.).abs() > 1e-10
-            })
-        {
-            return Err(hdf5_err(
-                "fit settings",
-                "invalid parameter, isotope fraction or energy range",
-            ));
-        }
-    }
-    if !snap
-        .transmission
-        .background
-        .into_iter()
-        .chain(snap.transmission.time_zero_us)
-        .chain(snap.transmission.flight_path_m)
-        .chain(snap.counts.background_scales)
-        .all(FitParameter::is_valid)
-    {
-        return Err(hdf5_err(
-            "fit settings",
-            "invalid geometry or background parameter",
-        ));
+    for settings in [&snap.transmission, &snap.counts] {
+        settings
+            .validate()
+            .map_err(|e| hdf5_err("fit settings", e))?;
     }
     if let Some(edges) = &snap.measured_edges_us {
         validate_edges(edges)?;

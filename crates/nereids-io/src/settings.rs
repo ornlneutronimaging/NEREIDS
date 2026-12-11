@@ -31,6 +31,12 @@ pub struct FitGroup {
     pub density: FitParameter,
 }
 
+impl FitGroup {
+    pub fn density_name(&self) -> String {
+        format!("density of {}", self.name)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SpectrumSettings {
     pub groups: Vec<FitGroup>,
@@ -169,7 +175,7 @@ pub struct SavedCalibration {
 }
 
 impl FitParameter {
-    pub fn is_valid(self) -> bool {
+    fn is_valid(self) -> bool {
         match self {
             FitParameter::Fixed(x) => x.is_finite(),
             FitParameter::Free {
@@ -211,6 +217,59 @@ pub struct FitSettings {
 }
 
 impl FitSettings {
+    pub fn validate(&self) -> Result<(), crate::records::AnalysisError> {
+        let spec = &self.spectrum;
+        if spec.reference_ev.is_some_and(|e| !e.is_finite() || e <= 0.) {
+            return Err(crate::records::AnalysisError::Input(
+                "Normalization needs a positive reference energy or an included energy bin.".into(),
+            ));
+        }
+        if !FitParameter::is_valid(spec.temperature)
+            || !spec
+                .normalization
+                .iter()
+                .copied()
+                .all(FitParameter::is_valid)
+            || spec
+                .energy_range_ev
+                .is_some_and(|(lo, hi)| !(lo.is_finite() && hi.is_finite() && lo > 0. && lo <= hi))
+            || spec.groups.iter().enumerate().any(|(i, g)| {
+                g.name.is_empty()
+                    || spec.groups[..i].iter().any(|prior| prior.name == g.name)
+                    || g.members.is_empty()
+                    || !FitParameter::is_valid(g.density)
+                    || g.members.iter().any(|&(z, a, f)| {
+                        nereids_core::types::Isotope::new(z, a).is_err() || !f.is_finite() || f < 0.
+                    })
+                    || (g.members.iter().map(|m| m.2).sum::<f64>() - 1.).abs() > 1e-10
+            })
+        {
+            return Err(crate::records::AnalysisError::Input(
+                "Check the isotope groups, fractions, energy window and parameter bounds.".into(),
+            ));
+        }
+        let instrument: &[FitParameter] = match &self.instrument {
+            Some(TransmissionInstrument::Gaussian(p)) => p,
+            Some(TransmissionInstrument::Tabulated { width, .. }) => width,
+            Some(TransmissionInstrument::Moderator { shape, .. }) => shape,
+            _ => &[],
+        };
+        if !self
+            .background
+            .iter()
+            .chain(&self.background_scales)
+            .chain(&self.flight_path_m)
+            .chain(&self.time_zero_us)
+            .chain(instrument)
+            .all(|p| p.is_valid())
+        {
+            return Err(crate::records::AnalysisError::Input(
+                "Choose finite parameter starts inside their bounds.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn for_path(path: FitPath) -> Self {
         Self::from_panels(
             path,

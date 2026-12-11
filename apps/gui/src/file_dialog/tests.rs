@@ -118,7 +118,7 @@ fn dispatch_resolution_file_bad_file_sets_error() {
             ResolutionMode::Gaussian { .. }
         ));
     }
-    state.beamline.flight_path_m = 20.;
+    state.geometry.flight_path_m = Some(20.);
     state.file_dialogs.inject(
         DialogIntent::ResolutionFile(ResolutionTarget::Configure),
         tmp.path().to_path_buf(),

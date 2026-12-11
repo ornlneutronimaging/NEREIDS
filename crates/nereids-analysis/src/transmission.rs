@@ -121,6 +121,19 @@ pub fn predict(
 
 fn analysis_error(error: TransmissionError) -> AnalysisError {
     use TransmissionError::*;
+    if matches!(
+        error,
+        InvalidInput
+            | InvalidReference
+            | InsufficientPoints { .. }
+            | Model(ModelError::InvalidConfiguration(_))
+            | Model(ModelError::OutsideBounds(_))
+    ) {
+        return AnalysisError::Input(fit_error(error));
+    }
+    if matches!(error, Model(ModelError::InvalidTimes)) {
+        return AnalysisError::Geometry(fit_error(error));
+    }
     let (bin, role) = match &error {
         InvalidSigma { point } | NonFinitePrediction { point } => (Some(*point), None),
         NonFiniteJacobian { point, role } => (Some(*point), Some(errors::parameter(*role))),
@@ -143,6 +156,27 @@ fn analysis_error(error: TransmissionError) -> AnalysisError {
         energy_ev: None,
         parameter: role,
     }
+}
+
+fn fit_failure(input: &Inputs<'_>, err: TransmissionError) -> AnalysisError {
+    let mut error = analysis_error(err);
+    if let AnalysisError::Model {
+        bin: Some(bin),
+        time_us,
+        energy_ev,
+        ..
+    } = &mut error
+        && let Some(&t) = input.times.get(*bin)
+    {
+        *time_us = Some(t);
+        *energy_ev = Some(
+            input
+                .calibration
+                .map_or(input.scale, |c| c.energy_scale)
+                .energy_ev(t),
+        );
+    }
+    error
 }
 
 fn layout(input: &Inputs<'_>) -> Result<Layout, AnalysisError> {
@@ -222,7 +256,7 @@ fn report(input: &Inputs<'_>, data: &SpectrumData, f: TransmissionFit) -> FitRep
         Some(1.)
     };
     let name = |role| match role {
-        Role::Density(i) => input.settings.spectrum.groups[i].name.clone(),
+        Role::Density(i) => input.settings.spectrum.groups[i].density_name(),
         other => errors::parameter(other),
     };
     let estimates = f
@@ -288,7 +322,7 @@ pub(super) fn fit(input: &Inputs<'_>, data: &SpectrumData) -> Result<FitReport, 
     };
     fit_transmission(&observations(input, data), &config)
         .map(|f| report(input, data, f))
-        .map_err(analysis_error)
+        .map_err(|e| fit_failure(input, e))
 }
 
 pub(super) fn calibrate(
@@ -335,7 +369,7 @@ pub(super) fn calibrate(
             layout: l,
         },
     )
-    .map_err(analysis_error)
+    .map_err(|e| fit_failure(input, e))
 }
 
 pub(super) fn map(
@@ -378,7 +412,7 @@ pub(super) fn map(
             cancel: &|d, t| progress(d, t, None),
         },
     )
-    .map_err(analysis_error)?;
+    .map_err(|e| fit_failure(input, e))?;
     if !map.complete {
         return Err(crate::run::cancelled());
     }
@@ -386,7 +420,10 @@ pub(super) fn map(
         .pixels
         .into_iter()
         .zip(data)
-        .map(|(f, data)| f.map(|f| report(input, &data, f)).map_err(analysis_error))
+        .map(|(f, data)| {
+            f.map(|f| report(input, &data, f))
+                .map_err(|e| fit_failure(input, e))
+        })
         .collect())
 }
 

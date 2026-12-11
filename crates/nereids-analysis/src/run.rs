@@ -32,6 +32,18 @@ impl FlightPathReason {
             }
         }
     }
+    pub fn missing(self, geometry: Geometry) -> Option<&'static str> {
+        if !geometry
+            .flight_path_m
+            .is_some_and(|v| v.is_finite() && v > 0.)
+        {
+            Some(self.message())
+        } else if !geometry.time_zero_us.is_some_and(f64::is_finite) {
+            Some("Enter a time origin in Configure.")
+        } else {
+            None
+        }
+    }
 }
 
 pub fn flight_path_reason(
@@ -106,10 +118,10 @@ impl<'a> Inputs<'a> {
         }
         let reason = requires_flight_path(dataset, settings)
             .or(calibration.map(|_| FlightPathReason::Calibration));
-        let scale = dataset
-            .geometry
-            .scale(reason.is_some())
-            .map_err(|e| reason.map_or(e, |r| AnalysisError::Geometry(r.message().into())))?;
+        if let Some(message) = reason.and_then(|r| r.missing(dataset.geometry)) {
+            return Err(AnalysisError::Geometry(message.into()));
+        }
+        let scale = dataset.geometry.scale(reason.is_some())?;
         let measured = calibration.map_or(scale, |c| c.energy_scale);
         let times = dataset.axis.detector_times(scale)?;
         let energies = if measured == scale {
@@ -124,26 +136,12 @@ impl<'a> Inputs<'a> {
         )?;
         let edges = dataset.axis.bin_edges_us(scale)?;
         let spec = &settings.spectrum;
-        if spec.groups.is_empty() {
+        if settings.path == FitPath::Transmission && spec.groups.is_empty() {
             return Err(AnalysisError::Input(
                 "Select a loaded isotope or group".into(),
             ));
         }
-        if !spec
-            .normalization
-            .iter()
-            .chain(&settings.background)
-            .chain(&settings.background_scales)
-            .chain(&settings.flight_path_m)
-            .chain(&settings.time_zero_us)
-            .chain([&spec.temperature])
-            .chain(spec.groups.iter().map(|g| &g.density))
-            .all(|p| p.is_valid())
-        {
-            return Err(AnalysisError::Input(
-                "Choose finite parameter starts inside their bounds.".into(),
-            ));
-        }
+        settings.validate()?;
         let provenance = Arc::new(Provenance {
             axis: dataset.axis.clone(),
             settings: settings.clone(),
@@ -303,9 +301,13 @@ pub fn map(
 ) -> Result<MapReport, AnalysisError> {
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
     let coords = dataset.selected(&Selection::Map(mask.clone()))?;
-    let fits = match settings.path {
-        FitPath::Transmission => transmission::map(&inputs, &coords, progress)?,
-        FitPath::Counts => counts::map(&inputs, &coords, progress)?,
+    let fits = if coords.is_empty() {
+        Vec::new()
+    } else {
+        match settings.path {
+            FitPath::Transmission => transmission::map(&inputs, &coords, progress)?,
+            FitPath::Counts => counts::map(&inputs, &coords, progress)?,
+        }
     };
     let (_, h, w) = dataset.shape();
     Ok(crate::report::collect_map(

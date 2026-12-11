@@ -64,7 +64,7 @@ pub(crate) fn fm_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
         ui,
         &mut state.fm_resolution_enabled,
         &mut state.fm_resolution_mode,
-        state.beamline.flight_path_m,
+        state.geometry.flight_path_m.unwrap_or_default(),
         &mut state.file_dialogs,
         crate::file_dialog::ResolutionTarget::ForwardModel,
     );
@@ -302,7 +302,7 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         let instrument = match design::build_resolution_function(
             state.fm_resolution_enabled,
             &state.fm_resolution_mode,
-            state.beamline.flight_path_m,
+            state.geometry.flight_path_m.unwrap_or_default(),
         ) {
             Ok(instrument) => instrument,
             Err(message) => {
@@ -352,8 +352,8 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         spectrum_values: Some(plot_energies),
         spectrum_unit: SpectrumUnit::EnergyEv,
         spectrum_kind: SpectrumValueKind::BinCenters,
-        flight_path_m: state.beamline.flight_path_m,
-        delay_us: state.beamline.delay_us,
+        flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
+        delay_us: state.geometry.time_zero_us.unwrap_or(f64::NAN),
         n_tof: plot_energies.len(),
     })
     .unwrap_or_else(|| (plot_energies.clone(), "Energy (eV)"));

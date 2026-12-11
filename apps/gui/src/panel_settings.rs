@@ -71,20 +71,20 @@ pub(crate) fn transmission(state: &AppState) -> FitSettings {
     } else {
         active_transmission(state)
     };
-    sync_geometry(&mut panel, state.fit_energy_scale, state.beamline);
+    sync_geometry(&mut panel, state.fit_energy_scale, state.geometry);
     panel
 }
 
 pub(crate) fn sync_geometry(
     panel: &mut FitSettings,
     fit: bool,
-    beamline: nereids_io::tof::BeamlineParams,
+    geometry: nereids_analysis::Geometry,
 ) {
     nereids_analysis::defaults::sync_geometry(
         panel,
         fit,
-        beamline.delay_us,
-        beamline.flight_path_m,
+        geometry.time_zero_us.unwrap_or(f64::NAN),
+        geometry.flight_path_m.unwrap_or_default(),
     );
 }
 
@@ -247,13 +247,6 @@ pub(crate) fn member(
         .ok_or_else(|| format!("Load resonance data for Z={z}, A={a}"))
 }
 
-pub(crate) fn geometry(state: &AppState) -> nereids_analysis::Geometry {
-    nereids_analysis::Geometry {
-        time_zero_us: Some(state.beamline.delay_us),
-        flight_path_m: state.require_flight_path().ok(),
-    }
-}
-
 pub(crate) fn settings(
     state: &AppState,
     path: nereids_analysis::FitPath,
@@ -272,7 +265,7 @@ pub(crate) fn settings(
         && let Some(r) = crate::widgets::design::build_resolution_function(
             state.resolution_enabled,
             &state.resolution_mode,
-            state.beamline.flight_path_m,
+            state.geometry.flight_path_m.unwrap_or_default(),
         )?
     {
         settings.instrument = Some(nereids_io::settings::TransmissionInstrument::Measured(

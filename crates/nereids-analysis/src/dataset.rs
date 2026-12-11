@@ -87,61 +87,85 @@ impl Dataset {
         &self,
         selection: &Selection,
     ) -> Result<Vec<(usize, usize)>, AnalysisError> {
-        let (bins, h, w) = self.shape();
-        if self.axis.values.len()
-            != bins
-                + usize::from(self.axis.kind == nereids_io::spectrum::SpectrumValueKind::BinEdges)
-        {
-            return Err(AnalysisError::Input(
-                "Supply an axis matching the number of measured bins.".into(),
-            ));
-        }
-        if self
-            .pixel_mask
-            .as_ref()
-            .is_some_and(|mask| mask.dim() != (h, w))
-            || matches!(selection, Selection::Map(mask) if mask.dim() != (h,w))
-        {
-            return Err(AnalysisError::Input(
-                "Check the detector mask dimensions.".into(),
-            ));
-        }
-        let usable = |p| self.pixel_mask.as_ref().is_none_or(|m| !m[p]);
-        if let Selection::Pixel(y, x) = *selection {
-            return if y < h && x < w && usable((y, x)) {
-                Ok(vec![(y, x)])
-            } else {
-                Err(AnalysisError::Input(
-                    "Select a usable detector pixel.".into(),
-                ))
-            };
-        }
-        if matches!(selection,Selection::Region(rects) if rects.is_empty()) {
-            return Err(AnalysisError::Input("Select a detector region.".into()));
-        }
-        let pixels = region_mask((h, w), selection, self.pixel_mask.as_ref())?
-            .indexed_iter()
-            .filter_map(|(p, &m)| (!m).then_some(p))
-            .collect::<Vec<_>>();
-        if pixels.is_empty() {
-            return Err(AnalysisError::Input(
-                "Select a region containing usable detector pixels.".into(),
-            ));
-        }
-        Ok(pixels)
+        selected(
+            &self.axis,
+            self.shape(),
+            self.pixel_mask.as_ref(),
+            selection,
+        )
     }
 }
 
+fn selected(
+    axis: &Axis,
+    (bins, h, w): (usize, usize, usize),
+    mask: Option<&Array2<bool>>,
+    selection: &Selection,
+) -> Result<Vec<(usize, usize)>, AnalysisError> {
+    if axis.values.len()
+        != bins + usize::from(axis.kind == nereids_io::spectrum::SpectrumValueKind::BinEdges)
+    {
+        return Err(AnalysisError::Input(
+            "Supply an axis matching the number of measured bins.".into(),
+        ));
+    }
+    if mask.is_some_and(|mask| mask.dim() != (h, w))
+        || matches!(selection, Selection::Map(mask) if mask.dim() != (h,w))
+    {
+        return Err(AnalysisError::Input(
+            "Check the detector mask dimensions.".into(),
+        ));
+    }
+    let usable = |p| mask.is_none_or(|m| !m[p]);
+    if let Selection::Pixel(y, x) = *selection {
+        return if y < h && x < w && usable((y, x)) {
+            Ok(vec![(y, x)])
+        } else {
+            Err(AnalysisError::Input(
+                "Select a usable detector pixel.".into(),
+            ))
+        };
+    }
+    if matches!(selection,Selection::Region(rects) if rects.is_empty()) {
+        return Err(AnalysisError::Input("Select a detector region.".into()));
+    }
+    let pixels = region_mask((h, w), selection, mask)?
+        .indexed_iter()
+        .filter_map(|(p, &m)| (!m).then_some(p))
+        .collect::<Vec<_>>();
+    if pixels.is_empty() && !matches!(selection, Selection::Map(_)) {
+        return Err(AnalysisError::Input(
+            "Select a region containing usable detector pixels.".into(),
+        ));
+    }
+    Ok(pixels)
+}
+
 pub fn spectrum(dataset: &Dataset, selection: &Selection) -> Result<SpectrumData, AnalysisError> {
-    let pixels = dataset.selected(selection)?;
-    let mut counts = None;
-    let (values, uncertainty, missing) = match &dataset.measurement {
+    match &dataset.measurement {
+        Measurement::Transmission {
+            values,
+            uncertainty,
+        } => {
+            let supplied = match uncertainty {
+                Uncertainty::Supplied(c) => Some(c.as_ref()),
+                Uncertainty::Unweighted => None,
+            };
+            transmission_spectrum(
+                &dataset.axis,
+                dataset.pixel_mask.as_ref(),
+                selection,
+                values,
+                supplied,
+            )
+        }
         Measurement::Counts {
             sample,
             open_beam,
             exposure_ratio,
             ..
         } => {
+            let pixels = dataset.selected(selection)?;
             if sample.dim() != open_beam.dim() {
                 return Err(AnalysisError::Input(
                     "Supply paired sample and open-beam cubes with the same dimensions.".into(),
@@ -151,53 +175,77 @@ pub fn spectrum(dataset: &Dataset, selection: &Selection) -> Result<SpectrumData
                 reduce::pool_counts(sample.view(), &pixels)?,
                 reduce::pool_counts(open_beam.view(), &pixels)?,
             ];
-            let normalized = reduce::normalize_pooled(&arms, *exposure_ratio)?;
-            counts = Some(arms);
-            normalized
+            let (values, uncertainty, missing) = reduce::normalize_pooled(&arms, *exposure_ratio)?;
+            Ok(SpectrumData {
+                selection: selection.clone(),
+                axis: dataset.axis.clone(),
+                values,
+                uncertainty,
+                missing,
+                counts: Some(arms),
+                pixels: pixels.len(),
+            })
         }
-        Measurement::Transmission {
-            values,
-            uncertainty,
-        } => {
-            let unit;
-            let weights = match uncertainty {
-                Uncertainty::Supplied(cube) => cube.view(),
-                Uncertainty::Unweighted => {
-                    unit = ndarray::arr0(1.);
-                    unit.broadcast(values.raw_dim()).unwrap()
-                }
-            };
-            if weights.dim() != values.dim() {
-                return Err(AnalysisError::Input(
-                    "Supply one uncertainty for each transmission observation.".into(),
-                ));
-            }
-            let (mut means, mut errors, missing) = if let Selection::Pixel(y, x) = *selection {
-                let v = values.slice(ndarray::s![.., y, x]).to_vec();
-                let s = weights.slice(ndarray::s![.., y, x]).to_vec();
-                let missing = s.iter().map(|v| *v == f64::INFINITY).collect();
-                (v, s, missing)
-            } else {
-                reduce::region_spectrum(values.view(), weights, pixels.iter().copied())?
-            };
-            for ((v, e), &absent) in means.iter_mut().zip(&mut errors).zip(&missing) {
-                if absent {
-                    *v = 0.;
-                    *e = f64::INFINITY;
-                } else if matches!(uncertainty, Uncertainty::Unweighted) {
-                    *e = 1.;
-                }
-            }
-            (means, errors, missing)
+    }
+}
+
+pub fn normalized_spectrum(
+    axis: &Axis,
+    mask: Option<&Array2<bool>>,
+    selection: &Selection,
+    normalized: &reduce::NormalizedData,
+    unweighted: bool,
+) -> Result<SpectrumData, AnalysisError> {
+    transmission_spectrum(
+        axis,
+        mask,
+        selection,
+        &normalized.transmission,
+        (!unweighted).then_some(&normalized.uncertainty),
+    )
+}
+
+fn transmission_spectrum(
+    axis: &Axis,
+    mask: Option<&Array2<bool>>,
+    selection: &Selection,
+    values: &Array3<f64>,
+    supplied: Option<&Array3<f64>>,
+) -> Result<SpectrumData, AnalysisError> {
+    let pixels = selected(axis, values.dim(), mask, selection)?;
+    let unit = ndarray::arr0(1.);
+    let weights = match supplied {
+        Some(cube) if cube.dim() == values.dim() => cube.view(),
+        None => unit.broadcast(values.raw_dim()).unwrap(),
+        Some(_) => {
+            return Err(AnalysisError::Input(
+                "Supply one uncertainty for each transmission observation.".into(),
+            ));
         }
     };
+    let (mut means, mut errors, missing) = if let Selection::Pixel(y, x) = *selection {
+        let v = values.slice(ndarray::s![.., y, x]).to_vec();
+        let sigma = weights.slice(ndarray::s![.., y, x]).to_vec();
+        let missing = sigma.iter().map(|v| *v == f64::INFINITY).collect();
+        (v, sigma, missing)
+    } else {
+        reduce::region_spectrum(values.view(), weights, pixels.iter().copied())?
+    };
+    for ((v, e), &absent) in means.iter_mut().zip(&mut errors).zip(&missing) {
+        if absent {
+            *v = 0.;
+            *e = f64::INFINITY;
+        } else if supplied.is_none() {
+            *e = 1.;
+        }
+    }
     Ok(SpectrumData {
         selection: selection.clone(),
-        axis: dataset.axis.clone(),
-        values,
-        uncertainty,
+        axis: axis.clone(),
+        values: means,
+        uncertainty: errors,
         missing,
-        counts,
+        counts: None,
         pixels: pixels.len(),
     })
 }

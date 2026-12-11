@@ -372,6 +372,22 @@ fn embedded_project_matches_library_calls() {
         assert_eq!(pixel.estimates[0].value, single.estimates[0].value);
         project.reports.map = Some(Arc::new(m));
     }
+    let mut saved_cal = cal.clone();
+    saved_cal.covariance_roles = vec![nereids_physics::calibration::CalibrationRole::FlightPath];
+    saved_cal.values = vec![scale.flight_path_m];
+    saved_cal.active_bounds = vec![None];
+    saved_cal.covariance = vec![vec![Some(0.25)]];
+    project.reports.calibration = Some(CalibrationReport {
+        calibration: crate::calibration::save(&saved_cal),
+        standard_errors: crate::calibration::standard_errors(&saved_cal),
+        statistic: Statistic::ChiSquare(12.),
+        degrees_of_freedom: 15,
+        termination: "Statistical convergence".into(),
+        iterations: 8,
+        grid: tf.grid,
+        reference_energy_ev: tf.reference_energy_ev,
+        errors_scaled_by_residual_variance: false,
+    });
     let mut tiled = d.clone();
     let Measurement::Counts {
         sample, open_beam, ..
@@ -409,6 +425,35 @@ fn embedded_project_matches_library_calls() {
                 .collect::<Vec<_>>()
         );
     }
+    let mut corrupt = tiled.clone();
+    let Measurement::Counts { sample, .. } = &mut corrupt.measurement else {
+        unreachable!()
+    };
+    Arc::make_mut(sample)[[0, 0, 4]] = -1.;
+    let partial = map(
+        &corrupt,
+        &Array2::from_elem((1, 9), false),
+        &isotopes,
+        &map_config,
+        None,
+        &no_progress,
+    )
+    .unwrap();
+    assert_eq!(partial.status_counts["fitted"], 8);
+    assert!(partial.pixel(0, 4).unwrap().is_err());
+    for settings in [t, c] {
+        let empty = map(
+            &d,
+            &Array2::from_elem((1, 1), true),
+            &isotopes,
+            settings,
+            None,
+            &no_progress,
+        )
+        .unwrap();
+        assert_eq!(empty.status_counts["masked"], 1);
+        assert!(empty.pixel(0, 0).is_none());
+    }
     project.reports.fit = Some(Arc::new(tf));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("fit.h5");
@@ -418,6 +463,14 @@ fn embedded_project_matches_library_calls() {
         saved.reports.fit.unwrap().predicted,
         project.reports.fit.unwrap().predicted
     );
+    let calibration = saved.reports.calibration.unwrap();
+    assert_eq!(
+        calibration.calibration,
+        crate::calibration::save(&saved_cal)
+    );
+    assert_eq!(calibration.standard_errors, [Some(0.5)]);
+    assert_eq!(calibration.degrees_of_freedom, 15);
+    assert!(matches!(calibration.statistic, Statistic::ChiSquare(12.)));
     let restored = saved.reports.map.unwrap();
     let pixel = restored.pixel(0, 0).unwrap().as_ref().unwrap();
     assert_eq!(pixel.predicted, cf.predicted);

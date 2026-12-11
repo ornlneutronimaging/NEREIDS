@@ -2084,3 +2084,8 @@ kind = "other-implementation"
 fixture = "apps/gui/tests/data/single-pixel.h5"
 generator = "apps/gui/tests/data/generate_project.py, 50 and 100 counts per detector bin with a constant 1 barn cross section; direct fitting library calls under the same configuration."
 version = "h5py 3.16.0 and NumPy 2.5.5"
+
+["nereids-gui::walkthrough_equivalence::seeded_walkthrough_fits"]
+kind = "other-implementation"
+source = "Single fits on the two-isotope Gaussian-broadened Poisson TIFFs generated with seed 1947 in apps/gui/src/walkthrough/fixture.rs, compared against both direct Rust fitting APIs."
+tier = "slow"

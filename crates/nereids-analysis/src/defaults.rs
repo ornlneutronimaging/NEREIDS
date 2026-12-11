@@ -97,7 +97,7 @@ pub fn sync_geometry(panel: &mut FitSettings, fit: bool, t: f64, l: f64) {
     let both = !free(panel.time_zero_us) && !free(panel.flight_path_m);
     let (time, path) = calibration(t, l);
     let setting = |old, range: Param| {
-        if !l.is_finite() || l <= 0. {
+        if !t.is_finite() || !l.is_finite() || l <= 0. {
             None
         } else if fit && (both || free(old)) {
             Some(range)

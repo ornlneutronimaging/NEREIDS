@@ -93,10 +93,14 @@ pub(super) fn state_from_snapshot(
 
     let saved_time = snap.transmission.time_zero_us;
     let saved_path = snap.transmission.flight_path_m;
-    state.beamline.flight_path_m = saved_path.map_or(snap.flight_path_m, FitParameter::start);
-    state.beamline.delay_us = saved_time.map_or(snap.delay_us, FitParameter::start);
-    let geometry_changed = state.beamline.flight_path_m != snap.flight_path_m
-        || state.beamline.delay_us != snap.delay_us;
+    let length = saved_path.map_or(snap.flight_path_m, FitParameter::start);
+    let time = saved_time.map_or(snap.delay_us, FitParameter::start);
+    state.geometry = nereids_analysis::Geometry {
+        flight_path_m: (length.is_finite() && length > 0.).then_some(length),
+        time_zero_us: time.is_finite().then_some(time),
+    };
+    let geometry_changed =
+        length != snap.flight_path_m || time.to_bits() != snap.delay_us.to_bits();
     state.proton_charge_sample = snap.proton_charge_sample;
     state.proton_charge_ob = snap.proton_charge_ob;
 
@@ -211,7 +215,7 @@ pub(super) fn state_from_snapshot(
     crate::panel_settings::sync_geometry(
         &mut state.transmission_settings,
         state.fit_energy_scale,
-        state.beamline,
+        state.geometry,
     );
     let mut geometry_notices = Vec::new();
     for (name, unit, saved, current) in [

@@ -9,12 +9,12 @@ use std::sync::mpsc;
 use crate::fit_display::MapDisplay;
 use crate::fit_display::SpectrumDisplay;
 use nereids_analysis::DetectabilityReport as TraceMetrics;
+use nereids_analysis::Geometry;
 use nereids_endf::resonance::ResonanceData;
 use nereids_io::endf::EndfLibrary;
 use nereids_io::nexus::{Hdf5TreeEntry, NexusMetadata};
 use nereids_io::reduce::NormalizedData;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
-use nereids_io::tof::BeamlineParams;
 
 mod session;
 pub(crate) use session::*;
@@ -51,7 +51,7 @@ pub(crate) struct AppState {
     pub(crate) spectrum_path: Option<PathBuf>,
     pub(crate) axis: nereids_analysis::Axis,
 
-    pub(crate) beamline: BeamlineParams,
+    pub(crate) geometry: Geometry,
     pub(crate) proton_charge_sample: f64,
     pub(crate) proton_charge_ob: f64,
 
@@ -265,7 +265,7 @@ impl AppState {
     }
 
     pub(crate) fn require_flight_path(&self) -> Result<f64, &'static str> {
-        let path = self.beamline.flight_path_m;
+        let path = self.geometry.flight_path_m.unwrap_or_default();
         if path.is_finite() && path > 0. {
             Ok(path)
         } else {
@@ -274,9 +274,6 @@ impl AppState {
     }
 
     pub(crate) fn fit_path_requirement(&self) -> Option<&'static str> {
-        if self.require_flight_path().is_ok() {
-            return None;
-        }
         nereids_analysis::flight_path_reason(
             self.axis.unit,
             self.calibration.is_some(),
@@ -284,7 +281,7 @@ impl AppState {
                 || nereids_analysis::has_broadening(&self.transmission_settings),
             self.fit_energy_scale,
         )
-        .map(|reason| reason.message())
+        .and_then(|reason| reason.missing(self.geometry))
     }
 
     pub(crate) fn counts_charge_ratio(&self) -> f64 {
@@ -587,7 +584,7 @@ impl Default for AppState {
                 kind: SpectrumValueKind::BinEdges,
             },
 
-            beamline: BeamlineParams::default(),
+            geometry: Geometry::default(),
             proton_charge_sample: 1.0,
             proton_charge_ob: 1.0,
 

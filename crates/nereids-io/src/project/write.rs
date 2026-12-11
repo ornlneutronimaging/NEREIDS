@@ -20,7 +20,9 @@ pub(super) fn write_config(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<
         .create_group("beamline")
         .map_err(|e| hdf5_err("create /config/beamline", e))?;
     write_f64_attr(&bl, "flight_path_m", snap.flight_path_m)?;
-    write_f64_attr(&bl, "delay_us", snap.delay_us)?;
+    if snap.delay_us.is_finite() {
+        write_f64_attr(&bl, "delay_us", snap.delay_us)?;
+    }
     write_f64_attr(&bl, "proton_charge_sample", snap.proton_charge_sample)?;
     write_f64_attr(&bl, "proton_charge_ob", snap.proton_charge_ob)?;
 

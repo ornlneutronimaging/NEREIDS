@@ -218,7 +218,7 @@ fn dock_residuals(ui: &mut egui::Ui, state: &mut AppState) {
             && c.pixel == (py, px)
             && c.resolution_enabled == state.resolution_enabled
             && c.resolution_mode == state.resolution_mode
-            && c.flight_path_m == state.beamline.flight_path_m
+            && c.flight_path_m == state.geometry.flight_path_m.unwrap_or_default()
             && c.temperature_k == effective_temp
     });
 
@@ -343,7 +343,7 @@ fn build_residuals_cache(
         pixel,
         resolution_enabled: state.resolution_enabled,
         resolution_mode: state.resolution_mode.clone(),
-        flight_path_m: state.beamline.flight_path_m,
+        flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
         temperature_k,
         chi2_r,
         residuals,

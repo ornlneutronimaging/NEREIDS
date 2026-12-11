@@ -528,7 +528,7 @@ mod fit_input_tests {
             }],
             ..AppState::default()
         };
-        state.beamline.flight_path_m = 15.;
+        state.geometry.flight_path_m = Some(15.);
         assert_eq!(state.counts_charge_ratio(), 6.0);
         state.counts_charge_ratio_override = Some(1.0);
         state.proton_charge_sample = 20.0;

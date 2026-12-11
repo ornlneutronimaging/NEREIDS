@@ -166,7 +166,7 @@ pub struct Geometry {
 
 impl Geometry {
     pub fn scale(self, physical: bool) -> Result<EnergyScale, AnalysisError> {
-        if !physical && self.flight_path_m.is_none() {
+        if !physical && (self.flight_path_m.is_none() || self.time_zero_us.is_none()) {
             return Ok(EnergyScale::nominal(1.));
         }
         match (self.time_zero_us, self.flight_path_m) {

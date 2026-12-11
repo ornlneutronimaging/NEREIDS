@@ -412,7 +412,10 @@ fn independent_panel_settings_and_session_calibration() {
         let mut loaded = AppState::default();
         state_from_snapshot(load_project(&external).unwrap(), &mut loaded, &external).unwrap();
         assert_eq!(
-            (loaded.beamline.delay_us, loaded.beamline.flight_path_m),
+            (
+                loaded.geometry.time_zero_us.unwrap_or(f64::NAN),
+                loaded.geometry.flight_path_m.unwrap_or_default()
+            ),
             (4., 20.)
         );
         assert_eq!(loaded.fit_energy_scale, fit);
@@ -424,8 +427,8 @@ fn independent_panel_settings_and_session_calibration() {
         );
         let energy = |t: f64| 0.5 * 1.67492749804e-27 * (20e6 / (t - 4.)).powi(2) / 1.602176634e-19;
         assert!((loaded.energies.as_ref().unwrap()[0] / energy(405.) - 1.).abs() < 1e-8);
-        loaded.beamline.delay_us = 7.;
-        loaded.beamline.flight_path_m = 40.;
+        loaded.geometry.time_zero_us = Some(7.);
+        loaded.geometry.flight_path_m = Some(40.);
         let panel = snapshot_from_state(&loaded).transmission;
         assert_eq!(panel.time_zero_us, Some(FitParameter::Fixed(7.)));
         assert_eq!(

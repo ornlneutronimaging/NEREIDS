@@ -77,13 +77,13 @@ impl SpectrumDisplay {
         Self {
             densities: groups
                 .iter()
-                .map(|g| value(&g.name).unwrap_or(f64::NAN))
+                .map(|g| value(&g.density_name()).unwrap_or(f64::NAN))
                 .collect(),
             uncertainties: Some(
                 groups
                     .iter()
                     .map(|g| {
-                        estimate(&g.name)
+                        estimate(&g.density_name())
                             .and_then(|e| e.standard_error)
                             .unwrap_or(f64::NAN)
                     })
@@ -157,13 +157,21 @@ impl MapDisplay {
                 })
             });
         let view = Self {
-            density_maps: labels
+            density_maps: map
+                .provenance
+                .settings
+                .spectrum
+                .groups
                 .iter()
-                .map(|n| parameter(n, false).unwrap_or_else(empty))
+                .map(|n| parameter(&n.density_name(), false).unwrap_or_else(empty))
                 .collect(),
-            uncertainty_maps: labels
+            uncertainty_maps: map
+                .provenance
+                .settings
+                .spectrum
+                .groups
                 .iter()
-                .map(|n| parameter(n, true).unwrap_or_else(empty))
+                .map(|n| parameter(&n.density_name(), true).unwrap_or_else(empty))
                 .collect(),
             chi_squared_map: fitted.map(|p| {
                 p.as_ref()
