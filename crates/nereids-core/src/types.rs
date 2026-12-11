@@ -1,15 +1,10 @@
 //! Core domain types for neutron resonance imaging.
 
-use crate::elements;
 use crate::error::NereidsError;
 
 /// Identifies an isotope by atomic number Z and mass number A.
 ///
-/// Fields are private to enforce validation invariants (A > 0, Z <= A).
-/// Use [`Isotope::new`] to construct and the getter methods to read.
-///
-/// Deserialization goes through [`Isotope::new`] so that invalid JSON
-/// (e.g. `{"z": 100, "a": 5}`) is rejected at parse time.
+/// Deserialization validates the mass and atomic numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct Isotope {
     /// Atomic number (number of protons).
@@ -18,8 +13,6 @@ pub struct Isotope {
     a: u32,
 }
 
-/// Private helper for serde deserialization — accepts any z/a pair,
-/// then validates via [`Isotope::new`].
 #[derive(serde::Deserialize)]
 struct IsotopeRaw {
     z: u32,
@@ -38,20 +31,12 @@ impl<'de> serde::Deserialize<'de> for Isotope {
 
 impl Isotope {
     /// Maximum encodable mass number A.
-    ///
-    /// The ENDF ZA identifier packs an isotope as `Z×1000 + A` (see
-    /// `endf_mat::za`), so A must occupy fewer than three decimal digits for
-    /// the encode/decode round-trip to be lossless. `A ≥ 1000` would carry
-    /// into the Z field — e.g. `(Z=92, A=1000)` encodes to `93000`, which
-    /// decodes back to `(Z=93, A=0)`, silently corrupting the isotope. The
-    /// heaviest synthesised nuclide has A ≈ 295, so this bound never rejects a
-    /// physically real isotope.
     pub const MAX_MASS_NUMBER: u32 = 999;
 
     /// Create a new isotope with validation.
     ///
     /// # Errors
-    /// Returns `NereidsError::InvalidParameter` if:
+    /// Returns `NereidsError::InvalidParameter` for any of these inputs.
     /// - `a` is zero (mass number must be positive)
     /// - `a > 999` (not ENDF-ZA-encodable; would corrupt the `Z×1000 + A`
     ///   round-trip — see [`Self::MAX_MASS_NUMBER`])
@@ -78,6 +63,30 @@ impl Isotope {
         Ok(Self { z, a })
     }
 
+    pub fn parse(label: &str) -> Option<Self> {
+        let (symbol, mass) = label.split_once('-')?;
+        Self::new(
+            endf_mat::symbol_to_z(symbol.trim())?,
+            mass.trim().parse().ok()?,
+        )
+        .ok()
+    }
+
+    pub fn from_za(za: u32) -> Result<Self, NereidsError> {
+        Self::new(endf_mat::z_from_za(za), endf_mat::a_from_za(za))
+    }
+
+    pub fn natural_abundance(&self) -> Option<f64> {
+        endf_mat::natural_abundance(self.z, self.a)
+    }
+
+    pub fn natural_isotopes(z: u32) -> Vec<(Self, f64)> {
+        endf_mat::natural_isotopes(z)
+            .into_iter()
+            .map(|(a, fraction)| (Self { z, a }, fraction))
+            .collect()
+    }
+
     /// Atomic number (number of protons).
     pub fn z(&self) -> u32 {
         self.z
@@ -101,7 +110,6 @@ mod tests {
 
     #[test]
     fn test_isotope_rejects_z_greater_than_a() {
-        // Z > A is a physical impossibility (more protons than nucleons).
         let err = Isotope::new(3, 2).unwrap_err();
         assert!(err.to_string().contains("cannot exceed"));
     }
@@ -114,21 +122,16 @@ mod tests {
 
     #[test]
     fn test_isotope_rejects_mass_number_too_large() {
-        // A >= 1000 breaks the ENDF ZA round-trip (Z×1000 + A overflows
-        // into the Z field). Z=92, A=1000 would encode to 93000 → decode
-        // to (Z=93, A=0).
         let err = Isotope::new(92, 1000).unwrap_err();
         assert!(
             err.to_string().contains("ENDF-ZA-encodable"),
             "expected ZA-encodability message, got: {err}"
         );
-        // The boundary A = 999 is still accepted.
         assert!(Isotope::new(0, 999).is_ok());
     }
 
     #[test]
     fn test_deserialize_rejects_mass_number_too_large() {
-        // The ZA-encodability guard must also fire through serde.
         let json = r#"{"z": 92, "a": 1000}"#;
         let result: Result<Isotope, _> = serde_json::from_str(json);
         assert!(result.is_err());
@@ -149,7 +152,6 @@ mod tests {
 
     #[test]
     fn test_isotope_neutron() {
-        // Z=0, A=1 is a neutron — valid.
         let neutron = Isotope::new(0, 1).unwrap();
         assert_eq!(neutron.z(), 0);
         assert_eq!(neutron.a(), 1);
@@ -165,7 +167,6 @@ mod tests {
 
     #[test]
     fn test_deserialize_invalid_isotope_z_greater_than_a() {
-        // Z > A must be rejected even when deserialized from JSON.
         let json = r#"{"z": 100, "a": 5}"#;
         let result: Result<Isotope, _> = serde_json::from_str(json);
         assert!(result.is_err());
@@ -178,7 +179,6 @@ mod tests {
 
     #[test]
     fn test_deserialize_invalid_isotope_zero_mass() {
-        // A == 0 must be rejected even when deserialized from JSON.
         let json = r#"{"z": 0, "a": 0}"#;
         let result: Result<Isotope, _> = serde_json::from_str(json);
         assert!(result.is_err());
@@ -188,8 +188,6 @@ mod tests {
             "expected 'must be positive' in error: {err_msg}"
         );
     }
-
-    // --- SampleComponent validation tests ---
 
     #[test]
     fn test_sample_component_valid() {
@@ -226,8 +224,6 @@ mod tests {
         let err = SampleComponent::new(iso, f64::INFINITY).unwrap_err();
         assert!(matches!(err, SampleError::InvalidArealDensity(_)));
     }
-
-    // --- SampleLayer validation tests ---
 
     #[test]
     fn test_sample_layer_valid() {
@@ -276,8 +272,6 @@ mod tests {
         assert!((layer.temperature_k()).abs() < 1e-15);
     }
 
-    // --- IsotopeGroup tests ---
-
     #[test]
     fn test_natural_group_w() {
         let w = IsotopeGroup::natural(74).unwrap();
@@ -324,15 +318,11 @@ mod tests {
 
     #[test]
     fn test_subset_group_rejects_duplicate_mass() {
-        // A repeated mass number used to be selected twice and its natural
-        // abundance double-counted in the re-normalisation, silently
-        // re-weighting the group. It must now be rejected.
         let err = IsotopeGroup::subset(63, &[151, 151]).unwrap_err();
         assert!(
             err.to_string().contains("duplicate mass number"),
             "expected duplicate-mass message, got: {err}"
         );
-        // A duplicate anywhere in the list is caught, not just adjacent.
         let err = IsotopeGroup::subset(63, &[151, 153, 151]).unwrap_err();
         assert!(err.to_string().contains("duplicate mass number"));
     }
@@ -351,7 +341,6 @@ mod tests {
     fn test_custom_group_auto_normalizes() {
         let u235 = Isotope::new(92, 235).unwrap();
         let u238 = Isotope::new(92, 238).unwrap();
-        // Sum = 1.0005, within tolerance → auto-normalized
         let g = IsotopeGroup::custom("U".into(), vec![(u235, 0.9505), (u238, 0.05)]).unwrap();
         let sum: f64 = g.members().iter().map(|(_, r)| r).sum();
         assert!((sum - 1.0).abs() < 1e-10);
@@ -494,10 +483,6 @@ impl SampleLayer {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Isotope groups
-// ---------------------------------------------------------------------------
-
 /// Maximum allowed deviation of ratio sum from 1.0 before rejecting.
 const RATIO_SUM_TOLERANCE: f64 = 1e-3;
 /// Threshold below which the sum is considered exact (no renormalization).
@@ -505,7 +490,7 @@ const RATIO_EXACT_TOLERANCE: f64 = 1e-6;
 
 /// A group of isotopes sharing one fitted density parameter.
 ///
-/// Members have fixed fractional ratios summing to 1.0. During fitting,
+/// Members have fractional ratios that sum to one. During fitting,
 /// the effective cross-section `σ_eff(E) = Σ fᵢ · σᵢ(E)` reduces the
 /// group to a single "virtual isotope" with one free density parameter.
 ///
@@ -513,12 +498,10 @@ const RATIO_EXACT_TOLERANCE: f64 = 1e-6;
 /// ```
 /// use nereids_core::types::IsotopeGroup;
 ///
-/// // All natural tungsten isotopes at IUPAC abundances
 /// let w = IsotopeGroup::natural(74).unwrap();
 /// assert_eq!(w.name(), "W (nat)");
-/// assert_eq!(w.n_members(), 5); // W-180, W-182, W-183, W-184, W-186
+/// assert_eq!(w.n_members(), 5);
 ///
-/// // Subset: only Eu-151 and Eu-153
 /// let eu = IsotopeGroup::subset(63, &[151, 153]).unwrap();
 /// assert_eq!(eu.n_members(), 2);
 /// ```
@@ -534,14 +517,12 @@ impl IsotopeGroup {
     /// # Errors
     /// - Unknown element Z (no natural isotopes in database)
     pub fn natural(z: u32) -> Result<Self, NereidsError> {
-        let isotopes = elements::natural_isotopes(z);
+        let isotopes = Isotope::natural_isotopes(z);
         if isotopes.is_empty() {
             return Err(NereidsError::InvalidParameter(format!(
                 "no natural isotopes for Z={z}"
             )));
         }
-        // Normalize ratios to sum to exactly 1.0 (IUPAC data may have
-        // rounding errors in the last decimal place).
         let total: f64 = isotopes.iter().map(|(_, r)| r).sum();
         if !total.is_finite() || total <= 0.0 {
             return Err(NereidsError::InvalidParameter(format!(
@@ -556,7 +537,7 @@ impl IsotopeGroup {
         } else {
             isotopes
         };
-        let sym = elements::element_symbol(z).unwrap_or("?");
+        let sym = endf_mat::element_symbol(z).unwrap_or("?");
         Ok(Self {
             name: format!("{sym} (nat)"),
             members,
@@ -576,11 +557,6 @@ impl IsotopeGroup {
                 "mass_numbers must not be empty".into(),
             ));
         }
-        // Reject duplicate mass numbers. A repeated A would otherwise be
-        // selected twice and its natural abundance double-counted in the
-        // re-normalisation below, silently inflating that isotope's weight
-        // (e.g. `subset(63, &[151, 151])` would yield Eu-151 at ratio 1.0
-        // with Eu-153 absent — not what the caller asked for).
         for (i, &a) in mass_numbers.iter().enumerate() {
             if mass_numbers[..i].contains(&a) {
                 return Err(NereidsError::InvalidParameter(format!(
@@ -588,7 +564,7 @@ impl IsotopeGroup {
                 )));
             }
         }
-        let all_natural = elements::natural_isotopes(z);
+        let all_natural = Isotope::natural_isotopes(z);
         if all_natural.is_empty() {
             return Err(NereidsError::InvalidParameter(format!(
                 "no natural isotopes for Z={z}"
@@ -606,7 +582,6 @@ impl IsotopeGroup {
                 }
             }
         }
-        // Re-normalize ratios to sum to 1.0
         let sum: f64 = selected.iter().map(|(_, r)| r).sum();
         if sum <= 0.0 || !sum.is_finite() {
             return Err(NereidsError::InvalidParameter(
@@ -616,7 +591,7 @@ impl IsotopeGroup {
         for entry in &mut selected {
             entry.1 /= sum;
         }
-        let sym = elements::element_symbol(z).unwrap_or("?");
+        let sym = endf_mat::element_symbol(z).unwrap_or("?");
         let a_labels: Vec<String> = mass_numbers.iter().map(|a| a.to_string()).collect();
         let name = format!("{sym}-{}", a_labels.join("/"));
         Ok(Self {
@@ -644,7 +619,7 @@ impl IsotopeGroup {
             if !ratio.is_finite() || *ratio <= 0.0 {
                 return Err(NereidsError::InvalidParameter(format!(
                     "ratio for {} must be positive and finite, got {ratio}",
-                    elements::isotope_to_string(iso),
+                    iso,
                 )));
             }
         }

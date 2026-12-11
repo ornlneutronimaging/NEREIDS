@@ -42,7 +42,6 @@ use numpy::{
 };
 use pyo3::prelude::*;
 
-use nereids_core::elements;
 use nereids_core::types::{Isotope, IsotopeGroup};
 use nereids_endf::parser::parse_endf_file2;
 use nereids_endf::resonance::{
@@ -2626,7 +2625,7 @@ fn tof_to_energy_centers<'py>(
 #[pyfunction]
 #[pyo3(name = "element_symbol")]
 fn py_element_symbol(z: u32) -> Option<String> {
-    elements::element_symbol(z).map(|s| s.to_string())
+    endf_mat::element_symbol(z).map(|s| s.to_string())
 }
 
 /// Get the element name for a given atomic number Z.
@@ -2639,7 +2638,7 @@ fn py_element_symbol(z: u32) -> Option<String> {
 #[pyfunction]
 #[pyo3(name = "element_name")]
 fn py_element_name(z: u32) -> Option<String> {
-    elements::element_name(z).map(|s| s.to_string())
+    endf_mat::element_name(z).map(|s| s.to_string())
 }
 
 /// Parse an isotope string like "U-238" into (Z, A).
@@ -2652,7 +2651,7 @@ fn py_element_name(z: u32) -> Option<String> {
 #[pyfunction]
 #[pyo3(name = "parse_isotope_str")]
 fn py_parse_isotope_str(s: &str) -> Option<(u32, u32)> {
-    elements::parse_isotope_str(s).map(|iso| (iso.z(), iso.a()))
+    Isotope::parse(s).map(|iso| (iso.z(), iso.a()))
 }
 
 /// Get the natural isotopic abundance for a specific isotope.
@@ -2668,7 +2667,7 @@ fn py_parse_isotope_str(s: &str) -> Option<(u32, u32)> {
 fn py_natural_abundance(z: u32, a: u32) -> Option<f64> {
     Isotope::new(z, a)
         .ok()
-        .and_then(|iso| elements::natural_abundance(&iso))
+        .and_then(|iso| iso.natural_abundance())
 }
 
 /// Get all naturally occurring isotopes for an element.
@@ -2681,7 +2680,7 @@ fn py_natural_abundance(z: u32, a: u32) -> Option<f64> {
 #[pyfunction]
 #[pyo3(name = "natural_isotopes")]
 fn py_natural_isotopes(z: u32) -> Vec<((u32, u32), f64)> {
-    elements::natural_isotopes(z)
+    nereids_core::types::Isotope::natural_isotopes(z)
         .into_iter()
         .map(|(iso, frac)| ((iso.z(), iso.a()), frac))
         .collect()
@@ -4700,8 +4699,7 @@ fn py_spatial_map_typed<'py>(
         let iso_names: Vec<String> = isotopes
             .iter()
             .map(|i| {
-                let sym =
-                    nereids_core::elements::element_symbol(i.inner.isotope.z()).unwrap_or("?");
+                let sym = endf_mat::element_symbol(i.inner.isotope.z()).unwrap_or("?");
                 format!("{}-{}", sym, i.inner.isotope.a())
             })
             .collect();
@@ -5081,8 +5079,7 @@ fn py_fit_counts_spectrum_typed<'py>(
         let iso_names: Vec<String> = isotopes
             .iter()
             .map(|(d, _)| {
-                let sym =
-                    nereids_core::elements::element_symbol(d.inner.isotope.z()).unwrap_or("?");
+                let sym = endf_mat::element_symbol(d.inner.isotope.z()).unwrap_or("?");
                 format!("{}-{}", sym, d.inner.isotope.a())
             })
             .collect();
@@ -5518,8 +5515,7 @@ fn py_fit_spectrum_typed<'py>(
         let iso_names: Vec<String> = isotopes
             .iter()
             .map(|(d, _)| {
-                let sym =
-                    nereids_core::elements::element_symbol(d.inner.isotope.z()).unwrap_or("?");
+                let sym = endf_mat::element_symbol(d.inner.isotope.z()).unwrap_or("?");
                 format!("{}-{}", sym, d.inner.isotope.a())
             })
             .collect();

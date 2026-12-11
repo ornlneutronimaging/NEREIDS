@@ -40,11 +40,7 @@ crates/endf-mat/src/lib.rs
 crates/endf-mat/src/mat.rs
 crates/endf-mat/src/za.rs
 crates/nereids-core/src/constants.rs
-crates/nereids-core/src/elements.rs
-crates/nereids-core/src/error.rs
-crates/nereids-core/src/lib.rs
 crates/nereids-core/src/stats.rs
-crates/nereids-core/src/types.rs
 crates/nereids-core/src/validation.rs
 crates/nereids-endf/src/lib.rs
 crates/nereids-endf/src/parser.rs

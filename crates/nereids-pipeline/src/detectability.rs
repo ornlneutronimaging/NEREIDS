@@ -26,7 +26,6 @@
 //! VENUS can resolve up to ~1 keV, so many more pairs become accessible at
 //! higher energies (e.g., Mn-55 resonance at ~337 eV).
 
-use nereids_core::elements;
 use nereids_endf::resonance::ResonanceData;
 use nereids_physics::resolution::ResolutionFunction;
 use nereids_physics::transmission::{self, InstrumentParams, SampleParams, TransmissionError};
@@ -267,7 +266,7 @@ pub fn trace_detectability_survey(
     let mut results: Vec<(String, TraceDetectabilityReport)> = trace_candidates
         .par_iter()
         .map(|trace| {
-            let name = elements::element_symbol(trace.isotope.z())
+            let name = endf_mat::element_symbol(trace.isotope.z())
                 .map(|sym| format!("{}-{}", sym, trace.isotope.a()))
                 .unwrap_or_else(|| format!("Z{}-{}", trace.isotope.z(), trace.isotope.a()));
 

@@ -705,11 +705,7 @@ pub(crate) fn install_local_endf(
         }
     };
     let (z, a) = (file_isotope.z(), file_isotope.a());
-    let label = format!(
-        "{}-{}",
-        nereids_core::elements::element_symbol(z).unwrap_or("?"),
-        a,
-    );
+    let label = format!("{}-{}", endf_mat::element_symbol(z).unwrap_or("?"), a,);
 
     if !isotope_in_selection(state, z, a) {
         state.status_message = format!(

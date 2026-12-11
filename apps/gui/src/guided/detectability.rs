@@ -125,7 +125,7 @@ pub(crate) fn detect_matrix_card(ui: &mut egui::Ui, state: &mut AppState, locked
                     if z_changed || a_changed {
                         matrix.symbol = format!(
                             "{}-{}",
-                            nereids_core::elements::element_symbol(matrix.z).unwrap_or("??"),
+                            endf_mat::element_symbol(matrix.z).unwrap_or("??"),
                             matrix.a
                         );
                         matrix.resonance_data = None;
@@ -222,7 +222,7 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
                     if z_changed || a_changed {
                         entry.symbol = format!(
                             "{}-{}",
-                            nereids_core::elements::element_symbol(entry.z).unwrap_or("??"),
+                            endf_mat::element_symbol(entry.z).unwrap_or("??"),
                             entry.a
                         );
                         entry.resonance_data = None;

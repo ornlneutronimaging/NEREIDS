@@ -4,3 +4,131 @@
 ["nereids-io::endf::tests::fe56_distribution_names"]
 kind = "published"
 source = "NNDC ENDF/B-VIII.0 neutron release notes p. 14, https://www.nndc.bnl.gov/endf-b8.0/lists/neutrons-releaseNotes.pdf; IAEA ENDF/B-VIII.0 neutron directory, https://www-nds.iaea.org/public/download-endf/ENDF-B-VIII.0/n/"
+
+["nereids-core::types::tests::test_isotope_rejects_z_greater_than_a"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_isotope_rejects_zero_mass_number"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_isotope_rejects_mass_number_too_large"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_deserialize_rejects_mass_number_too_large"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_isotope_valid"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_isotope_neutron"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_deserialize_valid_isotope"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_deserialize_invalid_isotope_z_greater_than_a"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_deserialize_invalid_isotope_zero_mass"]
+kind = "closed-form"
+source = "ENDF-102 section 0.2: ZA = 1000 Z + A, with 0 <= Z <= A and 0 < A < 1000 for a single isotope."
+
+["nereids-core::types::tests::test_sample_component_valid"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_component_zero_density"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_component_rejects_negative_density"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_component_rejects_nan_density"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_component_rejects_infinite_density"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_valid"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_rejects_empty_components"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_rejects_nan_temperature"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_rejects_infinite_temperature"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_rejects_negative_temperature"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_sample_layer_zero_temperature_allowed"]
+kind = "closed-form"
+source = "Layer domain: nonempty composition, finite areal density and absolute temperature greater than or equal to zero."
+
+["nereids-core::types::tests::test_natural_group_w"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_natural_group_au_monoisotopic"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_natural_group_unknown_z"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_subset_group_eu"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_subset_group_invalid_a"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_subset_group_empty"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_subset_group_rejects_duplicate_mass"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_custom_group"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_custom_group_auto_normalizes"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_custom_group_rejects_bad_sum"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_custom_group_rejects_negative_ratio"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-core::types::tests::test_custom_group_rejects_empty"]
+kind = "closed-form"
+source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."

@@ -9,6 +9,7 @@ keywords = ["pipeline", "spatial-mapping", "neutron", "imaging", "rayon"]
 categories = ["science"]
 
 [dependencies]
+endf-mat = { workspace = true }
 nereids-core = { workspace = true }
 nereids-endf = { workspace = true }
 nereids-physics = { workspace = true }

@@ -21,7 +21,7 @@
 //! - SAMMY source: `sammy/src/endf/` module
 
 use crate::resonance::*;
-use nereids_core::elements::isotope_from_za;
+use nereids_core::types::Isotope;
 
 /// ENDF radius unit conversion factor.
 ///
@@ -102,7 +102,7 @@ pub fn parse_endf_file2(endf_text: &str) -> Result<ResonanceData, EndfParseError
         )));
     }
 
-    let isotope = isotope_from_za(za)?;
+    let isotope = Isotope::from_za(za)?;
     let mut all_ranges = Vec::new();
 
     for _ in 0..nis {

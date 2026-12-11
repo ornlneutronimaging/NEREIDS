@@ -2764,6 +2764,7 @@ dependencies = [
  "egui-file-dialog",
  "egui_extras",
  "egui_plot",
+ "endf-mat",
  "image",
  "log",
  "ndarray",
@@ -2819,6 +2820,7 @@ dependencies = [
 name = "nereids-pipeline"
 version = "0.3.0"
 dependencies = [
+ "endf-mat",
  "ndarray",
  "nereids-core",
  "nereids-endf",
@@ -2834,6 +2836,7 @@ dependencies = [
 name = "nereids-python"
 version = "0.3.0"
 dependencies = [
+ "endf-mat",
  "ndarray",
  "nereids-core",
  "nereids-endf",
