@@ -113,6 +113,19 @@ class CountsFit:
 
 class CountsFitError(ValueError): ...
 
+class FitDidNotConverge(ValueError):
+    parameters: list[float]
+    parameter_names: list[str]
+    active_bounds: list[str]
+    moving: list[str]
+    statistic: float
+    iterations: int
+    cancelled: bool
+
+class CountsDidNotConverge(FitDidNotConverge, CountsFitError): ...
+
+class TransmissionDidNotConverge(FitDidNotConverge): ...
+
 class CountsMap:
     """Spatial estimates and the fit or failure for each included pixel."""
     def __init__(
@@ -545,14 +558,14 @@ def calibrate_counts(
     flight_path_m: float | tuple[float, float, float] | None=None, family: str | None=None, shape=None,
     grid: tuple[float, float, int, int] | None=None, width_reference_ev: float=1.0, open_beam_background_shape: ArrayLike | None=None,
     open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
-    sample_background_scale: float | tuple[float, float, float]=1., **kwargs: Any,
+    sample_background_scale: float | tuple[float, float, float]=1., max_iter: int=200, progress: Callable[[int, float, float], bool] | None=None, **kwargs: Any,
 ) -> tuple[Calibration, dict[str, Any]]:
     """Fit an instrument to reference counts on measured time-bin edges."""
     ...
 
 def calibrate_transmission(
     times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, **kwargs: Any,
+    isotopes: list[tuple[ResonanceData, float]] | None=None, *, max_iter: int=500, progress: Callable[[int, float, float], bool] | None=None, **kwargs: Any,
 ) -> tuple[Calibration, dict[str, Any]]:
     """Fit energy scale and resolution to a reference of known density and temperature."""
     ...
@@ -608,7 +621,7 @@ def energy_to_tof(energy_ev: float, flight_path_m: float) -> float:
 def fit_open_beam_shape(open_beam_counts: ArrayLike, bin_edges_us: ArrayLike, *, flight_path_m=None,
                         t0_us=None, calibration=None, resolution=None, delta_t_us=None,
                         delta_l_m=None, delta_e_us=None, interior_knots=0, nodes_per_bin=4,
-                        max_iter=200, excluded=None, open_beam_background_shape=None,
+                        max_iter=200, progress=None, excluded=None, open_beam_background_shape=None,
                         open_beam_background_scale=1.) -> list[float]:
     """Estimate log-beam spline coefficients from one open-beam spectrum on measured time bins."""
     ...
@@ -617,14 +630,14 @@ def fit_counts(
     sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None=None,
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, open_beam_background_shape: ArrayLike | None=None,
     open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
-    sample_background_scale: float | tuple[float, float, float]=1., **kwargs: Any,
+    sample_background_scale: float | tuple[float, float, float]=1., max_iter: int=200, progress: Callable[[int, float, float], bool] | None=None, **kwargs: Any,
 ) -> CountsFit:
     """Fit paired one-dimensional count spectra in increasing detector-time order."""
     ...
 
 def fit_transmission(
     times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, **kwargs: Any,
+    isotopes: list[tuple[ResonanceData, float]] | None=None, *, max_iter: int=500, progress: Callable[[int, float, float], bool] | None=None, **kwargs: Any,
 ) -> TransmissionFit:
     """Fit a transmission spectrum with its measured standard deviations."""
     ...

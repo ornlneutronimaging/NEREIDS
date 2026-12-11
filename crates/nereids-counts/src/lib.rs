@@ -6,15 +6,20 @@ mod poisson;
 mod types;
 
 pub use beam_spline::{BeamSpline, SplineError};
-pub use fit::{CountsCube, CountsMap, Progress, fit_counts, fit_open_beam_shape, map_counts};
+pub use fit::{
+    CountsCube, CountsMap, Progress, fit_counts, fit_counts_with_control, fit_open_beam_shape,
+    fit_open_beam_shape_with_control, map_counts,
+};
 pub use flight_time::{FlightTimeGrid, GridError};
 pub use poisson::ActiveBound;
 pub use types::*;
 mod calibrate;
-pub use calibrate::{CalibrationKernel, Reference, calibrate_counts};
+pub use calibrate::{
+    CalibrationKernel, Reference, calibrate_counts, calibrate_counts_with_control,
+};
 
 #[cfg(test)]
 mod model_tests;
-pub use nereids_core::units::EnergyScale;
+pub use nereids_core::{solver::FitControl, units::EnergyScale};
 pub use nereids_physics::calibration::{Calibration, CalibrationBound, CalibrationRole};
 pub use nereids_physics::resolution::{GaussianParams, Resolution};

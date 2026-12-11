@@ -12,3 +12,4 @@ categories = ["science"]
 nereids-core.workspace = true
 nereids-endf.workspace = true
 nereids-physics.workspace = true
+thiserror.workspace = true

@@ -39,6 +39,20 @@ pub enum Role {
     Resolution(usize),
 }
 
+impl std::fmt::Display for Role {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Density(i) => write!(f, "density group {i}"),
+            Self::Normalization(i) => write!(f, "normalization coefficient {i}"),
+            Self::Background(i) => write!(f, "background coefficient {i}"),
+            Self::Resolution(i) => write!(f, "resolution parameter {i}"),
+            Self::Temperature => f.write_str("temperature"),
+            Self::TimeZero => f.write_str("time origin"),
+            Self::FlightPath => f.write_str("flight path"),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Normalization {
     pub reference_ev: f64,

@@ -1,3 +1,5 @@
+#[path = "support/beam_reference.rs"]
+mod beam_reference;
 #[path = "support/seeded_material.rs"]
 mod material;
 
@@ -70,7 +72,7 @@ fn observations(material: &ResonanceData, bins: usize) -> counts::CountsData {
 #[test]
 #[ignore = "slow"]
 fn imperfect_foil_solver_recovery() {
-    let reduced = std::env::var_os("NEREIDS_REDUCED_FOIL").is_some();
+    let reduced = std::env::var("NEREIDS_REDUCED_FOIL").is_ok_and(|v| v == "1");
     let bins = if reduced { 240 } else { 2773 };
     let material = Arc::new(material::seeded_material());
     let data = observations(&material, bins);
@@ -105,34 +107,101 @@ fn imperfect_foil_solver_recovery() {
         ..Default::default()
     };
     let selected = std::env::var("NEREIDS_FOIL_CASE").unwrap_or_else(|_| "all".into());
+    assert!(["all", "beam", "calibration", "transmission"].contains(&selected.as_str()));
+    let selected_knots = std::env::var("NEREIDS_FOIL_KNOTS")
+        .ok()
+        .map(|s| s.parse::<usize>().unwrap());
+    assert!(selected_knots.is_none_or(|k| [2, 6, 12, 24, 48].contains(&k)));
     let run = |name| selected == "all" || selected == name;
+    let progress = |iteration, statistic, change| {
+        eprintln!("iteration={iteration} statistic={statistic} relative_change={change}");
+        false
+    };
+    let control = FitControl {
+        max_iterations: 30,
+        progress: &progress,
+    };
+    let calibration_control = FitControl {
+        max_iterations: 100,
+        progress: &progress,
+    };
     let mut failures = Vec::new();
     for knots in [2, 6, 12, 24, 48] {
-        if std::env::var("NEREIDS_FOIL_KNOTS").is_ok_and(|k| k != knots.to_string()) {
+        if selected_knots.is_some_and(|k| k != knots) {
             continue;
         }
         cfg.interior_knots = knots;
         if run("beam") {
             eprintln!("Starting beam fit with {knots} interior knots");
             let start = Instant::now();
-            match counts::fit_counts(&data, &instrument, &cfg) {
-                Ok(fit) => eprintln!(
-                    "beam {knots} iterations={} deviance={} coefficients={:?} b0={} time={:?}",
-                    fit.iterations,
-                    2. * fit.half_deviance,
-                    fit.beam_coefficients,
-                    fit.normalization[0],
-                    start.elapsed()
-                ),
-                Err(e) => failures.push(format!("beam {knots}: {e}")),
+            for joint in [true, false] {
+                let result = if joint {
+                    counts::fit_counts_with_control(&data, &instrument, &cfg, &control)
+                } else {
+                    counts::fit_open_beam_shape_with_control(
+                        data.clone(),
+                        &instrument,
+                        &cfg,
+                        &control,
+                    )
+                };
+                let level = result.as_ref().map_or(0, |fit| fit.refinement_level);
+                let (reference, coefficients) = beam_reference::regression(
+                    &data,
+                    &instrument.resolution,
+                    joint.then_some((&material, DENSITY)),
+                    knots,
+                    level,
+                );
+                match result {
+                    Ok(fit) => {
+                        let mut params = fit.beam_coefficients;
+                        if joint {
+                            params.push(fit.normalization[0].ln());
+                        }
+                        let difference = params
+                            .iter()
+                            .zip(&coefficients)
+                            .map(|(a, b)| (a - b).abs())
+                            .fold(0., f64::max);
+                        let deviance = 2. * fit.half_deviance;
+                        eprintln!(
+                            "joint={joint} knots={knots} iterations={} deviance={deviance} scipy={reference} max_coefficient_difference={difference} time={:?}",
+                            fit.iterations,
+                            start.elapsed()
+                        );
+                        if (deviance - reference).abs() > 1e-5
+                            || difference > 1e-5
+                            || fit.iterations > 30
+                        {
+                            failures.push(format!("joint={joint} knots={knots}: deviance difference {}, coefficient difference {difference}", deviance-reference));
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "joint={joint} knots={knots} {e} SciPy deviance={reference}, coefficients={coefficients:?}"
+                        );
+                        failures.push(format!("joint={joint} knots={knots}: {e}"));
+                    }
+                }
             }
         }
         if run("calibration") && [6, 12, 24].contains(&knots) {
             eprintln!("Starting counts calibration with {knots} interior knots");
             let start = Instant::now();
-            match counts::calibrate_counts(&data, &reference, &cfg) {
-                Ok((_, stats)) => {
-                    eprintln!("calibration {knots} {stats:?} time={:?}", start.elapsed())
+            match counts::calibrate_counts_with_control(
+                &data,
+                &reference,
+                &cfg,
+                &calibration_control,
+            ) {
+                Ok((cal, stats)) => {
+                    eprintln!(
+                        "calibration {knots} {stats:?} values={:?} bounds={:?} time={:?}",
+                        cal.values,
+                        cal.active_bounds,
+                        start.elapsed()
+                    )
                 }
                 Err(e) => failures.push(format!("calibration {knots}: {e}")),
             }
@@ -187,13 +256,14 @@ fn imperfect_foil_solver_recovery() {
             sigma: &sigma,
             excluded: None,
         };
-        match calibrate_transmission(
+        match calibrate_transmission_with_control(
             &obs,
             &Reference {
                 densities: &[DENSITY],
                 temperature_k: 296.,
             },
             &config,
+            &calibration_control,
         ) {
             Ok((c, s)) => eprintln!("transmission {s:?} values={:?}", c.values),
             Err(e) => failures.push(format!("transmission: {e:?}")),

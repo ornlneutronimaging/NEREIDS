@@ -1,4 +1,5 @@
 use crate::model::ModelError;
+use nereids_core::solver::FitControl;
 
 pub(crate) trait Model {
     /// Writes one prediction per observation in data order.
@@ -45,6 +46,8 @@ pub(crate) struct LmState {
     pub(crate) chi_square: f64,
     pub(crate) iterations: usize,
     pub(crate) active_bounds: Vec<ActiveBound>,
+    pub(crate) moving: Vec<usize>,
+    pub(crate) cancelled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,23 +66,34 @@ pub(crate) struct LmFit {
     pub(crate) covariance: Vec<Vec<f64>>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub(crate) enum LmError {
+    #[error("{0}")]
     Model(ModelError),
+    #[error("Invalid least-squares observations, starting values or bounds.")]
     InvalidInput,
+    #[error("Invalid standard uncertainty at bin {point}.")]
     InvalidSigma { point: usize },
+    #[error("Non-finite prediction at bin {point}.")]
     NonFinitePrediction { point: usize },
+    #[error("Non-finite derivative for parameter {parameter} at bin {point}.")]
     NonFiniteJacobian { point: usize, parameter: usize },
+    #[error("The fit has {included} observations for {free} free parameters.")]
     InsufficientPoints { included: usize, free: usize },
+    #[error("The model lost sensitivity to parameter {parameter}.")]
     LostSensitivity { parameter: usize },
+    #[error("The free parameters have linearly dependent derivatives.")]
     SingularNormalMatrix,
+    #[error("The least-squares fit exceeded the floating-point range.")]
     ArithmeticOverflow,
+    #[error("Fit stopped after {} iterations at chi-square {}.", .0.iterations, .0.chi_square)]
     IterationLimit(LmState),
 }
 
 /// Minimizes weighted squared residuals inside inclusive parameter bounds.
 ///
 /// A missing datum excludes its observation. Included observations require finite values and positive finite standard deviations. Supply one bound pair per feasible starting parameter, using infinities for open ends.
+#[cfg(test)]
 pub(crate) fn least_squares(
     model: &impl Model,
     data: &[Option<f64>],
@@ -253,7 +267,11 @@ impl Linearization {
         let mut trial = parameters.to_vec();
         let mut change = vec![0.0; residuals.len()];
         for (&j, delta) in free.iter().zip(step) {
-            trial[j] = (parameters[j] + delta / self.scales[j]).clamp(bounds[j].0, bounds[j].1);
+            trial[j] = nereids_core::solver::project_step(
+                parameters[j],
+                delta / self.scales[j],
+                bounds[j],
+            );
             if !trial[j].is_finite() {
                 return Err(LmError::ArithmeticOverflow);
             }
@@ -319,6 +337,7 @@ impl Trial {
     }
 }
 
+#[cfg(test)]
 fn solve(
     model: &impl Model,
     data: &[Option<f64>],
@@ -327,6 +346,27 @@ fn solve(
     bounds: &[(f64, f64)],
     limit: usize,
 ) -> Result<LmFit, LmError> {
+    solve_controlled(
+        model,
+        data,
+        sigma,
+        start,
+        bounds,
+        &FitControl::new(limit),
+        0,
+    )
+}
+
+pub(crate) fn solve_controlled(
+    model: &impl Model,
+    data: &[Option<f64>],
+    sigma: &[f64],
+    start: &[f64],
+    bounds: &[(f64, f64)],
+    control: &FitControl,
+    offset: usize,
+) -> Result<LmFit, LmError> {
+    let limit = control.max_iterations;
     if data.len() != sigma.len()
         || bounds.len() != start.len()
         || start
@@ -370,7 +410,30 @@ fn solve(
     let mut growth = 2.0;
     let mut trial_error = None;
     let mut had_sensitivity = vec![false; start.len()];
-    for iterations in 0..=limit {
+    let mut previous = parameters.clone();
+    for iterations in offset..=limit {
+        let cancelled = control.report(iterations, cost, &previous, &parameters);
+        let moving: Vec<_> = previous
+            .iter()
+            .zip(&parameters)
+            .enumerate()
+            .filter_map(|(i, (a, b))| (a != b).then_some(i))
+            .collect();
+        previous.clone_from(&parameters);
+        if cancelled {
+            return Err(LmError::IterationLimit(LmState {
+                active_bounds: parameters
+                    .iter()
+                    .zip(bounds)
+                    .map(|(&p, &b)| ActiveBound::at(p, b))
+                    .collect(),
+                parameters,
+                chi_square: cost,
+                iterations,
+                moving,
+                cancelled,
+            }));
+        }
         let linear = problem.linearize(&parameters, &residuals)?;
         for (seen, &scale) in had_sensitivity.iter_mut().zip(&linear.scales) {
             *seen |= scale != 0.;
@@ -409,6 +472,8 @@ fn solve(
             chi_square: cost,
             iterations,
             active_bounds,
+            moving,
+            cancelled,
         };
         let step = |lambda| linear.trial(&parameters, bounds, &free, lambda, &residuals);
         let evaluate = |(parameters, predicted): (Vec<f64>, f64)| -> Result<Trial, LmError> {
@@ -459,7 +524,7 @@ fn solve(
                     for j in 0..start.len() {
                         if had_sensitivity[j]
                             && linear.scales[j] == 0.
-                            && active_bounds[j] != ActiveBound::Fixed
+                            && active_bounds[j] == ActiveBound::Free
                         {
                             let mut probe = parameters.clone();
                             probe[j] = start[j];
@@ -473,7 +538,7 @@ fn solve(
                     return Ok(LmFit {
                         undetermined: (0..start.len())
                             .filter(|&j| {
-                                linear.scales[j] == 0. && active_bounds[j] != ActiveBound::Fixed
+                                linear.scales[j] == 0. && active_bounds[j] == ActiveBound::Free
                             })
                             .collect(),
                         termination,

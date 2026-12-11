@@ -115,6 +115,27 @@ def test_density_map_and_cancellation():
 
 def test_calibration_exchange():
     isotope, times, values, sigma = _reference()
+    for calibrate in (False, True):
+        func = nereids.calibrate_transmission if calibrate else nereids.fit_transmission
+        material = isotope if calibrate else [(isotope[0][0], 2 * isotope[0][1])]
+        geometry = dict(t0_us=(.02, -.3, .3), flight_path_m=10.) if calibrate else dict(flight_path_m=10.)
+        history = []
+        def report(iteration, statistic, change):
+            history.append((iteration, statistic, change))
+            return iteration == 1
+        with pytest.raises(nereids.TransmissionDidNotConverge) as stop:
+            func(times, values, sigma, material, temperature_k=0., **geometry, progress=report)
+        assert history[0][2] == 0. and history[-1][2] > 0.
+        assert stop.value.cancelled and stop.value.iterations == history[-1][0] == 1
+        assert stop.value.statistic == history[-1][1] and stop.value.moving
+        assert len(stop.value.parameters) == len(stop.value.parameter_names) == len(stop.value.active_bounds)
+        with pytest.raises(nereids.TransmissionDidNotConverge) as stop:
+            func(times, values, sigma, material, temperature_k=0., **geometry, max_iter=0)
+        assert stop.value.iterations == 0 and not stop.value.cancelled
+        def interrupt(*args):
+            raise KeyboardInterrupt
+        with pytest.raises(KeyboardInterrupt):
+            func(times, values, sigma, material, temperature_k=0., **geometry, progress=interrupt)
     c, stats = nereids.calibrate_transmission(times, values, sigma, isotope, temperature_k=0.,
                                       t0_us=(.02, -.3, .3), flight_path_m=(10.001, 9.9, 10.1))
     assert stats["chi_square"] >= 0 and stats["degrees_of_freedom"] == len(times)-2

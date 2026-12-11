@@ -52,7 +52,7 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
          reference_energy_ev=None, background=(0., 0., 0., 0., 0.), t0_us=None, flight_path_m=None,
          resolution=None, family=None, shape=None, grid=None, width_reference_ev=1.,
          delta_t_us=None, delta_l_m=None, delta_e_us=None, calibration=None, excluded=None,
-         fit_energy_range=None, progress=None, dead_pixels=None, bin_edges_us=None, incident_flux=None,
+         fit_energy_range=None, progress=None, max_iter=500, dead_pixels=None, bin_edges_us=None, incident_flux=None,
          region_mask=None, region_parameters=("normalization", "background")):
     if (isotopes is None) == (groups is None):
         raise ValueError("provide isotopes or groups")
@@ -96,7 +96,7 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
     path = _limits(flight_path_m)
     t0 = _limits(calibration.t0_us if calibration else t0_us)
     family, shape = _resolution_shape(mode, family, resolution, shape, (delta_t_us, delta_l_m, delta_e_us))
-    options = dict(region=None, bin_edges_us=bin_edges_us, incident_flux=incident_flux, densities=densities, temperature=(temperature_k, *temperature_bounds) if fit_temperature else _limits(temperature_k),
+    options = dict(max_iterations=max_iter, region=None, bin_edges_us=bin_edges_us, incident_flux=incident_flux, densities=densities, temperature=(temperature_k, *temperature_bounds) if fit_temperature else _limits(temperature_k),
                    normalization=list(map(_limits, normalization)), reference_energy_ev=reference_energy_ev,
                    background=list(map(_limits, background)), t0_us=t0, flight_path_m=path, family=family,
                    shape=list(map(_limits, shape)), grid=grid, width_reference_ev=width_reference_ev)
@@ -230,9 +230,9 @@ class TransmissionMap:
         return self.n_converged + self.n_failed
 
 
-def fit_transmission(times_us, transmission, sigma, isotopes=None, **kwargs):
+def fit_transmission(times_us, transmission, sigma, isotopes=None, *, max_iter=500, progress=None, **kwargs):
     """Fit a transmission spectrum with its measured standard deviations."""
-    return _run("fit", times_us, transmission, sigma, isotopes, **kwargs)
+    return _run("fit", times_us, transmission, sigma, isotopes, max_iter=max_iter, progress=progress, **kwargs)
 
 
 def map_transmission(times_us, transmission, sigma, isotopes=None, **kwargs):
@@ -245,6 +245,6 @@ def map_transmission(times_us, transmission, sigma, isotopes=None, **kwargs):
     return _run("map", times_us, transmission, sigma, isotopes, **kwargs)
 
 
-def calibrate_transmission(times_us, transmission, sigma, isotopes=None, **kwargs):
+def calibrate_transmission(times_us, transmission, sigma, isotopes=None, *, max_iter=500, progress=None, **kwargs):
     """Fit energy scale and resolution to a reference of known density and temperature."""
-    return _run("calibrate", times_us, transmission, sigma, isotopes, **kwargs)
+    return _run("calibrate", times_us, transmission, sigma, isotopes, max_iter=max_iter, progress=progress, **kwargs)

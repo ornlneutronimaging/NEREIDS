@@ -144,14 +144,28 @@ pub enum CountsError {
     UnidentifiableParameters(String),
     #[error("no included counts")]
     NoCounts,
-    #[error("invalid expected counts or derivatives")]
-    InvalidPrediction,
+    #[error("Invalid {quantity} ({value}) for the {arm} arm at bin {bin}, time {time_us} µs.")]
+    InvalidBin {
+        arm: &'static str,
+        bin: usize,
+        time_us: f64,
+        quantity: String,
+        value: f64,
+    },
+    #[error("The likelihood or its information matrix exceeded the floating-point range.")]
+    NumericalRange,
     #[error("grid refinement shifts a parameter by {max_grid_shift} standard errors")]
     GridNotConverged { max_grid_shift: f64 },
     #[error("no feasible descent step")]
     NoDescent,
-    #[error("iteration limit reached at half deviance {half_deviance}")]
+    #[error(
+        "Fit {reason} after {iterations} iterations at half deviance {half_deviance:.6}. Inspect the last parameters and active bounds before restarting."
+    )]
     IterationLimit {
+        reason: &'static str,
+        parameter_names: Vec<String>,
+        moving: Vec<usize>,
+        active_bounds: Vec<Option<crate::ActiveBound>>,
         parameters: Vec<f64>,
         half_deviance: f64,
         iterations: usize,
@@ -207,6 +221,25 @@ impl CountsData {
             ));
         }
         Ok(())
+    }
+    pub(crate) fn invalid_bin(
+        &self,
+        row: usize,
+        quantity: impl Into<String>,
+        value: f64,
+    ) -> CountsError {
+        let bin = row % self.open.len();
+        CountsError::InvalidBin {
+            arm: if row < self.open.len() {
+                "open"
+            } else {
+                "sample"
+            },
+            bin,
+            time_us: self.bin_edges_us[bin].midpoint(self.bin_edges_us[bin + 1]),
+            quantity: quantity.into(),
+            value,
+        }
     }
     pub(crate) fn included(&self, i: usize) -> bool {
         self.excluded.as_ref().is_none_or(|m| !m[i])

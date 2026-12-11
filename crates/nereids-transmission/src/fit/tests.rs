@@ -559,6 +559,8 @@ fn errors_identify_physical_inputs() {
         parameters: vec![0.3, 26.],
         chi_square: 12.,
         iterations: 500,
+        moving: vec![1],
+        cancelled: false,
         active_bounds: vec![ActiveBound::Free, ActiveBound::Upper],
     });
     let TransmissionError::IterationLimit(last) = p.error(failure) else {

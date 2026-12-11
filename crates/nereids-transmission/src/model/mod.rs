@@ -15,14 +15,21 @@ type Sources<'a> = Vec<Vec<doppler::SourceSpectrum<'a>>>;
 #[cfg(test)]
 thread_local! { static SPECTRUM_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ModelError {
+    #[error("Invalid transmission settings ({0}).")]
     InvalidConfiguration(&'static str),
+    #[error("The estimate for {0} is outside its bounds.")]
     OutsideBounds(Role),
+    #[error("Check the detector times, bin edges and time origin.")]
     InvalidTimes,
+    #[error("The model predicted a non-finite transmission.")]
     NonFiniteOutput,
+    #[error("Cannot evaluate the derivative for {0} within its bounds.")]
     DifferenceStep(Role),
+    #[error("{0}")]
     CrossSection(CrossSectionError),
+    #[error("{0}")]
     Resolution(ResolutionError),
 }
 

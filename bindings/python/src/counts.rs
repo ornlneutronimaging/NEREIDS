@@ -4,7 +4,7 @@ use super::{PyIsotopeGroup, PyResolution, PyResonanceData};
 use nereids_counts::{
     Beam, Calibration, CalibrationKernel, CountsConfig, CountsCube, CountsData, CountsError,
     CountsFit, CountsGroup, EnergyScale, GaussianParams, Parameter, Reference, Resolution,
-    calibrate_counts, fit_counts, map_counts,
+    calibrate_counts_with_control, fit_counts_with_control, map_counts,
 };
 use numpy::PyReadonlyArray2;
 use pyo3::IntoPyObjectExt;
@@ -14,7 +14,76 @@ use pyo3::prelude::*;
 pyo3::create_exception!(nereids, CountsFitError, PyValueError);
 
 fn error(e: CountsError) -> PyErr {
-    CountsFitError::new_err(e.to_string())
+    let message = e.to_string();
+    if let CountsError::InvalidBin {
+        arm,
+        bin,
+        time_us,
+        quantity,
+        value,
+    } = &e
+    {
+        return Python::attach(|py| -> PyResult<PyErr> {
+            let err = CountsFitError::new_err(message);
+            let exc = err.value(py);
+            exc.setattr("arm", *arm)?;
+            exc.setattr("bin", *bin)?;
+            exc.setattr("time_us", *time_us)?;
+            exc.setattr("quantity", quantity)?;
+            exc.setattr("value", *value)?;
+            Ok(err)
+        })
+        .unwrap_or_else(|err| err);
+    }
+    let CountsError::IterationLimit {
+        parameters,
+        parameter_names,
+        moving,
+        active_bounds,
+        half_deviance,
+        iterations,
+        reason,
+    } = e
+    else {
+        let err = CountsFitError::new_err(message);
+        if let CountsError::GridNotConverged { max_grid_shift } = e {
+            return Python::attach(|py| {
+                err.value(py)
+                    .setattr("max_grid_shift", max_grid_shift)
+                    .map(|()| err)
+            })
+            .unwrap_or_else(|e| e);
+        }
+        return err;
+    };
+    let bounds: Vec<_> = active_bounds
+        .iter()
+        .map(|b| match b {
+            Some(nereids_counts::ActiveBound::Lower) => "lower",
+            Some(nereids_counts::ActiveBound::Upper) => "upper",
+            Some(nereids_counts::ActiveBound::Both) => "fixed",
+            None => "free",
+        })
+        .collect();
+    let moving: Vec<_> = moving.iter().map(|&i| parameter_names[i].clone()).collect();
+    let statistic = 2. * half_deviance;
+    let cancelled = reason == "cancelled";
+    Python::attach(|py| -> PyResult<PyErr> {
+        let class = py
+            .import("nereids.solver_errors")?
+            .getattr("CountsDidNotConverge")?;
+        let error = PyErr::from_value(class.call1((message,))?);
+        let value = error.value(py);
+        value.setattr("parameters", parameters)?;
+        value.setattr("parameter_names", parameter_names)?;
+        value.setattr("active_bounds", bounds)?;
+        value.setattr("moving", moving)?;
+        value.setattr("statistic", statistic)?;
+        value.setattr("iterations", iterations)?;
+        value.setattr("cancelled", cancelled)?;
+        Ok(error)
+    })
+    .unwrap_or_else(|e| e)
 }
 
 type ReferenceSpec = (Limits, Limits, String, Vec<Limits>, Option<GridSpec>, f64);
@@ -263,8 +332,22 @@ fn _counts(
     if mode == "open" {
         let total = cube.regions.into_iter().next().unwrap();
         return py
-            .detach(|| nereids_counts::fit_open_beam_shape(total, &calibration, &config))
+            .detach(|| {
+                super::core::with_fit_progress(
+                    config.max_iterations,
+                    progress.as_ref(),
+                    |control| {
+                        nereids_counts::fit_open_beam_shape_with_control(
+                            total,
+                            &calibration,
+                            &config,
+                            control,
+                        )
+                    },
+                )
+            })?
             .map_err(error)?
+            .beam_coefficients
             .into_py_any(py);
     }
     if let Some((t0, path, family, shape, synthesis, reference_ev)) = reference {
@@ -319,7 +402,20 @@ fn _counts(
             kernel,
         };
         let (mut inner, stats) = py
-            .detach(|| calibrate_counts(&cube.regions[0], &reference, &config))
+            .detach(|| {
+                super::core::with_fit_progress(
+                    config.max_iterations,
+                    progress.as_ref(),
+                    |control| {
+                        calibrate_counts_with_control(
+                            &cube.regions[0],
+                            &reference,
+                            &config,
+                            control,
+                        )
+                    },
+                )
+            })?
             .map_err(error)?;
         if family == "fixed" {
             inner.resolution = calibration
@@ -331,7 +427,15 @@ fn _counts(
     }
     if single {
         let fit = py
-            .detach(|| fit_counts(&cube.regions[0], &calibration, &config))
+            .detach(|| {
+                super::core::with_fit_progress(
+                    config.max_iterations,
+                    progress.as_ref(),
+                    |control| {
+                        fit_counts_with_control(&cube.regions[0], &calibration, &config, control)
+                    },
+                )
+            })?
             .map_err(error)?;
         return vec![(PyCountsFit::from(fit), Option::<String>::None)].into_py_any(py);
     }
@@ -347,7 +451,7 @@ fn _counts(
         .into_iter()
         .map(|r| match r {
             Ok(f) => (Some(PyCountsFit::from(f)), None),
-            Err(e) => (None, Some(e.to_string())),
+            Err(e) => (None, Some(error(e).into_value(py))),
         })
         .collect();
     (fits, map.complete).into_py_any(py)

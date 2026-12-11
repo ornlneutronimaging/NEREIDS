@@ -198,7 +198,7 @@ fn py_trace_detectability(
             trace: &trace_data,
             trace_ppm,
         })
-        .map_err(|e| format!("trace_detectability failed: {e:?}"))
+        .map_err(|e| format!("trace_detectability failed: {e}"))
     });
     let report = report.map_err(pyo3::exceptions::PyValueError::new_err)?;
 
@@ -270,7 +270,7 @@ fn py_trace_detectability_survey(
             &candidates.iter().collect::<Vec<_>>(),
             trace_ppm,
         )
-        .map_err(|e| format!("trace_detectability_survey failed: {e:?}"))
+        .map_err(|e| format!("trace_detectability_survey failed: {e}"))
     });
     let results = results.map_err(pyo3::exceptions::PyValueError::new_err)?;
 
@@ -427,6 +427,7 @@ impl From<TransmissionFit> for PyFit {
 #[derive(FromPyObject)]
 #[pyo3(from_item_all)]
 struct Options {
+    max_iterations: usize,
     region: Option<(Vec<bool>, bool, bool, bool)>,
     bin_edges_us: Option<Vec<f64>>,
     incident_flux: Option<Vec<(f64, f64)>>,
@@ -442,8 +443,75 @@ struct Options {
     grid: Option<GridSpec>,
     width_reference_ev: f64,
 }
+
 fn error(e: TransmissionError) -> PyErr {
-    PyValueError::new_err(format!("{e:?}"))
+    let message = e.to_string();
+    let TransmissionError::IterationLimit(last) = e else {
+        return Python::attach(|py| -> PyResult<PyErr> {
+            let err = PyValueError::new_err(message);
+            let value = err.value(py);
+            match e {
+                TransmissionError::InvalidSigma { point }
+                | TransmissionError::NonFinitePrediction { point } => {
+                    value.setattr("bin", point)?
+                }
+                TransmissionError::NonFiniteJacobian { point, role } => {
+                    value.setattr("bin", point)?;
+                    value.setattr("parameter", role.to_string())?;
+                }
+                TransmissionError::LostSensitivity { role }
+                | TransmissionError::Model(
+                    ModelError::OutsideBounds(role) | ModelError::DifferenceStep(role),
+                ) => value.setattr("parameter", role.to_string())?,
+                TransmissionError::InsufficientPoints { included, free } => {
+                    value.setattr("included", included)?;
+                    value.setattr("free", free)?;
+                }
+                TransmissionError::GridNotConverged {
+                    level,
+                    max_grid_shift,
+                } => {
+                    value.setattr("level", level)?;
+                    value.setattr("max_grid_shift", max_grid_shift)?;
+                }
+                _ => {}
+            }
+            Ok(err)
+        })
+        .unwrap_or_else(|err| err);
+    };
+    let parameters: Vec<_> = last.parameters.iter().map(|p| p.value).collect();
+    let parameter_names: Vec<_> = last.parameters.iter().map(|p| p.role.to_string()).collect();
+    let bounds: Vec<_> = last
+        .parameters
+        .iter()
+        .map(|p| match p.bound {
+            ActiveBound::Lower => "lower",
+            ActiveBound::Upper => "upper",
+            ActiveBound::Fixed => "fixed",
+            ActiveBound::Free => "free",
+        })
+        .collect();
+    let moving: Vec<_> = last.moving.iter().map(ToString::to_string).collect();
+    let statistic = last.chi_square;
+    let iterations = last.iterations;
+    let cancelled = last.cancelled;
+    Python::attach(|py| -> PyResult<PyErr> {
+        let class = py
+            .import("nereids.solver_errors")?
+            .getattr("TransmissionDidNotConverge")?;
+        let error = PyErr::from_value(class.call1((message,))?);
+        let value = error.value(py);
+        value.setattr("parameters", parameters)?;
+        value.setattr("parameter_names", parameter_names)?;
+        value.setattr("active_bounds", bounds)?;
+        value.setattr("moving", moving)?;
+        value.setattr("statistic", statistic)?;
+        value.setattr("iterations", iterations)?;
+        value.setattr("cancelled", cancelled)?;
+        Ok(error)
+    })
+    .unwrap_or_else(|e| e)
 }
 
 fn owned_spectra<T: numpy::Element + Copy>(
@@ -563,7 +631,7 @@ fn _transmission(
             scale,
             Some(&window_mask),
         )
-        .map_err(|e| PyValueError::new_err(format!("{e:?}")))?,
+        .map_err(|e| PyValueError::new_err(format!("{e}")))?,
         background: parameters(options.background)?,
         time_zero_us: parameter(options.t0_us)?,
         path_m: parameter(options.flight_path_m)?,
@@ -586,8 +654,14 @@ fn _transmission(
     };
     match mode {
         "fit" => PyFit::from(
-            py.detach(|| fit_transmission(&data, &config))
-                .map_err(error)?,
+            py.detach(|| {
+                super::core::with_fit_progress(
+                    options.max_iterations,
+                    progress.as_ref(),
+                    |control| fit_transmission_with_control(&data, &config, control),
+                )
+            })?
+            .map_err(error)?,
         )
         .into_py_any(py),
         "calibrate" => {
@@ -598,8 +672,16 @@ fn _transmission(
             };
             calibration_result(
                 py,
-                py.detach(|| calibrate_transmission(&data, &reference, &config))
-                    .map_err(error)?,
+                py.detach(|| {
+                    super::core::with_fit_progress(
+                        options.max_iterations,
+                        progress.as_ref(),
+                        |control| {
+                            calibrate_transmission_with_control(&data, &reference, &config, control)
+                        },
+                    )
+                })?
+                .map_err(error)?,
             )
         }
         "map" => {
@@ -625,11 +707,12 @@ fn _transmission(
             let map = py
                 .detach(|| {
                     super::core::with_progress(progress.as_ref(), |cancel| {
-                        map_transmission_with_region(
+                        map_transmission_with_control(
                             &cube,
                             &config,
                             &Progress { cancel },
                             region.as_ref(),
+                            &FitControl::new(options.max_iterations),
                         )
                     })
                 })?
@@ -639,7 +722,7 @@ fn _transmission(
                 .into_iter()
                 .map(|r| match r {
                     Ok(f) => (Some(PyFit::from(f)), None),
-                    Err(e) => (None, Some(format!("{e:?}"))),
+                    Err(e) => (None, Some(format!("{e}"))),
                 })
                 .collect();
             let held: Vec<_> = map

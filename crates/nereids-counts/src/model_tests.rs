@@ -520,7 +520,11 @@ fn pooled_shape_and_model_domains() {
     cfg.normalization[0] = Parameter::fixed(-1.0);
     assert!(matches!(
         fit_counts(&first, &c, &cfg),
-        Err(CountsError::InvalidPrediction)
+        Err(CountsError::InvalidBin {
+            arm: "sample",
+            value: -1.0,
+            ..
+        })
     ));
     cfg.normalization[0] = Parameter::fixed(1.0);
     cfg.max_iterations = 0;

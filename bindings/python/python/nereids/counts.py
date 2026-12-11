@@ -97,14 +97,14 @@ def _check_axes(edges, kwargs):
 
 def fit_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, *,
                open_beam_background_shape=None, open_beam_background_scale=1.,
-               sample_background_shape=None, sample_background_scale=1., **kwargs):
+               sample_background_shape=None, sample_background_scale=1., max_iter=200, progress=None, **kwargs):
     """Fit paired one-dimensional count spectra in increasing detector-time order."""
     _check_axes(bin_edges_us, kwargs)
     sample, open_beam = map(_integers, (sample_counts, open_beam_counts))
     if sample.ndim != 1 or open_beam.ndim != 1:
         raise CountsFitError("one-dimensional spectra are required")
     return _run("fit", sample[None, :], open_beam[None, :], bin_edges_us, isotopes,
-                background=_background(open_beam_background_shape, open_beam_background_scale,
+                max_iter=max_iter, progress=progress, background=_background(open_beam_background_shape, open_beam_background_scale,
                                        sample_background_shape, sample_background_scale), **kwargs)[0][0]
 
 
@@ -178,7 +178,7 @@ def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None
                        np.zeros(shape, dtype=bool), np.full(shape, None), np.full(shape, None), complete)
     for (y, x), (fit, error) in zip(zip(*np.nonzero(live)), rows):
         result.fits[y, x] = fit
-        result.errors[y, x] = CountsFitError(error) if error is not None else None
+        result.errors[y, x] = error
         if fit is not None:
             result.refinement_level_map[y, x] = fit.refinement_level
             result.max_grid_shift_map[y, x] = fit.max_grid_shift
@@ -196,7 +196,7 @@ def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=Non
                      t0_us, flight_path_m=None, family=None, shape=None,
                      grid=None, width_reference_ev=1.0,
                      open_beam_background_shape=None, open_beam_background_scale=1.,
-                     sample_background_shape=None, sample_background_scale=1., **kwargs):
+                     sample_background_shape=None, sample_background_scale=1., max_iter=200, progress=None, **kwargs):
     """Fit an instrument to reference counts on measured time-bin edges."""
     from .transmission import _check_calibration, _limits, _resolution_shape
 
@@ -216,14 +216,14 @@ def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=Non
     kwargs.setdefault("fix_densities", "density_free" not in kwargs)
     return _run("calibrate", sample[None, :], open_beam[None, :], bin_edges_us, isotopes,
                 t0_us=t0[0], flight_path_m=None if kwargs.get("resolution") else path[0],
-                reference=reference, background=_background(open_beam_background_shape, open_beam_background_scale,
+                reference=reference, max_iter=max_iter, progress=progress, background=_background(open_beam_background_shape, open_beam_background_scale,
                                        sample_background_shape, sample_background_scale), **kwargs)
 
 
 def fit_open_beam_shape(open_beam_counts, bin_edges_us, *, flight_path_m=None, t0_us=None,
                         calibration=None, resolution=None, delta_t_us=None, delta_l_m=None,
                         delta_e_us=None, interior_knots=0, nodes_per_bin=4, max_iter=200,
-                        excluded=None, open_beam_background_shape=None, open_beam_background_scale=1.):
+                        progress=None, excluded=None, open_beam_background_shape=None, open_beam_background_scale=1.):
     """Estimate log-beam spline coefficients from one open-beam spectrum on measured time bins."""
     beam = _integers(open_beam_counts)
     if beam.ndim != 1:
@@ -231,5 +231,5 @@ def fit_open_beam_shape(open_beam_counts, bin_edges_us, *, flight_path_m=None, t
     return _run("open", beam[None, :], beam[None, :], bin_edges_us, [], flight_path_m=flight_path_m,
                 t0_us=t0_us, calibration=calibration, resolution=resolution, delta_t_us=delta_t_us,
                 delta_l_m=delta_l_m, delta_e_us=delta_e_us, interior_knots=interior_knots,
-                nodes_per_bin=nodes_per_bin, max_iter=max_iter, excluded=excluded,
+                nodes_per_bin=nodes_per_bin, max_iter=max_iter, progress=progress, excluded=excluded,
                 background=_background(open_beam_background_shape, open_beam_background_scale, None, 1.))

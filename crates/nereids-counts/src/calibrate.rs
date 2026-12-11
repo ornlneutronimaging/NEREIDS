@@ -2,6 +2,7 @@ use crate::model::{CountsModel, GroupPlan, Prepared, Sources};
 use crate::poisson::{PoissonError, PoissonModel, fit_poisson};
 use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsGroup, Parameter};
 use crate::{CalibrationBound, CalibrationRole};
+use nereids_core::solver::FitControl;
 use nereids_core::units::EnergyScale;
 use nereids_physics::calibration::{CalibrationStatistics, FitStatistic};
 use nereids_physics::doppler::SourceSpectrum;
@@ -142,8 +143,15 @@ impl CalibrationModel<'_> {
             }
             let l = self.predict(&left)?;
             let r = self.predict(&right)?;
-            for (row, (a, b)) in rows.iter_mut().zip(l.into_iter().zip(r)) {
+            for (bin, (row, (a, b))) in rows.iter_mut().zip(l.into_iter().zip(r)).enumerate() {
                 row[i] = (b - a) / width;
+                if !row[i].is_finite() {
+                    return Err(self.data.invalid_bin(
+                        bin,
+                        format!("derivative for {}", self.parameter_names[i]),
+                        row[i],
+                    ));
+                }
             }
         }
         Ok(rows)
@@ -165,6 +173,20 @@ pub fn calibrate_counts(
     data: &CountsData,
     reference: &Reference,
     config: &CountsConfig,
+) -> Result<(Calibration, CalibrationStatistics), CountsError> {
+    calibrate_counts_with_control(
+        data,
+        reference,
+        config,
+        &FitControl::new(config.max_iterations),
+    )
+}
+
+pub fn calibrate_counts_with_control(
+    data: &CountsData,
+    reference: &Reference,
+    config: &CountsConfig,
+    control: &FitControl,
 ) -> Result<(Calibration, CalibrationStatistics), CountsError> {
     data.validate()?;
     let mut config = config.clone();
@@ -260,14 +282,11 @@ pub fn calibrate_counts(
         geometry,
         parameter_names: &parameter_names,
     };
+    let mut offset = 0;
     let (fit, max_grid_shift) = loop {
-        let fit = fit_poisson(
-            &model,
-            &observed,
-            &start,
-            &bounds,
-            model.config.max_iterations,
-        )?;
+        let fit = fit_poisson(&model, &observed, &start, &bounds, control, offset)
+            .map_err(|e| crate::fit::named_error(e, data, || parameter_names.clone()))?;
+        offset = fit.iterations;
         let fine = CalibrationModel {
             level: model.level + 1,
             sources: sources_at(model.level + 1)?,

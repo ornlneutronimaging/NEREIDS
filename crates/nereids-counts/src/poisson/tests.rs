@@ -6,7 +6,7 @@ fn fit_poisson(
     start: &[f64],
     bounds: &[(f64, f64)],
 ) -> Result<PoissonFit, PoissonError> {
-    super::fit_poisson(model, counts, start, bounds, 200)
+    super::fit_poisson(model, counts, start, bounds, &FitControl::new(200), 0)
 }
 
 fn close(actual: f64, expected: f64, tolerance: f64) {
@@ -478,7 +478,12 @@ fn singleton_box_and_overflow() {
     let model = Given(vec![1.0], vec![vec![1e155]]);
     assert_eq!(
         fit_poisson(&model, &[Some(1)], &[1.0], &[(0.0, 2.0)]),
-        Err(PoissonError::NumericalRange)
+        Err(PoissonError::Overflow {
+            bin: 0,
+            parameter: 0,
+            quantity: "Fisher information",
+            value: f64::INFINITY
+        })
     );
     assert_eq!(
         half_deviance(&[Some(1)], &[]),
@@ -529,6 +534,14 @@ fn transient_zero_column() {
     close(fit.parameters[0], 2., 1e-10);
     close(fit.parameters[1], 3., 1e-10);
     close(fit.covariance[1][1].unwrap(), (16. + 9. * 12.) / 4., 1e-8);
-    let err = super::fit_poisson(&Product, &observed, &[0., 1.], &bounds, 0).unwrap_err();
+    let err = super::fit_poisson(
+        &Product,
+        &observed,
+        &[0., 1.],
+        &bounds,
+        &FitControl::new(0),
+        0,
+    )
+    .unwrap_err();
     assert!(matches!(err, PoissonError::IterationLimit(_)));
 }

@@ -56,6 +56,16 @@ pub fn map_transmission_with_region(
     progress: &Progress<'_>,
     region: Option<&RegionNuisance<'_>>,
 ) -> Result<TransmissionMap, TransmissionError> {
+    map_transmission_with_control(cube, config, progress, region, &FitControl::new(500))
+}
+
+pub fn map_transmission_with_control(
+    cube: &TransmissionCube<'_>,
+    config: &TransmissionConfig<'_>,
+    progress: &Progress<'_>,
+    region: Option<&RegionNuisance<'_>>,
+    control: &FitControl,
+) -> Result<TransmissionMap, TransmissionError> {
     let count = cube
         .rows
         .checked_mul(cube.columns)
@@ -128,7 +138,7 @@ pub fn map_transmission_with_region(
                 *s = f64::INFINITY;
             }
         }
-        let fit = fit_transmission(
+        let fit = fit_transmission_with_control(
             &TransmissionData {
                 transmission: &mean,
                 sigma: &sigma,
@@ -136,6 +146,7 @@ pub fn map_transmission_with_region(
                 ..pixel(0)
             },
             config,
+            control,
         )?;
         for p in &fit.parameters {
             let value = Parameter::Fixed(p.value);
@@ -179,7 +190,7 @@ pub fn map_transmission_with_region(
             }
             (domain, Vec::new())
         });
-        pixels.push(fit_cached(&data, config, levels, Some(domain)));
+        pixels.push(fit_cached(&data, config, levels, Some(domain), control));
     }
     Ok(TransmissionMap {
         rows: cube.rows,

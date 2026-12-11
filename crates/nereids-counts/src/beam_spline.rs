@@ -89,6 +89,7 @@ impl BeamSpline {
         Self::new(&knots)
     }
 
+    #[cfg(test)]
     pub(crate) fn interior_knots(&self) -> &[f64] {
         &self.knots[4..self.knots.len() - 4]
     }

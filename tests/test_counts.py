@@ -58,6 +58,25 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     assert fit.normalization[0] == pytest.approx(0.4)
     assert fit.half_deviance == pytest.approx(0.0, abs=1e-11)
     assert fit.degrees_of_freedom == 0
+    for cal in (False, True):
+        func = nereids.calibrate_counts if cal else nereids.fit_counts
+        options = dict(kwargs, t0_us=0.) if cal else kwargs
+        for cancelled, limit in ((False, 1), (True, 10)):
+            history = []
+            def report(iteration, statistic, change):
+                history.append((iteration, statistic, change))
+                return cancelled and iteration == 1
+            with pytest.raises(nereids.CountsDidNotConverge) as stopped:
+                func([80], [100], edges, [], **options, progress=report, max_iter=limit)
+            err = stopped.value
+            assert history[0][2] == 0. and history[-1][2] > 0.
+            assert err.iterations == history[-1][0] == 1
+            assert err.statistic == history[-1][1] and err.cancelled == cancelled
+            assert err.moving and len(err.parameters) == len(err.parameter_names) == len(err.active_bounds)
+    with pytest.raises(nereids.CountsFitError) as invalid:
+        nereids.fit_counts([80], [100], edges, [], flight_path_m=10.,
+                          normalization=[-1., 0., 0.], fixed_log_beam=[0.] * 4)
+    assert (invalid.value.arm, invalid.value.time_us, invalid.value.value) == ("sample", 100.5, -1.)
     result = nereids.map_counts([[[80, 0]]], [[[100, 0]]], edges, [], **kwargs)
     assert result.statistic_map[0, 0] == pytest.approx(fit.statistic)
     assert result.n_converged == 1

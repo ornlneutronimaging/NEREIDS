@@ -137,6 +137,15 @@ fn time_origin(data: &TransmissionData, reference: &Reference, config: &Transmis
 }
 ```
 
+## map_transmission_with_region
+
+```rust
+use nereids_transmission::fit::*;
+fn regional_map(cube: &TransmissionCube, config: &TransmissionConfig, region: &RegionNuisance) -> Result<TransmissionMap, TransmissionError> {
+    map_transmission_with_region(cube, config, &Progress { cancel: &|_, _| false }, Some(region))
+}
+```
+
 ## trace_detectability
 
 ```rust
