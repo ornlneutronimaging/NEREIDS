@@ -112,6 +112,22 @@ impl<'a> Limited<'a> {
         })
     }
 
+    pub(super) fn features(&self, lines: &mut Vec<(f64, f64)>) -> Result<(), Error> {
+        for group in &self.groups {
+            for pole in &group.poles {
+                let cm = channel::lab_to_cm_energy(pole.energy, self.awr);
+                let mut width = pole.capture;
+                for (c, &a) in group.channels.iter().zip(&pole.amplitudes) {
+                    if a != 0.0 {
+                        width += 2.0 * a * a * factors(c, cm + c.q)?.im;
+                    }
+                }
+                lines.push((pole.energy, width));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn evaluate(&self, energy: f64) -> Result<CrossSections, Error> {
         let cm = channel::lab_to_cm_energy(energy, self.awr);
         let scale = channel::pi_over_k_squared_barns(energy, self.awr);

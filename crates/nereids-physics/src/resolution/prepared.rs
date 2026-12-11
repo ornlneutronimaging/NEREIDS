@@ -18,7 +18,7 @@ impl Row {
         let total: f64 = entries.iter().map(|&(_, weight)| weight).sum();
         // Discard at most one machine epsilon of the row mass in total.
         let cutoff = total * f64::EPSILON / entries.len().max(1) as f64;
-        entries.retain(|&(_, weight)| weight > cutoff);
+        entries.retain(|&(_, weight)| weight.abs() > cutoff);
         let mass = entries.iter().map(|&(_, weight)| weight).sum();
         let runs = entries
             .chunk_by(|a, b| a.0 + 1 == b.0)
@@ -67,17 +67,28 @@ impl Prepared {
                     let e = grid.energies[i];
                     let t = scale.tof_us(e);
                     let mut entries: Vec<(usize, f64)> = Vec::new();
-                    g.kernel(t)
-                        .energy_intervals(e, 2.0 * e / t, &grid.energies, |j, p, upper| {
-                            if let Some(last) = entries.last_mut()
-                                && last.0 == j
-                            {
-                                last.1 += p - upper;
-                            } else {
-                                entries.push((j, p - upper));
+                    g.kernel(t).energy_intervals(
+                        e,
+                        2.0 * e / t,
+                        &grid.energies,
+                        grid.quadratic,
+                        |j, p, upper, curvature| {
+                            let pair = j - j % 2;
+                            let first = if grid.quadratic { pair } else { j };
+                            let last = if grid.quadratic { pair + 2 } else { j + 1 };
+                            let begin = entries.first().map_or(first, |&(i, _)| i);
+                            for k in entries.last().map_or(first, |&(i, _)| i + 1)..=last {
+                                entries.push((k, 0.));
                             }
-                            entries.push((j + 1, upper));
-                        });
+                            entries[j - begin].1 += p - upper;
+                            entries[j + 1 - begin].1 += upper;
+                            if curvature != 0. {
+                                entries[pair - begin].1 -= curvature;
+                                entries[pair + 1 - begin].1 += 2. * curvature;
+                                entries[pair + 2 - begin].1 -= curvature;
+                            }
+                        },
+                    );
                     if entries.is_empty() {
                         entries.push((i, 1.0));
                     }

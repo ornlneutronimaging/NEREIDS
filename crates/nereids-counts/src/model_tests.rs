@@ -385,3 +385,5 @@ fn pooled_shape_and_model_domains() {
         Err(CountsError::Physics(_))
     ));
 }
+
+mod grid;

@@ -85,6 +85,16 @@ impl FlightTimeGrid {
             last - bin_edges_us[last_index - 1],
             upper,
         )?;
+        Self::on_boundaries(boundaries, nodes_per_bin)
+    }
+
+    pub(crate) fn on_boundaries(
+        boundaries: Vec<f64>,
+        nodes_per_bin: usize,
+    ) -> Result<Self, GridError> {
+        if nodes_per_bin == 0 {
+            return Err(GridError::ZeroNodes);
+        }
         let size = (boundaries.len() - 1)
             .checked_mul(nodes_per_bin)
             .ok_or(GridError::UnrepresentableGrid)?;

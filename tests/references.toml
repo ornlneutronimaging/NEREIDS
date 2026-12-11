@@ -1264,3 +1264,35 @@ source = "First seeded Gaussian draw of the density-temperature coverage fixture
 ["nereids-transmission::lm::tests::relative_step_uphill_bound"]
 kind = "closed-form"
 source = "Two unit-weight observations of 1+1e-9. At p=1 the unit-slope model predicts gain 2e-18; jumps of 2e-9 and 1e-3 yield uphill chi-square changes below and above the scaled-step bound."
+
+["nereids-transmission::fit::tests::grid::joint_grid_recovery"]
+tier = "slow"
+kind = "other-implementation"
+fixture = "crates/nereids-transmission/tests/data/grid_points.csv"
+generator = "crates/nereids-transmission/tests/data/grid_quadrature.py"
+version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947."
+
+["nereids-transmission::fit::tests::grid::grid_limit_returns_shift"]
+tier = "slow"
+kind = "other-implementation"
+fixture = "crates/nereids-transmission/tests/data/grid_points.csv"
+generator = "crates/nereids-transmission/tests/data/grid_quadrature.py"
+version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947."
+
+["nereids-counts::model_tests::grid::joint_grid_recovery"]
+tier = "slow"
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/grid_counts.csv"
+generator = "crates/nereids-transmission/tests/data/grid_quadrature.py"
+version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947."
+
+["nereids-counts::model_tests::grid::poisson_grid_recovery"]
+tier = "slow"
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/grid_counts.csv"
+generator = "crates/nereids-transmission/tests/data/grid_quadrature.py"
+version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947."
+
+["nereids-physics::resolution::tests::gaussian_quadratic_moment"]
+kind = "closed-form"
+source = "Gaussian second central moment of the exp(-x²/W²) density is W²/2. Folding (E−10)² at e therefore gives (e−10)² + W²/2."

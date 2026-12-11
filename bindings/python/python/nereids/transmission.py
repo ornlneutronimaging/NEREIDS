@@ -125,6 +125,14 @@ class TransmissionMap:
         return np.divide(cost, dof, out=np.full_like(cost, np.nan), where=dof > 0)
 
     @property
+    def refinement_level_map(self):
+        return self._field("refinement_level")
+
+    @property
+    def max_grid_shift_map(self):
+        return self._field("max_grid_shift")
+
+    @property
     def temperature_map(self):
         return self._field("temperature_k")
 

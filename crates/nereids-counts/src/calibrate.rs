@@ -75,7 +75,9 @@ impl Reference {
     }
 }
 
+#[derive(Clone)]
 struct CalibrationModel<'a> {
+    level: usize,
     data: &'a CountsData,
     config: CountsConfig,
     reference: &'a Reference,
@@ -85,14 +87,14 @@ struct CalibrationModel<'a> {
 impl CalibrationModel<'_> {
     fn predict(&self, p: &[f64]) -> Result<Vec<f64>, CountsError> {
         let c = self.reference.calibration(p)?;
-        let model = CountsModel::new(self.data, &c, &self.config)?;
+        let model = CountsModel::at_level(self.data, &c, &self.config, self.level)?;
         let (mut open, sample) = model.predict(&p[self.geometry.len()..])?;
         open.extend(sample);
         Ok(open)
     }
     fn derivatives(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, CountsError> {
         let c = self.reference.calibration(p)?;
-        let model = CountsModel::new(self.data, &c, &self.config)?;
+        let model = CountsModel::at_level(self.data, &c, &self.config, self.level)?;
         let n = self.geometry.len();
         let mut rows = model
             .jacobian(&p[n..])?
@@ -152,7 +154,8 @@ pub fn calibrate_counts(
     for p in &geometry {
         p.validate()?;
     }
-    let model = CalibrationModel {
+    let mut model = CalibrationModel {
+        level: 0,
         data,
         config,
         reference,
@@ -171,13 +174,31 @@ pub fn calibrate_counts(
             "calibration has more unknowns than observations",
         ));
     }
-    let fit = fit_poisson(
-        &model,
-        &data.observed(),
-        &start,
-        &bounds,
-        model.config.max_iterations,
-    )?;
+    let observed = data.observed();
+    let fit = loop {
+        let fit = fit_poisson(
+            &model,
+            &observed,
+            &start,
+            &bounds,
+            model.config.max_iterations,
+        )?;
+        let fine = CalibrationModel {
+            level: model.level + 1,
+            ..model.clone()
+        };
+        let shift = crate::fit::grid_shift(&model, &fine, &observed, &fit)?;
+        if shift <= 0.1 {
+            break fit;
+        }
+        if model.level == 3 {
+            return Err(CountsError::GridNotConverged {
+                max_grid_shift: shift,
+            });
+        }
+        start = fit.parameters;
+        model = fine;
+    };
     let mut result = reference.calibration(&fit.parameters)?;
     use CalibrationRole::*;
     let widths: &[CalibrationRole] = match reference.kernel {

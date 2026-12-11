@@ -272,6 +272,8 @@ impl PyCalibration {
 
 #[pyclass(name = "TransmissionFit", get_all, frozen)]
 struct PyFit {
+    refinement_level: usize,
+    max_grid_shift: f64,
     termination: &'static str,
     predicted: Vec<f64>,
     densities: Vec<f64>,
@@ -311,6 +313,8 @@ impl From<TransmissionFit> for PyFit {
             chi_square: f.chi_square,
             degrees_of_freedom: f.degrees_of_freedom,
             iterations: f.iterations,
+            refinement_level: f.refinement_level,
+            max_grid_shift: f.max_grid_shift,
             covariance: f.covariance,
             roles: vec![],
             values: vec![],

@@ -169,7 +169,7 @@ fn resolution_grid(
     response: &Resolution,
     multi: &[(ResonanceData, f64)],
 ) -> resolution::WorkingGrid {
-    let grid = resolution::working_grid(energies, response).unwrap();
+    let grid = resolution::working_grid(energies, response, &[], 0).unwrap();
     if grid.is_identity() || grid.energies.len() < 2 {
         return grid;
     }

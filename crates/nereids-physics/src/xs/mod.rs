@@ -213,6 +213,28 @@ impl<'a> CrossSectionPlan<'a> {
         })
     }
 
+    /// Return resolved resonance centres and total natural widths in eV, including out-of-window poles.
+    pub fn features(&self) -> Result<Vec<(f64, f64)>, CrossSectionError> {
+        let mut lines = Vec::new();
+        for range in &self.ranges {
+            match &range.formalism {
+                Formalism::Limited(limited) => limited.features(&mut lines)?,
+                Formalism::Resolved(_) => {
+                    for g in &range.data.l_groups {
+                        lines.extend(g.resonances.iter().map(|r| {
+                            (
+                                r.energy,
+                                r.gn.abs() + r.gg.abs() + r.gfa.abs() + r.gfb.abs(),
+                            )
+                        }));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(lines)
+    }
+
     /// Evaluate energies in input order and report the first unsupported range.
     pub fn evaluate(&self, energies: &[f64]) -> Result<Vec<CrossSections>, CrossSectionError> {
         energies

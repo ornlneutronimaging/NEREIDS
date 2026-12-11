@@ -8,6 +8,7 @@ pub struct WorkingGrid {
     pub energies: Vec<f64>,
     pub data_indices: Vec<usize>,
     pub(super) prepared: Option<Arc<Prepared>>,
+    pub(super) quadratic: bool,
 }
 
 impl WorkingGrid {
@@ -15,6 +16,7 @@ impl WorkingGrid {
         Self {
             energies: energies.to_vec(),
             prepared: None,
+            quadratic: false,
             data_indices: (0..energies.len()).collect(),
         }
     }
@@ -68,6 +70,7 @@ impl WorkingGrid {
         }
         if !extra.is_empty() {
             let data = self.extract(base);
+            self.quadratic = false;
             self.energies.extend(extra);
             self.energies.sort_unstable_by(f64::total_cmp);
             self.energies.dedup();
@@ -109,9 +112,69 @@ impl WorkingGrid {
     }
 }
 
+pub fn refine_energy_grid(
+    edges: &[f64],
+    features: &[(f64, f64)],
+    level: usize,
+    nodes_per_cell: usize,
+) -> Result<Vec<f64>, ResolutionError> {
+    if nodes_per_cell == 0
+        || edges.is_empty()
+        || edges.iter().any(|&e| !e.is_finite() || e <= 0.0)
+        || edges.windows(2).any(|e| e[0] >= e[1])
+        || features
+            .iter()
+            .any(|&(c, w)| !c.is_finite() || !w.is_finite() || w < 0.0)
+    {
+        return Err(ResolutionError::GridRange);
+    }
+    let divisions = 1usize
+        .checked_shl(u32::try_from(level).map_err(|_| ResolutionError::GridRange)?)
+        .ok_or(ResolutionError::GridRange)?;
+    let gauss_gap = std::f64::consts::FRAC_PI_2 / nodes_per_cell as f64;
+    let mut out = vec![edges[0]];
+    let mut right = Vec::new();
+    for pair in edges.windows(2) {
+        right.push(pair[1]);
+        let mut a = pair[0];
+        while let Some(b) = right.pop() {
+            let gap = (b - a) * (gauss_gap * (b / a)).min(1.);
+            let fine = features.iter().any(|&(c, w)| {
+                let distance = (a - c).max(c - b).max(0.);
+                // At 96 intervals per width the two-line temperature bias is below 0.04 K; at 64 it exceeds 0.06 K.
+                w > 0. && gap * 96. > w.max(distance)
+            });
+            if fine {
+                let mid = a.midpoint(b);
+                if mid == a || mid == b {
+                    return Err(ResolutionError::GridRange);
+                }
+                right.push(b);
+                right.push(mid);
+            } else {
+                if divisions > 1_000_000usize.saturating_sub(out.len()) {
+                    return Err(ResolutionError::GridRange);
+                }
+                for k in 1..divisions {
+                    let e = (b - a).mul_add(k as f64 / divisions as f64, a);
+                    if e <= *out.last().unwrap() || e >= b {
+                        return Err(ResolutionError::GridRange);
+                    }
+                    out.push(e);
+                }
+                out.push(b);
+                a = b;
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub fn working_grid(
     energies: &[f64],
     resolution: &Resolution,
+    features: &[(f64, f64)],
+    level: usize,
 ) -> Result<WorkingGrid, ResolutionError> {
     if energies.iter().any(|e| !e.is_finite() || *e <= 0.0)
         || energies.windows(2).any(|e| e[1] <= e[0])
@@ -167,8 +230,21 @@ pub fn working_grid(
     let mut grid = WorkingGrid {
         prepared: None,
         energies: work,
+        quadratic: false,
         data_indices: (start..start + energies.len()).collect(),
     };
+    let point = matches!(resolution, Resolution::Gaussian(g)
+        if g.delta_t_us() == 0. && g.delta_l_m() == 0. && g.delta_e_us() == 0.);
+    if !point && (level > 0 || !features.is_empty()) && (low_extent > 0.0 || high_extent > 0.0) {
+        grid.quadratic = level > 0
+            && features.is_empty()
+            && matches!(resolution, Resolution::Gaussian(g) if g.delta_e_us() == 0.);
+        grid.energies = refine_energy_grid(&grid.energies, features, level, 1)?;
+        grid.data_indices = energies
+            .iter()
+            .map(|e| grid.energies.partition_point(|x| x < e))
+            .collect();
+    }
     grid.prepared = Some(Arc::new(Prepared::new(&grid, resolution)));
     Ok(grid)
 }

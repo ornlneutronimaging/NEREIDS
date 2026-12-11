@@ -105,6 +105,8 @@ class CountsMap:
     degrees_of_freedom_map: np.ndarray
     temperature_map: np.ndarray
     temperature_uncertainty_map: np.ndarray
+    refinement_level_map: np.ndarray
+    max_grid_shift_map: np.ndarray
     converged_map: np.ndarray
     fits: np.ndarray
     errors: np.ndarray
@@ -138,11 +140,14 @@ def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None
     errors = np.full_like(densities, np.nan)
     result = CountsMap(densities, errors, np.full(shape, np.nan), np.zeros(shape, dtype=int),
                        np.full(shape, np.nan), np.full(shape, np.nan),
+                       np.full(shape, np.nan), np.full(shape, np.nan),
                        np.zeros(shape, dtype=bool), np.full(shape, None), np.full(shape, None))
     for (y, x), (fit, error) in zip(zip(*np.nonzero(live)), rows):
         result.fits[y, x] = fit
         result.errors[y, x] = CountsFitError(error) if error is not None else None
         if fit is not None:
+            result.refinement_level_map[y, x] = fit.refinement_level
+            result.max_grid_shift_map[y, x] = fit.max_grid_shift
             result.converged_map[y, x] = True
             result.density_maps[:, y, x] = fit.densities
             result.uncertainty_maps[:, y, x] = fit.uncertainties

@@ -77,6 +77,8 @@ struct Column {
 
 pub(crate) struct TransmissionModel<'a> {
     times_us: Vec<f64>,
+    features: Vec<(f64, f64)>,
+    level: usize,
     reversed: bool,
     layout: Layout,
     plans: Vec<Vec<(CrossSectionPlan<'a>, f64)>>,
@@ -96,6 +98,15 @@ impl<'a> TransmissionModel<'a> {
         times_us: &[f64],
         groups: &[Vec<(&'a ResonanceData, f64)>],
         layout: Layout,
+    ) -> Result<Self, ModelError> {
+        Self::at_level(times_us, groups, layout, 0)
+    }
+
+    pub(crate) fn at_level(
+        times_us: &[f64],
+        groups: &[Vec<(&'a ResonanceData, f64)>],
+        layout: Layout,
+        level: usize,
     ) -> Result<Self, ModelError> {
         if times_us.is_empty() || !times_us.iter().all(|t| t.is_finite()) {
             return Err(ModelError::InvalidTimes);
@@ -117,6 +128,10 @@ impl<'a> TransmissionModel<'a> {
                 "groups, densities or reference energy",
             ));
         }
+        let minimum_temperature = match layout.temperature_k {
+            Parameter::Fixed(t) | Parameter::Free { lower: t, .. } => t.max(0.),
+        };
+        let mut features = Vec::new();
         let mut plans = Vec::new();
         for group in groups {
             if group.iter().any(|(_, f)| !f.is_finite() || *f < 0.0)
@@ -124,13 +139,24 @@ impl<'a> TransmissionModel<'a> {
             {
                 return Err(ModelError::InvalidConfiguration("isotope fractions"));
             }
-            plans.push(
-                group
-                    .iter()
-                    .filter(|(_, f)| *f > 0.0)
-                    .map(|(data, f)| Ok((CrossSectionPlan::new(data)?, *f)))
-                    .collect::<Result<_, ModelError>>()?,
-            );
+            let mut members = Vec::new();
+            for &(data, fraction) in group.iter().filter(|(_, f)| *f > 0.) {
+                let plan = CrossSectionPlan::new(data)?;
+                for (centre, natural) in plan.features()? {
+                    let width = if centre > 0. {
+                        natural.max(doppler::doppler_width(
+                            centre,
+                            data.awr,
+                            minimum_temperature,
+                        )?)
+                    } else {
+                        natural
+                    };
+                    features.push((centre, width));
+                }
+                members.push((plan, fraction));
+            }
+            plans.push(members);
         }
         let mut start = Vec::new();
         let mut columns = Vec::new();
@@ -158,6 +184,8 @@ impl<'a> TransmissionModel<'a> {
         }
         let mut result = Self {
             times_us,
+            features,
+            level,
             reversed,
             layout,
             plans,
@@ -242,7 +270,10 @@ impl<'a> TransmissionModel<'a> {
                 .instrument
                 .build(v.widths, v.scale.flight_path_m)?,
         };
-        let grid = working_grid(&energies, &resolution)?;
+        let smooth_gaussian = self.features.is_empty()
+            && matches!(&resolution, Resolution::Gaussian(g) if g.delta_e_us() == 0.);
+        let level = self.level + usize::from(smooth_gaussian);
+        let grid = working_grid(&energies, &resolution, &self.features, level)?;
         let basis = energies
             .iter()
             .map(|e| ((e / self.layout.normalization.reference_ev).ln(), e.sqrt()))

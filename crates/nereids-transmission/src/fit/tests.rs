@@ -760,3 +760,5 @@ fn reference_geometry_termination() {
         assert_eq!(fit.termination, Termination::StepSize);
     }
 }
+
+mod grid;

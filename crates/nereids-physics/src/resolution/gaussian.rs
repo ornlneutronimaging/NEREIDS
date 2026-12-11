@@ -165,7 +165,8 @@ impl Gaussian {
         center: f64,
         jacobian: f64,
         energies: &[f64],
-        mut visit: impl FnMut(usize, f64, f64),
+        quadratic: bool,
+        mut visit: impl FnMut(usize, f64, f64, f64),
     ) {
         if self.width == 0.0 && self.decay == 0.0 {
             return;
@@ -177,6 +178,62 @@ impl Gaussian {
         let end = energies
             .partition_point(|&e| e <= center + jacobian * hi)
             .min(energies.len() - 1);
+        if quadratic && self.decay == 0. && self.width > 0. {
+            let energy_width = self.width * jacobian;
+            if energy_width.is_finite() && energy_width > 0. {
+                let edge = |e: f64| {
+                    let z = (e - center) / energy_width;
+                    let tail = 0.5 * complementary_error(z.abs());
+                    let density = if z.abs() < 28. {
+                        (-z * z).exp() / (2. * std::f64::consts::PI.sqrt())
+                    } else {
+                        0.
+                    };
+                    (
+                        z,
+                        tail,
+                        density,
+                        if density == 0. { 0. } else { z * density },
+                    )
+                };
+                let mut left = edge(energies[start]);
+                for j in start..end {
+                    let right = edge(energies[j + 1]);
+                    let (a, ta, wa, za_wa) = left;
+                    let (b, tb, wb, zb_wb) = right;
+                    left = right;
+                    let mass = if a >= 0. {
+                        ta - tb
+                    } else if b <= 0. {
+                        tb - ta
+                    } else {
+                        1. - ta - tb
+                    };
+                    if mass <= 0. {
+                        continue;
+                    }
+                    let width = energies[j + 1] - energies[j];
+                    let r = energy_width / width;
+                    let q = (center - energies[j]) / width;
+                    let moment = wa - wb;
+                    let upper = if r > 1e4 {
+                        mass * (0.5 - (a + b) / (12. * r))
+                    } else {
+                        (q * mass + r * moment).clamp(0., mass)
+                    };
+                    // Half the Gaussian integral of u(1−u), with u in [0,1].
+                    let curve = if r > 1e4 {
+                        mass / 12.
+                    } else {
+                        (0.5 * (q * (1. - q) * mass + r * (1. - 2. * q) * moment
+                            - r * r * (0.5 * mass + za_wa - zb_wb)))
+                            .clamp(0., mass / 8.)
+                    };
+                    visit(j, mass, upper, curve);
+                }
+                return;
+            }
+        }
         for j in start..end {
             let a = (energies[j] - center) / jacobian;
             let b = (energies[j + 1] - center) / jacobian;
@@ -212,7 +269,7 @@ impl Gaussian {
                 moment
             };
             let upper = (moment / width).clamp(0.0, p);
-            visit(j, p, upper);
+            visit(j, p, upper, 0.);
         }
     }
 

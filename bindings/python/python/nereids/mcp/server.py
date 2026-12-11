@@ -638,6 +638,8 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         "density_fits": entries,
         "converged": bool(getattr(result, "converged", True)),
         "iterations": int(result.iterations),
+        "refinement_level": result.refinement_level,
+        "max_grid_shift": result.max_grid_shift,
         "temperature_k": None
         if result.temperature_k is None
         else _finite_float_or_none(result.temperature_k),
@@ -935,6 +937,8 @@ def _process_density_map(
     arrays_to_save: dict[str, Any] = {
         "energies_ev": energies,
         "converged_map": np.asarray(result.converged_map),
+        "refinement_level_map": result.refinement_level_map,
+        "max_grid_shift_map": result.max_grid_shift_map,
         "isotope_names": np.asarray(names),
     }
     if input_kind == "counts":

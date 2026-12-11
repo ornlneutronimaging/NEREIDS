@@ -107,7 +107,7 @@ fn roles(c: &Calibration) -> usize { c.covariance_roles.len() }
 ```rust
 use nereids_physics::resolution::{GaussianParams, Resolution, working_grid};
 let response = Resolution::Gaussian(GaussianParams::new(25., 0.5, 0., 0.).unwrap());
-let mut grid = working_grid(&[9.99, 10.01], &response).unwrap();
+let mut grid = working_grid(&[9.99, 10.01], &response, &[], 0).unwrap();
 grid.sample_resonances(&[(10., 0.0003)]);
 assert!(grid.energies.contains(&10.));
 ```
@@ -126,4 +126,13 @@ assert!(grid.is_identity());
 use nereids_physics::resolution::WorkingGrid;
 let grid = WorkingGrid::identity(&[1., 2., 4.]);
 assert_eq!(grid.data_indices, [0, 1, 2]);
+```
+
+## features
+
+```rust
+use nereids_physics::xs::{CrossSectionError, CrossSectionPlan};
+fn lines(plan: &CrossSectionPlan<'_>) -> Result<Vec<(f64, f64)>, CrossSectionError> {
+    plan.features()
+}
 ```

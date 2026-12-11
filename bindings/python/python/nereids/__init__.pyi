@@ -966,6 +966,8 @@ def detect_bad_pixels(
 class CountsFitError(ValueError): ...
 
 class CountsFit:
+    refinement_level: int
+    max_grid_shift: float
     expected_open: list[float]
     expected_sample: list[float]
     densities: list[float]
@@ -983,6 +985,8 @@ class CountsFit:
     iterations: int
 
 class CountsMap:
+    refinement_level_map: np.ndarray
+    max_grid_shift_map: np.ndarray
     density_maps: np.ndarray
     uncertainty_maps: np.ndarray
     half_deviance_map: np.ndarray
@@ -1012,6 +1016,8 @@ class Calibration:
     def from_dict(d: dict) -> Calibration: ...
 
 class TransmissionFit:
+    refinement_level: int
+    max_grid_shift: float
     termination: str
     predicted: list[float]
     densities: list[float]
@@ -1032,6 +1038,8 @@ class TransmissionFit:
     flight_path_m: float
 
 class TransmissionMap:
+    refinement_level_map: np.ndarray
+    max_grid_shift_map: np.ndarray
     density_maps: np.ndarray
     uncertainty_maps: np.ndarray
     chi_squared_map: np.ndarray

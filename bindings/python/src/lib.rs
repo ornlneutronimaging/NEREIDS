@@ -1167,7 +1167,7 @@ fn sampled_resolution(
     energies: &[f64],
     spectrum: &[f64],
 ) -> Result<Vec<f64>, resolution::ResolutionError> {
-    let grid = resolution::working_grid(energies, res)?;
+    let grid = resolution::working_grid(energies, res, &[], 0)?;
     res.broaden(&grid, &grid.extend_spectrum(spectrum)?)
 }
 

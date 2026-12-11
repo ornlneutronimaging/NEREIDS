@@ -190,7 +190,7 @@ fn gaussian_widths_and_quadrature() {
         GaussianParams::from_fwhm(25., 2. * std::f64::consts::LN_2.sqrt() * w, 0., 0.).unwrap(),
     ] {
         let res = Resolution::Gaussian(g);
-        let grid = working_grid(&energies, &res).unwrap();
+        let grid = working_grid(&energies, &res, &[], 0).unwrap();
         let y = res
             .broaden(&grid, &grid.extend_spectrum(&impulse).unwrap())
             .unwrap();
@@ -218,8 +218,8 @@ fn rebound_path_and_window_support() {
         let rebound = build(25.).with_flight_path(26.).unwrap();
         let true_path = build(26.);
         let energies: Vec<_> = (0..81).map(|i| 10. + i as f64 * 0.01).collect();
-        let a = working_grid(&energies, &rebound).unwrap();
-        let b = working_grid(&energies, &true_path).unwrap();
+        let a = working_grid(&energies, &rebound, &[], 0).unwrap();
+        let b = working_grid(&energies, &true_path, &[], 0).unwrap();
         assert!(a.energies.last() > energies.last());
         assert_eq!(a.energies, b.energies);
         let y: Vec<_> = a
@@ -242,7 +242,7 @@ fn delayed_linear_spectrum_at_window_edge() {
         .map(|i| scale.energy_ev(100. + i as f64 * 0.01))
         .collect();
     let res = triangle(25.);
-    let grid = working_grid(&data, &res).unwrap();
+    let grid = working_grid(&data, &res, &[], 0).unwrap();
     let values: Vec<_> = grid
         .energies
         .iter()
@@ -289,7 +289,7 @@ fn narrow_line_between_detector_samples() {
         let data: Vec<_> = (0..=count)
             .map(|i| center - extent + 0.0005 + 2.0 * extent * i as f64 / count as f64)
             .collect();
-        let mut grid = working_grid(&data, &res).unwrap();
+        let mut grid = working_grid(&data, &res, &[], 0).unwrap();
         grid.sample_resonances(&[(center, line_width)]);
         let input: Vec<_> = grid
             .energies
@@ -402,7 +402,7 @@ fn prepared_rows_match_plain_at_window_edges() {
     ] {
         for path in [25., 32.] {
             let res = base.with_flight_path(path).unwrap();
-            let mut grid = working_grid(&energies, &res).unwrap();
+            let mut grid = working_grid(&energies, &res, &[], 0).unwrap();
             grid.sample_resonances(&[(10.001, 0.002)]);
             let prepared = grid.prepared.as_ref().unwrap();
             assert!(prepared.matches(&res, &grid));
@@ -428,7 +428,7 @@ fn prepared_rows_match_plain_at_window_edges() {
 fn broaden_uses_current_grid_and_kernel() {
     let energies = [9.8, 9.9, 10., 10.1, 10.2];
     let original = instrument(25.);
-    let mut grid = working_grid(&energies, &original).unwrap();
+    let mut grid = working_grid(&energies, &original, &[], 0).unwrap();
     let mut values: Vec<_> = grid.energies.iter().map(|e| (4.0 * e).sin()).collect();
     let other = original.with_flight_path(30.).unwrap();
     assert_eq!(
@@ -446,4 +446,20 @@ fn broaden_uses_current_grid_and_kernel() {
         original.broaden(&grid, &values),
         Err(ResolutionError::LengthMismatch)
     );
+}
+
+#[test]
+fn gaussian_quadratic_moment() {
+    let res = Resolution::Gaussian(GaussianParams::new(25., 1.2, 0., 0.).unwrap());
+    let energies = [9.85, 9.92, 10., 10.09, 10.18];
+    let grid = working_grid(&energies, &res, &[], 1).unwrap();
+    let values: Vec<_> = grid.energies.iter().map(|e| (e - 10.).powi(2)).collect();
+    let output = res.broaden(&grid, &values).unwrap();
+    let plain = res.broaden_plain(&grid, &values).unwrap();
+    for ((&e, value), other) in energies.iter().zip(output).zip(plain) {
+        let width = 2. * e * 1.2 / EnergyScale::nominal(25.).tof_us(e);
+        let expected = (e - 10.).powi(2) + width.powi(2) / 2.;
+        assert!((value - expected).abs() < 1e-13);
+        assert!((value - other).abs() < 1e-14);
+    }
 }
