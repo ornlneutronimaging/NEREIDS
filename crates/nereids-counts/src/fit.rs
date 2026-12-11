@@ -15,8 +15,11 @@ impl From<PoissonError> for CountsError {
             PoissonError::InvalidExpected(_)
             | PoissonError::NonFiniteJacobian { .. }
             | PoissonError::NumericalRange => Self::InvalidPrediction,
-            PoissonError::InsufficientBins { .. } | PoissonError::SingularInformation => {
-                Self::Unidentifiable("Poisson information")
+            PoissonError::InsufficientBins { included, free } => Self::UnidentifiableParameters(
+                format!("{free} free parameters from {included} included bins"),
+            ),
+            PoissonError::SingularInformation => {
+                Self::Unidentifiable("linearly dependent parameters")
             }
             PoissonError::IterationLimit(f) => Self::IterationLimit {
                 parameters: f.parameters,
@@ -25,6 +28,80 @@ impl From<PoissonError> for CountsError {
             },
         }
     }
+}
+
+pub(crate) fn counts_parameter_names(
+    config: &CountsConfig,
+    data: &CountsData,
+    beam_count: usize,
+) -> Vec<String> {
+    let mut names: Vec<_> = config
+        .groups
+        .iter()
+        .enumerate()
+        .map(|(i, g)| {
+            let isotopes = g
+                .members
+                .iter()
+                .map(|(r, _)| r.isotope.to_string())
+                .collect::<Vec<_>>()
+                .join(" + ");
+            format!("density group {} ({isotopes})", i + 1)
+        })
+        .collect();
+    names.push("temperature".into());
+    match config.beam {
+        Beam::Free => names.extend((0..beam_count).map(|i| format!("beam coefficient {i}"))),
+        Beam::FixedShape(_) => names.push("beam gain".into()),
+    }
+    names.extend(
+        [
+            "normalization",
+            "normalization slope",
+            "normalization curvature",
+        ]
+        .map(String::from),
+    );
+    for (shape, name) in data
+        .background
+        .iter()
+        .zip(["open background", "sample background"])
+    {
+        if shape.is_some() {
+            names.push(name.into());
+        }
+    }
+    names
+}
+
+pub(crate) fn singular_parameters(names: &[String], indices: &[usize]) -> PoissonError {
+    let involved = indices
+        .iter()
+        .map(|&i| names[i].as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    PoissonError::Model(CountsError::UnidentifiableParameters(format!(
+        "{involved}. Fix a listed parameter or include bins with independent sensitivity"
+    )))
+}
+
+pub(crate) fn check_observations(
+    free: impl Iterator<Item = bool> + Clone,
+    bins: usize,
+    names: impl FnOnce() -> Vec<String>,
+) -> Result<(), CountsError> {
+    if free.clone().filter(|&is_free| is_free).count() > bins {
+        let involved = names()
+            .into_iter()
+            .zip(free)
+            .filter_map(|(name, is_free)| is_free.then_some(name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(CountsError::UnidentifiableParameters(format!(
+            "{involved} from {bins} included observations. Fix parameters or include more bins"
+        )));
+    }
+    Ok(())
 }
 
 pub fn fit_counts(

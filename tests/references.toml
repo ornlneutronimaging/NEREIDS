@@ -1296,3 +1296,18 @@ version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response i
 ["nereids-physics::resolution::tests::gaussian_quadratic_moment"]
 kind = "closed-form"
 source = "Gaussian second central moment of the exp(-x²/W²) density is W²/2. Folding (E−10)² at e therefore gives (e−10)² + W²/2."
+
+["nereids-counts::model_tests::pooled_temperature_region"]
+tier = "slow"
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/temperature_region.csv"
+generator = "Headless GUI synthetic acquisition, seed 1947. Gaussian bin-integrated means with 296 K Fe-56 and F-19 at 250 and 450 micro-atoms/barn, sampled as Poisson counts and summed over 35 pixels. Columns are open and sample counts in 240 equal detector bins from 221 to 281 microseconds."
+version = "GUI harness 87ecb94d with bin-integrated Gaussian source"
+
+["nereids-counts::model_tests::indistinguishable_densities_are_named"]
+kind = "closed-form"
+source = "For identical cross sections, transmission depends only on the sum of the two densities. Their Fisher columns are equal. The gain is independently determined by the open beam."
+
+["nereids-counts::poisson::tests::transient_zero_column"]
+kind = "closed-form"
+source = "Means 10+x and 10+xy match 12 and 16 at x=2, y=3. At x=0 the y column vanishes. The variance of y is (16+9*12)/4 at the optimum."

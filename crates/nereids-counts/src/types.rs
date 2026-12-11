@@ -134,6 +134,8 @@ pub enum CountsError {
     InvalidInput(&'static str),
     #[error("fit cannot identify {0}")]
     Unidentifiable(&'static str),
+    #[error("fit cannot identify {0}")]
+    UnidentifiableParameters(String),
     #[error("no included counts")]
     NoCounts,
     #[error("invalid expected counts or derivatives")]

@@ -333,11 +333,9 @@ impl<'a> CountsModel<'a> {
             .enumerate()
             .filter(|(i, _)| data.included(*i))
             .count();
-        if parameters.iter().filter(|p| p.free()).count() > bins {
-            return Err(CountsError::Unidentifiable(
-                "more free parameters than included bins",
-            ));
-        }
+        crate::fit::check_observations(parameters.iter().map(|p| p.free()), bins, || {
+            crate::fit::counts_parameter_names(config, data, count)
+        })?;
         Ok(Self {
             data,
             config,
@@ -449,6 +447,14 @@ impl<'a> CountsModel<'a> {
 }
 
 impl PoissonModel for CountsModel<'_> {
+    fn singular_information(&self, columns: &[usize]) -> PoissonError {
+        let names = crate::fit::counts_parameter_names(
+            self.config,
+            self.data,
+            self.norm_start - self.beam_start,
+        );
+        crate::fit::singular_parameters(&names, columns)
+    }
     fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
         let (mut o, s) = self.predict(p).map_err(PoissonError::Model)?;
         o.extend(s);

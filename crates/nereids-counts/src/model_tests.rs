@@ -387,3 +387,83 @@ fn pooled_shape_and_model_domains() {
 }
 
 mod grid;
+
+#[test]
+#[ignore = "slow: joint Doppler fit of 240 two-arm bins"]
+fn pooled_temperature_region() {
+    let (open, sample) = include_str!("model_tests/temperature_region.csv")
+        .lines()
+        .map(|line| {
+            let (o, s) = line.split_once(',').unwrap();
+            (o.parse::<u64>().unwrap(), s.parse::<u64>().unwrap())
+        })
+        .unzip();
+    let data = CountsData {
+        bin_edges_us: (0..=240).map(|i| 221.0 + 0.25 * f64::from(i)).collect(),
+        open,
+        sample,
+        exposure_ratio: 1.0,
+        ..Default::default()
+    };
+    let calibration = Calibration::new(
+        EnergyScale {
+            t0_us: 2.,
+            flight_path_m: 25.,
+        },
+        Resolution::Gaussian(GaussianParams::new(25., 1., 0.01, 0.).unwrap()),
+    );
+    let groups = [(26, 56, 55., 48.), (9, 19, 19., 58.)]
+        .into_iter()
+        .map(|(z, a, awr, energy)| {
+            let mut group = resonance();
+            let iso = Arc::make_mut(&mut group.members[0].0);
+            iso.isotope = Isotope::new(z, a).unwrap();
+            iso.za = 1000 * z + a;
+            iso.awr = awr;
+            let range = &mut iso.ranges[0];
+            range.energy_low = 1e-5;
+            range.scattering_radius = 1e-5;
+            range.naps = 1;
+            range.l_groups[0].awr = awr;
+            range.l_groups[0].resonances[0].energy = energy;
+            group.density.initial = 0.001;
+            group
+        })
+        .collect();
+    let config = CountsConfig {
+        groups,
+        temperature: Parameter {
+            initial: 296.,
+            lower: 1.,
+            upper: f64::INFINITY,
+        },
+        ..Default::default()
+    };
+    let fit = fit_counts(&data, &calibration, &config).unwrap();
+    for ((n, error), truth) in fit
+        .densities
+        .iter()
+        .zip(fit.density_errors)
+        .zip([0.00025, 0.00045])
+    {
+        close(*n, truth, 3. * error.unwrap());
+    }
+    close(fit.temperature_k, 296., 3. * fit.temperature_error.unwrap());
+}
+
+#[test]
+fn indistinguishable_densities_are_named() {
+    let mut cfg = config();
+    cfg.groups.push(cfg.groups[0].clone());
+    let err = fit_counts(&data(5), &calibration(), &cfg).unwrap_err();
+    let CountsError::UnidentifiableParameters(names) = err else {
+        panic!("{err}")
+    };
+    for name in [
+        "density group 1 (Z=26, A=56)",
+        "density group 2 (Z=26, A=56)",
+    ] {
+        assert!(names.contains(name), "{names}");
+    }
+    assert!(!names.contains("beam"), "{names}");
+}
