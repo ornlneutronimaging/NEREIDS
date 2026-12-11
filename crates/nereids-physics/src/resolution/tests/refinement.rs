@@ -78,9 +78,12 @@ fn resonant_bin_quadrature() {
         }
         assert_eq!(cells, base_cells << level);
         let mut actual = [0.; 4];
-        for (&t, row) in q.grid.nodes().iter().zip(q.response) {
+        let line = q
+            .interpolate(q.source_nodes().iter().map(|&t| profile(t)).collect())
+            .unwrap();
+        for (value, row) in line.iter().zip(q.response) {
             for (k, w) in row {
-                actual[k] += w * profile(t);
+                actual[k] += w * value;
             }
         }
         for (k, target) in reference()[3..7].iter().enumerate() {
