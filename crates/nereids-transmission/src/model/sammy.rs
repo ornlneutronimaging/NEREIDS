@@ -5,11 +5,17 @@ use nereids_endf::resonance::{
     LGroup, Resonance, ResonanceData, ResonanceFormalism, ResonanceRange,
 };
 
-fn check(input: [f64; 7], lines: [[f64; 3]; 3], table: &[(f64, f64)], tolerance: f64) {
+fn check(
+    input: [f64; 7],
+    lines: [[f64; 3]; 3],
+    deck: &str,
+    curve: &str,
+    expected_rows: usize,
+    tolerance: f64,
+) {
     let [temp, path, density, radius, dl, dg, de] = input;
     let awr = 55.419792158976;
-    let mut groups = Vec::new();
-    for l in [0, 1] {
+    let [s_wave, p_wave] = [0, 1].map(|l| {
         let resonances = lines
             .iter()
             .enumerate()
@@ -23,37 +29,47 @@ fn check(input: [f64; 7], lines: [[f64; 3]; 3], table: &[(f64, f64)], tolerance:
                 gfb: 0.,
             })
             .collect();
-        groups.push(LGroup {
+        let group = LGroup {
             l,
             awr,
             apl: 0.,
             qx: 0.,
             lrx: 0,
             resonances,
-        });
-    }
-    let m = ResonanceData {
-        isotope: Isotope::new(26, 56).unwrap(),
-        za: 26056,
-        awr,
-        smooth: Default::default(),
-        ranges: vec![ResonanceRange {
-            energy_low: 1e-5,
-            energy_high: 2e7,
-            resolved: true,
-            formalism: ResonanceFormalism::ReichMoore,
-            target_spin: 0.,
-            scattering_radius: radius,
-            naps: 1,
-            ap_table: None,
-            l_groups: groups,
-            rml: None,
-            urr: None,
-            r_external: vec![],
-        }],
-    };
+        };
+        ResonanceData {
+            isotope: Isotope::new(26, 56).unwrap(),
+            za: 26056,
+            awr,
+            smooth: Default::default(),
+            ranges: vec![ResonanceRange {
+                energy_low: 1e-5,
+                energy_high: 2e7,
+                resolved: true,
+                formalism: ResonanceFormalism::ReichMoore,
+                target_spin: 0.,
+                scattering_radius: radius,
+                naps: 1,
+                ap_table: None,
+                l_groups: vec![group],
+                rml: None,
+                urr: None,
+                r_external: vec![],
+            }],
+        }
+    });
+    let mut cards = deck
+        .lines()
+        .skip_while(|line| line.trim() != "TRANSMISSION")
+        .skip(1);
+    let weights = [0, 1].map(|l| {
+        let header = cards.next().unwrap();
+        let channel = cards.next().unwrap();
+        assert_eq!(channel[18..20].trim().parse::<u32>().unwrap(), l);
+        header[20..30].trim().parse::<f64>().unwrap()
+    });
     let l = Layout {
-        densities: vec![Fixed(density)],
+        densities: weights.map(|weight| Fixed(density * weight)).to_vec(),
         temperature_k: Fixed(temp),
         normalization: Normalization {
             reference_ev: 1150.,
@@ -69,32 +85,41 @@ fn check(input: [f64; 7], lines: [[f64; 3]; 3], table: &[(f64, f64)], tolerance:
         ]),
     };
     let mut grid: Vec<f64> = Vec::new();
-    let mut ix = Vec::new();
-    for &(e, _) in table {
+    let mut row_indices = Vec::new();
+    let rows: Vec<(f64, f64)> = curve
+        .lines()
+        .skip(1)
+        .map(|line| {
+            let mut fields = line.split_whitespace();
+            let energy = fields.next().unwrap().parse::<f64>().unwrap() * 1000.;
+            let xs = fields.nth(2).unwrap().parse::<f64>().unwrap();
+            (energy, xs)
+        })
+        .collect();
+    assert_eq!(rows.len(), expected_rows);
+    for &(e, _) in &rows {
         if let Some(&last) = grid.last() {
-            let n = ((e - last) / 0.15_f64).ceil() as usize;
+            let n = ((e - last) / 0.035_f64).ceil() as usize;
             grid.extend((1..n).map(|i| last + (e - last) * i as f64 / n as f64));
         }
-        ix.push(grid.len());
+        row_indices.push(grid.len());
         grid.push(e);
     }
     let times: Vec<_> = grid
         .iter()
         .map(|&e| EnergyScale::nominal(path).tof_us(e))
         .collect();
-    let model = TransmissionModel::new(&times, &[vec![(&m, 1.)]], l).unwrap();
+    let model =
+        TransmissionModel::new(&times, &[vec![(&s_wave, 1.)], vec![(&p_wave, 1.)]], l).unwrap();
     let y = model.predict(&[]).unwrap();
-    let mut sum = 0.;
-    for ((e, xs), i) in table.iter().zip(ix) {
+    for ((e, xs), i) in rows.iter().zip(row_indices) {
         let expected = (-density * xs).exp();
-        eprintln!("SAMMY {temp} K {density} {e} eV: {} vs {expected}", y[i]);
-        sum += (-y[i].ln() / density / xs - 1.).abs();
+        assert!(
+            (y[i] - expected).abs() <= tolerance,
+            "{e} eV: {} versus {expected}",
+            y[i]
+        );
     }
-    assert!(
-        sum / (table.len() as f64) < tolerance,
-        "mean relative apparent cross section error {}",
-        sum / table.len() as f64
-    );
 }
 
 #[test]
@@ -106,16 +131,15 @@ fn tr007() {
             [27650.0, 1480.0, 1.4],
             [1151.07, 0.062, 0.6],
         ],
-        &[
-            (1140.6261, 8.6257816),
-            (1145.9555, 9.4755467),
-            (1148.7416, 20.032155),
-            (1151.3224, 46.734066),
-            (1153.9118, 13.952478),
-            (1156.727, 9.1453039),
-            (1162.6068, 8.5385746),
-        ],
-        0.04,
+        include_str!(
+            "../../../../tests/data/samtry/tr007_fe56_transmission_doppler_resolution/t007a.inp"
+        ),
+        include_str!(
+            "../../../../tests/data/samtry/tr007_fe56_transmission_doppler_resolution/answers/raa.plt"
+        ),
+        99,
+        // At saturation use absolute T: the 6.25-decay cutoff and 0.035 eV interpolation contribute <0.002.
+        0.002,
     );
 }
 
@@ -128,16 +152,13 @@ fn tr022() {
             [27651.0, 1479.7, 1.4],
             [1151.1, 0.059158, 0.58376],
         ],
-        &[
-            (1140.536, 8.6126113),
-            (1143.942, 8.8455718),
-            (1147.364, 10.400328),
-            (1150.802, 75.25904),
-            (1154.255, 11.034987),
-            (1157.723, 8.8682081),
-            (1161.207, 8.58471),
-        ],
-        0.02,
+        include_str!("../../../../tests/data/samtry/tr022_fe56_transmission_exp_tail/t022a.inp"),
+        include_str!(
+            "../../../../tests/data/samtry/tr022_fe56_transmission_exp_tail/answers/raa.plt"
+        ),
+        129,
+        // The 6.25-decay cutoff, grid curvature and HEGA displacement (3kT/A times the T slope) give 0.0023.
+        0.0023,
     );
 }
 
@@ -150,15 +171,12 @@ fn tr047() {
             [27650.0, 1480.0, 1.4],
             [1151.07, 0.062, 0.6],
         ],
-        &[
-            (1142.8315, 8.7523365),
-            (1146.2445, 9.5182069),
-            (1149.6733, 39.814614),
-            (1153.1183, 18.875981),
-            (1156.5783, 9.1413789),
-            (1160.0532, 8.6513303),
-            (1163.5446, 8.510788),
-        ],
-        0.03,
+        include_str!("../../../../tests/data/samtry/tr047_fe56_transmission_cooled/t047a.inp"),
+        include_str!(
+            "../../../../tests/data/samtry/tr047_fe56_transmission_cooled/answers/raa.plt"
+        ),
+        129,
+        // The 6.25-decay cutoff plus the 0.035 eV interpolation allowance (0.000052 in T) gives 0.002.
+        0.002,
     );
 }
