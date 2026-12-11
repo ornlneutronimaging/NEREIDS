@@ -110,6 +110,10 @@ fn measured_tiff_axis_and_normalization() {
     assert!(gui.query_all_by_label(rejection).next().is_some());
     pick(&mut gui, "wrong.txt", &edges);
     assert!(!gui.state().state.load_error);
+    pick(&mut gui, "open.tif", &dir.path().join("reference-open.tif"));
+    assert_eq!(gui.state().state.open_beam_path.as_ref().unwrap().file_name().unwrap(),"reference-open.tif");
+    assert!(gui.state().state.open_beam_data.is_some());
+    pick(&mut gui, "reference-open.tif", &dir.path().join("open.tif"));
     activate(&mut gui, Role::Link, "Normalize");
     press(&mut gui, "Normalize");
     let state = &gui.state().state;

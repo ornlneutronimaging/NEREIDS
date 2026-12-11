@@ -121,7 +121,7 @@ fn tiff_pair_tab(ui: &mut egui::Ui, state: &mut AppState) {
     let can_load = state.sample_path.is_some()
         && state.open_beam_path.is_some()
         && state.spectrum_path.is_some()
-        && state.sample_data.is_none()
+        && (state.sample_data.is_none() || state.open_beam_data.is_none())
         && !state.load_error;
     if can_load {
         load_all_data(state);
