@@ -39,8 +39,17 @@ pub fn doppler_width(
     Ok(width)
 }
 
-fn channels(xs: CrossSections) -> [f64; 5] {
-    [xs.total, xs.elastic, xs.capture, xs.fission, xs.reaction]
+const CHANNELS: usize = 6;
+
+fn channels(xs: CrossSections) -> [f64; CHANNELS] {
+    [
+        xs.total,
+        xs.elastic,
+        xs.capture,
+        xs.fission,
+        xs.reaction,
+        xs.other_reactions,
+    ]
 }
 
 fn cross_sections(values: &[f64]) -> CrossSections {
@@ -50,6 +59,7 @@ fn cross_sections(values: &[f64]) -> CrossSections {
         capture: values[2],
         fission: values[3],
         reaction: values[4],
+        other_reactions: values[5],
     }
 }
 
@@ -91,16 +101,16 @@ pub fn broaden(
             // Larson, ORNL/TM-9179/R8, Eq. III B1.7: the reflected velocity has negative weight.
             let weight = (-x * x).exp() / PI.sqrt() * (w / v);
             Ok(std::array::from_fn(|i| {
-                let kernel = if i < 5 {
+                let kernel = if i < CHANNELS {
                     difference
                 } else {
                     (x * x - 0.5) * difference - image
                 };
-                weight * (kernel * (w / v)) * xs[i % 5]
+                weight * (kernel * (w / v)) * xs[i % CHANNELS]
             }))
         };
         let mut a = lower;
-        let mut integral = [0.0; 10];
+        let mut integral = [0.0; 2 * CHANNELS];
         let first = knots.partition_point(|w| *w <= u.mul_add(lower, v));
         for b in knots[first..]
             .iter()
@@ -116,7 +126,7 @@ pub fn broaden(
                 a = b;
             }
         }
-        for d in &mut integral[5..] {
+        for d in &mut integral[CHANNELS..] {
             *d /= temperature_k;
         }
         if !integral.iter().all(|x| x.is_finite()) {
@@ -124,8 +134,8 @@ pub fn broaden(
                 "non-finite Doppler integral",
             ));
         }
-        sigma.push(cross_sections(&integral[..5]));
-        dsigma_dt.push(cross_sections(&integral[5..]));
+        sigma.push(cross_sections(&integral[..CHANNELS]));
+        dsigma_dt.push(cross_sections(&integral[CHANNELS..]));
     }
     Ok(Broadened { sigma, dsigma_dt })
 }
@@ -151,7 +161,7 @@ fn integration_knots(plan: &CrossSectionPlan<'_>) -> Vec<f64> {
                         + peak
                             .widths
                             .iter()
-                            .map(|w| if rml.krm == 2 { w * w } else { w.abs() })
+                            .map(|w| if rml.reduced_widths { w * w } else { w.abs() })
                             .sum::<f64>();
                     points.extend([peak.energy - width, peak.energy, peak.energy + width]);
                 }
@@ -203,7 +213,7 @@ fn narrow_kernel(
         Ok(channels(plan.evaluate_one(w * w)?).map(|xs| xs * (w / v).powi(2)))
     };
     let center = channels(cold);
-    let curvature = |h: f64| -> Result<[f64; 5], CrossSectionError> {
+    let curvature = |h: f64| -> Result<[f64; CHANNELS], CrossSectionError> {
         let left = weighted(v - h)?;
         let right = weighted(v + h)?;
         Ok(std::array::from_fn(|i| {
@@ -211,7 +221,7 @@ fn narrow_kernel(
         }))
     };
     let mut coarse = curvature(h)?;
-    let mut previous: Option<[f64; 5]> = None;
+    let mut previous: Option<[f64; CHANNELS]> = None;
     for _ in 0..16 {
         h *= 0.5;
         if h < 12.0 * u {
@@ -222,19 +232,20 @@ fn narrow_kernel(
         }
         let fine = curvature(h)?;
         // Gaussian moments of the quartic through v, v±h and v±2h.
-        let second: [f64; 5] = std::array::from_fn(|i| fine[i] + (fine[i] - coarse[i]) / 3.0);
-        let fourth_u2: [f64; 5] =
+        let second: [f64; CHANNELS] =
+            std::array::from_fn(|i| fine[i] + (fine[i] - coarse[i]) / 3.0);
+        let fourth_u2: [f64; CHANNELS] =
             std::array::from_fn(|i| 4.0 * (coarse[i] - fine[i]) * (u / h).powi(2));
         let slope = std::array::from_fn(|i| second[i] + fourth_u2[i] / 4.0);
         if previous.is_some_and(|last| {
-            (0..5).all(|i| {
+            (0..CHANNELS).all(|i| {
                 let roundoff = 32.0 * f64::EPSILON * center[i].abs() / h / h;
                 (slope[i] - last[i]).abs() <= 1e-5 * slope[i].abs() + roundoff
             })
         }) {
             let factor = BOLTZMANN_EV_PER_K / (4.0 * plan.material.awr);
             let derivative = slope.map(|d| d * factor);
-            let value: [f64; 5] = std::array::from_fn(|i| {
+            let value: [f64; CHANNELS] = std::array::from_fn(|i| {
                 center[i] + u * u * (second[i] / 4.0 + fourth_u2[i] / 32.0)
             });
             if derivative.iter().chain(&value).all(|x| x.is_finite()) {

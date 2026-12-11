@@ -198,8 +198,7 @@ fn coincident_elastic_levels() {
     }
 }
 
-#[test]
-fn charged_exit_across_threshold() {
+fn charged_material() -> nereids_endf::resonance::ResonanceData {
     let mut data = parse_endf(TUNGSTEN).unwrap();
     let range = &mut data.ranges[0];
     range.energy_high = 1e6;
@@ -221,6 +220,13 @@ fn charged_exit_across_threshold() {
     let pole = &mut group.resonances[0];
     pole.energy = 900_000.0;
     pole.gamma_gamma = 0.125;
+    pole.widths = vec![100.0, 20.0];
+    data
+}
+
+#[test]
+fn charged_exit_across_threshold() {
+    let mut data = charged_material();
     let observed = rows::<2>(include_str!(
         "../../../../tests/data/rml/charged-widths.csv"
     ))
@@ -239,5 +245,18 @@ fn charged_exit_across_threshold() {
             close(xs.capture, capture, 2e-12);
             close(xs.other_reactions, alpha, 2e-12);
         }
+    }
+}
+
+#[test]
+fn broadened_weak_charged_exit() {
+    let data = charged_material();
+    let plan = CrossSectionPlan::new(&data).unwrap();
+    for [energy, temperature, value, slope] in rows(include_str!(
+        "../../../../tests/data/rml/charged-doppler.csv"
+    )) {
+        let result = crate::doppler::broaden(&plan, &[energy], temperature).unwrap();
+        close(result.sigma[0].other_reactions, value, 1e-8);
+        close(result.dsigma_dt[0].other_reactions, slope, 1e-6);
     }
 }
