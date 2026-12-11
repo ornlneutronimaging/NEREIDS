@@ -84,7 +84,14 @@ pub(super) struct Gaussian {
 }
 
 // Larson, ORNL/TM-9179/R8, III.C.1.c.2.
-fn scaled_tail(x: f64, c: f64) -> f64 {
+fn scaled_tail(x: f64, c: f64, decay_units: f64) -> f64 {
+    if !x.is_finite() {
+        return if x > 0.0 {
+            2.0 * (-decay_units).exp()
+        } else {
+            0.0
+        };
+    }
     let z = c - x;
     if z > 20.0 {
         let mut sum = 1.0;
@@ -103,7 +110,12 @@ fn scaled_tail(x: f64, c: f64) -> f64 {
     if complement == 0.0 {
         return 0.0;
     }
-    ((c - 2.0 * x) * c + complement.ln()).exp()
+    let exponent = if c < 1.0 {
+        c * c - decay_units
+    } else {
+        (c - 2.0 * x) * c
+    };
+    (exponent + complement.ln()).exp()
 }
 
 pub(super) fn complementary_error(x: f64) -> f64 {
@@ -120,7 +132,8 @@ impl Gaussian {
             for _ in 0..52 {
                 let mid = 0.5 * (lo + hi);
                 let x = mid / width;
-                if c * std::f64::consts::PI.sqrt() * scaled_tail(x, c) < (-x * x).exp() {
+                if c * std::f64::consts::PI.sqrt() * scaled_tail(x, c, mid / decay) < (-x * x).exp()
+                {
                     lo = mid;
                 } else {
                     hi = mid;
@@ -174,7 +187,13 @@ impl Gaussian {
                     - (a + self.mode) * normal_mass;
                 if self.decay > 0.0 {
                     moment += self.decay * p
-                        - 0.5 * width * scaled_tail(zb, self.width / (2.0 * self.decay));
+                        - 0.5
+                            * width
+                            * scaled_tail(
+                                zb,
+                                0.5 * self.width / self.decay,
+                                (b + self.mode) / self.decay,
+                            );
                 }
                 moment
             };
@@ -218,7 +237,8 @@ impl Gaussian {
         if self.decay == 0.0 {
             return normal;
         }
-        (normal + 0.5 * scaled_tail(x, 0.5 * self.width / self.decay)).clamp(0.0, 1.0)
+        (normal + 0.5 * scaled_tail(x, 0.5 * self.width / self.decay, t / self.decay))
+            .clamp(0.0, 1.0)
     }
 
     pub(super) fn cdf(&self, delay: f64) -> f64 {
@@ -234,13 +254,11 @@ impl Gaussian {
             };
         }
         let x = t / self.width;
-        if !x.is_finite() {
-            return f64::from(x > 0.0);
-        }
         let normal = 0.5 * complementary_error(-x);
         if self.decay == 0.0 {
             return normal;
         }
-        (normal - 0.5 * scaled_tail(x, 0.5 * self.width / self.decay)).clamp(0.0, 1.0)
+        (normal - 0.5 * scaled_tail(x, 0.5 * self.width / self.decay, t / self.decay))
+            .clamp(0.0, 1.0)
     }
 }

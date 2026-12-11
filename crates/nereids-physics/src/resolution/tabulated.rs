@@ -253,9 +253,12 @@ impl TabulatedResolution {
         } else {
             (1.0, 1.0)
         };
+        let ma = self.integrals[lower].centroid;
+        let mb = self.integrals[upper].centroid;
+        let mean = ma + fraction * (mb - ma);
         TableKernel {
             table: self,
-            shifts: [0.0; 2],
+            shifts: [mean - sa * ma, mean - sb * mb],
             components: [(lower, 1.0 - fraction, sa), (upper, fraction, sb)],
         }
     }
@@ -323,8 +326,11 @@ impl TabulatedResolution {
                         1.0
                     };
                 let x = &self.kernels[i].0;
-                a = a.min(x[0] * stretch);
-                b = b.max(x[x.len() - 1] * stretch);
+                let mean = self.integrals[i].centroid;
+                let left = self.integrals[lower].centroid;
+                let right = self.integrals[upper].centroid;
+                a = a.min(left.min(right) + (x[0] - mean) * stretch);
+                b = b.max(left.max(right) + (x[x.len() - 1] - mean) * stretch);
             }
             let lo = (early - b).max(earliest);
             let hi = (late - a).min(latest);

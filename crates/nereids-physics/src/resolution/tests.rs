@@ -360,3 +360,34 @@ fn folded_moderator_quadrature_between_references() {
         assert!((p - expected).abs() < 0.001);
     }
 }
+
+#[test]
+fn tabulated_midpoint_preserves_delay_and_width() {
+    let table = TabulatedResolution::from_kernels(
+        vec![1.0, 16.0],
+        vec![
+            (vec![2.0, 3.0, 4.0], vec![0.0, 1.0, 0.0]),
+            (vec![-1.0, 3.0, 7.0], vec![0.0, 1.0, 0.0]),
+        ],
+        25.0,
+    )
+    .unwrap();
+    let resolution = Resolution::Tabulated(Arc::new(table));
+    let t = EnergyScale::nominal(25.0).tof_us(4.0);
+    let edges = [t + 1.0, t + 2.0, t + 3.0, t + 4.0, t + 5.0];
+    let masses = resolution.detector_bin_probabilities(&[t], &edges).unwrap();
+    for (p, expected) in masses[0].iter().zip([0.125, 0.375, 0.375, 0.125]) {
+        assert!((p - expected).abs() < 1e-13);
+    }
+}
+
+#[test]
+fn extreme_width_and_rate_limits() {
+    let r = Resolution::Gaussian(GaussianParams::new(25.0, 1e-320, 0.0, 2.0).unwrap());
+    let p = r
+        .detector_bin_probabilities(&[200.0], &[201.0, 205.0])
+        .unwrap()[0][0];
+    assert!((p - ((-0.5_f64).exp() - (-2.5_f64).exp())).abs() < 1e-14);
+    let p = ikeda_carpenter::ic_pulse(1e155, 1.0, 1.0, 1.0);
+    assert!((p - (-1.0_f64).exp()).abs() < 1e-14);
+}

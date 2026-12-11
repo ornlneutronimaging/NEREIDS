@@ -40,18 +40,29 @@ pub(super) fn ic_pulse(alpha: f64, beta: f64, r: f64, tau: f64) -> f64 {
         return 0.0;
     }
     let at = alpha * tau;
-    let fast = 0.5 * alpha * at * at * (-at).exp();
+    let prompt_shape = if at > 745.0 {
+        0.0
+    } else {
+        0.5 * at * at * (-at).exp()
+    };
+    let fast = alpha * prompt_shape;
     if r <= 0.0 {
         return fast;
     }
     let u = (alpha - beta) * tau;
-    let coeff = beta * at.powi(3);
-    let slow = if u.abs() <= 1.0 {
-        coeff * (-beta * tau).exp() * storage_series(u)
+    let slow_shape = if u.abs() <= 1.0 {
+        if at > 745.0 {
+            0.0
+        } else {
+            at.powi(3) * (-beta * tau).exp() * storage_series(u)
+        }
     } else {
-        let bracket = (-beta * tau).exp() - (-alpha * tau).exp() * (1.0 + u + 0.5 * u * u);
-        beta * (alpha / (alpha - beta)).powi(3) * bracket
+        let ratio = alpha / (alpha - beta);
+        let atten = (-at).exp();
+        let linear = if at > 745.0 { 0.0 } else { at * atten };
+        ratio * (ratio * (ratio * ((-beta * tau).exp() - atten) - linear) - prompt_shape)
     };
+    let slow = beta * slow_shape;
     (1.0 - r) * fast + r * slow
 }
 
@@ -72,6 +83,24 @@ impl Pulse {
             } else {
                 0.0
             }
+    }
+
+    fn tail_quantile(&self, tolerance: f64) -> f64 {
+        let mut low = 0.0;
+        let mut high = FAST_REACH_E_FOLDS / self.alpha;
+        while high.is_finite() && self.survival(high) > tolerance {
+            low = high;
+            high *= 2.0;
+        }
+        for _ in 0..52 {
+            let mid = low + 0.5 * (high - low);
+            if self.survival(mid) > tolerance {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        high
     }
 
     fn survival(&self, t: f64) -> f64 {
@@ -355,17 +384,7 @@ impl IkedaCarpenter {
                 r: p.r.min(q.r),
             };
             let (lo, hi) = if margin_of(&self.params) == 0.0 {
-                let mut low = 0.0;
-                let mut high = slow.horizon();
-                for _ in 0..48 {
-                    let mid = (low + high) / 2.0;
-                    if slow.survival(mid) > f64::EPSILON {
-                        low = mid;
-                    } else {
-                        high = mid;
-                    }
-                }
-                (0.0, high)
+                (0.0, slow.tail_quantile(f64::EPSILON))
             } else {
                 let x = self.tabulated.standardized_support(a);
                 let y = self.tabulated.standardized_support(b);
@@ -408,13 +427,8 @@ fn tau_geometry(
     beta: f64,
     r: f64,
 ) -> Result<(f64, f64, f64), String> {
-    let fast_reach = FAST_REACH_E_FOLDS / alpha;
-    let slow_reach = if r > 0.0 {
-        SLOW_REACH_E_FOLDS / beta
-    } else {
-        0.0
-    };
-    let tau_max = fast_reach + slow_reach;
+    // Keep synthesis truncation below 2% of the working-grid tail probability.
+    let tau_max = Pulse { alpha, beta, r }.tail_quantile(f64::EPSILON / 64.0);
 
     let core_span = 18.0 / alpha;
     let mut dtau_req = core_span / (n_tau as f64 - 1.0);

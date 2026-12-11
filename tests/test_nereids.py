@@ -3271,6 +3271,8 @@ class TestFitEnergyScaleRecovery:
         corr = np.asarray(corr)
         assert corr.shape == energies.shape
         assert np.all(np.isfinite(corr)) and np.all(np.diff(corr) > 0)
+        expected = _energies_at(_flight_times(energies, L_NOM) - r_es.t0_us, L_NOM * r_es.l_scale)
+        np.testing.assert_allclose(corr, expected, rtol=1e-12)
         # No energy-scale fit → None (distinguishes "unfit" from "identity").
         r_plain = nereids.fit_spectrum_typed(
             transmission=t_clean,

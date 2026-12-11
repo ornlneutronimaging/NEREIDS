@@ -1195,17 +1195,6 @@ impl FitModel for EnergyScaleTransmissionModel {
                     Ok(v) => v,
                     Err(_) => return None,
                 };
-                // Per-cell finiteness check.  Without it a NaN in
-                // `y_plus[i]` / `y_minus[i]` propagates into both the
-                // t0 column AND the L_scale column derived from it via
-                // the rank-1 reconstruction at `scale * partial_t0_col[i]`
-                // (~line 2280), poisoning the post-convergence
-                // covariance the same way lm.rs `compute_jacobian` was
-                // vulnerable.  Mirror that fix: zero the entry rather
-                // than dropping the column — masked rows (NaN by design
-                // in some test contracts) get skipped downstream by the
-                // active-mask row-skip in the LM normal-equation
-                // assembly, so a 0 in a masked row is benign.
                 let mut col = vec![0.0f64; n_e];
                 for i in 0..n_e {
                     let a = y_plus[i];

@@ -450,6 +450,10 @@ class ResolutionCalibration:
         optimizer space)."""
         ...
 
+    def as_ikeda_carpenter(self) -> IkedaCarpenter | None:
+        """Return the calibrated moderator for use as a fit instrument."""
+        ...
+
     def as_tabulated(self) -> TabulatedResolution | None:
         """The calibrated resolution as a kernel to pin into a fit
         (``udr_corr`` / ``ic``); ``None`` for the Gaussian family."""
@@ -762,8 +766,8 @@ def calibrate_resolution(
     Fits the resolution parameters of ``family`` (``"gaussian"`` | ``"udr_corr"``
     | ``"ic"``) while holding the calibrant density (in ``isotopes``/``groups``)
     and ``temperature_k`` fixed. ``base_udr`` is required for ``"udr_corr"``.
-    Pin the returned resolution into a sample fit via ``.as_tabulated()`` (or
-    ``.gaussian_params()`` for the Gaussian family).
+    Use ``.as_ikeda_carpenter()`` for moderators, ``.as_tabulated()`` for tabulated
+    calibrations and ``.gaussian_params()`` for Gaussian calibrations.
 
     The ``"ic"`` family fits the full bounded moderator shape:
     ``alpha(E) = a0*sqrt(E) + a1`` (positive by construction), free bounded

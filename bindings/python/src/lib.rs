@@ -1121,7 +1121,7 @@ fn cross_sections<'py>(
 ///     delta_e_us: Exponential tail parameter in SAMMY Deltae units (optional,
 ///         default None/0.0). When non-zero, adds an exponential tail to the
 ///         resolution kernel (SAMMY Iesopr=3).
-///     resolution: TabulatedResolution from ``load_resolution()`` (optional).
+///     resolution: TabulatedResolution or IkedaCarpenter (optional).
 ///     groups: List of (IsotopeGroup, group_density) tuples (mutually exclusive with isotopes).
 ///
 /// Returns:
@@ -1320,9 +1320,17 @@ impl PyResolutionCalibration {
         self.inner.bounds_hit.clone()
     }
 
-    /// The calibrated resolution as a [`TabulatedResolution`] — pass to
-    /// `resolution=` in the fitters. `None` for the Gaussian family (use
-    /// [`Self::gaussian_params`] there).
+    /// Return the calibrated moderator for use as a fit instrument.
+    fn as_ikeda_carpenter(&self) -> Option<PyIkedaCarpenter> {
+        match &self.inner.resolution {
+            Resolution::IkedaCarpenter(ic) => Some(PyIkedaCarpenter {
+                inner: Arc::clone(ic),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Return the tabulated calibration or sampled moderator reference kernels.
     fn as_tabulated(&self) -> Option<PyTabulatedResolution> {
         match &self.inner.resolution {
             Resolution::Tabulated(t) => Some(PyTabulatedResolution { inner: t.clone() }),
@@ -2061,7 +2069,7 @@ fn load_resolution(path: &str, flight_path_m: f64) -> PyResult<PyTabulatedResolu
 /// Args:
 ///     energies: Energy grid in eV (1D numpy array, sorted ascending).
 ///     spectrum: Values to broaden (1D numpy array, same length).
-///     resolution: TabulatedResolution from ``load_resolution()``.
+///     resolution: TabulatedResolution or IkedaCarpenter.
 ///
 /// Returns:
 ///     1D numpy array of resolution-broadened values.
@@ -2720,7 +2728,7 @@ impl PyTraceDetectabilityReport {
 ///     flight_path_m: Flight path for Gaussian resolution (optional).
 ///     delta_t_us: Timing W in microseconds for Gaussian resolution (optional).
 ///     delta_l_m: Path W in meters for Gaussian resolution (optional).
-///     resolution: TabulatedResolution for tabulated broadening (optional).
+///     resolution: TabulatedResolution or IkedaCarpenter for instrument broadening (optional).
 ///     snr_threshold: Detection threshold in σ (default 3.0).
 ///
 /// Returns:
@@ -2821,7 +2829,7 @@ fn py_trace_detectability(
 ///     flight_path_m: Flight path for Gaussian resolution (optional).
 ///     delta_t_us: Timing W in microseconds for Gaussian resolution (optional).
 ///     delta_l_m: Path W in meters for Gaussian resolution (optional).
-///     resolution: TabulatedResolution for tabulated broadening (optional).
+///     resolution: TabulatedResolution or IkedaCarpenter for instrument broadening (optional).
 ///     snr_threshold: Detection threshold in σ (default 3.0).
 ///
 /// Returns:
@@ -2932,7 +2940,7 @@ fn py_trace_detectability_survey(
 ///     flight_path_m: Flight path in meters for Gaussian resolution (optional).
 ///     delta_t_us: Gaussian timing W in microseconds (optional).
 ///     delta_l_m: Gaussian path W in meters (optional).
-///     resolution: TabulatedResolution from ``load_resolution()`` (optional).
+///     resolution: TabulatedResolution or IkedaCarpenter (optional).
 ///
 /// Returns:
 ///     List of 1D numpy arrays (one per isotope), each containing the broadened

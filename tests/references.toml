@@ -832,3 +832,11 @@ source = "scripts/resolution_reference.py, SciPy 1.17.1 gammaincc, quad and bren
 ["nereids-physics::resolution::tests::folded_moderator_quadrature_between_references"]
 kind = "other-implementation"
 source = "scripts/resolution_reference.py, SciPy 1.17.1 gamma CDF and direct quadrature of the storage convolution and a 0.35-microsecond triangular channel at alpha=2."
+
+["nereids-physics::resolution::tests::tabulated_midpoint_preserves_delay_and_width"]
+kind = "closed-form"
+source = "Logarithmic midpoint of triangular half-widths 1 and 4 gives 2; piecewise-linear integration about the common mean 3 gives masses 1/8, 3/8, 3/8, 1/8."
+
+["nereids-physics::resolution::tests::extreme_width_and_rate_limits"]
+kind = "closed-form"
+source = "Convolution with a delta distribution preserves the exponential law. For W tending to zero the exponential bin has mass exp(-1/2)-exp(-5/2); for alpha tending to infinity and beta=R=1 the emission density at t=1 tends to exp(-1)."
