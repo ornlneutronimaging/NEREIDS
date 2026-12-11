@@ -1018,7 +1018,9 @@ class Calibration:
 class TransmissionFit:
     bin_averaged: bool
     refinement_level: int
-    max_grid_shift: float
+    max_grid_shift: float | None
+    dropped_infinite_sigma: int
+    undetermined: list[str]
     termination: str
     predicted: list[float]
     densities: list[float]

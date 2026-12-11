@@ -13,7 +13,8 @@ pub(crate) struct Prepared<'a> {
     coefficients: usize,
     plans: Vec<GroupPlan<'a>>,
     energies: Vec<f64>,
-    response: Vec<Vec<(usize, f64)>>,
+    source_energies: Vec<f64>,
+    quadrature: nereids_physics::resolution::DetectorQuadrature,
     basis: Vec<Vec<f64>>,
     fixed_spectra: Option<Spectra>,
 }
@@ -33,6 +34,7 @@ fn spectra(
     energies: &[f64],
     temp: f64,
     fixed: bool,
+    quadrature: &nereids_physics::resolution::DetectorQuadrature,
 ) -> Result<Spectra, CountsError> {
     let mut values = Vec::new();
     let mut slopes = Vec::new();
@@ -52,8 +54,8 @@ fn spectra(
                 slope[j] += fraction * xs.dsigma_dt[j].total;
             }
         }
-        values.push(value);
-        slopes.push(slope);
+        values.push(quadrature.interpolate(value)?);
+        slopes.push(quadrature.interpolate(slope)?);
     }
     Ok((values, slopes))
 }
@@ -161,8 +163,12 @@ impl<'a> Prepared<'a> {
             level,
             config.nodes_per_bin,
         )?;
-        let grid = quadrature.grid;
-        let response = quadrature.response;
+        let grid = &quadrature.grid;
+        let source_energies: Vec<_> = quadrature
+            .source_nodes()
+            .iter()
+            .map(|&t| nominal.energy_ev(t))
+            .collect();
         let energies: Vec<_> = grid.nodes().iter().map(|&u| nominal.energy_ev(u)).collect();
         let basis = spline.design(grid.nodes())?;
         let fixed_spectra = if config.temperature.free() {
@@ -170,9 +176,10 @@ impl<'a> Prepared<'a> {
         } else {
             Some(spectra(
                 &plans,
-                &energies,
+                &source_energies,
                 config.temperature.initial,
                 true,
+                &quadrature,
             )?)
         };
         Ok(Self {
@@ -182,7 +189,8 @@ impl<'a> Prepared<'a> {
             coefficients: spline.coefficient_count(),
             plans,
             energies,
-            response,
+            quadrature,
+            source_energies,
             basis,
             fixed_spectra,
         })
@@ -349,9 +357,10 @@ impl<'a> CountsModel<'a> {
         } else {
             owned = spectra(
                 &self.prepared.plans,
-                &self.prepared.energies,
+                &self.prepared.source_energies,
                 p[groups],
                 false,
+                &self.prepared.quadrature,
             )?;
             &owned
         };
@@ -374,7 +383,7 @@ impl<'a> CountsModel<'a> {
                 return Err(CountsError::InvalidPrediction);
             }
             let dt: f64 = dsigma.iter().zip(p).map(|(s, n)| s[j] * n).sum();
-            for &(k, w) in &self.prepared.response[j] {
+            for &(k, w) in &self.prepared.quadrature.response[j] {
                 let o = w * flux;
                 let s = w * sample;
                 means[k] += o;

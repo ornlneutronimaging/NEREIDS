@@ -84,3 +84,66 @@ fn poisson_grid_recovery() {
     assert!((f.temperature_k - 296.).abs() < 3. * f.temperature_error.unwrap());
     assert!(f.max_grid_shift < 0.1 && f.refinement_level <= 3);
 }
+
+#[test]
+fn saturated_detector_bins() {
+    let mut group = material(26, 56, 55., 48., 1.);
+    let m = Arc::make_mut(&mut group.members[0].0);
+    m.ranges[0].l_groups[0].resonances[0].gn = 0.015;
+    m.ranges[0].l_groups[0].resonances[0].gg = 0.08;
+
+    let rows: Vec<[f64; 5]> =
+        include_str!("../../../nereids-transmission/tests/data/saturated.csv")
+            .lines()
+            .map(|line| {
+                line.split(',')
+                    .map(|s| s.parse().unwrap())
+                    .collect::<Vec<_>>()
+                    .try_into()
+                    .unwrap()
+            })
+            .collect();
+    let mut worst = 0_f64;
+    let mut minimum = 1_f64;
+    for case in rows.chunk_by(|a, b| a[..2] == b[..2]) {
+        let mut edges: Vec<_> = case.iter().map(|r| r[2]).collect();
+        edges.push(case.last().unwrap()[3]);
+        let timing = case[0][0];
+        let density = case[0][1];
+
+        let d = CountsData {
+            bin_edges_us: edges,
+            exposure_ratio: 1.,
+            ..data(case.len())
+        };
+        let mut cfg = config();
+        cfg.nodes_per_bin = 4;
+        cfg.groups = vec![group.clone()];
+        cfg.groups[0].density = Parameter::fixed(density);
+        let c = Calibration::new(
+            EnergyScale::nominal(25.),
+            Resolution::Gaussian(GaussianParams::new(25., timing, 0., 0.).unwrap()),
+        );
+        let model = CountsModel::new(&d, &c, &cfg).unwrap();
+        let p = model
+            .parameters
+            .iter()
+            .map(|p| p.initial)
+            .collect::<Vec<_>>();
+        let (open, sample) = model.predict(&p).unwrap();
+        let values = sample
+            .iter()
+            .zip(open)
+            .map(|(s, o)| s / o)
+            .collect::<Vec<_>>();
+
+        for (value, row) in values.iter().zip(case) {
+            minimum = minimum.min(*value);
+            worst = worst.max((value - row[4]).abs());
+        }
+    }
+    assert!(
+        minimum >= 0. && worst < 1e-6,
+        "minimum {minimum:e}, maximum absolute error {worst:e}"
+    );
+}

@@ -1370,3 +1370,23 @@ source = "For D=0 the derivative of D exp(-F/sqrt(E)) with respect to F vanishes
 ["nereids-transmission::model::tests::gaussian_geometry_columns"]
 kind = "closed-form"
 source = "Gaussian line convolved with Gaussian resolution: deficit A w exp(-(E-c)^2/V)/sqrt(V), V=w^2+(2 E)^2 ((dt/t)^2+(dL/L)^2), E proportional to (L/t)^2. Differentiate in time origin, path and Gaussian widths at an integer padding interval count. The mode-centered exponential tail has zero first derivative at zero decay."
+
+["nereids-counts::model_tests::grid::saturated_detector_bins"]
+kind = "other-implementation"
+fixture = "crates/nereids-transmission/tests/data/saturated.csv"
+generator = "crates/nereids-transmission/tests/data/saturated.py"
+version = "SciPy 1.18.1, independent SLBW attenuation, Gaussian CDF and composite 20-point Gauss-Legendre integration."
+
+["nereids-transmission::fit::tests::grid::saturated_detector_bins"]
+kind = "other-implementation"
+fixture = "crates/nereids-transmission/tests/data/saturated.csv"
+generator = "crates/nereids-transmission/tests/data/saturated.py"
+version = "SciPy 1.18.1, independent SLBW attenuation, Gaussian CDF and composite 20-point Gauss-Legendre integration."
+
+["nereids-physics::resolution::tests::refinement::negligible_pre_origin_tail"]
+kind = "closed-form"
+source = "A normalized detector bin with unit constant flux has integrated mean equal to its width. A power-of-two subdivision at level 20 exceeds one million cells."
+
+["nereids-transmission::fit::tests::observations::zero_trace_and_pinned_grid_shift"]
+kind = "closed-form"
+source = "The optical depth increment at zero trace density is exactly zero. No interior parameter exists for a covariance-normalized grid shift at the density bound."

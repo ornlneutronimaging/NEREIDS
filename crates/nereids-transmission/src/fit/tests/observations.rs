@@ -107,3 +107,35 @@ fn unidentified_exponent_keeps_initial_value() {
     assert_eq!(fit.degrees_of_freedom, 1);
     assert_eq!(fit.covariance.len(), 1);
 }
+
+#[test]
+fn zero_trace_and_pinned_grid_shift() {
+    let matrix = resonance();
+    let mut trace = resonance();
+    trace.ranges[0].l_groups[0].resonances[0].energy = 9.7;
+    let resolution = Resolution::Gaussian(
+        nereids_physics::resolution::GaussianParams::new(25., 2., 0., 0.).unwrap(),
+    );
+    let window = TraceWindow {
+        matrix: &[(&matrix, 0.0001)],
+        energies: &[9.4, 9.7, 9.9, 10., 10.3],
+        temperature_k: 0.,
+        resolution: Some(&resolution),
+        i0: 1e6,
+        snr_threshold: 1.,
+    };
+    let r = trace_detectability(&TraceConfig {
+        window: &window,
+        trace: &trace,
+        trace_ppm: 0.,
+    })
+    .unwrap();
+    assert!(r.delta_t_spectrum.iter().all(|&v| v == 0.));
+    let m = flat(1.);
+    let cfg = TransmissionConfig {
+        groups: &[vec![(&m, 1.)]],
+        layout: layout(),
+    };
+    let fit = fit_transmission(&spectrum(&[400., 410.], &[1.2; 2], &[0.1; 2]), &cfg).unwrap();
+    assert_eq!(fit.max_grid_shift, None);
+}

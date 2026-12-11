@@ -276,7 +276,7 @@ struct PyFit {
     dropped_infinite_sigma: usize,
     bin_averaged: bool,
     refinement_level: usize,
-    max_grid_shift: f64,
+    max_grid_shift: Option<f64>,
     termination: &'static str,
     predicted: Vec<f64>,
     densities: Vec<f64>,

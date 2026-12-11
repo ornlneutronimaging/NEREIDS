@@ -42,9 +42,7 @@ struct Baseline<'a> {
     times: Vec<f64>,
     groups: Vec<Vec<(&'a ResonanceData, f64)>>,
     layout: Layout,
-    matrix: Vec<f64>,
     trace_density: f64,
-    opaque_fraction: f64,
 }
 
 const OPAQUE: f64 = 1e-15;
@@ -89,18 +87,11 @@ impl<'a> Baseline<'a> {
                     Instrument::Fixed(r.clone())
                 }),
         };
-        let matrix = TransmissionModel::new(&times, &groups, layout.clone())
-            .and_then(|m| m.predict(&[]))
-            .map_err(TransmissionError::Model)?;
-        let opaque_fraction =
-            matrix.iter().filter(|&&t| t < OPAQUE).count() as f64 / matrix.len() as f64;
         Ok(Self {
             times,
             groups,
             layout,
-            matrix,
             trace_density,
-            opaque_fraction,
         })
     }
 
@@ -108,12 +99,18 @@ impl<'a> Baseline<'a> {
         let mut groups = self.groups.clone();
         groups.push(vec![(trace, 1.)]);
         let mut layout = self.layout.clone();
-        layout.densities.push(Fixed(self.trace_density));
-        let combined = TransmissionModel::new(&self.times, &groups, layout)
-            .and_then(|m| m.predict(&[]))
+        layout
+            .densities
+            .push(crate::Parameter::density(self.trace_density));
+        let model = TransmissionModel::new(&self.times, &groups, layout)
             .map_err(TransmissionError::Model)?;
-        let delta_t_spectrum: Vec<_> = self
-            .matrix
+        let matrix = model.predict(&[0.]).map_err(TransmissionError::Model)?;
+        let combined = model
+            .predict(&[self.trace_density])
+            .map_err(TransmissionError::Model)?;
+        let opaque_fraction =
+            matrix.iter().filter(|&&t| t < OPAQUE).count() as f64 / matrix.len() as f64;
+        let delta_t_spectrum: Vec<_> = matrix
             .iter()
             .zip(combined)
             .map(|(m, t)| (m - t).abs())
@@ -125,7 +122,7 @@ impl<'a> Baseline<'a> {
             .unwrap();
         let peak_snr = delta_t_spectrum
             .iter()
-            .zip(&self.matrix)
+            .zip(&matrix)
             .map(|(d, m)| d * (w.i0.sqrt() / m.max(OPAQUE).sqrt()))
             .fold(0., f64::max);
         Ok(TraceMetrics {
@@ -135,7 +132,7 @@ impl<'a> Baseline<'a> {
             delta_t_spectrum,
             peak_snr,
             detectable: peak_snr > w.snr_threshold,
-            opaque_fraction: self.opaque_fraction,
+            opaque_fraction,
         })
     }
 }

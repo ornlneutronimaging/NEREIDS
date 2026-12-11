@@ -174,7 +174,7 @@ pub(super) fn refine_intervals(
                 right.push(mid);
             } else {
                 if divisions > 1_000_000usize.saturating_sub(out.len()) {
-                    return Err(ResolutionError::GridRange);
+                    return Err(ResolutionError::GridNotConverged { level });
                 }
                 for k in 1..divisions {
                     let e = (b - a).mul_add(k as f64 / divisions as f64, a);
