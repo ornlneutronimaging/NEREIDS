@@ -1,6 +1,6 @@
 # Release Pipeline
 
-Cut a new NEREIDS release. The work is mostly bumping versions in 4 files,
+Cut a new NEREIDS release. The work is mostly bumping workspace versions,
 tagging, and pushing — the actual building / publishing / homebrew update
 happens on CI when the tag arrives. This skill is the wrapper that gets
 the bumps right and verifies CI succeeded.
@@ -31,7 +31,10 @@ the bumps right and verifies CI succeeded.
 
 ## Step 2: Bump versions
 
-Five files (treat as a single atomic edit; do not commit each separately):
+Run `pixi run bump-version <NEW>` to update the release files and refresh
+`Cargo.lock`. Stage them together in Step 5.
+
+- [README.md](README.md) — use the workspace version for every crate in the Rust install command.
 
 - [Cargo.toml](Cargo.toml)
   - `workspace.package.version = "<NEW>"` (around L16)
@@ -49,8 +52,8 @@ Five files (treat as a single atomic edit; do not commit each separately):
     `homebrew-nereids` tap repo (`Casks/nereids.rb`). Bumping the in-repo
     template anyway keeps it as a useful reference.
 
-Reference: see commit `973bdf2` (Release v0.1.7) for the exact diff
-shape — five files, ~26 line changes total.
+- [CITATION.cff](CITATION.cff) — release version and date.
+- [CHANGELOG.md](CHANGELOG.md) — dated release notes and comparison links.
 
 **Skip in the bump** anything matching `0.1.<old>` in code/docs that isn't
 a version declaration (e.g. example notebooks may have hardcoded version
@@ -65,8 +68,7 @@ cargo check --workspace --exclude nereids-python
 ```
 
 This regenerates `Cargo.lock` with the new internal-crate version pins.
-The lockfile delta should be a clean version bump for the 7 internal
-crates (no drift in third-party deps).
+All ten workspace packages inherit the workspace version.
 
 ## Step 4: Pre-commit checklist (mandatory)
 
@@ -83,7 +85,7 @@ should NOT be created.
 ## Step 5: Commit + tag
 
 ```
-git add Cargo.toml Cargo.lock pyproject.toml apps/gui/pyproject.toml homebrew/nereids.rb
+git add Cargo.toml Cargo.lock README.md pyproject.toml apps/gui/pyproject.toml homebrew/nereids.rb CITATION.cff CHANGELOG.md
 git commit -S -m "Release v<NEW>"
 git tag -s v<NEW> -m "Release v<NEW>"
 ```
@@ -137,8 +139,9 @@ Jobs to expect (from [`.github/workflows/publish.yml`](.github/workflows/publish
 4. `build-macos-app` — macOS `.app` bundle + DMG via `cargo bundle`.
 5. `publish-pypi` — uploads `nereids` to PyPI (env: `pypi`).
 6. `publish-gui-pypi` — uploads `nereids-gui` to PyPI (env: `pypi-gui`).
-7. `publish-crates` — publishes 7 crates to crates.io in dependency order
-   with 60s sleeps between, gracefully skipping already-published versions.
+7. `publish-crates` — publishes `endf-mat`, `nereids-core`, `nereids-endf`,
+   `nereids-physics`, `nereids-io`, `nereids-counts`, then `nereids-transmission`.
+   `nereids-testref` is development-only. The Python binding and GUI ship as wheels.
 8. `github-release` — creates the GitHub Release with all artifacts and
    `generate_release_notes: true` (auto-fills from merged PRs since the
    previous tag).

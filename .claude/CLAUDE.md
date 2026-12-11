@@ -34,13 +34,15 @@ targeted `Edit` patches. Do not suppress clippy warnings with `#[allow(...)]`.
 
 ## Project Layout
 
+- `crates/endf-mat`       — element and ENDF MAT lookup tables
 - `crates/nereids-core`    — shared types (Isotope, etc.)
 - `crates/nereids-endf`    — ENDF/B file parsing and resonance data structures
 - `crates/nereids-physics` — cross-section physics (Reich-Moore, SLBW, RML)
-- `crates/nereids-fitting` — Levenberg-Marquardt fitting engine
+- `crates/nereids-transmission` — weighted transmission fitting and maps
+- `crates/nereids-counts`   — joint Poisson sample and open-beam fitting and maps
 - `crates/nereids-io`      — TIFF I/O, TOF normalisation
-- `crates/nereids-pipeline`— spatial mapping pipeline (rayon)
-- `crates/nereids-python`  — PyO3 bindings (excluded from `--workspace` clippy/test runs)
+- `crates/nereids-testref` — unpublished test reference readers and fixtures
+- `bindings/python`        — PyO3 bindings (`nereids-python`)
 - `apps/gui`               — egui desktop application
 
 ## Mandatory User Checkpoints (NEVER skip these)

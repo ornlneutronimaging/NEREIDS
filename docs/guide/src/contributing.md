@@ -11,7 +11,7 @@ cargo build --workspace
 For Python binding development, use [pixi](https://pixi.sh):
 
 ```bash
-pixi run build        # maturin release build
+pixi run build        # maturin develop --release --manifest-path bindings/python/Cargo.toml
 pixi run test-python  # pytest
 ```
 
@@ -102,7 +102,7 @@ NEREIDS/
     nereids-transmission/    Transmission fitting, calibration and mapping
     nereids-io/        # ENDF retrieval and caching, Data I/O (TIFF, NeXus)
     nereids-counts/          Joint sample and open-beam counts fitting, calibration and mapping
-    nereids-testref/   # SAMMY readers and resonance fixtures for tests only
+    nereids-testref/   # Unpublished SAMMY readers and fixtures for tests
   bindings/python/     # PyO3 Python bindings
   apps/gui/            # egui desktop application
   docs/

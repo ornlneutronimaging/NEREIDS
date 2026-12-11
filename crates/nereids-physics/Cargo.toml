@@ -4,6 +4,7 @@ description = "Cross sections, Doppler broadening, instrument resolution and cal
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+readme.workspace = true
 repository.workspace = true
 keywords = ["cross-section", "neutron", "resonance", "physics", "sammy"]
 categories = ["science"]
