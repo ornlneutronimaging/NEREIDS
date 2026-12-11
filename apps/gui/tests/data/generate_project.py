@@ -78,6 +78,19 @@ def generate_offset_histogram():
         histogram["time_of_flight"].attrs["units"] = "ns"
 
 
+def generate_missing_flight_path():
+    with h5py.File(Path(__file__).with_name("missing-flight-path.h5"), "w") as f:
+        histogram = f.create_group("entry/histogram")
+        histogram["counts"] = np.full((1, 1, 1, 16), 50.)
+        histogram["time_of_flight"] = np.arange(400., 561., 10.)
+        histogram["time_of_flight"].attrs["units"] = "us"
+        events = f.create_group("entry/neutrons")
+        events["event_time_offset"] = np.repeat(np.arange(405., 560., 10.), 50)
+        events["event_time_offset"].attrs["units"] = "us"
+        events["x"] = events["y"] = np.zeros(16 * 50)
+
+
 if __name__ == "__main__":
     generate()
     generate_offset_histogram()
+    generate_missing_flight_path()

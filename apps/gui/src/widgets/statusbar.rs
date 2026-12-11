@@ -61,13 +61,9 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, state: &AppState, rss_bytes: u64) {
                     ui.separator();
                 }
 
-                let fp = state.beamline.flight_path_m;
-                let fp_text = if !fp.is_finite() {
-                    "VENUS \u{2014}".to_owned()
-                } else if (fp - fp.round()).abs() < 1e-6 {
-                    format!("VENUS {} m", fp.round() as i64)
-                } else {
-                    format!("VENUS {} m", fp)
+                let fp_text = match state.require_flight_path() {
+                    Ok(path) => format!("Flight path: {path} m"),
+                    Err(message) => message.to_owned(),
                 };
                 ui.label(egui::RichText::new(fp_text).small().color(colors.fg2));
 

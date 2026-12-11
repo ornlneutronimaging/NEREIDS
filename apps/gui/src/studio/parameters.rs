@@ -111,14 +111,8 @@ fn rerun_card(ui: &mut egui::Ui, state: &mut AppState) {
 fn beamline_card(ui: &mut egui::Ui, state: &mut AppState) {
     design::card_with_header(ui, "Beamline", None, |ui| {
         ui.horizontal(|ui| {
-            ui.label("Flight path:");
             let prev = state.beamline.flight_path_m;
-            ui.add(
-                egui::DragValue::new(&mut state.beamline.flight_path_m)
-                    .speed(0.01)
-                    .range(0.1..=100.0)
-                    .suffix(" m"),
-            );
+            crate::guided::configure::flight_path_field(ui, &mut state.beamline.flight_path_m);
             if state.beamline.flight_path_m != prev {
                 crate::guided::normalize::beamline_changed(state);
             }

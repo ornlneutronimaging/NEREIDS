@@ -5,22 +5,13 @@ use nereids_core::units::EnergyScale;
 
 use crate::error::IoError;
 
-/// VENUS beamline parameters for TOF-to-energy conversion.
-#[derive(Debug, Clone, Copy)]
+/// Beamline parameters for TOF-to-energy conversion.
+#[derive(Debug, Clone, Copy, Default)]
 pub struct BeamlineParams {
-    /// Total flight path in meters (source to detector).
+    /// Total source-to-detector flight path in meters, or zero if unknown.
     pub flight_path_m: f64,
     /// Delay time in microseconds (electronic/moderator delay).
     pub delay_us: f64,
-}
-
-impl Default for BeamlineParams {
-    fn default() -> Self {
-        Self {
-            flight_path_m: 25.0,
-            delay_us: 0.0,
-        }
-    }
 }
 
 /// Convert ascending detector time edges in microseconds to ascending energy edges in eV.

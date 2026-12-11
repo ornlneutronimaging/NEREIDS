@@ -256,6 +256,15 @@ mod selection;
 pub(crate) use selection::*;
 
 impl AppState {
+    pub(crate) fn require_flight_path(&self) -> Result<f64, &'static str> {
+        let path = self.beamline.flight_path_m;
+        if path.is_finite() && path > 0. {
+            Ok(path)
+        } else {
+            Err("A flight path is required. Enter it in Configure.")
+        }
+    }
+
     pub(crate) fn counts_charge_ratio(&self) -> f64 {
         self.counts_charge_ratio_override.unwrap_or_else(|| {
             let ratio = self.proton_charge_sample / self.proton_charge_ob;

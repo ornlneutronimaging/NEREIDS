@@ -1909,7 +1909,7 @@ source = "Two unit-weight observations of 1+1e-9. At p=1 the unit-slope model pr
 
 ["nereids-gui::bin/nereids-gui::walkthrough::accessible_workflow_cards"]
 kind = "other-implementation"
-source = "egui_kittest 0.34.3, AccessKit Click on each named workflow button opens the TIFF pair form with three named file pickers. The h5py offset fixture has raw edges 1, 3, 9 microseconds and a 250 ns offset: E=mL²/[2(t-0.25 microseconds)²]."
+source = "egui_kittest 0.34.3, AccessKit Click on each named workflow button opens the TIFF pair form with three named file pickers. The h5py offset fixture has raw edges 1, 3, 9 microseconds and a 250 ns offset: E=mL²/[2(t-0.25 microseconds)²]. A histogram and event fixture omits the flight path. After entry of 12.5 m, its first energy is the geometric mean of E(400 us) and E(410 us)."
 
 ["nereids-gui::bin/nereids-gui::walkthrough::measured_tiff_axis_and_normalization"]
 kind = "closed-form"

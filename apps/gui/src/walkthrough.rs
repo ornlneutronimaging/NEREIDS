@@ -110,6 +110,94 @@ fn accessible_workflow_cards() {
     {
         assert!((actual / (e(lo) * e(hi)).sqrt() - 1.).abs() < 1e-8);
     }
+    assert_eq!(s.beamline.flight_path_m, 20.);
+    missing_flight_path(&mut gui);
+}
+
+fn missing_flight_path(gui: &mut Gui) {
+    use crate::guided::analyze::{Selection, run};
+    use crate::state::{DataType, FitInput, InputMode};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let file = dir.join("missing-flight-path.h5");
+    pick(gui, "📂 Open", &dir.join("single-pixel.h5"));
+    for mode in [InputMode::Hdf5Histogram, InputMode::Hdf5Event] {
+        let s = &mut gui.state_mut().state;
+        s.input_mode = mode;
+        s.data_type = Some(if mode == InputMode::Hdf5Event {
+            DataType::Events
+        } else {
+            DataType::PreNormalized
+        });
+        s.rebuild_pipeline();
+        s.event_tof_min_us = 400.;
+        s.event_tof_max_us = 560.;
+        s.event_n_bins = 16;
+        s.event_height = 1;
+        s.event_width = 1;
+        activate(gui, Role::Link, "Load");
+        let label = gui
+            .state()
+            .state
+            .hdf5_path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
+            .unwrap_or("Click to select NeXus/HDF5 file...")
+            .to_owned();
+        pick(gui, &label, &file);
+        pick(gui, "Click to select open beam...", &file);
+        if mode == InputMode::Hdf5Event {
+            activate(gui, Role::Link, "Bin");
+            press(gui, "Histogram Events");
+        }
+        activate(gui, Role::Link, "Normalize");
+        let s = &gui.state().state;
+        assert!(s.sample_data.is_some() && s.open_beam_data.is_some());
+        assert!(s.energies.is_none() && s.normalized.is_none());
+        assert!(s.status_message.contains("flight path is required"));
+        let s = &mut gui.state_mut().state;
+        for input in [FitInput::NormalizedTransmission, FitInput::RawCounts] {
+            s.set_fit_input(input);
+            for selection in [Selection::Pixel, Selection::Region, Selection::Map] {
+                run(s, selection);
+                assert!(
+                    s.status_message.contains("flight path is required"),
+                    "{}",
+                    s.status_message
+                );
+                assert!(
+                    !s.is_fitting && s.pixel_fit_result.is_none() && s.spatial_result.is_none()
+                );
+            }
+        }
+        s.clear_analyze_downstream();
+        activate(gui, Role::Link, "Configure");
+        assert_eq!(
+            gui.get(By::new().role(Role::SpinButton).label("Flight Path (m):"))
+                .value()
+                .as_deref(),
+            Some("")
+        );
+        number(gui, "Flight Path (m):", 12.5);
+        activate(gui, Role::Link, "Normalize");
+        let s = &gui.state().state;
+        assert!(s.normalized.is_some());
+        let energies = s.energies.as_ref().unwrap();
+        assert_eq!(energies.len(), 16);
+        let e = |t: f64| 0.5 * 1.67492749804e-27 * (12.5e6 / t).powi(2) / 1.602176634e-19;
+        assert!((energies[0] / (e(400.) * e(410.)).sqrt() - 1.).abs() < 1e-8);
+        activate(gui, Role::Link, "Analyze");
+        choose_panel(gui, "Normalized transmission");
+        press(gui, "●");
+        assert!(
+            gui.state()
+                .state
+                .pixel_fit_result
+                .as_ref()
+                .unwrap()
+                .converged
+        );
+    }
 }
 
 mod fixture;
@@ -173,6 +261,9 @@ fn measured_tiff_axis_and_normalization() {
     std::fs::write(&wrong, "221\n222\n223\n").unwrap();
     let mut gui = start();
     start_pair(&mut gui);
+    activate(&mut gui, Role::Link, "Configure");
+    number(&mut gui, "Flight Path (m):", fixture::PATH_M);
+    activate(&mut gui, Role::Link, "Load");
     pick(
         &mut gui,
         "Click to select Sample...",
@@ -315,6 +406,7 @@ fn finish_selection(
 fn configure(gui: &mut Gui) {
     use crate::state::FetchTarget;
     activate(gui, Role::Link, "Configure");
+    number(gui, "Flight Path (m):", fixture::PATH_M);
     number(gui, "Delay (μs):", fixture::T0_US);
     activate(gui, Role::CheckBox, "Enable broadening");
     press(gui, "Add Isotope...");

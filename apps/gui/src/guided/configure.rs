@@ -6,6 +6,30 @@ use nereids_io::endf::EndfLibrary;
 use std::sync::Arc;
 use std::sync::mpsc;
 
+pub(crate) fn flight_path_field(ui: &mut egui::Ui, path: &mut f64) {
+    let label = ui.label("Flight Path (m):");
+    ui.add(
+        egui::DragValue::new(path)
+            .speed(0.1)
+            .range(0.0..=f64::MAX)
+            .custom_formatter(|value, decimals| {
+                if value > 0. {
+                    egui::emath::format_with_decimals_in_range(value, decimals)
+                } else {
+                    String::new()
+                }
+            })
+            .custom_parser(|s| {
+                if s.trim().is_empty() {
+                    Some(0.)
+                } else {
+                    s.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.)
+                }
+            }),
+    )
+    .labelled_by(label.id);
+}
+
 /// Draw the Configure step content.
 pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
@@ -28,13 +52,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             .num_columns(4)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
-                let label = ui.label("Flight Path (m):");
-                ui.add(
-                    egui::DragValue::new(&mut state.beamline.flight_path_m)
-                        .range(1.0..=100.0)
-                        .speed(0.1),
-                )
-                .labelled_by(label.id);
+                flight_path_field(ui, &mut state.beamline.flight_path_m);
                 let label = ui.label("Delay (μs):");
                 ui.add(
                     egui::DragValue::new(&mut state.beamline.delay_us)

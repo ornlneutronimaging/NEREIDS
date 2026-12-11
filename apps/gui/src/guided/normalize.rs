@@ -456,6 +456,12 @@ pub(crate) fn prepare_transmission(state: &mut AppState) {
 
 /// Normalize sample counts by open-beam counts with Poisson uncertainty.
 pub(crate) fn normalize_hdf5_with_ob(state: &mut AppState) {
+    if state.spectrum_unit == SpectrumUnit::TofMicroseconds
+        && let Err(message) = state.require_flight_path()
+    {
+        state.status_message = message.into();
+        return;
+    }
     state.cancel_pending_tasks();
     state.pixel_fit_result = None;
     state.spatial_result = None;
@@ -563,6 +569,9 @@ fn compute_energies(state: &AppState, n_tof: usize) -> Result<Vec<f64>, String> 
             .to_string()
     })?;
 
+    if state.spectrum_unit == SpectrumUnit::TofMicroseconds {
+        state.require_flight_path()?;
+    }
     let energies = match (state.spectrum_unit, state.spectrum_kind) {
         (SpectrumUnit::TofMicroseconds, SpectrumValueKind::BinEdges) => {
             nereids_io::tof::tof_edges_to_energy_centers(values, &state.beamline)
@@ -570,9 +579,6 @@ fn compute_energies(state: &AppState, n_tof: usize) -> Result<Vec<f64>, String> 
                 .map_err(|e| format!("{}", e))?
         }
         (SpectrumUnit::TofMicroseconds, SpectrumValueKind::BinCenters) => {
-            if !state.beamline.flight_path_m.is_finite() || state.beamline.flight_path_m <= 0.0 {
-                return Err("Flight path must be positive and finite".into());
-            }
             let energies: Vec<f64> = values
                 .iter()
                 .map(|&tof| {

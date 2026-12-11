@@ -17,6 +17,7 @@ enum Panel {
 
 impl Panel {
     fn new(state: &AppState) -> Result<Self, String> {
+        state.require_flight_path()?;
         if display_as_counts(state) {
             return crate::counts::Acquisition::new(state).map(Self::Counts);
         }

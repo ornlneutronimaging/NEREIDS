@@ -32,6 +32,12 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
         .unwrap_or(0);
     if design::underline_tabs(ui, &INPUT_MODE_LABELS, &mut tab_idx) {
         state.input_mode = INPUT_MODES[tab_idx];
+        if matches!(
+            state.input_mode,
+            InputMode::Hdf5Histogram | InputMode::Hdf5Event
+        ) {
+            reset_nexus_flight_path(state);
+        }
         state.invalidate_results();
         state.sample_data = None;
         state.open_beam_data = None;
@@ -594,6 +600,15 @@ mod tiff;
 use tiff::load_all_data;
 pub(crate) use tiff::{on_spectrum_picked, on_tiff_open_beam_picked, on_tiff_sample_picked};
 
+fn reset_nexus_flight_path(state: &mut AppState) {
+    state.beamline.flight_path_m = state
+        .nexus_metadata
+        .as_ref()
+        .and_then(|m| m.flight_path_m)
+        .filter(|p| p.is_finite() && *p > 0.)
+        .unwrap_or_default();
+}
+
 /// Sample NeXus/HDF5 file picked: reset derived state, probe the file,
 /// and build the tree view.
 pub(crate) fn on_hdf5_sample_picked(state: &mut AppState, file: std::path::PathBuf) {
@@ -621,6 +636,8 @@ pub(crate) fn on_hdf5_sample_picked(state: &mut AppState, file: std::path::PathB
             state.status_message = format!("Probe failed: {e}");
         }
     }
+
+    reset_nexus_flight_path(state);
 
     match nereids_io::nexus::list_hdf5_tree(&file, 3) {
         Ok(tree) => state.hdf5_tree = Some(tree),

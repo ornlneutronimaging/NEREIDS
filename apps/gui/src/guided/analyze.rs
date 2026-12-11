@@ -268,7 +268,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                 let calibration = if display_as_counts(state) { &mut state.counts_settings.spectrum } else { &mut state.transmission_settings.spectrum };
                 ui.checkbox(&mut calibration.calibrate_time_zero, "Calibrate time zero");
                 ui.checkbox(&mut calibration.calibrate_flight_path, "Calibrate flight path");
-                if ui.button("Calibrate on selected reference pixel").clicked(){
+                if ui.add_enabled(state.require_flight_path().is_ok(), egui::Button::new("Calibrate on selected reference pixel")).clicked(){
                     let result=calibrate_pixel(state);
                     match result{
                         Ok(c)=>{state.calibration=Some(c);state.clear_analyze_downstream();state.status_message="Reference calibration applied".into();}
@@ -329,7 +329,7 @@ fn run_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
         || (state.normalized.is_some() && state.energies.is_some()))
         && (has_enabled_iso || has_enabled_grp);
 
-    let can_run = ready && !state.is_fitting;
+    let can_run = ready && state.require_flight_path().is_ok() && !state.is_fitting;
 
     ui.horizontal(|ui| {
         if ui
@@ -508,6 +508,7 @@ mod fit_input_tests {
             }],
             ..AppState::default()
         };
+        state.beamline.flight_path_m = 15.;
         let config = crate::counts::Acquisition::new(&state).unwrap();
         assert_eq!(config.template.exposure_ratio, 6.0);
         state.counts_charge_ratio_override = Some(1.0);
