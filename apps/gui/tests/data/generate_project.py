@@ -22,7 +22,7 @@ def generate():
         f["data"].attrs.update(
             mode="embedded", spectrum_kind="bin_edges", spectrum_unit="tof_us", rebin_factor=np.uint32(1)
         )
-        f["config"].attrs.update(input_mode="tiff_pair", analysis_mode="roi_single")
+        f["config"].attrs.update(input_mode="tiff_pair")
         f["meta"].attrs.update(fitting_type="single", data_type="pre_normalized")
         f["config/analysis"].attrs["fit_input"] = "normalized_transmission"
         f["config/beamline"].attrs.update(

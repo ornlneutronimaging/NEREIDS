@@ -21,6 +21,8 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
         });
     });
 
+    let previous_beamline = state.beamline;
+    let previous_charges = (state.proton_charge_sample, state.proton_charge_ob);
     design::card_with_header(ui, "Beamline Parameters", None, |ui| {
         egui::Grid::new("beamline_grid")
             .num_columns(4)
@@ -68,6 +70,15 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.end_row();
             });
     });
+
+    if previous_beamline.flight_path_m != state.beamline.flight_path_m
+        || previous_beamline.delay_us != state.beamline.delay_us
+    {
+        super::normalize::beamline_changed(state);
+    }
+    if previous_charges != (state.proton_charge_sample, state.proton_charge_ob) {
+        super::normalize::charges_changed(state);
+    }
 
     let res = design::resolution_card(
         ui,

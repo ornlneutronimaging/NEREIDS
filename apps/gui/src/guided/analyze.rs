@@ -63,11 +63,7 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
         && state.sample_data.is_some()
         && state.spectrum_values.is_some()
     {
-        if state.open_beam_data.is_some() {
-            crate::guided::normalize::normalize_hdf5_with_ob(state);
-        } else {
-            crate::guided::normalize::prepare_transmission(state);
-        }
+        crate::guided::normalize::prepare_transmission(state);
     }
     ensure_selected_pixel(state);
 
@@ -521,7 +517,7 @@ mod fit_input_tests {
         state.counts_charge_ratio_override = None;
         assert_eq!(state.counts_charge_ratio(), 10.0);
         state.input_mode = InputMode::Hdf5Histogram;
-        assert_eq!(state.counts_charge_ratio(), 1.0);
+        assert_eq!(state.counts_charge_ratio(), 10.0);
     }
 
     #[test]

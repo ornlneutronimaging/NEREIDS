@@ -1,7 +1,7 @@
 //! Decision wizard: Q1 (fitting type), Q2 (data format), Confirm (pipeline).
 
 use crate::state::{
-    AnalysisMode, AppState, DataType, FittingType, GuidedStep, InputMode, PipelineEntry,
+    AppState, DataType, FittingType, GuidedStep, InputMode, PipelineEntry,
 };
 use crate::theme::ThemeColors;
 use crate::widgets::design;
@@ -78,7 +78,6 @@ fn wizard_q1(ui: &mut egui::Ui, state: &mut AppState) {
         selected_spatial,
     ) {
         state.fitting_type = Some(FittingType::Spatial);
-        state.analysis_mode = AnalysisMode::FullSpatialMap;
         state.wizard_step = 1;
     }
 
@@ -92,7 +91,6 @@ fn wizard_q1(ui: &mut egui::Ui, state: &mut AppState) {
         selected_single,
     ) {
         state.fitting_type = Some(FittingType::Single);
-        state.analysis_mode = AnalysisMode::RoiSingleSpectrum;
         state.wizard_step = 1;
     }
 
@@ -114,7 +112,7 @@ fn wizard_q2(ui: &mut egui::Ui, state: &mut AppState) {
         ui,
         "Raw Events (HDF5/NeXus)",
         "Time-stamped neutron detection events. Requires binning into \
-         histogram before fitting. Open beam file is optional (enables counts-domain fitting).",
+         histogram before fitting. An open beam is required for fitting.",
         Some("Full flexibility"),
         selected_events,
     ) {
@@ -350,7 +348,7 @@ fn limitations_for(fitting: FittingType, data: DataType) -> Vec<&'static str> {
     match (fitting, data) {
         (FittingType::Spatial, DataType::Events) => vec![
             "Full flexibility: choose bin count, mode, and TOF range.",
-            "Open beam file is optional (enables counts-domain KL fitting).",
+            "An open beam is required for fitting.",
             "ROI crops the result region (each pixel fitted independently).",
         ],
         (FittingType::Single, DataType::Events) => vec![
@@ -360,25 +358,20 @@ fn limitations_for(fitting: FittingType, data: DataType) -> Vec<&'static str> {
         ],
         (FittingType::Spatial, DataType::PreNormalized) => vec![
             "Histogram data is already binned \u{2014} limited to existing bins.",
-            "Optional spatial rebin (2\u{00D7}2, 3\u{00D7}3, etc.) to boost per-pixel counts.",
             "Normalization computes T(E) from sample/OB pair.",
             "ROI crops the result region (each pixel fitted independently).",
         ],
         (FittingType::Single, DataType::PreNormalized) => vec![
             "Physics note: raw counts must be accumulated FIRST, then normalized.",
             "Division is nonlinear: mean(a/b) \u{2260} mean(a)/mean(b).",
-            "Optional spatial rebin before accumulation for better statistics.",
             "ROI pixels accumulated into one high-statistics spectrum.",
         ],
         (FittingType::Spatial, DataType::Transmission) => vec![
             "Data is already normalized \u{2014} skips normalization step entirely.",
-            "Optional spatial rebin (requires I\u{2080} estimate to approximate counts).",
             "ROI crops the result region (each pixel fitted independently).",
         ],
         (FittingType::Single, DataType::Transmission) => vec![
-            "Transmission data: to accumulate correctly, needs I\u{2080} estimate.",
-            "Optional spatial rebin via counts approximation (T \u{00D7} I\u{2080} \u{2192} sum \u{2192} \u{00F7} I\u{2080}).",
-            "Approximates counts as T \u{00D7} I\u{2080}_est, sums, then re-normalizes.",
+            "Transmission spectra use inverse-variance weights.",
             "ROI determines which pixels are accumulated into the single spectrum.",
         ],
     }

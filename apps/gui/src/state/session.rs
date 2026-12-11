@@ -6,7 +6,6 @@ pub(crate) struct SessionCache {
     pub(crate) fitting_type: Option<FittingType>,
     pub(crate) data_type: Option<DataType>,
     pub(crate) input_mode: InputMode,
-    pub(crate) analysis_mode: AnalysisMode,
     #[serde(default, alias = "solver_method")]
     pub(crate) fit_input: FitInput,
     /// Beamline flight path (m).
@@ -108,7 +107,6 @@ impl SessionCache {
             fitting_type: state.fitting_type,
             data_type: state.data_type,
             input_mode: state.input_mode,
-            analysis_mode: state.analysis_mode,
             fit_input: state.fit_input,
             flight_path_m: state.beamline.flight_path_m,
             delay_us: state.beamline.delay_us,
@@ -181,7 +179,6 @@ impl SessionCache {
         state.fitting_type = self.fitting_type;
         state.data_type = self.data_type;
         state.input_mode = self.input_mode;
-        state.analysis_mode = self.analysis_mode;
         state.beamline.flight_path_m = self.flight_path_m;
         state.beamline.delay_us = self.delay_us;
         state.temperature_k = self.temperature_k;

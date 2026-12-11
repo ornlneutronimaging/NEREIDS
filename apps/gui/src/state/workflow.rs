@@ -40,17 +40,6 @@ pub(crate) enum FitInput {
     RawCounts,
 }
 
-/// Analysis mode — determines how fitting operates in the Analyze step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum AnalysisMode {
-    /// Fit every pixel independently (full spatial map).
-    FullSpatialMap,
-    /// Average ROI into one spectrum, fit once.
-    RoiSingleSpectrum,
-    /// Bin NxN pixels, fit the binned map.
-    SpatialBinning(u8),
-}
-
 /// Data source for the normalize-preview spectrum plot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SpectrumDataSource {

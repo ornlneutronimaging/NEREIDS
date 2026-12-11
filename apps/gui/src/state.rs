@@ -144,7 +144,7 @@ pub(crate) struct AppState {
     pub(crate) rebin_applied: bool,
 
     pub(crate) hdf5_path: Option<PathBuf>,
-    /// Optional open-beam file for histogram or event data.
+    /// Open-beam file for histogram or event data.
     pub(crate) hdf5_ob_path: Option<PathBuf>,
     pub(crate) nexus_metadata: Option<NexusMetadata>,
     /// Inline error message from NeXus probe (shown in red below metadata).
@@ -155,7 +155,6 @@ pub(crate) struct AppState {
     pub(crate) event_height: usize,
     pub(crate) event_width: usize,
 
-    pub(crate) analysis_mode: AnalysisMode,
     pub(crate) fit_input: FitInput,
     pub(crate) normalize_spectrum_source: SpectrumDataSource,
     pub(crate) normalize_spectrum_axis: SpectrumAxis,
@@ -258,7 +257,7 @@ impl AppState {
     pub(crate) fn counts_charge_ratio(&self) -> f64 {
         self.counts_charge_ratio_override.unwrap_or_else(|| {
             let ratio = self.proton_charge_sample / self.proton_charge_ob;
-            if self.input_mode == InputMode::TiffPair
+            if self.input_mode != InputMode::TransmissionTiff
                 && self.proton_charge_sample > 0.0
                 && self.proton_charge_ob > 0.0
                 && ratio.is_finite()
@@ -650,7 +649,6 @@ impl Default for AppState {
             event_height: 512,
             event_width: 512,
 
-            analysis_mode: AnalysisMode::FullSpatialMap,
             fit_input: FitInput::default(),
             normalize_spectrum_source: SpectrumDataSource::FullImage,
             normalize_spectrum_axis: SpectrumAxis::EnergyEv,

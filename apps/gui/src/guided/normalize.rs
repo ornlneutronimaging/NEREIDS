@@ -1,8 +1,7 @@
-//! Step 3: Normalize — transmission computation, preview, and analysis mode selection.
+//! Step 3: Normalize — transmission computation and preview.
 
 use crate::state::{
-    AnalysisMode, AppState, EndfStatus, InputMode, ProvenanceEventKind, SpectrumAxis,
-    SpectrumDataSource,
+    AppState, EndfStatus, InputMode, ProvenanceEventKind, SpectrumAxis, SpectrumDataSource,
 };
 use crate::widgets::design::{self, NavAction};
 use crate::widgets::image_view::show_preview;
@@ -15,7 +14,7 @@ use std::sync::Arc;
 pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
     let subtitle = match state.input_mode {
         InputMode::TiffPair => "Normalize raw data and preview transmission",
-        _ => "Preview transmission and select analysis mode",
+        _ => "Preview transmission",
     };
     design::content_header(ui, "Normalize", subtitle);
 
@@ -24,8 +23,6 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
     normalization_controls_card(ui, state);
 
     if has_data {
-        analysis_mode_card(ui, state);
-
         if let (Some(norm), Some(energies)) = (&state.normalized, &state.energies) {
             let shape = norm.transmission.shape();
             let bins = format!("{}", shape[0]);
@@ -72,52 +69,40 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
                 let label = if state.open_beam_data.is_some() {
                     "Normalized (sample/OB). Counts-domain fitting available."
                 } else {
-                    match state.input_mode {
-                        InputMode::Hdf5Histogram => {
-                            "HDF5 histogram data ready (no OB — uniform weighting)."
-                        }
-                        InputMode::Hdf5Event => {
-                            "Histogrammed event data ready (no OB — uniform weighting)."
-                        }
-                        _ => "Transmission data ready (pre-normalized).",
-                    }
+                    "Transmission data ready (pre-normalized)."
                 };
                 ui.label(label);
             } else if state.sample_data.is_some() && state.spectrum_values.is_some() {
-                if state.open_beam_data.is_some() {
-                    normalize_hdf5_with_ob(state);
-                } else {
-                    prepare_transmission(state);
-                }
-                ui.label("Preparing data...");
+                prepare_transmission(state);
+                ui.label(&state.status_message);
             } else {
                 ui.label("Load data first (Step 1).");
             }
         }
         InputMode::TiffPair => {
-            let previous_ratio = state.counts_charge_ratio();
+            let previous_charges = (state.proton_charge_sample, state.proton_charge_ob);
             egui::Grid::new("norm_params")
                 .num_columns(4)
                 .spacing([8.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label("PC sample:");
+                    let label = ui.label("PC sample:");
                     ui.add(
                         egui::DragValue::new(&mut state.proton_charge_sample)
                             .range(0.001..=1e6)
                             .speed(0.01),
-                    );
-                    ui.label("PC open beam:");
+                    )
+                    .labelled_by(label.id);
+                    let label = ui.label("PC open beam:");
                     ui.add(
                         egui::DragValue::new(&mut state.proton_charge_ob)
                             .range(0.001..=1e6)
                             .speed(0.01),
-                    );
+                    )
+                    .labelled_by(label.id);
                     ui.end_row();
                 });
-            if state.fit_input == crate::state::FitInput::RawCounts
-                && state.counts_charge_ratio() != previous_ratio
-            {
-                state.clear_analyze_downstream();
+            if previous_charges != (state.proton_charge_sample, state.proton_charge_ob) {
+                charges_changed(state);
             }
             ui.add_space(6.0);
 
@@ -359,54 +344,6 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         });
 }
 
-fn analysis_mode_card(ui: &mut egui::Ui, state: &mut AppState) {
-    design::card_with_header(ui, "Analysis Mode", None, |ui| {
-        ui.horizontal(|ui| {
-            let is_spatial = state.analysis_mode == AnalysisMode::FullSpatialMap;
-            if ui.radio(is_spatial, "Full Spatial Map").clicked() {
-                state.analysis_mode = AnalysisMode::FullSpatialMap;
-            }
-            ui.label(
-                egui::RichText::new("Fit every pixel independently.")
-                    .small()
-                    .weak(),
-            );
-
-            ui.add_space(16.0);
-
-            let is_roi = state.analysis_mode == AnalysisMode::RoiSingleSpectrum;
-            if ui.radio(is_roi, "ROI \u{2192} Single Spectrum").clicked() {
-                state.analysis_mode = AnalysisMode::RoiSingleSpectrum;
-            }
-            ui.label(egui::RichText::new("Average ROI, fit once.").small().weak());
-
-            ui.add_space(16.0);
-
-            let is_binning = matches!(state.analysis_mode, AnalysisMode::SpatialBinning(_));
-            if ui.radio(is_binning, "Spatial Binning").clicked() && !is_binning {
-                state.analysis_mode = AnalysisMode::SpatialBinning(2);
-            }
-            if is_binning {
-                let mut bin_size = match state.analysis_mode {
-                    AnalysisMode::SpatialBinning(n) => n,
-                    _ => 2,
-                };
-                egui::ComboBox::from_id_salt("bin_size")
-                    .selected_text(format!("{}x{}", bin_size, bin_size))
-                    .width(50.0)
-                    .show_ui(ui, |ui| {
-                        for &n in &[2u8, 4, 8] {
-                            ui.selectable_value(&mut bin_size, n, format!("{}x{}", n, n));
-                        }
-                    });
-                state.analysis_mode = AnalysisMode::SpatialBinning(bin_size);
-            } else {
-                ui.label(egui::RichText::new("Bin NxN, fit map.").small().weak());
-            }
-        });
-    });
-}
-
 /// Standard normalization: sample + open beam → transmission.
 ///
 /// Public within the crate so the pipeline executor can call it for TiffPair
@@ -476,39 +413,23 @@ pub(crate) fn normalize_data(state: &mut AppState) {
     }
 }
 
-/// Use the sample as transmission with unit uncertainty in the absence of an open beam.
 pub(crate) fn prepare_transmission(state: &mut AppState) {
-    state.cancel_pending_tasks();
-    state.pixel_fit_result = None;
-    state.spatial_result = None;
-
-    let sample = match state.sample_data {
-        Some(ref d) => (**d).clone(),
-        None => return,
-    };
-
-    if state.input_mode == InputMode::TransmissionTiff {
-        state.dead_pixels = None;
-        state.file_dead_pixels = None;
-        state.detected_dead_pixels = None;
-    }
-
-    let (mask_notice, mask_err) = match state.input_mode {
-        InputMode::Hdf5Histogram | InputMode::Hdf5Event => {
-            match nereids_io::reduce::detect_bad_pixels(
-                &sample,
-                None,
-                Some(nereids_io::reduce::HOT_PIXEL_K_MAD),
-            ) {
-                Ok(detected) => (state.set_detected_dead_pixels(Some(detected)), None),
-                Err(e) => (state.set_detected_dead_pixels(None), Some(e)),
-            }
+    if state.input_mode != InputMode::TransmissionTiff {
+        if state.open_beam_data.is_some() {
+            normalize_hdf5_with_ob(state);
+        } else {
+            state.status_message = "An open beam is required to normalize and fit counts.".into();
         }
-        _ => (None, None),
-    };
-    if let Some(notice) = mask_notice {
-        state.log_provenance(ProvenanceEventKind::ConfigChanged, notice);
+        return;
     }
+
+    let Some(sample) = state.sample_data.as_deref() else {
+        return;
+    };
+    let sample = sample.clone();
+    state.dead_pixels = None;
+    state.file_dead_pixels = None;
+    state.detected_dead_pixels = None;
 
     let n_tof = sample.shape()[0];
     let uncertainty = ndarray::Array3::from_elem(sample.raw_dim(), 1.0);
@@ -530,14 +451,7 @@ pub(crate) fn prepare_transmission(state: &mut AppState) {
         ProvenanceEventKind::Normalized,
         "Transmission data prepared (uniform σ=1 — no open-beam data)",
     );
-    state.status_message = match mask_err {
-        None => "Transmission ready (uniform weighting — chi² is approximate)".into(),
-        Some(e) => format!(
-            "Transmission ready (uniform weighting — chi² is approximate) — \
-             pixel-mask detection failed ({}), detected mask not applied",
-            e
-        ),
-    };
+    state.status_message = "Transmission ready (uniform weighting — chi² is approximate)".into();
 }
 
 /// Normalize sample counts by open-beam counts with Poisson uncertainty.
@@ -570,8 +484,8 @@ pub(crate) fn normalize_hdf5_with_ob(state: &mut AppState) {
     let n_tof = sample_arc.shape()[0];
 
     let params = nereids_io::reduce::NormalizationParams {
-        proton_charge_sample: 1.0,
-        proton_charge_ob: 1.0,
+        proton_charge_sample: state.proton_charge_sample,
+        proton_charge_ob: state.proton_charge_ob,
     };
     let normalized = match nereids_io::reduce::normalize(&sample_arc, &ob_arc, &params, None) {
         Ok(data) => data,
@@ -614,6 +528,30 @@ pub(crate) fn normalize_hdf5_with_ob(state: &mut AppState) {
             e
         ),
     };
+}
+
+pub(crate) fn charges_changed(state: &mut AppState) {
+    if state.input_mode != InputMode::TransmissionTiff {
+        state.normalized = None;
+        state.clear_analyze_downstream();
+        state.mark_dirty(crate::state::GuidedStep::Normalize);
+    }
+}
+
+pub(crate) fn beamline_changed(state: &mut AppState) {
+    state.clear_analyze_downstream();
+    state.mark_dirty(crate::state::GuidedStep::Normalize);
+    if let Some(norm) = &state.normalized {
+        match compute_energies(state, norm.transmission.dim().0) {
+            Ok(energies) => state.energies = Some(energies),
+            Err(message) => {
+                state.energies = None;
+                state.status_message = message;
+            }
+        }
+    } else {
+        state.energies = None;
+    }
 }
 
 /// Compute energy bin centers using the loaded spectrum and its units.

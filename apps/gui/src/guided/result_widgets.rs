@@ -381,31 +381,7 @@ pub(crate) fn run_export(state: &mut AppState) {
         return;
     };
 
-    let labels: Vec<String> = state
-        .isotope_entries
-        .iter()
-        .filter(|e| e.enabled && e.resonance_data.is_some())
-        .map(|e| e.symbol.clone())
-        .collect();
-
-    let result = match state.export_format {
-        ExportFormat::Tiff => export_tiff(
-            &dir,
-            &maps.density_maps,
-            &labels,
-            maps.temperature_map.as_ref(),
-        ),
-        ExportFormat::Hdf5 => export_hdf5(&dir, maps, state.counts_spatial.as_ref(), &labels),
-        ExportFormat::Markdown => export_markdown(
-            &dir,
-            &labels,
-            &maps.density_maps,
-            &maps.converged_map,
-            maps.n_converged,
-            maps.n_total,
-            &state.provenance_log,
-        ),
-    };
+    let result = write_export(&dir, state, maps);
 
     match result {
         Ok(msg) => {
@@ -421,22 +397,85 @@ pub(crate) fn run_export(state: &mut AppState) {
     }
 }
 
+fn write_export(
+    dir: &std::path::Path,
+    state: &AppState,
+    maps: &crate::fit_display::MapDisplay,
+) -> Result<String, String> {
+    let labels = &maps.isotope_labels;
+    if labels.len() != maps.density_maps.len() {
+        return Err("Every density map requires a fit-result label".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for label in labels {
+        if std::path::Path::new(label)
+            .file_name()
+            .and_then(|s| s.to_str())
+            != Some(label)
+            || label.contains(['/', '\\'])
+            || !seen.insert(label.to_lowercase())
+        {
+            return Err(format!("Invalid or duplicate fit-result label: {label}"));
+        }
+    }
+
+    let staging = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
+    let stage = staging.path();
+    match state.export_format {
+        ExportFormat::Tiff => export_tiff(
+            stage,
+            &maps.density_maps,
+            labels,
+            maps.temperature_map.as_ref(),
+        )?,
+        ExportFormat::Hdf5 => export_hdf5(stage, maps, state.counts_spatial.as_ref(), labels)?,
+        ExportFormat::Markdown => export_markdown(
+            stage,
+            labels,
+            &maps.density_maps,
+            &maps.converged_map,
+            maps.n_converged,
+            maps.n_total,
+            &state.provenance_log,
+        )?,
+    }
+    let entries = std::fs::read_dir(stage)
+        .and_then(|files| files.collect::<Result<Vec<_>, _>>())
+        .map_err(|e| e.to_string())?;
+    for file in &entries {
+        let path = dir.join(file.file_name());
+        if path.try_exists().map_err(|e| e.to_string())? {
+            return Err(format!("File already exists: {}", path.display()));
+        }
+    }
+    for file in &entries {
+        let path = dir.join(file.file_name());
+        std::fs::hard_link(file.path(), &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(format!(
+        "Exported {} file(s) to {}",
+        entries.len(),
+        dir.display()
+    ))
+}
+
 fn export_tiff(
     dir: &std::path::Path,
     density_maps: &[ndarray::Array2<f64>],
     labels: &[String],
     temperature_map: Option<&ndarray::Array2<f64>>,
-) -> Result<String, String> {
-    for (i, map) in density_maps.iter().enumerate() {
-        let label = labels.get(i).map_or("unknown", |s| s.as_str());
+) -> Result<(), String> {
+    for (map, label) in density_maps.iter().zip(labels) {
+        if dir.join(format!("{label}_density.tiff")).exists() {
+            return Err(format!("Duplicate density filename for {label}"));
+        }
         nereids_io::export::export_density_tiff(dir, map, label).map_err(|e| e.to_string())?;
     }
     if let Some(t_map) = temperature_map {
         nereids_io::export::export_map_tiff(dir, t_map, "temperature")
             .map_err(|e| e.to_string())?;
     }
-    let n = density_maps.len() + temperature_map.is_some() as usize;
-    Ok(format!("Exported {n} TIFF files to {}", dir.display()))
+    Ok(())
 }
 
 fn export_hdf5(
@@ -444,7 +483,7 @@ fn export_hdf5(
     maps: &crate::fit_display::MapDisplay,
     counts: Option<&crate::counts::PixelFits>,
     labels: &[String],
-) -> Result<String, String> {
+) -> Result<(), String> {
     let path = dir.join("nereids_results.hdf5");
     let half_deviance;
     let degrees_of_freedom;
@@ -476,7 +515,7 @@ fn export_hdf5(
         maps.temperature_map.as_ref(),
     )
     .map_err(|e| e.to_string())?;
-    Ok(format!("Exported HDF5 to {}", path.display()))
+    Ok(())
 }
 
 fn export_markdown(
@@ -487,7 +526,7 @@ fn export_markdown(
     n_converged: usize,
     n_total: usize,
     provenance_log: &[crate::state::ProvenanceEvent],
-) -> Result<String, String> {
+) -> Result<(), String> {
     let path = dir.join("nereids_report.md");
     let provenance: Vec<(String, String)> = provenance_log
         .iter()
@@ -503,5 +542,5 @@ fn export_markdown(
         &provenance,
     )
     .map_err(|e| e.to_string())?;
-    Ok(format!("Exported report to {}", path.display()))
+    Ok(())
 }

@@ -275,16 +275,6 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
             InputMode::Hdf5Event => "hdf5_event",
         }
         .into(),
-        analysis_mode: match state.analysis_mode {
-            AnalysisMode::FullSpatialMap => "full_spatial",
-            AnalysisMode::RoiSingleSpectrum => "roi_single",
-            AnalysisMode::SpatialBinning(_) => "spatial_binning",
-        }
-        .into(),
-        spatial_binning_factor: match state.analysis_mode {
-            AnalysisMode::SpatialBinning(n) => Some(n),
-            _ => None,
-        },
         event_n_bins: state.event_n_bins as u32,
         event_tof_min_us: state.event_tof_min_us,
         event_tof_max_us: state.event_tof_max_us,

@@ -75,19 +75,6 @@ pub(super) fn state_from_snapshot(
         }
     };
 
-    state.analysis_mode = match snap.analysis_mode.as_str() {
-        "roi_single" => AnalysisMode::RoiSingleSpectrum,
-        "spatial_binning" => AnalysisMode::SpatialBinning(snap.spatial_binning_factor.unwrap_or(2)),
-        "full_spatial" => AnalysisMode::FullSpatialMap,
-        _ => {
-            if snap.fitting_type == "single" {
-                AnalysisMode::RoiSingleSpectrum
-            } else {
-                AnalysisMode::FullSpatialMap
-            }
-        }
-    };
-
     if snap.event_n_bins > 0 {
         state.event_n_bins = snap.event_n_bins as usize;
         state.event_tof_min_us = snap.event_tof_min_us;

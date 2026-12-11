@@ -109,8 +109,6 @@ fn rerun_card(ui: &mut egui::Ui, state: &mut AppState) {
 
 /// Editable beamline parameters card.
 fn beamline_card(ui: &mut egui::Ui, state: &mut AppState) {
-    use crate::state::GuidedStep;
-
     design::card_with_header(ui, "Beamline", None, |ui| {
         ui.horizontal(|ui| {
             ui.label("Flight path:");
@@ -122,7 +120,7 @@ fn beamline_card(ui: &mut egui::Ui, state: &mut AppState) {
                     .suffix(" m"),
             );
             if state.beamline.flight_path_m != prev {
-                state.mark_dirty(GuidedStep::Normalize);
+                crate::guided::normalize::beamline_changed(state);
             }
         });
         ui.horizontal(|ui| {
@@ -135,7 +133,7 @@ fn beamline_card(ui: &mut egui::Ui, state: &mut AppState) {
                     .suffix(" \u{03bc}s"),
             );
             if state.beamline.delay_us != prev {
-                state.mark_dirty(GuidedStep::Normalize);
+                crate::guided::normalize::beamline_changed(state);
             }
         });
     });

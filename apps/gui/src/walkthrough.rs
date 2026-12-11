@@ -117,6 +117,32 @@ fn pick_path(gui: &mut Gui, label: &str, path: &std::path::Path) {
 
 #[test]
 fn measured_tiff_axis_and_normalization() {
+    for mode in [
+        crate::state::InputMode::Hdf5Histogram,
+        crate::state::InputMode::Hdf5Event,
+    ] {
+        let mut gui = start();
+        start_pair(&mut gui);
+        let state = &mut gui.state_mut().state;
+        state.input_mode = mode;
+        state.sample_data = Some(std::sync::Arc::new(ndarray::Array3::from_elem(
+            (2, 1, 1),
+            7.,
+        )));
+        state.spectrum_values = Some(std::sync::Arc::new(vec![100., 200., 300.]));
+        activate(&mut gui, Role::Link, "Normalize");
+        assert!(gui.state().state.normalized.is_none());
+        assert!(
+            gui.state()
+                .state
+                .status_message
+                .contains("open beam is required")
+        );
+        activate(&mut gui, Role::Link, "Analyze");
+        assert!(gui.state().state.normalized.is_none());
+        assert!(gui.state().state.pixel_fit_result.is_none());
+    }
+
     let dir = tempfile::tempdir().unwrap();
     let edges = fixture::generate(dir.path());
     let wrong = dir.path().join("wrong.txt");
@@ -157,6 +183,8 @@ fn measured_tiff_axis_and_normalization() {
     press(&mut gui, "Normalize");
     let state = &gui.state().state;
     let norm = state.normalized.as_ref().unwrap();
+    assert!(gui.query_by_label("Spatial Binning").is_none());
+    assert!(gui.query_by_label("ROI → Single Spectrum").is_none());
     let energy = |t: f64| 0.5 * 1.67492749804e-27 * (25e6 / t).powi(2) / 1.602176634e-19;
     for (i, &actual) in state.energies.as_ref().unwrap().iter().enumerate() {
         let expected = (energy(fixture::edge(i)) * energy(fixture::edge(i + 1))).sqrt();
@@ -178,6 +206,29 @@ fn measured_tiff_axis_and_normalization() {
         norm.transmission[[0, 8, 8]],
         norm.uncertainty[[0, 8, 8]]
     );
+    number(&mut gui, "PC open beam:", 2.);
+    assert!(gui.state().state.normalized.is_none());
+    press(&mut gui, "Normalize");
+    assert!(
+        (gui.state().state.normalized.as_ref().unwrap().transmission[[0, 8, 8]] - 2. * s / o).abs()
+            < 1e-12
+    );
+    activate(&mut gui, Role::Link, "Configure");
+    number(&mut gui, "PC sample:", 4.);
+    assert!(gui.state().state.normalized.is_none());
+    gui.state_mut().state.input_mode = crate::state::InputMode::Hdf5Histogram;
+    activate(&mut gui, Role::Link, "Normalize");
+    let state = &gui.state().state;
+    assert!(
+        (state.normalized.as_ref().unwrap().transmission[[0, 8, 8]] - 0.5 * s / o).abs() < 1e-12
+    );
+    assert_eq!(state.counts_charge_ratio(), 2.);
+    let times = state.spectrum_values.clone().unwrap();
+    let energy = state.energies.as_ref().unwrap()[0];
+    activate(&mut gui, Role::Link, "Configure");
+    number(&mut gui, "Flight Path (m):", 50.);
+    assert_eq!(gui.state().state.spectrum_values.as_ref().unwrap(), &times);
+    assert!((gui.state().state.energies.as_ref().unwrap()[0] / energy - 4.).abs() < 1e-10);
     activate(&mut gui, Role::Link, "Analyze");
     experiment::region(&mut gui);
 }
@@ -270,6 +321,28 @@ fn configured_single_and_natural_group() {
     let mut gui = start();
     start_pair(&mut gui);
     configure(&mut gui);
+    press(&mut gui, "Add Element...");
+    press(&mut gui, "He");
+    gui.get(By::new().role(Role::Button).label("Add He Group"))
+        .click_accesskit();
+    gui.step();
+    let he = gui.state().state.isotope_groups.last().unwrap();
+    assert_eq!(he.z, 2);
+    assert!((he.members.iter().map(|m| m.ratio).sum::<f64>() - 1.).abs() < 1e-10);
+    for z in 1..=118 {
+        let raw = nereids_core::types::Isotope::natural_isotopes(z);
+        let group = nereids_core::types::IsotopeGroup::natural(z);
+        if raw.is_empty() {
+            assert!(group.is_err());
+        } else {
+            let group = group.unwrap();
+            assert_eq!(group.n_members(), raw.len());
+            assert!(
+                (group.members().iter().map(|(_, r)| r).sum::<f64>() - 1.).abs() < 1e-10,
+                "Z={z}"
+            );
+        }
+    }
 }
 
 fn choose_panel(gui: &mut Gui, panel: &str) {
@@ -359,6 +432,34 @@ fn both_panels_fit_and_restore_a_pixel() {
         gui.state().state.fit_input,
         crate::state::FitInput::RawCounts
     );
+    let state = &mut gui.state_mut().state;
+    state.export_directory = Some(dir.path().to_owned());
+    state.spatial_result = Some(crate::fit_display::MapDisplay {
+        isotope_labels: ["Hf", "Fe-56", "W"].map(String::from).to_vec(),
+        density_maps: [1., 2., 3.].map(|v| ndarray::arr2(&[[v]])).to_vec(),
+        converged_map: ndarray::arr2(&[[true]]),
+        ..Default::default()
+    });
+    crate::guided::result_widgets::run_export(state);
+    for (label, expected) in [("Hf", 1.), ("Fe-56", 2.), ("W", 3.)] {
+        let file = std::fs::File::open(dir.path().join(format!("{label}_density.tiff"))).unwrap();
+        let mut decoder = tiff::decoder::Decoder::new(file).unwrap();
+        let tiff::decoder::DecodingResult::F32(values) = decoder.read_image().unwrap() else {
+            panic!()
+        };
+        assert_eq!(values, [expected]);
+    }
+    let existing = dir.path().join("W_density.tiff");
+    std::fs::write(&existing, b"keep").unwrap();
+    crate::guided::result_widgets::run_export(state);
+    assert!(state.export_status.as_ref().unwrap().starts_with("Error:"));
+    assert_eq!(std::fs::read(existing).unwrap(), b"keep");
+    state.export_format = crate::state::ExportFormat::Markdown;
+    crate::guided::result_widgets::run_export(state);
+    let report = std::fs::read_to_string(dir.path().join("nereids_report.md")).unwrap();
+    assert!(report.contains("| Hf | 1.000000e0 |"));
+    assert!(report.contains("| Fe-56 | 2.000000e0 |"));
+    assert!(report.contains("| W | 3.000000e0 |"));
 }
 
 mod experiment;

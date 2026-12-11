@@ -223,10 +223,10 @@ pub(super) fn add_element_group(state: &mut AppState, z: u32) {
     let lib = state
         .periodic_table_library
         .unwrap_or_else(|| target_library(state));
-    let natural = nereids_core::types::Isotope::natural_isotopes(z);
-    if natural.is_empty() {
+    let Ok(group) = nereids_core::types::IsotopeGroup::natural(z) else {
         return;
-    }
+    };
+    let natural = group.members();
     let known_a: std::collections::HashSet<u32> =
         retrieval::known_isotopes_for(z, lib).into_iter().collect();
     if !natural.iter().all(|(iso, _)| known_a.contains(&iso.a())) {
