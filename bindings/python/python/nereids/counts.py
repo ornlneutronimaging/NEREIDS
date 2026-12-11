@@ -36,7 +36,7 @@ def _run(
     b1_bounds=(-0.05, 0.05), b2_bounds=(-0.05, 0.05), fit_energy_scale=False,
     fit_energy_range=None, t0_us=None, flight_path_m=None, resolution=None,
     delta_t_us=None, delta_l_m=None, delta_e_us=None, calibration=None, reference=None,
-    normalization=None,
+    normalization=None, progress=None,
 ):
     if edges is None or len(edges) == sample.shape[-1]:
         raise CountsFitError("measured detector time-bin edges in microseconds are required")
@@ -79,7 +79,7 @@ def _run(
         background[0], background[1], isotopes, groups, densities,
         _parameter(temperature_k, fit_temperature, temperature_bounds),
         fixed_log_beam, interior_knots, nodes_per_bin, max_iter, norm, reference_energy_ev, shared_beam_shape, t0_us,
-        flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference,
+        flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress,
     )
 
 
@@ -123,6 +123,7 @@ class CountsMap:
     converged_map: np.ndarray
     fits: np.ndarray
     errors: np.ndarray
+    complete: bool = True
 
     @property
     def statistic_map(self):
@@ -141,7 +142,7 @@ class CountsMap:
         return self.n_converged + self.n_failed
 
 
-def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, *, dead_pixels=None,
+def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, *, dead_pixels=None, progress=None,
                open_beam_background_shape=None, open_beam_background_scale=1.,
                sample_background_shape=None, sample_background_scale=1., **kwargs):
     """Fit paired cubes with axes (time bin, row, column)."""
@@ -157,16 +158,19 @@ def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None
         if live.all():
             return cube.reshape((cube.shape[0], -1)).T
         return cube[:, live].T
-    rows = _run(False, spectra(sample), spectra(open_beam), bin_edges_us, isotopes,
-                background=_background(open_beam_background_shape, open_beam_background_scale,
-                                       sample_background_shape, sample_background_scale), **kwargs)
+    rows, complete = [], True
+    if live.any():
+        rows, complete = _run(False, spectra(sample), spectra(open_beam), bin_edges_us, isotopes,
+                              background=_background(open_beam_background_shape, open_beam_background_scale,
+                                                     sample_background_shape, sample_background_scale),
+                              progress=progress, **kwargs)
     size = len(kwargs["groups"]) if isotopes is None else len(isotopes)
     densities = np.full((size, *shape), np.nan)
     errors = np.full_like(densities, np.nan)
     result = CountsMap(densities, errors, np.full(shape, np.nan), np.zeros(shape, dtype=int),
                        np.full(shape, np.nan), np.full(shape, np.nan),
                        np.full(shape, np.nan), np.full(shape, np.nan),
-                       np.zeros(shape, dtype=bool), np.full(shape, None), np.full(shape, None))
+                       np.zeros(shape, dtype=bool), np.full(shape, None), np.full(shape, None), complete)
     for (y, x), (fit, error) in zip(zip(*np.nonzero(live)), rows):
         result.fits[y, x] = fit
         result.errors[y, x] = CountsFitError(error) if error is not None else None

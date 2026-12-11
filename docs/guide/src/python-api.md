@@ -183,7 +183,7 @@ result = nereids.map_counts(
 )
 ```
 
-`CountsMap` holds `half_deviance_map`, `degrees_of_freedom_map` and a fit or error for each live pixel. With `shared_beam_shape=True`, a pooled fit estimates the spectral shape and each region fits its own gain. Spectral shape variation across the detector can bias those fits.
+`CountsMap` holds `half_deviance_map`, `degrees_of_freedom_map` and a fit or error for each live pixel. A truthy return from `progress(done, total)` cancels before the next fit. A pooled shape counts as one fit. Partial maps have `complete=False` and retain completed pixels. With `shared_beam_shape=True`, a pooled fit estimates the spectral shape and each region fits its own gain. Spectral shape variation across the detector can bias those fits.
 
 Shape contract:
 

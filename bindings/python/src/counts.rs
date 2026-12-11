@@ -108,7 +108,7 @@ impl From<CountsFit> for PyCountsFit {
 
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature=(single, sample, open, edges, exposure, excluded, backgrounds, scales, isotopes, groups, densities, temperature, shape, interior_knots, nodes_per_bin, max_iterations, normalization, reference_energy_ev, shared_beam_shape, t0_us, flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference))]
+#[pyo3(signature=(single, sample, open, edges, exposure, excluded, backgrounds, scales, isotopes, groups, densities, temperature, shape, interior_knots, nodes_per_bin, max_iterations, normalization, reference_energy_ev, shared_beam_shape, t0_us, flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress))]
 fn _counts(
     py: Python<'_>,
     single: bool,
@@ -139,6 +139,7 @@ fn _counts(
     fit_energy_range: Option<(f64, f64)>,
     calibration: Option<PyCalibration>,
     reference: Option<ReferenceSpec>,
+    progress: Option<Py<PyAny>>,
 ) -> PyResult<Py<PyAny>> {
     let table = match &resolution {
         Some(PyResolution::Tabulated(t)) => Some(t.inner.clone()),
@@ -313,23 +314,28 @@ fn _counts(
         }
         return PyCalibration { inner }.into_py_any(py);
     }
-    let result: Vec<(Option<PyCountsFit>, Option<String>)> = py.detach(|| -> PyResult<_> {
-        if single {
-            let fit = fit_counts(&cube.regions[0], &calibration, &config).map_err(error)?;
-            Ok(vec![(Some(fit.into()), None)])
-        } else {
-            let map = map_counts(&cube, &calibration, &config, &|_, _| false).map_err(error)?;
-            Ok(map
-                .fits
-                .into_iter()
-                .map(|r| match r {
-                    Ok(f) => (Some(f.into()), None),
-                    Err(e) => (None, Some(e.to_string())),
-                })
-                .collect())
-        }
-    })?;
-    result.into_py_any(py)
+    if single {
+        let fit = py
+            .detach(|| fit_counts(&cube.regions[0], &calibration, &config))
+            .map_err(error)?;
+        return vec![(PyCountsFit::from(fit), Option::<String>::None)].into_py_any(py);
+    }
+    let map = py
+        .detach(|| {
+            super::core::with_progress(progress.as_ref(), |cancel| {
+                map_counts(&cube, &calibration, &config, cancel)
+            })
+        })?
+        .map_err(error)?;
+    let fits: Vec<_> = map
+        .fits
+        .into_iter()
+        .map(|r| match r {
+            Ok(f) => (Some(PyCountsFit::from(f)), None),
+            Err(e) => (None, Some(e.to_string())),
+        })
+        .collect();
+    (fits, map.complete).into_py_any(py)
 }
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

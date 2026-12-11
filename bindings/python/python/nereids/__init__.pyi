@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -117,7 +117,7 @@ class CountsMap:
         self, density_maps: np.ndarray, uncertainty_maps: np.ndarray, half_deviance_map: np.ndarray,
         degrees_of_freedom_map: np.ndarray, temperature_map: np.ndarray, temperature_uncertainty_map: np.ndarray,
         refinement_level_map: np.ndarray, max_grid_shift_map: np.ndarray,
-        converged_map: np.ndarray, fits: np.ndarray, errors: np.ndarray,
+        converged_map: np.ndarray, fits: np.ndarray, errors: np.ndarray, complete: bool = True,
     ) -> None: ...
     refinement_level_map: np.ndarray
     max_grid_shift_map: np.ndarray
@@ -130,6 +130,7 @@ class CountsMap:
     converged_map: np.ndarray
     fits: np.ndarray
     errors: np.ndarray
+    complete: bool
     @property
     def statistic_map(self) -> np.ndarray: ...
     @property
@@ -668,7 +669,7 @@ def load_tiff_stack(path: str, pixel_policy: str = 'reject') -> NDArray[np.float
 
 def map_counts(
     sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None=None,
-    isotopes: list[tuple[ResonanceData, float]] | None=None, *, dead_pixels: ArrayLike | None=None,
+    isotopes: list[tuple[ResonanceData, float]] | None=None, *, dead_pixels: ArrayLike | None=None, progress: Callable[[int, int], bool] | None=None,
     open_beam_background_shape: ArrayLike | None=None,
     open_beam_background_scale: float | tuple[float, float, float]=1., sample_background_shape: ArrayLike | None=None,
     sample_background_scale: float | tuple[float, float, float]=1., **kwargs: Any,

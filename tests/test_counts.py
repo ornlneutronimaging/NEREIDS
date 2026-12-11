@@ -102,7 +102,8 @@ def test_counts_bindings_receive_numpy(monkeypatch):
         assert isinstance(sample, np.ndarray) and sample.dtype == np.uint64
         assert isinstance(beam, np.ndarray) and beam.dtype == np.uint64
         calls.append(sample.copy())
-        return [(None, None)] * len(sample)
+        records = [(None, None)] * len(sample)
+        return records if single else (records, True)
     monkeypatch.setattr(counts, "_counts", capture)
     y = np.arange(6, dtype=np.uint64)[::2]
     counts.fit_counts(y, y, range(4), [])
@@ -185,3 +186,20 @@ def test_masked_window_and_grouped_shared_shape():
         assert fit.densities == [0.]
         assert len(fit.beam_coefficients) == 6
         np.testing.assert_allclose(fit.expected_open, np.full(8, level), rtol=1e-6)
+
+
+def test_counts_progress_and_cancellation():
+    beam = np.full((1, 1, 3), 100)
+    seen = []
+    def stop(done, total):
+        seen.append((done, total))
+        return done == 1
+    options = dict(flight_path_m=10., fixed_log_beam=[0.] * 4)
+    result = nereids.map_counts(beam, beam, [100., 101.], [], progress=stop, **options)
+    assert seen == [(0, 3), (1, 3)]
+    assert not result.complete and result.n_converged == 1 and result.n_failed == 0
+    assert result.fits[0, 1] is None
+    def interrupt(*args):
+        raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        nereids.map_counts(beam, beam, [100., 101.], [], progress=interrupt, **options)

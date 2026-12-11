@@ -641,3 +641,28 @@ pub(super) fn members(
         _ => Err(PyValueError::new_err("provide isotopes or groups")),
     }
 }
+
+pub(super) fn with_progress<T>(
+    callback: Option<&Py<PyAny>>,
+    run: impl FnOnce(&dyn Fn(usize, usize) -> bool) -> T,
+) -> PyResult<T> {
+    let failure = std::cell::RefCell::new(None);
+    let cancel = |done, total| {
+        let result = Python::attach(|py| {
+            py.check_signals()?;
+            match callback {
+                Some(cb) => cb.call1(py, (done, total))?.is_truthy(py),
+                None => Ok(false),
+            }
+        });
+        result.unwrap_or_else(|err| {
+            *failure.borrow_mut() = Some(err);
+            true
+        })
+    };
+    let result = run(&cancel);
+    match failure.into_inner() {
+        Some(err) => Err(err),
+        None => Ok(result),
+    }
+}
