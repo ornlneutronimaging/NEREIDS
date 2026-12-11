@@ -40,6 +40,17 @@ fn settings_calibration_and_edges() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("project.h5");
     save_project(&path, &source).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let control = dir.path().join("control");
+        std::fs::File::create(&control).unwrap();
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), mode(&control));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        save_project(&path, &source).unwrap();
+        assert_eq!(mode(&path), 0o640);
+    }
     let saved = load_project(&path).unwrap();
     assert_eq!(saved.transmission, source.transmission);
     assert_eq!(saved.counts, source.counts);
@@ -69,13 +80,56 @@ fn legacy_project_and_truncation() {
         load_project(&truncated),
         Err(IoError::Hdf5Error(_))
     ));
+    let path = dir.path().join("legacy.h5");
+    let mut snap = ProjectSnapshot::default();
+    snap.isotope_group_z = vec![26];
+    snap.isotope_group_names = vec!["Fe".into()];
+    snap.isotope_group_density = vec![0.01];
+    snap.isotope_group_enabled = vec![true];
+    snap.isotope_group_members_json = vec![
+        r#"[{"a":54,"symbol":"Fe","ratio":0.2499999},{"a":56,"symbol":"Fe","ratio":0.75}]"#.into(),
+    ];
+    save_project(&path, &snap).unwrap();
+    {
+        let file = hdf5::File::open_rw(&path).unwrap();
+        file.group("config")
+            .unwrap()
+            .relink("analysis", "solver")
+            .unwrap();
+        file.group("meta")
+            .unwrap()
+            .attr("version")
+            .unwrap()
+            .write_scalar(&"1.0".parse::<hdf5::types::VarLenUnicode>().unwrap())
+            .unwrap();
+    }
+    let loaded = load_project(&path).unwrap();
+    let sum: f64 = loaded.transmission.spectrum.groups[0]
+        .members
+        .iter()
+        .map(|m| m.2)
+        .sum();
+    assert!((sum - 1.).abs() < 1e-14);
+    {
+        let file = hdf5::File::open_rw(&path).unwrap();
+        file.group("config/solver")
+            .unwrap()
+            .attr("temperature_k")
+            .unwrap()
+            .write_scalar(&f64::NAN)
+            .unwrap();
+    }
+    assert!(load_project(&path).is_err());
 }
 
 #[test]
 fn invalid_archive_retains_saved_project() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("project.h5");
-    let mut snap = ProjectSnapshot { measured_edges_us: Some(vec![10., 20.]), ..Default::default() };
+    let mut snap = ProjectSnapshot {
+        measured_edges_us: Some(vec![10., 20.]),
+        ..Default::default()
+    };
     save_project(&path, &snap).unwrap();
     snap.transmission.spectrum.excluded = vec![true, false];
     assert!(save_project(&path, &snap).is_err());
@@ -96,46 +150,4 @@ fn invalid_archive_retains_saved_project() {
         config.new_dataset::<u32>().create("counts").unwrap();
     }
     assert!(matches!(load_project(&path), Err(IoError::Hdf5Error(_))));
-}
-
-#[cfg(unix)]
-#[test]
-fn project_permissions() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("project.h5");
-    let control = dir.path().join("control");
-    std::fs::File::create(&control).unwrap();
-    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-    save_project(&path, &ProjectSnapshot::default()).unwrap();
-    assert_eq!(mode(&path), mode(&control));
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
-    save_project(&path, &ProjectSnapshot::default()).unwrap();
-    assert_eq!(mode(&path), 0o640);
-}
-
-#[test]
-fn migrate_fraction_precision() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("legacy.h5");
-    let mut snap = ProjectSnapshot::default();
-    snap.isotope_group_z = vec![26];
-    snap.isotope_group_names = vec!["Fe".into()];
-    snap.isotope_group_density = vec![0.01];
-    snap.isotope_group_enabled = vec![true];
-    snap.isotope_group_members_json = vec![r#"[{"a":54,"symbol":"Fe","ratio":0.2499999},{"a":56,"symbol":"Fe","ratio":0.75}]"#.into()];
-    save_project(&path, &snap).unwrap();
-    {
-        let file = hdf5::File::open_rw(&path).unwrap();
-        file.group("config").unwrap().relink("analysis", "solver").unwrap();
-        file.group("meta").unwrap().attr("version").unwrap().write_scalar(&"1.0".parse::<hdf5::types::VarLenUnicode>().unwrap()).unwrap();
-    }
-    let loaded = load_project(&path).unwrap();
-    let sum: f64 = loaded.transmission.spectrum.groups[0].members.iter().map(|m| m.2).sum();
-    assert!((sum - 1.).abs() < 1e-14);
-    {
-        let file = hdf5::File::open_rw(&path).unwrap();
-        file.group("config/solver").unwrap().attr("temperature_k").unwrap().write_scalar(&f64::NAN).unwrap();
-    }
-    assert!(load_project(&path).is_err());
 }

@@ -187,11 +187,28 @@ def test_probe_nexus():
     assert meta.has_histogram and list(meta.histogram_shape) == [2, 2, 2, 2]
 
 
-def test_load_nexus_histogram():
+def test_load_nexus_histogram(tmp_path):
     data = nr.load_nexus_histogram(str(DATA / "io/angles.h5"), "select", 1)
     np.testing.assert_array_equal(data.counts, np.arange(9, 17).reshape(2, 2, 2).transpose(2, 0, 1))
     np.testing.assert_array_equal(data.tof_edges_us, [1., 3., 9.])
     assert data.flight_path_m == 20.
+
+    import h5py
+    path = tmp_path / "centers.h5"
+    with h5py.File(path, "w") as f:
+        h = f.create_group("entry/histogram")
+        h["counts"] = np.ones((1, 1, 1, 2))
+        h["time_of_flight"] = [1000., 3000.]
+    data = nr.load_nexus_histogram(str(path))
+    assert data.tof_axis_kind == "centers"
+    assert data.tof_edges_us is None
+    np.testing.assert_array_equal(data.tof_centers_us, [1., 3.])
+    missing = str(tmp_path / "absent.h5")
+    for load, args in [(nr.probe_nexus, ()), (nr.load_nexus_histogram, ()),
+                       (nr.load_nexus_events, (2, 1., 3., 1, 2)),
+                       (nr.load_nexus_bank_spectrum, ("monitor", 2, 1., 3.))]:
+        with pytest.raises(FileNotFoundError):
+            load(missing, *args)
 
 
 @pytest.fixture
@@ -229,28 +246,12 @@ def test_intervals_intersect():
     assert nr.intervals_intersect([(0., 2.), (4., 5.)], [(1., 4.)]) == [(1., 2.)]
 
 
-def test_histogram_centers_and_missing_paths(tmp_path):
-    import h5py
-    path = tmp_path / "centers.h5"
-    with h5py.File(path, "w") as f:
-        h = f.create_group("entry/histogram")
-        h["counts"] = np.ones((1, 1, 1, 2))
-        h["time_of_flight"] = [1000., 3000.]
-    data = nr.load_nexus_histogram(str(path))
-    assert data.tof_axis_kind == "centers"
-    assert data.tof_edges_us is None
-    np.testing.assert_array_equal(data.tof_centers_us, [1., 3.])
-    missing = str(tmp_path / "absent.h5")
-    for load, args in [(nr.probe_nexus, ()), (nr.load_nexus_histogram, ()),
-                       (nr.load_nexus_events, (2, 1., 3., 1, 2)),
-                       (nr.load_nexus_bank_spectrum, ("monitor", 2, 1., 3.))]:
-        with pytest.raises(FileNotFoundError):
-            load(missing, *args)
 
 
 def test_readers_release_gil():
     import sys
     import threading
+    import time
 
     calls = [lambda: nr.nereids._read_tiff(str(DATA / "io/pages.tif"), None, True, "allow"),
              lambda: nr.load_nexus_histogram(str(DATA / "io/angles.h5"), "sum"),
@@ -268,10 +269,9 @@ def test_readers_release_gil():
             thread.start()
             ready.wait()
             start.set()
-            for _ in range(10):
+            deadline = time.monotonic() + .2
+            while not ran.is_set() and time.monotonic() < deadline:
                 read()
-                if ran.is_set():
-                    break
             observed = ran.is_set()
             thread.join()
             assert observed

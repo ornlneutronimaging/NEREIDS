@@ -1,20 +1,5 @@
-"tests/test_counts.py::test_counts_progress_and_cancellation" = { kind = "closed-form", source = "Stopping at (1, 3) retains exactly one pixel; callback exceptions propagate to the caller." }
-"tests/test_counts.py::test_masked_window_and_grouped_shared_shape" = { kind = "closed-form", source = "Included S/O = 0.8; opposing pixel trends cancel in the pooled beam, giving per-pixel means 100 and 50 and six cubic spline coefficients for two interior knots." }
-"tests/test_counts.py::test_named_arm_backgrounds" = { kind = "closed-form", source = "Means equal 100 plus each arm template times its known scale." }
-"tests/test_counts.py::test_calibration_option_conflicts" = { kind = "closed-form", source = "Reference geometry and manual instrument parameters are mutually exclusive; reference temperature is known." }
-"tests/test_counts.py::test_reference_resolution_arguments" = { kind = "closed-form", source = "Held Gaussian widths and tabulated reference energies survive reference calibration." }
 "tests/test_nereids.py::test_readers_release_gil" = { kind = "closed-form", source = "A runnable Python thread can execute during native file reads." }
-"tests/test_nereids.py::test_histogram_centers_and_missing_paths" = { kind = "closed-form", source = "Two bin centers describe two histogram bins; missing files raise FileNotFoundError." }
-"nereids-io::project_schema::migrate_fraction_precision" = { kind = "closed-form", source = "Normalized isotope fractions sum to one; NaN temperature is invalid." }
 "tests/test_counts.py::test_counts_bindings_receive_numpy" = { kind = "closed-form", source = "Single, mapped and reference-fit native inputs retain uint64 spectra in detector time order." }
-"nereids-io::project_schema::project_permissions" = { kind = "closed-form", source = "POSIX open mode 0666 is filtered by the process umask; replacement retains its destination permissions." }
-"tests/test_mcp.py::test_calibration_requires_reference_density" = { kind = "closed-form", source = "Reference transmission calibration requires known areal density for each component." }
-"tests/test_mcp.py::test_nexus_requires_flight_path" = { kind = "closed-form", source = "Converting time of flight to energy requires a known positive flight path." }
-"tests/test_mcp.py::test_tiff_requires_frame_order" = { kind = "closed-form", source = "For positive energies detector flight time decreases with energy." }
-"nereids-io::nexus::event_tests::fractional_event_seconds" = { kind = "closed-form", source = "1.25 and 1.75 ms fall on opposite sides of the 1500 us bin boundary." }
-"tests/test_mcp.py::test_single_spectrum_cube_mean" = { kind = "closed-form", source = "Independent errors give sigma(mean) = sqrt(sum(sigma_i^2))/N over valid pixels." }
-"nereids-io::tiff::tests::unsummed_frame_order" = { kind = "closed-form", source = "Numeric acquisition order places chunk 2 before 10 and frame 2 before 10." }
-"nereids-io::tiff::tests::numbered_legacy_frames" = { kind = "closed-form", source = "Numeric suffix 2 precedes 10." }
 # Key each table by its nextest binary ID and test name (joined by ::), or its pytest node ID.
 # Set kind to closed-form, published, or other-implementation. Give source, or fixture with generator and version.
 
@@ -101,14 +86,14 @@
 "tests/test_nereids.py::test_detect_hot_pixels" = { kind = "closed-form", source = "Only the isolated 10000-count pixel exceeds its uniform 10-count neighborhood." }
 "tests/test_nereids.py::test_detect_bad_pixels" = { kind = "closed-form", source = "Union of the all-zero and isolated high-count pixels." }
 "tests/test_nereids.py::test_probe_nexus" = { kind = "closed-form", source = "tests/data/io/generate.py stores angles.h5 as a (2,2,2,2) histogram." }
-"tests/test_nereids.py::test_load_nexus_histogram" = { kind = "closed-form", source = "tests/data/io/generate.py writes the second angle as 9..16 and edges (1000,3000,9000) ns." }
+"tests/test_nereids.py::test_load_nexus_histogram" = { kind = "closed-form", source = "tests/data/io/generate.py writes the second angle as 9..16 and edges (1000,3000,9000) ns. Two bin centers describe two histogram bins; missing files raise FileNotFoundError." }
 "tests/test_nereids.py::test_load_nexus_events" = { kind = "closed-form", source = "Three point events in two 1-us time bins occupy pixels x=0,1,1 in row zero." }
 "tests/test_nereids.py::test_load_nexus_bank_spectrum" = { kind = "closed-form", source = "Pulses at seconds 0 and 2 retain one event per 1-us bin." }
 "tests/test_nereids.py::test_read_run_log" = { kind = "closed-form", source = "Three recorded transitions at seconds (0,1,2) have values (0,1,0)." }
 "tests/test_nereids.py::test_run_health" = { kind = "closed-form", source = "One second paused in a three-second acquisition." }
 "tests/test_nereids.py::test_intervals_where" = { kind = "closed-form", source = "Step value 1 holds only on [1,2)." }
 "tests/test_nereids.py::test_intervals_intersect" = { kind = "closed-form", source = "Intersection of [0,2) union [4,5) with [1,4) equals [1,2)." }
-"tests/test_mcp.py::test_manifest_validation_matches_execution[accepted]" = { kind = "closed-form", source = "S/O = 0.8 for zero density and free normalization. Energy centres follow E = m_n L²/(2t²) for the measured time bins." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[accepted]" = { kind = "closed-form", source = "S/O = 0.8 for zero density and free normalization. Energy centres follow E = m_n L²/(2t²) for the measured time bins. Independent errors give sigma(mean) = sqrt(sum(sigma_i^2))/N over valid pixels. For positive energies detector flight time decreases with energy. Converting time of flight to energy requires a known positive flight path. Reference transmission calibration requires known areal density for each component." }
 "tests/test_mcp.py::test_manifest_validation_matches_execution[rejected_data]" = { kind = "closed-form", source = "Poisson observations require ordered time bins and nonnegative integral counts with positive exposure. Each energy centre must lie in its bin and Gaussian errors must be positive." }
 "tests/test_mcp.py::test_manifest_validation_matches_execution[rejected_manifest]" = { kind = "closed-form", source = "The manifest schema requires recognized modes and fit options, a readable input file and a directory for output." }
 "tests/test_transmission.py::test_reference_geometry_transmission[time]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L sqrt(m/2E), L=10 m and t0=0 us." }
@@ -1185,7 +1170,7 @@ source = "An empty entry has no histogram shape or event count."
 
 ["nereids-io::nexus::event_tests::test_histogram_known_events"]
 kind = "closed-form"
-source = "Half-open time intervals [1000,2000), [2000,3000) contain two and one events respectively. Detector row = height-1-round(y)."
+source = "Half-open time intervals [1000,2000), [2000,3000) contain two and one events respectively. Detector row = height-1-round(y). 1.25 and 1.75 ms fall on opposite sides of the 1500 us bin boundary."
 
 ["nereids-io::nexus::event_tests::test_filter_out_of_range_events"]
 kind = "closed-form"
@@ -1309,6 +1294,7 @@ source = "Finite strictly increasing binary64 values after scaling and final-wid
 
 ["nereids-io::tiff::tests::pages_and_frames"]
 kind = "other-implementation"
+source = "Numeric acquisition order places chunk 2 before 10 and frame 2 before 10. Numeric suffix 2 precedes 10."
 fixture = "tests/data/io/pages.tif"
 generator = "tests/data/io/generate.py"
 version = "tifffile 2026.11.26, NumPy 2.5.5"
@@ -1463,11 +1449,11 @@ version = "SciPy 1.18.1 adaptive Gauss-Kronrod quadrature of a single Breit-Wign
 
 ["tests/test_counts.py::test_measured_edges_and_reference_only_geometry"]
 kind = "closed-form"
-source = "A histogram with K bins has K+1 measured edges; geometry is fixed in the counts likelihood."
+source = "A histogram with K bins has K+1 measured edges; geometry is fixed in the counts likelihood. Reference geometry and manual instrument parameters are mutually exclusive; reference temperature is known. Held Gaussian widths and tabulated reference energies survive reference calibration."
 
 ["tests/test_counts.py::test_fixed_transmission_normalization_and_pixel_errors"]
 kind = "closed-form"
-source = "For T=1, fitted Anorm=S/(c O)=0.4, and both fitted means equal observations. A zero-count region cannot estimate a beam gain."
+source = "For T=1, fitted Anorm=S/(c O)=0.4, and both fitted means equal observations. A zero-count region cannot estimate a beam gain. Means equal 100 plus each arm template times its known scale. Stopping at (1, 3) retains exactly one pixel; callback exceptions propagate to the caller."
 
 ["tests/test_counts.py::test_joint_density_temperature_coverage"]
 tier = "slow"
@@ -1499,7 +1485,7 @@ source = "A histogram with K counts and K energy centers supplies no measured ti
 
 ["tests/test_counts.py::test_grouped_fixed_density_has_held_covariance"]
 kind = "closed-form"
-source = "At fixed zero group density the transmission is unity and the held parameter has no estimated variance."
+source = "At fixed zero group density the transmission is unity and the held parameter has no estimated variance. Included S/O = 0.8; opposing pixel trends cancel in the pooled beam, giving per-pixel means 100 and 50 and six cubic spline coefficients for two interior knots."
 
 ["nereids-transmission::lm::tests::discontinuous_prediction_at_the_mean"]
 kind = "closed-form"
@@ -1543,11 +1529,11 @@ source = "crates/nereids-counts/src/model_tests/detector_counts.csv from generat
 
 ["nereids-io::project_schema::settings_calibration_and_edges"]
 kind = "closed-form"
-source = "Fe fractions 1/4 and 3/4, counts temperature 315 K, variance 1/8 and measured edges [1,3,7]."
+source = "Fe fractions 1/4 and 3/4, counts temperature 315 K, variance 1/8 and measured edges [1,3,7]. POSIX open mode 0666 is filtered by the process umask; replacement retains its destination permissions."
 
 ["nereids-io::project_schema::legacy_project_and_truncation"]
 kind = "other-implementation"
-source = "crates/nereids-io/tests/data/project-v1.h5 generated by the v0.3.0 ProjectSnapshot writer, with 321 K and 125 iterations."
+source = "crates/nereids-io/tests/data/project-v1.h5 generated by the v0.3.0 ProjectSnapshot writer, with 321 K and 125 iterations. Normalized isotope fractions sum to one; NaN temperature is invalid."
 
 ["nereids-transmission::fit::tests::independent_geometry_calibration"]
 kind = "closed-form"
