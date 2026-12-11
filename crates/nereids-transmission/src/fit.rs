@@ -39,6 +39,9 @@ pub struct TransmissionConfig<'a> {
     pub layout: Layout,
 }
 
+/// Transmission observations and their standard uncertainties.
+///
+/// Uncertainties estimated from observed Poisson counts can bias fitted densities upward by order √(bins / open counts per bin) standard errors. Joint sample and open count fits avoid this weighting bias in low-count maps and averages over many pixels.
 pub struct TransmissionData<'a> {
     pub times_us: &'a [f64],
     /// Measured time-bin edges in microseconds, in observation order.

@@ -1925,8 +1925,8 @@ tier = "slow"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::transmission_map_cancel_and_restart"]
 kind = "closed-form"
-source = "walkthrough/fixture.rs: independent Maxwellian average of isolated-level Breit–Wigner lines and Gaussian response. Two-region Beer–Lambert density pairs (0.00025, 0.00045) and (0.00065, 0.00035) at 296 K."
-tier = "open"
+source = "walkthrough/fixture.rs: independent Maxwellian average of isolated-level Breit–Wigner lines and Gaussian response. Two-region Beer–Lambert density pairs (0.00025, 0.00045) and (0.00065, 0.00035) at 296 K. Poisson ratio bias T/B and covariance with log inverse variance −(1+3T)/B, projected through the bin-integrated density gradient and Hessian."
+tier = "slow"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::reference_calibration_in_both_panels"]
 kind = "closed-form"
@@ -2027,3 +2027,9 @@ kind = "other-implementation"
 fixture = "crates/nereids-physics/tests/data/voigt_reference.csv"
 generator = "crates/nereids-physics/tests/data/voigt_reference.py"
 version = "SciPy 1.18.1 root of the ex-Gaussian mode equation and analytic second moment of independent Gaussian and exponential delays."
+
+["nereids-transmission::fit::tests::grid::poisson_ratio_weight_bias"]
+kind = "other-implementation"
+fixture = "crates/nereids-transmission/tests/data/weight_bias.csv"
+generator = "crates/nereids-transmission/tests/data/weight_bias.py"
+version = "SciPy 1.18.1 independent free-gas and detector quadrature, independent Poisson arms from NumPy PCG64 seed 1947. The linearized weighted fit projects the bin displacement −(1+2T)/B onto the two density derivatives, with expected open count B."

@@ -154,6 +154,16 @@ Provide nonnegative integer counts in increasing detector time and one more meas
 
 ## Spatial Mapping
 
+When pixel uncertainties come from the observed sample and open counts, downward transmission fluctuations receive more weight. The resulting upward density bias can be of order √(bins / open counts per bin) standard errors per pixel. Use `map_counts` on the raw counts to avoid this bias in low-count maps and in averages over many pixels.
+
+Mean density pull (sample SD) across 256 pixels, with 240 bins, seed 1947 and both densities free. Each pair of fits uses the same ratios. Pull is fitted minus true density, divided by the reported standard error.
+
+| Open counts per pixel per bin | Fe-56, observed variance | Fe-56, expected variance | F-19, observed variance | F-19, expected variance |
+|---:|---:|---:|---:|---:|
+| 4,000 | +0.230 (0.973) | −0.161 (0.972) | +0.325 (1.049) | +0.011 (1.047) |
+| 16,000 | +0.121 (1.083) | −0.075 (1.086) | +0.202 (0.986) | +0.048 (0.983) |
+| 64,000 | +0.066 (0.959) | −0.030 (0.957) | +0.052 (1.064) | −0.026 (1.065) |
+
 ### Pre-Normalized Transmission Cubes
 
 ```python

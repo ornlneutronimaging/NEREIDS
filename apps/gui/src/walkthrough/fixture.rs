@@ -43,8 +43,12 @@ fn stack(dir: &Path, name: &str) -> TiffEncoder<BufWriter<File>> {
     TiffEncoder::new(BufWriter::new(File::create(dir.join(name)).unwrap())).unwrap()
 }
 
-fn expected_counts() -> Vec<[f64; 4]> {
-    let mut bins = vec![[0.; 4]; BINS];
+fn attenuation(density: [f64; 2], xs: [f64; 2]) -> f64 {
+    (-density[0] * xs[0] - density[1] * xs[1]).exp()
+}
+
+fn integrate<const N: usize>(response: impl Fn([f64; 2]) -> [f64; N]) -> Vec<[f64; N]> {
+    let mut bins = vec![[0.; N]; BINS];
     let bin_width = edge(1) - edge(0);
     let step = bin_width / 16.;
     let start = edge(0) - 9.;
@@ -61,7 +65,7 @@ fn expected_counts() -> Vec<[f64; 4]> {
         let width = 1.0_f64.hypot((time - T0_US) * 0.01 / PATH_M);
         let fe = cross_section(time, 55., 48.);
         let f = cross_section(time, 19., 58.);
-        let transmissions = [THIN, THICK, REFERENCE].map(|d| (-d[0] * fe - d[1] * f).exp());
+        let values = response([fe, f]);
         let first = ((time - 8. * width - edge(0)) / bin_width)
             .floor()
             .clamp(0., BINS as f64) as usize;
@@ -80,13 +84,64 @@ fn expected_counts() -> Vec<[f64; 4]> {
                 * bin_width
                 / (2. * PI.sqrt() * width);
             let incident = flux * step * probability;
-            acc[3] += incident;
-            for (n, t) in transmissions.iter().enumerate() {
-                acc[n] += incident * t;
+            for (sum, value) in acc.iter_mut().zip(values) {
+                *sum += incident * value;
             }
         }
     }
     bins
+}
+
+pub(super) fn transmission_mean_pulls() -> [f64; 2] {
+    use ndarray::{Array2, array};
+
+    let region_pull = |density| -> [f64; 2] {
+        let bins: Vec<_> = integrate(|xs @ [fe, f]| {
+            let t = attenuation(density, xs);
+            [1., t, -fe * t, -f * t, fe * fe * t, fe * f * t, f * f * t]
+        })
+        .into_iter()
+        .map(|[beam, sample, d_fe, d_f, h_fe, h_cross, h_f]| {
+            let t = sample / beam;
+            let weight = beam / (t * (1. + t));
+            let ratio_bias = t / beam;
+            let weight_cov = -(1. + 3. * t) / beam;
+            let gradient = array![d_fe, d_f] / beam;
+            let hessian = array![[h_fe, h_cross], [h_cross, h_f]] / beam;
+            (weight, ratio_bias, weight_cov, gradient, hessian)
+        })
+        .collect();
+        let information = Array2::from_shape_fn((2, 2), |(a, b)| {
+            bins.iter()
+                .map(|(w, _, _, j, _)| w * j[a] * j[b])
+                .sum::<f64>()
+        });
+        let (aa, ab, bb) = (
+            information[[0, 0]],
+            information[[0, 1]],
+            information[[1, 1]],
+        );
+        let covariance = array![[bb, -ab], [-ab, aa]] / (aa * bb - ab * ab);
+        std::array::from_fn(|a| {
+            let column = covariance.column(a);
+            let se = column[a].sqrt();
+            bins.iter()
+                .map(|(w, r, q, j, h)| {
+                    let jc = j.dot(&column);
+                    let projection = w * jc;
+                    let leverage = w * j.dot(&covariance.dot(j));
+                    let curvature = (h * &covariance).sum();
+                    let displacement = projection * (r + (1. - leverage) * q - 0.5 * curvature);
+                    let studentization =
+                        w * (jc * column.dot(&h.dot(&column)) + 0.5 * jc * jc * projection * q);
+                    displacement / se + studentization / se.powi(3)
+                })
+                .sum::<f64>()
+        })
+    };
+    let thin = region_pull(THIN);
+    let thick = region_pull(THICK);
+    std::array::from_fn(|a| (thin[a] + thick[a]) / 2.)
 }
 
 pub(super) fn generate(dir: &Path) -> PathBuf {
@@ -95,7 +150,10 @@ pub(super) fn generate(dir: &Path) -> PathBuf {
     let mut open = stack(dir, "open.tif");
     let mut reference = stack(dir, "reference.tif");
     let mut reference_open = stack(dir, "reference-open.tif");
-    for [thin, thick, reference_counts, open_counts] in expected_counts() {
+    for [thin, thick, reference_counts, open_counts] in integrate(|xs| {
+        let [thin, thick, reference] = [THIN, THICK, REFERENCE].map(|d| attenuation(d, xs));
+        [thin, thick, reference, 1.]
+    }) {
         let beam = Poisson::new(open_counts).unwrap();
         let distributions = [thin, thick, reference_counts].map(|m| Poisson::new(m).unwrap());
         let mut frames = [[0u32; SIDE * SIDE]; 4];
