@@ -3,6 +3,7 @@ use crate::poisson::{PoissonError, PoissonModel, fit_poisson};
 use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsGroup, Parameter};
 use crate::{CalibrationBound, CalibrationRole};
 use nereids_core::units::EnergyScale;
+use nereids_physics::calibration::{CalibrationStatistics, FitStatistic};
 use nereids_physics::resolution::ikeda_carpenter::{IkedaCarpenterParams, SynthesisGrid};
 use nereids_physics::resolution::{
     GaussianParams, IkedaCarpenter, Resolution, TabulatedResolution,
@@ -144,7 +145,7 @@ pub fn calibrate_counts(
     data: &CountsData,
     reference: &Reference,
     config: &CountsConfig,
-) -> Result<Calibration, CountsError> {
+) -> Result<(Calibration, CalibrationStatistics), CountsError> {
     let mut config = config.clone();
     config.groups = reference.composition.clone();
     config.temperature = Parameter::fixed(reference.temperature_k);
@@ -199,7 +200,7 @@ pub fn calibrate_counts(
         geometry,
         parameter_names: &parameter_names,
     };
-    let fit = loop {
+    let (fit, max_grid_shift) = loop {
         let fit = fit_poisson(
             &model,
             &observed,
@@ -212,10 +213,10 @@ pub fn calibrate_counts(
             ..model.clone()
         };
         let Some(shift) = crate::fit::grid_shift(&model, &fine, &observed, &fit)? else {
-            break fit;
+            break (fit, None);
         };
         if shift <= 0.1 {
-            break fit;
+            break (fit, Some(shift));
         }
         if model.level == 3 {
             return Err(CountsError::GridNotConverged {
@@ -247,5 +248,18 @@ pub fn calibrate_counts(
         .iter()
         .map(|&i| indices.iter().map(|&j| fit.covariance[i][j]).collect())
         .collect();
-    Ok(result)
+    let reference_energy_ev =
+        CountsModel::at_level(data, &result, &model.config, model.level)?.reference_energy;
+    Ok((
+        result,
+        CalibrationStatistics {
+            statistic: FitStatistic::Deviance(2. * fit.half_deviance),
+            degrees_of_freedom: fit.degrees_of_freedom,
+            termination: "stationary",
+            iterations: fit.iterations,
+            refinement_level: model.level,
+            max_grid_shift,
+            reference_energy_ev,
+        },
+    ))
 }

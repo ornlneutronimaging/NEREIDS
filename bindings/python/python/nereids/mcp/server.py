@@ -668,6 +668,7 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         summary.update(half_deviance=result.half_deviance, fitted_background=result.fitted_background)
     else:
         summary.update(bin_averaged=result.bin_averaged, chi_square=result.chi_square,
+                       dropped_infinite_sigma=result.dropped_infinite_sigma, undetermined=result.undetermined,
                        reduced_chi_squared=_finite_float_or_none(result.chi_square/result.degrees_of_freedom)
                        if result.degrees_of_freedom else None,
                        background=result.background, t0_us=result.t0_us, flight_path_m=result.flight_path_m)
@@ -1175,8 +1176,9 @@ def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_
     options = dict(config)
     components, _ = _counts_components({"groups": options.pop("groups", [])}, isotopes, Path.cwd())
     instrument = _resolution_kwargs(Path.cwd(), {"resolution": options.pop("resolution", None)})
-    return nereids.calibrate_counts(sample_counts, open_beam_counts, bin_edges_us,
-                                   **(components | instrument | options)).as_dict()
+    calibration, statistics = nereids.calibrate_counts(sample_counts, open_beam_counts, bin_edges_us,
+                                   **(components | instrument | options))
+    return {"calibration": calibration.as_dict(), "fit_statistics": statistics}
 
 
 @mcp.tool()
@@ -1186,8 +1188,9 @@ def calibrate_transmission(times_us: list[float], transmission: list[float], sig
     options = dict(config)
     components, _ = _counts_components({"groups": options.pop("groups", [])}, isotopes, Path.cwd())
     instrument = _resolution_kwargs(Path.cwd(), {"resolution": options.pop("resolution", None)})
-    return nereids.calibrate_transmission(times_us, transmission, sigma,
-                                         **(components | instrument | options)).as_dict()
+    calibration, statistics = nereids.calibrate_transmission(times_us, transmission, sigma,
+                                         **(components | instrument | options))
+    return {"calibration": calibration.as_dict(), "fit_statistics": statistics}
 
 
 @mcp.tool()

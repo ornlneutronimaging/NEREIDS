@@ -133,7 +133,7 @@ fn map(cube: &TransmissionCube, config: &TransmissionConfig) -> Result<Transmiss
 ```rust
 use nereids_transmission::fit::*;
 fn time_origin(data: &TransmissionData, reference: &Reference, config: &TransmissionConfig) -> Result<f64, TransmissionError> {
-    Ok(calibrate_transmission(data, reference, config)?.energy_scale.t0_us)
+    Ok(calibrate_transmission(data, reference, config)?.0.energy_scale.t0_us)
 }
 ```
 

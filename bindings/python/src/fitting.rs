@@ -270,6 +270,28 @@ impl PyCalibration {
     }
 }
 
+pub(super) fn calibration_result(
+    py: Python<'_>,
+    (inner, quality): (
+        Calibration,
+        nereids_physics::calibration::CalibrationStatistics,
+    ),
+) -> PyResult<Py<PyAny>> {
+    use nereids_physics::calibration::FitStatistic;
+    let stats = PyDict::new(py);
+    match quality.statistic {
+        FitStatistic::ChiSquare(x) => stats.set_item("chi_square", x)?,
+        FitStatistic::Deviance(x) => stats.set_item("deviance", x)?,
+    }
+    stats.set_item("degrees_of_freedom", quality.degrees_of_freedom)?;
+    stats.set_item("termination", quality.termination)?;
+    stats.set_item("iterations", quality.iterations)?;
+    stats.set_item("refinement_level", quality.refinement_level)?;
+    stats.set_item("max_grid_shift", quality.max_grid_shift)?;
+    stats.set_item("reference_energy_ev", quality.reference_energy_ev)?;
+    (PyCalibration { inner }, stats).into_py_any(py)
+}
+
 #[pyclass(name = "TransmissionFit", get_all, frozen)]
 struct PyFit {
     undetermined: Vec<String>,
@@ -353,6 +375,7 @@ impl From<TransmissionFit> for PyFit {
 #[derive(FromPyObject)]
 #[pyo3(from_item_all)]
 struct Options {
+    region: Option<(Vec<bool>, bool, bool, bool)>,
     bin_edges_us: Option<Vec<f64>>,
     incident_flux: Option<Vec<(f64, f64)>>,
     densities: Vec<Limits>,
@@ -491,12 +514,11 @@ fn _transmission(
                 densities: &densities,
                 temperature_k: options.temperature.0,
             };
-            PyCalibration {
-                inner: py
-                    .detach(|| calibrate_transmission(&data, &reference, &config))
+            calibration_result(
+                py,
+                py.detach(|| calibrate_transmission(&data, &reference, &config))
                     .map_err(error)?,
-            }
-            .into_py_any(py)
+            )
         }
         "map" => {
             let cube = TransmissionCube {
@@ -509,6 +531,15 @@ fn _transmission(
                 sigma: &sigma,
                 excluded: excluded.as_deref(),
             };
+            let region = options
+                .region
+                .as_ref()
+                .map(|(pixels, n, b, t)| RegionNuisance {
+                    pixels,
+                    normalization: *n,
+                    background: *b,
+                    temperature: *t,
+                });
             let (map, callback_error) = py.detach(|| {
                 let callback_error = std::cell::RefCell::new(None);
                 let cancel = |n, total| {
@@ -525,7 +556,12 @@ fn _transmission(
                     })
                 };
                 (
-                    map_transmission(&cube, &config, &Progress { cancel: &cancel }),
+                    map_transmission_with_region(
+                        &cube,
+                        &config,
+                        &Progress { cancel: &cancel },
+                        region.as_ref(),
+                    ),
                     callback_error.into_inner(),
                 )
             });
@@ -541,7 +577,7 @@ fn _transmission(
                     Err(e) => (None, Some(format!("{e:?}"))),
                 })
                 .collect();
-            (pixels, map.complete).into_py_any(py)
+            (pixels, map.complete, map.region_fit.map(PyFit::from)).into_py_any(py)
         }
         _ => Err(PyValueError::new_err("unknown transmission operation")),
     }

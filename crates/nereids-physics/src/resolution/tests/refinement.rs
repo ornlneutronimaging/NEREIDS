@@ -40,6 +40,7 @@ fn resonant_point_quadrature() {
 
 #[test]
 fn resonant_bin_quadrature() {
+    negligible_pre_origin_tail();
     let res = Resolution::Gaussian(GaussianParams::new(25., 0.8, 0., 0.).unwrap());
     let edges = [97., 98.5, 99.7, 100.4, 102.7];
     let scale = EnergyScale::nominal(25.);
@@ -98,7 +99,6 @@ fn resonant_tail_moment() {
     }
 }
 
-#[test]
 fn negligible_pre_origin_tail() {
     let res = Resolution::Gaussian(GaussianParams::new(25., 1., 0., 3.).unwrap());
     let edges = [83., 84., 85.];
