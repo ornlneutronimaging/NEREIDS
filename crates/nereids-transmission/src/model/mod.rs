@@ -58,6 +58,7 @@ impl<'a> Values<'a> {
 }
 
 struct Geometry {
+    scale: EnergyScale,
     sampling: Sampling,
     basis: Vec<(f64, f64)>,
 }
@@ -279,7 +280,7 @@ impl<'a> TransmissionModel<'a> {
                     .build(v.widths, v.scale.flight_path_m)?,
             );
         }
-        let geometry = result.geometry(&v)?;
+        let geometry = result.geometry(&v, None)?;
         if v.temperature < 0.0 {
             return Err(ModelError::OutsideBounds(Role::Temperature));
         }
@@ -318,7 +319,7 @@ impl<'a> TransmissionModel<'a> {
         Ok(values)
     }
 
-    fn geometry(&self, v: &Values<'_>) -> Result<Geometry, ModelError> {
+    fn geometry(&self, v: &Values<'_>, base: Option<&Geometry>) -> Result<Geometry, ModelError> {
         if v.scale.flight_path_m <= 0.0 {
             return Err(ModelError::OutsideBounds(Role::FlightPath));
         }
@@ -337,7 +338,23 @@ impl<'a> TransmissionModel<'a> {
                 .instrument
                 .build(v.widths, v.scale.flight_path_m)?,
         };
-        let sampling = if let Some(edges) = &self.edges {
+        let sampling = if let Some(base) = base {
+            match &base.sampling {
+                Sampling::Points(grid, _) => {
+                    let mut grid = grid.clone();
+                    for e in &mut grid.energies {
+                        *e = v.scale.energy_ev(base.scale.tof_us(*e));
+                    }
+                    Sampling::Points(grid, resolution)
+                }
+                Sampling::Bins(bins) => Sampling::Bins(bins.probe(
+                    self.edges.as_ref().unwrap(),
+                    self.flux.as_deref(),
+                    v.scale,
+                    &resolution,
+                )?),
+            }
+        } else if let Some(edges) = &self.edges {
             Sampling::Bins(bins::BinResponse::new(
                 edges,
                 self.flux.as_deref(),
@@ -364,7 +381,11 @@ impl<'a> TransmissionModel<'a> {
             .iter()
             .map(|e| ((e / self.layout.normalization.reference_ev).ln(), e.sqrt()))
             .collect();
-        Ok(Geometry { sampling, basis })
+        Ok(Geometry {
+            sampling,
+            basis,
+            scale: v.scale,
+        })
     }
 
     fn cross_sections(&self, g: &Geometry, v: &Values<'_>) -> Result<Vec<GroupXs>, ModelError> {
@@ -404,14 +425,19 @@ impl<'a> TransmissionModel<'a> {
             .collect()
     }
 
-    fn evaluate(&self, p: &[f64], derivatives: bool) -> Result<Vec<f64>, ModelError> {
+    fn evaluate(
+        &self,
+        p: &[f64],
+        derivatives: bool,
+        base: Option<&Geometry>,
+    ) -> Result<Vec<f64>, ModelError> {
         let full = self.expand(p)?;
         let v = Values::new(&full, self.plans.len());
         let owned_geometry;
         let g = match &self.fixed_geometry {
             Some(g) => g,
             None => {
-                owned_geometry = self.geometry(&v)?;
+                owned_geometry = self.geometry(&v, base)?;
                 &owned_geometry
             }
         };
@@ -479,7 +505,7 @@ impl<'a> TransmissionModel<'a> {
                     c.role,
                     Role::TimeZero | Role::FlightPath | Role::Resolution(_)
                 ) {
-                    for (row, d) in out.chunks_exact_mut(p.len()).zip(self.difference(p, j)?) {
+                    for (row, d) in out.chunks_exact_mut(p.len()).zip(self.difference(p, j, g)?) {
                         row[j] = d;
                     }
                     continue;
@@ -531,14 +557,14 @@ impl<'a> TransmissionModel<'a> {
 
     /// Return transmission in detector-time order for the free parameter vector.
     pub(crate) fn predict(&self, p: &[f64]) -> Result<Vec<f64>, ModelError> {
-        self.evaluate(p, false)
+        self.evaluate(p, false, None)
     }
     /// Return observation-major derivatives with one column per free parameter.
     pub(crate) fn jacobian(&self, p: &[f64]) -> Result<Vec<f64>, ModelError> {
-        self.evaluate(p, true)
+        self.evaluate(p, true, None)
     }
 
-    fn difference(&self, p: &[f64], j: usize) -> Result<Vec<f64>, ModelError> {
+    fn difference(&self, p: &[f64], j: usize, base: &Geometry) -> Result<Vec<f64>, ModelError> {
         let c = &self.columns[j];
         let x = p[j];
         // A path perturbation of L Δt/t shifts a spectral feature by one detector bin.
@@ -558,7 +584,7 @@ impl<'a> TransmissionModel<'a> {
         let probe = |value: f64| {
             let mut trial = p.to_vec();
             trial[j] = value;
-            self.predict(&trial)
+            self.evaluate(&trial, false, Some(base))
         };
         // A three-point stencil balances O(h²) truncation with O(ε/h) roundoff.
         if lower >= nominal && upper >= nominal {
