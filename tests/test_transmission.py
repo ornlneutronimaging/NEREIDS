@@ -56,7 +56,18 @@ def test_weighted_normalization_and_fit_window():
                                   flight_path_m=10., fix_densities=True, temperature_k=0.,
                                   excluded=[False, False, False, True], normalization=[(1., 0., 5.), 0., 0.])
     assert fit.normalization[0] == pytest.approx((.25 + 2/16 + 3) / (.25 + 1/16 + 1))
-    assert fit.covariance[0][0] == pytest.approx(1e-6 / (.25 + 1/16 + 1))
+    i = fit.roles.index("Normalization(0)")
+    cov = np.asarray(fit.covariance)
+    assert cov.shape == (len(fit.roles), len(fit.roles))
+    assert np.all(np.isnan(np.delete(cov, i, axis=0)))
+    assert cov[i, i] == pytest.approx(1e-6 / (.25 + 1/16 + 1))
+    cube = np.array([1., 2., 3., np.nan])[:, None, None]
+    mapped = nereids.map_transmission(times, cube, sigma[:, None, None], [(isotope[0][0], 0.)],
+            flight_path_m=10., fix_densities=True, temperature_k=0., excluded=[False, False, False, True],
+            normalization=[(1., 0., 5.), 0., 0.])
+    assert mapped.statistic_map[0, 0] == pytest.approx(fit.statistic)
+    assert mapped.chi_squared_map[0, 0] == pytest.approx(fit.chi_square)
+    assert mapped.degrees_of_freedom_map[0, 0] == fit.degrees_of_freedom == 2
     assert fit.reference_energy_ev == pytest.approx(0.5 * 1.67492749804e-27 * 1e14 / (1.602176634e-19 * times[0] * times[2]))
 
 

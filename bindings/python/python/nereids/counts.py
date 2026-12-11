@@ -112,6 +112,10 @@ class CountsMap:
     errors: np.ndarray
 
     @property
+    def statistic_map(self):
+        return 2 * self.half_deviance_map
+
+    @property
     def n_converged(self):
         return int(self.converged_map.sum())
 

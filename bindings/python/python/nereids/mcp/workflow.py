@@ -300,7 +300,7 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         if result.temperature_k is None
         else _finite_float_or_none(result.temperature_k),
     }
-    summary.update(degrees_of_freedom=result.degrees_of_freedom, normalization=result.normalization,
+    summary.update(statistic=result.statistic, degrees_of_freedom=result.degrees_of_freedom, normalization=result.normalization,
                    reference_energy_ev=result.reference_energy_ev)
     if hasattr(result, "half_deviance"):
         summary.update(half_deviance=result.half_deviance, fitted_background=result.fitted_background)
@@ -589,6 +589,8 @@ def _process_density_map(
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_density_map.npz"
     arrays_to_save: dict[str, Any] = {
+        "statistic_map": result.statistic_map,
+        "degrees_of_freedom_map": result.degrees_of_freedom_map,
         "energies_ev": energies,
         "converged_map": np.asarray(result.converged_map),
         "refinement_level_map": result.refinement_level_map,

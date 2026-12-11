@@ -30,6 +30,7 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     assert fit.half_deviance == pytest.approx(0.0, abs=1e-11)
     assert fit.degrees_of_freedom == 0
     result = nereids.map_counts([[[80, 0]]], [[[100, 0]]], edges, [], **kwargs)
+    assert result.statistic_map[0, 0] == pytest.approx(fit.statistic)
     assert result.n_converged == 1
     assert result.n_failed == 1
     assert isinstance(result.errors[0, 1], nereids.CountsFitError)
@@ -87,7 +88,10 @@ def test_grouped_fixed_density_has_held_covariance():
                                 initial_densities=[0.0], fix_densities=True,
                                 temperature_k=0, flight_path_m=10, fixed_log_beam=[0.0] * 4)
     assert result.densities == [0.0]
-    assert result.covariance[0][0] is None
+    assert result.roles[0] == "Density(0)"
+    assert np.asarray(result.covariance).shape == (len(result.roles), len(result.roles))
+    assert np.isnan(result.covariance[0]).all()
+    assert result.statistic == pytest.approx(2 * result.half_deviance)
     assert result.expected_sample == pytest.approx([100])
 
 

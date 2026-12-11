@@ -42,7 +42,9 @@ struct PyCountsFit {
     normalization: [f64; 3],
     reference_energy_ev: f64,
     fitted_background: [Option<f64>; 2],
-    covariance: Vec<Vec<Option<f64>>>,
+    covariance: Vec<Vec<f64>>,
+    roles: Vec<String>,
+    statistic: f64,
     half_deviance: f64,
     degrees_of_freedom: usize,
     active_bounds: Vec<Option<String>>,
@@ -51,6 +53,27 @@ struct PyCountsFit {
 
 impl From<CountsFit> for PyCountsFit {
     fn from(f: CountsFit) -> Self {
+        let mut roles: Vec<_> = (0..f.densities.len())
+            .map(|i| format!("Density({i})"))
+            .collect();
+        roles.push("Temperature".into());
+        let backgrounds = f.fitted_background.iter().flatten().count();
+        let beams = f.covariance.len() - roles.len() - 3 - backgrounds;
+        if beams == 1 {
+            roles.push("BeamGain".into());
+        } else {
+            roles.extend((0..beams).map(|i| format!("BeamCoefficient({i})")));
+        }
+        roles.extend((0..3).map(|i| format!("Normalization({i})")));
+        for (shape, role) in f
+            .fitted_background
+            .iter()
+            .zip(["OpenBackground", "SampleBackground"])
+        {
+            if shape.is_some() {
+                roles.push(role.into());
+            }
+        }
         Self {
             expected_open: f.expected_open,
             expected_sample: f.expected_sample,
@@ -62,7 +85,13 @@ impl From<CountsFit> for PyCountsFit {
             normalization: f.normalization,
             reference_energy_ev: f.reference_energy_ev,
             fitted_background: f.fitted_background,
-            covariance: f.covariance,
+            roles,
+            covariance: f
+                .covariance
+                .into_iter()
+                .map(|row| row.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect())
+                .collect(),
+            statistic: 2. * f.half_deviance,
             half_deviance: f.half_deviance,
             degrees_of_freedom: f.degrees_of_freedom,
             active_bounds: f

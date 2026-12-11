@@ -323,6 +323,7 @@ struct PyFit {
     t0_us: f64,
     flight_path_m: f64,
     chi_square: f64,
+    statistic: f64,
     degrees_of_freedom: usize,
     iterations: usize,
     covariance: Vec<Vec<f64>>,
@@ -332,6 +333,19 @@ struct PyFit {
 }
 impl From<TransmissionFit> for PyFit {
     fn from(f: TransmissionFit) -> Self {
+        let n = f.parameters.len();
+        let mut covariance = vec![vec![f64::NAN; n]; n];
+        let estimated: Vec<_> = f
+            .parameters
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.standard_error.map(|_| i))
+            .collect();
+        for (&i, row) in estimated.iter().zip(&f.covariance) {
+            for (&j, &value) in estimated.iter().zip(row) {
+                covariance[i][j] = value;
+            }
+        }
         let mut out = Self {
             bin_averaged: f.bin_averaged,
             termination: match f.termination {
@@ -349,11 +363,12 @@ impl From<TransmissionFit> for PyFit {
             t0_us: 0.,
             flight_path_m: 0.,
             chi_square: f.chi_square,
+            statistic: f.chi_square,
             degrees_of_freedom: f.degrees_of_freedom,
             iterations: f.iterations,
             refinement_level: f.refinement_level,
             max_grid_shift: f.max_grid_shift,
-            covariance: f.covariance,
+            covariance,
             roles: vec![],
             values: vec![],
             active_bounds: vec![],

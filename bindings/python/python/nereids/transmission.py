@@ -127,9 +127,15 @@ class TransmissionMap:
 
     @property
     def chi_squared_map(self):
-        cost = self._field("chi_square")
-        dof = self._field("degrees_of_freedom")
-        return np.divide(cost, dof, out=np.full_like(cost, np.nan), where=dof > 0)
+        return self._field("chi_square")
+
+    @property
+    def statistic_map(self):
+        return self._field("statistic")
+
+    @property
+    def degrees_of_freedom_map(self):
+        return self._field("degrees_of_freedom")
 
     @property
     def refinement_level_map(self):
