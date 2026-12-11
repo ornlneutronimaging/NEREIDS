@@ -95,6 +95,24 @@ fn test_histogram_known_events() {
     assert_eq!(stats.dropped_non_finite, 0);
     assert_eq!(stats.dropped_tof_range, 0);
     assert_eq!(stats.dropped_spatial, 0);
+    let path = dir.path().join("fractional.h5");
+    create_test_events_with_units(
+        &path,
+        &[0.00125, 0.00175, f64::NAN],
+        &[0.; 3],
+        &[0.; 3],
+        Some("s"),
+    );
+    let params = EventBinningParams {
+        n_bins: 2,
+        tof_min_us: 1000.,
+        tof_max_us: 2000.,
+        height: 1,
+        width: 1,
+    };
+    let data = load_nexus_events(&path, &params).unwrap();
+    assert_eq!(data.counts.into_raw_vec_and_offset().0, [1., 1.]);
+    assert_eq!(data.event_stats.unwrap().dropped_non_finite, 1);
 }
 
 #[test]
@@ -377,27 +395,4 @@ fn test_load_nexus_events_units_unknown_rejected() {
         msg.contains("Unsupported NeXus TOF units") && msg.contains("clock-ticks"),
         "error should name the offending value, got: {msg}"
     );
-}
-
-#[test]
-fn fractional_event_seconds() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("fractional.h5");
-    create_test_events_with_units(
-        &path,
-        &[0.00125, 0.00175, f64::NAN],
-        &[0.; 3],
-        &[0.; 3],
-        Some("s"),
-    );
-    let params = EventBinningParams {
-        n_bins: 2,
-        tof_min_us: 1000.,
-        tof_max_us: 2000.,
-        height: 1,
-        width: 1,
-    };
-    let data = load_nexus_events(&path, &params).unwrap();
-    assert_eq!(data.counts.into_raw_vec_and_offset().0, [1., 1.]);
-    assert_eq!(data.event_stats.unwrap().dropped_non_finite, 1);
 }

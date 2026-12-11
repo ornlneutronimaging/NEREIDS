@@ -106,7 +106,8 @@ fn read_tof_sidecar<'py>(
 /// # Returns
 ///     Tuple of (transmission, uncertainty) as 3D numpy arrays.
 #[pyfunction]
-#[pyo3(signature = (sample, open_beam, pc_sample, pc_ob, dark_current=None, dark_scales=(1., 1.)))]
+#[pyo3(signature = (sample, open_beam, pc_sample, pc_ob, dark_current=None, dark_scales=(1., 1.)),
+       text_signature = "(sample, open_beam, pc_sample, pc_ob, dark_current=None, dark_scales=(1.0, 1.0))")]
 fn normalize<'py>(
     py: Python<'py>,
     sample: PyReadonlyArray3<f64>,

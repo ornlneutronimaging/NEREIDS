@@ -303,10 +303,10 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
     summary.update(statistic=result.statistic, degrees_of_freedom=result.degrees_of_freedom, normalization=result.normalization,
                    reference_energy_ev=result.reference_energy_ev)
     if hasattr(result, "half_deviance"):
-        summary.update(half_deviance=result.half_deviance, fitted_background=result.fitted_background)
+        summary.update(beam_shape_held=result.beam_shape_held, half_deviance=result.half_deviance, fitted_background=result.fitted_background)
     else:
-        summary.update(bin_averaged=result.bin_averaged, chi_square=result.chi_square,
-                       dropped_infinite_sigma=result.dropped_infinite_sigma, undetermined=result.undetermined,
+        summary.update(undetermined=result.undetermined, dropped_infinite_sigma=result.dropped_infinite_sigma,
+                       bin_averaged=result.bin_averaged, chi_square=result.chi_square,
                        reduced_chi_squared=_finite_float_or_none(result.chi_square/result.degrees_of_freedom)
                        if result.degrees_of_freedom else None,
                        background=result.background, t0_us=result.t0_us, flight_path_m=result.flight_path_m)
@@ -607,12 +607,21 @@ def _process_density_map(
             arrays_to_save["bin_edges_us"] = kwargs["bin_edges_us"]
     if input_kind == "counts":
         arrays_to_save.update(bin_edges_us=edges, half_deviance_map=result.half_deviance_map,
-                              degrees_of_freedom_map=result.degrees_of_freedom_map)
+                              beam_shape_held_map=result.beam_shape_held_map)
+        if fit_config.get("keep_map_spectra"):
+            for field in ("expected_open", "expected_sample"):
+                cube = np.full(sample.shape, np.nan)
+                for y, x in zip(*np.nonzero(result.converged_map)):
+                    cube[:, y, x] = getattr(result.fits[y, x], field)
+                arrays_to_save[field] = cube
         if fit_config.get("fit_temperature"):
             arrays_to_save.update(temperature_map=result.temperature_map,
                                   temperature_uncertainty_map=result.temperature_uncertainty_map)
     else:
         arrays_to_save["chi_squared_map"] = np.asarray(result.chi_squared_map)
+        arrays_to_save["dropped_infinite_sigma_map"] = result.dropped_infinite_sigma_map
+        roles = result.undetermined_map
+        arrays_to_save["undetermined_map"] = np.array([json.dumps(v) for v in roles.flat]).reshape(roles.shape)
     density_stats = []
     for name, density_map, uncertainty_map in zip(
         names, result.density_maps, result.uncertainty_maps
@@ -643,6 +652,7 @@ def _process_density_map(
 
     summary: dict[str, Any] = {
         "mode": "density_map",
+        "complete": result.complete,
         "input_kind": input_kind,
         "data_path": None if path is None else str(path),
         "output_npz": str(result_npz),

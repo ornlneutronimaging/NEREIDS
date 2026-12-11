@@ -170,6 +170,17 @@ class TransmissionMap:
         return self._field("chi_square")
 
     @property
+    def dropped_infinite_sigma_map(self):
+        return self._field("dropped_infinite_sigma")
+
+    @property
+    def undetermined_map(self):
+        roles = np.full(self.fits.shape, None, dtype=object)
+        for p in zip(*np.nonzero(self.converged_map)):
+            roles[p] = self.fits[p].undetermined
+        return roles
+
+    @property
     def statistic_map(self):
         return self._field("statistic")
 

@@ -72,6 +72,15 @@ def _reference_options(isotopes, config):
 
 
 @mcp.tool()
+def fit_open_beam_shape(open_beam_counts: list[int], bin_edges_us: list[float], config: dict) -> list[float]:
+    """Fit log-beam spline coefficients to open counts on measured time edges in microseconds."""
+    options = dict(config)
+    if resolution := options.pop("resolution", None):
+        options.update(_resolution_kwargs(Path.cwd(), {"resolution": resolution}))
+    return nereids.fit_open_beam_shape(open_beam_counts, bin_edges_us, **options)
+
+
+@mcp.tool()
 def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_edges_us: list[float],
                      isotopes: list[dict], config: dict) -> dict:
     """Calibrate paired counts on measured bin edges in microseconds.

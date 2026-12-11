@@ -595,35 +595,18 @@ fn _transmission(
                     background: *b,
                     temperature: *t,
                 });
-            let (map, callback_error) = py.detach(|| {
-                let callback_error = std::cell::RefCell::new(None);
-                let cancel = |n, total| {
-                    progress.as_ref().is_some_and(|cb| {
-                        Python::attach(|py| {
-                            match cb.call1(py, (n, total)).and_then(|r| r.is_truthy(py)) {
-                                Ok(b) => b,
-                                Err(e) => {
-                                    *callback_error.borrow_mut() = Some(e);
-                                    true
-                                }
-                            }
-                        })
+            let map = py
+                .detach(|| {
+                    super::core::with_progress(progress.as_ref(), |cancel| {
+                        map_transmission_with_region(
+                            &cube,
+                            &config,
+                            &Progress { cancel },
+                            region.as_ref(),
+                        )
                     })
-                };
-                (
-                    map_transmission_with_region(
-                        &cube,
-                        &config,
-                        &Progress { cancel: &cancel },
-                        region.as_ref(),
-                    ),
-                    callback_error.into_inner(),
-                )
-            });
-            if let Some(e) = callback_error {
-                return Err(e);
-            }
-            let map = map.map_err(error)?;
+                })?
+                .map_err(error)?;
             let pixels: Vec<_> = map
                 .pixels
                 .into_iter()

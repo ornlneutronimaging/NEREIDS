@@ -20,7 +20,7 @@ fn pages_and_frames() {
     }
 
     let dir = tempfile::tempdir().unwrap();
-    for chunk in [2, 7] {
+    for chunk in [2, 10] {
         for index in [2, 10] {
             std::fs::copy(
                 fixture(&format!(
@@ -40,49 +40,19 @@ fn pages_and_frames() {
             [[8., 10., 12.], [14., 16., 18.]]
         ]
     );
-    assert_eq!(info.chunk_ids, [2, 7]);
+    assert_eq!(info.chunk_ids, [2, 10]);
     assert!(info.chunks_summed);
-}
-
-#[test]
-fn invalid_tiff_inputs() {
-    for (name, pattern, message) in [
-        ("ragged.tif", None, "Dimension mismatch at frame 1"),
-        ("bad_pixel.tif", None, "Bad pixel value NaN"),
-        ("frames", Some("absent*"), "No files matching"),
-    ] {
-        let err = load(&fixture(name), pattern, &TiffOptions::default()).unwrap_err();
-        assert!(err.to_string().contains(message), "{err}");
-    }
-}
-
-#[test]
-fn unsummed_frame_order() {
-    let dir = tempfile::tempdir().unwrap();
-    for chunk in [2, 10] {
-        for frame in [2, 10] {
-            std::fs::copy(
-                fixture(&format!("frames/scan_1_{frame}.tif")),
-                dir.path().join(format!("scan_{chunk}_{frame}.tif")),
-            )
-            .unwrap();
-        }
-    }
     let options = TiffOptions {
         sum_chunks: false,
         ..Default::default()
     };
-    for expected in [vec![1., 7., 1., 7.], vec![1., 7., 7.]] {
+    for expected in [vec![1., 7., 7., 1.], vec![1., 7., 1.]] {
         let (cube, _) = load(dir.path(), None, &options).unwrap();
         assert_eq!(cube.slice(s![.., 0, 0]).to_vec(), expected);
         if expected.len() == 4 {
             std::fs::remove_file(dir.path().join("scan_10_2.tif")).unwrap();
         }
     }
-}
-
-#[test]
-fn numbered_legacy_frames() {
     let dir = tempfile::tempdir().unwrap();
     for frame in [2, 10] {
         std::fs::copy(
@@ -99,4 +69,16 @@ fn numbered_legacy_frames() {
     )
     .unwrap();
     assert!(load(dir.path(), None, &TiffOptions::default()).is_err());
+}
+
+#[test]
+fn invalid_tiff_inputs() {
+    for (name, pattern, message) in [
+        ("ragged.tif", None, "Dimension mismatch at frame 1"),
+        ("bad_pixel.tif", None, "Bad pixel value NaN"),
+        ("frames", Some("absent*"), "No files matching"),
+    ] {
+        let err = load(&fixture(name), pattern, &TiffOptions::default()).unwrap_err();
+        assert!(err.to_string().contains(message), "{err}");
+    }
 }

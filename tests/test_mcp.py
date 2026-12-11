@@ -17,11 +17,17 @@ IRON = {"isotope": "Fe-56", "initial_density": 0., "synthetic_resonance": {
                   "negative_counts", "no_counts"), id="rejected_data"),
     pytest.param(("unknown_option", "missing_file", "bad_mode", "output_file"), id="rejected_manifest"),
 ])
-def test_manifest_validation_matches_execution(tmp_path, cases):
+def test_manifest_validation_matches_execution(tmp_path, cases, monkeypatch):
     for case in cases:
         directory = tmp_path / case
         directory.mkdir()
         _check_manifest(directory, case)
+
+    if "transmission" in cases:
+        _check_cube_mean(tmp_path, monkeypatch)
+        _check_tiff_frame_order()
+        _check_nexus_flight_path(tmp_path, monkeypatch)
+        _check_reference_density()
 
 
 def _check_manifest(tmp_path, case):
@@ -39,6 +45,8 @@ def _check_manifest(tmp_path, case):
     fit = dict(fix_densities=True, normalization=[(1., .1, 2.), 0., 0.], temperature_k=0.)
     if not is_transmission:
         fit["fixed_log_beam"] = [0.] * 4
+    if case == "counts_map":
+        fit["keep_map_spectra"] = True
     if case == "missing_edges":
         del arrays["tof_edges_us"]
     if case == "mismatched_axis":
@@ -74,6 +82,15 @@ def _check_manifest(tmp_path, case):
         if case == "transmission":
             assert result["bin_averaged"]
         if mode == "density_map":
+            with np.load(result["output_npz"]) as archive:
+                assert result["complete"]
+                if is_transmission:
+                    np.testing.assert_array_equal(archive["dropped_infinite_sigma_map"], [[0, 0]])
+                    assert json.loads(archive["undetermined_map"][0, 0]) == []
+                else:
+                    np.testing.assert_array_equal(archive["beam_shape_held_map"], [[True, True]])
+                    assert archive["expected_open"].shape == archive["expected_sample"].shape == shape
+                    assert np.all(archive["expected_open"] > 0.)
             assert (result["n_converged"], result["n_failed"]) == (2, 0)
         else:
             with np.load(result["output_npz"]) as archive:
@@ -82,7 +99,7 @@ def _check_manifest(tmp_path, case):
         assert validation["errors"] == dry["validation"]["errors"] == [run["error"]]
 
 
-def test_single_spectrum_cube_mean(tmp_path, monkeypatch):
+def _check_cube_mean(tmp_path, monkeypatch):
     from nereids.mcp import workflow
 
     np.savez(tmp_path / "roi.npz", energies_ev=[52., 51., 50.],
@@ -100,7 +117,7 @@ def test_single_spectrum_cube_mean(tmp_path, monkeypatch):
     np.testing.assert_array_equal(seen["excluded"], [False, False, True])
 
 
-def test_tiff_requires_frame_order():
+def _check_tiff_frame_order():
     from nereids.mcp.workflow import _transmission_arguments
 
     with pytest.raises(ValueError, match="energy_grid.*descending"):
@@ -109,7 +126,7 @@ def test_tiff_requires_frame_order():
     assert times[0] < times[1]
 
 
-def test_nexus_requires_flight_path(tmp_path, monkeypatch):
+def _check_nexus_flight_path(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from nereids.mcp import workflow
     data = SimpleNamespace(counts=np.ones((1, 1, 1)), tof_edges_us=[1., 2.], flight_path_m=None)
@@ -120,7 +137,9 @@ def test_nexus_requires_flight_path(tmp_path, monkeypatch):
         workflow._process_density_map(tmp_path, manifest, None, None)
 
 
-def test_calibration_requires_reference_density():
+def _check_reference_density():
+    coeff = server.fit_open_beam_shape([100] * 8, list(range(99, 108)), {"flight_path_m": 10.})
+    np.testing.assert_allclose(np.exp(coeff), [100.] * 4)
     entry = dict(IRON)
     del entry["initial_density"]
     for tool, args in [(server.calibrate_transmission, ([1.], [1.], [1.])),
