@@ -1,10 +1,12 @@
 use super::{FlightTimeGrid, Resolution, ResolutionError, grid::refine_intervals};
 use nereids_core::units::EnergyScale;
 
+const SOURCE_ORDER: usize = 6;
+
 pub struct DetectorQuadrature {
     pub grid: FlightTimeGrid,
     source: Option<FlightTimeGrid>,
-    interpolation: Vec<(usize, [f64; 4])>,
+    interpolation: Vec<(usize, [f64; SOURCE_ORDER])>,
     /// Detector-bin weights for each node of the incident spectrum.
     pub response: Vec<Vec<(usize, f64)>>,
 }
@@ -79,7 +81,7 @@ impl Resolution {
             source_knots_us,
         );
         let boundaries = refine_times(&panels, scale, features, level, 4)?;
-        let grid = FlightTimeGrid::on_boundaries(boundaries, 4)?;
+        let grid = FlightTimeGrid::on_boundaries(boundaries, SOURCE_ORDER)?;
         let fixed = split_times(times, grid.cell_boundaries());
         let mut transitions = Vec::new();
         for (i, &edge) in edges.iter().enumerate() {
@@ -87,6 +89,16 @@ impl Resolution {
             let step = (late - early) / 24.;
             let adjacent =
                 (edge - edges[i.saturating_sub(1)]).max(edges[(i + 1).min(edges.len() - 1)] - edge);
+            if let Self::Gaussian(g) = self {
+                let width = g.time_width(edge);
+                if width > 0. && g.delta_e_us() > width && width < 2. * adjacent {
+                    // The exponential tail extends the support without widening its Gaussian onset.
+                    let start = edge - early;
+                    transitions.extend(
+                        (0..=28).map(|i| (start - 0.5 * width * f64::from(i), 0.5 * width)),
+                    );
+                }
+            }
             if step > 0. && step < adjacent {
                 transitions.extend((0..=24).map(|j| (edge - late + f64::from(j) * step, step)));
             }
@@ -173,8 +185,8 @@ impl DetectorQuadrature {
                 while t >= source.cell_boundaries()[cell + 1] {
                     cell += 1;
                 }
-                let start = 4 * cell;
-                let nodes = &source.nodes()[start..start + 4];
+                let start = SOURCE_ORDER * cell;
+                let nodes = &source.nodes()[start..start + SOURCE_ORDER];
                 let coefficients = std::array::from_fn(|i| {
                     nodes
                         .iter()
@@ -210,8 +222,8 @@ impl DetectorQuadrature {
             .interpolation
             .iter()
             .map(|&(start, w)| {
-                let v = &values[start..start + 4];
-                w[0] * v[0] + w[1] * v[1] + w[2] * v[2] + w[3] * v[3]
+                let v = &values[start..start + SOURCE_ORDER];
+                w.iter().zip(v).map(|(a, b)| a * b).sum()
             })
             .collect())
     }

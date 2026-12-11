@@ -157,7 +157,7 @@ fn saturated_detector_bins() {
     m.ranges[0].l_groups[0].resonances[0].gn = 0.015;
     m.ranges[0].l_groups[0].resonances[0].gg = 0.08;
 
-    let rows: Vec<[f64; 5]> = include_str!("../../../tests/data/saturated.csv")
+    let rows: Vec<[f64; 7]> = include_str!("../../../tests/data/saturated.csv")
         .lines()
         .map(|line| {
             line.split(',')
@@ -167,6 +167,8 @@ fn saturated_detector_bins() {
                 .unwrap()
         })
         .collect();
+    doppler_detector_bins(&rows);
+    let rows = &rows[..rows.partition_point(|r| r[5] == 0.)];
     let mut worst = 0_f64;
     let mut minimum = 1_f64;
     for case in rows.chunk_by(|a, b| a[..2] == b[..2]) {
@@ -195,4 +197,66 @@ fn saturated_detector_bins() {
         minimum >= 0. && worst < 1e-6,
         "minimum {minimum:e}, maximum absolute error {worst:e}"
     );
+}
+
+fn doppler_detector_bins(rows: &[[f64; 7]]) {
+    use nereids_physics::resolution::GaussianParams;
+    let scale = EnergyScale::nominal(25.);
+    let mut maximum = 0_f64;
+    for case in rows[rows.partition_point(|r| r[5] == 0.)..].chunk_by(|a, b| a[5..] == b[5..]) {
+        let ratio = case[0][5];
+        let decay = case[0][6];
+        let resolution =
+            Resolution::Gaussian(GaussianParams::new(25., case[0][0], 0., decay).unwrap());
+        let mut edges: Vec<_> = case.chunks_exact(6).map(|r| r[0][2]).collect();
+        edges.push(case.last().unwrap()[3]);
+        let q = resolution
+            .detector_quadrature(&edges, &[], &[(6.67, 0.054)], 0, 4)
+            .unwrap();
+        let profile = |x: f64| {
+            // Fourier inversion of exp(-k²/4 - Γ|k|/2) for a unit Doppler width.
+            (0..=1536)
+                .map(|i| {
+                    let k = f64::from(i) / 128.;
+                    let weight = if i == 0 || i == 1536 {
+                        1.
+                    } else if i % 2 == 0 {
+                        2.
+                    } else {
+                        4.
+                    };
+                    weight * (-k * k / 4. - ratio * k / 2.).exp() * (k * x).cos()
+                })
+                .sum::<f64>()
+        };
+        let peak = profile(0.);
+        let sigma = q
+            .interpolate(
+                q.source_nodes()
+                    .iter()
+                    .map(|&t| profile((scale.energy_ev(t) - 6.67) / 0.054) / peak)
+                    .collect(),
+            )
+            .unwrap();
+        let mut worst = [0_f64; 6];
+        for (d, error) in worst.iter_mut().enumerate() {
+            let mut sum = vec![0.; edges.len() - 1];
+            let mut mass = vec![0.; sum.len()];
+            for (s, row) in sigma.iter().zip(&q.response) {
+                let transmission = (-case[d][1] * s).exp();
+                for &(bin, w) in row {
+                    sum[bin] += w * transmission;
+                    mass[bin] += w;
+                }
+            }
+            for (i, bin) in case.chunks_exact(6).enumerate() {
+                for value in [sum[i] / mass[i], sum[i] / (edges[i + 1] - edges[i])] {
+                    *error = error.max((value - bin[d][4]).abs());
+                }
+            }
+            maximum = maximum.max(*error);
+        }
+        eprintln!("ratio {ratio} decay {decay} errors {worst:?}");
+    }
+    assert!(maximum < 1e-6, "{maximum:e}");
 }

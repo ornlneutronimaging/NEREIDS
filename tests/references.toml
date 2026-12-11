@@ -1370,4 +1370,4 @@ version = "SciPy 1.18.1, independent SLBW attenuation, Gaussian CDF and composit
 kind = "other-implementation"
 fixture = "crates/nereids-transmission/tests/data/saturated.csv"
 generator = "crates/nereids-transmission/tests/data/saturated.py"
-version = "SciPy 1.18.1, independent SLBW attenuation, Gaussian CDF and composite 20-point Gauss-Legendre integration."
+version = "SciPy 1.18.1, SLBW and Voigt attenuation with Gaussian and exponentially modified Gaussian bin probabilities, integrated by composite 20-point Gauss-Legendre quadrature."
