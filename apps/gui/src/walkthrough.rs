@@ -55,6 +55,7 @@ fn dispatch(gui: &mut Gui, role: Role, label: &str) {
     let since = Instant::now();
     gui.get(By::new().role(role).label(label)).click_accesskit();
     gui.run_steps(2);
+    eprintln!("Action {label}: {:?}", since.elapsed());
     assert!(
         since.elapsed() < Duration::from_secs(2),
         "{label} exceeded two seconds"
@@ -328,9 +329,11 @@ fn both_panels_fit_and_restore_a_pixel() {
         assert!(error.is_finite() && error > 0.);
         assert!((fit.densities[0] - std::f64::consts::LN_2).abs() < 3. * error);
         let reason = fit.termination.unwrap();
+        let grid = fit.grid.unwrap();
         eprintln!("{panel}: {} ± {error}, {reason}", fit.densities[0]);
         press(&mut gui, "i");
         gui.get_by_label(reason);
+        experiment::check_grid(&gui, grid);
     }
     let dir = tempfile::tempdir().unwrap();
     let saved = dir.path().join("pixel.nrd.h5");

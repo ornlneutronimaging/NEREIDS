@@ -427,6 +427,7 @@ pub(crate) fn selected_pixel_fit_result_for_overlay(
         reduced_chi_squared: result.chi_squared_map[[y, x]],
         converged: true,
         iterations: termination.map_or(0, |(_, iterations)| iterations),
+        grid: result.grid.get((y, x)).copied().flatten(),
         termination: termination.map(|(reason, _)| reason),
         temperature_k: result.temperature_map.as_ref().map(|map| map[[y, x]]),
         temperature_k_unc: result

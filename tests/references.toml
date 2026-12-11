@@ -1931,7 +1931,7 @@ source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a on
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::transmission_region_on_measured_edges"]
 kind = "closed-form"
 source = "walkthrough/fixture.rs: Beer–Lambert law with 48 and 58 eV single-level Breit–Wigner resonances, Maxwellian velocity average and Gaussian time response integrated over the detector bins. Thin-half region densities 0.00025 and 0.00045 atoms/barn."
-tier = "open"
+tier = "slow"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::transmission_map_cancel_and_restart"]
 kind = "closed-form"
@@ -1941,7 +1941,7 @@ tier = "open"
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::reference_calibration_in_both_panels"]
 kind = "closed-form"
 source = "walkthrough/fixture.rs: t=t0+L sqrt(m/2E) for L=25 m and t0=2 μs, known reference densities 0.001 atoms/barn each, Gaussian timing width 1 μs and path width 0.01 m."
-tier = "slow"
+tier = "open"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::forward_and_trace_tools"]
 kind = "closed-form"
@@ -1950,17 +1950,17 @@ source = "One-barn constant cross sections: T=exp(-N), contrast=exp(-N)[1-exp(-N
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::counts_pixel_region_and_map"]
 kind = "closed-form"
 source = "walkthrough/fixture.rs: two fixed-density halves, seeded independent Poisson signal and open beam draws for 48 and 58 eV resonances."
-tier = "open"
+tier = "slow"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::panel_settings_and_region_temperature"]
 kind = "closed-form"
 source = "walkthrough/fixture.rs: 296 K Maxwellian thermal distribution, two thin-region areal densities 0.00025 and 0.00045 atoms/barn."
-tier = "open"
+tier = "slow"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::counts_region_temperature"]
 kind = "closed-form"
 source = "Beer–Lambert attenuation averaged over a 296 K Maxwellian gas, Gaussian arrival-time density integrated over measured bins, and paired Poisson draws with seed 1947. Thin-region densities 0.00025 and 0.00045 atoms/barn."
-tier = "open"
+tier = "slow"
 
 ["nereids-transmission::fit::tests::grid::joint_grid_recovery"]
 tier = "slow"

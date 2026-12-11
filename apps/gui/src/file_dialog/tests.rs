@@ -102,6 +102,7 @@ fn spatial_result_with(labels: &[&str], with_temperature: bool) -> crate::fit_di
         chi_squared_map: map(),
 
         converged_map: ndarray::Array2::from_elem((2, 2), true),
+        grid: Default::default(),
         termination_map: Default::default(),
         temperature_map: with_temperature.then(map),
         temperature_uncertainty_map: None,

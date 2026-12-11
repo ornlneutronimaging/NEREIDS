@@ -335,6 +335,7 @@ impl Acquisition {
             uncertainty_maps: vec![empty(); self.names.len()],
             chi_squared_map: empty(),
             converged_map: Array2::from_elem((h, w), false),
+            grid: Array2::from_elem((h, w), None),
             termination_map: Default::default(),
             temperature_map: Some(empty()),
             temperature_uncertainty_map: Some(empty()),
@@ -356,6 +357,11 @@ impl Acquisition {
         };
         for (p, fit) in coords.into_iter().zip(fits) {
             if let Ok(f) = &fit {
+                spatial.grid[p] = Some(crate::fit_display::GridDiagnostics {
+                    bin_averaged: true,
+                    level: f.refinement_level,
+                    max_shift: f.max_grid_shift,
+                });
                 spatial.converged_map[p] = true;
                 spatial.n_converged += 1;
                 for (i, &value) in f.densities.iter().enumerate() {
@@ -426,6 +432,11 @@ impl Acquisition {
                     reduced_chi_squared: f64::NAN,
                     converged: true,
                     iterations: f.iterations,
+                    grid: Some(crate::fit_display::GridDiagnostics {
+                        bin_averaged: true,
+                        level: f.refinement_level,
+                        max_shift: f.max_grid_shift,
+                    }),
                     termination: Some("Stationary Poisson score"),
                     temperature_k: Some(f.temperature_k),
                     temperature_k_unc: f.temperature_error,

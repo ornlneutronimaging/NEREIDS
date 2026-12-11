@@ -306,6 +306,11 @@ impl Settings {
         let mut errors = vec![];
         let mut out = SpectrumDisplay {
             converged: true,
+            grid: Some(crate::fit_display::GridDiagnostics {
+                bin_averaged: f.bin_averaged,
+                level: f.refinement_level,
+                max_shift: f.max_grid_shift,
+            }),
             iterations: f.iterations,
             termination: Some(match f.termination {
                 Termination::Statistical => "Statistical convergence",
@@ -365,6 +370,7 @@ impl Settings {
             uncertainty_maps: vec![empty(); self.names.len()],
             chi_squared_map: empty(),
             converged_map: Array2::from_elem((h, w), false),
+            grid: Array2::from_elem((h, w), None),
             termination_map: Array2::from_elem((h, w), None),
             temperature_map: Some(empty()),
             temperature_uncertainty_map: Some(empty()),
@@ -420,6 +426,7 @@ impl Settings {
             out.n_converged += 1;
             out.converged_map[xy] = true;
             let display = self.display(&f);
+            out.grid[xy] = display.grid;
             out.termination_map[xy] = display.termination.map(|reason| (reason, f.iterations));
             out.chi_squared_map[xy] = display.reduced_chi_squared;
             for (i, v) in display.densities.into_iter().enumerate() {

@@ -263,6 +263,18 @@ fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDispl
         } else {
             ui.label(format!("{} = {:.4}", gof_label, quality));
         }
+        if let Some(grid) = result.grid {
+            ui.label(if grid.bin_averaged {
+                "Bin-averaged prediction"
+            } else {
+                "Point prediction"
+            });
+            ui.label(format!("Grid refinement level: {}", grid.level));
+            ui.label(format!(
+                "Largest grid shift: {:.3e} standard errors",
+                grid.max_shift
+            ));
+        }
         if let Some(reason) = result.termination {
             ui.label(reason);
         }

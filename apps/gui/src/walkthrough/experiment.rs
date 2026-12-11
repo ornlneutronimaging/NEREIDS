@@ -69,6 +69,8 @@ fn fit(gui: &mut Gui, button: &str, truth: [f64; 2], limit: Duration) {
         fit.densities, fit.uncertainties, state.status_message
     );
     let reason = fit.termination.unwrap();
+    let grid = fit.grid.unwrap();
+    eprintln!("Prediction grid {grid:?}");
     let temperature = fit.temperature_k.zip(fit.temperature_k_unc);
     if let Some((t, e)) = temperature {
         eprintln!("Temperature {t} ± {e} K");
@@ -90,10 +92,21 @@ fn fit(gui: &mut Gui, button: &str, truth: [f64; 2], limit: Duration) {
     }
     press(gui, "i");
     gui.get_by_label(reason);
+    check_grid(gui, grid);
     press(gui, "Close window");
 }
 
+pub(super) fn check_grid(gui: &Gui, grid: crate::fit_display::GridDiagnostics) {
+    gui.get_by_label("Bin-averaged prediction");
+    gui.get_by_label(&format!("Grid refinement level: {}", grid.level));
+    gui.get_by_label(&format!(
+        "Largest grid shift: {:.3e} standard errors",
+        grid.max_shift
+    ));
+}
+
 pub(super) fn region(gui: &mut Gui) {
+    let start = Instant::now();
     let label = match gui.state().state.fit_input {
         FitInput::RawCounts => "Sample counts (TOF slice):",
         FitInput::NormalizedTransmission => "Transmission (TOF slice):",
@@ -124,12 +137,13 @@ pub(super) fn region(gui: &mut Gui) {
     }
     gui.input_mut().modifiers = egui::Modifiers::NONE;
     gui.step();
+    eprintln!("Region selection: {:?}", start.elapsed());
     let roi = gui.state().state.rois.last().unwrap();
     assert!(roi.x_end <= 8 && roi.x_start < roi.x_end && roi.y_start < roi.y_end);
 }
 
 #[test]
-#[ignore = "open: transmission predictions require converged grids and integration over measured time bins; fix in progress on the fitting branch"]
+#[ignore = "slow: physical two-isotope region fit and GUI round trip"]
 fn transmission_region_on_measured_edges() {
     let (mut gui, _dir) = ready();
     choose_panel(&mut gui, "Normalized transmission");
@@ -186,6 +200,20 @@ fn map(gui: &mut Gui, cancel: bool) {
             && state.counts_pixel.is_none()
     );
     let selected = state.selected_pixel.unwrap();
+    eprintln!(
+        "Map elapsed {:?}, levels {:?}..{:?}, largest shift {}",
+        since.elapsed(),
+        results.grid.iter().flatten().map(|g| g.level).min(),
+        results.grid.iter().flatten().map(|g| g.level).max(),
+        results
+            .grid
+            .iter()
+            .flatten()
+            .map(|g| g.max_shift)
+            .fold(0., f64::max)
+    );
+    let grid = results.grid[selected].unwrap();
+    eprintln!("Selected map pixel grid {grid:?}");
     let selected_reason = crate::guided::analyze::selected_pixel_fit_result_for_overlay(
         state, selected.0, selected.1,
     )
@@ -235,6 +263,7 @@ fn map(gui: &mut Gui, cancel: bool) {
     let errors = results.uncertainty_maps.clone();
     press(gui, "i");
     gui.get_by_label(selected_reason);
+    check_grid(gui, grid);
     press(gui, "Close window");
     let dir = tempfile::tempdir().unwrap();
     let saved = dir.path().join("map.nrd.h5");
@@ -266,7 +295,7 @@ fn map(gui: &mut Gui, cancel: bool) {
 }
 
 #[test]
-#[ignore = "open: transmission predictions require converged grids and integration over measured time bins; fix in progress on the fitting branch"]
+#[ignore = "open: F-19 transmission map mean pull exceeds three standard errors on bin-integrated counts"]
 fn transmission_map_cancel_and_restart() {
     let (mut gui, _dir) = ready();
     choose_panel(&mut gui, "Normalized transmission");
@@ -275,7 +304,7 @@ fn transmission_map_cancel_and_restart() {
 }
 
 #[test]
-#[ignore = "open: transmission and counts prediction grids are not converged for coarse bins; fix in progress on the fitting branch"]
+#[ignore = "slow: 256 Poisson fits and project round trip"]
 fn counts_pixel_region_and_map() {
     let (mut gui, _dir) = ready();
     fit(&mut gui, "●", fixture::THICK, Duration::from_secs(20));
@@ -285,7 +314,7 @@ fn counts_pixel_region_and_map() {
 }
 
 #[test]
-#[ignore = "open: transmission predictions require converged grids and integration over measured time bins; fix in progress on the fitting branch"]
+#[ignore = "slow: free-temperature transmission region fit and GUI panel switches"]
 fn panel_settings_and_region_temperature() {
     let (mut gui, _dir) = ready();
     choose_panel(&mut gui, "Normalized transmission");
@@ -299,7 +328,7 @@ fn panel_settings_and_region_temperature() {
 }
 
 #[test]
-#[ignore = "open: counts fit with temperature free returns singular information on two-isotope data; under diagnosis"]
+#[ignore = "slow: free-temperature Poisson region fit and GUI round trip"]
 fn counts_region_temperature() {
     let (mut gui, _dir) = ready();
     advanced(&mut gui);
@@ -331,7 +360,7 @@ fn checkbox(gui: &mut Gui, label: &str, checked: bool) {
 }
 
 #[test]
-#[ignore = "slow: two constrained reference fits and calibrated count and transmission fits"]
+#[ignore = "open: fixed-seed time-zero and flight-path estimates fall outside their reported standard errors"]
 fn reference_calibration_in_both_panels() {
     use nereids_physics::calibration::CalibrationRole;
     let (mut gui, dir) = ready();
@@ -359,7 +388,10 @@ fn reference_calibration_in_both_panels() {
             .unwrap();
         let error = calibration.covariance[index][index].unwrap().sqrt();
         let estimate = calibration.values[index];
-        eprintln!("{role:?}: {estimate} ± {error} vs {truth}");
+        eprintln!(
+            "{role:?}: {estimate} ± {error} vs {truth} in {:?}",
+            before.elapsed()
+        );
         assert!(error.is_finite() && error > 0. && (estimate - truth).abs() <= error);
         let (label, unit) = if time {
             ("Time zero", "μs")

@@ -1,7 +1,15 @@
 use ndarray::Array2;
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GridDiagnostics {
+    pub(crate) bin_averaged: bool,
+    pub(crate) level: usize,
+    pub(crate) max_shift: f64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SpectrumDisplay {
+    pub(crate) grid: Option<GridDiagnostics>,
     pub(crate) densities: Vec<f64>,
     pub(crate) uncertainties: Option<Vec<f64>>,
     pub(crate) reduced_chi_squared: f64,
@@ -24,6 +32,7 @@ pub(crate) struct SpectrumDisplay {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MapDisplay {
+    pub(crate) grid: Array2<Option<GridDiagnostics>>,
     pub(crate) density_maps: Vec<Array2<f64>>,
     pub(crate) uncertainty_maps: Vec<Array2<f64>>,
     pub(crate) chi_squared_map: Array2<f64>,
