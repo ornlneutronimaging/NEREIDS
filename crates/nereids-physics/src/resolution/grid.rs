@@ -202,7 +202,9 @@ pub fn working_grid(
     {
         return Err(ResolutionError::UnsortedEnergies);
     }
-    if energies.is_empty() {
+    let point = matches!(resolution, Resolution::Gaussian(g)
+        if g.delta_t_us() == 0. && g.delta_l_m() == 0. && g.delta_e_us() == 0.);
+    if energies.is_empty() || point {
         return Ok(WorkingGrid::identity(energies));
     }
     let scale = EnergyScale::nominal(resolution.flight_path_m());
@@ -254,9 +256,7 @@ pub fn working_grid(
         quadratic: false,
         data_indices: (start..start + energies.len()).collect(),
     };
-    let point = matches!(resolution, Resolution::Gaussian(g)
-        if g.delta_t_us() == 0. && g.delta_l_m() == 0. && g.delta_e_us() == 0.);
-    if !point && (level > 0 || !features.is_empty()) && (low_extent > 0.0 || high_extent > 0.0) {
+    if (level > 0 || !features.is_empty()) && (low_extent > 0.0 || high_extent > 0.0) {
         grid.quadratic = matches!(resolution, Resolution::Gaussian(_));
         // Sixteen quadratic intervals per width keep the 296 K point bias below 0.005 K.
         grid.energies = refine_intervals(&grid.energies, features, level, 1, 16.)?;

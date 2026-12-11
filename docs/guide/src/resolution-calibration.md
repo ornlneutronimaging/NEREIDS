@@ -80,7 +80,7 @@ energy for inspection.
 Pass measured detector times, a known reference composition and its temperature. Supply the starting time offset and flight path with bounds. For the Gaussian family the three shape parameters are the timing width in microseconds, path width in metres and decay time in microseconds.
 
 ```python
-calibration = nereids.calibrate_transmission(
+calibration, statistics = nereids.calibrate_transmission(
     times_us, ref_transmission, ref_sigma, [(hf, known_density)], temperature_k=300.,
     t0_us=(0., -5., 5.), flight_path_m=(25., 24., 26.),
     shape=[(1., 0., 5.), 0.001, 0.],
