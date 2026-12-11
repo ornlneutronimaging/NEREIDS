@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import numpy as np
@@ -60,7 +61,7 @@ def test_calibration_exchange():
     assert result.normalization[0] == pytest.approx(.8)
 
 
-def test_mcp_reference_calibration():
+def test_mcp_reference_calibration(tmp_path):
     pytest.importorskip("fastmcp")
     from nereids.mcp import server
 
@@ -76,6 +77,51 @@ def test_mcp_reference_calibration():
     beam, sample = np.rint(np.loadtxt(path, delimiter=",").T * 1e7).astype(np.uint64)
     coeff = .32 * (np.linspace(97 - 7*.6 - 38*.7, 107 + 7*.6 + .7, 4) - 102.)
     c = server.calibrate_counts(sample.tolist(), beam.tolist(), list(range(97,108)), [entry],
-                                dict(temperature_k=0., t0_us=(.04,-.3,.3), flight_path_m=10., shape=(.6,0.,.7),
+                                dict(temperature_k=0., t0_us=(.04,-.3,.3), resolution=dict(kind="gaussian",
+                                     flight_path_m=10., delta_t_us=.6, delta_l_m=0., delta_e_us=.7),
                                      fixed_log_beam=coeff.tolist(), nodes_per_bin=12, c=1.3))
     assert c["t0_us"] == pytest.approx(0., abs=2e-6)
+    (tmp_path / "instrument.json").write_text(json.dumps(c, allow_nan=False))
+    entry["initial_density"] = 0.
+    np.savez(tmp_path / "spectrum.npz", energies_ev=[45., 50., 55.], transmission=[.8, .8, .8],
+             uncertainty=[.1, .1, .1])
+    analysis = dict(mode="single_spectrum", data=dict(path="spectrum.npz", kind="transmission_npz"),
+                    isotopes=[entry], fit=dict(calibration="instrument.json", temperature_k=0.,
+                                               fix_densities=True, normalization=[[1., .1, 2.], 0., 0.]))
+    (tmp_path / "analysis.json").write_text(json.dumps({"analysis": analysis}))
+    assert server.validate_resonance_dataset(str(tmp_path))["valid"]
+    fit = server.process_resonance_dataset(str(tmp_path))
+    assert fit["success"], fit
+    assert fit["results"]["normalization"][0] == pytest.approx(.8)
+
+
+
+@pytest.mark.parametrize("free_time, free_path", [(True, False), (False, True), (True, True), (False, False)],
+                         ids=["time", "path", "time_and_path", "resolution"])
+def test_reference_geometry_transmission(free_time, free_path):
+    isotope, times, y, sigma = _reference()
+    width_only = not (free_time or free_path)
+    geometry = dict(t0_us=(.01, -.2, .2) if free_time else 0.,
+                    flight_path_m=(10.001, 9.9, 10.1) if free_path else 10.)
+    if width_only:
+        geometry["shape"] = [(.02, 0., .5), 0., 0.]
+    calibration = nereids.calibrate_transmission(times, y, sigma, isotope, temperature_k=0., **geometry)
+    assert calibration.t0_us == pytest.approx(0., abs=.002)
+    assert calibration.flight_path_m == pytest.approx(10., abs=.0002)
+
+
+@pytest.mark.parametrize("free_time, free_path", [(True, False), (False, True), (True, True), (False, False)],
+                         ids=["time", "path", "time_and_path", "resolution"])
+def test_reference_geometry_counts(free_time, free_path):
+    path = Path(__file__).resolve().parents[1] / "crates/nereids-counts/src/model_tests/detector_counts.csv"
+    beam, sample = np.rint(np.loadtxt(path, delimiter=",").T * 1e7).astype(np.uint64)
+    isotope, _, _, _ = _reference()
+    coeff = .32 * (np.linspace(97 - 7*.6 - 38*.7, 107 + 7*.6 + .7, 4) - 102.)
+    width = .6 if free_time or free_path else (.605, .5, .7)
+    result = nereids.calibrate_counts(
+        sample, beam, np.arange(97, 108.), isotope, temperature_k=0., shape=(width, 0., .7),
+        fixed_log_beam=coeff, nodes_per_bin=12, c=1.3, t0_us=(.00001, -.2, .2) if free_time else 0.,
+        flight_path_m=(10.000001, 9.9, 10.1) if free_path else 10.,
+    )
+    assert result.t0_us == pytest.approx(0., abs=.002)
+    assert result.flight_path_m == pytest.approx(10., abs=.0002)

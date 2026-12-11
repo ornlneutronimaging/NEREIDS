@@ -1,6 +1,66 @@
 # Key each table by its nextest binary ID and test name (joined by ::), or its pytest node ID.
 # Set kind to closed-form, published, or other-implementation. Give source, or fixture with generator and version.
 
+"tests/test_nereids.py::test_element_symbol" = { kind = "published", source = "IUPAC periodic table, Fe has atomic number 26." }
+"tests/test_nereids.py::test_element_name" = { kind = "published", source = "IUPAC periodic table, atomic number 26 is iron." }
+"tests/test_nereids.py::test_parse_isotope_str" = { kind = "closed-form", source = "IUPAC isotope notation: Fe-56 denotes Z=26 and A=56." }
+"tests/test_nereids.py::test_natural_abundance" = { kind = "published", source = "IUPAC Isotopic Compositions of the Elements 2013, iron-56 abundance 0.91754." }
+"tests/test_nereids.py::test_natural_isotopes" = { kind = "published", source = "IUPAC Isotopic Compositions of the Elements 2013, iron-54/56/57/58 fractions." }
+"tests/test_nereids.py::test_tof_to_energy" = { kind = "closed-form", source = "E = m_n (L/t)^2 / 2, with seconds and joules converted to microseconds and electronvolts." }
+"tests/test_nereids.py::test_energy_to_tof" = { kind = "closed-form", source = "t = L sqrt(m_n/(2E)); CODATA neutron mass and SI elementary charge." }
+"tests/test_nereids.py::test_tof_to_energy_centers" = { kind = "closed-form", source = "Geometric mean of adjacent m_n L^2 / (2(t-t0)^2) energies, ascending in eV." }
+"tests/test_nereids.py::test_create_resonance_data" = { kind = "closed-form", source = "One supplied Fe-56 s-wave level has L=0, isotope (26,56), and AWR=55." }
+"tests/test_nereids.py::test_load_endf" = { kind = "closed-form", source = "Unknown text is outside the enumerated evaluated-library domain." }
+"tests/test_nereids.py::test_load_endf_file" = { kind = "published", source = "ENDF/B-VIII.0 Fe-56 fixture ZA=26056 and AWR=55.45443 in tests/data/endf/parameters/Fe-56.json, endf 0.1.12." }
+"tests/test_nereids.py::test_cross_sections" = { kind = "published", source = "ENDF-102 MF2, LRF=1 s-wave Breit-Wigner total cross section with negligible potential scattering." }
+"tests/test_nereids.py::test_doppler_broaden" = { kind = "published", source = "At zero temperature the Doppler kernel is the identity; ENDF-102 MF2 single-level Breit-Wigner." }
+"tests/test_nereids.py::test_forward_model" = { kind = "closed-form", source = "Beer-Lambert exp(-n sigma) with the independently evaluated ENDF-102 SLBW cross section." }
+"tests/test_nereids.py::test_beer_lambert" = { kind = "closed-form", source = "Beer-Lambert, transmission = exp(-n sigma)." }
+"tests/test_nereids.py::test_resolution_broaden" = { kind = "closed-form", source = "Zero temporal and path widths give the identity convolution." }
+"tests/test_nereids.py::test_load_resolution" = { kind = "closed-form", source = "Two triangular kernels in the supplied text table have reference energies 50 and 100 eV." }
+"tests/test_nereids.py::test_apply_resolution" = { kind = "closed-form", source = "A normalized convolution preserves a constant 0.75." }
+"tests/test_nereids.py::test_trace_detectability" = { kind = "closed-form", source = "Beer-Lambert difference exp(-tau) (1-exp(-0.01 tau)), with ENDF-102 SLBW tau." }
+"tests/test_nereids.py::test_trace_detectability_survey" = { kind = "closed-form", source = "SNR = contrast / sqrt(T/I0), T=exp(-tau), with ENDF-102 SLBW tau." }
+"tests/test_nereids.py::test_load_tiff_stack" = { kind = "closed-form", source = "tests/data/io/generate.py writes integers 1 through 12 in (frame,row,column) order to pages.tif." }
+"tests/test_nereids.py::test_load_tiff_folder" = { kind = "closed-form", source = "tests/data/io/generate.py writes integers 1 through 12 with frame numbers 2 and 10." }
+"tests/test_nereids.py::test_read_tof_sidecar" = { kind = "closed-form", source = "100 and 140 microsecond frame starts with repeated 40 microsecond final width." }
+"tests/test_nereids.py::test_require_matching_edges" = { kind = "closed-form", source = "Elementwise boundary equality agrees for (1,3,9) and differs from (1,4,9)." }
+"tests/test_nereids.py::test_normalize" = { kind = "closed-form", source = "T=S/(2O), sigma=sqrt(S+S^2/O)/(2O) for independent Poisson counts." }
+"tests/test_nereids.py::test_detect_dead_pixels" = { kind = "closed-form", source = "A single all-zero pixel at (1,2) across every frame." }
+"tests/test_nereids.py::test_detect_dead_pixels_chunked" = { kind = "closed-form", source = "Union across chunk masks contains only the all-zero pixel of the first chunk." }
+"tests/test_nereids.py::test_detect_hot_pixels" = { kind = "closed-form", source = "Only the isolated 10000-count pixel exceeds its uniform 10-count neighborhood." }
+"tests/test_nereids.py::test_detect_bad_pixels" = { kind = "closed-form", source = "Union of the all-zero and isolated high-count pixels." }
+"tests/test_nereids.py::test_probe_nexus" = { kind = "closed-form", source = "tests/data/io/generate.py stores angles.h5 as a (2,2,2,2) histogram." }
+"tests/test_nereids.py::test_load_nexus_histogram" = { kind = "closed-form", source = "tests/data/io/generate.py writes the second angle as 9..16 and edges (1000,3000,9000) ns." }
+"tests/test_nereids.py::test_load_nexus_events" = { kind = "closed-form", source = "Three point events in two 1-us time bins occupy pixels x=0,1,1 in row zero." }
+"tests/test_nereids.py::test_load_nexus_bank_spectrum" = { kind = "closed-form", source = "Pulses at seconds 0 and 2 retain one event per 1-us bin." }
+"tests/test_nereids.py::test_read_run_log" = { kind = "closed-form", source = "Three recorded transitions at seconds (0,1,2) have values (0,1,0)." }
+"tests/test_nereids.py::test_run_health" = { kind = "closed-form", source = "One second paused in a three-second acquisition." }
+"tests/test_nereids.py::test_intervals_where" = { kind = "closed-form", source = "Step value 1 holds only on [1,2)." }
+"tests/test_nereids.py::test_intervals_intersect" = { kind = "closed-form", source = "Intersection of [0,2) union [4,5) with [1,4) equals [1,2)." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[counts]" = { kind = "closed-form", source = "S/O=0.8 with known zero density; Poisson means require nonnegative integral counts and ordered bin edges, and Gaussian errors require positive sigma. File and option names belong to the manifest schema." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[transmission]" = { kind = "closed-form", source = "S/O=0.8 with known zero density; Poisson means require nonnegative integral counts and ordered bin edges, and Gaussian errors require positive sigma. File and option names belong to the manifest schema." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[counts_map]" = { kind = "closed-form", source = "S/O=0.8 with known zero density; Poisson means require nonnegative integral counts and ordered bin edges, and Gaussian errors require positive sigma. File and option names belong to the manifest schema." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[transmission_map]" = { kind = "closed-form", source = "S/O=0.8 with known zero density; Poisson means require nonnegative integral counts and ordered bin edges, and Gaussian errors require positive sigma. File and option names belong to the manifest schema." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[missing_edges]" = { kind = "closed-form", source = "S/O=0.8 with known zero density; Poisson means require nonnegative integral counts and ordered bin edges, and Gaussian errors require positive sigma. File and option names belong to the manifest schema." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[bad_edges]" = { kind = "closed-form", source = "S/O=0.8 with known zero density; Poisson means require nonnegative integral counts and ordered bin edges, and Gaussian errors require positive sigma. File and option names belong to the manifest schema." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[invalid_sigma]" = { kind = "closed-form", source = "S/O=0.8 with known zero density; Poisson means require nonnegative integral counts and ordered bin edges, and Gaussian errors require positive sigma. File and option names belong to the manifest schema." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[negative_counts]" = { kind = "closed-form", source = "S/O=0.8 with known zero density; Poisson means require nonnegative integral counts and ordered bin edges, and Gaussian errors require positive sigma. File and option names belong to the manifest schema." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[no_counts]" = { kind = "closed-form", source = "S/O=0.8 with known zero density; Poisson means require nonnegative integral counts and ordered bin edges, and Gaussian errors require positive sigma. File and option names belong to the manifest schema." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[unknown_option]" = { kind = "closed-form", source = "S/O=0.8 with known zero density; Poisson means require nonnegative integral counts and ordered bin edges, and Gaussian errors require positive sigma. File and option names belong to the manifest schema." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[missing_file]" = { kind = "closed-form", source = "S/O=0.8 with known zero density; Poisson means require nonnegative integral counts and ordered bin edges, and Gaussian errors require positive sigma. File and option names belong to the manifest schema." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[output_file]" = { kind = "closed-form", source = "A regular input file cannot be the output directory." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[bad_mode]" = { kind = "closed-form", source = "S/O=0.8 with known zero density; Poisson means require nonnegative integral counts and ordered bin edges, and Gaussian errors require positive sigma. File and option names belong to the manifest schema." }
+"tests/test_transmission.py::test_reference_geometry_transmission[time]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L sqrt(m/2E), L=10 m and t0=0 us." }
+"tests/test_transmission.py::test_reference_geometry_counts[time]" = { kind = "other-implementation", source = "crates/nereids-counts/src/model_tests/detector_counts.csv, generated with SciPy by crates/nereids-counts/src/model_tests/generate.py at t0=0, L=10 and Gaussian timing width 0.6 us." }
+"tests/test_transmission.py::test_reference_geometry_transmission[path]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L sqrt(m/2E), L=10 m and t0=0 us." }
+"tests/test_transmission.py::test_reference_geometry_counts[path]" = { kind = "other-implementation", source = "crates/nereids-counts/src/model_tests/detector_counts.csv, generated with SciPy by crates/nereids-counts/src/model_tests/generate.py at t0=0, L=10 and Gaussian timing width 0.6 us." }
+"tests/test_transmission.py::test_reference_geometry_transmission[time_and_path]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L sqrt(m/2E), L=10 m and t0=0 us." }
+"tests/test_transmission.py::test_reference_geometry_counts[time_and_path]" = { kind = "other-implementation", source = "crates/nereids-counts/src/model_tests/detector_counts.csv, generated with SciPy by crates/nereids-counts/src/model_tests/generate.py at t0=0, L=10 and Gaussian timing width 0.6 us." }
+"tests/test_transmission.py::test_reference_geometry_transmission[resolution]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L sqrt(m/2E), L=10 m and t0=0 us." }
+"tests/test_transmission.py::test_reference_geometry_counts[resolution]" = { kind = "other-implementation", source = "crates/nereids-counts/src/model_tests/detector_counts.csv, generated with SciPy by crates/nereids-counts/src/model_tests/generate.py at t0=0, L=10 and Gaussian timing width 0.6 us." }
+"tests/test_mapping_guide.py::test_mapping_guide" = { kind = "closed-form", source = "Beer-Lambert transmission for ENDF-102 SLBW, integrated by 32-node Gauss-Legendre quadrature at densities 0.0001 and 0.0002 atoms/barn in examples/density_mapping/make_example.py." }
+
 "nereids-transmission::lm::nist::misra1a" = { kind = "published", source = "NIST StRD Misra1a, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Misra1a.dat" }
 "nereids-transmission::lm::nist::chwirut2" = { kind = "published", source = "NIST StRD Chwirut2, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Chwirut2.dat" }
 "nereids-transmission::lm::nist::danwood" = { kind = "published", source = "NIST StRD DanWood, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/DanWood.dat" }

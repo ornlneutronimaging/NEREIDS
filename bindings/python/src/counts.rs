@@ -1,4 +1,5 @@
-use super::fitting::{GridSpec, Limits, PyCalibration, grid, members};
+use super::core::{Limits, members};
+use super::physics::{GridSpec, PyCalibration, grid};
 use super::{PyIsotopeGroup, PyResolution, PyResonanceData};
 use nereids_counts::{
     Beam, Calibration, CalibrationKernel, CountsConfig, CountsCube, CountsData, CountsError,
@@ -25,6 +26,7 @@ fn parameter((initial, lower, upper): Limits) -> Parameter {
     }
 }
 
+/// Poisson fit estimates, uncertainties and expected counts in acquisition order.
 #[pyclass(name = "CountsFit", get_all, frozen)]
 struct PyCountsFit {
     expected_open: Vec<f64>,

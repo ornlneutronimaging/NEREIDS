@@ -25,31 +25,3 @@ def _make_single_resonance(
         target_spin=target_spin,
         formalism=formalism,
     )
-
-
-def _synthetic_u238_data():
-    """Single-resonance U-238 ``ResonanceData`` at the 6.674 eV anchor."""
-    return nereids.create_resonance_data(
-        z=92,
-        a=238,
-        awr=236.006,
-        scattering_radius=9.48,
-        resonances=[(6.674, 0.5, 0.0015, 0.023)],
-        target_spin=0.0,
-    )
-
-
-def _synthetic_u238_entry(initial_density=0.001):
-    """MCP-manifest entry dict carrying a single-resonance U-238 fixture."""
-    return {
-        "isotope": "U-238",
-        "initial_density": initial_density,
-        "synthetic_resonance": {
-            "z": 92,
-            "a": 238,
-            "awr": 236.006,
-            "scattering_radius": 9.48,
-            "target_spin": 0.0,
-            "resonances": [[6.674, 0.5, 0.0015, 0.023]],
-        },
-    }

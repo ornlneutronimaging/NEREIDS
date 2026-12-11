@@ -188,7 +188,7 @@ dead = nereids.detect_dead_pixels(sample)             # exactly zero in every TO
 hot  = nereids.detect_hot_pixels(sample, k_mad=6.0)   # railed/hot point defects
 gone = nereids.detect_dead_pixels_chunked([chunk_a, chunk_b])  # intermittent deadness
 
-result = nereids.spatial_map(cube, energies, isotopes, dead_pixels=mask)
+result = nereids.map_transmission(times_us, cube, uncertainty, isotopes, calibration=calibration, dead_pixels=mask)
 ```
 
 ### `detect_bad_pixels(sample, open_beam=None, hot_k_mad=6.0)`
@@ -243,7 +243,7 @@ info["n_clipped_pixels"]    # pixels clamped under pixel_policy="clip"
 # n_clipped_pixels, chunk_inconsistent, n_unrecognized_files,
 # unrecognized_examples
 edges_us = nereids.read_tof_sidecar(
-    "run_764/run_764_Spectra.txt",
+    "scan/scan_Spectra.txt",
     n_frames=folder_stack.shape[0],
 )
 
@@ -370,7 +370,7 @@ pixi run doc         # serves target/book/ at http://localhost:8000
 `doc-python` invokes `pdoc -o target/book/python --no-show-source nereids`
 after `pixi run build` has produced an importable wheel. Whenever
 `bindings/python/python/nereids/__init__.pyi` or PyO3 docstrings in
-`bindings/python/src/lib.rs` change, both the auto-generated `python/`
+`bindings/python/src/` change, both the auto-generated `python/`
 reference and any affected sections of this curated page should be reviewed
 in the same PR.
 

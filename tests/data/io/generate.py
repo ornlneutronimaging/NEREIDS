@@ -2,7 +2,6 @@ from pathlib import Path
 
 import h5py
 import numpy as np
-import tifffile
 
 
 ROOT = Path(__file__).resolve().parent
@@ -19,7 +18,27 @@ def histogram(name, counts, axis, mask=None):
             file.create_dataset("entry/pixel_masks/dead", data=np.asarray(mask, dtype="uint8"))
 
 
+def write_events(path):
+    with h5py.File(path, "w") as file:
+        entry = file.create_group("entry")
+        entry.attrs["flight_path_m"] = 10.
+        event = entry.create_group("neutrons")
+        event["event_time_offset"] = np.array([1500, 2500, 2500], dtype="u8")
+        event["x"], event["y"] = [0., 1., 1.], [0., 0., 0.]
+        entry["duration"] = np.array([3.], dtype="f4")
+        log = entry.create_group("DASlogs/pause")
+        log["time"], log["value"] = [0., 1., 2.], [0., 1., 0.]
+        bank = entry.create_group("monitor")
+        bank["event_time_zero"], bank["event_time_offset"] = [0., 1., 2.], [1.5, 2.5, 2.5]
+        bank["event_time_zero"].attrs["units"] = np.bytes_("second")
+        bank["event_time_offset"].attrs["units"] = np.bytes_("microsecond")
+        bank["event_index"] = np.array([0, 1, 2], dtype="u8")
+
+
 def generate():
+    import tifffile
+
+    write_events(ROOT / "events.h5")
     frames = np.arange(1, 13, dtype=np.uint16).reshape(2, 2, 3)
     tifffile.imwrite(ROOT / "pages.tif", frames, photometric="minisblack", metadata=None)
     folder = ROOT / "frames"

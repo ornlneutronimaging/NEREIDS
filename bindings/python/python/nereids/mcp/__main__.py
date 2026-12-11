@@ -1,4 +1,4 @@
-"""Run the NEREIDS MCP server: python -m nereids.mcp."""
+"""Run the NEREIDS MCP server over stdio."""
 
 from nereids.mcp import main
 
