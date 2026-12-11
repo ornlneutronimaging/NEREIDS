@@ -202,9 +202,7 @@ pub(crate) fn fit_input_picker(ui: &mut egui::Ui, state: &mut AppState) {
             });
     });
     if choice != selected {
-        state.fit_input = choice;
-        state.mark_dirty(crate::state::GuidedStep::Analyze);
-        clear_analyze_downstream(state);
+        state.set_fit_input(choice);
     }
 }
 
@@ -237,7 +235,6 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
         // callback, so the previous-value-capture pattern (per MEMORY.md
         // "GUI state management lesson") is the cleanest way.
         let prev_kl_background_enabled = state.kl_background_enabled;
-        let prev_charge_ratio = state.counts_charge_ratio();
         let prev_fit_temperature = state.fit_temperature;
         let prev_fit_energy_scale = state.fit_energy_scale;
         let prev_fit_energy_range = state.fit_energy_range;
@@ -345,7 +342,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                             )
                             .changed()
                         {
-                            state.counts_charge_ratio_override = Some(ratio);
+                            state.set_counts_charge_ratio_override(Some(ratio));
                         }
                         if ui
                             .add_enabled(
@@ -354,7 +351,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                             )
                             .clicked()
                         {
-                            state.counts_charge_ratio_override = None;
+                            state.set_counts_charge_ratio_override(None);
                         }
                     });
                 }
@@ -413,7 +410,6 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
         // Compare bit-pattern for the f64 to avoid the +0.0 == -0.0
         // edge case, then exact compare for the bool / Option<bool>.
         let solver_changed = state.kl_background_enabled != prev_kl_background_enabled
-            || state.counts_charge_ratio() != prev_charge_ratio
             || state.fit_temperature != prev_fit_temperature
             || state.fit_energy_scale != prev_fit_energy_scale
             || state.fit_energy_range != prev_fit_energy_range
@@ -423,7 +419,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
             || state.lm_config.tol_param.to_bits() != prev_tol_param.to_bits()
             || state.lm_config.lambda_init.to_bits() != prev_lambda_init.to_bits();
         if solver_changed {
-            clear_analyze_downstream(state);
+            state.clear_analyze_downstream();
         }
     }
 
@@ -500,7 +496,7 @@ fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolSt
                 Some(s) if s > idx => Some(s - 1),
                 other => other,
             };
-            clear_analyze_downstream(state);
+            state.clear_analyze_downstream();
         }
 
         if ui
@@ -515,7 +511,7 @@ fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolSt
             );
             state.rois.clear();
             state.selected_roi = None;
-            clear_analyze_downstream(state);
+            state.clear_analyze_downstream();
         }
 
         ui.separator();
@@ -999,7 +995,7 @@ fn apply_roi_editor_result(state: &mut AppState, result: RoiEditorResult) {
         RoiEditorResult::DrawnNew(roi) => {
             state.rois.push(roi);
             state.selected_roi = Some(state.rois.len() - 1);
-            clear_analyze_downstream(state);
+            state.clear_analyze_downstream();
             state.log_provenance(
                 crate::state::ProvenanceEventKind::ConfigChanged,
                 format!(
@@ -1015,7 +1011,7 @@ fn apply_roi_editor_result(state: &mut AppState, result: RoiEditorResult) {
         RoiEditorResult::Moved { index, new_roi } => {
             if index < state.rois.len() {
                 state.rois[index] = new_roi;
-                clear_analyze_downstream(state);
+                state.clear_analyze_downstream();
                 state.selected_roi = Some(index);
                 state.log_provenance(
                     crate::state::ProvenanceEventKind::ConfigChanged,
@@ -1059,15 +1055,6 @@ fn apply_roi_editor_result(state: &mut AppState, result: RoiEditorResult) {
         }
         RoiEditorResult::None => {}
     }
-}
-
-/// Clear downstream fit results when ROI changes.
-fn clear_analyze_downstream(state: &mut AppState) {
-    state.pixel_fit_result = None;
-    state.spatial_result = None;
-    state.last_fit_feedback = None;
-    state.fitting_rois.clear();
-    state.show_analyze_fit_info = false;
 }
 
 // ---- Spectrum Panel (Column 3) ----
@@ -2673,7 +2660,6 @@ pub fn run_spatial_map(state: &mut AppState) {
     state.pending_spatial = Some(rx);
     state.is_fitting = true;
     state.status_message = "Running spatial mapping...".into();
-    let cancel = Arc::clone(&state.cancel_token);
 
     // Progress: single FittingProgress struct holds the Arc<AtomicUsize> counter
     // and the pixel total.  Display code reads the atomic directly each frame.
@@ -2682,6 +2668,7 @@ pub fn run_spatial_map(state: &mut AppState) {
         None => height * width,
     };
     let (fp, progress) = crate::state::FittingProgress::new(n_live);
+    let cancel = Arc::clone(&fp.cancel);
     state.fitting_progress = Some(fp);
     let sample_data = state.sample_data.clone();
     let use_counts = display_as_counts(state);
@@ -2859,5 +2846,37 @@ mod fit_input_tests {
         assert_eq!(state.counts_charge_ratio(), 10.0);
         state.input_mode = InputMode::Hdf5Histogram;
         assert_eq!(state.counts_charge_ratio(), 1.0);
+    }
+
+    #[test]
+    fn invalidated_fit_discards_pending_spatial_map() {
+        let edits: [fn(&mut AppState); 2] = [
+            |state| state.set_fit_input(FitInput::NormalizedTransmission),
+            |state| state.set_counts_charge_ratio_override(Some(2.0)),
+        ];
+        for edit in edits {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut state = AppState {
+                pending_spatial: Some(rx),
+                is_fitting: true,
+                fitting_progress: Some(crate::state::FittingProgress::new(2).0),
+                ..AppState::default()
+            };
+            let cancel = Arc::clone(&state.fitting_progress.as_ref().unwrap().cancel);
+            state.set_fit_input(FitInput::RawCounts);
+            state.set_counts_charge_ratio_override(Some(1.0));
+            assert!(state.pending_spatial.is_some());
+            edit(&mut state);
+            assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+            assert!(
+                !state
+                    .cancel_token
+                    .load(std::sync::atomic::Ordering::Relaxed)
+            );
+            assert!(state.pending_spatial.is_none());
+            assert!(!state.is_fitting);
+            assert!(state.fitting_progress.is_none());
+            assert!(tx.send(Err("discarded".into())).is_err());
+        }
     }
 }

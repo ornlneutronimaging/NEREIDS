@@ -630,6 +630,7 @@ pub struct DetectTraceEntry {
 /// pixel total.  Display code reads the atomic directly each frame — no
 /// intermediate polling step, no sync issues.
 pub struct FittingProgress {
+    pub(crate) cancel: Arc<AtomicBool>,
     counter: Arc<AtomicUsize>,
     total: usize,
 }
@@ -638,7 +639,14 @@ impl FittingProgress {
     pub fn new(total: usize) -> (Self, Arc<AtomicUsize>) {
         let counter = Arc::new(AtomicUsize::new(0));
         let handle = Arc::clone(&counter);
-        (Self { counter, total }, handle)
+        (
+            Self {
+                counter,
+                total,
+                cancel: Arc::new(AtomicBool::new(false)),
+            },
+            handle,
+        )
     }
 
     /// Current number of completed pixels (reads atomic).
@@ -1272,6 +1280,43 @@ impl AppState {
         })
     }
 
+    pub(crate) fn set_fit_input(&mut self, input: FitInput) {
+        if self.fit_input != input {
+            self.fit_input = input;
+            self.mark_dirty(GuidedStep::Analyze);
+            self.clear_analyze_downstream();
+        }
+    }
+
+    pub(crate) fn set_counts_charge_ratio_override(&mut self, ratio: Option<f64>) {
+        let previous = self.counts_charge_ratio();
+        self.counts_charge_ratio_override = ratio;
+        if self.fit_input == FitInput::RawCounts && self.counts_charge_ratio() != previous {
+            self.clear_analyze_downstream();
+        }
+    }
+
+    fn cancel_spatial_map(&mut self) {
+        if let Some(progress) = self.fitting_progress.take() {
+            progress.cancel.store(true, Ordering::Relaxed);
+        }
+        self.pending_spatial = None;
+        self.is_fitting = false;
+    }
+
+    pub(crate) fn clear_analyze_downstream(&mut self) {
+        if self.pending_spatial.is_some() {
+            self.cancel_spatial_map();
+            self.status_message = "Spatial mapping cancelled.".into();
+        }
+        self.pixel_fit_result = None;
+        self.spatial_result = None;
+        self.residuals_cache = None;
+        self.last_fit_feedback = None;
+        self.fitting_rois.clear();
+        self.show_analyze_fit_info = false;
+    }
+
     /// Cancel any in-flight background tasks.
     /// Signals the cancellation token so threads exit early, drops receivers,
     /// and issues a fresh token for future tasks.
@@ -1280,12 +1325,10 @@ impl AppState {
         self.cancel_token.store(true, Ordering::Relaxed);
         // Replace with a fresh token for future tasks
         self.cancel_token = Arc::new(AtomicBool::new(false));
-        self.pending_spatial = None;
+        self.cancel_spatial_map();
         self.pending_endf = None;
         self.pending_fm_endf = None;
         self.pending_detect_endf = None;
-        self.is_fitting = false;
-        self.fitting_progress = None;
         self.is_fetching_endf = false;
         self.is_fetching_fm_endf = false;
         self.is_fetching_detect_endf = false;
