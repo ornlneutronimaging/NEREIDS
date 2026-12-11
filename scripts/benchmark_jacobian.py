@@ -55,34 +55,25 @@ def generate_data(temperature_k, I0, rng):
 # ── Define ALL valid pipeline paths ───────────────────────────────────
 
 PATHS = [
-    # (name, input_type, solver, background, fit_temperature)
-    ("Trans+LM",           "transmission", "lm", False, False),
-    ("Trans+LM+temp",      "transmission", "lm", False, True),
-    ("Trans+LM+bg",        "transmission", "lm", True,  False),
-    ("Trans+LM+bg+temp",   "transmission", "lm", True,  True),
-    ("Trans+KL",           "transmission", "kl", False, False),
-    ("Trans+KL+temp",      "transmission", "kl", False, True),
-    ("Trans+KL+bg",        "transmission", "kl", True,  False),
-    ("Trans+KL+bg+temp",   "transmission", "kl", True,  True),
-    ("Counts+KL",          "counts",       "kl", False, False),
-    ("Counts+KL+temp",     "counts",       "kl", False, True),
-    ("Counts+KL+bg",       "counts",       "kl", True,  False),
-    ("Counts+KL+bg+temp",  "counts",       "kl", True,  True),
-    ("Counts+LM",          "counts",       "lm", False, False),
-    ("Counts+LM+temp",     "counts",       "lm", False, True),
-    ("Counts+LM+bg",       "counts",       "lm", True,  False),
-    ("Counts+LM+bg+temp",  "counts",       "lm", True,  True),
+    # (name, input_type, background, fit_temperature)
+    ("Trans+LM",           "transmission", False, False),
+    ("Trans+LM+temp",      "transmission", False, True),
+    ("Trans+LM+bg",        "transmission", True,  False),
+    ("Trans+LM+bg+temp",   "transmission", True,  True),
+    ("Counts+KL",          "counts", False, False),
+    ("Counts+KL+temp",     "counts", False, True),
+    ("Counts+KL+bg",       "counts", True,  False),
+    ("Counts+KL+bg+temp",  "counts", True,  True),
 ]
 
 
-def run_fit(path_name, input_type, solver, background, fit_temperature,
+def run_fit(input_type, background, fit_temperature,
             T_noisy, sigma, counts_sample, counts_ob, temperature_k):
     """Run a single fit and return (densities, temperature, chi2, converged, elapsed)."""
     kwargs = dict(
         temperature_k=temperature_k if not fit_temperature else TEMP_K,
         fit_temperature=fit_temperature,
         max_iter=200,
-        solver=solver,
         background=background,
         **RESOLUTION_KWARGS,
     )
@@ -151,7 +142,7 @@ def main():
           f"{'Temp':>8} {'T_err':>8} {'Chi2':>8} {'Conv':>5} {'Time':>8} {'Error'}")
     print("-" * 120)
 
-    for path_name, input_type, solver, background, fit_temperature in PATHS:
+    for path_name, input_type, background, fit_temperature in PATHS:
         for I0 in I0_VALUES:
             densities, temps, chi2s, times = [], [], [], []
             all_conv = True
@@ -163,7 +154,7 @@ def main():
                 T_true, T_noisy, sigma, counts_s, counts_ob = generate_data(temp_k, I0, rng)
 
                 d, t, c2, conv, elapsed, err = run_fit(
-                    path_name, input_type, solver, background, fit_temperature,
+                    input_type, background, fit_temperature,
                     T_noisy, sigma, counts_s, counts_ob, temp_k,
                 )
 
@@ -216,7 +207,7 @@ def main():
     n_pass = 0
     n_fail = 0
 
-    for path_name, input_type, solver, background, fit_temperature in PATHS:
+    for path_name, input_type, background, fit_temperature in PATHS:
         temp_k = TRUE_TEMP if fit_temperature else TEMP_K
         T_true = np.asarray(nereids.forward_model(
             ENERGIES,
@@ -229,7 +220,7 @@ def main():
         counts_ob = np.full_like(T_true, 10000.0)
 
         d, t, c2, conv, elapsed, err = run_fit(
-            path_name, input_type, solver, background, fit_temperature,
+            input_type, background, fit_temperature,
             T_true, sigma_perfect, counts_s, counts_ob, temp_k,
         )
 

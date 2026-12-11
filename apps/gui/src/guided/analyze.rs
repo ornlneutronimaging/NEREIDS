@@ -305,9 +305,8 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                                 .range(1e-4..=100.0),
                         )
                         .on_hover_text(
-                            "Proton-charge ratio for the counts-KL solver.  \
-                         Leave at 1.0 when the caller has already \
-                         PC-normalized the flux.",
+                            "Counts fits use this sample-to-open-beam charge ratio. \
+                             The Normalize step uses its own charge settings.",
                         );
                     });
                 }
