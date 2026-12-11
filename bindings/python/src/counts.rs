@@ -30,6 +30,8 @@ fn parameter((initial, lower, upper): Limits) -> Parameter {
 /// Poisson fit estimates, uncertainties and expected counts in acquisition order.
 #[pyclass(name = "CountsFit", get_all, frozen)]
 struct PyCountsFit {
+    fitted_calibration: Option<PyCalibration>,
+    max_pre_origin_fraction: f64,
     refinement_level: usize,
     max_grid_shift: Option<f64>,
     beam_shape_held: bool,
@@ -59,7 +61,11 @@ impl From<CountsFit> for PyCountsFit {
             .collect();
         roles.push("Temperature".into());
         let backgrounds = f.fitted_background.iter().flatten().count();
-        let beams = f.covariance.len() - roles.len() - 3 - backgrounds;
+        let shape_roles = f
+            .fitted_calibration
+            .as_ref()
+            .map_or(&[][..], |c| c.covariance_roles.as_slice());
+        let beams = f.covariance.len() - roles.len() - 3 - backgrounds - shape_roles.len();
         if beams == 1 {
             roles.push("BeamGain".into());
         } else {
@@ -75,7 +81,10 @@ impl From<CountsFit> for PyCountsFit {
                 roles.push(role.into());
             }
         }
+        roles.extend(shape_roles.iter().map(|r| format!("{r:?}")));
         Self {
+            fitted_calibration: f.fitted_calibration.map(|inner| PyCalibration { inner }),
+            max_pre_origin_fraction: f.max_pre_origin_fraction,
             beam_shape_held: f.beam_shape_held,
             expected_open: f.expected_open,
             expected_sample: f.expected_sample,
@@ -110,7 +119,7 @@ impl From<CountsFit> for PyCountsFit {
 
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature=(mode, sample, open, edges, exposure, excluded, backgrounds, scales, isotopes, groups, densities, temperature, shape, interior_knots, nodes_per_bin, max_iterations, normalization, reference_energy_ev, shared_beam_shape, t0_us, flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress, keep_map_spectra))]
+#[pyo3(signature=(mode, sample, open, edges, exposure, excluded, backgrounds, scales, isotopes, groups, densities, temperature, shape, interior_knots, nodes_per_bin, max_iterations, normalization, reference_energy_ev, shared_beam_shape, t0_us, flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress, keep_map_spectra, pre_origin_limit=1e-6, moderator=None))]
 fn _counts(
     py: Python<'_>,
     mode: &str,
@@ -143,6 +152,8 @@ fn _counts(
     reference: Option<ReferenceSpec>,
     progress: Option<Py<PyAny>>,
     keep_map_spectra: bool,
+    pre_origin_limit: f64,
+    moderator: Option<(GridSpec, [Limits; 6])>,
 ) -> PyResult<Py<PyAny>> {
     let single = mode != "map";
     let table = match &resolution {
@@ -196,6 +207,10 @@ fn _counts(
         ));
     }
     let config = CountsConfig {
+        moderator: moderator.map(|(g, shape)| {
+            nereids_physics::resolution::Moderator::new(grid(g), shape.map(parameter))
+        }),
+        pre_origin_limit,
         groups: members
             .into_iter()
             .zip(densities)
@@ -275,42 +290,26 @@ fn _counts(
         }
         let shape: Vec<_> = shape.into_iter().map(parameter).collect();
         let bad_shape = |_| CountsFitError::new_err("wrong number of calibration shape parameters");
-        let kernel =
-            match family.as_str() {
-                "fixed" => {
-                    let table = match &calibration.resolution {
-                        Resolution::Tabulated(t) => t.clone(),
-                        Resolution::IkedaCarpenter(pulse) => {
-                            std::sync::Arc::new(pulse.tabulated().clone())
-                        }
-                        Resolution::Gaussian(_) => {
-                            return Err(CountsFitError::new_err(
-                                "fixed resolution requires an instrument",
-                            ));
-                        }
-                    };
-                    CalibrationKernel::Tabulated {
-                        table,
-                        reference_ev,
-                        widths: [Parameter::fixed(1.), Parameter::fixed(0.)],
-                    }
-                }
-                "gaussian" => CalibrationKernel::Gaussian(shape.try_into().map_err(bad_shape)?),
-                "tabulated" => CalibrationKernel::Tabulated {
-                    table: table.ok_or_else(|| {
-                        CountsFitError::new_err("tabulated calibration requires a table")
-                    })?,
-                    reference_ev,
-                    widths: shape.try_into().map_err(bad_shape)?,
-                },
-                "moderator" => CalibrationKernel::Moderator {
-                    grid: grid(synthesis.ok_or_else(|| {
+        let kernel = match family.as_str() {
+            "fixed" => CalibrationKernel::Fixed(calibration.resolution.clone()),
+            "gaussian" => CalibrationKernel::Gaussian(shape.try_into().map_err(bad_shape)?),
+            "tabulated" => CalibrationKernel::Tabulated {
+                table: table.ok_or_else(|| {
+                    CountsFitError::new_err("tabulated calibration requires a table")
+                })?,
+                reference_ev,
+                widths: shape.try_into().map_err(bad_shape)?,
+            },
+            "moderator" => {
+                CalibrationKernel::Moderator(nereids_physics::resolution::Moderator::new(
+                    grid(synthesis.ok_or_else(|| {
                         CountsFitError::new_err("moderator requires synthesis grid")
                     })?),
-                    pulse: shape.try_into().map_err(bad_shape)?,
-                },
-                _ => return Err(CountsFitError::new_err("unknown calibration family")),
-            };
+                    shape.try_into().map_err(bad_shape)?,
+                ))
+            }
+            _ => return Err(CountsFitError::new_err("unknown calibration family")),
+        };
         let reference = Reference {
             composition: config.groups.clone(),
             temperature_k: temperature.0,
@@ -318,15 +317,9 @@ fn _counts(
             flight_path_m: parameter(path),
             kernel,
         };
-        let (mut inner, stats) = py
+        let (inner, stats) = py
             .detach(|| calibrate_counts(&cube.regions[0], &reference, &config))
             .map_err(error)?;
-        if family == "fixed" {
-            inner.resolution = calibration
-                .resolution
-                .with_flight_path(inner.energy_scale.flight_path_m)
-                .map_err(|e| CountsFitError::new_err(e.to_string()))?;
-        }
         return super::transmission::calibration_result(py, (inner, stats));
     }
     if single {

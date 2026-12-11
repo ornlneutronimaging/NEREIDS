@@ -30,13 +30,13 @@ def _run(
     temperature_k=293.6, fit_temperature=False, temperature_bounds=(0.0, np.inf),
     c=1.0, excluded=None, background,
     fixed_log_beam=None, interior_knots=0, max_iter=200, nodes_per_bin=4, shared_beam_shape=False,
-    reference_energy_ev=None,
+    pre_origin_limit=1e-6, reference_energy_ev=None,
     baseline=False, fit_b0=True, fit_b1=True, fit_b2=True,
     b0_init=1.0, b1_init=0.0, b2_init=0.0, b0_bounds=(0.9, 1.1),
     b1_bounds=(-0.05, 0.05), b2_bounds=(-0.05, 0.05), fit_energy_scale=False,
     fit_energy_range=None, t0_us=None, flight_path_m=None, resolution=None,
     delta_t_us=None, delta_l_m=None, delta_e_us=None, calibration=None, reference=None,
-    normalization=None, progress=None, keep_map_spectra=False,
+    normalization=None, progress=None, keep_map_spectra=False, family=None, shape=None, grid=None,
 ):
     if edges is None or len(edges) == sample.shape[-1]:
         raise CountsFitError("measured detector time-bin edges in microseconds are required")
@@ -69,6 +69,13 @@ def _run(
     from .transmission import _check_calibration
     _check_calibration("calibrate" if reference is not None else "fit", calibration, fit_temperature,
                        t0_us, flight_path_m, resolution, delta_t_us, delta_l_m, delta_e_us)
+    moderator = None
+    if family is not None or shape is not None or grid is not None:
+        from .transmission import _limits, _resolution_shape
+        if family != "moderator" or grid is None or calibration is not None:
+            raise CountsFitError("a moderator fit requires family='moderator', a shape and a synthesis grid")
+        _, shape = _resolution_shape(mode, family, resolution, shape, (delta_t_us, delta_l_m, delta_e_us))
+        moderator = (grid, [_limits(p) for p in shape])
     if t0_us is None:
         t0_us = 0.
     if isinstance(calibration, dict):
@@ -79,7 +86,7 @@ def _run(
         background[0], background[1], isotopes, groups, densities,
         _parameter(temperature_k, fit_temperature, temperature_bounds),
         fixed_log_beam, interior_knots, nodes_per_bin, max_iter, norm, reference_energy_ev, shared_beam_shape, t0_us,
-        flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress, keep_map_spectra,
+        flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress, keep_map_spectra, pre_origin_limit, moderator,
     )
 
 

@@ -154,6 +154,7 @@ pub fn map_transmission_with_region(
         region_fit = Some(fit);
     }
     let config = &TransmissionConfig {
+        pre_origin_limit: config.pre_origin_limit,
         groups: config.groups,
         layout,
     };

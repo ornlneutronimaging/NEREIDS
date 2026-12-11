@@ -175,6 +175,29 @@ fn solve<'a>(
     observed: &[Option<u64>],
     keep_spectra: bool,
 ) -> Result<CountsFit, CountsError> {
+    let mut resolved;
+    let calibration = if let Some(m) = &config.moderator {
+        if m.shape.iter().any(|p| p.free()) {
+            return crate::calibrate::fit_moderator(
+                data,
+                calibration.energy_scale,
+                config,
+                m,
+                keep_spectra,
+            );
+        }
+        for p in &m.shape {
+            p.validate()?;
+        }
+        resolved = calibration.clone();
+        resolved.resolution = m.resolution(
+            &m.shape.map(|p| p.initial),
+            calibration.energy_scale.flight_path_m,
+        )?;
+        &resolved
+    } else {
+        calibration
+    };
     if levels.is_empty() {
         levels.push(Arc::new(Prepared::new(data, calibration, config, 0)?));
     }
@@ -215,6 +238,17 @@ fn solve<'a>(
         level += 1;
         start = fit.parameters;
     };
+    summarize(&model, config, fit, level, max_grid_shift, keep_spectra)
+}
+
+pub(crate) fn summarize(
+    model: &CountsModel<'_>,
+    config: &CountsConfig,
+    fit: PoissonFit,
+    level: usize,
+    max_grid_shift: Option<f64>,
+    keep_spectra: bool,
+) -> Result<CountsFit, CountsError> {
     let p = &fit.parameters;
     let ng = config.groups.len();
     let errors: Vec<_> = fit
@@ -229,13 +263,15 @@ fn solve<'a>(
     };
     let mut scales = p[model.norm_start + 3..].iter().copied();
     let fitted_background =
-        std::array::from_fn(|i| data.background[i].as_ref().and_then(|_| scales.next()));
+        std::array::from_fn(|i| model.background()[i].as_ref().and_then(|_| scales.next()));
     let (expected_open, expected_sample) = if keep_spectra {
         model.predict(p)?
     } else {
         Default::default()
     };
     Ok(CountsFit {
+        fitted_calibration: None,
+        max_pre_origin_fraction: model.max_pre_origin_fraction(),
         beam_shape_held: matches!(config.beam, Beam::FixedShape(_)),
         refinement_level: level,
         max_grid_shift,
@@ -394,6 +430,11 @@ pub fn fit_open_beam_shape(
     total.exposure_ratio = 1.;
     total.validate()?;
     let open_config = CountsConfig {
+        moderator: config.moderator.clone().map(|mut m| {
+            m.shape = m.shape.map(|p| crate::Parameter::fixed(p.initial));
+            m
+        }),
+        pre_origin_limit: config.pre_origin_limit,
         interior_knots: config.interior_knots,
         nodes_per_bin: config.nodes_per_bin,
         max_iterations: config.max_iterations,

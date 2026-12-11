@@ -343,15 +343,15 @@ fn time_origin_stencil_at_bounds() {
 fn moderator_rates_and_physical_path() {
     use nereids_physics::resolution::ikeda_carpenter::SynthesisGrid;
     let shape = [0.5, 1.0, 0.25, 0.4, 0., 0.];
-    let instrument = Instrument::Moderator {
-        grid: SynthesisGrid {
+    let instrument = Instrument::Moderator(nereids_physics::resolution::Moderator::new(
+        SynthesisGrid {
             e_min_ev: 1.,
             e_max_ev: 9.,
             n_energies: 2,
             n_tau: 601,
         },
-        shape: shape.map(Fixed),
-    };
+        shape.map(Fixed),
+    ));
     let Resolution::IkedaCarpenter(kernel) = instrument.build(&shape, 30.).unwrap() else {
         panic!()
     };
@@ -436,15 +436,15 @@ fn gaussian_geometry_columns() {
     };
     let tabulated =
         TabulatedResolution::from_text("delay\n----\n1 0\n-1 0\n1 1\n3 0", 25.).unwrap();
-    let moderator = Instrument::Moderator {
-        grid: nereids_physics::resolution::ikeda_carpenter::SynthesisGrid {
+    let moderator = Instrument::Moderator(nereids_physics::resolution::Moderator::new(
+        nereids_physics::resolution::ikeda_carpenter::SynthesisGrid {
             e_min_ev: 1.,
             e_max_ev: 100.,
             n_energies: 2,
             n_tau: 32,
         },
-        shape: [0., 1.5, 0.35, 0.1, 0., 0.].map(Fixed),
-    };
+        [0., 1.5, 0.35, 0.1, 0., 0.].map(Fixed),
+    ));
     let decay = Instrument::Gaussian([
         Fixed(0.),
         Fixed(0.),
@@ -700,6 +700,7 @@ fn gaussian_geometry_columns() {
     let edges = [83., 84., 85., 86., 87.];
     let times = [83.5, 84.5, 85.5, 86.5];
     let cfg = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &[vec![(&m, 1.)]],
         layout,
     };

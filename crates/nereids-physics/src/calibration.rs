@@ -57,6 +57,7 @@ pub enum FitStatistic {
 
 #[derive(Clone, Debug)]
 pub struct CalibrationStatistics {
+    pub max_pre_origin_fraction: f64,
     pub statistic: FitStatistic,
     pub degrees_of_freedom: usize,
     pub termination: &'static str,

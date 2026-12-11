@@ -324,6 +324,7 @@ pub(super) fn calibration_result(
     stats.set_item("iterations", quality.iterations)?;
     stats.set_item("refinement_level", quality.refinement_level)?;
     stats.set_item("max_grid_shift", quality.max_grid_shift)?;
+    stats.set_item("max_pre_origin_fraction", quality.max_pre_origin_fraction)?;
     stats.set_item("reference_energy_ev", quality.reference_energy_ev)?;
     (PyCalibration { inner }, stats).into_py_any(py)
 }
@@ -331,6 +332,7 @@ pub(super) fn calibration_result(
 /// Weighted transmission fit with parameter estimates and covariance.
 #[pyclass(name = "TransmissionFit", get_all, frozen)]
 struct PyFit {
+    max_pre_origin_fraction: f64,
     undetermined: Vec<String>,
     dropped_infinite_sigma: usize,
     bin_averaged: bool,
@@ -386,6 +388,7 @@ impl From<TransmissionFit> for PyFit {
             temperature_uncertainty: None,
             normalization: [0.; 3],
             background: [0.; 5],
+            max_pre_origin_fraction: f.max_pre_origin_fraction,
             reference_energy_ev: f.reference_energy_ev,
             t0_us: 0.,
             flight_path_m: 0.,
@@ -427,6 +430,7 @@ impl From<TransmissionFit> for PyFit {
 #[derive(FromPyObject)]
 #[pyo3(from_item_all)]
 struct Options {
+    pre_origin_limit: f64,
     region: Option<(Vec<bool>, bool, bool, bool)>,
     bin_edges_us: Option<Vec<f64>>,
     incident_flux: Option<Vec<(f64, f64)>>,
@@ -443,7 +447,10 @@ struct Options {
     width_reference_ev: f64,
 }
 fn error(e: TransmissionError) -> PyErr {
-    PyValueError::new_err(format!("{e:?}"))
+    match e {
+        TransmissionError::Model(ModelError::Resolution(e)) => PyValueError::new_err(e.to_string()),
+        other => PyValueError::new_err(format!("{other:?}")),
+    }
 }
 
 fn owned_spectra<T: numpy::Element + Copy>(
@@ -515,14 +522,14 @@ fn _transmission(
                 .into(),
         ),
         "gaussian" => Instrument::Gaussian(parameters(options.shape)?),
-        "moderator" => Instrument::Moderator {
-            grid: grid(
+        "moderator" => Instrument::Moderator(nereids_physics::resolution::Moderator::new(
+            grid(
                 options
                     .grid
                     .ok_or_else(|| PyValueError::new_err("moderator requires synthesis grid"))?,
             ),
-            shape: parameters(options.shape)?,
-        },
+            parameters(options.shape)?,
+        )),
         "tabulated" => {
             let Some(PyResolution::Tabulated(PyTabulatedResolution { inner })) = resolution else {
                 return Err(PyValueError::new_err("tabulated widths require a table"));
@@ -573,6 +580,7 @@ fn _transmission(
         layout.apply_calibration(&c.inner);
     }
     let config = TransmissionConfig {
+        pre_origin_limit: options.pre_origin_limit,
         groups: &groups,
         layout,
     };
@@ -690,6 +698,7 @@ fn preview(
     predict_transmission(
         &times,
         &TransmissionConfig {
+            pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
             groups: &groups,
             layout,
         },

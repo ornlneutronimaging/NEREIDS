@@ -139,17 +139,17 @@ fn negligible_pre_origin_tail() {
     }
     assert!(matches!(
         res.detector_quadrature(&[2., 3.], &[], &[], 0, 4),
-        Err(ResolutionError::GridRange)
+        Err(ResolutionError::InvalidFormat(_))
     ));
     let decay = Resolution::Gaussian(GaussianParams::new(25., 0., 0., 3.).unwrap());
     assert!(decay.detector_flight_bounds(54., 60.).is_ok());
     assert!(matches!(
-        decay.detector_flight_bounds(54., 55.),
-        Err(ResolutionError::GridRange)
+        decay.detector_window(&[54., 55.], 1e-8),
+        Err(ResolutionError::InvalidFormat(_))
     ));
     assert!(matches!(
-        decay.detector_quadrature(&[54., 55., 60.], &[], &[], 0, 4),
-        Err(ResolutionError::GridRange)
+        decay.detector_quadrature_with_limit(&[54., 55., 60.], &[], &[], 0, 4, 1e-8),
+        Err(ResolutionError::InvalidFormat(_))
     ));
     assert!(matches!(
         refine_energy_grid(&[1., 2.], &[], 20, 4),

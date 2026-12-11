@@ -26,9 +26,7 @@ fn timed<T>(overruns: &mut Vec<String>, name: &str, seconds: f64, f: impl FnOnce
     value
 }
 
-#[test]
-#[ignore = "slow"]
-fn seeded_multilevel_detector_timing() {
+fn seeded_material() -> ResonanceData {
     let awr = 179.4;
     let mut resonances = Vec::new();
     let mut seed = 0x6d38_e7b5_14ac_e910_u64;
@@ -50,7 +48,7 @@ fn seeded_multilevel_detector_timing() {
         });
         centre += 2. + 4. * random();
     }
-    let data = ResonanceData {
+    ResonanceData {
         isotope: Isotope::new(73, 181).unwrap(),
         za: 73181,
         awr,
@@ -76,7 +74,13 @@ fn seeded_multilevel_detector_timing() {
                 resonances,
             }],
         }],
-    };
+    }
+}
+
+#[test]
+#[ignore = "slow"]
+fn seeded_multilevel_detector_timing() {
+    let data = seeded_material();
     let edges: Vec<_> = (0..=2773).map(|i| 127.8 + f64::from(i) * 0.16).collect();
     let times: Vec<_> = edges.windows(2).map(|w| w[0].midpoint(w[1])).collect();
     let scale = EnergyScale::nominal(25.);
@@ -133,6 +137,7 @@ fn seeded_multilevel_detector_timing() {
         instrument: Instrument::Gaussian([Fixed(0.12), Fixed(0.), Fixed(0.)]),
     };
     let mut config = TransmissionConfig {
+        pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
         groups: &groups,
         layout,
     };
@@ -276,4 +281,220 @@ fn seeded_multilevel_detector_timing() {
         counts::calibrate_counts(&observed, &reference, &cfg).unwrap()
     });
     assert!(overruns.is_empty(), "timing targets exceeded: {overruns:?}");
+}
+
+#[test]
+#[ignore = "slow"]
+fn moderator_window_calibration() {
+    use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
+    use nereids_transmission::Parameter;
+    let material = Arc::new(seeded_material());
+    let density = 0.00018;
+    let groups = [vec![(material.as_ref(), 1.)]];
+    let scale = EnergyScale::nominal(25.);
+    let plan = CrossSectionPlan::new(&material).unwrap();
+    let knots: Vec<_> = plan
+        .integration_breaks()
+        .into_iter()
+        .map(|e| scale.tof_us(e))
+        .collect();
+    let features: Vec<_> = plan
+        .features()
+        .unwrap()
+        .into_iter()
+        .map(|(e, w)| {
+            (
+                e,
+                w.max(doppler::doppler_width(e, material.awr, 296.).unwrap()),
+            )
+        })
+        .collect();
+    let grid = SynthesisGrid {
+        e_min_ev: 5.,
+        e_max_ev: 300.,
+        n_energies: 32,
+        n_tau: 129,
+    };
+    let truth = [0.48, 0.27, 0.1, 0.13, 0., 0.];
+    let resolver = Moderator::new(grid.clone(), truth);
+    let resolution = resolver.resolution(&truth, 25.).unwrap();
+    let mut failures = vec![];
+    let mut overruns = vec![];
+    let all: Vec<_> = (0..=2773).map(|i| 127.8 + 0.16 * f64::from(i)).collect();
+    for size in [1974, 2773] {
+        let edges = &all[2773 - size..];
+        let times: Vec<_> = edges.windows(2).map(|w| w[0].midpoint(w[1])).collect();
+        let q = resolution
+            .detector_quadrature_with_limit(edges, &knots, &features, 0, 4, 1e-6)
+            .unwrap();
+        let open = q
+            .integrate(&vec![1e6 / 0.16; q.grid.nodes().len()])
+            .unwrap();
+        let layout = Layout {
+            densities: vec![Fixed(density)],
+            temperature_k: Fixed(296.),
+            normalization: Normalization {
+                reference_ev: 50.,
+                coefficients: [Fixed(1.), Fixed(0.), Fixed(0.)],
+            },
+            background: [Fixed(0.); 5],
+            time_zero_us: Fixed(0.),
+            path_m: Fixed(25.),
+            instrument: Instrument::Fixed(resolution.clone()),
+        };
+        let mut config = TransmissionConfig {
+            groups: &groups,
+            layout,
+            pre_origin_limit: 1e-6,
+        };
+        let y = predict_sampled_transmission(&times, Some(edges), None, &config).unwrap();
+        let err = vec![0.003; size];
+        if size == 2773 {
+            for fraction in [0., 7e-11, truth[3]] {
+                let mut costs = [0.; 2];
+                for (i, cost) in costs.iter_mut().enumerate() {
+                    let mut shape = truth;
+                    shape[3] = fraction + i as f64 * 1e-12;
+                    config.layout.instrument =
+                        Instrument::Fixed(resolver.resolution(&shape, 25.).unwrap());
+                    let predicted =
+                        predict_sampled_transmission(&times, Some(edges), None, &config).unwrap();
+                    *cost = predicted
+                        .iter()
+                        .zip(&y)
+                        .zip(&err)
+                        .map(|((a, b), sigma)| ((a - b) / sigma).powi(2))
+                        .sum::<f64>();
+                }
+                let relative = (costs[1] - costs[0]).abs() / (1. + costs[0]);
+                eprintln!(
+                    "full window R={fraction:.3e}, chi-square {costs:?}, relative change {relative:.4e}"
+                );
+                if relative >= 1e-8 {
+                    failures.push(format!(
+                        "R={fraction}: relative objective change {relative}"
+                    ));
+                }
+            }
+        }
+        let observed = TransmissionData {
+            times_us: &times,
+            bin_edges_us: Some(edges),
+            incident_flux: None,
+            transmission: &y,
+            sigma: &err,
+            excluded: None,
+        };
+        let data = counts::CountsData {
+            sample: open
+                .iter()
+                .zip(&y)
+                .map(|(o, t)| (o * t).round() as u64)
+                .collect(),
+            open: open.iter().map(|o| o.round() as u64).collect(),
+            bin_edges_us: edges.into(),
+            exposure_ratio: 1.,
+            ..Default::default()
+        };
+        let cfg = counts::CountsConfig {
+            groups: vec![counts::CountsGroup {
+                members: vec![(material.clone(), 1.)],
+                density: counts::Parameter::fixed(density),
+            }],
+            beam: counts::Beam::FixedShape(vec![(1e6_f64 / 0.16).ln(); 4]),
+            ..Default::default()
+        };
+        let free = |start, lower, upper| Free {
+            start,
+            lower,
+            upper,
+        };
+        let count_parameter = |p| match p {
+            Fixed(x) => counts::Parameter::fixed(x),
+            Free {
+                start,
+                lower,
+                upper,
+            } => counts::Parameter {
+                initial: start,
+                lower,
+                upper,
+            },
+        };
+        config.layout.time_zero_us = free(0.015, -0.3, 0.3);
+        config.layout.path_m = free(25.0005, 24.97, 25.03);
+        for (stage, limit) in [(0, 10.), (1, 30.), (2, 90.)] {
+            let mut shape: [Parameter; 6] = truth.map(Fixed);
+            if stage >= 1 {
+                shape[0] = free(0.47, 0.2, 0.8);
+                shape[1] = free(0.28, 0.01, 0.6);
+            }
+            if stage == 2 {
+                shape[3] = free(0., 0., 0.3);
+            }
+            let trans = Moderator::new(grid.clone(), shape);
+            let counts = Moderator::new(grid.clone(), shape.map(count_parameter));
+            config.layout.instrument = Instrument::Moderator(trans.clone());
+            let reference = counts::Reference {
+                composition: cfg.groups.clone(),
+                temperature_k: 296.,
+                t0_us: count_parameter(config.layout.time_zero_us),
+                flight_path_m: count_parameter(config.layout.path_m),
+                kernel: counts::CalibrationKernel::Moderator(counts.clone()),
+            };
+            for path in ["transmission", "counts"] {
+                let name = format!("{path} {size} bins, stage {stage}");
+                let fit = timed(&mut overruns, &name, limit, || {
+                    if path == "counts" {
+                        counts::calibrate_counts(&data, &reference, &cfg).map_err(|e| e.to_string())
+                    } else {
+                        calibrate_transmission(
+                            &observed,
+                            &Reference {
+                                densities: &[density],
+                                temperature_k: 296.,
+                            },
+                            &config,
+                        )
+                        .map_err(|e| format!("{e:?}"))
+                    }
+                });
+                let builds = if path == "counts" {
+                    counts.synthesis_count()
+                } else {
+                    trans.synthesis_count()
+                };
+                match fit {
+                    Ok((cal, stats)) => {
+                        eprintln!(
+                            "{name}: {} iterations, {builds} pulse builds, pre-origin {:.8e}",
+                            stats.iterations, stats.max_pre_origin_fraction
+                        );
+                        if stage == 0 && builds != 1 {
+                            failures
+                                .push(format!("{name}: expected one pulse build, got {builds}"));
+                        }
+                        let Resolution::IkedaCarpenter(ic) = &cal.resolution else {
+                            failures.push(format!("{name}: calibration lost its moderator shape"));
+                            continue;
+                        };
+                        let fraction = ic.params().r.eval(50.);
+                        let geometry = cal.energy_scale;
+                        eprintln!("{name}: geometry {geometry:?}, shape {:?}", ic.params());
+                        if (fraction - truth[3]).abs() >= 0.005
+                            || (geometry.flight_path_m - 25.).abs() >= 0.01
+                        {
+                            failures
+                                .push(format!("{name}: recovery at {geometry:?}, R={fraction}"));
+                        }
+                    }
+                    Err(e) => failures.push(format!("{name}: {e}")),
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty() && overruns.is_empty(),
+        "calibration failures {failures:?}, timing overruns {overruns:?}"
+    );
 }

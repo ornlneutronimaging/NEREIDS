@@ -359,6 +359,100 @@ fn folded_moderator_quadrature_between_references() {
     {
         assert!((p - expected).abs() < 0.001);
     }
+    let grid = SynthesisGrid {
+        e_min_ev: 5.,
+        e_max_ev: 300.,
+        n_energies: 3,
+        n_tau: 129,
+    };
+    let make = |r, beta, burst, channel| {
+        let p = IkedaCarpenterParams {
+            alpha: EnergyLaw::SqrtE { a0: 0.48, a1: 0.27 },
+            burst_sigma_us: Some(burst),
+            channel_fwhm_us: Some(channel),
+            ..IkedaCarpenterParams::constant(1., beta, r)
+        };
+        IkedaCarpenter::new(p, 25., &grid).unwrap()
+    };
+    let threshold = make(0.13, 0.1, 1e-6, 0.).fold_threshold;
+    for (burst, channel) in [(true, false), (false, true), (true, true)] {
+        let bin = |width| {
+            let ic = make(
+                0.13,
+                0.1,
+                if burst { width } else { 0. },
+                if channel { width } else { 0. },
+            );
+            ic.kernel(29.).probability(0.75, 0.91)
+        };
+        let zero = bin(0.);
+        assert_eq!(zero, bin(6e-6));
+        assert_eq!(zero, bin(threshold.next_down()));
+        assert!((bin(threshold * (1. + 1e-8)) - zero).abs() < 1e-10);
+    }
+    let edges: Vec<_> = (0..=91).map(|i| 127.8 + f64::from(i) * 0.16).collect();
+    for (fraction, beta, expected) in [
+        (0.13, 0.1, 3.7623359887561433e-7),
+        (0.134, 0.1286, 1.0107573280931877e-8),
+    ] {
+        let res = Resolution::IkedaCarpenter(Arc::new(make(fraction, beta, 0., 0.)));
+        let window = res.detector_window(&edges, 1e-6).unwrap();
+        assert!((window.max_pre_origin_fraction - expected).abs() < 1e-16);
+        let refusal = res.detector_window(&edges, 1e-8).unwrap_err().to_string();
+        assert!(refusal.contains("127.800000") && refusal.contains("storage fraction"));
+        let plain = res.detector_quadrature(&edges, &[], &[], 0, 4).unwrap();
+        let fast = res
+            .detector_quadrature_with_limit(&edges, &[], &[], 0, 4, 1e-6)
+            .unwrap();
+        let input: Vec<_> = fast
+            .grid
+            .nodes()
+            .iter()
+            .map(|t| 0.5 + 0.4 * (3. * t).cos())
+            .collect();
+        for (a, b) in fast
+            .integrate(&input)
+            .unwrap()
+            .iter()
+            .zip(plain.integrate(&input).unwrap())
+        {
+            assert!((a - b).abs() < 1e-8 * 0.16, "{a} {b}");
+        }
+    }
+    let response = |fraction| {
+        let pulse = Resolution::IkedaCarpenter(Arc::new(make(fraction, 0.1, 0., 0.)));
+        let q = pulse
+            .detector_quadrature_with_limit(&edges[..5], &[], &[], 0, 4, 1e-6)
+            .unwrap();
+        let source: Vec<_> = q
+            .grid
+            .nodes()
+            .iter()
+            .map(|t| 0.9 - 0.2 * (-((t - 126.) / 0.8).powi(2)).exp())
+            .collect();
+        let mass = q.integrate(&vec![1.; source.len()]).unwrap();
+        q.integrate(&source)
+            .unwrap()
+            .into_iter()
+            .zip(mass)
+            .map(|(y, m)| y / m)
+            .collect::<Vec<_>>()
+    };
+    for r in [0., 7e-11, 0.13] {
+        let cost: f64 = response(r)
+            .iter()
+            .zip(response(r + 1e-12))
+            .map(|(a, b)| ((a - b) / 0.003).powi(2))
+            .sum();
+        eprintln!("R={r:.3e}, delta chi-square={cost:.6e}");
+        assert!(cost < 1e-12);
+    }
+    let truth = Resolution::IkedaCarpenter(Arc::new(make(0.13, 0.1, 0., 0.)));
+    let refusal = truth
+        .detector_window(&[110., 110.16], 1e-6)
+        .unwrap_err()
+        .to_string();
+    assert!(refusal.contains("118.0246") && refusal.contains("pre_origin_limit"));
 }
 
 #[test]

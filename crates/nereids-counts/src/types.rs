@@ -59,6 +59,9 @@ pub enum Beam {
 
 #[derive(Clone, Debug)]
 pub struct CountsConfig {
+    pub moderator: Option<nereids_physics::resolution::Moderator<Parameter>>,
+    /// Maximum fraction of a flat-flux bin originating before zero flight time.
+    pub pre_origin_limit: f64,
     pub groups: Vec<CountsGroup>,
     pub temperature: Parameter,
     pub beam: Beam,
@@ -78,6 +81,8 @@ pub struct CountsConfig {
 impl Default for CountsConfig {
     fn default() -> Self {
         Self {
+            moderator: None,
+            pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
             groups: vec![],
             temperature: Parameter::fixed(293.6),
             beam: Beam::Free,
@@ -109,6 +114,8 @@ pub struct CountsData {
 
 #[derive(Clone, Debug)]
 pub struct CountsFit {
+    pub fitted_calibration: Option<crate::Calibration>,
+    pub max_pre_origin_fraction: f64,
     /// Regional covariance is conditional on the supplied or pooled beam shape.
     pub beam_shape_held: bool,
     pub refinement_level: usize,
@@ -124,7 +131,7 @@ pub struct CountsFit {
     pub normalization: [f64; 3],
     pub reference_energy_ev: f64,
     pub fitted_background: [Option<f64>; 2],
-    /// Covariance order is densities, temperature, beam coefficients or gain, normalization, then present backgrounds.
+    /// Covariance order is densities, temperature, beam coefficients or gain, normalization, present backgrounds, then free moderator parameters.
     pub covariance: Vec<Vec<Option<f64>>>,
     pub half_deviance: f64,
     pub degrees_of_freedom: usize,

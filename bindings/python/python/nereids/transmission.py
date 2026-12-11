@@ -41,6 +41,8 @@ def _resolution_shape(mode, family, resolution, shape, widths):
             shape = ()
         else:
             raise ValueError("moderator resolution requires shape")
+    if family == "moderator" and len(shape) != 6:
+        raise ValueError("moderator shape requires alpha_sqrt, alpha_constant, beta, storage_fraction, burst_sigma_us, channel_fwhm_us")
     if family == "fixed" and len(shape):
         raise ValueError("fixed resolution takes no shape parameters")
     return family, shape
@@ -49,7 +51,7 @@ def _resolution_shape(mode, family, resolution, shape, widths):
 def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_densities=None,
          density_bounds=None, density_free=None, fix_densities=False, temperature_k=293.6,
          fit_temperature=False, temperature_bounds=(0., np.inf), normalization=(1., 0., 0.),
-         reference_energy_ev=None, background=(0., 0., 0., 0., 0.), t0_us=None, flight_path_m=None,
+         pre_origin_limit=1e-6, reference_energy_ev=None, background=(0., 0., 0., 0., 0.), t0_us=None, flight_path_m=None,
          resolution=None, family=None, shape=None, grid=None, width_reference_ev=1.,
          delta_t_us=None, delta_l_m=None, delta_e_us=None, calibration=None, excluded=None,
          fit_energy_range=None, progress=None, dead_pixels=None, bin_edges_us=None, incident_flux=None,
@@ -96,7 +98,7 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
     path = _limits(flight_path_m)
     t0 = _limits(calibration.t0_us if calibration else t0_us)
     family, shape = _resolution_shape(mode, family, resolution, shape, (delta_t_us, delta_l_m, delta_e_us))
-    options = dict(region=None, bin_edges_us=bin_edges_us, incident_flux=incident_flux, densities=densities, temperature=(temperature_k, *temperature_bounds) if fit_temperature else _limits(temperature_k),
+    options = dict(pre_origin_limit=pre_origin_limit, region=None, bin_edges_us=bin_edges_us, incident_flux=incident_flux, densities=densities, temperature=(temperature_k, *temperature_bounds) if fit_temperature else _limits(temperature_k),
                    normalization=list(map(_limits, normalization)), reference_energy_ev=reference_energy_ev,
                    background=list(map(_limits, background)), t0_us=t0, flight_path_m=path, family=family,
                    shape=list(map(_limits, shape)), grid=grid, width_reference_ev=width_reference_ev)

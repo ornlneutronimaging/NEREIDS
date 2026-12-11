@@ -122,6 +122,7 @@ pub(crate) struct TransmissionModel<'a> {
     start: Vec<f64>,
     columns: Vec<Column>,
     fixed_resolution: Option<Resolution>,
+    pre_origin_limit: f64,
     fixed_geometry: Option<Geometry>,
     fixed_xs: Option<Vec<GroupXs>>,
     fixed_baseline: Option<Vec<(f64, f64)>>,
@@ -173,7 +174,16 @@ impl<'a> TransmissionModel<'a> {
         edges: Option<&[f64]>,
         flux: Option<&[(f64, f64)]>,
     ) -> Result<Self, ModelError> {
-        Self::with_plans(times_us, groups, layout, level, edges, flux, None)
+        Self::with_plans(
+            times_us,
+            groups,
+            layout,
+            level,
+            edges,
+            flux,
+            nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
+            None,
+        )
     }
 
     pub(super) fn with_plans(
@@ -183,6 +193,7 @@ impl<'a> TransmissionModel<'a> {
         level: usize,
         edges: Option<&[f64]>,
         flux: Option<&[(f64, f64)]>,
+        pre_origin_limit: f64,
         shared: Option<&Plans<'a>>,
     ) -> Result<Self, ModelError> {
         let reversed = validate_axis(times_us, edges)?;
@@ -291,6 +302,7 @@ impl<'a> TransmissionModel<'a> {
             start,
             columns,
             fixed_resolution: None,
+            pre_origin_limit,
             fixed_geometry: None,
             fixed_xs: None,
             sources: Mutex::default(),
@@ -399,6 +411,7 @@ impl<'a> TransmissionModel<'a> {
                 &self.features,
                 &self.source_breaks,
                 self.level,
+                self.pre_origin_limit,
             )?)
         } else {
             let smooth_gaussian = self.features.is_empty()
@@ -695,7 +708,14 @@ impl<'a> TransmissionModel<'a> {
         let probe = |value: f64| {
             let mut trial = p.to_vec();
             trial[j] = value;
-            self.evaluate(&trial, false, Some(base))
+            let geometry = if matches!(c.role, Role::Resolution(_))
+                && matches!(self.layout.instrument, Instrument::Moderator(_))
+            {
+                None
+            } else {
+                Some(base)
+            };
+            self.evaluate(&trial, false, geometry)
         };
         // A three-point stencil balances O(h²) truncation with O(ε/h) roundoff.
         if lower >= nominal && upper >= nominal {

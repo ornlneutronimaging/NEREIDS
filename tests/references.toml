@@ -2066,3 +2066,8 @@ version = "SciPy 1.18.1, SLBW and Voigt attenuation with Gaussian and exponentia
 tier = "slow"
 kind = "consistency"
 source = "tests/doppler_speed.rs, LCG seed 0x6d38e7b514ace910, multiplier 6364136223846793005, increment 1. Four hundred Reich-Moore levels with mean spacing 4 eV and widths near 60 meV. Beer-Lambert means at 296 K and 0.00018 atoms/barn define the synthetic recovery values."
+
+["nereids-gui::doppler_speed::moderator_window_calibration"]
+tier = "slow"
+kind = "consistency"
+source = "Erlang-3 emission mixed with its exponential storage convolution, α(E)=0.48 sqrt(E)+0.27, β=0.1 per microsecond, R=0.13. The seeded 400-level Reich-Moore material has density 0.00018 atoms/barn and temperature 296 K."

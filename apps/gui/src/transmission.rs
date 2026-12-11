@@ -78,15 +78,15 @@ fn instrument(saved: TransmissionInstrument, path: f64) -> Result<Instrument, St
             energy_bounds: [e_min_ev, e_max_ev],
             grid_shape: [n_energies, n_tau],
             shape,
-        } => Instrument::Moderator {
-            grid: SynthesisGrid {
+        } => Instrument::Moderator(nereids_physics::resolution::Moderator::new(
+            SynthesisGrid {
                 e_min_ev,
                 e_max_ev,
                 n_energies,
                 n_tau,
             },
-            shape: shape.map(parameter),
-        },
+            shape.map(parameter),
+        )),
     })
 }
 
@@ -213,10 +213,7 @@ impl Settings {
     }
     pub(crate) fn single(&self, y: &[f64], sigma: &[f64]) -> Result<SpectrumDisplay, String> {
         let groups = self.groups();
-        let config = TransmissionConfig {
-            groups: &groups,
-            layout: self.layout.clone(),
-        };
+        let config = TransmissionConfig::new(&groups, self.layout.clone());
         fit_transmission(&self.data(y, sigma), &config)
             .map(|f| self.display(&f))
             .map_err(fit_error)
@@ -278,10 +275,7 @@ impl Settings {
         calibrate_transmission(
             &self.data(y, sigma),
             &reference,
-            &TransmissionConfig {
-                groups: &groups,
-                layout,
-            },
+            &TransmissionConfig::new(&groups, layout),
         )
         .map_err(fit_error)
     }
@@ -399,10 +393,7 @@ impl Settings {
         let groups = self.groups();
         let result = map_transmission(
             &cube,
-            &TransmissionConfig {
-                groups: &groups,
-                layout: self.layout.clone(),
-            },
+            &TransmissionConfig::new(&groups, self.layout.clone()),
             &Progress { cancel: progress },
         )
         .map_err(fit_error)?;
@@ -457,14 +448,7 @@ pub(crate) fn preview(
         .collect::<Vec<_>>();
     let mut layout = blank_layout(scale, temp, resolution.cloned());
     layout.densities = materials.iter().map(|(_, n)| Fixed(*n)).collect();
-    predict_transmission(
-        &times,
-        &TransmissionConfig {
-            groups: &groups,
-            layout,
-        },
-    )
-    .map_err(fit_error)
+    predict_transmission(&times, &TransmissionConfig::new(&groups, layout)).map_err(fit_error)
 }
 
 fn fit_clock(state: &AppState) -> Result<EnergyScale, &'static str> {
@@ -595,10 +579,7 @@ pub(crate) fn fitted_spectrum(
         &times,
         edges.as_deref(),
         None,
-        &TransmissionConfig {
-            groups: &groups,
-            layout,
-        },
+        &TransmissionConfig::new(&groups, layout),
     )
     .ok()
 }

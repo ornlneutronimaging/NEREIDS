@@ -5,9 +5,13 @@ const SOURCE_ORDER: usize = 6;
 
 pub struct DetectorQuadrature {
     pub grid: FlightTimeGrid,
+    pub max_pre_origin_fraction: f64,
+    pre_origin_limit: f64,
+    pulse: Option<super::pulse_response::PulseResponse>,
+    bins: usize,
     source: Option<FlightTimeGrid>,
     interpolation: Vec<(usize, [f64; SOURCE_ORDER])>,
-    /// Detector-bin weights for each node of the incident spectrum.
+    /// Explicit bin weights for each incident node, empty for a compressed moderator response.
     pub response: Vec<Vec<(usize, f64)>>,
 }
 
@@ -52,11 +56,57 @@ impl Resolution {
         level: usize,
         order: usize,
     ) -> Result<DetectorQuadrature, ResolutionError> {
+        self.quadrature(
+            edges,
+            source_knots_us,
+            features,
+            level,
+            order,
+            super::DEFAULT_PRE_ORIGIN_LIMIT,
+            false,
+        )
+    }
+
+    /// Prepare detector integration with a configurable flat-flux pre-origin limit.
+    ///
+    /// Use `integrate` to apply either explicit bin weights or a compressed moderator response.
+    pub fn detector_quadrature_with_limit(
+        &self,
+        edges: &[f64],
+        source_knots_us: &[f64],
+        features: &[(f64, f64)],
+        level: usize,
+        order: usize,
+        pre_origin_limit: f64,
+    ) -> Result<DetectorQuadrature, ResolutionError> {
+        self.quadrature(
+            edges,
+            source_knots_us,
+            features,
+            level,
+            order,
+            pre_origin_limit,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn quadrature(
+        &self,
+        edges: &[f64],
+        source_knots_us: &[f64],
+        features: &[(f64, f64)],
+        level: usize,
+        order: usize,
+        pre_origin_limit: f64,
+        compact: bool,
+    ) -> Result<DetectorQuadrature, ResolutionError> {
         if edges.len() < 2 || source_knots_us.iter().any(|t| !t.is_finite()) {
             return Err(ResolutionError::InvalidTime);
         }
         let last = edges[edges.len() - 1];
-        let (low, high) = self.detector_axis_bounds(edges)?;
+        let window = self.detector_window(edges, pre_origin_limit)?;
+        let (low, high) = window.bounds;
         if low <= 0. || !high.is_finite() {
             return Err(ResolutionError::GridRange);
         }
@@ -66,7 +116,15 @@ impl Resolution {
         if features.is_empty() {
             let boundaries = refine_times(&times, scale, features, level, order)?;
             let grid = FlightTimeGrid::on_boundaries(boundaries, order)?;
-            return Ok(DetectorQuadrature::on_grid(self, edges, grid, None));
+            return Ok(DetectorQuadrature::on_grid(
+                self,
+                edges,
+                grid,
+                None,
+                window.max_pre_origin_fraction,
+                pre_origin_limit,
+                compact,
+            ));
         }
         let panels = split_times(
             (0..=16)
@@ -142,6 +200,9 @@ impl Resolution {
             edges,
             integration,
             Some(grid),
+            window.max_pre_origin_fraction,
+            pre_origin_limit,
+            compact,
         ))
     }
 }
@@ -169,30 +230,42 @@ impl DetectorQuadrature {
         edges: &[f64],
         grid: FlightTimeGrid,
         source: Option<FlightTimeGrid>,
+        max_pre_origin_fraction: f64,
+        pre_origin_limit: f64,
+        compact: bool,
     ) -> Self {
         let scale = EnergyScale::nominal(resolution.flight_path_m());
         let constant = match resolution {
             Resolution::Gaussian(g) if g.delta_l_m() == 0. => Some(Kernel::Gaussian(g.kernel(1.))),
             _ => None,
         };
-        let response: Vec<Vec<(usize, f64)>> = grid
-            .nodes()
-            .iter()
-            .zip(grid.weights())
-            .map(|(&t, &w)| {
-                let mut row = Vec::new();
-                let variable;
-                let kernel = match &constant {
-                    Some(kernel) => kernel,
-                    None => {
-                        variable = resolution.kernel(t, scale.energy_ev(t));
-                        &variable
-                    }
-                };
-                kernel.bin_weights(t, edges, |k, p| row.push((k, w * p)));
-                row
-            })
-            .collect();
+        let pulse = match resolution {
+            Resolution::IkedaCarpenter(ic) if compact => {
+                super::pulse_response::PulseResponse::new(ic, edges, &grid)
+            }
+            _ => None,
+        };
+        let response = if pulse.is_some() {
+            Vec::new()
+        } else {
+            grid.nodes()
+                .iter()
+                .zip(grid.weights())
+                .map(|(&t, &w)| {
+                    let mut row = Vec::new();
+                    let variable;
+                    let kernel = match &constant {
+                        Some(kernel) => kernel,
+                        None => {
+                            variable = resolution.kernel(t, scale.energy_ev(t));
+                            &variable
+                        }
+                    };
+                    kernel.bin_weights(t, edges, |k, p| row.push((k, w * p)));
+                    row
+                })
+                .collect()
+        };
         let mut interpolation = Vec::new();
         if let Some(source) = &source {
             let mut cell = 0;
@@ -214,10 +287,31 @@ impl DetectorQuadrature {
         }
         Self {
             grid,
+            max_pre_origin_fraction,
+            pre_origin_limit,
+            pulse,
+            bins: edges.len() - 1,
             response,
             source,
             interpolation,
         }
+    }
+
+    /// Integrate incident values at the quadrature nodes into detector bins.
+    pub fn integrate(&self, values: &[f64]) -> Result<Vec<f64>, ResolutionError> {
+        if values.len() != self.grid.nodes().len() {
+            return Err(ResolutionError::LengthMismatch);
+        }
+        if let Some(pulse) = &self.pulse {
+            return Ok(pulse.apply(values));
+        }
+        let mut bins = vec![0.; self.bins];
+        for (&v, row) in values.iter().zip(&self.response) {
+            for &(i, w) in row {
+                bins[i] += w * v;
+            }
+        }
+        Ok(bins)
     }
 
     /// Flight times at which to evaluate cross sections before detector integration.
@@ -262,6 +356,16 @@ impl DetectorQuadrature {
             .as_ref()
             .map(|g| g.translated(shift))
             .transpose()?;
-        Ok(Self::on_grid(resolution, edges, grid, integration))
+        Ok(Self::on_grid(
+            resolution,
+            edges,
+            grid,
+            integration,
+            resolution
+                .detector_window(edges, self.pre_origin_limit)?
+                .max_pre_origin_fraction,
+            self.pre_origin_limit,
+            self.pulse.is_some(),
+        ))
     }
 }

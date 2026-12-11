@@ -22,7 +22,7 @@ pub(crate) struct Prepared<'a> {
     energies: Vec<f64>,
     source_energies: Vec<f64>,
     quadratures: Vec<DetectorQuadrature>,
-    response: Vec<Vec<(usize, f64)>>,
+    run_starts: Vec<usize>,
     basis: Vec<Vec<f64>>,
     fixed_spectra: Option<Spectra>,
 }
@@ -219,7 +219,8 @@ impl<'a> Prepared<'a> {
             for &(start, end) in &runs {
                 let (low, high) = calibration
                     .resolution
-                    .detector_axis_bounds(&edges[start..=end])?;
+                    .detector_window(&edges[start..=end], config.pre_origin_limit)?
+                    .bounds;
                 if low <= 0. || !high.is_finite() {
                     return Err(nereids_physics::resolution::ResolutionError::GridRange.into());
                 }
@@ -234,14 +235,15 @@ impl<'a> Prepared<'a> {
         let mut quadratures = Vec::new();
         let mut source_energies = Vec::new();
         let mut nodes = Vec::new();
-        let mut response = Vec::new();
+        let mut run_starts = Vec::new();
         for (start, end) in runs {
-            let mut quadrature = calibration.resolution.detector_quadrature(
+            let quadrature = calibration.resolution.detector_quadrature_with_limit(
                 &edges[start..=end],
                 &source_knots,
                 &features,
                 level,
                 config.nodes_per_bin,
+                config.pre_origin_limit,
             )?;
             let boundaries = quadrature.grid.cell_boundaries();
             first = first.min(boundaries[0]);
@@ -253,15 +255,7 @@ impl<'a> Prepared<'a> {
                     .iter()
                     .map(|&t| nominal.energy_ev(t)),
             );
-            response.extend(
-                std::mem::take(&mut quadrature.response)
-                    .into_iter()
-                    .map(|row| {
-                        row.into_iter()
-                            .map(|(bin, weight)| (start + bin, weight))
-                            .collect()
-                    }),
-            );
+            run_starts.push(start);
             quadratures.push(quadrature);
         }
         let energies: Vec<_> = nodes.iter().map(|&u| nominal.energy_ev(u)).collect();
@@ -287,7 +281,7 @@ impl<'a> Prepared<'a> {
             plans,
             energies,
             quadratures,
-            response,
+            run_starts,
             source_energies,
             basis,
             fixed_spectra,
@@ -297,6 +291,18 @@ impl<'a> Prepared<'a> {
 }
 
 impl<'a> CountsModel<'a> {
+    pub(crate) fn background(&self) -> &[Option<Arc<[f64]>>; 2] {
+        &self.data.background
+    }
+
+    pub(crate) fn max_pre_origin_fraction(&self) -> f64 {
+        self.prepared
+            .quadratures
+            .iter()
+            .map(|q| q.max_pre_origin_fraction)
+            .fold(0., f64::max)
+    }
+
     #[cfg(test)]
     pub(crate) fn new(
         data: &'a CountsData,
@@ -465,48 +471,78 @@ impl<'a> CountsModel<'a> {
         };
         let beam = &p[self.beam_start..self.norm_start];
         let norm = &p[self.norm_start..self.norm_start + 3];
+        let mut flux = Vec::with_capacity(self.prepared.energies.len());
+        let mut sample = Vec::with_capacity(flux.capacity());
+        let mut transmitted = Vec::with_capacity(flux.capacity());
+        let mut log_energy = Vec::with_capacity(flux.capacity());
+        let (coeff, gain) = match &self.config.beam {
+            Beam::Free => (beam, 0.),
+            Beam::FixedShape(c) => (c.as_slice(), beam[0]),
+        };
         for (j, &energy) in self.prepared.energies.iter().enumerate() {
             let basis = &self.prepared.basis[j];
-            let (coeff, gain) = match &self.config.beam {
-                Beam::Free => (beam, 0.0),
-                Beam::FixedShape(c) => (c.as_slice(), beam[0]),
-            };
-            let flux = (gain + basis.iter().zip(coeff).map(|(b, c)| b * c).sum::<f64>()).exp();
+            let incident = (gain + basis.iter().zip(coeff).map(|(b, c)| b * c).sum::<f64>()).exp();
             let tau: f64 = sigma.iter().zip(p).map(|(s, n)| s[j] * n).sum();
-            let trans = (-tau).exp();
             let z = (energy / self.reference_energy).ln();
             let baseline = norm[0] + z * (norm[1] + z * norm[2]);
-            let attenuated = self.data.exposure_ratio * flux * trans;
-            let sample = attenuated * baseline;
-            if !flux.is_finite() || flux <= 0.0 || !sample.is_finite() || baseline <= 0.0 {
+            let attenuated = self.data.exposure_ratio * incident * (-tau).exp();
+            let expected = attenuated * baseline;
+            if !incident.is_finite() || incident <= 0. || !expected.is_finite() || baseline <= 0. {
                 return Err(CountsError::InvalidPrediction);
             }
-            let dt: f64 = dsigma.iter().zip(p).map(|(s, n)| s[j] * n).sum();
-            for &(k, w) in &self.prepared.response[j] {
-                let o = w * flux;
-                let s = w * sample;
-                means[k] += o;
-                means[bins + k] += s;
-                if !derivatives {
-                    continue;
-                }
-                let row = &mut jac[bins + k];
-                for i in 0..groups {
-                    row[i] -= s * sigma[i][j];
-                }
-                row[groups] -= s * dt;
-                for (i, &v) in [1., z, z * z].iter().enumerate() {
-                    row[self.norm_start + i] += w * attenuated * v;
-                }
-                for i in 0..beam.len() {
-                    let b = if matches!(self.config.beam, Beam::Free) {
-                        basis[i]
+            flux.push(incident);
+            sample.push(expected);
+            transmitted.push(attenuated);
+            log_energy.push(z);
+        }
+        let project = |values: &[f64]| -> Result<Vec<f64>, CountsError> {
+            let mut out = vec![0.; bins];
+            let mut start = 0;
+            for (&bin, q) in self
+                .prepared
+                .run_starts
+                .iter()
+                .zip(&self.prepared.quadratures)
+            {
+                let end = start + q.grid.nodes().len();
+                let local = q.integrate(&values[start..end])?;
+                out[bin..bin + local.len()].copy_from_slice(&local);
+                start = end;
+            }
+            Ok(out)
+        };
+        means[..bins].copy_from_slice(&project(&flux)?);
+        means[bins..].copy_from_slice(&project(&sample)?);
+        if derivatives {
+            let mut column =
+                |arm: usize, i: usize, value: &dyn Fn(usize) -> f64| -> Result<(), CountsError> {
+                    let values: Vec<_> = (0..flux.len()).map(value).collect();
+                    for (row, v) in jac[arm * bins..].iter_mut().zip(project(&values)?) {
+                        row[i] = v;
+                    }
+                    Ok(())
+                };
+            for (i, xs) in sigma.iter().enumerate() {
+                column(1, i, &|j| -sample[j] * xs[j])?;
+            }
+            column(1, groups, &|j| {
+                -sample[j] * dsigma.iter().zip(p).map(|(s, n)| s[j] * n).sum::<f64>()
+            })?;
+            for i in 0..3 {
+                column(1, self.norm_start + i, &|j| {
+                    transmitted[j] * log_energy[j].powi(i as i32)
+                })?;
+            }
+            for i in 0..beam.len() {
+                let basis = |j: usize| {
+                    if matches!(self.config.beam, Beam::Free) {
+                        self.prepared.basis[j][i]
                     } else {
-                        1.0
-                    };
-                    jac[k][self.beam_start + i] += o * b;
-                    jac[bins + k][self.beam_start + i] += s * b;
-                }
+                        1.
+                    }
+                };
+                column(0, self.beam_start + i, &|j| flux[j] * basis(j))?;
+                column(1, self.beam_start + i, &|j| sample[j] * basis(j))?;
             }
         }
         let mut i = self.norm_start + 3;

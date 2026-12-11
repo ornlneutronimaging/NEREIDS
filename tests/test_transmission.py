@@ -135,6 +135,36 @@ def test_calibration_exchange():
                                      normalization=[(1., .01, 3.), 0., 0.])
     assert result.normalization[0] == pytest.approx(.8)
 
+    edges = 127.8 + .16 * np.arange(7)
+    counts = np.full(6, 1000)
+    pulse = dict(family="moderator", shape=(.48, .27, .1, .13, 0., 0.), grid=(5., 300., 3, 32))
+    c, stats = nereids.calibrate_counts(counts, counts, edges, [], t0_us=0., flight_path_m=25.,
+                                        fixed_log_beam=[0.] * 4, **pulse)
+    assert stats["max_pre_origin_fraction"] == pytest.approx(3.76233598875614e-7, rel=1e-10)
+    assert c.as_dict()["moderator"] == (("sqrt_energy", [.48, .27]), .1, ("constant", [.13]), 0., 0.)
+    flat = nereids.fit_transmission(None, np.full(6, .8), np.ones(6), [(isotope[0][0], 0.)],
+                                    bin_edges_us=edges, calibration=c, fix_densities=True,
+                                    temperature_k=0., normalization=[(1., .1, 2.), 0., 0.])
+    assert flat.normalization[0] == pytest.approx(.8)
+    assert flat.max_pre_origin_fraction == pytest.approx(stats["max_pre_origin_fraction"])
+    direct = nereids.fit_counts(counts, counts, edges, [], flight_path_m=25.,
+                                fixed_log_beam=[0.] * 4, **pulse)
+    assert direct.max_pre_origin_fraction == pytest.approx(flat.max_pre_origin_fraction)
+    e = np.arange(97., 112., .75)
+    initial = np.full(len(e) - 1, 3_000_000)
+    sample_options = dict(temperature_k=0., flight_path_m=10., family="moderator",
+                          grid=(5., 300., 4, 32), fix_densities=True,
+                          fixed_log_beam=[np.log(4e6)] * 4)
+    target = nereids.fit_counts(initial, initial, e, isotope, **sample_options,
+                                shape=(.48, .27, .2, .13, 0., 0.))
+    fitted = nereids.fit_counts(np.rint(target.expected_sample), np.rint(target.expected_open), e,
+                                isotope, **sample_options, shape=(.48, .27, .2, (0., 0., .3), 0., 0.))
+    assert fitted.roles[-1] == "StorageFraction"
+    assert fitted.fitted_calibration.as_dict()["values"][0] == pytest.approx(.13, abs=1e-5)
+    with pytest.raises(ValueError, match="127.800000.*pre_origin_limit"):
+        nereids.calibrate_counts(counts, counts, edges, [], t0_us=0., flight_path_m=25.,
+                                 pre_origin_limit=1e-8, fixed_log_beam=[0.] * 4, **pulse)
+
 
 def test_mcp_reference_calibration(tmp_path):
     pytest.importorskip("fastmcp")

@@ -1,10 +1,5 @@
 use super::ModelError;
-use nereids_physics::resolution::ikeda_carpenter::{
-    EnergyLaw, IkedaCarpenterParams, SynthesisGrid,
-};
-use nereids_physics::resolution::{
-    GaussianParams, IkedaCarpenter, Resolution, TabulatedResolution,
-};
+use nereids_physics::resolution::{GaussianParams, Moderator, Resolution, TabulatedResolution};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]
@@ -104,10 +99,7 @@ pub enum Instrument {
         width: [Parameter; 2],
     },
     /// Coefficients of α(E) = a√E + b, β, storage fraction, burst sigma (µs) and channel FWHM (µs).
-    Moderator {
-        grid: SynthesisGrid,
-        shape: [Parameter; 6],
-    },
+    Moderator(Moderator<Parameter>),
 }
 
 impl Instrument {
@@ -116,7 +108,7 @@ impl Instrument {
             Self::Fixed(_) => &[],
             Self::Gaussian(width) => width,
             Self::Tabulated { width, .. } => width,
-            Self::Moderator { shape, .. } => shape,
+            Self::Moderator(m) => &m.shape,
         }
     }
     pub(crate) fn build(&self, p: &[f64], path: f64) -> Result<Resolution, ModelError> {
@@ -129,19 +121,7 @@ impl Instrument {
                 Resolution::Tabulated(Arc::new(base.width_corrected(p[0], p[1], *reference_ev)?))
                     .with_flight_path(path)?
             }
-            Self::Moderator { grid, .. } => {
-                if p[4] < 0.0 || p[5] < 0.0 {
-                    return Err(ModelError::InvalidConfiguration("negative moderator width"));
-                }
-                let params = IkedaCarpenterParams {
-                    alpha: EnergyLaw::SqrtE { a0: p[0], a1: p[1] },
-                    beta: p[2],
-                    r: EnergyLaw::Const(p[3]),
-                    burst_sigma_us: (p[4] > 0.0).then_some(p[4]),
-                    channel_fwhm_us: (p[5] > 0.0).then_some(p[5]),
-                };
-                Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(params, path, grid)?))
-            }
+            Self::Moderator(m) => m.resolution(p, path)?,
         };
         Ok(r)
     }

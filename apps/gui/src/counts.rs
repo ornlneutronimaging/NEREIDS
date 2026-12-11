@@ -271,7 +271,7 @@ impl Acquisition {
                 widths: [free(1., 0.1, 10.), free(0., -1., 1.)],
             },
             Resolution::IkedaCarpenter(_) => {
-                return Err("Select a Gaussian or tabulated reference kernel".into());
+                CalibrationKernel::Fixed(self.calibration.resolution.clone())
             }
         };
         let mut composition = self.config.groups.clone();

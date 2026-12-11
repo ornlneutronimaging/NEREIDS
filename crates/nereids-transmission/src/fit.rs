@@ -65,9 +65,22 @@ impl From<ModelError> for TransmissionError {
 }
 
 pub struct TransmissionConfig<'a> {
+    /// Maximum fraction of a flat-flux bin originating before zero flight time.
+    pub pre_origin_limit: f64,
     /// Isotopes and atom fractions within each density group.
     pub groups: &'a [Vec<(&'a ResonanceData, f64)>],
     pub layout: Layout,
+}
+
+impl<'a> TransmissionConfig<'a> {
+    /// Configure a fit allowing up to one part per million of a bin's response before the time origin.
+    pub fn new(groups: &'a [Vec<(&'a ResonanceData, f64)>], layout: Layout) -> Self {
+        Self {
+            pre_origin_limit: nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
+            groups,
+            layout,
+        }
+    }
 }
 
 /// Transmission observations and their standard uncertainties.
@@ -95,6 +108,7 @@ pub struct Estimate {
 
 #[derive(Debug)]
 pub struct TransmissionFit {
+    pub max_pre_origin_fraction: f64,
     pub undetermined: Vec<Role>,
     pub dropped_infinite_sigma: usize,
     pub bin_averaged: bool,
@@ -234,6 +248,7 @@ impl<'a> Prepared<'a> {
                 level,
                 edges.map(|e| &e[start..=i]),
                 flux,
+                config.pre_origin_limit,
                 previous
                     .and_then(|p| p.segments.first())
                     .or_else(|| segments.first())
@@ -451,7 +466,14 @@ impl<'a> Prepared<'a> {
                 max_grid_shift = max_grid_shift.max(shift);
             }
         }
+        let mut max_pre_origin_fraction = 0.0_f64;
+        for (range, model) in &self.segments {
+            let mask = data.excluded.map(|m| &m[range.clone()]);
+            max_pre_origin_fraction =
+                max_pre_origin_fraction.max(model.pre_origin_fraction(p, mask)?);
+        }
         Ok(TransmissionFit {
+            max_pre_origin_fraction,
             undetermined: self
                 .entries
                 .iter()
@@ -614,13 +636,15 @@ pub fn predict_sampled_transmission(
     incident_flux: Option<&[(f64, f64)]>,
     config: &TransmissionConfig<'_>,
 ) -> Result<Vec<f64>, TransmissionError> {
-    let model = TransmissionModel::at_level(
+    let model = TransmissionModel::with_plans(
         times_us,
         config.groups,
         config.layout.clone(),
         0,
         bin_edges_us,
         incident_flux,
+        config.pre_origin_limit,
+        None,
     )
     .map_err(TransmissionError::from)?;
     let start = config
@@ -667,6 +691,7 @@ pub fn calibrate_transmission(
     let fit = fit_transmission(
         data,
         &TransmissionConfig {
+            pre_origin_limit: config.pre_origin_limit,
             groups: config.groups,
             layout,
         },
@@ -692,14 +717,9 @@ pub fn calibrate_transmission(
         crate::Instrument::Fixed(_) => &[],
         crate::Instrument::Gaussian(_) => &[TimingWidth, PathWidth, DecayTime],
         crate::Instrument::Tabulated { .. } => &[WidthScale, WidthExponent],
-        crate::Instrument::Moderator { .. } => &[
-            AlphaSqrt,
-            AlphaConstant,
-            Beta,
-            StorageFraction,
-            BurstSigma,
-            ChannelFwhm,
-        ],
+        crate::Instrument::Moderator(_) => {
+            &nereids_physics::resolution::Moderator::<Parameter>::ROLES
+        }
     };
     let mut free_column = 0;
     let mut indices = Vec::new();
@@ -739,6 +759,7 @@ pub fn calibrate_transmission(
     Ok((
         result,
         CalibrationStatistics {
+            max_pre_origin_fraction: fit.max_pre_origin_fraction,
             statistic: FitStatistic::ChiSquare(fit.chi_square),
             degrees_of_freedom: fit.degrees_of_freedom,
             termination: match fit.termination {

@@ -66,14 +66,7 @@ T = nereids.forward_model(energies, [(hf, 5e-5)], temperature_k=300.0, resolutio
 `ic.kernel_at(energy_ev)` returns the `(tof_offsets_us, weights)` kernel at one
 energy for inspection.
 
-> **Performance note.** An `IkedaCarpenter` synthesizes its kernel table **once**
-> at construction and caches it (`as_tabulated()` just clones it). The cost to know
-> about is that IC is **not plan-cached** when fitting the `t0`/`L` energy-scale at
-> run time: unlike a loaded `TabulatedResolution`, its broadening plan is rebuilt
-> each energy-scale evaluation, so an IC run-time fit over a large grid is slower
-> than the tabulated path. Resolution *calibration* is once-per-experiment, so the
-> calibrate → pin → fit workflow is unaffected; for production spatial maps, pin
-> the calibrated kernel via `as_tabulated()` (which is plan-cached).
+A moderator calibration shares its synthesized table across geometry probes, refinement levels and map pixels with the same shape and synthesis grid. Pass the returned calibration object to either fitter to retain the moderator law.
 
 ## Calibrate on a reference
 
@@ -89,7 +82,21 @@ sample = nereids.fit_transmission(times_us, transmission, sigma, [(hf, 5e-5)],
                                  fit_temperature=True, calibration=calibration)
 ```
 
-For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isotopes, ...)`. Both paths support Gaussian widths, width corrections to a tabulated kernel and moderator pulse parameters. A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. Transmission moderator parameters are the two prompt rate coefficients, storage rate, storage fraction, burst sigma and channel FWHM. Counts use constant prompt and storage rates and a constant storage fraction.
+For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isotopes, ...)`. Both paths support Gaussian widths, width corrections to a tabulated kernel and moderator pulse parameters. A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. For both paths, pass `family="moderator"` and six shape entries in order. Each entry is a fixed value or an `(initial, lower, upper)` triple with inclusive bounds.
+
+| Entry | Meaning | Unit or range |
+|---|---|---|
+| `alpha_sqrt` | Slope of α(E) in √E | µs⁻¹ eV⁻½ |
+| `alpha_constant` | Intercept of α(E) | µs⁻¹ |
+| `beta` | Inverse storage lifetime | µs⁻¹, positive |
+| `storage_fraction` | Stored fraction | 0 to 1 |
+| `burst_sigma_us` | Gaussian burst standard deviation | µs, nonnegative |
+| `channel_fwhm_us` | Triangular channel FWHM | µs, nonnegative |
+
+The prompt rate must stay positive on the synthesis grid. For example, `shape=(0.48, 0.27, 0.1, (0.13, 0., 0.3), 0., 0.)` fits the stored fraction. A zero stored fraction gives pure prompt emission.
+
+For time-bin fits, `pre_origin_limit` sets the maximum fraction of a flat incident beam's bin response that may come from negative flight times. The default is `1e-6`. Fits expose `max_pre_origin_fraction` and calibrations include it in the statistics dictionary. Point-sampled transmission fits report zero. The fraction measures truncation of the incident-time domain and uses the moderator shape at the upper reference energy below the origin.
+
 
 ## Choosing a calibrant (important)
 
