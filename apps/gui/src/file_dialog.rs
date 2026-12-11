@@ -102,6 +102,8 @@ struct NativeRequest {
 /// Poll-based dialog service stored in [`AppState`].
 #[derive(Default)]
 pub(crate) struct FileDialogs {
+    #[cfg(test)]
+    pub(crate) test_picks: Option<std::collections::VecDeque<PathBuf>>,
     /// Completed pick awaiting dispatch.
     pending: Option<(DialogIntent, PathBuf)>,
     /// Environment problem discovered by the probe/canary — surfaced by
@@ -169,6 +171,13 @@ impl FileDialogs {
     }
 
     fn open(&mut self, mode: Mode, intent: DialogIntent, opts: DialogOptions) {
+        #[cfg(test)]
+        if let Some(picks) = &mut self.test_picks {
+            let path = picks.pop_front().expect("unexpected file dialog");
+            self.remember_dir(&path);
+            self.pending = Some((intent, path));
+            return;
+        }
         #[cfg(not(target_os = "linux"))]
         {
             self.pending = None;
@@ -195,6 +204,10 @@ impl FileDialogs {
 
     /// Advance the dialog and poll pending requests once per frame.
     pub(crate) fn update(&mut self, ctx: &egui::Context) {
+        #[cfg(test)]
+        if self.test_picks.is_some() {
+            return;
+        }
         #[cfg(not(target_os = "linux"))]
         {
             let _ = ctx;

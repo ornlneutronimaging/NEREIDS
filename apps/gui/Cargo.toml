@@ -53,6 +53,10 @@ egui-file-dialog = { workspace = true }
 winit = { version = "0.30", default-features = false, features = ["wayland-dlopen"] }
 
 [dev-dependencies]
+tiff.workspace = true
+rand = "0.9"
+rand_distr = "0.5"
+egui_kittest = { version = "=0.34.3", features = ["eframe"] }
 tempfile = { workspace = true }
 
 # macOS app bundle configuration for cargo-bundle

@@ -1,0 +1,96 @@
+use rand::{SeedableRng, rngs::StdRng};
+use rand_distr::{Distribution, Poisson};
+use std::f64::consts::PI;
+use std::fs::File;
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
+use tiff::encoder::{TiffEncoder, colortype::Gray32};
+
+pub(super) const BINS: usize = 240;
+pub(super) const SIDE: usize = 16;
+pub(super) const PATH_M: f64 = 25.;
+pub(super) const T0_US: f64 = 2.;
+pub(super) const TEMPERATURE_K: f64 = 296.;
+pub(super) const REFERENCE: [f64; 2] = [0.001, 0.001];
+pub(super) const THIN: [f64; 2] = [0.00025, 0.00045];
+pub(super) const THICK: [f64; 2] = [0.00065, 0.00035];
+
+pub(super) fn edge(i: usize) -> f64 {
+    221. + i as f64 * 0.25
+}
+
+fn cross_section(time: f64, mass: f64, resonance: f64) -> f64 {
+    let energy =
+        0.5 * 1.67492749804e-27 * (PATH_M * 1e6 / (time - T0_US)).powi(2) / 1.602176634e-19;
+    let speed = energy.sqrt();
+    let thermal = (8.617333262e-5 * TEMPERATURE_K / mass).sqrt();
+    let mut sum = 0.;
+    for i in -32..=32 {
+        let x = f64::from(i) * 0.1875;
+        let v = speed + x * thermal;
+        let e = v * v;
+        let k2 = 2. * 939565420.52 * (mass / (mass + 1.)).powi(2) * e / 197326980.4_f64.powi(2);
+        let gn = 0.15 * (e / resonance).sqrt();
+        let total_width = gn + 0.8;
+        let sigma = PI * gn * total_width
+            / (100. * k2 * ((e - resonance).powi(2) + (total_width / 2.).powi(2)));
+        sum += (-x * x).exp() * (v / speed).powi(2) * sigma;
+    }
+    sum * 0.1875 / PI.sqrt()
+}
+
+fn stack(dir: &Path, name: &str) -> TiffEncoder<BufWriter<File>> {
+    TiffEncoder::new(BufWriter::new(File::create(dir.join(name)).unwrap())).unwrap()
+}
+
+pub(super) fn generate(dir: &Path) -> PathBuf {
+    let mut rng = StdRng::seed_from_u64(1947);
+    let mut sample = stack(dir, "sample.tif");
+    let mut open = stack(dir, "open.tif");
+    let mut reference = stack(dir, "reference.tif");
+    let mut reference_open = stack(dir, "reference-open.tif");
+    let beam = Poisson::new(16000.).unwrap();
+    for bin in 0..BINS {
+        let time = (edge(bin) + edge(bin + 1)) * 0.5;
+        let width = 1.0_f64.hypot((time - T0_US) * 0.01 / PATH_M);
+        let mut mean = [0.; 3];
+        let mut weight_sum = 0.;
+        for j in -24..=24 {
+            let x = f64::from(j) * 0.25;
+            let w = (-x * x).exp();
+            let t = time + x * width;
+            let fe = cross_section(t, 55., 48.);
+            let fluorine = cross_section(t, 19., 58.);
+            for (v, density) in mean.iter_mut().zip([THIN, THICK, REFERENCE]) {
+                *v += w * (-density[0] * fe - density[1] * fluorine).exp();
+            }
+            weight_sum += w;
+        }
+        let distributions = mean.map(|m| Poisson::new(16000. * m / weight_sum).unwrap());
+        let mut frames = [[0u32; SIDE * SIDE]; 4];
+        for i in 0..SIDE * SIDE {
+            let half = usize::from(i % SIDE >= SIDE / 2);
+            frames[0][i] = distributions[half].sample(&mut rng) as u32;
+            frames[1][i] = beam.sample(&mut rng) as u32;
+            frames[2][i] = distributions[2].sample(&mut rng) as u32;
+            frames[3][i] = beam.sample(&mut rng) as u32;
+        }
+        for (encoder, frame) in [&mut sample, &mut open, &mut reference, &mut reference_open]
+            .into_iter()
+            .zip(frames)
+        {
+            encoder
+                .write_image::<Gray32>(SIDE as u32, SIDE as u32, &frame)
+                .unwrap();
+        }
+    }
+    let path = dir.join("edges.txt");
+    std::fs::write(
+        &path,
+        (0..=BINS)
+            .map(|i| format!("{}\n", edge(i)))
+            .collect::<String>(),
+    )
+    .unwrap();
+    path
+}

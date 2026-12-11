@@ -55,3 +55,6 @@ fn main() -> eframe::Result {
 
 #[cfg(test)]
 mod startup;
+
+#[cfg(test)]
+mod walkthrough;
