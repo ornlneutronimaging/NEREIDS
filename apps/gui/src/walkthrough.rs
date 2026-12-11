@@ -350,6 +350,7 @@ fn measured_tiff_axis_and_normalization() {
     gui.state_mut().state.rois.push(selected);
     gui.run_steps(2);
     gui.get_by_label("Union of 2 regions");
+    experiment::energy_axis_without_path(&mut gui, dir.path());
 }
 
 fn number(gui: &mut Gui, label: &str, value: f64) {

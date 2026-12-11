@@ -563,7 +563,9 @@ fn compute_energies(state: &AppState, n_tof: usize) -> Result<Vec<f64>, String> 
     })?;
 
     if state.spectrum_unit == SpectrumUnit::TofMicroseconds {
-        state.require_flight_path()?;
+        state
+            .require_flight_path()
+            .map_err(|_| crate::state::MEASURED_TIME_PATH_REQUIRED)?;
     }
     let energies = match (state.spectrum_unit, state.spectrum_kind) {
         (SpectrumUnit::TofMicroseconds, SpectrumValueKind::BinEdges) => {

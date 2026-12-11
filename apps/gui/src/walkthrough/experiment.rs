@@ -484,3 +484,83 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
     }
     assert!(maps.uncertainty_maps[0][[0, 1]] > maps.uncertainty_maps[0][[0, 0]]);
 }
+
+pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
+    use tiff::encoder::{TiffEncoder, colortype::Gray32Float};
+    let sample = dir.join("transmission.tif");
+    let axis = dir.join("energy.txt");
+    {
+        let mut stack = TiffEncoder::new(std::fs::File::create(&sample).unwrap()).unwrap();
+        for _ in 0..16 {
+            stack.write_image::<Gray32Float>(1, 1, &[0.5]).unwrap();
+        }
+    }
+    std::fs::write(
+        &axis,
+        (1..=17).map(|i| format!("{i}\n")).collect::<String>(),
+    )
+    .unwrap();
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/single-pixel.h5");
+    pick(gui, "📂 Open", &project);
+    activate(gui, Role::Link, "Configure");
+    number(gui, "Flight Path (m):", 0.);
+    activate(gui, Role::Link, "Load");
+    gui.get_by_label("Transmission TIFF").click_accesskit();
+    gui.run_steps(2);
+    pick(gui, "Click to select Transmission...", &sample);
+    pick(gui, "Click to select spectrum file...", &axis);
+    activate(gui, Role::Link, "Normalize");
+    let s = &mut gui.state_mut().state;
+    assert!(
+        s.preparation_error
+            .as_deref()
+            .unwrap()
+            .contains("measured times")
+    );
+    assert!(s.normalized.is_none() && s.energies.is_none());
+    s.status_message = "Unchanged inputs".into();
+    gui.run_steps(3);
+    assert_eq!(gui.state().state.status_message, "Unchanged inputs");
+    activate(gui, Role::Link, "Load");
+    activate(gui, Role::RadioButton, "Energy (eV)");
+    activate(gui, Role::Link, "Normalize");
+    let s = &gui.state().state;
+    assert!(s.preparation_error.is_none());
+    assert_eq!(s.energies.as_ref().unwrap()[0], 2_f64.sqrt());
+    activate(gui, Role::Link, "Analyze");
+    press(gui, "●");
+    let state = &gui.state().state;
+    let fit = state.pixel_fit_result.as_ref().unwrap();
+    assert!(fit.converged && (fit.densities[0] - std::f64::consts::LN_2).abs() < 1e-5);
+    assert!(fit.energy_scale_flight_path_m.is_none());
+    assert!(
+        crate::transmission::fitted_spectrum(state, fit, state.energies.as_ref().unwrap())
+            .unwrap()
+            .iter()
+            .all(|v| (v - 0.5).abs() < 1e-5)
+    );
+    advanced(gui);
+    activate(
+        gui,
+        Role::CheckBox,
+        "Fit detector time offset and flight path",
+    );
+    assert!(
+        gui.state()
+            .state
+            .fit_path_requirement()
+            .unwrap()
+            .contains("fit the energy scale")
+    );
+    activate(
+        gui,
+        Role::CheckBox,
+        "Fit detector time offset and flight path",
+    );
+    activate(gui, Role::Link, "Configure");
+    activate(gui, Role::CheckBox, "Enable broadening");
+    assert_eq!(
+        gui.state().state.fit_path_requirement(),
+        Some(crate::state::BROADENING_PATH_REQUIRED)
+    );
+}

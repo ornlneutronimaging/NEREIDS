@@ -17,7 +17,9 @@ enum Panel {
 
 impl Panel {
     fn new(state: &AppState) -> Result<Self, String> {
-        state.require_flight_path()?;
+        if let Some(reason) = state.fit_path_requirement() {
+            return Err(reason.into());
+        }
         if display_as_counts(state) {
             return crate::counts::Acquisition::new(state).map(Self::Counts);
         }
@@ -65,6 +67,9 @@ pub(super) fn calibrate_pixel(
     ),
     String,
 > {
+    state
+        .require_flight_path()
+        .map_err(|_| "A flight path is required for reference calibration.")?;
     let (y, x) = state.selected_pixel.ok_or("Select a reference pixel")?;
     let panel = Panel::new(state)?;
     let (h, w) = panel.shape();

@@ -48,6 +48,9 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
     let previous_beamline = state.beamline;
     let previous_charges = (state.proton_charge_sample, state.proton_charge_ob);
     design::card_with_header(ui, "Beamline Parameters", None, |ui| {
+        if let Some(reason) = state.fit_path_requirement() {
+            ui.label(reason);
+        }
         egui::Grid::new("beamline_grid")
             .num_columns(4)
             .spacing([8.0, 6.0])

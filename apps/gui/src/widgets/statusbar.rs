@@ -63,7 +63,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, state: &AppState, rss_bytes: u64) {
 
                 let fp_text = match state.require_flight_path() {
                     Ok(path) => format!("Flight path: {path} m"),
-                    Err(message) => message.to_owned(),
+                    Err(_) => "Flight path unset".to_owned(),
                 };
                 ui.label(egui::RichText::new(fp_text).small().color(colors.fg2));
 

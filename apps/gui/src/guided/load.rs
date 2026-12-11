@@ -147,9 +147,11 @@ fn tiff_pair_tab(ui: &mut egui::Ui, state: &mut AppState) {
 fn transmission_tiff_tab(ui: &mut egui::Ui, state: &mut AppState) {
     design::card(ui, |ui| {
         ui.label(
-            egui::RichText::new("Load pre-normalized transmission TIFF stack with TOF spectrum.")
-                .size(10.0)
-                .color(ThemeColors::from_ctx(ui.ctx()).fg3),
+            egui::RichText::new(
+                "Load a pre-normalized transmission TIFF stack and its time or energy spectrum.",
+            )
+            .size(10.0)
+            .color(ThemeColors::from_ctx(ui.ctx()).fg3),
         );
         ui.add_space(8.0);
 
@@ -214,7 +216,7 @@ fn tiff_drop_zone(
     }
 }
 
-/// Simplified spectrum file section: drop zone, no unit/kind toggles.
+/// Select a spectrum file and its axis units.
 fn spectrum_section(ui: &mut egui::Ui, state: &mut AppState) {
     ui.label(egui::RichText::new("Spectrum File").strong());
 
@@ -233,7 +235,7 @@ fn spectrum_section(ui: &mut egui::Ui, state: &mut AppState) {
         ui,
         loaded,
         &display,
-        "CSV/TXT/DAT with TOF bin edges or centers",
+        "CSV/TXT/DAT with bin edges or centers",
     );
     if resp.clicked() {
         state.file_dialogs.pick_file(
@@ -245,6 +247,31 @@ fn spectrum_section(ui: &mut egui::Ui, state: &mut AppState) {
         );
     }
 
+    if state.input_mode == InputMode::TransmissionTiff
+        && state
+            .spectrum_path
+            .as_deref()
+            .is_some_and(|p| !tiff::is_frame_starts(p))
+    {
+        use nereids_io::spectrum::SpectrumUnit;
+        let previous = state.spectrum_unit;
+        ui.horizontal(|ui| {
+            ui.label("Spectrum units");
+            ui.radio_value(
+                &mut state.spectrum_unit,
+                SpectrumUnit::TofMicroseconds,
+                "Time (µs)",
+            );
+            ui.radio_value(
+                &mut state.spectrum_unit,
+                SpectrumUnit::EnergyEv,
+                "Energy (eV)",
+            );
+        });
+        if previous != state.spectrum_unit {
+            super::normalize::beamline_changed(state);
+        }
+    }
     if let Some(ref vals) = state.spectrum_values {
         ui.label(
             egui::RichText::new(format!("Parsed: {} values", vals.len()))

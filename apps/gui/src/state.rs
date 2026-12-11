@@ -22,6 +22,9 @@ pub(crate) use session::*;
 mod workflow;
 pub(crate) use workflow::*;
 
+pub(crate) const MEASURED_TIME_PATH_REQUIRED: &str =
+    "A flight path is required to convert measured times to energy. Enter it in Configure.";
+
 type MapResult = Result<(MapDisplay, Option<crate::counts::PixelFits>), String>;
 
 /// Main application state.
@@ -266,6 +269,38 @@ impl AppState {
             Ok(path)
         } else {
             Err("A flight path is required. Enter it in Configure.")
+        }
+    }
+
+    pub(crate) fn fit_path_requirement(&self) -> Option<&'static str> {
+        if self.require_flight_path().is_ok() {
+            None
+        } else if self.spectrum_unit == SpectrumUnit::TofMicroseconds {
+            Some(MEASURED_TIME_PATH_REQUIRED)
+        } else if self.calibration.is_some() {
+            Some(
+                "A flight path is required to apply the reference calibration. Enter it in Configure.",
+            )
+        } else if self.resolution_enabled
+            || self
+                .transmission_settings
+                .instrument
+                .as_ref()
+                .is_some_and(|instrument| {
+                    use nereids_io::project::settings::{
+                        FitParameter::Fixed, TransmissionInstrument,
+                    };
+                    !matches!(
+                        instrument,
+                        TransmissionInstrument::Gaussian([Fixed(0.), Fixed(0.), Fixed(0.)])
+                    )
+                })
+        {
+            Some(BROADENING_PATH_REQUIRED)
+        } else if self.fit_energy_scale {
+            Some("A flight path is required to fit the energy scale. Enter it in Configure.")
+        } else {
+            None
         }
     }
 

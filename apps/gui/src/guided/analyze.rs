@@ -329,7 +329,11 @@ fn run_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
         || (state.normalized.is_some() && state.energies.is_some()))
         && (has_enabled_iso || has_enabled_grp);
 
-    let can_run = ready && state.require_flight_path().is_ok() && !state.is_fitting;
+    let missing_path = state.fit_path_requirement();
+    if let Some(message) = missing_path {
+        ui.label(message);
+    }
+    let can_run = ready && missing_path.is_none() && !state.is_fitting;
 
     ui.horizontal(|ui| {
         if ui

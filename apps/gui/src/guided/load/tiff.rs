@@ -43,6 +43,12 @@ fn tiff_load_suffix(info: &nereids_io::tiff::TiffLoadInfo) -> String {
     suffix
 }
 
+pub(super) fn is_frame_starts(path: &std::path::Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.to_lowercase().ends_with("_spectra.txt"))
+}
+
 /// Load all data: TIFF stacks + spectrum file with validation and auto-detect.
 pub(super) fn load_all_data(state: &mut AppState) {
     state.invalidate_results();
@@ -126,10 +132,7 @@ pub(super) fn load_all_data(state: &mut AppState) {
 
     if let Some(ref path) = state.spectrum_path {
         use nereids_io::spectrum::{SpectrumFormat, SpectrumValueKind};
-        let sidecar = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.to_lowercase().ends_with("_spectra.txt"));
+        let sidecar = is_frame_starts(path);
         let format = if sidecar {
             SpectrumFormat::FrameStartsSeconds
         } else {
@@ -148,7 +151,9 @@ pub(super) fn load_all_data(state: &mut AppState) {
                     state.load_error = true;
                     return;
                 };
-                state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
+                if sidecar || state.input_mode != InputMode::TransmissionTiff {
+                    state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
+                }
                 state.log_provenance(
                     ProvenanceEventKind::DataLoaded,
                     format!(
@@ -207,6 +212,7 @@ pub(crate) fn on_tiff_open_beam_picked(state: &mut AppState, path: std::path::Pa
 /// TOF spectrum file picked.
 pub(crate) fn on_spectrum_picked(state: &mut AppState, path: std::path::PathBuf) {
     state.spectrum_path = Some(path);
+    state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
     state.spectrum_values = None;
     state.sample_data = None;
     state.open_beam_data = None;

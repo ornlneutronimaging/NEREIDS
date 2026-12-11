@@ -17,6 +17,7 @@ pub(crate) struct Settings {
     excluded: Vec<bool>,
     layout: Layout,
     scale: EnergyScale,
+    physical_path_m: Option<f64>,
 }
 pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
     let geometry_changed = state.calibration.is_none()
@@ -119,10 +120,7 @@ impl Settings {
         edges: Option<Vec<f64>>,
         resolution: Option<Resolution>,
     ) -> Result<Self, String> {
-        let scale = EnergyScale {
-            t0_us: state.beamline.delay_us,
-            flight_path_m: state.beamline.flight_path_m,
-        };
+        let scale = fit_clock(state)?;
         let times = measured_times(state, energies, scale)?;
         let panel = crate::panel_settings::transmission(state);
         let spectrum = panel.spectrum;
@@ -188,6 +186,7 @@ impl Settings {
             excluded,
             layout,
             scale,
+            physical_path_m: state.require_flight_path().ok(),
         })
     }
     pub(crate) fn names(&self) -> &[String] {
@@ -305,7 +304,7 @@ impl Settings {
             },
             anorm: 1.,
             baseline_e_ref_ev: Some(f.reference_energy_ev),
-            energy_scale_flight_path_m: Some(self.scale.flight_path_m),
+            energy_scale_flight_path_m: self.physical_path_m,
             ..Default::default()
         };
         for p in &f.parameters {
@@ -322,8 +321,12 @@ impl Settings {
                     out.temperature_k = Some(p.value);
                     out.temperature_k_unc = p.standard_error;
                 }
-                Role::TimeZero => out.t0_us = Some(p.value - self.scale.t0_us),
-                Role::FlightPath => out.l_scale = Some(p.value / self.scale.flight_path_m),
+                Role::TimeZero if self.physical_path_m.is_some() => {
+                    out.t0_us = Some(p.value - self.scale.t0_us)
+                }
+                Role::FlightPath if self.physical_path_m.is_some() => {
+                    out.l_scale = Some(p.value / self.scale.flight_path_m)
+                }
                 _ => {}
             }
         }
@@ -361,9 +364,9 @@ impl Settings {
             background_maps: Some(std::array::from_fn(|_| empty())),
             back_d_map: Some(empty()),
             back_f_map: Some(empty()),
-            t0_us_map: Some(empty()),
-            l_scale_map: Some(empty()),
-            energy_scale_flight_path_m: Some(self.scale.flight_path_m),
+            t0_us_map: self.physical_path_m.map(|_| empty()),
+            l_scale_map: self.physical_path_m.map(|_| empty()),
+            energy_scale_flight_path_m: self.physical_path_m,
             baseline_e_ref_ev: Some(self.layout.normalization.reference_ev),
             n_total: coords.len(),
             ..Default::default()
@@ -424,8 +427,12 @@ impl Settings {
                 display.temperature_k_unc.unwrap_or(f64::NAN);
             out.back_d_map.as_mut().unwrap()[xy] = display.back_d.unwrap();
             out.back_f_map.as_mut().unwrap()[xy] = display.back_f.unwrap();
-            out.t0_us_map.as_mut().unwrap()[xy] = display.t0_us.unwrap();
-            out.l_scale_map.as_mut().unwrap()[xy] = display.l_scale.unwrap();
+            if let (Some(map), Some(value)) = (&mut out.t0_us_map, display.t0_us) {
+                map[xy] = value;
+            }
+            if let (Some(map), Some(value)) = (&mut out.l_scale_map, display.l_scale) {
+                map[xy] = value;
+            }
         }
         Ok(out)
     }
@@ -455,6 +462,20 @@ pub(crate) fn preview(
         },
     )
     .map_err(|e| format!("{e:?}"))
+}
+
+fn fit_clock(state: &AppState) -> Result<EnergyScale, &'static str> {
+    if let Some(reason) = state.fit_path_requirement() {
+        return Err(reason);
+    }
+    Ok(match state.require_flight_path() {
+        Ok(path) => EnergyScale {
+            t0_us: state.beamline.delay_us,
+            flight_path_m: path,
+        },
+        // For an energy-only fit the coordinate scale cancels in the inverse conversion.
+        Err(_) => EnergyScale::nominal(1.),
+    })
 }
 
 fn measured_times(
@@ -490,13 +511,12 @@ pub(crate) fn measured_edges(state: &AppState, n: usize) -> Result<Option<Vec<f6
                 if values.len() != n + 1 {
                     return Err("Energy grid and measured bin edges differ in length".into());
                 }
-                let scale = nereids_core::units::EnergyScale {
-                    t0_us: state.beamline.delay_us,
-                    flight_path_m: state.beamline.flight_path_m,
-                };
                 let clock: Vec<_> = match unit {
                     SpectrumUnit::TofMicroseconds => values.as_ref().clone(),
-                    SpectrumUnit::EnergyEv => values.iter().map(|&e| scale.tof_us(e)).collect(),
+                    SpectrumUnit::EnergyEv => {
+                        let scale = fit_clock(state)?;
+                        values.iter().map(|&e| scale.tof_us(e)).collect()
+                    }
                 };
                 Some(clock)
             }
@@ -515,21 +535,16 @@ pub(crate) fn fitted_spectrum(
     if materials.is_empty() || !result.converged {
         return None;
     }
-    let nominal = EnergyScale::nominal(
-        result
-            .energy_scale_flight_path_m
-            .unwrap_or(state.beamline.flight_path_m),
-    );
-    let clock = EnergyScale {
-        t0_us: state.beamline.delay_us,
-        ..nominal
-    };
+    let mut clock = fit_clock(state).ok()?;
+    if let Some(path) = result.energy_scale_flight_path_m {
+        clock.flight_path_m = path;
+    }
     let times: Vec<_> = measured_times(state, energies, clock)
         .ok()?
         .into_iter()
         .map(|t| t - clock.t0_us)
         .collect();
-    let path = nominal.flight_path_m * result.l_scale.unwrap_or(1.);
+    let path = clock.flight_path_m * result.l_scale.unwrap_or(1.);
     let instrument = if let Some(c) = &state.calibration {
         Some(c.resolution.clone())
     } else {
@@ -567,10 +582,10 @@ pub(crate) fn fitted_spectrum(
         *p = Fixed(b);
     }
     let groups = materials.iter().map(|r| vec![(r, 1.)]).collect::<Vec<_>>();
-    let edges = measured_edges(state, times.len()).ok()?.map(|clock| {
-        clock
+    let edges = measured_edges(state, times.len()).ok()?.map(|edges| {
+        edges
             .into_iter()
-            .map(|t| t - state.beamline.delay_us)
+            .map(|t| t - clock.t0_us)
             .collect::<Vec<_>>()
     });
     predict_sampled_transmission(
