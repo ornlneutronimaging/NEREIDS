@@ -47,7 +47,7 @@ Invoking `review-core` from this skill is the sanctioned Workflow opt-in
 ## Arguments
 
 - No arguments: `review-core` auto-discovers all `.claude/worktrees/*/`
-  branches diverged from main.
+  branches diverged from next.
 - Branch name: scope to a single branch — pass it through as
   `branches: ["<name>"]`.
 - `--skip-codex`: pass `skipCodex: true` (single-LLM-family; every **P0/P1**
@@ -73,7 +73,7 @@ Call the **Workflow** tool:
 ```
 Workflow(name="review-core", args={
   round: <N>,                      // 1 on the first round
-  base: "main",
+  base: "next",
   branches: <["branch"] | omit to auto-discover>,
   skipCodex: <true if --skip-codex>,
   priorFindings: <prev round's findings, or omit on round 1>,  // see Step 5
@@ -262,7 +262,7 @@ After the user approves:
 1. Merge PRs in `mergeOrder` using `gh pr merge --squash --delete-branch`.
 2. Clean up worktrees: `git worktree remove {path} --force` per merged branch.
 3. Delete local branches: `git branch -D {branch}` per branch.
-4. Run `/post-merge` (pulls main, `cargo clean && pixi run build`, workspace
+4. Run `/post-merge` (pulls next, `cargo clean && pixi run build`, workspace
    tests, Python tests, issue verification, memory updates).
 
 **IMPORTANT**: `pixi run build` must run first after `cargo clean` — it catches

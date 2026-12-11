@@ -17,7 +17,7 @@ or any variation, invoke THIS skill.
 
 ## Arguments
 
-- No arguments: auto-discover all `.Codex/worktrees/*/` branches diverged from main
+- No arguments: auto-discover all `.Codex/worktrees/*/` branches diverged from next
 - Branch name: scope to a single branch (e.g., `review-pipeline fix/my-branch`)
 - `--skip-codex`: skip the Codex external review stage
 
@@ -43,7 +43,7 @@ git worktree list
 ```
 
 For each worktree under `.Codex/worktrees/`, check if the branch has diverged
-from main (`git log main..HEAD --oneline`). Skip worktrees with no new commits.
+from next (`git log next..HEAD --oneline`). Skip worktrees with no new commits.
 
 If `$ARGUMENTS` specifies a branch name, filter to just that one.
 
@@ -52,7 +52,7 @@ If `$ARGUMENTS` specifies a branch name, filter to just that one.
 For each discovered branch, collect changed files:
 
 ```bash
-cd {worktree_path} && git diff --name-only main...HEAD
+cd {worktree_path} && git diff --name-only next...HEAD
 ```
 
 Build a file overlap matrix and suggest merge order:
@@ -77,7 +77,7 @@ per worktree with this prompt:
 
 > You are auditing the branch `{branch}` at `{worktree_path}`.
 >
-> 1. Run `git diff main...HEAD` to see all changes
+> 1. Run `git diff next...HEAD` to see all changes
 > 2. Read each changed file in full
 > 3. Audit for:
 >    - Logic bugs, panics (`unwrap`, `expect`, array indexing)
@@ -122,10 +122,10 @@ codex exec --sandbox read-only --skip-git-repo-check \
   -C {worktree_path} \
   --output-last-message /tmp/codex-review-{branch_slug}.md \
   "$(cat <<'PROMPT'
-You are reviewing the changes on the current branch (HEAD) against `main`
+You are reviewing the changes on the current branch (HEAD) against `next`
 in the NEREIDS repository.
 
-1. Run `git diff main...HEAD` to see all changes.
+1. Run `git diff next...HEAD` to see all changes.
 2. Read each changed file in full.
 3. Audit for:
    - Logic bugs, panics (unwrap, expect, array indexing)
@@ -151,7 +151,7 @@ mostly noise for our purposes.
 - `--sandbox read-only` — review only reads code; no need for write access.
 - `--skip-git-repo-check` — defensive; we always invoke from inside a repo
   but this avoids friction in nested-worktree edge cases.
-- `-C {worktree_path}` — sets working dir explicitly so `git diff main...HEAD`
+- `-C {worktree_path}` — sets working dir explicitly so `git diff next...HEAD`
   resolves correctly per worktree.
 - `--output-last-message <file>` — captures the agent's final message
   cleanly; far easier than parsing JSONL.
@@ -159,7 +159,7 @@ mostly noise for our purposes.
 **Known pitfalls** (as of April 2026, codex-cli 0.46 → 0.125):
 
 - The `review` subcommand was removed (or was never a thing in 0.x). Do
-  not use `codex review --base main` — it errors with
+  not use `codex review --base next` — it errors with
   `unexpected argument '--base' found / Usage: codex <PROMPT>`.
 - Slash commands (`/review`, `/test`, etc.) work only in interactive
   TUI sessions; they cannot be invoked from `codex exec`.
@@ -307,7 +307,7 @@ After user approves:
 1. Merge PRs in recommended order using `gh pr merge --squash --delete-branch`
 2. Clean up worktrees: `git worktree remove {path} --force` for each merged branch
 3. Delete local branches: `git branch -D {branch}` for each
-4. Run `/post-merge` which handles: pull main, `cargo clean && pixi run build`,
+4. Run `/post-merge` which handles: pull next, `cargo clean && pixi run build`,
    workspace tests, Python tests, issue verification, memory updates
 
 **IMPORTANT**: `pixi run build` must run first after `cargo clean`. It catches

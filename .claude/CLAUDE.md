@@ -95,7 +95,7 @@ diff. Deferral requires an explicit engineering reason; reviewer load,
 effort, or "top-N" batching are never valid reasons. Never propose a
 narrower fix list as the recommended option.
 
-**Post-merge**: run `/post-merge` for the integration gate on merged main.
+**Post-merge**: run `/post-merge` for the integration gate on the merged `next` commit.
 
 ## Validation Patterns
 
@@ -136,7 +136,12 @@ when working single-threaded on one feature branch.
 ## Git Workflow
 
 - **origin**: `ornlneutronimaging/NEREIDS` — primary repo, issues, releases,
-  main branch.  All branches and PRs are pushed here directly.
+  and pull requests.
+- Branch features from `next` and merge their PRs into `next`.
+- Fast-forward `qa` to `next` and push a lightweight RC tag. On acceptance,
+  fast-forward `main` to that same commit and push a lightweight stable tag.
+  Both `qa` and `main` advance by fast-forward only and never receive merges.
+  Hold `next` at the candidate so all three branches coincide at release.
 - No other remotes configured.  The `KedoKudo/NEREIDS` fork exists on GitHub
   but is not added as a local remote (removed to avoid `gh` targeting the
   wrong repo).

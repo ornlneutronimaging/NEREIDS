@@ -31,13 +31,18 @@ cargo test --workspace --exclude nereids-python
 
 ## Branch and PR Workflow
 
-1. Create a feature branch from `main`
+1. Create a feature branch from `next`
 2. Make changes, commit with GPG signatures (`git commit -S`)
-3. Push and open a PR against `main`
+3. Push and open a PR against `next`
 4. All PRs go through the review pipeline before merge
 
 The repository uses a single remote (`origin` = `ornlneutronimaging/NEREIDS`).
 All branches and PRs are pushed directly.
+
+The release branches `qa` and `main` only fast-forward. The release owner
+fast-forwards `qa` to `next` and pushes a lightweight candidate tag. On
+acceptance, the owner fast-forwards `main` to the same commit and pushes a
+lightweight stable tag. See [Releases](./releases.md).
 
 ## Code Guidelines
 

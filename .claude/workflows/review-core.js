@@ -38,7 +38,7 @@ export const meta = {
 // args (all optional):
 //   args.branches     : string[]  explicit branch list to review (default:
 //                                  auto-discover diverged worktree branches)
-//   args.base         : string    base ref to diff against (default 'main')
+//   args.base         : string    base ref to diff against (default 'next')
 //   args.round        : integer   review round number, for the header (default 1)
 //   args.priorFindings: object[]  last round's findings ({branch,file,line,title})
 //                                  used to tag RECURRING (default none)
@@ -60,7 +60,7 @@ else if (typeof args === 'string' && args.trim().startsWith('{')) {
   }
 }
 const BRANCHES = Array.isArray(A.branches) && A.branches.length ? A.branches : null
-const BASE = A.base || 'main'
+const BASE = A.base || 'next'
 const ROUND = Number.isInteger(A.round) ? A.round : 1
 const PRIOR = Array.isArray(A.priorFindings) ? A.priorFindings : []
 const SKIP_CODEX = A.skipCodex === true

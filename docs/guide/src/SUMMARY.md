@@ -13,3 +13,4 @@
 - [Architecture](./architecture.md)
 - [Physics Reference](./physics.md)
 - [Contributing](./contributing.md)
+- [Releases](./releases.md)
