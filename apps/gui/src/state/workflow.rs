@@ -291,9 +291,7 @@ pub(crate) struct DetectTraceEntry {
 
 /// Progress state for spatial mapping.
 ///
-/// Holds an `Arc<AtomicUsize>` shared with the background thread and the
-/// pixel total.  Display code reads the atomic directly each frame — no
-/// intermediate polling step, no sync issues.
+/// The counter and cancellation token are shared with the mapping worker.
 pub(crate) struct FittingProgress {
     pub(crate) cancel: Arc<AtomicBool>,
     counter: Arc<AtomicUsize>,

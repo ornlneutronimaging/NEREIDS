@@ -2,8 +2,6 @@
 //!
 //! Theme-aware widgets resolve colors from the egui context (`ThemeColors`)
 //! or from `semantic` constants.
-//! Prototype reference: `.prototypes/D_hybrid_v4.html` CSS §Cards & Forms,
-//! §Tabs, §Badges, §Content Area, §Toolbar, §Drop Zones.
 
 use crate::state::{
     AppState, EndfFetchResult, EndfStatus, FetchTarget, GuidedStep, ResolutionMode, SpectrumAxis,
@@ -18,16 +16,11 @@ use nereids_physics::resolution::{GaussianParams, Resolution, TabulatedResolutio
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
-/// Semi-transparent red used for resonance energy dip markers on spectrum plots.
-/// Values are manually premultiplied: RGBA(180, 80, 80, 50) → (35, 15, 15, 50).
-pub const RESONANCE_DIP_COLOR: Color32 = Color32::from_rgba_premultiplied(35, 15, 15, 50);
-
-// ── Content Header ──────────────────────────────────────────────
+/// Premultiplied color for resonance energy markers.
+pub(crate) const RESONANCE_DIP_COLOR: Color32 = Color32::from_rgba_premultiplied(35, 15, 15, 50);
 
 /// Page-level title (22px bold) + subtitle (13px fg2).
-///
-/// Prototype: `.content-header h1` + `.content-header p`
-pub fn content_header(ui: &mut Ui, title: &str, subtitle: &str) {
+pub(crate) fn content_header(ui: &mut Ui, title: &str, subtitle: &str) {
     let tc = ThemeColors::from_ctx(ui.ctx());
     ui.label(RichText::new(title).size(22.0).strong());
     if !subtitle.is_empty() {
@@ -36,19 +29,13 @@ pub fn content_header(ui: &mut Ui, title: &str, subtitle: &str) {
     ui.add_space(12.0);
 }
 
-// ── Card ────────────────────────────────────────────────────────
-
-/// Styled card container: bg2 fill, 10px radius, 16px padding, border, shadow.
-/// Adds 14px bottom spacing after the card.
-///
-/// Prototype: `.card { background: var(--bg2); border-radius: 10px; padding: 16px;
-///   box-shadow: var(--card-shadow); border: 1px solid var(--border); }`
-pub fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
+/// Draw a padded card with bottom spacing.
+pub(crate) fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     let tc = ThemeColors::from_ctx(ui.ctx());
     let shadow_alpha = if ui.style().visuals.dark_mode { 76 } else { 20 };
     egui::Frame::NONE
         .fill(tc.bg2)
-        .stroke(Stroke::new(1.0, tc.border))
+        .stroke(Stroke::new(1.0_f32, tc.border))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(16))
         .shadow(Shadow {
@@ -61,11 +48,8 @@ pub fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     ui.add_space(14.0);
 }
 
-/// Card with header row: 14px bold title (left) + optional badge (right).
-/// Then 8px gap before the content closure.
-///
-/// Prototype: `.card` + `.card-header`
-pub fn card_with_header(
+/// Draw a titled card with an optional badge.
+pub(crate) fn card_with_header(
     ui: &mut Ui,
     title: &str,
     header_badge: Option<(&str, BadgeVariant)>,
@@ -85,18 +69,11 @@ pub fn card_with_header(
     });
 }
 
-// ── Underline Tabs ──────────────────────────────────────────────
-
-/// Underline tab bar: accent-colored 2px bottom border on active tab.
-/// Returns `true` if the selection changed (for cache invalidation).
-///
-/// Prototype: `.tab-row { border-bottom: 1px solid var(--border); }`
-///            `.tab-item.active { color: var(--accent); border-bottom-color: var(--accent); }`
-pub fn underline_tabs(ui: &mut Ui, labels: &[&str], selected: &mut usize) -> bool {
+/// Return whether the active tab changed.
+pub(crate) fn underline_tabs(ui: &mut Ui, labels: &[&str], selected: &mut usize) -> bool {
     let tc = ThemeColors::from_ctx(ui.ctx());
     let prev = *selected;
 
-    // Track only the active tab rect — no need to collect all rects.
     let mut active_rect = None;
 
     let row = ui.horizontal(|ui| {
@@ -114,28 +91,25 @@ pub fn underline_tabs(ui: &mut Ui, labels: &[&str], selected: &mut usize) -> boo
         }
     });
 
-    // Draw underlines on a second pass so they don't get clipped by horizontal layout.
     let row_rect = row.response.rect;
     let baseline = row_rect.bottom() + 2.0;
     let painter = ui.painter();
 
-    // Full-width 1px border (prototype: border-bottom on .tab-row)
     painter.line_segment(
         [
             egui::pos2(row_rect.left(), baseline),
             egui::pos2(row_rect.right(), baseline),
         ],
-        Stroke::new(1.0, tc.border),
+        Stroke::new(1.0_f32, tc.border),
     );
 
-    // 2px accent underline on active tab
     if let Some(rect) = active_rect {
         painter.line_segment(
             [
                 egui::pos2(rect.left(), baseline),
                 egui::pos2(rect.right(), baseline),
             ],
-            Stroke::new(2.0, tc.accent),
+            Stroke::new(2.0_f32, tc.accent),
         );
     }
 
@@ -143,20 +117,16 @@ pub fn underline_tabs(ui: &mut Ui, labels: &[&str], selected: &mut usize) -> boo
     *selected != prev
 }
 
-// ── Badge ───────────────────────────────────────────────────────
-
 /// Badge color variant.
 #[derive(Clone, Copy)]
-pub enum BadgeVariant {
+pub(crate) enum BadgeVariant {
     Green,
     Orange,
     Red,
 }
 
 /// Colored pill badge: 4px radius, 10px bold font, semi-transparent background.
-///
-/// Prototype: `.badge { padding: 2px 7px; border-radius: 4px; font-size: 10px; }`
-pub fn badge(ui: &mut Ui, text: &str, variant: BadgeVariant) {
+pub(crate) fn badge(ui: &mut Ui, text: &str, variant: BadgeVariant) {
     let fg = match variant {
         BadgeVariant::Green => semantic::GREEN,
         BadgeVariant::Orange => semantic::ORANGE,
@@ -172,13 +142,8 @@ pub fn badge(ui: &mut Ui, text: &str, variant: BadgeVariant) {
         });
 }
 
-// ── Buttons ─────────────────────────────────────────────────────
-
 /// Accent-filled action button: white bold text on accent background.
-///
-/// Prototype: `.btn-action { background: var(--accent); color: white;
-///   border-radius: 6px; font-size: 11px; font-weight: 600; }`
-pub fn btn_primary(ui: &mut Ui, text: &str) -> Response {
+pub(crate) fn btn_primary(ui: &mut Ui, text: &str) -> Response {
     let tc = ThemeColors::from_ctx(ui.ctx());
     ui.add(
         egui::Button::new(
@@ -192,16 +157,13 @@ pub fn btn_primary(ui: &mut Ui, text: &str) -> Response {
     )
 }
 
-/// Small icon/label button for toolbars. Active state gets accent fill.
-///
-/// Prototype: `.tool-btn { background: var(--bg2); border: 1px solid var(--border); }`
-///            `.tool-btn.active { background: var(--accent); color: white; }`
-pub fn btn_icon(ui: &mut Ui, label: &str, active: bool) -> Response {
+/// Draw a toolbar button with the supplied active state.
+pub(crate) fn btn_icon(ui: &mut Ui, label: &str, active: bool) -> Response {
     let tc = ThemeColors::from_ctx(ui.ctx());
     let (fill, text_color, stroke) = if active {
         (tc.accent, Color32::WHITE, Stroke::NONE)
     } else {
-        (tc.bg2, tc.fg2, Stroke::new(1.0, tc.border))
+        (tc.bg2, tc.fg2, Stroke::new(1.0_f32, tc.border))
     };
     ui.add(
         egui::Button::new(RichText::new(label).size(11.0).strong().color(text_color))
@@ -211,16 +173,8 @@ pub fn btn_icon(ui: &mut Ui, label: &str, active: bool) -> Response {
     )
 }
 
-// ── Drop Zone ───────────────────────────────────────────────────
-
-/// Clickable file drop zone with loaded/unloaded visual states.
-///
-/// Returns a `Response` — callers check `.clicked()` to open a file dialog.
-///
-/// Prototype: `.drop-zone { border: 2px dashed var(--border); border-radius: 10px; }`
-/// Note: egui renders a solid border as an approximation (no native dashed support).
-///            `.drop-zone.loaded { border-style: solid; border-color: var(--green); }`
-pub fn drop_zone(ui: &mut Ui, loaded: bool, label: &str, hint: &str) -> Response {
+/// Return the response for a loaded or empty file drop zone.
+pub(crate) fn drop_zone(ui: &mut Ui, loaded: bool, label: &str, hint: &str) -> Response {
     let tc = ThemeColors::from_ctx(ui.ctx());
     let height = 72.0;
     let width = ui.available_width();
@@ -240,10 +194,9 @@ pub fn drop_zone(ui: &mut Ui, loaded: bool, label: &str, hint: &str) -> Response
             ),
         )
     } else {
-        (tc.fg3, 1.5, Color32::TRANSPARENT)
+        (tc.fg3, 1.5_f32, Color32::TRANSPARENT)
     };
 
-    // Background + border
     painter.rect_filled(rect, CornerRadius::same(10), fill);
     painter.rect_stroke(
         rect,
@@ -252,7 +205,6 @@ pub fn drop_zone(ui: &mut Ui, loaded: bool, label: &str, hint: &str) -> Response
         egui::StrokeKind::Inside,
     );
 
-    // Label text (centered)
     let label_color = if loaded { semantic::GREEN } else { tc.fg2 };
     let label_y = rect.center().y - 6.0;
     painter.text(
@@ -263,7 +215,6 @@ pub fn drop_zone(ui: &mut Ui, loaded: bool, label: &str, hint: &str) -> Response
         label_color,
     );
 
-    // Hint text (below label)
     if !hint.is_empty() {
         painter.text(
             egui::pos2(rect.center().x, label_y + 16.0),
@@ -277,12 +228,8 @@ pub fn drop_zone(ui: &mut Ui, loaded: bool, label: &str, hint: &str) -> Response
     response
 }
 
-// ── Progress Mini ───────────────────────────────────────────────
-
 /// Compact progress bar (80×3px) + text label for toolbar display.
-///
-/// Prototype: `.progress-bar-sm { width: 80px; height: 3px; }`
-pub fn progress_mini(ui: &mut Ui, fraction: f32, text: &str) {
+pub(crate) fn progress_mini(ui: &mut Ui, fraction: f32, text: &str) {
     let tc = ThemeColors::from_ctx(ui.ctx());
     let bar_width = 80.0_f32;
     let bar_height = 3.0_f32;
@@ -292,10 +239,8 @@ pub fn progress_mini(ui: &mut Ui, fraction: f32, text: &str) {
             ui.allocate_exact_size(egui::Vec2::new(bar_width, bar_height), Sense::hover());
         let painter = ui.painter();
 
-        // Background track
         painter.rect_filled(rect, CornerRadius::same(2), tc.bg3);
 
-        // Fill
         let fill_width = bar_width * fraction.clamp(0.0, 1.0);
         if fill_width > 0.0 {
             let fill_rect = Rect::from_min_size(rect.min, egui::Vec2::new(fill_width, bar_height));
@@ -306,13 +251,10 @@ pub fn progress_mini(ui: &mut Ui, fraction: f32, text: &str) {
     });
 }
 
-// ── Stat Row ────────────────────────────────────────────────────
-
 /// Horizontal row of summary stat boxes: bold value + small label.
 ///
 /// Each box: bg3-filled, 6px radius, 12×8 padding.
-/// Prototype: stat summary boxes below normalization controls.
-pub fn stat_row(ui: &mut Ui, stats: &[(&str, &str)]) {
+pub(crate) fn stat_row(ui: &mut Ui, stats: &[(&str, &str)]) {
     let tc = ThemeColors::from_ctx(ui.ctx());
     ui.horizontal(|ui| {
         for (value, label) in stats {
@@ -330,11 +272,9 @@ pub fn stat_row(ui: &mut Ui, stats: &[(&str, &str)]) {
     });
 }
 
-// ── Isotope Chip ────────────────────────────────────────────────
-
 /// Action returned by an isotope chip interaction.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ChipAction {
+pub(crate) enum ChipAction {
     None,
     Remove,
     ToggleEnabled,
@@ -343,8 +283,7 @@ pub enum ChipAction {
 /// Compact isotope chip: colored dot + symbol + density + ENDF badge + remove button.
 ///
 /// Pill shape with bg3 fill (enabled) or bg2 fill (disabled).
-/// Prototype: inline isotope tags in the Configure step.
-pub fn isotope_chip(
+pub(crate) fn isotope_chip(
     ui: &mut Ui,
     symbol: &str,
     density: f64,
@@ -358,20 +297,18 @@ pub fn isotope_chip(
     let fill = if enabled { tc.bg3 } else { tc.bg2 };
     egui::Frame::NONE
         .fill(fill)
-        .stroke(Stroke::new(1.0, tc.border))
+        .stroke(Stroke::new(1.0_f32, tc.border))
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::symmetric(8, 4))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
 
-                // Colored dot (hash-based color)
                 let dot_color = isotope_dot_color(symbol);
                 let (dot_rect, _) = ui.allocate_exact_size(egui::Vec2::splat(8.0), Sense::hover());
                 ui.painter()
                     .circle_filled(dot_rect.center(), 4.0, dot_color);
 
-                // Enable/disable toggle via clicking the symbol
                 let sym_resp = ui.add(
                     egui::Label::new(RichText::new(symbol).size(11.0).strong())
                         .sense(Sense::click()),
@@ -380,14 +317,12 @@ pub fn isotope_chip(
                     action = ChipAction::ToggleEnabled;
                 }
 
-                // Density
                 ui.label(
                     RichText::new(format!("{:.4}", density))
                         .size(10.0)
                         .color(tc.fg2),
                 );
 
-                // ENDF status badge
                 match endf_status {
                     EndfStatus::Pending => badge(ui, "ENDF", BadgeVariant::Orange),
                     EndfStatus::Fetching => {
@@ -397,7 +332,6 @@ pub fn isotope_chip(
                     EndfStatus::Failed => badge(ui, "FAIL", BadgeVariant::Red),
                 }
 
-                // Remove button
                 let x_resp = ui.add(
                     egui::Button::new(RichText::new("✕").size(9.0).color(tc.fg3)).frame(false),
                 );
@@ -407,7 +341,7 @@ pub fn isotope_chip(
             });
         });
 
-    let _ = id; // reserved for density edit popup tracking
+    let _ = id;
     action
 }
 
@@ -415,7 +349,7 @@ pub fn isotope_chip(
 ///
 /// Same visual pattern as `isotope_chip` but with a member count label
 /// ("3 iso") to distinguish groups from individual isotopes.
-pub fn group_chip(
+pub(crate) fn group_chip(
     ui: &mut Ui,
     name: &str,
     n_members: usize,
@@ -430,20 +364,18 @@ pub fn group_chip(
     let fill = if enabled { tc.bg3 } else { tc.bg2 };
     egui::Frame::NONE
         .fill(fill)
-        .stroke(Stroke::new(1.0, tc.border))
+        .stroke(Stroke::new(1.0_f32, tc.border))
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::symmetric(8, 4))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
 
-                // Colored dot (hash-based color from group name)
                 let dot_color = isotope_dot_color(name);
                 let (dot_rect, _) = ui.allocate_exact_size(egui::Vec2::splat(8.0), Sense::hover());
                 ui.painter()
                     .circle_filled(dot_rect.center(), 4.0, dot_color);
 
-                // Enable/disable toggle via clicking the name
                 let sym_resp = ui.add(
                     egui::Label::new(RichText::new(name).size(11.0).strong()).sense(Sense::click()),
                 );
@@ -451,21 +383,18 @@ pub fn group_chip(
                     action = ChipAction::ToggleEnabled;
                 }
 
-                // Member count badge
                 ui.label(
                     RichText::new(format!("{n_members} iso"))
                         .size(9.0)
                         .color(tc.fg3),
                 );
 
-                // Density
                 ui.label(
                     RichText::new(format!("{density:.4}"))
                         .size(10.0)
                         .color(tc.fg2),
                 );
 
-                // ENDF status badge
                 match endf_status {
                     EndfStatus::Pending => badge(ui, "ENDF", BadgeVariant::Orange),
                     EndfStatus::Fetching => {
@@ -475,7 +404,6 @@ pub fn group_chip(
                     EndfStatus::Failed => badge(ui, "FAIL", BadgeVariant::Red),
                 }
 
-                // Remove button
                 let x_resp = ui.add(
                     egui::Button::new(RichText::new("\u{2715}").size(9.0).color(tc.fg3))
                         .frame(false),
@@ -486,12 +414,12 @@ pub fn group_chip(
             });
         });
 
-    let _ = id; // reserved for density edit popup tracking
+    let _ = id;
     action
 }
 
 /// Deterministic dot color for an isotope symbol (hash-based hue).
-pub fn isotope_dot_color(symbol: &str) -> Color32 {
+pub(crate) fn isotope_dot_color(symbol: &str) -> Color32 {
     let mut hash: u32 = 5381;
     for b in symbol.bytes() {
         hash = hash.wrapping_mul(33).wrapping_add(u32::from(b));
@@ -520,11 +448,9 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> Color32 {
     )
 }
 
-// ── Navigation Buttons ──────────────────────────────────────────
-
 /// Action returned by the navigation button bar.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum NavAction {
+pub(crate) enum NavAction {
     None,
     Back,
     Continue,
@@ -536,7 +462,7 @@ pub enum NavAction {
 /// `continue_label`: e.g. `"Continue →"`.
 /// `can_continue`: `false` disables the Continue button.
 /// `hint`: shown when Continue is disabled.
-pub fn nav_buttons(
+pub(crate) fn nav_buttons(
     ui: &mut Ui,
     back_label: Option<&str>,
     continue_label: &str,
@@ -569,21 +495,13 @@ pub fn nav_buttons(
     action
 }
 
-// ── Resolution Card ────────────────────────────────────────────
-
 /// Result from the resolution card widget.
-pub struct ResolutionCardResult {
-    pub changed: bool,
+pub(crate) struct ResolutionCardResult {
+    pub(crate) changed: bool,
 }
 
-/// Shared resolution broadening card: Gaussian parametric or tabulated file.
-///
-/// Used identically in Configure, Forward Model, and Detectability —
-/// `target` tells the dialog dispatcher which card's state a picked
-/// resolution file belongs to. `changed` covers the inline edits only;
-/// file picks resolve through `file_dialog::dispatch_results`, which
-/// applies the same per-card invalidation as the callers.
-pub fn resolution_card(
+/// Edit a parametric or tabulated resolution for the selected panel.
+pub(crate) fn resolution_card(
     ui: &mut Ui,
     enabled: &mut bool,
     mode: &mut ResolutionMode,
@@ -604,7 +522,6 @@ pub fn resolution_card(
             return;
         }
 
-        // Mode selector: Gaussian vs Tabulated
         let is_gaussian = matches!(mode, ResolutionMode::Gaussian { .. });
         ui.horizontal(|ui| {
             if ui.radio(is_gaussian, "Gaussian (parametric)").clicked() && !is_gaussian {
@@ -673,7 +590,6 @@ pub fn resolution_card(
                         );
                     }
                 });
-                // Show summary if loaded, or error if parse failed
                 if let Some(tab) = data {
                     let n = tab.ref_energies().len();
                     let e_min = tab.ref_energies().first().copied().unwrap_or(0.0);
@@ -700,13 +616,8 @@ pub fn resolution_card(
     ResolutionCardResult { changed }
 }
 
-/// Apply a picked tabulated-resolution file to `mode` (dispatch handler
-/// for `DialogIntent::ResolutionFile`). Overwrites `mode` with a fresh
-/// `Tabulated` variant so a pick that resolves on a later frame wins
-/// even if the user toggled the radio in between. Returns `true` when
-/// the mode changed (always — parse failures are recorded in `error`,
-/// matching the previous inline behaviour).
-pub fn apply_resolution_file(
+/// Replace the tabulated resolution with the selected file.
+pub(crate) fn apply_resolution_file(
     mode: &mut ResolutionMode,
     file: std::path::PathBuf,
     flight_path_m: f64,
@@ -727,10 +638,8 @@ pub fn apply_resolution_file(
     true
 }
 
-// ── ENDF Library Name ──────────────────────────────────────────
-
 /// Map an `EndfLibrary` variant to its display name.
-pub fn library_name(lib: EndfLibrary) -> &'static str {
+pub(crate) fn library_name(lib: EndfLibrary) -> &'static str {
     match lib {
         EndfLibrary::EndfB8_0 => "ENDF/B-VIII.0",
         EndfLibrary::EndfB8_1 => "ENDF/B-VIII.1",
@@ -741,10 +650,8 @@ pub fn library_name(lib: EndfLibrary) -> &'static str {
     }
 }
 
-// ── Teleport Pill ──────────────────────────────────────────────
-
 /// Accent-filled pill button that navigates to another guided step.
-pub fn teleport_pill(ui: &mut Ui, label: &str, target: GuidedStep, state: &mut AppState) {
+pub(crate) fn teleport_pill(ui: &mut Ui, label: &str, target: GuidedStep, state: &mut AppState) {
     let accent = ThemeColors::from_ctx(ui.ctx()).accent;
     let btn = egui::Button::new(RichText::new(label).small().color(Color32::WHITE))
         .fill(accent)
@@ -755,27 +662,20 @@ pub fn teleport_pill(ui: &mut Ui, label: &str, target: GuidedStep, state: &mut A
     }
 }
 
-// ── Shared Helpers ─────────────────────────────────────────────────
-
 /// Work item for the ENDF fetch worker.
 ///
 /// `target` identifies which list the result should be routed to:
 /// Configure, ForwardModel, DetectMatrix, or DetectTrace.
 pub(crate) struct EndfWorkItem {
-    pub z: u32,
-    pub a: u32,
-    pub target: FetchTarget,
-    pub isotope: Isotope,
-    pub symbol: String,
-    pub library: EndfLibrary,
+    pub(crate) z: u32,
+    pub(crate) a: u32,
+    pub(crate) target: FetchTarget,
+    pub(crate) isotope: Isotope,
+    pub(crate) symbol: String,
+    pub(crate) library: EndfLibrary,
 }
 
-/// Background worker for ENDF data fetching.
-///
-/// Runs inside a `std::thread::spawn` closure — iterates `work` items,
-/// fetches + parses each, and sends results on `tx`. Supports cancellation.
-/// Results are keyed by `(z, a)` so the receiver can match them to entries
-/// regardless of list mutations during the fetch.
+/// Fetch requested isotope data and send each result to the caller.
 pub(crate) fn endf_fetch_worker(
     work: Vec<EndfWorkItem>,
     cancel: Arc<AtomicBool>,
@@ -862,242 +762,5 @@ pub(crate) fn build_resolution_function(
     }
 }
 
-/// Parameters for [`build_spectrum_x_axis`].
-pub(crate) struct SpectrumXAxisParams<'a> {
-    pub axis: SpectrumAxis,
-    pub energies: Option<&'a [f64]>,
-    pub spectrum_values: Option<&'a [f64]>,
-    pub spectrum_unit: SpectrumUnit,
-    pub spectrum_kind: SpectrumValueKind,
-    pub flight_path_m: f64,
-    pub delay_us: f64,
-    pub n_tof: usize,
-}
-
-/// Build x-axis values and label for a spectrum plot.
-///
-/// Handles all combinations of `SpectrumAxis × SpectrumUnit × SpectrumValueKind`,
-/// including energy-to-TOF conversion with NaN guards for non-positive energies.
-/// Returns `None` if the required data is missing (e.g., no energy grid for EnergyEv axis).
-pub(crate) fn build_spectrum_x_axis(
-    p: &SpectrumXAxisParams<'_>,
-) -> Option<(Vec<f64>, &'static str)> {
-    match p.axis {
-        SpectrumAxis::EnergyEv => Some((p.energies?.to_vec(), "Energy (eV)")),
-        SpectrumAxis::TofMicroseconds => {
-            let v = match p.spectrum_values {
-                Some(v) => v,
-                None => {
-                    return Some(((0..p.n_tof).map(|i| i as f64).collect(), "Frame index"));
-                }
-            };
-            let can_convert = p.flight_path_m.is_finite() && p.flight_path_m > 0.0;
-            match (p.spectrum_unit, p.spectrum_kind) {
-                (SpectrumUnit::TofMicroseconds, SpectrumValueKind::BinEdges) => {
-                    let centers: Vec<f64> = v
-                        .windows(2)
-                        .take(p.n_tof)
-                        .map(|w| 0.5 * (w[0] + w[1]))
-                        .collect();
-                    Some((centers, "TOF (\u{03bc}s)"))
-                }
-                (SpectrumUnit::TofMicroseconds, SpectrumValueKind::BinCenters) => {
-                    Some((v.iter().take(p.n_tof).copied().collect(), "TOF (\u{03bc}s)"))
-                }
-                (SpectrumUnit::EnergyEv, SpectrumValueKind::BinEdges) => {
-                    if can_convert {
-                        let tof_vals: Vec<f64> = v
-                            .windows(2)
-                            .take(p.n_tof)
-                            .map(|w| {
-                                let center = 0.5 * (w[0] + w[1]);
-                                if center > 0.0 {
-                                    nereids_core::units::EnergyScale::nominal(p.flight_path_m)
-                                        .tof_us(center)
-                                        + p.delay_us
-                                } else {
-                                    f64::NAN
-                                }
-                            })
-                            .collect();
-                        Some((tof_vals, "TOF (\u{03bc}s)"))
-                    } else {
-                        let centers: Vec<f64> = v
-                            .windows(2)
-                            .take(p.n_tof)
-                            .map(|w| 0.5 * (w[0] + w[1]))
-                            .collect();
-                        Some((centers, "Energy (eV)"))
-                    }
-                }
-                (SpectrumUnit::EnergyEv, SpectrumValueKind::BinCenters) => {
-                    if can_convert {
-                        let tof_vals: Vec<f64> = v
-                            .iter()
-                            .take(p.n_tof)
-                            .map(|&e| {
-                                if e > 0.0 {
-                                    nereids_core::units::EnergyScale::nominal(p.flight_path_m)
-                                        .tof_us(e)
-                                        + p.delay_us
-                                } else {
-                                    f64::NAN
-                                }
-                            })
-                            .collect();
-                        Some((tof_vals, "TOF (\u{03bc}s)"))
-                    } else {
-                        Some((v.iter().take(p.n_tof).copied().collect(), "Energy (eV)"))
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Draw resonance energy dip markers on a spectrum plot (energy axis only).
-///
-/// Iterates all provided resonance data sets and draws a `VLine`
-/// for each resonance within the data x-range. The caller is responsible
-/// for collecting resonance data from both individual entries and group members.
-pub(crate) fn draw_resonance_dips(
-    plot_ui: &mut egui_plot::PlotUi,
-    all_resonance_data: &[nereids_endf::resonance::ResonanceData],
-    x_values: &[f64],
-) {
-    let (x_min, x_max) = x_values
-        .iter()
-        .copied()
-        .filter(|v| v.is_finite())
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
-            (lo.min(v), hi.max(v))
-        });
-    for res_data in all_resonance_data {
-        for range in &res_data.ranges {
-            for lg in &range.l_groups {
-                for res in &lg.resonances {
-                    if res.energy >= x_min && res.energy <= x_max {
-                        plot_ui.vline(
-                            VLine::new("", res.energy)
-                                .color(RESONANCE_DIP_COLOR)
-                                .width(0.5),
-                        );
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Convert a resonance energy (eV) into the spectrum's active x-axis units.
-///
-/// Mirrors the energy→TOF transform in [`build_spectrum_x_axis`] **including
-/// the fallback branch**: when the TOF axis is selected but `flight_path_m`
-/// is invalid (zero, negative, or non-finite), `build_spectrum_x_axis` falls
-/// back to plotting energy values whenever the input data is in `EnergyEv`
-/// units (and silently relabels the axis). To keep tick positions aligned
-/// with the actual rendered x-axis in that fallback case, this helper does
-/// the same — returns `Some(energy_ev)` when the TOF conversion is undefined
-/// AND the spectrum input is energy-valued.
-///
-/// Returns `None` only when no axis position can be derived: TOF axis with
-/// invalid `flight_path_m` AND spectrum input is already in TOF units (in
-/// which case the spectrum cannot be aligned with energy-input resonances
-/// without a flight path).
-pub(crate) fn resonance_energy_to_axis(
-    energy_ev: f64,
-    axis: SpectrumAxis,
-    spectrum_unit: SpectrumUnit,
-    flight_path_m: f64,
-    delay_us: f64,
-) -> Option<f64> {
-    match axis {
-        SpectrumAxis::EnergyEv => Some(energy_ev),
-        SpectrumAxis::TofMicroseconds => {
-            let can_convert = energy_ev > 0.0 && flight_path_m.is_finite() && flight_path_m > 0.0;
-            if can_convert {
-                Some(
-                    nereids_core::units::EnergyScale {
-                        t0_us: delay_us,
-                        flight_path_m,
-                    }
-                    .tof_us(energy_ev),
-                )
-            } else if matches!(spectrum_unit, SpectrumUnit::EnergyEv) {
-                // Mirror `build_spectrum_x_axis` fallback: when TOF
-                // conversion is unavailable but input is energy-valued,
-                // the spectrum falls back to plotting energy. Strips
-                // need to do the same to stay aligned.
-                Some(energy_ev)
-            } else {
-                None
-            }
-        }
-    }
-}
-
-pub(crate) fn build_fit_line(
-    state: &AppState,
-    result: &crate::fit_display::SpectrumDisplay,
-    x_values: &[f64],
-    n_plot: usize,
-) -> Option<Line<'static>> {
-    let energies = state.energies.as_ref()?;
-    let fitted = crate::transmission::fitted_spectrum(state, result, energies)?;
-    let fit_points = x_values
-        .iter()
-        .zip(fitted)
-        .take(n_plot)
-        .filter(|(x, _)| x.is_finite())
-        .map(|(&x, y)| [x, y])
-        .collect::<PlotPoints>();
-    Some(
-        Line::new("Fit", fit_points)
-            .width(1.25)
-            .color(egui::Color32::from_rgba_unmultiplied(0, 122, 255, 170)),
-    )
-}
-
-// ── Resonance Data Collection ──────────────────────────────────
-
-/// Collect all resonance data and density mapping from enabled isotopes + groups.
-///
-/// Individual isotopes precede group members.
-/// Returns:
-/// - `all_rd`: flat list of ResonanceData (one per individual isotope + one per group member)
-/// - `density_indices`: maps each rd to a density parameter index
-/// - `density_ratios`: abundance ratio for each rd (1.0 for individuals)
-pub(crate) fn collect_all_resonance_data_with_mapping(
-    state: &AppState,
-) -> (
-    Vec<nereids_endf::resonance::ResonanceData>,
-    Vec<usize>,
-    Vec<f64>,
-) {
-    let mut all_rd = Vec::new();
-    let mut indices = Vec::new();
-    let mut ratios = Vec::new();
-    let mut density_idx = 0usize;
-
-    for e in &state.isotope_entries {
-        if e.enabled && e.resonance_data.is_some() {
-            all_rd.push(e.resonance_data.clone().unwrap());
-            indices.push(density_idx);
-            ratios.push(1.0);
-            density_idx += 1;
-        }
-    }
-    for g in &state.isotope_groups {
-        if g.enabled && g.overall_status() == EndfStatus::Loaded {
-            for m in &g.members {
-                if let Some(rd) = &m.resonance_data {
-                    all_rd.push(rd.clone());
-                    indices.push(density_idx);
-                    ratios.push(m.ratio);
-                }
-            }
-            density_idx += 1;
-        }
-    }
-    (all_rd, indices, ratios)
-}
+mod spectrum;
+pub(crate) use spectrum::*;

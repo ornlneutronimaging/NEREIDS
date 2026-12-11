@@ -1,9 +1,0 @@
-apps/gui/src/main.rs
-apps/gui/src/pipeline.rs
-apps/gui/src/studio/mod.rs
-apps/gui/src/widgets/design.rs
-apps/gui/src/widgets/image_view.rs
-apps/gui/src/widgets/mod.rs
-apps/gui/src/widgets/periodic_table.rs
-apps/gui/src/widgets/statusbar.rs
-apps/gui/src/widgets/toolbar.rs

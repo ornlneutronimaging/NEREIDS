@@ -26,8 +26,6 @@ fn test_set_detected_dead_pixels_no_accumulation_across_runs() {
     assert_eq!(mask.iter().filter(|&&m| m).count(), 2);
 }
 
-/// Detection failure falls back to the declared component alone —
-/// a previous detection is never kept.
 #[test]
 fn test_set_detected_dead_pixels_failure_keeps_declared_only() {
     let mut declared = Array2::from_elem((2, 2), false);

@@ -1891,3 +1891,7 @@ source = "Invalidating an isotope key includes every matching group member."
 ["nereids-gui::bin/nereids-gui::guided::configure::tests::mark_pending_resets_status_and_data_for_entries"]
 kind = "closed-form"
 source = "Invalidating an individual isotope removes the cached resonance data for that key."
+
+["nereids-gui::bin/nereids-gui::rerun::tests::clean_workflow_skips_rerun"]
+kind = "closed-form"
+source = "An empty set of invalidated stages requires zero dispatches."
