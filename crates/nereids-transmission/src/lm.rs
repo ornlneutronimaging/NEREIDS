@@ -337,9 +337,8 @@ fn solve(
             iterations,
             active_bounds,
         };
-        let evaluate_trial = |lambda| -> Result<Trial, LmError> {
-            let (parameters, predicted) =
-                linear.trial(&parameters, bounds, &free, lambda, &residuals)?;
+        let step = |lambda| linear.trial(&parameters, bounds, &free, lambda, &residuals);
+        let evaluate = |(parameters, predicted): (Vec<f64>, f64)| -> Result<Trial, LmError> {
             let next = problem.residuals(&parameters)?;
             let cost = chi_square(&next)?;
             let reduction = residuals
@@ -355,44 +354,44 @@ fn solve(
                 predicted,
             })
         };
-        let gradient_tolerance = f64::EPSILON.sqrt() * cost.sqrt();
-        // Require a small free-column residual cosine and negligible relative chi-square change on an undamped projected step.
-        let stationary = free
-            .iter()
-            .all(|&j| linear.gradient[j].abs() <= gradient_tolerance + gradient_roundoff[j]);
-        if stationary {
+        let dof = included - free.len();
+        let variance = if dof == 0 { 1.0 } else { cost / dof as f64 };
+        let undamped = step(0.0);
+        let singular = matches!(undamped, Err(LmError::SingularNormalMatrix));
+        // A predicted χ² reduction ≤ 10⁻⁸ s² bounds linearized corrections to 10⁻⁴ residual-scaled standard errors.
+        if let Ok((parameters_gn, predicted)) = undamped
+            && (0.0..=1e-8 * variance).contains(&predicted)
+            && let Ok(trial) = evaluate((parameters_gn, predicted))
+        {
             let roundoff: f64 = residual_roundoff
                 .iter()
                 .zip(&residuals)
                 .map(|(e, r)| e * (2.0 * r.abs() + e))
                 .sum();
-            let tolerance = 1e-12 * cost + roundoff;
-            match evaluate_trial(0.0) {
-                Ok(trial)
-                    if trial.reduction.abs() <= tolerance && trial.predicted.abs() <= tolerance =>
-                {
-                    if iterations < limit && trial.cost < cost && trial.predicted > 0.0 {
-                        parameters = trial.parameters;
-                        residuals = trial.residuals;
-                        cost = trial.cost;
-                        continue;
-                    }
-                    free.retain(|&j| active_bounds[j] == ActiveBound::Free);
-                    let covariance = linear.covariance(&free)?;
-                    return Ok(LmFit {
-                        state: state(active_bounds),
-                        degrees_of_freedom: included - free.len(),
-                        covariance,
-                    });
-                }
-                Err(LmError::SingularNormalMatrix) => return Err(LmError::SingularNormalMatrix),
-                _ => {}
+            if trial.reduction <= roundoff {
+                free.retain(|&j| active_bounds[j] == ActiveBound::Free);
+                let covariance = linear.covariance(&free)?;
+                return Ok(LmFit {
+                    state: state(active_bounds),
+                    degrees_of_freedom: included - free.len(),
+                    covariance,
+                });
+            }
+            if iterations < limit {
+                parameters = trial.parameters;
+                residuals = trial.residuals;
+                cost = trial.cost;
+                continue;
             }
         }
         if iterations == limit {
-            return Err(LmError::IterationLimit(state(active_bounds)));
+            return Err(if singular {
+                LmError::SingularNormalMatrix
+            } else {
+                LmError::IterationLimit(state(active_bounds))
+            });
         }
-        match evaluate_trial(damping) {
+        match step(damping).and_then(evaluate) {
             Ok(trial) if trial.predicted > 0.0 && trial.reduction > 0.0 => {
                 let gain = trial.reduction / trial.predicted;
                 parameters = trial.parameters;
@@ -401,6 +400,9 @@ fn solve(
                 damping =
                     (damping * (1.0 - (2.0 * gain - 1.0).powi(3)).max(1.0 / 3.0)).max(f64::EPSILON);
                 growth = 2.0;
+            }
+            _ if singular && damping >= 1.0 / f64::EPSILON => {
+                return Err(LmError::SingularNormalMatrix);
             }
             Err(error) if damping >= 1.0 / f64::EPSILON => return Err(error),
             _ => {

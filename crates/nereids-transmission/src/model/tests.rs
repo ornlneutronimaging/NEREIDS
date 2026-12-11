@@ -177,20 +177,34 @@ fn derivative_consistency() {
     }
 }
 
-#[test]
-fn fitted_flight_times_and_width() {
+fn check_flight_times_and_width(direct_log: bool) {
     let scale = EnergyScale {
         flight_path_m: 25.05,
         t0_us: 0.7,
     };
     let timing = 1.7;
     let peaks = [(6.4, 0.06, 0.6), (10.3, 0.08, 0.55)];
+    let transmission = |e: f64, kernel: f64| {
+        let deficit: f64 = peaks
+            .iter()
+            .map(|&(c, w, a)| {
+                let combined = f64::hypot(w, kernel);
+                dip(e, c, combined, a * w / combined)
+            })
+            .sum();
+        1.0 - deficit
+    };
     let m = material(
         (0..=5700)
             .map(|i| {
                 let e = 5.8 + f64::from(i) * 0.001;
-                let deficit: f64 = peaks.iter().map(|&(c, w, a)| dip(e, c, w, a)).sum();
-                (e, -(-deficit).ln_1p())
+                let depth = if direct_log {
+                    -transmission(e, 0.).ln()
+                } else {
+                    let deficit: f64 = peaks.iter().map(|&(c, w, a)| dip(e, c, w, a)).sum();
+                    -(-deficit).ln_1p()
+                };
+                (e, depth)
             })
             .collect(),
     );
@@ -202,14 +216,7 @@ fn fitted_flight_times_and_width() {
         .map(|(i, &t)| {
             let e = scale.energy_ev(t);
             let kernel = 2. * e * timing / (t - scale.t0_us);
-            let deficit: f64 = peaks
-                .iter()
-                .map(|&(c, w, a)| {
-                    let combined = f64::hypot(w, kernel);
-                    dip(e, c, combined, a * w / combined)
-                })
-                .sum();
-            Some(1. - deficit + 1e-4 * (1.2 * i as f64).sin())
+            Some(transmission(e, kernel) + 1e-4 * (1.2 * i as f64).sin())
         })
         .collect();
     let mut l = layout();
@@ -259,6 +266,16 @@ fn fitted_flight_times_and_width() {
     {
         assert!((actual - expected).abs() < budget);
     }
+}
+
+#[test]
+fn fitted_flight_times_and_width() {
+    check_flight_times_and_width(false);
+}
+
+#[test]
+fn fitted_flight_times_and_width_direct_log() {
+    check_flight_times_and_width(true);
 }
 
 #[test]

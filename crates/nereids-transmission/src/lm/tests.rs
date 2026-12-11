@@ -297,3 +297,19 @@ fn logarithm_domain() {
     close(fit.state.parameters[0], (-10.0_f64).exp());
     close(fit.state.chi_square, 0.0);
 }
+
+#[test]
+fn discontinuous_prediction_at_the_mean() {
+    let model = Curve {
+        x: vec![0.; 2],
+        equation: |_, p: &[f64]| {
+            let factor = if p[0] < 1.0 { 1.0 - 1e-12 } else { 1.0 + 1e-12 };
+            (p[0] * factor, vec![factor])
+        },
+    };
+    let standard_error = 1e-5;
+    let data = [Some(1.0 - standard_error), Some(1.0 + standard_error)];
+    let fit = least_squares(&model, &data, &[1.; 2], &[0.8], &[OPEN]).unwrap();
+    assert!(fit.state.iterations < 500);
+    assert!((fit.state.parameters[0] - 1.0).abs() <= 1e-6 * standard_error);
+}
