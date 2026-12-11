@@ -11,7 +11,7 @@ pub(super) fn draw_aligned_tick_row(
     let available_width = ui.available_width();
     let (response, painter) = ui.allocate_painter(
         egui::vec2(available_width, STRIP_HEIGHT),
-        egui::Sense::click_and_drag(),
+        egui::Sense::drag(),
     );
     let plot_frame = *transform.frame();
     let track_left = plot_frame.left().max(response.rect.left());

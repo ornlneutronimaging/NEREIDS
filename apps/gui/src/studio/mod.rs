@@ -10,7 +10,7 @@ use crate::guided::{detectability, forward_model, result_widgets};
 use crate::state::{AppState, Colormap, EndfStatus, SpectrumAxis, StudioDocTab};
 use crate::theme::ThemeColors;
 use crate::widgets::design;
-use crate::widgets::image_view::show_colormapped_image;
+use crate::widgets::image_view::show_colormapped_image_with_roi;
 use egui_plot::{Line, Plot, PlotPoints};
 
 /// Render the Studio mode content.
@@ -221,8 +221,15 @@ fn analysis_map_column(
             egui::vec2(ui.available_width(), strip_height),
             egui::Layout::left_to_right(egui::Align::TOP),
             |ui| {
-                if let Some((y, x)) =
-                    show_colormapped_image(ui, data, "studio_analysis_map", colormap)
+                if let Some((y, x)) = show_colormapped_image_with_roi(
+                    ui,
+                    data,
+                    symbols.get(tile_idx).map_or("Temperature", String::as_str),
+                    colormap,
+                    &[],
+                    state.selected_pixel,
+                )
+                .0
                 {
                     state.selected_pixel = Some((y, x));
                     state.pixel_fit_result = None;

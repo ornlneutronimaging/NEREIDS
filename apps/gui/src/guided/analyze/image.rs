@@ -93,10 +93,11 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .map(|s| compact_isotope_label_from_name(s))
             .collect();
 
-        let (clicked, image_rect) = show_viridis_image_with_roi(
+        let (clicked, image_rect) = show_colormapped_image_with_roi(
             ui,
             &result.density_maps[idx],
-            "density_tex",
+            &result.isotope_labels[idx],
+            crate::state::Colormap::Viridis,
             &state.rois,
             if state.selected_roi.is_some() {
                 None
@@ -160,7 +161,7 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
             let (editor_result, image_rect) = show_image_with_roi_editor(
                 ui,
                 &slice,
-                "analyze_preview_tex",
+                label,
                 crate::state::Colormap::Viridis,
                 &state.rois,
                 sel_roi,
@@ -186,7 +187,7 @@ pub(super) fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
         let (editor_result, image_rect) = show_image_with_roi_editor(
             ui,
             preview,
-            "preview_tex",
+            "Preview (summed counts):",
             crate::state::Colormap::Viridis,
             &state.rois,
             sel_roi,

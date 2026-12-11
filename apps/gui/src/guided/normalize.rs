@@ -5,7 +5,7 @@ use crate::state::{
     SpectrumDataSource,
 };
 use crate::widgets::design::{self, NavAction};
-use crate::widgets::image_view::show_viridis_image;
+use crate::widgets::image_view::show_preview;
 use egui_plot::{Line, Plot, PlotPoints, VLine};
 use ndarray::{Array3, Axis};
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
@@ -185,7 +185,7 @@ fn preview_image_panel(ui: &mut egui::Ui, state: &mut AppState) {
         .transmission
         .index_axis(Axis(0), state.tof_slice_index)
         .to_owned();
-    let _ = show_viridis_image(ui, &slice, "norm_preview_tex");
+    show_preview(ui, &slice, "Transmission preview");
 
     ui.add(
         egui::Slider::new(&mut state.tof_slice_index, 0..=n_tof.saturating_sub(1)).text("TOF bin"),

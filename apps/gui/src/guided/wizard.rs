@@ -50,7 +50,7 @@ fn breadcrumb_bar(ui: &mut egui::Ui, state: &mut AppState) {
                 })
                 .response;
 
-            if is_past && resp.interact(egui::Sense::click()).clicked() {
+            if is_past && design::card_button(resp, label).clicked() {
                 state.wizard_step = idx as u8;
             }
 
@@ -342,7 +342,7 @@ fn wizard_option_card(
         .response;
 
     ui.add_space(8.0);
-    resp.interact(egui::Sense::click()).clicked()
+    design::card_button(resp, title).clicked()
 }
 
 /// Pathway-specific limitations and notes for the Confirm step.

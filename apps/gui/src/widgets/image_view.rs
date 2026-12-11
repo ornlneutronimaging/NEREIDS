@@ -60,38 +60,16 @@ enum RoiDragMode {
     },
 }
 
-/// Display an array with a viridis colormap and pixel selection.
-pub(crate) fn show_viridis_image(
-    ui: &mut egui::Ui,
-    data: &ndarray::Array2<f64>,
-    tex_id: &str,
-) -> Option<(usize, usize)> {
-    show_colormapped_image(ui, data, tex_id, Colormap::Viridis)
-}
-
-/// Display a 2D f64 array with a configurable colormap and click-to-select-pixel.
-pub(crate) fn show_colormapped_image(
-    ui: &mut egui::Ui,
-    data: &ndarray::Array2<f64>,
-    tex_id: &str,
-    colormap: Colormap,
-) -> Option<(usize, usize)> {
-    show_colormapped_image_with_roi(ui, data, tex_id, colormap, &[], None).0
-}
-
-/// Display a viridis-colormapped image with ROI overlays and optional pixel marker.
-///
-/// Returns `(clicked_pixel, image_rect)`.  Each ROI in the slice is drawn
-/// as a semi-transparent blue rectangle overlay.
-/// When `selected_pixel` is `Some`, an orange crosshair is drawn at that pixel.
-pub(crate) fn show_viridis_image_with_roi(
-    ui: &mut egui::Ui,
-    data: &ndarray::Array2<f64>,
-    tex_id: &str,
-    rois: &[RoiSelection],
-    selected_pixel: Option<(usize, usize)>,
-) -> (Option<(usize, usize)>, egui::Rect) {
-    show_colormapped_image_with_roi(ui, data, tex_id, Colormap::Viridis, rois, selected_pixel)
+pub(crate) fn show_preview(ui: &mut egui::Ui, data: &ndarray::Array2<f64>, label: &str) {
+    if data.is_empty() {
+        ui.label("(empty image)");
+        return;
+    }
+    let (response, _, _) =
+        prepare_image_painter(ui, data, label, Colormap::Viridis, egui::Sense::hover());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Image, response.enabled(), label)
+    });
 }
 
 /// Display a colormapped image with ROI overlays and optional pixel marker.
@@ -114,6 +92,9 @@ pub(crate) fn show_colormapped_image_with_roi(
     let (response, painter, image_rect) =
         prepare_image_painter(ui, data, tex_id, colormap, egui::Sense::click());
 
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), tex_id)
+    });
     for roi in rois {
         draw_roi_overlay(&painter, image_rect, (height, width), roi);
     }
@@ -122,9 +103,10 @@ pub(crate) fn show_colormapped_image_with_roi(
         draw_pixel_marker(&painter, image_rect, (height, width), py, px);
     }
 
-    if response.clicked()
-        && let Some(pos) = response.interact_pointer_pos()
-    {
+    if response.clicked() {
+        let pos = response
+            .interact_pointer_pos()
+            .unwrap_or(image_rect.center());
         let (py, px) = screen_to_pixel(pos, image_rect, (height, width));
         return (Some((py, px)), image_rect);
     }
@@ -151,6 +133,9 @@ pub(crate) fn show_image_with_roi_editor(
     let (response, painter, image_rect) =
         prepare_image_painter(ui, data, tex_id, colormap, egui::Sense::click_and_drag());
 
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), tex_id)
+    });
     let dims = (height, width);
     let drag_id = response.id;
     let last_pixel_id = drag_id.with("last_drag_pixel");
@@ -277,24 +262,17 @@ pub(crate) fn show_image_with_roi_editor(
         });
     }
 
-    if shift_held
-        && response.clicked()
-        && let Some(pos) = response.interact_pointer_pos()
-    {
+    if response.clicked() {
+        let pos = response
+            .interact_pointer_pos()
+            .unwrap_or(image_rect.center());
         let (py, px) = screen_to_pixel(pos, image_rect, dims);
-        if let Some(hit_idx) = hit_test_rois(py, px, rois) {
-            result = RoiEditorResult::Selected(hit_idx);
+        result = if shift_held {
+            hit_test_rois(py, px, rois)
+                .map_or(RoiEditorResult::Deselected, RoiEditorResult::Selected)
         } else {
-            result = RoiEditorResult::Deselected;
-        }
-    }
-
-    if !shift_held
-        && response.clicked()
-        && let Some(pos) = response.interact_pointer_pos()
-    {
-        let (py, px) = screen_to_pixel(pos, image_rect, dims);
-        result = RoiEditorResult::ClickedPixel(py, px);
+            RoiEditorResult::ClickedPixel(py, px)
+        };
     }
 
     if !is_dragging {

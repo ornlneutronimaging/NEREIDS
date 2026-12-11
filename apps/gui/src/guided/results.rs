@@ -5,9 +5,9 @@
 //! colormaps, per-tile toolbelt) lives exclusively in Studio mode.
 
 use super::result_widgets;
-use crate::state::{AppState, Colormap, StudioDocTab, UiMode};
+use crate::state::{AppState, StudioDocTab, UiMode};
 use crate::widgets::design;
-use crate::widgets::image_view::show_colormapped_image;
+use crate::widgets::image_view::show_preview;
 
 /// Draw the Results step content.
 pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
@@ -94,7 +94,7 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
             if let Some(sym) = result.isotope_labels.first() {
                 ui.label(egui::RichText::new(sym).small());
             }
-            let _ = show_colormapped_image(ui, data, "results_thumb", Colormap::Viridis);
+            show_preview(ui, data, "Results preview");
         });
     }
     ui.add_space(12.0);

@@ -68,6 +68,14 @@ pub(crate) fn card_with_header(
     });
 }
 
+pub(crate) fn card_button(response: Response, label: &str) -> Response {
+    let response = response.interact(Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
+    });
+    response
+}
+
 /// Return whether the active tab changed.
 pub(crate) fn underline_tabs(ui: &mut Ui, labels: &[&str], selected: &mut usize) -> bool {
     let tc = ThemeColors::from_ctx(ui.ctx());
@@ -81,6 +89,14 @@ pub(crate) fn underline_tabs(ui: &mut Ui, labels: &[&str], selected: &mut usize)
             let color = if active { tc.accent } else { tc.fg3 };
             let text = RichText::new(*label).size(12.0).color(color);
             let response = ui.add(egui::Label::new(text).sense(Sense::click()));
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::SelectableLabel,
+                    response.enabled(),
+                    active,
+                    label,
+                )
+            });
             if active {
                 active_rect = Some(response.rect);
             }
@@ -179,6 +195,9 @@ pub(crate) fn drop_zone(ui: &mut Ui, loaded: bool, label: &str, hint: &str) -> R
     let width = ui.available_width();
 
     let (response, painter) = ui.allocate_painter(egui::Vec2::new(width, height), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
+    });
     let rect = response.rect;
 
     let (border_color, border_width, fill) = if loaded {
@@ -312,6 +331,14 @@ pub(crate) fn isotope_chip(
                     egui::Label::new(RichText::new(symbol).size(11.0).strong())
                         .sense(Sense::click()),
                 );
+                sym_resp.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::Checkbox,
+                        sym_resp.enabled(),
+                        enabled,
+                        symbol,
+                    )
+                });
                 if sym_resp.clicked() {
                     action = ChipAction::ToggleEnabled;
                 }
@@ -378,6 +405,14 @@ pub(crate) fn group_chip(
                 let sym_resp = ui.add(
                     egui::Label::new(RichText::new(name).size(11.0).strong()).sense(Sense::click()),
                 );
+                sym_resp.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::Checkbox,
+                        sym_resp.enabled(),
+                        enabled,
+                        name,
+                    )
+                });
                 if sym_resp.clicked() {
                     action = ChipAction::ToggleEnabled;
                 }

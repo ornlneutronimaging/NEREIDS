@@ -3,7 +3,7 @@
 use crate::state::{AppState, GuidedStep};
 use crate::theme::ThemeColors;
 use crate::widgets::design;
-use egui::{Align, Color32, CornerRadius, Layout, Margin, RichText, Sense, Shadow, Stroke};
+use egui::{Align, Color32, CornerRadius, Layout, Margin, RichText, Shadow, Stroke};
 
 /// Render the landing page with three entry cards in a centered grid.
 pub(crate) fn landing_step(ui: &mut egui::Ui, state: &mut AppState) {
@@ -123,7 +123,7 @@ pub(crate) fn landing_step(ui: &mut egui::Ui, state: &mut AppState) {
                     });
 
                 let btn_clicked = frame_out.inner;
-                let frame_clicked = frame_out.response.interact(Sense::click()).clicked();
+                let frame_clicked = design::card_button(frame_out.response, label).clicked();
                 if btn_clicked || frame_clicked {
                     if has_active_pipeline {
                         let target = state
@@ -176,5 +176,5 @@ fn landing_card(
         })
         .response;
 
-    resp.interact(Sense::click()).clicked()
+    design::card_button(resp, title).clicked()
 }

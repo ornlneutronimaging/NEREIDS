@@ -206,6 +206,14 @@ fn expanded_sidebar(ui: &mut egui::Ui, state: &mut AppState, colors: &ThemeColor
     });
 }
 
+fn step_link(response: egui::Response, label: &str) -> egui::Response {
+    let response = response.interact(Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Link, response.enabled(), label)
+    });
+    response
+}
+
 /// Collapsed badge for a pipeline step: 20x20 circle with tooltip.
 fn collapsed_step_badge(
     ui: &mut egui::Ui,
@@ -273,7 +281,7 @@ fn collapsed_step_badge(
         })
         .response;
 
-    let resp = resp.interact(Sense::click());
+    let resp = step_link(resp, step.label());
     if resp.clicked() {
         state.guided_step = step;
         state.status_message = String::new();
@@ -326,7 +334,7 @@ fn collapsed_tool_badge(
         })
         .response;
 
-    let resp = resp.interact(Sense::click());
+    let resp = step_link(resp, title);
     if resp.clicked() {
         state.guided_step = step;
         state.status_message = String::new();
@@ -494,7 +502,7 @@ fn pipeline_step_row(
         })
         .response;
 
-    if resp.interact(Sense::click()).clicked() {
+    if step_link(resp, step.label()).clicked() {
         state.guided_step = step;
         state.status_message = String::new();
     }
@@ -612,7 +620,7 @@ fn tool_row(
         })
         .response;
 
-    if resp.interact(Sense::click()).clicked() {
+    if step_link(resp, title).clicked() {
         state.guided_step = step;
         state.status_message = String::new();
     }

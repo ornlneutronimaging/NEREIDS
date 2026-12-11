@@ -9,8 +9,8 @@ use crate::state::{AppState, EndfStatus, FitInput, InputMode, RoiSelection, Spec
 use crate::transmission::Settings;
 use crate::widgets::design::{self, NavAction};
 use crate::widgets::image_view::{
-    RoiEditorResult, apply_colormap, data_range, show_image_with_roi_editor, show_viridis_image,
-    show_viridis_image_with_roi,
+    RoiEditorResult, apply_colormap, data_range, show_image_with_roi_editor, show_preview,
+    show_colormapped_image_with_roi,
 };
 use egui_plot::{Corner, Line, Plot, PlotPoints, PlotTransform, Points, VLine};
 use image::image_panel;
