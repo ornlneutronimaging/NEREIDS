@@ -1237,12 +1237,6 @@ mod tests {
 
     #[test]
     fn udr_corr_recovers_independent_raw_kernel() {
-        // External-oracle coverage: the truth resolution is the RAW hand-built UDR
-        // kernel broadened directly — it does NOT pass through `width_corrected`,
-        // so truth-generation no longer shares the width-correction code with the
-        // fit. Fitting udr_corr against that base must recover the identity width
-        // (s0≈1) at χ²≈0. (The broadening OPERATOR itself is independently
-        // validated by this crate's bit-exact `broaden_presorted_reference` tests.)
         let iso_lo = synthetic_isotope(72, 178, 177.943_705, 15.0, 0.05, 0.06);
         let iso_hi = synthetic_isotope(72, 179, 178.945_823, 45.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();

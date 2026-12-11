@@ -1060,21 +1060,6 @@ impl EnergyScaleTransmissionModel {
                 "temperature must be finite and non-negative, got {temperature_k}"
             )));
         }
-        // Issue #608: a degenerate calibration can drive corrected energies to
-        // 0 (l_scale → 0) or non-finite (l_scale → ∞).  `reich_moore` asserts
-        // positive finite energy (an always-on `assert!`), so without this guard
-        // such inputs PANIC inside `broadened_cross_sections_on_working_grid` —
-        // a process abort across the PyO3 boundary.  Return a graceful Err so the
-        // LM/KL/Python callers see a failed evaluate instead of a panic.
-        //
-        // BEHAVIOR CHANGE vs pre-#608: the old model interpolated a precomputed σ
-        // and CLAMPED a degenerate corrected energy to the grid edge, continuing
-        // the fit with a (finite but unphysical) value; the true-σ model instead
-        // FAILS the evaluate rather than fabricating σ at a non-positive energy.
-        // Reachable only by a degenerate calibration, which production keeps out
-        // of reach: `validate_energy_scale_params` rejects `l_scale_init <= 0` at
-        // setup and `corrected_energies` clamps `t0` below the min TOF, so a real
-        // fit never drives `e_corr` to 0 / ∞; this guard is the runtime backstop.
         if let Some(&bad) = e_corr.iter().find(|&&e| !e.is_finite() || e <= 0.0) {
             return Err(FittingError::EvaluationFailed(format!(
                 "energy-scale corrected energy is non-positive or non-finite ({bad}); \
@@ -1177,19 +1162,6 @@ impl FitModel for EnergyScaleTransmissionModel {
         let l_scale_free_pos = free_param_indices
             .iter()
             .position(|&idx| idx == self.l_scale_index);
-        // Partial-GAL t0 FD pair (precomputed once; the L_scale column
-        // is derived from this column inline below). Skipped when:
-        // - method is not PartialGal, OR
-        // - either t0 or L_scale is fixed (the rank-1 derivation needs
-        //   both columns paired), OR
-        // - `t0 + h` would land at or above the `corrected_energies`
-        //   clamp (`min_tof * (1 - 1e-12)`). At the clamp, both `±h`
-        //   probes collapse to the same clamped value: the t0 FD column
-        //   becomes ~0, and the rank-1 L_scale column would also be ~0
-        //   even though `corrected_energies` does NOT clamp on
-        //   `L_scale`. Falling through here lets the standard
-        //   per-coordinate FD path below compute the L_scale column
-        //   correctly. Issue #489.
         let partial_gal_t0_column = if self.instrument.is_none()
             && energy_scale_method == EnergyScaleJacobianMethod::PartialGal
             && t0_free_pos.is_some()
@@ -1278,22 +1250,7 @@ impl FitModel for EnergyScaleTransmissionModel {
             // the corrected grid, so its ±h probes share `e_corr`.
             let is_temperature = Some(fp_idx) == self.temperature_index;
             if fp_idx == self.t0_index || fp_idx == self.l_scale_index || is_temperature {
-                // partial-GAL: when both t0 and L_scale are free, the t0
-                // column comes from a single pre-computed FD pair (above),
-                // and the L_scale column is the per-bin rank-1 derivation
-                //   J[:, L_scale]_i = ((tof_i - t0_clamped) / L_scale) * J[:, t0]_i.
-                //
-                // The structural factorisation through `e_corr` holds
-                // when `R` depends on `(t0, L_scale)` only through
-                // `e_corr` — `broaden_presorted` uses `self.flight_path_m`
-                // (not the model's `L_nominal * L_scale`) for
-                // `tof_center` / `e_prime`, so tabulated kernels satisfy
-                // it. The per-bin rank-1 simplification additionally
-                // assumes per-bin homogeneity of `(tof - t0) / L_scale`
-                // across the kernel support; see the
-                // `EnergyScaleJacobianMethod` doc for the empirical
-                // characterisation. When only one of t0 / L_scale is
-                // free, we fall through to the standard FD path below.
+                // Without an instrument, dE/dL_scale divided by dE/dt0 equals (tof − t0) / L_scale.
                 if let Some(partial_t0_col) = &partial_gal_t0_column {
                     if fp_idx == self.t0_index {
                         for (i, &val) in partial_t0_col.iter().enumerate() {
@@ -1317,10 +1274,6 @@ impl FitModel for EnergyScaleTransmissionModel {
                         // so this guard fires only at API edge cases.
                         if l_scale.abs() >= L_SCALE_EPSILON {
                             let t0 = params[self.t0_index];
-                            // Match the `corrected_energies` t0 clamp so the
-                            // (tof - t0) factor in the rank-1 derivation
-                            // agrees with the production forward at the
-                            // clamp boundary.
                             let min_tof_us = self
                                 .nominal_energies
                                 .iter()

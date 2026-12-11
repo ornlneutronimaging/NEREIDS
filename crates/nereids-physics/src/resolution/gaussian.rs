@@ -99,11 +99,11 @@ fn scaled_tail(x: f64, c: f64) -> f64 {
         }
         return (-x * x).exp() * sum / (std::f64::consts::PI.sqrt() * z);
     }
-    let erfc = complementary_error(z);
-    if erfc == 0.0 {
+    let complement = complementary_error(z);
+    if complement == 0.0 {
         return 0.0;
     }
-    ((c - 2.0 * x) * c + erfc.ln()).exp()
+    ((c - 2.0 * x) * c + complement.ln()).exp()
 }
 
 pub(super) fn complementary_error(x: f64) -> f64 {

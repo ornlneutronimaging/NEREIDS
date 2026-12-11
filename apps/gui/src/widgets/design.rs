@@ -854,7 +854,10 @@ pub(crate) fn build_resolution_function(
         }
         ResolutionMode::Tabulated {
             data: Some(tab), ..
-        } => Ok(Some(Resolution::Tabulated(Arc::clone(tab)))),
+        } => Resolution::Tabulated(Arc::clone(tab))
+            .with_flight_path(flight_path_m)
+            .map(Some)
+            .map_err(|e| e.to_string()),
         ResolutionMode::Tabulated { data: None, .. } => Err("Resolution file not loaded".into()),
     }
 }

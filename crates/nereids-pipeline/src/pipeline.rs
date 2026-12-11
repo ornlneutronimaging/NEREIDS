@@ -487,10 +487,8 @@ impl UnifiedFitConfig {
 
     /// Restrict the fit cost function to bins inside `[min_eV, max_eV]`
     /// (SAMMY EMIN/EMAX equivalent).  The configured `energies` grid is
-    /// expected to extend by ~5×FWHM beyond `[min, max]` on each side
-    /// (the GUI / pre-processing layer handles this); the LM and
-    /// joint-Poisson cost paths mask residuals outside `[min, max]` to
-    /// zero so resonance broadening at the boundaries is correct.
+    /// extended according to the kernel support. The LM and joint-Poisson
+    /// costs mask residuals outside the active interval.
     /// `None` (default) = full grid, no masking.
     ///
     /// Validates the range up-front so non-finite or reversed bounds
@@ -687,6 +685,19 @@ impl UnifiedFitConfig {
     pub fn counts_enable_polish(&self) -> Option<bool> {
         self.counts_enable_polish
     }
+    pub(crate) fn validate_resolution_path(&self) -> Result<(), PipelineError> {
+        if self.fit_energy_scale
+            && let Some(r) = self.resolution()
+            && (r.flight_path_m() - self.flight_path_m).abs()
+                > 16.0 * f64::EPSILON * self.flight_path_m
+        {
+            return Err(PipelineError::InvalidParameter(
+                "energy scale and resolution require the same nominal flight path".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Whether SAMMY TZERO energy-scale calibration is enabled
     /// (see [`Self::with_energy_scale`]).
     pub fn fit_energy_scale(&self) -> bool {
@@ -808,6 +819,7 @@ pub fn fit_spectrum_typed(
     input: &InputData,
     config: &UnifiedFitConfig,
 ) -> Result<SpectrumFitResult, PipelineError> {
+    config.validate_resolution_path()?;
     let n_e = config.energies().len();
 
     // Validate temperature when fitting is requested
@@ -4025,6 +4037,11 @@ mod tests {
             transmission: t_obs,
             uncertainty: sigma,
         };
+        let mut mismatched = config.clone();
+        let kernel = nereids_physics::resolution::GaussianParams::new(26.0, 0.5, 0.0, 0.0).unwrap();
+        mismatched.resolution = Some(Resolution::Gaussian(kernel));
+        assert!(matches!(fit_spectrum_typed(&input, &mismatched),
+            Err(PipelineError::InvalidParameter(msg)) if msg.contains("nominal flight path")));
         let result = fit_spectrum_typed(&input, &config).unwrap();
         assert!(result.converged, "Fit should converge");
         assert!(

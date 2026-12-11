@@ -43,6 +43,13 @@ def main():
         slow = quad(lambda u: u*u*exp(-u)*0.5*exp(-0.001*(t-u)), 0, t)[0]
         return gammaincc(3, t) + 1e-20*slow - float_info.epsilon
     print("prompt quantile", brentq(negligible_storage, 35, 50, xtol=1e-14))
+    def folded_tail(t):
+        def survival(h):
+            x = t-h
+            slow = quad(lambda u: u*u*exp(-u)*0.5*exp(-0.025*(x-u)), 0, x)[0]
+            return (gammaincc(3, x) + 1e-20*slow) * (1-abs(h)/0.35)/0.35
+        return quad(survival, -0.35, 0.35, points=[0], epsabs=1e-25)[0]
+    print("folded tail quantile", brentq(lambda t: folded_tail(t)-float_info.epsilon, 35, 50))
     mode = brentq(lambda x: gaussian(x) - emg(x), 0, 2, xtol=1e-14)
     print("EMG mode", mode)
     print("C erfc", [erfc(x) for x in [-6, -1, 0, 1, 6, 26]])

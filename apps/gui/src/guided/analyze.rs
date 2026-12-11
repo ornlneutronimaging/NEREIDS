@@ -2014,12 +2014,6 @@ fn build_fit_config(state: &AppState) -> Result<(UnifiedFitConfig, Range<usize>)
         }
     }
 
-    // Resolve the fit-energy-range slice.  When `state.fit_energy_range`
-    // is `None`, we slice the entire grid (no behavioural change).
-    // Otherwise we extend the active `[E_min, E_max]` by a kernel-FWHM
-    // margin so resonance broadening at the boundaries remains correct;
-    // the solver cost paths then mask residuals back to the inner
-    // active range (SAMMY EMIN/EMAX semantics, #514).
     let resolution = design::build_resolution_function(
         state.resolution_enabled,
         &state.resolution_mode,

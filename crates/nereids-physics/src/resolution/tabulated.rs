@@ -277,10 +277,21 @@ impl TabulatedResolution {
 
     pub(super) fn standardized_support(&self, i: usize) -> (f64, f64) {
         let moments = &self.integrals[i];
-        let x = &self.kernels[i].0;
+        let (x, y) = &self.kernels[i];
+        let tolerance = moments.area.last().unwrap() * f64::EPSILON;
+        let mut tail = 0.0;
+        let mut last = x.len() - 1;
+        while last > 0 {
+            let next = tail + (x[last] - x[last - 1]) * (y[last] + y[last - 1]) * 0.5;
+            if next > tolerance {
+                break;
+            }
+            tail = next;
+            last -= 1;
+        }
         (
             (x[0] - moments.centroid) / moments.sigma,
-            (x[x.len() - 1] - moments.centroid) / moments.sigma,
+            (x[last] - moments.centroid) / moments.sigma,
         )
     }
 

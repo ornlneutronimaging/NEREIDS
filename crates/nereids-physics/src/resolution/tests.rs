@@ -318,7 +318,21 @@ fn negligible_storage_weight_keeps_finite_energy_bounds() {
     let scale = EnergyScale::nominal(25.0);
     let e = scale.energy_ev(200.0);
     let (_, upper) = r.energy_bounds(e, e).unwrap();
-    assert!((200.0 - scale.tof_us(upper) - 42.91560742312621).abs() < 1e-8);
+    let quantile = 42.91560742312621;
+    assert!((200.0 - scale.tof_us(upper) - quantile).abs() < 1e-8);
+    let channel = 0.35;
+    let params = IkedaCarpenterParams {
+        channel_fwhm_us: Some(channel),
+        ..IkedaCarpenterParams::constant(1.0, 0.025, 1e-20)
+    };
+    let folded =
+        Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(params, 25.0, &g).unwrap()));
+    let (_, upper) = folded.energy_bounds(e, e).unwrap();
+    let horizon = 200.0 - scale.tof_us(upper);
+    assert!(
+        (horizon - 42.92530304643272).abs() < 0.15,
+        "horizon {horizon}"
+    );
 }
 
 #[test]
