@@ -139,3 +139,56 @@ fn zero_trace_and_pinned_grid_shift() {
     let fit = fit_transmission(&spectrum(&[400., 410.], &[1.2; 2], &[0.1; 2]), &cfg).unwrap();
     assert_eq!(fit.max_grid_shift, None);
 }
+
+#[test]
+fn resolved_bin_jacobian() {
+    let m = resonance();
+    let mut l = thermometry();
+    let free = |x| Free {
+        start: x,
+        lower: -10.,
+        upper: 10.,
+    };
+    l.normalization.coefficients = [free(1.), free(0.07), free(0.01)];
+    l.normalization.reference_ev = 7.;
+    l.background = [free(0.01), free(0.02), free(0.03), free(0.04), free(0.5)];
+    l.instrument = Instrument::Gaussian([Fixed(1.2), Fixed(0.), Fixed(0.)]);
+    let edges = [10.3, 10.09, 10.01, 9.97, 9.7].map(|e| EnergyScale::nominal(25.).tof_us(e));
+    let times = edges
+        .windows(2)
+        .map(|w| w[0].midpoint(w[1]))
+        .collect::<Vec<_>>();
+    let p = l.free_parameters().iter().map(|e| e.1).collect::<Vec<_>>();
+    let mut fixed = l.clone();
+    fixed.temperature_k = Fixed(p[1]);
+    let fixed =
+        TransmissionModel::at_level(&times, &[vec![(&m, 1.)]], fixed, 0, Some(&edges), None)
+            .unwrap();
+    let model =
+        TransmissionModel::at_level(&times, &[vec![(&m, 1.)]], l, 0, Some(&edges), None).unwrap();
+    let jac = model.jacobian(&p).unwrap();
+    for (j, &v) in p.iter().enumerate() {
+        let h = 1e-4 * v.abs().max(1e-4);
+        let mut probe = p.clone();
+        probe[j] += h;
+        let predict = |probe: &[f64]| {
+            if j == 1 {
+                return model.predict(probe).unwrap();
+            }
+            let mut q = probe.to_vec();
+            q.remove(1);
+            fixed.predict(&q).unwrap()
+        };
+        let hi = predict(&probe);
+        probe[j] -= 2. * h;
+        let lo = predict(&probe);
+        for (i, (a, b)) in hi.iter().zip(lo).enumerate() {
+            let expected = (a - b) / (2. * h);
+            assert!(
+                (jac[i * p.len() + j] - expected).abs() < 2e-5 * expected.abs() + 1e-9,
+                "bin {i}, column {j}, analytic {} vs {expected}",
+                jac[i * p.len() + j]
+            );
+        }
+    }
+}
