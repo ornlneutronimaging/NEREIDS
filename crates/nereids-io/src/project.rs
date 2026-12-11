@@ -241,10 +241,8 @@ pub struct ProjectSnapshot {
     /// while a refit silently runs a different model.  `None` for
     /// pre-#635 files; restore-side defaults to false.
     pub baseline_enabled: Option<bool>,
-    /// Counts-KL proton-charge ratio `c = Q_s / Q_ob`.
-    /// `None` for project files predating the field; restore-side
-    /// defaults to 1.0.
-    pub kl_c_ratio: Option<f64>,
+    /// Explicit sample-to-open-beam charge ratio for counts fits.
+    pub counts_charge_ratio_override: Option<f64>,
 
     // -- endf_cache --
     /// (symbol, resonance_data) pairs for offline loading.
@@ -348,7 +346,7 @@ impl Default for ProjectSnapshot {
             lm_background_enabled: None,
             kl_background_enabled: None,
             baseline_enabled: None,
-            kl_c_ratio: None,
+            counts_charge_ratio_override: None,
             endf_cache: vec![],
             provenance: vec![],
         }
@@ -675,8 +673,8 @@ fn write_config(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError
     if let Some(kl_bg) = snap.kl_background_enabled {
         write_bool_attr(&solver, "kl_background_enabled", kl_bg)?;
     }
-    if let Some(c) = snap.kl_c_ratio {
-        write_f64_attr(&solver, "kl_c_ratio", c)?;
+    if let Some(c) = snap.counts_charge_ratio_override {
+        write_f64_attr(&solver, "counts_charge_ratio_override", c)?;
     }
 
     // Resolution
@@ -1417,7 +1415,8 @@ fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoEr
     snap.lm_background_enabled = read_bool_attr(&solver, "lm_background_enabled").ok();
     snap.baseline_enabled = read_bool_attr(&solver, "baseline_enabled").ok();
     snap.kl_background_enabled = read_bool_attr(&solver, "kl_background_enabled").ok();
-    snap.kl_c_ratio = read_f64_attr(&solver, "kl_c_ratio").ok();
+    snap.counts_charge_ratio_override = read_f64_attr_opt(&solver, "counts_charge_ratio_override")
+        .or_else(|| read_f64_attr_opt(&solver, "kl_c_ratio").filter(|&c| c != 1.0));
 
     // Resolution
     let res = config
@@ -2103,6 +2102,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn charge_ratio_override_survives_project_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("charge.h5");
+        let mut snapshot = minimal_snapshot();
+        for (old_ratio, expected) in [(1.0, None), (2.0, Some(2.0))] {
+            save_project(&path, &snapshot).unwrap();
+            {
+                let file = hdf5::File::open_rw(&path).unwrap();
+                let group = file.group("config/solver").unwrap();
+                write_f64_attr(&group, "kl_c_ratio", old_ratio).unwrap();
+            }
+            assert_eq!(
+                load_project(&path).unwrap().counts_charge_ratio_override,
+                expected
+            );
+        }
+        snapshot.counts_charge_ratio_override = Some(1.0);
+        save_project(&path, &snapshot).unwrap();
+        assert_eq!(
+            load_project(&path).unwrap().counts_charge_ratio_override,
+            Some(1.0)
+        );
+    }
+
     fn minimal_snapshot() -> ProjectSnapshot {
         ProjectSnapshot {
             schema_version: PROJECT_SCHEMA_VERSION.to_string(),
@@ -2195,7 +2219,7 @@ mod tests {
             lm_background_enabled: None,
             kl_background_enabled: None,
             baseline_enabled: None,
-            kl_c_ratio: None,
+            counts_charge_ratio_override: None,
             endf_cache: vec![],
             provenance: vec![],
         }

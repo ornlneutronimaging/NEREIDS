@@ -67,10 +67,10 @@ pub struct SessionCache {
     /// Bounded multiplicative baseline enabled (issue #635).
     #[serde(default)]
     pub baseline_enabled: bool,
-    /// Counts-KL proton-charge ratio `c = Q_s / Q_ob`.
-    /// Defaults to 1.0 (caller PC-normalized the flux upstream).
-    #[serde(default = "default_kl_c_ratio")]
-    pub kl_c_ratio: f64,
+    #[serde(default)]
+    pub counts_charge_ratio_override: Option<f64>,
+    #[serde(default, skip_serializing)]
+    kl_c_ratio: Option<f64>,
     /// Fit energy-scale calibration (TZERO `t₀` + flight-path `L_scale`)
     /// as free parameters.  Composes with `fit_temperature` (issue #634).
     #[serde(default)]
@@ -87,11 +87,6 @@ pub struct SessionCache {
 
 fn default_rebin_factor() -> usize {
     1
-}
-
-/// Default for SessionCache::kl_c_ratio when a saved session predates the field.
-fn default_kl_c_ratio() -> f64 {
-    1.0
 }
 
 /// A cached isotope entry (serializable).
@@ -174,7 +169,8 @@ impl SessionCache {
             lm_background_enabled: state.lm_background_enabled,
             kl_background_enabled: state.kl_background_enabled,
             baseline_enabled: state.baseline_enabled,
-            kl_c_ratio: state.kl_c_ratio,
+            counts_charge_ratio_override: state.counts_charge_ratio_override,
+            kl_c_ratio: None,
             fit_energy_scale: state.fit_energy_scale,
             fit_energy_range: state.fit_energy_range,
             isotope_groups: state
@@ -293,7 +289,9 @@ impl SessionCache {
         state.lm_background_enabled = self.lm_background_enabled;
         state.kl_background_enabled = self.kl_background_enabled;
         state.baseline_enabled = self.baseline_enabled;
-        state.kl_c_ratio = self.kl_c_ratio;
+        state.counts_charge_ratio_override = self
+            .counts_charge_ratio_override
+            .or_else(|| self.kl_c_ratio.filter(|&c| c != 1.0));
         state.fit_energy_scale = self.fit_energy_scale;
         state.fit_energy_range = self.fit_energy_range;
 
@@ -785,11 +783,8 @@ pub struct AppState {
     /// KL background: SAMMY 4-term wrapper (joint-Poisson compatible).
     /// Model: Anorm * T_inner(E) + BackA + BackB/sqrt(E) + BackC*sqrt(E)
     pub kl_background_enabled: bool,
-    /// Proton-charge ratio c = Q_s / Q_ob for the counts-KL solver.
-    /// Default 1.0 = caller PC-normalized the flux
-    /// upstream.  For raw-count VENUS data, set to the actual
-    /// Q_sample/Q_open_beam ratio (typically ~5–6).
-    pub kl_c_ratio: f64,
+    /// Explicit sample-to-open-beam charge ratio for counts fits.
+    pub counts_charge_ratio_override: Option<f64>,
     /// Bounded multiplicative baseline (issue #635):
     /// B(E) = b0 + b1·ln(E/E_ref) + b2·ln²(E/E_ref), applied OUTERMOST.
     /// When combined with a background, Anorm is held fixed (b0/Anorm are
@@ -1261,6 +1256,22 @@ pub enum ThemePreference {
 }
 
 impl AppState {
+    pub(crate) fn counts_charge_ratio(&self) -> f64 {
+        self.counts_charge_ratio_override.unwrap_or_else(|| {
+            let ratio = self.proton_charge_sample / self.proton_charge_ob;
+            if self.input_mode == InputMode::TiffPair
+                && self.proton_charge_sample > 0.0
+                && self.proton_charge_ob > 0.0
+                && ratio.is_finite()
+                && ratio > 0.0
+            {
+                ratio
+            } else {
+                1.0
+            }
+        })
+    }
+
     /// Cancel any in-flight background tasks.
     /// Signals the cancellation token so threads exit early, drops receivers,
     /// and issues a fresh token for future tasks.
@@ -1595,7 +1606,7 @@ impl Default for AppState {
             lm_background_enabled: false,
             kl_background_enabled: false,
             baseline_enabled: false,
-            kl_c_ratio: 1.0,
+            counts_charge_ratio_override: None,
 
             selected_pixel: None,
             rois: Vec::new(),

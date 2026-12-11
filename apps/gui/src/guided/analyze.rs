@@ -237,7 +237,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
         // callback, so the previous-value-capture pattern (per MEMORY.md
         // "GUI state management lesson") is the cleanest way.
         let prev_kl_background_enabled = state.kl_background_enabled;
-        let prev_kl_c_ratio = state.kl_c_ratio;
+        let prev_charge_ratio = state.counts_charge_ratio();
         let prev_fit_temperature = state.fit_temperature;
         let prev_fit_energy_scale = state.fit_energy_scale;
         let prev_fit_energy_range = state.fit_energy_range;
@@ -336,15 +336,26 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                     );
                     ui.horizontal(|ui| {
                         ui.label("c = Q_s / Q_ob:");
-                        ui.add(
-                            egui::DragValue::new(&mut state.kl_c_ratio)
-                                .speed(0.01)
-                                .range(1e-4..=100.0),
-                        )
-                        .on_hover_text(
-                            "Counts fits use this sample-to-open-beam charge ratio. \
-                             The Normalize step uses its own charge settings.",
-                        );
+                        let mut ratio = state.counts_charge_ratio();
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut ratio)
+                                    .speed(0.01)
+                                    .range(f64::MIN_POSITIVE..=f64::MAX),
+                            )
+                            .changed()
+                        {
+                            state.counts_charge_ratio_override = Some(ratio);
+                        }
+                        if ui
+                            .add_enabled(
+                                state.counts_charge_ratio_override.is_some(),
+                                egui::Button::new("Use default"),
+                            )
+                            .clicked()
+                        {
+                            state.counts_charge_ratio_override = None;
+                        }
                     });
                 }
                 ui.checkbox(
@@ -402,7 +413,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
         // Compare bit-pattern for the f64 to avoid the +0.0 == -0.0
         // edge case, then exact compare for the bool / Option<bool>.
         let solver_changed = state.kl_background_enabled != prev_kl_background_enabled
-            || state.kl_c_ratio.to_bits() != prev_kl_c_ratio.to_bits()
+            || state.counts_charge_ratio() != prev_charge_ratio
             || state.fit_temperature != prev_fit_temperature
             || state.fit_energy_scale != prev_fit_energy_scale
             || state.fit_energy_range != prev_fit_energy_range
@@ -1361,7 +1372,7 @@ fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     // reference line.  Empty when not in counts mode.
     let counts_scale: Vec<f64> = if show_counts {
         let ob = state.open_beam_data.as_ref().unwrap();
-        let c = state.kl_c_ratio;
+        let c = state.counts_charge_ratio();
         (0..n_plot)
             .map(|i| match selection {
                 SpectrumSelection::Pixel { y, x } => c * ob[[i, y, x]],
@@ -2258,7 +2269,7 @@ fn build_fit_config(state: &AppState) -> Result<(UnifiedFitConfig, Range<usize>)
     if display_as_counts(state) {
         config =
             config.with_counts_background(nereids_pipeline::pipeline::CountsBackgroundConfig {
-                c: state.kl_c_ratio,
+                c: state.counts_charge_ratio(),
             });
     }
 
@@ -2812,5 +2823,41 @@ mod fit_input_tests {
         }
         state.input_mode = InputMode::TransmissionTiff;
         assert!(!display_as_counts(&state));
+    }
+
+    #[test]
+    fn counts_fit_uses_sample_to_open_beam_charge() {
+        let mut state = AppState {
+            proton_charge_sample: 12.0,
+            proton_charge_ob: 2.0,
+            sample_data: Some(Arc::new(ndarray::Array3::ones((2, 1, 1)))),
+            open_beam_data: Some(Arc::new(ndarray::Array3::ones((2, 1, 1)))),
+            energies: Some(vec![1.0, 2.0]),
+            isotope_entries: vec![IsotopeEntry {
+                z: 73,
+                a: 181,
+                symbol: "Ta-181".into(),
+                enabled: true,
+                initial_density: 0.001,
+                endf_status: EndfStatus::Loaded,
+                resonance_data: Some(nereids_endf::resonance::ResonanceData {
+                    isotope: nereids_core::types::Isotope::new(73, 181).unwrap(),
+                    za: 73181,
+                    awr: 179.4,
+                    ranges: vec![],
+                }),
+            }],
+            ..AppState::default()
+        };
+        let (config, _) = build_fit_config(&state).unwrap();
+        assert_eq!(config.counts_background().unwrap().c, 6.0);
+        state.counts_charge_ratio_override = Some(1.0);
+        state.proton_charge_sample = 20.0;
+        let (config, _) = build_fit_config(&state).unwrap();
+        assert_eq!(config.counts_background().unwrap().c, 1.0);
+        state.counts_charge_ratio_override = None;
+        assert_eq!(state.counts_charge_ratio(), 10.0);
+        state.input_mode = InputMode::Hdf5Histogram;
+        assert_eq!(state.counts_charge_ratio(), 1.0);
     }
 }

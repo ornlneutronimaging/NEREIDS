@@ -316,7 +316,7 @@ pub fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         lm_background_enabled: Some(state.lm_background_enabled),
         baseline_enabled: Some(state.baseline_enabled),
         kl_background_enabled: Some(state.kl_background_enabled),
-        kl_c_ratio: Some(state.kl_c_ratio),
+        counts_charge_ratio_override: state.counts_charge_ratio_override,
         resolution_enabled: state.resolution_enabled,
         resolution_kind: resolution_kind.into(),
         delta_t_us,
@@ -956,7 +956,7 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
     // silently runs Anorm-free with no baseline.  Pre-#635 files: false.
     state.baseline_enabled = snap.baseline_enabled.unwrap_or(false);
     state.kl_background_enabled = snap.kl_background_enabled.unwrap_or(false);
-    state.kl_c_ratio = snap.kl_c_ratio.unwrap_or(1.0);
+    state.counts_charge_ratio_override = snap.counts_charge_ratio_override;
 
     // 10. Restore resolution
     state.resolution_enabled = snap.resolution_enabled;
