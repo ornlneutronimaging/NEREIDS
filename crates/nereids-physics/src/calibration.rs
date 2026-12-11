@@ -1,0 +1,50 @@
+use crate::resolution::Resolution;
+use nereids_core::units::EnergyScale;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalibrationRole {
+    TimeZero,
+    FlightPath,
+    TimingWidth,
+    PathWidth,
+    DecayTime,
+    WidthScale,
+    WidthExponent,
+    AlphaSqrt,
+    AlphaConstant,
+    Beta,
+    StorageFraction,
+    BurstSigma,
+    ChannelFwhm,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalibrationBound {
+    Lower,
+    Upper,
+}
+
+#[derive(Clone, Debug)]
+pub struct Calibration {
+    pub energy_scale: EnergyScale,
+    pub resolution: Resolution,
+    /// Geometry and resolution parameters varied on the reference.
+    pub covariance_roles: Vec<CalibrationRole>,
+    pub values: Vec<f64>,
+    pub active_bounds: Vec<Option<CalibrationBound>>,
+    /// Rows and columns follow covariance_roles, with absent entries for parameters held on bounds.
+    pub covariance: Vec<Vec<Option<f64>>>,
+}
+
+impl Calibration {
+    pub fn new(energy_scale: EnergyScale, resolution: Resolution) -> Self {
+        Self {
+            energy_scale,
+            resolution,
+            covariance_roles: vec![],
+            values: vec![],
+            active_bounds: vec![],
+            covariance: vec![],
+        }
+    }
+}

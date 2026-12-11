@@ -75,7 +75,7 @@ def references(names):
     for name in sorted(set(manifest) ^ names):
         raise SystemExit(f"{name}: {'stale' if name in manifest else 'missing'} reference")
     for name, entry in manifest.items():
-        if not isinstance(entry, dict) or entry.get("kind") not in {"closed-form", "published", "other-implementation"}:
+        if not isinstance(entry, dict) or entry.get("kind") not in {"closed-form", "published", "other-implementation", "consistency"}:
             raise SystemExit(f"{name}: invalid reference kind")
         if isinstance(entry.get("source"), str) and entry["source"].strip():
             continue

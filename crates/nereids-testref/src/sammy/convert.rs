@@ -22,112 +22,6 @@ fn compute_j_offsets(
     sg_j_offset
 }
 
-pub(super) fn sammy_to_resonance_data(
-    inp: &SammyInpConfig,
-    par: &SammyParFile,
-) -> Result<ResonanceData, SammyParseError> {
-    if inp.spin_groups.is_empty() {
-        return Err(SammyParseError::new("no spin groups defined in .inp file"));
-    }
-
-    let group_map: std::collections::HashMap<u32, &SammySpinGroup> =
-        inp.spin_groups.iter().map(|sg| (sg.index, sg)).collect();
-
-    let mut l_group_map: std::collections::BTreeMap<u32, Vec<Resonance>> =
-        std::collections::BTreeMap::new();
-
-    let sg_j_offset = compute_j_offsets(&inp.spin_groups, inp.target_spin);
-
-    for res in &par.resonances {
-        let sg = group_map.get(&res.spin_group).ok_or_else(|| {
-            SammyParseError::new(format!(
-                "resonance at E={} eV references undefined spin group {}",
-                res.energy_ev, res.spin_group
-            ))
-        })?;
-
-        let j = sg.j + sg_j_offset.get(&sg.index).copied().unwrap_or(0.0);
-        l_group_map.entry(sg.l).or_default().push(Resonance {
-            energy: res.energy_ev,
-            j,
-            gn: res.gamma_n_ev,
-            gg: res.gamma_gamma_ev,
-            gfa: res.gamma_f1_ev,
-            gfb: res.gamma_f2_ev,
-        });
-    }
-
-    let sg_indices_with_resonances: std::collections::HashSet<u32> =
-        par.resonances.iter().map(|r| r.spin_group).collect();
-    for sg in &inp.spin_groups {
-        if !sg_indices_with_resonances.contains(&sg.index) {
-            let j = sg.j + sg_j_offset.get(&sg.index).copied().unwrap_or(0.0);
-            l_group_map.entry(sg.l).or_default().push(Resonance {
-                energy: 0.0,
-                j,
-                gn: 0.0,
-                gg: 0.0,
-                gfa: 0.0,
-                gfb: 0.0,
-            });
-        }
-    }
-
-    let mut l_radius_map: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
-    for sg in &inp.spin_groups {
-        if let Some(&r) = par.radius_overrides.get(&sg.index) {
-            l_radius_map.entry(sg.l).or_insert(r);
-        }
-    }
-
-    let l_groups: Vec<LGroup> = l_group_map
-        .into_iter()
-        .map(|(l, resonances)| {
-            let apl = l_radius_map.get(&l).copied().unwrap_or(0.0);
-            LGroup {
-                l,
-                awr: inp.awr,
-                apl,
-                qx: 0.0,
-                lrx: 0,
-                resonances,
-            }
-        })
-        .collect();
-
-    let target_spin = inp.target_spin;
-
-    let (z, mut a) = parse_isotope_symbol(&inp.isotope_symbol)?;
-    if a == 0 {
-        a = (inp.awr * crate::NEUTRON_MASS_U).round() as u32;
-    }
-    let za = z * 1000 + a;
-
-    let range = ResonanceRange {
-        energy_low: 1e-5,
-        energy_high: 2e7,
-        resolved: true,
-        formalism: ResonanceFormalism::ReichMoore,
-        target_spin,
-        scattering_radius: inp.scattering_radius_fm,
-        naps: 1,
-        ap_table: None,
-        l_groups,
-        rml: None,
-        urr: None,
-        r_external: vec![],
-    };
-
-    Ok(ResonanceData {
-        smooth: Default::default(),
-        isotope: Isotope::new(z, a)
-            .map_err(|e| SammyParseError::new(format!("invalid isotope: {e}")))?,
-        za,
-        awr: inp.awr,
-        ranges: vec![range],
-    })
-}
-
 pub(super) fn sammy_to_resonance_data_multi(
     inp: &SammyInpConfig,
     par: &SammyParFile,
@@ -136,76 +30,70 @@ pub(super) fn sammy_to_resonance_data_multi(
         return Err(SammyParseError::new("no spin groups defined in .inp file"));
     }
 
-    let has_labels = inp.spin_groups.iter().any(|sg| sg.isotope_label.is_some());
+    let sg_map: std::collections::HashMap<_, _> =
+        inp.spin_groups.iter().map(|sg| (sg.index, sg)).collect();
+    if sg_map.len() != inp.spin_groups.len()
+        || par
+            .resonances
+            .iter()
+            .any(|r| !sg_map.contains_key(&r.spin_group))
+    {
+        return Err(SammyParseError::new("duplicate or undefined spin group"));
+    }
+    let mut overrides = std::collections::HashMap::new();
+    for (row, mass) in par.isotopic_masses.iter().enumerate() {
+        for &index in &mass.spin_groups {
+            if !sg_map.contains_key(&index) || overrides.insert(index, row).is_some() {
+                return Err(SammyParseError::new(
+                    "invalid mass-card spin group assignment",
+                ));
+            }
+        }
+    }
 
-    let mut group_order: Vec<String> = Vec::new();
-    let mut group_members: std::collections::HashMap<String, Vec<usize>> =
-        std::collections::HashMap::new();
-    let mut group_abundance: std::collections::HashMap<String, f64> =
-        std::collections::HashMap::new();
-    let mut group_target_spin: std::collections::HashMap<String, f64> =
-        std::collections::HashMap::new();
-
+    let mut mass_labels = vec![None; par.isotopic_masses.len()];
+    for sg in &inp.spin_groups {
+        if let Some(&row) = overrides.get(&sg.index)
+            && let Some(isotope) = sg
+                .isotope_label
+                .as_deref()
+                .and_then(|name| parse_isotope_symbol(name).ok())
+            && mass_labels[row]
+                .replace(isotope)
+                .is_some_and(|other| other != isotope)
+        {
+            return Err(SammyParseError::new(
+                "conflicting isotope labels on mass card",
+            ));
+        }
+    }
+    let mut components = Vec::new();
+    let mut keys = std::collections::HashMap::new();
+    let (card2_z, card2_a) = parse_isotope_symbol(&inp.isotope_symbol)?;
     for (i, sg) in inp.spin_groups.iter().enumerate() {
-        let key = if has_labels {
+        let row = overrides.get(&sg.index).copied();
+        let mass = row.map(|k| &par.isotopic_masses[k]);
+        let abundance = mass.and_then(|m| m.abundance).unwrap_or(sg.abundance);
+        let isotope_awr = mass.map_or(inp.awr, |m| m.awr);
+        let isotope = if let Some(row) = row {
+            mass_labels[row].unwrap_or((card2_z, 0))
+        } else {
             sg.isotope_label
                 .as_deref()
-                .unwrap_or("unknown")
-                .to_uppercase()
-        } else {
-            format!("{:.6}_{:.1}", sg.abundance, sg.target_spin)
+                .map(parse_isotope_symbol)
+                .transpose()?
+                .unwrap_or((card2_z, card2_a))
         };
-
-        if !group_members.contains_key(&key) {
-            group_order.push(key.clone());
-        }
-        group_members.entry(key.clone()).or_default().push(i);
-        if let Some(&existing) = group_abundance.get(&key)
-            && (existing - sg.abundance).abs() >= 1e-12
-        {
-            return Err(SammyParseError::new(format!(
-                "spin groups in isotope group '{}' disagree on abundance: {} vs {}",
-                key, existing, sg.abundance
-            )));
-        }
-        group_abundance.insert(key.clone(), sg.abundance);
-        if let Some(&existing) = group_target_spin.get(&key)
-            && (existing - sg.target_spin).abs() >= 1e-12
-        {
-            return Err(SammyParseError::new(format!(
-                "spin groups in isotope group '{}' disagree on target_spin: {} vs {}",
-                key, existing, sg.target_spin
-            )));
-        }
-        group_target_spin.insert(key.clone(), sg.target_spin);
+        let key = (isotope, row, abundance.to_bits(), sg.target_spin.to_bits());
+        let index = *keys.entry(key).or_insert_with(|| {
+            components.push((isotope, abundance, isotope_awr, sg.target_spin, Vec::new()));
+            components.len() - 1
+        });
+        components[index].4.push(i);
     }
-
-    let sg_map: std::collections::HashMap<u32, &SammySpinGroup> =
-        inp.spin_groups.iter().map(|sg| (sg.index, sg)).collect();
-
-    let mut sg_iso_awr: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
-    let mut sg_iso_abund: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
-    for im in &par.isotopic_masses {
-        for &sg_idx in &im.spin_groups {
-            sg_iso_awr.insert(sg_idx, im.awr);
-            sg_iso_abund.insert(sg_idx, im.abundance);
-        }
-    }
-
-    let (card2_z, card2_a) = parse_isotope_symbol(&inp.isotope_symbol)?;
 
     let mut result = Vec::new();
-
-    for key in &group_order {
-        let member_indices = &group_members[key];
-        let target_spin = group_target_spin[key];
-
-        let first_sg_idx = inp.spin_groups[member_indices[0]].index;
-        let abundance = sg_iso_abund
-            .get(&first_sg_idx)
-            .copied()
-            .unwrap_or(group_abundance[key]);
-
+    for ((z, mut a), abundance, isotope_awr, target_spin, member_indices) in components {
         let sg_indices: std::collections::HashSet<u32> = member_indices
             .iter()
             .map(|&i| inp.spin_groups[i].index)
@@ -273,8 +161,6 @@ pub(super) fn sammy_to_resonance_data_multi(
             }
         }
 
-        let isotope_awr = sg_iso_awr.get(&first_sg_idx).copied().unwrap_or(inp.awr);
-
         let l_groups: Vec<LGroup> = l_group_map
             .into_iter()
             .map(|(l, resonances)| {
@@ -290,11 +176,6 @@ pub(super) fn sammy_to_resonance_data_multi(
             })
             .collect();
 
-        let (z, mut a) = if has_labels {
-            parse_isotope_symbol(key).unwrap_or((card2_z, card2_a))
-        } else {
-            (card2_z, card2_a)
-        };
         if a == 0 {
             a = (isotope_awr * crate::NEUTRON_MASS_U).round() as u32;
         }

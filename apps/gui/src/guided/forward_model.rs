@@ -7,7 +7,7 @@ use crate::widgets::design;
 use egui_plot::{Line, Plot, PlotPoints};
 use nereids_io::endf::EndfLibrary;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
-use nereids_physics::transmission::{self, InstrumentParams, SampleParams};
+use nereids_physics::resolution::Resolution;
 use std::sync::Arc;
 use std::sync::mpsc;
 
@@ -67,13 +67,13 @@ pub fn forward_model_step(ui: &mut egui::Ui, state: &mut AppState) {
 /// Build an optional InstrumentParams from the FM resolution state.
 /// Returns `(instrument, warning)` — warning is set if resolution is enabled
 /// but parameters are invalid (e.g., flight path not configured).
-pub(crate) fn fm_instrument(state: &AppState) -> (Option<InstrumentParams>, Option<String>) {
+pub(crate) fn fm_instrument(state: &AppState) -> (Option<Resolution>, Option<String>) {
     match design::build_resolution_function(
         state.fm_resolution_enabled,
         &state.fm_resolution_mode,
         state.beamline.flight_path_m,
     ) {
-        Ok(Some(resolution)) => (Some(InstrumentParams { resolution }), None),
+        Ok(Some(resolution)) => (Some(resolution), None),
         Ok(None) => (None, None),
         Err(e) => (None, Some(format!("{e} \u{2014} broadening disabled"))),
     }
@@ -322,46 +322,26 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .filter_map(|e| e.resonance_data.clone().map(|rd| (rd, e.initial_density)))
             .collect();
 
-        match SampleParams::new(state.fm_temperature_k, isotopes) {
-            Ok(sample) => {
-                match transmission::forward_model(&energies, &sample, instrument.as_ref()) {
-                    Ok(combined) => {
-                        state.fm_spectrum = Some(combined);
-                    }
-                    Err(e) => {
-                        state.status_message = format!("Forward model error: {e}");
-                        state.fm_spectrum = Some(Vec::new());
-                    }
-                }
-            }
+        let predict = |materials: &[(nereids_endf::resonance::ResonanceData, f64)]| {
+            crate::transmission::preview(
+                &energies,
+                materials,
+                state.fm_temperature_k,
+                instrument.as_ref(),
+            )
+        };
+        match predict(&isotopes) {
+            Ok(combined) => state.fm_spectrum = Some(combined),
             Err(e) => {
-                state.status_message = format!("Sample params error: {e}");
+                state.status_message = e;
                 state.fm_spectrum = Some(Vec::new());
             }
         }
-
-        // Compute per-isotope contributions (each isotope alone)
         state.fm_per_isotope_spectra.clear();
-        for entry in &enabled {
-            let Some(rd) = entry.resonance_data.clone() else {
-                continue;
-            };
-            let single = vec![(rd, entry.initial_density)];
-            match SampleParams::new(state.fm_temperature_k, single) {
-                Ok(sample) => {
-                    match transmission::forward_model(&energies, &sample, instrument.as_ref()) {
-                        Ok(t) => {
-                            state.fm_per_isotope_spectra.push((entry.symbol.clone(), t));
-                        }
-                        Err(e) => {
-                            state.status_message =
-                                format!("Forward model error for {}: {e}", entry.symbol);
-                        }
-                    }
-                }
-                Err(e) => {
-                    state.status_message = format!("Sample params error for {}: {e}", entry.symbol);
-                }
+        for (entry, material) in enabled.iter().zip(&isotopes) {
+            match predict(std::slice::from_ref(material)) {
+                Ok(t) => state.fm_per_isotope_spectra.push((entry.symbol.clone(), t)),
+                Err(e) => state.status_message = e,
             }
         }
 

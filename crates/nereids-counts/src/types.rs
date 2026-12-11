@@ -1,0 +1,211 @@
+use crate::{GridError, SplineError};
+use nereids_endf::resonance::ResonanceData;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Parameter {
+    pub initial: f64,
+    pub lower: f64,
+    pub upper: f64,
+}
+
+impl Parameter {
+    pub fn fixed(value: f64) -> Self {
+        Self {
+            initial: value,
+            lower: value,
+            upper: value,
+        }
+    }
+    pub(crate) fn free(self) -> bool {
+        self.lower < self.upper
+    }
+    pub(crate) fn validate(self) -> Result<(), CountsError> {
+        if self.initial.is_finite() && self.lower <= self.initial && self.initial <= self.upper {
+            Ok(())
+        } else {
+            Err(CountsError::InvalidInput(
+                "invalid parameter start or bounds",
+            ))
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CountsGroup {
+    pub members: Vec<(Arc<ResonanceData>, f64)>,
+    /// A negative lower bound avoids upward bias in weak-component density maps.
+    pub density: Parameter,
+}
+
+impl CountsGroup {
+    pub fn new(members: Vec<(Arc<ResonanceData>, f64)>, initial: f64) -> Self {
+        Self {
+            members,
+            density: Parameter {
+                initial,
+                lower: 0.0,
+                upper: f64::INFINITY,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Beam {
+    Free,
+    FixedShape(Vec<f64>),
+}
+
+#[derive(Clone, Debug)]
+pub struct CountsConfig {
+    pub groups: Vec<CountsGroup>,
+    pub temperature: Parameter,
+    pub beam: Beam,
+    pub interior_knots: usize,
+    pub nodes_per_bin: usize,
+    pub max_iterations: usize,
+    /// Constant, slope and curvature in ln(E / reference_energy_ev).
+    pub normalization: [Parameter; 3],
+    pub reference_energy_ev: Option<f64>,
+    pub background_scales: [Parameter; 2],
+    /// Pooling the beam shape can bias fits where the spectrum shape varies across the detector.
+    pub shared_beam_shape: bool,
+}
+
+impl Default for CountsConfig {
+    fn default() -> Self {
+        Self {
+            groups: vec![],
+            temperature: Parameter::fixed(293.6),
+            beam: Beam::Free,
+            interior_knots: 0,
+            nodes_per_bin: 4,
+            max_iterations: 200,
+            normalization: [
+                Parameter::fixed(1.0),
+                Parameter::fixed(0.0),
+                Parameter::fixed(0.0),
+            ],
+            reference_energy_ev: None,
+            background_scales: [Parameter::fixed(1.0); 2],
+            shared_beam_shape: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CountsData {
+    pub bin_edges_us: Vec<f64>,
+    pub open: Vec<u64>,
+    pub sample: Vec<u64>,
+    pub exposure_ratio: f64,
+    pub background: [Option<Vec<f64>>; 2],
+    pub excluded: Option<Vec<bool>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CountsFit {
+    pub expected_open: Vec<f64>,
+    pub expected_sample: Vec<f64>,
+    pub densities: Vec<f64>,
+    pub density_errors: Vec<Option<f64>>,
+    pub temperature_k: f64,
+    pub temperature_error: Option<f64>,
+    pub beam_coefficients: Vec<f64>,
+    pub normalization: [f64; 3],
+    pub reference_energy_ev: f64,
+    pub fitted_background: [Option<f64>; 2],
+    /// Covariance order is densities, temperature, beam coefficients or gain, normalization, then present backgrounds.
+    pub covariance: Vec<Vec<Option<f64>>>,
+    pub half_deviance: f64,
+    pub degrees_of_freedom: usize,
+    pub active_bounds: Vec<Option<crate::ActiveBound>>,
+    pub iterations: usize,
+}
+
+#[derive(Clone, Debug, thiserror::Error, PartialEq)]
+pub enum CountsError {
+    #[error("measured detector time-bin edges in microseconds are required")]
+    EdgesRequired,
+    #[error("{0}")]
+    InvalidInput(&'static str),
+    #[error("fit cannot identify {0}")]
+    Unidentifiable(&'static str),
+    #[error("no included counts")]
+    NoCounts,
+    #[error("invalid expected counts or derivatives")]
+    InvalidPrediction,
+    #[error("no feasible descent step")]
+    NoDescent,
+    #[error("iteration limit reached at half deviance {half_deviance}")]
+    IterationLimit {
+        parameters: Vec<f64>,
+        half_deviance: f64,
+        iterations: usize,
+    },
+    #[error("{0}")]
+    Physics(String),
+    #[error(transparent)]
+    Grid(#[from] GridError),
+    #[error(transparent)]
+    Spline(#[from] SplineError),
+}
+
+impl From<nereids_physics::xs::CrossSectionError> for CountsError {
+    fn from(e: nereids_physics::xs::CrossSectionError) -> Self {
+        Self::Physics(e.to_string())
+    }
+}
+impl From<nereids_physics::resolution::ResolutionError> for CountsError {
+    fn from(e: nereids_physics::resolution::ResolutionError) -> Self {
+        Self::Physics(e.to_string())
+    }
+}
+
+impl CountsData {
+    pub(crate) fn validate(&self) -> Result<(), CountsError> {
+        let n = self.open.len();
+        if self.bin_edges_us.is_empty() || self.bin_edges_us.len() == n {
+            return Err(CountsError::EdgesRequired);
+        }
+        if n == 0
+            || self.sample.len() != n
+            || self.bin_edges_us.len() != n + 1
+            || self.excluded.as_ref().is_some_and(|m| m.len() != n)
+        {
+            return Err(CountsError::InvalidInput(
+                "inconsistent counts, edges or mask lengths",
+            ));
+        }
+        if !self.exposure_ratio.is_finite() || self.exposure_ratio <= 0.0 {
+            return Err(CountsError::InvalidInput(
+                "sample/open exposure ratio must be finite and positive",
+            ));
+        }
+        if self
+            .background
+            .iter()
+            .flatten()
+            .any(|row| row.len() != n || row.iter().any(|x| !x.is_finite() || *x < 0.0))
+        {
+            return Err(CountsError::InvalidInput(
+                "invalid detector background shape",
+            ));
+        }
+        Ok(())
+    }
+    pub(crate) fn included(&self, i: usize) -> bool {
+        self.excluded.as_ref().is_none_or(|m| !m[i])
+    }
+    pub(crate) fn observed(&self) -> Vec<Option<u64>> {
+        [&self.open, &self.sample]
+            .into_iter()
+            .flat_map(|arm| {
+                arm.iter()
+                    .enumerate()
+                    .map(|(i, &y)| self.included(i).then_some(y))
+            })
+            .collect()
+    }
+}

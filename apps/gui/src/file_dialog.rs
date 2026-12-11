@@ -930,13 +930,13 @@ mod tests {
     fn spatial_result_with(
         labels: &[&str],
         with_temperature: bool,
-    ) -> nereids_pipeline::spatial::SpatialResult {
+    ) -> crate::fit_display::MapDisplay {
         let map = || ndarray::Array2::from_shape_fn((2, 2), |(y, x)| (y * 2 + x) as f64);
-        nereids_pipeline::spatial::SpatialResult {
+        crate::fit_display::MapDisplay {
             density_maps: labels.iter().map(|_| map()).collect(),
             uncertainty_maps: labels.iter().map(|_| map()).collect(),
             chi_squared_map: map(),
-            deviance_per_dof_map: None,
+
             converged_map: ndarray::Array2::from_elem((2, 2), true),
             temperature_map: with_temperature.then(map),
             temperature_uncertainty_map: None,

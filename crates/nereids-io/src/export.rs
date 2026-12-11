@@ -62,6 +62,28 @@ pub fn export_results_hdf5(
     labels: &[String],
     temperature_map: Option<&Array2<f64>>,
 ) -> Result<(), IoError> {
+    export_fit_maps_hdf5(
+        path,
+        density_maps,
+        uncertainty_maps,
+        &[("chi_squared", chi_squared_map)],
+        converged_map,
+        labels,
+        temperature_map,
+    )
+}
+
+/// Writes the fitted density maps and named goodness-of-fit statistics.
+#[cfg(feature = "hdf5")]
+pub fn export_fit_maps_hdf5(
+    path: &Path,
+    density_maps: &[Array2<f64>],
+    uncertainty_maps: &[Array2<f64>],
+    statistics: &[(&str, &Array2<f64>)],
+    converged_map: &Array2<bool>,
+    labels: &[String],
+    temperature_map: Option<&Array2<f64>>,
+) -> Result<(), IoError> {
     let file = hdf5::File::create(path).map_err(|e| IoError::Hdf5Error(format!("create: {e}")))?;
 
     // Density maps
@@ -100,15 +122,13 @@ pub fn export_results_hdf5(
             .map_err(|e| IoError::Hdf5Error(format!("write /uncertainty/{name}: {e}")))?;
     }
 
-    // Chi-squared map
-    {
-        let shape = [chi_squared_map.shape()[0], chi_squared_map.shape()[1]];
-        let data: Vec<f64> = chi_squared_map.iter().copied().collect();
+    for &(name, map) in statistics {
+        let data: Vec<f64> = map.iter().copied().collect();
         file.new_dataset::<f64>()
-            .shape(shape)
-            .create("chi_squared")
+            .shape(map.dim())
+            .create(name)
             .and_then(|ds| ds.write_raw(&data))
-            .map_err(|e| IoError::Hdf5Error(format!("write /chi_squared: {e}")))?;
+            .map_err(|e| IoError::Hdf5Error(format!("write /{name}: {e}")))?;
     }
 
     // Converged map (stored as u8)

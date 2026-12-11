@@ -137,153 +137,6 @@ class ResonanceData:
         """Orbital angular momentum values (L) present in the data."""
         ...
 
-class FitResult:
-    """Result of fitting a spectrum."""
-
-    @property
-    def densities(self) -> NDArray[np.float64]:
-        """Fitted areal densities (atoms/barn)."""
-        ...
-
-    @property
-    def uncertainties(self) -> NDArray[np.float64]:
-        """Uncertainties on fitted densities."""
-        ...
-
-    @property
-    def reduced_chi_squared(self) -> float:
-        """Reduced chi-squared of the fit."""
-        ...
-
-    @property
-    def converged(self) -> bool:
-        """Whether the fit converged."""
-        ...
-
-    @property
-    def iterations(self) -> int:
-        """Number of iterations."""
-        ...
-
-    @property
-    def temperature_k(self) -> float | None:
-        """Fitted sample temperature in Kelvin (None when fit_temperature=False)."""
-        ...
-
-    @property
-    def temperature_k_unc(self) -> float | None:
-        """1-sigma uncertainty on fitted temperature (None when fit_temperature=False).
-
-        Counts fits use the inverse Fisher matrix and omit baseline and model uncertainty. Set
-        ``scale_by_chi2=True`` to scale counts uncertainties by the square root of deviance per
-        degree of freedom.
-        """
-        ...
-
-    @property
-    def anorm(self) -> float:
-        """Fitted normalization factor (1.0 if background not enabled)."""
-        ...
-
-    @property
-    def background(self) -> list[float]:
-        """Fitted background parameters (BackA, BackB, BackC)."""
-        ...
-
-    @property
-    def back_d(self) -> float | None:
-        """Fitted exponential background amplitude (SAMMY BackD), or None when ``background=False`` or ``fit_back_d=False``."""
-        ...
-
-    @property
-    def back_f(self) -> float | None:
-        """Fitted exponential background decay constant (SAMMY BackF), or None when ``background=False`` or ``fit_back_f=False``."""
-        ...
-
-    @property
-    def t0_us(self) -> float | None:
-        """Fitted TOF offset (SAMMY TZERO t0) in microseconds, or None."""
-        ...
-
-    @property
-    def l_scale(self) -> float | None:
-        """Fitted flight-path scale factor (SAMMY TZERO L0), or None."""
-        ...
-
-    def corrected_energies(
-        self, nominal_energies: NDArray[np.float64]
-    ) -> NDArray[np.float64] | None:
-        """Map a nominal energy grid through the fitted ``(t0_us, l_scale)``
-        energy scale to the corrected (calibrated) energies the fit used
-        (issue #634), using the exact SAMMY −t0 convention and the SAME
-        flight path the fit was configured with (stored on the result).
-
-        Returns ``None`` when energy-scale fitting was not enabled; raises
-        ``ValueError`` on an invalid nominal grid (non-finite, non-positive,
-        or non-ascending) or a degenerate calibration (t0 past the shortest
-        flight time).
-        """
-        ...
-
-    @property
-    def deviance_per_dof(self) -> float | None:
-        """Conditional binomial deviance / (n - k) from the counts-KL
-        dispatch (joint-Poisson profile-deviance fitter).
-
-        Conditional binomial deviance per degree of freedom for counts fits.
-        """
-        ...
-
-    @property
-    def baseline(self) -> list[float] | None:
-        """Fitted multiplicative-baseline coefficients ``[b0, b1, b2]`` (a
-        3-element list) for
-        ``B(E) = b0 + b1*ln(E/E_ref) + b2*ln^2(E/E_ref)`` applied outermost
-        (issue #635).  ``None`` when ``baseline=False``."""
-        ...
-
-    @property
-    def baseline_e_ref_ev(self) -> float | None:
-        """Reference energy E_ref (eV) of the baseline's centered
-        ``ln(E/E_ref)`` basis — the geometric midpoint sqrt(E_min*E_max) of
-        the fit grid; reconstruct ``B(E)`` with exactly this reference.
-        ``None`` when ``baseline=False``."""
-        ...
-
-    @property
-    def warnings(self) -> list[str]:
-        """Structured fit-configuration warnings (e.g. the degenerate
-        free-Anorm + free-temperature + free-density trio).  Empty list
-        when nothing is flagged."""
-        ...
-
-class CalibrationResult:
-    """Result of energy axis calibration."""
-
-    @property
-    def flight_path_m(self) -> float:
-        """Fitted flight path length in metres."""
-        ...
-
-    @property
-    def t0_us(self) -> float:
-        """Fitted TOF delay in microseconds."""
-        ...
-
-    @property
-    def total_density(self) -> float:
-        """Fitted total areal density in atoms/barn."""
-        ...
-
-    @property
-    def reduced_chi_squared(self) -> float:
-        """Reduced chi-squared at the best parameters."""
-        ...
-
-    @property
-    def energies_corrected(self) -> NDArray[np.float64]:
-        """Corrected energy grid (ascending, eV)."""
-        ...
 
 class TabulatedResolution:
     """Tabulated instrument resolution function."""
@@ -375,228 +228,6 @@ class IkedaCarpenter:
         """Number of synthesized reference energies."""
         ...
 
-class ResolutionCalibration:
-    """Result of :func:`calibrate_resolution`."""
-
-    @property
-    def family(self) -> str:
-        """Resolution-model family (``"gaussian"`` | ``"udr_corr"`` | ``"ic"``)."""
-        ...
-
-    @property
-    def theta(self) -> list[float]:
-        """Raw fitted parameter vector (optimizer space)."""
-        ...
-
-    @property
-    def chi2(self) -> float:
-        """chi-squared per degree of freedom of the calibration fit."""
-        ...
-
-    @property
-    def converged(self) -> bool:
-        """Whether the optimizer self-converged."""
-        ...
-
-    @property
-    def iterations(self) -> int:
-        """Optimizer iterations."""
-        ...
-
-    @property
-    def position_t0_us(self) -> float:
-        """Fitted (or pinned) SAMMY energy-scale TOF zero t0 (us). Equals
-        t0_center_us when fit_t0=False (the default; position pinned). When fit, a
-        SHARED energy-scale parameter under a metrology prior, not a per-family
-        nuisance (the asymmetric-kernel lag is confounded with flight-path
-        L_scale)."""
-        ...
-
-    @property
-    def position_l_scale(self) -> float:
-        """Fitted (or pinned) flight-path scale L_scale. Equals l_scale_center when
-        fit_l_scale=False (the default)."""
-        ...
-
-    @property
-    def prior_penalty(self) -> float:
-        """Gaussian-prior penalty on the fitted (t0, L_scale) at the solution
-        (0 when position is pinned or has no prior). objective = chi2_data +
-        prior_penalty; a large value flags a family that needed a big position move
-        to fit."""
-        ...
-
-    @property
-    def n_free_params(self) -> int:
-        """Number of outer-loop free parameters: resolution theta plus any
-        fitted position coordinates (4-5 for family="ic", 2 for the other
-        families)."""
-        ...
-
-    @property
-    def bounds_hit(self) -> list[str]:
-        """Coordinates pinned at a box bound at the solution, as
-        "name:lower" / "name:upper" strings (empty list = interior solution).
-        E.g. "r:lower" flags the beta-R ridge: the calibrant shows no storage
-        tail, so the reported beta carries no information."""
-        ...
-
-    def params(self) -> dict[str, float]:
-        """Decoded, human-readable fitted parameters.
-
-        For family="ic" the keys are a0/a1 (alpha(E) = a0*sqrt(E) + a1,
-        positive by construction), beta, r and psr_fwhm_us — decoded from the
-        calibrated resolution itself (the raw theta is ln/box-encoded
-        optimizer space)."""
-        ...
-
-    def as_ikeda_carpenter(self) -> IkedaCarpenter | None:
-        """Return the calibrated moderator for use as a fit instrument."""
-        ...
-
-    def as_tabulated(self) -> TabulatedResolution | None:
-        """The calibrated resolution as a kernel to pin into a fit
-        (``udr_corr`` / ``ic``); ``None`` for the Gaussian family."""
-        ...
-
-    def gaussian_params(self) -> tuple[float, float] | None:
-        """``(delta_t_us, delta_l_m)`` for the Gaussian family; ``None`` otherwise."""
-        ...
-
-class SpatialResult:
-    """Result of per-pixel spatial mapping (LM fitter)."""
-
-    @property
-    def density_maps(self) -> list[NDArray[np.float64]]:
-        """Density maps as a list of 2D arrays, one per isotope."""
-        ...
-
-    @property
-    def uncertainty_maps(self) -> list[NDArray[np.float64]]:
-        """Uncertainty maps as a list of 2D arrays."""
-        ...
-
-    @property
-    def chi_squared_map(self) -> NDArray[np.float64]:
-        """Reduced chi-squared map.  For the counts-KL dispatch this mirrors
-        ``deviance_per_dof_map`` (back-compat)."""
-        ...
-
-    @property
-    def deviance_per_dof_map(self) -> NDArray[np.float64] | None:
-        """Counts-KL conditional binomial deviance / (n − k) per pixel.
-        Transmission fits report reduced chi-squared in ``chi_squared_map``."""
-        ...
-
-    @property
-    def converged_map(self) -> NDArray[np.bool_]:
-        """Convergence map (True = converged)."""
-        ...
-
-    @property
-    def n_converged(self) -> int:
-        """Number of converged pixels."""
-        ...
-
-    @property
-    def n_total(self) -> int:
-        """Total number of fitted pixels."""
-        ...
-
-    @property
-    def n_failed(self) -> int:
-        """Number of pixels where the fitter returned a hard error (NaN density)."""
-        ...
-
-    @property
-    def isotope_names(self) -> list[str]:
-        """Isotope names."""
-        ...
-
-    @property
-    def temperature_map(self) -> NDArray[np.float64] | None:
-        """Per-pixel fitted temperature map (None when fit_temperature=False)."""
-        ...
-
-    @property
-    def temperature_uncertainty_map(self) -> NDArray[np.float64] | None:
-        """Per-pixel temperature uncertainty map (None when fit_temperature=False).
-        Entries are NaN where uncertainty was unavailable for that pixel.
-
-        Counts fits use the inverse Fisher matrix and omit baseline and model uncertainty. Set
-        ``scale_by_chi2=True`` to scale counts uncertainties by the square root of deviance per
-        degree of freedom.
-        """
-        ...
-
-    @property
-    def anorm_map(self) -> NDArray[np.float64] | None:
-        """Per-pixel normalization factor Anorm (None when background=False)."""
-        ...
-
-    @property
-    def background_maps(self) -> list[NDArray[np.float64]] | None:
-        """Per-pixel background parameter maps [BackA, BackB, BackC] (None when background=False)."""
-        ...
-
-    @property
-    def back_d_map(self) -> NDArray[np.float64] | None:
-        """Per-pixel SAMMY exponential background amplitude (BackD) map.
-
-        ``None`` whenever the polynomial transmission background was
-        not active (``background=False``) OR the exponential tail was
-        not fit (``fit_back_d=False``).  For counts inputs the map is
-        always ``None`` — the joint-Poisson dispatch (counts-KL) never
-        fits BackD/BackF, and the spatial pipeline rejects counts +
-        ``fit_back_d=True`` up-front."""
-        ...
-
-    @property
-    def back_f_map(self) -> NDArray[np.float64] | None:
-        """Per-pixel SAMMY exponential background decay constant (BackF) map.
-
-        ``None`` under the same conditions as :py:attr:`back_d_map`."""
-        ...
-
-    @property
-    def t0_us_map(self) -> NDArray[np.float64] | None:
-        """Per-pixel SAMMY TZERO offset t0 (µs) map.
-        ``None`` when the run did not use ``fit_energy_scale=True``."""
-        ...
-
-    @property
-    def l_scale_map(self) -> NDArray[np.float64] | None:
-        """Per-pixel SAMMY TZERO flight-path scale factor map.
-        ``None`` when the run did not use ``fit_energy_scale=True``."""
-        ...
-
-    @property
-    def baseline_global(self) -> list[float] | None:
-        """Global multiplicative-baseline coefficients ``[b0, b1, b2]`` (a
-        3-element list; issue #635): fitted once on the aggregated mean spectrum, then
-        frozen for every pixel.  ``None`` when ``baseline=False`` or in
-        per-pixel mode (``baseline_global=False``)."""
-        ...
-
-    @property
-    def baseline_e_ref_ev(self) -> float | None:
-        """Baseline reference energy E_ref (eV); ``None`` when
-        ``baseline=False``."""
-        ...
-
-    @property
-    def baseline_maps(self) -> list[NDArray[np.float64]] | None:
-        """Per-pixel baseline coefficient maps ``[b0, b1, b2]``.  ``None``
-        unless ``baseline=True`` with ``baseline_global=False``.  NaN at
-        pixels that did not converge."""
-        ...
-
-    @property
-    def warnings(self) -> list[str]:
-        """Structured fit-configuration warnings (also printed once to
-        stderr by the spatial engine).  Empty list when nothing is
-        flagged."""
-        ...
 
 class IsotopeGroup:
     """A group of isotopes sharing one fitted density parameter.
@@ -605,6 +236,9 @@ class IsotopeGroup:
     the effective cross-section sigma_eff(E) = sum(f_i * sigma_i(E)) reduces
     the group to a single virtual isotope with one free density parameter.
     """
+
+    @staticmethod
+    def from_data(name: str, members: list[tuple[ResonanceData, float]]) -> IsotopeGroup: ...
 
     @staticmethod
     def natural(z: int) -> IsotopeGroup:
@@ -738,65 +372,6 @@ def forward_model(
     """
     ...
 
-def calibrate_resolution(
-    energies: NDArray[np.float64],
-    data: NDArray[np.float64],
-    uncertainty: NDArray[np.float64],
-    family: str,
-    isotopes: list[tuple[ResonanceData, float]] | None = None,
-    groups: list[tuple[IsotopeGroup, float]] | None = None,
-    temperature_k: float = 293.6,
-    base_udr: TabulatedResolution | None = None,
-    flight_path_m: float = 25.0,
-    fit_background: bool = False,
-    restarts: int = 1,
-    ic_n_energies: int = 64,
-    ic_n_tau: int = 500,
-    fit_t0: bool = False,
-    fit_l_scale: bool = False,
-    t0_center_us: float = 0.0,
-    l_scale_center: float = 1.0,
-    t0_prior_us: float | None = None,
-    l_scale_prior: float | None = None,
-    psr_fwhm_ns: float = 350.0,
-    fit_psr: bool = False,
-) -> ResolutionCalibration:
-    """Calibrate instrument-resolution parameters against a known-(rho,T) calibrant.
-
-    Fits the resolution parameters of ``family`` (``"gaussian"`` | ``"udr_corr"``
-    | ``"ic"``) while holding the calibrant density (in ``isotopes``/``groups``)
-    and ``temperature_k`` fixed. ``base_udr`` is required for ``"udr_corr"``.
-    Use ``.as_ikeda_carpenter()`` for moderators, ``.as_tabulated()`` for tabulated
-    calibrations and ``.gaussian_params()`` for Gaussian calibrations.
-
-    The ``"ic"`` family fits the full bounded moderator shape:
-    ``alpha(E) = a0*sqrt(E) + a1`` (positive by construction), free bounded
-    ``beta`` and storage fraction ``r``, folded with the SNS PSR channel
-    triangle of FWHM ``psr_fwhm_ns`` (default 350 ns, the VENUS FTS header
-    value; 0 disables; applies to "ic" only — tabulated/UDR kernels already
-    carry the fold). ``psr_fwhm_ns`` is NANOSECONDS: nonzero values above
-    10_000 ns (10 us) raise ``ValueError`` as a us-as-ns unit slip (kernel
-    synthesis cost is quadratic in the fold width, so e.g. 350 meaning us
-    would hang for hours). ``fit_psr=True`` ("ic" only) also fits the PSR FWHM as a
-    5th parameter (box-bounded 0.05-1 us), started at ``psr_fwhm_ns`` clamped
-    into that box: an out-of-box start (legal as a pin up to 10 us) starts at
-    the nearer box edge with a stderr warning, and a fit that stays there
-    reports ``psr_fwhm_us:lower`` / ``:upper`` in ``bounds_hit``.
-    ``psr_fwhm_ns`` must then be > 0 (a zero start contradicts "0 disables"
-    and raises ``ValueError``). ``psr_fwhm_ns`` / ``fit_psr`` sit at the END of the
-    signature so pre-existing positional calls keep their meaning. Degenerate
-    directions are reported via ``bounds_hit``.
-
-    By default position is PINNED (``fit_t0=fit_l_scale=False``): a pure
-    shape/width fit on the already energy-calibrated grid. Set ``fit_t0`` /
-    ``fit_l_scale`` to also fit the SHARED SAMMY energy-scale ``(t0, L_scale)``
-    under a Gaussian metrology prior (``t0_prior_us`` / ``l_scale_prior``, centered
-    at ``t0_center_us`` / ``l_scale_center``) — for joint energy-scale or cross-
-    family identifiability work. Do NOT fit position with a flat prior in
-    production: the asymmetric-kernel lag is the same ``1/sqrt(E)`` basis as
-    ``L_scale``, so a free ``L_scale`` absorbs the lag and corrupts the width.
-    """
-    ...
 
 def tof_to_energy(tof_us: float, flight_path_m: float) -> float:
     """Convert time-of-flight (us) to energy (eV).
@@ -1204,28 +779,6 @@ def trace_detectability_survey(
     """Survey multiple trace candidates against a single matrix."""
     ...
 
-def precompute_cross_sections(
-    energies: NDArray[np.float64],
-    isotopes: list[ResonanceData],
-    temperature_k: float = 293.6,
-    flight_path_m: float | None = None,
-    delta_t_us: float | None = None,
-    delta_l_m: float | None = None,
-    resolution: TabulatedResolution | IkedaCarpenter | None = None,
-    delta_e_us: float | None = None,
-) -> list[NDArray[np.float64]]:
-    """Precompute Doppler-broadened total cross-sections.
-
-    Returns one Doppler-broadened total cross-section array per isotope.
-    This is the expensive physics step; caching the result avoids redundant
-    computation.
-
-    Raises ``ValueError`` if any resolution parameters are passed.
-    Resolution broadening cannot be precomputed as broadened cross-sections
-    because it must be applied after Beer-Lambert on the total transmission,
-    which depends on per-pixel densities.  Use ``forward_model()`` instead.
-    """
-    ...
 
 def detect_dead_pixels(
     data: NDArray[np.float64],
@@ -1381,7 +934,7 @@ def detect_bad_pixels(
     ratio computed from it — so the masks of both stacks are unioned:
     ``dead(sample) | hot(sample) [| dead(open_beam) | hot(open_beam)]``.
     Frame counts may differ between the stacks; spatial dimensions must
-    agree.  The result can be passed to ``spatial_map_typed(dead_pixels=...)``.
+    agree.  The result can be passed to ``map_transmission(dead_pixels=...)``.
 
     Both stacks must be RAW detected counts (unscaled) — see
     ``detect_hot_pixels()``: scaling distorts the Poisson floor of the hot
@@ -1413,333 +966,91 @@ def detect_bad_pixels(
     """
     ...
 
-def calibrate_energy(
-    energies_nominal: NDArray[np.float64],
-    transmission: NDArray[np.float64],
-    uncertainty: NDArray[np.float64],
-    isotopes: list[ResonanceData],
-    abundances: list[float],
-    assumed_flight_path_m: float,
-    temperature_k: float = 293.6,
-    resolution: TabulatedResolution | IkedaCarpenter | None = None,
-) -> CalibrationResult:
-    """Calibrate the energy axis by fitting flight path and TOF delay.
 
-    Finds the (L, t0, n_total) that best align the ENDF resonance model
-    with measured transmission data from a known-composition reference.
-    """
-    ...
+class CountsFitError(ValueError): ...
 
+class CountsFit:
+    expected_open: list[float]
+    expected_sample: list[float]
+    densities: list[float]
+    uncertainties: list[float | None]
+    temperature_k: float
+    temperature_uncertainty: float | None
+    beam_coefficients: list[float]
+    normalization: list[float]
+    reference_energy_ev: float
+    fitted_background: list[float | None]
+    covariance: list[list[float | None]]
+    half_deviance: float
+    degrees_of_freedom: int
+    active_bounds: list[str | None]
+    iterations: int
 
-# ---------------------------------------------------------------------------
-# Typed Input Data API (Phase 5)
-# ---------------------------------------------------------------------------
+class CountsMap:
+    density_maps: np.ndarray
+    uncertainty_maps: np.ndarray
+    half_deviance_map: np.ndarray
+    degrees_of_freedom_map: np.ndarray
+    temperature_map: np.ndarray
+    temperature_uncertainty_map: np.ndarray
+    converged_map: np.ndarray
+    fits: np.ndarray
+    errors: np.ndarray
+    n_converged: int
+    n_failed: int
+    n_total: int
 
-class InputData:
-    """Opaque typed input data for spatial mapping.
+def fit_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, **kwargs) -> CountsFit: ...
 
-    Created via ``from_counts()`` or ``from_transmission()``.
-    Passed to ``spatial_map_typed()``.
-    """
+def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, *, dead_pixels=None, **kwargs) -> CountsMap: ...
 
-    @property
-    def kind(self) -> str:
-        """'counts' or 'transmission'."""
-        ...
+class Calibration:
+    t0_us: float
+    flight_path_m: float
+    covariance_roles: list[str]
+    values: list[float]
+    covariance: list[list[float | None]]
+    active_bounds: list[str | None]
+    def as_dict(self) -> dict: ...
+    @staticmethod
+    def from_dict(d: dict) -> Calibration: ...
 
-    @property
-    def shape(self) -> tuple[int, int, int]:
-        """(n_energies, height, width)."""
-        ...
+class TransmissionFit:
+    predicted: list[float]
+    densities: list[float]
+    uncertainties: list[float | None]
+    normalization: list[float]
+    background: list[float]
+    reference_energy_ev: float
+    temperature_k: float
+    temperature_uncertainty: float | None
+    chi_square: float
+    degrees_of_freedom: int
+    iterations: int
+    covariance: list[list[float]]
+    roles: list[str]
+    values: list[float]
+    active_bounds: list[str]
+    t0_us: float
+    flight_path_m: float
 
+class TransmissionMap:
+    density_maps: np.ndarray
+    uncertainty_maps: np.ndarray
+    chi_squared_map: np.ndarray
+    temperature_map: np.ndarray
+    temperature_uncertainty_map: np.ndarray
+    normalization_maps: np.ndarray
+    background_maps: np.ndarray
+    converged_map: np.ndarray
+    fits: np.ndarray
+    errors: np.ndarray
+    complete: bool
+    n_converged: int
+    n_failed: int
+    n_total: int
 
-def from_counts(
-    sample_counts: NDArray[np.float64],
-    open_beam_counts: NDArray[np.float64],
-) -> InputData:
-    """Create InputData from raw detector counts and open beam.
-
-    The fitting engine uses Poisson KL by default (statistically
-    optimal for count data).
-    """
-    ...
-
-
-def from_transmission(
-    transmission: NDArray[np.float64],
-    uncertainty: NDArray[np.float64],
-) -> InputData:
-    """Create InputData from normalized transmission and uncertainty.
-
-    The fit uses Levenberg-Marquardt.
-    """
-    ...
-
-
-def spatial_map_typed(
-    data: InputData,
-    energies: NDArray[np.float64],
-    isotopes: list[ResonanceData] | None = None,
-    *,
-    temperature_k: float = 293.6,
-    fit_temperature: bool = False,
-    initial_densities: list[float] | None = None,
-    fix_densities: bool = False,
-    density_free: list[bool] | None = None,
-    dead_pixels: NDArray[np.bool_] | None = None,
-    max_iter: int = 200,
-    background: bool = False,
-    fit_back_d: bool = False,
-    fit_back_f: bool = False,
-    back_d_init: float = 0.01,
-    back_f_init: float = 1.0,
-    c: float = 1.0,
-    enable_polish: bool | None = None,
-    fit_energy_scale: bool = False,
-    t0_init_us: float = 0.0,
-    l_scale_init: float = 1.0,
-    energy_scale_flight_path_m: float | None = None,
-    resolution: TabulatedResolution | IkedaCarpenter | None = None,
-    flight_path_m: float | None = None,
-    delta_t_us: float | None = None,
-    delta_l_m: float | None = None,
-    groups: list[IsotopeGroup] | None = None,
-    tzero_jacobian: str | None = None,
-    fit_energy_range: tuple[float, float] | None = None,
-    fit_anorm: bool = True,
-    baseline: bool = False,
-    fit_b0: bool = True,
-    fit_b1: bool = True,
-    fit_b2: bool = True,
-    b0_init: float = 1.0,
-    b1_init: float = 0.0,
-    b2_init: float = 0.0,
-    b0_bounds: tuple[float, float] | None = None,
-    b1_bounds: tuple[float, float] | None = None,
-    b2_bounds: tuple[float, float] | None = None,
-    baseline_global: bool = True,
-    scale_by_chi2: bool = False,
-) -> SpatialResult:
-    """Spatial mapping using the typed input data API.
-
-    Either ``isotopes`` or ``groups`` must be provided, but not both.
-    When ``groups`` is provided, each group maps to one fitted density parameter.
-
-    The fit uses joint-Poisson for counts and Levenberg-Marquardt for transmission.
-
-    Args:
-        data: InputData from from_counts() or from_transmission().
-        fix_densities: Freeze all densities at their initial values across
-            every pixel (per-pixel temperature-only fits with a known
-            calibration-foil density — the fastest thermometry path).
-        density_free: Per-density free/fixed mask applied to every pixel
-            (``free[i] == False`` freezes density ``i``); length must equal
-            the number of density parameters. Mutually exclusive with
-            ``fix_densities``.
-        fit_back_d, fit_back_f: When ``background=True``, fit the
-            optional SAMMY exponential background tail
-            ``BackD * exp(-BackF / √E)``.  SAMMY pairs the two — fitting
-            only one is rejected.  Materialises
-            :py:attr:`SpatialResult.back_d_map` /
-            :py:attr:`SpatialResult.back_f_map` per-pixel.
-        back_d_init, back_f_init: Initial values for the exponential
-            tail.  Both must be strictly positive when their fit flags
-            are set (BackF's Jacobian column zeros out at BackD ≈ 0,
-            and BackD becomes a constant duplicate of BackA at
-            BackF ≈ 0).
-        c: Proton-charge ratio ``Q_s / Q_ob`` for the counts-KL dispatch.
-            Default 1.0 (assumes caller PC-normalized
-            the flux already).  Applies only to counts.
-        enable_polish: Override the Nelder-Mead polish flag.  ``None``
-            (default) = the dispatcher auto-disables polish when
-            ``n_pixels > 1`` (polish costs ~1000 s per pixel
-            on realistic data).  ``True`` forces polish on, ``False`` off.
-        fit_energy_scale: Fit per-pixel SAMMY TZERO calibration
-            (t0 and L_scale).  Required for real VENUS data to match SAMMY
-            chi-squared performance — without it, sharp resonances are
-            offset in TOF and per-pixel chi-squared explodes.
-        t0_init_us: Initial TOF offset in microseconds (default 0.0).
-        l_scale_init: Initial flight-path scale factor (default 1.0).
-        energy_scale_flight_path_m: Nominal flight path (m) for the
-            energy-scale model. Defaults to the resolution flight path, or 25 m without an instrument.
-        scale_by_chi2: For counts fits, scale inverse-Fisher uncertainties by the square root of
-            deviance per degree of freedom. The default is false. Transmission fits always scale
-            uncertainties by the square root of reduced chi-squared.
-
-    Always returns SpatialResult.  For counts-KL runs,
-    ``SpatialResult.deviance_per_dof_map`` is populated as the primary GOF.
-    When ``fit_energy_scale=True``, per-pixel ``t0_us_map`` and
-    ``l_scale_map`` are populated on the returned SpatialResult.  When
-    ``background=True`` with ``fit_back_d=True`` / ``fit_back_f=True``,
-    per-pixel ``back_d_map`` / ``back_f_map`` are populated.
-    """
-    ...
-
-
-def fit_spectrum_typed(
-    transmission: NDArray[np.float64],
-    uncertainty: NDArray[np.float64],
-    energies: NDArray[np.float64],
-    isotopes: list[tuple[ResonanceData, float]] | None = None,
-    *,
-    temperature_k: float = 293.6,
-    fit_temperature: bool = False,
-    max_iter: int = 200,
-    background: bool = False,
-    fit_back_d: bool = False,
-    fit_back_f: bool = False,
-    back_d_init: float = 0.01,
-    back_f_init: float = 1.0,
-    fit_energy_scale: bool = False,
-    t0_init_us: float = 0.0,
-    l_scale_init: float = 1.0,
-    energy_scale_flight_path_m: float | None = None,
-    resolution: TabulatedResolution | IkedaCarpenter | None = None,
-    flight_path_m: float | None = None,
-    delta_t_us: float | None = None,
-    delta_l_m: float | None = None,
-    groups: list[IsotopeGroup] | None = None,
-    initial_densities: list[float] | None = None,
-    fix_densities: bool = False,
-    density_free: list[bool] | None = None,
-    tzero_jacobian: str | None = None,
-    fit_energy_range: tuple[float, float] | None = None,
-    fit_anorm: bool = True,
-    baseline: bool = False,
-    fit_b0: bool = True,
-    fit_b1: bool = True,
-    fit_b2: bool = True,
-    b0_init: float = 1.0,
-    b1_init: float = 0.0,
-    b2_init: float = 0.0,
-    b0_bounds: tuple[float, float] | None = None,
-    b1_bounds: tuple[float, float] | None = None,
-    b2_bounds: tuple[float, float] | None = None,
-    scale_by_chi2: bool = False,
-) -> FitResult:
-    """Fit a single pre-normalized transmission spectrum.
-
-    This function accepts **transmission** data only (T = sample/open-beam).
-    For raw-count fitting, use ``fit_counts_spectrum_typed(...)``.
-
-    Either ``isotopes`` or ``groups`` must be provided, but not both.
-    When ``groups`` is provided, each group maps to one fitted density parameter.
-
-    Args:
-        transmission: 1D pre-normalized transmission spectrum.
-        uncertainty: 1D uncertainty (same length as transmission).
-        energies: 1D energy grid in eV (ascending).
-        isotopes: List of (ResonanceData, initial_density) tuples.
-        temperature_k: Sample temperature in Kelvin (default 293.6).
-        fit_temperature: Whether to fit temperature (default False).
-        max_iter: Maximum iterations (default 200).
-        background: Enable SAMMY transmission background.
-        resolution: Optional resolution function.
-        groups: List of IsotopeGroup objects (mutually exclusive with isotopes).
-        initial_densities: Initial density guesses when using groups.
-        fix_densities: Freeze all densities at their initial values and fit
-            only the remaining free parameters (temperature / energy scale).
-            The standard resonance-thermometry workflow when the areal density
-            is known from a calibration foil.
-        density_free: Per-density free/fixed mask (``free[i] == False`` freezes
-            density ``i``); length must equal the number of density parameters.
-            Mutually exclusive with ``fix_densities``.
-        scale_by_chi2: LM already scales uncertainties by reduced chi-squared.
-    """
-    ...
-
-
-def fit_counts_spectrum_typed(
-    sample_counts: NDArray[np.float64],
-    open_beam_counts: NDArray[np.float64],
-    energies: NDArray[np.float64],
-    isotopes: list[tuple[ResonanceData, float]] | None = None,
-    *,
-    temperature_k: float = 293.6,
-    fit_temperature: bool = False,
-    max_iter: int = 200,
-    background: bool = False,
-    fit_back_d: bool = False,
-    fit_back_f: bool = False,
-    back_d_init: float = 0.01,
-    back_f_init: float = 1.0,
-    fit_energy_scale: bool = False,
-    t0_init_us: float = 0.0,
-    l_scale_init: float = 1.0,
-    energy_scale_flight_path_m: float | None = None,
-    c: float = 1.0,
-    resolution: TabulatedResolution | IkedaCarpenter | None = None,
-    flight_path_m: float | None = None,
-    delta_t_us: float | None = None,
-    delta_l_m: float | None = None,
-    groups: list[IsotopeGroup] | None = None,
-    initial_densities: list[float] | None = None,
-    fix_densities: bool = False,
-    density_free: list[bool] | None = None,
-    enable_polish: bool | None = None,
-    tzero_jacobian: str | None = None,
-    fit_energy_range: tuple[float, float] | None = None,
-    fit_anorm: bool = True,
-    baseline: bool = False,
-    fit_b0: bool = True,
-    fit_b1: bool = True,
-    fit_b2: bool = True,
-    b0_init: float = 1.0,
-    b1_init: float = 0.0,
-    b2_init: float = 0.0,
-    b0_bounds: tuple[float, float] | None = None,
-    b1_bounds: tuple[float, float] | None = None,
-    b2_bounds: tuple[float, float] | None = None,
-    scale_by_chi2: bool = False,
-) -> FitResult:
-    """Fit a single raw-count spectrum (sample + open-beam counts).
-
-    The joint-Poisson fit uses the exposure ratio c = Q_sample / Q_open_beam.
-
-    For pre-normalized transmission data, use ``fit_spectrum_typed(...)``.
-
-    Either ``isotopes`` or ``groups`` must be provided, but not both.
-    When ``groups`` is provided, each group maps to one fitted density parameter.
-
-    Args:
-        sample_counts: 1D sample counts spectrum.
-        open_beam_counts: 1D open-beam counts reference.
-        energies: 1D energy grid in eV (ascending).
-        isotopes: List of (ResonanceData, initial_density) tuples.
-        temperature_k: Sample temperature in Kelvin (default 293.6).
-        fit_temperature: Whether to fit temperature (default False).
-        max_iter: Maximum iterations (default 200).
-        background: Enable the SAMMY-style transmission-background
-            wrapper inside the counts-KL fit (A_n + B_A + B_B/√E + B_C√E).
-        c: Proton-charge ratio ``Q_s / Q_ob``.  Default
-            1.0 assumes the caller has already PC-normalized the flux.
-            For raw VENUS-style counts, set this to the actual ratio
-            (typically ~5–6).  Used by the counts-KL dispatch; ignored
-            by the LM path.
-        resolution: Optional resolution function.
-        groups: List of IsotopeGroup objects (mutually exclusive with isotopes).
-        initial_densities: Initial density guesses when using groups.
-        fix_densities: Freeze all densities at their initial values and fit
-            only the remaining free parameters (temperature / energy scale).
-            The standard resonance-thermometry workflow when the areal density
-            is known from a calibration foil.
-        density_free: Per-density free/fixed mask (``free[i] == False`` freezes
-            density ``i``); length must equal the number of density parameters.
-            Mutually exclusive with ``fix_densities``.
-        enable_polish: Override the Nelder-Mead polish flag for the
-            counts-KL solver.  ``None`` (default) falls through to the
-            library default — currently ``False`` (#486) because the
-            polish ``fatol = 1e-10`` is sub-ULP on real counts data
-            where ``D`` saturates at ``10⁴``-``10⁵`` and burns
-            ``max_iter = 5000`` for ≤ 0.35 Fisher σ parameter
-            movement.  Pass ``True`` to opt in for synthetic / clean
-            (``D ≈ 1``) regimes where the absolute tolerance is
-            physically meaningful; ``False`` to force off explicitly.
-        scale_by_chi2: When ``True``, inflate the covariance-only
-            uncertainties (incl. ``temperature_k_unc``) by ``sqrt(chi2/dof)``
-            at the converged point, turning the inverse-Fisher lower bound into
-            a goodness-of-fit-scaled estimate. Scales sigma by sqrt of the
-            counts joint-Poisson ``deviance_per_dof`` this result reports.
-            Default ``False`` (issue #638).
-    """
-    ...
+def fit_transmission(times_us, transmission, sigma, isotopes=None, **kwargs) -> TransmissionFit: ...
+def map_transmission(times_us, transmission, sigma, isotopes=None, **kwargs) -> TransmissionMap: ...
+def calibrate_transmission(times_us, transmission, sigma, isotopes=None, **kwargs) -> Calibration: ...
+def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=None, *, t0_us, flight_path_m, family="gaussian", shape=(0.,0.,0.), grid=None, width_reference_ev=1., **kwargs) -> Calibration: ...

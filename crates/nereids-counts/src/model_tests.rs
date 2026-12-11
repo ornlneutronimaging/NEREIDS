@@ -1,0 +1,387 @@
+use super::*;
+use crate::model::CountsModel;
+use nereids_core::{types::Isotope, units::EnergyScale};
+use nereids_endf::resonance::{ResonanceData, Tab1};
+use nereids_physics::resolution::{GaussianParams, Resolution};
+use std::sync::Arc;
+
+fn group(sigma: f64) -> CountsGroup {
+    let mut s = ResonanceData {
+        isotope: Isotope::new(26, 56).unwrap(),
+        za: 26056,
+        awr: 55.0,
+        ranges: vec![],
+        smooth: Default::default(),
+    };
+    s.smooth.insert(
+        1,
+        Tab1 {
+            boundaries: vec![2],
+            interp_codes: vec![2],
+            points: vec![(1e-6, sigma), (1e8, sigma)],
+        },
+    );
+    CountsGroup::new(vec![(Arc::new(s), 1.0)], 0.1)
+}
+fn calibration() -> Calibration {
+    Calibration::new(
+        EnergyScale::nominal(10.0),
+        Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()),
+    )
+}
+fn data(n: usize) -> CountsData {
+    CountsData {
+        bin_edges_us: (0..=n).map(|k| 100.0 + k as f64).collect(),
+        open: vec![100; n],
+        sample: vec![80; n],
+        exposure_ratio: 2.0,
+        ..CountsData::default()
+    }
+}
+fn config() -> CountsConfig {
+    CountsConfig {
+        groups: vec![group(2.0)],
+        temperature: Parameter::fixed(0.0),
+        beam: Beam::FixedShape(vec![0.0; 4]),
+        ..CountsConfig::default()
+    }
+}
+fn close(a: f64, b: f64, tol: f64) {
+    assert!((a - b).abs() < tol, "{a} vs {b}");
+}
+
+#[test]
+fn density_gain_and_log_transmission_variance() {
+    let f = fit_counts(&data(1), &calibration(), &config()).unwrap();
+    close(f.densities[0], -(0.4_f64).ln() / 2.0, 1e-8);
+    close(
+        f.covariance[0][0].unwrap() * 4.0,
+        1.0 / 80.0 + 1.0 / 100.0,
+        1e-9,
+    );
+    close(f.beam_coefficients[0], 100.0_f64.ln(), 1e-8);
+    assert_eq!(f.degrees_of_freedom, 0);
+    let mut free = config();
+    free.beam = Beam::Free;
+    let f = fit_counts(&data(5), &calibration(), &free).unwrap();
+    close(f.densities[0], -(0.4_f64).ln() / 2.0, 2e-8);
+    for c in f.beam_coefficients {
+        close(c, 100.0_f64.ln(), 2e-8);
+    }
+}
+
+#[test]
+fn sample_normalization_and_group_density() {
+    let d = data(1);
+    let c = calibration();
+    let mut cfg = config();
+    cfg.groups[0].members[0].1 = 0.25;
+    cfg.groups[0]
+        .members
+        .push((group(6.0).members.remove(0).0, 0.75));
+    let f = fit_counts(&d, &c, &cfg).unwrap();
+    close(f.densities[0], -(0.4_f64).ln() / 5.0, 1e-8);
+    cfg.groups[0].density = Parameter::fixed((2.0_f64).ln() / 5.0);
+    cfg.normalization[0] = Parameter {
+        initial: 1.0,
+        lower: 0.01,
+        upper: 3.0,
+    };
+    let f = fit_counts(&d, &c, &cfg).unwrap();
+    close(f.normalization[0], 0.8, 1e-8);
+    close(
+        f.reference_energy_ev,
+        c.energy_scale.energy_ev(100.5),
+        1e-12,
+    );
+    cfg.nodes_per_bin = 1;
+    cfg.reference_energy_ev = Some(c.energy_scale.energy_ev(100.5) / std::f64::consts::E);
+    cfg.normalization[1] = Parameter::fixed(0.12);
+    cfg.normalization[2] = Parameter::fixed(-0.02);
+    let curved = fit_counts(&d, &c, &cfg).unwrap();
+    close(curved.normalization[0], 0.7, 1e-8);
+    assert_eq!(curved.reference_energy_ev, cfg.reference_energy_ev.unwrap());
+    cfg.normalization[1..].fill(Parameter::fixed(0.));
+    let m = CountsModel::new(&d, &c, &cfg).unwrap();
+    let mut p: Vec<_> = m.parameters.iter().map(|p| p.initial).collect();
+    let (o, s) = m.predict(&p).unwrap();
+    p[m.norm_start] = 1.5;
+    let (o2, s2) = m.predict(&p).unwrap();
+    assert_eq!(o, o2);
+    close(s2[0], 1.5 * s[0], 1e-13);
+}
+
+#[test]
+fn delta_bins_and_analytic_jacobian() {
+    let mut d = data(5);
+    d.background = [
+        Some(vec![0.0, 1.0, 2.0, 3.0, 1.0]),
+        Some(vec![1.0, 2.0, 3.0, 2.0, 1.0]),
+    ];
+    let c = calibration();
+    let mut cfg = config();
+    cfg.beam = Beam::Free;
+    let m = CountsModel::new(&d, &c, &cfg).unwrap();
+    let p: Vec<_> = m.parameters.iter().map(|p| p.initial).collect();
+    let (o, s) = m.predict(&p).unwrap();
+    for k in 0..5 {
+        close(o[k], 100.0 + d.background[0].as_ref().unwrap()[k], 1e-10);
+        close(
+            s[k],
+            200.0 * (-0.2_f64).exp() + d.background[1].as_ref().unwrap()[k],
+            1e-10,
+        );
+    }
+    let jac = m.jacobian(&p).unwrap();
+    for i in (0..p.len()).filter(|&i| i != cfg.groups.len()) {
+        let mut a = p.clone();
+        let mut b = p.clone();
+        a[i] -= 1e-5;
+        b[i] += 1e-5;
+        let (ao, as_) = m.predict(&a).unwrap();
+        let (bo, bs) = m.predict(&b).unwrap();
+        for (row, (x, y)) in jac
+            .iter()
+            .zip(ao.into_iter().chain(as_).zip(bo.into_iter().chain(bs)))
+        {
+            close(row[i], (y - x) / 2e-5, 1e-6);
+        }
+    }
+}
+
+#[test]
+fn map_and_invalid_acquisitions() {
+    let good = data(1);
+    let mut zero = good.clone();
+    zero.open.fill(0);
+    zero.sample.fill(0);
+    let c = calibration();
+    let cfg = config();
+    let cube = CountsCube {
+        regions: vec![good.clone(), zero.clone()],
+    };
+    let out = map_counts(&cube, &c, &cfg, &|_, _| {}).unwrap();
+    assert!(out.fits[0].is_ok());
+    assert_eq!(out.fits[1].as_ref().unwrap_err(), &CountsError::NoCounts);
+    let mut bad = good.clone();
+    bad.excluded = Some(vec![]);
+    assert!(matches!(
+        fit_counts(&bad, &c, &cfg),
+        Err(CountsError::InvalidInput(_))
+    ));
+    bad.bin_edges_us.clear();
+    assert_eq!(
+        fit_counts(&bad, &c, &cfg).unwrap_err(),
+        CountsError::EdgesRequired
+    );
+    assert!(
+        map_counts(
+            &CountsCube {
+                regions: vec![good.clone(), bad]
+            },
+            &c,
+            &cfg,
+            &|_, _| panic!()
+        )
+        .is_err()
+    );
+    let mut unident = cfg;
+    unident.temperature = Parameter {
+        initial: 300.0,
+        lower: 1.0,
+        upper: 600.0,
+    };
+    assert!(matches!(
+        fit_counts(&good, &c, &unident),
+        Err(CountsError::Unidentifiable(_))
+    ));
+}
+
+fn resonance() -> CountsGroup {
+    use nereids_endf::resonance::{LGroup, Resonance, ResonanceFormalism, ResonanceRange};
+    let mut group = group(0.0);
+    let isotope = Arc::make_mut(&mut group.members[0].0);
+    isotope.smooth.clear();
+    isotope.ranges.push(ResonanceRange {
+        energy_low: 0.0001,
+        energy_high: 1e6,
+        resolved: true,
+        formalism: ResonanceFormalism::SLBW,
+        target_spin: 0.0,
+        scattering_radius: 0.0,
+        naps: 0,
+        ap_table: None,
+        rml: None,
+        urr: None,
+        r_external: vec![],
+        l_groups: vec![LGroup {
+            l: 0,
+            awr: 55.0,
+            apl: 0.0,
+            qx: 0.0,
+            lrx: 0,
+            resonances: vec![Resonance {
+                energy: 50.0,
+                j: 0.5,
+                gn: 0.15,
+                gg: 0.8,
+                gfa: 0.0,
+                gfb: 0.0,
+            }],
+        }],
+    });
+    group.density.initial = 0.00015;
+    group
+}
+
+#[test]
+fn scipy_sloped_beam_and_reference_calibration() {
+    let mut d = data(10);
+    d.bin_edges_us = (97..=107).map(f64::from).collect();
+    d.exposure_ratio = 1.3;
+    let mut c = calibration();
+    c.resolution = Resolution::Gaussian(GaussianParams::new(10.0, 0.6, 0.0, 0.7).unwrap());
+    let mut cfg = config();
+    cfg.groups = vec![resonance()];
+    let (first, last) = c.resolution.detector_flight_bounds(97.0, 107.0).unwrap();
+    let coeff: Vec<_> = (0..4)
+        .map(|i| 0.32 * (first + (last - first) * f64::from(i) / 3.0 - 102.0))
+        .collect();
+    cfg.beam = Beam::FixedShape(coeff);
+    cfg.nodes_per_bin = 12;
+    let model = CountsModel::new(&d, &c, &cfg).unwrap();
+    let params: Vec<_> = model.parameters.iter().map(|p| p.initial).collect();
+    let (open, sample) = model.predict(&params).unwrap();
+    let reference: Vec<(f64, f64)> = include_str!("model_tests/detector_counts.csv")
+        .lines()
+        .map(|line| {
+            let (a, b) = line.split_once(',').unwrap();
+            (a.parse().unwrap(), b.parse().unwrap())
+        })
+        .collect();
+    for (k, &(o, s)) in reference.iter().enumerate() {
+        close(open[k], o, 2e-7);
+        close(sample[k], s, 2e-7);
+        d.open[k] = (o * 1e7).round() as u64;
+        d.sample[k] = (s * 1e7).round() as u64;
+    }
+    let mut reference_group = cfg.groups[0].clone();
+    reference_group.density = Parameter::fixed(0.00015);
+    let r = Reference {
+        composition: vec![reference_group],
+        temperature_k: 0.0,
+        t0_us: Parameter {
+            initial: 0.04,
+            lower: -0.3,
+            upper: 0.3,
+        },
+        flight_path_m: Parameter::fixed(10.0),
+        kernel: CalibrationKernel::Gaussian([
+            Parameter::fixed(0.6),
+            Parameter::fixed(0.0),
+            Parameter::fixed(0.7),
+        ]),
+    };
+    let fitted = calibrate_counts(&d, &r, &cfg).unwrap();
+    close(fitted.energy_scale.t0_us, 0.0, 2e-6);
+    assert!(fitted.covariance[0][0].unwrap() > 0.0);
+}
+
+#[test]
+fn thermal_jacobian_and_resonance_window() {
+    let mut d = data(8);
+    d.bin_edges_us = (98..=106).map(f64::from).collect();
+    let mut cfg = config();
+    cfg.groups = vec![resonance()];
+    cfg.temperature = Parameter {
+        initial: 400.0,
+        lower: 10.0,
+        upper: 1000.0,
+    };
+    let c = calibration();
+    let model = CountsModel::new(&d, &c, &cfg).unwrap();
+    let mut p: Vec<_> = model.parameters.iter().map(|p| p.initial).collect();
+    let jac = model.jacobian(&p).unwrap();
+    p[1] -= 0.01;
+    let (_, a) = model.predict(&p).unwrap();
+    p[1] += 0.02;
+    let (_, b) = model.predict(&p).unwrap();
+    for ((&a, &b), row) in a.iter().zip(&b).zip(&jac[a.len()..]) {
+        close(row[1], (b - a) / 0.02, 1e-10);
+    }
+    let time = c.energy_scale.tof_us(50.0);
+    d.excluded = Some(
+        d.bin_edges_us
+            .windows(2)
+            .map(|w| !(w[0]..w[1]).contains(&time))
+            .collect(),
+    );
+    cfg.temperature = Parameter::fixed(0.0);
+    cfg.groups[0].density = Parameter::fixed(0.00015);
+    cfg.normalization[0] = Parameter {
+        initial: 1.0,
+        lower: 0.1,
+        upper: 2.0,
+    };
+    assert!(matches!(
+        fit_counts(&d, &c, &cfg),
+        Err(CountsError::Unidentifiable(
+            "normalization without an off-resonance bin"
+        ))
+    ));
+}
+
+#[test]
+fn pooled_shape_and_model_domains() {
+    let mut cfg = config();
+    cfg.beam = Beam::Free;
+    cfg.shared_beam_shape = true;
+    let c = calibration();
+    let first = data(5);
+    let mut second = first.clone();
+    second.open.fill(200);
+    second.sample.fill(160);
+    let map = map_counts(
+        &CountsCube {
+            regions: vec![first.clone(), second],
+        },
+        &c,
+        &cfg,
+        &|_, _| {},
+    )
+    .unwrap();
+    for (fit, rate) in map.fits.into_iter().zip([100_f64, 200.0]) {
+        let fit = fit.unwrap();
+        close(fit.densities[0], -0.4_f64.ln() / 2.0, 1e-8);
+        close(fit.beam_coefficients[0], rate.ln(), 2e-8);
+    }
+    cfg.nodes_per_bin = 0;
+    assert!(matches!(
+        fit_counts(&first, &c, &cfg),
+        Err(CountsError::Grid(GridError::ZeroNodes))
+    ));
+    cfg.nodes_per_bin = 1;
+    cfg.interior_knots = usize::MAX;
+    assert!(matches!(
+        fit_counts(&first, &c, &cfg),
+        Err(CountsError::Spline(_))
+    ));
+    cfg.interior_knots = 0;
+    cfg.normalization[0] = Parameter::fixed(-1.0);
+    assert!(matches!(
+        fit_counts(&first, &c, &cfg),
+        Err(CountsError::InvalidPrediction)
+    ));
+    cfg.normalization[0] = Parameter::fixed(1.0);
+    cfg.max_iterations = 0;
+    assert!(matches!(
+        fit_counts(&first, &c, &cfg),
+        Err(CountsError::IterationLimit { iterations: 0, .. })
+    ));
+    let rd = Arc::make_mut(&mut cfg.groups[0].members[0].0);
+    rd.awr = -1.0;
+    assert!(matches!(
+        fit_counts(&first, &c, &cfg),
+        Err(CountsError::Physics(_))
+    ));
+}

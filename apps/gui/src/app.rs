@@ -230,7 +230,8 @@ fn poll_pending_tasks(state: &mut AppState) {
     // Poll spatial map result
     if let Some(ref rx) = state.pending_spatial {
         match rx.try_recv() {
-            Ok(Ok(result)) => {
+            Ok(Ok((result, counts))) => {
+                state.counts_spatial = counts;
                 tracing::info!(
                     converged = result.n_converged,
                     total = result.n_total,
@@ -316,6 +317,9 @@ fn poll_pending_tasks(state: &mut AppState) {
                                 state.status_message = format!("Loaded {}", fetch.symbol);
                                 state.spatial_result = None;
                                 state.pixel_fit_result = None;
+                                state.counts_observed = None;
+                                state.counts_pixel = None;
+                                state.counts_spatial = None;
                             }
                             Err(msg) => {
                                 // Per-item failures stay at `debug` so a 20-isotope
@@ -341,6 +345,9 @@ fn poll_pending_tasks(state: &mut AppState) {
                                     state.status_message = format!("Loaded {}", fetch.symbol);
                                     state.spatial_result = None;
                                     state.pixel_fit_result = None;
+                                    state.counts_observed = None;
+                                    state.counts_pixel = None;
+                                    state.counts_spatial = None;
                                 }
                                 Err(msg) => {
                                     tracing::debug!(symbol = %fetch.symbol, error = %msg, "ENDF group-member fetch failed");

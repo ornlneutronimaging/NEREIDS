@@ -1,0 +1,170 @@
+"""Fit raw counts on measured detector time bins."""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from .nereids import CountsFitError, _counts
+
+
+def _integers(values):
+    values = np.asarray(values)
+    if values.dtype.kind not in "iuf" or np.any(values < 0):
+        raise CountsFitError("detector counts must be nonnegative integers")
+    if values.dtype.kind == "f" and (
+        not np.all(np.isfinite(values))
+        or np.any(values != np.floor(values))
+        or np.any(values >= float(2**64))
+    ):
+        raise CountsFitError("detector counts must be finite integers in the uint64 range")
+    return values.astype(np.uint64, copy=False)
+
+
+def _parameter(value, free, bounds):
+    return (value, *bounds) if free else (value, value, value)
+
+
+def _run(
+    single, sample, open_beam, edges, isotopes, *, groups=None, initial_densities=None,
+    density_free=None, density_bounds=None, fix_densities=False,
+    temperature_k=293.6, fit_temperature=False, temperature_bounds=(0.0, np.inf),
+    c=1.0, excluded=None, background_shapes=(None, None),
+    background_scales=((1.0, 1.0, 1.0), (1.0, 1.0, 1.0)),
+    fixed_log_beam=None, interior_knots=0, max_iter=200, nodes_per_bin=4, shared_beam_shape=False,
+    reference_energy_ev=None,
+    baseline=False, fit_b0=True, fit_b1=True, fit_b2=True,
+    b0_init=1.0, b1_init=0.0, b2_init=0.0, b0_bounds=(0.9, 1.1),
+    b1_bounds=(-0.05, 0.05), b2_bounds=(-0.05, 0.05), fit_energy_scale=False,
+    fit_energy_range=None, t0_us=0.0, flight_path_m=None, resolution=None,
+    delta_t_us=None, delta_l_m=None, delta_e_us=None, calibration=None, reference=None,
+    normalization=None,
+):
+    if edges is None or len(edges) == sample.shape[-1]:
+        raise CountsFitError("measured detector time-bin edges in microseconds are required")
+    if sample.shape != open_beam.shape:
+        raise CountsFitError("open and sample counts must have the same shape")
+    if (isotopes is None) == (groups is None):
+        raise CountsFitError("provide isotopes or groups")
+    if isotopes is not None:
+        defaults = [p[1] for p in isotopes]
+        isotopes = [p[0] for p in isotopes]
+    else:
+        defaults = [0.001] * len(groups)
+    size = len(defaults)
+    if fix_densities and density_free is not None:
+        raise CountsFitError("specify fix_densities or density_free")
+    values = defaults if initial_densities is None else initial_densities
+    flags = [not fix_densities] * size if density_free is None else density_free
+    bounds = [(0.0, np.inf)] * size if density_bounds is None else density_bounds
+    if len(values) != size or len(flags) != size or len(bounds) != size:
+        raise CountsFitError("one density, bound pair and fit flag per component are required")
+    densities = [_parameter(v, f, b) for v, f, b in zip(values, flags, bounds)]
+    norm = [
+        _parameter(b0_init, baseline and fit_b0, b0_bounds),
+        _parameter(b1_init, baseline and fit_b1, b1_bounds),
+        _parameter(b2_init, baseline and fit_b2, b2_bounds),
+    ]
+    if normalization is not None:
+        from .transmission import _limits
+        norm = list(map(_limits, normalization))
+    if isinstance(calibration, dict):
+        from .nereids import Calibration
+        calibration = Calibration.from_dict(calibration)
+    return _counts(
+        single, sample.tolist(), open_beam.tolist(), edges, c, excluded,
+        background_shapes, background_scales, isotopes, groups, densities,
+        _parameter(temperature_k, fit_temperature, temperature_bounds),
+        fixed_log_beam, interior_knots, nodes_per_bin, max_iter, norm, reference_energy_ev, shared_beam_shape, t0_us,
+        flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference,
+    )
+
+
+def _check_axes(edges, kwargs):
+    if edges is None or "energies" in kwargs:
+        raise CountsFitError("measured detector time-bin edges in microseconds are required")
+    if kwargs.get("fit_energy_scale"):
+        raise CountsFitError("use calibrate_counts to fit the energy scale on a reference sample")
+
+
+def fit_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, **kwargs):
+    """Fit paired one-dimensional count spectra in increasing detector-time order."""
+    _check_axes(bin_edges_us, kwargs)
+    sample, open_beam = map(_integers, (sample_counts, open_beam_counts))
+    if sample.ndim != 1 or open_beam.ndim != 1:
+        raise CountsFitError("one-dimensional spectra are required")
+    return _run(True, sample[None, :], open_beam[None, :], bin_edges_us, isotopes, **kwargs)[0][0]
+
+
+@dataclass
+class CountsMap:
+    """Spatial estimates and the fit or failure for each included pixel."""
+
+    density_maps: np.ndarray
+    uncertainty_maps: np.ndarray
+    half_deviance_map: np.ndarray
+    degrees_of_freedom_map: np.ndarray
+    temperature_map: np.ndarray
+    temperature_uncertainty_map: np.ndarray
+    converged_map: np.ndarray
+    fits: np.ndarray
+    errors: np.ndarray
+
+    @property
+    def n_converged(self):
+        return int(self.converged_map.sum())
+
+    @property
+    def n_failed(self):
+        return sum(value is not None for value in self.errors.flat)
+
+    @property
+    def n_total(self):
+        return self.n_converged + self.n_failed
+
+
+def map_counts(sample_counts, open_beam_counts, bin_edges_us=None, isotopes=None, *, dead_pixels=None, **kwargs):
+    """Fit paired cubes with axes (time bin, row, column)."""
+    _check_axes(bin_edges_us, kwargs)
+    sample, open_beam = map(_integers, (sample_counts, open_beam_counts))
+    if sample.ndim != 3 or open_beam.shape != sample.shape:
+        raise CountsFitError("paired three-dimensional cubes of equal shape are required")
+    shape = sample.shape[1:]
+    live = np.ones(shape, dtype=bool) if dead_pixels is None else ~np.asarray(dead_pixels, dtype=bool)
+    if live.shape != shape:
+        raise CountsFitError("the dead-pixel mask must have detector dimensions")
+    rows = _run(False, sample[:, live].T, open_beam[:, live].T, bin_edges_us, isotopes, **kwargs)
+    size = len(kwargs["groups"]) if isotopes is None else len(isotopes)
+    densities = np.full((size, *shape), np.nan)
+    errors = np.full_like(densities, np.nan)
+    result = CountsMap(densities, errors, np.full(shape, np.nan), np.zeros(shape, dtype=int),
+                       np.full(shape, np.nan), np.full(shape, np.nan),
+                       np.zeros(shape, dtype=bool), np.full(shape, None), np.full(shape, None))
+    for (y, x), (fit, error) in zip(zip(*np.nonzero(live)), rows):
+        result.fits[y, x] = fit
+        result.errors[y, x] = CountsFitError(error) if error is not None else None
+        if fit is not None:
+            result.converged_map[y, x] = True
+            result.density_maps[:, y, x] = fit.densities
+            result.uncertainty_maps[:, y, x] = fit.uncertainties
+            result.temperature_map[y, x] = fit.temperature_k
+            result.temperature_uncertainty_map[y, x] = fit.temperature_uncertainty
+            result.half_deviance_map[y, x] = fit.half_deviance
+            result.degrees_of_freedom_map[y, x] = fit.degrees_of_freedom
+    return result
+
+
+def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=None, *,
+                     t0_us, flight_path_m, family="gaussian", shape=(0., 0., 0.),
+                     grid=None, width_reference_ev=1.0, **kwargs):
+    """Fit an instrument to reference counts on measured time-bin edges."""
+    from .transmission import _limits
+
+    sample, open_beam = map(_integers, (sample_counts, open_beam_counts))
+    if sample.ndim != 1 or open_beam.ndim != 1:
+        raise CountsFitError("one-dimensional spectra are required")
+    t0, path = _limits(t0_us), _limits(flight_path_m)
+    reference = (t0, path, family, [_limits(p) for p in shape], grid, width_reference_ev)
+    kwargs.setdefault("fix_densities", "density_free" not in kwargs)
+    return _run(True, sample[None, :], open_beam[None, :], bin_edges_us, isotopes,
+                t0_us=t0[0], flight_path_m=None if kwargs.get("resolution") else path[0],
+                reference=reference, **kwargs)

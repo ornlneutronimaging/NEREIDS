@@ -76,7 +76,7 @@ fn isolated_capture_voigt() {
 }
 
 #[test]
-#[ignore = "slow"]
+#[ignore = "capture exceeds the printed energy and cross-section precision"]
 fn sammy_ex001_capture() {
     let data = ex001_hydrogen_single_resonance();
     let plan = CrossSectionPlan::new(&data).unwrap();
@@ -90,9 +90,14 @@ fn sammy_ex001_capture() {
         (10.5382, 18.3744223751),
     ] {
         let xs = broaden(&plan, &[energy], 300.0).unwrap().sigma[0].capture;
+        let edge = |e| broaden(&plan, &[e], 300.0).unwrap().sigma[0].capture;
+        let rounding = (edge(energy - 0.00005) - xs)
+            .abs()
+            .max((edge(energy + 0.00005) - xs).abs())
+            + 0.00000000005;
         assert!(
-            (xs - reference).abs() < 0.03 * reference,
-            "{energy} eV: {xs} vs {reference}"
+            (xs - reference).abs() <= rounding,
+            "{energy} eV: {xs} vs {reference}, rounding {rounding}"
         );
     }
 }
@@ -100,25 +105,9 @@ fn sammy_ex001_capture() {
 #[test]
 fn resolution_rejects_unsorted_energies() {
     use crate::resolution::{GaussianParams, Resolution, ResolutionError};
-    use crate::transmission::{
-        InstrumentParams, TransmissionError, broadened_with_derivative_on_working_grid,
-    };
-    let instrument = InstrumentParams {
-        resolution: Resolution::Gaussian(GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap()),
-    };
-    let result = broadened_with_derivative_on_working_grid(
-        &[2.0, 1.0],
-        &[u238_single_resonance()],
-        300.0,
-        Some(&instrument),
-        None,
-    );
-    assert!(matches!(
-        result,
-        Err(TransmissionError::Resolution(
-            ResolutionError::UnsortedEnergies
-        ))
-    ));
+    let resolution = Resolution::Gaussian(GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap());
+    let result = crate::resolution::working_grid(&[2.0, 1.0], &resolution);
+    assert!(matches!(result, Err(ResolutionError::UnsortedEnergies)));
 }
 
 #[test]

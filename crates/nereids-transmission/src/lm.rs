@@ -1,0 +1,431 @@
+pub(crate) trait Model {
+    /// Writes one prediction per observation in data order.
+    fn predict(&self, parameters: &[f64], values: &mut [f64]);
+
+    /// Writes the analytic prediction derivatives in observation-major order.
+    fn jacobian(&self, parameters: &[f64], derivatives: &mut [f64]);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveBound {
+    Free,
+    Lower,
+    Upper,
+    Fixed,
+}
+
+impl ActiveBound {
+    fn at(value: f64, (lower, upper): (f64, f64)) -> Self {
+        if lower == upper {
+            Self::Fixed
+        } else if value == lower {
+            Self::Lower
+        } else if value == upper {
+            Self::Upper
+        } else {
+            Self::Free
+        }
+    }
+
+    fn allows_step(self, direction: f64, roundoff: f64) -> bool {
+        match self {
+            Self::Free => true,
+            Self::Lower => direction > roundoff,
+            Self::Upper => direction < -roundoff,
+            Self::Fixed => false,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct LmState {
+    pub(crate) parameters: Vec<f64>,
+    pub(crate) chi_square: f64,
+    pub(crate) iterations: usize,
+    pub(crate) active_bounds: Vec<ActiveBound>,
+}
+
+#[derive(Debug)]
+pub(crate) struct LmFit {
+    pub(crate) state: LmState,
+    pub(crate) degrees_of_freedom: usize,
+    /// Inverse weighted normal matrix in ascending free-parameter order.
+    pub(crate) covariance: Vec<Vec<f64>>,
+}
+
+#[derive(Debug)]
+pub(crate) enum LmError {
+    InvalidInput,
+    InvalidSigma { point: usize },
+    NonFinitePrediction { point: usize },
+    NonFiniteJacobian { point: usize, parameter: usize },
+    InsufficientPoints { included: usize, free: usize },
+    SingularNormalMatrix,
+    ArithmeticOverflow,
+    IterationLimit(LmState),
+}
+
+/// Minimizes weighted squared residuals inside inclusive parameter bounds.
+///
+/// A missing datum excludes its observation. Included observations require finite values and positive finite standard deviations. Supply one bound pair per feasible starting parameter, using infinities for open ends.
+pub(crate) fn least_squares(
+    model: &impl Model,
+    data: &[Option<f64>],
+    sigma: &[f64],
+    start: &[f64],
+    bounds: &[(f64, f64)],
+) -> Result<LmFit, LmError> {
+    solve(model, data, sigma, start, bounds, 500)
+}
+
+struct Observation {
+    index: usize,
+    value: f64,
+    sigma: f64,
+}
+
+struct Problem<'a, M> {
+    model: &'a M,
+    points: Vec<Observation>,
+    count: usize,
+}
+
+impl<M: Model> Problem<'_, M> {
+    fn residuals(&self, parameters: &[f64]) -> Result<Vec<f64>, LmError> {
+        let mut predictions = vec![f64::NAN; self.count];
+        self.model.predict(parameters, &mut predictions);
+        self.points
+            .iter()
+            .map(|p| {
+                let prediction = predictions[p.index];
+                if !prediction.is_finite() {
+                    return Err(LmError::NonFinitePrediction { point: p.index });
+                }
+                Ok((p.value - prediction) / p.sigma)
+            })
+            .collect()
+    }
+
+    fn linearize(&self, parameters: &[f64], residuals: &[f64]) -> Result<Linearization, LmError> {
+        let n = parameters.len();
+        let mut derivatives = vec![f64::NAN; self.count * n];
+        self.model.jacobian(parameters, &mut derivatives);
+        let mut columns = Vec::new();
+        let mut scales = Vec::new();
+        for j in 0..n {
+            let mut col = Vec::with_capacity(self.points.len());
+            for p in &self.points {
+                let derivative = derivatives[p.index * n + j];
+                if !derivative.is_finite() {
+                    return Err(LmError::NonFiniteJacobian {
+                        point: p.index,
+                        parameter: j,
+                    });
+                }
+                col.push(derivative / p.sigma);
+            }
+            let norm = col.iter().fold(0.0_f64, |s, &x| s.hypot(x));
+            if !norm.is_finite() {
+                return Err(LmError::ArithmeticOverflow);
+            }
+            let scale = if norm == 0.0 { 1.0 } else { norm };
+            for x in &mut col {
+                *x /= scale;
+            }
+            columns.push(col);
+            scales.push(scale);
+        }
+        let gradient = columns.iter().map(|c| dot(c, residuals)).collect();
+        Ok(Linearization {
+            columns,
+            scales,
+            gradient,
+        })
+    }
+}
+
+struct Linearization {
+    columns: Vec<Vec<f64>>,
+    scales: Vec<f64>,
+    gradient: Vec<f64>,
+}
+
+impl Linearization {
+    // Unit-norm columns turn Marquardt diagonal damping into a scalar shift (Moré, 1978).
+    fn factor(&self, free: &[usize], damping: f64) -> Result<Vec<Vec<f64>>, LmError> {
+        let n = free.len();
+        let mut lower = vec![vec![0.0; n]; n];
+        for (i, &a) in free.iter().enumerate() {
+            for (j, &b) in free[..=i].iter().enumerate() {
+                let v =
+                    dot(&self.columns[a], &self.columns[b]) - dot(&lower[i][..j], &lower[j][..j]);
+                if i == j {
+                    let pivot = v + damping;
+                    if pivot <= f64::EPSILON * n as f64 {
+                        return Err(LmError::SingularNormalMatrix);
+                    }
+                    lower[i][j] = pivot.sqrt();
+                } else {
+                    lower[i][j] = v / lower[j][j];
+                }
+            }
+        }
+        Ok(lower)
+    }
+
+    fn covariance(&self, free: &[usize]) -> Result<Vec<Vec<f64>>, LmError> {
+        let factor = self.factor(free, 0.0)?;
+        let mut covariance = Vec::new();
+        for (i, &a) in free.iter().enumerate() {
+            let mut row = vec![0.0; free.len()];
+            row[i] = 1.0;
+            substitute(&factor, &mut row);
+            for (x, &b) in row.iter_mut().zip(free) {
+                *x = *x / self.scales[a] / self.scales[b];
+                if !x.is_finite() {
+                    return Err(LmError::ArithmeticOverflow);
+                }
+            }
+            covariance.push(row);
+        }
+        Ok(covariance)
+    }
+
+    fn trial(
+        &self,
+        parameters: &[f64],
+        bounds: &[(f64, f64)],
+        free: &[usize],
+        damping: f64,
+        residuals: &[f64],
+    ) -> Result<(Vec<f64>, f64), LmError> {
+        let factor = self.factor(free, damping)?;
+        let mut step: Vec<_> = free.iter().map(|&j| self.gradient[j]).collect();
+        substitute(&factor, &mut step);
+        let mut trial = parameters.to_vec();
+        let mut change = vec![0.0; residuals.len()];
+        for (&j, delta) in free.iter().zip(step) {
+            trial[j] = (parameters[j] + delta / self.scales[j]).clamp(bounds[j].0, bounds[j].1);
+            if !trial[j].is_finite() {
+                return Err(LmError::ArithmeticOverflow);
+            }
+            let projected = (trial[j] - parameters[j]) * self.scales[j];
+            for (c, derivative) in change.iter_mut().zip(&self.columns[j]) {
+                *c += projected * derivative;
+            }
+        }
+        let predicted = change
+            .iter()
+            .zip(residuals)
+            .map(|(d, r)| d * (2.0 * r - d))
+            .sum();
+        Ok((trial, predicted))
+    }
+}
+
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+fn substitute(lower: &[Vec<f64>], rhs: &mut [f64]) {
+    for i in 0..rhs.len() {
+        rhs[i] = (rhs[i] - dot(&lower[i][..i], &rhs[..i])) / lower[i][i];
+    }
+    for i in (0..rhs.len()).rev() {
+        let sum: f64 = (i + 1..rhs.len()).map(|j| lower[j][i] * rhs[j]).sum();
+        rhs[i] = (rhs[i] - sum) / lower[i][i];
+    }
+}
+
+fn chi_square(residuals: &[f64]) -> Result<f64, LmError> {
+    let value = dot(residuals, residuals);
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(LmError::ArithmeticOverflow)
+    }
+}
+
+struct Trial {
+    parameters: Vec<f64>,
+    residuals: Vec<f64>,
+    cost: f64,
+    reduction: f64,
+    predicted: f64,
+}
+
+fn solve(
+    model: &impl Model,
+    data: &[Option<f64>],
+    sigma: &[f64],
+    start: &[f64],
+    bounds: &[(f64, f64)],
+    limit: usize,
+) -> Result<LmFit, LmError> {
+    if data.len() != sigma.len()
+        || bounds.len() != start.len()
+        || start
+            .iter()
+            .zip(bounds)
+            .any(|(&p, &(lo, hi))| !(p.is_finite() && lo <= p && p <= hi))
+    {
+        return Err(LmError::InvalidInput);
+    }
+    let mut points = Vec::new();
+    for (index, (&value, &sigma)) in data.iter().zip(sigma).enumerate() {
+        if let Some(value) = value {
+            if !value.is_finite() {
+                return Err(LmError::InvalidInput);
+            }
+            if !sigma.is_finite() || sigma <= 0.0 {
+                return Err(LmError::InvalidSigma { point: index });
+            }
+            points.push(Observation {
+                index,
+                value,
+                sigma,
+            });
+        }
+    }
+    let included = points.len();
+    let problem = Problem {
+        model,
+        points,
+        count: data.len(),
+    };
+    let mut parameters = start.to_vec();
+    let mut residuals = problem.residuals(&parameters)?;
+    let mut cost = chi_square(&residuals)?;
+    let residual_roundoff: Vec<_> = problem
+        .points
+        .iter()
+        .map(|p| (f64::EPSILON * p.value.abs()) / p.sigma)
+        .collect();
+    let mut damping = 1.0e-3;
+    let mut growth = 2.0;
+    for iterations in 0..=limit {
+        let linear = problem.linearize(&parameters, &residuals)?;
+        let active_bounds: Vec<_> = parameters
+            .iter()
+            .zip(bounds)
+            .map(|(&p, &b)| ActiveBound::at(p, b))
+            .collect();
+        let gradient_roundoff: Vec<f64> = linear
+            .columns
+            .iter()
+            .map(|column| {
+                column
+                    .iter()
+                    .zip(&residual_roundoff)
+                    .filter(|(c, _)| **c != 0.0)
+                    .map(|(c, e)| c.abs() * e)
+                    .sum()
+            })
+            .collect();
+        let mut free: Vec<_> = (0..start.len())
+            .filter(|&j| active_bounds[j].allows_step(linear.gradient[j], gradient_roundoff[j]))
+            .collect();
+        if free.len() > included {
+            return Err(LmError::InsufficientPoints {
+                included,
+                free: free.len(),
+            });
+        }
+        let state = |active_bounds| LmState {
+            parameters: parameters.clone(),
+            chi_square: cost,
+            iterations,
+            active_bounds,
+        };
+        let step = |lambda| linear.trial(&parameters, bounds, &free, lambda, &residuals);
+        let evaluate = |(parameters, predicted): (Vec<f64>, f64)| -> Result<Trial, LmError> {
+            let next = problem.residuals(&parameters)?;
+            let cost = chi_square(&next)?;
+            let reduction = residuals
+                .iter()
+                .zip(&next)
+                .map(|(a, b)| (a - b) * (a + b))
+                .sum();
+            Ok(Trial {
+                parameters,
+                residuals: next,
+                cost,
+                reduction,
+                predicted,
+            })
+        };
+        let dof = included - free.len();
+        let variance = if dof == 0 { 1.0 } else { cost / dof as f64 };
+        let tolerance = 1e-8 * variance;
+        // For scaled step s, the linear term 2 sᵀg has uncertainty at most 2 Σ |sⱼ| δgⱼ.
+        let predicted_roundoff = |trial: &[f64]| {
+            2.0 * free
+                .iter()
+                .map(|&j| {
+                    ((trial[j] - parameters[j]) * linear.scales[j]).abs() * gradient_roundoff[j]
+                })
+                .sum::<f64>()
+        };
+        let undamped = step(0.0);
+        let singular = matches!(undamped, Err(LmError::SingularNormalMatrix));
+        // A predicted χ² reduction ≤ 10⁻⁸ s² bounds linearized corrections to 10⁻⁴ residual-scaled standard errors.
+        if let Ok((parameters_gn, predicted)) = undamped
+            && predicted.abs() <= tolerance
+            && (predicted >= 0.0 || -predicted <= predicted_roundoff(&parameters_gn))
+            && let Ok(trial) = evaluate((parameters_gn, predicted))
+        {
+            let roundoff: f64 = residual_roundoff
+                .iter()
+                .zip(&residuals)
+                .map(|(e, r)| e * (2.0 * r.abs() + e))
+                .sum();
+            if (-(tolerance + roundoff)..=roundoff).contains(&trial.reduction) {
+                free.retain(|&j| active_bounds[j] == ActiveBound::Free);
+                let covariance = linear.covariance(&free)?;
+                return Ok(LmFit {
+                    state: state(active_bounds),
+                    degrees_of_freedom: included - free.len(),
+                    covariance,
+                });
+            }
+            if trial.reduction > roundoff && iterations < limit {
+                parameters = trial.parameters;
+                residuals = trial.residuals;
+                cost = trial.cost;
+                continue;
+            }
+        }
+        if iterations == limit {
+            return Err(if singular {
+                LmError::SingularNormalMatrix
+            } else {
+                LmError::IterationLimit(state(active_bounds))
+            });
+        }
+        match step(damping).and_then(evaluate) {
+            Ok(trial) if trial.predicted > 0.0 && trial.reduction > 0.0 => {
+                let gain = trial.reduction / trial.predicted;
+                parameters = trial.parameters;
+                residuals = trial.residuals;
+                cost = trial.cost;
+                damping =
+                    (damping * (1.0 - (2.0 * gain - 1.0).powi(3)).max(1.0 / 3.0)).max(f64::EPSILON);
+                growth = 2.0;
+            }
+            _ if singular && damping >= 1.0 / f64::EPSILON => {
+                return Err(LmError::SingularNormalMatrix);
+            }
+            Err(error) if damping >= 1.0 / f64::EPSILON => return Err(error),
+            _ => {
+                damping = (damping * growth).min(1.0 / f64::EPSILON);
+                growth *= 2.0;
+            }
+        }
+    }
+    unreachable!()
+}
+
+#[cfg(test)]
+mod nist;
+#[cfg(test)]
+mod tests;

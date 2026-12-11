@@ -183,72 +183,60 @@ pub(super) fn parse_sammy_par(content: &str) -> Result<SammyParFile, SammyParseE
     }
 
     let mut isotopic_masses = Vec::new();
-    if let Some(iso_idx) = lines_vec
-        .iter()
-        .position(|l| l.trim().to_uppercase().starts_with("ISOTOPIC"))
-    {
+    if let Some(iso_idx) = lines_vec.iter().position(|l| {
+        let s = l.trim().to_uppercase();
+        s.starts_with("ISOTO") || s.starts_with("NUCLI")
+    }) {
         for iso_line in &lines_vec[iso_idx + 1..] {
             let trimmed = iso_line.trim();
             if trimmed.is_empty() || trimmed.starts_with(|c: char| c.is_alphabetic()) {
                 break;
             }
-            if iso_line.len() < 20 {
-                continue;
+            if iso_line.len() < 33 {
+                return Err(SammyParseError::new("incomplete isotopic mass card"));
             }
-
-            let awr: f64 = iso_line[..10].trim().parse().map_err(|_| {
-                SammyParseError::new(format!(
-                    "ISOTOPIC MASSES: bad AWR field '{}'",
-                    iso_line[..10].trim()
-                ))
-            })?;
-            let abundance: f64 = iso_line[10..20].trim().parse().map_err(|_| {
-                SammyParseError::new(format!(
-                    "ISOTOPIC MASSES: bad abundance field '{}'",
-                    iso_line[10..20].trim()
-                ))
-            })?;
-            if awr <= 0.0 {
-                continue;
-            }
-
-            let group_start = 32.min(iso_line.len());
-            let group_str = &iso_line[group_start..];
+            let awr = mass_ratio(
+                parse_fortran_float(iso_line[..10].trim())
+                    .map_err(|_| SammyParseError::new("invalid isotopic mass"))?,
+            )?;
+            let abundance = match iso_line[30..32].trim() {
+                "-2" => None,
+                "" | "-1" | "0" | "00" | "01" | "1" | "3" => {
+                    let value = parse_fortran_float(iso_line[10..20].trim())
+                        .map_err(|_| SammyParseError::new("invalid isotopic abundance"))?;
+                    if !value.is_finite() || value < 0.0 {
+                        return Err(SammyParseError::new("invalid isotopic abundance"));
+                    }
+                    Some(value)
+                }
+                flag => {
+                    return Err(SammyParseError::new(format!(
+                        "unsupported isotopic abundance flag {flag}"
+                    )));
+                }
+            };
             let mut spin_groups = Vec::new();
-            let mut pos = 0;
-            let mut found_group = false;
-            while pos + 2 <= group_str.len() {
-                let field = group_str[pos..pos + 2].trim();
-                pos += 2;
-                let val: i32 = match field.parse() {
-                    Ok(v) => v,
-                    Err(_) => continue,
-                };
-                if val > 0 {
-                    spin_groups.push(val as u32);
-                    found_group = true;
-                } else if val == 0 && found_group {
+            for chunk in iso_line.as_bytes()[32..].chunks(2) {
+                let field = std::str::from_utf8(chunk).unwrap().trim();
+                if field.is_empty() {
+                    continue;
+                }
+                let index = field
+                    .parse::<u32>()
+                    .map_err(|_| SammyParseError::new("invalid mass-card spin group"))?;
+                if index == 0 {
                     break;
                 }
+                spin_groups.push(index);
             }
-
-            if !found_group {
-                for tok in iso_line[group_start..].split_whitespace() {
-                    if let Ok(v) = tok.parse::<i32>()
-                        && v > 0
-                    {
-                        spin_groups.push(v as u32);
-                    }
-                }
+            if spin_groups.is_empty() {
+                return Err(SammyParseError::new("isotopic abundance has no spin group"));
             }
-
-            if !spin_groups.is_empty() {
-                isotopic_masses.push(IsotopicMass {
-                    awr: mass_ratio(awr)?,
-                    abundance,
-                    spin_groups,
-                });
-            }
+            isotopic_masses.push(IsotopicMass {
+                awr,
+                abundance,
+                spin_groups,
+            });
         }
     }
 

@@ -2,15 +2,13 @@
 
 ## Rust Library
 
-Add the top-level orchestration crate (re-exports all lower-level crates):
+Use the fitting crate for the measured data.
 
 ```toml
 [dependencies]
-nereids-pipeline = "0.1"
+nereids-transmission = "0.3"
+nereids-counts = "0.3"
 ```
-
-Or add individual crates (`nereids-core`, `nereids-endf`, `nereids-physics`,
-`nereids-fitting`, `nereids-io`) for finer-grained dependency control.
 
 **Requirements**: Rust edition 2024 (rustc 1.85+).
 

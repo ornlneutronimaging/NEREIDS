@@ -1,0 +1,584 @@
+## Parameter
+
+```rust
+use nereids_transmission::Parameter;
+let density = Parameter::Free { start: 0.0, lower: -0.01, upper: 0.2 };
+```
+
+## density
+
+```rust
+use nereids_transmission::Parameter;
+assert!(matches!(Parameter::density(0.1), Parameter::Free { start: 0.1, lower: 0.0, .. }));
+```
+
+## Normalization
+
+```rust
+use nereids_transmission::{Normalization, Parameter::Fixed};
+let flat = Normalization { reference_ev: 10.0, coefficients: [Fixed(1.0), Fixed(0.0), Fixed(0.0)] };
+```
+
+## Layout
+
+```rust
+use nereids_transmission::{Instrument, Layout, Normalization, Parameter::{self,Fixed}};
+let layout = Layout {
+    densities: vec![Parameter::density(0.1)], temperature_k: Fixed(293.0),
+    normalization: Normalization { reference_ev: 10.0, coefficients: [Fixed(1.0), Fixed(0.0), Fixed(0.0)] },
+    background: [Fixed(0.0); 5], time_zero_us: Fixed(0.0), path_m: Fixed(25.0),
+    instrument: Instrument::Gaussian([Fixed(0.2), Fixed(0.0), Fixed(0.0)]),
+};
+assert_eq!(layout.densities.len(), 1);
+```
+
+## Instrument
+
+```rust
+use nereids_transmission::{Instrument, Parameter::Fixed};
+let timing = Instrument::Gaussian([Fixed(0.25), Fixed(0.0), Fixed(0.0)]);
+```
+
+## Role
+
+```rust
+use nereids_transmission::Role;
+assert_ne!(Role::Density(0), Role::Density(1));
+```
+
+## densities
+
+```rust
+use nereids_transmission::{Layout, Parameter};
+fn setting(config: &Layout) -> &Vec<Parameter> { &config.densities }
+```
+
+## temperature_k
+
+```rust
+use nereids_transmission::{Layout, Parameter};
+fn setting(config: &Layout) -> &Parameter { &config.temperature_k }
+```
+
+## normalization
+
+```rust
+use nereids_transmission::{Layout, Parameter, Normalization};
+fn setting(config: &Layout) -> &Normalization { &config.normalization }
+```
+
+## background
+
+```rust
+use nereids_transmission::{Layout, Parameter};
+fn setting(config: &Layout) -> &[Parameter;5] { &config.background }
+```
+
+## time_zero_us
+
+```rust
+use nereids_transmission::{Layout, Parameter};
+fn setting(config: &Layout) -> &Parameter { &config.time_zero_us }
+```
+
+## path_m
+
+```rust
+use nereids_transmission::{Layout, Parameter};
+fn setting(config: &Layout) -> &Parameter { &config.path_m }
+```
+
+## instrument
+
+```rust
+use nereids_transmission::{Layout, Parameter, Instrument};
+fn setting(config: &Layout) -> &Instrument { &config.instrument }
+```
+
+## reference_ev
+
+```rust
+use nereids_transmission::{Normalization, Parameter};
+fn setting(config: &Normalization) -> &f64 { &config.reference_ev }
+```
+
+## coefficients
+
+```rust
+use nereids_transmission::{Normalization, Parameter};
+fn setting(config: &Normalization) -> &[Parameter;3] { &config.coefficients }
+```
+
+## fit_transmission
+
+```rust
+use nereids_transmission::fit::*;
+fn estimate(data: &TransmissionData, config: &TransmissionConfig) -> Result<f64, TransmissionError> {
+    let fit = fit_transmission(data, config)?;
+    Ok(fit.parameters[0].value)
+}
+```
+
+## map_transmission
+
+```rust
+use nereids_transmission::fit::*;
+fn map(cube: &TransmissionCube, config: &TransmissionConfig) -> Result<TransmissionMap, TransmissionError> {
+    map_transmission(cube, config, &Progress { cancel: &|_, _| false })
+}
+```
+
+## calibrate_transmission
+
+```rust
+use nereids_transmission::fit::*;
+fn time_origin(data: &TransmissionData, reference: &Reference, config: &TransmissionConfig) -> Result<f64, TransmissionError> {
+    Ok(calibrate_transmission(data, reference, config)?.energy_scale.t0_us)
+}
+```
+
+## trace_detectability
+
+```rust
+use nereids_transmission::detectability::*;
+fn detectable(config: &TraceConfig) -> Result<bool, nereids_transmission::fit::TransmissionError> {
+    trace_detectability(config).map(|r| r.detectable)
+}
+```
+
+## trace_detectability_survey
+
+```rust
+use nereids_transmission::detectability::*;
+fn survey(config: &TraceConfig) {
+    let reports = trace_detectability_survey(config.window, &[config.trace], config.trace_ppm).unwrap();
+    assert_eq!(reports.len(), 1);
+}
+```
+
+## fit
+
+```rust
+use nereids_transmission::fit::*;
+let progress = nereids_transmission::fit::Progress { cancel: &|_, _| false };
+```
+
+## LastIterate
+
+```rust
+use nereids_transmission::fit::*;
+fn last(err: &TransmissionError) -> Option<&LastIterate> {
+    if let TransmissionError::IterationLimit(state) = err { Some(state) } else { None }
+}
+```
+
+## ActiveBound
+
+```rust
+use nereids_transmission::fit::*;
+assert_ne!(ActiveBound::Fixed, ActiveBound::Free);
+```
+
+## ModelError
+
+```rust
+use nereids_transmission::fit::*;
+let err = TransmissionError::Model(ModelError::InvalidTimes);
+```
+
+## TransmissionError
+
+```rust
+use nereids_transmission::fit::*;
+let err = TransmissionError::InvalidSigma { point: 3 };
+```
+
+## TransmissionConfig
+
+```rust
+use nereids_transmission::fit::*;
+fn group_count(config: &TransmissionConfig) -> usize { config.groups.len() }
+```
+
+## groups
+
+```rust
+use nereids_transmission::fit::*;
+fn isotope_count(config: &TransmissionConfig) -> usize { config.groups.iter().map(Vec::len).sum() }
+```
+
+## layout
+
+```rust
+use nereids_transmission::fit::*;
+fn path(config: &TransmissionConfig) -> nereids_transmission::Parameter { config.layout.path_m }
+```
+
+## TransmissionData
+
+```rust
+use nereids_transmission::fit::*;
+let data = TransmissionData { times_us: &[10., 11.], transmission: &[0.8, 0.9], sigma: &[0.01; 2], excluded: None };
+```
+
+## times_us
+
+```rust
+use nereids_transmission::fit::*;
+fn points(data: &TransmissionData) -> usize { data.times_us.len() }
+```
+
+## transmission
+
+```rust
+use nereids_transmission::fit::*;
+fn first(data: &TransmissionData) -> Option<f64> { data.transmission.first().copied() }
+```
+
+## sigma
+
+```rust
+use nereids_transmission::fit::*;
+fn weights(data: &TransmissionData) -> Vec<f64> { data.sigma.iter().map(|s| s.powi(-2)).collect() }
+```
+
+## excluded
+
+```rust
+use nereids_transmission::fit::*;
+fn masked(data: &TransmissionData, i: usize) -> bool { data.excluded.is_some_and(|m| m[i]) }
+```
+
+## Estimate
+
+```rust
+use nereids_transmission::fit::*;
+fn estimated(p: &Estimate) -> bool { p.standard_error.is_some() }
+```
+
+## role
+
+```rust
+use nereids_transmission::fit::*;
+fn is_temperature(p: &Estimate) -> bool { p.role == nereids_transmission::Role::Temperature }
+```
+
+## value
+
+```rust
+use nereids_transmission::fit::*;
+fn interval(p: &Estimate) -> Option<(f64, f64)> { p.standard_error.map(|s| (p.value-s, p.value+s)) }
+```
+
+## bound
+
+```rust
+use nereids_transmission::fit::*;
+fn at_lower_bound(p: &Estimate) -> bool { p.bound == ActiveBound::Lower }
+```
+
+## standard_error
+
+```rust
+use nereids_transmission::fit::*;
+fn variance(p: &Estimate) -> Option<f64> { p.standard_error.map(|s| s*s) }
+```
+
+## TransmissionFit
+
+```rust
+use nereids_transmission::fit::*;
+fn number_varied(fit: &TransmissionFit) -> usize { fit.covariance.len() }
+```
+
+## parameters
+
+```rust
+use nereids_transmission::fit::*;
+fn estimates(fit: &TransmissionFit) -> &[Estimate] { &fit.parameters }
+```
+
+## covariance
+
+```rust
+use nereids_transmission::fit::*;
+fn variances(fit: &TransmissionFit) -> Vec<f64> { fit.covariance.iter().enumerate().map(|(i,r)| r[i]).collect() }
+```
+
+## chi_square
+
+```rust
+use nereids_transmission::fit::*;
+fn residual_norm(fit: &TransmissionFit) -> f64 { fit.chi_square.sqrt() }
+```
+
+## degrees_of_freedom
+
+```rust
+use nereids_transmission::fit::*;
+fn reduced(fit: &TransmissionFit) -> Option<f64> { (fit.degrees_of_freedom > 0).then(|| fit.chi_square / fit.degrees_of_freedom as f64) }
+```
+
+## iterations
+
+```rust
+use nereids_transmission::fit::*;
+fn steps(fit: &TransmissionFit) -> usize { fit.iterations }
+```
+
+## TransmissionCube
+
+```rust
+use nereids_transmission::fit::*;
+let cube = TransmissionCube { rows: 1, columns: 2, times_us: &[100.,101.], transmission: &[0.8;4], sigma: &[0.05;4], excluded: None };
+```
+
+## rows
+
+```rust
+use nereids_transmission::fit::*;
+fn rows(cube: &TransmissionCube) -> usize { cube.rows }
+```
+
+## columns
+
+```rust
+use nereids_transmission::fit::*;
+fn pixel_count(cube: &TransmissionCube) -> usize { cube.rows * cube.columns }
+```
+
+## Progress
+
+```rust
+use nereids_transmission::fit::*;
+let progress = Progress { cancel: &|completed, _| completed >= 10 };
+```
+
+## cancel
+
+```rust
+use nereids_transmission::fit::*;
+let p = Progress { cancel: &|done, _| done == 3 };
+assert!((p.cancel)(3, 10));
+```
+
+## TransmissionMap
+
+```rust
+use nereids_transmission::fit::*;
+fn unfinished(map: &TransmissionMap) -> usize { map.rows * map.columns - map.pixels.len() }
+```
+
+## pixels
+
+```rust
+use nereids_transmission::fit::*;
+fn failures(map: &TransmissionMap) -> usize { map.pixels.iter().filter(|r| r.is_err()).count() }
+```
+
+## complete
+
+```rust
+use nereids_transmission::fit::*;
+fn finished(map: &TransmissionMap) -> bool { map.complete }
+```
+
+## Reference
+
+```rust
+use nereids_transmission::fit::*;
+let foil = Reference { densities: &[0.01], temperature_k: 293. };
+```
+
+## Calibration
+
+```rust
+use nereids_transmission::fit::*;
+fn fitted_path(c: &Calibration) -> f64 { c.energy_scale.flight_path_m }
+```
+
+## energy_scale
+
+```rust
+use nereids_transmission::fit::*;
+fn energy(c: &Calibration, time_us: f64) -> f64 { c.energy_scale.energy_ev(time_us) }
+```
+
+## resolution
+
+```rust
+use nereids_transmission::fit::*;
+fn instrument_path(c: &Calibration) -> f64 { c.resolution.flight_path_m() }
+```
+
+## covariance_roles
+
+```rust
+use nereids_transmission::fit::*;
+fn covariance_index(c: &Calibration, role: CalibrationRole) -> Option<usize> { c.covariance_roles.iter().position(|&r| r == role) }
+```
+
+## detectability
+
+```rust
+use nereids_transmission::detectability::*;
+fn decision(report: &nereids_transmission::detectability::TraceMetrics) -> bool { report.detectable }
+```
+
+## TraceWindow
+
+```rust
+use nereids_transmission::detectability::*;
+fn bins(w: &TraceWindow) -> usize { w.energies.len() }
+```
+
+## matrix
+
+```rust
+use nereids_transmission::detectability::*;
+fn total_density(w: &TraceWindow) -> f64 { w.matrix.iter().map(|p| p.1).sum() }
+```
+
+## energies
+
+```rust
+use nereids_transmission::detectability::*;
+fn scan_width(w: &TraceWindow) -> Option<f64> { Some(w.energies.last()? - w.energies.first()?) }
+```
+
+## i0
+
+```rust
+use nereids_transmission::detectability::*;
+fn noise(w: &TraceWindow, baseline: f64) -> f64 { (baseline.max(1e-15) / w.i0).sqrt() }
+```
+
+## snr_threshold
+
+```rust
+use nereids_transmission::detectability::*;
+fn above_threshold(w: &TraceWindow, snr: f64) -> bool { snr > w.snr_threshold }
+```
+
+## TraceConfig
+
+```rust
+use nereids_transmission::detectability::*;
+fn assess(c: &TraceConfig) -> TraceReport { trace_detectability(c) }
+```
+
+## window
+
+```rust
+use nereids_transmission::detectability::*;
+fn incident_counts(c: &TraceConfig) -> f64 { c.window.i0 }
+```
+
+## trace
+
+```rust
+use nereids_transmission::detectability::*;
+fn mass_number(c: &TraceConfig) -> u32 { c.trace.isotope.a() }
+```
+
+## trace_ppm
+
+```rust
+use nereids_transmission::detectability::*;
+fn fraction(c: &TraceConfig) -> f64 { c.trace_ppm * 1e-6 }
+```
+
+## TraceMetrics
+
+```rust
+use nereids_transmission::detectability::*;
+fn peak(r: &TraceMetrics) -> (f64, f64) { (r.peak_energy_ev, r.peak_delta_t_per_ppm) }
+```
+
+## delta_t_spectrum
+
+```rust
+use nereids_transmission::detectability::*;
+fn largest_contrast(r: &TraceMetrics) -> f64 { r.delta_t_spectrum.iter().copied().fold(0., f64::max) }
+```
+
+## peak_delta_t_per_ppm
+
+```rust
+use nereids_transmission::detectability::*;
+fn contrast(r: &TraceMetrics, ppm: f64) -> f64 { r.peak_delta_t_per_ppm * ppm }
+```
+
+## peak_energy_ev
+
+```rust
+use nereids_transmission::detectability::*;
+fn best_contrast_energy(r: &TraceMetrics) -> f64 { r.peak_energy_ev }
+```
+
+## peak_snr
+
+```rust
+use nereids_transmission::detectability::*;
+fn signal_to_noise(r: &TraceMetrics) -> f64 { r.peak_snr }
+```
+
+## detectable
+
+```rust
+use nereids_transmission::detectability::*;
+fn passes(r: &TraceMetrics) -> bool { r.detectable }
+```
+
+## opaque_fraction
+
+```rust
+use nereids_transmission::detectability::*;
+fn transmitting_fraction(r: &TraceMetrics) -> f64 { 1. - r.opaque_fraction }
+```
+
+## TraceReport
+
+```rust
+use nereids_transmission::detectability::*;
+fn result(report: TraceReport) -> Option<f64> { report.ok().map(|r| r.peak_snr) }
+```
+
+## predict_transmission
+
+```rust
+use nereids_transmission::fit::*;
+fn spectrum(times_us: &[f64], config: &TransmissionConfig) -> Result<Vec<f64>, TransmissionError> {
+    predict_transmission(times_us, config)
+}
+```
+
+## predicted
+
+```rust
+use nereids_transmission::fit::TransmissionFit;
+fn fitted(fit: &TransmissionFit) -> &[f64] { &fit.predicted }
+```
+
+## reference_energy_ev
+
+```rust
+use nereids_transmission::fit::TransmissionFit;
+fn reference(fit: &TransmissionFit) -> f64 { fit.reference_energy_ev }
+```
+
+## apply_calibration
+
+```rust
+use nereids_transmission::{Layout,fit::Calibration};
+fn apply(layout: &mut Layout, cal: &Calibration) { layout.apply_calibration(cal); }
+```
+
+## new
+
+```rust
+use nereids_transmission::{Normalization,Parameter::Fixed,fit::Calibration};
+fn unity(cal: &Calibration) -> Normalization {
+    Normalization::new([Fixed(1.),Fixed(0.),Fixed(0.)], None, &[100.,101.], cal.energy_scale, None).unwrap()
+}
+```

@@ -1,16 +1,20 @@
+use super::prepared::Prepared;
 use super::{Resolution, ResolutionError};
 use nereids_core::units::EnergyScale;
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub struct WorkingGrid {
     pub energies: Vec<f64>,
     pub data_indices: Vec<usize>,
+    pub(super) prepared: Option<Arc<Prepared>>,
 }
 
 impl WorkingGrid {
     pub fn identity(energies: &[f64]) -> Self {
         Self {
             energies: energies.to_vec(),
+            prepared: None,
             data_indices: (0..energies.len()).collect(),
         }
     }
@@ -22,7 +26,8 @@ impl WorkingGrid {
         self.data_indices.iter().map(|&i| values[i]).collect()
     }
 
-    pub(crate) fn sample_resonances(&mut self, lines: &[(f64, f64)]) {
+    /// Refine quadrature nodes around resonance centres and widths in eV.
+    pub fn sample_resonances(&mut self, lines: &[(f64, f64)]) {
         if self.is_identity() || self.energies.len() < 2 {
             return;
         }
@@ -70,6 +75,9 @@ impl WorkingGrid {
                 .iter()
                 .map(|e| self.energies.partition_point(|v| v < e))
                 .collect();
+            if let Some(previous) = self.prepared.take() {
+                self.prepared = Some(Arc::new(Prepared::new(self, &previous.resolution)));
+            }
         }
     }
 
@@ -156,8 +164,11 @@ pub fn working_grid(
     if work.iter().any(|e| !e.is_finite() || *e <= 0.0) || work.windows(2).any(|e| e[1] <= e[0]) {
         return Err(ResolutionError::GridRange);
     }
-    Ok(WorkingGrid {
+    let mut grid = WorkingGrid {
+        prepared: None,
         energies: work,
         data_indices: (start..start + energies.len()).collect(),
-    })
+    };
+    grid.prepared = Some(Arc::new(Prepared::new(&grid, resolution)));
+    Ok(grid)
 }

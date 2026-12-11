@@ -99,9 +99,9 @@ NEREIDS/
     nereids-core/      # Core types and constants
     nereids-endf/      # ENDF File 2 resonance parameters and File 3 cross sections
     nereids-physics/   # Cross-section physics
-    nereids-fitting/   # Optimization engines
+    nereids-transmission/    Transmission fitting, calibration and mapping
     nereids-io/        # ENDF retrieval and caching, Data I/O (TIFF, NeXus)
-    nereids-pipeline/  # Orchestration
+    nereids-counts/          Joint sample and open-beam counts fitting, calibration and mapping
     nereids-testref/   # SAMMY readers and resonance fixtures for tests only
   bindings/python/     # PyO3 Python bindings
   apps/gui/            # egui desktop application

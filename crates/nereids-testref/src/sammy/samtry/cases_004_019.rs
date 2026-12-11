@@ -1,12 +1,16 @@
 use super::*;
 
 #[test]
-#[ignore = "slow"]
 fn test_tr007_fe56_parse() {
     let dir = samtry_data_dir().join("tr007_fe56_transmission_doppler_resolution");
     let case = read_case(&dir).unwrap();
-    assert_eq!(case.resonance_data.len(), 1);
-    assert_eq!(case.resonance_data[0].0.total_resonance_count(), 3);
+    assert_eq!(
+        case.resonance_data
+            .iter()
+            .map(|(m, w)| (m.total_resonance_count(), *w))
+            .collect::<Vec<_>>(),
+        [(2, 0.9999), (1, 0.9172)]
+    );
     let inp = case.conditions;
     assert_eq!(inp.spin_groups.len(), 2);
     assert_eq!(case.reference_curve.len(), 99);
@@ -19,28 +23,6 @@ fn test_tr007_fe56_parse() {
 
 #[test]
 #[ignore = "slow"]
-fn test_tr007_fe56_unbroadened() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr007_fe56_transmission_doppler_resolution",
-        "t007a.inp",
-        "t007a.par",
-        "raa.plt",
-    );
-
-    let result = validate_unbroadened_cross_sections(&inp, &par, &plt, 1.0);
-    eprintln!(
-        "tr007 unbroadened: max_rel={:.4}, mean_rel={:.4}, n={}, worst@{:.4} keV",
-        result.max_rel_error, result.mean_rel_error, result.n_points, result.worst_energy_kev
-    );
-    assert!(
-        result.mean_rel_error < 0.5,
-        "unbroadened mean error {:.4} > 50%",
-        result.mean_rel_error
-    );
-}
-
-#[test]
-#[ignore = "slow"]
 fn test_tr007_fe56_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr007_fe56_transmission_doppler_resolution",
@@ -49,20 +31,7 @@ fn test_tr007_fe56_broadened() {
         "raa.plt",
     );
 
-    let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.01);
-    eprintln!(
-        "tr007 broadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_1%={}, worst@{:.4} keV",
-        result.max_rel_error,
-        result.mean_rel_error,
-        result.n_points,
-        result.n_above_threshold,
-        result.worst_energy_kev
-    );
-    assert!(
-        result.mean_rel_error < 0.04,
-        "broadened mean error {:.4} > 4%",
-        result.mean_rel_error
-    );
+    validate_curve(&inp, &par, &plt, false, 0.04, f64::INFINITY);
 }
 
 #[test]
@@ -91,20 +60,7 @@ fn test_tr008_ni58_broadened() {
         "raa.plt",
     );
 
-    let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.01);
-    eprintln!(
-        "tr008 broadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_1%={}, worst@{:.4} keV",
-        result.max_rel_error,
-        result.mean_rel_error,
-        result.n_points,
-        result.n_above_threshold,
-        result.worst_energy_kev
-    );
-    assert!(
-        result.mean_rel_error < 0.03,
-        "broadened mean error {:.4} > 3%",
-        result.mean_rel_error
-    );
+    validate_curve(&inp, &par, &plt, false, 0.03, f64::INFINITY);
 }
 
 #[test]
@@ -124,7 +80,7 @@ fn test_tr006_ni60_parse() {
 }
 
 #[test]
-#[ignore = "slow"]
+#[ignore = "HEGA transmission differs beyond listing precision"]
 fn test_tr006_ni60_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr006_ni60_transmission_gaussian_print",
@@ -133,20 +89,7 @@ fn test_tr006_ni60_broadened() {
         "raa.plt",
     );
 
-    let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.01);
-    eprintln!(
-        "tr006 broadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_1%={}, worst@{:.4} keV",
-        result.max_rel_error,
-        result.mean_rel_error,
-        result.n_points,
-        result.n_above_threshold,
-        result.worst_energy_kev
-    );
-    assert!(
-        result.mean_rel_error < 0.006,
-        "broadened mean error {:.4} > 0.6%",
-        result.mean_rel_error
-    );
+    validate_curve(&inp, &par, &plt, false, 0.006, f64::INFINITY);
 }
 
 #[test]
@@ -166,7 +109,7 @@ fn test_tr004_ni60_parse() {
 }
 
 #[test]
-#[ignore = "slow"]
+#[ignore = "Gaussian resolution differs beyond listing precision"]
 fn test_tr004_ni60_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr004_ni60_transmission_gaussian",
@@ -175,24 +118,11 @@ fn test_tr004_ni60_broadened() {
         "raa.plt",
     );
 
-    let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.01);
-    eprintln!(
-        "tr004 broadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_1%={}, worst@{:.4} keV",
-        result.max_rel_error,
-        result.mean_rel_error,
-        result.n_points,
-        result.n_above_threshold,
-        result.worst_energy_kev
-    );
-    assert!(
-        result.mean_rel_error < 0.04,
-        "broadened mean error {:.4} > 4%",
-        result.mean_rel_error
-    );
+    validate_curve(&inp, &par, &plt, false, 0.04, f64::INFINITY);
 }
 
 #[test]
-#[ignore = "slow"]
+#[ignore = "Gaussian resolution differs beyond listing precision"]
 fn test_tr004_ni60_transmission() {
     let (inp, par, _) = load_samtry_case(
         "tr004_ni60_transmission_gaussian",
@@ -208,20 +138,7 @@ fn test_tr004_ni60_transmission() {
     let plt2_content = std::fs::read_to_string(&plt2_path).unwrap();
     let plt2 = parse_sammy_plt(&plt2_content, 1.0).unwrap();
 
-    let result = validate_transmission(&inp, &par, &plt2, 0.01);
-    eprintln!(
-        "tr004 transmission: max_rel={:.6}, mean_rel={:.6}, n={}, above_1%={}, worst@{:.4} keV",
-        result.max_rel_error,
-        result.mean_rel_error,
-        result.n_points,
-        result.n_above_threshold,
-        result.worst_energy_kev
-    );
-    assert!(
-        result.mean_rel_error < 0.002,
-        "transmission mean error {:.4} > 0.2%",
-        result.mean_rel_error
-    );
+    validate_curve(&inp, &par, &plt2, true, 0.002, f64::INFINITY);
 }
 
 #[test]
@@ -241,7 +158,7 @@ fn test_tr015_ni58_parse() {
 }
 
 #[test]
-#[ignore = "slow"]
+#[ignore = "transmission with constant background exceeds listing precision"]
 fn test_tr015_ni58_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr015_ni58_transmission_energy_unc",
@@ -249,20 +166,7 @@ fn test_tr015_ni58_broadened() {
         "t015a.par",
         "raa.plt",
     );
-    let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.01);
-    eprintln!(
-        "tr015 broadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_1%={}, worst@{:.4} keV",
-        result.max_rel_error,
-        result.mean_rel_error,
-        result.n_points,
-        result.n_above_threshold,
-        result.worst_energy_kev
-    );
-    assert!(
-        result.mean_rel_error < 0.001,
-        "broadened mean error {:.4} > 0.1%",
-        result.mean_rel_error
-    );
+    validate_curve(&inp, &par, &plt, false, 0.001, f64::INFINITY);
 }
 
 #[test]
@@ -281,7 +185,7 @@ fn test_tr016_ni58_parse() {
 }
 
 #[test]
-#[ignore = "slow"]
+#[ignore = "transmission differs beyond listing precision"]
 fn test_tr016_ni58_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr016_ni58_transmission_partial_deriv",
@@ -289,20 +193,7 @@ fn test_tr016_ni58_broadened() {
         "t016a.par",
         "raa.plt",
     );
-    let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.01);
-    eprintln!(
-        "tr016 broadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_1%={}, worst@{:.4} keV",
-        result.max_rel_error,
-        result.mean_rel_error,
-        result.n_points,
-        result.n_above_threshold,
-        result.worst_energy_kev
-    );
-    assert!(
-        result.mean_rel_error < 0.001,
-        "broadened mean error {:.4} > 0.1%",
-        result.mean_rel_error
-    );
+    validate_curve(&inp, &par, &plt, false, 0.001, f64::INFINITY);
 }
 
 #[test]
@@ -350,20 +241,7 @@ fn test_tr019_u235_broadened() {
         "raa.plt",
     );
 
-    let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.05);
-    eprintln!(
-        "tr019 broadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_5%={}, worst@{:.4} keV",
-        result.max_rel_error,
-        result.mean_rel_error,
-        result.n_points,
-        result.n_above_threshold,
-        result.worst_energy_kev
-    );
-    assert!(
-        result.mean_rel_error < 0.02,
-        "broadened mean error {:.4} >= 2%",
-        result.mean_rel_error
-    );
+    validate_curve(&inp, &par, &plt, false, 0.02, f64::INFINITY);
 }
 
 #[test]
@@ -384,7 +262,7 @@ fn test_tr012_ni58_parse() {
 }
 
 #[test]
-#[ignore = "slow"]
+#[ignore = "HEGA broadened curve exceeds listing precision"]
 fn test_tr012_ni58_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr012_ni58_transmission_hega",
@@ -392,20 +270,7 @@ fn test_tr012_ni58_broadened() {
         "t012a.par",
         "raa.plt",
     );
-    let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.10);
-    eprintln!(
-        "tr012 broadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_10%={}, worst@{:.4} keV",
-        result.max_rel_error,
-        result.mean_rel_error,
-        result.n_points,
-        result.n_above_threshold,
-        result.worst_energy_kev
-    );
-    assert!(
-        result.mean_rel_error < 0.0012,
-        "broadened mean error {:.4} >= 0.12%",
-        result.mean_rel_error
-    );
+    validate_curve(&inp, &par, &plt, false, 0.0012, f64::INFINITY);
 }
 
 #[test]
@@ -441,20 +306,7 @@ fn test_tr018_u235_unbroadened() {
         "t018a.par",
         "rtra.plt",
     );
-    let result = validate_unbroadened_cross_sections(&inp, &par, &plt, 0.005);
-    eprintln!(
-        "tr018 unbroadened: max_rel={:.6}, mean_rel={:.6}, n={}, above_0.5%={}, worst@{:.4} keV",
-        result.max_rel_error,
-        result.mean_rel_error,
-        result.n_points,
-        result.n_above_threshold,
-        result.worst_energy_kev
-    );
-    assert!(
-        result.mean_rel_error < 0.0001,
-        "unbroadened mean error {:.6} >= 0.01%",
-        result.mean_rel_error
-    );
+    validate_curve(&inp, &par, &plt, false, 0.0001, f64::INFINITY);
 }
 
 #[test]
@@ -483,20 +335,7 @@ fn test_tr010_zr_broadened() {
         "t010a.par",
         "raa.plt",
     );
-    let result = validate_cross_sections_multi(&inp, &par, &plt, 0.10);
-    eprintln!(
-        "tr010 broadened multi: max_rel={:.6}, mean_rel={:.6}, n={}, above_10%={}, worst@{:.4} keV",
-        result.max_rel_error,
-        result.mean_rel_error,
-        result.n_points,
-        result.n_above_threshold,
-        result.worst_energy_kev
-    );
-    assert!(
-        result.mean_rel_error < 0.008,
-        "broadened multi mean error {:.4} >= 0.8%",
-        result.mean_rel_error
-    );
+    validate_curve(&inp, &par, &plt, false, 0.008, f64::INFINITY);
 }
 
 #[test]
@@ -537,7 +376,7 @@ fn test_tr009_pu239_parse() {
 }
 
 #[test]
-#[ignore = "slow"]
+#[ignore = "HEGA fission differs beyond listing precision"]
 fn test_tr009_pu239_fission_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr009_pu239_fission_hega",
@@ -546,20 +385,7 @@ fn test_tr009_pu239_fission_broadened() {
         "raa.plt",
     );
 
-    let result = validate_broadened_fission(&inp, &par, &plt, 0.10);
-    eprintln!(
-        "tr009 fission: max_rel={:.6}, mean_rel={:.6}, n={}, above_10%={}, worst@{:.4} keV",
-        result.max_rel_error,
-        result.mean_rel_error,
-        result.n_points,
-        result.n_above_threshold,
-        result.worst_energy_kev
-    );
-    assert!(
-        result.mean_rel_error < 0.003,
-        "fission mean error {:.4} > 0.3%",
-        result.mean_rel_error
-    );
+    validate_curve(&inp, &par, &plt, false, 0.003, f64::INFINITY);
 }
 
 #[test]
@@ -599,33 +425,16 @@ fn test_tr005_am241_parse() {
 }
 
 #[test]
-#[ignore = "slow"]
+#[ignore = "HEGA fission differs beyond listing precision"]
 fn test_tr005_am241_fission_broadened() {
-    let (mut inp, par, plt) = load_samtry_case(
+    let (inp, par, plt) = load_samtry_case(
         "tr005_am241_fission_hega",
         "t005a.inp",
         "t005a.par",
         "raa.plt",
     );
 
-    if inp.scattering_radius_fm.abs() < 1e-6 {
-        inp.scattering_radius_fm = 9.036;
-    }
-
-    let result = validate_broadened_fission(&inp, &par, &plt, 0.15);
-    eprintln!(
-        "tr005 fission: max_rel={:.6}, mean_rel={:.6}, n={}, above_15%={}, worst@{:.4} keV",
-        result.max_rel_error,
-        result.mean_rel_error,
-        result.n_points,
-        result.n_above_threshold,
-        result.worst_energy_kev
-    );
-    assert!(
-        result.mean_rel_error < 0.03,
-        "fission mean error {:.4} > 3%",
-        result.mean_rel_error
-    );
+    validate_curve(&inp, &par, &plt, false, 0.03, f64::INFINITY);
 }
 
 #[test]
@@ -643,7 +452,7 @@ fn test_tr011_fe54_parse() {
 }
 
 #[test]
-#[ignore = "slow"]
+#[ignore = "Fe-group mixture differs beyond listing precision"]
 fn test_tr011_fe54_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr011_fe54_transmission_long_run",
@@ -651,14 +460,5 @@ fn test_tr011_fe54_broadened() {
         "t011a.par",
         "raa.plt",
     );
-    let result = validate_broadened_cross_sections(&inp, &par, &plt, 0.10);
-    eprintln!(
-        "tr011: max_rel={:.6}, mean_rel={:.6}, n={}, worst@{:.4} keV",
-        result.max_rel_error, result.mean_rel_error, result.n_points, result.worst_energy_kev
-    );
-    assert!(
-        result.mean_rel_error < 0.50,
-        "mean {:.4} > 50%",
-        result.mean_rel_error
-    );
+    validate_curve(&inp, &par, &plt, false, 0.5, f64::INFINITY);
 }

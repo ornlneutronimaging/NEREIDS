@@ -391,3 +391,59 @@ fn extreme_width_and_rate_limits() {
     let p = ikeda_carpenter::ic_pulse(1e155, 1.0, 1.0, 1.0);
     assert!((p - (-1.0_f64).exp()).abs() < 1e-14);
 }
+
+#[test]
+fn prepared_rows_match_plain_at_window_edges() {
+    let energies: Vec<_> = (0..81).map(|i| 9.6 + 0.01 * f64::from(i)).collect();
+    for base in [
+        Resolution::Gaussian(GaussianParams::new(25., 0.5, 0.005, 0.8).unwrap()),
+        pulse(25.),
+        triangle(25.),
+    ] {
+        for path in [25., 32.] {
+            let res = base.with_flight_path(path).unwrap();
+            let mut grid = working_grid(&energies, &res).unwrap();
+            grid.sample_resonances(&[(10.001, 0.002)]);
+            let prepared = grid.prepared.as_ref().unwrap();
+            assert!(prepared.matches(&res, &grid));
+            let ones = vec![1.; grid.energies.len()];
+            assert_eq!(prepared.apply(&ones).unwrap(), vec![1.; energies.len()]);
+            for center in [energies[0], 10.001, energies[80]] {
+                let spectrum: Vec<_> = grid
+                    .energies
+                    .iter()
+                    .map(|e| 0.9 - 0.8 * (-((e - center) / 0.002).powi(2)).exp())
+                    .collect();
+                let expected = res.broaden_plain(&grid, &spectrum).unwrap();
+                let actual = res.broaden(&grid, &spectrum).unwrap();
+                for (a, b) in actual.iter().zip(expected) {
+                    assert!((a - b).abs() <= 32. * f64::EPSILON, "{a} != {b}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn broaden_uses_current_grid_and_kernel() {
+    let energies = [9.8, 9.9, 10., 10.1, 10.2];
+    let original = instrument(25.);
+    let mut grid = working_grid(&energies, &original).unwrap();
+    let mut values: Vec<_> = grid.energies.iter().map(|e| (4.0 * e).sin()).collect();
+    let other = original.with_flight_path(30.).unwrap();
+    assert_eq!(
+        other.broaden(&grid, &values),
+        other.broaden_plain(&grid, &values)
+    );
+    grid.energies[1] = 0.5 * (grid.energies[0] + grid.energies[1]);
+    grid.data_indices.pop();
+    assert_eq!(
+        original.broaden(&grid, &values),
+        original.broaden_plain(&grid, &values)
+    );
+    values.pop();
+    assert_eq!(
+        original.broaden(&grid, &values),
+        Err(ResolutionError::LengthMismatch)
+    );
+}

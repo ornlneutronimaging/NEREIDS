@@ -467,6 +467,79 @@ def _resolution_kwargs(base: Path, config: dict[str, Any]) -> dict[str, Any]:
     raise ValueError(f"unknown resolution kind: {kind}")
 
 
+def _counts_components(config, entries, base):
+    library = str(config.get("library", "endf8.1"))
+    if not config.get("groups"):
+        isotopes, names = _load_isotopes(entries, base, library)
+        return {"isotopes": isotopes}, names
+    groups, names, initial = [], [], []
+    if entries:
+        single, labels = _load_isotopes(entries, base, library)
+        for (data, density), name in zip(single, labels):
+            groups.append(nereids.IsotopeGroup.from_data(name, [(data, 1.0)]))
+            names.append(name)
+            initial.append(density)
+    for spec in config["groups"]:
+        members = []
+        for entry in spec["members"]:
+            loaded, _ = _load_isotopes([entry], base, library)
+            members.append((loaded[0][0], float(entry["fraction"])))
+        name = str(spec["name"])
+        groups.append(nereids.IsotopeGroup.from_data(name, members))
+        names.append(name)
+        initial.append(float(spec.get("initial_density", 0.001)))
+    return {"groups": groups, "initial_densities": initial}, names
+
+
+def _counts_array(name, values, ndim=None):
+    from nereids.counts import _integers
+
+    counts = _integers(values)
+    if not counts.size or (ndim is not None and counts.ndim != ndim):
+        raise nereids.CountsFitError(f"invalid {name} shape {counts.shape}")
+    return counts
+
+
+def _sum_detector(counts):
+    total = counts.sum(axis=(1, 2), dtype=object)
+    if any(value > 2**64 - 1 for value in total):
+        raise nereids.CountsFitError("summed detector counts exceed the uint64 range")
+    return total.astype(np.uint64)
+
+
+def _counts_edges(data, arrays):
+    key = data.get("edges_key", "tof_edges_us")
+    edges = data.get("bin_edges_us", arrays.get(key))
+    if edges is None:
+        raise nereids.CountsFitError("measured detector time-bin edges in microseconds are required")
+    return _validate_array("bin_edges_us", edges, ndim=1)
+
+
+def _counts_kwargs(fit, instrument, data):
+    kwargs = dict(fit)
+    if kwargs.get("fit_energy_scale"):
+        raise nereids.CountsFitError("use calibrate_counts to fit the energy scale on a reference sample")
+    if "fit_energy_range" in kwargs:
+        kwargs["fit_energy_range"] = _fit_energy_range(kwargs["fit_energy_range"])
+    kwargs.update(instrument)
+    if "calibration" not in kwargs and "resolution" not in kwargs and "flight_path_m" not in kwargs:
+        if "flight_path_m" not in data:
+            raise ValueError("counts calibration requires flight_path_m")
+        kwargs["flight_path_m"] = data["flight_path_m"]
+    kwargs.setdefault("t0_us", data.get("delay_us", 0.0))
+    return kwargs
+
+
+def _counts_energies(edges, kwargs):
+    if "calibration" in kwargs:
+        c = kwargs["calibration"]
+        return np.asarray(nereids.tof_to_energy_centers(edges, c["flight_path_m"], c["t0_us"]))[::-1]
+    path = kwargs.get("flight_path_m")
+    if path is None:
+        path = kwargs["resolution"].flight_path_m
+    return np.asarray(nereids.tof_to_energy_centers(edges, path, kwargs["t0_us"]))[::-1]
+
+
 def _fit_energy_range(value: Any) -> tuple[float, float] | None:
     if value is None:
         return None
@@ -477,68 +550,36 @@ def _fit_energy_range(value: Any) -> tuple[float, float] | None:
     return (float(value[0]), float(value[1]))
 
 
-def _single_fit_kwargs(
-    fit_config: dict[str, Any],
-    resolution: dict[str, Any],
-    counts: bool,
-) -> dict[str, Any]:
-    keys = {
-        "temperature_k",
-        "fit_temperature",
-        "max_iter",
-        "background",
-        "fit_back_d",
-        "fit_back_f",
-        "back_d_init",
-        "back_f_init",
-        "fit_energy_scale",
-        "t0_init_us",
-        "l_scale_init",
-        "energy_scale_flight_path_m",
-        "tzero_jacobian",
-    }
-    if counts:
-        keys.update(
-            {
-                "enable_polish",
-            }
-        )
-    kwargs = {key: fit_config[key] for key in keys if key in fit_config}
-    if "fit_energy_range" in fit_config:
-        kwargs["fit_energy_range"] = _fit_energy_range(fit_config["fit_energy_range"])
-    kwargs.update(resolution)
-    return kwargs
-
-
-def _spatial_fit_kwargs(
-    fit_config: dict[str, Any],
-    resolution: dict[str, Any],
-) -> dict[str, Any]:
-    keys = {
-        "temperature_k",
-        "fit_temperature",
-        "max_iter",
-        "background",
-        # Surface the SAMMY exponential background tail
-        # (`BackD` / `BackF`) at the MCP boundary so callers can request
-        # per-pixel `back_d_map` / `back_f_map`.
-        "fit_back_d",
-        "fit_back_f",
-        "back_d_init",
-        "back_f_init",
-        "c",
-        "enable_polish",
-        "fit_energy_scale",
-        "t0_init_us",
-        "l_scale_init",
-        "energy_scale_flight_path_m",
-        "tzero_jacobian",
-    }
-    kwargs = {key: fit_config[key] for key in keys if key in fit_config}
-    if "fit_energy_range" in fit_config:
-        kwargs["fit_energy_range"] = _fit_energy_range(fit_config["fit_energy_range"])
-    kwargs.update(resolution)
-    return kwargs
+def _transmission_arguments(energies, fit, instrument, data):
+    kwargs = dict(instrument) | dict(fit)
+    nominal_path = data.get("flight_path_m", kwargs.get("energy_scale_flight_path_m", kwargs.get("flight_path_m")))
+    if nominal_path is None:
+        nominal_path = kwargs["resolution"].flight_path_m if "resolution" in kwargs else 1.
+    delay = data.get("delay_us", 0.)
+    times = [nereids.energy_to_tof(e, nominal_path) + delay for e in energies]
+    if "calibration" not in kwargs:
+        kwargs.setdefault("flight_path_m", nominal_path)
+        kwargs.setdefault("t0_us", delay)
+    geometry = kwargs.pop("fit_energy_scale", False)
+    if geometry:
+        path = kwargs.pop("energy_scale_flight_path_m", nominal_path)
+        start = kwargs.pop("l_scale_init", 1.) * path
+        offset = kwargs.pop("t0_init_us", 0.)
+        kwargs.update(flight_path_m=(start, .95 * path, 1.05 * path),
+                      t0_us=(delay + offset, delay - 10., delay + 10.))
+    if isinstance(kwargs.get("background"), bool):
+        enabled = kwargs.pop("background")
+        back = [(0., -np.inf, np.inf)] * 3 if enabled else [0.] * 3
+        for name in ("d", "f"):
+            free = kwargs.pop("fit_back_" + name, False)
+            value = kwargs.pop("back_" + name + "_init", .01 if enabled and free else 0.)
+            if free and not enabled:
+                raise ValueError("free background terms require background")
+            back.append((value, 0., np.inf) if free else value)
+        kwargs["background"] = back
+    if "fit_energy_range" in kwargs:
+        kwargs["fit_energy_range"] = _fit_energy_range(kwargs["fit_energy_range"])
+    return times, kwargs
 
 
 def _safe_npz_key(name: str) -> str:
@@ -595,27 +636,21 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         )
     summary: dict[str, Any] = {
         "density_fits": entries,
-        "reduced_chi_squared": _finite_float_or_none(result.reduced_chi_squared),
-        "deviance_per_dof": None
-        if getattr(result, "deviance_per_dof", None) is None
-        else _finite_float_or_none(result.deviance_per_dof),
-        "converged": bool(result.converged),
+        "converged": bool(getattr(result, "converged", True)),
         "iterations": int(result.iterations),
         "temperature_k": None
         if result.temperature_k is None
         else _finite_float_or_none(result.temperature_k),
-        "anorm": _finite_float_or_none(result.anorm),
-        "background": [_finite_float_or_none(v) for v in result.background],
     }
-    # Fitted TZERO (t0_us, l_scale) and exponential-background (back_d, back_f)
-    # parameters are populated on FitResult when the corresponding fit flags
-    # are set in the manifest's analysis.fit block. Emit them only when present
-    # so the schema stays backwards-compatible for fits that don't enable
-    # those flags (key absent rather than null, matching deviance_per_dof).
-    for attr in ("t0_us", "l_scale", "back_d", "back_f"):
-        value = getattr(result, attr, None)
-        if value is not None:
-            summary[attr] = _finite_float_or_none(value)
+    summary.update(degrees_of_freedom=result.degrees_of_freedom, normalization=result.normalization,
+                   reference_energy_ev=result.reference_energy_ev)
+    if hasattr(result, "half_deviance"):
+        summary.update(half_deviance=result.half_deviance, fitted_background=result.fitted_background)
+    else:
+        summary.update(chi_square=result.chi_square,
+                       reduced_chi_squared=_finite_float_or_none(result.chi_square/result.degrees_of_freedom)
+                       if result.degrees_of_freedom else None,
+                       background=result.background, t0_us=result.t0_us, flight_path_m=result.flight_path_m)
     return summary
 
 
@@ -647,9 +682,7 @@ def _process_single_spectrum(
         kind = "transmission_npz"
 
     entries = _get_isotope_entries(config, frontmatter)
-    isotopes, names = _load_isotopes(
-        entries, base, default_library=str(config.get("library", "endf8.1"))
-    )
+    components, names = _counts_components(config, entries, base)
     resolution = _resolution_kwargs(base, config)
 
     if kind in {"counts_npz", "counts"}:
@@ -660,25 +693,24 @@ def _process_single_spectrum(
             [sample_key, open_beam_key],
             context="single_spectrum counts data",
         )
-        sample = _validate_array("sample_counts", arrays[sample_key])
-        open_beam = _validate_array("open_beam_counts", arrays[open_beam_key])
+        sample = _counts_array("sample_counts", arrays[sample_key])
+        open_beam = _counts_array("open_beam_counts", arrays[open_beam_key])
         _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))
-        energies = _load_energy_grid(base, data_config, arrays, n_expected=sample.shape[0])
-        energies, sample, open_beam = _ascending_energy_grid(energies, sample, open_beam)
+        edges = _counts_edges(data_config, arrays)
         if sample.ndim == 3:
-            sample = np.ascontiguousarray(sample.sum(axis=(1, 2)))
-            open_beam = np.ascontiguousarray(open_beam.sum(axis=(1, 2)))
+            sample = _sum_detector(sample)
+            open_beam = _sum_detector(open_beam)
         if sample.ndim != 1 or open_beam.ndim != 1:
             raise ValueError("single_spectrum counts arrays must be 1D or 3D")
         c = float(data_config.get("pc_ratio", arrays.get("pc_ratio", 1.0)))
-        kwargs = _single_fit_kwargs(fit_config, resolution, counts=True)
+        kwargs = _counts_kwargs(fit_config, resolution, data_config)
+        energies = _counts_energies(edges, kwargs)
         kwargs["c"] = float(fit_config.get("c", c))
-        result = nereids.fit_counts_spectrum_typed(
+        result = nereids.fit_counts(
             sample_counts=sample,
             open_beam_counts=open_beam,
-            energies=energies,
-            isotopes=isotopes,
-            **kwargs,
+            bin_edges_us=edges,
+            **(components | kwargs),
         )
         transmission = sample / np.maximum(kwargs["c"] * open_beam, 1.0)
         uncertainty = transmission * np.sqrt(
@@ -712,14 +744,8 @@ def _process_single_spectrum(
             )
         if transmission.ndim != 1:
             raise ValueError("single_spectrum transmission arrays must be 1D or 3D")
-        kwargs = _single_fit_kwargs(fit_config, resolution, counts=False)
-        result = nereids.fit_spectrum_typed(
-            transmission=transmission,
-            uncertainty=uncertainty,
-            energies=energies,
-            isotopes=isotopes,
-            **kwargs,
-        )
+        times, kwargs = _transmission_arguments(energies, fit_config, resolution, data_config)
+        result = nereids.fit_transmission(times, transmission, uncertainty, **(components | kwargs))
     else:
         raise ValueError(f"unsupported single_spectrum data kind: {kind}")
 
@@ -740,7 +766,7 @@ def _process_single_spectrum(
             "mode": "single_spectrum",
             "data_path": str(data_path),
             "output_npz": str(result_npz),
-            "energy_range_ev": [float(energies[0]), float(energies[-1])],
+            "energy_range_ev": [float(energies.min()), float(energies.max())],
             "n_energy": int(energies.size),
         }
     )
@@ -792,7 +818,6 @@ def _process_density_map(
         uncertainty = _apply_roi(uncertainty, data_config.get("roi") or config.get("roi"))
         transmission, crop = _limit_pixels(transmission, max_pixels)
         uncertainty = uncertainty[:, : transmission.shape[1], : transmission.shape[2]]
-        input_data = nereids.from_transmission(transmission, uncertainty)
         input_kind = "transmission"
         c = None
     elif kind in {"transmission_tiff", "tiff"}:
@@ -826,7 +851,6 @@ def _process_density_map(
         uncertainty = _apply_roi(uncertainty, data_config.get("roi") or config.get("roi"))
         transmission, crop = _limit_pixels(transmission, max_pixels)
         uncertainty = uncertainty[:, : transmission.shape[1], : transmission.shape[2]]
-        input_data = nereids.from_transmission(transmission, uncertainty)
         input_kind = "transmission"
         c = None
     elif kind in {"counts_npz", "counts"}:
@@ -839,22 +863,20 @@ def _process_density_map(
             [sample_key, open_beam_key],
             context="density_map counts data",
         )
-        sample = _validate_array(
+        sample = _counts_array(
             "sample_counts", arrays[sample_key], ndim=3
         )
-        open_beam = _validate_array(
+        open_beam = _counts_array(
             "open_beam_counts",
             arrays[open_beam_key],
             ndim=3,
         )
         _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))
-        energies = _load_energy_grid(base, data_config, arrays, n_expected=sample.shape[0])
-        energies, sample, open_beam = _ascending_energy_grid(energies, sample, open_beam)
+        edges = _counts_edges(data_config, arrays)
         sample = _apply_roi(sample, data_config.get("roi") or config.get("roi"))
         open_beam = _apply_roi(open_beam, data_config.get("roi") or config.get("roi"))
         sample, crop = _limit_pixels(sample, max_pixels)
         open_beam = open_beam[:, : sample.shape[1], : sample.shape[2]]
-        input_data = nereids.from_counts(sample, open_beam)
         input_kind = "counts"
         c = float(data_config.get("pc_ratio", arrays.get("pc_ratio", 1.0)))
     elif kind in {"nexus_histogram", "nexus"}:
@@ -864,8 +886,8 @@ def _process_density_map(
             raise ValueError("nexus data requires sample_path and open_beam_path")
         sample_data = nereids.load_nexus_histogram(str(sample_path), multi_angle_mode="error")
         ob_data = nereids.load_nexus_histogram(str(open_beam_path), multi_angle_mode="error")
-        sample = _validate_array("sample_counts", sample_data.counts, ndim=3)
-        open_beam = _validate_array("open_beam_counts", ob_data.counts, ndim=3)
+        sample = _counts_array("sample_counts", sample_data.counts, ndim=3)
+        open_beam = _counts_array("open_beam_counts", ob_data.counts, ndim=3)
         sample_tof_edges = _validate_array(
             "sample_tof_edges_us", sample_data.tof_edges_us, ndim=1
         )
@@ -881,53 +903,45 @@ def _process_density_map(
             )
         )
         delay_us = float(data_config.get("delay_us", 0.0))
-        energies = np.asarray(
-            nereids.tof_to_energy_centers(sample_tof_edges, flight_path, delay_us),
-            dtype=np.float64,
-        )
-        # NeXus counts are loaded in TOF-bin order. The Python binding returns
-        # ascending energy centers, so reverse the counts to energy order first.
-        if np.all(np.diff(energies) > 0):
-            sample = np.ascontiguousarray(sample[::-1, ...])
-            open_beam = np.ascontiguousarray(open_beam[::-1, ...])
-        energies, sample, open_beam = _ascending_energy_grid(energies, sample, open_beam)
+        edges = sample_tof_edges
+        data_config = dict(data_config, flight_path_m=flight_path, delay_us=delay_us)
         sample = _apply_roi(sample, data_config.get("roi") or config.get("roi"))
         open_beam = _apply_roi(open_beam, data_config.get("roi") or config.get("roi"))
         sample, crop = _limit_pixels(sample, max_pixels)
         open_beam = open_beam[:, : sample.shape[1], : sample.shape[2]]
-        input_data = nereids.from_counts(sample, open_beam)
         input_kind = "counts"
         c = float(data_config.get("pc_ratio", 1.0))
     else:
         raise ValueError(f"unsupported density_map data kind: {kind}")
 
     entries = _get_isotope_entries(config, frontmatter)
-    isotopes, names = _load_isotopes(
-        entries, base, default_library=str(config.get("library", "endf8.1"))
-    )
-    initial_densities = [density for _, density in isotopes]
-    isotope_data = [data for data, _ in isotopes]
-    kwargs = _spatial_fit_kwargs(fit_config, _resolution_kwargs(base, config))
-    if c is not None and "c" not in kwargs:
-        kwargs["c"] = c
-    result = nereids.spatial_map_typed(
-        input_data,
-        energies,
-        isotope_data,
-        initial_densities=initial_densities,
-        **kwargs,
-    )
+    if input_kind == "counts":
+        components, names = _counts_components(config, entries, base)
+        kwargs = _counts_kwargs(fit_config, _resolution_kwargs(base, config), data_config)
+        kwargs.setdefault("c", c)
+        energies = _counts_energies(edges, kwargs)
+        result = nereids.map_counts(sample, open_beam, edges, **(components | kwargs))
+    else:
+        components, names = _counts_components(config, entries, base)
+        times, kwargs = _transmission_arguments(energies, fit_config, _resolution_kwargs(base, config), data_config)
+        result = nereids.map_transmission(times, transmission, uncertainty, **(components | kwargs))
 
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_density_map.npz"
     arrays_to_save: dict[str, Any] = {
         "energies_ev": energies,
-        "chi_squared_map": np.asarray(result.chi_squared_map),
         "converged_map": np.asarray(result.converged_map),
         "isotope_names": np.asarray(names),
     }
-    if result.deviance_per_dof_map is not None:
-        arrays_to_save["deviance_per_dof_map"] = np.asarray(result.deviance_per_dof_map)
+    if input_kind == "counts":
+        arrays_to_save.update(bin_edges_us=edges, half_deviance_map=result.half_deviance_map,
+                              degrees_of_freedom_map=result.degrees_of_freedom_map,
+                              fit_errors=np.asarray([str(e) if e is not None else "" for e in result.errors.flat]).reshape(result.errors.shape))
+        if fit_config.get("fit_temperature"):
+            arrays_to_save.update(temperature_map=result.temperature_map,
+                                  temperature_uncertainty_map=result.temperature_uncertainty_map)
+    else:
+        arrays_to_save["chi_squared_map"] = np.asarray(result.chi_squared_map)
     density_stats = []
     for name, density_map, uncertainty_map in zip(
         names, result.density_maps, result.uncertainty_maps
@@ -945,54 +959,15 @@ def _process_density_map(
             }
         )
 
-    # SpatialResult exposes per-pixel anorm / background / back_d /
-    # back_f / t0 / l_scale maps whenever the spatial pipeline ran with
-    # the corresponding *feature* enabled (e.g. `background=True`
-    # materialises all three terms of `background_maps` — including
-    # NaN-per-pixel entries for terms that were not actually fit — and
-    # `fit_energy_scale=True` materialises both t0/L scale maps).  Save
-    # the raw arrays into the NPZ (so downstream consumers can
-    # reconstruct the model curve per-pixel) and surface aggregate
-    # stats in the JSON summary.  Per-pixel ``back_d_map`` / ``back_f_map``
-    # require ``background=True`` AND ``fit_back_d=True`` /
-    # ``fit_back_f=True`` — counts-KL runs always have them as ``None``
-    # because the joint-Poisson dispatch never fits the SAMMY
-    # exponential tail.
-    fit_param_stats: dict[str, Any] = {}
-    anorm_map = getattr(result, "anorm_map", None)
-    if anorm_map is not None:
-        anorm_arr = np.asarray(anorm_map)
-        arrays_to_save["anorm_map"] = anorm_arr
-        fit_param_stats["anorm"] = _array_stats(anorm_arr)
-    background_maps = getattr(result, "background_maps", None)
-    if background_maps is not None:
-        bm_stats = []
-        for term_idx, bm in enumerate(background_maps):
-            bm_arr = np.asarray(bm)
-            arrays_to_save[f"background_term_{term_idx}_map"] = bm_arr
-            bm_stats.append(_array_stats(bm_arr))
-        fit_param_stats["background"] = bm_stats
-    back_d_map = getattr(result, "back_d_map", None)
-    if back_d_map is not None:
-        back_d_arr = np.asarray(back_d_map)
-        arrays_to_save["back_d_map"] = back_d_arr
-        fit_param_stats["back_d"] = _array_stats(back_d_arr)
-    back_f_map = getattr(result, "back_f_map", None)
-    if back_f_map is not None:
-        back_f_arr = np.asarray(back_f_map)
-        arrays_to_save["back_f_map"] = back_f_arr
-        fit_param_stats["back_f"] = _array_stats(back_f_arr)
-    t0_us_map = getattr(result, "t0_us_map", None)
-    if t0_us_map is not None:
-        t0_arr = np.asarray(t0_us_map)
-        arrays_to_save["t0_us_map"] = t0_arr
-        fit_param_stats["t0_us"] = _array_stats(t0_arr)
-    l_scale_map = getattr(result, "l_scale_map", None)
-    if l_scale_map is not None:
-        l_arr = np.asarray(l_scale_map)
-        arrays_to_save["l_scale_map"] = l_arr
-        fit_param_stats["l_scale"] = _array_stats(l_arr)
-
+    fit_param_stats = {}
+    if input_kind == "transmission":
+        for key in ("background", "normalization", "temperature_k", "t0_us", "flight_path_m"):
+            if key not in fit_config and not (key == "temperature_k" and fit_config.get("fit_temperature")) and not (key in ("t0_us", "flight_path_m") and fit_config.get("fit_energy_scale")):
+                continue
+            size = {"background": 5, "normalization": 3}.get(key)
+            array = result._field(key, size)
+            arrays_to_save[key + "_map"] = array
+            fit_param_stats[key] = _array_stats(array)
     np.savez_compressed(result_npz, **arrays_to_save)
 
     summary: dict[str, Any] = {
@@ -1000,7 +975,7 @@ def _process_density_map(
         "input_kind": input_kind,
         "data_path": None if path is None else str(path),
         "output_npz": str(result_npz),
-        "energy_range_ev": [float(energies[0]), float(energies[-1])],
+        "energy_range_ev": [float(energies.min()), float(energies.max())],
         "n_energy": int(energies.size),
         "map_shape": list(np.asarray(result.converged_map).shape),
         "n_converged": int(result.n_converged),
@@ -1020,7 +995,7 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
     config = _workflow_config(manifest)
     sections = (frontmatter, config, config.get("fit"), config.get("fitting"))
     removed = [
-        key for key in ("solver", "fit_domain")
+        key for key in ("solver", "fit_domain", "tzero_jacobian", "enable_polish", "fit_anorm")
         if any(isinstance(section, dict) and key in section for section in sections)
     ]
     if removed:
@@ -1059,6 +1034,9 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
         if mode in {"single_spectrum", "fit_spectrum", "spectrum"}
         else "transmission_npz",
     )
+    if effective_kind.startswith("transmission") or effective_kind in {"tiff", "spectrum"}:
+        if "max_iter" in _get_fit_config(config):
+            errors.append("max_iter is available only for counts fits")
     has_path = data_config.get("path") is not None and data_config.get("path") != ""
     has_sample_path = (
         data_config.get("sample_path") is not None and data_config.get("sample_path") != ""
@@ -1097,7 +1075,7 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
             errors.append(f"{key} does not exist: {path}")
 
     entries = _get_isotope_entries(config, frontmatter)
-    if not entries:
+    if not entries and not config.get("groups"):
         errors.append("no isotopes configured")
     for entry in entries:
         if isinstance(entry, str):
@@ -1158,6 +1136,28 @@ def _validate_energy_grid(energy_min: float, energy_max: float, n_points: int) -
         raise ValueError(
             f"energy_min ({energy_min}) must be less than energy_max ({energy_max})"
         )
+
+
+@mcp.tool()
+def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_edges_us: list[float],
+                     isotopes: list[dict], config: dict) -> dict:
+    """Calibrate energy scale and resolution against a known reference in raw counts."""
+    options = dict(config)
+    components, _ = _counts_components({"groups": options.pop("groups", [])}, isotopes, Path.cwd())
+    instrument = _resolution_kwargs(Path.cwd(), {"resolution": options.pop("resolution", None)})
+    return nereids.calibrate_counts(sample_counts, open_beam_counts, bin_edges_us,
+                                   **(components | instrument | options)).as_dict()
+
+
+@mcp.tool()
+def calibrate_transmission(times_us: list[float], transmission: list[float], sigma: list[float],
+                           isotopes: list[dict], config: dict) -> dict:
+    """Calibrate energy scale and resolution against a known transmission reference."""
+    options = dict(config)
+    components, _ = _counts_components({"groups": options.pop("groups", [])}, isotopes, Path.cwd())
+    instrument = _resolution_kwargs(Path.cwd(), {"resolution": options.pop("resolution", None)})
+    return nereids.calibrate_transmission(times_us, transmission, sigma,
+                                         **(components | instrument | options)).as_dict()
 
 
 @mcp.tool()

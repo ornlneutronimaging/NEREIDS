@@ -1,12 +1,15 @@
 use super::ResolutionError;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GaussianParams {
     pub(super) flight_path_m: f64,
     delta_t_us: f64,
     delta_l_m: f64,
     delta_e_us: f64,
 }
+
+const GAUSSIAN_SPAN: f64 = 7.0;
+const EXPONENTIAL_SPAN: f64 = 38.0;
 
 impl GaussianParams {
     /// Construct a Gaussian from its timing and path exp(−x²/W²) widths and exponential decay time.
@@ -66,6 +69,20 @@ impl GaussianParams {
     }
     pub fn delta_l_m(&self) -> f64 {
         self.delta_l_m
+    }
+    pub fn delta_e_us(&self) -> f64 {
+        self.delta_e_us
+    }
+    pub(super) fn detector_flight_bounds(&self, early: f64, late: f64) -> (f64, f64) {
+        let slope = GAUSSIAN_SPAN * self.delta_l_m / self.flight_path_m;
+        let low = (early - GAUSSIAN_SPAN * self.delta_t_us - EXPONENTIAL_SPAN * self.delta_e_us)
+            / (1.0 + slope);
+        let high = if slope < 1.0 {
+            (late + GAUSSIAN_SPAN * self.delta_t_us + self.delta_e_us) / (1.0 - slope)
+        } else {
+            f64::INFINITY
+        };
+        (low, high)
     }
     pub(super) fn time_width(&self, flight: f64) -> f64 {
         self.delta_t_us
@@ -143,16 +160,15 @@ impl Gaussian {
         }
         Self { width, decay, mode }
     }
-    pub(super) fn convolve_energy(
+    pub(super) fn energy_intervals(
         &self,
         center: f64,
         jacobian: f64,
         energies: &[f64],
-        spectrum: &[f64],
-        index: usize,
-    ) -> f64 {
+        mut visit: impl FnMut(usize, f64, f64),
+    ) {
         if self.width == 0.0 && self.decay == 0.0 {
-            return spectrum[index];
+            return;
         }
         let (lo, hi) = self.support();
         let start = energies
@@ -161,8 +177,6 @@ impl Gaussian {
         let end = energies
             .partition_point(|&e| e <= center + jacobian * hi)
             .min(energies.len() - 1);
-        let mut sum = 0.0;
-        let mut norm = 0.0;
         for j in start..end {
             let a = (energies[j] - center) / jacobian;
             let b = (energies[j + 1] - center) / jacobian;
@@ -198,20 +212,14 @@ impl Gaussian {
                 moment
             };
             let upper = (moment / width).clamp(0.0, p);
-            sum += (p - upper) * spectrum[j] + upper * spectrum[j + 1];
-            norm += p;
-        }
-        if norm > 0.0 {
-            sum / norm
-        } else {
-            spectrum[index]
+            visit(j, p, upper);
         }
     }
 
     pub(super) fn support(&self) -> (f64, f64) {
         (
-            -7.0 * self.width - self.mode,
-            7.0 * self.width + 38.0 * self.decay - self.mode,
+            -GAUSSIAN_SPAN * self.width - self.mode,
+            GAUSSIAN_SPAN * self.width + EXPONENTIAL_SPAN * self.decay - self.mode,
         )
     }
     pub(super) fn probability(&self, lo: f64, hi: f64) -> f64 {

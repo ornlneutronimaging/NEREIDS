@@ -8,7 +8,7 @@
 [![crates.io](https://img.shields.io/crates/v/nereids-core)](https://crates.io/crates/nereids-core)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-guide-blue)](https://ornlneutronimaging.github.io/NEREIDS/)
-[![API](https://img.shields.io/badge/docs-rustdoc-orange)](https://ornlneutronimaging.github.io/NEREIDS/api/nereids_pipeline/)
+[![API](https://img.shields.io/badge/docs-rustdoc-orange)](https://ornlneutronimaging.github.io/NEREIDS/api/nereids_transmission/)
 
 NEREIDS is a Rust-based library for neutron resonance imaging at the
 [VENUS beamline](https://neutrons.ornl.gov/venus), Spallation Neutron Source
@@ -186,8 +186,8 @@ transmission = nereids.forward_model(
 # Spatial mapping with typed API
 trans_3d = transmission[:, None, None] * np.ones((1, 4, 4))  # (n_e, ny, nx)
 sigma_3d = np.full_like(trans_3d, 0.01)
-data = nereids.from_transmission(trans_3d, sigma_3d)
-result = nereids.spatial_map_typed(data, energies, [u238, fe56])
+times_us = [nereids.energy_to_tof(e, 25.) for e in energies]
+result = nereids.map_transmission(times_us, trans_3d, sigma_3d, [(u238, 0.005), (fe56, 0.01)], flight_path_m=25.)
 
 print(f"Converged: {result.n_converged}/{result.n_total} pixels")
 ```
@@ -200,20 +200,20 @@ notebooks covering foundations, building blocks, workflows, and applications.
 NEREIDS is organized as a Rust workspace with layered crates:
 
 ```
-endf-mat              ENDF MAT lookup tables (no deps of its own; used by core + endf)
+endf-mat              ENDF MAT lookup tables
+    |
+nereids-core          Types, constants and isotope registry
+    |
+nereids-endf          ENDF resonance parameters and cross sections
+    |
+nereids-physics       Cross sections, Doppler broadening, resolution and calibration
+    |
+    +-- nereids-counts         Joint Poisson counts fitting and mapping
+    +-- nereids-transmission   Weighted transmission fitting and mapping
 
-nereids-core          Shared types, physical constants, isotope registry
-    |
-nereids-endf          ENDF File 2 resonance parameters and File 3 cross sections
-    |
-nereids-physics       Cross-sections, broadening, transmission model
-    |
-nereids-fitting       LM and Poisson/KL optimizers
-    |
-nereids-io            ENDF retrieval and caching, TIFF/NeXus I/O, TOF normalization, rebinning
-    |
-nereids-pipeline      End-to-end orchestration, spatial mapping (rayon)
-    |
+nereids-io            ENDF retrieval, TIFF/NeXus I/O, normalization and rebinning
+
+Frontends
     +-- nereids-python    PyO3 Python bindings (bindings/python)
     +-- nereids-gui       egui desktop application (apps/gui)
 ```
@@ -226,15 +226,15 @@ nereids-pipeline      End-to-end orchestration, spatial mapping (rayon)
 | `nereids-physics` | Cross-section calculation, broadening, transmission model |
 | `nereids-testref` | SAMMY readers and fixtures for tests only |
 | `nereids-io` | ENDF retrieval and caching, TIFF/NeXus data I/O, VENUS normalization |
-| `nereids-fitting` | Optimization engine (LM, Poisson/KL) |
-| `nereids-pipeline` | End-to-end orchestration and spatial mapping |
+| `nereids-transmission` | Weighted transmission fits, spatial maps, reference calibration and trace detectability |
+| `nereids-counts` | Paired counts fits, spatial maps and reference calibration |
 | `nereids-python` | PyO3 Python bindings for Jupyter |
 | `nereids-gui` | egui desktop application |
 
 ## Documentation
 
 - **[User Guide](https://ornlneutronimaging.github.io/NEREIDS/)** -- Installation, quickstart, architecture
-- **[API Reference](https://ornlneutronimaging.github.io/NEREIDS/api/nereids_pipeline/)** -- Rustdoc for all crates
+- **[API Reference](https://ornlneutronimaging.github.io/NEREIDS/api/nereids_transmission/)** -- Rustdoc for all crates
 - **[Jupyter Notebooks](examples/notebooks/)** -- 18 tutorials organized by complexity
 
 ## Troubleshooting
@@ -260,7 +260,7 @@ environment variable (or the standard `RUST_LOG`), e.g.:
 
 ```bash
 NEREIDS_LOG=debug nereids-gui
-NEREIDS_LOG="nereids_pipeline=trace,info" nereids-gui
+NEREIDS_LOG="nereids_gui=trace,info" nereids-gui
 ```
 
 `NEREIDS_LOG` takes precedence over `RUST_LOG`. Panics are captured to

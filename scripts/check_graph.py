@@ -23,7 +23,7 @@ def check(packages):
                 continue
             if other == "nereids-testref" and dep["kind"] != "dev":
                 raise SystemExit(f"{name} may use {other} only for tests")
-            if name not in LAYERS | PATHS | {"nereids-fitting"}:
+            if name not in LAYERS | PATHS:
                 continue
             if ADAPTER.fullmatch(other) or (other in workspace and other not in LAYERS):
                 raise SystemExit(f"{name} cannot depend on {other}")
