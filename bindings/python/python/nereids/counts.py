@@ -35,7 +35,7 @@ def _run(
     baseline=False, fit_b0=True, fit_b1=True, fit_b2=True,
     b0_init=1.0, b1_init=0.0, b2_init=0.0, b0_bounds=(0.9, 1.1),
     b1_bounds=(-0.05, 0.05), b2_bounds=(-0.05, 0.05), fit_energy_scale=False,
-    fit_energy_range=None, t0_us=0.0, flight_path_m=None, resolution=None,
+    fit_energy_range=None, t0_us=None, flight_path_m=None, resolution=None,
     delta_t_us=None, delta_l_m=None, delta_e_us=None, calibration=None, reference=None,
     normalization=None,
 ):
@@ -67,6 +67,11 @@ def _run(
     if normalization is not None:
         from .transmission import _limits
         norm = list(map(_limits, normalization))
+    from .transmission import _check_calibration
+    _check_calibration("calibrate" if reference is not None else "fit", calibration, fit_temperature,
+                       t0_us, flight_path_m, resolution, delta_t_us, delta_l_m, delta_e_us)
+    if t0_us is None:
+        t0_us = 0.
     if isinstance(calibration, dict):
         from .nereids import Calibration
         calibration = Calibration.from_dict(calibration)
@@ -170,14 +175,13 @@ def calibrate_counts(sample_counts, open_beam_counts, bin_edges_us, isotopes=Non
                      t0_us, flight_path_m=None, family=None, shape=None,
                      grid=None, width_reference_ev=1.0, **kwargs):
     """Fit an instrument to reference counts on measured time-bin edges."""
-    from .transmission import _limits, _resolution_shape
+    from .transmission import _check_calibration, _limits, _resolution_shape
 
     sample, open_beam = map(_integers, (sample_counts, open_beam_counts))
     if sample.ndim != 1 or open_beam.ndim != 1:
         raise CountsFitError("one-dimensional spectra are required")
     resolution = kwargs.get("resolution")
-    if kwargs.get("calibration") is not None:
-        raise ValueError("specify a calibration or instrument parameters")
+    _check_calibration("calibrate", kwargs.get("calibration"), kwargs.get("fit_temperature", False))
     if flight_path_m is None:
         if resolution is None:
             raise ValueError("detector times require a flight path or reference calibration")

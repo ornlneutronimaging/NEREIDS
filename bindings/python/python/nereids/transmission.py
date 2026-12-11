@@ -15,6 +15,13 @@ def _limits(p):
     return tuple(p)
 
 
+def _check_calibration(mode, calibration, fit_temperature, *instrument):
+    if calibration is not None and (mode == "calibrate" or any(v is not None for v in instrument)):
+        raise ValueError("specify a calibration or instrument parameters")
+    if mode == "calibrate" and fit_temperature:
+        raise ValueError("reference calibration requires a known temperature")
+
+
 def _resolution_shape(mode, family, resolution, shape, widths):
     if family is None:
         if mode == "calibrate" and isinstance(resolution, TabulatedResolution):
@@ -42,7 +49,7 @@ def _resolution_shape(mode, family, resolution, shape, widths):
 def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_densities=None,
          density_bounds=None, density_free=None, fix_densities=False, temperature_k=293.6,
          fit_temperature=False, temperature_bounds=(0., np.inf), normalization=(1., 0., 0.),
-         reference_energy_ev=None, background=(0., 0., 0., 0., 0.), t0_us=0., flight_path_m=None,
+         reference_energy_ev=None, background=(0., 0., 0., 0., 0.), t0_us=None, flight_path_m=None,
          resolution=None, family=None, shape=None, grid=None, width_reference_ev=1.,
          delta_t_us=None, delta_l_m=None, delta_e_us=None, calibration=None, excluded=None,
          fit_energy_range=None, progress=None, dead_pixels=None, bin_edges_us=None, incident_flux=None):
@@ -75,10 +82,12 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
     errors = np.asarray(sigma, dtype=float)
     if times.ndim != 1 or values.ndim != (3 if mode == "map" else 1) or values.shape != errors.shape or values.shape[0] != times.size:
         raise ValueError("time, transmission and sigma dimensions must agree")
+    _check_calibration(mode, calibration, fit_temperature, t0_us, flight_path_m, resolution, family,
+                       shape, grid, delta_t_us, delta_l_m, delta_e_us)
     if isinstance(calibration, dict):
         calibration = Calibration.from_dict(calibration)
-    if calibration is not None and (mode == "calibrate" or resolution is not None or shape is not None or flight_path_m is not None):
-        raise ValueError("specify a calibration or instrument parameters")
+    if t0_us is None:
+        t0_us = 0.
     if flight_path_m is None:
         if calibration is None and resolution is None:
             raise ValueError("detector times require a flight path or reference calibration")
@@ -86,8 +95,6 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
     path = _limits(flight_path_m)
     t0 = _limits(calibration.t0_us if calibration else t0_us)
     family, shape = _resolution_shape(mode, family, resolution, shape, (delta_t_us, delta_l_m, delta_e_us))
-    if mode == "calibrate" and fit_temperature:
-        raise ValueError("reference calibration requires a known temperature")
     options = dict(bin_edges_us=bin_edges_us, incident_flux=incident_flux, densities=densities, temperature=(temperature_k, *temperature_bounds) if fit_temperature else _limits(temperature_k),
                    normalization=list(map(_limits, normalization)), reference_energy_ev=reference_energy_ev,
                    background=list(map(_limits, background)), t0_us=t0, flight_path_m=path, family=family,

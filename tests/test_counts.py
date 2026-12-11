@@ -125,3 +125,21 @@ def test_reference_resolution_arguments(tmp_path):
     record = calibrate(resolution=nereids.load_resolution(str(table), 10.))
     assert record["flight_path_m"] == 10.
     assert record["ref_energies"] == [50., 100.]
+
+
+def test_calibration_option_conflicts():
+    calibration = nereids.Calibration.from_dict(dict(t0_us=0., flight_path_m=10., gaussian=[0., 0., 0.], covariance_roles=[], values=[], active_bounds=[], covariance=[]))
+    spectrum = np.array([100])
+    cube = spectrum[:, None, None]
+    for fit, args in [(nereids.fit_counts, (spectrum, spectrum, [100., 101.], [])),
+                      (nereids.map_counts, (cube, cube, [100., 101.], [])),
+                      (nereids.fit_transmission, ([100.], [1.], [.01], [])),
+                      (nereids.map_transmission, ([100.], cube, cube, []))]:
+        for conflict in ({"t0_us": 0.}, {"flight_path_m": 10.}, {"delta_t_us": 0.},
+                         {"delta_e_us": 0.}, {"delta_l_m": 0.}, {"resolution": object()}):
+            with pytest.raises(ValueError, match="specify a calibration or instrument parameters"):
+                fit(*args, calibration=calibration, **conflict)
+    for fit, args in [(nereids.calibrate_counts, (spectrum, spectrum, [100., 101.], [])),
+                      (nereids.calibrate_transmission, ([100.], [1.], [.01], []))]:
+        with pytest.raises(ValueError, match="known temperature"):
+            fit(*args, t0_us=0., flight_path_m=10., fit_temperature=True)
