@@ -279,7 +279,13 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                         Err(e)=>state.status_message=e,
                     }
                 }
-                if state.calibration.is_some() && ui.button("Clear reference calibration").clicked(){state.calibration=None;state.clear_analyze_downstream();}
+                if let Some(c) = &state.calibration {
+                    results::calibration_summary(ui, c);
+                    if ui.button("Clear reference calibration").clicked() {
+                        state.calibration = None;
+                        state.clear_analyze_downstream();
+                    }
+                }
             });
         };
 

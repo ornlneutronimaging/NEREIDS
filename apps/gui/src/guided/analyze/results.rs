@@ -322,3 +322,41 @@ fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDispl
             }
         });
 }
+
+pub(super) fn calibration_summary(
+    ui: &mut egui::Ui,
+    cal: &nereids_physics::calibration::Calibration,
+) {
+    use nereids_physics::calibration::CalibrationRole;
+    for (role, label, value, unit) in [
+        (
+            CalibrationRole::TimeZero,
+            "Time zero",
+            cal.energy_scale.t0_us,
+            "μs",
+        ),
+        (
+            CalibrationRole::FlightPath,
+            "Flight path",
+            cal.energy_scale.flight_path_m,
+            "m",
+        ),
+    ] {
+        let detail = match cal.covariance_roles.iter().position(|r| *r == role) {
+            None => " (fixed)".into(),
+            Some(i) => match cal
+                .covariance
+                .get(i)
+                .and_then(|row| row.get(i))
+                .copied()
+                .flatten()
+            {
+                Some(variance) if variance.is_finite() && variance >= 0.0 => {
+                    format!(" ± {:.6}", variance.sqrt())
+                }
+                _ => " (uncertainty unavailable)".into(),
+            },
+        };
+        ui.label(format!("{label}: {value:.6}{detail} {unit}"));
+    }
+}
