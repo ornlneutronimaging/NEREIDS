@@ -31,7 +31,6 @@ crates/endf-mat/src/elements.rs
 crates/endf-mat/src/lib.rs
 crates/endf-mat/src/mat.rs
 crates/endf-mat/src/za.rs
-crates/nereids-core/src/constants.rs
 crates/nereids-io/src/daslogs.rs
 crates/nereids-io/src/error.rs
 crates/nereids-io/src/export.rs
