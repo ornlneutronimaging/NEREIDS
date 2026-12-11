@@ -236,7 +236,6 @@ For `density_map` or `spatial_map`, it writes:
 
 Use `statistic_map` for the raw per-pixel chi-square (transmission) or Poisson deviance (counts).
 Divide by `degrees_of_freedom_map` where it is positive to obtain the reduced statistic.
-Consumers of the former `chi_squared_map` archive key must use these two arrays.
 
 The JSON summary is strict JSON: non-finite fit values are represented as
 `null`, not `NaN` or `Infinity`.
