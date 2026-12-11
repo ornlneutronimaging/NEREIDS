@@ -70,15 +70,17 @@ impl Regression<'_> {
 }
 
 impl Model for Regression<'_> {
-    fn predict(&self, p: &[f64], values: &mut [f64]) {
+    fn predict(&self, p: &[f64], values: &mut [f64]) -> Result<(), ModelError> {
         for (&x, v) in self.x.iter().zip(values) {
             *v = self.equation(x, p).0;
         }
+        Ok(())
     }
-    fn jacobian(&self, p: &[f64], derivatives: &mut [f64]) {
+    fn jacobian(&self, p: &[f64], derivatives: &mut [f64]) -> Result<(), ModelError> {
         for (&x, row) in self.x.iter().zip(derivatives.chunks_exact_mut(p.len())) {
             row.copy_from_slice(&self.equation(x, p).1);
         }
+        Ok(())
     }
 }
 
@@ -127,7 +129,10 @@ fn check(name: &str, text: &str) {
     for (i, start) in starts.iter().enumerate() {
         let result = least_squares(&model, &y, &vec![1.0; y.len()], start, &bounds);
         if i == 0 && name == "BoxBOD" {
-            assert!(matches!(result, Err(LmError::SingularNormalMatrix)));
+            let fit = result.unwrap();
+            assert_eq!(fit.undetermined, [1]);
+            let mean = y.iter().flatten().sum::<f64>() / y.len() as f64;
+            assert!((fit.state.parameters[0] - mean).abs() < 1e-6);
             continue;
         }
         if i == 0 && matches!(name, "MGH10" | "Eckerle4") {

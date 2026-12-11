@@ -1,9 +1,11 @@
+use crate::model::ModelError;
+
 pub(crate) trait Model {
     /// Writes one prediction per observation in data order.
-    fn predict(&self, parameters: &[f64], values: &mut [f64]);
+    fn predict(&self, parameters: &[f64], values: &mut [f64]) -> Result<(), ModelError>;
 
     /// Writes the analytic prediction derivatives in observation-major order.
-    fn jacobian(&self, parameters: &[f64], derivatives: &mut [f64]);
+    fn jacobian(&self, parameters: &[f64], derivatives: &mut [f64]) -> Result<(), ModelError>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +55,7 @@ pub enum Termination {
 
 #[derive(Debug)]
 pub(crate) struct LmFit {
+    pub(crate) undetermined: Vec<usize>,
     pub(crate) termination: Termination,
     pub(crate) state: LmState,
     pub(crate) degrees_of_freedom: usize,
@@ -62,6 +65,7 @@ pub(crate) struct LmFit {
 
 #[derive(Debug)]
 pub(crate) enum LmError {
+    Model(ModelError),
     InvalidInput,
     InvalidSigma { point: usize },
     NonFinitePrediction { point: usize },
@@ -100,7 +104,9 @@ struct Problem<'a, M> {
 impl<M: Model> Problem<'_, M> {
     fn residuals(&self, parameters: &[f64]) -> Result<Vec<f64>, LmError> {
         let mut predictions = vec![f64::NAN; self.count];
-        self.model.predict(parameters, &mut predictions);
+        self.model
+            .predict(parameters, &mut predictions)
+            .map_err(LmError::Model)?;
         self.points
             .iter()
             .map(|p| {
@@ -116,7 +122,9 @@ impl<M: Model> Problem<'_, M> {
     fn linearize(&self, parameters: &[f64], residuals: &[f64]) -> Result<Linearization, LmError> {
         let n = parameters.len();
         let mut derivatives = vec![f64::NAN; self.count * n];
-        self.model.jacobian(parameters, &mut derivatives);
+        self.model
+            .jacobian(parameters, &mut derivatives)
+            .map_err(LmError::Model)?;
         let mut columns = Vec::new();
         let mut scales = Vec::new();
         for j in 0..n {
@@ -140,7 +148,7 @@ impl<M: Model> Problem<'_, M> {
                 *x /= scale;
             }
             columns.push(col);
-            scales.push(scale);
+            scales.push(norm);
         }
         let gradient = columns.iter().map(|c| dot(c, residuals)).collect();
         Ok(Linearization {
@@ -379,12 +387,19 @@ fn solve(
             })
             .collect();
         let mut free: Vec<_> = (0..start.len())
-            .filter(|&j| active_bounds[j].allows_step(linear.gradient[j], gradient_roundoff[j]))
+            .filter(|&j| {
+                linear.scales[j] > 0.
+                    && active_bounds[j].allows_step(linear.gradient[j], gradient_roundoff[j])
+            })
             .collect();
-        if free.len() > included {
+        let interior = active_bounds
+            .iter()
+            .filter(|&&b| b == ActiveBound::Free)
+            .count();
+        if free.len().max(interior) > included {
             return Err(LmError::InsufficientPoints {
                 included,
-                free: free.len(),
+                free: free.len().max(interior),
             });
         }
         let state = |active_bounds| LmState {
@@ -429,15 +444,24 @@ fn solve(
                 variance,
             );
             if (statistical.is_some() || step_size.is_some())
-                && let Ok(trial) = evaluate((parameters_gn, predicted))
+                && let Some(trial) = match evaluate((parameters_gn, predicted)) {
+                    Ok(t) => Some(t),
+                    Err(e @ LmError::Model(_)) => return Err(e),
+                    Err(_) => None,
+                }
             {
                 if let Some(termination) = trial.termination(statistical, step_size, roundoff) {
                     free.retain(|&j| active_bounds[j] == ActiveBound::Free);
                     let covariance = linear.covariance(&free)?;
                     return Ok(LmFit {
+                        undetermined: (0..start.len())
+                            .filter(|&j| {
+                                linear.scales[j] == 0. && active_bounds[j] != ActiveBound::Fixed
+                            })
+                            .collect(),
                         termination,
+                        degrees_of_freedom: included - interior,
                         state: state(active_bounds),
-                        degrees_of_freedom: included - free.len(),
                         covariance,
                     });
                 }
@@ -466,6 +490,7 @@ fn solve(
                     (damping * (1.0 - (2.0 * gain - 1.0).powi(3)).max(1.0 / 3.0)).max(f64::EPSILON);
                 growth = 2.0;
             }
+            Err(e @ LmError::Model(_)) => return Err(e),
             _ if singular && damping >= 1.0 / f64::EPSILON => {
                 return Err(LmError::SingularNormalMatrix);
             }

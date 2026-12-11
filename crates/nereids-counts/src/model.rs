@@ -78,13 +78,32 @@ impl<'a> Prepared<'a> {
             ));
         }
         let edges: Vec<_> = data.bin_edges_us.iter().map(|&t| t - scale.t0_us).collect();
-        if edges[0] <= 0.0
-            || edges.iter().any(|x| !x.is_finite())
-            || edges.windows(2).any(|x| x[0] >= x[1])
-        {
-            return Err(CountsError::InvalidInput(
-                "detector times relative to t0 must be positive and increasing",
-            ));
+        let mut runs = Vec::new();
+        let mut i = 0;
+        while i < data.open.len() {
+            if !data.included(i) {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < data.open.len() && data.included(i) {
+                i += 1;
+            }
+            let cells = &edges[start..=i];
+            if !cells.iter().all(|x| x.is_finite() && *x > 0.)
+                || cells.windows(2).any(|w| w[0] >= w[1])
+                || runs
+                    .last()
+                    .is_some_and(|&(_, end): &(usize, usize)| edges[end] >= cells[0])
+            {
+                return Err(CountsError::InvalidInput(
+                    "included detector times must be positive and increasing",
+                ));
+            }
+            runs.push((start, i));
+        }
+        if runs.is_empty() {
+            return Err(CountsError::NoCounts);
         }
         let nominal = EnergyScale::nominal(path);
         let mut plans = Vec::new();
@@ -145,26 +164,42 @@ impl<'a> Prepared<'a> {
         if config.nodes_per_bin == 0 {
             return Err(crate::GridError::ZeroNodes.into());
         }
-        let (first, last) = calibration
-            .resolution
-            .detector_flight_bounds(edges[0], edges[edges.len() - 1])?;
+        let mut first = f64::INFINITY;
+        let mut last = f64::NEG_INFINITY;
+        for &(start, end) in &runs {
+            let (low, high) = calibration
+                .resolution
+                .detector_flight_bounds(edges[start], edges[end])?;
+            if low <= 0. || !high.is_finite() {
+                return Err(nereids_physics::resolution::ResolutionError::GridRange.into());
+            }
+            first = first.min(low);
+            last = last.max(high);
+        }
         let spline = BeamSpline::on_interval(first, last, config.interior_knots)?;
         if features.is_empty() {
             source_knots.clear();
-        } else {
-            source_knots.extend(spline.interior_knots());
         }
-        let quadrature = calibration.resolution.detector_quadrature(
-            &edges,
-            &source_knots,
-            &features,
-            level,
-            config.nodes_per_bin,
-        )?;
-        let grid = quadrature.grid;
-        let response = quadrature.response;
-        let energies: Vec<_> = grid.nodes().iter().map(|&u| nominal.energy_ev(u)).collect();
-        let basis = spline.design(grid.nodes())?;
+        source_knots.extend(spline.interior_knots());
+        let mut nodes = Vec::new();
+        let mut response = Vec::new();
+        for (start, end) in runs {
+            let quadrature = calibration.resolution.detector_quadrature(
+                &edges[start..=end],
+                &source_knots,
+                &features,
+                level,
+                config.nodes_per_bin,
+            )?;
+            nodes.extend_from_slice(quadrature.grid.nodes());
+            response.extend(quadrature.response.into_iter().map(|row| {
+                row.into_iter()
+                    .map(|(bin, weight)| (start + bin, weight))
+                    .collect()
+            }));
+        }
+        let energies: Vec<_> = nodes.iter().map(|&u| nominal.energy_ev(u)).collect();
+        let basis = spline.design(&nodes)?;
         let fixed_spectra = if config.temperature.free() {
             None
         } else {
@@ -404,7 +439,11 @@ impl<'a> CountsModel<'a> {
         let mut i = self.norm_start + 3;
         for (arm, shape) in self.data.background.iter().enumerate() {
             if let Some(shape) = shape {
-                for (k, &v) in shape.iter().enumerate() {
+                for (k, &v) in shape
+                    .iter()
+                    .enumerate()
+                    .filter(|(k, _)| self.data.included(*k))
+                {
                     means[arm * bins + k] += p[i] * v;
                     if derivatives {
                         jac[arm * bins + k][i] = v;

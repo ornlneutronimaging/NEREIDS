@@ -308,6 +308,8 @@ fn parameters<const N: usize>(values: Vec<Limits>) -> PyResult<[Parameter; N]> {
 /// Weighted transmission fit with parameter estimates and covariance.
 #[pyclass(name = "TransmissionFit", get_all, frozen)]
 struct PyFit {
+    undetermined: Vec<String>,
+    dropped_infinite_sigma: usize,
     bin_averaged: bool,
     refinement_level: usize,
     max_grid_shift: f64,
@@ -347,6 +349,8 @@ impl From<TransmissionFit> for PyFit {
             }
         }
         let mut out = Self {
+            undetermined: f.undetermined.iter().map(|r| format!("{r:?}")).collect(),
+            dropped_infinite_sigma: f.dropped_infinite_sigma,
             bin_averaged: f.bin_averaged,
             termination: match f.termination {
                 Termination::Statistical => "statistical",
@@ -481,13 +485,17 @@ fn _transmission(
         _ => return Err(PyValueError::new_err("unknown resolution family")),
     };
     let mut window_mask = vec![true; times.len()];
-    if times.is_empty() || !excluded.len().is_multiple_of(times.len()) {
-        return Err(PyValueError::new_err("mask length must match spectra"));
+    if times.is_empty()
+        || sigma.len() != values.len()
+        || excluded.len() != sigma.len()
+        || !sigma.len().is_multiple_of(times.len())
+    {
+        return Err(PyValueError::new_err(
+            "mask and uncertainty lengths must match spectra",
+        ));
     }
-    for pixel in excluded.chunks_exact(times.len()) {
-        for (a, b) in window_mask.iter_mut().zip(pixel) {
-            *a &= *b;
-        }
+    for (i, &s) in sigma.iter().enumerate() {
+        window_mask[i % times.len()] &= s == f64::INFINITY || excluded[i];
     }
     let mut layout = Layout {
         densities: options

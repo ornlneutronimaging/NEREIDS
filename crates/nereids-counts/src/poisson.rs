@@ -274,7 +274,7 @@ impl Scoring {
                         | Err(
                             PoissonError::InvalidExpected(_)
                             | PoissonError::NumericalRange
-                            | PoissonError::Model(crate::CountsError::InvalidPrediction),
+                            | PoissonError::Model(_),
                         ) => {}
                         Err(e) => return Err(e),
                     }

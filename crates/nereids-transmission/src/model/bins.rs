@@ -1,6 +1,10 @@
 use super::{EnergyScale, ModelError, Resolution};
 
+use nereids_physics::resolution::DetectorQuadrature;
+
 pub(super) struct BinResponse {
+    grid: DetectorQuadrature,
+    origin: f64,
     pub(super) energies: Vec<f64>,
     rows: Vec<Vec<(usize, f64)>>,
 }
@@ -26,7 +30,30 @@ impl BinResponse {
             knots.extend(source_breaks.iter().map(|&e| nominal.tof_us(e)));
         }
         let q = resolution.detector_quadrature(&flight, &knots, features, level, 4)?;
-        let mut rows = vec![Vec::new(); edges.len() - 1];
+        Self::from_grid(q, edges.len() - 1, flux, scale)
+    }
+
+    pub(super) fn probe(
+        &self,
+        edges: &[f64],
+        flux: Option<&[(f64, f64)]>,
+        scale: EnergyScale,
+        resolution: &Resolution,
+    ) -> Result<Self, ModelError> {
+        let flight: Vec<_> = edges.iter().map(|&t| t - scale.t0_us).collect();
+        let q = self
+            .grid
+            .translated_response(resolution, &flight, self.origin - scale.t0_us)?;
+        Self::from_grid(q, edges.len() - 1, flux, scale)
+    }
+
+    fn from_grid(
+        mut q: DetectorQuadrature,
+        bins: usize,
+        flux: Option<&[(f64, f64)]>,
+        scale: EnergyScale,
+    ) -> Result<Self, ModelError> {
+        let mut rows = vec![Vec::new(); bins];
         let nominal = EnergyScale::nominal(scale.flight_path_m);
         let energies = q
             .grid
@@ -34,9 +61,13 @@ impl BinResponse {
             .iter()
             .map(|&t| nominal.energy_ev(t))
             .collect();
-        for (node, (weights, &t)) in q.response.iter().zip(q.grid.nodes()).enumerate() {
+        for (node, (weights, &t)) in std::mem::take(&mut q.response)
+            .into_iter()
+            .zip(q.grid.nodes())
+            .enumerate()
+        {
             let value = flux.map_or(1., |f| interpolate(f, t + scale.t0_us));
-            for &(k, w) in weights {
+            for (k, w) in weights {
                 rows[k].push((node, w * value));
             }
         }
@@ -52,7 +83,12 @@ impl BinResponse {
             }
         }
         rows.reverse();
-        Ok(Self { energies, rows })
+        Ok(Self {
+            energies,
+            rows,
+            grid: q,
+            origin: scale.t0_us,
+        })
     }
 
     pub(super) fn average(&self, spectrum: &[f64]) -> Vec<f64> {

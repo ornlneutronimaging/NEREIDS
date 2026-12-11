@@ -148,9 +148,7 @@ fn derivative_consistency() {
         signed(0.04),
         signed(0.5),
     ];
-    l.time_zero_us = signed(1.);
-    l.path_m = positive(25.);
-    l.instrument = Instrument::Gaussian([positive(0.5), positive(0.001), positive(0.05)]);
+    l.instrument = Instrument::Gaussian([Fixed(0.5), Fixed(0.001), Fixed(0.05)]);
     let p: Vec<_> = l.free_parameters().iter().map(|e| e.1).collect();
     let t = times(&[7.22, 7.13, 7.08, 7.04, 7.01, 6.98, 6.9, 6.8]);
     let model = TransmissionModel::new(&t, &[vec![(&m, 1.)]], l).unwrap();
@@ -383,5 +381,74 @@ fn moderator_rates_and_physical_path() {
             TransmissionModel::new(&times(&[4., 5.]), &[vec![(&m, 1.0)]], l.clone()),
             Err(ModelError::OutsideBounds(Role::FlightPath))
         ));
+    }
+}
+
+#[test]
+fn gaussian_geometry_columns() {
+    let center = 10.;
+    let width = 0.025;
+
+    let path = 25.;
+    let scale = EnergyScale::nominal(path);
+    let low = center - 0.5 * width;
+    let timing = 70. * (width / 20.) * scale.tof_us(low) / (14. * low);
+    let length_width = 0.6 * timing * path / scale.tof_us(low);
+    let timing = timing * 0.8;
+    let m = material(
+        (-1500..=1500)
+            .map(|i| {
+                let e = center + f64::from(i) * width / 100.;
+                (e, -(-dip(e, center, width, 0.5)).ln_1p())
+            })
+            .collect(),
+    );
+    let free = |x| Free {
+        start: x,
+        lower: x - 0.5,
+        upper: x + 0.5,
+    };
+    let mut l = layout();
+    l.densities[0] = Fixed(1.);
+    l.time_zero_us = free(0.);
+    l.path_m = free(path);
+    l.instrument = Instrument::Gaussian([
+        free(timing),
+        Parameter::density(length_width),
+        Parameter::density(0.),
+    ]);
+    let t = times(
+        &(-10..=60)
+            .map(|i| center + width * f64::from(i) / 20.)
+            .collect::<Vec<_>>(),
+    );
+    let model = TransmissionModel::new(&t, &[vec![(&m, 1.)]], l).unwrap();
+    let p = [0., path, timing, length_width, 0.];
+    let jac = model.jacobian(&p).unwrap();
+    for (i, &t) in t.iter().enumerate() {
+        let e = scale.energy_ev(t);
+        let path_time = t * length_width / path;
+        let time_width = timing.hypot(path_time);
+        let path_fraction = (path_time / time_width).powi(2);
+        let k = 2. * e * time_width / t;
+        let variance = width * width + k * k;
+        let deficit = dip(e, center, variance.sqrt(), 0.5 * width / variance.sqrt());
+        let slope = 2. * (e - center) / variance;
+        let broadening = k / variance * (1. - 2. * (e - center).powi(2) / variance);
+        let expected = [
+            deficit * (slope * 2. * e / t + broadening * (3. - path_fraction) * k / t),
+            deficit * (slope * 2. * e / path + broadening * (2. - path_fraction) * k / path),
+            deficit * broadening * k * timing / time_width.powi(2),
+            deficit * broadening * k * path_fraction / length_width,
+            0.,
+        ];
+        for (j, reference) in expected.into_iter().enumerate() {
+            let tolerance = [0.001, 0.02, 0.001, 0.02, 0.001][j];
+            assert!(
+                (jac[p.len() * i + j] - reference).abs() < tolerance,
+                "{i} {j}: {} vs {reference}",
+                jac[p.len() * i + j]
+            );
+        }
     }
 }
