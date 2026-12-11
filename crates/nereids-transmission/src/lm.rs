@@ -460,12 +460,17 @@ fn solve(
                 }
             {
                 if let Some(termination) = trial.termination(statistical, step_size, roundoff) {
-                    if let Some(parameter) = (0..start.len()).find(|&j| {
-                        had_sensitivity[j]
+                    for j in 0..start.len() {
+                        if had_sensitivity[j]
                             && linear.scales[j] == 0.
                             && active_bounds[j] != ActiveBound::Fixed
-                    }) {
-                        return Err(LmError::LostSensitivity { parameter });
+                        {
+                            let mut probe = parameters.clone();
+                            probe[j] = start[j];
+                            if problem.linearize(&probe, &residuals)?.scales[j] != 0. {
+                                return Err(LmError::LostSensitivity { parameter: j });
+                            }
+                        }
                     }
                     free.retain(|&j| active_bounds[j] == ActiveBound::Free);
                     let covariance = linear.covariance(&free)?;

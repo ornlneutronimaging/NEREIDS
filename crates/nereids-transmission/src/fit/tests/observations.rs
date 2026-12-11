@@ -119,6 +119,38 @@ pub(super) fn unidentified_exponent_keeps_initial_value() {
     assert_eq!(fit.iterations, 0);
     assert_eq!(fit.degrees_of_freedom, 2);
     assert_eq!(fit.covariance.len(), 1);
+    let m = resonance();
+    let cfg = TransmissionConfig {
+        groups: &[vec![(&m, 1.)]],
+        layout: thermometry(),
+    };
+    let times = [10.35, 10.07, 10., 9.95, 9.7].map(|e| EnergyScale::nominal(25.).tof_us(e));
+    let cube = TransmissionCube {
+        rows: 1,
+        columns: 1,
+        times_us: &times,
+        bin_edges_us: None,
+        incident_flux: None,
+        transmission: &[1.01; 5],
+        sigma: &[0.01; 5],
+        excluded: None,
+    };
+    let pixel = map_transmission(
+        &cube,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+    )
+    .unwrap()
+    .pixels
+    .pop()
+    .unwrap()
+    .unwrap();
+    assert_eq!(pixel.parameters[0].value, 0.);
+    assert_eq!(pixel.parameters[0].bound, ActiveBound::Lower);
+    assert_eq!(pixel.undetermined, [Role::Temperature]);
+    assert_eq!(pixel.parameters[1].standard_error, None);
 }
 
 pub(super) fn zero_trace_and_pinned_grid_shift() {
