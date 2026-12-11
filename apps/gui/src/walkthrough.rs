@@ -28,6 +28,30 @@ fn press(gui: &mut Gui, label: &str) {
 
 #[track_caller]
 fn activate(gui: &mut Gui, role: Role, label: &str) {
+    dispatch(gui, role, label);
+    check_status(gui);
+}
+
+fn check_status(gui: &Gui) {
+    let s = &gui.state().state;
+    let text = s.status_message.to_ascii_lowercase();
+    assert!(
+        s.native_dialog_warning.is_none(),
+        "{:?}",
+        s.native_dialog_warning
+    );
+    assert!(
+        !s.load_error
+            && s.last_fit_feedback.as_ref().is_none_or(|f| f.success)
+            && !text.contains("failed")
+            && !text.contains("error:"),
+        "{}",
+        s.status_message
+    );
+}
+
+#[track_caller]
+fn dispatch(gui: &mut Gui, role: Role, label: &str) {
     let since = Instant::now();
     gui.get(By::new().role(role).label(label)).click_accesskit();
     gui.run_steps(2);
@@ -66,6 +90,11 @@ fn accessible_workflow_cards() {
 mod fixture;
 
 fn pick(gui: &mut Gui, label: &str, path: &std::path::Path) {
+    pick_path(gui, label, path);
+    check_status(gui);
+}
+
+fn pick_path(gui: &mut Gui, label: &str, path: &std::path::Path) {
     gui.state_mut()
         .state
         .file_dialogs
@@ -73,7 +102,7 @@ fn pick(gui: &mut Gui, label: &str, path: &std::path::Path) {
         .as_mut()
         .unwrap()
         .push_back(path.to_owned());
-    press(gui, label);
+    dispatch(gui, Role::Button, label);
     assert!(
         gui.state()
             .state
@@ -103,7 +132,7 @@ fn measured_tiff_axis_and_normalization() {
         "Click to select Open Beam...",
         &dir.path().join("open.tif"),
     );
-    pick(&mut gui, "Click to select spectrum file...", &wrong);
+    pick_path(&mut gui, "Click to select spectrum file...", &wrong);
     assert!(gui.state().state.load_error);
     let rejection = "Failed to parse spectrum: Shape mismatch: Spectrum has 3 rows for 240 frames";
     assert_eq!(gui.state().state.status_message, rejection);
@@ -111,7 +140,16 @@ fn measured_tiff_axis_and_normalization() {
     pick(&mut gui, "wrong.txt", &edges);
     assert!(!gui.state().state.load_error);
     pick(&mut gui, "open.tif", &dir.path().join("reference-open.tif"));
-    assert_eq!(gui.state().state.open_beam_path.as_ref().unwrap().file_name().unwrap(),"reference-open.tif");
+    assert_eq!(
+        gui.state()
+            .state
+            .open_beam_path
+            .as_ref()
+            .unwrap()
+            .file_name()
+            .unwrap(),
+        "reference-open.tif"
+    );
     assert!(gui.state().state.open_beam_data.is_some());
     pick(&mut gui, "reference-open.tif", &dir.path().join("open.tif"));
     activate(&mut gui, Role::Link, "Normalize");
@@ -139,6 +177,8 @@ fn measured_tiff_axis_and_normalization() {
         norm.transmission[[0, 8, 8]],
         norm.uncertainty[[0, 8, 8]]
     );
+    activate(&mut gui, Role::Link, "Analyze");
+    experiment::region(&mut gui);
 }
 
 fn number(gui: &mut Gui, label: &str, value: f64) {
@@ -157,7 +197,17 @@ fn number(gui: &mut Gui, label: &str, value: f64) {
 }
 
 fn select_material(gui: &mut Gui, z: u32, a: u32, submit: &str, target: crate::state::FetchTarget) {
+    finish_selection(gui, submit, target, fixture::material(z, a));
+}
+
+fn finish_selection(
+    gui: &mut Gui,
+    submit: &str,
+    target: crate::state::FetchTarget,
+    material: nereids_endf::resonance::ResonanceData,
+) {
     use crate::state::{EndfFetchResult, FetchTarget};
+    let (z, a) = (material.isotope.z(), material.isotope.a());
     gui.get(By::new().role(Role::Button).label(submit))
         .click_accesskit();
     gui.step();
@@ -175,7 +225,7 @@ fn select_material(gui: &mut Gui, z: u32, a: u32, submit: &str, target: crate::s
         a,
         symbol: format!("{}-{a}", endf_mat::element_symbol(z).unwrap()),
         target,
-        result: Ok(fixture::material(z, a)),
+        result: Ok(material),
     })
     .unwrap();
     drop(tx);
@@ -204,6 +254,14 @@ fn configure(gui: &mut Gui) {
             && s.isotope_groups[0].members[0].resonance_data.is_some()
     );
     assert!(s.resolution_enabled);
+    assert_eq!(s.temperature_k, fixture::TEMPERATURE_K);
+    assert!(matches!(
+        s.resolution_mode,
+        crate::state::ResolutionMode::Gaussian {
+            delta_t_us: 1.0,
+            delta_l_m: 0.01
+        }
+    ));
 }
 
 #[test]
@@ -214,10 +272,40 @@ fn configured_single_and_natural_group() {
 }
 
 fn choose_panel(gui: &mut Gui, panel: &str) {
-    let menu = gui.get(By::new().role(Role::ComboBox).label("Fit input:"));
-    menu.click_accesskit();
-    gui.run_steps(2);
+    let item = By::new().role(Role::Button).label(panel);
+    if gui.query(item.clone()).is_none() {
+        gui.get(By::new().role(Role::ComboBox).label("Fit input:"))
+            .click_accesskit();
+        gui.run_steps(2);
+    }
     press(gui, panel);
+    if gui.query(item).is_some() {
+        gui.key_press(egui::Key::Escape);
+        gui.run_steps(2);
+    }
+    assert_eq!(
+        gui.get(By::new().role(Role::ComboBox).label("Fit input:"))
+            .value()
+            .as_deref(),
+        Some(panel)
+    );
+}
+
+fn save(gui: &mut Gui, saved: &std::path::Path) {
+    press(gui, "💾 Save");
+    activate(gui, Role::RadioButton, "Embed all data (for sharing)");
+    let label = gui
+        .get(By::new().role(Role::Button).label_contains("Save (~"))
+        .accesskit_node()
+        .label()
+        .unwrap();
+    pick(gui, &label, saved);
+    let start_time = Instant::now();
+    while gui.state().state.is_saving {
+        assert!(start_time.elapsed() < Duration::from_secs(2));
+        gui.step();
+    }
+    assert!(saved.is_file(), "{}", gui.state().state.status_message);
 }
 
 #[test]
@@ -246,21 +334,18 @@ fn both_panels_fit_and_restore_a_pixel() {
     }
     let dir = tempfile::tempdir().unwrap();
     let saved = dir.path().join("pixel.nrd.h5");
-    press(&mut gui, "💾 Save");
-    activate(&mut gui, Role::RadioButton, "Embed all data (for sharing)");
-    let label = gui
-        .get(By::new().role(Role::Button).label_contains("Save (~"))
-        .accesskit_node()
-        .label()
-        .unwrap();
-    pick(&mut gui, &label, &saved);
-    let start_time = Instant::now();
-    while gui.state().state.is_saving {
-        assert!(start_time.elapsed() < Duration::from_secs(2));
-        gui.step();
-    }
-    assert!(saved.is_file(), "{}", gui.state().state.status_message);
+    save(&mut gui, &saved);
     let before = gui.state().state.pixel_fit_result.as_ref().unwrap().clone();
+    if gui.query_by_label("Close window").is_some() {
+        press(&mut gui, "Close window");
+    }
+    press(&mut gui, "Sample counts (TOF slice):");
+    let state = &gui.state().state;
+    assert!(
+        state.pixel_fit_result.is_none()
+            && state.counts_pixel.is_none()
+            && state.counts_observed.is_none()
+    );
     drop(gui);
     let mut gui = start();
     pick(&mut gui, "📂 Open", &saved);
@@ -271,4 +356,69 @@ fn both_panels_fit_and_restore_a_pixel() {
         gui.state().state.fit_input,
         crate::state::FitInput::RawCounts
     );
+}
+
+mod experiment;
+
+#[test]
+fn forward_and_trace_tools() {
+    use crate::state::FetchTarget;
+    let mut gui = start();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/single-pixel.h5");
+    pick(&mut gui, "📂 Open", &path);
+    let fe = gui.state().state.isotope_entries[0]
+        .resonance_data
+        .clone()
+        .unwrap();
+    activate(&mut gui, Role::Link, "Forward Model");
+    press(&mut gui, "Copy from Config");
+    let state = &gui.state().state;
+    assert_eq!(state.fm_isotope_entries[0].initial_density, 0.4);
+    let curve = state.fm_spectrum.as_ref().unwrap();
+    assert_eq!(curve.len(), 16, "{}", state.status_message);
+    let sigma = |mass: f64, temperature: f64, energy: f64| {
+        1. + 8.617333262e-5 * temperature / (2. * mass * energy)
+    };
+    for (&v, &e) in curve.iter().zip(state.fm_energies.as_ref().unwrap()) {
+        let expected = (-0.4 * sigma(fe.awr, state.fm_temperature_k, e)).exp();
+        assert!(
+            (v - expected).abs() < 1e-9,
+            "forward {v}, expected {expected}"
+        );
+    }
+    eprintln!("Forward transmission = {}", curve[0]);
+    activate(&mut gui, Role::Link, "Detectability");
+    press(&mut gui, "Add Matrix Isotope...");
+    press(&mut gui, "Fe");
+    press(&mut gui, "Fe-56 (91.75%)");
+    finish_selection(
+        &mut gui,
+        "Add Selected (1)",
+        FetchTarget::DetectMatrix,
+        fe.clone(),
+    );
+    press(&mut gui, "Add Trace...");
+    press(&mut gui, "F");
+    press(&mut gui, "F-19 (100.00%)");
+    let mut f = fixture::material(9, 19);
+    f.ranges.clear();
+    f.smooth = fe.smooth;
+    finish_selection(&mut gui, "Add Selected (1)", FetchTarget::DetectTrace, f);
+    gui.get_by_label("Advanced").click_accesskit();
+    gui.run_steps(3);
+    number(&mut gui, "Energy points:", 100.);
+    press(&mut gui, "Run Analysis");
+    let s = &gui.state().state;
+    assert_eq!(s.status_message, "Detectability analysis complete");
+    let (symbol, report) = &s.detect_results[0];
+    assert_eq!(symbol, "F-19");
+    assert_eq!(report.energies.len(), 100);
+    let matrix = 0.005_f64;
+    let ppm = 1000.;
+    let base = (-matrix * sigma(fe.awr, 296., 1.)).exp();
+    let contrast = base * (-(-ppm * 1e-6 * matrix * sigma(19., 296., 1.)).exp_m1());
+    let snr = contrast * (s.detect_i0 / base).sqrt();
+    assert!((report.peak_snr - snr).abs() < 1e-9);
+    assert!((report.peak_delta_t_per_ppm * ppm - contrast).abs() < 1e-11);
+    eprintln!("Trace contrast = {contrast}, SNR = {}", report.peak_snr);
 }

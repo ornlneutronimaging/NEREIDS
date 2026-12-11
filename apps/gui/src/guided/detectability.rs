@@ -323,12 +323,12 @@ pub(crate) fn detect_advanced_config(ui: &mut egui::Ui, state: &mut AppState) {
                 );
             });
             ui.horizontal(|ui| {
-                ui.label("Energy points:");
+                let label = ui.label("Energy points:");
                 ui.add(
                     egui::DragValue::new(&mut state.detect_n_energy_points)
                         .speed(10.0)
                         .range(100..=50000),
-                );
+                ).labelled_by(label.id);
             });
             ui.horizontal(|ui| {
                 ui.label("Temperature (K):");
