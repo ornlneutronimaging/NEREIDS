@@ -5,6 +5,9 @@
 //! (a serialization-friendly subset of the GUI's `AppState`) and the
 //! [`save_project`] and [`load_project`] functions for HDF5 I/O.
 
+pub mod settings;
+use settings::{CountsSettings, SavedCalibration, TransmissionSettings};
+
 use std::path::Path;
 
 use hdf5::types::VarLenUnicode;
@@ -15,7 +18,7 @@ use nereids_endf::resonance::ResonanceData;
 use crate::error::IoError;
 
 /// Current schema version written to `/meta/version`.
-pub const PROJECT_SCHEMA_VERSION: &str = "1.0";
+pub const PROJECT_SCHEMA_VERSION: &str = "2.0";
 
 /// Format version written to the `format_version` attribute of the
 /// `/intermediate/detected_dead_pixels` dataset (#646 review R4, P1-1).
@@ -38,6 +41,11 @@ pub const DETECTED_DEAD_PIXELS_FORMAT_VERSION: u32 = 1;
 /// `AppState <-> ProjectSnapshot` conversion.
 #[derive(Debug)]
 pub struct ProjectSnapshot {
+    pub transmission: TransmissionSettings,
+    pub counts: CountsSettings,
+    pub calibration: Option<SavedCalibration>,
+    pub measured_edges_us: Option<Vec<f64>>,
+    pub load_notice: Option<String>,
     // -- meta --
     pub schema_version: String,
     pub created_utc: String,
@@ -230,10 +238,6 @@ pub struct ProjectSnapshot {
     /// True when per-bin uncertainty was estimated (not measured).
     /// Drives chi-squared warning display in the GUI.
     pub uncertainty_is_estimated: Option<bool>,
-    /// Whether LM background fitting (Anorm + BackA/B/C) is enabled.
-    pub lm_background_enabled: Option<bool>,
-    /// Whether KL background fitting (b0 + b1/sqrt(E)) is enabled.
-    pub kl_background_enabled: Option<bool>,
     /// Whether the bounded multiplicative baseline (#635) is enabled.
     /// This flag SELECTS the fit model (attaches the baseline and holds
     /// Anorm fixed), so it must round-trip like every sibling solver
@@ -258,6 +262,11 @@ pub struct ProjectSnapshot {
 impl Default for ProjectSnapshot {
     fn default() -> Self {
         Self {
+            transmission: Default::default(),
+            counts: Default::default(),
+            calibration: None,
+            measured_edges_us: None,
+            load_notice: None,
             schema_version: String::new(),
             created_utc: String::new(),
             software_version: String::new(),
@@ -345,8 +354,7 @@ impl Default for ProjectSnapshot {
             single_fit_baseline: None,
             single_fit_baseline_e_ref_ev: None,
             uncertainty_is_estimated: None,
-            lm_background_enabled: None,
-            kl_background_enabled: None,
+
             baseline_enabled: None,
             counts_charge_ratio_override: None,
             endf_cache: vec![],
@@ -409,6 +417,7 @@ pub fn save_project_with_data(
     write_meta(&file, snap)?;
     write_config(&file, snap)?;
     write_data_links(&file, snap, embedded)?;
+    settings::write_analysis(&file, snap)?;
     write_intermediate(&file, snap)?;
     write_results(&file, snap)?;
     write_endf_cache(&file, snap)?;
@@ -487,7 +496,7 @@ fn write_meta(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError> 
     let g = file
         .create_group("meta")
         .map_err(|e| hdf5_err("create /meta", e))?;
-    write_str_attr(&g, "version", &snap.schema_version)?;
+    write_str_attr(&g, "version", PROJECT_SCHEMA_VERSION)?;
     write_str_attr(&g, "created_utc", &snap.created_utc)?;
     write_str_attr(&g, "software_version", &snap.software_version)?;
     write_str_attr(&g, "fitting_type", &snap.fitting_type)?;
@@ -667,14 +676,8 @@ fn write_config(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError
     if let Some(ue) = snap.uncertainty_is_estimated {
         write_bool_attr(&solver, "uncertainty_is_estimated", ue)?;
     }
-    if let Some(lm_bg) = snap.lm_background_enabled {
-        write_bool_attr(&solver, "lm_background_enabled", lm_bg)?;
-    }
     if let Some(bl) = snap.baseline_enabled {
         write_bool_attr(&solver, "baseline_enabled", bl)?;
-    }
-    if let Some(kl_bg) = snap.kl_background_enabled {
-        write_bool_attr(&solver, "kl_background_enabled", kl_bg)?;
     }
     if let Some(c) = snap.counts_charge_ratio_override {
         write_f64_attr(&solver, "counts_charge_ratio_override", c)?;
@@ -1300,7 +1303,33 @@ pub fn load_project(path: &Path) -> Result<ProjectSnapshot, IoError> {
 
     let mut snap = read_meta(&file)?;
     read_config(&file, &mut snap)?;
+    let n = snap.isotope_z.len();
+    let m = snap.isotope_group_z.len();
+    if [
+        snap.isotope_a.len(),
+        snap.isotope_symbol.len(),
+        snap.isotope_density.len(),
+        snap.isotope_enabled.len(),
+    ]
+    .iter()
+    .any(|&len| len != n)
+        || [
+            snap.isotope_group_names.len(),
+            snap.isotope_group_members_json.len(),
+            snap.isotope_group_density.len(),
+            snap.isotope_group_enabled.len(),
+        ]
+        .iter()
+        .any(|&len| len != m)
+    {
+        return Err(hdf5_err("isotopes", "inconsistent column lengths"));
+    }
     read_data_links(&file, &mut snap)?;
+    match snap.schema_version.as_str() {
+        PROJECT_SCHEMA_VERSION => settings::read_analysis(&file, &mut snap)?,
+        "1.0" => settings::migrate(&file, &mut snap)?,
+        version => return Err(hdf5_err("schema version", version)),
+    }
     read_intermediate(&file, &mut snap)?;
     read_results(&file, &mut snap)?;
     read_endf_cache_into(&file, &mut snap)?;
@@ -1415,11 +1444,8 @@ fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoEr
         _ => None,
     };
     snap.uncertainty_is_estimated = read_bool_attr(&solver, "uncertainty_is_estimated").ok();
-    snap.lm_background_enabled = read_bool_attr(&solver, "lm_background_enabled").ok();
     snap.baseline_enabled = read_bool_attr(&solver, "baseline_enabled").ok();
-    snap.kl_background_enabled = read_bool_attr(&solver, "kl_background_enabled").ok();
-    snap.counts_charge_ratio_override = read_f64_attr_opt(&solver, "counts_charge_ratio_override")
-        .or_else(|| read_f64_attr_opt(&solver, "kl_c_ratio").filter(|&c| c != 1.0));
+    snap.counts_charge_ratio_override = read_f64_attr_opt(&solver, "counts_charge_ratio_override");
 
     // Resolution
     let res = config
@@ -2102,60 +2128,13 @@ mod tests {
     use hdf5::types::VarLenUnicode;
     use ndarray::{Array2, Array3};
 
-    #[test]
-    fn input_choice_from_project_method() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("project.h5");
-        for (method, expected) in [
-            ("lm", "normalized_transmission"),
-            ("poisson_kl", "raw_counts"),
-        ] {
-            let snapshot = minimal_snapshot();
-            save_project(&path, &snapshot).unwrap();
-            {
-                let file = hdf5::File::open_rw(&path).unwrap();
-                let config = file.group("config").unwrap();
-                config.unlink("solver").unwrap();
-                let solver = config.create_group("solver").unwrap();
-                write_str_attr(&solver, "method", method).unwrap();
-                write_u32_attr(&solver, "max_iter", snapshot.max_iter).unwrap();
-                write_f64_attr(&solver, "temperature_k", snapshot.temperature_k).unwrap();
-                write_bool_attr(&solver, "fit_temperature", snapshot.fit_temperature).unwrap();
-            }
-            let migrated = load_project(&path).unwrap();
-            assert_eq!(migrated.fit_input, expected);
-            save_project(&path, &migrated).unwrap();
-            assert_eq!(load_project(&path).unwrap().fit_input, expected);
-        }
-    }
-
-    #[test]
-    fn charge_ratio_override_survives_project_reload() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("charge.h5");
-        let mut snapshot = minimal_snapshot();
-        for (old_ratio, expected) in [(1.0, None), (2.0, Some(2.0))] {
-            save_project(&path, &snapshot).unwrap();
-            {
-                let file = hdf5::File::open_rw(&path).unwrap();
-                let group = file.group("config/solver").unwrap();
-                write_f64_attr(&group, "kl_c_ratio", old_ratio).unwrap();
-            }
-            assert_eq!(
-                load_project(&path).unwrap().counts_charge_ratio_override,
-                expected
-            );
-        }
-        snapshot.counts_charge_ratio_override = Some(1.0);
-        save_project(&path, &snapshot).unwrap();
-        assert_eq!(
-            load_project(&path).unwrap().counts_charge_ratio_override,
-            Some(1.0)
-        );
-    }
-
     fn minimal_snapshot() -> ProjectSnapshot {
         ProjectSnapshot {
+            transmission: Default::default(),
+            counts: Default::default(),
+            calibration: None,
+            measured_edges_us: None,
+            load_notice: None,
             schema_version: PROJECT_SCHEMA_VERSION.to_string(),
             created_utc: "2026-03-07T12:00:00Z".into(),
             software_version: "0.1.0".into(),
@@ -2243,8 +2222,7 @@ mod tests {
             single_fit_baseline: None,
             single_fit_baseline_e_ref_ev: None,
             uncertainty_is_estimated: Some(false),
-            lm_background_enabled: None,
-            kl_background_enabled: None,
+
             baseline_enabled: None,
             counts_charge_ratio_override: None,
             endf_cache: vec![],
@@ -2273,7 +2251,7 @@ mod tests {
         // Verify meta attrs
         let meta = file.group("meta").unwrap();
         let ver: VarLenUnicode = meta.attr("version").unwrap().read_scalar().unwrap();
-        assert_eq!(ver.as_str(), "1.0");
+        assert_eq!(ver.as_str(), PROJECT_SCHEMA_VERSION);
         let ft: VarLenUnicode = meta.attr("fitting_type").unwrap().read_scalar().unwrap();
         assert_eq!(ft.as_str(), "spatial");
     }
@@ -2801,11 +2779,15 @@ mod tests {
     fn test_load_future_version() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("future.nrd.h5");
-        let mut snap = minimal_snapshot();
-        snap.schema_version = "99.0".into();
-        save_project(&path, &snap).unwrap();
-        let loaded = load_project(&path).unwrap();
-        assert_eq!(loaded.schema_version, "99.0");
+        save_project(&path, &minimal_snapshot()).unwrap();
+        {
+            let file = hdf5::File::open_rw(&path).unwrap();
+            let version = file.group("meta").unwrap().attr("version").unwrap();
+            version
+                .write_scalar(&"99.0".parse::<VarLenUnicode>().unwrap())
+                .unwrap();
+        }
+        assert!(matches!(load_project(&path), Err(IoError::Hdf5Error(_))));
     }
 
     #[test]

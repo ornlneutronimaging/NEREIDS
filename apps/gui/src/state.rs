@@ -691,6 +691,8 @@ pub struct CachedResiduals {
 
 /// Main application state.
 pub struct AppState {
+    pub transmission_settings: nereids_io::project::settings::TransmissionSettings,
+    pub counts_settings: nereids_io::project::settings::CountsSettings,
     // -- Data loading --
     pub input_mode: InputMode,
     pub sample_path: Option<PathBuf>,
@@ -1284,7 +1286,9 @@ impl AppState {
 
     pub(crate) fn set_fit_input(&mut self, input: FitInput) {
         if self.fit_input != input {
+            crate::panel_settings::capture(self);
             self.fit_input = input;
+            crate::panel_settings::apply(self);
             self.mark_dirty(GuidedStep::Analyze);
             self.clear_analyze_downstream();
         }
@@ -1619,6 +1623,8 @@ impl AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self {
+            transmission_settings: Default::default(),
+            counts_settings: Default::default(),
             input_mode: InputMode::TiffPair,
             sample_path: None,
             open_beam_path: None,

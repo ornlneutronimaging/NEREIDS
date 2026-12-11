@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use crate::fit_display::MapDisplay;
 use nereids_endf::resonance::ResonanceData;
-use nereids_io::reduce::NormalizedData;
 use nereids_io::project::{EmbeddedData, PROJECT_SCHEMA_VERSION, ProjectSnapshot};
+use nereids_io::reduce::NormalizedData;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 
 use crate::state::{
@@ -267,6 +267,24 @@ pub fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
     };
 
     ProjectSnapshot {
+        transmission: if state.fit_input == FitInput::NormalizedTransmission {
+            crate::panel_settings::transmission(state)
+        } else {
+            state.transmission_settings.clone()
+        },
+        counts: if state.fit_input == FitInput::RawCounts {
+            crate::panel_settings::counts(state)
+        } else {
+            state.counts_settings.clone()
+        },
+        calibration: state
+            .calibration
+            .as_ref()
+            .map(crate::project_calibration::save),
+        measured_edges_us: (spectrum_kind == "bin_edges" && spectrum_unit == "tof_us")
+            .then(|| state.spectrum_values.as_deref().cloned())
+            .flatten(),
+        load_notice: None,
         schema_version: PROJECT_SCHEMA_VERSION.to_string(),
         created_utc: chrono_utc_now(),
         software_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -319,9 +337,9 @@ pub fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         fit_energy_scale: Some(state.fit_energy_scale),
         fit_energy_range: state.fit_energy_range,
         uncertainty_is_estimated: Some(state.uncertainty_is_estimated),
-        lm_background_enabled: Some(state.lm_background_enabled),
+
         baseline_enabled: Some(state.baseline_enabled),
-        kl_background_enabled: Some(state.counts_fit_anorm),
+
         counts_charge_ratio_override: state.counts_charge_ratio_override,
         resolution_enabled: state.resolution_enabled,
         resolution_kind: resolution_kind.into(),
@@ -753,6 +771,20 @@ pub fn load_project_from_path(state: &mut AppState, path: &Path) {
 
 /// Apply a [`ProjectSnapshot`] to [`AppState`], restoring the full session.
 fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path) {
+    let calibration = match snap
+        .calibration
+        .clone()
+        .map(crate::project_calibration::load)
+        .transpose()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            state.status_message = format!("Load failed: {e}");
+            return;
+        }
+    };
+    state.calibration = calibration;
+
     // 0. Cancel any in-flight background tasks (ENDF fetches, fitting, etc.)
     state.cancel_pending_tasks();
 
@@ -961,12 +993,9 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
     state.fit_energy_scale = snap.fit_energy_scale.unwrap_or(false);
     state.fit_energy_range = snap.fit_energy_range;
     state.uncertainty_is_estimated = snap.uncertainty_is_estimated.unwrap_or(false);
-    state.lm_background_enabled = snap.lm_background_enabled.unwrap_or(false);
-    // #635: the flag that selects the baseline model must round-trip —
-    // without it a reloaded project shows baseline results while a refit
-    // silently runs Anorm-free with no baseline.  Pre-#635 files: false.
-    state.baseline_enabled = snap.baseline_enabled.unwrap_or(false);
-    state.counts_fit_anorm = snap.kl_background_enabled.unwrap_or(false);
+    state.transmission_settings = snap.transmission;
+    state.counts_settings = snap.counts;
+    crate::panel_settings::apply(state);
     state.counts_charge_ratio_override = snap.counts_charge_ratio_override;
 
     // 10. Restore resolution
@@ -1015,6 +1044,10 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
         "bin_centers" => SpectrumValueKind::BinCenters,
         _ => SpectrumValueKind::BinEdges,
     };
+
+    if let Some(edges) = snap.measured_edges_us {
+        state.spectrum_values = Some(Arc::new(edges));
+    }
 
     // 13. Restore rebin state
     state.rebin_factor = snap.rebin_factor as usize;
@@ -1068,7 +1101,9 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
         }
         if let Some(data) = snap.spectrum_values {
             state.spectrum_values = Some(Arc::new(data));
-            if state.open_beam_data.is_some() && state.spectrum_unit == SpectrumUnit::TofMicroseconds {
+            if state.open_beam_data.is_some()
+                && state.spectrum_unit == SpectrumUnit::TofMicroseconds
+            {
                 state.open_beam_tof_axis = state.spectrum_values.clone();
             }
         }
@@ -1404,7 +1439,11 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
     if !missing.is_empty() {
         status.push_str(&format!(" (missing files: {})", missing.join(", ")));
     }
-    for msg in mask_notices.iter().chain(&snap.endf_cache_notices) {
+    for msg in mask_notices
+        .iter()
+        .chain(&snap.endf_cache_notices)
+        .chain(&snap.load_notice)
+    {
         status.push_str(&format!(" — WARNING: {msg}"));
     }
     if let Some(ref msg) = detected_drift {

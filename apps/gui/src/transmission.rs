@@ -1,9 +1,10 @@
 use crate::fit_display::{MapDisplay, SpectrumDisplay};
-use crate::state::{AppState, EndfStatus};
+use crate::state::AppState;
 use Parameter::{Fixed, Free};
 use ndarray::{Array2, ArrayView3};
 use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
+use nereids_io::project::settings::FitParameter;
 use nereids_physics::resolution::Resolution;
 use nereids_transmission::fit::*;
 use nereids_transmission::{Instrument, Layout, Normalization, Parameter, Role};
@@ -15,6 +16,20 @@ pub(crate) struct Settings {
     excluded: Vec<bool>,
     layout: Layout,
     scale: EnergyScale,
+}
+fn parameter(p: FitParameter) -> Parameter {
+    match p {
+        FitParameter::Fixed(x) => Fixed(x),
+        FitParameter::Free {
+            start,
+            lower,
+            upper,
+        } => free(
+            start,
+            lower.unwrap_or(f64::NEG_INFINITY),
+            upper.unwrap_or(f64::INFINITY),
+        ),
+    }
 }
 fn free(start: f64, lower: f64, upper: f64) -> Parameter {
     Free {
@@ -53,80 +68,51 @@ impl Settings {
             flight_path_m: state.beamline.flight_path_m,
         };
         let times: Vec<_> = energies.iter().map(|&e| scale.tof_us(e)).collect();
+        let panel = crate::panel_settings::transmission(state);
+        let spectrum = panel.spectrum;
+        if !spectrum.excluded.is_empty() && spectrum.excluded.len() != times.len() {
+            return Err("Transmission exclusion mask length differs from the data".into());
+        }
         let excluded: Vec<_> = energies
             .iter()
-            .map(|e| {
-                state
-                    .fit_energy_range
-                    .is_some_and(|(lo, hi)| !(lo..=hi).contains(e))
+            .enumerate()
+            .map(|(i, e)| {
+                spectrum.excluded.get(i) == Some(&true)
+                    || spectrum
+                        .energy_range_ev
+                        .is_some_and(|(lo, hi)| !(lo..=hi).contains(e))
             })
             .collect();
-        let mut layout = blank_layout(scale, state.temperature_k, resolution);
-        let mut names = vec![];
-        let mut members = vec![];
-        for entry in state.isotope_entries.iter().filter(|e| e.enabled) {
-            if let Some(rd) = &entry.resonance_data {
-                names.push(entry.symbol.clone());
-                members.push(vec![(rd.clone(), 1.)]);
-                layout
-                    .densities
-                    .push(Parameter::density(entry.initial_density));
-            }
-        }
-        for group in state
-            .isotope_groups
-            .iter()
-            .filter(|g| g.enabled && g.overall_status() == EndfStatus::Loaded)
-        {
-            names.push(group.name.clone());
+        let mut layout = blank_layout(scale, spectrum.temperature.start(), resolution);
+        let mut names = Vec::new();
+        let mut members = Vec::new();
+        for group in spectrum.groups {
+            names.push(group.name);
             members.push(
                 group
                     .members
-                    .iter()
-                    .map(|m| {
-                        Ok((
-                            m.resonance_data
-                                .clone()
-                                .ok_or("Missing group member data")?,
-                            m.ratio,
-                        ))
-                    })
+                    .into_iter()
+                    .map(|(z, a, f)| Ok((crate::panel_settings::member(state, z, a)?.clone(), f)))
                     .collect::<Result<Vec<_>, String>>()?,
             );
-            layout
-                .densities
-                .push(Parameter::density(group.initial_density));
+            layout.densities.push(parameter(group.density));
         }
         if members.is_empty() {
             return Err("Select a loaded isotope or group".into());
         }
-        if state.fit_temperature {
-            layout.temperature_k = free(state.temperature_k, 1., f64::INFINITY);
+        layout.temperature_k = parameter(spectrum.temperature);
+        if let Some(p) = panel.time_zero_us {
+            layout.time_zero_us = parameter(p);
         }
-        if state.fit_energy_scale {
-            layout.time_zero_us = free(scale.t0_us, scale.t0_us - 10., scale.t0_us + 10.);
-            layout.path_m = free(
-                scale.flight_path_m,
-                0.95 * scale.flight_path_m,
-                1.05 * scale.flight_path_m,
-            );
+        if let Some(p) = panel.flight_path_m {
+            layout.path_m = parameter(p);
         }
-        let mut coeff = [Fixed(1.), Fixed(0.), Fixed(0.)];
-        if state.lm_background_enabled {
-            layout.background[..3].fill(free(0., f64::NEG_INFINITY, f64::INFINITY));
-            coeff[0] = free(1., 0., f64::INFINITY);
-        }
-        if state.baseline_enabled {
-            coeff = [
-                free(1., 0.9, 1.1),
-                free(0., -0.05, 0.05),
-                free(0., -0.05, 0.05),
-            ];
-        }
+        layout.background = panel.background.map(parameter);
+        let coeff = spectrum.normalization.map(parameter);
         let measured_scale = state.calibration.as_ref().map_or(scale, |c| c.energy_scale);
         layout.normalization = Normalization::new(
             coeff,
-            state.normalization_reference_ev,
+            spectrum.reference_ev,
             &times,
             measured_scale,
             Some(&excluded),
@@ -183,8 +169,16 @@ impl Settings {
         let mut layout = self.layout.clone();
         let t = self.scale.t0_us;
         let path = self.scale.flight_path_m;
-        layout.time_zero_us = free(t, t - 10., t + 10.);
-        layout.path_m = free(path, path * 0.95, path * 1.05);
+        layout.time_zero_us = if state.transmission_settings.spectrum.calibrate_time_zero {
+            free(t, t - 10., t + 10.)
+        } else {
+            Fixed(t)
+        };
+        layout.path_m = if state.transmission_settings.spectrum.calibrate_flight_path {
+            free(path, path * 0.95, path * 1.05)
+        } else {
+            Fixed(path)
+        };
         if state.resolution_enabled {
             layout.instrument = match &state.resolution_mode {
                 crate::state::ResolutionMode::Gaussian {
@@ -439,7 +433,7 @@ pub(crate) fn fitted_spectrum(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::IsotopeEntry;
+    use crate::state::{EndfStatus, IsotopeEntry};
     use nereids_core::types::Isotope;
 
     #[test]

@@ -1,0 +1,67 @@
+#![cfg(feature = "hdf5")]
+use nereids_io::error::IoError;
+use nereids_io::project::{ProjectSnapshot, load_project, save_project, settings::*};
+
+#[test]
+fn settings_calibration_and_edges() {
+    let mut source = ProjectSnapshot::default();
+    let density = FitParameter::Free {
+        start: 0.2,
+        lower: Some(0.),
+        upper: Some(1.),
+    };
+    source.transmission.spectrum.groups.push(FitGroup {
+        name: "Fe".into(),
+        members: vec![(26, 54, 0.25), (26, 56, 0.75)],
+        density,
+    });
+    source.transmission.spectrum.reference_ev = Some(4.);
+    source.counts.spectrum.temperature = FitParameter::Fixed(315.);
+    source.counts.spectrum.excluded = vec![false, true];
+    source.counts.beam_shape = Some(vec![1., 2.]);
+    source.measured_edges_us = Some(vec![1., 3., 7.]);
+    source.calibration = Some(SavedCalibration {
+        time_zero_us: 2.,
+        flight_path_m: 25.,
+        resolution_path_m: 25.,
+        resolution: SavedResolution::Gaussian {
+            widths: [1., 0., 0.],
+        },
+        roles: vec!["TimeZero".into()],
+        values: vec![2.],
+        bounds: vec![None],
+        covariance: vec![vec![Some(0.125)]],
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project.h5");
+    save_project(&path, &source).unwrap();
+    let saved = load_project(&path).unwrap();
+    assert_eq!(saved.transmission, source.transmission);
+    assert_eq!(saved.counts, source.counts);
+    assert_eq!(saved.calibration, source.calibration);
+    assert_eq!(saved.measured_edges_us, source.measured_edges_us);
+    assert_eq!(saved.load_notice, None);
+}
+
+#[test]
+fn legacy_project_and_truncation() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/project-v1.h5");
+    let snap = load_project(&path).unwrap();
+    assert_eq!(snap.temperature_k, 321.);
+    assert_eq!(snap.counts.spectrum.temperature, FitParameter::Fixed(321.));
+    assert_eq!(snap.counts.max_iterations, 125);
+    assert_eq!(
+        snap.load_notice.as_deref(),
+        Some(
+            "Ignored retired settings: solver_method, lm_background_enabled, kl_background_enabled, kl_c_ratio, kl_enable_polish_override"
+        )
+    );
+    assert_eq!(snap.counts_charge_ratio_override, None);
+    let dir = tempfile::tempdir().unwrap();
+    let truncated = dir.path().join("truncated.h5");
+    std::fs::write(&truncated, &std::fs::read(path).unwrap()[..64]).unwrap();
+    assert!(matches!(
+        load_project(&truncated),
+        Err(IoError::Hdf5Error(_))
+    ));
+}
