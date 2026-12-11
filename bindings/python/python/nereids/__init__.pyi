@@ -1012,6 +1012,7 @@ class Calibration:
     def from_dict(d: dict) -> Calibration: ...
 
 class TransmissionFit:
+    termination: str
     predicted: list[float]
     densities: list[float]
     uncertainties: list[float | None]

@@ -6,7 +6,7 @@ use nereids_endf::resonance::ResonanceData;
 #[cfg(test)]
 use nereids_physics::resolution::Resolution;
 
-pub use crate::lm::ActiveBound;
+pub use crate::lm::{ActiveBound, Termination};
 pub use crate::model::ModelError;
 pub use nereids_physics::calibration::{Calibration, CalibrationBound, CalibrationRole};
 
@@ -56,6 +56,7 @@ pub struct Estimate {
 
 #[derive(Debug)]
 pub struct TransmissionFit {
+    pub termination: Termination,
     pub reference_energy_ev: f64,
     pub predicted: Vec<f64>,
     pub parameters: Vec<Estimate>,
@@ -272,6 +273,7 @@ impl<'a> Prepared<'a> {
             .map_err(|e| self.error(e))?;
         let parameters = self.estimates(&fit.state, &fit.covariance);
         Ok(TransmissionFit {
+            termination: fit.termination,
             reference_energy_ev: self.reference_energy_ev,
             predicted: self
                 .model

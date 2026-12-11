@@ -1252,3 +1252,15 @@ source = "y = 4 + 2x at x = -1, 0, 1 has exactly zero residual."
 ["nereids-transmission::fit::tests::exact_two_group_densities"]
 kind = "closed-form"
 source = "Beer–Lambert product exp(-2500 n1) exp(-1000 E n2) at n1 = 0.00012 and n2 = 0.00003 atoms/barn."
+
+["nereids-transmission::fit::tests::reference_geometry_termination"]
+kind = "closed-form"
+source = "Single-level Breit–Wigner total cross section with a 50 eV resonance, neutron and capture widths of 0.15 and 0.8 eV, a 10 m path and zero time offset; Beer–Lambert transmission at 0.00015 atoms/barn."
+
+["nereids-transmission::fit::tests::noisy_thermometry_termination"]
+kind = "consistency"
+source = "First seeded Gaussian draw of the density-temperature coverage fixture, with the projected chi-square reduction criterion of 1e-8 times the residual variance."
+
+["nereids-transmission::lm::tests::relative_step_uphill_bound"]
+kind = "closed-form"
+source = "Two unit-weight observations of 1+1e-9. At p=1 the unit-slope model predicts gain 2e-18; jumps of 2e-9 and 1e-3 yield uphill chi-square changes below and above the scaled-step bound."

@@ -151,10 +151,11 @@ fn check(name: &str, text: &str) {
         let p_digits = digits(&fit.state.parameters, &expected);
         let sd_digits = digits(&sd, &deviations);
         println!(
-            "{name} start {}: {p_digits:.3} {sd_digits:.3} chi-square {:.12e} iterations {}",
+            "{name} start {}: {p_digits:.3} {sd_digits:.3} chi-square {:.12e} iterations {} {:?}",
             i + 1,
             fit.state.chi_square,
-            fit.state.iterations
+            fit.state.iterations,
+            fit.termination
         );
         assert!(p_digits >= 6.0 && sd_digits >= 4.0);
     }
