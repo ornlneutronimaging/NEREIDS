@@ -69,7 +69,7 @@ pub struct CountsConfig {
     pub normalization: [Parameter; 3],
     pub reference_energy_ev: Option<f64>,
     pub background_scales: [Parameter; 2],
-    /// Pooling the beam shape can bias fits where the spectrum shape varies across the detector.
+    /// Holding the pooled open-beam shape omits about T/R of the per-bin variance of ln T for R comparable regions at transmission T.
     pub shared_beam_shape: bool,
 }
 
@@ -106,6 +106,8 @@ pub struct CountsData {
 
 #[derive(Clone, Debug)]
 pub struct CountsFit {
+    /// Regional covariance is conditional on the supplied or pooled beam shape.
+    pub beam_shape_held: bool,
     pub refinement_level: usize,
     pub max_grid_shift: f64,
     pub expected_open: Vec<f64>,

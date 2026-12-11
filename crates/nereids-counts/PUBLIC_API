@@ -205,3 +205,10 @@ assert!(matches!(reference.kernel,CalibrationKernel::Gaussian(_)));
 use nereids_counts::*;
 assert!(CountsMap { fits: vec![Err(CountsError::NoCounts)] }.fits[0].is_err());
 ```
+
+## beam_shape_held
+
+```rust
+use nereids_counts::*;
+fn conditional(fit: &CountsFit) -> bool { fit.beam_shape_held }
+```

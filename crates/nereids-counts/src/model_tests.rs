@@ -337,23 +337,43 @@ fn pooled_shape_and_model_domains() {
     cfg.beam = Beam::Free;
     cfg.shared_beam_shape = true;
     let c = calibration();
-    let first = data(5);
-    let mut second = first.clone();
-    second.open.fill(200);
-    second.sample.fill(160);
-    let map = map_counts(
-        &CountsCube {
-            regions: vec![first.clone(), second],
-        },
-        &c,
-        &cfg,
-        &|_, _| {},
-    )
-    .unwrap();
-    for (fit, rate) in map.fits.into_iter().zip([100_f64, 200.0]) {
+    let mut isotope = group(0.);
+    let table = Arc::make_mut(&mut isotope.members[0].0)
+        .smooth
+        .get_mut(&1)
+        .unwrap();
+    table.points = vec![(1., 0.1), (100., 10.)];
+    cfg.groups = vec![isotope];
+    let truth = [(1e6_f64, 0.03), (2e6, 0.55)];
+    let mut regions = Vec::new();
+    for (gain, density) in truth {
+        let mut d = data(40);
+        for i in 0..40 {
+            let mut open = 0.;
+            let mut sample = 0.;
+            for j in 0..256 {
+                let t = 100. + i as f64 + (j as f64 + 0.5) / 256.;
+                let flux = gain * (0.02 * (t - 100.)).exp();
+                open += flux / 256.;
+                sample +=
+                    d.exposure_ratio * flux * (-density * 0.1 * c.energy_scale.energy_ev(t)).exp()
+                        / 256.;
+            }
+            d.open[i] = open.round() as u64;
+            d.sample[i] = sample.round() as u64;
+        }
+        regions.push(d);
+    }
+    let first = regions[0].clone();
+    let map = map_counts(&CountsCube { regions }, &c, &cfg, &|_, _| {}).unwrap();
+    for (fit, (gain, density)) in map.fits.into_iter().zip(truth) {
         let fit = fit.unwrap();
-        close(fit.densities[0], -0.4_f64.ln() / 2.0, 1e-8);
-        close(fit.beam_coefficients[0], rate.ln(), 2e-8);
+        assert!(fit.beam_shape_held);
+        close(fit.densities[0], density, 2e-6);
+        assert_eq!(fit.beam_coefficients.len(), 4);
+        for (i, value) in fit.beam_coefficients.iter().enumerate() {
+            close(*value, gain.ln() + 0.8 * i as f64 / 3., 2e-6);
+        }
     }
     cfg.nodes_per_bin = 0;
     assert!(matches!(

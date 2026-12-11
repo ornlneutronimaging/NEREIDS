@@ -1187,7 +1187,7 @@ source = "Central differences of both detector-arm predictions at 400 K with a 0
 
 ["nereids-counts::model_tests::pooled_shape_and_model_domains"]
 kind = "closed-form"
-source = "For spatially uniform spectral shape with gains 100 and 200 and T=0.4, both densities equal -ln(0.4)/2. No quadrature exists at order zero, negative normalization is unphysical, and a zero iteration limit preserves the initial state."
+source = "A linear log-beam has Bernstein coefficients ln(gain) + 0.8 i/3. Independent midpoint integration of exp(-0.1 E n) gives sample counts for densities 0.03 and 0.55. No quadrature exists at order zero, negative normalization is unphysical, and a zero iteration limit preserves the initial state."
 
 ["nereids-counts::poisson::tests::cutoff_rate_converges"]
 kind = "closed-form"
