@@ -183,10 +183,6 @@ source = "ENDF-102 File 1 MT 451 LRP=2, resonance contributions already included
 kind = "other-implementation"
 source = "SAMMY distributed samtry reference case tests/data/samtry/tr007_fe56_transmission_doppler_resolution/"
 
-["nereids-testref::sammy::samtry::cases_004_019::test_tr007_fe56_unbroadened"]
-kind = "other-implementation"
-source = "SAMMY distributed samtry reference case tests/data/samtry/tr007_fe56_transmission_doppler_resolution/"
-
 ["nereids-testref::sammy::samtry::cases_004_019::test_tr007_fe56_broadened"]
 kind = "other-implementation"
 source = "SAMMY distributed samtry reference case tests/data/samtry/tr007_fe56_transmission_doppler_resolution/"
@@ -311,7 +307,7 @@ source = "SAMMY distributed samtry reference case tests/data/samtry/tr030_ni58_t
 kind = "other-implementation"
 source = "SAMMY distributed samtry reference case tests/data/samtry/tr028_pu241_total_xs_no_broadening/"
 
-["nereids-testref::sammy::samtry::cases_022_041::test_tr028_pu241_unbroadened"]
+["nereids-testref::sammy::samtry::cases_022_041::test_tr028_pu241_broadened"]
 kind = "other-implementation"
 source = "SAMMY distributed samtry reference case tests/data/samtry/tr028_pu241_total_xs_no_broadening/"
 
@@ -423,10 +419,6 @@ source = "SAMMY distributed samtry reference case tests/data/samtry/tr067_ni60_t
 kind = "other-implementation"
 source = "SAMMY distributed samtry reference case tests/data/samtry/tr098_u238_transmission_clm/"
 
-["nereids-testref::sammy::samtry::cases_047_122::test_tr098_u238_broadened"]
-kind = "other-implementation"
-source = "SAMMY distributed samtry reference case tests/data/samtry/tr098_u238_transmission_clm/"
-
 ["nereids-testref::sammy::samtry::cases_047_122::test_tr117_ni58_parse"]
 kind = "other-implementation"
 source = "SAMMY distributed samtry reference case tests/data/samtry/tr117_ni58_transmission_orr_pup/"
@@ -455,7 +447,7 @@ source = "SAMMY distributed samtry reference case tests/data/samtry/tr129_multi_
 kind = "other-implementation"
 source = "SAMMY distributed samtry reference case tests/data/samtry/tr168_fe56_transmission_pup/"
 
-["nereids-testref::sammy::samtry::cases_129_179::test_tr168a_fe56_unbroadened"]
+["nereids-testref::sammy::samtry::cases_129_179::test_tr168a_fe56_broadened"]
 kind = "other-implementation"
 source = "SAMMY distributed samtry reference case tests/data/samtry/tr168_fe56_transmission_pup/"
 
@@ -1127,3 +1119,7 @@ source = "Optical depth -ln(1 - d) for two Gaussian dips. Gaussian convolution c
 ["nereids-transmission::lm::tests::uphill_jump_rejects_small_predicted_gain"]
 kind = "closed-form"
 source = "For data 1.000001 ± 0.125 at p=1, the unit-slope step predicts a chi-square decrease of 2e-12. Multiplying the prediction by 1.001 above p=1 raises chi-square by more than 2e-6 at the trial point, and every positive step is uphill."
+
+["nereids-testref::sammy::tests::isotopic_abundance_assignments"]
+kind = "published"
+source = "ORNL/TM-9179/R8, Tables VI A.1 and VI B.2, isotopic abundances and IFLISO, applied to tests/data/samtry/tr007_fe56_transmission_doppler_resolution/."

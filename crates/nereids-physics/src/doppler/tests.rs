@@ -76,7 +76,7 @@ fn isolated_capture_voigt() {
 }
 
 #[test]
-#[ignore = "slow"]
+#[ignore = "capture exceeds the printed energy and cross-section precision"]
 fn sammy_ex001_capture() {
     let data = ex001_hydrogen_single_resonance();
     let plan = CrossSectionPlan::new(&data).unwrap();
@@ -90,9 +90,14 @@ fn sammy_ex001_capture() {
         (10.5382, 18.3744223751),
     ] {
         let xs = broaden(&plan, &[energy], 300.0).unwrap().sigma[0].capture;
+        let edge = |e| broaden(&plan, &[e], 300.0).unwrap().sigma[0].capture;
+        let rounding = (edge(energy - 0.00005) - xs)
+            .abs()
+            .max((edge(energy + 0.00005) - xs).abs())
+            + 0.00000000005;
         assert!(
-            (xs - reference).abs() < 0.03 * reference,
-            "{energy} eV: {xs} vs {reference}"
+            (xs - reference).abs() <= rounding,
+            "{energy} eV: {xs} vs {reference}, rounding {rounding}"
         );
     }
 }

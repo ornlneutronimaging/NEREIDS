@@ -3,7 +3,6 @@ use nereids_endf::parser::parse_endf;
 use nereids_endf::resonance::ResonanceData;
 use nereids_physics::doppler;
 use nereids_physics::resolution::{self, GaussianParams, Resolution};
-use nereids_physics::transmission::{self, InstrumentParams};
 use nereids_physics::xs::CrossSectionPlan;
 
 use std::path::PathBuf;
@@ -34,61 +33,45 @@ fn load_samtry_case(
     .unwrap()
 }
 
-#[derive(Debug)]
-struct ValidationResult {
-    max_rel_error: f64,
-    mean_rel_error: f64,
-    n_points: usize,
-    n_above_threshold: usize,
-    worst_energy_kev: f64,
+fn compare_listing(
+    rows: &[SammyPltRecord],
+    actual: &[f64],
+    tail_density: Option<f64>,
+    mean_limit: f64,
+    max_limit: f64,
+) {
+    assert!(!rows.is_empty());
+    assert_eq!(rows.len(), actual.len());
+    let mut sum_relative = 0.;
+    for (i, (row, &value)) in rows.iter().zip(actual).enumerate() {
+        let expected = row.theory_initial;
+        let mut slope = 0.0_f64;
+        for neighbor in &rows[i.saturating_sub(1)..=(i + 1).min(rows.len() - 1)] {
+            let delta = (neighbor.energy_kev - row.energy_kev).abs();
+            if delta > 0.0 {
+                slope = slope.max((neighbor.theory_initial - expected).abs() / delta);
+            }
+        }
+        // Seven significant figures in the listing, propagated through the local energy slope.
+        let rounding = 5e-7 * (expected.abs() + row.energy_kev.abs() * slope);
+        let residual = (value - expected).abs();
+        let relative = residual / expected.abs();
+        assert!(relative <= max_limit, "{relative} exceeds {max_limit}");
+        sum_relative += relative;
+        // ORNL/TM-9179/R8, III.C.1.c: exponential resolution is truncated at 6.25 decay lengths.
+        let in_tail = tail_density.is_some_and(|n| {
+            ((-n * value).exp() - (-n * expected).exp()).abs() <= (-6.25_f64).exp()
+        });
+        assert!(
+            value.is_finite() && (residual <= rounding || in_tail),
+            "{} eV: {value} vs {expected}, rounding {rounding}",
+            row.energy_kev * 1000.
+        );
+    }
+    assert!(sum_relative / (rows.len() as f64) < mean_limit);
 }
 
-fn validate_unbroadened_cross_sections(
-    inp: &SammyInpConfig,
-    par: &SammyParFile,
-    reference: &[SammyPltRecord],
-    tolerance_rel: f64,
-) -> ValidationResult {
-    let resonance_data = sammy_to_resonance_data(inp, par).unwrap();
-
-    let mut max_rel_error = 0.0_f64;
-    let mut sum_rel_error = 0.0;
-    let mut n_above = 0;
-    let mut worst_energy_kev = 0.0;
-
-    let plan = CrossSectionPlan::new(&resonance_data).unwrap();
-    for rec in reference {
-        let energy_ev = rec.energy_kev * 1000.0;
-        let xs = plan.evaluate_one(energy_ev).unwrap();
-        let nereids_total = xs.total;
-        let sammy_total = rec.theory_initial;
-
-        let rel_error = if sammy_total.abs() > 1e-6 {
-            (nereids_total - sammy_total).abs() / sammy_total.abs()
-        } else {
-            (nereids_total - sammy_total).abs()
-        };
-
-        sum_rel_error += rel_error;
-        if rel_error > max_rel_error {
-            max_rel_error = rel_error;
-            worst_energy_kev = rec.energy_kev;
-        }
-        if rel_error > tolerance_rel {
-            n_above += 1;
-        }
-    }
-
-    ValidationResult {
-        max_rel_error,
-        mean_rel_error: sum_rel_error / reference.len() as f64,
-        n_points: reference.len(),
-        n_above_threshold: n_above,
-        worst_energy_kev,
-    }
-}
-
-fn build_instrument_params(inp: &SammyInpConfig) -> Option<InstrumentParams> {
+fn instrument_resolution(inp: &SammyInpConfig) -> Option<Resolution> {
     let (flight_path, delta_t, delta_l, delta_e) = sammy_to_nereids_resolution(inp)?;
     let res_params = GaussianParams::new(
         flight_path,
@@ -97,425 +80,253 @@ fn build_instrument_params(inp: &SammyInpConfig) -> Option<InstrumentParams> {
         delta_e.max(0.0),
     )
     .expect("SAMMY resolution parameters should produce valid GaussianParams");
-    Some(InstrumentParams {
-        resolution: Resolution::Gaussian(res_params),
-    })
+    Some(Resolution::Gaussian(res_params))
 }
 
-fn resolved_totals(
+fn gaussian_doppler(
+    material: &ResonanceData,
     energies: &[f64],
-    materials: &[ResonanceData],
     temperature: f64,
-    instrument: Option<&InstrumentParams>,
-) -> Vec<Vec<f64>> {
-    let work = transmission::broadened_cross_sections_on_working_grid(
-        energies,
-        materials,
-        temperature,
-        instrument,
-        None,
-    )
-    .unwrap();
-    work.sigma
-        .into_iter()
-        .map(|xs| match instrument {
-            Some(i) => i.resolution.broaden(&work.layout, &xs).unwrap(),
-            None => xs,
+    fission: bool,
+) -> Vec<f64> {
+    let plan = CrossSectionPlan::new(material).unwrap();
+    let poles: Vec<_> = material
+        .ranges
+        .iter()
+        .flat_map(|r| &r.l_groups)
+        .flat_map(|g| &g.resonances)
+        .collect();
+    energies
+        .iter()
+        .map(|&energy| {
+            let width = doppler::doppler_width(energy, material.awr, temperature).unwrap();
+            let channel = |xs: nereids_physics::xs::CrossSections| {
+                if fission { xs.fission } else { xs.total }
+            };
+            if width == 0.0 {
+                return channel(plan.evaluate_one(energy).unwrap());
+            }
+            if energy <= 5.0 * width {
+                return channel(
+                    doppler::broaden(&plan, &[energy], temperature)
+                        .unwrap()
+                        .sigma[0],
+                );
+            }
+            // ORNL/TM-9179/R8, Eq. III B3.1, with the five-width integration limits.
+            let mut nodes: Vec<f64> = (-10..=10).map(|i| f64::from(i) * 0.5).collect();
+            for pole in &poles {
+                let center = (pole.energy - energy) / width;
+                if center.abs() >= 5.0 {
+                    continue;
+                }
+                nodes.push(center);
+                let mut step =
+                    0.5 * (pole.gn.abs() + pole.gg + pole.gfa.abs() + pole.gfb.abs()) / width;
+                while step > 0.0 && step < 10.0 {
+                    for t in [center - step, center + step] {
+                        if t.abs() < 5.0 {
+                            nodes.push(t);
+                        }
+                    }
+                    step *= 2.0;
+                }
+            }
+            nodes.sort_by(f64::total_cmp);
+            nodes.dedup();
+            let mut integral = 0.0;
+            for pair in nodes.windows(2) {
+                let half = 0.5 * (pair[1] - pair[0]);
+                let mid = 0.5 * (pair[0] + pair[1]);
+                for (x, w) in [
+                    (0.3399810435848563, 0.6521451548625461),
+                    (0.8611363115940526, 0.3478548451374538),
+                ] {
+                    for t in [mid - half * x, mid + half * x] {
+                        integral += half
+                            * w
+                            * (-t * t).exp()
+                            * channel(plan.evaluate_one(energy + width * t).unwrap());
+                    }
+                }
+            }
+            integral / std::f64::consts::PI.sqrt()
         })
         .collect()
 }
 
-fn validate_broadened_cross_sections(
-    inp: &SammyInpConfig,
-    par: &SammyParFile,
-    reference: &[SammyPltRecord],
-    tolerance_rel: f64,
-) -> ValidationResult {
-    let resonance_data = sammy_to_resonance_data(inp, par).unwrap();
-
-    let mut energies: Vec<f64> = reference.iter().map(|r| r.energy_kev * 1000.0).collect();
-    let is_ascending = energies.windows(2).all(|w| w[0] <= w[1]);
-    if !is_ascending {
-        energies.sort_by(|a, b| a.total_cmp(b));
+fn resolution_grid(
+    energies: &[f64],
+    response: &Resolution,
+    multi: &[(ResonanceData, f64)],
+) -> resolution::WorkingGrid {
+    let grid = resolution::working_grid(energies, response).unwrap();
+    if grid.is_identity() || grid.energies.len() < 2 {
+        return grid;
     }
+    let base = &grid.energies;
+    let max_gap = base
+        .windows(2)
+        .map(|pair| pair[1] - pair[0])
+        .fold(0.0, f64::max);
+    let poles = multi
+        .iter()
+        .flat_map(|(material, _)| &material.ranges)
+        .filter(|range| range.resolved)
+        .flat_map(|range| &range.l_groups)
+        .flat_map(|group| &group.resonances);
+    let mut extra = Vec::new();
+    for pole in poles {
+        let width = pole.gn.abs() + pole.gg.abs() + pole.gfa.abs() + pole.gfb.abs();
+        if width <= 0.0
+            || !width.is_finite()
+            || !(base[0]..=base[base.len() - 1]).contains(&pole.energy)
+        {
+            continue;
+        }
+        for sign in [-1.0, 1.0] {
+            let mut distance = 0.0;
+            loop {
+                let e = pole.energy + sign * distance;
+                let step = (width + distance) / 16.0;
+                if step == 0.0 || step >= max_gap || e < base[0] || e > base[base.len() - 1] {
+                    break;
+                }
+                let j = base.partition_point(|&node| node < e);
+                if j > 0
+                    && j < base.len()
+                    && base[j] - base[j - 1] > step
+                    && (e - base[j - 1]).min(base[j] - e) > 0.1 * step
+                {
+                    extra.push(e);
+                }
+                distance += step;
+            }
+        }
+    }
+    if extra.is_empty() {
+        return grid;
+    }
+    extra.extend_from_slice(base);
+    extra.sort_unstable_by(f64::total_cmp);
+    extra.dedup();
+    let mut sampled = resolution::WorkingGrid::identity(&extra);
+    sampled.data_indices = energies
+        .iter()
+        .map(|&e| extra.partition_point(|&node| node < e))
+        .collect();
+    sampled
+}
 
-    let instrument = build_instrument_params(inp);
-
-    let temperature = if inp.no_broadening {
-        0.0
+fn warm_curve(
+    inp: &SammyInpConfig,
+    multi: &[(ResonanceData, f64)],
+    energies: &[f64],
+    output_transmission: bool,
+) -> Vec<f64> {
+    let instrument = instrument_resolution(inp);
+    let grid = if let Some(inst) = &instrument {
+        resolution_grid(energies, inst, multi)
     } else {
-        inp.temperature_k
+        resolution::WorkingGrid::identity(energies)
     };
-
+    let fission = inp.observation_type == SammyObservationType::Fission;
+    let mut totals = vec![0.0; grid.energies.len()];
+    for (material, weight) in multi {
+        if *weight == 0.0 {
+            continue;
+        }
+        let values = if inp.high_energy_gaussian && !inp.no_broadening {
+            gaussian_doppler(material, &grid.energies, inp.temperature_k, fission)
+        } else {
+            let plan = CrossSectionPlan::new(material).unwrap();
+            let xs = if inp.no_broadening || inp.temperature_k == 0.0 {
+                plan.evaluate(&grid.energies).unwrap()
+            } else {
+                doppler::broaden(&plan, &grid.energies, inp.temperature_k)
+                    .unwrap()
+                    .sigma
+            };
+            xs.into_iter()
+                .map(|v| if fission { v.fission } else { v.total })
+                .collect()
+        };
+        for (total, value) in totals.iter_mut().zip(values) {
+            *total += weight * value;
+        }
+    }
     let nd = inp.thickness_atoms_barn;
-    let use_transmission_path = instrument.is_some()
+    let attenuate = inp.observation_type == SammyObservationType::Transmission
         && nd > 0.0
-        && inp.observation_type == SammyObservationType::Transmission;
-
-    let broadened = if use_transmission_path {
-        let sample =
-            transmission::SampleParams::new(temperature, vec![(resonance_data, nd)]).unwrap();
-        let t = transmission::forward_model(&energies, &sample, instrument.as_ref()).unwrap();
-        vec![t.iter().map(|&v| -v.clamp(1e-30, 1.0).ln() / nd).collect()]
-    } else {
-        resolved_totals(
-            &energies,
-            &[resonance_data],
-            temperature,
-            instrument.as_ref(),
-        )
-    };
-
-    let xs_total = &broadened[0];
-
-    let xs_map: std::collections::HashMap<u64, f64> = energies
-        .iter()
-        .zip(xs_total.iter())
-        .map(|(&e, &xs)| (e.to_bits(), xs))
-        .collect();
-
-    let mut max_rel_error = 0.0_f64;
-    let mut sum_rel_error = 0.0;
-    let mut n_above = 0;
-    let mut worst_energy_kev = 0.0;
-
-    for rec in reference {
-        let energy_ev = rec.energy_kev * 1000.0;
-        let nereids_total = *xs_map.get(&energy_ev.to_bits()).unwrap_or_else(|| {
-            panic!(
-                "Missing broadened cross section for energy {} eV (energy grid mismatch)",
-                energy_ev
-            )
-        });
-        let sammy_total = rec.theory_initial;
-
-        let rel_error = if sammy_total.abs() > 1e-6 {
-            (nereids_total - sammy_total).abs() / sammy_total.abs()
-        } else {
-            (nereids_total - sammy_total).abs()
-        };
-
-        sum_rel_error += rel_error;
-        if rel_error > max_rel_error {
-            max_rel_error = rel_error;
-            worst_energy_kev = rec.energy_kev;
-        }
-        if rel_error > tolerance_rel {
-            n_above += 1;
+        && (output_transmission || instrument.is_some());
+    if attenuate {
+        for v in &mut totals {
+            *v = (-nd * *v).exp();
         }
     }
-
-    ValidationResult {
-        max_rel_error,
-        mean_rel_error: sum_rel_error / reference.len() as f64,
-        n_points: reference.len(),
-        n_above_threshold: n_above,
-        worst_energy_kev,
+    if let Some(inst) = instrument {
+        totals = inst.broaden(&grid, &totals).unwrap();
     }
+    if attenuate && !output_transmission {
+        for v in &mut totals {
+            *v = -v.ln() / nd;
+        }
+    }
+    totals
 }
 
-fn validate_transmission(
-    inp: &SammyInpConfig,
-    par: &SammyParFile,
-    reference: &[SammyPltRecord],
-    tolerance_rel: f64,
-) -> ValidationResult {
-    let resonance_data = sammy_to_resonance_data(inp, par).unwrap();
-
-    let mut energies: Vec<f64> = reference.iter().map(|r| r.energy_kev * 1000.0).collect();
-    let is_ascending = energies.windows(2).all(|w| w[0] <= w[1]);
-    if !is_ascending {
-        energies.sort_by(|a, b| a.total_cmp(b));
-    }
-
-    let instrument = build_instrument_params(inp);
-    let nd = inp.thickness_atoms_barn;
-    let sample =
-        transmission::SampleParams::new(inp.temperature_k, vec![(resonance_data, nd)]).unwrap();
-    let trans = transmission::forward_model(&energies, &sample, instrument.as_ref()).unwrap();
-
-    let trans_map: std::collections::HashMap<u64, f64> = energies
-        .iter()
-        .zip(trans.iter())
-        .map(|(&e, &t)| (e.to_bits(), t))
-        .collect();
-
-    let mut max_rel_error = 0.0_f64;
-    let mut sum_rel_error = 0.0;
-    let mut n_above = 0;
-    let mut worst_energy_kev = 0.0;
-
-    for rec in reference {
-        let energy_ev = rec.energy_kev * 1000.0;
-        let nereids_trans = *trans_map.get(&energy_ev.to_bits()).unwrap_or_else(|| {
-            panic!(
-                "Missing transmission value for energy {} eV (energy grid mismatch)",
-                energy_ev
-            )
-        });
-        let sammy_trans = rec.theory_initial;
-
-        let rel_error = if sammy_trans.abs() > 1e-6 {
-            (nereids_trans - sammy_trans).abs() / sammy_trans.abs()
-        } else {
-            (nereids_trans - sammy_trans).abs()
-        };
-
-        sum_rel_error += rel_error;
-        if rel_error > max_rel_error {
-            max_rel_error = rel_error;
-            worst_energy_kev = rec.energy_kev;
-        }
-        if rel_error > tolerance_rel {
-            n_above += 1;
-        }
-    }
-
-    ValidationResult {
-        max_rel_error,
-        mean_rel_error: sum_rel_error / reference.len() as f64,
-        n_points: reference.len(),
-        n_above_threshold: n_above,
-        worst_energy_kev,
-    }
-}
-
-fn validate_cross_sections_multi(
-    inp: &SammyInpConfig,
-    par: &SammyParFile,
-    reference: &[SammyPltRecord],
-    tolerance_rel: f64,
-) -> ValidationResult {
-    if reference.is_empty() {
-        return ValidationResult {
-            max_rel_error: 0.0,
-            mean_rel_error: 0.0,
-            n_points: 0,
-            n_above_threshold: 0,
-            worst_energy_kev: 0.0,
-        };
-    }
-
-    let multi = sammy_to_resonance_data_multi(inp, par).unwrap();
-
-    let mut energies: Vec<f64> = reference.iter().map(|r| r.energy_kev * 1000.0).collect();
-    let is_ascending = energies.windows(2).all(|w| w[0] <= w[1]);
-    if !is_ascending {
-        energies.sort_by(|a, b| a.total_cmp(b));
-    }
-
-    let instrument = build_instrument_params(inp);
-
-    let resonance_data_vec: Vec<_> = multi.iter().map(|(rd, _)| rd.clone()).collect();
-    let abundances: Vec<f64> = multi.iter().map(|(_, ab)| *ab).collect();
-
-    let temperature = if inp.no_broadening {
-        0.0
-    } else {
-        inp.temperature_k
-    };
-    let broadened = resolved_totals(
-        &energies,
-        &resonance_data_vec,
-        temperature,
-        instrument.as_ref(),
-    );
-
-    let n_points = energies.len();
-    let mut sigma_total = vec![0.0_f64; n_points];
-    for (i, xs_isotope) in broadened.iter().enumerate() {
-        for (j, &xs) in xs_isotope.iter().enumerate() {
-            sigma_total[j] += abundances[i] * xs;
-        }
-    }
-
-    let xs_map: std::collections::HashMap<u64, f64> = energies
-        .iter()
-        .zip(sigma_total.iter())
-        .map(|(&e, &xs)| (e.to_bits(), xs))
-        .collect();
-
-    let mut max_rel_error = 0.0_f64;
-    let mut sum_rel_error = 0.0;
-    let mut n_above = 0;
-    let mut worst_energy_kev = 0.0;
-
-    for rec in reference {
-        let energy_ev = rec.energy_kev * 1000.0;
-        let nereids_total = *xs_map.get(&energy_ev.to_bits()).unwrap_or_else(|| {
-            panic!(
-                "Missing cross section for energy {} eV (energy grid mismatch)",
-                energy_ev
-            )
-        });
-        let sammy_total = rec.theory_initial;
-
-        let rel_error = if sammy_total.abs() > 1e-6 {
-            (nereids_total - sammy_total).abs() / sammy_total.abs()
-        } else {
-            (nereids_total - sammy_total).abs()
-        };
-
-        sum_rel_error += rel_error;
-        if rel_error > max_rel_error {
-            max_rel_error = rel_error;
-            worst_energy_kev = rec.energy_kev;
-        }
-        if rel_error > tolerance_rel {
-            n_above += 1;
-        }
-    }
-
-    ValidationResult {
-        max_rel_error,
-        mean_rel_error: sum_rel_error / reference.len() as f64,
-        n_points: reference.len(),
-        n_above_threshold: n_above,
-        worst_energy_kev,
-    }
-}
-
-fn validate_unbroadened_cross_sections_multi(
-    inp: &SammyInpConfig,
-    par: &SammyParFile,
-    reference: &[SammyPltRecord],
-    tolerance_rel: f64,
-) -> ValidationResult {
-    if reference.is_empty() {
-        return ValidationResult {
-            max_rel_error: 0.0,
-            mean_rel_error: 0.0,
-            n_points: 0,
-            n_above_threshold: 0,
-            worst_energy_kev: 0.0,
-        };
-    }
-
-    let multi = sammy_to_resonance_data_multi(inp, par).unwrap();
-
-    let mut max_rel_error = 0.0_f64;
-    let mut sum_rel_error = 0.0;
-    let mut n_above = 0;
-    let mut worst_energy_kev = 0.0;
-
-    let plans: Vec<_> = multi
-        .iter()
-        .map(|(rd, abundance)| (CrossSectionPlan::new(rd).unwrap(), *abundance))
-        .collect();
-    for rec in reference {
-        let energy_ev = rec.energy_kev * 1000.0;
-
-        let mut nereids_total = 0.0;
-        for (plan, abundance) in &plans {
-            let xs = plan.evaluate_one(energy_ev).unwrap();
-            nereids_total += abundance * xs.total;
-        }
-
-        let sammy_total = rec.theory_initial;
-
-        let rel_error = if sammy_total.abs() > 1e-6 {
-            (nereids_total - sammy_total).abs() / sammy_total.abs()
-        } else {
-            (nereids_total - sammy_total).abs()
-        };
-
-        sum_rel_error += rel_error;
-        if rel_error > max_rel_error {
-            max_rel_error = rel_error;
-            worst_energy_kev = rec.energy_kev;
-        }
-        if rel_error > tolerance_rel {
-            n_above += 1;
-        }
-    }
-
-    ValidationResult {
-        max_rel_error,
-        mean_rel_error: sum_rel_error / reference.len() as f64,
-        n_points: reference.len(),
-        n_above_threshold: n_above,
-        worst_energy_kev,
-    }
-}
-
-fn validate_broadened_fission(
-    inp: &SammyInpConfig,
-    par: &SammyParFile,
-    reference: &[SammyPltRecord],
-    tolerance_rel: f64,
-) -> ValidationResult {
-    let resonance_data = sammy_to_resonance_data(inp, par).unwrap();
-
-    let mut energies: Vec<f64> = reference.iter().map(|r| r.energy_kev * 1000.0).collect();
-    let is_ascending = energies.windows(2).all(|w| w[0] <= w[1]);
-    if !is_ascending {
-        energies.sort_by(|a, b| a.total_cmp(b));
-    }
-
-    let instrument = build_instrument_params(inp);
-
-    let grid = match &instrument {
-        Some(i) => i.spectrum_grid(&energies, &[&resonance_data]).unwrap(),
-        None => resolution::WorkingGrid::identity(&energies),
-    };
-
-    let after_doppler: Vec<f64> = doppler::broaden(
-        &CrossSectionPlan::new(&resonance_data).unwrap(),
-        &grid.energies,
-        inp.temperature_k,
+fn condition_band(inp: &SammyInpConfig, energy: f64) -> (bool, usize) {
+    (
+        energy < inp.low_energy_cutoff,
+        inp.channel_widths
+            .partition_point(|&(upper, _)| upper < energy),
     )
-    .unwrap()
-    .sigma
-    .into_iter()
-    .map(|xs| xs.fission)
-    .collect();
+}
 
-    let xs_at_data = match instrument {
-        Some(inst) => inst.resolution.broaden(&grid, &after_doppler).unwrap(),
-        None => after_doppler,
+fn validate_curve(
+    inp: &SammyInpConfig,
+    par: &SammyParFile,
+    reference: &[SammyPltRecord],
+    transmission: bool,
+    mean_limit: f64,
+    max_limit: f64,
+) {
+    assert!(
+        inp.unsupported_curve.is_none(),
+        "unsupported comparison option: {:?}",
+        inp.unsupported_curve
+    );
+    let multi = sammy_to_resonance_data_multi(inp, par).unwrap();
+    let mut ordered = reference.to_vec();
+    ordered.sort_by(|a, b| a.energy_kev.total_cmp(&b.energy_kev));
+    let energies: Vec<_> = ordered.iter().map(|r| r.energy_kev * 1000.0).collect();
+    let calibrated = if let Some((t0, scale)) = inp.time_calibration {
+        nereids_core::units::EnergyScale::calibrate_grid(&energies, t0, scale, inp.flight_path_m)
+            .unwrap()
+    } else {
+        energies.clone()
     };
-
-    let xs_map: std::collections::HashMap<u64, f64> = energies
-        .iter()
-        .zip(xs_at_data.iter())
-        .map(|(&e, &xs)| (e.to_bits(), xs))
-        .collect();
-
-    let mut max_rel_error = 0.0_f64;
-    let mut sum_rel_error = 0.0;
-    let mut n_above = 0;
-    let mut worst_energy_kev = 0.0;
-
-    for rec in reference {
-        let energy_ev = rec.energy_kev * 1000.0;
-        let nereids_fission = *xs_map
-            .get(&energy_ev.to_bits())
-            .unwrap_or_else(|| panic!("Missing broadened fission XS for energy {} eV", energy_ev));
-        let sammy_fission = rec.theory_initial;
-
-        let rel_error = if sammy_fission.abs() > 1e-6 {
-            (nereids_fission - sammy_fission).abs() / sammy_fission.abs()
-        } else {
-            (nereids_fission - sammy_fission).abs()
-        };
-
-        sum_rel_error += rel_error;
-        if rel_error > max_rel_error {
-            max_rel_error = rel_error;
-            worst_energy_kev = rec.energy_kev;
+    let mut sigma_total = Vec::with_capacity(energies.len());
+    for block in calibrated.chunk_by(|a, b| condition_band(inp, *a) == condition_band(inp, *b)) {
+        let (cold, band) = condition_band(inp, block[0]);
+        let mut condition = inp.clone();
+        condition.no_broadening |= cold;
+        if let Some(&(_, width)) = inp.channel_widths.get(band) {
+            // ORNL/TM-9179/R8, III.C.1.a: a rectangular time bin contributes variance width²/12.
+            condition.delta_g_sammy = condition
+                .delta_g_sammy
+                .hypot(width * (2.0 * 2.0_f64.ln() / 3.0).sqrt());
         }
-        if rel_error > tolerance_rel {
-            n_above += 1;
-        }
+        sigma_total.extend(warm_curve(&condition, &multi, block, transmission));
     }
 
-    ValidationResult {
-        max_rel_error,
-        mean_rel_error: sum_rel_error / reference.len() as f64,
-        n_points: reference.len(),
-        n_above_threshold: n_above,
-        worst_energy_kev,
-    }
+    let tail_density = (inp.observation_type == SammyObservationType::Transmission
+        && !transmission
+        && inp.thickness_atoms_barn > 0.0
+        && inp.delta_e_sammy > 0.0
+        && !inp.no_broadening)
+        .then_some(inp.thickness_atoms_barn);
+    compare_listing(&ordered, &sigma_total, tail_density, mean_limit, max_limit);
 }
 
 fn load_samtry_endf_case(
@@ -543,56 +354,29 @@ fn load_samtry_endf_case(
     (inp, rd, plt)
 }
 
-fn validate_unbroadened_with_resonance_data(
+fn validate_endf(
+    inp: &SammyInpConfig,
     rd: &ResonanceData,
-    reference: &[SammyPltRecord],
-    tolerance_rel: f64,
-) -> ValidationResult {
-    let mut max_rel_error = 0.0_f64;
-    let mut sum_rel_error = 0.0;
-    let mut n_above = 0;
-    let mut worst_energy_kev = 0.0;
-
+    rows: &[SammyPltRecord],
+    mean_limit: f64,
+    max_limit: f64,
+) {
+    let energies: Vec<_> = rows.iter().map(|r| r.energy_kev * 1000.).collect();
     let plan = CrossSectionPlan::new(rd).unwrap();
-    for rec in reference {
-        let energy_ev = rec.energy_kev * 1000.0;
-        let xs = plan.evaluate_one(energy_ev).unwrap();
-        let nereids_total = xs.total;
-        let sammy_total = rec.theory_initial;
-
-        let rel_error = if sammy_total.abs() > 1e-6 {
-            (nereids_total - sammy_total).abs() / sammy_total.abs()
-        } else {
-            (nereids_total - sammy_total).abs()
-        };
-
-        sum_rel_error += rel_error;
-        if rel_error > max_rel_error {
-            max_rel_error = rel_error;
-            worst_energy_kev = rec.energy_kev;
-        }
-        if rel_error > tolerance_rel {
-            n_above += 1;
-        }
-    }
-
-    if reference.is_empty() {
-        return ValidationResult {
-            max_rel_error: 0.0,
-            mean_rel_error: 0.0,
-            n_points: 0,
-            n_above_threshold: 0,
-            worst_energy_kev: 0.0,
-        };
-    }
-
-    ValidationResult {
-        max_rel_error,
-        mean_rel_error: sum_rel_error / reference.len() as f64,
-        n_points: reference.len(),
-        n_above_threshold: n_above,
-        worst_energy_kev,
-    }
+    let xs = if inp.no_broadening {
+        plan.evaluate(&energies).unwrap()
+    } else {
+        doppler::broaden(&plan, &energies, inp.temperature_k)
+            .unwrap()
+            .sigma
+    };
+    compare_listing(
+        rows,
+        &xs.into_iter().map(|x| x.total).collect::<Vec<_>>(),
+        None,
+        mean_limit,
+        max_limit,
+    );
 }
 
 mod cases_004_019;
