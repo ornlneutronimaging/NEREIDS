@@ -172,13 +172,6 @@ fn last(err: &TransmissionError) -> Option<&LastIterate> {
 }
 ```
 
-## active_bounds
-
-```rust
-use nereids_transmission::fit::*;
-fn held(s: &LastIterate) -> usize { s.active_bounds.iter().filter(|b| **b != ActiveBound::Free).count() }
-```
-
 ## ActiveBound
 
 ```rust

@@ -52,7 +52,9 @@ const OPAQUE: f64 = 1e-15;
 impl<'a> Baseline<'a> {
     fn new(w: &TraceWindow<'a>, ppm: f64) -> Result<Self, TransmissionError> {
         let total: f64 = w.matrix.iter().map(|p| p.1).sum();
-        if !ppm.is_finite()
+        let trace_density = ppm * 1e-6 * total;
+        if !trace_density.is_finite()
+            || !ppm.is_finite()
             || ppm < 0.
             || !w.i0.is_finite()
             || w.i0 <= 0.
@@ -62,6 +64,7 @@ impl<'a> Baseline<'a> {
             || total <= 0.
             || w.matrix.iter().any(|p| p.1 < 0.)
             || w.energies.is_empty()
+            || w.energies.iter().any(|e| !e.is_finite() || *e <= 0.)
             || w.energies.windows(2).any(|p| p[0] >= p[1])
         {
             return Err(TransmissionError::InvalidInput);
@@ -96,7 +99,7 @@ impl<'a> Baseline<'a> {
             groups,
             layout,
             matrix,
-            trace_density: ppm * 1e-6 * total,
+            trace_density,
             opaque_fraction,
         })
     }

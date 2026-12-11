@@ -1,5 +1,3 @@
-use crate::fit::{LastIterate as LmState, TransmissionError as LmError};
-
 pub(crate) trait Model {
     /// Writes one prediction per observation in data order.
     fn predict(&self, parameters: &[f64], values: &mut [f64]);
@@ -40,11 +38,31 @@ impl ActiveBound {
 }
 
 #[derive(Debug)]
+pub(crate) struct LmState {
+    pub(crate) parameters: Vec<f64>,
+    pub(crate) chi_square: f64,
+    pub(crate) iterations: usize,
+    pub(crate) active_bounds: Vec<ActiveBound>,
+}
+
+#[derive(Debug)]
 pub(crate) struct LmFit {
     pub(crate) state: LmState,
     pub(crate) degrees_of_freedom: usize,
     /// Inverse weighted normal matrix in ascending free-parameter order.
     pub(crate) covariance: Vec<Vec<f64>>,
+}
+
+#[derive(Debug)]
+pub(crate) enum LmError {
+    InvalidInput,
+    InvalidSigma { point: usize },
+    NonFinitePrediction { point: usize },
+    NonFiniteJacobian { point: usize, parameter: usize },
+    InsufficientPoints { included: usize, free: usize },
+    SingularNormalMatrix,
+    ArithmeticOverflow,
+    IterationLimit(LmState),
 }
 
 /// Minimizes weighted squared residuals inside inclusive parameter bounds.

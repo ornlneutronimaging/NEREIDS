@@ -229,12 +229,14 @@ fn gaussian_calibration() {
     };
     let width = 1.7_f64;
     let peaks = [(6.4, 0.06, 0.6), (10.3, 0.08, 0.55)];
+    let gaussian =
+        |e: f64, center: f64, w: f64, depth: f64| depth * (-((e - center) / w).powi(2)).exp();
     let signal = |e: f64, k: f64| {
         1. - peaks
             .iter()
             .map(|&(center, w, depth)| {
                 let combined = f64::hypot(w, k);
-                depth * w / combined * (-((e - center) / combined).powi(2)).exp()
+                gaussian(e, center, combined, depth * w / combined)
             })
             .sum::<f64>()
     };
@@ -242,7 +244,8 @@ fn gaussian_calibration() {
         (0..=5700)
             .map(|i| {
                 let e = 5.8 + f64::from(i) * 0.001;
-                (e, -signal(e, 0.).ln())
+                let deficit: f64 = peaks.iter().map(|&(c, w, d)| gaussian(e, c, w, d)).sum();
+                (e, -(-deficit).ln_1p())
             })
             .collect(),
     );
@@ -472,4 +475,98 @@ fn density_temperature_coverage() {
             "{count}/{draws}"
         );
     }
+}
+
+#[test]
+fn errors_identify_physical_inputs() {
+    let m = flat(1.);
+    let mut cfg = TransmissionConfig {
+        groups: &[vec![(&m, 1.)]],
+        layout: layout(),
+    };
+    cfg.layout.densities[0] = Fixed(1.);
+    cfg.layout.path_m = Free {
+        start: 25.,
+        lower: 24.,
+        upper: 26.,
+    };
+    cfg.layout.time_zero_us = Free {
+        start: 0.,
+        lower: -1.,
+        upper: 1.,
+    };
+    let t = [400., 410., 420.];
+    let data = spectrum(&t, &[0.5; 3], &[0.1; 3]);
+    assert!(matches!(
+        calibrate_transmission(
+            &data,
+            &Reference {
+                densities: &[0.],
+                temperature_k: 0.
+            },
+            &cfg
+        ),
+        Err(TransmissionError::InvalidReference)
+    ));
+    let p = Prepared::new(&t, &cfg).unwrap();
+    assert!(matches!(
+        p.error(LmError::NonFiniteJacobian {
+            point: 2,
+            parameter: 1
+        }),
+        TransmissionError::NonFiniteJacobian {
+            point: 2,
+            role: Role::FlightPath
+        }
+    ));
+    let failure = LmError::IterationLimit(LmState {
+        parameters: vec![0.3, 26.],
+        chi_square: 12.,
+        iterations: 500,
+        active_bounds: vec![ActiveBound::Free, ActiveBound::Upper],
+    });
+    let TransmissionError::IterationLimit(last) = p.error(failure) else {
+        panic!()
+    };
+    assert_eq!(last.parameters[0].bound, ActiveBound::Fixed);
+    let path = last
+        .parameters
+        .iter()
+        .find(|p| p.role == Role::FlightPath)
+        .unwrap();
+    assert_eq!(
+        (path.value, path.bound, path.standard_error),
+        (26., ActiveBound::Upper, None)
+    );
+    let w = TraceWindow {
+        matrix: &[(&m, 1.)],
+        energies: &[10.],
+        temperature_k: 0.,
+        resolution: None,
+        i0: 100.,
+        snr_threshold: 3.,
+    };
+    for energies in [&[0.][..], &[-1.], &[f64::NAN], &[10., f64::INFINITY]] {
+        let window = TraceWindow { energies, ..w };
+        assert!(matches!(
+            trace_detectability(&TraceConfig {
+                window: &window,
+                trace: &m,
+                trace_ppm: 1.
+            }),
+            Err(TransmissionError::InvalidInput)
+        ));
+    }
+    let window = TraceWindow {
+        matrix: &[(&m, f64::MAX)],
+        ..w
+    };
+    assert!(matches!(
+        trace_detectability(&TraceConfig {
+            window: &window,
+            trace: &m,
+            trace_ppm: f64::MAX
+        }),
+        Err(TransmissionError::InvalidInput)
+    ));
 }

@@ -1,4 +1,4 @@
-use crate::lm::least_squares;
+use crate::lm::{LmError, LmState, least_squares};
 use crate::model::TransmissionModel;
 use crate::{Layout, Parameter, Role};
 use nereids_core::units::EnergyScale;
@@ -10,10 +10,9 @@ pub use crate::model::ModelError;
 
 #[derive(Debug)]
 pub struct LastIterate {
-    pub parameters: Vec<f64>,
+    pub parameters: Vec<Estimate>,
     pub chi_square: f64,
     pub iterations: usize,
-    pub active_bounds: Vec<ActiveBound>,
 }
 
 #[derive(Debug)]
@@ -24,7 +23,7 @@ pub enum TransmissionError {
     InvalidReference,
     InvalidSigma { point: usize },
     NonFinitePrediction { point: usize },
-    NonFiniteJacobian { point: usize, parameter: usize },
+    NonFiniteJacobian { point: usize, role: Role },
     InsufficientPoints { included: usize, free: usize },
     SingularNormalMatrix,
     ArithmeticOverflow,
@@ -198,6 +197,64 @@ impl<'a> Prepared<'a> {
         Ok(())
     }
 
+    fn estimates(&self, state: &LmState, covariance: &[Vec<f64>]) -> Vec<Estimate> {
+        let mut fitted = state
+            .parameters
+            .iter()
+            .copied()
+            .zip(state.active_bounds.iter().copied());
+        let mut errors = covariance.iter().enumerate().map(|(i, row)| row[i].sqrt());
+        self.entries
+            .iter()
+            .map(|&(role, parameter)| {
+                let (value, bound) = match parameter {
+                    Parameter::Fixed(x) => (x, ActiveBound::Fixed),
+                    Parameter::Free { .. } => fitted.next().unwrap(),
+                };
+                let standard_error = if bound == ActiveBound::Free {
+                    errors.next()
+                } else {
+                    None
+                };
+                Estimate {
+                    role,
+                    value,
+                    bound,
+                    standard_error,
+                }
+            })
+            .collect()
+    }
+
+    fn error(&self, error: LmError) -> TransmissionError {
+        match error {
+            LmError::InvalidInput => TransmissionError::InvalidInput,
+            LmError::InvalidSigma { point } => TransmissionError::InvalidSigma { point },
+            LmError::NonFinitePrediction { point } => {
+                TransmissionError::NonFinitePrediction { point }
+            }
+            LmError::NonFiniteJacobian { point, parameter } => {
+                let (role, _) = self
+                    .entries
+                    .iter()
+                    .filter(|(_, p)| matches!(p, Parameter::Free { .. }))
+                    .nth(parameter)
+                    .unwrap();
+                TransmissionError::NonFiniteJacobian { point, role: *role }
+            }
+            LmError::InsufficientPoints { included, free } => {
+                TransmissionError::InsufficientPoints { included, free }
+            }
+            LmError::SingularNormalMatrix => TransmissionError::SingularNormalMatrix,
+            LmError::ArithmeticOverflow => TransmissionError::ArithmeticOverflow,
+            LmError::IterationLimit(s) => TransmissionError::IterationLimit(LastIterate {
+                parameters: self.estimates(&s, &[]),
+                chi_square: s.chi_square,
+                iterations: s.iterations,
+            }),
+        }
+    }
+
     fn solve(&self, data: &TransmissionData<'_>) -> Result<TransmissionFit, TransmissionError> {
         let y: Vec<_> = data
             .transmission
@@ -205,33 +262,9 @@ impl<'a> Prepared<'a> {
             .enumerate()
             .map(|(i, &x)| (!data.excluded.is_some_and(|m| m[i])).then_some(x))
             .collect();
-        let fit = least_squares(&self.model, &y, data.sigma, &self.start, &self.bounds)?;
-        let mut fitted = fit
-            .state
-            .parameters
-            .into_iter()
-            .zip(fit.state.active_bounds);
-        let mut errors = fit
-            .covariance
-            .iter()
-            .enumerate()
-            .map(|(i, row)| row[i].sqrt());
-        let parameters = self
-            .entries
-            .iter()
-            .map(|&(role, parameter)| {
-                let (value, bound) = match parameter {
-                    Parameter::Fixed(x) => (x, ActiveBound::Fixed),
-                    Parameter::Free { .. } => fitted.next().unwrap(),
-                };
-                Estimate {
-                    role,
-                    value,
-                    bound,
-                    standard_error: (bound == ActiveBound::Free).then(|| errors.next().unwrap()),
-                }
-            })
-            .collect();
+        let fit = least_squares(&self.model, &y, data.sigma, &self.start, &self.bounds)
+            .map_err(|e| self.error(e))?;
+        let parameters = self.estimates(&fit.state, &fit.covariance);
         Ok(TransmissionFit {
             parameters,
             covariance: fit.covariance,
@@ -340,7 +373,10 @@ pub fn calibrate_transmission(
     config: &TransmissionConfig<'_>,
 ) -> Result<Calibration, TransmissionError> {
     let mut layout = config.layout.clone();
-    if reference.densities.len() != config.groups.len()
+    let total: f64 = reference.densities.iter().sum();
+    if !total.is_finite()
+        || total <= 0.
+        || reference.densities.len() != config.groups.len()
         || !reference.temperature_k.is_finite()
         || reference.temperature_k < 0.
         || reference

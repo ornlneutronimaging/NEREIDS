@@ -1067,3 +1067,7 @@ source = "Excluding the sole line at 10 eV leaves two observed windows ending at
 ["nereids-transmission::fit::tests::density_temperature_coverage"]
 kind = "closed-form"
 source = "One-standard-deviation Gaussian coverage erf(1/sqrt(2))=0.682689492, with binomial sampling deviation sqrt(N*p*(1-p)) over 160 fixed-seed independent noise draws at n=0.0001 and T=300 K."
+
+["nereids-transmission::fit::tests::errors_identify_physical_inputs"]
+kind = "closed-form"
+source = "A reference with zero areal density has no foil attenuation. Energies must be finite and strictly positive, and the trace areal density c*1e-6*sum(n) must be representable. With only t0 and path free, solver column 1 denotes path."
