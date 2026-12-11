@@ -29,7 +29,7 @@ pub struct CrossSections {
 
 type Components = (f64, f64, f64, f64);
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum CrossSectionError {
     InvalidEnergy(f64),
     UnsupportedRange { energy_ev: f64, range_index: usize },
@@ -104,6 +104,7 @@ struct Range<'a> {
 pub struct CrossSectionPlan<'a> {
     pub(crate) material: &'a ResonanceData,
     ranges: Vec<Range<'a>>,
+    pub(crate) doppler: std::sync::Mutex<crate::doppler::Table>,
 }
 
 impl<'a> CrossSectionPlan<'a> {
@@ -209,6 +210,7 @@ impl<'a> CrossSectionPlan<'a> {
         }
         Ok(Self {
             material: data,
+            doppler: Default::default(),
             ranges,
         })
     }

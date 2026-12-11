@@ -8,6 +8,12 @@ use nereids_physics::doppler;
 use nereids_physics::resolution::{Resolution, ResolutionError, WorkingGrid, working_grid};
 use nereids_physics::xs::{CrossSectionError, CrossSectionPlan};
 use std::borrow::Cow;
+use std::sync::{Arc, Mutex};
+
+pub(super) type Plans<'a> = Vec<Vec<(Arc<CrossSectionPlan<'a>>, f64)>>;
+type Sources = Vec<Vec<doppler::SourceSpectrum>>;
+#[cfg(test)]
+thread_local! { static SPECTRUM_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 #[derive(Debug)]
 pub enum ModelError {
@@ -110,7 +116,9 @@ pub(crate) struct TransmissionModel<'a> {
     level: usize,
     reversed: bool,
     layout: Layout,
-    plans: Vec<Vec<(CrossSectionPlan<'a>, f64)>>,
+    pub(super) plans: Plans<'a>,
+    sources: Mutex<Option<(f64, Sources)>>,
+    cached_xs: Mutex<Option<(f64, Arc<Vec<GroupXs>>)>>,
     start: Vec<f64>,
     columns: Vec<Column>,
     fixed_resolution: Option<Resolution>,
@@ -165,6 +173,18 @@ impl<'a> TransmissionModel<'a> {
         edges: Option<&[f64]>,
         flux: Option<&[(f64, f64)]>,
     ) -> Result<Self, ModelError> {
+        Self::with_plans(times_us, groups, layout, level, edges, flux, None)
+    }
+
+    pub(super) fn with_plans(
+        times_us: &[f64],
+        groups: &[Vec<(&'a ResonanceData, f64)>],
+        layout: Layout,
+        level: usize,
+        edges: Option<&[f64]>,
+        flux: Option<&[(f64, f64)]>,
+        shared: Option<&Plans<'a>>,
+    ) -> Result<Self, ModelError> {
         let reversed = validate_axis(times_us, edges)?;
         if let Some(f) = flux
             && (edges.is_none()
@@ -203,7 +223,7 @@ impl<'a> TransmissionModel<'a> {
         let mut features = Vec::new();
         let mut source_breaks = Vec::new();
         let mut plans = Vec::new();
-        for group in groups {
+        for (k, group) in groups.iter().enumerate() {
             if group.iter().any(|(_, f)| !f.is_finite() || *f < 0.0)
                 || (group.iter().map(|(_, f)| f).sum::<f64>() - 1.0).abs() > 1e-10
             {
@@ -211,7 +231,10 @@ impl<'a> TransmissionModel<'a> {
             }
             let mut members = Vec::new();
             for &(data, fraction) in group.iter().filter(|(_, f)| *f > 0.) {
-                let plan = CrossSectionPlan::new(data)?;
+                let plan = match shared {
+                    Some(shared) => Arc::clone(&shared[k][members.len()].0),
+                    None => Arc::new(CrossSectionPlan::new(data)?),
+                };
                 if edges.is_some() {
                     source_breaks.extend(plan.integration_breaks());
                 }
@@ -270,6 +293,8 @@ impl<'a> TransmissionModel<'a> {
             fixed_resolution: None,
             fixed_geometry: None,
             fixed_xs: None,
+            sources: Mutex::default(),
+            cached_xs: Mutex::default(),
             fixed_baseline: None,
         };
         let v = Values::new(&result.start, result.plans.len());
@@ -309,6 +334,9 @@ impl<'a> TransmissionModel<'a> {
                 result.fixed_baseline = Some(result.baseline(&geometry, &v));
             }
             result.fixed_geometry = Some(geometry);
+        } else {
+            *result.sources.lock().unwrap() =
+                Some((v.temperature, result.prepare_sources(v.temperature)?));
         }
         Ok(result)
     }
@@ -396,22 +424,86 @@ impl<'a> TransmissionModel<'a> {
         })
     }
 
+    fn prepare_sources(&self, temperature: f64) -> Result<Sources, ModelError> {
+        let bounds = match self.layout.temperature_k {
+            Parameter::Fixed(t) => [t, t],
+            Parameter::Free { lower, upper, .. } => [lower.max(0.), upper],
+        };
+        let limits = |p| match p {
+            Parameter::Fixed(x) => [x, x],
+            Parameter::Free { lower, upper, .. } => [lower, upper],
+        };
+        let span = if let (Some(edges), Instrument::Gaussian(widths)) =
+            (&self.edges, &self.layout.instrument)
+        {
+            let path = limits(self.layout.path_m);
+            let origin = limits(self.layout.time_zero_us);
+            let [dt, dl, de] = widths.map(|w| limits(w)[1]);
+            nereids_physics::resolution::GaussianParams::new(path[0], dt, dl, de)
+                .ok()
+                .map(|g| {
+                    g.detector_energy_span(
+                        [edges[0] - origin[1], edges[edges.len() - 1] - origin[0]],
+                        path[1],
+                        origin[1] - origin[0],
+                    )
+                })
+        } else {
+            None
+        }
+        .unwrap_or([0., f64::INFINITY]);
+        self.plans
+            .iter()
+            .map(|group| {
+                group
+                    .iter()
+                    .map(|(plan, _)| {
+                        #[cfg(test)]
+                        SPECTRUM_BUILDS.set(SPECTRUM_BUILDS.get() + 1);
+                        Ok(doppler::SourceSpectrum::new(
+                            plan,
+                            temperature,
+                            self.level,
+                            bounds,
+                            span,
+                        )?)
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     fn cross_sections(&self, g: &Geometry, v: &Values<'_>) -> Result<Vec<GroupXs>, ModelError> {
         let energies = match &g.sampling {
             Sampling::Bins(b) => &b.source_energies,
             other => other.energies(),
         };
+        let mut sources = self.sources.lock().unwrap();
+        if sources.as_ref().is_some_and(|(t, _)| *t != v.temperature) {
+            *sources = Some((v.temperature, self.prepare_sources(v.temperature)?));
+        }
         let mut groups = Vec::new();
-        for plans in &self.plans {
+        for (k, plans) in self.plans.iter().enumerate() {
             let mut sigma = vec![0.0; energies.len()];
             let mut dt = vec![0.0; energies.len()];
-            for (plan, f) in plans {
-                if v.temperature == 0.0 && matches!(self.layout.temperature_k, Parameter::Fixed(_))
+            for (i, (plan, f)) in plans.iter().enumerate() {
+                if let Some((_, s)) = &*sources {
+                    for (j, &energy) in energies.iter().enumerate() {
+                        let [value, slope] = s[k][i].at(energy)?;
+                        sigma[j] += f * value;
+                        dt[j] += f * slope;
+                    }
+                } else if v.temperature == 0.0
+                    && matches!(self.layout.temperature_k, Parameter::Fixed(_))
                 {
+                    #[cfg(test)]
+                    SPECTRUM_BUILDS.set(SPECTRUM_BUILDS.get() + 1);
                     for (s, xs) in sigma.iter_mut().zip(plan.evaluate(energies)?) {
                         *s += f * xs.total;
                     }
                 } else {
+                    #[cfg(test)]
+                    SPECTRUM_BUILDS.set(SPECTRUM_BUILDS.get() + 1);
                     let x = doppler::broaden(plan, energies, v.temperature)?;
                     for i in 0..energies.len() {
                         sigma[i] += f * x.sigma[i].total;
@@ -456,9 +548,20 @@ impl<'a> TransmissionModel<'a> {
                 &owned_geometry
             }
         };
-        let xs = match &self.fixed_xs {
-            Some(x) => Cow::Borrowed(x.as_slice()),
-            None => Cow::Owned(self.cross_sections(g, &v)?),
+        let owned;
+        let cached;
+        let xs = if let Some(xs) = &self.fixed_xs {
+            xs
+        } else if self.fixed_geometry.is_some() {
+            let mut cache = self.cached_xs.lock().unwrap();
+            if cache.as_ref().is_none_or(|(t, _)| *t != v.temperature) {
+                *cache = Some((v.temperature, Arc::new(self.cross_sections(g, &v)?)));
+            }
+            cached = cache.as_ref().unwrap().1.clone();
+            &cached
+        } else {
+            owned = self.cross_sections(g, &v)?;
+            &owned
         };
         let baseline = match &self.fixed_baseline {
             Some(x) => Cow::Borrowed(x.as_slice()),

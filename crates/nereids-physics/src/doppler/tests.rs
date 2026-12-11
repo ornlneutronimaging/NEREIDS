@@ -4,8 +4,78 @@ use nereids_testref::fixtures::{
     ex001_hydrogen_single_resonance, synthetic_swave_slbw, u238_single_resonance,
 };
 
+pub(crate) fn compare_oracle(data: &nereids_endf::resonance::ResonanceData, probes: &[f64]) {
+    let plan = CrossSectionPlan::new(data).unwrap();
+    let knots = integration_knots(&plan);
+    for t in [1., 77., 296., 1000., 2000.] {
+        let mut energies = probes.to_vec();
+        for range in data.ranges.iter().filter(|r| r.resolved) {
+            let lo = 0.001_f64;
+            let hi = range.energy_high;
+            energies.extend((0..=8).map(|i| lo * (hi / lo).powf(f64::from(i) / 8.)));
+            for edge in [range.energy_low, range.energy_high] {
+                let width = doppler_width(edge, data.awr, t).unwrap();
+                energies.extend(
+                    [edge - 0.5 * width, edge, edge + 0.5 * width]
+                        .into_iter()
+                        .filter(|&e| e > 0.),
+                );
+            }
+        }
+        let actual = broaden(&plan, &energies, t).unwrap();
+        let independent = CrossSectionPlan::new(data).unwrap();
+        let mut largest = [0_f64; 2];
+        for (i, &e) in energies.iter().enumerate().rev() {
+            let reference = plain(&plan, &[e], t, &knots).unwrap();
+            let single = broaden(&independent, &[e], t).unwrap();
+            for (k, (batch, one, expected, tol)) in [
+                (actual.sigma[i], single.sigma[0], reference.sigma[0], 1e-6),
+                (
+                    actual.dsigma_dt[i],
+                    single.dsigma_dt[0],
+                    reference.dsigma_dt[0],
+                    1e-5,
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert_eq!(channels(batch), channels(one));
+                for (c, (a, b)) in channels(batch)
+                    .into_iter()
+                    .zip(channels(expected))
+                    .enumerate()
+                {
+                    let fraction = (a - b).abs() / (tol * b.abs() + 1e-9);
+                    assert!(
+                        fraction <= 1.,
+                        "ZA {} E={e} T={t} kind={k} channel={c}: {a} versus {b}",
+                        data.za
+                    );
+                    largest[k] = largest[k].max(fraction);
+                }
+            }
+        }
+        eprintln!("oracle ZA={} T={t} largest fractions {largest:?}", data.za);
+    }
+}
+
 #[test]
 fn free_gas_moments() {
+    for material in [
+        include_str!("../../../../tests/data/rml/W-182-lrf7.endf"),
+        include_str!("../../../../tests/data/rml/Fe-56-lrf3.endf"),
+    ] {
+        let data = nereids_endf::parser::parse_endf(material).unwrap();
+        let lines = CrossSectionPlan::new(&data).unwrap().features().unwrap();
+        compare_oracle(
+            &data,
+            &lines
+                .iter()
+                .flat_map(|&(e, w)| [e, e + 0.35 * w])
+                .collect::<Vec<_>>(),
+        );
+    }
     let mut data = u238_single_resonance();
     data.ranges.clear();
     for (mt, law, points) in [
@@ -78,6 +148,34 @@ fn isolated_capture_voigt() {
 #[test]
 #[ignore = "slow"]
 fn sammy_ex001_capture() {
+    let mut multichannel = nereids_testref::fixtures::u238_three_resonances();
+    for level in &mut multichannel.ranges[0].l_groups[0].resonances {
+        level.gfa = 0.008;
+        level.gfb = 0.012;
+    }
+    compare_oracle(&multichannel, &[0.0253, 6.674]);
+    for text in [
+        include_str!("../../../../tests/data/samtry/tr050_co59_transmission_endf/t050a.end"),
+        include_str!("../../../../tests/data/samtry/tr129_multi_isotope_endf_total_xs/t120_1125_2"),
+    ] {
+        let records = text
+            .trim_end()
+            .rsplit_once('\n')
+            .filter(|(_, last)| last.trim() == "2")
+            .map_or(text, |(body, _)| body);
+        let data = nereids_endf::parser::parse_endf(records).unwrap();
+        let plan = CrossSectionPlan::new(&data).unwrap();
+        let lines = plan.features().unwrap();
+        let mut probes = vec![0.001, 0.01, 0.0253, 0.1, 1., 10., 100.];
+        for (e, w) in lines
+            .iter()
+            .filter(|(e, _)| *e > 0.)
+            .step_by((lines.len() / 40).max(1))
+        {
+            probes.extend([*e, e + 0.25 * w]);
+        }
+        compare_oracle(&data, &probes);
+    }
     let data = ex001_hydrogen_single_resonance();
     let plan = CrossSectionPlan::new(&data).unwrap();
     for (energy, reference) in [
@@ -120,6 +218,18 @@ fn narrow_free_gas_moments() {
     );
     let plan = CrossSectionPlan::new(&data).unwrap();
     let expected = BOLTZMANN_EV_PER_K / (2.0 * data.awr);
+    let handover = f64::EPSILON.sqrt() * data.awr / BOLTZMANN_EV_PER_K;
+    for ratio in [0.999, 1.001] {
+        let t = handover * ratio;
+        let result = broaden(&plan, &[1.], t).unwrap();
+        assert!((result.dsigma_dt[0].total - expected).abs() < 1e-9);
+        assert!(
+            (result.sigma[0].total - (1. + t * expected)).abs() < 1e-12,
+            "ratio {ratio} value {} expected {}",
+            result.sigma[0].total,
+            1. + t * expected
+        );
+    }
     for t in [0.0, 1e-20, 1e-12, 1e-9, 1e-6] {
         let b = broaden(&plan, &[1.0], t).unwrap();
         assert!((b.dsigma_dt[0].total / expected - 1.0).abs() < 1e-8);

@@ -190,11 +190,13 @@ fn solve<'a>(
         let model = CountsModel::for_region(data, config, levels[level].clone())?;
         let fit = fit_poisson(&model, observed, &start, &bounds, config.max_iterations)?;
         if levels.len() == level + 1 {
-            levels.push(Arc::new(Prepared::new(
+            levels.push(Arc::new(Prepared::with_plans(
                 data,
                 calibration,
                 config,
                 level + 1,
+                Some(&levels[0].plans),
+                None,
             )?));
         }
         let fine = CountsModel::for_region(data, config, levels[level + 1].clone())?;

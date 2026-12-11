@@ -1,9 +1,10 @@
-use crate::model::CountsModel;
+use crate::model::{CountsModel, GroupPlan, Prepared, Sources};
 use crate::poisson::{PoissonError, PoissonModel, fit_poisson};
 use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsGroup, Parameter};
 use crate::{CalibrationBound, CalibrationRole};
 use nereids_core::units::EnergyScale;
 use nereids_physics::calibration::{CalibrationStatistics, FitStatistic};
+use nereids_physics::doppler::SourceSpectrum;
 use nereids_physics::resolution::ikeda_carpenter::{IkedaCarpenterParams, SynthesisGrid};
 use nereids_physics::resolution::{
     GaussianParams, IkedaCarpenter, Resolution, TabulatedResolution,
@@ -37,6 +38,29 @@ pub struct Reference {
 }
 
 impl Reference {
+    fn source_span(&self, data: &CountsData) -> [f64; 2] {
+        if let CalibrationKernel::Gaussian(widths) = self.kernel {
+            let path = self.flight_path_m;
+            let origin = self.t0_us;
+            let [dt, dl, de] = widths.map(|p| p.upper);
+            let mut times = [f64::INFINITY, f64::NEG_INFINITY];
+            for (_, ab) in data
+                .bin_edges_us
+                .windows(2)
+                .enumerate()
+                .filter(|(i, _)| data.included(*i))
+            {
+                times[0] = times[0].min(ab[0] - origin.upper);
+                times[1] = times[1].max(ab[1] - origin.lower);
+            }
+            GaussianParams::new(path.lower, dt, dl, de)
+                .ok()
+                .map(|g| g.detector_energy_span(times, path.upper, 0.))
+        } else {
+            None
+        }
+        .unwrap_or([0., f64::INFINITY])
+    }
     fn geometry(&self) -> Vec<Parameter> {
         let mut p = vec![self.t0_us, self.flight_path_m];
         p.extend_from_slice(match &self.kernel {
@@ -80,23 +104,42 @@ impl Reference {
 struct CalibrationModel<'a> {
     level: usize,
     data: &'a CountsData,
-    config: CountsConfig,
+    config: &'a CountsConfig,
+    plans: Vec<GroupPlan<'a>>,
+    sources: Arc<Sources>,
+    cache: std::cell::RefCell<Option<(Vec<f64>, Arc<Prepared<'a>>)>>,
     reference: &'a Reference,
     geometry: Vec<Parameter>,
     parameter_names: &'a [String],
 }
 
 impl CalibrationModel<'_> {
+    fn prepare(&self, p: &[f64]) -> Result<CountsModel<'_>, CountsError> {
+        let key = &p[..self.geometry.len()];
+        let mut cache = self.cache.borrow_mut();
+        if cache.as_ref().is_none_or(|(g, _)| g != key) {
+            let c = self.reference.calibration(key)?;
+            let prepared = Prepared::with_plans(
+                self.data,
+                &c,
+                self.config,
+                self.level,
+                Some(&self.plans),
+                Some(&self.sources),
+            )?;
+            *cache = Some((key.to_vec(), Arc::new(prepared)));
+        }
+        CountsModel::for_region(self.data, self.config, cache.as_ref().unwrap().1.clone())
+    }
+
     fn predict(&self, p: &[f64]) -> Result<Vec<f64>, CountsError> {
-        let c = self.reference.calibration(p)?;
-        let model = CountsModel::at_level(self.data, &c, &self.config, self.level)?;
+        let model = self.prepare(p)?;
         let (mut open, sample) = model.predict(&p[self.geometry.len()..])?;
         open.extend(sample);
         Ok(open)
     }
     fn derivatives(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, CountsError> {
-        let c = self.reference.calibration(p)?;
-        let model = CountsModel::at_level(self.data, &c, &self.config, self.level)?;
+        let model = self.prepare(p)?;
         let n = self.geometry.len();
         let mut rows = model
             .jacobian(&p[n..])?
@@ -146,6 +189,7 @@ pub fn calibrate_counts(
     reference: &Reference,
     config: &CountsConfig,
 ) -> Result<(Calibration, CalibrationStatistics), CountsError> {
+    data.validate()?;
     let mut config = config.clone();
     config.groups = reference.composition.clone();
     config.temperature = Parameter::fixed(reference.temperature_k);
@@ -165,7 +209,44 @@ pub fn calibrate_counts(
     let mut start: Vec<_> = geometry.iter().map(|p| p.initial).collect();
     let mut bounds: Vec<_> = geometry.iter().map(|p| (p.lower, p.upper)).collect();
     let initial = reference.calibration(&start)?;
-    let counts_model = CountsModel::new(data, &initial, &config)?;
+    let plans: Vec<GroupPlan> = config
+        .groups
+        .iter()
+        .map(|g| {
+            g.members
+                .iter()
+                .map(|(data, f)| {
+                    Ok((
+                        Arc::new(nereids_physics::xs::CrossSectionPlan::new(data)?),
+                        *f,
+                    ))
+                })
+                .collect::<Result<_, CountsError>>()
+        })
+        .collect::<Result<_, _>>()?;
+    let sources_at = |level| -> Result<Arc<Sources>, CountsError> {
+        let t = reference.temperature_k;
+        let span = reference.source_span(data);
+        Ok(Arc::new(
+            plans
+                .iter()
+                .map(|g| {
+                    g.iter()
+                        .map(|(plan, _)| {
+                            #[cfg(test)]
+                            crate::model::SPECTRUM_BUILDS
+                                .set(crate::model::SPECTRUM_BUILDS.get() + 1);
+                            Ok(SourceSpectrum::new(plan, t, level, [t, t], span)?)
+                        })
+                        .collect::<Result<_, CountsError>>()
+                })
+                .collect::<Result<_, _>>()?,
+        ))
+    };
+    let sources = sources_at(0)?;
+    let prepared = Prepared::with_plans(data, &initial, &config, 0, Some(&plans), Some(&sources))?;
+    let prepared = Arc::new(prepared);
+    let counts_model = CountsModel::for_region(data, &config, prepared.clone())?;
     for p in &counts_model.parameters {
         start.push(p.initial);
         bounds.push((p.lower, p.upper));
@@ -195,7 +276,10 @@ pub fn calibrate_counts(
     let mut model = CalibrationModel {
         level: 0,
         data,
-        config,
+        config: &config,
+        cache: std::cell::RefCell::new(Some((start[..geometry.len()].to_vec(), prepared))),
+        plans: plans.clone(),
+        sources,
         reference,
         geometry,
         parameter_names: &parameter_names,
@@ -210,6 +294,8 @@ pub fn calibrate_counts(
         )?;
         let fine = CalibrationModel {
             level: model.level + 1,
+            sources: sources_at(model.level + 1)?,
+            cache: Default::default(),
             ..model.clone()
         };
         let Some(shift) = crate::fit::grid_shift(&model, &fine, &observed, &fit)? else {
@@ -248,8 +334,7 @@ pub fn calibrate_counts(
         .iter()
         .map(|&i| indices.iter().map(|&j| fit.covariance[i][j]).collect())
         .collect();
-    let reference_energy_ev =
-        CountsModel::at_level(data, &result, &model.config, model.level)?.reference_energy;
+    let reference_energy_ev = model.prepare(&fit.parameters)?.reference_energy;
     Ok((
         result,
         CalibrationStatistics {

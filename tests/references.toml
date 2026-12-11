@@ -902,7 +902,7 @@ source = "ENDF-102 Appendix D, MLBW elastic collision matrix at zero phase. At t
 
 ["nereids-physics::doppler::tests::free_gas_moments"]
 kind = "closed-form"
-source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7: 1/v invariance and constant times (1+1/(2z²))erf(z)+exp(-z²)/(sqrt(pi)z). scripts/doppler_reference.py, mpmath 1.4.1."
+source = "Larson, ORNL/TM-9179/R8, Eq. III B1.7: 1/v invariance and constant times (1+1/(2z²))erf(z)+exp(-z²)/(sqrt(pi)z). scripts/doppler_reference.py, mpmath 1.4.1. W-182 LRF=7 and Fe-56 LRF=3 use the direct Gauss-Kronrod oracle for every channel and slope."
 
 ["nereids-physics::doppler::tests::isolated_capture_voigt"]
 kind = "other-implementation"
@@ -911,7 +911,7 @@ source = "High-energy isolated s-wave Breit-Wigner capture convolved with a Gaus
 ["nereids-physics::doppler::tests::sammy_ex001_capture"]
 tier = "slow"
 kind = "other-implementation"
-source = "SAMMY 8.1.pre-b1 (9ea5e187), samexm_new/ex001_new/answers/ex001a.lst and ex001a.lpt, 300 K capture. Larson ORNL/TM-9179/R8 III.A.2–3, III.B.1, 396 auxiliary points."
+source = "SAMMY 8.1.pre-b1 (9ea5e187), samexm_new/ex001_new/answers/ex001a.lst and ex001a.lpt, 300 K capture. Larson ORNL/TM-9179/R8 III.A.2–3, III.B.1, 396 auxiliary points. Co-59 tr050 and Na-23 tr129 multi-level spectra use direct adaptive Gauss-Kronrod integration of Eq. III.B.1.7 as the oracle."
 
 ["nereids-physics::doppler::tests::resolution_rejects_unsorted_energies"]
 kind = "closed-form"
@@ -2061,3 +2061,8 @@ kind = "other-implementation"
 fixture = "crates/nereids-transmission/tests/data/saturated.csv"
 generator = "crates/nereids-transmission/tests/data/saturated.py"
 version = "SciPy 1.18.1, SLBW and Voigt attenuation with Gaussian and exponentially modified Gaussian bin probabilities, integrated by composite 20-point Gauss-Legendre quadrature."
+
+["nereids-gui::doppler_speed::seeded_multilevel_detector_timing"]
+tier = "slow"
+kind = "closed-form"
+source = "tests/doppler_speed.rs, LCG seed 0x6d38e7b514ace910, multiplier 6364136223846793005, increment 1. Four hundred Reich-Moore levels with mean spacing 4 eV and widths near 60 meV. Beer-Lambert means at 296 K and 0.00018 atoms/barn define the synthetic recovery values."

@@ -386,6 +386,56 @@ fn moderator_rates_and_physical_path() {
 
 #[test]
 fn gaussian_geometry_columns() {
+    let tungsten = nereids_endf::parser::parse_endf(include_str!(
+        "../../../../tests/data/rml/W-182-lrf3.endf"
+    ))
+    .unwrap();
+    let centre = EnergyScale::nominal(25.).tof_us(21.05962);
+    let edges: Vec<_> = (0..=12)
+        .map(|i| centre + (f64::from(i) - 6.) * 0.16)
+        .collect();
+    let centres: Vec<_> = edges.windows(2).map(|p| p[0].midpoint(p[1])).collect();
+    let mut layout_w = layout();
+    layout_w.densities[0] = Fixed(0.0001);
+    layout_w.time_zero_us = Free {
+        start: 0.,
+        lower: -1.,
+        upper: 1.,
+    };
+    layout_w.path_m = Free {
+        start: 25.,
+        lower: 24.,
+        upper: 26.,
+    };
+    layout_w.instrument = Instrument::Gaussian([
+        Free {
+            start: 0.1,
+            lower: 0.05,
+            upper: 0.2,
+        },
+        Fixed(0.),
+        Fixed(0.),
+    ]);
+    layout_w.temperature_k = Free {
+        start: 300.,
+        lower: 77.,
+        upper: 1000.,
+    };
+    let built = SPECTRUM_BUILDS.get();
+    let warm = TransmissionModel::at_level(
+        &centres,
+        &[vec![(&tungsten, 1.)]],
+        layout_w,
+        0,
+        Some(&edges),
+        None,
+    )
+    .unwrap();
+    warm.predict(&[300., 0.01, 25.01, 0.11]).unwrap();
+    warm.jacobian(&[300., 0.01, 25.01, 0.11]).unwrap();
+    assert_eq!(SPECTRUM_BUILDS.get(), built + 1);
+    warm.predict(&[301., 0.01, 25.01, 0.11]).unwrap();
+    assert_eq!(SPECTRUM_BUILDS.get(), built + 2);
     let center = 10.;
     let width = 0.025;
 
@@ -472,7 +522,10 @@ fn gaussian_geometry_columns() {
         )
         .unwrap()
     });
+    let prepared = SPECTRUM_BUILDS.get();
+    models[1].predict(&parameters).unwrap();
     let jac = models[1].jacobian(&parameters).unwrap();
+    assert_eq!(SPECTRUM_BUILDS.get(), prepared);
     for j in 0..5 {
         let h = 1e-4 * parameters[j].abs().max(1.);
         let mut left = parameters;
