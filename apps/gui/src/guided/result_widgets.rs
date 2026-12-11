@@ -440,23 +440,49 @@ fn write_export(
         )?,
     }
     let entries = std::fs::read_dir(stage)
-        .and_then(|files| files.collect::<Result<Vec<_>, _>>())
+        .and_then(|files| {
+            files
+                .map(|file| file.map(|f| f.path()))
+                .collect::<Result<Vec<_>, _>>()
+        })
         .map_err(|e| e.to_string())?;
-    for file in &entries {
-        let path = dir.join(file.file_name());
-        if path.try_exists().map_err(|e| e.to_string())? {
-            return Err(format!("File already exists: {}", path.display()));
-        }
-    }
-    for file in &entries {
-        let path = dir.join(file.file_name());
-        std::fs::hard_link(file.path(), &path).map_err(|e| format!("{}: {e}", path.display()))?;
-    }
+    publish_files(dir, &entries, |src, dst| std::fs::rename(src, dst))?;
     Ok(format!(
         "Exported {} file(s) to {}",
         entries.len(),
         dir.display()
     ))
+}
+
+pub(crate) fn publish_files(
+    dir: &std::path::Path,
+    staged: &[std::path::PathBuf],
+    rename: impl Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
+) -> Result<(), String> {
+    use std::fs::File;
+    let mut published = Vec::new();
+    for source in staged {
+        let dest = dir.join(source.file_name().expect("staged directory entry"));
+        let mut publish = || -> std::io::Result<()> {
+            let mut reserved = File::create_new(&dest)?;
+            published.push(dest.clone());
+            if rename(source, &dest).is_err() {
+                std::io::copy(&mut File::open(source)?, &mut reserved)?;
+                reserved.sync_all()?;
+            }
+            Ok(())
+        };
+        if let Err(error) = publish() {
+            let mut message = format!("{}: {error}", dest.display());
+            for path in published {
+                if let Err(error) = std::fs::remove_file(&path) {
+                    message.push_str(&format!("; removing {}: {error}", path.display()));
+                }
+            }
+            return Err(message);
+        }
+    }
+    Ok(())
 }
 
 fn export_tiff(

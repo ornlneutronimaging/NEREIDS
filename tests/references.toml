@@ -1777,7 +1777,7 @@ source = "Beer–Lambert product exp(-2500 n1) exp(-1000 E n2) at n1 = 0.00012 a
 
 ["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_export_directory_sets_state"]
 kind = "closed-form"
-source = "Selecting the export directory gives the chosen path."
+source = "Selecting the export directory gives the chosen path. Refused renames preserve the staged bytes through copy. A failed copy or an existing destination leaves only the pre-existing files."
 
 ["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_resolution_file_bad_file_sets_error"]
 kind = "closed-form"

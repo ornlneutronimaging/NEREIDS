@@ -31,6 +31,24 @@ fn dispatch_export_directory_sets_state() {
         .inject(DialogIntent::ExportDirectory, PathBuf::from("/tmp/exports"));
     dispatch_results(&mut state);
     assert_eq!(state.export_directory, Some(PathBuf::from("/tmp/exports")));
+    use crate::guided::result_widgets::publish_files;
+    let out = tempfile::tempdir().unwrap();
+    let stage = tempfile::tempdir_in(out.path()).unwrap();
+    let files = ["a", "b"].map(|name| stage.path().join(name));
+    std::fs::write(&files[0], b"first").unwrap();
+    let refused = |_: &std::path::Path, _: &std::path::Path| {
+        Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+    };
+    assert!(publish_files(out.path(), &files, refused).is_err());
+    assert!(!out.path().join("a").exists() && !out.path().join("b").exists());
+    std::fs::write(&files[1], b"second").unwrap();
+    std::fs::write(out.path().join("b"), b"existing").unwrap();
+    assert!(publish_files(out.path(), &files, |a, b| std::fs::rename(a, b)).is_err());
+    assert!(!out.path().join("a").exists());
+    assert_eq!(std::fs::read(out.path().join("b")).unwrap(), b"existing");
+    std::fs::remove_file(out.path().join("b")).unwrap();
+    publish_files(out.path(), &files[1..], refused).unwrap();
+    assert_eq!(std::fs::read(out.path().join("b")).unwrap(), b"second");
 }
 
 #[test]
