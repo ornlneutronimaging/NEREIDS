@@ -697,23 +697,26 @@ impl PyEnergyLaw {
     }
 }
 
-/// Analytical Ikeda–Carpenter instrument-resolution model.
-///
-/// Synthesizes a dense tabulated kernel at construction; pass
-/// [`IkedaCarpenter.as_tabulated`] anywhere a loaded resolution file is accepted
-/// (`forward_model`, `fit_spectrum_typed`, `calibrate_resolution`). Note that
-/// `precompute_cross_sections` does NOT take a resolution — broadening is applied
-/// after Beer–Lambert, not on the cross-sections. The synthesized kernel rides
-/// the *same* broadening path as a Monte-Carlo file, so the IC-vs-tabulated
-/// comparison differs only in kernel source.
-///
-/// Parameters: `alpha`/`r` are [`EnergyLaw`]s (fixed-or-fit general case),
-/// `beta` (1/µs) is the storage rate; optional `burst_sigma_us` (Gaussian) and
-/// `channel_fwhm_us` (triangle) fold in the proton-burst and chopper terms.
-#[pyclass(name = "IkedaCarpenter", skip_from_py_object)]
+/// Moderator resolution on the emission clock, with optional burst and channel broadening.
+#[pyclass(name = "IkedaCarpenter", from_py_object)]
 #[derive(Clone)]
 struct PyIkedaCarpenter {
     inner: Arc<IkedaCarpenter>,
+}
+
+#[derive(FromPyObject)]
+enum PyResolution {
+    Tabulated(PyTabulatedResolution),
+    Pulse(PyIkedaCarpenter),
+}
+
+impl From<PyResolution> for Resolution {
+    fn from(input: PyResolution) -> Self {
+        match input {
+            PyResolution::Tabulated(t) => Self::Tabulated(t.inner),
+            PyResolution::Pulse(p) => Self::IkedaCarpenter(p.inner),
+        }
+    }
 }
 
 #[pymethods]
@@ -1137,7 +1140,7 @@ fn forward_model<'py>(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     delta_e_us: Option<f64>,
     groups: Option<Vec<(PyIsotopeGroup, f64)>>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
@@ -1884,7 +1887,7 @@ fn build_resolution(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     delta_e_us: Option<f64>,
 ) -> PyResult<Option<Resolution>> {
     let has_gaussian = flight_path_m.is_some() || delta_t_us.is_some() || delta_l_m.is_some();
@@ -1900,7 +1903,7 @@ fn build_resolution(
         ));
     }
     if let Some(tab) = resolution {
-        Ok(Some(Resolution::Tabulated(tab.inner)))
+        Ok(Some(tab.into()))
     } else if let (Some(fp), Some(dt), Some(dl)) = (flight_path_m, delta_t_us, delta_l_m) {
         let de = delta_e_us.unwrap_or(0.0);
         let rp = GaussianParams::new(fp, dt, dl, de)
@@ -2072,7 +2075,7 @@ fn py_apply_resolution<'py>(
     py: Python<'py>,
     energies: PyReadonlyArray1<f64>,
     spectrum: PyReadonlyArray1<f64>,
-    resolution: PyTabulatedResolution,
+    resolution: PyResolution,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let e = energies.as_slice()?;
     let s = spectrum.as_slice()?;
@@ -2086,7 +2089,7 @@ fn py_apply_resolution<'py>(
     }
     validate_energy_grid(e)?;
 
-    let res_fn = Resolution::Tabulated(resolution.inner);
+    let res_fn = resolution.into();
 
     // Copy numpy slices to owned vectors so we can release the GIL.
     let e_owned = e.to_vec();
@@ -2741,7 +2744,7 @@ fn py_trace_detectability(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     delta_e_us: Option<f64>,
     snr_threshold: f64,
 ) -> PyResult<PyTraceDetectabilityReport> {
@@ -2842,7 +2845,7 @@ fn py_trace_detectability_survey(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     delta_e_us: Option<f64>,
     snr_threshold: f64,
 ) -> PyResult<Vec<(String, PyTraceDetectabilityReport)>> {
@@ -2949,7 +2952,7 @@ fn precompute_cross_sections<'py>(
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     delta_e_us: Option<f64>,
 ) -> PyResult<Vec<Bound<'py, PyArray1<f64>>>> {
     let e = energies.as_slice()?;
@@ -3268,7 +3271,7 @@ fn py_calibrate_energy(
     abundances: Vec<f64>,
     assumed_flight_path_m: f64,
     temperature_k: f64,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
 ) -> PyResult<PyCalibrationResult> {
     // Copy NumPy slices to owned `Vec<f64>` *before* `py.detach` so the
     // closure does not hold borrows into NumPy-owned memory across the GIL
@@ -3309,7 +3312,7 @@ fn py_calibrate_energy(
         .collect();
 
     let instrument = resolution.map(|r| nereids_physics::transmission::InstrumentParams {
-        resolution: nereids_physics::resolution::Resolution::Tabulated(r.inner.clone()),
+        resolution: r.into(),
     });
 
     let result = py.detach(move || {
@@ -4537,7 +4540,7 @@ fn py_spatial_map_typed<'py>(
     t0_init_us: f64,
     l_scale_init: f64,
     energy_scale_flight_path_m: f64,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
@@ -4929,7 +4932,7 @@ fn py_fit_counts_spectrum_typed<'py>(
     l_scale_init: f64,
     energy_scale_flight_path_m: f64,
     c: f64,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,
@@ -5369,7 +5372,7 @@ fn py_fit_spectrum_typed<'py>(
     t0_init_us: f64,
     l_scale_init: f64,
     energy_scale_flight_path_m: f64,
-    resolution: Option<PyTabulatedResolution>,
+    resolution: Option<PyResolution>,
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
     delta_l_m: Option<f64>,

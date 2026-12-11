@@ -16,7 +16,7 @@ const FAST_REACH_E_FOLDS: f64 = 40.0;
 
 const SLOW_REACH_E_FOLDS: f64 = 38.0;
 
-const MAX_TAU_SAMPLES: usize = 32768;
+const MAX_TAU_SAMPLES: usize = 19456;
 
 #[inline]
 fn storage_series(u: f64) -> f64 {
@@ -75,7 +75,7 @@ impl Pulse {
         if t <= 0.0 {
             return 1.0;
         }
-        if t == f64::INFINITY {
+        if t >= 2.0 * self.horizon() {
             return 0.0;
         }
         let at = self.alpha * t;
@@ -375,8 +375,9 @@ fn tau_geometry(
     };
     let tau_max = fast_reach + slow_reach;
 
-    let mut dtau_req = fast_reach / (n_tau as f64 - 1.0);
-    let mut floor = fast_reach / (MIN_N_TAU as f64 - 1.0);
+    let core_span = 18.0 / alpha;
+    let mut dtau_req = core_span / (n_tau as f64 - 1.0);
+    let mut floor = core_span / (MIN_N_TAU as f64 - 1.0);
     let mut fold_desc = String::new();
     if let Some(fwhm) = params.channel_fwhm_us
         && fwhm > 0.0

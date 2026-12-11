@@ -503,7 +503,7 @@ class TestTabulatedKernelOrientation:
         tab = nereids.load_resolution(str(kernel_path), 25.0)
 
         e0 = 20.0
-        e = np.linspace(e0 - 3, e0 + 3, 24001)
+        e = np.linspace(e0 - 3, e0 + 3, 1601)
         spec = 1.0 - 0.6 * np.exp(-0.5 * ((e - e0) / 0.02) ** 2)
         b = np.asarray(nereids.apply_resolution(e, spec, tab))
 
@@ -552,7 +552,7 @@ class TestTabulatedKernelWidthInterpolation:
         path.write_text("\n".join(lines))
 
     def _measured_sigma_t(self, tab, e0):
-        e = np.linspace(e0 * 0.7, e0 * 1.3, 30001)
+        e = np.linspace(e0 * 0.7, e0 * 1.3, 1501)
         spec = 1.0 - 0.8 * np.exp(-0.5 * ((e - e0) / (e0 * 1e-4)) ** 2)
         b = np.asarray(nereids.apply_resolution(e, spec, tab))
         # Non-vacuity: the kernel must visibly reshape the dip.

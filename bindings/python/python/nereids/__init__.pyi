@@ -339,14 +339,7 @@ class EnergyLaw:
         ...
 
 class IkedaCarpenter:
-    """Analytical Ikeda-Carpenter instrument-resolution model.
-
-    Synthesizes a dense tabulated kernel at construction; pass
-    :meth:`as_tabulated` anywhere a loaded resolution file is accepted
-    (``forward_model``, ``fit_spectrum_typed``, ``calibrate_resolution``).
-    Note ``precompute_cross_sections`` does NOT take a resolution -- broadening
-    is applied after Beer-Lambert, not on the cross-sections.
-    """
+    """Moderator resolution on the emission clock, with optional burst and channel broadening."""
 
     def __init__(
         self,
@@ -730,7 +723,7 @@ def forward_model(
     flight_path_m: float | None = None,
     delta_t_us: float | None = None,
     delta_l_m: float | None = None,
-    resolution: TabulatedResolution | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | None = None,
     delta_e_us: float | None = None,
     groups: list[tuple[IsotopeGroup, float]] | None = None,
 ) -> NDArray[np.float64]:
@@ -887,7 +880,7 @@ def load_resolution(
 def apply_resolution(
     energies: NDArray[np.float64],
     spectrum: NDArray[np.float64],
-    resolution: TabulatedResolution,
+    resolution: TabulatedResolution | IkedaCarpenter,
 ) -> NDArray[np.float64]:
     """Apply tabulated resolution broadening to a spectrum."""
     ...
@@ -1179,7 +1172,7 @@ def trace_detectability(
     flight_path_m: float | None = None,
     delta_t_us: float | None = None,
     delta_l_m: float | None = None,
-    resolution: TabulatedResolution | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | None = None,
     delta_e_us: float | None = None,
     snr_threshold: float = 3.0,
 ) -> TraceDetectabilityReport:
@@ -1197,7 +1190,7 @@ def trace_detectability_survey(
     flight_path_m: float | None = None,
     delta_t_us: float | None = None,
     delta_l_m: float | None = None,
-    resolution: TabulatedResolution | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | None = None,
     delta_e_us: float | None = None,
     snr_threshold: float = 3.0,
 ) -> list[tuple[str, TraceDetectabilityReport]]:
@@ -1211,7 +1204,7 @@ def precompute_cross_sections(
     flight_path_m: float | None = None,
     delta_t_us: float | None = None,
     delta_l_m: float | None = None,
-    resolution: TabulatedResolution | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | None = None,
     delta_e_us: float | None = None,
 ) -> list[NDArray[np.float64]]:
     """Precompute Doppler-broadened total cross-sections.
@@ -1421,7 +1414,7 @@ def calibrate_energy(
     abundances: list[float],
     assumed_flight_path_m: float,
     temperature_k: float = 293.6,
-    resolution: TabulatedResolution | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | None = None,
 ) -> CalibrationResult:
     """Calibrate the energy axis by fitting flight path and TOF delay.
 
@@ -1499,7 +1492,7 @@ def spatial_map_typed(
     t0_init_us: float = 0.0,
     l_scale_init: float = 1.0,
     energy_scale_flight_path_m: float = 25.0,
-    resolution: TabulatedResolution | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | None = None,
     flight_path_m: float | None = None,
     delta_t_us: float | None = None,
     delta_l_m: float | None = None,
@@ -1594,7 +1587,7 @@ def fit_spectrum_typed(
     t0_init_us: float = 0.0,
     l_scale_init: float = 1.0,
     energy_scale_flight_path_m: float = 25.0,
-    resolution: TabulatedResolution | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | None = None,
     flight_path_m: float | None = None,
     delta_t_us: float | None = None,
     delta_l_m: float | None = None,
@@ -1668,7 +1661,7 @@ def fit_counts_spectrum_typed(
     l_scale_init: float = 1.0,
     energy_scale_flight_path_m: float = 25.0,
     c: float = 1.0,
-    resolution: TabulatedResolution | None = None,
+    resolution: TabulatedResolution | IkedaCarpenter | None = None,
     flight_path_m: float | None = None,
     delta_t_us: float | None = None,
     delta_l_m: float | None = None,

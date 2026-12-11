@@ -81,19 +81,7 @@ const IC_A1_MIN: f64 = 1e-3;
 const IC_A1_MAX: f64 = 2.0;
 /// Optimizer start for `a1` — small positive (a mostly-√E law).
 const IC_A1_X0: f64 = 0.05;
-/// Lower box bound on the storage (slow) rate `β` (µs⁻¹). Covers the
-/// canonical Ikeda–Carpenter ambient-moderator value β ≈ 0.031 µs⁻¹
-/// (NIM A239 (1985) 536; also Mantid `IkedaCarpenterPV`'s β default) with
-/// margin below it. The τ-grid is prompt-anchored and capped (nereids-physics
-/// `MAX_TAU_SAMPLES`), so the 16/β ≈ 800 µs tail at this bound stays sampled
-/// at a ≈ 0.098 µs capped step — fine enough for the default 0.35 µs (and
-/// any ≥ ~0.3 µs) PSR triangle and for prompt rates up to α ≈ 26 µs⁻¹. A
-/// fitted PSR near its 0.05 µs floor combined with β near this bound is
-/// unresolvable within the cap; such θ are treated as infeasible points
-/// (∞ objective) during the search, never as a calibration abort — see
-/// `ic_box_worst_corner_synthesizes_within_tau_cap` /
-/// `ic_unresolvable_theta_errs_in_build_resolution` /
-/// `ic_infeasible_pocket_inside_box_completes_calibration`.
+/// Minimum fitted storage rate in inverse microseconds.
 const IC_BETA_MIN: f64 = 0.02;
 /// Upper box bound on `β`: at 5 µs⁻¹ the storage tail is as fast as the
 /// prompt core itself (α range), beyond which β↔α are indistinguishable.
@@ -865,22 +853,6 @@ pub fn calibrate_resolution(
         );
         bounds.push((POSITION_L_SCALE_MIN, POSITION_L_SCALE_MAX));
     }
-    // PRE-FLIGHT the start (#645 round 3, F1): synthesize the resolution once
-    // at x0 before any optimization. A start whose kernel cannot be
-    // synthesized — e.g. any PSR triangle under ~58.6 ns: the default β/R
-    // start (β = 0.1, R = 0.1) spans a 16/β = 160 µs storage tail, capping
-    // the τ-step at 160/8191 ≈ 19.53 ns, above such a triangle's FWHM/3
-    // resolution floor (note the PSR fit-box floor 0.05 µs = 50 ns is ITSELF
-    // in this class, so a `>= PSR_FWHM_US_MIN` value check could not cover
-    // it) — passes every value-level config check above yet makes EVERY
-    // initial-simplex vertex infeasible (∞ objective): the Nelder–Mead
-    // objective range is then ∞ − ∞ = NaN, so it can never self-converge,
-    // burns max_iter, and used to die late with the generic "no
-    // finite-objective" error blaming the forward model. Reject the START
-    // precisely instead, surfacing the τ-geometry/synthesis diagnosis. A θ
-    // that becomes infeasible only DURING the search remains an ∞ point the
-    // simplex steps away from (see the objective below) — this pre-flight
-    // rejects only an infeasible start.
     if let Err(synth_err) = build_resolution(&family, &x0, e_min, e_max, config) {
         let psr_note = if matches!(family, ResolutionFamily::IkedaCarpenter { .. }) {
             format!(
@@ -2307,21 +2279,6 @@ mod tests {
 
     #[test]
     fn rejects_infeasible_psr_start_width() {
-        // Review #645 round 3, F1: a nonzero PSR width in (0, ~58.6 ns)
-        // passes every value-level check (finite / sign / ceiling) yet cannot
-        // be SYNTHESIZED at the optimizer start: the default β/R start
-        // (β = 0.1, R = 0.1 > R_NEGLIGIBLE) spans a 16/β = 160 µs storage
-        // tail, capping the τ-step at 160/8191 ≈ 19.53 ns, and tau_geometry
-        // rejects any triangle whose FWHM/3 floor is below that (fwhm <
-        // ~58.6 ns). Every initial-simplex vertex was then ∞ (objective range
-        // ∞ − ∞ = NaN — no self-convergence), so the calibration burned
-        // max_iter and died with the generic "no finite-objective" error
-        // blaming the forward model. The pre-flight must reject the START
-        // precisely, surfacing the τ-geometry diagnosis and naming
-        // psr_fwhm_ns. The fit_psr arm starts AT the fit-box floor
-        // PSR_FWHM_US_MIN = 0.05 µs (50 ns), which is itself infeasible at
-        // the default start — proof that a `>= PSR_FWHM_US_MIN` value check
-        // would not be sufficient.
         let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let e: Vec<f64> = (0..60).map(|i| 15.0 + i as f64 * 0.2).collect();
@@ -2454,21 +2411,6 @@ mod tests {
 
     #[test]
     fn ic_box_worst_corner_synthesizes_within_tau_cap() {
-        // #645 F1: the calibrator's box must not abort a calibration on an
-        // unresolvable τ-grid. Worst corner of the box in the τ-cap sense:
-        // β at its floor (slow reach 16/β = 800 µs — the longest admitted
-        // storage tail, so the capped step is at its widest ≈ 0.098 µs),
-        // R = 1 (storage fully active), a1 at its ceiling and a0 at the
-        // documented physical ceiling (α ≈ 1–3 µs⁻¹ in the eV regime ⇒
-        // a0 ≈ 0.2–0.5, see IC_A0_MIN), at the calibrator's default
-        // n_tau = 500 on a representative eV-regime synthesis window. The
-        // capped step resolves both the PSR triangle box (0.35 µs default
-        // pin up to the 1 µs fitted ceiling: ≥ 3 samples per side) and any
-        // prompt core with α ≤ 18/(7 · 0.098) ≈ 26 µs⁻¹ — far above eV-regime
-        // moderator physics. (The remaining unresolvable pockets — a fitted
-        // PSR near its 0.05 µs floor together with β near its floor, or
-        // a0 driven ~50× past the physical ceiling — are handled as
-        // infeasible points, see the companion test below.)
         let cfg = CalibrationConfig::default();
         for fwhm_us in [DEFAULT_PSR_FWHM_NS * NS_TO_US, PSR_FWHM_US_MAX] {
             let corner = IkedaCarpenterParams {
@@ -2496,14 +2438,6 @@ mod tests {
 
     #[test]
     fn ic_unresolvable_theta_errs_in_build_resolution() {
-        // A θ inside the box can still be unresolvable: a fitted PSR at its
-        // 0.05 µs floor against β at its own floor needs a τ-step ≤ FWHM/3 ≈
-        // 0.017 µs across an 800 µs storage tail — past the 8192-sample cap.
-        // This test asserts the build_resolution half only: such θ must Err.
-        // The calibration-level half — the objective maps that Err to an ∞
-        // point the simplex steps away from, never aborting the calibration —
-        // is asserted by ic_infeasible_pocket_inside_box_completes_calibration
-        // below (#645 round 3, F4).
         let cfg = CalibrationConfig::default();
         let theta = [
             IC_A0_X0.ln(),
@@ -2521,18 +2455,6 @@ mod tests {
 
     #[test]
     fn ic_infeasible_pocket_inside_box_completes_calibration() {
-        // Review #645 round 3, F4 — the calibration-level half of the claim
-        // above: with fit_psr the box CONTAINS the unresolvable pocket (PSR
-        // near its 0.05 µs floor against β near its own floor), and the
-        // simplex demonstrably brushes it — the 60 ns start sits just above
-        // the ~58.6 ns feasibility edge at the default β/R start (the
-        // pre-flight passes: 60/3 = 20 ns floor > 19.53 ns capped step), so
-        // the FIRST simplex already carries an ∞ vertex: the β-decreased
-        // vertex (ln β step is negative, β 0.1 → ~0.089) widens the storage
-        // reach to ~180 µs and the capped step to ~21.9 ns, past the 20 ns
-        // floor. The optimizer must treat such vertices as infeasible points
-        // and finish: Ok, finite χ², decoded resolution inside the box. Tiny
-        // grid/iteration budget — this asserts non-abortion, not fit quality.
         let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let e: Vec<f64> = (0..60).map(|i| 15.0 + i as f64 * 0.2).collect();

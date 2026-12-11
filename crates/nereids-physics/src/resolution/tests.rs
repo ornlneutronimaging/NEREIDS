@@ -149,6 +149,10 @@ fn detector_bin_quadrature() {
             assert!((p - q).abs() < tolerance, "{p} != {q}");
         }
         assert!((rows[0].iter().sum::<f64>() - 1.0).abs() < 1e-12);
+        let whole = resolution
+            .detector_bin_probabilities(&[200.], &[-1e300, 1e300])
+            .unwrap();
+        assert_eq!(whole[0], [1.0]);
     }
 }
 
