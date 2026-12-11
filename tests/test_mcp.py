@@ -80,3 +80,21 @@ def _check_manifest(tmp_path, case):
                 np.testing.assert_allclose(archive["fitted_densities"], [0.])
     else:
         assert validation["errors"] == dry["validation"]["errors"] == [run["error"]]
+
+
+def test_single_spectrum_cube_mean(tmp_path, monkeypatch):
+    from nereids.mcp import workflow
+
+    np.savez(tmp_path / "roi.npz", energies_ev=[52., 51., 50.],
+             transmission=[[[2., 4.]], [[5., 99.]], [[99., 99.]]],
+             uncertainty=[[[3., 4.]], [[7., np.inf]], [[np.inf, np.inf]]])
+    seen = {}
+    def capture(times, transmission, sigma, **options):
+        seen.update(values=transmission, sigma=sigma, excluded=options.get("excluded"))
+    monkeypatch.setattr(workflow.nereids, "fit_transmission", capture)
+    manifest = {"frontmatter": {"analysis": {"isotopes": [IRON], "data": {
+        "path": "roi.npz", "kind": "transmission", "flight_path_m": 10.}}}}
+    workflow._process_single_spectrum(tmp_path, manifest, None)
+    np.testing.assert_allclose(seen["values"][:2], [3., 5.])
+    np.testing.assert_allclose(seen["sigma"][:2], [2.5, 7.])
+    np.testing.assert_array_equal(seen["excluded"], [False, False, True])

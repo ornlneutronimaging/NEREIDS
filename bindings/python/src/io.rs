@@ -131,6 +131,21 @@ fn normalize<'py>(
     ))
 }
 
+#[pyfunction]
+fn _region_spectrum(
+    values: PyReadonlyArray3<f64>,
+    sigma: PyReadonlyArray3<f64>,
+) -> PyResult<(Vec<f64>, Vec<f64>, Vec<bool>)> {
+    let values = values.as_array();
+    let (_, rows, columns) = values.dim();
+    norm::region_spectrum(
+        values,
+        sigma.as_array(),
+        (0..rows).flat_map(|y| (0..columns).map(move |x| (y, x))),
+    )
+    .map_err(map_io_error)
+}
+
 /// Convert TOF bin edges to energy bin centers.
 ///
 /// Returns the geometric mean of adjacent energy bin edges (ascending order).
@@ -728,6 +743,7 @@ fn nexus_data_to_py(py: Python<'_>, data: nereids_io::nexus::NexusHistogramData)
 }
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(_region_spectrum, m)?)?;
     m.add_class::<PyNexusMetadata>()?;
     m.add_class::<PyNexusData>()?;
     m.add_class::<PyRunHealth>()?;

@@ -158,6 +158,49 @@ pub fn average_roi(
     Ok(roi.mean_axis(Axis(2)).unwrap().mean_axis(Axis(1)).unwrap())
 }
 
+/// Average selected pixels per bin and propagate independent standard uncertainties.
+///
+/// Non-finite observations and nonpositive or non-finite uncertainties are excluded.
+/// The third vector marks bins without any usable pixels.
+pub fn region_spectrum(
+    transmission: ndarray::ArrayView3<'_, f64>,
+    uncertainty: ndarray::ArrayView3<'_, f64>,
+    pixels: impl IntoIterator<Item = (usize, usize)>,
+) -> Result<(Vec<f64>, Vec<f64>, Vec<bool>), IoError> {
+    if transmission.dim() != uncertainty.dim() {
+        return Err(IoError::ShapeMismatch(
+            "transmission and uncertainty dimensions must agree".into(),
+        ));
+    }
+    let (bins, rows, columns) = transmission.dim();
+    let mut means = vec![0.; bins];
+    let mut errors = vec![0_f64; bins];
+    let mut counts = vec![0_usize; bins];
+    for (y, x) in pixels {
+        if y >= rows || x >= columns {
+            return Err(IoError::InvalidParameter(
+                "region exceeds detector dimensions".into(),
+            ));
+        }
+        for k in 0..bins {
+            let v = transmission[[k, y, x]];
+            let s = uncertainty[[k, y, x]];
+            if v.is_finite() && s.is_finite() && s > 0. {
+                means[k] += v;
+                errors[k] = errors[k].hypot(s);
+                counts[k] += 1;
+            }
+        }
+    }
+    for k in 0..bins {
+        if counts[k] > 0 {
+            means[k] /= counts[k] as f64;
+            errors[k] /= counts[k] as f64;
+        }
+    }
+    Ok((means, errors, counts.iter().map(|&n| n == 0).collect()))
+}
+
 /// Identify pixels with zero counts in every frame.
 ///
 /// Counts must be finite and nonnegative. An empty time axis marks every pixel dead.

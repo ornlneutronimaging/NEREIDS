@@ -390,10 +390,13 @@ def _process_single_spectrum(
         if len(energies) != len(transmission):
             raise ValueError("energy axis and transmission lengths differ")
         if transmission.ndim == 3:
-            transmission = np.ascontiguousarray(np.nanmean(transmission, axis=(1, 2)))
-            uncertainty = np.ascontiguousarray(
-                np.sqrt(np.nanmean(np.square(uncertainty), axis=(1, 2)))
-            )
+            from ..nereids import _region_spectrum
+            roi = data_config.get("roi") or config.get("roi")
+            transmission, uncertainty, missing = _region_spectrum(
+                _apply_roi(transmission, roi), _apply_roi(uncertainty, roi))
+            transmission = np.asarray(transmission)
+            if any(missing):
+                fit_config = dict(fit_config, excluded=np.logical_or(fit_config.get("excluded", False), missing))
         if transmission.ndim != 1:
             raise ValueError("single_spectrum transmission arrays must be 1D or 3D")
         times, kwargs = _transmission_arguments(energies, fit_config, resolution, data_config, arrays)

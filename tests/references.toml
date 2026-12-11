@@ -1,3 +1,4 @@
+"tests/test_mcp.py::test_single_spectrum_cube_mean" = { kind = "closed-form", source = "Independent errors give sigma(mean) = sqrt(sum(sigma_i^2))/N over valid pixels." }
 "nereids-io::tiff::tests::unsummed_frame_order" = { kind = "closed-form", source = "Numeric acquisition order places chunk 2 before 10 and frame 2 before 10." }
 "nereids-io::tiff::tests::numbered_legacy_frames" = { kind = "closed-form", source = "Numeric suffix 2 precedes 10." }
 # Key each table by its nextest binary ID and test name (joined by ::), or its pytest node ID.
