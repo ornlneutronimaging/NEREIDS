@@ -255,7 +255,8 @@ impl Acquisition {
                 .collect::<Result<_, _>>()?,
         };
         let fitted = map_counts(&cube, &self.calibration, &self.config, &|i, n| {
-            progress(i, n);
+            let pooled = n - coords.len();
+            progress(i.saturating_sub(pooled), coords.len());
             false
         })
         .map_err(|e| e.to_string())?;

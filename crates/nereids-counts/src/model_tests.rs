@@ -69,6 +69,20 @@ fn density_gain_and_log_transmission_variance() {
         close(c, 100.0_f64.ln(), 2e-8);
     }
 
+    let d = data(4);
+    let mut c = calibration();
+    c.resolution = Resolution::Gaussian(GaussianParams::new(10., 14.27, 0.01, 0.).unwrap());
+    let mut cfg = config();
+    cfg.groups = vec![resonance()];
+    let model = CountsModel::new(&d, &c, &cfg).unwrap();
+    let p: Vec<_> = model.parameters.iter().map(|v| v.initial).collect();
+    let (open, sample) = model.predict(&p).unwrap();
+    assert!(
+        open.iter()
+            .chain(&sample)
+            .all(|&mu| mu.is_finite() && mu > 0.)
+    );
+
     let mut d = data(20);
     d.bin_edges_us = (0..=20).map(f64::from).collect();
     let mut c = calibration();
@@ -192,7 +206,14 @@ fn map_and_invalid_acquisitions() {
     let cube = CountsCube {
         regions: vec![good.clone(), zero.clone()],
     };
-    let out = map_counts(&cube, &c, &cfg, &|_, _| false).unwrap();
+    let calls = std::cell::RefCell::new(Vec::new());
+    let out = map_counts(&cube, &c, &cfg, &|done, total| {
+        calls.borrow_mut().push((done, total));
+        done == total
+    })
+    .unwrap();
+    assert_eq!(calls.into_inner(), [(0, 2), (1, 2), (2, 2)]);
+    assert!(out.complete);
     assert!(out.fits[0].is_ok());
     assert_eq!(out.fits[1].as_ref().unwrap_err(), &CountsError::NoCounts);
     let mut bad = good.clone();
@@ -574,10 +595,17 @@ fn poisson_joint_geometry_calibration() {
     let mut d = data(30);
     d.bin_edges_us = (0..=30).map(|i| 50. + 4. * f64::from(i)).collect();
     d.exposure_ratio = 1.;
-    for (i, row) in include_str!("model_tests/geometry_counts.csv")
-        .lines()
-        .enumerate()
-    {
+    let mut fixture = include_str!("model_tests/geometry_counts.csv").lines();
+    let (se_t0, se_path) = fixture
+        .next()
+        .unwrap()
+        .strip_prefix("# se_t0_us,se_flight_path_m=")
+        .unwrap()
+        .split_once(',')
+        .unwrap();
+    let se_t0: f64 = se_t0.parse().unwrap();
+    let se_path: f64 = se_path.parse().unwrap();
+    for (i, row) in fixture.enumerate() {
         let (o, s) = row.split_once(',').unwrap();
         d.open[i] = o.parse().unwrap();
         d.sample[i] = s.parse().unwrap();
@@ -611,6 +639,8 @@ fn poisson_joint_geometry_calibration() {
     );
     let cov = &fitted.covariance;
     let (st, sl) = (cov[0][0].unwrap().sqrt(), cov[1][1].unwrap().sqrt());
+    close(st, se_t0, 0.2 * se_t0);
+    close(sl, se_path, 0.2 * se_path);
     close(fitted.energy_scale.t0_us, 1.7, 3. * st);
     close(fitted.energy_scale.flight_path_m, 9.75, 3. * sl);
     close(cov[0][1].unwrap() / (st * sl), -0.97, 0.04);
