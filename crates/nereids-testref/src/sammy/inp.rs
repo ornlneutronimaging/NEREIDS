@@ -46,7 +46,12 @@ pub(super) fn parse_sammy_inp(content: &str) -> Result<SammyInpConfig, SammyPars
     let mut target_spin = 0.0;
     let mut spin_groups = Vec::new();
     let mut no_broadening = false;
+    let mut low_energy_cutoff = 0.0;
+    let mut use_cutoff = false;
+    let mut high_energy_gaussian = false;
+    let mut channel_widths = Vec::new();
 
+    let mut unsupported_curve = None;
     let mut idx = 2;
     while idx < lines.len() {
         let trimmed = lines[idx].trim();
@@ -55,9 +60,16 @@ pub(super) fn parse_sammy_inp(content: &str) -> Result<SammyInpConfig, SammyPars
             break;
         }
         let upper = trimmed.to_uppercase();
-        if upper.starts_with("BROADENING IS NOT") || upper.contains("NO LOW-ENERGY BROADENING") {
+        if upper == "CLM" || upper.starts_with("USE CRYSTAL LATTICE") {
+            unsupported_curve = Some("crystal-lattice Doppler broadening");
+        }
+        if upper.starts_with("BROADENING IS NOT") {
             no_broadening = true;
         }
+        high_energy_gaussian |= upper == "HEGA"
+            || upper.starts_with("HIGH ENERGY GAUSSIAN")
+            || upper.starts_with("USE MULTI-STYLE DOPP");
+        use_cutoff |= upper.starts_with("NO LOW-ENERGY BROADE");
         idx += 1;
     }
 
@@ -81,24 +93,79 @@ pub(super) fn parse_sammy_inp(content: &str) -> Result<SammyInpConfig, SammyPars
 
     if card5_present && idx < lines.len() {
         let card5_fields: Vec<&str> = lines[idx].split_whitespace().collect();
-        if card5_fields.len() >= 2 {
+        if !card5_fields.is_empty() {
             temperature_k = card5_fields[0]
                 .parse::<f64>()
                 .map_err(|e| SammyParseError::new(format!("Card 5: temperature: {e}")))?;
-            flight_path_m = card5_fields[1]
-                .parse::<f64>()
-                .map_err(|e| SammyParseError::new(format!("Card 5: flight_path: {e}")))?;
+            if card5_fields.len() >= 2 {
+                flight_path_m = card5_fields[1]
+                    .parse::<f64>()
+                    .map_err(|e| SammyParseError::new(format!("Card 5: flight_path: {e}")))?;
+            }
             if card5_fields.len() >= 3 {
-                delta_l_sammy = card5_fields[2].parse().unwrap_or(0.0);
+                delta_l_sammy = parse_fortran_float(card5_fields[2])
+                    .map_err(|_| SammyParseError::new("invalid resolution width"))?;
             }
             if card5_fields.len() >= 4 {
-                delta_e_sammy = card5_fields[3].parse().unwrap_or(0.0);
+                delta_e_sammy = parse_fortran_float(card5_fields[3])
+                    .map_err(|_| SammyParseError::new("invalid resolution width"))?;
             }
             if card5_fields.len() >= 5 {
-                delta_g_sammy = card5_fields[4].parse().unwrap_or(0.0);
+                delta_g_sammy = parse_fortran_float(card5_fields[4])
+                    .map_err(|_| SammyParseError::new("invalid resolution width"))?;
             }
         }
+        if use_cutoff {
+            low_energy_cutoff = card5_fields
+                .get(6)
+                .unwrap_or(&"0")
+                .parse()
+                .map_err(|_| SammyParseError::new("invalid low-energy cutoff"))?;
+        }
         idx += 1;
+    }
+
+    if delta_g_sammy < 0.0 {
+        let mut header = lines
+            .get(idx)
+            .ok_or_else(|| SammyParseError::new("missing channel-width intervals"))?
+            .split_whitespace();
+        let minimum: f64 = header
+            .next()
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| SammyParseError::new("invalid minimum channel width"))?;
+        let intervals: usize = header
+            .next()
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| SammyParseError::new("invalid channel-width count"))?;
+        idx += 1;
+        while channel_widths.len() < intervals {
+            let row = lines
+                .get(idx)
+                .ok_or_else(|| SammyParseError::new("missing channel-width interval"))?;
+            let mut fields = row.split_whitespace();
+            while let Some(end) = fields.next() {
+                let end = parse_fortran_float(end)
+                    .map_err(|_| SammyParseError::new("invalid channel boundary"))?;
+                let factor = fields
+                    .next()
+                    .and_then(|s| parse_fortran_float(s).ok())
+                    .ok_or_else(|| SammyParseError::new("invalid channel width"))?;
+                let width = minimum * factor;
+                if !end.is_finite()
+                    || !width.is_finite()
+                    || width < 0.0
+                    || end <= channel_widths.last().map_or(0.0, |&(upper, _)| upper)
+                {
+                    return Err(SammyParseError::new("invalid channel-width interval"));
+                }
+                channel_widths.push((end, width));
+            }
+            idx += 1;
+        }
+        if channel_widths.len() != intervals {
+            return Err(SammyParseError::new("wrong channel-width count"));
+        }
     }
 
     if idx < lines.len() {
@@ -112,6 +179,10 @@ pub(super) fn parse_sammy_inp(content: &str) -> Result<SammyInpConfig, SammyPars
                 .map_err(|e| SammyParseError::new(format!("Card 6: thickness: {e}")))?;
         }
         idx += 1;
+    }
+
+    if scattering_radius_fm == 0.0 {
+        scattering_radius_fm = 1.45 * (crate::NEUTRON_MASS_U * (1.0 + awr)).cbrt();
     }
 
     let mut observation_type = SammyObservationType::default();
@@ -172,10 +243,15 @@ pub(super) fn parse_sammy_inp(content: &str) -> Result<SammyInpConfig, SammyPars
         delta_e_sammy,
         delta_g_sammy,
         no_broadening,
+        high_energy_gaussian: high_energy_gaussian || use_cutoff,
+        low_energy_cutoff,
+        channel_widths,
+        time_calibration: None,
         scattering_radius_fm,
         thickness_atoms_barn,
         target_spin,
         spin_groups,
+        unsupported_curve,
         observation_type,
     })
 }
@@ -237,6 +313,9 @@ fn parse_spin_groups(lines: &[&str]) -> Result<(Vec<SammySpinGroup>, f64), Sammy
             }
         };
 
+        if !abundance.is_finite() || abundance < 0.0 {
+            return Err(SammyParseError::new("invalid spin-group abundance"));
+        }
         let tspin_start = 30;
         let group_target_spin = {
             let s = col(line, tspin_start, tspin_start + 5);
@@ -253,7 +332,7 @@ fn parse_spin_groups(lines: &[&str]) -> Result<(Vec<SammySpinGroup>, f64), Sammy
         }
 
         let isotope_label = if line.len() > 36 {
-            let s = line[36..].trim();
+            let s = line[36..].split_whitespace().next().unwrap_or("");
             if s.is_empty() {
                 None
             } else {

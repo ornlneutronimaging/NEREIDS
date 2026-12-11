@@ -360,3 +360,33 @@ fn theory_initial(point: &SammyPltRecord) -> f64 { point.theory_initial }
 use nereids_testref::sammy::*;
 fn theory_final(point: &SammyPltRecord) -> f64 { point.theory_final }
 ```
+
+## high_energy_gaussian
+
+```rust
+use nereids_testref::sammy::SammyInpConfig;
+fn uses_hega(input: &SammyInpConfig) -> bool { input.high_energy_gaussian }
+```
+
+## low_energy_cutoff
+
+```rust
+use nereids_testref::sammy::SammyInpConfig;
+fn above_cutoff(input: &SammyInpConfig, energy_ev: f64) -> bool { energy_ev >= input.low_energy_cutoff }
+```
+
+## channel_widths
+
+```rust
+use nereids_testref::sammy::SammyInpConfig;
+fn time_bins(input: &SammyInpConfig) -> &[(f64, f64)] { &input.channel_widths }
+```
+
+## time_calibration
+
+```rust
+use nereids_testref::sammy::SammyInpConfig;
+fn fitted_path(input: &SammyInpConfig) -> f64 {
+    input.flight_path_m * input.time_calibration.map_or(1.0, |(_, factor)| factor)
+}
+```

@@ -41,7 +41,7 @@ struct SammyResonance {
 #[derive(Debug, Clone)]
 struct IsotopicMass {
     awr: f64,
-    abundance: f64,
+    abundance: Option<f64>,
     spin_groups: Vec<u32>,
 }
 
@@ -84,9 +84,17 @@ pub struct SammyInpConfig {
     pub delta_e_sammy: f64,
     pub delta_g_sammy: f64,
     pub no_broadening: bool,
+    pub high_energy_gaussian: bool,
+    /// Lower energy limit for Doppler broadening, in eV.
+    pub low_energy_cutoff: f64,
+    /// Upper energy in eV and time-bin width in microseconds.
+    pub channel_widths: Vec<(f64, f64)>,
+    /// Time zero in microseconds and flight-path multiplier.
+    pub time_calibration: Option<(f64, f64)>,
     pub scattering_radius_fm: f64,
     pub thickness_atoms_barn: f64,
     pub target_spin: f64,
+    unsupported_curve: Option<&'static str>,
     spin_groups: Vec<SammySpinGroup>,
     pub observation_type: SammyObservationType,
 }
@@ -208,19 +216,32 @@ fn parse_endf_deck(text: &str) -> Result<ResonanceData, nereids_endf::parser::En
         .rsplit_once('\n')
         .filter(|(_, last)| last.trim() == "2")
         .map_or(text, |(records, _)| records);
+    if records.lines().take(2).count() == 2
+        && records
+            .lines()
+            .take(2)
+            .all(|line| line.starts_with(" 9.524101+4") && line.get(66..75) == Some("9543 2151"))
+    {
+        // ENDF-102 §0.5: MAT 9543 identifies ground-state Am-241; ZA and ZAI are 95241.
+        let mut am241 = records.to_owned();
+        let second = records.find('\n').unwrap() + 1;
+        am241.replace_range(second..second + 11, " 9.524100+4");
+        am241.replace_range(..11, " 9.524100+4");
+        return nereids_endf::parser::parse_endf(&am241);
+    }
     nereids_endf::parser::parse_endf(records)
 }
 
 #[cfg(test)]
 mod unbroadened;
 
-use convert::{sammy_to_resonance_data, sammy_to_resonance_data_multi};
+use convert::sammy_to_resonance_data_multi;
 use inp::parse_sammy_inp;
 use par::parse_sammy_par;
 use std::path::{Path, PathBuf};
 
 pub struct SammyCase {
-    /// Resonance data and atom fractions for the sample isotopes.
+    /// Resonance data and abundance for each group of equally weighted channels.
     pub resonance_data: Vec<(ResonanceData, f64)>,
     pub conditions: SammyInpConfig,
     pub reference_curve: Vec<SammyPltRecord>,
@@ -328,6 +349,32 @@ fn read_conditions(input: &str, parameters: &str) -> Result<SammyInpConfig, Samm
         inp.delta_g_sammy = dg.unwrap_or(inp.delta_g_sammy);
         inp.delta_e_sammy = de.unwrap_or(inp.delta_e_sammy);
     }
+    if let Some(row) = parameters
+        .lines()
+        .find(|line| line.to_ascii_uppercase().starts_with("TZERO"))
+    {
+        let field = |i: usize| -> Result<f64, SammyParseError> {
+            parse_fortran_float(row.get(i..(i + 10).min(row.len())).unwrap_or("").trim())
+                .map_err(|_| SammyParseError::new("invalid TZERO parameter"))
+        };
+        inp.time_calibration = Some((field(10)?, field(30)?));
+        if inp.flight_path_m == 0.0 {
+            inp.flight_path_m = field(50)?;
+        }
+    }
+    if parameters
+        .lines()
+        .any(|line| line.trim().to_ascii_uppercase().starts_with("ORRES"))
+    {
+        inp.unsupported_curve = Some("ORELA resolution function");
+    }
+    if parameters.lines().any(|line| {
+        line.trim()
+            .to_ascii_uppercase()
+            .starts_with("CHANNEL RADII IN KEY")
+    }) {
+        inp.unsupported_curve = Some("keyword channel radii");
+    }
     Ok(inp)
 }
 
@@ -351,7 +398,7 @@ fn plot_energy_to_kev(input: &str, maximum_ev: f64) -> f64 {
     scale
 }
 
-/// Read one SAMMY input, parameter file, and reference curve.
+/// Read the reference curve and input conditions with parameter-card overrides.
 ///
 /// The directory contains one .inp and one .par file. The .plt file is in the same directory or its answers subdirectory.
 pub fn read_case(dir: &Path) -> Result<SammyCase, SammyParseError> {
@@ -361,17 +408,12 @@ pub fn read_case(dir: &Path) -> Result<SammyCase, SammyParseError> {
         &unique_file(dir, "par")?,
         &unique_file(if answers.is_dir() { &answers } else { dir }, "plt")?,
     )?;
-    let multiple = !par.isotopic_masses.is_empty()
-        || conditions
-            .spin_groups
-            .iter()
-            .any(|g| g.isotope_label.is_some())
-        || convert::parse_isotope_symbol(&conditions.isotope_symbol)?.1 == 0;
-    let resonance_data = if multiple {
-        sammy_to_resonance_data_multi(&conditions, &par)?
-    } else {
-        vec![(sammy_to_resonance_data(&conditions, &par)?, 1.0)]
-    };
+    if let Some(option) = conditions.unsupported_curve {
+        return Err(SammyParseError::new(format!(
+            "unsupported comparison option: {option}"
+        )));
+    }
+    let resonance_data = sammy_to_resonance_data_multi(&conditions, &par)?;
     Ok(SammyCase {
         resonance_data,
         conditions,
@@ -382,6 +424,40 @@ pub fn read_case(dir: &Path) -> Result<SammyCase, SammyParseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn isotopic_abundance_assignments() {
+        let input = include_str!(
+            "../../../tests/data/samtry/tr007_fe56_transmission_doppler_resolution/t007a.inp"
+        );
+        let par = include_str!(
+            "../../../tests/data/samtry/tr007_fe56_transmission_doppler_resolution/t007a.par"
+        );
+        let conditions = parse_sammy_inp(input).unwrap();
+        for (flag, weights) in [("-2", vec![0.9999, 0.9172]), ("00", vec![0.0])] {
+            let parameters = format!(
+                "{par}\nISOTOPIC MASSES\n{:10}{:10}{:10}{flag} 1 2\n",
+                "55.9", "0.0", "0.0"
+            );
+            let parsed = parse_sammy_par(&parameters).unwrap();
+            let components = sammy_to_resonance_data_multi(&conditions, &parsed).unwrap();
+            assert_eq!(
+                components.iter().map(|(_, w)| *w).collect::<Vec<_>>(),
+                weights
+            );
+        }
+        for (weight, groups) in [("NaN", " 1"), ("-1", " 1"), ("0.5", " 1 1"), ("0.5", " 3")] {
+            let parameters = format!(
+                "{par}\nISOTOPIC MASSES\n{:10}{weight:10}{:10}00{groups}\n",
+                "55.9", "0.0"
+            );
+            assert!(
+                parse_sammy_par(&parameters)
+                    .and_then(|p| sammy_to_resonance_data_multi(&conditions, &p))
+                    .is_err()
+            );
+        }
+    }
 
     #[test]
     fn broadening_conditions_from_parameter_cards() {
@@ -430,7 +506,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "slow"]
+    #[ignore = "needs the SAMMY listing"]
     fn tr168c_printed_conditions() {
         assert_printed_conditions(
             "tr168c",
@@ -442,7 +518,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "slow"]
+    #[ignore = "needs the SAMMY listing"]
     fn tr157a_printed_conditions() {
         assert_printed_conditions(
             "tr157a",

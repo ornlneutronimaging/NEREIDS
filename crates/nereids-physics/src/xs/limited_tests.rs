@@ -136,20 +136,11 @@ fn empty_group_phase() {
 }
 
 #[test]
-#[ignore = "slow"]
+#[ignore = "needs the SAMMY-generated tr091h File 2 section"]
 fn sammy_oxygen_alpha() {
-    let generator = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../scripts/sammy_rml_reference.py");
-    let output = std::process::Command::new("python3")
-        .arg(generator)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let data = parse_endf(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data/rml/tr091/tr091h-file2.endf");
+    let data = parse_endf(&std::fs::read_to_string(file).unwrap()).unwrap();
     assert_eq!(data.total_resonance_count(), 52);
     let plan = CrossSectionPlan::new(&data).unwrap();
     for [energy, alpha] in rows(include_str!("../../../../tests/data/rml/tr091/alpha.csv")) {
