@@ -135,19 +135,25 @@ fn execute(state: &mut AppState, selection: Selection) -> Result<(), String> {
     }
     match panel {
         Panel::Counts(a) => a.single(state, &pixels),
-        Panel::Transmission(mut settings, norm) => {
-            let (y, sigma, missing) = match selection {
-                Selection::Region => region(state, &norm, &pixels)?,
+        Panel::Transmission(settings, norm) => {
+            let (y, sigma) = match selection {
+                Selection::Region => {
+                    let (y, mut sigma, missing) = region(state, &norm, &pixels)?;
+                    for (s, absent) in sigma.iter_mut().zip(missing) {
+                        if absent {
+                            *s = f64::INFINITY;
+                        }
+                    }
+                    (y, sigma)
+                }
                 Selection::Pixel => {
                     let (y, x) = pixels[0];
                     let t = norm.transmission.slice(ndarray::s![.., y, x]).to_vec();
                     let s = norm.uncertainty.slice(ndarray::s![.., y, x]).to_vec();
-                    let missing = s.iter().map(|v| *v == f64::INFINITY).collect();
-                    (t, s, missing)
+                    (t, s)
                 }
                 Selection::Map => unreachable!(),
             };
-            settings.exclude(&missing)?;
             let result = settings.single(&y, &sigma)?;
             let suffix = if state.uncertainty_is_estimated {
                 " (approx.)"

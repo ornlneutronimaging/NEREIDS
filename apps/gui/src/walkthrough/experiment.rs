@@ -453,3 +453,34 @@ fn reference_calibration_in_both_panels() {
         densities
     );
 }
+
+pub(super) fn zero_open_beam_map(gui: &mut Gui) {
+    activate(gui, Role::Link, "Analyze");
+    choose_panel(gui, "Normalized transmission");
+    let s = &mut gui.state_mut().state;
+    s.sample_data = Some(std::sync::Arc::new(ndarray::Array3::from_elem(
+        (16, 1, 2),
+        50.,
+    )));
+    let mut open = ndarray::Array3::from_elem((16, 1, 2), 100.);
+    open[[7, 0, 1]] = 0.;
+    s.open_beam_data = Some(std::sync::Arc::new(open));
+    s.rois.clear();
+    crate::guided::normalize::normalize_data(s);
+    assert_eq!(
+        s.normalized.as_ref().unwrap().uncertainty[[7, 0, 1]],
+        f64::INFINITY
+    );
+    press(gui, "▦");
+    let start = Instant::now();
+    while gui.state().state.is_fitting {
+        assert!(start.elapsed() < Duration::from_secs(2));
+        gui.step();
+    }
+    let maps = gui.state().state.spatial_result.as_ref().unwrap();
+    assert_eq!(maps.n_converged, 2, "{:?}", maps.warnings);
+    for &density in &maps.density_maps[0] {
+        assert!((density - std::f64::consts::LN_2).abs() < 1e-5);
+    }
+    assert!(maps.uncertainty_maps[0][[0, 1]] > maps.uncertainty_maps[0][[0, 0]]);
+}

@@ -473,6 +473,7 @@ fn both_panels_fit_and_restore_a_pixel() {
         gui.state().state.fit_input,
         crate::state::FitInput::RawCounts
     );
+    experiment::zero_open_beam_map(&mut gui);
     let state = &mut gui.state_mut().state;
     state.export_directory = Some(dir.path().to_owned());
     state.spatial_result = Some(crate::fit_display::MapDisplay {
