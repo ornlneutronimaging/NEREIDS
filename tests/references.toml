@@ -1414,7 +1414,7 @@ source = "Beer-Lambert T=exp(-2.5*0.4), Var(n)=1/sum((2.5*T/s)^2). Weighted norm
 
 ["nereids-transmission::fit::tests::mapped_spectra_and_cancellation"]
 kind = "closed-form"
-source = "At constant unit cross section the bounded solution is max(0,-ln(T)) independently at each pixel. A zero standard deviation invalidates that pixel, and cancellation after two records gives a two-pixel prefix. Infinite variance gives zero inverse-variance weight. Each remaining unit-cross-section observation gives density minus log transmission. Inverse-variance pooling of 0.5 and 1 at uncertainties 1 and 2 gives normalization 0.6."
+source = "At constant unit cross section the bounded solution is max(0,-ln(T)) independently at each pixel. A zero standard deviation invalidates that pixel, and cancellation after two records gives a two-pixel prefix. Infinite variance gives zero inverse-variance weight. Each remaining unit-cross-section observation gives density minus log transmission. The first regional mean is (0.5+1)/2 with uncertainty hypot(3,4)/2 = 2.5. The second has one contributor at 0.25 with uncertainty 2.5. Their fitted constant is 0.5 with standard error 2.5/sqrt(2)."
 
 ["nereids-transmission::fit::tests::configuration_and_observation_errors"]
 kind = "closed-form"
@@ -1515,7 +1515,7 @@ source = "The fitted constant is sum(w*y)/sum(w), with variance 1/sum(w) and w=1
 
 ["tests/test_transmission.py::test_density_map_and_cancellation"]
 kind = "closed-form"
-source = "Single-level Breit-Wigner s-wave cross section, ENDF-102 section 2.1.1, with Beer-Lambert attenuation and areal density 0.00015."
+source = "Single-level Breit-Wigner s-wave cross section, ENDF-102 section 2.1.1, with Beer-Lambert attenuation and areal density 0.00015. The two selected pixels have arithmetic mean (0.5+1)/2 = 0.75."
 
 ["tests/test_transmission.py::test_calibration_exchange"]
 kind = "other-implementation"
