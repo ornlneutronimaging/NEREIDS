@@ -155,9 +155,18 @@ impl Resolution {
         early: f64,
         late: f64,
     ) -> Result<(f64, f64), ResolutionError> {
-        if !(early.is_finite() && late.is_finite() && early > 0.0 && late > early) {
+        self.detector_axis_bounds(&[early, late])
+    }
+
+    /// True flight-time bounds in microseconds with at most 1e-8 of each flat-flux bin omitted at the origin.
+    pub fn detector_axis_bounds(&self, edges: &[f64]) -> Result<(f64, f64), ResolutionError> {
+        if edges.len() < 2
+            || edges.iter().any(|&x| !x.is_finite() || x <= 0.)
+            || edges.windows(2).any(|w| w[0] >= w[1])
+        {
             return Err(ResolutionError::InvalidTime);
         }
+        let (early, late) = (edges[0], edges[edges.len() - 1]);
         let (lo, hi) = self.detector_support(early, late)?;
         if lo > 0. {
             return Ok((lo, hi));
@@ -173,30 +182,69 @@ impl Resolution {
             }
             _ => (origin.support().1 - early).max(0.),
         };
-        if extent > 0. {
-            let cuts = (0..=16).map(|i| extent * (f64::from(i) / 16.)).collect();
-            let quadrature = FlightTimeGrid::on_boundaries(cuts, 12)?;
-            let lost: f64 = quadrature
-                .nodes()
-                .iter()
-                .zip(quadrature.weights())
-                .map(|(&u, &w)| {
-                    let gaussian;
-                    let kernel = match self {
-                        Self::Gaussian(g) => {
-                            gaussian = Kernel::Gaussian(g.kernel(u));
-                            &gaussian
-                        }
-                        _ => &origin,
-                    };
-                    w * kernel.probability(early + u, late + u)
-                })
-                .sum();
-            if !(lost <= 1e-8 * (late - early)) {
+        let rule = FlightTimeGrid::on_boundaries(vec![0., 1.], 12)?;
+        let scale = EnergyScale::nominal(self.flight_path_m());
+        let mut cut = early;
+        for bin in edges.windows(2) {
+            let limit = 1e-8 * (bin[1] - bin[0]);
+            let integrate = |a: f64, b: f64| -> f64 {
+                rule.nodes()
+                    .iter()
+                    .zip(rule.weights())
+                    .map(|(&x, &w)| {
+                        let t = (b - a).mul_add(x, a);
+                        let variable;
+                        let kernel = match self {
+                            Self::Gaussian(g) if g.delta_l_m() == 0. => &origin,
+                            _ if t <= 0. && !matches!(self, Self::Gaussian(_)) => &origin,
+                            _ => {
+                                variable = self.kernel(t.abs(), scale.energy_ev(t.abs()));
+                                &variable
+                            }
+                        };
+                        w * kernel.probability(bin[0] - t, bin[1] - t)
+                    })
+                    .sum::<f64>()
+                    * (b - a)
+            };
+            let mut mass = 0.;
+            for i in 0..16 {
+                mass += integrate(
+                    -extent * (1. - f64::from(i) / 16.),
+                    -extent * (1. - f64::from(i + 1) / 16.),
+                );
+            }
+            if mass >= limit {
                 return Err(ResolutionError::GridRange);
             }
+            for i in 0..16 {
+                let a = cut * f64::from(i) / 16.;
+                let b = cut * f64::from(i + 1) / 16.;
+                let panel = integrate(a, b);
+                if mass + panel >= limit {
+                    let (mut left, mut right) = (a, b);
+                    for _ in 0..36 {
+                        let mid = left.midpoint(right);
+                        if mass + integrate(a, mid) <= limit {
+                            left = mid;
+                        } else {
+                            right = mid;
+                        }
+                    }
+                    cut = left;
+                    break;
+                }
+                mass += panel;
+            }
+            // Gaussian and exponential-Gaussian delay densities decrease to the right of their mode at zero.
+            if matches!(self, Self::Gaussian(_)) {
+                break;
+            }
         }
-        Ok((early * f64::EPSILON, hi))
+        if cut <= 0. {
+            return Err(ResolutionError::GridRange);
+        }
+        Ok((cut, hi))
     }
 
     fn detector_support(&self, early: f64, late: f64) -> Result<(f64, f64), ResolutionError> {

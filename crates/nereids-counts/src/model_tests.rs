@@ -155,6 +155,31 @@ fn sample_normalization_and_group_density() {
             .enumerate()
             .all(|(i, r)| r[2 + i].unwrap() > 0.)
     );
+    let resolution = Resolution::Gaussian(GaussianParams::new(25., 1., 0., 3.).unwrap());
+    let edges: Vec<_> = (83..=180).map(f64::from).collect();
+    let q = resolution
+        .detector_quadrature(&edges, &[], &[], 0, 4)
+        .unwrap();
+    let spline = BeamSpline::log_uniform(&q.grid, 8).unwrap();
+    assert!((25. ..35.).contains(&q.grid.cell_boundaries()[0]));
+    assert!(
+        spline
+            .interior_knots()
+            .iter()
+            .filter(|&&u| (83. ..180.).contains(&u))
+            .count()
+            >= 3
+    );
+    let mut cfg = config();
+    cfg.beam = Beam::Free;
+    cfg.interior_knots = 8;
+    let d = CountsData {
+        bin_edges_us: edges.into(),
+        ..data(97)
+    };
+    let c = Calibration::new(EnergyScale::nominal(25.), resolution);
+    let model = CountsModel::new(&d, &c, &cfg).unwrap();
+    assert_eq!(model.norm_start - model.beam_start, 12);
 }
 
 #[test]

@@ -56,12 +56,7 @@ impl Resolution {
             return Err(ResolutionError::InvalidTime);
         }
         let last = edges[edges.len() - 1];
-        let (low, high) = self.detector_flight_bounds(edges[0], last)?;
-        if low == edges[0] * f64::EPSILON && edges.len() > 2 {
-            for bin in edges.windows(2) {
-                self.detector_flight_bounds(bin[0], bin[1])?;
-            }
-        }
+        let (low, high) = self.detector_axis_bounds(edges)?;
         if low <= 0. || !high.is_finite() {
             return Err(ResolutionError::GridRange);
         }
