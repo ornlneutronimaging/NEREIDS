@@ -30,6 +30,7 @@ permissions:
 jobs:
   gui-linux-wheel:
     name: GUI wheel builds on manylinux_2_28
+    if: github.base_ref != 'v0.4.0rc1'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -63,6 +64,7 @@ jobs:
 
   bindings-linux-wheel:
     name: Bindings wheel builds on manylinux_2_28
+    if: github.base_ref != 'v0.4.0rc1'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
