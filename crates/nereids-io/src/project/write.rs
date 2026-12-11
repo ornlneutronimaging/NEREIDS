@@ -142,11 +142,6 @@ pub(super) fn write_config(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<
     }
 
     write_str_attr(&config, "input_mode", &snap.input_mode)?;
-    write_str_attr(&config, "analysis_mode", &snap.analysis_mode)?;
-    if let Some(factor) = snap.spatial_binning_factor {
-        write_u32_attr(&config, "spatial_binning_factor", factor as u32)?;
-    }
-
     if snap.event_n_bins > 0 {
         let ep = config
             .create_group("event_params")

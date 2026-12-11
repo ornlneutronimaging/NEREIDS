@@ -389,8 +389,6 @@ fn test_roundtrip_workflow_mode_and_event_params() {
     let mut snap = minimal_snapshot();
 
     snap.input_mode = "hdf5_event".into();
-    snap.analysis_mode = "spatial_binning".into();
-    snap.spatial_binning_factor = Some(4);
     snap.event_n_bins = 500;
     snap.event_tof_min_us = 10.0;
     snap.event_tof_max_us = 30000.0;
@@ -398,11 +396,17 @@ fn test_roundtrip_workflow_mode_and_event_params() {
     snap.event_width = 512;
 
     save_project(&path, &snap).unwrap();
+    {
+        let file = hdf5::File::open_rw(&path).unwrap();
+        let config = file.group("config").unwrap();
+        for name in ["analysis_mode", "spatial_binning_factor"] {
+            assert!(!config.attr_names().unwrap().iter().any(|attr| attr == name));
+            config.new_attr::<u32>().create(name).unwrap().write_scalar(&999).unwrap();
+        }
+    }
     let loaded = load_project(&path).unwrap();
 
     assert_eq!(loaded.input_mode, "hdf5_event");
-    assert_eq!(loaded.analysis_mode, "spatial_binning");
-    assert_eq!(loaded.spatial_binning_factor, Some(4));
     assert_eq!(loaded.event_n_bins, 500);
     assert!((loaded.event_tof_min_us - 10.0).abs() < 1e-10);
     assert!((loaded.event_tof_max_us - 30000.0).abs() < 1e-10);

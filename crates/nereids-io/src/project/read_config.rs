@@ -177,13 +177,6 @@ pub(super) fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Resu
     }
 
     snap.input_mode = optional_attr(&config, "input_mode", read_str_attr)?.unwrap_or_default();
-    snap.analysis_mode =
-        optional_attr(&config, "analysis_mode", read_str_attr)?.unwrap_or_default();
-    snap.spatial_binning_factor = optional_attr(&config, "spatial_binning_factor", read_u32_attr)?
-        .map(u8::try_from)
-        .transpose()
-        .map_err(|e| hdf5_err("spatial_binning_factor", e))?;
-
     if config.link_exists("event_params") {
         let ep = config
             .group("event_params")
