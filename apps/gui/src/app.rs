@@ -18,7 +18,7 @@ pub(crate) struct NereidsApp {
 const SESSION_CACHE_KEY: &str = "nereids_session_cache";
 
 impl NereidsApp {
-    pub(crate) fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub(crate) fn new(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> Self {
         let mut fonts = egui::FontDefinitions::default();
         fonts.font_data.insert(
             "dejavu".to_owned(),
@@ -31,11 +31,11 @@ impl NereidsApp {
             .entry(egui::FontFamily::Proportional)
             .or_default()
             .push("dejavu".to_owned());
-        cc.egui_ctx.set_fonts(fonts);
+        ctx.set_fonts(fonts);
 
         let mut state = AppState::default();
 
-        if let Some(storage) = cc.storage
+        if let Some(storage) = storage
             && let Some(cache) = eframe::get_value::<SessionCache>(storage, SESSION_CACHE_KEY)
         {
             state.cached_session = Some(cache);

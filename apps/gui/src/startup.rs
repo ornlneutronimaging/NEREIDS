@@ -1,0 +1,39 @@
+use crate::app::NereidsApp;
+use crate::guided::analyze::{Selection, run};
+use crate::state::FitInput;
+use std::path::Path;
+
+#[test]
+fn fits_embedded_project_in_both_panels() {
+    let mut app = NereidsApp::new(&egui::Context::default(), None);
+    let state = &mut app.state;
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/single-pixel.h5");
+    crate::project::load_project_from_path(state, &fixture);
+    assert_eq!(state.fit_input, FitInput::NormalizedTransmission);
+    state.selected_pixel = Some((0, 0));
+    run(state, Selection::Pixel);
+    let result = state
+        .pixel_fit_result
+        .as_ref()
+        .unwrap_or_else(|| panic!("{}", state.status_message));
+    assert!(result.converged, "{result:?}");
+    assert!(
+        (result.densities[0] - std::f64::consts::LN_2).abs() < 1e-5,
+        "{result:?}"
+    );
+    state.set_fit_input(FitInput::RawCounts);
+    run(state, Selection::Pixel);
+    let result = state
+        .counts_pixel
+        .as_ref()
+        .unwrap_or_else(|| panic!("{}", state.status_message));
+    assert!(
+        (result.densities[0] - std::f64::consts::LN_2).abs() < 1e-5,
+        "{result:?}"
+    );
+    assert_eq!(result.expected_sample.len(), 16);
+    assert_eq!(result.expected_open.len(), 16);
+    for (&sample, &open) in result.expected_sample.iter().zip(&result.expected_open) {
+        assert!((sample - 50.).abs() < 1e-3 && (open - 100.).abs() < 1e-3);
+    }
+}

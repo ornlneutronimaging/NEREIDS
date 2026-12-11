@@ -36,7 +36,7 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             egui_extras::install_image_loaders(&cc.egui_ctx);
             theme::configure_fonts(&cc.egui_ctx);
-            let mut app = app::NereidsApp::new(cc);
+            let mut app = app::NereidsApp::new(&cc.egui_ctx, cc.storage);
             if let Some(ref path) = project_arg {
                 if path.exists() {
                     tracing::info!(path = %path.display(), "loading project from CLI arg");
@@ -52,3 +52,6 @@ fn main() -> eframe::Result {
         }),
     )
 }
+
+#[cfg(test)]
+mod startup;
