@@ -276,3 +276,73 @@ fn emission_mean_between_reference_energies() {
         .sum();
     assert!((mean - 2.5).abs() < 1e-9);
 }
+
+#[test]
+fn narrow_line_between_detector_samples() {
+    let center = 10.0;
+    let extent = 0.01;
+    let line_width = 0.0003;
+    let scale = EnergyScale::nominal(25.0);
+    let w = 0.001 * scale.tof_us(center) / (2.0 * center);
+    let res = Resolution::Gaussian(GaussianParams::new(25.0, w, 0.0, 0.0).unwrap());
+    for count in [10, 1000] {
+        let data: Vec<_> = (0..=count)
+            .map(|i| center - extent + 0.0005 + 2.0 * extent * i as f64 / count as f64)
+            .collect();
+        let mut grid = working_grid(&data, &res).unwrap();
+        grid.sample_resonances(&[(center, line_width)]);
+        let input: Vec<_> = grid
+            .energies
+            .iter()
+            .map(|e| (-((e - center) / line_width).powi(2)).exp())
+            .collect();
+        let result = res.broaden(&grid, &input).unwrap();
+        let target = data[count / 2];
+        let combined = line_width.hypot(2.0 * target / scale.tof_us(target) * w);
+        let expected = line_width / combined * (-((target - center) / combined).powi(2)).exp();
+        assert!((result[count / 2] - expected).abs() < 0.0005);
+    }
+}
+
+#[test]
+fn negligible_storage_weight_keeps_finite_energy_bounds() {
+    let g = SynthesisGrid {
+        e_min_ev: 1.0,
+        e_max_ev: 100.0,
+        n_tau: 128,
+        n_energies: 2,
+    };
+    let r = Resolution::IkedaCarpenter(Arc::new(
+        IkedaCarpenter::new(IkedaCarpenterParams::constant(1.0, 0.001, 1e-20), 25.0, &g).unwrap(),
+    ));
+    let scale = EnergyScale::nominal(25.0);
+    let e = scale.energy_ev(200.0);
+    let (_, upper) = r.energy_bounds(e, e).unwrap();
+    assert!((200.0 - scale.tof_us(upper) - 42.91560742312621).abs() < 1e-8);
+}
+
+#[test]
+fn folded_moderator_quadrature_between_references() {
+    let params = IkedaCarpenterParams {
+        alpha: EnergyLaw::SqrtE { a0: 0.5, a1: 0.5 },
+        channel_fwhm_us: Some(0.35),
+        ..IkedaCarpenterParams::constant(1., 0.25, 0.25)
+    };
+    let grid = SynthesisGrid {
+        e_min_ev: 1.,
+        e_max_ev: 81.,
+        n_energies: 16,
+        n_tau: 600,
+    };
+    let res =
+        Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(params, 25., &grid).unwrap()));
+    let t = EnergyScale::nominal(25.).tof_us(9.);
+    let edges = [t, t + 1., t + 3.];
+    let bins = res.detector_bin_probabilities(&[t], &edges).unwrap();
+    for (p, expected) in bins[0]
+        .iter()
+        .zip([0.24774321964783583, 0.5300509194261223])
+    {
+        assert!((p - expected).abs() < 0.001);
+    }
+}

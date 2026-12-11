@@ -86,3 +86,11 @@ use nereids_physics::resolution::ikeda_carpenter::IkedaCarpenterParams;
 let pulse = IkedaCarpenterParams::constant(1.0, 0.25, 0.5);
 assert_eq!(pulse.alpha.eval(10.0), 1.0);
 ```
+
+## identity
+
+```rust
+use nereids_physics::resolution::WorkingGrid;
+let grid = WorkingGrid::identity(&[1.0, 2.0]);
+assert_eq!(grid.extract(&[0.4, 0.6]), [0.4, 0.6]);
+```

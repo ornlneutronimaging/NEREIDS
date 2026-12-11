@@ -12,7 +12,7 @@ const TRI_MIN_SAMPLES_PER_SIDE: f64 = 3.0;
 
 const GAUSS_REACH_SIGMAS: f64 = 8.0;
 
-const FAST_REACH_E_FOLDS: f64 = 40.0;
+const FAST_REACH_E_FOLDS: f64 = 48.0;
 
 const SLOW_REACH_E_FOLDS: f64 = 38.0;
 
@@ -62,6 +62,9 @@ pub(super) struct Pulse {
 }
 
 impl Pulse {
+    fn mean(&self) -> f64 {
+        3.0 / self.alpha + self.r / self.beta
+    }
     pub(super) fn horizon(&self) -> f64 {
         FAST_REACH_E_FOLDS / self.alpha
             + if self.r > 0.0 {
@@ -195,16 +198,14 @@ pub struct IkedaCarpenter {
 impl IkedaCarpenter {
     /// Construct a moderator with positive finite rates and a storage fraction in [0, 1].
     ///
-    /// The reference grid defines the energy-law domain. The endpoint rates apply outside this interval.
+    /// Endpoint rates apply outside the reference energies. With burst or channel broadening, sampled pulse shapes interpolate between references at the physical mean and variance.
     pub fn new(
         params: IkedaCarpenterParams,
         flight_path_m: f64,
         grid: &SynthesisGrid,
     ) -> Result<Self, ResolutionError> {
         if !flight_path_m.is_finite() || flight_path_m <= 0.0 {
-            return Err(ResolutionError::InvalidFormat(format!(
-                "Flight path must be a positive finite number, got {flight_path_m}"
-            )));
+            return Err(ResolutionError::InvalidFlightPath);
         }
         if grid.n_energies < 2 {
             return Err(ResolutionError::InvalidFormat(format!(
@@ -306,52 +307,92 @@ impl IkedaCarpenter {
         energy.clamp(refs[0], refs[refs.len() - 1])
     }
 
-    pub(super) fn kernel(&self, energy: f64) -> Result<Kernel<'_>, ResolutionError> {
+    pub(super) fn kernel(&self, energy: f64) -> Kernel<'_> {
         let energy = self.energy(energy);
         if self.params.channel_fwhm_us.unwrap_or(0.0) == 0.0
             && self.params.burst_sigma_us.unwrap_or(0.0) == 0.0
         {
-            return Ok(Kernel::Pulse(Pulse {
-                alpha: self.params.alpha.eval(energy),
-                beta: self.params.beta,
-                r: self.params.r.eval(energy),
-            }));
+            return Kernel::Pulse(self.pulse(energy));
         }
-        if matches!(
-            (&self.params.alpha, &self.params.r),
-            (EnergyLaw::Const(_), EnergyLaw::Const(_))
-        ) {
-            return Ok(Kernel::Tabulated(
-                self.tabulated.kernel(self.ref_energies()[0]),
-            ));
+        let pulse = self.pulse(energy);
+        let mut table = self.tabulated.kernel(energy);
+        table.set_moments(pulse.mean(), self.sigma(&pulse));
+        Kernel::Tabulated(table)
+    }
+
+    fn pulse(&self, e: f64) -> Pulse {
+        Pulse {
+            alpha: self.params.alpha.eval(e),
+            beta: self.params.beta,
+            r: self.params.r.eval(e),
         }
-        let kernel = self.kernel_at(energy)?;
-        Ok(Kernel::Folded(TabulatedResolution::from_kernels(
-            vec![energy],
-            vec![kernel],
-            self.flight_path_m(),
-        )?))
+    }
+
+    fn sigma(&self, p: &Pulse) -> f64 {
+        let moderator = (3.0_f64.sqrt() / p.alpha).hypot((p.r * (2.0 - p.r)).sqrt() / p.beta);
+        moderator
+            .hypot(self.params.burst_sigma_us.unwrap_or(0.0))
+            .hypot(self.params.channel_fwhm_us.unwrap_or(0.0) / 6.0_f64.sqrt())
     }
 
     pub(super) fn flight_bounds(&self, early: f64, late: f64) -> (f64, f64) {
-        let margin = margin_of(&self.params);
-        let alpha_min = self
-            .ref_energies()
-            .iter()
-            .map(|e| self.params.alpha.eval(*e))
-            .fold(f64::INFINITY, f64::min);
-        let r_max = self
-            .ref_energies()
-            .iter()
-            .map(|e| self.params.r.eval(*e))
-            .fold(0.0, f64::max);
-        let horizon = Pulse {
-            alpha: alpha_min,
-            beta: self.params.beta,
-            r: r_max,
+        let refs = self.ref_energies();
+        let scale = nereids_core::units::EnergyScale::nominal(self.flight_path_m());
+        let mut bounds = (early, late);
+        for j in 0..=refs.len() {
+            let a = j.saturating_sub(1);
+            let b = j.min(refs.len() - 1);
+            let p = self.pulse(refs[a]);
+            let q = self.pulse(refs[b]);
+            let slow = Pulse {
+                alpha: p.alpha.min(q.alpha),
+                beta: p.beta,
+                r: p.r.max(q.r),
+            };
+            let fast = Pulse {
+                alpha: p.alpha.max(q.alpha),
+                beta: p.beta,
+                r: p.r.min(q.r),
+            };
+            let (lo, hi) = if margin_of(&self.params) == 0.0 {
+                let mut low = 0.0;
+                let mut high = slow.horizon();
+                for _ in 0..48 {
+                    let mid = (low + high) / 2.0;
+                    if slow.survival(mid) > f64::EPSILON {
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
+                }
+                (0.0, high)
+            } else {
+                let x = self.tabulated.standardized_support(a);
+                let y = self.tabulated.standardized_support(b);
+                let wide = self.sigma(&slow);
+                (
+                    fast.mean() + wide * x.0.min(y.0),
+                    slow.mean() + wide * x.1.max(y.1),
+                )
+            };
+            let first = if j == refs.len() {
+                0.0
+            } else {
+                scale.tof_us(refs[b])
+            };
+            let last = if j == 0 {
+                f64::INFINITY
+            } else {
+                scale.tof_us(refs[a])
+            };
+            let start = (early - hi).max(first);
+            let end = (late - lo).min(last);
+            if start <= end {
+                bounds.0 = bounds.0.min(start);
+                bounds.1 = bounds.1.max(end);
+            }
         }
-        .horizon();
-        ((early - horizon - margin).max(0.0), late + margin)
+        bounds
     }
 
     /// Sample the emission delay in microseconds and its density per microsecond.

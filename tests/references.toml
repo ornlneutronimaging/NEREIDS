@@ -820,3 +820,15 @@ source = "Ikeda and Carpenter, NIM A 239 (1985) 536: 3/alpha(E) + R/beta = 2.5 m
 ["tests/test_resolution.py::test_moderator_delay_on_linear_spectrum"]
 kind = "closed-form"
 source = "A linear source spectrum with slope 0.005 per microsecond and mean moderator delay 3/1 + 0.25/0.25 = 4 microseconds gives 0.6 - 0.005 * 4 = 0.58."
+
+["nereids-physics::resolution::tests::narrow_line_between_detector_samples"]
+kind = "closed-form"
+source = "Convolution of two exp(-x^2/W^2) Gaussians gives the quadrature width and amplitude W_line/W_combined."
+
+["nereids-physics::resolution::tests::negligible_storage_weight_keeps_finite_energy_bounds"]
+kind = "other-implementation"
+source = "scripts/resolution_reference.py, SciPy 1.17.1 gammaincc, quad and brentq for total survival equal to float epsilon with alpha=1, beta=0.001 and R=1e-20."
+
+["nereids-physics::resolution::tests::folded_moderator_quadrature_between_references"]
+kind = "other-implementation"
+source = "scripts/resolution_reference.py, SciPy 1.17.1 gamma CDF and direct quadrature of the storage convolution and a 0.35-microsecond triangular channel at alpha=2."

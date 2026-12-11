@@ -1,11 +1,12 @@
 use super::ResolutionError;
 use nereids_core::units::EnergyScale;
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub struct TabulatedResolution {
-    ref_energies: Vec<f64>,
-    kernels: Vec<(Vec<f64>, Vec<f64>)>,
-    integrals: Vec<Integral>,
+    ref_energies: Arc<[f64]>,
+    kernels: Arc<[(Vec<f64>, Vec<f64>)]>,
+    integrals: Arc<[Integral]>,
     pub(super) flight_path_m: f64,
 }
 
@@ -55,17 +56,26 @@ impl Integral {
 pub(super) struct TableKernel<'a> {
     table: &'a TabulatedResolution,
     components: [(usize, f64, f64); 2],
+    shifts: [f64; 2],
 }
 
 impl TableKernel<'_> {
+    pub(super) fn set_moments(&mut self, mean: f64, sigma: f64) {
+        for ((i, _, scale), shift) in self.components.iter_mut().zip(self.shifts.iter_mut()) {
+            let moments = &self.table.integrals[*i];
+            *scale = sigma / moments.sigma;
+            *shift = mean - *scale * moments.centroid;
+        }
+    }
+
     pub(super) fn support(&self) -> (f64, f64) {
         let mut lo = f64::INFINITY;
         let mut hi = f64::NEG_INFINITY;
-        for (i, weight, scale) in self.components {
+        for ((i, weight, scale), shift) in self.components.into_iter().zip(self.shifts) {
             if weight > 0.0 {
                 let x = &self.table.kernels[i].0;
-                lo = lo.min(scale * x[0]);
-                hi = hi.max(scale * x[x.len() - 1]);
+                lo = lo.min(shift + scale * x[0]);
+                hi = hi.max(shift + scale * x[x.len() - 1]);
             }
         }
         (lo, hi)
@@ -74,8 +84,9 @@ impl TableKernel<'_> {
     pub(super) fn cdf(&self, t: f64) -> f64 {
         self.components
             .iter()
-            .filter(|(_, w, _)| *w > 0.0)
-            .map(|&(i, w, s)| w * self.table.cdf(i, t / s))
+            .zip(self.shifts)
+            .filter(|((_, w, _), _)| *w > 0.0)
+            .map(|(&(i, w, s), shift)| w * self.table.cdf(i, (t - shift) / s))
             .sum()
     }
 }
@@ -173,7 +184,7 @@ impl TabulatedResolution {
                 "expected a kernel for each strictly ascending positive reference energy".into(),
             ));
         }
-        let integrals = kernels
+        let integrals: Vec<_> = kernels
             .iter()
             .map(|(x, y)| {
                 if x.is_empty()
@@ -190,9 +201,9 @@ impl TabulatedResolution {
             })
             .collect::<Result<_, _>>()?;
         Ok(Self {
-            ref_energies,
-            kernels,
-            integrals,
+            ref_energies: ref_energies.into(),
+            kernels: kernels.into(),
+            integrals: integrals.into(),
             flight_path_m,
         })
     }
@@ -216,7 +227,7 @@ impl TabulatedResolution {
                 )
             })
             .collect();
-        Self::from_kernels(self.ref_energies.clone(), kernels, self.flight_path_m)
+        Self::from_kernels(self.ref_energies.to_vec(), kernels, self.flight_path_m)
     }
 
     pub(super) fn kernel(&self, energy: f64) -> TableKernel<'_> {
@@ -227,6 +238,7 @@ impl TabulatedResolution {
         if upper == 0 || energy >= self.ref_energies[upper] {
             return TableKernel {
                 table: self,
+                shifts: [0.0; 2],
                 components: [(upper, 1.0, 1.0), (upper, 0.0, 1.0)],
             };
         }
@@ -243,11 +255,12 @@ impl TabulatedResolution {
         };
         TableKernel {
             table: self,
+            shifts: [0.0; 2],
             components: [(lower, 1.0 - fraction, sa), (upper, fraction, sb)],
         }
     }
 
-    pub(super) fn cdf(&self, i: usize, t: f64) -> f64 {
+    fn cdf(&self, i: usize, t: f64) -> f64 {
         let (x, y) = &self.kernels[i];
         if t <= x[0] {
             return 0.0;
@@ -260,6 +273,15 @@ impl TabulatedResolution {
         let weight = y[j] + (y[j + 1] - y[j]) * h / (x[j + 1] - x[j]);
         let area = &self.integrals[i].area;
         (area[j] + h * (y[j] + weight) * 0.5) / area[area.len() - 1]
+    }
+
+    pub(super) fn standardized_support(&self, i: usize) -> (f64, f64) {
+        let moments = &self.integrals[i];
+        let x = &self.kernels[i].0;
+        (
+            (x[0] - moments.centroid) / moments.sigma,
+            (x[x.len() - 1] - moments.centroid) / moments.sigma,
+        )
     }
 
     pub(super) fn flight_bounds(&self, early: f64, late: f64) -> (f64, f64) {

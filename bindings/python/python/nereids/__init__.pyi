@@ -359,10 +359,9 @@ class IkedaCarpenter:
         ...
 
     def kernel_at(self, energy_ev: float) -> tuple[list[float], list[float]]:
-        """Emission delays in microseconds and pulse densities at one energy.
+        """Emission delays in microseconds and pulse densities in inverse microseconds.
 
-        Raises ``ValueError`` when the tau-grid cannot resolve the prompt
-        core and requested folds within the sample cap at this energy.
+        Symmetric burst or channel broadening can give negative offsets.
         """
         ...
 
@@ -882,7 +881,7 @@ def apply_resolution(
     spectrum: NDArray[np.float64],
     resolution: TabulatedResolution | IkedaCarpenter,
 ) -> NDArray[np.float64]:
-    """Apply tabulated resolution broadening to a spectrum."""
+    """Apply tabulated or moderator resolution broadening to a spectrum."""
     ...
 
 def load_tiff_stack(
@@ -1491,7 +1490,7 @@ def spatial_map_typed(
     fit_energy_scale: bool = False,
     t0_init_us: float = 0.0,
     l_scale_init: float = 1.0,
-    energy_scale_flight_path_m: float = 25.0,
+    energy_scale_flight_path_m: float | None = None,
     resolution: TabulatedResolution | IkedaCarpenter | None = None,
     flight_path_m: float | None = None,
     delta_t_us: float | None = None,
@@ -1554,7 +1553,7 @@ def spatial_map_typed(
         t0_init_us: Initial TOF offset in microseconds (default 0.0).
         l_scale_init: Initial flight-path scale factor (default 1.0).
         energy_scale_flight_path_m: Nominal flight path (m) for the
-            energy-scale model (default 25.0).
+            energy-scale model. Defaults to the resolution flight path, or 25 m without an instrument.
         scale_by_chi2: For counts fits, scale inverse-Fisher uncertainties by the square root of
             deviance per degree of freedom. The default is false. Transmission fits always scale
             uncertainties by the square root of reduced chi-squared.
@@ -1586,7 +1585,7 @@ def fit_spectrum_typed(
     fit_energy_scale: bool = False,
     t0_init_us: float = 0.0,
     l_scale_init: float = 1.0,
-    energy_scale_flight_path_m: float = 25.0,
+    energy_scale_flight_path_m: float | None = None,
     resolution: TabulatedResolution | IkedaCarpenter | None = None,
     flight_path_m: float | None = None,
     delta_t_us: float | None = None,
@@ -1659,7 +1658,7 @@ def fit_counts_spectrum_typed(
     fit_energy_scale: bool = False,
     t0_init_us: float = 0.0,
     l_scale_init: float = 1.0,
-    energy_scale_flight_path_m: float = 25.0,
+    energy_scale_flight_path_m: float | None = None,
     c: float = 1.0,
     resolution: TabulatedResolution | IkedaCarpenter | None = None,
     flight_path_m: float | None = None,

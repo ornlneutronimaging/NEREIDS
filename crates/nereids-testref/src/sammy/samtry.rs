@@ -455,7 +455,7 @@ fn validate_broadened_fission(
     let instrument = build_instrument_params(inp);
 
     let grid = match &instrument {
-        Some(i) => resolution::working_grid(&energies, &i.resolution).unwrap(),
+        Some(i) => i.spectrum_grid(&energies, &[&resonance_data]).unwrap(),
         None => resolution::WorkingGrid::identity(&energies),
     };
 

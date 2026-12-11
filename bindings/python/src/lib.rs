@@ -787,13 +787,9 @@ impl PyIkedaCarpenter {
         }
     }
 
-    /// `(tof_offsets_us, weights)` kernel at a single energy (eV); offsets
-    /// ascending from the emission clock origin, with weights in inverse microseconds.
+    /// Sample emission delays in microseconds and densities in inverse microseconds.
     ///
-    /// Raises ``ValueError`` when the τ-grid cannot resolve the prompt core
-    /// and requested folds within the sample cap at this energy (construction
-    /// validates the reference energies; a probe energy outside their range
-    /// can still be unresolvable).
+    /// Symmetric burst or channel broadening can give negative offsets.
     fn kernel_at(&self, energy_ev: f64) -> PyResult<(Vec<f64>, Vec<f64>)> {
         self.inner
             .kernel_at(energy_ev)
@@ -1893,7 +1889,7 @@ fn build_resolution(
     let has_gaussian = flight_path_m.is_some() || delta_t_us.is_some() || delta_l_m.is_some();
     if has_gaussian && resolution.is_some() {
         return Err(pyo3::exceptions::PyValueError::new_err(
-            "Cannot specify both Gaussian resolution parameters and tabulated resolution",
+            "Cannot specify both Gaussian resolution parameters and a resolution object",
         ));
     }
     let all_gaussian = flight_path_m.is_some() && delta_t_us.is_some() && delta_l_m.is_some();
@@ -2095,7 +2091,6 @@ fn py_apply_resolution<'py>(
     let e_owned = e.to_vec();
     let s_owned = s.to_vec();
 
-    // Release the GIL for the tabulated resolution broadening.
     let result = py.detach(move || sampled_resolution(&res_fn, &e_owned, &s_owned));
     let result = result.map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{}", e)))?;
     Ok(PyArray1::from_vec(py, result))
@@ -4445,7 +4440,7 @@ fn spatial_result_to_py(
 ///     t0_init_us: Initial TOF offset in microseconds (default 0.0).
 ///     l_scale_init: Initial flight-path scale factor (default 1.0).
 ///     energy_scale_flight_path_m: Nominal flight path (m) for the
-///         energy-scale model. Must match the grid used to compute `energies`.
+///         energy-scale model. Defaults to the instrument path, or 25 m without an instrument.
 ///     resolution: Optional resolution function.
 ///     groups: list of IsotopeGroup objects (mutually exclusive with isotopes).
 ///     fit_anorm: Whether Anorm is free when ``background=True`` (default
@@ -4494,7 +4489,7 @@ fn spatial_result_to_py(
     fit_energy_scale = false,
     t0_init_us = 0.0,
     l_scale_init = 1.0,
-    energy_scale_flight_path_m = 25.0,
+    energy_scale_flight_path_m = None,
     resolution = None,
     flight_path_m = None,
     delta_t_us = None,
@@ -4539,7 +4534,7 @@ fn py_spatial_map_typed<'py>(
     fit_energy_scale: bool,
     t0_init_us: f64,
     l_scale_init: f64,
-    energy_scale_flight_path_m: f64,
+    energy_scale_flight_path_m: Option<f64>,
     resolution: Option<PyResolution>,
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
@@ -4762,6 +4757,8 @@ fn py_spatial_map_typed<'py>(
     // in TOF and per-pixel chi2 explodes (observed on the VENUS Hf
     // 120min NEREIDS↔SAMMY parity comparison).
     if fit_energy_scale {
+        let energy_scale_flight_path_m = energy_scale_flight_path_m
+            .unwrap_or_else(|| config.resolution().map_or(25.0, Resolution::flight_path_m));
         validate_energy_scale_params(t0_init_us, l_scale_init, energy_scale_flight_path_m)?;
         config = config.with_energy_scale(t0_init_us, l_scale_init, energy_scale_flight_path_m);
     }
@@ -4887,7 +4884,7 @@ fn py_spatial_map_typed<'py>(
     fit_energy_scale = false,
     t0_init_us = 0.0,
     l_scale_init = 1.0,
-    energy_scale_flight_path_m = 25.0,
+    energy_scale_flight_path_m = None,
     c = 1.0,
     resolution = None,
     flight_path_m = None,
@@ -4930,7 +4927,7 @@ fn py_fit_counts_spectrum_typed<'py>(
     fit_energy_scale: bool,
     t0_init_us: f64,
     l_scale_init: f64,
-    energy_scale_flight_path_m: f64,
+    energy_scale_flight_path_m: Option<f64>,
     c: f64,
     resolution: Option<PyResolution>,
     flight_path_m: Option<f64>,
@@ -5087,6 +5084,8 @@ fn py_fit_counts_spectrum_typed<'py>(
         b2_bounds, true, background, fit_anorm,
     )?;
     if fit_energy_scale {
+        let energy_scale_flight_path_m = energy_scale_flight_path_m
+            .unwrap_or_else(|| config.resolution().map_or(25.0, Resolution::flight_path_m));
         validate_energy_scale_params(t0_init_us, l_scale_init, energy_scale_flight_path_m)?;
         config = config.with_energy_scale(t0_init_us, l_scale_init, energy_scale_flight_path_m);
     }
@@ -5330,7 +5329,7 @@ fn apply_baseline(
     fit_energy_scale = false,
     t0_init_us = 0.0,
     l_scale_init = 1.0,
-    energy_scale_flight_path_m = 25.0,
+    energy_scale_flight_path_m = None,
     resolution = None,
     flight_path_m = None,
     delta_t_us = None,
@@ -5371,7 +5370,7 @@ fn py_fit_spectrum_typed<'py>(
     fit_energy_scale: bool,
     t0_init_us: f64,
     l_scale_init: f64,
-    energy_scale_flight_path_m: f64,
+    energy_scale_flight_path_m: Option<f64>,
     resolution: Option<PyResolution>,
     flight_path_m: Option<f64>,
     delta_t_us: Option<f64>,
@@ -5531,6 +5530,8 @@ fn py_fit_spectrum_typed<'py>(
 
     // Energy-scale calibration (SAMMY TZERO equivalent)
     if fit_energy_scale {
+        let energy_scale_flight_path_m = energy_scale_flight_path_m
+            .unwrap_or_else(|| config.resolution().map_or(25.0, Resolution::flight_path_m));
         validate_energy_scale_params(t0_init_us, l_scale_init, energy_scale_flight_path_m)?;
         config = config.with_energy_scale(t0_init_us, l_scale_init, energy_scale_flight_path_m);
     }

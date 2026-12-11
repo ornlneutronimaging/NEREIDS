@@ -22,6 +22,57 @@ impl WorkingGrid {
         self.data_indices.iter().map(|&i| values[i]).collect()
     }
 
+    pub(crate) fn sample_resonances(&mut self, lines: &[(f64, f64)]) {
+        if self.is_identity() || self.energies.len() < 2 {
+            return;
+        }
+        let base = &self.energies;
+        let maximum_gap = base.windows(2).map(|e| e[1] - e[0]).fold(0.0, f64::max);
+        let mut extra = Vec::new();
+        for &(center, width) in lines {
+            if !width.is_finite()
+                || width <= 0.0
+                || center < base[0]
+                || center > base[base.len() - 1]
+            {
+                continue;
+            }
+            for sign in [-1.0, 1.0] {
+                let mut distance = 0.0;
+                loop {
+                    let energy = center + sign * distance;
+                    let step = (width + distance) / 16.0;
+                    if step <= 0.0
+                        || step >= maximum_gap
+                        || energy < base[0]
+                        || energy > base[base.len() - 1]
+                    {
+                        break;
+                    }
+                    let j = base.partition_point(|&e| e < energy);
+                    if j > 0
+                        && j < base.len()
+                        && base[j] - base[j - 1] > step
+                        && (energy - base[j - 1]).min(base[j] - energy) > 0.1 * step
+                    {
+                        extra.push(energy);
+                    }
+                    distance += step;
+                }
+            }
+        }
+        if !extra.is_empty() {
+            let data = self.extract(base);
+            self.energies.extend(extra);
+            self.energies.sort_unstable_by(f64::total_cmp);
+            self.energies.dedup();
+            self.data_indices = data
+                .iter()
+                .map(|e| self.energies.partition_point(|v| v < e))
+                .collect();
+        }
+    }
+
     /// Extend sampled data with constant endpoint values.
     pub fn extend_spectrum(&self, values: &[f64]) -> Result<Vec<f64>, ResolutionError> {
         if values.len() != self.data_indices.len()

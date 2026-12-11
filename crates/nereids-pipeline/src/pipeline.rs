@@ -2188,138 +2188,78 @@ fn build_transmission_model(
     temperature_index: Option<usize>,
 ) -> Result<Box<dyn FitModel>, PipelineError> {
     let n_params = config.n_density_params();
-
-    // Fixed-temperature fits reuse the working-grid cross sections for the analytic Jacobian.
-    let computed_xs_storage;
-    let effective_precomputed: Option<&Arc<Vec<Vec<f64>>>> = if config.fit_temperature {
-        None
-    } else if let Some(xs) = &config.precomputed_cross_sections {
-        Some(xs)
-    } else {
-        let instrument = config
-            .resolution
-            .clone()
-            .map(|r| Arc::new(InstrumentParams { resolution: r }));
-        let working = nereids_physics::transmission::broadened_cross_sections_on_working_grid(
-            config.energies(),
-            &config.resonance_data,
-            config.temperature_k,
-            instrument.as_deref(),
-            None,
-        )
-        .map_err(PipelineError::Transmission)?;
-        if working.layout.is_identity() {
-            computed_xs_storage = Arc::new(working.sigma);
-            Some(&computed_xs_storage)
-        } else {
-            // Gaussian aux grid (#608): resolution must be applied on the
-            // working grid and the data points extracted last.  Collapse
-            // per-isotope σ into per-parameter σ_eff (identity mapping when
-            // no groups are configured), then build the model directly with
-            // the working σ + layout.
-            let (density_indices, density_ratios) = (
-                config
-                    .density_indices
-                    .clone()
-                    .unwrap_or_else(|| (0..n_params).collect()),
-                config
-                    .density_ratios
-                    .clone()
-                    .unwrap_or_else(|| vec![1.0; config.resonance_data.len()]),
-            );
-            // Guard the collapse against length mismatch BEFORE zipping —
-            // Iterator::zip silently truncates to the shortest input, which
-            // would under-sum σ_eff.  The sibling `collapse_by_groups`
-            // closure below applies the same three-way equality check
-            // (review R3: one-path-hardened / parallel-path-missed).
-            if density_indices.len() != working.sigma.len()
-                || density_ratios.len() != working.sigma.len()
-            {
-                return Err(PipelineError::InvalidParameter(format!(
-                    "density mapping length mismatch: {} density_indices / {} \
-                     density_ratios for {} per-isotope cross-section rows",
-                    density_indices.len(),
-                    density_ratios.len(),
-                    working.sigma.len(),
-                )));
+    let instrument = config
+        .resolution
+        .clone()
+        .map(|resolution| Arc::new(InstrumentParams { resolution }));
+    if !config.fit_temperature {
+        let collapse = |rows: Arc<Vec<Vec<f64>>>| -> Result<Arc<Vec<Vec<f64>>>, PipelineError> {
+            let (Some(indices), Some(ratios)) = (&config.density_indices, &config.density_ratios)
+            else {
+                return Ok(rows);
+            };
+            if indices.len() != ratios.len() || indices.iter().any(|i| *i >= n_params) {
+                return Err(PipelineError::InvalidParameter(
+                    "invalid isotope density mapping".into(),
+                ));
             }
-            let n_e = working.sigma[0].len();
-            let mut eff = vec![vec![0.0f64; n_e]; n_params];
-            for ((&idx, &ratio), member_xs) in density_indices
-                .iter()
-                .zip(density_ratios.iter())
-                .zip(working.sigma.iter())
-            {
-                for (j, &sigma) in member_xs.iter().enumerate() {
-                    eff[idx][j] += ratio * sigma;
+            if rows.len() != indices.len() {
+                if rows.len() == n_params {
+                    return Ok(rows);
+                }
+                return Err(PipelineError::InvalidParameter(
+                    "cross-section rows do not match the isotope groups".into(),
+                ));
+            }
+            let mut grouped = vec![vec![0.0; rows[0].len()]; n_params];
+            for ((&index, &ratio), row) in indices.iter().zip(ratios).zip(rows.iter()) {
+                for (total, value) in grouped[index].iter_mut().zip(row) {
+                    *total += ratio * value;
                 }
             }
-            return Ok(Box::new(PrecomputedTransmissionModel {
-                cross_sections: Arc::new(eff),
-                density_indices: Arc::new((0..n_params).collect()),
-                energies: instrument
-                    .as_ref()
-                    .map(|_| Arc::new(config.energies.clone())),
-                instrument,
-
-                work_layout: Some(Arc::new(working.layout)),
-            }));
-        }
-    };
-
-    if !config.fit_temperature
-        && let Some(xs) = effective_precomputed
-    {
-        // When groups are active, compute σ_eff per group from member XS.
-        // For ungrouped isotopes, this is a no-op (identity mapping, ratio=1.0).
-        // Only collapse when XS is per-member (shape matches mapping); if XS is
-        // already group-collapsed (len == n_params), this is a clone.
-        let collapse_by_groups = |xs: &Arc<Vec<Vec<f64>>>| -> Arc<Vec<Vec<f64>>> {
-            if let (Some(di), Some(dr)) = (&config.density_indices, &config.density_ratios)
-                && xs.len() == di.len()
-                && di.len() == dr.len()
-            {
-                let n_e = xs[0].len();
-                let mut eff = vec![vec![0.0f64; n_e]; n_params];
-                for ((&idx, &ratio), member_xs) in di.iter().zip(dr.iter()).zip(xs.iter()) {
-                    for (j, &sigma) in member_xs.iter().enumerate() {
-                        eff[idx][j] += ratio * sigma;
+            Ok(Arc::new(grouped))
+        };
+        let supplied = config
+            .precomputed_cross_sections
+            .clone()
+            .map(&collapse)
+            .transpose()?;
+        let (cross_sections, work_layout) = if let Some((rows, layout)) =
+            &config.precomputed_work_cross_sections
+        {
+            (collapse(Arc::clone(rows))?, Some(Arc::clone(layout)))
+        } else if let Some(rows) = &supplied
+            && instrument.is_none()
+        {
+            (Arc::clone(rows), None)
+        } else {
+            let working = nereids_physics::transmission::broadened_cross_sections_on_working_grid(
+                config.energies(),
+                &config.resonance_data,
+                config.temperature_k,
+                instrument.as_deref(),
+                None,
+            )?;
+            let mut rows = collapse(Arc::new(working.sigma))?;
+            if let Some(data) = supplied {
+                for (row, input) in Arc::make_mut(&mut rows).iter_mut().zip(data.iter()) {
+                    for (&i, &value) in working.layout.data_indices.iter().zip(input) {
+                        row[i] = value;
                     }
                 }
-                return Arc::new(eff);
             }
-            Arc::clone(xs)
+            (rows, Some(Arc::new(working.layout)))
         };
-
-        let (effective_xs, work_layout): (
-            Arc<Vec<Vec<f64>>>,
-            Option<Arc<nereids_physics::resolution::WorkingGrid>>,
-        ) = match &config.precomputed_work_cross_sections {
-            Some((work_xs, layout)) => (collapse_by_groups(work_xs), Some(Arc::clone(layout))),
-            None => (collapse_by_groups(xs), None),
-        };
-        // Issue #442: pass energies + instrument so evaluate() applies
-        // resolution after Beer-Lambert on total transmission.
-        let instrument = config
-            .resolution
-            .clone()
-            .map(|r| Arc::new(InstrumentParams { resolution: r }));
         return Ok(Box::new(PrecomputedTransmissionModel {
-            cross_sections: effective_xs,
+            cross_sections,
             density_indices: Arc::new((0..n_params).collect()),
             energies: instrument
                 .as_ref()
                 .map(|_| Arc::new(config.energies.clone())),
             instrument,
-
             work_layout,
         }));
     }
-
-    let instrument = config
-        .resolution
-        .clone()
-        .map(|r| Arc::new(InstrumentParams { resolution: r }));
 
     let density_ratios = config
         .density_ratios
@@ -5790,6 +5730,23 @@ mod tests {
         let sample_res = SampleParams::new(293.6, vec![(data.clone(), density)]).unwrap();
         let t_fwd_res =
             phys_transmission::forward_model(&energies, &sample_res, Some(&inst)).unwrap();
+        let data_xs = phys_transmission::broadened_cross_sections(
+            &energies,
+            std::slice::from_ref(&data),
+            293.6,
+            None,
+            None,
+        )
+        .unwrap();
+        let from_samples = build_transmission_model(
+            &config_res.with_precomputed_cross_sections(Arc::new(data_xs)),
+            1,
+            None,
+        )
+        .unwrap()
+        .evaluate(&[density])
+        .unwrap();
+        assert_eq!(from_samples, t_fwd_res);
         assert_eq!(t_model_res.len(), t_fwd_res.len());
         for (i, (a, b)) in t_model_res.iter().zip(t_fwd_res.iter()).enumerate() {
             assert_eq!(

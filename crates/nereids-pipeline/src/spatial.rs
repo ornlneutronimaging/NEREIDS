@@ -8,7 +8,6 @@ use rayon::prelude::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use nereids_physics::resolution::{WorkingGrid, working_grid};
 use nereids_physics::transmission::{InstrumentParams, broadened_cross_sections_on_working_grid};
 
 use crate::error::PipelineError;
@@ -930,63 +929,45 @@ pub fn spatial_map_typed(
         }
     };
 
-    // Gaussian resolution needs cross sections on the extended energy grid.
     let instrument = config.resolution().map(|r| InstrumentParams {
         resolution: r.clone(),
     });
 
-    let layout = match &instrument {
-        Some(i) => working_grid(config.energies(), &i.resolution)
-            .map_err(|e| PipelineError::Transmission(e.into()))?,
-        None => WorkingGrid::identity(config.energies()),
-    };
-    let aux_grid_active = !layout.is_identity();
-
-    // (xs = data-grid σ, work_xs = working-grid σ when an aux grid exists).
-    let (xs, work_xs) = match config.precomputed_cross_sections().cloned() {
-        // Caller supplied data-grid σ.  When a Gaussian aux grid exists we
-        // still need working-grid σ for the #608-correct path, so recompute it
-        // from resonance data (the data-grid σ alone cannot be de-extracted
-        // back onto the aux grid).  When no aux grid exists the supplied σ is
-        // already the working-grid σ and we skip Doppler broadening entirely.
-        Some(cached) if !aux_grid_active => (cached, None),
-        Some(cached) => {
-            let working = broadened_cross_sections_on_working_grid(
-                config.energies(),
-                config.resonance_data(),
-                config.temperature_k(),
-                instrument.as_ref(),
-                cancel,
-            )?;
-            (cached, Some(Arc::new(working.sigma)))
-        }
-        None => {
-            let working = broadened_cross_sections_on_working_grid(
-                config.energies(),
-                config.resonance_data(),
-                config.temperature_k(),
-                instrument.as_ref(),
-                cancel,
-            )?;
-            if aux_grid_active {
-                // Aux grid: extract the data-grid σ; keep the working σ.
-                let data_xs: Vec<Vec<f64>> = working
-                    .sigma
-                    .iter()
-                    .map(|s| working.layout.extract(s))
-                    .collect();
-                (Arc::new(data_xs), Some(Arc::new(working.sigma)))
-            } else {
-                // Working grid == data grid: σ is the data-grid σ directly.
-                (Arc::new(working.sigma), None)
-            }
-        }
-    };
-
-    let work_layout: Option<Arc<nereids_physics::resolution::WorkingGrid>> = if work_xs.is_some() {
-        Some(Arc::new(layout))
+    let cached = config.precomputed_cross_sections().cloned();
+    let (xs, work_xs, work_layout) = if let Some(xs) = &cached
+        && instrument.is_none()
+    {
+        (Arc::clone(xs), None, None)
     } else {
-        None
+        let working = broadened_cross_sections_on_working_grid(
+            config.energies(),
+            config.resonance_data(),
+            config.temperature_k(),
+            instrument.as_ref(),
+            cancel,
+        )?;
+        if working.layout.is_identity() {
+            (
+                cached.unwrap_or_else(|| Arc::new(working.sigma)),
+                None,
+                None,
+            )
+        } else {
+            let xs = cached.unwrap_or_else(|| {
+                Arc::new(
+                    working
+                        .sigma
+                        .iter()
+                        .map(|s| working.layout.extract(s))
+                        .collect(),
+                )
+            });
+            (
+                xs,
+                Some(Arc::new(working.sigma)),
+                Some(Arc::new(working.layout)),
+            )
+        }
     };
 
     // When groups are active and temperature is NOT being fitted, collapse
@@ -1013,7 +994,16 @@ pub fn spatial_map_typed(
         }
     };
     let xs = collapse(&xs);
-    let work_xs = work_xs.as_ref().map(collapse);
+    let mut work_xs = work_xs.as_ref().map(collapse);
+    if config.precomputed_cross_sections().is_some()
+        && let (Some(work), Some(layout)) = (&mut work_xs, &work_layout)
+    {
+        for (extended, row) in Arc::make_mut(work).iter_mut().zip(xs.iter()) {
+            for (&i, &value) in layout.data_indices.iter().zip(row) {
+                extended[i] = value;
+            }
+        }
+    }
 
     let fast_config = if config.fit_temperature() {
         config
@@ -1752,23 +1742,23 @@ mod tests {
             uncertainty: u_3d.view(),
         };
 
-        let result_with_plan = spatial_map_typed(&input, &config, None, None, None).unwrap();
-        assert_eq!(result_with_plan.n_total, 16);
+        let result_with_resolution = spatial_map_typed(&input, &config, None, None, None).unwrap();
+        assert_eq!(result_with_resolution.n_total, 16);
         assert!(
-            result_with_plan.n_converged >= 14,
-            "plan path: {} / 16 pixels converged",
-            result_with_plan.n_converged,
+            result_with_resolution.n_converged >= 14,
+            "tabulated resolution: {} / 16 pixels converged",
+            result_with_resolution.n_converged,
         );
 
-        let d = &result_with_plan.density_maps[0];
-        let conv = &result_with_plan.converged_map;
+        let d = &result_with_resolution.density_maps[0];
+        let conv = &result_with_resolution.converged_map;
         let mean: f64 = d
             .iter()
             .zip(conv.iter())
             .filter(|(_, c)| **c)
             .map(|(d, _)| *d)
             .sum::<f64>()
-            / result_with_plan.n_converged.max(1) as f64;
+            / result_with_resolution.n_converged.max(1) as f64;
         assert!(
             (mean - true_density).abs() / true_density < 0.10,
             "mean density with resolution: {mean}, true: {true_density}"
@@ -1795,7 +1785,7 @@ mod tests {
     /// `aux_grid_active` branch (work σ via `broadened_cross_sections_on_working_grid`,
     /// per-pixel injection through `with_precomputed_work_cross_sections`) plus
     /// `build_transmission_model`'s working-grid selection — is the bulk of the
-    /// #608 wiring but had no integration test (only the Tabulated/plan path,
+    /// #608 wiring but had no integration test (only the Tabulated/tabulated resolution,
     /// above, was covered).  Mirror that test with `Resolution::Gaussian`,
     /// data generated by `forward_model` WITH the same Gaussian (so the fit can
     /// recover density), a ‖kernel − none‖ non-vacuity pre-check, and per-pixel

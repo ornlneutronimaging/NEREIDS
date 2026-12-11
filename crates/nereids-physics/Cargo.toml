@@ -11,7 +11,7 @@ categories = ["science"]
 [dependencies]
 nereids-core = { workspace = true }
 nereids-endf = { workspace = true }
-libm = "0.2"
+libm = { workspace = true }
 thiserror = { workspace = true }
 num-complex = { workspace = true }
 rayon = { workspace = true }

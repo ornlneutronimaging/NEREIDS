@@ -268,8 +268,21 @@ impl SampleParams {
 /// Optional instrument resolution parameters.
 #[derive(Debug, Clone)]
 pub struct InstrumentParams {
-    /// Resolution broadening function (Gaussian or tabulated).
+    /// Instrument detection-time distribution.
     pub resolution: Resolution,
+}
+
+impl InstrumentParams {
+    /// Include the known resonance lines in the quadrature of the transmission spectrum.
+    pub fn spectrum_grid(
+        &self,
+        energies: &[f64],
+        materials: &[&ResonanceData],
+    ) -> Result<WorkingGrid, ResolutionError> {
+        let mut grid = resolution::working_grid(energies, &self.resolution)?;
+        grid.sample_resonances(&extract_resonance_widths(materials));
+        Ok(grid)
+    }
 }
 
 /// Compute a complete theoretical transmission spectrum.
@@ -304,7 +317,15 @@ pub fn forward_model(
     }
 
     let layout = match instrument {
-        Some(i) => resolution::working_grid(energies, &i.resolution)?,
+        Some(i) => i.spectrum_grid(
+            energies,
+            &sample
+                .isotopes()
+                .iter()
+                .filter(|(_, n)| *n > 0.0)
+                .map(|(rd, _)| rd)
+                .collect::<Vec<_>>(),
+        )?,
         None => WorkingGrid::identity(energies),
     };
     let work_energies = &layout.energies;
@@ -447,7 +468,7 @@ fn working_grid_spectra<S: Send>(
     spectrum: impl Fn(&ResonanceData, &[f64]) -> Result<S, CrossSectionError> + Sync,
 ) -> Result<(WorkingGrid, Vec<S>), TransmissionError> {
     let layout = match instrument {
-        Some(i) => resolution::working_grid(energies, &i.resolution)?,
+        Some(i) => i.spectrum_grid(energies, &resonance_data.iter().collect::<Vec<_>>())?,
         None => WorkingGrid::identity(energies),
     };
     let values: Result<Vec<_>, TransmissionError> = resonance_data

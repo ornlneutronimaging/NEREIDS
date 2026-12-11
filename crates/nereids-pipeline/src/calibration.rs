@@ -525,7 +525,10 @@ pub fn calibrate_energy(
             vec![rd_list[0].clone()],
             vec!["calibration".into()],
             temperature_k,
-            resolution.map(|r| r.resolution.clone()),
+            resolution
+                .map(|r| r.resolution.with_flight_path(assumed_flight_path_m * scale))
+                .transpose()
+                .map_err(|e| PipelineError::InvalidParameter(e.to_string()))?,
             vec![d_init],
         )
         .map_err(|e| PipelineError::InvalidParameter(format!("calibrate_energy: {e}")))?

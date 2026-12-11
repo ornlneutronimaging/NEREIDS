@@ -1,20 +1,4 @@
-//! Sign-pinning regression for the tabulated-kernel convolution
-//! orientation (issue #631).
-//!
-//! Kernels store their delayed-emission tail at POSITIVE TOF offsets
-//! (mode at 0). A delayed neutron measured at TOF `t` really flew
-//! `t − dt` — it is faster than nominal — so broadening a symmetric
-//! absorption dip must push its tail toward later TOF = LOWER apparent
-//! energy: the broadened dip's absorption-weighted centroid shift and
-//! skew are both strictly NEGATIVE. The pre-fix code gathered at
-//! `t + dt` (a correlation, time-mirroring every kernel), which put the
-//! tail on the high-energy side; none of the earlier tests pinned the
-//! sign (the kernel-array test never applied the kernel, and the IC
-//! centering test took `.abs()` of the shift). SAMMY reference:
-//! `sammy/src/udr/mudr4.f90` `Ud_Convolute` gathers theory at `Tc − τ`.
-//!
-//! The synthetic kernel goes through [`TabulatedResolution::from_text`]
-//! so the parser is part of the pinned path, and the assertions run
+//! A delayed emission tail shifts a symmetric absorption line toward lower apparent energy.
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -23,9 +7,6 @@ use nereids_physics::resolution::{Resolution, TabulatedResolution, working_grid}
 const FLIGHT_PATH_M: f64 = 25.0;
 const E0: f64 = 20.0;
 
-/// Synthetic asymmetric kernel in the VENUS/FTS text format: mode at
-/// offset 0, exponential tail at positive offsets only (identical
-/// blocks at 10 and 100 eV so `interpolated_kernel` blending is exact).
 fn asymmetric_kernel_text() -> String {
     let n = 499;
     let (dt_min, dt_max) = (-1.0_f64, 15.0_f64);
@@ -110,10 +91,6 @@ fn delayed_tail_shifts_broadened_dip_to_lower_energy() {
         .broaden(&grid, &grid.extend_spectrum(&spectrum).unwrap())
         .unwrap();
 
-    // Non-vacuity pre-check (same guard idea as
-    // `common::assert_kernel_broadens` in the VENUS USR tests): the
-    // kernel must visibly reshape the dip, or the sign assertions
-    // below pass vacuously on a no-op broadener.
     let probe_inf = spectrum.iter().fold(0.0_f64, |m, &v| m.max(v.abs()));
     let diff_inf = spectrum
         .iter()

@@ -41,7 +41,6 @@ enum Kernel<'a> {
     Gaussian(gaussian::Gaussian),
     Tabulated(tabulated::TableKernel<'a>),
     Pulse(ikeda_carpenter::Pulse),
-    Folded(TabulatedResolution),
 }
 
 impl Kernel<'_> {
@@ -49,7 +48,6 @@ impl Kernel<'_> {
         match self {
             Self::Gaussian(k) => k.support(),
             Self::Pulse(k) => (0.0, k.horizon()),
-            Self::Folded(t) => t.kernel(t.ref_energies()[0]).support(),
             Self::Tabulated(k) => k.support(),
         }
     }
@@ -57,7 +55,6 @@ impl Kernel<'_> {
         match self {
             Self::Gaussian(k) => k.probability(lo, hi),
             Self::Pulse(k) => k.probability(lo, hi),
-            Self::Folded(t) => (t.cdf(0, hi) - t.cdf(0, lo)).max(0.0),
             Self::Tabulated(k) => (k.cdf(hi) - k.cdf(lo)).max(0.0),
         }
     }
@@ -85,10 +82,10 @@ impl Resolution {
         }
         Ok(result)
     }
-    fn kernel(&self, flight: f64, energy: f64) -> Result<Kernel<'_>, ResolutionError> {
+    fn kernel(&self, flight: f64, energy: f64) -> Kernel<'_> {
         match self {
-            Self::Gaussian(g) => Ok(Kernel::Gaussian(g.kernel(flight))),
-            Self::Tabulated(t) => Ok(Kernel::Tabulated(t.kernel(energy))),
+            Self::Gaussian(g) => Kernel::Gaussian(g.kernel(flight)),
+            Self::Tabulated(t) => Kernel::Tabulated(t.kernel(energy)),
             Self::IkedaCarpenter(ic) => ic.kernel(energy),
         }
     }
@@ -155,16 +152,16 @@ impl Resolution {
             return Err(ResolutionError::InvalidTime);
         }
         let scale = EnergyScale::nominal(self.flight_path_m());
-        flight_times_us
+        Ok(flight_times_us
             .iter()
             .map(|&t| {
-                let kernel = self.kernel(t, scale.energy_ev(t))?;
-                Ok(bin_edges_us
+                let kernel = self.kernel(t, scale.energy_ev(t));
+                bin_edges_us
                     .windows(2)
                     .map(|b| kernel.probability(b[0] - t, b[1] - t))
-                    .collect())
+                    .collect()
             })
-            .collect()
+            .collect())
     }
 
     /// Convolve a transmission spectrum sampled at the working energies and return values at the data energies.
@@ -226,7 +223,7 @@ impl Resolution {
             } else {
                 time + 0.5 * (time - times[i - 1])
             };
-            let kernel = self.kernel(time, grid.energies[index])?;
+            let kernel = self.kernel(time, grid.energies[index]);
             let (lo, hi) = kernel.support();
             let first = targets.partition_point(|&t| t < left + lo);
             let end = targets.partition_point(|&t| t <= right + hi);

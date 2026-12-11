@@ -5,6 +5,8 @@ from math import erfc, exp, pi, sqrt
 import scipy
 from scipy.integrate import quad
 from scipy.optimize import brentq
+from scipy.special import gammainc, gammaincc
+from sys import float_info
 
 
 def gaussian(x):
@@ -24,8 +26,23 @@ def ic(x):
     return 0.75*fast + 0.25*slow
 
 
+def folded_cdf(t):
+    def cumulative(x):
+        if x <= 0:
+            return 0
+        slow = quad(lambda u: 4*u*u*exp(-2*u)*(1-exp(-(x-u)/4)), 0, x)[0]
+        return 0.75*gammainc(3, 2*x) + 0.25*slow
+    return quad(lambda h: (1-abs(h)/0.35)*cumulative(t-h)/0.35,
+                -0.35, 0.35, points=[0])[0]
+
+
 def main():
     print("SciPy", scipy.__version__)
+    print("folded bin masses", folded_cdf(1)-folded_cdf(0), folded_cdf(3)-folded_cdf(1))
+    def negligible_storage(t):
+        slow = quad(lambda u: u*u*exp(-u)*0.5*exp(-0.001*(t-u)), 0, t)[0]
+        return gammaincc(3, t) + 1e-20*slow - float_info.epsilon
+    print("prompt quantile", brentq(negligible_storage, 35, 50, xtol=1e-14))
     mode = brentq(lambda x: gaussian(x) - emg(x), 0, 2, xtol=1e-14)
     print("EMG mode", mode)
     print("C erfc", [erfc(x) for x in [-6, -1, 0, 1, 6, 26]])
