@@ -68,10 +68,6 @@ impl PrecomputedTransmissionModel {
         }
     }
 
-    /// Extract the data-grid points from a working-grid spectrum (issue #608).
-    ///
-    /// When `work_layout` is `None` the working grid IS the data grid, so this
-    /// is the identity (a plain clone).
     fn resolve(
         &self,
         res: &Resolution,
