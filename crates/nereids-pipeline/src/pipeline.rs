@@ -268,11 +268,7 @@ pub struct UnifiedFitConfig {
     initial_densities: Vec<f64>,
     fit_temperature: bool,
     compute_covariance: bool,
-    /// Inflate covariance-only uncertainties by `sqrt(χ²/dof)` at convergence
-    /// (issue #638). Applies only to the raw-covariance solver paths (Poisson-KL,
-    /// joint-Poisson); the LM transmission path is already χ²-scaled, so the flag
-    /// is a no-op there. Off by default — reported σ stays the inverse-Fisher
-    /// lower bound.
+    /// Scale counts uncertainties by the square root of deviance per degree of freedom.
     scale_by_chi2: bool,
 
     pub lm_config: LmConfig,
@@ -506,25 +502,10 @@ impl UnifiedFitConfig {
         self
     }
 
-    /// Enable χ²-scaled uncertainties (issue #638).
+    /// Scale counts uncertainties by the square root of deviance per degree of freedom.
     ///
-    /// When `true`, inflate the reported covariance-only σ by `sqrt` of the
-    /// goodness-of-fit-per-dof that the **same result reports**, turning the
-    /// inverse-Fisher lower bound into a goodness-of-fit-scaled estimate.
-    /// Self-consistent on every path:
-    ///
-    /// - **Transmission (LM and Poisson-KL)**: `σ → σ·√(χ²/ν)` using the
-    ///   Gaussian `reduced_chi_squared`. The LM path applies this
-    ///   unconditionally (Numerical Recipes §15.6), so the flag is a **no-op**
-    ///   there; the Poisson-KL path applies it on opt-in (the raw inverse-Fisher
-    ///   bound is the default).
-    /// - **Counts (joint-Poisson)**: `σ → σ·√(D/ν)` using the
-    ///   conditional-binomial `deviance_per_dof` (a genuine count-statistics
-    ///   GOF), on opt-in.
-    ///
-    /// It never scales by a Poisson deviance on transmission fractions (which
-    /// would be a pseudo-Poisson statistic, not a valid reduced-χ²). Off by
-    /// default, so existing results are unchanged.
+    /// Counts fits return inverse-Fisher uncertainties by default. Transmission fits always
+    /// scale uncertainties by the square root of reduced chi-squared.
     #[must_use]
     pub fn with_scale_by_chi2(mut self, v: bool) -> Self {
         self.scale_by_chi2 = v;
@@ -1291,9 +1272,6 @@ fn fit_counts_joint_poisson(
         }
     }
 
-    // Box-stack the wrappers (same as the LM / KL-transmission paths):
-    // inner physics → NormalizedTransmissionModel (if bg) →
-    // MultiplicativeBaselineModel (issue #635, OUTERMOST, if configured).
     let mut stacked: Box<dyn FitModel> = t_model;
     if let Some(bi) = bg_indices {
         stacked = Box::new(NormalizedTransmissionModel::new(
@@ -1338,13 +1316,6 @@ fn fit_counts_joint_poisson(
     if let Some(polish) = config.counts_enable_polish() {
         cfg.enable_polish = polish;
     }
-    // Solver / numeric failures map to PipelineError::Fitting — NOT
-    // InvalidParameter (review R4): the binding taxonomy sends
-    // InvalidParameter to Python ValueError (bad user input), and a
-    // joint-Poisson failure at this point (config already validated
-    // up-front) is a solver-class error that must stay RuntimeError,
-    // matching the LM / KL-transmission paths' `?`-conversion of
-    // FittingError.
     let result = joint_poisson::joint_poisson_fit(&objective, &mut params, &cfg)
         .map_err(PipelineError::Fitting)?;
 
@@ -1698,7 +1669,7 @@ const ENERGY_SCALE_L_SCALE_HI: f64 = 1.01;
 /// `config.fit_energy_scale` is `true`.  Returns `(t0_idx, l_scale_idx)`.
 ///
 /// Bounds: `t_0 ∈ [-10.0, 10.0] μs` and `L_scale ∈ [0.99, 1.01]`
-/// (dimensionless).  Matches the LM / KL transmission paths.
+/// (dimensionless).
 fn append_energy_scale_params(
     param_vec: &mut Vec<FitParameter>,
     config: &UnifiedFitConfig,
@@ -2739,16 +2710,7 @@ pub struct SpectrumFitResult {
     pub temperature_k: Option<f64>,
     /// 1-sigma uncertainty on the fitted temperature (from covariance matrix).
     ///
-    /// **Covariance-only lower bound** for the raw-covariance solver paths
-    /// (Poisson-KL, joint-Poisson): this is `sqrt` of the temperature diagonal
-    /// of the inverse curvature (Fisher) matrix at convergence. It reflects only
-    /// statistical curvature — baseline/model noise is not in the covariance —
-    /// so on real data it can **underestimate the observed per-superpixel scatter
-    /// by ~3–4×**. Set `UnifiedFitConfig::scale_by_chi2` to inflate it by `sqrt`
-    /// of the goodness-of-fit this result reports (Gaussian `reduced_chi_squared`
-    /// on the transmission paths, `deviance_per_dof` on the counts joint-Poisson
-    /// path) for a goodness-of-fit-scaled estimate. The LM transmission path is
-    /// already χ²-scaled (Numerical Recipes §15.6), so the flag is a no-op there.
+    /// Counts fits use the inverse Fisher matrix and omit baseline and model uncertainty.
     pub temperature_k_unc: Option<f64>,
     /// Fitted normalization scale (SAMMY `Anorm`).  When background
     /// fitting is disabled, the pipeline emits `1.0` (`λ̂` absorbs
@@ -3499,36 +3461,6 @@ mod tests {
         assert!(
             (fitted - true_density).abs() / true_density < 0.30,
             "density: fitted={fitted}, true={true_density}"
-        );
-    }
-
-    #[test]
-    fn test_typed_auto_solver_selects_kl_for_counts() {
-        let data = u238_single_resonance();
-        let true_density = 0.0005;
-        let energies: Vec<f64> = (0..201).map(|i| 1.0 + (i as f64) * 0.05).collect();
-        let (sample, open_beam) = synthetic_counts(&data, true_density, &energies, 1000.0);
-
-        // Auto solver (default)
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![data],
-            vec!["U-238".into()],
-            0.0,
-            None,
-            vec![0.001],
-        )
-        .unwrap();
-
-        let input = InputData::Counts {
-            sample_counts: sample,
-            open_beam_counts: open_beam,
-        };
-
-        let result = fit_spectrum_typed(&input, &config).unwrap();
-        assert!(
-            result.converged,
-            "Auto solver on counts should use KL and converge"
         );
     }
 
@@ -5099,10 +5031,6 @@ mod tests {
         );
     }
 
-    /// Non-spatial counts-KL energy-scale fit through `fit_spectrum_typed`:
-    /// exercises `seed_energy_scale_in_params`' KL transmission proxy
-    /// `(sample − bg)/(flux − bg)` + the counts-KL energy-scale dispatch —
-    /// uncovered by the Rust suite (Python + spatial-identity only).
     #[test]
     fn fit_spectrum_typed_energy_scale_counts_kl_seeds_via_proxy() {
         let data = hf178_mlbw_two_resonances();

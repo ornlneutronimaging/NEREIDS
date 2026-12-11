@@ -114,7 +114,6 @@ impl ParameterSet {
 
     /// Write free parameter values into the provided buffer, resizing if needed.
     ///
-    /// This is the buffer-reuse counterpart of [`free_values`](Self::free_values).
     /// Callers that fit many pixels in a loop can allocate one `Vec<f64>` and
     /// reuse it across iterations to avoid per-pixel allocation churn.
     pub fn free_values_into(&self, buf: &mut Vec<f64>) {
