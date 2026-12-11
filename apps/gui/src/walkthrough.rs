@@ -270,6 +270,28 @@ fn configured_single_and_natural_group() {
     let mut gui = start();
     start_pair(&mut gui);
     configure(&mut gui);
+    press(&mut gui, "Add Element...");
+    press(&mut gui, "He");
+    gui.get(By::new().role(Role::Button).label("Add He Group"))
+        .click_accesskit();
+    gui.step();
+    let he = gui.state().state.isotope_groups.last().unwrap();
+    assert_eq!(he.z, 2);
+    assert!((he.members.iter().map(|m| m.ratio).sum::<f64>() - 1.).abs() < 1e-10);
+    for z in 1..=118 {
+        let raw = nereids_core::types::Isotope::natural_isotopes(z);
+        let group = nereids_core::types::IsotopeGroup::natural(z);
+        if raw.is_empty() {
+            assert!(group.is_err());
+        } else {
+            let group = group.unwrap();
+            assert_eq!(group.n_members(), raw.len());
+            assert!(
+                (group.members().iter().map(|(_, r)| r).sum::<f64>() - 1.).abs() < 1e-10,
+                "Z={z}"
+            );
+        }
+    }
 }
 
 fn choose_panel(gui: &mut Gui, panel: &str) {
