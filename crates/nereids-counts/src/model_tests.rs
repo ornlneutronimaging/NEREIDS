@@ -206,7 +206,14 @@ fn map_and_invalid_acquisitions() {
     let cube = CountsCube {
         regions: vec![good.clone(), zero.clone()],
     };
-    let out = map_counts(&cube, &c, &cfg, &|_, _| false).unwrap();
+    let calls = std::cell::RefCell::new(Vec::new());
+    let out = map_counts(&cube, &c, &cfg, &|done, total| {
+        calls.borrow_mut().push((done, total));
+        done == total
+    })
+    .unwrap();
+    assert_eq!(calls.into_inner(), [(0, 2), (1, 2), (2, 2)]);
+    assert!(out.complete);
     assert!(out.fits[0].is_ok());
     assert_eq!(out.fits[1].as_ref().unwrap_err(), &CountsError::NoCounts);
     let mut bad = good.clone();

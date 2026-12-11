@@ -266,7 +266,7 @@ pub struct CountsMap {
     pub fits: Vec<Result<CountsFit, CountsError>>,
 }
 
-/// Return true before a fit to cancel, given completed and total fits including pooling.
+/// Reports completed and total fits including pooling, with a true return requesting cancellation while work remains.
 pub type Progress<'a> = dyn Fn(usize, usize) -> bool + 'a;
 
 pub fn map_counts(
@@ -332,10 +332,11 @@ pub fn map_counts(
         };
         fits.push(result);
     }
-    Ok(CountsMap {
-        complete: fits.len() == cube.regions.len(),
-        fits,
-    })
+    let complete = fits.len() == cube.regions.len();
+    if complete {
+        progress(total, total);
+    }
+    Ok(CountsMap { complete, fits })
 }
 
 fn pooled_shape(

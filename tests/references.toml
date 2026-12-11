@@ -1112,7 +1112,7 @@ source = "Analytic columns compared with symmetric parameter displacements of 1e
 
 ["nereids-counts::model_tests::map_and_invalid_acquisitions"]
 kind = "closed-form"
-source = "Poisson log likelihood with zero total has no identifiable finite beam gain. Invalid masks and edges violate one entry per bin, and constant cross sections have no resolved temperature signature. One pooled fit and three regions yield four callbacks. Cancellation before the last region retains two regional outcomes, including the masked region error."
+source = "Poisson log likelihood with zero total has no identifiable finite beam gain. Invalid masks and edges violate one entry per bin, and constant cross sections have no resolved temperature signature. Two completed fits report (2, 2). With one pooled fit and three regions, cancellation before the last region retains two regional outcomes, including the masked region error."
 
 ["nereids-physics::resolution::tests::prepared_rows_match_plain_at_window_edges"]
 kind = "consistency"
