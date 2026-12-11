@@ -144,6 +144,7 @@ fn analysis_map_column(
         .spatial_result
         .as_ref()
         .is_some_and(|r| r.temperature_map.is_some());
+    // The temperature tile follows the last density map.
     let n_options = n_density + has_temp_map as usize;
 
     ui.horizontal(|ui| {

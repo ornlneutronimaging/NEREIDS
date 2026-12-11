@@ -399,6 +399,7 @@ impl FileDialogs {
         picked: Option<PathBuf>,
         latched: Option<String>,
     ) {
+        // A successful fallback can deliver a path alongside an earlier portal error.
         if let Some(path) = picked {
             self.remember_dir(&path);
             self.pending = Some((req.intent, path));

@@ -39,6 +39,7 @@ fn run_pipeline(state: &mut AppState, from_step: GuidedStep) -> Result<(), Strin
                 normalized_ran = true;
             }
             GuidedStep::Analyze => {
+                // Beamline edits invalidate the energy grid even when the workflow omits normalization.
                 if !normalized_ran && from_order <= (GuidedStep::Normalize as u8) {
                     run_normalize(state)?;
                 }
