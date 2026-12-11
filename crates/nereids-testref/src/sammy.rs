@@ -258,7 +258,7 @@ fn broadening(content: &str) -> Result<Option<[Option<f64>; 6]>, SammyParseError
         for (i, value) in values.iter_mut().enumerate() {
             let flag = field(60 + 2 * i, 2);
             let raw = field(10 * i, 10);
-            if flag == "-2" || raw.is_empty() {
+            if flag == "-2" {
                 continue;
             }
             if !matches!(flag, "" | "-1" | "0" | "1" | "3") {
@@ -266,8 +266,8 @@ fn broadening(content: &str) -> Result<Option<[Option<f64>; 6]>, SammyParseError
                     "invalid BROADENING flag {flag}"
                 )));
             }
-            let number =
-                parse_fortran_float(raw).map_err(|e| SammyParseError::new(e.to_string()))?;
+            let number = parse_fortran_float(if raw.is_empty() { "0" } else { raw })
+                .map_err(|e| SammyParseError::new(e.to_string()))?;
             if !number.is_finite() {
                 return Err(SammyParseError::new("non-finite BROADENING parameter"));
             }
@@ -285,15 +285,24 @@ fn read_files(
 ) -> Result<(SammyInpConfig, SammyParFile, Vec<SammyPltRecord>), SammyParseError> {
     let input = std::fs::read_to_string(inp_path)?;
     let parameters = std::fs::read_to_string(par_path)?;
+    let inp = read_conditions(&input, &parameters)?;
+    let par = parse_sammy_par(&parameters)?;
+    let curve = parse_sammy_plt(
+        &std::fs::read_to_string(plt_path)?,
+        plot_energy_to_kev(&input, inp.energy_max_ev),
+    )?;
+    Ok((inp, par, curve))
+}
+
+fn read_conditions(input: &str, parameters: &str) -> Result<SammyInpConfig, SammyParseError> {
     if !input.is_ascii() || !parameters.is_ascii() {
         return Err(SammyParseError::new(
             "expected ASCII input and parameter cards",
         ));
     }
-    let mut inp = parse_sammy_inp(&input)?;
-    let par = parse_sammy_par(&parameters)?;
-    let from_input = broadening(&input)?;
-    let from_par = broadening(&parameters)?;
+    let mut inp = parse_sammy_inp(input)?;
+    let from_input = broadening(input)?;
+    let from_par = broadening(parameters)?;
     if from_input.is_some() && from_par.is_some() {
         return Err(SammyParseError::new("duplicate BROADENING parameter sets"));
     }
@@ -305,11 +314,7 @@ fn read_files(
         inp.delta_g_sammy = dg.unwrap_or(inp.delta_g_sammy);
         inp.delta_e_sammy = de.unwrap_or(inp.delta_e_sammy);
     }
-    let curve = parse_sammy_plt(
-        &std::fs::read_to_string(plt_path)?,
-        plot_energy_to_kev(&input, inp.energy_max_ev),
-    )?;
-    Ok((inp, par, curve))
+    Ok(inp)
 }
 
 fn plot_energy_to_kev(input: &str, maximum_ev: f64) -> f64 {
@@ -363,6 +368,41 @@ pub fn read_case(dir: &Path) -> Result<SammyCase, SammyParseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn broadening_conditions_from_parameter_cards() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/samtry");
+        for (case, stem, temperature, dg, de) in [
+            (
+                "tr022_fe56_transmission_exp_tail",
+                "t022a",
+                Some(181.0),
+                None,
+                None,
+            ),
+            (
+                "tr098_u238_transmission_clm",
+                "t098a",
+                None,
+                Some(0.0),
+                Some(0.010),
+            ),
+        ] {
+            let dir = dir.join(case);
+            let inp = std::fs::read_to_string(dir.join(format!("{stem}.inp"))).unwrap();
+            let par = std::fs::read_to_string(dir.join(format!("{stem}.par"))).unwrap();
+            let conditions = read_conditions(&inp, &par).unwrap();
+            for (actual, expected) in [
+                (conditions.temperature_k, temperature),
+                (conditions.delta_g_sammy, dg),
+                (conditions.delta_e_sammy, de),
+            ] {
+                if let Some(value) = expected {
+                    assert_eq!(actual, value);
+                }
+            }
+        }
+    }
 
     #[test]
     #[ignore = "slow"]

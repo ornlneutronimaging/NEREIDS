@@ -3,16 +3,14 @@ use super::*;
 #[test]
 #[ignore = "slow"]
 fn test_tr007_fe56_parse() {
-    let (inp, par, plt) = load_samtry_case(
-        "tr007_fe56_transmission_doppler_resolution",
-        "t007a.inp",
-        "t007a.par",
-        "raa.plt",
-    );
-
-    assert_eq!(par.resonances.len(), 3);
+    let dir = samtry_data_dir().join("tr007_fe56_transmission_doppler_resolution");
+    let case = read_case(&dir).unwrap();
+    assert_eq!(case.resonance_data.len(), 1);
+    assert_eq!(case.resonance_data[0].0.total_resonance_count(), 3);
+    let inp = case.conditions;
     assert_eq!(inp.spin_groups.len(), 2);
-    assert!(!plt.is_empty(), "reference data should not be empty");
+    assert_eq!(case.reference_curve.len(), 99);
+    assert_eq!(case.reference_curve[0].energy_kev, 1.1330168);
 
     assert_eq!(inp.isotope_symbol, "FE56");
     assert!((inp.awr - 55.9 / crate::NEUTRON_MASS_U).abs() < 0.1);

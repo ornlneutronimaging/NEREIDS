@@ -4,7 +4,10 @@ use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 fn indices(len: usize) -> Vec<usize> {
-    let mut indices = vec![0, len / 2, len - 1];
+    let Some(last) = len.checked_sub(1) else {
+        return Vec::new();
+    };
+    let mut indices = vec![0, len / 2, last];
     indices.dedup();
     indices
 }
@@ -46,7 +49,15 @@ fn independent_parameter_tables() {
                                 ])
                             })
                             .collect();
-                        groups.push(json!([group.l, spin.j, spin.int_code, rows]));
+                        groups.push(json!([
+                            group.l,
+                            group.awri,
+                            spin.j,
+                            spin.int_code,
+                            spin.amun,
+                            spin.amuf,
+                            rows
+                        ]));
                     }
                 }
                 (2, urr.lrf)
@@ -74,11 +85,30 @@ fn independent_parameter_tables() {
                         }
                         rows.push(row);
                     }
-                    groups.push(json!([group.l, group.awr, n, rows]));
+                    groups.push(json!([
+                        group.l, group.awr, group.apl, group.qx, group.lrx, n, rows
+                    ]));
                 }
                 (1, lrf)
             };
-            ranges.push(json!([lru, lrf, r.energy_low, r.energy_high, groups]));
+            let radius_table = r.ap_table.as_ref().map(|table| {
+                indices(table.points.len())
+                    .iter()
+                    .map(|&i| table.points[i])
+                    .collect::<Vec<_>>()
+            });
+            ranges.push(json!([
+                lru,
+                lrf,
+                r.energy_low,
+                r.energy_high,
+                r.target_spin,
+                r.scattering_radius,
+                r.naps,
+                r.urr.as_ref().map(|urr| urr.self_shielding_only),
+                radius_table,
+                groups
+            ]));
         }
         assert_eq!(json!(ranges), reference["ranges"], "{name}");
         let capture = &data.smooth[&102];
@@ -103,4 +133,57 @@ fn refuses_reconstructed_material() {
             .to_string()
             .contains("LRP=2")
     );
+}
+
+#[test]
+fn independent_rml_section() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data");
+    let stem = "lrf7_krm3_resonance_column_order";
+    let source = fs::read_to_string(root.join("synthetic").join(format!("{stem}.endf"))).unwrap();
+    let reference: Value = serde_json::from_slice(
+        &fs::read(root.join("endf/parameters").join(format!("{stem}.json"))).unwrap(),
+    )
+    .unwrap();
+    let data = parse_endf(&source).unwrap();
+    let rml = data.ranges[0].rml.as_ref().unwrap();
+    let group = &rml.spin_groups[0];
+    assert_eq!(rml.krm as u64, reference["KRM"].as_u64().unwrap());
+    assert_eq!(
+        rml.particle_pairs.len() as u64,
+        reference["NPP"].as_u64().unwrap()
+    );
+    assert_eq!(group.j, reference["AJ"].as_f64().unwrap());
+    assert_eq!(
+        group.resonances.len() as u64,
+        reference["NRS"].as_u64().unwrap()
+    );
+    assert_eq!(
+        group.resonances[0].energy,
+        reference["first_energy"].as_f64().unwrap()
+    );
+    assert_eq!(
+        group.resonances[0].gamma_gamma,
+        reference["first_capture"].as_f64().unwrap()
+    );
+    assert_eq!(
+        group.channels[0].true_radius,
+        reference["channel_radius_fm"].as_f64().unwrap()
+    );
+}
+
+#[test]
+fn single_material_cardinality() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/synthetic");
+    for (name, reason) in [
+        ("nis_gt_1_rejected", "one isotope"),
+        ("nis_zero_rejected", "one isotope"),
+        ("multi_mat_detection", "multiple materials"),
+        ("lru0_nonzero_nls_rejected", "scattering-radius record"),
+    ] {
+        let text = fs::read_to_string(root.join(format!("{name}.endf"))).unwrap();
+        assert!(
+            parse_endf(&text).unwrap_err().to_string().contains(reason),
+            "{name}"
+        );
+    }
 }

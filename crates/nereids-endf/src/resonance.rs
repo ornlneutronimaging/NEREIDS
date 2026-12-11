@@ -149,6 +149,9 @@ pub struct UrrLGroup {
 /// Complete Unresolved Resonance Region data for one energy range (LRU=2).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UrrData {
+    /// LSSF=1 assigns the infinitely dilute cross section to File 3.
+    #[serde(default)]
+    pub self_shielding_only: bool,
     /// LRF flag: 1 = single-level BWR (energy-independent widths), 2 = multi-level BWR (energy-dependent width tables).
     pub lrf: u32,
     /// Target spin I.
@@ -390,6 +393,8 @@ impl ResonanceData {
 
 impl ResonanceRange {
     /// Reports whether the resonance evaluator supports this range.
+    ///
+    /// A Breit-Wigner range with LRX=1 requires a competitive channel. The evaluator skips its resonance contribution.
     pub fn is_evaluable(&self) -> bool {
         match self.formalism {
             ResonanceFormalism::Unresolved => self.urr.is_some(),
@@ -433,5 +438,54 @@ impl std::fmt::Display for ResonanceData {
             self.ranges.len(),
             self.total_resonance_count()
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab1_interpolation_laws() {
+        for (i, expected) in [2.0, 3.5, 5.0, 2.0 * 2.0_f64.sqrt(), 4.0]
+            .into_iter()
+            .enumerate()
+        {
+            let table = Tab1 {
+                boundaries: vec![2],
+                interp_codes: vec![i as u32 + 1],
+                points: vec![(1.0, 2.0), (9.0, 8.0)],
+            };
+            assert!((table.evaluate(3.0) - expected).abs() <= 4.0 * f64::EPSILON);
+        }
+        let table = Tab1 {
+            boundaries: vec![2, 4],
+            interp_codes: vec![1, 2],
+            points: vec![(1.0, 1.0), (2.0, 1.0), (2.0, 4.0), (3.0, 6.0)],
+        };
+        assert_eq!(
+            [
+                table.evaluate(1.5),
+                table.evaluate(2.0),
+                table.evaluate(2.5)
+            ],
+            [1.0, 4.0, 5.0]
+        );
+    }
+
+    #[test]
+    fn midpoint_external_r_matrix() {
+        let external = RExternalEntry {
+            l: 0,
+            j: 0.5,
+            e_low: 1.0,
+            e_up: 5.0,
+            r_con: 2.0,
+            r_lin: 1.0,
+            r_quad: 2.0,
+            s_con: 3.0,
+            s_lin: 0.5,
+        };
+        assert_eq!(external.evaluate(3.0), 25.0);
     }
 }

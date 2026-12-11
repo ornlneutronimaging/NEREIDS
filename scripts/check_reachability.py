@@ -98,6 +98,8 @@ def check():
         return
     clients = {}
     for p in packages:
+        if p["name"] == "nereids-testref":
+            continue
         root = Path(p["manifest_path"]).parent.relative_to(Path.cwd())
         clients[root] = "\n".join(production(f.read_text()) for f in (root / "src").rglob("*.rs"))
     for root, p in libraries.items():

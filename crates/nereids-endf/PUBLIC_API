@@ -173,3 +173,12 @@ fn regions(table: &Tab1) -> usize { table.boundaries.len() }
 use nereids_endf::resonance::*;
 fn regions(table: &Tab1) -> usize { table.interp_codes.len() }
 ```
+
+## self_shielding_only
+
+```rust
+use nereids_endf::resonance::UrrData;
+fn file3_contains_dilute_cross_section(range: &UrrData) -> bool {
+    range.self_shielding_only
+}
+```

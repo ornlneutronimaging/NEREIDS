@@ -1,5 +1,13 @@
 use super::*;
 
+fn self_shielding_only(flag: i32) -> Result<bool, EndfParseError> {
+    match flag {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(invalid("invalid unresolved LSSF")),
+    }
+}
+
 fn fission_table(ctx: &mut RangeParseContext<'_>) -> Result<ResonanceRange, EndfParseError> {
     let header = parse_cont(ctx.lines, ctx.pos)?;
     let spi = header.c1;
@@ -72,6 +80,7 @@ fn fission_table(ctx: &mut RangeParseContext<'_>) -> Result<ResonanceRange, Endf
         l_groups: Vec::new(),
         rml: None,
         urr: Some(Box::new(UrrData {
+            self_shielding_only: self_shielding_only(header.l1)?,
             lrf: 1,
             spi,
             ap,
@@ -273,6 +282,7 @@ pub(super) fn read(
     debug_assert!(lrf == 1 || lrf == 2, "URR LRF must be 1 or 2, got: {lrf}");
 
     let urr = UrrData {
+        self_shielding_only: self_shielding_only(spi_cont.l1)?,
         lrf: lrf as u32,
         spi,
         ap,

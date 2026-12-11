@@ -373,6 +373,7 @@ mod tests {
         let j = 2.0_f64;
 
         let urr = UrrData {
+            self_shielding_only: false,
             lrf: 1,
             spi,
             ap,
@@ -442,6 +443,7 @@ mod tests {
         let e2 = 10_000.0_f64;
 
         let urr = UrrData {
+            self_shielding_only: false,
             lrf: 2,
             spi: 2.5,
             ap: 9.6931,
@@ -541,6 +543,7 @@ mod tests {
 
     fn make_lrf1_urr(e_low: f64, e_high: f64) -> UrrData {
         UrrData {
+            self_shielding_only: false,
             lrf: 1,
             spi: 2.5,
             ap: 9.6931,

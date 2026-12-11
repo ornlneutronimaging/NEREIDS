@@ -17,13 +17,20 @@ const IAEA_MIN_REQUEST_INTERVAL: Duration = Duration::from_secs(3);
 
 static LAST_IAEA_REQUEST: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
+/// Evaluated neutron data libraries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EndfLibrary {
+    /// ENDF/B-VIII.0.
     EndfB8_0,
+    /// ENDF/B-VIII.1.
     EndfB8_1,
+    /// Joint Evaluated Fission and Fusion File 3.3.
     Jeff3_3,
+    /// Japanese Evaluated Nuclear Data Library 5.
     Jendl5,
+    /// TALYS-based Evaluated Nuclear Data Library 2023.
     Tendl2023,
+    /// Chinese Evaluated Nuclear Data Library 3.2.
     Cendl3_2,
 }
 
@@ -70,6 +77,7 @@ fn default_cache_dir(library: EndfLibrary) -> PathBuf {
     default_cache_root().join(library.cache_dir_name())
 }
 
+/// Return the cache path for the isotope and library.
 pub fn default_cache_file_path(isotope: &Isotope, library: EndfLibrary) -> PathBuf {
     let sym = isotope.element_symbol().unwrap_or("X");
     default_cache_dir(library).join(format!("{}-{}.endf", sym, isotope.a()))
@@ -82,11 +90,13 @@ fn default_cache_root() -> PathBuf {
         .join("endf")
 }
 
+/// Retrieve ENDF text through the system cache.
 pub struct EndfRetriever {
     cache_root: PathBuf,
 }
 
 impl EndfRetriever {
+    /// Use the platform cache directory for ENDF data.
     pub fn new() -> Self {
         Self {
             cache_root: default_cache_root(),
@@ -103,12 +113,20 @@ impl EndfRetriever {
         self.cache_dir(library).join(filename)
     }
 
+    /// Read ENDF text from the cache or download it from the selected library.
+    ///
+    /// # Arguments
+    /// * `isotope` — Ground-state isotope.
+    /// * `library` — Evaluated data library.
     pub fn get(
         &self,
         isotope: &Isotope,
         library: EndfLibrary,
     ) -> Result<String, EndfRetrievalError> {
-        self.with_text(isotope, library, None, |text| Ok(text.to_owned()))
+        self.with_text(isotope, library, None, |text| {
+            parse_for_isotope(text, isotope)?;
+            Ok(text.to_owned())
+        })
     }
 
     fn with_text<T>(
@@ -119,8 +137,11 @@ impl EndfRetriever {
         read: impl FnOnce(&str) -> Result<T, EndfRetrievalError>,
     ) -> Result<T, EndfRetrievalError> {
         let path = self.cache_file_path(isotope, library);
-        match fs::read_to_string(path) {
-            Ok(text) => read(&text),
+        match fs::read_to_string(&path) {
+            Ok(text) => read(&text).map_err(|source| EndfRetrievalError::InvalidCache {
+                path: path.clone(),
+                source: Box::new(source),
+            }),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 let mat = mat
                     .or_else(|| mat_number(isotope, library))
@@ -130,7 +151,7 @@ impl EndfRetriever {
                 self.write_cache(isotope, library, &text)?;
                 Ok(result)
             }
-            Err(err) => Err(err.into()),
+            Err(err) => Err(io_at(&path, err)),
         }
     }
 
@@ -199,8 +220,9 @@ impl EndfRetriever {
             .map_err(|e| EndfRetrievalError::Parse(format!("Invalid UTF-8 ENDF response: {e}")))
     }
 
+    /// Read an ENDF text file or ZIP archive and return its evaluation and decoded text.
     pub fn read_local(source: &Path) -> Result<(ResonanceData, String), EndfRetrievalError> {
-        let raw = fs::read(source)?;
+        let raw = fs::read(source).map_err(|err| io_at(source, err))?;
         let endf_text = if looks_like_zip(source, &raw) {
             extract_endf_from_zip(&raw)?
         } else {
@@ -212,6 +234,7 @@ impl EndfRetriever {
         Ok((parsed, endf_text))
     }
 
+    /// Verify the isotope, install the evaluation in the library cache, and return its path.
     pub fn install_endf_text(
         &self,
         isotope: &Isotope,
@@ -238,6 +261,7 @@ impl EndfRetriever {
     }
 }
 
+/// Load the selected library evaluation and verify its isotope.
 pub fn load_endf(
     isotope: &Isotope,
     library: EndfLibrary,
@@ -247,6 +271,9 @@ pub fn load_endf(
     })
 }
 
+/// Load an evaluation with an explicit material number for the IAEA archive lookup.
+///
+/// Cache keys and NNDC requests identify a ground-state isotope by Z and A. The archive number cannot select an isomer.
 pub fn load_endf_with_mat(
     isotope: &Isotope,
     library: EndfLibrary,
@@ -274,6 +301,7 @@ impl Default for EndfRetriever {
     }
 }
 
+/// Return the ground-state material number in the selected library.
 pub fn mat_number(isotope: &Isotope, library: EndfLibrary) -> Option<u32> {
     match library {
         EndfLibrary::Tendl2023 => endf_mat::mat_number_tendl(isotope.z(), isotope.a()),
@@ -282,6 +310,7 @@ pub fn mat_number(isotope: &Isotope, library: EndfLibrary) -> Option<u32> {
     }
 }
 
+/// Return mass numbers with a listed evaluation for this element and library.
 pub fn known_isotopes_for(z: u32, library: EndfLibrary) -> Vec<u32> {
     match library {
         EndfLibrary::Tendl2023 => endf_mat::known_isotopes_tendl(z),
@@ -290,6 +319,7 @@ pub fn known_isotopes_for(z: u32, library: EndfLibrary) -> Vec<u32> {
     }
 }
 
+/// Check whether the library lists this isotope.
 pub fn has_endf_evaluation_for(z: u32, a: u32, library: EndfLibrary) -> bool {
     match library {
         EndfLibrary::Tendl2023 => endf_mat::has_endf_evaluation_tendl(z, a),
@@ -298,8 +328,14 @@ pub fn has_endf_evaluation_for(z: u32, a: u32, library: EndfLibrary) -> bool {
     }
 }
 
+/// Errors from ENDF access, decoding, or isotope validation.
 #[derive(Debug, thiserror::Error)]
 pub enum EndfRetrievalError {
+    #[error("Invalid cached evaluation at {path}: {source}")]
+    InvalidCache {
+        path: PathBuf,
+        source: Box<EndfRetrievalError>,
+    },
     #[error("ENDF parse error: {0}")]
     Evaluation(#[from] nereids_endf::parser::EndfParseError),
     #[error("Network error: {0}")]
@@ -329,6 +365,7 @@ pub enum EndfRetrievalError {
 }
 
 impl EndfRetrievalError {
+    /// Identify upstream access or transport failures.
     pub fn is_unavailable(&self) -> bool {
         matches!(
             self,
@@ -336,6 +373,7 @@ impl EndfRetrievalError {
         )
     }
 
+    /// Identify a server response that denies automated retrieval.
     pub fn is_remote_access_blocked(&self) -> bool {
         matches!(self, Self::RemoteAccessBlocked { .. })
     }
@@ -497,6 +535,10 @@ fn isotope_label(isotope: &Isotope) -> String {
     )
 }
 
+fn io_at(path: &Path, error: std::io::Error) -> EndfRetrievalError {
+    std::io::Error::new(error.kind(), format!("{}: {error}", path.display())).into()
+}
+
 fn format_error_chain(err: &dyn std::error::Error) -> String {
     let mut out = err.to_string();
     let mut cur = err.source();
@@ -511,6 +553,14 @@ fn format_error_chain(err: &dyn std::error::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_local_archive() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/endf/parameters");
+        let (data, text) = EndfRetriever::read_local(&root.join("Fe-56.zip")).unwrap();
+        assert_eq!(data.isotope, Isotope::new(26, 56).unwrap());
+        assert_eq!(text, fs::read_to_string(root.join("Fe-56.endf")).unwrap());
+    }
 
     #[test]
     fn cached_material_identity_and_io_errors() {
@@ -528,11 +578,13 @@ mod tests {
             retriever.install_endf_text(&u, lib, source),
             Err(EndfRetrievalError::IsotopeMismatch { .. })
         ));
-        fs::rename(path, retriever.cache_file_path(&u, lib)).unwrap();
-        assert!(matches!(
-            retriever.with_text(&u, lib, None, |text| parse_for_isotope(text, &u)),
-            Err(EndfRetrievalError::IsotopeMismatch { .. })
-        ));
+        let wrong_path = retriever.cache_file_path(&u, lib);
+        fs::rename(path, &wrong_path).unwrap();
+        let err = retriever.get(&u, lib).unwrap_err();
+        assert!(
+            matches!(&err, EndfRetrievalError::InvalidCache { path, source }
+            if path == &wrong_path && matches!(source.as_ref(), EndfRetrievalError::IsotopeMismatch { .. }))
+        );
         fs::create_dir(retriever.cache_file_path(&fe, lib)).unwrap();
         let error = retriever.get(&fe, lib).unwrap_err();
         assert!(matches!(error, EndfRetrievalError::Io(_)));
