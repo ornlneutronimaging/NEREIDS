@@ -20,8 +20,8 @@ temp file litter, and monolithic commits.
 
 ## Decision
 
-We adopt a Cargo workspace with six core library crates, one Python binding crate,
-and one GUI application crate:
+We adopt a Cargo workspace with six library crates, a private reference crate for tests,
+a Python binding crate, and a GUI application crate.
 
 ```
 nereids-core       Core types, physical constants, error types, traits
@@ -30,7 +30,7 @@ nereids-physics    Cross-section (Reich-Moore), broadening, transmission model
 nereids-io         ENDF retrieval and caching, TIFF/NeXus data loading, VENUS normalization
 nereids-fitting    Optimization (LM least-squares, Poisson/KL)
 nereids-pipeline   End-to-end orchestration, spatial mapping, sparsity handling
-nereids-testref     SAMMY readers and resonance fixtures for tests only
+nereids-testref    SAMMY readers and resonance fixtures for tests only
 nereids-python     PyO3 thin wrapper (bindings/python)
 nereids-gui        egui desktop application (apps/gui)
 ```

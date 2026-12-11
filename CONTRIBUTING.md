@@ -144,7 +144,7 @@ crates/
   nereids-fitting/    LM and Poisson/KL optimizers
   nereids-io/         ENDF retrieval and caching, TIFF/NeXus I/O, normalization
   nereids-pipeline/   Spatial mapping orchestration
-  nereids-testref     SAMMY readers and resonance fixtures for tests only
+  nereids-testref/    SAMMY readers and resonance fixtures for tests only
 bindings/python/      PyO3 Python bindings (excluded from workspace clippy/test)
 apps/gui/             egui desktop application
 examples/notebooks/   Jupyter tutorials (4 tiers)

@@ -284,7 +284,7 @@ impl RExternalEntry {
         if e_up_diff > 0.0 && e_low_diff > 0.0 {
             let log_val = (e_up_diff / e_low_diff).ln();
             r -= (self.s_con + self.s_lin * e) * log_val;
-            r += self.s_lin * (self.e_up - self.e_low);
+            r -= self.s_lin * (self.e_up - self.e_low);
         }
 
         r
@@ -447,16 +447,16 @@ mod tests {
 
     #[test]
     fn tab1_interpolation_laws() {
-        for (i, expected) in [2.0, 3.5, 5.0, 2.0 * 2.0_f64.sqrt(), 4.0]
+        for (i, expected) in [1.0, 6.0, 8.5, 16.0_f64.cbrt(), 4.0]
             .into_iter()
             .enumerate()
         {
             let table = Tab1 {
                 boundaries: vec![2],
                 interp_codes: vec![i as u32 + 1],
-                points: vec![(1.0, 2.0), (9.0, 8.0)],
+                points: vec![(1.0, 1.0), (4.0, 16.0)],
             };
-            assert!((table.evaluate(3.0) - expected).abs() <= 4.0 * f64::EPSILON);
+            assert!((table.evaluate(2.0) - expected).abs() <= 4.0 * f64::EPSILON);
         }
         let table = Tab1 {
             boundaries: vec![2, 4],
@@ -486,6 +486,6 @@ mod tests {
             s_con: 3.0,
             s_lin: 0.5,
         };
-        assert_eq!(external.evaluate(3.0), 25.0);
+        assert_eq!(external.evaluate(3.0), 21.0);
     }
 }

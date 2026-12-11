@@ -102,7 +102,7 @@ NEREIDS/
     nereids-fitting/   # Optimization engines
     nereids-io/        # ENDF retrieval and caching, Data I/O (TIFF, NeXus)
     nereids-pipeline/  # Orchestration
-    nereids-testref     SAMMY readers and resonance fixtures for tests only
+    nereids-testref/   # SAMMY readers and resonance fixtures for tests only
   bindings/python/     # PyO3 Python bindings
   apps/gui/            # egui desktop application
   docs/

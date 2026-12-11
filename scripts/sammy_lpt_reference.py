@@ -1,4 +1,4 @@
-"""Extract the printed tr168c conditions at one-based line and field positions."""
+"""Extract printed case conditions at one-based line and field positions."""
 
 import argparse
 from decimal import Decimal
@@ -14,6 +14,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("listing", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--case", choices=("tr168c", "tr157a"), default="tr168c")
     parser.add_argument("--sammy-version", required=True)
     for name in FIELDS:
         parser.add_argument("--" + name.replace("_", "-"), metavar="LINE:FIELD", required=True)
@@ -37,7 +38,7 @@ def main():
             "rounding": float(Decimal("0.5").scaleb(number.as_tuple().exponent)),
         }
     result = {
-        "case": "tr168c",
+        "case": args.case,
         "generator": "SAMMY",
         "version": args.sammy_version,
         "listing_sha256": hashlib.sha256(data).hexdigest(),

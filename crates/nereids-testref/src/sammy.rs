@@ -372,11 +372,12 @@ mod tests {
     #[test]
     fn broadening_conditions_from_parameter_cards() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/samtry");
-        for (case, stem, temperature, dg, de) in [
+        for (case, stem, temperature, dl, dg, de) in [
             (
                 "tr022_fe56_transmission_exp_tail",
                 "t022a",
                 Some(181.0),
+                None,
                 None,
                 None,
             ),
@@ -384,8 +385,17 @@ mod tests {
                 "tr098_u238_transmission_clm",
                 "t098a",
                 None,
+                None,
                 Some(0.0),
                 Some(0.010),
+            ),
+            (
+                "tr157_u238_transmission_broadening_options",
+                "t157a",
+                None,
+                Some(0.0),
+                Some(0.0),
+                Some(0.0),
             ),
         ] {
             let dir = dir.join(case);
@@ -394,6 +404,7 @@ mod tests {
             let conditions = read_conditions(&inp, &par).unwrap();
             for (actual, expected) in [
                 (conditions.temperature_k, temperature),
+                (conditions.delta_l_sammy, dl),
                 (conditions.delta_g_sammy, dg),
                 (conditions.delta_e_sammy, de),
             ] {
@@ -407,16 +418,41 @@ mod tests {
     #[test]
     #[ignore = "slow"]
     fn tr168c_printed_conditions() {
+        assert_printed_conditions(
+            "tr168c",
+            "tr168_fe56_transmission_pup",
+            "t168c",
+            "t168b",
+            "rcc",
+        );
+    }
+
+    #[test]
+    #[ignore = "slow"]
+    fn tr157a_printed_conditions() {
+        assert_printed_conditions(
+            "tr157a",
+            "tr157_u238_transmission_broadening_options",
+            "t157a",
+            "t157a",
+            "raa",
+        );
+    }
+
+    fn assert_printed_conditions(case: &str, folder: &str, input: &str, par: &str, plot: &str) {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/data/samtry/tr168_fe56_transmission_pup");
-        let raw = std::fs::read(dir.join("answers/rcc-conditions.json"))
-            .expect("extract the tr168c SAMMY listing with scripts/sammy_lpt_reference.py");
+            .join("../../tests/data/samtry")
+            .join(folder);
+        let raw = std::fs::read(dir.join(format!("answers/{plot}-conditions.json")))
+            .unwrap_or_else(|e| {
+                panic!("extract the {case} listing with scripts/sammy_lpt_reference.py: {e}")
+            });
         let reference: serde_json::Value = serde_json::from_slice(&raw).unwrap();
-        assert_eq!(reference["case"], "tr168c");
+        assert_eq!(reference["case"], case);
         let (inp, _, _) = read_files(
-            &dir.join("t168c.inp"),
-            &dir.join("t168b.par"),
-            &dir.join("answers/rcc.plt"),
+            &dir.join(format!("{input}.inp")),
+            &dir.join(format!("{par}.par")),
+            &dir.join(format!("answers/{plot}.plt")),
         )
         .unwrap();
         for (name, observed) in [

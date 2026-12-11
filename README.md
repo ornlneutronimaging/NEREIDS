@@ -213,7 +213,6 @@ nereids-fitting       LM and Poisson/KL optimizers
 nereids-io            ENDF retrieval and caching, TIFF/NeXus I/O, TOF normalization, rebinning
     |
 nereids-pipeline      End-to-end orchestration, spatial mapping (rayon)
-nereids-testref     SAMMY readers and resonance fixtures for tests only
     |
     +-- nereids-python    PyO3 Python bindings (bindings/python)
     +-- nereids-gui       egui desktop application (apps/gui)
