@@ -4751,12 +4751,13 @@ mod tests {
         let energies: Vec<f64> = (0..11).map(|i| 1.0 + (i as f64) * 0.1).collect();
         let n_e = energies.len();
         let n_work = n_e + 2; // a non-identity aux grid
-        let good_layout = || {
-            Arc::new(WorkingGrid {
-                energies: (0..n_work).map(|i| 1.0 + (i as f64) * 0.09).collect(),
-                data_indices: (0..n_e).collect(),
-            })
+        let layout = |count| {
+            let energies: Vec<_> = (0..n_work).map(|i| 1.0 + (i as f64) * 0.09).collect();
+            let mut grid = WorkingGrid::identity(&energies);
+            grid.data_indices.truncate(count);
+            grid
         };
+        let good_layout = || Arc::new(layout(n_e));
         let cfg = |work_xs: Vec<Vec<f64>>, layout: Arc<WorkingGrid>| {
             UnifiedFitConfig::new(
                 energies.clone(),
@@ -4794,20 +4795,12 @@ mod tests {
             "rows but",
         );
         // layout maps a different number of data points than config.energies
-        let short = Arc::new(WorkingGrid {
-            energies: (0..n_work).map(|i| 1.0 + (i as f64) * 0.09).collect(),
-            data_indices: (0..n_e - 1).collect(),
-        });
+        let short = Arc::new(layout(n_e - 1));
         expect(&cfg(vec![vec![1.0; n_work]], short), "layout maps");
         // layout index out of range for the working grid
-        let oor = Arc::new(WorkingGrid {
-            energies: (0..n_work).map(|i| 1.0 + (i as f64) * 0.09).collect(),
-            data_indices: {
-                let mut v: Vec<usize> = (0..n_e).collect();
-                v[0] = n_work + 5;
-                v
-            },
-        });
+        let mut oor = layout(n_e);
+        oor.data_indices[0] = n_work + 5;
+        let oor = Arc::new(oor);
         expect(&cfg(vec![vec![1.0; n_work]], oor), "out of");
     }
 
