@@ -53,13 +53,11 @@ crates/nereids-endf/src/retrieval.rs
 crates/nereids-endf/src/sammy.rs
 crates/nereids-fitting/src/active_mask.rs
 crates/nereids-fitting/src/error.rs
-crates/nereids-fitting/src/forward_model.rs
 crates/nereids-fitting/src/joint_poisson.rs
 crates/nereids-fitting/src/lib.rs
 crates/nereids-fitting/src/lm.rs
 crates/nereids-fitting/src/nelder_mead.rs
 crates/nereids-fitting/src/parameters.rs
-crates/nereids-fitting/src/poisson.rs
 crates/nereids-fitting/src/resolution_calib.rs
 crates/nereids-fitting/src/transmission_model.rs
 crates/nereids-fitting/tests/ic_closed_loop.rs
@@ -86,7 +84,6 @@ crates/nereids-physics/src/reich_moore.rs
 crates/nereids-physics/src/resolution.rs
 crates/nereids-physics/src/rmatrix_limited.rs
 crates/nereids-physics/src/slbw.rs
-crates/nereids-physics/src/surrogate.rs
 crates/nereids-physics/src/transmission.rs
 crates/nereids-physics/src/urr.rs
 crates/nereids-physics/tests/common/mod.rs
@@ -96,9 +93,6 @@ crates/nereids-physics/tests/kernel_width_interpolation.rs
 crates/nereids-physics/tests/samtry_validation.rs
 crates/nereids-physics/tests/slbw_elastic_oracle.rs
 crates/nereids-physics/tests/slbw_velocity_factor.rs
-crates/nereids-physics/tests/venus_usr_resolution.rs
-crates/nereids-physics/tests/venus_usr_resolution_microbench.rs
-crates/nereids-physics/tests/venus_usr_surrogate.rs
 crates/nereids-pipeline/src/calibration.rs
 crates/nereids-pipeline/src/detectability.rs
 crates/nereids-pipeline/src/error.rs
