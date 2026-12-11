@@ -9,8 +9,8 @@ use crate::state::{AppState, EndfStatus, FitInput, InputMode, RoiSelection, Spec
 use crate::transmission::Settings;
 use crate::widgets::design::{self, NavAction};
 use crate::widgets::image_view::{
-    RoiEditorResult, apply_colormap, data_range, show_image_with_roi_editor, show_preview,
-    show_colormapped_image_with_roi,
+    RoiEditorResult, apply_colormap, data_range, show_colormapped_image_with_roi,
+    show_image_with_roi_editor, show_preview,
 };
 use egui_plot::{Corner, Line, Plot, PlotPoints, PlotTransform, Points, VLine};
 use image::image_panel;
@@ -177,7 +177,9 @@ pub(crate) fn fit_input_picker(ui: &mut egui::Ui, state: &mut AppState) {
                     ui.selectable_value(&mut choice, FitInput::RawCounts, "Raw counts")
                         .on_hover_text("Fit paired sample and open-beam counts for each pixel.");
                 });
-            }).response.labelled_by(label.id);
+            })
+            .response
+            .labelled_by(label.id);
     });
     if choice != state.fit_input {
         state.set_fit_input(choice);
@@ -398,12 +400,28 @@ pub(crate) fn selected_pixel_fit_result_for_overlay(
         [maps[0][[y, x]], maps[1][[y, x]], maps[2][[y, x]]]
     });
 
+    let termination = result
+        .termination_map
+        .get((y, x))
+        .copied()
+        .flatten()
+        .or_else(|| {
+            let fit = state
+                .counts_spatial
+                .as_ref()?
+                .get((y, x))?
+                .as_ref()?
+                .as_ref()
+                .ok()?;
+            Some(("Stationary Poisson score", fit.iterations))
+        });
     Some(SpectrumDisplay {
         densities,
         uncertainties,
         reduced_chi_squared: result.chi_squared_map[[y, x]],
         converged: true,
-        iterations: 0,
+        iterations: termination.map_or(0, |(_, iterations)| iterations),
+        termination: termination.map(|(reason, _)| reason),
         temperature_k: result.temperature_map.as_ref().map(|map| map[[y, x]]),
         temperature_k_unc: result
             .temperature_uncertainty_map

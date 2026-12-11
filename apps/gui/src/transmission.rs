@@ -302,6 +302,10 @@ impl Settings {
         let mut out = SpectrumDisplay {
             converged: true,
             iterations: f.iterations,
+            termination: Some(match f.termination {
+                Termination::Statistical => "Statistical convergence",
+                Termination::StepSize => "Step-size convergence",
+            }),
             reduced_chi_squared: if f.degrees_of_freedom == 0 {
                 f64::NAN
             } else {
@@ -356,6 +360,7 @@ impl Settings {
             uncertainty_maps: vec![empty(); self.names.len()],
             chi_squared_map: empty(),
             converged_map: Array2::from_elem((h, w), false),
+            termination_map: Array2::from_elem((h, w), None),
             temperature_map: Some(empty()),
             temperature_uncertainty_map: Some(empty()),
             isotope_labels: self.names.clone(),
@@ -408,6 +413,7 @@ impl Settings {
             out.n_converged += 1;
             out.converged_map[xy] = true;
             let display = self.display(&f);
+            out.termination_map[xy] = display.termination.map(|reason| (reason, f.iterations));
             out.chi_squared_map[xy] = display.reduced_chi_squared;
             for (i, v) in display.densities.into_iter().enumerate() {
                 out.density_maps[i][xy] = v;

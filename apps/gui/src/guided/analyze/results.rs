@@ -263,7 +263,12 @@ fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDispl
         } else {
             ui.label(format!("{} = {:.4}", gof_label, quality));
         }
-        ui.label(format!("iter = {}", result.iterations));
+        if let Some(reason) = result.termination {
+            ui.label(reason);
+        }
+        if result.termination.is_some() || result.iterations > 0 {
+            ui.label(format!("iter = {}", result.iterations));
+        }
         if let Some(t) = result.temperature_k {
             if !state.uncertainty_is_estimated {
                 if let Some(u) = result.temperature_k_unc {

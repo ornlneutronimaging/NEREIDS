@@ -235,7 +235,10 @@ fn both_panels_fit_and_restore_a_pixel() {
         let error = fit.uncertainties.as_ref().unwrap()[0];
         assert!(error.is_finite() && error > 0.);
         assert!((fit.densities[0] - std::f64::consts::LN_2).abs() < 3. * error);
-        eprintln!("{panel}: {} ± {error}", fit.densities[0]);
+        let reason = fit.termination.unwrap();
+        eprintln!("{panel}: {} ± {error}, {reason}", fit.densities[0]);
+        press(&mut gui, "i");
+        gui.get_by_label(reason);
     }
     let dir = tempfile::tempdir().unwrap();
     let saved = dir.path().join("pixel.nrd.h5");
