@@ -160,3 +160,28 @@ def test_named_arm_backgrounds():
         assert fit.fitted_background == pytest.approx([2., 3.])
     cal = nereids.calibrate_counts(sample, beam, *args, t0_us=0., **options)
     assert cal.flight_path_m == 10.
+
+
+def test_masked_window_and_grouped_shared_shape():
+    edges = np.arange(99., 108.)
+    energy = lambda t: .5 * 1.67492749804e-27 * 1e14 / (1.602176634e-19 * t**2)
+    group = nereids.IsotopeGroup.from_data("Fe", [(_isotope(), 1.)])
+    settings = dict(groups=[group], initial_densities=[0.], fix_densities=True,
+                    temperature_k=0., flight_path_m=10.)
+    sample = np.full(8, 80)
+    sample[[0, 2, 7]] = 999
+    fit = nereids.fit_counts(sample, np.full(8, 100), edges, **settings,
+                             excluded=[False, False, True, False, False, False, False, False],
+                             fit_energy_range=(energy(106.), energy(100.)),
+                             fixed_log_beam=[0.] * 4, normalization=[(1., .1, 2.), 0., 0.])
+    assert fit.normalization[0] == pytest.approx(.8)
+    assert fit.statistic == pytest.approx(0., abs=1e-10)
+    trend = np.arange(-7, 8, 2)
+    beam = np.stack((100 + trend, 50 - trend), axis=-1)[:, None, :]
+    mapped = nereids.map_counts(beam, beam, edges, **settings, interior_knots=2, shared_beam_shape=True)
+    np.testing.assert_array_equal(mapped.converged_map, [[True, True]])
+    for pixel, level in enumerate([100., 50.]):
+        fit = mapped.fits[0, pixel]
+        assert fit.densities == [0.]
+        assert len(fit.beam_coefficients) == 6
+        np.testing.assert_allclose(fit.expected_open, np.full(8, level), rtol=1e-6)
