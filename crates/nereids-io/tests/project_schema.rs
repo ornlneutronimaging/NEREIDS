@@ -75,8 +75,7 @@ fn legacy_project_and_truncation() {
 fn invalid_archive_retains_saved_project() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("project.h5");
-    let mut snap = ProjectSnapshot::default();
-    snap.measured_edges_us = Some(vec![10., 20.]);
+    let mut snap = ProjectSnapshot { measured_edges_us: Some(vec![10., 20.]), ..Default::default() };
     save_project(&path, &snap).unwrap();
     snap.measured_edges_us = Some(vec![10., 10.]);
     assert!(matches!(
