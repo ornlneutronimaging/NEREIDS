@@ -411,15 +411,18 @@ pub(crate) fn solve_controlled(
     let mut trial_error = None;
     let mut had_sensitivity = vec![false; start.len()];
     let mut previous = parameters.clone();
+    let mut moving = Vec::new();
     for iterations in offset..=limit {
         let cancelled = control.report(iterations, cost, &previous, &parameters);
-        let moving: Vec<_> = previous
-            .iter()
-            .zip(&parameters)
-            .enumerate()
-            .filter_map(|(i, (a, b))| (a != b).then_some(i))
-            .collect();
-        previous.clone_from(&parameters);
+        if previous != parameters {
+            moving = previous
+                .iter()
+                .zip(&parameters)
+                .enumerate()
+                .filter_map(|(i, (a, b))| (a != b).then_some(i))
+                .collect();
+            previous.clone_from(&parameters);
+        }
         if cancelled {
             return Err(LmError::IterationLimit(LmState {
                 active_bounds: parameters
@@ -472,7 +475,7 @@ pub(crate) fn solve_controlled(
             chi_square: cost,
             iterations,
             active_bounds,
-            moving,
+            moving: moving.clone(),
             cancelled,
         };
         let step = |lambda| linear.trial(&parameters, bounds, &free, lambda, &residuals);
@@ -524,7 +527,7 @@ pub(crate) fn solve_controlled(
                     for j in 0..start.len() {
                         if had_sensitivity[j]
                             && linear.scales[j] == 0.
-                            && active_bounds[j] == ActiveBound::Free
+                            && active_bounds[j] != ActiveBound::Fixed
                         {
                             let mut probe = parameters.clone();
                             probe[j] = start[j];
@@ -538,7 +541,7 @@ pub(crate) fn solve_controlled(
                     return Ok(LmFit {
                         undetermined: (0..start.len())
                             .filter(|&j| {
-                                linear.scales[j] == 0. && active_bounds[j] == ActiveBound::Free
+                                linear.scales[j] == 0. && active_bounds[j] != ActiveBound::Fixed
                             })
                             .collect(),
                         termination,

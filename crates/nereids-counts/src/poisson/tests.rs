@@ -232,6 +232,9 @@ struct IsolatedPoint;
 
 impl PoissonModel for IsolatedPoint {
     fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+        if p[0] > 1.75 {
+            return Err(PoissonError::InvalidExpected(0));
+        }
         Ok(vec![if p[0] == 1.0 { 2.0 } else { 10.0 }])
     }
     fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {

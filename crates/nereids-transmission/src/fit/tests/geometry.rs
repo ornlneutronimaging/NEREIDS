@@ -71,3 +71,39 @@ fn reference_geometry_termination() {
         assert_eq!(fit.termination, Termination::StepSize);
     }
 }
+
+pub(super) fn refinement_budget() {
+    let m = material(vec![(0.01, 0.01), (500., 500.)]);
+    let cfg = TransmissionConfig {
+        groups: &[vec![(&m, 1.)]],
+        layout: layout(),
+    };
+    let edges = [200., 250., 320., 450.];
+    let times = [225., 285., 385.];
+    let fine = Prepared::at_level(&times, &cfg, 2, Some(&edges), None, None, None).unwrap();
+    let y = fine.evaluate(&[0.05], false).unwrap();
+    let mut data = spectrum(&times, &y, &[1e-12; 3]);
+    data.bin_edges_us = Some(&edges);
+    let seen = std::cell::Cell::new(None);
+    let budget = std::cell::Cell::new(None);
+    let control = FitControl {
+        max_iterations: 60,
+        progress: &|i, _, _| {
+            if seen.replace(Some(i)) == Some(i) {
+                budget.set(Some(i));
+                return true;
+            }
+            false
+        },
+    };
+    assert!(matches!(
+        fit_transmission_with_control(&data, &cfg, &control),
+        Err(TransmissionError::IterationLimit(_))
+    ));
+    let budget = budget.get().unwrap();
+    assert!(budget > 0);
+    assert!(
+        matches!(fit_transmission_with_control(&data,&cfg,&FitControl::new(budget)),
+        Err(TransmissionError::IterationLimit(state)) if state.iterations == budget)
+    );
+}

@@ -57,6 +57,7 @@ fn spectrum<'a>(times: &'a [f64], y: &'a [f64], s: &'a [f64]) -> TransmissionDat
 
 #[test]
 fn density_variance_and_weighted_normalization() {
+    geometry::refinement_budget();
     observations::unidentified_exponent_keeps_initial_value();
     let m = flat(2.5);
     let mut cfg = TransmissionConfig {
@@ -165,6 +166,28 @@ fn mapped_spectra_and_cancellation() {
     .unwrap();
     assert!(!partial.complete);
     assert_eq!(partial.pixels.len(), 2);
+    let starts = std::cell::Cell::new(0);
+    let control = FitControl {
+        max_iterations: 500,
+        progress: &|i, _, _| {
+            if i == 0 {
+                starts.set(starts.get() + 1);
+            }
+            starts.get() == 2
+        },
+    };
+    let partial = map_transmission_with_control(
+        &cube,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+        None,
+        &control,
+    )
+    .unwrap();
+    assert!(!partial.complete);
+    assert!(partial.pixels.last().is_some_and(Result::is_err));
 }
 
 #[test]

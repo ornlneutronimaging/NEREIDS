@@ -138,7 +138,7 @@ pub fn map_transmission_with_control(
                 *s = f64::INFINITY;
             }
         }
-        let fit = fit_transmission_with_control(
+        let fit = match fit_transmission_with_control(
             &TransmissionData {
                 transmission: &mean,
                 sigma: &sigma,
@@ -147,7 +147,19 @@ pub fn map_transmission_with_control(
             },
             config,
             control,
-        )?;
+        ) {
+            Err(TransmissionError::IterationLimit(s)) if s.cancelled => {
+                return Ok(TransmissionMap {
+                    rows: cube.rows,
+                    columns: cube.columns,
+                    pixels: vec![],
+                    complete: false,
+                    region_fit: None,
+                    held_nuisance,
+                });
+            }
+            other => other?,
+        };
         for p in &fit.parameters {
             let value = Parameter::Fixed(p.value);
             match p.role {
@@ -190,7 +202,11 @@ pub fn map_transmission_with_control(
             }
             (domain, Vec::new())
         });
-        pixels.push(fit_cached(&data, config, levels, Some(domain), control));
+        let result = fit_cached(&data, config, levels, Some(domain), control);
+        if matches!(&result, Err(TransmissionError::IterationLimit(s)) if s.cancelled) {
+            break;
+        }
+        pixels.push(result);
     }
     Ok(TransmissionMap {
         rows: cube.rows,

@@ -329,6 +329,7 @@ impl Scoring {
         included: usize,
     ) -> Result<Step, PoissonError> {
         let mut last_invalid = None;
+        let mut valid_trial = false;
         let mut search = |direction: &[f64]| -> Result<Option<Step>, PoissonError> {
             let mut fraction = 1.0;
             for _ in 0..16 {
@@ -397,7 +398,7 @@ impl Scoring {
                                 Err(e) => return Err(e),
                             }
                         }
-                        Ok(_) => {}
+                        Ok(_) => valid_trial = true,
                         Err(
                             e @ (PoissonError::InvalidExpected(_)
                             | PoissonError::NumericalRange
@@ -424,8 +425,13 @@ impl Scoring {
                     }
                 })
                 .collect();
-            return search(&direction)?
-                .ok_or_else(|| last_invalid.unwrap_or(PoissonError::NoDescent));
+            return search(&direction)?.ok_or_else(|| {
+                if valid_trial {
+                    PoissonError::NoDescent
+                } else {
+                    last_invalid.unwrap_or(PoissonError::NoDescent)
+                }
+            });
         }
         for damping in [0.0, 1e-4, 1e-2, 1.0, 100.0, 1e4] {
             let Ok(factor) = Cholesky::factor(&self.information, damping) else {
@@ -451,8 +457,13 @@ impl Scoring {
             })
             .collect();
         if diagonal.iter().all(|v| v.is_finite()) {
-            return search(&diagonal)?
-                .ok_or_else(|| last_invalid.unwrap_or(PoissonError::NoDescent));
+            return search(&diagonal)?.ok_or_else(|| {
+                if valid_trial {
+                    PoissonError::NoDescent
+                } else {
+                    last_invalid.unwrap_or(PoissonError::NoDescent)
+                }
+            });
         }
         Err(PoissonError::NumericalRange)
     }

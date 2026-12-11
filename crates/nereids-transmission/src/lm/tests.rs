@@ -176,9 +176,20 @@ fn nonfinite_model_outputs() {
     else {
         panic!("expected iteration limit after a rejected trial");
     };
-    let width = least_squares(&Width(2.), &[Some(-0.5)], &[1.], &[1.], &[(0., 2.)]).unwrap();
+    let width = least_squares(&Width(2.), &[Some(1.)], &[1.], &[0.], &[(0., 2.)]).unwrap();
     assert_eq!(width.state.active_bounds, [ActiveBound::Lower]);
-    assert!(width.undetermined.is_empty() && width.state.iterations <= 4);
+    assert_eq!(width.undetermined, [0]);
+    assert!(matches!(
+        least_squares(&Width(2.), &[Some(-0.5)], &[1.], &[1.], &[(0., 2.)]),
+        Err(LmError::LostSensitivity { parameter: 0 })
+    ));
+    let Err(LmError::IterationLimit(stopped)) =
+        solve(&Width(0.55), &[Some(1.)], &[1.], &[0.5], &[OPEN], 9)
+    else {
+        panic!()
+    };
+    assert!(stopped.parameters[0] > 0.5);
+    assert_eq!(stopped.moving, [0]);
     assert_eq!(last.parameters, [0.1]);
     assert_eq!(last.iterations, 1);
     let run = |value, derivative| {
