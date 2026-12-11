@@ -5,7 +5,7 @@ the development setup, coding standards, and pull request process.
 
 ## Rebuild milestones
 
-Branch each milestone from `v0.4.0rc1` and target that branch for review.
+Branch each milestone from `next` and target `next` for review.
 Use Python 3.11 or later and cargo-nextest. Install pytest and pytest-timeout
 in the Python environment used for new tests. On the full-suite server, install
 the Python MCP extra in the pixi environment.
@@ -73,7 +73,7 @@ cd NEREIDS
 # Rust library
 cargo build --workspace
 
-# Python bindings (uses pixi for environment management)
+# Build and install bindings/python/Cargo.toml in the Pixi environment
 pixi run build
 ```
 
@@ -117,11 +117,17 @@ cargo test --workspace --exclude nereids-python
 
 ## Pull Request Process
 
-1. Create a feature branch from `main`
+1. Create a feature branch from `next`
 2. Make your changes with atomic, well-described commits
 3. Ensure all three pre-commit checks pass (fmt, clippy, test)
-4. Open a PR against `main`
+4. Open a PR against `next`
 5. PRs go through automated CI and code review before merge
+
+Only `next` receives feature merges. The release branches `qa` and `main`
+advance by fast-forward only. For a candidate, fast-forward `qa` to `next`
+and push a lightweight RC tag. Hold `next` at that commit through acceptance,
+then fast-forward `main` to it and push the lightweight stable tag to publish.
+All three branches point to the released commit. See the [release procedure](docs/guide/src/releases.md).
 
 ### Branch Naming
 
@@ -146,7 +152,7 @@ crates/
   nereids-transmission/    Transmission fitting, calibration and mapping
   nereids-io/         ENDF retrieval and caching, TIFF/NeXus I/O, normalization
   nereids-counts/          Joint sample and open-beam counts fitting, calibration and mapping
-  nereids-testref/    SAMMY readers and resonance fixtures for tests only
+  nereids-testref/    Unpublished SAMMY readers and fixtures for tests
 bindings/python/      PyO3 Python bindings (excluded from workspace clippy/test)
 apps/gui/             egui desktop application
 examples/notebooks/   Jupyter tutorials (4 tiers)

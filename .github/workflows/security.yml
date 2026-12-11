@@ -5,7 +5,7 @@ name: Security audit
 # published advisories are caught even when the lockfile has not changed.
 on:
   push:
-    branches: [main, v0.4.0rc1]
+    branches: [next, qa, main]
   pull_request:
   schedule:
     - cron: "0 6 * * 1" # Mondays 06:00 UTC
@@ -17,7 +17,7 @@ permissions:
 jobs:
   cargo-audit:
     name: cargo audit (RustSec)
-    if: github.base_ref != 'v0.4.0rc1'
+    if: github.base_ref != 'next'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0

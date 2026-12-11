@@ -20,13 +20,14 @@ temp file litter, and monolithic commits.
 
 ## Decision
 
-We adopt a Cargo workspace with six library crates, a private reference crate for tests,
+We use a Cargo workspace with seven public library crates, a private reference crate for tests,
 a Python binding crate, and a GUI application crate.
 
 ```
+endf-mat           ENDF MAT numbers, element symbols and natural isotopic abundances
 nereids-core       Core types, physical constants, error types, traits
 nereids-endf       ENDF File 2 resonance parameters and File 3 cross sections
-nereids-physics    Cross-section (Reich-Moore), broadening, transmission model
+nereids-physics    Cross sections, broadening, instrument resolution and calibration
 nereids-io         ENDF retrieval and caching, TIFF/NeXus data loading, VENUS normalization
 nereids-transmission    Transmission fitting, calibration and mapping
 nereids-counts          Joint sample and open-beam counts fitting, calibration and mapping
@@ -35,8 +36,9 @@ nereids-python     PyO3 thin wrapper (bindings/python)
 nereids-gui        egui desktop application (apps/gui)
 ```
 
-Dependency flow is strictly acyclic: core ← endf ← physics, endf ← io,
-physics ← fitting, all ← pipeline ← bindings/apps.
+`nereids-core` depends on `endf-mat`. The parser depends on core, and both
+physics and I/O use the parser. The two fitting crates share physics and
+expose independent APIs to the Python bindings and GUI.
 
 ## Physics Reference
 
@@ -54,15 +56,5 @@ All physics implementations reference SAMMY (ORNL/TM-9179) with:
 - Worklog directory (gitignored) prevents temp file pollution
 - Atomic commits at each phase enable early detection of issues
 
-## Addendum (2026-06)
-
-The decision above stands; two details have evolved since it was written:
-
-- A seventh core library crate, `endf-mat` (ENDF MAT-number lookup, element
-  symbols, and natural isotopic abundances), was created as a standalone,
-  zero-dependency crate — consolidating `nereids-core::elements` and
-  `nereids-endf`'s MAT-number table, with newly added natural-abundance
-  data.
-- Normalized spectra and raw counts have separate fitting crates. Both accept the same instrument calibration.
-
-The SAMMY reference document is ORNL/TM-9179/R8.
+Normalized spectra and raw counts use separate fitting crates. Both accept
+the same instrument calibration. The SAMMY reference is ORNL/TM-9179/R8.

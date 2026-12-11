@@ -34,13 +34,15 @@ targeted `Edit` patches. Do not suppress clippy warnings with `#[allow(...)]`.
 
 ## Project Layout
 
+- `crates/endf-mat`       — element and ENDF MAT lookup tables
 - `crates/nereids-core`    — shared types (Isotope, etc.)
 - `crates/nereids-endf`    — ENDF/B file parsing and resonance data structures
 - `crates/nereids-physics` — cross-section physics (Reich-Moore, SLBW, RML)
-- `crates/nereids-fitting` — Levenberg-Marquardt fitting engine
+- `crates/nereids-transmission` — weighted transmission fitting and maps
+- `crates/nereids-counts`   — joint Poisson sample and open-beam fitting and maps
 - `crates/nereids-io`      — TIFF I/O, TOF normalisation
-- `crates/nereids-pipeline`— spatial mapping pipeline (rayon)
-- `crates/nereids-python`  — PyO3 bindings (excluded from `--workspace` clippy/test runs)
+- `crates/nereids-testref` — unpublished test reference readers and fixtures
+- `bindings/python`        — PyO3 bindings (`nereids-python`)
 - `apps/gui`               — egui desktop application
 
 ## Mandatory User Checkpoints (NEVER skip these)
@@ -93,7 +95,7 @@ diff. Deferral requires an explicit engineering reason; reviewer load,
 effort, or "top-N" batching are never valid reasons. Never propose a
 narrower fix list as the recommended option.
 
-**Post-merge**: run `/post-merge` for the integration gate on merged main.
+**Post-merge**: run `/post-merge` for the integration gate on the merged `next` commit.
 
 ## Validation Patterns
 
@@ -134,7 +136,12 @@ when working single-threaded on one feature branch.
 ## Git Workflow
 
 - **origin**: `ornlneutronimaging/NEREIDS` — primary repo, issues, releases,
-  main branch.  All branches and PRs are pushed here directly.
+  and pull requests.
+- Branch features from `next` and merge their PRs into `next`.
+- Fast-forward `qa` to `next` and push a lightweight RC tag. On acceptance,
+  fast-forward `main` to that same commit and push a lightweight stable tag.
+  Both `qa` and `main` advance by fast-forward only and never receive merges.
+  Hold `next` at the candidate so all three branches coincide at release.
 - No other remotes configured.  The `KedoKudo/NEREIDS` fork exists on GitHub
   but is not added as a local remote (removed to avoid `gh` targeting the
   wrong repo).
