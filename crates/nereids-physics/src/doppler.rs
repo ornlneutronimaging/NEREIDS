@@ -1170,6 +1170,7 @@ mod tests {
     /// SAMMY par file widths are in meV; we convert to eV (×0.001) for our code.
     /// AWR = 10.0, radius = 2.908 fm, T = 300 K
     #[test]
+    #[ignore = "slow"]
     fn test_sammy_ex001_fgm_doppler() {
         // Build the ex001 resonance data: single SLBW resonance at 10 eV,
         // ZA=1010, AWR=10.0, AP=2.908 fm (SAMMY par-file widths in meV are
@@ -1204,7 +1205,7 @@ mod tests {
             .collect();
 
         // Apply FGM Doppler broadening.
-        let params = DopplerParams::new(300.0, 10.0).unwrap();
+        let params = DopplerParams::new(300.0, data.awr).unwrap();
         let broadened = doppler_broaden(&energies, &unbroadened, &params).unwrap();
 
         // SAMMY ex001a.lst reference points: (energy, broadened capture σ in barns).

@@ -1,0 +1,417 @@
+use std::fmt;
+
+use nereids_core::types::Isotope;
+
+use nereids_endf::resonance::{
+    LGroup, RExternalEntry, Resonance, ResonanceData, ResonanceFormalism, ResonanceRange,
+};
+
+#[derive(Debug)]
+pub struct SammyParseError {
+    message: String,
+}
+
+impl fmt::Display for SammyParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "SAMMY parse error: {}", self.message)
+    }
+}
+
+impl std::error::Error for SammyParseError {}
+
+impl SammyParseError {
+    fn new(msg: impl Into<String>) -> Self {
+        Self {
+            message: msg.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct SammyResonance {
+    energy_ev: f64,
+    gamma_gamma_ev: f64,
+    gamma_n_ev: f64,
+    gamma_f1_ev: f64,
+    gamma_f2_ev: f64,
+    spin_group: u32,
+}
+
+#[derive(Debug, Clone)]
+struct IsotopicMass {
+    awr: f64,
+    abundance: f64,
+    spin_groups: Vec<u32>,
+}
+
+#[derive(Debug, Clone)]
+struct SammyParFile {
+    resonances: Vec<SammyResonance>,
+    radius_overrides: std::collections::HashMap<u32, f64>,
+    r_external: std::collections::HashMap<u32, [f64; 7]>,
+    isotopic_masses: Vec<IsotopicMass>,
+}
+
+#[derive(Debug, Clone)]
+struct SammySpinGroup {
+    index: u32,
+    j: f64,
+    l: u32,
+    abundance: f64,
+    target_spin: f64,
+    isotope_label: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum SammyObservationType {
+    #[default]
+    Transmission,
+    TotalCrossSection,
+    Fission,
+}
+
+#[derive(Debug, Clone)]
+pub struct SammyInpConfig {
+    pub title: String,
+    pub isotope_symbol: String,
+    pub awr: f64,
+    pub energy_min_ev: f64,
+    pub energy_max_ev: f64,
+    pub temperature_k: f64,
+    pub flight_path_m: f64,
+    pub delta_l_sammy: f64,
+    pub delta_e_sammy: f64,
+    pub delta_g_sammy: f64,
+    pub no_broadening: bool,
+    pub scattering_radius_fm: f64,
+    pub thickness_atoms_barn: f64,
+    pub target_spin: f64,
+    spin_groups: Vec<SammySpinGroup>,
+    pub observation_type: SammyObservationType,
+}
+#[cfg(test)]
+fn sammy_to_nereids_resolution(inp: &SammyInpConfig) -> Option<(f64, f64, f64, f64)> {
+    if inp.no_broadening {
+        return None;
+    }
+
+    let delta_l = inp.delta_l_sammy;
+    let delta_g = inp.delta_g_sammy.abs();
+    let delta_e = inp.delta_e_sammy;
+
+    if delta_l == 0.0 && delta_g == 0.0 && delta_e == 0.0 {
+        return None;
+    }
+
+    let delta_t_us = delta_g / (2.0 * 2.0_f64.ln().sqrt());
+    let delta_l_m = delta_l / 6.0_f64.sqrt();
+
+    Some((inp.flight_path_m, delta_t_us, delta_l_m, delta_e))
+}
+
+#[derive(Debug, Clone)]
+pub struct SammyPltRecord {
+    pub energy_kev: f64,
+    pub data: f64,
+    pub uncertainty: f64,
+    pub theory_initial: f64,
+    pub theory_final: f64,
+}
+fn parse_sammy_plt(
+    content: &str,
+    energy_to_kev: f64,
+) -> Result<Vec<SammyPltRecord>, SammyParseError> {
+    let mut records = Vec::new();
+    for (i, line) in content.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with("Energy") || trimmed.contains("Th_initial") {
+            continue;
+        }
+        let fields: Vec<&str> = trimmed.split_whitespace().collect();
+        if fields.len() < 4 {
+            return Err(SammyParseError::new(format!(
+                "line {}: expected >=4 columns, got {}",
+                i + 1,
+                fields.len()
+            )));
+        }
+        let parse = |s: &str, col: &str| {
+            let value = s.parse::<f64>().map_err(|e| {
+                SammyParseError::new(format!("line {}: cannot parse {col}: {e}", i + 1))
+            })?;
+            if !value.is_finite() {
+                return Err(SammyParseError::new(format!(
+                    "line {}: non-finite {col}",
+                    i + 1
+                )));
+            }
+            Ok(value)
+        };
+        records.push(SammyPltRecord {
+            energy_kev: parse(fields[0], "energy")? * energy_to_kev,
+            data: parse(fields[1], "data")?,
+            uncertainty: parse(fields[2], "uncertainty")?,
+            theory_initial: parse(fields[3], "theory_initial")?,
+            theory_final: if fields.len() >= 5 {
+                parse(fields[4], "theory_final")?
+            } else {
+                0.0
+            },
+        });
+    }
+    if records.is_empty() {
+        return Err(SammyParseError::new("no data records found in .plt file"));
+    }
+    Ok(records)
+}
+
+fn parse_fortran_float(s: &str) -> Result<f64, std::num::ParseFloatError> {
+    if let Ok(v) = s.parse::<f64>() {
+        return Ok(v);
+    }
+    if let Some(pos) = s.find(['D', 'd']) {
+        let mut fixed = String::with_capacity(s.len());
+        fixed.push_str(&s[..pos]);
+        fixed.push('E');
+        fixed.push_str(&s[pos + 1..]);
+        return fixed.parse::<f64>();
+    }
+    if s.len() > 1 {
+        for (i, c) in s[1..].char_indices() {
+            let pos = i + 1;
+            if (c == '+' || c == '-') && s.as_bytes()[pos - 1].is_ascii_digit() {
+                let mut fixed = String::with_capacity(s.len() + 1);
+                fixed.push_str(&s[..pos]);
+                fixed.push('E');
+                fixed.push_str(&s[pos..]);
+                return fixed.parse::<f64>();
+            }
+        }
+    }
+    s.parse::<f64>()
+}
+
+mod convert;
+mod inp;
+mod par;
+#[cfg(test)]
+mod samtry;
+
+use convert::{sammy_to_resonance_data, sammy_to_resonance_data_multi};
+use inp::parse_sammy_inp;
+use par::parse_sammy_par;
+use std::path::{Path, PathBuf};
+
+pub struct SammyCase {
+    /// Resonance data and atom fractions for the sample isotopes.
+    pub resonance_data: Vec<(ResonanceData, f64)>,
+    pub conditions: SammyInpConfig,
+    pub reference_curve: Vec<SammyPltRecord>,
+}
+
+fn mass_ratio(mass_u: f64) -> Result<f64, SammyParseError> {
+    if !mass_u.is_finite() || mass_u <= 0.0 {
+        return Err(SammyParseError::new("expected a positive finite mass in u"));
+    }
+    Ok(mass_u / crate::NEUTRON_MASS_U)
+}
+
+impl From<std::io::Error> for SammyParseError {
+    fn from(error: std::io::Error) -> Self {
+        Self::new(error.to_string())
+    }
+}
+
+fn unique_file(dir: &Path, extension: &str) -> Result<PathBuf, SammyParseError> {
+    let mut found = None;
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().and_then(|s| s.to_str()) == Some(extension)
+            && found.replace(path).is_some()
+        {
+            return Err(SammyParseError::new(format!(
+                "multiple .{extension} files in {}",
+                dir.display()
+            )));
+        }
+    }
+    found.ok_or_else(|| SammyParseError::new(format!("missing .{extension} in {}", dir.display())))
+}
+
+fn broadening(content: &str) -> Result<Option<[Option<f64>; 6]>, SammyParseError> {
+    for (line, row) in content.lines().zip(content.lines().skip(1)) {
+        let key = line.trim().to_ascii_uppercase();
+        if !(key == "BROADENING" || key.starts_with("BROADENING PARAMETER"))
+            || row.trim().is_empty()
+        {
+            continue;
+        }
+        let field = |start: usize, width: usize| {
+            row.get(start..row.len().min(start + width))
+                .unwrap_or("")
+                .trim()
+        };
+        let mut values = [None; 6];
+        for (i, value) in values.iter_mut().enumerate() {
+            let flag = field(60 + 2 * i, 2);
+            let raw = field(10 * i, 10);
+            if flag == "-2" || raw.is_empty() {
+                continue;
+            }
+            if !matches!(flag, "" | "-1" | "0" | "1" | "3") {
+                return Err(SammyParseError::new(format!(
+                    "invalid BROADENING flag {flag}"
+                )));
+            }
+            let number =
+                parse_fortran_float(raw).map_err(|e| SammyParseError::new(e.to_string()))?;
+            if !number.is_finite() {
+                return Err(SammyParseError::new("non-finite BROADENING parameter"));
+            }
+            *value = Some(number);
+        }
+        return Ok(Some(values));
+    }
+    Ok(None)
+}
+
+fn read_files(
+    inp_path: &Path,
+    par_path: &Path,
+    plt_path: &Path,
+) -> Result<(SammyInpConfig, SammyParFile, Vec<SammyPltRecord>), SammyParseError> {
+    let input = std::fs::read_to_string(inp_path)?;
+    let parameters = std::fs::read_to_string(par_path)?;
+    if !input.is_ascii() || !parameters.is_ascii() {
+        return Err(SammyParseError::new(
+            "expected ASCII input and parameter cards",
+        ));
+    }
+    let mut inp = parse_sammy_inp(&input)?;
+    let par = parse_sammy_par(&parameters)?;
+    let from_input = broadening(&input)?;
+    let from_par = broadening(&parameters)?;
+    if from_input.is_some() && from_par.is_some() {
+        return Err(SammyParseError::new("duplicate BROADENING parameter sets"));
+    }
+    if let Some([radius, temp, thickness, dl, dg, de]) = from_input.or(from_par) {
+        inp.scattering_radius_fm = radius.unwrap_or(inp.scattering_radius_fm);
+        inp.temperature_k = temp.unwrap_or(inp.temperature_k);
+        inp.thickness_atoms_barn = thickness.unwrap_or(inp.thickness_atoms_barn);
+        inp.delta_l_sammy = dl.unwrap_or(inp.delta_l_sammy);
+        inp.delta_g_sammy = dg.unwrap_or(inp.delta_g_sammy);
+        inp.delta_e_sammy = de.unwrap_or(inp.delta_e_sammy);
+    }
+    let curve = parse_sammy_plt(
+        &std::fs::read_to_string(plt_path)?,
+        plot_energy_to_kev(&input, inp.energy_max_ev),
+    )?;
+    Ok((inp, par, curve))
+}
+
+fn plot_energy_to_kev(input: &str, maximum_ev: f64) -> f64 {
+    // ORNL/TM-9179/R8, Table VI A1.2, plot energy units.
+    let mut scale = if maximum_ev < 1000.0 { 0.001 } else { 1.0 };
+    for command in input
+        .lines()
+        .skip(2)
+        .take_while(|line| !line.trim().is_empty())
+    {
+        let upper = command.trim().to_ascii_uppercase();
+        let unit = upper.split([' ', '=']).next().unwrap_or("");
+        match unit {
+            "EV" | "RECONSTRUCT" => scale = 0.001,
+            "KEV" => scale = 1.0,
+            "MEV" => scale = 1000.0,
+            _ => {}
+        }
+    }
+    scale
+}
+
+/// Read one SAMMY input, parameter file, and reference curve.
+///
+/// The directory contains one .inp and one .par file. The .plt file is in the same directory or its answers subdirectory.
+pub fn read_case(dir: &Path) -> Result<SammyCase, SammyParseError> {
+    let answers = dir.join("answers");
+    let (conditions, par, reference_curve) = read_files(
+        &unique_file(dir, "inp")?,
+        &unique_file(dir, "par")?,
+        &unique_file(if answers.is_dir() { &answers } else { dir }, "plt")?,
+    )?;
+    let multiple = !par.isotopic_masses.is_empty()
+        || conditions
+            .spin_groups
+            .iter()
+            .any(|g| g.isotope_label.is_some())
+        || convert::parse_isotope_symbol(&conditions.isotope_symbol)?.1 == 0;
+    let resonance_data = if multiple {
+        sammy_to_resonance_data_multi(&conditions, &par)?
+    } else {
+        vec![(sammy_to_resonance_data(&conditions, &par)?, 1.0)]
+    };
+    Ok(SammyCase {
+        resonance_data,
+        conditions,
+        reference_curve,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "slow"]
+    fn tr168c_printed_conditions() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/data/samtry/tr168_fe56_transmission_pup");
+        let raw = std::fs::read(dir.join("answers/rcc-conditions.json"))
+            .expect("extract the tr168c SAMMY listing with scripts/sammy_lpt_reference.py");
+        let reference: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(reference["case"], "tr168c");
+        let (inp, _, _) = read_files(
+            &dir.join("t168c.inp"),
+            &dir.join("t168b.par"),
+            &dir.join("answers/rcc.plt"),
+        )
+        .unwrap();
+        for (name, observed) in [
+            ("mass_u", inp.awr * crate::NEUTRON_MASS_U),
+            ("temperature_k", inp.temperature_k),
+            ("thickness_atoms_barn", inp.thickness_atoms_barn),
+            ("delta_l", inp.delta_l_sammy),
+            ("delta_g", inp.delta_g_sammy),
+            ("delta_e", inp.delta_e_sammy),
+        ] {
+            let field = &reference["fields"][name];
+            assert!(
+                (observed - field["value"].as_f64().unwrap()).abs()
+                    <= field["rounding"].as_f64().unwrap(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn parameter_flags_select_input_or_card_value() {
+        let card = format!(
+            "BROADENING\n{:10}{:10}{:10}{:10}{:10}{:10} 0 3-2 0 1-1",
+            6.0, 173.20354, ".017766765", 0.0, 0.022, 0.022
+        );
+        assert_eq!(
+            broadening(&card).unwrap().unwrap(),
+            [
+                Some(6.0),
+                Some(173.20354),
+                None,
+                Some(0.0),
+                Some(0.022),
+                Some(0.022)
+            ]
+        );
+    }
+}

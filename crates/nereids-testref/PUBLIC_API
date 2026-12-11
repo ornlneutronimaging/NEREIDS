@@ -161,3 +161,202 @@ use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
 let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
 assert_eq!(single_resonance(parameters).awr, 55.45);
 ```
+
+## sammy
+
+```rust
+use nereids_testref::sammy::*;
+use nereids_testref::sammy;
+assert!(sammy::read_case(std::path::Path::new("missing-samtry-case")).is_err());
+```
+
+## read_case
+
+```rust
+use nereids_testref::sammy::*;
+let case = read_case(std::path::Path::new("missing-samtry-case"));
+assert!(case.is_err());
+```
+
+## SammyCase
+
+```rust
+use nereids_testref::sammy::*;
+fn isotope_count(case: &SammyCase) -> usize { case.resonance_data.len() }
+```
+
+## SammyParseError
+
+```rust
+use nereids_testref::sammy::*;
+fn describe(error: &SammyParseError) -> String { error.to_string() }
+```
+
+## SammyInpConfig
+
+```rust
+use nereids_testref::sammy::*;
+fn temperature(conditions: &SammyInpConfig) -> f64 { conditions.temperature_k }
+```
+
+## SammyObservationType
+
+```rust
+use nereids_testref::sammy::*;
+let observable = SammyObservationType::Transmission;
+assert_ne!(observable, SammyObservationType::Fission);
+```
+
+## SammyPltRecord
+
+```rust
+use nereids_testref::sammy::*;
+fn energy(record: &SammyPltRecord) -> f64 { record.energy_kev }
+```
+
+## resonance_data
+
+```rust
+use nereids_testref::sammy::*;
+fn isotope_count(case: &SammyCase) -> usize { case.resonance_data.len() }
+```
+
+## reference_curve
+
+```rust
+use nereids_testref::sammy::*;
+fn curve_size(case: &SammyCase) -> usize { case.reference_curve.len() }
+```
+
+## conditions
+
+```rust
+use nereids_testref::sammy::*;
+fn temperature(case: &SammyCase) -> f64 { case.conditions.temperature_k }
+```
+
+## isotope_symbol
+
+```rust
+use nereids_testref::sammy::*;
+fn isotope_symbol(case: &SammyCase) -> &str { &case.conditions.isotope_symbol }
+```
+
+## title
+
+```rust
+use nereids_testref::sammy::*;
+fn title(case: &SammyCase) -> &str { &case.conditions.title }
+```
+
+## energy_min_ev
+
+```rust
+use nereids_testref::sammy::*;
+fn energy_min_ev(case: &SammyCase) -> f64 { case.conditions.energy_min_ev }
+```
+
+## energy_max_ev
+
+```rust
+use nereids_testref::sammy::*;
+fn energy_max_ev(case: &SammyCase) -> f64 { case.conditions.energy_max_ev }
+```
+
+## temperature_k
+
+```rust
+use nereids_testref::sammy::*;
+fn temperature_k(case: &SammyCase) -> f64 { case.conditions.temperature_k }
+```
+
+## flight_path_m
+
+```rust
+use nereids_testref::sammy::*;
+fn flight_path_m(case: &SammyCase) -> f64 { case.conditions.flight_path_m }
+```
+
+## delta_l_sammy
+
+```rust
+use nereids_testref::sammy::*;
+fn delta_l_sammy(case: &SammyCase) -> f64 { case.conditions.delta_l_sammy }
+```
+
+## delta_e_sammy
+
+```rust
+use nereids_testref::sammy::*;
+fn delta_e_sammy(case: &SammyCase) -> f64 { case.conditions.delta_e_sammy }
+```
+
+## delta_g_sammy
+
+```rust
+use nereids_testref::sammy::*;
+fn delta_g_sammy(case: &SammyCase) -> f64 { case.conditions.delta_g_sammy }
+```
+
+## scattering_radius_fm
+
+```rust
+use nereids_testref::sammy::*;
+fn scattering_radius_fm(case: &SammyCase) -> f64 { case.conditions.scattering_radius_fm }
+```
+
+## thickness_atoms_barn
+
+```rust
+use nereids_testref::sammy::*;
+fn thickness_atoms_barn(case: &SammyCase) -> f64 { case.conditions.thickness_atoms_barn }
+```
+
+## no_broadening
+
+```rust
+use nereids_testref::sammy::*;
+fn no_broadening(case: &SammyCase) -> bool { case.conditions.no_broadening }
+```
+
+## observation_type
+
+```rust
+use nereids_testref::sammy::*;
+fn observation_type(case: &SammyCase) -> SammyObservationType { case.conditions.observation_type }
+```
+
+## energy_kev
+
+```rust
+use nereids_testref::sammy::*;
+fn energy_kev(point: &SammyPltRecord) -> f64 { point.energy_kev }
+```
+
+## data
+
+```rust
+use nereids_testref::sammy::*;
+fn data(point: &SammyPltRecord) -> f64 { point.data }
+```
+
+## uncertainty
+
+```rust
+use nereids_testref::sammy::*;
+fn uncertainty(point: &SammyPltRecord) -> f64 { point.uncertainty }
+```
+
+## theory_initial
+
+```rust
+use nereids_testref::sammy::*;
+fn theory_initial(point: &SammyPltRecord) -> f64 { point.theory_initial }
+```
+
+## theory_final
+
+```rust
+use nereids_testref::sammy::*;
+fn theory_final(point: &SammyPltRecord) -> f64 { point.theory_final }
+```

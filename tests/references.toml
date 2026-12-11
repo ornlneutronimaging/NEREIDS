@@ -148,3 +148,367 @@ source = "tests/data/endf/parameters/{U-238,Fe-56,Hf-177,Ta-181}.json, endf 0.1.
 ["nereids-endf::parameters::refuses_reconstructed_material"]
 kind = "published"
 source = "ENDF-102 File 1 MT 451 LRP=2, resonance contributions already included in File 3."
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr007_fe56_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr007_fe56_transmission_doppler_resolution/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr007_fe56_unbroadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr007_fe56_transmission_doppler_resolution/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr007_fe56_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr007_fe56_transmission_doppler_resolution/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr008_ni58_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr008_ni58_transmission_hega/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr008_ni58_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr008_ni58_transmission_hega/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr006_ni60_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr006_ni60_transmission_gaussian_print/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr006_ni60_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr006_ni60_transmission_gaussian_print/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr004_ni60_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr004_ni60_transmission_gaussian/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr004_ni60_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr004_ni60_transmission_gaussian/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr004_ni60_transmission"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr004_ni60_transmission_gaussian/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr015_ni58_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr015_ni58_transmission_energy_unc/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr015_ni58_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr015_ni58_transmission_energy_unc/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr016_ni58_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr016_ni58_transmission_partial_deriv/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr016_ni58_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr016_ni58_transmission_partial_deriv/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr019_u235_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr019_u235_transmission_fission/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr019_u235_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr019_u235_transmission_fission/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr012_ni58_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr012_ni58_transmission_hega/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr012_ni58_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr012_ni58_transmission_hega/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr018_u235_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr018_u235_transmission_no_broadening/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr018_u235_unbroadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr018_u235_transmission_no_broadening/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr010_zr_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr010_zr_multi_isotope_transmission/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr010_zr_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr010_zr_multi_isotope_transmission/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr009_pu239_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr009_pu239_fission_hega/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr009_pu239_fission_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr009_pu239_fission_hega/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr005_am241_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr005_am241_fission_hega/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr005_am241_fission_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr005_am241_fission_hega/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr011_fe54_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr011_fe54_transmission_long_run/"
+
+["nereids-testref::sammy::samtry::cases_004_019::test_tr011_fe54_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr011_fe54_transmission_long_run/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr029_ni58_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr029_ni58_transmission_abundance_var/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr029_ni58_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr029_ni58_transmission_abundance_var/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr030_ni58_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr030_ni58_transmission_spin_removal/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr030_ni58_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr030_ni58_transmission_spin_removal/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr028_pu241_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr028_pu241_total_xs_no_broadening/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr028_pu241_unbroadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr028_pu241_total_xs_no_broadening/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr034_cu_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr034_cu_transmission_dual_isotope/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr034_cu_unbroadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr034_cu_transmission_dual_isotope/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr024_natfe_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr024_natfe_transmission_multi_isotope/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr024_natfe_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr024_natfe_transmission_multi_isotope/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr022_fe56_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr022_fe56_transmission_exp_tail/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr022_fe56_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr022_fe56_transmission_exp_tail/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr025_fe56_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr025_fe56_transmission_mlbw_compare/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr025_fe56_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr025_fe56_transmission_mlbw_compare/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr037_ni60_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr037_ni60_transmission_reconstruct/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr037_ni60_unbroadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr037_ni60_transmission_reconstruct/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr040_fe54_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr040_fe54_transmission_gaussian/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr040_fe54_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr040_fe54_transmission_gaussian/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr041_ni58_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr041_ni58_transmission_ipq/"
+
+["nereids-testref::sammy::samtry::cases_022_041::test_tr041_ni58_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr041_ni58_transmission_ipq/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr047_fe56_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr047_fe56_transmission_cooled/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr047_fe56_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr047_fe56_transmission_cooled/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr055_natfe_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr055_natfe_total_xs_multi_isotope/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr055_natfe_unbroadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr055_natfe_total_xs_multi_isotope/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr101_al27_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr101_al27_total_xs_new_format/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr101_al27_unbroadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr101_al27_total_xs_new_format/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr122_fe56_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr122_fe56_transmission_new_spingroup/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr122_fe56_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr122_fe56_transmission_new_spingroup/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr050_co59_endf_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr050_co59_transmission_endf/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr050_co59_endf_transmission"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr050_co59_transmission_endf/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr067_ni60_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr067_ni60_total_xs_new_spingroup/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr067_ni60_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr067_ni60_total_xs_new_spingroup/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr098_u238_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr098_u238_transmission_clm/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr098_u238_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr098_u238_transmission_clm/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr117_ni58_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr117_ni58_transmission_orr_pup/"
+
+["nereids-testref::sammy::samtry::cases_047_122::test_tr117_ni58_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr117_ni58_transmission_orr_pup/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr129a_pu242_endf_total_xs"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr129_multi_isotope_endf_total_xs/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr129c_na23_endf_total_xs"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr129_multi_isotope_endf_total_xs/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr129e_pu240_lfw1_lrf1_urr_parsed"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr129_multi_isotope_endf_total_xs/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr129g_am241_endf_total_xs"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr129_multi_isotope_endf_total_xs/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr168a_fe56_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr168_fe56_transmission_pup/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr168a_fe56_unbroadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr168_fe56_transmission_pup/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr168c_fe56_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr168_fe56_transmission_pup/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr132_al_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr132_al_dummy_fitting/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr132_al_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr132_al_dummy_fitting/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr135_si28_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr135_si28_multi_nuclide_total_xs/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr135_si28_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr135_si28_multi_nuclide_total_xs/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr144_al27_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr144_al27_transmission_multi_channel/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr144_al27_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr144_al27_transmission_multi_channel/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr151_ni58_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr151_ni58_transmission_uncertainty/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr151_ni58_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr151_ni58_transmission_uncertainty/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr157_u238_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr157_u238_transmission_broadening_options/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr157_u238_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr157_u238_transmission_broadening_options/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr162_rh103_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr162_rh103_total_xs_t0_l0/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr162_rh103_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr162_rh103_total_xs_t0_l0/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr165_pseudo_al_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr165_pseudo_al_total_xs/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr165_pseudo_al_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr165_pseudo_al_total_xs/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr166_al27_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr166_al27_total_xs_no_cutoff/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr166_al27_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr166_al27_total_xs_no_cutoff/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr179_pu240_parse"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr179_pu240_total_xs_fission/"
+
+["nereids-testref::sammy::samtry::cases_129_179::test_tr179_pu240_broadened"]
+kind = "other-implementation"
+source = "SAMMY distributed samtry reference case tests/data/samtry/tr179_pu240_total_xs_fission/"
+
+["nereids-testref::sammy::tests::parameter_flags_select_input_or_card_value"]
+kind = "published"
+source = "SAMMY manual ORNL/TM-9179/R8, Table VI.B.2 card set 4, flag -2 selects the INPut parameter."
+
+["nereids-testref::sammy::tests::tr168c_printed_conditions"]
+kind = "other-implementation"
+source = "SAMMY tr168c original listing; scripts/sammy_lpt_reference.py records the SAMMY version, printed precision and SHA-256 in tr168_fe56_transmission_pup/answers/rcc-conditions.json. Listing required on server."

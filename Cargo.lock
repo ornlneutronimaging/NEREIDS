@@ -2854,8 +2854,11 @@ dependencies = [
 name = "nereids-testref"
 version = "0.3.0"
 dependencies = [
+ "endf-mat",
  "nereids-core",
  "nereids-endf",
+ "nereids-physics",
+ "serde_json",
 ]
 
 [[package]]

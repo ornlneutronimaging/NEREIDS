@@ -42,7 +42,6 @@ crates/endf-mat/src/za.rs
 crates/nereids-core/src/constants.rs
 crates/nereids-core/src/stats.rs
 crates/nereids-core/src/validation.rs
-crates/nereids-endf/src/sammy.rs
 crates/nereids-fitting/src/active_mask.rs
 crates/nereids-fitting/src/error.rs
 crates/nereids-fitting/src/joint_poisson.rs
@@ -82,7 +81,6 @@ crates/nereids-physics/tests/common/mod.rs
 crates/nereids-physics/tests/doppler_validation.rs
 crates/nereids-physics/tests/kernel_orientation.rs
 crates/nereids-physics/tests/kernel_width_interpolation.rs
-crates/nereids-physics/tests/samtry_validation.rs
 crates/nereids-physics/tests/slbw_elastic_oracle.rs
 crates/nereids-physics/tests/slbw_velocity_factor.rs
 crates/nereids-pipeline/src/calibration.rs
