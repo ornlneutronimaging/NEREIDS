@@ -100,10 +100,9 @@ with inner parallel operations (cross-section calculation, broadening).
 ### Python Bindings and MCP
 
 The Python bindings expose a high-level API (`load_endf`, `load_endf_file`,
-`forward_model`, `fit_spectrum_typed`, `fit_counts_spectrum_typed`,
-`spatial_map_typed`) that maps directly to the Rust pipeline. Typed input
-constructors (`from_transmission`, `from_counts`) select the fitting dispatch
-for spatial maps. TIFF/NeXus I/O helpers (`load_tiff_stack`,
+`forward_model`, `fit_spectrum_typed`, `spatial_map_typed`). Raw detector
+histograms use `fit_counts` and `map_counts` from `nereids-counts`.
+`from_transmission` prepares normalized data for spatial mapping. TIFF/NeXus I/O helpers (`load_tiff_stack`,
 `load_tiff_folder`, `probe_nexus`, `load_nexus_histogram`,
 `load_nexus_events`, `tof_to_energy_centers`) expose the same spectral-axis
 conventions as `nereids-io`. NumPy arrays are zero-copy where possible via the

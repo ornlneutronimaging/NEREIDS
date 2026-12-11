@@ -44,14 +44,13 @@ Important properties:
 
 ### `FitResult`
 
-Returned by `fit_spectrum_typed(...)` and `fit_counts_spectrum_typed(...)`.
+Returned by `fit_spectrum_typed(...)`.
 
 | Property | Type | Meaning |
 |----------|------|---------|
 | `densities` | `NDArray[float64]` | Fitted areal densities in atoms/barn. |
 | `uncertainties` | `NDArray[float64]` | One-sigma density uncertainties; entries may be `NaN` when covariance is unavailable. |
 | `reduced_chi_squared` | `float` | Pearson chi-squared per degree of freedom for LM/transmission paths. |
-| `deviance_per_dof` | `float or None` | Primary goodness-of-fit for counts-KL fits. |
 | `converged` | `bool` | Whether the optimizer converged. |
 | `iterations` | `int` | Iteration count. |
 | `temperature_k` | `float or None` | Fitted temperature when `fit_temperature=True`. |
@@ -63,7 +62,6 @@ Opaque typed 3D input for spatial mapping. Create it with:
 
 ```python
 data = nereids.from_transmission(transmission, uncertainty)
-data = nereids.from_counts(sample_counts, open_beam_counts)
 ```
 
 The spectral axis is always axis 0, so arrays have shape
@@ -78,13 +76,12 @@ Returned by `spatial_map_typed(...)`.
 | `density_maps` | `list[NDArray[float64]]` | One `(height, width)` density map per isotope or isotope group. |
 | `uncertainty_maps` | `list[NDArray[float64]]` | Per-pixel density uncertainty maps. |
 | `chi_squared_map` | `NDArray[float64]` | Per-pixel reduced chi-squared for LM/transmission paths. |
-| `deviance_per_dof_map` | `NDArray[float64] or None` | Primary GOF map for counts-KL spatial fits. |
 | `converged_map` | `NDArray[bool_]` | Per-pixel convergence flags. |
 | `n_converged`, `n_failed`, `n_total` | `int` | Pixel fit counts. |
 | `temperature_map` | `NDArray[float64] or None` | Fitted temperature map when enabled. |
-| `temperature_uncertainty_map` | `NDArray[float64] or None` | Per-pixel 1σ temperature uncertainty (K) when `fit_temperature=True`. Counts fits use the inverse Fisher matrix and omit baseline and model uncertainty. Set `scale_by_chi2=True` to scale counts uncertainties by the square root of deviance per degree of freedom. |
+| `temperature_uncertainty_map` | `NDArray[float64] or None` | Per-pixel 1σ temperature uncertainty (K) when `fit_temperature=True`. |
 | `anorm_map`, `background_maps` | `NDArray[float64] / list[...] or None` | SAMMY `Anorm` and the polynomial background `[BackA, BackB, BackC]` per pixel when `background=True`. |
-| `back_d_map`, `back_f_map` | `NDArray[float64] or None` | SAMMY exponential background `BackD` / `BackF` per pixel when `background=True` and `fit_back_d=True` / `fit_back_f=True`. Counts-KL spatial runs always return `None` for both (the joint-Poisson dispatch never fits the exponential tail). |
+| `back_d_map`, `back_f_map` | `NDArray[float64] or None` | SAMMY exponential background `BackD` / `BackF` per pixel when `background=True` and `fit_back_d=True` / `fit_back_f=True`. |
 | `t0_us_map`, `l_scale_map` | `NDArray[float64] or None` | Energy-scale maps when enabled. |
 
 ### `NexusData`
@@ -182,27 +179,26 @@ Keyword arguments:
 ### Raw Counts
 
 ```python
-result = nereids.fit_counts_spectrum_typed(
-    sample_counts,
-    open_beam_counts,
-    energies,
-    [(u238, 0.0005)],
-    c=1.0,
+result = nereids.fit_counts(
+    sample_counts, open_beam_counts, bin_edges_us, [(u238, 0.0005)],
+    flight_path_m=flight_path_m, t0_us=t0_us, c=sample_charge / open_beam_charge,
 )
 ```
 
-Counts fits use the joint-Poisson objective. Use `c=Q_s / Q_ob` when sample and open-beam
-counts have different proton charge or dwell-time normalization. The primary
-GOF for this path is `FitResult.deviance_per_dof`.
+Provide nonnegative integer counts in increasing detector time and one more measured edge in microseconds than bins. Both arms share a fitted incident beam. The sample normalization multiplies the attenuated beam before the resolution fold.
 
-Counts fitting accepts the same temperature, background, group, resolution,
-energy-scale, and `fit_energy_range` options as transmission fitting. Counts
-specific options are:
+`CountsFit` includes the two predicted histograms, fitted densities, temperature, standard errors and covariance. A held parameter has an absent covariance entry. The fit reports `half_deviance` and `degrees_of_freedom`. Configuration and fit failures raise `CountsFitError`.
 
 | Option | Meaning |
 |--------|---------|
-| `c=1.0` | Proton-charge ratio `Q_s / Q_ob`. |
-| `enable_polish=True/False/None` | Override counts-KL polish behavior; `None` uses the dispatcher default. |
+| `groups`, `initial_densities` | Fit one density per isotope group with fixed member fractions. |
+| `density_bounds`, `density_free` | Bounds and fit flags in component order. |
+| `fit_temperature` | Fit temperature together with the densities. |
+| `fixed_log_beam` | Supply spline coefficients for a fixed shape with a free gain. |
+| `background_shapes`, `background_scales` | Supply separate open and sample templates and their scale triples (initial, lower, upper). |
+| `fit_anorm`, `baseline` | Fit sample normalization and configure the quadratic baseline in log energy. |
+| `excluded` | One boolean per detector bin. True excludes both arms. |
+| `flight_path_m`, `t0_us`, `resolution` | Fixed instrument calibration. A resolution object supplies its own flight path. |
 
 ## Spatial Mapping
 
@@ -223,18 +219,13 @@ Transmission fits use Levenberg-Marquardt. `density_maps[0]` is the fitted U-238
 ### Raw Count Cubes
 
 ```python
-data = nereids.from_counts(sample_counts_3d, open_beam_counts_3d)
-result = nereids.spatial_map_typed(
-    data,
-    energies,
-    [u238],
-    initial_densities=[0.0005],
-    c=1.0,
+result = nereids.map_counts(
+    sample_counts_3d, open_beam_counts_3d, bin_edges_us,
+    [(u238, 0.0005)], flight_path_m=flight_path_m, c=charge_ratio,
 )
 ```
 
-Counts fits populate
-`deviance_per_dof_map`.
+`CountsMap` holds `half_deviance_map`, `degrees_of_freedom_map` and a fit or error for each live pixel. With `shared_beam_shape=True`, a pooled fit estimates the spectral shape and each region fits its own gain. Spectral shape variation across the detector can bias those fits.
 
 Shape contract:
 
@@ -255,8 +246,7 @@ Keyword arguments:
 | `background=False` | Enable SAMMY-style background for LM/transmission paths. |
 | `fit_back_d=False`, `fit_back_f=False` | Fit the SAMMY exponential background tail (`BackD * exp(-BackF / √E)`).  Requires `background=True`.  Per-pixel `back_d_map` / `back_f_map` are populated on the returned `SpatialResult` (issue #538). |
 | `back_d_init=0.01`, `back_f_init=1.0` | Initial values for the exponential tail. |
-| `c=1.0` | Proton-charge ratio for counts-KL spatial fitting. |
-| `enable_polish=True/False/None` | Override counts-KL polish behavior; `None` auto-disables polish for multi-pixel maps. |
+| `c=1.0` | Sample-to-open exposure ratio for `map_counts`. |
 | `fit_energy_scale=False` | Fit per-pixel `t0_us` and `l_scale` maps. |
 | `t0_init_us=0.0`, `l_scale_init=1.0` | Initial energy-scale values. |
 | `energy_scale_flight_path_m=25.0` | Nominal flight path for energy-scale fitting. |

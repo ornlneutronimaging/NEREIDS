@@ -75,8 +75,10 @@ print(f"Converged: {result.n_converged}/{result.n_total} pixels")
 For raw count data (Poisson-optimal fitting):
 
 ```python
-data = nereids.from_counts(sample_counts_3d, open_beam_counts_3d)
-result = nereids.spatial_map_typed(data, energies, [u238])
+result = nereids.map_counts(
+    sample_counts_3d, open_beam_counts_3d, bin_edges_us, [(u238, 0.0005)],
+    flight_path_m=flight_path_m, c=sample_charge / open_beam_charge,
+)
 ```
 
 ## Single-Spectrum Fitting
@@ -95,17 +97,17 @@ fit = nereids.fit_spectrum_typed(
 print(fit.densities, fit.reduced_chi_squared)
 ```
 
-Use `fit_counts_spectrum_typed(...)` for raw sample/open-beam counts:
+Use `fit_counts(...)` for raw sample/open-beam counts:
 
 ```python
-fit = nereids.fit_counts_spectrum_typed(
+fit = nereids.fit_counts(
     sample_counts_1d,
     open_beam_counts_1d,
-    energies,
+    bin_edges_us,
     [(u238, 0.0005)],
-    c=sample_charge / open_beam_charge,
+    flight_path_m=flight_path_m, c=sample_charge / open_beam_charge,
 )
-print(fit.densities, fit.deviance_per_dof)
+print(fit.densities, fit.half_deviance, fit.degrees_of_freedom)
 ```
 
 See the [Python API reference](./python-api.md) for argument details, shape
