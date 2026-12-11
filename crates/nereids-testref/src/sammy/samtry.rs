@@ -3,7 +3,6 @@ use nereids_endf::parser::parse_endf;
 use nereids_endf::resonance::ResonanceData;
 use nereids_physics::doppler;
 use nereids_physics::resolution::{self, GaussianParams, Resolution};
-use nereids_physics::transmission::InstrumentParams;
 use nereids_physics::xs::CrossSectionPlan;
 
 use std::path::PathBuf;
@@ -72,7 +71,7 @@ fn compare_listing(
     assert!(sum_relative / (rows.len() as f64) < mean_limit);
 }
 
-fn build_instrument_params(inp: &SammyInpConfig) -> Option<InstrumentParams> {
+fn instrument_resolution(inp: &SammyInpConfig) -> Option<Resolution> {
     let (flight_path, delta_t, delta_l, delta_e) = sammy_to_nereids_resolution(inp)?;
     let res_params = GaussianParams::new(
         flight_path,
@@ -81,9 +80,7 @@ fn build_instrument_params(inp: &SammyInpConfig) -> Option<InstrumentParams> {
         delta_e.max(0.0),
     )
     .expect("SAMMY resolution parameters should produce valid GaussianParams");
-    Some(InstrumentParams {
-        resolution: Resolution::Gaussian(res_params),
-    })
+    Some(Resolution::Gaussian(res_params))
 }
 
 fn gaussian_doppler(
@@ -158,16 +155,78 @@ fn gaussian_doppler(
         .collect()
 }
 
+fn resolution_grid(
+    energies: &[f64],
+    response: &Resolution,
+    multi: &[(ResonanceData, f64)],
+) -> resolution::WorkingGrid {
+    let grid = resolution::working_grid(energies, response).unwrap();
+    if grid.is_identity() || grid.energies.len() < 2 {
+        return grid;
+    }
+    let base = &grid.energies;
+    let max_gap = base
+        .windows(2)
+        .map(|pair| pair[1] - pair[0])
+        .fold(0.0, f64::max);
+    let poles = multi
+        .iter()
+        .flat_map(|(material, _)| &material.ranges)
+        .filter(|range| range.resolved)
+        .flat_map(|range| &range.l_groups)
+        .flat_map(|group| &group.resonances);
+    let mut extra = Vec::new();
+    for pole in poles {
+        let width = pole.gn.abs() + pole.gg.abs() + pole.gfa.abs() + pole.gfb.abs();
+        if width <= 0.0
+            || !width.is_finite()
+            || !(base[0]..=base[base.len() - 1]).contains(&pole.energy)
+        {
+            continue;
+        }
+        for sign in [-1.0, 1.0] {
+            let mut distance = 0.0;
+            loop {
+                let e = pole.energy + sign * distance;
+                let step = (width + distance) / 16.0;
+                if step == 0.0 || step >= max_gap || e < base[0] || e > base[base.len() - 1] {
+                    break;
+                }
+                let j = base.partition_point(|&node| node < e);
+                if j > 0
+                    && j < base.len()
+                    && base[j] - base[j - 1] > step
+                    && (e - base[j - 1]).min(base[j] - e) > 0.1 * step
+                {
+                    extra.push(e);
+                }
+                distance += step;
+            }
+        }
+    }
+    if extra.is_empty() {
+        return grid;
+    }
+    extra.extend_from_slice(base);
+    extra.sort_unstable_by(f64::total_cmp);
+    extra.dedup();
+    let mut sampled = resolution::WorkingGrid::identity(&extra);
+    sampled.data_indices = energies
+        .iter()
+        .map(|&e| extra.partition_point(|&node| node < e))
+        .collect();
+    sampled
+}
+
 fn warm_curve(
     inp: &SammyInpConfig,
     multi: &[(ResonanceData, f64)],
     energies: &[f64],
     output_transmission: bool,
 ) -> Vec<f64> {
-    let instrument = build_instrument_params(inp);
-    let materials: Vec<_> = multi.iter().map(|(m, _)| m).collect();
+    let instrument = instrument_resolution(inp);
     let grid = if let Some(inst) = &instrument {
-        inst.spectrum_grid(energies, &materials).unwrap()
+        resolution_grid(energies, inst, multi)
     } else {
         resolution::WorkingGrid::identity(energies)
     };
@@ -206,7 +265,7 @@ fn warm_curve(
         }
     }
     if let Some(inst) = instrument {
-        totals = inst.resolution.broaden(&grid, &totals).unwrap();
+        totals = inst.broaden(&grid, &totals).unwrap();
     }
     if attenuate && !output_transmission {
         for v in &mut totals {
