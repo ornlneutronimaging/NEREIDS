@@ -101,6 +101,14 @@ impl Resolution {
                 (edge - edges[i.saturating_sub(1)]).max(edges[(i + 1).min(edges.len() - 1)] - edge);
             if let Self::Gaussian(g) = self {
                 let width = g.time_width(edge);
+                if g.delta_e_us() == 0. {
+                    if width > 0. && width < adjacent {
+                        transitions.extend(
+                            (-7..=7).map(|j| (edge + f64::from(j) * 0.7 * width, 0.7 * width)),
+                        );
+                    }
+                    continue;
+                }
                 if width > 0. && g.delta_e_us() > width && width < 2. * adjacent {
                     // The exponential tail extends the support without widening its Gaussian onset.
                     let start = edge - early;

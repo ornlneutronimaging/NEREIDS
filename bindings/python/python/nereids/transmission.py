@@ -195,8 +195,8 @@ def map_transmission(times_us, transmission, sigma, isotopes=None, **kwargs):
     """Fit a (time, row, column) cube with optional progress and cancellation.
 
     With region_mask, pixel errors omit the uncertainty of held regional estimates.
-    Each held_nuisance entry gives the role, regional bound and whether the estimate
-    was determined in the interior.
+    Each held_nuisance entry identifies the role, its regional bound and whether it
+    has an interior standard error.
     """
     return _run("map", times_us, transmission, sigma, isotopes, **kwargs)
 
