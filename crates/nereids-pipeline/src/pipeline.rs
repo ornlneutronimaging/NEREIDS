@@ -306,11 +306,10 @@ pub struct UnifiedFitConfig {
     /// apply Beer-Lambert + resolution on the working grid and extract the data
     /// points last — matching `forward_model`.  For tabulated / no resolution
     /// the working grid IS the data grid and this is `None` (the model uses the
-    /// data-grid `precomputed_cross_sections` directly, preserving the cubature
-    /// / scalar surrogate fast paths).
+    /// data-grid `precomputed_cross_sections` directly).
     ///
     /// `precomputed_cross_sections` still carries the **data-grid** σ for the
-    /// surrogate-plan builders and shape validation; this field is the separate
+    /// shape validation; this field is the separate
     /// working-grid copy consumed only by `build_transmission_model`'s
     /// precomputed branch.
     precomputed_work_cross_sections: Option<PrecomputedWorkXs>,
@@ -324,22 +323,6 @@ pub struct UnifiedFitConfig {
     /// layer falls back to the per-call broadening path with byte-
     /// identical output.
     precomputed_resolution_plan: Option<Arc<nereids_physics::resolution::ResolutionPlan>>,
-    /// Sparse empirical cubature plan built once for `(energies,
-    /// isotope_set, density_box)` — when present and the dispatch
-    /// conditions hold (k ≥ 2, fixed calibration, fixed temperature),
-    /// the fit model replaces `exp(-Σ n σ) + apply_resolution` with
-    /// `cubature.forward_and_jacobian(n)` directly.  See epic #472.
-    ///
-    /// `None` ⇒ existing path.  The cubature is advisory — if its
-    /// target grid doesn't match `energies` or if `k == 1` or
-    /// temperature/energy-scale fitting is active, the fit model
-    /// silently falls back to the exact path.
-    precomputed_sparse_cubature_plan:
-        Option<Arc<nereids_physics::surrogate::SparseEmpiricalCubaturePlan>>,
-    /// Scalar (k = 1) surrogate plan for the grouped-Hf / single-
-    /// isotope path.  Parallel to `precomputed_sparse_cubature_plan`
-    /// but dispatches at `k == 1`.
-    precomputed_sparse_scalar_plan: Option<Arc<nereids_physics::surrogate::ScalarSurrogatePlan>>,
 
     // ── Energy-scale calibration (SAMMY TZERO equivalent) ──
     /// When true, fit t₀ (μs) and L_scale (dimensionless) parameters.
@@ -472,8 +455,7 @@ impl UnifiedFitConfig {
             precomputed_work_cross_sections: None,
             precomputed_base_xs: None,
             precomputed_resolution_plan: None,
-            precomputed_sparse_cubature_plan: None,
-            precomputed_sparse_scalar_plan: None,
+
             fit_energy_scale: false,
             t0_init_us: 0.0,
             l_scale_init: 1.0,
@@ -647,12 +629,6 @@ impl UnifiedFitConfig {
     #[must_use]
     pub fn with_precomputed_cross_sections(mut self, xs: Arc<Vec<Vec<f64>>>) -> Self {
         self.precomputed_cross_sections = Some(xs);
-        // A new XS cache invalidates any prebuilt cubature — the
-        // cubature's atoms encode the OLD σ stack, so reusing the
-        // plan would silently produce wrong forward / Jacobian
-        // values for the new σ.
-        self.precomputed_sparse_cubature_plan = None;
-        self.precomputed_sparse_scalar_plan = None;
         // A new data-grid σ also invalidates the working-grid σ copy
         // (issue #608): it was Doppler-broadened from the OLD σ on the
         // OLD grid layout, so reusing it would mix grids.
@@ -668,7 +644,7 @@ impl UnifiedFitConfig {
     /// whose `evaluate` / `analytical_jacobian` apply resolution on the working
     /// grid and extract the data points last — matching `forward_model`.  The
     /// data-grid `precomputed_cross_sections` must still be set (for the
-    /// surrogate-plan builders and shape validation); for tabulated / no
+    /// shape validation); for tabulated / no
     /// resolution the working grid equals the data grid and this is left
     /// `None`.
     ///
@@ -691,11 +667,6 @@ impl UnifiedFitConfig {
     #[must_use]
     pub fn with_precomputed_base_xs(mut self, xs: Arc<Vec<Vec<f64>>>) -> Self {
         self.precomputed_base_xs = Some(xs);
-        // Base XS swap implies σ will be re-Doppler-broadened, so
-        // the cubature's σ stack becomes stale.  Invalidate for
-        // the same reason as `with_precomputed_cross_sections`.
-        self.precomputed_sparse_cubature_plan = None;
-        self.precomputed_sparse_scalar_plan = None;
         self
     }
 
@@ -712,46 +683,6 @@ impl UnifiedFitConfig {
         plan: Arc<nereids_physics::resolution::ResolutionPlan>,
     ) -> Self {
         self.precomputed_resolution_plan = Some(plan);
-        self
-    }
-
-    /// Attach a prebuilt sparse empirical cubature plan for the
-    /// config's energy grid + isotope set (see epic #472).
-    ///
-    /// The plan is advisory — the fit model falls back to the exact
-    /// `ResolutionPlan` path when any of these guards fire:
-    ///
-    /// * `plan.target_energies() != self.energies()` (grid mismatch).
-    /// * `plan.k() != n_density_params` (isotope-set mismatch).
-    /// * `self.fit_temperature == true` (σ changes → atoms stale).
-    /// * `self.fit_energy_scale == true` (grid changes → plan stale).
-    /// * `n_density_params == 1` (the scalar fast-path is handled
-    ///   separately — see the `k == 1` dispatch).
-    ///
-    /// Callers (typically `spatial_map_typed`) are responsible for
-    /// ensuring the plan was built against compatible `sigmas` /
-    /// `training_densities` / `jacobian_anchor`; the fit model cannot
-    /// re-check those at dispatch time.
-    #[must_use]
-    pub fn with_precomputed_sparse_cubature_plan(
-        mut self,
-        plan: Arc<nereids_physics::surrogate::SparseEmpiricalCubaturePlan>,
-    ) -> Self {
-        self.precomputed_sparse_cubature_plan = Some(plan);
-        self
-    }
-
-    /// Attach a prebuilt scalar (k = 1) surrogate plan.  Same
-    /// invalidation discipline as the cubature: the plan is cleared on
-    /// `with_groups` / `with_precomputed_cross_sections` /
-    /// `with_precomputed_base_xs`, so a stale σ cannot silently
-    /// dispatch.
-    #[must_use]
-    pub fn with_precomputed_sparse_scalar_plan(
-        mut self,
-        plan: Arc<nereids_physics::surrogate::ScalarSurrogatePlan>,
-    ) -> Self {
-        self.precomputed_sparse_scalar_plan = Some(plan);
         self
     }
 
@@ -831,34 +762,10 @@ impl UnifiedFitConfig {
         self.precomputed_cross_sections = None;
         self.precomputed_work_cross_sections = None;
         self.precomputed_base_xs = None;
-        // Clear the cubature plan too: atoms are σ-coordinates in
-        // ℝ^k and `k` / σ-stack change when groups are reconfigured,
-        // so a stale plan would silently produce wrong forward /
-        // Jacobian values for the new isotope set even if
-        // `cubature_eligible` accepts the same k + grid.
-        self.precomputed_sparse_cubature_plan = None;
-        self.precomputed_sparse_scalar_plan = None;
         Ok(self)
     }
 
     // ── Accessors ──
-
-    /// Caller-attached sparse empirical cubature plan, if any.
-    /// `spatial_map_typed` reads this so a pre-existing plan is
-    /// preserved instead of being clobbered by the local rebuild
-    /// pathway.
-    pub fn precomputed_sparse_cubature_plan(
-        &self,
-    ) -> Option<&Arc<nereids_physics::surrogate::SparseEmpiricalCubaturePlan>> {
-        self.precomputed_sparse_cubature_plan.as_ref()
-    }
-
-    /// Caller-attached scalar (k = 1) surrogate plan, if any.
-    pub fn precomputed_sparse_scalar_plan(
-        &self,
-    ) -> Option<&Arc<nereids_physics::surrogate::ScalarSurrogatePlan>> {
-        self.precomputed_sparse_scalar_plan.as_ref()
-    }
 
     pub fn energies(&self) -> &[f64] {
         &self.energies
@@ -2521,8 +2428,7 @@ fn build_transmission_model(
                     .map(|_| Arc::new(config.energies.clone())),
                 instrument,
                 resolution_plan: None,
-                sparse_cubature_plan: None,
-                sparse_scalar_plan: None,
+
                 work_layout: Some(Arc::new(working.layout)),
             }));
         }
@@ -2556,9 +2462,7 @@ fn build_transmission_model(
         // builder injected it (Gaussian resolution → auxiliary extended grid).
         // The model then applies resolution on the working grid and extracts
         // the data points last.  When absent (tabulated / no resolution) the
-        // working grid is the data grid: use the data-grid σ with no layout, so
-        // the surrogate fast paths and data-grid `resolution_plan` are
-        // unaffected.
+        // working grid is the data grid: use the data-grid σ with no layout.
         let (effective_xs, work_layout): (
             Arc<Vec<Vec<f64>>>,
             Option<Arc<nereids_physics::transmission::WorkingGridLayout>>,
@@ -2577,16 +2481,6 @@ fn build_transmission_model(
         } else {
             None
         };
-        let sparse_cubature_plan = if instrument.is_some() {
-            config.precomputed_sparse_cubature_plan.clone()
-        } else {
-            None
-        };
-        let sparse_scalar_plan = if instrument.is_some() {
-            config.precomputed_sparse_scalar_plan.clone()
-        } else {
-            None
-        };
         return Ok(Box::new(PrecomputedTransmissionModel {
             cross_sections: effective_xs,
             density_indices: Arc::new((0..n_params).collect()),
@@ -2595,8 +2489,7 @@ fn build_transmission_model(
                 .map(|_| Arc::new(config.energies.clone())),
             instrument,
             resolution_plan,
-            sparse_cubature_plan,
-            sparse_scalar_plan,
+
             work_layout,
         }));
     }
@@ -2620,16 +2513,6 @@ fn build_transmission_model(
     } else {
         None
     };
-    let sparse_cubature_plan = if instrument.is_some() {
-        config.precomputed_sparse_cubature_plan.clone()
-    } else {
-        None
-    };
-    let sparse_scalar_plan = if instrument.is_some() {
-        config.precomputed_sparse_scalar_plan.clone()
-    } else {
-        None
-    };
     Ok(Box::new(
         TransmissionFitModel::new(
             config.energies.clone(),
@@ -2640,9 +2523,7 @@ fn build_transmission_model(
             temperature_index,
             base_xs,
         )?
-        .with_resolution_plan(resolution_plan)
-        .with_sparse_cubature_plan(sparse_cubature_plan)
-        .with_sparse_scalar_plan(sparse_scalar_plan),
+        .with_resolution_plan(resolution_plan),
     ))
 }
 
@@ -3379,8 +3260,7 @@ mod tests {
             energies: None,
             instrument: None,
             resolution_plan: None,
-            sparse_cubature_plan: None,
-            sparse_scalar_plan: None,
+
             work_layout: None,
         };
         let t = model.evaluate(&[true_density]).unwrap();
@@ -3779,8 +3659,7 @@ mod tests {
             energies: None,
             instrument: None,
             resolution_plan: None,
-            sparse_cubature_plan: None,
-            sparse_scalar_plan: None,
+
             work_layout: None,
         };
         let t = model.evaluate(&[true_density]).unwrap();
