@@ -101,7 +101,7 @@ pub(super) fn check_grid(gui: &Gui, grid: crate::fit_display::GridDiagnostics) {
     gui.get_by_label(&format!("Grid refinement level: {}", grid.level));
     gui.get_by_label(&format!(
         "Largest grid shift: {:.3e} standard errors",
-        grid.max_shift
+        grid.max_shift.unwrap()
     ));
 }
 
@@ -201,7 +201,7 @@ fn map(gui: &mut Gui, cancel: bool) {
     );
     let selected = state.selected_pixel.unwrap();
     eprintln!(
-        "Map elapsed {:?}, levels {:?}..{:?}, largest shift {}",
+        "Map elapsed {:?}, levels {:?}..{:?}, largest shift {:?}",
         since.elapsed(),
         results.grid.iter().flatten().map(|g| g.level).min(),
         results.grid.iter().flatten().map(|g| g.level).max(),
@@ -209,8 +209,8 @@ fn map(gui: &mut Gui, cancel: bool) {
             .grid
             .iter()
             .flatten()
-            .map(|g| g.max_shift)
-            .fold(0., f64::max)
+            .filter_map(|g| g.max_shift)
+            .reduce(f64::max)
     );
     let grid = results.grid[selected].unwrap();
     eprintln!("Selected map pixel grid {grid:?}");

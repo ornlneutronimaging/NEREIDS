@@ -176,10 +176,10 @@ impl Acquisition {
                 .collect()
         });
         let template = CountsData {
-            bin_edges_us: edges.to_vec(),
+            bin_edges_us: edges.to_vec().into(),
             exposure_ratio: state.counts_charge_ratio(),
             excluded,
-            background: panel.background,
+            background: panel.background.map(|v| v.map(Arc::from)),
             ..CountsData::default()
         };
         Ok(Self {
@@ -220,8 +220,13 @@ impl Acquisition {
                 dest.push(sum);
             }
         }
-        for background in d.background.iter_mut().flatten() {
-            for b in background {
+        for background in d
+            .background
+            .iter_mut()
+            .flatten()
+            .filter(|_| pixels.len() != 1)
+        {
+            for b in Arc::make_mut(background) {
                 *b *= pixels.len() as f64;
             }
         }
@@ -298,34 +303,36 @@ impl Acquisition {
             .filter(|p| mask.is_none_or(|m| !m[*p]))
             .collect();
         let mut config = self.config.clone();
-        if progress(0, coords.len()) {
-            return Err("Map cancelled".into());
-        }
         if coords.is_empty() {
             return Err("No usable detector pixels".into());
         }
-        if config.shared_beam_shape && matches!(config.beam, nereids_counts::Beam::Free) {
+        let shared = config.shared_beam_shape && matches!(config.beam, nereids_counts::Beam::Free);
+        let total = coords.len() + usize::from(shared);
+        if shared {
+            if progress(0, total) {
+                return Err("Map cancelled".into());
+            }
             let pooled = self.region(&coords)?;
-            let fitted =
-                fit_counts(&pooled, &self.calibration, &config).map_err(|e| e.to_string())?;
-            config.beam = nereids_counts::Beam::FixedShape(fitted.beam_coefficients);
+            let shape = nereids_counts::fit_open_beam_shape(pooled, &self.calibration, &config)
+                .map_err(|e| e.to_string())?;
+            config.beam = nereids_counts::Beam::FixedShape(shape);
         }
         let mut fits = Vec::with_capacity(coords.len());
         for chunk in coords.chunks(8) {
-            if progress(fits.len(), coords.len()) {
-                return Err("Map cancelled".into());
-            }
             let cube = CountsCube {
                 regions: chunk
                     .iter()
                     .map(|p| self.region(std::slice::from_ref(p)))
                     .collect::<Result<_, _>>()?,
             };
-            let base = fits.len();
-            let part = map_counts(&cube, &self.calibration, &config, &|n, _| {
-                progress(base + n, coords.len());
+            let base = fits.len() + usize::from(shared);
+            let part = map_counts(&cube, &self.calibration, &config, &|i, _| {
+                progress(base + i, total)
             })
             .map_err(|e| e.to_string())?;
+            if !part.complete {
+                return Err("Map cancelled".into());
+            }
             fits.extend(part.fits);
         }
         let empty = || Array2::from_elem((h, w), f64::NAN);
@@ -525,7 +532,7 @@ mod tests {
         assert_eq!(a.config.groups[0].density.upper, 0.125);
         assert_eq!(a.config.nodes_per_bin, 8);
         assert_eq!(a.config.reference_energy_ev, Some(5.));
-        assert_eq!(a.template.excluded, Some(vec![true, false]));
+        assert_eq!(a.template.excluded, Some([true, false].into()));
         assert_eq!(a.config.background_scales.map(|p| p.initial), [1.5, 2.]);
         assert!(matches!(a.config.beam,nereids_counts::Beam::FixedShape(ref b) if b == &[1.,2.]));
     }

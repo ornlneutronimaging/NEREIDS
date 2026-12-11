@@ -3,6 +3,7 @@ use nereids_core::units::EnergyScale;
 
 pub struct DetectorQuadrature {
     pub grid: FlightTimeGrid,
+    integration: Option<FlightTimeGrid>,
     /// Detector-bin weights for each node of the incident spectrum.
     pub response: Vec<Vec<(usize, f64)>>,
 }
@@ -62,17 +63,7 @@ impl Resolution {
         if features.is_empty() {
             let boundaries = refine_times(&times, scale, features, level, order)?;
             let grid = FlightTimeGrid::on_boundaries(boundaries, order)?;
-            let response = grid
-                .nodes()
-                .iter()
-                .zip(grid.weights())
-                .map(|(&t, &w)| {
-                    let mut row = Vec::new();
-                    self.bin_weights(t, edges, scale, |k, p| row.push((k, w * p)));
-                    row
-                })
-                .collect();
-            return Ok(DetectorQuadrature { grid, response });
+            return Ok(DetectorQuadrature::on_grid(self, edges, grid, None));
         }
         let panels = split_times(
             (0..=16)
@@ -93,8 +84,12 @@ impl Resolution {
             split_times(detector_cells, grid.cell_boundaries()),
             order.max(4),
         )?;
-        let response = self.cubic_bin_weights(edges, &grid, &integration, scale);
-        Ok(DetectorQuadrature { grid, response })
+        Ok(DetectorQuadrature::on_grid(
+            self,
+            edges,
+            grid,
+            Some(integration),
+        ))
     }
 
     fn cubic_bin_weights(
@@ -174,5 +169,56 @@ impl Resolution {
                 add(i, mass);
             }
         }
+    }
+}
+
+impl DetectorQuadrature {
+    fn on_grid(
+        resolution: &Resolution,
+        edges: &[f64],
+        grid: FlightTimeGrid,
+        integration: Option<FlightTimeGrid>,
+    ) -> Self {
+        let scale = EnergyScale::nominal(resolution.flight_path_m());
+        let response = match &integration {
+            Some(cells) => resolution.cubic_bin_weights(edges, &grid, cells, scale),
+            None => grid
+                .nodes()
+                .iter()
+                .zip(grid.weights())
+                .map(|(&t, &w)| {
+                    let mut row = Vec::new();
+                    resolution.bin_weights(t, edges, scale, |k, p| row.push((k, w * p)));
+                    row
+                })
+                .collect(),
+        };
+        Self {
+            grid,
+            response,
+            integration,
+        }
+    }
+
+    /// Recompute detector probabilities on the same quadrature cells translated by a flight-time offset in microseconds.
+    pub fn translated_response(
+        &self,
+        resolution: &Resolution,
+        edges: &[f64],
+        shift: f64,
+    ) -> Result<Self, ResolutionError> {
+        if edges.len() < 2
+            || edges.iter().any(|&e| !e.is_finite() || e <= 0.)
+            || edges.windows(2).any(|w| w[0] >= w[1])
+        {
+            return Err(ResolutionError::InvalidTime);
+        }
+        let grid = self.grid.translated(shift)?;
+        let integration = self
+            .integration
+            .as_ref()
+            .map(|g| g.translated(shift))
+            .transpose()?;
+        Ok(Self::on_grid(resolution, edges, grid, integration))
     }
 }

@@ -4,7 +4,7 @@ use ndarray::Array2;
 pub(crate) struct GridDiagnostics {
     pub(crate) bin_averaged: bool,
     pub(crate) level: usize,
-    pub(crate) max_shift: f64,
+    pub(crate) max_shift: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default)]

@@ -1486,7 +1486,7 @@ source = "Central differences of both detector-arm predictions at 400 K with a 0
 
 ["nereids-counts::model_tests::pooled_shape_and_model_domains"]
 kind = "closed-form"
-source = "For spatially uniform spectral shape with gains 100 and 200 and T=0.4, both densities equal -ln(0.4)/2. No quadrature exists at order zero, negative normalization is unphysical, and a zero iteration limit preserves the initial state."
+source = "A linear log-beam has Bernstein coefficients ln(gain) + 0.8 i/3. Independent midpoint integration of exp(-0.1 E n) gives sample counts for densities 0.03 and 0.55. No quadrature exists at order zero, negative normalization is unphysical, and a zero iteration limit preserves the initial state."
 
 ["nereids-counts::poisson::tests::cutoff_rate_converges"]
 kind = "closed-form"
@@ -2002,7 +2002,7 @@ source = "Gaussian second central moment of the exp(-x²/W²) density is W²/2. 
 
 ["nereids-counts::model_tests::pooled_temperature_region"]
 tier = "slow"
-kind = "other-implementation"
+kind = "consistency"
 fixture = "crates/nereids-counts/src/model_tests/temperature_region.csv"
 generator = "Headless GUI synthetic acquisition, seed 1947. Gaussian bin-integrated means with 296 K Fe-56 and F-19 at 250 and 450 micro-atoms/barn, sampled as Poisson counts and summed over 35 pixels. Columns are open and sample counts in 240 equal detector bins from 221 to 281 microseconds."
 version = "GUI harness 87ecb94d with bin-integrated Gaussian source"
@@ -2049,3 +2049,59 @@ kind = "other-implementation"
 fixture = "crates/nereids-transmission/tests/data/weight_bias.csv"
 generator = "crates/nereids-transmission/tests/data/weight_bias.py"
 version = "SciPy 1.18.1 independent free-gas and detector quadrature, independent Poisson arms from NumPy PCG64 seed 1947. The linearized weighted fit projects the bin displacement −(1+2T)/B onto the two density derivatives, with expected open count B."
+
+["nereids-counts::model_tests::masked_early_edges_and_disjoint_runs"]
+kind = "closed-form"
+source = "Constant flux and constant cross section give n = -ln(sample / (exposure * open)) / sigma independently on each detector interval."
+
+["nereids-counts::model_tests::narrow_window_five_interior_knots"]
+kind = "closed-form"
+source = "Cubic splines have four plus the number of interior knots coefficients. Positive Fisher variances require all nine basis functions to be observed."
+
+["nereids-counts::model_tests::map_masks_progress_and_spectra"]
+kind = "consistency"
+source = "One pooled fit and three regions yield four callbacks. Cancellation before the last region retains two regional outcomes, including the masked region error."
+
+["nereids-counts::poisson::tests::backtrack_at_model_domain_boundary"]
+kind = "closed-form"
+source = "For mu = exp(p) and y = 4, the first Fisher step from zero is 3 and crosses the domain p < 2. The maximum likelihood estimate is ln(4)."
+
+["nereids-counts::model_tests::poisson_joint_geometry_calibration"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/geometry_counts.csv"
+generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, rate 12000/us and transmission exp(-0.02 E) at t0 = 1.7 us and L = 9.75 m. Poisson draws use exponential arrivals with seed 979."
+version = "CPython 3.15, 512 midpoint panels per detector bin"
+
+["nereids-counts::model_tests::free_temperature_with_detector_width"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/thermal_bin.csv"
+generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, single-level Breit-Wigner cross section broadened at 400 K, integrated through a Gaussian of width 0.04 us."
+version = "CPython 3.15, 256 velocity and 512 flight-time midpoint panels"
+
+["nereids-transmission::fit::tests::observations::excluded_times_and_bin_edges"]
+kind = "closed-form"
+source = "Beer-Lambert attenuation for unit cross section on two disjoint bins."
+
+["tests/test_transmission.py::test_energy_window_before_origin"]
+kind = "closed-form"
+source = "Single-level Breit-Wigner attenuation restricted to positive flight times."
+
+["nereids-transmission::fit::tests::observations::infinite_sigma_per_pixel"]
+kind = "closed-form"
+source = "Infinite variance gives zero inverse-variance weight. Each remaining unit-cross-section observation gives density minus log transmission."
+
+["nereids-transmission::fit::tests::observations::difference_failure_keeps_its_role"]
+kind = "closed-form"
+source = "An interval between adjacent floating-point values has no interior node for a three-point stencil."
+
+["nereids-transmission::fit::tests::observations::unidentified_exponent_keeps_initial_value"]
+kind = "closed-form"
+source = "For D=0 the derivative of D exp(-F/sqrt(E)) with respect to F vanishes for all energies."
+
+["nereids-transmission::model::tests::gaussian_geometry_columns"]
+kind = "closed-form"
+source = "Gaussian line convolved with Gaussian resolution: deficit A w exp(-(E-c)^2/V)/sqrt(V), V=w^2+(2 E)^2 ((dt/t)^2+(dL/L)^2), E proportional to (L/t)^2. Differentiate in time origin, path and Gaussian widths at an integer padding interval count. The mode-centered exponential tail has zero first derivative at zero decay."
+
+["nereids-counts::poisson::tests::grid_shift_requires_an_interior_parameter"]
+kind = "closed-form"
+source = "For seven counts, a rate bounded above by two has no interior covariance direction. Identical grids at the interior maximum of seven yield a measured shift of zero."

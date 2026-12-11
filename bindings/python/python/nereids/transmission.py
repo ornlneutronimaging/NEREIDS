@@ -109,7 +109,7 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
         lo, hi = fit_energy_range
         if not 0 < lo <= hi or not np.isfinite(hi):
             raise ValueError("invalid fit energy range")
-        outside = np.array([not lo <= tof_to_energy(t - t0[0], path[0]) <= hi for t in times])
+        outside = np.array([t <= t0[0] or not lo <= tof_to_energy(t - t0[0], path[0]) <= hi for t in times])
         mask |= outside[:, None, None] if mode == "map" else outside
     args = (isotopes, groups, options, resolution, calibration, progress)
     if mode != "map":

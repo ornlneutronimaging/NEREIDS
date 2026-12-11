@@ -69,8 +69,10 @@ pub struct CountsConfig {
     pub normalization: [Parameter; 3],
     pub reference_energy_ev: Option<f64>,
     pub background_scales: [Parameter; 2],
-    /// Pooling the beam shape can bias fits where the spectrum shape varies across the detector.
+    /// Holding the pooled open-beam shape omits about T/R of the per-bin variance of ln T for R comparable regions at transmission T.
     pub shared_beam_shape: bool,
+    /// Retain both expected detector spectra for each completed map region.
+    pub keep_map_spectra: bool,
 }
 
 impl Default for CountsConfig {
@@ -90,24 +92,28 @@ impl Default for CountsConfig {
             reference_energy_ev: None,
             background_scales: [Parameter::fixed(1.0); 2],
             shared_beam_shape: false,
+            keep_map_spectra: false,
         }
     }
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct CountsData {
-    pub bin_edges_us: Vec<f64>,
+    pub bin_edges_us: Arc<[f64]>,
     pub open: Vec<u64>,
     pub sample: Vec<u64>,
     pub exposure_ratio: f64,
-    pub background: [Option<Vec<f64>>; 2],
-    pub excluded: Option<Vec<bool>>,
+    pub background: [Option<Arc<[f64]>>; 2],
+    pub excluded: Option<Arc<[bool]>>,
 }
 
 #[derive(Clone, Debug)]
 pub struct CountsFit {
+    /// Regional covariance is conditional on the supplied or pooled beam shape.
+    pub beam_shape_held: bool,
     pub refinement_level: usize,
-    pub max_grid_shift: f64,
+    /// Maximum shift in standard errors, or None in the absence of an interior parameter.
+    pub max_grid_shift: Option<f64>,
     pub expected_open: Vec<f64>,
     pub expected_sample: Vec<f64>,
     pub densities: Vec<f64>,
@@ -189,12 +195,13 @@ impl CountsData {
                 "sample/open exposure ratio must be finite and positive",
             ));
         }
-        if self
-            .background
-            .iter()
-            .flatten()
-            .any(|row| row.len() != n || row.iter().any(|x| !x.is_finite() || *x < 0.0))
-        {
+        if self.background.iter().flatten().any(|row| {
+            row.len() != n
+                || row
+                    .iter()
+                    .enumerate()
+                    .any(|(i, x)| self.included(i) && (!x.is_finite() || *x < 0.0))
+        }) {
             return Err(CountsError::InvalidInput(
                 "invalid detector background shape",
             ));
