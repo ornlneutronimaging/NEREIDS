@@ -136,7 +136,7 @@ fn empty_group_phase() {
 }
 
 #[test]
-#[ignore = "needs the SAMMY-generated tr091h File 2 section"]
+#[ignore = "open: needs the SAMMY-generated tr091h File 2 section"]
 fn sammy_oxygen_alpha() {
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/data/rml/tr091/tr091h-file2.endf");

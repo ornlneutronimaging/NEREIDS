@@ -94,6 +94,7 @@ pub struct SammyInpConfig {
     pub scattering_radius_fm: f64,
     pub thickness_atoms_barn: f64,
     pub target_spin: f64,
+    total_normalization: Option<[f64; 6]>,
     unsupported_curve: Option<&'static str>,
     spin_groups: Vec<SammySpinGroup>,
     pub observation_type: SammyObservationType,
@@ -336,6 +337,31 @@ fn read_conditions(input: &str, parameters: &str) -> Result<SammyInpConfig, Samm
         ));
     }
     let mut inp = parse_sammy_inp(input)?;
+    if inp.observation_type == SammyObservationType::TotalCrossSection {
+        for text in [input, parameters] {
+            let mut lines = text.lines();
+            if lines.any(|s| {
+                let key = s.trim().to_ascii_uppercase();
+                key.starts_with("NORMA") && key.contains("BACK")
+            }) {
+                let row = lines
+                    .next()
+                    .ok_or_else(|| SammyParseError::new("missing normalization card"))?;
+                let mut values = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+                for (i, bytes) in row.as_bytes().chunks(10).take(6).enumerate() {
+                    let field = std::str::from_utf8(bytes).unwrap().trim();
+                    if !field.is_empty() {
+                        values[i] = parse_fortran_float(field)
+                            .map_err(|_| SammyParseError::new("invalid normalization parameter"))?;
+                        if !values[i].is_finite() {
+                            return Err(SammyParseError::new("non-finite normalization parameter"));
+                        }
+                    }
+                }
+                inp.total_normalization = Some(values);
+            }
+        }
+    }
     let from_input = broadening(input)?;
     let from_par = broadening(parameters)?;
     if from_input.is_some() && from_par.is_some() {
@@ -506,7 +532,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs the SAMMY listing"]
+    #[ignore = "open: needs the SAMMY listing"]
     fn tr168c_printed_conditions() {
         assert_printed_conditions(
             "tr168c",
@@ -518,7 +544,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs the SAMMY listing"]
+    #[ignore = "open: needs the SAMMY listing"]
     fn tr157a_printed_conditions() {
         assert_printed_conditions(
             "tr157a",

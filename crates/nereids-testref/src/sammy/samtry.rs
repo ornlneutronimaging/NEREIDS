@@ -42,6 +42,15 @@ fn compare_listing(
 ) {
     assert!(!rows.is_empty());
     assert_eq!(rows.len(), actual.len());
+    if std::env::var_os("NEREIDS_COMPARISON_REPORT").is_some() {
+        let relative = rows
+            .iter()
+            .zip(actual)
+            .map(|(row, value)| ((value - row.theory_initial) / row.theory_initial).abs());
+        let largest = relative.clone().fold(0.0_f64, f64::max);
+        let mean = relative.sum::<f64>() / rows.len() as f64;
+        println!("curve-relative {} {largest:e} {mean:e}", rows.len());
+    }
     let mut sum_relative = 0.;
     for (i, (row, &value)) in rows.iter().zip(actual).enumerate() {
         let expected = row.theory_initial;
@@ -320,6 +329,13 @@ fn validate_curve(
         sigma_total.extend(warm_curve(&condition, &multi, block, transmission));
     }
 
+    if let Some([scale, a, b, c, d, f]) = inp.total_normalization {
+        // Larson, ORNL/TM-9179/R8, III.E.3.a; the background energy is in eV.
+        for (sigma, energy) in sigma_total.iter_mut().zip(&energies) {
+            let root = energy.sqrt();
+            *sigma = scale * *sigma + a + b / root + c * root + d * (-f / root).exp();
+        }
+    }
     let tail_density = (inp.observation_type == SammyObservationType::Transmission
         && !transmission
         && inp.thickness_atoms_barn > 0.0
@@ -362,10 +378,18 @@ fn validate_endf(
     max_limit: f64,
 ) {
     let energies: Vec<_> = rows.iter().map(|r| r.energy_kev * 1000.).collect();
-    let plan = CrossSectionPlan::new(rd).unwrap();
     let xs = if inp.no_broadening {
-        plan.evaluate(&energies).unwrap()
+        CrossSectionPlan::new(rd)
+            .unwrap()
+            .evaluate(&energies)
+            .unwrap()
     } else {
+        let mut thermal = rd.clone();
+        // The File 2 parameter deck extends the lowest resolved group to zero for the thermal fold.
+        if let Some(first) = thermal.ranges.first_mut().filter(|r| r.resolved) {
+            first.energy_low = 0.0;
+        }
+        let plan = CrossSectionPlan::new(&thermal).unwrap();
         doppler::broaden(&plan, &energies, inp.temperature_k)
             .unwrap()
             .sigma

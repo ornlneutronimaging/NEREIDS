@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-#[ignore = "Pu total exceeds listing precision at 300 K"]
+#[ignore = "open: Pu total exceeds listing precision at 300 K"]
 fn test_tr129a_pu242_endf_total_xs() {
     let (inp, rd, plt) = load_samtry_endf_case(
         "tr129_multi_isotope_endf_total_xs",
@@ -14,7 +14,7 @@ fn test_tr129a_pu242_endf_total_xs() {
 }
 
 #[test]
-#[ignore = "Na total exceeds listing precision at 300 K"]
+#[ignore = "open: Na total exceeds listing precision at 300 K"]
 fn test_tr129c_na23_endf_total_xs() {
     let (inp, rd, plt) = load_samtry_endf_case(
         "tr129_multi_isotope_endf_total_xs",
@@ -73,7 +73,7 @@ fn test_tr129e_pu240_lfw1_lrf1_urr_parsed() {
 }
 
 #[test]
-#[ignore = "Am total exceeds listing precision at 300 K"]
+#[ignore = "open: Am total exceeds listing precision at 300 K"]
 fn test_tr129g_am241_endf_total_xs() {
     let (inp, rd, plt) = load_samtry_endf_case(
         "tr129_multi_isotope_endf_total_xs",
@@ -138,7 +138,7 @@ fn test_tr132_al_parse() {
 }
 
 #[test]
-#[ignore = "Al Doppler curve exceeds listing precision"]
+#[ignore = "open: Al Doppler curve exceeds listing precision"]
 fn test_tr132_al_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr132_al_dummy_fitting",
@@ -167,7 +167,7 @@ fn test_tr135_si28_parse() {
 }
 
 #[test]
-#[ignore = "Si and O mixture exceeds listing precision"]
+#[ignore = "open: normalized Si and O total exceeds listing precision"]
 fn test_tr135_si28_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr135_si28_multi_nuclide_total_xs",
@@ -193,7 +193,7 @@ fn test_tr144_al27_parse() {
 }
 
 #[test]
-#[ignore = "multiple entrance channels are not represented"]
+#[ignore = "open: coupled neutron entrance widths and channel radii require LRF=7"]
 fn test_tr144_al27_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr144_al27_transmission_multi_channel",
@@ -219,7 +219,7 @@ fn test_tr151_ni58_parse() {
 }
 
 #[test]
-#[ignore = "transmission with constant background exceeds listing precision"]
+#[ignore = "open: transmission with constant background exceeds listing precision"]
 fn test_tr151_ni58_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr151_ni58_transmission_uncertainty",
@@ -245,7 +245,7 @@ fn test_tr157_u238_parse() {
 }
 
 #[test]
-#[ignore = "requires distinct channel radii in keyword format"]
+#[ignore = "open: requires distinct channel radii in keyword format"]
 fn test_tr157_u238_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr157_u238_transmission_broadening_options",
@@ -274,7 +274,7 @@ fn test_tr162_rh103_parse() {
 }
 
 #[test]
-#[ignore = "calibrated Rh shoulders exceed listing precision"]
+#[ignore = "open: calibrated Rh shoulders exceed listing precision"]
 fn test_tr162_rh103_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr162_rh103_total_xs_t0_l0",
@@ -303,7 +303,7 @@ fn test_tr165_pseudo_al_parse() {
 }
 
 #[test]
-#[ignore = "pseudo-Al curve exceeds listing precision"]
+#[ignore = "open: pseudo-Al curve exceeds listing precision"]
 fn test_tr165_pseudo_al_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr165_pseudo_al_total_xs",

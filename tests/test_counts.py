@@ -37,7 +37,7 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     assert result.fits[0, 0].normalization[0] == pytest.approx(0.4)
 
 
-@pytest.mark.skipif(os.getenv("NEREIDS_COUNTS_COVERAGE") != "1", reason="server statistical tier")
+@pytest.mark.skipif(os.getenv("NEREIDS_COUNTS_COVERAGE") != "1", reason="slow: 160 joint thermometry fits")
 def test_joint_density_temperature_coverage():
     path = Path(__file__).resolve().parents[1] / "crates/nereids-counts/src/model_tests/thermal_counts.csv"
     means = np.loadtxt(path, delimiter=",")
@@ -55,7 +55,7 @@ def test_joint_density_temperature_coverage():
     assert np.all((covered >= 88) & (covered <= 129)), covered
 
 
-@pytest.mark.skipif(not os.getenv("NEREIDS_COUNTS_CUBE"), reason="server measured-data tier")
+@pytest.mark.skipif(not os.getenv("NEREIDS_COUNTS_CUBE"), reason="open: measured counts cube requires the external NEREIDS_COUNTS_CUBE fixture")
 def test_measured_counts_cube():
     with np.load(os.environ["NEREIDS_COUNTS_CUBE"], allow_pickle=False) as cube:
         isotope = nereids.load_endf_file(str(cube["endf_file"].item()))

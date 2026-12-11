@@ -432,7 +432,7 @@ fn excluded_resonance_is_unidentifiable() {
 }
 
 #[test]
-#[ignore = "server tier: repeated joint thermometry fits"]
+#[ignore = "slow: repeated joint thermometry fits"]
 fn density_temperature_coverage() {
     let m = resonance();
     let cfg = TransmissionConfig {

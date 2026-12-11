@@ -202,7 +202,7 @@ pub(super) fn sammy_to_resonance_data_multi(
         }
 
         let range = ResonanceRange {
-            energy_low: 1e-5,
+            energy_low: 0.0,
             energy_high: 2e7,
             resolved: true,
             formalism: ResonanceFormalism::ReichMoore,
