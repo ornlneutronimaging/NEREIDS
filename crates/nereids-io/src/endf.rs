@@ -445,12 +445,8 @@ fn extract_endf_from_zip(zip_bytes: &[u8]) -> Result<String, EndfRetrievalError>
     }
 
     let mut index = 0;
-    for i in 0..archive.len() {
-        let file = archive
-            .by_index_raw(i)
-            .map_err(|e| EndfRetrievalError::Parse(format!("Failed to read ZIP entry: {}", e)))?;
-        let name = file
-            .name()
+    for (i, name) in archive.file_names().enumerate() {
+        let name = name
             .map_err(|e| EndfRetrievalError::Parse(format!("Invalid ZIP entry name: {e}")))?
             .to_lowercase();
         if name.ends_with(".endf") || name.ends_with(".dat") || name.ends_with(".txt") {
@@ -459,13 +455,21 @@ fn extract_endf_from_zip(zip_bytes: &[u8]) -> Result<String, EndfRetrievalError>
         }
     }
 
-    let mut file = archive.by_index(index).map_err(|e| match e {
-        zip::result::ZipError::CompressionMethodNotSupported(id) => {
-            let name = zip::CompressionMethod::name_from_u16(id);
-            EndfRetrievalError::Parse(format!("Unsupported ZIP compression method {name} ({id})"))
-        }
-        _ => EndfRetrievalError::Parse(format!("Failed to read ZIP entry: {e}")),
-    })?;
+    let entry_error = |e| EndfRetrievalError::Parse(format!("Failed to read ZIP entry: {e}"));
+    let method = archive
+        .by_index_data(index)
+        .map_err(entry_error)?
+        .compression();
+    if !matches!(
+        method,
+        zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated
+    ) {
+        let id = u16::from(method.into_compression());
+        return Err(EndfRetrievalError::Parse(format!(
+            "Unsupported ZIP compression method {method} ({id})"
+        )));
+    }
+    let mut file = archive.by_index(index).map_err(entry_error)?;
     let mut contents = String::new();
     file.read_to_string(&mut contents)
         .map_err(|e| EndfRetrievalError::Parse(format!("Failed to read ENDF content: {e}")))?;

@@ -1,6 +1,6 @@
 # Release Pipeline
 
-Cut a new NEREIDS release. The work is mostly bumping versions in 4 files,
+Cut a new NEREIDS release. The work is mostly bumping workspace versions,
 tagging, and pushing — the actual building / publishing / homebrew update
 happens on CI when the tag arrives. This skill is the wrapper that gets
 the bumps right and verifies CI succeeded.
@@ -31,7 +31,10 @@ the bumps right and verifies CI succeeded.
 
 ## Step 2: Bump versions
 
-Five files (treat as a single atomic edit; do not commit each separately):
+Run `pixi run bump-version <NEW>` to update the release files and refresh
+`Cargo.lock`. Stage them together in Step 5.
+
+- [README.md](README.md) — use the workspace version for every crate in the Rust install command.
 
 - [Cargo.toml](Cargo.toml)
   - `workspace.package.version = "<NEW>"` (around L16)
@@ -49,8 +52,8 @@ Five files (treat as a single atomic edit; do not commit each separately):
     `homebrew-nereids` tap repo (`Casks/nereids.rb`). Bumping the in-repo
     template anyway keeps it as a useful reference.
 
-Reference: see commit `973bdf2` (Release v0.1.7) for the exact diff
-shape — five files, ~26 line changes total.
+- [CITATION.cff](CITATION.cff) — release version and date.
+- [CHANGELOG.md](CHANGELOG.md) — dated release notes and comparison links.
 
 **Skip in the bump** anything matching `0.1.<old>` in code/docs that isn't
 a version declaration (e.g. example notebooks may have hardcoded version
@@ -82,7 +85,7 @@ should NOT be created.
 ## Step 5: Commit + tag
 
 ```
-git add Cargo.toml Cargo.lock pyproject.toml apps/gui/pyproject.toml homebrew/nereids.rb
+git add Cargo.toml Cargo.lock README.md pyproject.toml apps/gui/pyproject.toml homebrew/nereids.rb CITATION.cff CHANGELOG.md
 git commit -S -m "Release v<NEW>"
 git tag -s v<NEW> -m "Release v<NEW>"
 ```

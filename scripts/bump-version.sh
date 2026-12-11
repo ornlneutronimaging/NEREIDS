@@ -174,6 +174,9 @@ apply_sed "$REPO_ROOT/Cargo.toml" \
 apply_sed "$REPO_ROOT/Cargo.toml" \
     "s/version = \"$CURRENT_RE\", path =/version = \"$NEW_VERSION\", path =/g"
 
+apply_sed "$REPO_ROOT/README.md" \
+    "/^cargo add nereids-/s/@$CURRENT_RE/@$NEW_VERSION/g"
+
 # 3. pyproject.toml (Python bindings)
 apply_sed "$REPO_ROOT/pyproject.toml" \
     "s/^version = \"$CURRENT_RE\"/version = \"$NEW_VERSION\"/"

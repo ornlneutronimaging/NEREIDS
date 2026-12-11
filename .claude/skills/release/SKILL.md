@@ -31,10 +31,10 @@ the wrapper that gets the bumps right and verifies CI succeeded.
 
 ## Step 2: Bump versions
 
-Six files (treat as a single atomic edit; do not commit each separately).
-`pixi run bump-version <NEW>` (`scripts/bump-version.sh`) automates all six, plus
-the Cargo.lock refresh (Step 3) — so seven files are staged together in Step 5:
+Run `pixi run bump-version <NEW>` to update the release files and refresh
+`Cargo.lock`. Stage them together in Step 5.
 
+- [README.md](README.md) — use the workspace version for every crate in the Rust install command.
 - [Cargo.toml](Cargo.toml)
   - `workspace.package.version = "<NEW>"` (around L16)
   - 7 inter-crate path deps in `[workspace.dependencies]` — each line
@@ -58,10 +58,6 @@ the Cargo.lock refresh (Step 3) — so seven files are staged together in Step 5
   - the bump script rolls `## [Unreleased]` into a dated `## [<NEW>]` section
     and updates the `compare/...` link-refs. Curate the release notes *under
     `[Unreleased]`* **before** running the bump so they land in the new section.
-
-Reference: commit `973bdf2` (Release v0.1.7) shows the historical five-file
-version-bump diff shape; releases now also touch `CITATION.cff` +
-`CHANGELOG.md` (~7 files total).
 
 **Skip in the bump** anything matching `0.1.<old>` in code/docs that isn't
 a version declaration (e.g. example notebooks may have hardcoded version
@@ -135,7 +131,7 @@ runs — `rm -rf target/wheels` at the top is the cleaner reset path.
 ## Step 5: Commit + tag
 
 ```
-git add Cargo.toml Cargo.lock pyproject.toml apps/gui/pyproject.toml homebrew/nereids.rb CITATION.cff CHANGELOG.md
+git add Cargo.toml Cargo.lock README.md pyproject.toml apps/gui/pyproject.toml homebrew/nereids.rb CITATION.cff CHANGELOG.md
 git commit -S -m "Release v<NEW>"
 git tag -s v<NEW> -m "Release v<NEW>"
 ```

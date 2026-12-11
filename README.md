@@ -53,7 +53,7 @@ macOS (ARM), and Windows (x86_64).
 Add the libraries your application uses with Cargo.
 
 ```sh
-cargo add nereids-core nereids-endf nereids-physics
+cargo add nereids-core@0.3.0 nereids-endf@0.3.0 nereids-physics@0.3.0
 ```
 
 ### GUI application
