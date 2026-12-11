@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 pub(super) type Plans<'a> = Vec<Vec<(Arc<CrossSectionPlan<'a>>, f64)>>;
-type Sources = Vec<Vec<doppler::SourceSpectrum>>;
+type Sources<'a> = Vec<Vec<doppler::SourceSpectrum<'a>>>;
 #[cfg(test)]
 thread_local! { static SPECTRUM_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
@@ -117,7 +117,7 @@ pub(crate) struct TransmissionModel<'a> {
     reversed: bool,
     layout: Layout,
     pub(super) plans: Plans<'a>,
-    sources: Mutex<Option<(f64, Sources)>>,
+    sources: Mutex<Option<(f64, Sources<'a>)>>,
     cached_xs: Mutex<Option<(f64, Arc<Vec<GroupXs>>)>>,
     start: Vec<f64>,
     columns: Vec<Column>,
@@ -424,34 +424,11 @@ impl<'a> TransmissionModel<'a> {
         })
     }
 
-    fn prepare_sources(&self, temperature: f64) -> Result<Sources, ModelError> {
+    fn prepare_sources(&self, temperature: f64) -> Result<Sources<'a>, ModelError> {
         let bounds = match self.layout.temperature_k {
             Parameter::Fixed(t) => [t, t],
             Parameter::Free { lower, upper, .. } => [lower.max(0.), upper],
         };
-        let limits = |p| match p {
-            Parameter::Fixed(x) => [x, x],
-            Parameter::Free { lower, upper, .. } => [lower, upper],
-        };
-        let span = if let (Some(edges), Instrument::Gaussian(widths)) =
-            (&self.edges, &self.layout.instrument)
-        {
-            let path = limits(self.layout.path_m);
-            let origin = limits(self.layout.time_zero_us);
-            let [dt, dl, de] = widths.map(|w| limits(w)[1]);
-            nereids_physics::resolution::GaussianParams::new(path[0], dt, dl, de)
-                .ok()
-                .map(|g| {
-                    g.detector_energy_span(
-                        [edges[0] - origin[1], edges[edges.len() - 1] - origin[0]],
-                        path[1],
-                        origin[1] - origin[0],
-                    )
-                })
-        } else {
-            None
-        }
-        .unwrap_or([0., f64::INFINITY]);
         self.plans
             .iter()
             .map(|group| {
@@ -461,11 +438,10 @@ impl<'a> TransmissionModel<'a> {
                         #[cfg(test)]
                         SPECTRUM_BUILDS.set(SPECTRUM_BUILDS.get() + 1);
                         Ok(doppler::SourceSpectrum::new(
-                            plan,
+                            Arc::clone(plan),
                             temperature,
                             self.level,
                             bounds,
-                            span,
                         )?)
                     })
                     .collect()

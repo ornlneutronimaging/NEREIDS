@@ -73,32 +73,6 @@ impl GaussianParams {
     pub fn delta_e_us(&self) -> f64 {
         self.delta_e_us
     }
-    /// Bound source energies over a detector flight-time interval and a range of flight paths.
-    ///
-    /// The kernel carries the shortest path and largest widths. Flight times and the maximum quadrature translation are in microseconds. The longest path is in metres.
-    pub fn detector_energy_span(
-        &self,
-        times: [f64; 2],
-        longest_path: f64,
-        translation: f64,
-    ) -> [f64; 2] {
-        let (early, late) = self.detector_flight_bounds(times[0], times[1]);
-        let (early, late) = (early - translation, late + translation);
-        let energy = |path, time| nereids_core::units::EnergyScale::nominal(path).energy_ev(time);
-        [
-            if late.is_finite() && late > 0. {
-                energy(self.flight_path_m, late).next_down().max(0.)
-            } else {
-                0.
-            },
-            if early > 0. && longest_path.is_finite() {
-                energy(longest_path, early).next_up()
-            } else {
-                f64::INFINITY
-            },
-        ]
-    }
-
     pub(super) fn detector_flight_bounds(&self, early: f64, late: f64) -> (f64, f64) {
         let slope = GAUSSIAN_SPAN * self.delta_l_m / self.flight_path_m;
         let low = (early - GAUSSIAN_SPAN * self.delta_t_us - EXPONENTIAL_SPAN * self.delta_e_us)

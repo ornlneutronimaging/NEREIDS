@@ -386,10 +386,23 @@ fn moderator_rates_and_physical_path() {
 
 #[test]
 fn gaussian_geometry_columns() {
-    let tungsten = nereids_endf::parser::parse_endf(include_str!(
+    use nereids_physics::resolution::TabulatedResolution;
+    let mut tungsten = nereids_endf::parser::parse_endf(include_str!(
         "../../../../tests/data/rml/W-182-lrf3.endf"
     ))
     .unwrap();
+    let remote: Vec<_> = (0..2000).map(|i| (100_000. + f64::from(i), 0.01)).collect();
+    tungsten.smooth.insert(
+        1,
+        Tab1 {
+            boundaries: vec![remote.len()],
+            interp_codes: vec![2],
+            points: remote,
+        },
+    );
+    let mut remote_level = tungsten.ranges[0].l_groups[0].resonances[0].clone();
+    remote_level.energy = 80000.;
+    tungsten.ranges[0].l_groups[0].resonances.push(remote_level);
     let centre = EnergyScale::nominal(25.).tof_us(21.05962);
     let edges: Vec<_> = (0..=12)
         .map(|i| centre + (f64::from(i) - 6.) * 0.16)
@@ -399,13 +412,13 @@ fn gaussian_geometry_columns() {
     layout_w.densities[0] = Fixed(0.0001);
     layout_w.time_zero_us = Free {
         start: 0.,
-        lower: -1.,
-        upper: 1.,
+        lower: f64::NEG_INFINITY,
+        upper: f64::INFINITY,
     };
     layout_w.path_m = Free {
         start: 25.,
-        lower: 24.,
-        upper: 26.,
+        lower: 0.,
+        upper: f64::INFINITY,
     };
     layout_w.instrument = Instrument::Gaussian([
         Free {
@@ -421,6 +434,72 @@ fn gaussian_geometry_columns() {
         lower: 77.,
         upper: 1000.,
     };
+    let tabulated =
+        TabulatedResolution::from_text("delay\n----\n1 0\n-1 0\n1 1\n3 0", 25.).unwrap();
+    let moderator = Instrument::Moderator {
+        grid: nereids_physics::resolution::ikeda_carpenter::SynthesisGrid {
+            e_min_ev: 1.,
+            e_max_ev: 100.,
+            n_energies: 2,
+            n_tau: 32,
+        },
+        shape: [0., 1.5, 0.35, 0.1, 0., 0.].map(Fixed),
+    };
+    let decay = Instrument::Gaussian([
+        Fixed(0.),
+        Fixed(0.),
+        Free {
+            start: 0.12,
+            lower: 0.,
+            upper: 20.,
+        },
+    ]);
+    for (instrument, binned) in [
+        (
+            Instrument::Fixed(Resolution::Tabulated(Arc::new(tabulated.clone()))),
+            false,
+        ),
+        (
+            Instrument::Tabulated {
+                base: Arc::new(tabulated),
+                reference_ev: 20.,
+                width: [Fixed(1.), Fixed(0.)],
+            },
+            true,
+        ),
+        (moderator, true),
+        (decay, true),
+    ] {
+        let mut config = layout_w.clone();
+        config.instrument = instrument;
+        let model = TransmissionModel::at_level(
+            &centres,
+            &[vec![(&tungsten, 1.)]],
+            config,
+            0,
+            binned.then_some(edges.as_slice()),
+            None,
+        )
+        .unwrap();
+        let p = model
+            .columns
+            .iter()
+            .map(|c| model.start[c.index])
+            .collect::<Vec<_>>();
+        let g = model.geometry(&Values::new(&model.start, 1), None).unwrap();
+        let nodes = match &g.sampling {
+            Sampling::Points(grid, _) => grid.energies.len(),
+            Sampling::Bins(b) => b.source_energies.len(),
+        };
+        model.predict(&p).unwrap();
+        let samples = model.sources.lock().unwrap().as_ref().unwrap().1[0][0]
+            .sample_count()
+            .unwrap();
+        assert!(
+            samples > 0 && samples <= 8 * nodes,
+            "{samples} samples for {nodes} detector nodes"
+        );
+    }
     let built = SPECTRUM_BUILDS.get();
     let warm = TransmissionModel::at_level(
         &centres,
@@ -431,7 +510,25 @@ fn gaussian_geometry_columns() {
         None,
     )
     .unwrap();
-    warm.predict(&[300., 0.01, 25.01, 0.11]).unwrap();
+    let original = [300., 0.01, 25.01, 0.11];
+    let first = warm.predict(&original).unwrap();
+    let source_count = || {
+        warm.sources.lock().unwrap().as_ref().unwrap().1[0][0]
+            .sample_count()
+            .unwrap()
+    };
+    let full = warm.expand(&original).unwrap();
+    let g = warm.geometry(&Values::new(&full, 1), None).unwrap();
+    let Sampling::Bins(bins) = g.sampling else {
+        unreachable!()
+    };
+    assert!(source_count() <= 8 * bins.source_energies.len());
+    let initial_count = source_count();
+    warm.predict(&[300., 0.01, 29., 0.11]).unwrap();
+    let extended_count = source_count();
+    assert!(extended_count > initial_count);
+    assert_eq!(warm.predict(&original).unwrap(), first);
+    assert_eq!(source_count(), extended_count);
     warm.jacobian(&[300., 0.01, 25.01, 0.11]).unwrap();
     assert_eq!(SPECTRUM_BUILDS.get(), built + 1);
     warm.predict(&[301., 0.01, 25.01, 0.11]).unwrap();

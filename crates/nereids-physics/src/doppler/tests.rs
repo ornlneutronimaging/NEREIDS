@@ -9,6 +9,8 @@ pub(crate) fn compare_oracle(data: &nereids_endf::resonance::ResonanceData, prob
     let knots = integration_knots(&plan);
     for t in [1., 77., 296., 1000., 2000.] {
         let mut energies = probes.to_vec();
+        let handover = BOLTZMANN_EV_PER_K * t / (data.awr * f64::EPSILON.sqrt());
+        energies.extend([0.0253, 0.1 * handover, 0.5 * handover]);
         for range in data.ranges.iter().filter(|r| r.resolved) {
             let lo = 0.001_f64;
             let hi = range.energy_high;
@@ -22,7 +24,10 @@ pub(crate) fn compare_oracle(data: &nereids_endf::resonance::ResonanceData, prob
                 );
             }
         }
+        let before = plan.doppler.lock().unwrap().hits;
         let actual = broaden(&plan, &energies, t).unwrap();
+        let hits = plan.doppler.lock().unwrap().hits - before;
+        assert!(hits > 0, "ZA {} at {t} K did not use the table", data.za);
         let independent = CrossSectionPlan::new(data).unwrap();
         let mut largest = [0_f64; 2];
         for (i, &e) in energies.iter().enumerate().rev() {
@@ -56,7 +61,11 @@ pub(crate) fn compare_oracle(data: &nereids_endf::resonance::ResonanceData, prob
                 }
             }
         }
-        eprintln!("oracle ZA={} T={t} largest fractions {largest:?}", data.za);
+        eprintln!(
+            "oracle ZA={} T={t} table={hits}/{} largest fractions {largest:?}",
+            data.za,
+            energies.len()
+        );
     }
 }
 
@@ -67,7 +76,29 @@ fn free_gas_moments() {
         include_str!("../../../../tests/data/rml/Fe-56-lrf3.endf"),
     ] {
         let data = nereids_endf::parser::parse_endf(material).unwrap();
-        let lines = CrossSectionPlan::new(&data).unwrap().features().unwrap();
+        let plan = std::sync::Arc::new(CrossSectionPlan::new(&data).unwrap());
+        let lines = plan.features().unwrap();
+        if data.za == 74182 {
+            let span = [4.22, 21.];
+            let probes: Vec<_> = (0..=64)
+                .map(|i| (span[1] - span[0]) * (f64::from(i) / 64.) + span[0])
+                .collect();
+            let knots = integration_knots(&plan);
+            for t in [77., 296., 1000.] {
+                let source = SourceSpectrum::new(plan.clone(), t, 0, [t, t]).unwrap();
+                for (&e, expected) in probes
+                    .iter()
+                    .zip(plain(&plan, &probes, t, &knots).unwrap().sigma)
+                {
+                    let actual = source.at(e).unwrap()[0];
+                    assert!(
+                        (actual - expected.total).abs() <= 1e-6 * expected.total.abs() + 1e-9,
+                        "source E={e} T={t}: {actual} vs {}",
+                        expected.total
+                    );
+                }
+            }
+        }
         compare_oracle(
             &data,
             &lines
@@ -164,7 +195,7 @@ fn sammy_ex001_capture() {
             .filter(|(_, last)| last.trim() == "2")
             .map_or(text, |(body, _)| body);
         let data = nereids_endf::parser::parse_endf(records).unwrap();
-        let plan = CrossSectionPlan::new(&data).unwrap();
+        let plan = std::sync::Arc::new(CrossSectionPlan::new(&data).unwrap());
         let lines = plan.features().unwrap();
         let mut probes = vec![0.001, 0.01, 0.0253, 0.1, 1., 10., 100.];
         for (e, w) in lines
@@ -228,6 +259,29 @@ fn narrow_free_gas_moments() {
             "ratio {ratio} value {} expected {}",
             result.sigma[0].total,
             1. + t * expected
+        );
+    }
+    let resonance = u238_single_resonance();
+    let resonant_plan = CrossSectionPlan::new(&resonance).unwrap();
+    let e = 6.67;
+    let threshold = handover * e;
+    let knots = integration_knots(&resonant_plan);
+    for ratio in [0.999, 1.001] {
+        let t = ratio * threshold;
+        let before = resonant_plan.doppler.lock().unwrap().hits;
+        let result = broaden(&resonant_plan, &[e], t).unwrap();
+        assert_eq!(
+            resonant_plan.doppler.lock().unwrap().hits - before,
+            usize::from(ratio > 1.)
+        );
+        let reference = plain(&resonant_plan, &[e], t, &knots).unwrap();
+        assert!(
+            (result.sigma[0].total - reference.sigma[0].total).abs()
+                <= 1e-6 * reference.sigma[0].total.abs()
+        );
+        assert!(
+            (result.dsigma_dt[0].total - reference.dsigma_dt[0].total).abs()
+                <= 1e-5 * reference.dsigma_dt[0].total.abs() + 1e-9
         );
     }
     for t in [0.0, 1e-20, 1e-12, 1e-9, 1e-6] {

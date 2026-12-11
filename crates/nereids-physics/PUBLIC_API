@@ -170,3 +170,12 @@ fn interior(plan: &CrossSectionPlan<'_>, lo: f64, hi: f64) -> Vec<f64> {
     plan.integration_breaks().into_iter().filter(|&e| lo < e && e < hi).collect()
 }
 ```
+
+## sample_count
+
+```rust
+use nereids_physics::doppler::SourceSpectrum;
+fn cached_samples(spectrum: &SourceSpectrum<'_>) -> usize {
+    spectrum.sample_count().unwrap()
+}
+```

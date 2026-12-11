@@ -7,7 +7,7 @@ use nereids_physics::{doppler, xs::CrossSectionPlan};
 use std::sync::{Arc, Mutex};
 
 pub(crate) type GroupPlan<'a> = Vec<(Arc<CrossSectionPlan<'a>>, f64)>;
-pub(crate) type Sources = Vec<Vec<doppler::SourceSpectrum>>;
+pub(crate) type Sources<'a> = Vec<Vec<doppler::SourceSpectrum<'a>>>;
 type Spectra = (Vec<Vec<f64>>, Vec<Vec<f64>>);
 #[cfg(test)]
 thread_local! { pub(crate) static SPECTRUM_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }

@@ -38,29 +38,6 @@ pub struct Reference {
 }
 
 impl Reference {
-    fn source_span(&self, data: &CountsData) -> [f64; 2] {
-        if let CalibrationKernel::Gaussian(widths) = self.kernel {
-            let path = self.flight_path_m;
-            let origin = self.t0_us;
-            let [dt, dl, de] = widths.map(|p| p.upper);
-            let mut times = [f64::INFINITY, f64::NEG_INFINITY];
-            for (_, ab) in data
-                .bin_edges_us
-                .windows(2)
-                .enumerate()
-                .filter(|(i, _)| data.included(*i))
-            {
-                times[0] = times[0].min(ab[0] - origin.upper);
-                times[1] = times[1].max(ab[1] - origin.lower);
-            }
-            GaussianParams::new(path.lower, dt, dl, de)
-                .ok()
-                .map(|g| g.detector_energy_span(times, path.upper, 0.))
-        } else {
-            None
-        }
-        .unwrap_or([0., f64::INFINITY])
-    }
     fn geometry(&self) -> Vec<Parameter> {
         let mut p = vec![self.t0_us, self.flight_path_m];
         p.extend_from_slice(match &self.kernel {
@@ -106,7 +83,7 @@ struct CalibrationModel<'a> {
     data: &'a CountsData,
     config: &'a CountsConfig,
     plans: Vec<GroupPlan<'a>>,
-    sources: Arc<Sources>,
+    sources: Arc<Sources<'a>>,
     cache: std::cell::RefCell<Option<(Vec<f64>, Arc<Prepared<'a>>)>>,
     reference: &'a Reference,
     geometry: Vec<Parameter>,
@@ -226,7 +203,6 @@ pub fn calibrate_counts(
         .collect::<Result<_, _>>()?;
     let sources_at = |level| -> Result<Arc<Sources>, CountsError> {
         let t = reference.temperature_k;
-        let span = reference.source_span(data);
         Ok(Arc::new(
             plans
                 .iter()
@@ -236,7 +212,7 @@ pub fn calibrate_counts(
                             #[cfg(test)]
                             crate::model::SPECTRUM_BUILDS
                                 .set(crate::model::SPECTRUM_BUILDS.get() + 1);
-                            Ok(SourceSpectrum::new(plan, t, level, [t, t], span)?)
+                            Ok(SourceSpectrum::new(Arc::clone(plan), t, level, [t, t])?)
                         })
                         .collect::<Result<_, CountsError>>()
                 })

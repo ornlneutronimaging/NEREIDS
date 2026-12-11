@@ -56,6 +56,12 @@ pub(super) fn weights(x: f64) -> [f64; 8] {
     w
 }
 
+#[derive(Clone)]
+enum BuildError {
+    Resolution,
+    Sample(f64, CrossSectionError),
+}
+
 struct Panel {
     mid: f64,
     half: f64,
@@ -80,13 +86,15 @@ impl Panel {
         depth: usize,
         floor: f64,
         panels: &mut Vec<Self>,
-    ) -> Result<(), CrossSectionError> {
+    ) -> Result<(), BuildError> {
         let mid = low.midpoint(high);
         let half = (high - low) * 0.5;
         let sample = |x: f64| {
             let w = half.mul_add(x, mid);
             let e = w * w;
-            Ok(channels(plan.evaluate_one(e)?).map(|v| v * e))
+            plan.evaluate_one(e)
+                .map(|xs| channels(xs).map(|v| v * e))
+                .map_err(|err| BuildError::Sample(w, err))
         };
         let mut panel = Self {
             mid,
@@ -104,9 +112,7 @@ impl Panel {
                     > RELATIVE_TOLERANCE * actual[i].abs() + floor * mid * mid
             }) {
                 if depth >= 36 || mid == low || mid == high {
-                    return Err(CrossSectionError::InvalidData(
-                        "unresolved cold cross section",
-                    ));
+                    return Err(BuildError::Resolution);
                 }
                 Self::build(plan, low, mid, depth + 1, floor, panels)?;
                 return Self::build(plan, mid, high, depth + 1, floor, panels);
@@ -167,7 +173,9 @@ impl Panel {
 #[derive(Default)]
 pub(crate) struct Table {
     pub(super) knots: Option<std::sync::Arc<[f64]>>,
-    blocks: BTreeMap<usize, Option<Vec<Panel>>>,
+    blocks: BTreeMap<usize, Result<Vec<Panel>, BuildError>>,
+    #[cfg(test)]
+    pub(super) hits: usize,
 }
 
 impl Table {
@@ -178,7 +186,7 @@ impl Table {
         v: f64,
         u: f64,
         t: f64,
-    ) -> Option<(CrossSections, CrossSections)> {
+    ) -> Option<Result<(CrossSections, CrossSections), CrossSectionError>> {
         // Anchoring blocks at zero makes their samples independent of request order.
         let step = MAX_WIDTH_OVER_U
             * (TABLE_TEMPERATURE_K * BOLTZMANN_EV_PER_K / plan.material.awr).sqrt();
@@ -214,13 +222,17 @@ impl Table {
                     .take_while(|&w| w < end)
                     .chain([end])
                 {
-                    Panel::build(plan, a, b, 0, floor, &mut panels).ok()?;
+                    Panel::build(plan, a, b, 0, floor, &mut panels)?;
                     a = b;
                 }
-                Some(panels)
+                Ok(panels)
             });
-            let Some(panels) = panels else {
-                return None;
+            let panels = match panels {
+                Ok(panels) => panels,
+                Err(BuildError::Sample(w, e)) if (low..=high).contains(w) => {
+                    return Some(Err(e.clone()));
+                }
+                Err(_) => return None,
             };
             for panel in panels {
                 if panel.mid + panel.half > low && panel.mid - panel.half < high {
@@ -235,6 +247,10 @@ impl Table {
         if sigma.iter().chain(&dt).any(|s| !s.is_finite()) {
             return None;
         }
-        Some((cross_sections(&sigma), cross_sections(&dt)))
+        #[cfg(test)]
+        {
+            self.hits += 1;
+        }
+        Some(Ok((cross_sections(&sigma), cross_sections(&dt))))
     }
 }

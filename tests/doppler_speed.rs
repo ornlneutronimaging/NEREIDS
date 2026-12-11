@@ -163,13 +163,29 @@ fn seeded_multilevel_detector_timing() {
     let fit = timed(&mut overruns, "transmission with temperature", 15., || {
         fit_transmission(&observed, &config).unwrap()
     });
-    let temperature = fit
-        .parameters
-        .iter()
-        .find(|p| p.role == nereids_transmission::Role::Temperature)
-        .unwrap()
-        .value;
-    assert!((temperature - 296.).abs() < 1.);
+    let recovery = |name: &str, value: f64, expected: f64, error: Option<f64>, fraction: f64| {
+        let se = error.unwrap();
+        eprintln!("{name}: estimate {value}, expected {expected}, standard error {se}");
+        assert!(
+            se.is_finite() && se > 0. && (value - expected).abs() <= fraction * se,
+            "{name}: {value} vs {expected} (SE {se})"
+        );
+    };
+    for p in &fit.parameters {
+        let expected = match p.role {
+            nereids_transmission::Role::Density(0) => density,
+            nereids_transmission::Role::Temperature => 296.,
+            nereids_transmission::Role::Normalization(0) => 1.,
+            _ => continue,
+        };
+        recovery(
+            &format!("transmission {:?}", p.role),
+            p.value,
+            expected,
+            p.standard_error,
+            1e-3,
+        );
+    }
     config.layout.temperature_k = Fixed(296.);
     config.layout.normalization.coefficients[0] = Fixed(1.);
     config.layout.time_zero_us = free(0.015, -0.3, 0.3);
@@ -222,8 +238,27 @@ fn seeded_multilevel_detector_timing() {
     let fit = timed(&mut overruns, "counts with temperature", 15., || {
         counts::fit_counts(&observed, &calibration, &cfg).unwrap()
     });
-    assert!((fit.temperature_k - 296.).abs() < 1.);
-    assert!((fit.densities[0] / density - 1.).abs() < 0.01);
+    recovery(
+        "counts temperature",
+        fit.temperature_k,
+        296.,
+        fit.temperature_error,
+        0.01,
+    );
+    recovery(
+        "counts density",
+        fit.densities[0],
+        density,
+        fit.density_errors[0],
+        0.01,
+    );
+    recovery(
+        "counts normalization",
+        fit.normalization[0],
+        1.,
+        fit.covariance[3][3].map(f64::sqrt),
+        0.01,
+    );
     cfg.normalization[0] = fixed(1.);
     group.density = fixed(density);
     let reference = counts::Reference {

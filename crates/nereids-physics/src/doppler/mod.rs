@@ -78,7 +78,10 @@ pub fn broaden(
     temperature_k: f64,
 ) -> Result<Broadened, CrossSectionError> {
     let u = doppler_width(1., plan.material.awr, temperature_k)? / 2.;
-    let mut table = plan.doppler.lock().unwrap();
+    let mut table = plan
+        .doppler
+        .lock()
+        .map_err(|_| CrossSectionError::InvalidData("Doppler table lock poisoned"))?;
     let knots = table
         .knots
         .get_or_insert_with(|| integration_knots(plan).into())
@@ -96,7 +99,7 @@ pub fn broaden(
             None
         };
         let (value, slope) = match result {
-            Some(pair) => pair,
+            Some(pair) => pair?,
             None => {
                 let result = plain(plan, &[energy], temperature_k, &knots)?;
                 (result.sigma[0], result.dsigma_dt[0])
