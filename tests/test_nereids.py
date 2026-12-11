@@ -583,37 +583,6 @@ class TestTabulatedKernelWidthInterpolation:
 
 
 # ===========================================================================
-# LM fitting
-# ===========================================================================
-
-
-# (TestFitSpectrumLM and TestFitSpectrumPoisson removed — old fit_spectrum API deleted)
-
-
-# ===========================================================================
-# Spatial mapping (LM)
-# ===========================================================================
-
-
-
-
-# ===========================================================================
-# Spatial mapping (Poisson)
-# ===========================================================================
-
-
-
-
-
-
-# ===========================================================================
-# fit_counts_spectrum_typed — single-spectrum counts-KL bindings
-# ===========================================================================
-
-
-
-
-# ===========================================================================
 # Normalization
 # ===========================================================================
 
@@ -880,7 +849,6 @@ class TestPixelMasks:
             nereids.detect_hot_pixels(empty)
         with pytest.raises(ValueError):
             nereids.detect_dead_pixels_chunked([empty])
-
 
 
 # ===========================================================================
@@ -1307,7 +1275,6 @@ class TestErrorHandling:
     """Tests for input validation and error messages."""
 
 
-
     def test_doppler_broaden_invalid_temperature(self, u238_data):
         with pytest.raises(ValueError, match="temperature must be non-negative"):
             nereids.doppler_broaden(np.array([1.0]), u238_data, -1.0)
@@ -1637,45 +1604,6 @@ class TestNexusIO:
         assert other.beam_dip_fraction is not None
 
 
-
-
-# ===========================================================================
-# fit_energy_range Python parameter (#514)
-# ===========================================================================
-
-
-
-
-
-
-# ===========================================================================
-# fit_energy_scale recovery (#531 — single-spectrum LM, SAMMY TZERO)
-# ===========================================================================
-
-
-
-
-
-
-
-
-
-
-# ===========================================================================
-# Issue #558 — energy-grid validation at the PyO3 boundary
-# ===========================================================================
-#
-# The SLBW / RML / URR / Reich-Moore leaves carry release-mode
-# `assert!(energy_ev.is_finite() && energy_ev > 0.0)` guards.  Every PyO3
-# entry that takes an `energies` argument must validate the grid before
-# any energy reaches those leaves so callers see a clean
-# ``ValueError`` instead of a ``pyo3_runtime.PanicException`` (which is
-# not a subclass of ``ValueError`` and bypasses normal Python error
-# handling).  These tests cover the most recently hardened entries
-# — ``forward_model``, ``spatial_map_typed``, and
-# ``calibrate_energy`` — and re-cover the previously hardened entries to
-# document the contract.
-
 class TestEnergyGridValidation:
     """Every PyO3 entry that takes ``energies`` must reject malformed grids
     with ``ValueError`` rather than leaking a ``PanicException`` from the
@@ -1709,9 +1637,6 @@ class TestEnergyGridValidation:
     def test_forward_model_rejects_invalid_grid(self, u238_data, bad_energies):
         with pytest.raises(ValueError):
             nereids.forward_model(bad_energies, [(u238_data, 0.001)])
-
-
-
 
 
 # ===========================================================================
@@ -1869,36 +1794,6 @@ class TestStubConformance:
             "parameter-name drift between PyO3 runtime exports and "
             "__init__.pyi:\n" + "\n".join(mismatches)
         )
-
-
-# ===========================================================================
-# calibrate_energy — regression smoke test for issue #555 (M13)
-# ===========================================================================
-
-
-
-
-
-
-# ===========================================================================
-# Bounded multiplicative baseline (#635)
-# ===========================================================================
-
-
-# Truth baseline shared by the closed loops below: a few % off unity,
-# curved, strictly positive on the test grids, inside the DEFAULT bounds.
-_BL_TRUE = (1.02, -0.03, 0.01)
-
-
-def _baseline_curve(energies):
-    """B(E) = b0 + b1·ln(E/E_ref) + b2·ln²(E/E_ref) at the truth
-    coefficients, with E_ref the geometric midpoint of the grid — the same
-    convention the Rust fitter uses (``baseline_reference_energy``)."""
-    e = np.asarray(energies, dtype=float)
-    e_ref = float(np.sqrt(e[0] * e[-1]))
-    z = np.log(e / e_ref)
-    return _BL_TRUE[0] + _BL_TRUE[1] * z + _BL_TRUE[2] * z * z, e_ref
-
 
 
 def _create_synthetic_nxevent_bank(

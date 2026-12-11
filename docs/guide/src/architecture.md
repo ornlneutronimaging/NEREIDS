@@ -15,15 +15,10 @@ application, and Python bindings.
                \        |
            nereids-physics
             (cross-sections)
-                 \
-              nereids-fitting
-               (LM, Poisson)
-                      |
-              nereids-pipeline ── nereids-io
-              (orchestration)
-                /         \
-       nereids-python    nereids-gui
-        (PyO3 bindings)  (egui desktop)
+                /          \
+       nereids-counts    nereids-transmission
+                \          /
+           Python, MCP and GUI
 ```
 
 ## Crate Overview
@@ -33,11 +28,11 @@ application, and Python bindings.
 | [`endf-mat`](api/endf_mat/) | Zero-dependency lookup tables: element symbols, MAT numbers, natural abundances, ZA encoding |
 | [`nereids-core`](api/nereids_core/) | Core types (`Isotope`, `Resonance`), physical constants, element data, error types |
 | [`nereids-endf`](api/nereids_endf/) | File 2 resonance parameters and File 3 cross sections |
-| [`nereids-physics`](api/nereids_physics/) | Cross-section calculation (Reich-Moore, SLBW, RML, URR), Doppler/resolution broadening, Beer-Lambert transmission |
+| [`nereids-physics`](api/nereids_physics/) | Cross-section calculation (Reich-Moore, SLBW, RML, URR), Doppler broadening, resolution and calibration |
 | [`nereids-io`](api/nereids_io/) | ENDF retrieval and caching, TIFF stack and NeXus/HDF5 loading, TOF-to-energy conversion, normalization, export |
 | `nereids-testref` | SAMMY reference readers and fixtures for tests only |
-| [`nereids-fitting`](api/nereids_fitting/) | Levenberg-Marquardt transmission fits and joint-Poisson counts fits |
-| [`nereids-pipeline`](api/nereids_pipeline/) | Single-spectrum fitting, per-pixel spatial mapping (rayon), trace detectability |
+| [`nereids-transmission`](api/nereids_transmission/) | Weighted transmission fits, calibration, maps and trace detectability |
+| [`nereids-counts`](api/nereids_counts/) | Joint Poisson counts fits, calibration and maps |
 | `nereids-python` | PyO3 Python bindings (not published to crates.io) |
 | `nereids-gui` | egui desktop application (not published to crates.io) |
 
@@ -61,13 +56,13 @@ ENDF text retrieval and caching                       [nereids-io]
 File 2 parameters and File 3 cross sections           [nereids-endf]
     │
     ▼
-Forward model (cross-sections → broadening → T(E))    [nereids-physics]
+Forward model (cross-sections → broadening → T(E))    [nereids-transmission]
     │
     ▼
-Fitting (minimize |T_measured - T_model|)              [nereids-fitting]
+Fitting (minimize |T_measured - T_model|)              [nereids-transmission]
     │
     ▼
-Spatial mapping (fit each pixel in parallel)           [nereids-pipeline]
+Spatial mapping (fit each live pixel)                 [nereids-transmission]
     │
     ▼
 Density maps, chi² maps, convergence maps              [output]
@@ -91,18 +86,16 @@ dependencies. Higher-level crates compose lower-level ones.
 See [ADR 0001](https://github.com/ornlneutronimaging/NEREIDS/blob/main/docs/adr/0001-workspace-layout.md)
 for the full rationale.
 
-### Parallel Spatial Mapping
+### Spatial Mapping
 
-Per-pixel fitting uses [rayon](https://docs.rs/rayon) for data parallelism.
-The outer pixel loop runs on a dedicated thread pool to avoid deadlocking
-with inner parallel operations (cross-section calculation, broadening).
+The GUI fits live pixels on a background thread. The transmission progress callback receives the number of completed pixels and can request cancellation between pixels.
 
 ### Python Bindings and MCP
 
 The Python bindings expose a high-level API (`load_endf`, `load_endf_file`,
-`forward_model`, `fit_spectrum_typed`, `spatial_map_typed`). Raw detector
+`forward_model`, `fit_transmission`, `map_transmission`). Raw detector
 histograms use `fit_counts` and `map_counts` from `nereids-counts`.
-`from_transmission` prepares normalized data for spatial mapping. TIFF/NeXus I/O helpers (`load_tiff_stack`,
+TIFF/NeXus I/O helpers (`load_tiff_stack`,
 `load_tiff_folder`, `probe_nexus`, `load_nexus_histogram`,
 `load_nexus_events`, `tof_to_energy_centers`) expose the same spectral-axis
 conventions as `nereids-io`. NumPy arrays are zero-copy where possible via the

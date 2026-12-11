@@ -1955,7 +1955,7 @@ fn py_trace_detectability(
 
 /// Survey multiple trace candidates against a single matrix.
 ///
-/// Parallelises over candidates with rayon. Returns a list of
+/// Returns a list of
 /// ``(isotope_name, TraceDetectabilityReport)`` tuples sorted by
 /// ``peak_snr`` descending.
 ///

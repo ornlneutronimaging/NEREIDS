@@ -29,10 +29,7 @@
 //! [`detect_dead_pixels_chunked`], [`detect_hot_pixels`], and
 //! [`detect_bad_pixels`] exist for exactly one purpose: excluding pixels
 //! whose data stream is broken in a way that would corrupt the downstream
-//! pipeline.  Downstream, a mask is a hard exclude — masked pixels are never
-//! fitted and appear as NaN in every result map (`nereids-pipeline`'s
-//! `spatial_map_typed` skips them entirely; see
-//! `crates/nereids-pipeline/src/spatial.rs`).
+//! pipeline. Masked pixels have no fitted estimates.
 //!
 //! The masks are **not** a data-quality or coverage filter:
 //!
@@ -119,14 +116,7 @@ pub fn normalize(
         }
     }
 
-    // Reject non-finite / negative raw counts up front.  These are detector
-    // counts (and a dark-current estimate), so a NaN or a negative value
-    // signals an upstream loader / TOF-normalisation bug.  Validating here —
-    // rather than letting the per-bin `(x - dc).max(0.0)` clamp below absorb
-    // it — is the whole point of this guard: `NaN.max(0.0) == 0.0` would have
-    // silently turned a corrupt frame into a plausible "zero counts" bin,
-    // exactly the masking the sibling `nereids_fitting::joint_poisson`
-    // `validate_counts` exists to prevent.
+    // Validate before dark-current subtraction can clamp invalid input to zero.
     validate_counts(sample, "sample")?;
     validate_counts(open_beam, "open_beam")?;
     if let Some(dc) = dark_current {
@@ -207,12 +197,6 @@ pub fn normalize(
 /// that must be surfaced rather than silently clamped.  Reports the first
 /// offending flat index and value.
 ///
-/// The finite-&-non-negative invariant itself lives in
-/// [`nereids_core::validation::first_non_finite_or_negative`] so that the
-/// `nereids-fitting` joint-Poisson and this I/O loader enforce *identical*
-/// semantics (`NaN < 0.0` is `false`, so the check pairs `is_finite()` with
-/// the order comparison); this wrapper only maps the offending element onto
-/// the `IoError` message wording.
 fn validate_counts<D: ndarray::Dimension>(
     counts: &ndarray::ArrayBase<impl ndarray::Data<Elem = f64>, D>,
     field: &str,

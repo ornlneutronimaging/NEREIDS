@@ -279,7 +279,7 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
           for crate in endf-mat nereids-core nereids-endf nereids-physics \
-                        nereids-io nereids-fitting nereids-pipeline; do
+                        nereids-io nereids-counts nereids-transmission; do
             echo "Publishing $crate..."
             if output=$(cargo publish -p "$crate" --no-verify 2>&1); then
               echo "Waiting for crates.io indexing..."

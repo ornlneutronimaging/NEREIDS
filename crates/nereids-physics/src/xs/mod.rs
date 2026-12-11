@@ -213,13 +213,6 @@ impl<'a> CrossSectionPlan<'a> {
         })
     }
 
-    pub(crate) fn totals(&self, energies: &[f64]) -> Result<Vec<f64>, CrossSectionError> {
-        energies
-            .iter()
-            .map(|&e| self.evaluate_one(e).map(|xs| xs.total))
-            .collect()
-    }
-
     /// Evaluate energies in input order and report the first unsupported range.
     pub fn evaluate(&self, energies: &[f64]) -> Result<Vec<CrossSections>, CrossSectionError> {
         energies

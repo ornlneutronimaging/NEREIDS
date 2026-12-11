@@ -1264,11 +1264,10 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
             background_maps: snap.background_maps,
             // Per-pixel BackD/BackF maps are not yet persisted in
             // project files (same precedent as the TZERO maps below).
-            // Re-running `spatial_map_typed` regenerates them.
             back_d_map: None,
             back_f_map: None,
             // TZERO maps are not yet persisted in project files — None on
-            // restore.  Re-running spatial_map_typed regenerates them.
+            // restore.
             t0_us_map: None,
             l_scale_map: None,
             // Snapshots don't persist the energy-scale flight path yet; the

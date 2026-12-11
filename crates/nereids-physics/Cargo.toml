@@ -1,6 +1,6 @@
 [package]
 name = "nereids-physics"
-description = "Cross-section calculation, broadening, and transmission forward model"
+description = "Cross sections, Doppler broadening, instrument resolution and calibration"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,7 +14,6 @@ nereids-endf = { workspace = true }
 libm = { workspace = true }
 thiserror = { workspace = true }
 num-complex = { workspace = true }
-rayon = { workspace = true }
 
 [dev-dependencies]
 nereids-testref = { workspace = true }

@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Python and MCP transmission fits use detector-time bin centres in microseconds, measured transmission and positive standard deviations. `fit_transmission` estimates one spectrum and `map_transmission` estimates the live pixels of a cube. A map callback receives completed and total pixels and can request cancellation.
+- `calibrate_transmission` and `calibrate_counts` estimate instrument resolution and energy scale from a known reference. Both fitting paths accept either calibration. The GUI can calibrate on a selected reference pixel and apply the result to subsequent fits in the session.
+- Sample normalization uses three coefficients in log energy. Each fit reports the reference energy in eV. An explicit reference overrides the default geometric midpoint of the included energy window. A map fits the coefficients independently per pixel.
+- Transmission results include predicted values, chi-square, degrees of freedom, parameter roles, active bounds and unscaled covariance. The fitting functions supersede the typed spectrum and spatial calls, cross-section precomputation and separate energy and resolution calibration functions. Counts retain the iteration-limit option. Transmission uses its bounded least-squares solver and rejects solver-selection arguments.
+
 - Doppler broadening integrates the resonance formula at each requested energy.
   Python callers pass isotope data and an optional channel to `doppler_broaden`.
   On the measured Hf regression spectrum, least-squares areal density changes
@@ -193,7 +198,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   to all families; results can only improve or stay put.
 - **Closed-loop IC acceptance tests** (#642): synthetic Ta-181
   calibrate→pin→refit-temperature loops at 300 K and 1073 K
-  (`crates/nereids-fitting/tests/ic_closed_loop.rs`) assert χ²/dof ≈ 1,
+  assert χ²/dof ≈ 1,
   interior recovery of the truth kernel, and temperature recovery within
   3σ with σ_T far below the old ~90 K degeneracy scale.
 

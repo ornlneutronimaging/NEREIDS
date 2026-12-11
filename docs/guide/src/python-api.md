@@ -42,47 +42,17 @@ Important properties:
 | `scattering_radius` | `float` | Effective scattering radius in fm. |
 | `l_values` | `list[int]` | Orbital angular momentum values present in the data. |
 
-### `FitResult`
+### `TransmissionFit`
 
-Returned by `fit_spectrum_typed(...)`.
+`fit_transmission` returns densities in atoms/barn, temperature in kelvin, the three normalization coefficients and reference energy in eV. It also returns predicted transmission, chi-square, degrees of freedom, parameter roles, active bounds and unscaled covariance.
 
-| Property | Type | Meaning |
-|----------|------|---------|
-| `densities` | `NDArray[float64]` | Fitted areal densities in atoms/barn. |
-| `uncertainties` | `NDArray[float64]` | One-sigma density uncertainties; entries may be `NaN` when covariance is unavailable. |
-| `reduced_chi_squared` | `float` | Pearson chi-squared per degree of freedom for LM/transmission paths. |
-| `converged` | `bool` | Whether the optimizer converged. |
-| `iterations` | `int` | Iteration count. |
-| `temperature_k` | `float or None` | Fitted temperature when `fit_temperature=True`. |
-| `t0_us`, `l_scale` | `float or None` | Fitted energy-scale parameters when `fit_energy_scale=True`. |
+### `TransmissionMap`
 
-### `InputData`
+`map_transmission` returns density and uncertainty maps in detector coordinates, per-pixel fits and errors, and a completion flag.
 
-Opaque typed 3D input for spatial mapping. Create it with:
+### `Calibration`
 
-```python
-data = nereids.from_transmission(transmission, uncertainty)
-```
-
-The spectral axis is always axis 0, so arrays have shape
-`(n_energy, height, width)`.
-
-### `SpatialResult`
-
-Returned by `spatial_map_typed(...)`.
-
-| Property | Type | Meaning |
-|----------|------|---------|
-| `density_maps` | `list[NDArray[float64]]` | One `(height, width)` density map per isotope or isotope group. |
-| `uncertainty_maps` | `list[NDArray[float64]]` | Per-pixel density uncertainty maps. |
-| `chi_squared_map` | `NDArray[float64]` | Per-pixel reduced chi-squared for LM/transmission paths. |
-| `converged_map` | `NDArray[bool_]` | Per-pixel convergence flags. |
-| `n_converged`, `n_failed`, `n_total` | `int` | Pixel fit counts. |
-| `temperature_map` | `NDArray[float64] or None` | Fitted temperature map when enabled. |
-| `temperature_uncertainty_map` | `NDArray[float64] or None` | Per-pixel 1σ temperature uncertainty (K) when `fit_temperature=True`. |
-| `anorm_map`, `background_maps` | `NDArray[float64] / list[...] or None` | SAMMY `Anorm` and the polynomial background `[BackA, BackB, BackC]` per pixel when `background=True`. |
-| `back_d_map`, `back_f_map` | `NDArray[float64] or None` | SAMMY exponential background `BackD` / `BackF` per pixel when `background=True` and `fit_back_d=True` / `fit_back_f=True`. |
-| `t0_us_map`, `l_scale_map` | `NDArray[float64] or None` | Energy-scale maps when enabled. |
+`calibrate_transmission` and `calibrate_counts` return a calibration for either path. Pass it through the `calibration` keyword. Use `as_dict()` for JSON and `Calibration.from_dict()` to restore it.
 
 ### `NexusData`
 
@@ -140,41 +110,11 @@ Tabulated resolution can be supplied with `resolution=load_resolution(...)`.
 ### Transmission Data
 
 ```python
-result = nereids.fit_spectrum_typed(
-    transmission,
-    uncertainty,
-    energies,
-    [(u238, 0.0005)],
-    temperature_k=300.0,
-)
+fit = nereids.fit_transmission(times_us, transmission, sigma, [(isotope, 0.001)],
+                              flight_path_m=25., temperature_k=300.)
 ```
 
-Shape contract:
-
-- `transmission`, `uncertainty`, and `energies` are 1D arrays with the same
-  length.
-- `energies` is in eV and should be ascending.
-- `isotopes` supplies `(ResonanceData, initial_density)` pairs.
-
-Keyword arguments:
-
-| Option | Meaning |
-|--------|---------|
-| `temperature_k=293.6` | Sample temperature in kelvin. |
-| `fit_temperature=False` | Fit sample temperature in addition to densities. |
-| `max_iter=200` | Maximum optimizer iterations. |
-| `background=False` | Enable SAMMY-style transmission background parameters. |
-| `fit_back_d=False`, `fit_back_f=False` | Fit optional exponential background terms. |
-| `back_d_init=0.01`, `back_f_init=1.0` | Initial exponential background values. |
-| `fit_energy_scale=False` | Fit TOF energy-scale parameters `t0_us` and `l_scale`. |
-| `t0_init_us=0.0`, `l_scale_init=1.0` | Initial energy-scale values. |
-| `energy_scale_flight_path_m=25.0` | Nominal flight path for energy-scale fitting. |
-| `resolution=...` | Tabulated resolution from `load_resolution(...)`. **Mutually exclusive with the Gaussian parameters below** — pass either `resolution=` (tabulated) or the `flight_path_m`/`delta_t_us`/`delta_l_m` trio (Gaussian), never both. |
-| `flight_path_m=...`, `delta_t_us=...`, `delta_l_m=...` | Gaussian resolution parameters (mutually exclusive with `resolution=`). |
-| `fit_energy_range=(emin, emax)` | Restrict the cost function to an energy window. |
-| `groups=[...]` | Fit isotope groups instead of individual isotopes. |
-| `initial_densities=[...]` | Initial density guesses when fitting groups. |
-| `tzero_jacobian="..."` | Select the TZERO Jacobian implementation. |
+`times_us` contains measured detector times. Supply a positive finite standard deviation for every included observation. Pass `excluded` to mask observations. Scalar parameters are fixed. A triple gives the initial value, lower bound and upper bound for a varied coefficient.
 
 ### Raw Counts
 
@@ -205,16 +145,9 @@ Provide nonnegative integer counts in increasing detector time and one more meas
 ### Pre-Normalized Transmission Cubes
 
 ```python
-data = nereids.from_transmission(transmission_3d, uncertainty_3d)
-result = nereids.spatial_map_typed(
-    data,
-    energies,
-    [u238],
-    initial_densities=[0.0005],
-)
+result = nereids.map_transmission(times_us, transmission_cube, sigma_cube, [(isotope, 0.001)],
+                                 flight_path_m=25., dead_pixels=dead)
 ```
-
-Transmission fits use Levenberg-Marquardt. `density_maps[0]` is the fitted U-238 map.
 
 ### Raw Count Cubes
 
@@ -231,30 +164,9 @@ Shape contract:
 
 - `sample_counts_3d`, `open_beam_counts_3d`, `transmission_3d`, and
   `uncertainty_3d` use shape `(n_energy, height, width)`.
-- `energies.shape == (n_energy,)`.
+- `times_us` has one entry per transmission plane. Counts require one more time-bin edge than the number of count planes.
 - `dead_pixels`, when supplied, uses shape `(height, width)` with `True`
   marking pixels to skip.
-
-Keyword arguments:
-
-| Option | Meaning |
-|--------|---------|
-| `temperature_k=293.6`, `fit_temperature=False` | Fixed or fitted sample temperature. |
-| `initial_densities=[...]` | Initial density guesses. |
-| `dead_pixels=...` | `(height, width)` skip mask. |
-| `max_iter=200` | Maximum per-pixel optimizer iterations. |
-| `background=False` | Enable SAMMY-style background for LM/transmission paths. |
-| `fit_back_d=False`, `fit_back_f=False` | Fit the SAMMY exponential background tail (`BackD * exp(-BackF / √E)`).  Requires `background=True`.  Per-pixel `back_d_map` / `back_f_map` are populated on the returned `SpatialResult` (issue #538). |
-| `back_d_init=0.01`, `back_f_init=1.0` | Initial values for the exponential tail. |
-| `c=1.0` | Sample-to-open exposure ratio for `map_counts`. |
-| `fit_energy_scale=False` | Fit per-pixel `t0_us` and `l_scale` maps. |
-| `t0_init_us=0.0`, `l_scale_init=1.0` | Initial energy-scale values. |
-| `energy_scale_flight_path_m=25.0` | Nominal flight path for energy-scale fitting. |
-| `resolution=...` | Tabulated resolution from `load_resolution(...)`. **Mutually exclusive with the Gaussian parameters below** — pass either `resolution=` (tabulated) or the `flight_path_m`/`delta_t_us`/`delta_l_m` trio (Gaussian), never both. |
-| `flight_path_m=...`, `delta_t_us=...`, `delta_l_m=...` | Gaussian resolution parameters (mutually exclusive with `resolution=`). |
-| `groups=[...]` | Fit isotope groups instead of individual isotopes. |
-| `tzero_jacobian="..."` | Select the TZERO Jacobian implementation. |
-| `fit_energy_range=(emin, emax)` | Restrict the cost function to an energy window. |
 
 ## Pixel Masks
 
@@ -265,7 +177,7 @@ handle them), and coverage/thickness inhomogeneity is a model concern, not a
 masking concern.  Downstream, a masked pixel is hard-excluded — never
 fitted, `NaN` in the result maps.  Masks are `(height, width)` boolean
 arrays, `True` = exclude, and feed directly into
-`spatial_map(dead_pixels=...)`.
+`map_transmission(dead_pixels=...)` or `map_counts(dead_pixels=...)`.
 
 ```python
 # Recommended entry point: dead ∪ hot over sample AND open beam.

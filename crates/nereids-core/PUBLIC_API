@@ -50,3 +50,12 @@ assert_eq!(SampleLayer::new(vec![], 295.0).unwrap_err(), SampleError::EmptyCompo
 use nereids_core::units::NEUTRON_MASS_AMU;
 assert!((1.0086..1.0087).contains(&NEUTRON_MASS_AMU));
 ```
+
+## calibrate_grid
+
+```rust
+use nereids_core::units::EnergyScale;
+let corrected = EnergyScale::calibrate_grid(&[4., 9.], 0., 1.5, 20.).unwrap();
+assert!((corrected[0] - 9.).abs() < 1e-12);
+assert!((corrected[1] - 20.25).abs() < 1e-12);
+```

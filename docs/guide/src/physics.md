@@ -46,7 +46,7 @@ Beer-Lambert transmission: T(E) = exp(-sum_i n_i sigma_i(E))
 Where n_i is the areal density (atoms/barn) and sigma_i(E) is the broadened
 total cross-section for isotope i.
 
-- Module: [`transmission`](api/nereids_physics/transmission/)
+- Module: [`transmission`](api/nereids_transmission/fit/)
 - SAMMY reference: `cro/`, `xxx/` modules, manual Sec. II; transmission
   experiments Sec. III.E.1
 - Handles multi-isotope samples with shared Doppler temperature
@@ -58,7 +58,7 @@ total cross-section for isotope i.
 
 Standard nonlinear least-squares minimization for Gaussian-distributed data.
 
-- Module: [`lm`](api/nereids_fitting/lm/)
+- Module: [`fit_transmission`](api/nereids_transmission/fit/)
 - SAMMY reference: `fit/` module, manual Sec. IV
 - Parameters: areal densities with optional bounds, optional temperature fitting
 
@@ -66,10 +66,7 @@ Standard nonlinear least-squares minimization for Gaussian-distributed data.
 
 Maximum-likelihood fitting for low-count data where Gaussian statistics break down.
 
-- Module: [`joint_poisson`](api/nereids_fitting/joint_poisson/) -- counts-domain
-  joint-Poisson fit (conditional binomial deviance); the production path for
-  counts data
-- Reference: TRINIDI approach (`trinidi/reconstruct.py`)
+- [Counts fitting](api/nereids_counts/) estimates the beam and sample parameters from paired Poisson observations.
 
 ## ENDF Nuclear Data
 

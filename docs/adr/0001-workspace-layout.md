@@ -28,8 +28,8 @@ nereids-core       Core types, physical constants, error types, traits
 nereids-endf       ENDF File 2 resonance parameters and File 3 cross sections
 nereids-physics    Cross-section (Reich-Moore), broadening, transmission model
 nereids-io         ENDF retrieval and caching, TIFF/NeXus data loading, VENUS normalization
-nereids-fitting    Optimization (LM least-squares, Poisson/KL)
-nereids-pipeline   End-to-end orchestration, spatial mapping, sparsity handling
+nereids-transmission    Transmission fitting, calibration and mapping
+nereids-counts          Joint sample and open-beam counts fitting, calibration and mapping
 nereids-testref    SAMMY readers and resonance fixtures for tests only
 nereids-python     PyO3 thin wrapper (bindings/python)
 nereids-gui        egui desktop application (apps/gui)
@@ -63,11 +63,6 @@ The decision above stands; two details have evolved since it was written:
   zero-dependency crate — consolidating `nereids-core::elements` and
   `nereids-endf`'s MAT-number table, with newly added natural-abundance
   data.
-- The fitting stack listed under `nereids-fitting` has evolved: the
-  standalone L-BFGS-B solver path (internal to `poisson.rs`) was deleted
-  (an L-BFGS-history fallback remains inside the transmission-domain
-  Poisson/KL optimizer); the current engines are Levenberg-Marquardt, the
-  Poisson/KL optimizer, and a counts-domain joint-Poisson (conditional
-  binomial deviance) solver.
+- Normalized spectra and raw counts have separate fitting crates. Both accept the same instrument calibration.
 
 The SAMMY reference document is ORNL/TM-9179/R8.

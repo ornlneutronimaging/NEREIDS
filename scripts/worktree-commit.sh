@@ -5,7 +5,7 @@
 #   scripts/worktree-commit.sh <worktree-name> "<commit message>" [files...]
 #
 # Examples:
-#   scripts/worktree-commit.sh perf-flat-jacobian "Perf: flat Jacobian storage" crates/nereids-fitting/src/lm.rs
+#   scripts/worktree-commit.sh perf-flat-jacobian "Perf: flat Jacobian storage" crates/nereids-transmission/src/lm.rs
 #   scripts/worktree-commit.sh fix-physics-p2 "Fix: DopplerParams panic→Result"
 #
 # If no files are specified, stages all tracked modified files (git add -u).

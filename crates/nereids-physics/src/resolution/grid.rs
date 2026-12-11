@@ -26,7 +26,8 @@ impl WorkingGrid {
         self.data_indices.iter().map(|&i| values[i]).collect()
     }
 
-    pub(crate) fn sample_resonances(&mut self, lines: &[(f64, f64)]) {
+    /// Refine quadrature nodes around resonance centres and widths in eV.
+    pub fn sample_resonances(&mut self, lines: &[(f64, f64)]) {
         if self.is_identity() || self.energies.len() < 2 {
             return;
         }

@@ -26,7 +26,6 @@ ndarray = { workspace = true }
 image = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-rayon = { workspace = true }
 sysinfo = "0.37"
 dirs = { workspace = true }
 opener = { workspace = true }

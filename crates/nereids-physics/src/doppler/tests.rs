@@ -105,25 +105,9 @@ fn sammy_ex001_capture() {
 #[test]
 fn resolution_rejects_unsorted_energies() {
     use crate::resolution::{GaussianParams, Resolution, ResolutionError};
-    use crate::transmission::{
-        InstrumentParams, TransmissionError, broadened_with_derivative_on_working_grid,
-    };
-    let instrument = InstrumentParams {
-        resolution: Resolution::Gaussian(GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap()),
-    };
-    let result = broadened_with_derivative_on_working_grid(
-        &[2.0, 1.0],
-        &[u238_single_resonance()],
-        300.0,
-        Some(&instrument),
-        None,
-    );
-    assert!(matches!(
-        result,
-        Err(TransmissionError::Resolution(
-            ResolutionError::UnsortedEnergies
-        ))
-    ));
+    let resolution = Resolution::Gaussian(GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap());
+    let result = crate::resolution::working_grid(&[2.0, 1.0], &resolution);
+    assert!(matches!(result, Err(ResolutionError::UnsortedEnergies)));
 }
 
 #[test]

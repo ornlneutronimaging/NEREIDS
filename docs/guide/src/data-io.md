@@ -325,16 +325,14 @@ fit = nereids.fit_counts(
 Use transmission APIs when your data is already normalized:
 
 ```python
-fit = nereids.fit_spectrum_typed(
-    transmission_1d,
-    uncertainty_1d,
-    energies,
-    [(u238, 0.0005)],
+fit = nereids.fit_transmission(
+    times_us, transmission_1d, uncertainty_1d,
+    [(u238, 0.0005)], flight_path_m=flight_path_m,
 )
 ```
 
-Fit raw count cubes with `map_counts`. Create a transmission input for `spatial_map_typed` with `from_transmission`.
+Fit raw count cubes with `map_counts`. Pass transmission cubes to `map_transmission`.
 
 ```python
-trans_data = nereids.from_transmission(transmission_3d, uncertainty_3d)
+mapped = nereids.map_transmission(times_us, transmission_3d, uncertainty_3d, [(u238, 0.0005)], flight_path_m=flight_path_m)
 ```
