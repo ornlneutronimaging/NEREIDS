@@ -37,10 +37,6 @@ pub enum CrossSectionError {
         range_index: usize,
     },
     InvalidData(&'static str),
-    SourceOutsideRange {
-        energy_ev: f64,
-        supported_ev: [f64; 2],
-    },
     SourcePanelLimit {
         limit: usize,
         requested_ev: [f64; 2],
@@ -61,13 +57,6 @@ impl std::fmt::Display for CrossSectionError {
                 "resonance range {range_index} cannot be evaluated at {energy_ev} eV"
             ),
             Self::InvalidData(reason) => f.write_str(reason),
-            Self::SourceOutsideRange {
-                energy_ev,
-                supported_ev,
-            } => write!(
-                f,
-                "source energy {energy_ev} eV outside supported range {supported_ev:?} eV"
-            ),
             Self::SourcePanelLimit {
                 limit,
                 requested_ev,

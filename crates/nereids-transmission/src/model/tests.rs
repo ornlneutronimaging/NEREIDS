@@ -454,6 +454,32 @@ fn gaussian_geometry_columns() {
             upper: 20.,
         },
     ]);
+    let compare_direct = |model: &TransmissionModel<'_>,
+                          p: &[f64],
+                          material: &ResonanceData,
+                          times: &[f64],
+                          edges: Option<&[f64]>| {
+        let full = model.expand(p).unwrap();
+        let v = Values::new(&full, 1);
+        let mut direct = model.layout.clone();
+        direct.path_m = Fixed(v.scale.flight_path_m);
+        direct.time_zero_us = Fixed(v.scale.t0_us);
+        direct.instrument = Instrument::Fixed(
+            direct
+                .instrument
+                .build(v.widths, v.scale.flight_path_m)
+                .unwrap(),
+        );
+        let fixed =
+            TransmissionModel::at_level(times, &[vec![(material, 1.)]], direct, 0, edges, None)
+                .unwrap();
+        let expected = fixed.predict(&[v.temperature]).unwrap();
+        let actual = model.predict(p).unwrap();
+        assert_eq!(expected.len(), actual.len());
+        for (a, b) in actual.iter().zip(expected) {
+            assert!((a - b).abs() <= 1e-6, "lazy {a} vs direct {b}");
+        }
+    };
     for (instrument, binned) in [
         (
             Instrument::Fixed(Resolution::Tabulated(Arc::new(tabulated.clone()))),
@@ -486,20 +512,49 @@ fn gaussian_geometry_columns() {
             .iter()
             .map(|c| model.start[c.index])
             .collect::<Vec<_>>();
-        let g = model.geometry(&Values::new(&model.start, 1), None).unwrap();
-        let nodes = match &g.sampling {
-            Sampling::Points(grid, _) => grid.energies.len(),
-            Sampling::Bins(b) => b.source_energies.len(),
-        };
-        model.predict(&p).unwrap();
-        let samples = model.sources.lock().unwrap().as_ref().unwrap().1[0][0]
-            .sample_count()
-            .unwrap();
-        assert!(
-            samples > 0 && samples <= 8 * nodes,
-            "{samples} samples for {nodes} detector nodes"
+        compare_direct(
+            &model,
+            &p,
+            &tungsten,
+            &centres,
+            binned.then_some(edges.as_slice()),
         );
     }
+    let mut limited = tungsten.clone();
+    limited.smooth.clear();
+    limited.ranges[0].energy_high = 2500.;
+    limited.ranges[0].l_groups[0].resonances.truncate(1);
+    limited.ranges[0].l_groups[0].resonances[0].energy = 195.;
+    let early: Vec<_> = (0..=12).map(|i| 127.8 + f64::from(i) * 0.16).collect();
+    let mid: Vec<_> = early.windows(2).map(|w| w[0].midpoint(w[1])).collect();
+    let mut decaying = layout_w.clone();
+    decaying.instrument = Instrument::Gaussian([
+        Fixed(0.12),
+        Fixed(0.),
+        Free {
+            start: 2.4,
+            lower: 2.,
+            upper: 3.,
+        },
+    ]);
+    let model = TransmissionModel::at_level(
+        &mid,
+        &[vec![(&limited, 1.)]],
+        decaying,
+        0,
+        Some(&early),
+        None,
+    )
+    .unwrap();
+    let Sampling::Bins(bins) = model
+        .geometry(&Values::new(&model.start, 1), None)
+        .unwrap()
+        .sampling
+    else {
+        unreachable!()
+    };
+    assert!(bins.source_energies.iter().any(|&e| e > 2514.));
+    compare_direct(&model, &[300., 0., 25., 2.4], &limited, &mid, Some(&early));
     let built = SPECTRUM_BUILDS.get();
     let warm = TransmissionModel::at_level(
         &centres,
@@ -512,27 +567,14 @@ fn gaussian_geometry_columns() {
     .unwrap();
     let original = [300., 0.01, 25.01, 0.11];
     let first = warm.predict(&original).unwrap();
-    let source_count = || {
-        warm.sources.lock().unwrap().as_ref().unwrap().1[0][0]
-            .sample_count()
-            .unwrap()
-    };
-    let full = warm.expand(&original).unwrap();
-    let g = warm.geometry(&Values::new(&full, 1), None).unwrap();
-    let Sampling::Bins(bins) = g.sampling else {
-        unreachable!()
-    };
-    assert!(source_count() <= 8 * bins.source_energies.len());
-    let initial_count = source_count();
     warm.predict(&[300., 0.01, 29., 0.11]).unwrap();
-    let extended_count = source_count();
-    assert!(extended_count > initial_count);
     assert_eq!(warm.predict(&original).unwrap(), first);
-    assert_eq!(source_count(), extended_count);
     warm.jacobian(&[300., 0.01, 25.01, 0.11]).unwrap();
     assert_eq!(SPECTRUM_BUILDS.get(), built + 1);
     warm.predict(&[301., 0.01, 25.01, 0.11]).unwrap();
     assert_eq!(SPECTRUM_BUILDS.get(), built + 2);
+    assert_eq!(warm.predict(&original).unwrap(), first);
+    assert_eq!(SPECTRUM_BUILDS.get(), built + 3);
     let center = 10.;
     let width = 0.025;
 

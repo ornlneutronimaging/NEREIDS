@@ -10,7 +10,7 @@ type Samples = [[f64; 2]; 8];
 
 struct Panel {
     high: f64,
-    samples: Samples,
+    samples: Option<Samples>,
 }
 
 #[derive(Default)]
@@ -52,18 +52,24 @@ impl<'a> SourceSpectrum<'a> {
         let minimum_u = doppler_width(1., plan.material.awr, temperature_bounds[0])? / 2.;
         let cold = temperature_bounds == [0., 0.];
         let breaks = plan.integration_breaks();
-        let mut extent = [
-            breaks
-                .first()
-                .map_or(0., |e| (e.sqrt() - 12. * u).max(0.).powi(2).min(*e)),
-            breaks
-                .last()
-                .map_or(f64::MAX, |e| (e.sqrt() + 12. * u).powi(2).max(*e)),
+        let material = plan.material;
+        let support = material
+            .ranges
+            .iter()
+            .map(|r| (r.energy_low, r.energy_high))
+            .chain(
+                material
+                    .smooth
+                    .values()
+                    .map(|tab| (tab.points[0].0, tab.points[tab.points.len() - 1].0)),
+            )
+            .fold([f64::INFINITY, 0_f64], |[lo, hi], (a, b)| {
+                [lo.min(a), hi.max(b)]
+            });
+        let extent = [
+            (support[0].max(0.).sqrt() - 12. * u).max(0.),
+            support[1].max(0.).sqrt() + 12. * u,
         ];
-        if plan.material.ranges.is_empty() {
-            // A standalone File 3 channel contributes zero beyond its tabulated support.
-            extent = [0., f64::MAX];
-        }
         let mut knots = integration_knots(&plan);
         knots.extend(breaks.iter().map(|v| v.sqrt()));
         knots.sort_unstable_by(f64::total_cmp);
@@ -124,7 +130,9 @@ impl<'a> SourceSpectrum<'a> {
         };
         let mut b = self.knots.get(j).map_or(high, |&k| high.min(k));
         let scale = 2_f64.powi(i32::try_from(self.level).unwrap_or(i32::MAX));
-        let reach = 4. * (b - a) * scale;
+        // Temperature slopes resolve the Gaussian wings on a finer mesh.
+        let intervals = if self.cold { 4. } else { 6. };
+        let reach = intervals * (b - a) * scale;
         let first = self.features.partition_point(|&(c, _)| c < a - reach);
         let last = self.features.partition_point(|&(c, _)| c <= b + reach);
         loop {
@@ -134,7 +142,7 @@ impl<'a> SourceSpectrum<'a> {
                 || mid >= b
                 || (gap <= high - low
                     && self.features[first..last].iter().all(|&(centre, width)| {
-                        4. * gap <= width.max((a - centre).max(centre - b))
+                        intervals * gap <= width.max((a - centre).max(centre - b))
                     }))
             {
                 return (a, b);
@@ -164,8 +172,8 @@ impl<'a> SourceSpectrum<'a> {
         }
     }
 
-    /// Number of cross-section samples populated at this temperature.
-    pub fn sample_count(&self) -> Result<usize, CrossSectionError> {
+    #[cfg(test)]
+    pub(crate) fn sample_count(&self) -> Result<usize, CrossSectionError> {
         let cache = self
             .cache
             .lock()
@@ -201,11 +209,9 @@ impl<'a> SourceSpectrum<'a> {
         if energy <= 0. || !energy.is_finite() {
             return Err(CrossSectionError::InvalidEnergy(energy));
         }
-        if energy < self.extent[0] || energy > self.extent[1] {
-            return Err(CrossSectionError::SourceOutsideRange {
-                energy_ev: energy,
-                supported_ev: self.extent,
-            });
+        let w = energy.sqrt();
+        if w < self.extent[0] || w > self.extent[1] {
+            return Ok([0.; 2]);
         }
         let mut cache = self
             .cache
@@ -229,7 +235,6 @@ impl<'a> SourceSpectrum<'a> {
             };
             return Ok([value, 0.]);
         }
-        let w = energy.sqrt();
         let cached = cache
             .panels
             .range(..=w.to_bits())
@@ -245,14 +250,22 @@ impl<'a> SourceSpectrum<'a> {
                 });
             }
             let (a, b) = self.panel_bounds(w);
-            let samples = self.sample(a, b)?;
+            // A panel node can reach an unsupported interval outside the requested kernel.
+            let samples = self.sample(a, b).ok();
             cache.panels.insert(a.to_bits(), Panel { high: b, samples });
             a.to_bits()
         };
         let a = f64::from_bits(key);
         let panel = &cache.panels[&key];
         let b = panel.high;
-        let sample = &panel.samples;
+        let Some(sample) = &panel.samples else {
+            drop(cache);
+            if self.cold {
+                return Ok([self.plan.evaluate_one(energy)?.total, 0.]);
+            }
+            let result = broaden(&self.plan, &[energy], self.temperature)?;
+            return Ok([result.sigma[0].total, result.dsigma_dt[0].total]);
+        };
         let t = offset(a.midpoint(b), w) / (0.5 * (b - a));
         let centre = sample[4];
         let mut sum = [0.; 2];

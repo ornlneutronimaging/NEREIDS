@@ -179,6 +179,60 @@ fn moderator_and_tabulated_cutoffs() {
     assert!((95. ..101.).contains(&first));
     assert!((60. ..62.).contains(&all));
 
+    let mut material = nereids_testref::fixtures::u238_single_resonance();
+    let mut remote = material.ranges[0].l_groups[0].resonances[0].clone();
+    remote.energy = 80_000.;
+    material.ranges[0].energy_high = 90_000.;
+    material.ranges[0].l_groups[0].resonances.push(remote);
+    let points: Vec<_> = (0..2000).map(|i| (100_000. + f64::from(i), 0.01)).collect();
+    material.smooth.insert(
+        1,
+        nereids_endf::resonance::Tab1 {
+            boundaries: vec![points.len()],
+            interp_codes: vec![2],
+            points,
+        },
+    );
+    let plan = Arc::new(crate::xs::CrossSectionPlan::new(&material).unwrap());
+    let features = plan.features().unwrap();
+    let count_samples = |resolution: &Resolution, binned: bool| {
+        let edges = [400., 400.16, 400.32];
+        let energies: Vec<_> = if binned {
+            resolution
+                .detector_quadrature(&edges, &[], &features, 0, 4)
+                .unwrap()
+                .source_nodes()
+                .iter()
+                .map(|&t| scale.energy_ev(t))
+                .collect()
+        } else {
+            let centres = [scale.energy_ev(400.24), scale.energy_ev(400.08)];
+            working_grid(&centres, resolution, &features, 0)
+                .unwrap()
+                .energies
+        };
+        let source =
+            crate::doppler::SourceSpectrum::new(plan.clone(), 300., 0, [77., 1000.]).unwrap();
+        for &e in &energies {
+            source.at(e).unwrap();
+        }
+        let samples = source.sample_count().unwrap();
+        assert!(
+            samples > 0 && samples <= 8 * energies.len(),
+            "{samples} samples for {} detector nodes",
+            energies.len()
+        );
+        for &e in energies.iter().rev() {
+            source.at(e).unwrap();
+        }
+        assert_eq!(source.sample_count().unwrap(), samples);
+    };
+    count_samples(&triangle(25.), false);
+    count_samples(&tab, true);
+    count_samples(
+        &Resolution::Gaussian(GaussianParams::new(25., 0.12, 0., 2.4).unwrap()),
+        true,
+    );
     let grid = SynthesisGrid {
         e_min_ev: 0.1,
         e_max_ev: 2000.,
@@ -204,6 +258,9 @@ fn moderator_and_tabulated_cutoffs() {
             }
         }
         let res = Resolution::IkedaCarpenter(Arc::new(ic));
+        if burst_sigma_us.is_none() {
+            count_samples(&res, true);
+        }
         let edges = [400., 416., 417., 431., 475.];
         assert_eq!(
             res.detector_axis_bounds(&edges).unwrap().0,

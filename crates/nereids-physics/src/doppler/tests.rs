@@ -11,6 +11,9 @@ pub(crate) fn compare_oracle(data: &nereids_endf::resonance::ResonanceData, prob
         let mut energies = probes.to_vec();
         let handover = BOLTZMANN_EV_PER_K * t / (data.awr * f64::EPSILON.sqrt());
         energies.extend([0.0253, 0.1 * handover, 0.5 * handover]);
+        if t == 2000. {
+            energies.push(6_500_000. / data.awr);
+        }
         for range in data.ranges.iter().filter(|r| r.resolved) {
             let lo = 0.001_f64;
             let hi = range.energy_high;
@@ -27,12 +30,21 @@ pub(crate) fn compare_oracle(data: &nereids_endf::resonance::ResonanceData, prob
         let before = plan.doppler.lock().unwrap().hits;
         let actual = broaden(&plan, &energies, t).unwrap();
         let hits = plan.doppler.lock().unwrap().hits - before;
-        assert!(hits > 0, "ZA {} at {t} K did not use the table", data.za);
+        let expected = energies.iter().filter(|&&e| e < handover).count();
+        assert!(expected > 0);
+        assert_eq!(hits, expected, "ZA {} at {t} K", data.za);
         let independent = CrossSectionPlan::new(data).unwrap();
         let mut largest = [0_f64; 2];
         for (i, &e) in energies.iter().enumerate().rev() {
             let reference = plain(&plan, &[e], t, &knots).unwrap();
+            let before = independent.doppler.lock().unwrap().hits;
             let single = broaden(&independent, &[e], t).unwrap();
+            assert_eq!(
+                independent.doppler.lock().unwrap().hits - before,
+                usize::from(e < handover),
+                "ZA {} at {e} eV, {t} K",
+                data.za
+            );
             for (k, (batch, one, expected, tol)) in [
                 (actual.sigma[i], single.sigma[0], reference.sigma[0], 1e-6),
                 (
@@ -69,6 +81,21 @@ pub(crate) fn compare_oracle(data: &nereids_endf::resonance::ResonanceData, prob
     }
 }
 
+fn compare_source(source: &SourceSpectrum<'_>, energies: &[f64], reference: &Broadened) {
+    for (i, &e) in energies.iter().enumerate() {
+        let actual = source.at(e).unwrap();
+        for (a, expected, tol) in [
+            (actual[0], reference.sigma[i].total, 1e-6),
+            (actual[1], reference.dsigma_dt[i].total, 1e-5),
+        ] {
+            assert!(
+                (a - expected).abs() <= tol * expected.abs() + 1e-9,
+                "source at {e} eV: {a} vs {expected}"
+            );
+        }
+    }
+}
+
 #[test]
 fn free_gas_moments() {
     for material in [
@@ -85,17 +112,16 @@ fn free_gas_moments() {
                 .collect();
             let knots = integration_knots(&plan);
             for t in [77., 296., 1000.] {
-                let source = SourceSpectrum::new(plan.clone(), t, 0, [t, t]).unwrap();
-                for (&e, expected) in probes
-                    .iter()
-                    .zip(plain(&plan, &probes, t, &knots).unwrap().sigma)
-                {
-                    let actual = source.at(e).unwrap()[0];
-                    assert!(
-                        (actual - expected.total).abs() <= 1e-6 * expected.total.abs() + 1e-9,
-                        "source E={e} T={t}: {actual} vs {}",
-                        expected.total
-                    );
+                let reference = plain(&plan, &probes, t, &knots).unwrap();
+                for level in [0, 1] {
+                    let source = SourceSpectrum::new(plan.clone(), t, level, [77., 1000.]).unwrap();
+                    compare_source(&source, &probes, &reference);
+                    let samples = source.sample_count().unwrap();
+                    assert!(samples > 0 && samples <= 8 * probes.len());
+                    let again = source.at(probes[0]).unwrap();
+                    source.at(1000.).unwrap();
+                    assert_eq!(source.at(probes[0]).unwrap(), again);
+                    assert!(source.sample_count().unwrap() > samples);
                 }
             }
         }
@@ -153,6 +179,39 @@ fn free_gas_moments() {
 
 #[test]
 fn isolated_capture_voigt() {
+    let awr = 180.;
+    let centre = 21.122;
+    let natural = doppler_width(centre, awr, 77.).unwrap() / 5.;
+    let foil = synthetic_swave_slbw(awr, centre, natural * 0.25, natural * 0.75, 0.001);
+    let spectrum = std::sync::Arc::new(CrossSectionPlan::new(&foil).unwrap());
+    let knots = integration_knots(&spectrum);
+    let mut max_error = [[0_f64; 2]; 2];
+    for temp in [77., 296., 1000.] {
+        let width = doppler_width(centre, awr, temp).unwrap();
+        let mut probes = vec![centre];
+        for sign in [-1., 1.] {
+            probes.extend((0..=64).map(|i| centre + sign * width * (2.5 + f64::from(i) / 32.)));
+        }
+        let reference = plain(&spectrum, &probes, temp, &knots).unwrap();
+        for lower in [0., 77., temp] {
+            for (level, errors) in max_error.iter_mut().enumerate() {
+                let source =
+                    SourceSpectrum::new(spectrum.clone(), temp, level, [lower, 1000.]).unwrap();
+                compare_source(&source, &probes, &reference);
+                for (j, depth) in [300., 1000.].into_iter().enumerate() {
+                    let density = depth / reference.sigma[0].total;
+                    for (&e, xs) in probes.iter().zip(&reference.sigma) {
+                        let direct = (-density * xs.total).exp();
+                        let lazy = (-density * source.at(e).unwrap()[0]).exp();
+                        errors[j] = errors[j].max((direct - lazy).abs());
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("maximum absolute transmission error by level and peak optical depth: {max_error:?}");
+    assert!(max_error.into_iter().flatten().all(|e| e <= 5e-7));
+
     let er = 100000.;
     let data = synthetic_swave_slbw(236.006, er, 0.01, 0.03, 5.0);
     let plan = CrossSectionPlan::new(&data).unwrap();
@@ -298,12 +357,75 @@ fn unsupported_interval_inside_kernel() {
     range.energy_low = 6.70;
     range.energy_high = 6.71;
     range.resolved = false;
-    let plan = CrossSectionPlan::new(&data).unwrap();
+    data.smooth.insert(
+        2,
+        Tab1 {
+            boundaries: vec![2],
+            interp_codes: vec![2],
+            points: vec![(0.01, 0.), (100., 0.)],
+        },
+    );
+    let plan = std::sync::Arc::new(CrossSectionPlan::new(&data).unwrap());
+    let source = SourceSpectrum::new(plan.clone(), 300., 0, [77., 300.]).unwrap();
+    let u = doppler_width(1., data.awr, 300.).unwrap() / 2.;
+    for i in 0..=40 {
+        let distance = 12.01 + 3. * f64::from(i) / 40.;
+        for e in [
+            (6.70_f64.sqrt() - u * distance).powi(2),
+            (6.71_f64.sqrt() + u * distance).powi(2),
+        ] {
+            let direct = broaden(&plan, &[e], 300.).unwrap();
+            assert_eq!(
+                source.at(e).unwrap(),
+                [direct.sigma[0].total, direct.dsigma_dt[0].total]
+            );
+        }
+    }
+
+    assert!(matches!(
+        source.at(6.674),
+        Err(CrossSectionError::UnsupportedRange { range_index: 0, .. })
+    ));
     assert_eq!(plan.evaluate_one(6.674).unwrap().total, 0.0);
     assert!(matches!(
         broaden(&plan, &[6.674], 300.0),
         Err(CrossSectionError::UnsupportedRange { range_index: 0, energy_ev }) if (6.70..=6.71).contains(&energy_ev)
     ));
+    let mut bounded = u238_single_resonance();
+    bounded.ranges[0].energy_low = 5.;
+    bounded.ranges[0].energy_high = 8.;
+    let plan = std::sync::Arc::new(CrossSectionPlan::new(&bounded).unwrap());
+    for t in [77., 296.] {
+        let source = SourceSpectrum::new(plan.clone(), t, 0, [77., 296.]).unwrap();
+        let u = doppler_width(1., bounded.awr, t).unwrap() / 2.;
+        let energies = [
+            1.,
+            (5_f64.sqrt() - u).powi(2),
+            (8_f64.sqrt() + u).powi(2),
+            20.,
+        ];
+        let reference = broaden(&plan, &energies, t).unwrap();
+        compare_source(&source, &energies, &reference);
+        assert_eq!(source.at(energies[0]).unwrap(), [0.; 2]);
+        assert!(reference.sigma[1].total > 0. && reference.sigma[2].total > 0.);
+        assert_eq!(source.at(energies[3]).unwrap(), [0.; 2]);
+    }
+    let case = nereids_testref::sammy::read_case(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/data/samtry/tr047_fe56_transmission_cooled"),
+    )
+    .unwrap();
+    let data = &case.resonance_data[0].0;
+    assert_eq!(
+        (data.ranges[0].energy_low, data.ranges[0].energy_high),
+        (0., 2e7)
+    );
+    let plan = std::sync::Arc::new(CrossSectionPlan::new(data).unwrap());
+    for t in [77., 296.] {
+        let source = SourceSpectrum::new(plan.clone(), t, 0, [77., 296.]).unwrap();
+        let energies = [0.0253, 1., 2e7 + 1e4];
+        compare_source(&source, &energies, &broaden(&plan, &energies, t).unwrap());
+    }
 }
 
 #[test]
