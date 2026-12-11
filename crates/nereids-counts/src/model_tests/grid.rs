@@ -32,12 +32,13 @@ fn joint(dt: f64, noisy: bool) -> CountsFit {
         exposure_ratio: 1.,
         ..Default::default()
     };
+    let mut edges = Vec::<f64>::new();
     for l in include_str!("grid_counts.csv").lines() {
         let mut cols = l.split(',');
         if cols.next().unwrap().parse::<f64>().unwrap() != dt {
             continue;
         }
-        d.bin_edges_us.push(cols.next().unwrap().parse().unwrap());
+        edges.push(cols.next().unwrap().parse().unwrap());
         if noisy {
             cols.next();
             cols.next();
@@ -45,7 +46,8 @@ fn joint(dt: f64, noisy: bool) -> CountsFit {
         d.open.push(cols.next().unwrap().parse().unwrap());
         d.sample.push(cols.next().unwrap().parse().unwrap());
     }
-    d.bin_edges_us.push(d.bin_edges_us.last().unwrap() + dt);
+    edges.push(edges.last().unwrap() + dt);
+    d.bin_edges_us = edges.into();
     let cal = Calibration::new(
         EnergyScale {
             t0_us: 2.,
@@ -65,7 +67,7 @@ fn joint_grid_recovery() {
             assert!((n / truth - 1.).abs() < 1e-5);
         }
         assert!((f.temperature_k - 296.).abs() < 0.05);
-        assert!(f.max_grid_shift < 0.1 && f.refinement_level <= 3);
+        assert!(f.max_grid_shift.unwrap() < 0.1 && f.refinement_level <= 3);
     }
 }
 
@@ -82,7 +84,7 @@ fn poisson_grid_recovery() {
         assert!((n - truth).abs() < 3. * se.unwrap());
     }
     assert!((f.temperature_k - 296.).abs() < 3. * f.temperature_error.unwrap());
-    assert!(f.max_grid_shift < 0.1 && f.refinement_level <= 3);
+    assert!(f.max_grid_shift.unwrap() < 0.1 && f.refinement_level <= 3);
 }
 
 #[test]
@@ -112,7 +114,7 @@ fn saturated_detector_bins() {
         let density = case[0][1];
 
         let d = CountsData {
-            bin_edges_us: edges,
+            bin_edges_us: edges.into(),
             exposure_ratio: 1.,
             ..data(case.len())
         };

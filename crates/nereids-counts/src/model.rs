@@ -1,6 +1,7 @@
 use crate::poisson::{PoissonError, PoissonModel};
 use crate::{Beam, BeamSpline, Calibration, CountsConfig, CountsData, CountsError, Parameter};
 use nereids_core::units::EnergyScale;
+use nereids_physics::resolution::DetectorQuadrature;
 use nereids_physics::{doppler, xs::CrossSectionPlan};
 
 type GroupPlan<'a> = Vec<(CrossSectionPlan<'a>, f64)>;
@@ -14,7 +15,8 @@ pub(crate) struct Prepared<'a> {
     plans: Vec<GroupPlan<'a>>,
     energies: Vec<f64>,
     source_energies: Vec<f64>,
-    quadrature: nereids_physics::resolution::DetectorQuadrature,
+    quadratures: Vec<DetectorQuadrature>,
+    response: Vec<Vec<(usize, f64)>>,
     basis: Vec<Vec<f64>>,
     fixed_spectra: Option<Spectra>,
 }
@@ -34,8 +36,19 @@ fn spectra(
     energies: &[f64],
     temp: f64,
     fixed: bool,
-    quadrature: &nereids_physics::resolution::DetectorQuadrature,
+    quadratures: &[DetectorQuadrature],
 ) -> Result<Spectra, CountsError> {
+    let project = |values: Vec<f64>| -> Result<Vec<f64>, CountsError> {
+        if let [q] = quadratures {
+            return Ok(q.interpolate(values)?);
+        }
+        let mut values = values.into_iter();
+        let mut result = Vec::new();
+        for q in quadratures {
+            result.extend(q.interpolate(values.by_ref().take(q.source_nodes().len()).collect())?);
+        }
+        Ok(result)
+    };
     let mut values = Vec::new();
     let mut slopes = Vec::new();
     for group in plans {
@@ -54,8 +67,8 @@ fn spectra(
                 slope[j] += fraction * xs.dsigma_dt[j].total;
             }
         }
-        values.push(quadrature.interpolate(value)?);
-        slopes.push(quadrature.interpolate(slope)?);
+        values.push(project(value)?);
+        slopes.push(project(slope)?);
     }
     Ok((values, slopes))
 }
@@ -80,13 +93,32 @@ impl<'a> Prepared<'a> {
             ));
         }
         let edges: Vec<_> = data.bin_edges_us.iter().map(|&t| t - scale.t0_us).collect();
-        if edges[0] <= 0.0
-            || edges.iter().any(|x| !x.is_finite())
-            || edges.windows(2).any(|x| x[0] >= x[1])
-        {
-            return Err(CountsError::InvalidInput(
-                "detector times relative to t0 must be positive and increasing",
-            ));
+        let mut runs = Vec::new();
+        let mut i = 0;
+        while i < data.open.len() {
+            if !data.included(i) {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < data.open.len() && data.included(i) {
+                i += 1;
+            }
+            let cells = &edges[start..=i];
+            if !cells.iter().all(|x| x.is_finite() && *x > 0.)
+                || cells.windows(2).any(|w| w[0] >= w[1])
+                || runs
+                    .last()
+                    .is_some_and(|&(_, end): &(usize, usize)| edges[end] >= cells[0])
+            {
+                return Err(CountsError::InvalidInput(
+                    "included detector times must be positive and increasing",
+                ));
+            }
+            runs.push((start, i));
+        }
+        if runs.is_empty() {
+            return Err(CountsError::NoCounts);
         }
         let nominal = EnergyScale::nominal(path);
         let mut plans = Vec::new();
@@ -147,30 +179,55 @@ impl<'a> Prepared<'a> {
         if config.nodes_per_bin == 0 {
             return Err(crate::GridError::ZeroNodes.into());
         }
-        let (first, last) = calibration
-            .resolution
-            .detector_flight_bounds(edges[0], edges[edges.len() - 1])?;
+        let mut first = f64::INFINITY;
+        let mut last = f64::NEG_INFINITY;
+        for &(start, end) in &runs {
+            let (low, high) = calibration
+                .resolution
+                .detector_flight_bounds(edges[start], edges[end])?;
+            if low <= 0. || !high.is_finite() {
+                return Err(nereids_physics::resolution::ResolutionError::GridRange.into());
+            }
+            first = first.min(low);
+            last = last.max(high);
+        }
         let spline = BeamSpline::on_interval(first, last, config.interior_knots)?;
         if features.is_empty() {
             source_knots.clear();
-        } else {
-            source_knots.extend(spline.interior_knots());
         }
-        let quadrature = calibration.resolution.detector_quadrature(
-            &edges,
-            &source_knots,
-            &features,
-            level,
-            config.nodes_per_bin,
-        )?;
-        let grid = &quadrature.grid;
-        let source_energies: Vec<_> = quadrature
-            .source_nodes()
-            .iter()
-            .map(|&t| nominal.energy_ev(t))
-            .collect();
-        let energies: Vec<_> = grid.nodes().iter().map(|&u| nominal.energy_ev(u)).collect();
-        let basis = spline.design(grid.nodes())?;
+        source_knots.extend(spline.interior_knots());
+        let mut quadratures = Vec::new();
+        let mut source_energies = Vec::new();
+        let mut nodes = Vec::new();
+        let mut response = Vec::new();
+        for (start, end) in runs {
+            let mut quadrature = calibration.resolution.detector_quadrature(
+                &edges[start..=end],
+                &source_knots,
+                &features,
+                level,
+                config.nodes_per_bin,
+            )?;
+            nodes.extend_from_slice(quadrature.grid.nodes());
+            source_energies.extend(
+                quadrature
+                    .source_nodes()
+                    .iter()
+                    .map(|&t| nominal.energy_ev(t)),
+            );
+            response.extend(
+                std::mem::take(&mut quadrature.response)
+                    .into_iter()
+                    .map(|row| {
+                        row.into_iter()
+                            .map(|(bin, weight)| (start + bin, weight))
+                            .collect()
+                    }),
+            );
+            quadratures.push(quadrature);
+        }
+        let energies: Vec<_> = nodes.iter().map(|&u| nominal.energy_ev(u)).collect();
+        let basis = spline.design(&nodes)?;
         let fixed_spectra = if config.temperature.free() {
             None
         } else {
@@ -179,7 +236,7 @@ impl<'a> Prepared<'a> {
                 &source_energies,
                 config.temperature.initial,
                 true,
-                &quadrature,
+                &quadratures,
             )?)
         };
         Ok(Self {
@@ -189,7 +246,8 @@ impl<'a> Prepared<'a> {
             coefficients: spline.coefficient_count(),
             plans,
             energies,
-            quadrature,
+            quadratures,
+            response,
             source_energies,
             basis,
             fixed_spectra,
@@ -360,7 +418,7 @@ impl<'a> CountsModel<'a> {
                 &self.prepared.source_energies,
                 p[groups],
                 false,
-                &self.prepared.quadrature,
+                &self.prepared.quadratures,
             )?;
             &owned
         };
@@ -383,7 +441,7 @@ impl<'a> CountsModel<'a> {
                 return Err(CountsError::InvalidPrediction);
             }
             let dt: f64 = dsigma.iter().zip(p).map(|(s, n)| s[j] * n).sum();
-            for &(k, w) in &self.prepared.quadrature.response[j] {
+            for &(k, w) in &self.prepared.response[j] {
                 let o = w * flux;
                 let s = w * sample;
                 means[k] += o;
@@ -413,7 +471,11 @@ impl<'a> CountsModel<'a> {
         let mut i = self.norm_start + 3;
         for (arm, shape) in self.data.background.iter().enumerate() {
             if let Some(shape) = shape {
-                for (k, &v) in shape.iter().enumerate() {
+                for (k, &v) in shape
+                    .iter()
+                    .enumerate()
+                    .filter(|(k, _)| self.data.included(*k))
+                {
                     means[arm * bins + k] += p[i] * v;
                     if derivatives {
                         jac[arm * bins + k][i] = v;

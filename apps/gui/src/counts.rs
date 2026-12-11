@@ -138,7 +138,7 @@ impl Acquisition {
                 .collect()
         });
         let template = CountsData {
-            bin_edges_us: edges.to_vec(),
+            bin_edges_us: edges.to_vec().into(),
             exposure_ratio: state.counts_charge_ratio(),
             excluded,
             ..CountsData::default()
@@ -244,8 +244,11 @@ impl Acquisition {
                 .map(|p| self.region(std::slice::from_ref(p)))
                 .collect::<Result<_, _>>()?,
         };
-        let fitted = map_counts(&cube, &self.calibration, &self.config, progress)
-            .map_err(|e| e.to_string())?;
+        let fitted = map_counts(&cube, &self.calibration, &self.config, &|i, n| {
+            progress(i, n);
+            false
+        })
+        .map_err(|e| e.to_string())?;
         let empty = || Array2::from_elem((h, w), f64::NAN);
         let mut results = Array2::from_elem((h, w), None);
         let mut spatial = MapDisplay {
