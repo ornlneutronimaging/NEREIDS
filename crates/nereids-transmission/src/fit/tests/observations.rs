@@ -65,13 +65,50 @@ pub(super) fn infinite_sigma_per_pixel() {
     let mut levels = Vec::new();
     let first = spectrum(cube.times_us, &cube.transmission[..2], &cube.sigma[..2]);
     let second = spectrum(cube.times_us, &cube.transmission[2..4], &cube.sigma[2..4]);
-    fit_cached(&first, &cfg, &mut levels, true).unwrap();
+    fit_cached(&first, &cfg, &mut levels, Some(&[false; 2])).unwrap();
     let grid = levels[0].segments.as_ptr();
     assert_eq!(levels[0].segments[0].0, 0..2);
-    let fit = fit_cached(&second, &cfg, &mut levels, true).unwrap();
+    let fit = fit_cached(&second, &cfg, &mut levels, Some(&[false; 2])).unwrap();
     assert_eq!(grid, levels[0].segments.as_ptr());
     assert_eq!(fit.degrees_of_freedom, 0);
     assert!(fit.predicted[1].is_nan());
+    let mut cfg = cfg;
+    cfg.layout.instrument = Instrument::Gaussian([Fixed(1.), Fixed(0.), Fixed(3.)]);
+    let cube = TransmissionCube {
+        times_us: &[54.5, 57.5, 60.5],
+        bin_edges_us: Some(&[54., 55., 60., 61.]),
+        columns: 2,
+        transmission: &[0., 0.8, 0.8, 0., 0.6, 0.6],
+        sigma: &[inf, 0.1, 0.1, inf, 0.1, 0.1],
+        ..cube
+    };
+    let map = map_transmission(
+        &cube,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+    )
+    .unwrap();
+    for (i, pixel) in map.pixels.iter().enumerate() {
+        let range = i * 3..i * 3 + 3;
+        let single = fit_transmission(
+            &TransmissionData {
+                bin_edges_us: cube.bin_edges_us,
+                ..spectrum(
+                    cube.times_us,
+                    &cube.transmission[range.clone()],
+                    &cube.sigma[range],
+                )
+            },
+            &cfg,
+        )
+        .unwrap();
+        let fit = pixel.as_ref().unwrap();
+        assert_eq!(fit.parameters[0].value, single.parameters[0].value);
+        assert_eq!(fit.dropped_infinite_sigma, 1);
+        assert_eq!(fit.degrees_of_freedom, single.degrees_of_freedom);
+    }
 }
 
 pub(super) fn difference_failure_keeps_its_role() {

@@ -520,14 +520,14 @@ pub fn fit_transmission(
     config: &TransmissionConfig<'_>,
 ) -> Result<TransmissionFit, TransmissionError> {
     crate::model::validate_axis(data.times_us, data.bin_edges_us)?;
-    fit_cached(data, config, &mut Vec::new(), false)
+    fit_cached(data, config, &mut Vec::new(), None)
 }
 
 fn fit_cached<'a>(
     data: &TransmissionData<'_>,
     config: &TransmissionConfig<'a>,
     levels: &mut Vec<Prepared<'a>>,
-    shared_domain: bool,
+    shared_domain: Option<&[bool]>,
 ) -> Result<TransmissionFit, TransmissionError> {
     let n = data.times_us.len();
     if data.sigma.len() != n
@@ -545,11 +545,7 @@ fn fit_cached<'a>(
             excluded || infinite
         })
         .collect();
-    let domain_excluded = if shared_domain {
-        data.excluded
-    } else {
-        Some(mask.as_slice())
-    };
+    let domain_excluded = Some(shared_domain.unwrap_or(&mask));
     let data = &TransmissionData {
         excluded: Some(&mask),
         ..*data
