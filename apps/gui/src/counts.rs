@@ -317,7 +317,7 @@ impl Acquisition {
             return Err("No usable detector pixels".into());
         }
         let shared = config.shared_beam_shape && matches!(config.beam, nereids_counts::Beam::Free);
-        let total = coords.len() + usize::from(shared);
+        let total = coords.len();
         if shared {
             if progress(0, total) {
                 return Err("Map cancelled".into());
@@ -335,9 +335,10 @@ impl Acquisition {
                     .map(|p| self.region(std::slice::from_ref(p)))
                     .collect::<Result<_, _>>()?,
             };
-            let base = fits.len() + usize::from(shared);
-            let part = map_counts(&cube, &self.calibration, &config, &|i, _| {
-                progress(base + i, total)
+            let base = fits.len();
+            let part = map_counts(&cube, &self.calibration, &config, &|i, chunk_total| {
+                let done = base + i;
+                (i < chunk_total || done == total) && progress(done, total)
             })
             .map_err(|e| e.to_string())?;
             if !part.complete {
@@ -530,7 +531,7 @@ mod tests {
         state.counts_settings.nodes_per_bin = 8;
         state.transmission_settings.spectrum.temperature = Fixed(777.);
         crate::panel_settings::apply(&mut state);
-        let a = Acquisition::new(&state).unwrap();
+        let mut a = Acquisition::new(&state).unwrap();
         state.beamline.flight_path_m = 17.;
         state.beamline.delay_us = 4.;
         let edited = Acquisition::new(&state).unwrap();
@@ -556,5 +557,28 @@ mod tests {
         assert_eq!(a.template.excluded, Some([true, false].into()));
         assert_eq!(a.config.background_scales.map(|p| p.initial), [1.5, 2.]);
         assert!(matches!(a.config.beam,nereids_counts::Beam::FixedShape(ref b) if b == &[1.,2.]));
+
+        a.sample = Arc::new(Array3::ones((8, 1, 9)));
+        a.open = Arc::clone(&a.sample);
+        a.template.bin_edges_us = (100..=108).map(f64::from).collect();
+        a.template.excluded = None;
+        a.config = CountsConfig::default();
+        for pooled in [false, true] {
+            a.config.shared_beam_shape = pooled;
+            let calls = std::cell::RefCell::new(Vec::new());
+            let (map, _) = a
+                .map(None, &|done, total| {
+                    calls.borrow_mut().push((done, total));
+                    done == total
+                })
+                .unwrap();
+            assert_eq!(map.n_converged, 9);
+            let expected: Vec<_> = pooled
+                .then_some((0, 9))
+                .into_iter()
+                .chain((0..=9).map(|i| (i, 9)))
+                .collect();
+            assert_eq!(calls.into_inner(), expected);
+        }
     }
 }

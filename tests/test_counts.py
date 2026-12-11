@@ -94,6 +94,14 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     assert seen == [(0, 3), (1, 3)]
     assert not result.complete and result.n_converged == 1 and result.n_failed == 0
     assert result.fits[0, 1] is None
+    seen.clear()
+    def finish(done, total):
+        seen.append((done, total))
+        return done == total
+    result = nereids.map_counts(beam, beam, [100., 101.], [], progress=finish, **options)
+    assert seen == [(0, 3), (1, 3), (2, 3), (3, 3)]
+    assert result.complete and result.n_converged == 3
+
     def interrupt(*args):
         raise KeyboardInterrupt
     with pytest.raises(KeyboardInterrupt):

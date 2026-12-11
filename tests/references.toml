@@ -1386,7 +1386,7 @@ source = "For alpha(E)=0.5 sqrt(E)+1, alpha(4)=2. A normalized moderator kernel 
 
 ["nereids-counts::model_tests::density_gain_and_log_transmission_variance"]
 kind = "closed-form"
-source = "For constant flux and cross section, n=-ln(S/(c O))/sigma and Var(ln T)=1/S+1/O on each included interval. The beam rate is O/width. Excluded bins contribute zero expected counts."
+source = "For constant flux and cross section, n=-ln(S/(c O))/sigma and Var(ln T)=1/S+1/O on each included interval. The beam rate is O/width. Excluded bins contribute zero expected counts. Near-zero resolved flight times with positive open flux and finite attenuation yield positive means in both arms."
 
 ["nereids-counts::model_tests::sample_normalization_and_group_density"]
 kind = "closed-form"
@@ -1398,7 +1398,7 @@ source = "Analytic columns compared with symmetric parameter displacements of 1e
 
 ["nereids-counts::model_tests::map_and_invalid_acquisitions"]
 kind = "closed-form"
-source = "Poisson log likelihood with zero total has no identifiable finite beam gain. Invalid masks and edges violate one entry per bin, and constant cross sections have no resolved temperature signature. One pooled fit and three regions yield four callbacks. Cancellation before the last region retains two regional outcomes, including the masked region error."
+source = "Poisson log likelihood with zero total has no identifiable finite beam gain. Invalid masks and edges violate one entry per bin, and constant cross sections have no resolved temperature signature. Two completed fits report (2, 2). With one pooled fit and three regions, cancellation before the last region retains two regional outcomes, including the masked region error."
 
 ["nereids-physics::resolution::tests::prepared_rows_match_plain_at_window_edges"]
 kind = "consistency"
@@ -1453,7 +1453,7 @@ source = "A histogram with K bins has K+1 measured edges; geometry is fixed in t
 
 ["tests/test_counts.py::test_fixed_transmission_normalization_and_pixel_errors"]
 kind = "closed-form"
-source = "For T=1, fitted Anorm=S/(c O)=0.4, and both fitted means equal observations. A zero-count region cannot estimate a beam gain. Means equal 100 plus each arm template times its known scale. Stopping at (1, 3) retains exactly one pixel; callback exceptions propagate to the caller."
+source = "For T=1, fitted Anorm=S/(c O)=0.4, and both fitted means equal observations. A zero-count region cannot estimate a beam gain. Means equal 100 plus each arm template times its known scale. Stopping at (1, 3) retains one pixel. Completion reports (3, 3) and callback exceptions propagate to the caller."
 
 ["tests/test_counts.py::test_joint_density_temperature_coverage"]
 tier = "slow"
@@ -1563,7 +1563,7 @@ source = "Observations 0 and 1 with errors 1 and 2 have mean 1/2 and propagated 
 
 ["nereids-gui::bin/nereids-gui::counts::tests::counts_configuration_from_panel"]
 kind = "closed-form"
-source = "Counts input has fixed Fe density 1/8, temperature 350 K bounded by [200,500], reference energy 5 eV and beam coefficients [1,2]. An acquisition rebuilt at 17 m and time zero 4 microseconds carries that geometry."
+source = "Counts input has fixed Fe density 1/8, temperature 350 K bounded by [200,500], reference energy 5 eV and beam coefficients [1,2]. An acquisition rebuilt at 17 m and time zero 4 microseconds carries that geometry. Nine pixels across two chunks report completion once, including with a pooled beam."
 
 ["nereids-io::project::tests::test_save_minimal"]
 kind = "closed-form"
@@ -2042,7 +2042,7 @@ version = "SciPy 1.18.1 independent free-gas and detector quadrature, independen
 ["nereids-counts::model_tests::poisson_joint_geometry_calibration"]
 kind = "other-implementation"
 fixture = "crates/nereids-counts/src/model_tests/geometry_counts.csv"
-generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, rate 12000/us and transmission exp(-0.02 E) at t0 = 1.7 us and L = 9.75 m. Poisson draws use exponential arrivals with seed 979."
+generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, rate 12000/us and transmission exp(-0.02 E) at t0 = 1.7 us and L = 9.75 m. Poisson draws use exponential arrivals with seed 979. Analytic derivatives of the integrated means give the Fisher standard errors after profiling the shared log beam gain."
 version = "CPython 3.15, 512 midpoint panels per detector bin"
 
 
