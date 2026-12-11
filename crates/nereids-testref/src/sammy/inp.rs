@@ -251,6 +251,7 @@ pub(super) fn parse_sammy_inp(content: &str) -> Result<SammyInpConfig, SammyPars
         thickness_atoms_barn,
         target_spin,
         spin_groups,
+        total_normalization: None,
         unsupported_curve,
         observation_type,
     })
