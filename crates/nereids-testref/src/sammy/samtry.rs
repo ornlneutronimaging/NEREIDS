@@ -42,6 +42,15 @@ fn compare_listing(
 ) {
     assert!(!rows.is_empty());
     assert_eq!(rows.len(), actual.len());
+    if std::env::var_os("NEREIDS_COMPARISON_REPORT").is_some() {
+        let relative = rows
+            .iter()
+            .zip(actual)
+            .map(|(row, value)| ((value - row.theory_initial) / row.theory_initial).abs());
+        let largest = relative.clone().fold(0.0_f64, f64::max);
+        let mean = relative.sum::<f64>() / rows.len() as f64;
+        println!("curve-relative {} {largest:e} {mean:e}", rows.len());
+    }
     let mut sum_relative = 0.;
     for (i, (row, &value)) in rows.iter().zip(actual).enumerate() {
         let expected = row.theory_initial;

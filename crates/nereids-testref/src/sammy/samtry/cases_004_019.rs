@@ -80,7 +80,7 @@ fn test_tr006_ni60_parse() {
 }
 
 #[test]
-#[ignore = "HEGA transmission differs beyond listing precision"]
+#[ignore = "open: HEGA transmission differs beyond listing precision"]
 fn test_tr006_ni60_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr006_ni60_transmission_gaussian_print",
@@ -109,7 +109,7 @@ fn test_tr004_ni60_parse() {
 }
 
 #[test]
-#[ignore = "Gaussian resolution differs beyond listing precision"]
+#[ignore = "open: Gaussian resolution differs beyond listing precision"]
 fn test_tr004_ni60_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr004_ni60_transmission_gaussian",
@@ -122,7 +122,7 @@ fn test_tr004_ni60_broadened() {
 }
 
 #[test]
-#[ignore = "Gaussian resolution differs beyond listing precision"]
+#[ignore = "open: Gaussian resolution differs beyond listing precision"]
 fn test_tr004_ni60_transmission() {
     let (inp, par, _) = load_samtry_case(
         "tr004_ni60_transmission_gaussian",
@@ -158,7 +158,7 @@ fn test_tr015_ni58_parse() {
 }
 
 #[test]
-#[ignore = "transmission with constant background exceeds listing precision"]
+#[ignore = "open: transmission with constant background exceeds listing precision"]
 fn test_tr015_ni58_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr015_ni58_transmission_energy_unc",
@@ -185,7 +185,7 @@ fn test_tr016_ni58_parse() {
 }
 
 #[test]
-#[ignore = "transmission differs beyond listing precision"]
+#[ignore = "open: transmission differs beyond listing precision"]
 fn test_tr016_ni58_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr016_ni58_transmission_partial_deriv",
@@ -262,7 +262,7 @@ fn test_tr012_ni58_parse() {
 }
 
 #[test]
-#[ignore = "HEGA broadened curve exceeds listing precision"]
+#[ignore = "open: HEGA broadened curve exceeds listing precision"]
 fn test_tr012_ni58_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr012_ni58_transmission_hega",
@@ -376,7 +376,7 @@ fn test_tr009_pu239_parse() {
 }
 
 #[test]
-#[ignore = "HEGA fission differs beyond listing precision"]
+#[ignore = "open: HEGA fission differs beyond listing precision"]
 fn test_tr009_pu239_fission_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr009_pu239_fission_hega",
@@ -425,7 +425,7 @@ fn test_tr005_am241_parse() {
 }
 
 #[test]
-#[ignore = "HEGA fission differs beyond listing precision"]
+#[ignore = "open: HEGA fission differs beyond listing precision"]
 fn test_tr005_am241_fission_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr005_am241_fission_hega",
@@ -452,7 +452,7 @@ fn test_tr011_fe54_parse() {
 }
 
 #[test]
-#[ignore = "Fe-group mixture differs beyond listing precision"]
+#[ignore = "open: Fe-group mixture differs beyond listing precision"]
 fn test_tr011_fe54_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr011_fe54_transmission_long_run",
