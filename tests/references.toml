@@ -42,17 +42,11 @@
 "nereids-io::runlog::tests::read_run_log_round_trip_and_missing_pv" = { kind = "closed-form", source = "Explicit HDF5 transition values [0,1,0], run duration 44339.29 s and matching epoch determine two live intervals." }
 "nereids-io::runlog::tests::final_pulse_survives_f32_duration_quantization" = { kind = "closed-form", source = "One binary32 ULP above a rounded acquisition duration covers pulses that precede the unrounded duration." }
 "nereids-io::runlog::tests::intersect_basic_disjoint_nested_touching_and_unsorted" = { kind = "closed-form", source = "Intersection endpoints are max(left) and min(right). Empty and touching intersections contribute no interval." }
+"nereids-io::tof::tests::test_invalid_time_grid" = { kind = "closed-form", source = "Positive bin width requires finite increasing nonnegative endpoints and a positive bin count." }
+"nereids-io::tof::tests::test_invalid_energy_conversion" = { kind = "closed-form", source = "A time interval requires two edges. E=m_n L^2/(2 e (t-t0)^2) requires finite times and offset, plus a finite positive path." }
 "nereids-io::tof::tests::test_tof_to_energy_with_delay" = { kind = "closed-form", source = "E in eV equals m_n (25e6/(t-10))^2/(2 e), with m_n=1.67492749804e-27 kg and e=1.602176634e-19 J/eV." }
 "nereids-io::tof::tests::test_energy_centers_geometric_mean" = { kind = "closed-form", source = "Geometric centers are m_n (25e6)^2/(2 e t_i t_j) at adjacent times, with m_n=1.67492749804e-27 kg and e=1.602176634e-19 J/eV." }
 "nereids-io::tof::tests::test_linspace_tof_edges" = { kind = "closed-form", source = "Five equal bins from 100 to 200 have six edges and width 20." }
-"nereids-io::tof::tests::test_insufficient_edges" = { kind = "closed-form", source = "One edge defines zero bin widths. At least two edges are required." }
-"nereids-io::tof::tests::test_linspace_tof_edges_rejects_inf" = { kind = "closed-form", source = "Finite uniform bin widths require finite endpoints." }
-"nereids-io::tof::tests::test_linspace_tof_edges_rejects_nan" = { kind = "closed-form", source = "NaN endpoints do not define a uniform interval." }
-"nereids-io::tof::tests::test_tof_edges_to_energy_rejects_nan_flight_path" = { kind = "closed-form", source = "Finite neutron energy requires a positive finite flight path and a finite time offset." }
-"nereids-io::tof::tests::test_tof_edges_to_energy_rejects_nan_inf_edges" = { kind = "closed-form", source = "Finite kinetic energy conversion requires finite flight time." }
-"nereids-io::tof::tests::test_linspace_tof_edges_rejects_zero_bins" = { kind = "closed-form", source = "An interval divided into zero bins has undefined bin width." }
-"nereids-io::tof::tests::test_linspace_tof_edges_rejects_reversed_range" = { kind = "closed-form", source = "Positive uniform bin width requires a right endpoint greater than the left." }
-"nereids-io::tof::tests::test_linspace_tof_edges_rejects_negative" = { kind = "closed-form", source = "The arrival-time grid has a nonnegative lower endpoint." }
 
 "endf-mat::za::tests::test_za_known_values" = { kind = "closed-form", source = "ENDF-102 section 0.5: ZA=1000Z+A; integer division and remainder recover Z and A." }
 "endf-mat::elements::tests::test_element_symbol" = { kind = "published", source = "IUPAC Periodic Table of the Elements, atomic numbers 1\u2013118, with entry 0 reserved for the neutron." }
