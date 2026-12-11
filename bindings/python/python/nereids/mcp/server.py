@@ -486,7 +486,6 @@ def _single_fit_kwargs(
         "temperature_k",
         "fit_temperature",
         "max_iter",
-        "solver",
         "background",
         "fit_back_d",
         "fit_back_f",
@@ -501,10 +500,6 @@ def _single_fit_kwargs(
     if counts:
         keys.update(
             {
-                "fit_alpha_1",
-                "fit_alpha_2",
-                "alpha_1_init",
-                "alpha_2_init",
                 "enable_polish",
             }
         )
@@ -523,7 +518,6 @@ def _spatial_fit_kwargs(
         "temperature_k",
         "fit_temperature",
         "max_iter",
-        "solver",
         "background",
         # Surface the SAMMY exponential background tail
         # (`BackD` / `BackF`) at the MCP boundary so callers can request
@@ -532,10 +526,6 @@ def _spatial_fit_kwargs(
         "fit_back_f",
         "back_d_init",
         "back_f_init",
-        "fit_alpha_1",
-        "fit_alpha_2",
-        "alpha_1_init",
-        "alpha_2_init",
         "c",
         "enable_polish",
         "fit_energy_scale",
@@ -661,7 +651,6 @@ def _process_single_spectrum(
         entries, base, default_library=str(config.get("library", "endf8.1"))
     )
     resolution = _resolution_kwargs(base, config)
-    solver = str(fit_config.get("solver", "lm")).lower()
 
     if kind in {"counts_npz", "counts"}:
         sample_key = data_config.get("sample_key", "sample_counts")
@@ -682,39 +671,20 @@ def _process_single_spectrum(
         if sample.ndim != 1 or open_beam.ndim != 1:
             raise ValueError("single_spectrum counts arrays must be 1D or 3D")
         c = float(data_config.get("pc_ratio", arrays.get("pc_ratio", 1.0)))
-        fit_domain = str(
-            fit_config.get(
-                "fit_domain",
-                "transmission" if solver == "lm" else "counts",
-            )
-        ).lower()
-        if fit_domain == "counts":
-            kwargs = _single_fit_kwargs(fit_config, resolution, counts=True)
-            kwargs["c"] = float(fit_config.get("c", c))
-            result = nereids.fit_counts_spectrum_typed(
-                sample_counts=sample,
-                open_beam_counts=open_beam,
-                energies=energies,
-                isotopes=isotopes,
-                **kwargs,
-            )
-            transmission = sample / np.maximum(kwargs["c"] * open_beam, 1.0)
-            uncertainty = transmission * np.sqrt(
-                1.0 / np.maximum(sample, 1.0) + 1.0 / np.maximum(open_beam, 1.0)
-            )
-        else:
-            transmission = sample / np.maximum(c * open_beam, 1.0)
-            uncertainty = transmission * np.sqrt(
-                1.0 / np.maximum(sample, 1.0) + 1.0 / np.maximum(open_beam, 1.0)
-            )
-            kwargs = _single_fit_kwargs(fit_config, resolution, counts=False)
-            result = nereids.fit_spectrum_typed(
-                transmission=transmission,
-                uncertainty=uncertainty,
-                energies=energies,
-                isotopes=isotopes,
-                **kwargs,
-            )
+        kwargs = _single_fit_kwargs(fit_config, resolution, counts=True)
+        kwargs["c"] = float(fit_config.get("c", c))
+        result = nereids.fit_counts_spectrum_typed(
+            sample_counts=sample,
+            open_beam_counts=open_beam,
+            energies=energies,
+            isotopes=isotopes,
+            **kwargs,
+        )
+        transmission = sample / np.maximum(kwargs["c"] * open_beam, 1.0)
+        uncertainty = transmission * np.sqrt(
+            1.0 / np.maximum(sample, 1.0) + 1.0 / np.maximum(open_beam, 1.0)
+        )
+
     elif kind in {"transmission_npz", "transmission", "spectrum"}:
         trans_key = data_config.get("transmission_key", "transmission")
         unc_key = data_config.get("uncertainty_key", "uncertainty")

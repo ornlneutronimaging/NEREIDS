@@ -887,7 +887,7 @@ class TestSpatialMapCounts:
 
         # Should not raise — `c=0.0` is ignored on the transmission path.
         result = nereids.spatial_map_typed(
-            data, energies, [u238_data], c=0.0, solver="lm", max_iter=5
+            data, energies, [u238_data], c=0.0, max_iter=5
         )
         assert result is not None  # call succeeded
 
@@ -955,7 +955,7 @@ class TestSpatialMapCounts:
             with pytest.raises(ValueError, match="t0_init_us must be finite"):
                 nereids.spatial_map_typed(
                     data, energies, [u238_data],
-                    solver="lm",
+
                     fit_energy_scale=True,
                     t0_init_us=bad_t0,
                     max_iter=5,
@@ -966,7 +966,7 @@ class TestSpatialMapCounts:
             with pytest.raises(ValueError, match="l_scale_init must be finite"):
                 nereids.spatial_map_typed(
                     data, energies, [u238_data],
-                    solver="lm",
+
                     fit_energy_scale=True,
                     l_scale_init=bad_l,
                     max_iter=5,
@@ -977,7 +977,7 @@ class TestSpatialMapCounts:
             with pytest.raises(ValueError, match="energy_scale_flight_path_m"):
                 nereids.spatial_map_typed(
                     data, energies, [u238_data],
-                    solver="lm",
+
                     fit_energy_scale=True,
                     energy_scale_flight_path_m=bad_fp,
                     max_iter=5,
@@ -998,7 +998,7 @@ class TestSpatialMapCounts:
 
         result = nereids.spatial_map_typed(
             data, energies, [u238_data],
-            solver="lm",
+
             dead_pixels=all_dead,
             max_iter=5,
         )
@@ -1011,52 +1011,6 @@ class TestSpatialMapCounts:
         assert np.all(np.isnan(density)), (
             "all-dead-pixels early-return must honour NaN-on-failure contract; "
             "got density map with non-NaN entries"
-        )
-
-    def test_counts_with_nuisance_auto_dispatches_to_kl(self, u238_data):
-        """Regression for issue #458 B4.
-
-        `spatial_map_typed(solver="auto")` with a `from_counts_with_nuisance`
-        input must dispatch to the counts-KL (joint-Poisson) path — previously
-        the ``data.kind == "counts"`` check in the Python binding missed the
-        `"counts_with_nuisance"` variant and silently fell through to LM.
-
-        Proxy observable: the counts-KL dispatch populates
-        `deviance_per_dof_map`; LM on counts does not.  If we see
-        `deviance_per_dof_map is not None`, the auto-dispatch is correct.
-        """
-        energies = np.linspace(1.0, 30.0, 80)
-        true_density = 0.002
-        flux = 4000.0
-        n_e = len(energies)
-        ny, nx = 2, 2
-
-        t_1d = np.asarray(
-            nereids.forward_model(energies, [(u238_data, true_density)])
-        )
-
-        rng = np.random.default_rng(1234)
-        flux_3d = np.full((n_e, ny, nx), flux)
-        # Explicit nuisance spectra: flux and zero detector background.
-        background_3d = np.zeros((n_e, ny, nx))
-        sample_3d = np.zeros((n_e, ny, nx))
-        for y in range(ny):
-            for x in range(nx):
-                sample_3d[:, y, x] = rng.poisson(flux * t_1d).astype(float)
-
-        data = nereids.from_counts_with_nuisance(sample_3d, flux_3d, background_3d)
-        result = nereids.spatial_map_typed(
-            data,
-            energies,
-            [u238_data],
-            solver="auto",
-            max_iter=50,
-        )
-        # Definitive signal that we routed through the counts-KL dispatch:
-        assert result.deviance_per_dof_map is not None, (
-            "from_counts_with_nuisance + solver='auto' should dispatch to "
-            "counts-KL (joint-Poisson), which populates deviance_per_dof_map. "
-            "None means the binding mis-dispatched to LM (issue #458 B4)."
         )
 
 
@@ -1124,17 +1078,6 @@ class TestSpatialMapBadValues:
         with pytest.raises(ValueError, match="uncertainty"):
             nereids.spatial_map_typed(data, energies, [u238_data], max_iter=10)
 
-    def test_rejects_nan_flux(self, u238_data):
-        energies = self._energies()
-        n_e = len(energies)
-        sample = np.full((n_e, 2, 2), 100.0)
-        flux = np.full((n_e, 2, 2), 200.0)
-        background = np.zeros((n_e, 2, 2))
-        flux[6, 1, 0] = np.nan
-        data = nereids.from_counts_with_nuisance(sample, flux, background)
-        with pytest.raises(ValueError, match="flux"):
-            nereids.spatial_map_typed(data, energies, [u238_data], max_iter=10)
-
     def test_accepts_negative_transmission(self, u238_data):
         # SAMMY does not reject negative transmission (noise / over-
         # subtraction); only finiteness is required, so this must NOT raise.
@@ -1189,7 +1132,7 @@ class TestFitCountsSpectrumTyped:
             open_beam_counts=open_beam,
             energies=energies,
             isotopes=[(u238_data, true_density)],
-            solver="kl",
+
             c=1.0,
             temperature_k=293.6,
             max_iter=200,
@@ -1268,7 +1211,7 @@ class TestFitCountsSpectrumTyped:
             open_beam_counts=open_beam,
             energies=energies,
             isotopes=[(u238_data, true_density)],
-            solver="kl",
+
             c=1.0,
             temperature_k=293.6,
             max_iter=200,
@@ -1615,7 +1558,7 @@ class TestPixelMasks:
         data = nereids.from_transmission(t, u)
         result = nereids.spatial_map_typed(
             data, energies, [u238_data],
-            solver="lm",
+
             dead_pixels=mask,
             max_iter=5,
         )
@@ -2486,7 +2429,7 @@ class TestVenusMlbwRegression:
             transmission=T_agg,
             uncertainty=sigT_agg,
             energies=E,
-            solver="lm",
+
             temperature_k=293.6,
             isotopes=[(hf177, 1.0e-5)],
             max_iter=100,
@@ -2608,7 +2551,7 @@ class TestVenusMlbwRegression:
             O_agg,
             E,
             isotopes=[(hf177, 1.0e-5)],
-            solver="kl",
+
             temperature_k=293.6,
             max_iter=200,
             background=False,
@@ -2711,7 +2654,7 @@ class TestFitEnergyRangeBindingParameter:
             uncertainty=np.ascontiguousarray(sigma[mask]),
             energies=np.ascontiguousarray(energies[mask]),
             isotopes=[(u238_data, true_density)],
-            solver="lm",
+
             temperature_k=293.6,
             max_iter=200,
         )
@@ -2723,7 +2666,7 @@ class TestFitEnergyRangeBindingParameter:
             uncertainty=sigma,
             energies=energies,
             isotopes=[(u238_data, true_density)],
-            solver="lm",
+
             temperature_k=293.6,
             max_iter=200,
             fit_energy_range=(e_min, e_max),
@@ -2806,7 +2749,7 @@ class TestFitEnergyRangeBindingParameter:
             uncertainty=sigma,
             energies=energies,
             isotopes=[(u238_data, 5.0 * true_density)],
-            solver="lm",
+
             temperature_k=293.6,
             max_iter=100,
         )
@@ -2855,7 +2798,7 @@ class TestFixDensities:
             uncertainty=sigma,
             energies=energies,
             isotopes=[(u238_data, true_density)],
-            solver="lm",
+
             temperature_k=300.0,  # seeded 50 K off
             fit_temperature=True,
             fix_densities=True,
@@ -2882,41 +2825,6 @@ class TestFixDensities:
         )
         assert np.isnan(float(r.uncertainties[0])), (
             f"frozen density must report NaN σ, got {r.uncertainties[0]}"
-        )
-
-    def test_fix_densities_kl_reports_temperature_uncertainty(self, u238_data):
-        """The KL transmission solver (``solver="kl"``) must also report a
-        finite temperature 1-σ with a density frozen — the parallel path the
-        LM tests don't exercise. Pre-fix a leftover full-index overwrite
-        clobbered ``temperature_k_unc`` to None on this path (review R2 P0)."""
-        energies = np.linspace(1.0, 30.0, 400)
-        true_density = 8.0e-4
-        true_temp = 350.0
-        t = np.asarray(
-            nereids.forward_model(
-                energies, [(u238_data, true_density)], temperature_k=true_temp
-            )
-        )
-        sigma = np.full_like(t, 0.005)
-        r = nereids.fit_spectrum_typed(
-            transmission=t,
-            uncertainty=sigma,
-            energies=energies,
-            isotopes=[(u238_data, true_density)],
-            solver="kl",
-            temperature_k=300.0,
-            fit_temperature=True,
-            fix_densities=True,
-            max_iter=200,
-        )
-        assert bool(r.converged) is True
-        assert r.densities[0] == true_density
-        assert r.temperature_k is not None
-        # The regression: temperature_k_unc was None pre-fix on the KL path.
-        assert r.temperature_k_unc is not None
-        assert np.isfinite(r.temperature_k_unc) and r.temperature_k_unc > 0.0, (
-            "KL frozen-density temperature σ must be finite positive, "
-            f"got {r.temperature_k_unc}"
         )
 
     def test_fix_densities_counts_path_holds_density_and_reports_uncertainty(
@@ -2946,7 +2854,7 @@ class TestFixDensities:
             open_beam_counts=open_beam,
             energies=energies,
             isotopes=[(u238_data, true_density)],
-            solver="kl",
+
             c=1.0,
             temperature_k=300.0,
             fit_temperature=True,
@@ -2992,7 +2900,7 @@ class TestFixDensities:
                 open_beam_counts=open_beam,
                 energies=energies,
                 isotopes=[(u238_data, true_density)],
-                solver="kl",
+
                 c=1.0,
                 temperature_k=300.0,
                 fit_temperature=True,
@@ -3034,7 +2942,7 @@ class TestFixDensities:
             open_beam_counts=open_beam,
             energies=energies,
             isotopes=[(u238_data, true_density)],
-            solver="kl",
+
             c=1.0,
             temperature_k=300.0,
             fit_temperature=True,
@@ -3043,67 +2951,6 @@ class TestFixDensities:
         assert float(default.temperature_k_unc) == t_un, (
             "default (flag absent) must equal scale_by_chi2=False"
         )
-
-    def test_scale_by_chi2_transmission_kl_scales_by_reduced_chi2(self, u238_data):
-        """Issue #638 (review R1): on the transmission Poisson-KL path
-        (``fit_spectrum_typed(solver="kl")``), ``scale_by_chi2=True`` scales σ by
-        ``sqrt(reduced_chi_squared)`` — the SAME Gaussian goodness-of-fit the
-        result reports, the identical prescription the LM path applies — NOT a
-        Poisson deviance on transmission fractions. The direction guard is the
-        regression check: a deliberately poor fit (reduced-χ² > 1) must GROW σ;
-        the original bug scaled by the transmission Poisson deviance, which gave
-        ``D ≪ dof`` on a poor pseudo-Poisson fit and SHRANK σ (~30×)."""
-        energies = np.linspace(1.0, 30.0, 300)
-        true_density = 8.0e-4
-        t_clean = np.asarray(
-            nereids.forward_model(energies, [(u238_data, true_density)])
-        )
-        sigma = 0.01 * np.maximum(t_clean, 0.01)
-
-        # ±k (relative) high-frequency zig-zag the smooth density model cannot
-        # absorb. Multiplicative so transmission stays strictly positive; since
-        # σ = 0.01·max(t, 0.01), the reported Gaussian reduced-χ² ≈ (100·k)².
-        def zigzag(k):
-            sign = np.where(np.arange(t_clean.size) % 2 == 0, 1.0, -1.0)
-            return t_clean * (1.0 + k * sign)
-
-        def check(t):
-            def run(scale):
-                return nereids.fit_spectrum_typed(
-                    transmission=t,
-                    uncertainty=sigma,
-                    energies=energies,
-                    isotopes=[(u238_data, 5.0e-4)],
-                    solver="kl",
-                    max_iter=200,
-                    scale_by_chi2=scale,
-                )
-
-            unscaled = run(False)
-            scaled = run(True)
-            assert bool(unscaled.converged) and bool(scaled.converged)
-            rcs = float(scaled.reduced_chi_squared)
-            # The flag only rescales the post-convergence covariance, so the fit
-            # (and its reported GOF) is identical between the two runs.
-            assert float(unscaled.reduced_chi_squared) == pytest.approx(rcs, rel=1e-9)
-            assert np.isfinite(rcs) and rcs > 0.0
-            factor = float(np.sqrt(rcs))
-            s_un = float(unscaled.uncertainties[0])
-            s_sc = float(scaled.uncertainties[0])
-            assert s_sc == pytest.approx(s_un * factor, rel=1e-6), (
-                f"σ_scaled {s_sc} must equal σ_unscaled {s_un} × sqrt(rcs {rcs})"
-            )
-            return rcs, s_sc / s_un
-
-        # Poor fit (±3% → reduced-χ² ≈ 9 > 1): σ GROWS (bug inverted this).
-        rcs_poor, ratio_poor = check(zigzag(0.03))
-        assert rcs_poor > 1.0, f"zig-zag fit should give reduced-χ² > 1, got {rcs_poor}"
-        assert ratio_poor > 1.0, f"poor fit must grow σ, ratio = {ratio_poor}"
-
-        # Good fit (±0.3% → reduced-χ² ≈ 0.09 < 1): σ shrinks.
-        rcs_good, ratio_good = check(zigzag(0.003))
-        assert rcs_good < 1.0, f"clean-ish fit should give reduced-χ² < 1, got {rcs_good}"
-        assert ratio_good < 1.0, f"good fit must shrink σ, ratio = {ratio_good}"
 
     def test_fix_densities_spatial_map_holds_density(self, u238_data):
         """``spatial_map_typed`` must freeze densities per pixel: the frozen
@@ -3171,7 +3018,7 @@ class TestFixDensities:
             energies=energies,
             # index 0 frozen at truth; index 1 seeded off and left free.
             isotopes=[(u238_data, d_a_true), (iso_b, 5.0e-4)],
-            solver="lm",
+
             temperature_k=293.6,
             density_free=[False, True],
             max_iter=200,
@@ -3206,7 +3053,7 @@ class TestFixDensities:
                 uncertainty=sigma,
                 energies=energies,
                 isotopes=[(u238_data, 8.0e-4)],
-                solver="lm",
+
                 temperature_k=293.6,
                 fix_densities=True,  # freeze the only param, nothing else free
             )
@@ -3376,7 +3223,7 @@ class TestFitEnergyScaleRecovery:
             uncertainty=sigma,
             energies=e_meas,
             isotopes=[(u238, TRUE_DENSITY)],
-            solver="lm",
+
             temperature_k=293.6,
             max_iter=200,
         )
@@ -3512,7 +3359,7 @@ class TestFitEnergyScaleRecovery:
             open_beam_counts=open_beam,
             energies=e_meas,
             isotopes=[(u238, TRUE_DENSITY)],
-            solver="kl",
+
             c=1.0,
             temperature_k=293.6,
             max_iter=200,
@@ -3591,7 +3438,7 @@ class TestFitEnergyScaleRecovery:
             uncertainty=sigma,
             energies=e_meas,
             isotopes=[(u238, TRUE_DENSITY)],
-            solver="lm",
+
             temperature_k=TRUE_TEMP - 60.0,  # seeded 60 K off
             fit_temperature=True,
             fit_energy_scale=True,
@@ -3647,7 +3494,7 @@ class TestFitEnergyScaleRecovery:
             uncertainty=sigma,
             energies=energies,
             isotopes=[(u238, 3.0e-4)],
-            solver="lm",
+
             fit_energy_scale=True,
             t0_init_us=0.0,
             l_scale_init=1.0,
@@ -3675,7 +3522,7 @@ class TestFitEnergyScaleRecovery:
             uncertainty=sigma,
             energies=energies,
             isotopes=[(u238, 3.0e-4)],
-            solver="lm",
+
             max_iter=50,
         )
         assert r_plain.corrected_energies(energies) is None
@@ -3808,37 +3655,6 @@ class TestStubConformance:
     stub vs the compiled extension.  These tests close that gap on the
     runtime side.
     """
-
-    def test_from_counts_with_nuisance_importable_and_introspectable(self):
-        """M5 regression: the symbol must be importable from ``nereids``,
-        callable, AND its signature must be introspectable via
-        ``inspect.signature``.
-
-        Tooling and users that rely on runtime signature introspection
-        (``inspect.signature``) — e.g. IDE REPL completions, Sphinx
-        ``autodoc``, ``help()`` — need the runtime signature to stay
-        consistent with the stub.  Static type checkers (mypy / pyright)
-        read the ``.pyi`` directly and don't use runtime introspection,
-        but a divergence between the stub and the compiled extension
-        still misleads either audience.  This test catches stub/runtime
-        drift in both directions.
-        """
-        import inspect
-
-        from nereids import from_counts_with_nuisance  # noqa: F401
-
-        # Stub fix means a static type-checker would now accept this
-        # `getattr` path too; the runtime check below is the regression
-        # gate against future re-drift.
-        assert callable(nereids.from_counts_with_nuisance)
-        sig = inspect.signature(nereids.from_counts_with_nuisance)
-        params = list(sig.parameters.keys())
-        # Parameter names must match the PyO3 binding signature so the
-        # stub stays in lock-step with runtime introspection.
-        assert params == ["sample_counts", "flux", "background"], (
-            f"from_counts_with_nuisance signature drifted from stub: "
-            f"got {params!r}"
-        )
 
     def test_runtime_exports_present_in_stub(self):
         """Every public (non-underscore) attribute on the compiled
@@ -4428,7 +4244,7 @@ class TestMultiplicativeBaseline:
             uncertainty=sigma,
             energies=energies,
             isotopes=[(data, true_density)],
-            solver="lm",
+
             temperature_k=300.0,           # 50 K off
             fit_temperature=True,
             fit_energy_scale=True,         # seeds t0=0, l_scale=1
@@ -4467,7 +4283,7 @@ class TestMultiplicativeBaseline:
             uncertainty=sigma,
             energies=energies,
             isotopes=[(u238_data, true_density)],
-            solver="lm",
+
             temperature_k=300.0,  # seeded 50 K off
             fit_temperature=True,
             fix_densities=True,
@@ -4504,7 +4320,7 @@ class TestMultiplicativeBaseline:
             open_beam_counts=open_beam,
             energies=energies,
             isotopes=[(u238_data, true_density)],
-            solver="kl",
+
             fix_densities=True,
             baseline=True,
             max_iter=500,
@@ -4527,7 +4343,7 @@ class TestMultiplicativeBaseline:
             uncertainty=np.full_like(t, 0.005),
             energies=energies,
             isotopes=[(u238_data, 5.0e-4)],
-            solver="lm",
+
         )
         assert r.baseline is None
         assert r.baseline_e_ref_ev is None
@@ -4587,7 +4403,7 @@ class TestMultiplicativeBaseline:
             uncertainty=np.full_like(t, 0.005),
             energies=energies,
             isotopes=[(u238_data, true_density)],
-            solver="lm",
+
             fix_densities=True,
             background=True,
             fit_anorm=False,
@@ -4642,7 +4458,7 @@ class TestMultiplicativeBaseline:
             uncertainty=sigma,
             energies=energies,
             isotopes=[(u238_data, true_density)],
-            solver="lm",
+
             fix_densities=True,
             baseline=True,
             b0_init=1.3,  # outside the default (0.9, 1.1) box
@@ -4669,7 +4485,7 @@ class TestMultiplicativeBaseline:
             uncertainty=np.full_like(t, 0.005),
             energies=energies,
             isotopes=[(u238_data, 5.0e-4)],
-            solver="lm",
+
             fit_temperature=True,
             background=True,  # fit_anorm defaults True
             max_iter=5,

@@ -5,7 +5,6 @@
 //!
 //! This is the building block for the spatial mapping pipeline.
 //!
-//! Uses `UnifiedFitConfig` with `SolverConfig` and typed `InputData` variants.
 
 use std::fmt;
 use std::sync::Arc;
@@ -15,7 +14,6 @@ use nereids_endf::resonance::ResonanceData;
 use nereids_fitting::joint_poisson::{self, JointPoissonFitConfig, JointPoissonObjective};
 use nereids_fitting::lm::{self, FitModel, LmConfig, LmResult};
 use nereids_fitting::parameters::{FitParameter, ParameterSet};
-use nereids_fitting::poisson::{self, PoissonConfig};
 use nereids_fitting::transmission_model::{
     EnergyScaleTransmissionModel, MultiplicativeBaselineModel, NormalizedTransmissionModel,
     PrecomputedTransmissionModel, TransmissionFitModel,
@@ -214,8 +212,6 @@ struct BaselineIndices {
 #[derive(Debug, Clone)]
 pub enum InputData {
     /// Pre-normalized transmission with Gaussian uncertainties.
-    ///
-    /// Use with LM (default) or Poisson KL (opt-in for low-count T data).
     Transmission {
         /// Measured transmission T(E), values typically in [0, 2].
         transmission: Vec<f64>,
@@ -233,17 +229,6 @@ pub enum InputData {
         /// Open-beam counts per energy bin (normalization reference).
         open_beam_counts: Vec<f64>,
     },
-    /// Counts with pre-estimated nuisance parameters (power users).
-    ///
-    /// Use when you want to inspect or override the flux estimate before fitting.
-    CountsWithNuisance {
-        /// Sample counts per energy bin.
-        sample_counts: Vec<f64>,
-        /// Estimated flux spectrum (from open beam spatial average).
-        flux: Vec<f64>,
-        /// Estimated detector background spectrum.
-        background: Vec<f64>,
-    },
 }
 
 impl InputData {
@@ -252,119 +237,26 @@ impl InputData {
         match self {
             Self::Transmission { transmission, .. } => transmission.len(),
             Self::Counts { sample_counts, .. } => sample_counts.len(),
-            Self::CountsWithNuisance { sample_counts, .. } => sample_counts.len(),
         }
     }
-
-    /// Whether this is count data (Poisson-native).
-    pub fn is_counts(&self) -> bool {
-        matches!(self, Self::Counts { .. } | Self::CountsWithNuisance { .. })
-    }
 }
 
-/// Solver-specific configuration.
-///
-/// Carries the full solver config inside each variant, making invalid
-/// combinations unrepresentable.
-#[derive(Debug, Clone, Default)]
-pub enum SolverConfig {
-    /// Levenberg-Marquardt chi-squared minimizer (transmission path).
-    LevenbergMarquardt(LmConfig),
-    /// Poisson-KL counts-domain fitter.
-    ///
-    /// For **counts** inputs this dispatches to the joint-Poisson profile-
-    /// binomial-deviance path (`joint_poisson_fit`), validated against
-    /// synthetic counts benchmarks and locked by a real-VENUS counts
-    /// regression test on the committed aggregated-Hf fixture.  Uses an explicit
-    /// `c = Q_s/Q_ob` from `CountsBackgroundConfig::c` and reports
-    /// `D/(n − k)` as the primary
-    /// GOF.  Stage-1 damped Fisher + optional Nelder-Mead polish (see
-    /// [`nereids_fitting::joint_poisson::JointPoissonFitConfig`]).
-    ///
-    /// For **transmission** inputs this dispatches to Poisson NLL on the
-    /// transmission values directly (legacy path, unchanged).  The payload
-    /// `PoissonConfig` carries `max_iter` common to both dispatches.
-    PoissonKL(PoissonConfig),
-    /// Automatic: Counts → PoissonKL (counts-domain joint-Poisson),
-    /// Transmission → LM.
-    #[default]
-    Auto,
-}
-
-/// Background model for the counts fitting engine.
-///
-/// In the counts domain, the forward model is:
-///   Y(E) = α₁ · [Φ(E) · exp(-Σ nᵢσᵢ(E))] + α₂ · B(E)
-///
-/// where Φ(E) is the incident flux and B(E) is detector/gamma background.
-/// The reference Φ(E) / B(E) spectra are supplied by the caller or by
-/// spatial pre-processing; this config only controls the fitted scale factors.
-///
-/// Important distinction:
-/// - This is a detector-space counts background model `B(E)`.
-/// - It is NOT the same as the transmission-lift background used by
-///   `BackgroundConfig`, which models additive uplift of the apparent
-///   transmission curve (for example gamma-tail structure that pushes
-///   transmission upward).
-///
-/// For VENUS MCP/TPX event detectors, the current working assumption is:
-/// - raw/open-beam is the correct normalization baseline
-/// - dark-current / CCD-style electronic offset is not modeled
-/// - rare ghost counts may exist at the hardware level, but are currently
-///   treated as negligible unless a detector-background reference spectrum
-///   is explicitly provided
-///
-/// This is structurally different from the transmission background model
-/// ([`BackgroundConfig`]) because:
-/// - Φ and B are reference spectra, not fitted per pixel
-/// - α₁ and α₂ are optional per-pixel scale corrections
-/// - All terms are non-negative (required for valid Poisson NLL)
+/// Sample to open-beam exposure ratio for the joint-Poisson fit.
 #[derive(Debug, Clone)]
 pub struct CountsBackgroundConfig {
-    /// **Research-only.** Initial α₁ flux-scale value used by
-    /// [`crate::pipeline::evaluate_jacobian_and_fisher`] (Fisher-info
-    /// research helper, Epic #394).  Not honoured by the production fit
-    /// path; `SolverConfig::PoissonKL` profiles the flux via `λ̂` and
-    /// rejects alpha fitting.
-    pub alpha_1_init: f64,
-    /// **Research-only.** Initial α₂ detector-bg-scale value, same
-    /// provisions as `alpha_1_init`.
-    pub alpha_2_init: f64,
-    /// **Research-only.** Fit α₁ flag — only consumed by
-    /// `evaluate_jacobian_and_fisher`.  Passing `true` through
-    /// `SolverConfig::PoissonKL` on counts input yields an error.
-    pub fit_alpha_1: bool,
-    /// **Research-only.** Fit α₂ flag — see `fit_alpha_1`.
-    pub fit_alpha_2: bool,
-    /// Proton-charge ratio `c = Q_s / Q_ob` for the counts-KL solver.
-    ///
-    /// Default `1.0`, correct only when the caller has already PC-
-    /// normalized the open-beam counts so that `flux = c · O`.  For the
-    /// counts-KL dispatch (`SolverConfig::PoissonKL` on counts input),
-    /// set this to the actual `Q_sample / Q_open_beam` ratio and pass
-    /// raw open-beam counts — the joint-Poisson solver will profile
-    /// `λ̂` itself.  Ignored by LM paths.
+    /// Proton-charge ratio Q_sample / Q_open_beam.
     pub c: f64,
 }
 
 impl Default for CountsBackgroundConfig {
     fn default() -> Self {
-        Self {
-            alpha_1_init: 1.0,
-            alpha_2_init: 1.0,
-            fit_alpha_1: false,
-            fit_alpha_2: false,
-            c: 1.0,
-        }
+        Self { c: 1.0 }
     }
 }
 
 // ── Phase 2: UnifiedFitConfig + fit_spectrum_typed ───────────────────────
 
 /// Unified fit configuration for all data types and solvers.
-///
-/// Carries both transmission and counts background configs, and uses
-/// [`SolverConfig`] (which embeds solver-specific tuning).
 #[derive(Debug, Clone)]
 pub struct UnifiedFitConfig {
     // ── Physics (shared by both engines) ──
@@ -383,8 +275,8 @@ pub struct UnifiedFitConfig {
     /// lower bound.
     scale_by_chi2: bool,
 
-    // ── Solver ──
-    solver: SolverConfig,
+    pub lm_config: LmConfig,
+    pub counts_max_iter: usize,
 
     // ── Background models (engine-specific) ──
     /// SAMMY-style background for the transmission engine.
@@ -570,7 +462,8 @@ impl UnifiedFitConfig {
             fit_temperature: false,
             compute_covariance: true,
             scale_by_chi2: false,
-            solver: SolverConfig::Auto,
+            lm_config: LmConfig::default(),
+            counts_max_iter: JointPoissonFitConfig::default().max_iter,
             transmission_background: None,
             multiplicative_baseline: None,
             counts_background: None,
@@ -624,8 +517,8 @@ impl UnifiedFitConfig {
     // ── Builder methods ──
 
     #[must_use]
-    pub fn with_solver(mut self, solver: SolverConfig) -> Self {
-        self.solver = solver;
+    pub fn with_lm_config(mut self, config: LmConfig) -> Self {
+        self.lm_config = config;
         self
     }
 
@@ -985,9 +878,6 @@ impl UnifiedFitConfig {
     pub fn initial_densities(&self) -> &[f64] {
         &self.initial_densities
     }
-    pub fn solver(&self) -> &SolverConfig {
-        &self.solver
-    }
     pub fn fit_temperature(&self) -> bool {
         self.fit_temperature
     }
@@ -1118,34 +1008,10 @@ impl UnifiedFitConfig {
             .filter(|&i| !self.density_is_fixed(i))
             .count()
     }
-
-    /// Resolve `SolverConfig::Auto` into a concrete solver for the given input.
-    pub(crate) fn effective_solver(&self, input: &InputData) -> SolverConfig {
-        match &self.solver {
-            SolverConfig::Auto => {
-                if input.is_counts() {
-                    SolverConfig::PoissonKL(PoissonConfig::default())
-                } else {
-                    SolverConfig::LevenbergMarquardt(LmConfig::default())
-                }
-            }
-            other => other.clone(),
-        }
-    }
 }
 
 /// Fit a single spectrum using the typed input data API.
 ///
-/// Dispatches to the correct fitting engine based on the `InputData` variant
-/// and solver configuration:
-///
-/// | Input | Solver | Path |
-/// |-------|--------|------|
-/// | Transmission | LM | LM chi-squared with optional SAMMY background |
-/// | Transmission | KL | Poisson NLL on transmission with optional background |
-/// | Counts | KL | Poisson NLL on raw counts (statistically optimal) |
-/// | Counts | LM | Convert to T internally and route to LM |
-/// | CountsWithNuisance | KL | Direct Poisson with user-supplied nuisance |
 pub fn fit_spectrum_typed(
     input: &InputData,
     config: &UnifiedFitConfig,
@@ -1209,26 +1075,6 @@ pub fn fit_spectrum_typed(
                 )));
             }
         }
-        InputData::CountsWithNuisance {
-            sample_counts,
-            flux,
-            background,
-        } => {
-            if flux.len() != sample_counts.len() {
-                return Err(PipelineError::ShapeMismatch(format!(
-                    "flux length {} != sample_counts length {}",
-                    flux.len(),
-                    sample_counts.len(),
-                )));
-            }
-            if background.len() != sample_counts.len() {
-                return Err(PipelineError::ShapeMismatch(format!(
-                    "background length {} != sample_counts length {}",
-                    background.len(),
-                    sample_counts.len(),
-                )));
-            }
-        }
     }
 
     // Reject a malformed caller-supplied precomputed cross-section stack here,
@@ -1236,157 +1082,16 @@ pub fn fit_spectrum_typed(
     // on `xs[0].len()` / an over-long row, or silently mis-fit).
     validate_precomputed_cross_sections(config)?;
 
-    let effective_solver = config.effective_solver(input);
-
-    match (input, &effective_solver) {
-        // ── Transmission + LM: the well-tested path ──
-        (
-            InputData::Transmission {
-                transmission,
-                uncertainty,
-            },
-            SolverConfig::LevenbergMarquardt(lm_cfg),
-        ) => fit_transmission_lm(transmission, uncertainty, config, lm_cfg),
-
-        // ── Transmission + KL: Poisson NLL on transmission values ──
-        (
-            InputData::Transmission {
-                transmission,
-                uncertainty,
-            },
-            SolverConfig::PoissonKL(poisson_cfg),
-        ) => fit_transmission_poisson(transmission, uncertainty, config, poisson_cfg),
-
-        // ── Counts + KL: joint-Poisson profile-binomial-deviance path ──
-        //
-        // The counts-KL solver is now the joint-Poisson fitter, validated
-        // against synthetic benchmarks and a real-VENUS regression gate.  Uses the
-        // explicit `c = Q_s/Q_ob` from `CountsBackgroundConfig::c` and
-        // reports `D/(n − k)` as the primary
-        // GOF.  Detector-space counts background `B_det` is assumed zero
-        // here; the `CountsWithNuisance` arm lets callers supply a
-        // detector-bg spectrum.
-        (
-            InputData::Counts {
-                sample_counts,
-                open_beam_counts,
-            },
-            SolverConfig::PoissonKL(poisson_cfg),
-        ) => {
-            let bg = vec![0.0f64; n_e];
-            fit_counts_joint_poisson(
-                sample_counts,
-                open_beam_counts,
-                &bg,
-                config,
-                &poisson_to_joint_poisson_config(poisson_cfg, config),
-            )
-        }
-
-        // ── CountsWithNuisance + KL: user-supplied nuisance ──
-        (
-            InputData::CountsWithNuisance {
-                sample_counts,
-                flux,
-                background,
-            },
-            SolverConfig::PoissonKL(poisson_cfg),
-        ) => fit_counts_joint_poisson(
+    match input {
+        InputData::Transmission {
+            transmission,
+            uncertainty,
+        } => fit_transmission_lm(transmission, uncertainty, config, &config.lm_config),
+        InputData::Counts {
             sample_counts,
-            flux,
-            background,
-            config,
-            &poisson_to_joint_poisson_config(poisson_cfg, config),
-        ),
-
-        // ── Counts + LM: convert to transmission (approximate path) ──
-        //
-        // This is NOT a native counts-domain LM engine.  Counts are divided
-        // (sample/OB) to produce transmission, with σ ≈ √max(sample,1)/OB
-        // as a simplified Poisson-to-Gaussian conversion.  Poisson structure
-        // is lost.  For statistically correct low-count fitting, use the
-        // Poisson KL solver (`solver="kl"` or `SolverConfig::Auto`), which
-        // now routes to the joint-Poisson path.
-        (
-            InputData::Counts {
-                sample_counts,
-                open_beam_counts,
-            },
-            SolverConfig::LevenbergMarquardt(lm_cfg),
-        ) => {
-            let (transmission, uncertainty) =
-                counts_to_transmission(sample_counts, open_beam_counts);
-            fit_transmission_lm(&transmission, &uncertainty, config, lm_cfg)
-        }
-
-        // ── CountsWithNuisance + LM: not meaningful ──
-        (InputData::CountsWithNuisance { .. }, SolverConfig::LevenbergMarquardt(_)) => {
-            Err(PipelineError::InvalidParameter(
-                "CountsWithNuisance requires a counts-domain solver (LM cannot use nuisance parameters)"
-                    .into(),
-            ))
-        }
-
-        // Auto should be resolved by effective_solver
-        (_, SolverConfig::Auto) => unreachable!("Auto should be resolved before dispatch"),
+            open_beam_counts,
+        } => fit_counts_joint_poisson(sample_counts, open_beam_counts, config),
     }
-}
-
-/// Translate the user-facing `PoissonConfig` (payload of `SolverConfig::PoissonKL`)
-/// into the internal `JointPoissonFitConfig` required by `joint_poisson_fit`.
-///
-/// Copies `max_iter` (the only field both structures meaningfully share) and
-/// applies any spatial-level polish override carried on the `UnifiedFitConfig`.
-fn poisson_to_joint_poisson_config(
-    poisson_cfg: &PoissonConfig,
-    config: &UnifiedFitConfig,
-) -> JointPoissonFitConfig {
-    let mut jp_cfg = JointPoissonFitConfig {
-        max_iter: poisson_cfg.max_iter,
-        scale_by_chi2: config.scale_by_chi2,
-        ..Default::default()
-    };
-    if let Some(override_val) = config.counts_enable_polish() {
-        jp_cfg.enable_polish = override_val;
-    }
-    jp_cfg
-}
-
-/// Convert counts to transmission: T = sample/open_beam, σ = √(max(sample,1))/open_beam.
-///
-/// Zero-count bins (sample == 0) get σ = 1e10 so the fitter effectively ignores them.
-/// Near-zero open beam bins use a floor of 1e-10 to avoid division by zero.
-/// Convert raw counts to transmission with approximate Poisson uncertainty.
-///
-/// This is a simplified conversion for the Counts+LM fallback path.
-/// The uncertainty σ ≈ √max(sample,1)/OB is a Gaussian approximation of
-/// Poisson statistics, valid when counts are high (≥ ~20).  At low counts,
-/// this overestimates confidence relative to the Poisson KL solver.
-///
-/// Zero-count and zero-OB bins are marked with sentinel uncertainties
-/// (1e10 and 1e30 respectively) so the LM solver effectively ignores them.
-fn counts_to_transmission(sample: &[f64], open_beam: &[f64]) -> (Vec<f64>, Vec<f64>) {
-    let transmission: Vec<f64> = sample
-        .iter()
-        .zip(open_beam.iter())
-        .map(|(&s, &ob)| if ob > 0.0 { s / ob } else { 0.0 })
-        .collect();
-    let uncertainty: Vec<f64> = sample
-        .iter()
-        .zip(open_beam.iter())
-        .map(|(&s, &ob)| {
-            if ob <= 0.0 {
-                // No open beam signal — treat as dead bin
-                1e30
-            } else if s <= 0.0 {
-                // Zero sample counts — large σ so the fitter ignores this bin
-                1e10
-            } else {
-                s.max(1.0).sqrt() / ob.max(1e-10)
-            }
-        })
-        .collect();
-    (transmission, uncertainty)
 }
 
 /// Transmission + LM path.
@@ -1548,150 +1253,6 @@ fn fit_transmission_lm(
     Ok(sr)
 }
 
-/// Transmission + Poisson KL path.
-///
-/// Uses the same model architecture as the LM path:
-/// - `EnergyScaleTransmissionModel` when energy-scale fitting is enabled
-/// - `NormalizedTransmissionModel` for SAMMY-style background (Anorm + BackA/B/C)
-/// - Poisson NLL handles negative model predictions via smooth extrapolation
-fn fit_transmission_poisson(
-    measured_t: &[f64],
-    sigma: &[f64],
-    config: &UnifiedFitConfig,
-    poisson_cfg: &PoissonConfig,
-) -> Result<SpectrumFitResult, PipelineError> {
-    // SAMMY EMIN/EMAX-equivalent fit-energy-range (#514): the legacy
-    // transmission-domain `poisson_fit` does not honour an active mask,
-    // so silently routing the data here when the user set a fit range
-    // would bias the fit by including out-of-range bins (margin region)
-    // in the cost function.  Hard-reject up-front rather than producing
-    // a misleading "successful" fit.  Joint-Poisson (counts) and LM
-    // transmission both honour the mask correctly.
-    if config.fit_energy_range().is_some() {
-        return Err(PipelineError::InvalidParameter(
-            "fit_energy_range is not supported for the transmission + \
-             Poisson-KL solver path. Use joint-Poisson (provide sample + \
-             open-beam counts) or switch to the LM transmission solver."
-                .into(),
-        ));
-    }
-
-    let mut poisson_cfg = poisson_cfg.clone();
-    poisson_cfg.compute_covariance = config.compute_covariance;
-    let poisson_cfg = &poisson_cfg;
-
-    let n_density_params = config.n_density_params();
-    let mut param_vec = build_density_params(config);
-
-    let temperature_index = append_temperature_param(&mut param_vec, config);
-    let energy_scale_indices = append_energy_scale_params(&mut param_vec, config);
-
-    // Issue #608: peak-match seed for (t0, L_scale) — see fit_transmission_lm.
-    seed_energy_scale_in_params(&mut param_vec, energy_scale_indices, measured_t, config);
-
-    // Background parameters — use same SAMMY-style model as LM, with the
-    // same partial-BackD/BackF rejection.
-    if let Some(bg) = config.transmission_background.as_ref() {
-        validate_transmission_background(bg)?;
-    }
-    let bg_indices = config
-        .transmission_background
-        .as_ref()
-        .map(|bg| append_background_params(&mut param_vec, bg));
-
-    // Multiplicative-baseline parameters (issue #635) — appended LAST,
-    // same layout as the LM path.
-    validate_multiplicative_baseline(config)?;
-    let bl_indices = config
-        .multiplicative_baseline
-        .as_ref()
-        .map(|bl| append_multiplicative_baseline_params(&mut param_vec, bl));
-
-    let mut params = ParameterSet::new(param_vec);
-
-    // Build inner model (energy-scale or precomputed)
-    let model: Box<dyn FitModel> = if let Some((t0_idx, ls_idx)) = energy_scale_indices {
-        build_energy_scale_transmission_model(config, t0_idx, ls_idx, temperature_index)?
-    } else {
-        build_transmission_model(config, n_density_params, temperature_index)?
-    };
-
-    // Wrap with NormalizedTransmissionModel for background (same as LM),
-    // then MultiplicativeBaselineModel OUTERMOST (issue #635) — the same
-    // Box-stacking as the LM path.
-    let mut stacked: Box<dyn FitModel> = model;
-    if let Some(bi) = bg_indices {
-        stacked = if let (Some(di), Some(fi)) = (bi.back_d, bi.back_f) {
-            Box::new(NormalizedTransmissionModel::new_with_exponential(
-                stacked,
-                config.energies(),
-                bi.anorm,
-                bi.back_a,
-                bi.back_b,
-                bi.back_c,
-                di,
-                fi,
-            ))
-        } else {
-            Box::new(NormalizedTransmissionModel::new(
-                stacked,
-                config.energies(),
-                bi.anorm,
-                bi.back_a,
-                bi.back_b,
-                bi.back_c,
-            ))
-        };
-    }
-    if let Some(bli) = bl_indices {
-        // No active mask here: this path hard-rejects fit_energy_range up
-        // front, so every bin participates and the full-grid positivity
-        // guard is the correct contract.
-        stacked = Box::new(MultiplicativeBaselineModel::new(
-            stacked,
-            config.energies(),
-            config.baseline_reference_energy(),
-            bli.b0,
-            bli.b1,
-            bli.b2,
-        ));
-    }
-    let pr = poisson::poisson_fit(&*stacked, measured_t, &mut params, poisson_cfg)?;
-    let result = poisson_to_lm_result(
-        &*stacked,
-        measured_t,
-        sigma,
-        &pr,
-        &params,
-        config.scale_by_chi2,
-    )?;
-
-    let free_indices = params.free_indices();
-    let mut sr = extract_result(
-        config,
-        &result,
-        n_density_params,
-        &free_indices,
-        bg_indices,
-        bl_indices,
-    )?;
-
-    // Temperature (value and 1-σ) is fully populated by `extract_result`,
-    // which maps the solver's FREE-only uncertainty vector through
-    // `free_indices` (issue #633). Do NOT re-derive it here: a prior
-    // full-layout `result.uncertainties.get(temperature_index)` overwrite
-    // clobbered the corrected σ with the wrong free slot (out of bounds →
-    // None in the all-frozen thermometry case). Mirror `fit_transmission_lm`
-    // and only overwrite the energy-scale outputs below.
-    if let Some((t0_idx, ls_idx)) = energy_scale_indices {
-        sr.t0_us = Some(result.params[t0_idx]);
-        sr.l_scale = Some(result.params[ls_idx]);
-        sr.energy_scale_flight_path_m = Some(config.flight_path_m);
-    }
-
-    Ok(sr)
-}
-
 /// Joint-Poisson counts-path fitter.
 ///
 /// Builds a pure transmission `FitModel` (density + optional temperature +
@@ -1700,10 +1261,6 @@ fn fit_transmission_poisson(
 /// `deviance_per_dof = Some(...)` as the primary GOF.
 /// `reduced_chi_squared` is set to the same value so GUI consumers that
 /// still read the legacy field see a deviance-based metric.
-///
-/// Current scope: `fit_alpha_1`, `fit_alpha_2`,
-/// and non-zero `detector_background` remain rejected (`λ̂` absorbs the
-/// global flux scale; `B_det` / alpha_2 wiring is not yet implemented).
 /// `transmission_background` with `A_n` + `B_A` / `B_B` / `B_C` is
 /// supported, subject to the operational rule that `B_A` must
 /// be enabled if any of `B_A` / `B_B` / `B_C` is enabled (benchmarked:
@@ -1713,29 +1270,8 @@ fn fit_transmission_poisson(
 fn fit_counts_joint_poisson(
     sample_counts: &[f64],
     flux: &[f64],
-    detector_background: &[f64],
     config: &UnifiedFitConfig,
-    jp_cfg: &JointPoissonFitConfig,
 ) -> Result<SpectrumFitResult, PipelineError> {
-    // ── Compatibility gates (deferred features are out of scope here) ──
-    if let Some(bg) = config.counts_background()
-        && (bg.fit_alpha_1 || bg.fit_alpha_2)
-    {
-        return Err(PipelineError::InvalidParameter(
-            "joint-Poisson solver does not support fit_alpha_1/fit_alpha_2: \
-             the profile lambda-hat absorbs the global flux scale (alpha_1 redundant); \
-             alpha_2 / B_det wiring is not yet implemented."
-                .into(),
-        ));
-    }
-    if detector_background.iter().any(|&v| v.abs() > 1e-12) {
-        return Err(PipelineError::InvalidParameter(
-            "joint-Poisson solver with non-zero detector_background is not yet supported \
-             (B_det wiring is deferred)."
-                .into(),
-        ));
-    }
-
     // ── Operational rule: B_A required if any additive term enabled ──
     if let Some(bg) = config.transmission_background.as_ref() {
         if bg.fit_back_d || bg.fit_back_f {
@@ -1780,11 +1316,9 @@ fn fit_counts_joint_poisson(
         let t_proxy: Vec<f64> = sample_counts
             .iter()
             .zip(flux.iter())
-            .zip(detector_background.iter())
-            .map(|((&s, &f), &b)| {
-                let den = f - b;
-                if den > 0.0 {
-                    ((s - b).max(0.0) / den).min(2.0)
+            .map(|(&s, &f)| {
+                if f > 0.0 {
+                    (s.max(0.0) / f).min(2.0)
                 } else {
                     1.0
                 }
@@ -1898,9 +1432,15 @@ fn fit_counts_joint_poisson(
         c,
         active_mask: active_mask_slice,
     };
-    let mut cfg = jp_cfg.clone();
-    cfg.compute_covariance = config.compute_covariance;
-    cfg.scale_by_chi2 = config.scale_by_chi2;
+    let mut cfg = JointPoissonFitConfig {
+        max_iter: config.counts_max_iter,
+        compute_covariance: config.compute_covariance,
+        scale_by_chi2: config.scale_by_chi2,
+        ..Default::default()
+    };
+    if let Some(polish) = config.counts_enable_polish() {
+        cfg.enable_polish = polish;
+    }
     // Solver / numeric failures map to PipelineError::Fitting — NOT
     // InvalidParameter (review R4): the binding taxonomy sends
     // InvalidParameter to Python ValueError (bad user input), and a
@@ -2607,9 +2147,6 @@ pub(crate) fn validate_precomputed_cross_sections(
 /// rejection) and by the per-pixel LM / JP dispatchers
 /// (single-spectrum rejection) so the `n_active < required` bound
 /// stays in lockstep across the spatial / single-spectrum boundary.
-/// The research-only `fit_alpha_1` / `fit_alpha_2` flags on
-/// `CountsBackgroundConfig` are *not* counted: the joint-Poisson
-/// dispatch rejects them up-front and the LM path never wires them.
 pub(crate) fn count_free_params(config: &UnifiedFitConfig) -> usize {
     // Frozen densities (issue #633) hold a fixed parameter slot but get
     // no Jacobian column, so they must not count toward the free-DoF
@@ -3109,73 +2646,6 @@ fn build_transmission_model(
     ))
 }
 
-/// Convert PoissonResult to LmResult with Pearson chi-squared.
-fn poisson_to_lm_result(
-    model: &dyn FitModel,
-    measured_t: &[f64],
-    sigma: &[f64],
-    pr: &poisson::PoissonResult,
-    params: &ParameterSet,
-    scale_by_chi2: bool,
-) -> Result<LmResult, PipelineError> {
-    let n_free = params.n_free();
-    let dof = measured_t.len().saturating_sub(n_free).max(1);
-    let y_model = model.evaluate(&pr.params)?;
-    let chi_sq: f64 = measured_t
-        .iter()
-        .zip(y_model.iter())
-        .zip(sigma.iter())
-        .map(|((obs, mdl), s)| {
-            let residual = obs - mdl;
-            (residual * residual) / (s * s).max(1e-30)
-        })
-        .sum();
-    let reduced_chi_squared = chi_sq / dof as f64;
-
-    // Issue #638: `scale_by_chi2` makes the transmission Poisson-KL path's
-    // covariance-only σ self-consistent with the goodness-of-fit THIS result
-    // reports — exactly as the LM transmission path does unconditionally
-    // (`lm.rs` #108.1, Numerical Recipes §15.6): `Cov → (χ²/ν)·Cov`, so
-    // `σ → σ·√(χ²/ν)`. It scales by the SAME Gaussian reduced-χ² (`chi_sq/dof`)
-    // surfaced in `reduced_chi_squared` below — NOT a Poisson deviance on the
-    // transmission fractions. The Poisson deviance assumes count statistics
-    // (Var ≈ mean); on transmission (~0..1) it is a pseudo-Poisson statistic,
-    // not a valid reduced-χ², and a good fit gives `D ≪ dof`, which would
-    // SHRINK σ far below the Cramér-Rao bound (the opposite of the flag's
-    // intent). Opt-in: the raw inverse-Fisher bound is the default; scaling
-    // needs a finite, positive reduced-χ². A perfect transmission fit
-    // (`chi_sq == 0`, so `reduced_chi_squared == 0` since `dof` is floored to 1
-    // above) or a non-finite model output leaves the raw bound untouched.
-    let (covariance, uncertainties) =
-        if scale_by_chi2 && reduced_chi_squared.is_finite() && reduced_chi_squared > 0.0 {
-            let sigma_factor = reduced_chi_squared.sqrt();
-            let covariance = pr.covariance.as_ref().map(|cov| {
-                let mut scaled = cov.clone();
-                for v in scaled.data.iter_mut() {
-                    *v *= reduced_chi_squared;
-                }
-                scaled
-            });
-            let uncertainties = pr
-                .uncertainties
-                .as_ref()
-                .map(|unc| unc.iter().map(|s| s * sigma_factor).collect());
-            (covariance, uncertainties)
-        } else {
-            (pr.covariance.clone(), pr.uncertainties.clone())
-        };
-
-    Ok(LmResult {
-        chi_squared: chi_sq,
-        reduced_chi_squared,
-        iterations: pr.iterations,
-        converged: pr.converged,
-        params: pr.params.clone(),
-        covariance,
-        uncertainties,
-    })
-}
-
 /// Uncertainty of the full-layout parameter `full_index`, read from the
 /// solver's FREE-only `uncertainties` vector.
 ///
@@ -3477,14 +2947,7 @@ pub struct SpectrumFitResult {
     /// positive flight path silently changes the t₀ term).  `None` when
     /// energy-scale fitting is not enabled.
     pub energy_scale_flight_path_m: Option<f64>,
-    /// Conditional binomial deviance divided by `(n − k)`
-    /// (primary GOF for the counts-KL dispatch, i.e.
-    /// `SolverConfig::PoissonKL` on `InputData::Counts` or
-    /// `InputData::CountsWithNuisance`).
-    ///
-    /// `Some(D/dof)` when the counts-KL (joint-Poisson) path was used;
-    /// `None` for the LM path and for transmission + PoissonKL (those
-    /// populate `reduced_chi_squared` with Pearson χ² / (n−k) instead).
+    /// Conditional binomial deviance per degree of freedom for counts fits.
     pub deviance_per_dof: Option<f64>,
     /// Fitted multiplicative-baseline coefficients `[b0, b1, b2]` (issue
     /// #635) for
@@ -3872,8 +3335,6 @@ mod tests {
         );
     }
 
-    // ── Phase 0: InputData + SolverConfig + CountsBackgroundConfig tests ──
-
     #[test]
     fn test_input_data_transmission_n_energies() {
         let data = InputData::Transmission {
@@ -3881,7 +3342,6 @@ mod tests {
             uncertainty: vec![0.01, 0.01, 0.01],
         };
         assert_eq!(data.n_energies(), 3);
-        assert!(!data.is_counts());
     }
 
     #[test]
@@ -3891,33 +3351,6 @@ mod tests {
             open_beam_counts: vec![100.0, 100.0, 100.0, 100.0],
         };
         assert_eq!(data.n_energies(), 4);
-        assert!(data.is_counts());
-    }
-
-    #[test]
-    fn test_input_data_counts_with_nuisance() {
-        let data = InputData::CountsWithNuisance {
-            sample_counts: vec![5.0, 6.0],
-            flux: vec![100.0, 100.0],
-            background: vec![0.5, 0.5],
-        };
-        assert_eq!(data.n_energies(), 2);
-        assert!(data.is_counts());
-    }
-
-    #[test]
-    fn test_solver_config_default_is_auto() {
-        let cfg = SolverConfig::default();
-        assert!(matches!(cfg, SolverConfig::Auto));
-    }
-
-    #[test]
-    fn test_counts_background_config_default() {
-        let cfg = CountsBackgroundConfig::default();
-        assert!((cfg.alpha_1_init - 1.0).abs() < f64::EPSILON);
-        assert!((cfg.alpha_2_init - 1.0).abs() < f64::EPSILON);
-        assert!(!cfg.fit_alpha_1);
-        assert!(!cfg.fit_alpha_2);
     }
 
     // ── Phase 2: fit_spectrum_typed tests ──
@@ -3983,8 +3416,7 @@ mod tests {
             None,
             vec![0.001],
         )
-        .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
+        .unwrap();
 
         let input = InputData::Transmission {
             transmission: t,
@@ -4014,8 +3446,7 @@ mod tests {
             None,
             vec![0.001],
         )
-        .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
+        .unwrap();
         let input = InputData::Transmission {
             transmission: t,
             uncertainty: sigma,
@@ -4175,8 +3606,7 @@ mod tests {
             None,
             vec![0.001],
         )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()));
+        .unwrap();
 
         let input = InputData::Counts {
             sample_counts: sample,
@@ -4208,8 +3638,7 @@ mod tests {
             None,
             vec![0.001],
         )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()));
+        .unwrap();
 
         let input = InputData::Counts {
             sample_counts: sample,
@@ -4222,74 +3651,6 @@ mod tests {
         // Wider tolerance for low counts
         assert!(
             (fitted - true_density).abs() / true_density < 0.30,
-            "density: fitted={fitted}, true={true_density}"
-        );
-    }
-
-    #[test]
-    fn test_typed_transmission_kl_recovers_density() {
-        let data = u238_single_resonance();
-        let true_density = 0.0005;
-        let energies: Vec<f64> = (0..201).map(|i| 1.0 + (i as f64) * 0.05).collect();
-        let (t, sigma) = synthetic_transmission(&data, true_density, &energies);
-
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![data],
-            vec!["U-238".into()],
-            0.0,
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()));
-
-        let input = InputData::Transmission {
-            transmission: t,
-            uncertainty: sigma,
-        };
-
-        let result = fit_spectrum_typed(&input, &config).unwrap();
-        assert!(result.converged, "KL on transmission should converge");
-        let fitted = result.densities[0];
-        assert!(
-            (fitted - true_density).abs() / true_density < 0.05,
-            "density: fitted={fitted}, true={true_density}"
-        );
-    }
-
-    #[test]
-    fn test_typed_counts_lm_auto_converts() {
-        // Counts + LM should auto-convert to transmission and fit
-        let data = u238_single_resonance();
-        let true_density = 0.0005;
-        let energies: Vec<f64> = (0..201).map(|i| 1.0 + (i as f64) * 0.05).collect();
-        let (sample, open_beam) = synthetic_counts(&data, true_density, &energies, 1000.0);
-
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![data],
-            vec!["U-238".into()],
-            0.0,
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
-
-        let input = InputData::Counts {
-            sample_counts: sample,
-            open_beam_counts: open_beam,
-        };
-
-        let result = fit_spectrum_typed(&input, &config).unwrap();
-        assert!(
-            result.converged,
-            "LM on auto-converted counts should converge"
-        );
-        let fitted = result.densities[0];
-        assert!(
-            (fitted - true_density).abs() / true_density < 0.10,
             "density: fitted={fitted}, true={true_density}"
         );
     }
@@ -4310,7 +3671,7 @@ mod tests {
             None,
             vec![0.001],
         )
-        .unwrap(); // SolverConfig::Auto by default
+        .unwrap();
 
         let input = InputData::Counts {
             sample_counts: sample,
@@ -4349,10 +3710,10 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig {
+        .with_lm_config(LmConfig {
             max_iter: 500,
             ..LmConfig::default()
-        }))
+        })
         .with_transmission_background(BackgroundConfig::default());
 
         let input = InputData::Transmission {
@@ -4376,32 +3737,6 @@ mod tests {
             "anorm: fitted={}, true={true_anorm}",
             result.anorm
         );
-    }
-
-    #[test]
-    fn test_typed_counts_with_nuisance_rejects_lm() {
-        let data = u238_single_resonance();
-        let energies: Vec<f64> = (0..10).map(|i| 1.0 + (i as f64) * 0.5).collect();
-
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![data],
-            vec!["U-238".into()],
-            0.0,
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
-
-        let input = InputData::CountsWithNuisance {
-            sample_counts: vec![10.0; 10],
-            flux: vec![100.0; 10],
-            background: vec![0.0; 10],
-        };
-
-        let result = fit_spectrum_typed(&input, &config);
-        assert!(result.is_err(), "CountsWithNuisance + LM should error");
     }
 
     /// Helper: build synthetic transmission at a given temperature.
@@ -4453,131 +3788,6 @@ mod tests {
         (t, sigma)
     }
 
-    #[test]
-    fn test_typed_poisson_kl_with_temperature() {
-        let data = u238_single_resonance();
-        let true_density = 0.0005;
-        let true_temp = 350.0;
-        let energies: Vec<f64> = (0..201).map(|i| 1.0 + (i as f64) * 0.05).collect();
-        let (t, sigma) = synthetic_transmission_at_temp(&data, true_density, true_temp, &energies);
-
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![data],
-            vec!["U-238".into()],
-            300.0, // initial guess (off by 50 K)
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig {
-            max_iter: 500,
-            ..PoissonConfig::default()
-        }))
-        .with_fit_temperature(true);
-
-        let input = InputData::Transmission {
-            transmission: t,
-            uncertainty: sigma,
-        };
-
-        let result = fit_spectrum_typed(&input, &config).unwrap();
-
-        // Check density recovery (within 1%)
-        let fitted_density = result.densities[0];
-        assert!(
-            (fitted_density - true_density).abs() / true_density < 0.01,
-            "density: fitted={fitted_density}, true={true_density}, ratio={}",
-            (fitted_density - true_density).abs() / true_density,
-        );
-
-        // Check temperature recovery (within 1 K)
-        let fitted_temp = result
-            .temperature_k
-            .expect("temperature_k should be Some when fit_temperature=true");
-        assert!(
-            (fitted_temp - true_temp).abs() < 1.0,
-            "temperature: fitted={fitted_temp}, true={true_temp}, delta={}",
-            (fitted_temp - true_temp).abs(),
-        );
-    }
-
-    #[test]
-    fn test_typed_poisson_kl_with_temperature_and_background() {
-        let data = u238_single_resonance();
-        let true_density = 0.0005;
-        let true_temp = 350.0;
-        let true_b0 = 0.012;
-        let true_b1 = 0.008;
-        let energies: Vec<f64> = (0..201).map(|i| 1.0 + (i as f64) * 0.05).collect();
-        let (t, sigma) = synthetic_transmission_at_temp(&data, true_density, true_temp, &energies);
-        let measured_t: Vec<f64> = t
-            .iter()
-            .zip(energies.iter())
-            .map(|(&ti, &e)| ti + true_b0 + true_b1 / e.sqrt())
-            .collect();
-
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![data],
-            vec!["U-238".into()],
-            300.0,
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig {
-            max_iter: 120,
-            gauss_newton_lambda: 1e-4,
-            ..PoissonConfig::default()
-        }))
-        .with_fit_temperature(true)
-        .with_transmission_background(BackgroundConfig::default());
-
-        let input = InputData::Transmission {
-            transmission: measured_t,
-            uncertainty: sigma,
-        };
-
-        let result = fit_spectrum_typed(&input, &config).unwrap();
-
-        assert!(result.converged, "fit did not converge: {result:?}");
-        assert!(
-            result.iterations <= 80,
-            "expected KL background+temperature fit to converge well before max_iter; got {}",
-            result.iterations,
-        );
-
-        let fitted_density = result.densities[0];
-        assert!(
-            (fitted_density - true_density).abs() / true_density < 0.02,
-            "density: fitted={fitted_density}, true={true_density}, ratio={}",
-            (fitted_density - true_density).abs() / true_density,
-        );
-
-        let fitted_temp = result
-            .temperature_k
-            .expect("temperature_k should be Some when fit_temperature=true");
-        assert!(
-            (fitted_temp - true_temp).abs() < 3.0,
-            "temperature: fitted={fitted_temp}, true={true_temp}, delta={}",
-            (fitted_temp - true_temp).abs(),
-        );
-
-        assert!(
-            (result.background[0] - true_b0).abs() < 5e-3,
-            "background b0: fitted={}, true={}",
-            result.background[0],
-            true_b0,
-        );
-        assert!(
-            (result.background[1] - true_b1).abs() < 5e-3,
-            "background b1: fitted={}, true={}",
-            result.background[1],
-            true_b1,
-        );
-    }
-
     /// Round-trip test: create a group of 2 isotopes with known ratios,
     /// generate synthetic transmission, fit with group constraints,
     /// verify the fitted group density matches the true value.
@@ -4622,8 +3832,7 @@ mod tests {
         )
         .unwrap()
         .with_groups(&[(&group, &[rd1, rd2])], vec![0.001])
-        .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
+        .unwrap();
 
         let input = InputData::Transmission {
             transmission,
@@ -4643,103 +3852,6 @@ mod tests {
         assert!(result.converged, "fit should converge");
     }
 
-    #[test]
-    fn test_grouped_poisson_kl_with_temperature_and_background_noiseless() {
-        use nereids_core::types::IsotopeGroup;
-
-        let rd1 = synthetic_single_resonance(72, 176, 8.5, 5.0);
-        let rd2 = synthetic_single_resonance(72, 178, 17.0, 7.5);
-        let rd3 = synthetic_single_resonance(72, 180, 29.0, 6.0);
-
-        let hf176 = nereids_core::types::Isotope::new(72, 176).unwrap();
-        let hf178 = nereids_core::types::Isotope::new(72, 178).unwrap();
-        let hf180 = nereids_core::types::Isotope::new(72, 180).unwrap();
-        let group = IsotopeGroup::custom(
-            "Hf-like (3 member)".into(),
-            vec![(hf176, 0.2), (hf178, 0.5), (hf180, 0.3)],
-        )
-        .unwrap();
-
-        let energies: Vec<f64> = (0..300).map(|i| 1.0 + (49.0 * i as f64) / 299.0).collect();
-        let true_density = 0.001;
-        let true_temp = 400.0;
-        let true_b0 = 0.012;
-        let true_b1 = 0.008;
-
-        let sample = nereids_physics::transmission::SampleParams::new(
-            true_temp,
-            vec![
-                (rd1.clone(), true_density * 0.2),
-                (rd2.clone(), true_density * 0.5),
-                (rd3.clone(), true_density * 0.3),
-            ],
-        )
-        .unwrap();
-        let pure_t =
-            nereids_physics::transmission::forward_model(&energies, &sample, None).unwrap();
-        let measured_t: Vec<f64> = pure_t
-            .iter()
-            .zip(energies.iter())
-            .map(|(&t, &e)| t + true_b0 + true_b1 / e.sqrt())
-            .collect();
-        let sigma = vec![0.001; energies.len()];
-
-        let config = UnifiedFitConfig::new(
-            energies.clone(),
-            vec![rd1.clone()],
-            vec!["placeholder".into()],
-            293.6,
-            None,
-            vec![0.0008],
-        )
-        .unwrap()
-        .with_groups(&[(&group, &[rd1, rd2, rd3])], vec![0.0008])
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig {
-            max_iter: 200,
-            gauss_newton_lambda: 1e-4,
-            ..PoissonConfig::default()
-        }))
-        .with_fit_temperature(true)
-        .with_transmission_background(BackgroundConfig::default());
-
-        let input = InputData::Transmission {
-            transmission: measured_t,
-            uncertainty: sigma,
-        };
-
-        let result = fit_spectrum_typed(&input, &config).unwrap();
-
-        assert!(result.converged, "fit did not converge: {result:?}");
-        // Tolerance: 1% — the NormalizedTransmissionModel (4 background params)
-        // has slightly different convergence than the old 2-param KL model.
-        assert!(
-            (result.densities[0] - true_density).abs() / true_density < 0.01,
-            "density: fitted={}, true={true_density}",
-            result.densities[0]
-        );
-        let fitted_temp = result
-            .temperature_k
-            .expect("temperature_k should be Some when fit_temperature=true");
-        assert!(
-            (fitted_temp - true_temp).abs() < 8.0,
-            "temperature: fitted={fitted_temp}, true={true_temp}",
-        );
-        // Background: NormalizedTransmissionModel distributes the additive
-        // background across Anorm + BackA/B/C.  Check that the total background
-        // contribution is reasonable, not individual parameters.
-        let e_mid: f64 = 10.0;
-        let bg_total = (result.anorm - 1.0)
-            + result.background[0]
-            + result.background[1] / e_mid.sqrt()
-            + result.background[2] * e_mid.sqrt();
-        let true_bg_mid = true_b0 + true_b1 / e_mid.sqrt();
-        assert!(
-            (bg_total - true_bg_mid).abs() < 0.02,
-            "total bg at E={e_mid}: fitted={bg_total:.6}, true={true_bg_mid:.6}",
-        );
-    }
-
     // ── Phase 2: KL fitting uncertainty tests ──────────────────────────────
 
     #[test]
@@ -4757,8 +3869,7 @@ mod tests {
             None,
             vec![0.001],
         )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()));
+        .unwrap();
 
         let input = InputData::Counts {
             sample_counts: sample,
@@ -4799,7 +3910,6 @@ mod tests {
             vec![0.0005],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_fit_temperature(true);
 
         let input = InputData::Counts {
@@ -4848,7 +3958,6 @@ mod tests {
                 vec![0.0005],
             )
             .unwrap()
-            .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
             .with_fit_temperature(true)
             .with_scale_by_chi2(scale)
         };
@@ -4902,7 +4011,6 @@ mod tests {
             vec![0.0005],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_fit_temperature(true);
         let default_run = fit_spectrum_typed(&input, &default_cfg).unwrap();
         assert_eq!(
@@ -4949,7 +4057,6 @@ mod tests {
                 vec![0.0005],
             )
             .unwrap()
-            .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
             .with_fit_temperature(true)
             .with_scale_by_chi2(scale)
         };
@@ -4972,117 +4079,6 @@ mod tests {
         );
     }
 
-    /// Issue #638 (review R1): on the transmission Poisson-KL path,
-    /// `scale_by_chi2` scales σ by the SAME Gaussian `reduced_chi_squared` the
-    /// result reports — the identical prescription the LM path applies
-    /// unconditionally (`lm.rs` #108.1, Numerical Recipes §15.6) — NOT a Poisson
-    /// deviance on transmission fractions.
-    ///
-    /// Two regimes, both asserting `σ_scaled == σ_unscaled·√(reduced_chi_squared)`
-    /// (self-consistency with the reported GOF):
-    ///  - a good fit (`reduced_chi_squared < 1`) SHRINKS σ, and
-    ///  - a deliberately poor fit (`reduced_chi_squared > 1`, forced by a
-    ///    high-frequency zig-zag the smooth density model cannot absorb) GROWS σ.
-    ///
-    /// The direction guard is the key regression check: the original bug scaled
-    /// by the Poisson deviance of transmission fractions, which gives `D ≪ dof`
-    /// on a poor pseudo-Poisson fit and SHRANK σ (~30×), the opposite of intent.
-    #[test]
-    fn test_scale_by_chi2_transmission_kl_scales_by_reported_reduced_chi2() {
-        let data = u238_single_resonance();
-        let true_density = 0.002;
-        let energies: Vec<f64> = (0..201).map(|i| 1.0 + (i as f64) * 0.05).collect();
-
-        let make_config = |scale: bool| {
-            UnifiedFitConfig::new(
-                energies.clone(),
-                vec![data.clone()],
-                vec!["U-238".into()],
-                0.0,
-                None,
-                vec![0.001],
-            )
-            .unwrap()
-            .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
-            .with_scale_by_chi2(scale)
-        };
-
-        // Fit `t` (with uncertainty `sigma`) twice — flag off/on — assert
-        // `σ_scaled == σ_unscaled·√(reduced_chi_squared)` and that the flag does
-        // not change the reported GOF. Returns (reduced_chi², σ_scaled/σ_unscaled).
-        let check = |t: Vec<f64>, sigma: Vec<f64>| -> (f64, f64) {
-            let input = InputData::Transmission {
-                transmission: t,
-                uncertainty: sigma,
-            };
-            let unscaled = fit_spectrum_typed(&input, &make_config(false)).unwrap();
-            let scaled = fit_spectrum_typed(&input, &make_config(true)).unwrap();
-            assert!(unscaled.converged && scaled.converged);
-            let rcs = scaled.reduced_chi_squared;
-            assert!(
-                (rcs - unscaled.reduced_chi_squared).abs() < 1e-9,
-                "scale flag must not change the reported reduced_chi_squared"
-            );
-            assert!(rcs.is_finite() && rcs > 0.0, "reduced_chi_squared = {rcs}");
-            let factor = rcs.sqrt();
-            let s_un = unscaled.uncertainties.as_ref().expect("σ unscaled")[0];
-            let s_sc = scaled.uncertainties.as_ref().expect("σ scaled")[0];
-            let rel = (s_sc - s_un * factor).abs() / (s_un * factor);
-            assert!(
-                rel < 1e-6,
-                "σ_scaled {s_sc} must equal σ_unscaled {s_un} × √(reduced_chi² {rcs})"
-            );
-            (rcs, s_sc / s_un)
-        };
-
-        // ±k (relative) zig-zag: a zero-mean high-frequency perturbation the
-        // smooth density model cannot absorb. Multiplicative (`t·(1±k)`) so the
-        // transmission stays strictly positive even at a deep resonance dip (an
-        // additive ±k·σ perturbation drives `t` negative there, violating the
-        // Poisson `obs ≥ 0` contract). Since `σ = 0.01·max(t, 0.01)`, the bulk
-        // bins give `(residual/σ)² ≈ (100·k)²`, so the reported Gaussian
-        // reduced-χ² ≈ (100·k)².
-        let zigzag = |k: f64| -> (Vec<f64>, Vec<f64>) {
-            let (t, sigma) = synthetic_transmission(&data, true_density, &energies);
-            let perturbed: Vec<f64> = t
-                .iter()
-                .enumerate()
-                .map(|(i, &ti)| {
-                    if i % 2 == 0 {
-                        ti * (1.0 + k)
-                    } else {
-                        ti * (1.0 - k)
-                    }
-                })
-                .collect();
-            (perturbed, sigma)
-        };
-
-        // Good fit (±0.3% → reduced-χ² ≈ 0.09 < 1): σ shrinks.
-        let (t_good, s_good) = zigzag(0.003);
-        let (rcs_good, ratio_good) = check(t_good, s_good);
-        assert!(
-            rcs_good < 1.0,
-            "clean-ish fit should give reduced-χ² < 1, got {rcs_good}"
-        );
-        assert!(
-            ratio_good < 1.0,
-            "good fit must shrink σ, ratio = {ratio_good}"
-        );
-
-        // Poor fit (±3% → reduced-χ² ≈ 9 > 1): σ grows (bug inverted this).
-        let (t_poor, s_poor) = zigzag(0.03);
-        let (rcs_poor, ratio_poor) = check(t_poor, s_poor);
-        assert!(
-            rcs_poor > 1.0,
-            "zig-zag fit should give reduced-χ² > 1, got {rcs_poor}"
-        );
-        assert!(
-            ratio_poor > 1.0,
-            "poor fit must GROW σ, ratio = {ratio_poor}"
-        );
-    }
-
     #[test]
     fn test_kl_counts_with_background_returns_uncertainty() {
         let data = u238_single_resonance();
@@ -5098,7 +4094,6 @@ mod tests {
             vec![0.0005],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_fit_temperature(true)
         .with_transmission_background(BackgroundConfig::default());
 
@@ -5144,8 +4139,7 @@ mod tests {
             None,
             vec![0.0005],
         )
-        .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
+        .unwrap();
 
         let input = InputData::Transmission {
             transmission: t,
@@ -5211,7 +4205,6 @@ mod tests {
             vec![true_density],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(Default::default()))
         .with_fit_temperature(true)
         .with_energy_scale(0.0, 1.0, flight_path); // cold energy-scale seed
 
@@ -5236,78 +4229,6 @@ mod tests {
         assert!(
             (temp - true_temp).abs() < 3.0,
             "temperature: fitted={temp}, true={true_temp}"
-        );
-    }
-
-    /// Issue #634: the joint combination must also work on the
-    /// transmission-PoissonKL path — its guard was lifted too, and the KL
-    /// solver consumes the model Jacobian through a different route
-    /// (deviance gradient plus Fisher) than the LM normal equations,
-    /// exactly the seam where wrong-slot σ bugs have hidden before (#641).
-    /// Same closed loop as the LM test; also pins a finite positive
-    /// temperature σ.
-    #[test]
-    fn test_energy_scale_with_temperature_recovers_all_three_kl() {
-        let data = u238_three_resonances();
-        let flight_path = 25.0_f64;
-        let true_density = 0.002;
-        let true_temp = 340.0;
-        let true_t0 = 0.6_f64;
-        let true_l_scale = 1.004_f64;
-        let nominal: Vec<f64> = (0..801).map(|i| 4.0 + (i as f64) * 0.05).collect();
-        let e_true = nereids_fitting::resolution_calib::corrected_energy_grid(
-            &nominal,
-            true_t0,
-            true_l_scale,
-            flight_path,
-        )
-        .unwrap();
-        let (t_obs, sigma) =
-            synthetic_transmission_at_temp(&data, true_density, true_temp, &e_true);
-
-        let config = UnifiedFitConfig::new(
-            nominal,
-            vec![data],
-            vec!["U-238".into()],
-            true_temp - 40.0,
-            None,
-            vec![true_density],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
-        .with_fit_temperature(true)
-        .with_energy_scale(0.0, 1.0, flight_path);
-
-        let result = fit_spectrum_typed(
-            &InputData::Transmission {
-                transmission: t_obs,
-                uncertainty: sigma,
-            },
-            &config,
-        )
-        .expect("KL joint fit runs");
-        assert!(result.converged, "KL joint fit should converge");
-        let t0 = result.t0_us.expect("t0_us populated");
-        let ls = result.l_scale.expect("l_scale populated");
-        let temp = result.temperature_k.expect("temperature_k populated");
-        assert!(
-            (t0 - true_t0).abs() < 0.1,
-            "KL t0: fitted={t0}, true={true_t0}"
-        );
-        assert!(
-            (ls - true_l_scale).abs() / true_l_scale < 2e-3,
-            "KL l_scale: fitted={ls}, true={true_l_scale}"
-        );
-        assert!(
-            (temp - true_temp).abs() < 5.0,
-            "KL temperature: fitted={temp}, true={true_temp}"
-        );
-        let t_unc = result
-            .temperature_k_unc
-            .expect("KL joint fit must report a temperature σ");
-        assert!(
-            t_unc.is_finite() && t_unc > 0.0,
-            "KL joint temperature σ must be finite positive, got {t_unc}"
         );
     }
 
@@ -5346,7 +4267,6 @@ mod tests {
             vec![true_density],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_fit_temperature(true)
         .with_energy_scale(0.0, 1.0, flight_path);
 
@@ -5440,7 +4360,6 @@ mod tests {
             vec![true_density],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(Default::default()))
         .with_fit_temperature(true)
         .with_energy_scale(0.0, 1.0, flight_path)
         .with_tzero_jacobian_method(Some(EnergyScaleJacobianMethod::FiniteDifference));
@@ -5465,7 +4384,6 @@ mod tests {
             vec![true_density],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(Default::default()))
         .with_fit_temperature(true);
         let reference = fit_spectrum_typed(
             &InputData::Transmission {
@@ -5683,7 +4601,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(Default::default()))
         .with_transmission_background(BackgroundConfig::default())
         .with_energy_scale(0.0, 1.0, 25.0);
 
@@ -5729,7 +4646,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(Default::default()))
         .with_transmission_background(BackgroundConfig::default());
 
         let input = InputData::Transmission {
@@ -5779,7 +4695,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_counts_background(CountsBackgroundConfig {
             c,
             ..Default::default()
@@ -5815,77 +4730,6 @@ mod tests {
         );
         // Back-compat: reduced_chi_squared mirrors deviance_per_dof.
         assert!((result.reduced_chi_squared - d_per_dof).abs() < 1e-12);
-    }
-
-    /// Counts-KL dispatch rejects `fit_alpha_1` / `fit_alpha_2` — the
-    /// profile `λ̂` absorbs the global flux scale (alpha_1 redundant);
-    /// alpha_2 / B_det wiring is not yet implemented (deferred).
-    #[test]
-    fn test_joint_poisson_rejects_alpha_fit() {
-        let data = u238_single_resonance();
-        let energies: Vec<f64> = (0..51).map(|i| 1.0 + (i as f64) * 0.05).collect();
-        let (t, _) = synthetic_transmission(&data, 0.0005, &energies);
-        let open_beam_counts: Vec<f64> = vec![500.0; energies.len()];
-        let sample_counts: Vec<f64> = t.iter().map(|&ti| 500.0 * ti).collect();
-
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![data],
-            vec!["U-238".into()],
-            0.0,
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
-        .with_counts_background(CountsBackgroundConfig {
-            fit_alpha_1: true,
-            c: 1.0,
-            ..Default::default()
-        });
-
-        let input = InputData::Counts {
-            sample_counts,
-            open_beam_counts,
-        };
-        let err = fit_spectrum_typed(&input, &config).unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains("fit_alpha_1") || msg.contains("alpha_1"),
-            "expected alpha_1 rejection message, got: {msg}"
-        );
-    }
-
-    /// Transmission + PoissonKL is a valid combination (routes to
-    /// `fit_transmission_poisson`, unchanged by the counts-KL collapse).
-    /// This test asserts the transmission-KL path still works end-to-end.
-    #[test]
-    fn test_transmission_poisson_kl_dispatches_to_transmission_path() {
-        let data = u238_single_resonance();
-        let energies: Vec<f64> = (0..51).map(|i| 1.0 + (i as f64) * 0.05).collect();
-        let (t, u) = synthetic_transmission(&data, 0.0005, &energies);
-
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![data],
-            vec!["U-238".into()],
-            0.0,
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()));
-
-        let input = InputData::Transmission {
-            transmission: t,
-            uncertainty: u,
-        };
-        let r = fit_spectrum_typed(&input, &config).unwrap();
-        // Transmission-KL path does NOT report deviance_per_dof (that's
-        // the counts-domain joint-Poisson GOF only); reduced_chi_squared
-        // is the transmission Poisson NLL measure.
-        assert!(r.deviance_per_dof.is_none());
-        assert!(r.reduced_chi_squared.is_finite());
     }
 
     // ──────────────────────────────────────────────────────────────────
@@ -5941,7 +4785,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_counts_background(CountsBackgroundConfig {
             c,
             ..Default::default()
@@ -6022,11 +4865,7 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
-        .with_counts_background(CountsBackgroundConfig {
-            c: 1.0,
-            ..Default::default()
-        })
+        .with_counts_background(CountsBackgroundConfig { c: 1.0 })
         .with_transmission_background(bg);
 
         let input = InputData::Counts {
@@ -6038,47 +4877,6 @@ mod tests {
         assert!(
             msg.contains("B_A"),
             "expected B_A pairing-rule rejection message, got: {msg}"
-        );
-    }
-
-    /// Joint-Poisson rejects a non-zero detector-background nuisance arm
-    /// (B_det wiring is deferred): the profiled flux cannot represent a
-    /// constant additive term, so the gate fails loudly up-front instead
-    /// of silently mis-fitting.
-    #[test]
-    fn test_joint_poisson_rejects_nonzero_detector_background() {
-        let data = u238_single_resonance();
-        let energies: Vec<f64> = (0..51).map(|i| 1.0 + (i as f64) * 0.05).collect();
-        let (t, _) = synthetic_transmission(&data, 0.0005, &energies);
-        let flux: Vec<f64> = vec![500.0; energies.len()];
-        let s: Vec<f64> = t.iter().map(|&ti| 500.0 * ti).collect();
-        let background: Vec<f64> = vec![5.0; energies.len()];
-
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![data],
-            vec!["U-238".into()],
-            0.0,
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
-        .with_counts_background(CountsBackgroundConfig {
-            c: 1.0,
-            ..Default::default()
-        });
-
-        let input = InputData::CountsWithNuisance {
-            sample_counts: s,
-            flux,
-            background,
-        };
-        let err = fit_spectrum_typed(&input, &config).unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains("B_det"),
-            "expected deferred-B_det rejection message, got: {msg}"
         );
     }
 
@@ -6105,11 +4903,7 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
-        .with_counts_background(CountsBackgroundConfig {
-            c: 1.0,
-            ..Default::default()
-        })
+        .with_counts_background(CountsBackgroundConfig { c: 1.0 })
         .with_transmission_background(bg);
 
         let input = InputData::Counts {
@@ -6153,7 +4947,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         .with_transmission_background(bg);
 
         let input = InputData::Transmission {
@@ -6190,7 +4983,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         .with_transmission_background(bg);
 
         let input = InputData::Transmission {
@@ -6202,42 +4994,6 @@ mod tests {
         assert!(
             msg.contains("fit_back_d") && msg.contains("fit_back_f"),
             "expected partial-BackD/F rejection mentioning both flags, got: {msg}"
-        );
-    }
-
-    /// Same rule on the transmission Poisson-KL path.
-    #[test]
-    fn test_transmission_poisson_kl_rejects_partial_back_d_f() {
-        let data = u238_single_resonance();
-        let energies: Vec<f64> = (0..51).map(|i| 1.0 + (i as f64) * 0.05).collect();
-        let (t, u) = synthetic_transmission(&data, 0.0005, &energies);
-
-        let bg = BackgroundConfig {
-            fit_back_d: true,
-            fit_back_f: false,
-            ..BackgroundConfig::default()
-        };
-
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![data],
-            vec!["U-238".into()],
-            0.0,
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
-        .with_transmission_background(bg);
-
-        let input = InputData::Transmission {
-            transmission: t,
-            uncertainty: u,
-        };
-        let err = fit_spectrum_typed(&input, &config).unwrap_err();
-        assert!(
-            err.to_string().contains("fit_back_d"),
-            "expected partial-BackD/F rejection on transmission-PoissonKL path"
         );
     }
 
@@ -6337,8 +5093,7 @@ mod tests {
             None,
             vec![0.001],
         )
-        .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
+        .unwrap();
 
         let cfg_masked = UnifiedFitConfig::new(
             energies.clone(),
@@ -6349,7 +5104,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         .with_fit_energy_range(Some((4.0, 8.0)))
         .unwrap();
 
@@ -6368,46 +5122,6 @@ mod tests {
             rel_err < 0.01,
             "fit_energy_range LM density {d_masked} should match full-grid {d_full} \
              within 1% (got rel_err = {rel_err})"
-        );
-    }
-
-    /// Transmission + PoissonKL with `fit_energy_range` set must be
-    /// hard-rejected at dispatch.  The legacy `poisson_fit` does not
-    /// honour the active-bin mask, so silently fitting on the
-    /// (margin-extended) grid would bias the result.  Joint-Poisson
-    /// (counts) and LM transmission both honour the mask correctly.
-    /// Regression for #514.
-    #[test]
-    fn test_fit_energy_range_rejected_on_transmission_poisson_path() {
-        let data = u238_single_resonance();
-        let true_density = 0.002;
-        let energies: Vec<f64> = (0..201).map(|i| 0.5 + (i as f64) * 0.05).collect();
-        let (t, sigma) = synthetic_transmission(&data, true_density, &energies);
-
-        let cfg = UnifiedFitConfig::new(
-            energies,
-            vec![data],
-            vec!["U-238".into()],
-            0.0,
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
-        .with_fit_energy_range(Some((4.0, 8.0)))
-        .unwrap();
-
-        let input = InputData::Transmission {
-            transmission: t,
-            uncertainty: sigma,
-        };
-        let err = fit_spectrum_typed(&input, &cfg).unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains("fit_energy_range")
-                && (msg.contains("Poisson") || msg.contains("poisson")),
-            "expected rejection message mentioning fit_energy_range and the \
-             Poisson-KL path; got: {msg}"
         );
     }
 
@@ -6432,7 +5146,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         .with_fit_energy_range(Some((4.6, 4.7)))
         .unwrap();
         let input = InputData::Transmission {
@@ -6463,7 +5176,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_fit_energy_range(Some((4.6, 4.7)))
         .unwrap();
         let input = InputData::Counts {
@@ -6520,7 +5232,6 @@ mod tests {
             vec![0.04], // start density away from truth (0.05) so recovery is real
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         .with_energy_scale(0.0, 1.0, 25.0); // cold (t0,L) start ⇒ the seed must correct it
         let input = InputData::Transmission {
             transmission: measured,
@@ -6568,7 +5279,7 @@ mod tests {
         // KL path does not yet wire B_det; the seed proxy
         // (sample − 0)/(flux − 0) = T still reconstructs the dip positions.
         let flux: Vec<f64> = vec![5000.0; energies.len()];
-        let background: Vec<f64> = vec![0.0; energies.len()];
+
         let sample: Vec<f64> = t
             .iter()
             .zip(flux.iter())
@@ -6583,12 +5294,10 @@ mod tests {
             vec![0.04],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_energy_scale(0.0, 1.0, 25.0);
-        let input = InputData::CountsWithNuisance {
+        let input = InputData::Counts {
             sample_counts: sample,
-            flux,
-            background,
+            open_beam_counts: flux,
         };
         let result = fit_spectrum_typed(&input, &config).unwrap();
         let t0 = result
@@ -6716,8 +5425,7 @@ mod tests {
         .unwrap()
         .with_groups(&[(&group, &[rd1, rd2])], vec![0.001])
         .unwrap()
-        .with_precomputed_cross_sections(Arc::new(per_member))
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()));
+        .with_precomputed_cross_sections(Arc::new(per_member));
         let input = InputData::Transmission {
             transmission,
             uncertainty,
@@ -6945,7 +5653,6 @@ mod tests {
             vec![true_density], // density initial = truth, and frozen below
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(Default::default()))
         .with_fit_temperature(true)
         .with_fix_densities(true);
 
@@ -6990,59 +5697,6 @@ mod tests {
             dens_unc[0].is_nan(),
             "frozen density must report NaN σ (no covariance column), got {}",
             dens_unc[0]
-        );
-    }
-
-    /// #633 P0 (review round 2): the KL transmission path
-    /// (`SolverConfig::PoissonKL`) must also report the frozen-density
-    /// temperature σ from the correct free slot. A leftover post-extract
-    /// block indexed the FREE-only uncertainty vector by the FULL temperature
-    /// index, so with a density frozen it read out of bounds → `None`,
-    /// silently dropping the temperature 1-σ that `extract_result` had
-    /// computed correctly. LM was covered; this pins the parallel KL path.
-    #[test]
-    fn test_fix_densities_kl_reports_temperature_uncertainty() {
-        let data = u238_single_resonance();
-        let true_density = 0.0005;
-        let true_temp = 350.0;
-        let energies: Vec<f64> = (0..201).map(|i| 1.0 + (i as f64) * 0.05).collect();
-        let (t, sigma) = synthetic_transmission_at_temp(&data, true_density, true_temp, &energies);
-
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![data],
-            vec!["U-238".into()],
-            300.0,
-            None,
-            vec![true_density],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
-        .with_fit_temperature(true)
-        .with_fix_densities(true);
-
-        let input = InputData::Transmission {
-            transmission: t,
-            uncertainty: sigma,
-        };
-        let result = fit_spectrum_typed(&input, &config).unwrap();
-        assert!(result.converged, "KL T-only fit should converge");
-        assert_eq!(
-            result.densities[0], true_density,
-            "frozen density must not move"
-        );
-        let fitted_temp = result.temperature_k.expect("temperature_k should be Some");
-        assert!(
-            (fitted_temp - true_temp).abs() < 5.0,
-            "KL temperature: fitted={fitted_temp}, true={true_temp}"
-        );
-        // The regression: this was None pre-fix whenever a density was frozen.
-        let t_unc = result
-            .temperature_k_unc
-            .expect("KL frozen-density fit must report a temperature σ, not None");
-        assert!(
-            t_unc.is_finite() && t_unc > 0.0,
-            "KL frozen-density temperature σ must be finite positive, got {t_unc}"
         );
     }
 
@@ -7119,7 +5773,6 @@ mod tests {
             vec![0.9 * true_density], // frozen 10% low
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(Default::default()))
         .with_fit_temperature(true)
         .with_fix_densities(true);
 
@@ -7195,7 +5848,6 @@ mod tests {
             vec![true_density],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         .with_fit_temperature(true)
         .with_fix_densities(true)
         .with_multiplicative_baseline(MultiplicativeBaselineConfig::default());
@@ -7244,50 +5896,6 @@ mod tests {
     }
 
     #[test]
-    fn baseline_kl_transmission_closed_loop() {
-        let data = u238_single_resonance();
-        let true_density = 0.002;
-        let energies: Vec<f64> = (0..201).map(|i| 1.0 + (i as f64) * 0.05).collect();
-        let (t_pure, _) = synthetic_transmission(&data, true_density, &energies);
-        let measured = apply_truth_baseline(&t_pure, &energies);
-        let sigma: Vec<f64> = measured.iter().map(|&v| 0.01 * v.max(0.01)).collect();
-
-        let config = UnifiedFitConfig::new(
-            energies,
-            vec![data],
-            vec!["U-238".into()],
-            0.0,
-            None,
-            vec![0.001],
-        )
-        .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig {
-            max_iter: 500,
-            ..PoissonConfig::default()
-        }))
-        .with_multiplicative_baseline(MultiplicativeBaselineConfig::default());
-
-        let input = InputData::Transmission {
-            transmission: measured,
-            uncertainty: sigma,
-        };
-        let result = fit_spectrum_typed(&input, &config).unwrap();
-        assert!(result.converged, "baseline KL closed loop should converge");
-        let fitted = result.densities[0];
-        assert!(
-            (fitted - true_density).abs() / true_density < 0.02,
-            "density: fitted={fitted}, true={true_density}"
-        );
-        let b = result.baseline.expect("baseline fitted");
-        for (i, (&fit_b, &truth)) in b.iter().zip(BL_TRUE.iter()).enumerate() {
-            assert!(
-                (fit_b - truth).abs() < 1e-2,
-                "b{i}: fitted={fit_b}, true={truth}"
-            );
-        }
-    }
-
-    #[test]
     fn baseline_counts_jp_closed_loop() {
         let data = u238_single_resonance();
         let true_density = 0.002;
@@ -7310,7 +5918,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::PoissonKL(PoissonConfig::default()))
         .with_multiplicative_baseline(MultiplicativeBaselineConfig::default());
 
         let input = InputData::Counts {
@@ -7368,25 +5975,11 @@ mod tests {
             open_beam_counts: vec![1000.0; energies.len()],
         };
 
-        for (label, input, solver) in [
-            (
-                "LM transmission",
-                &transmission_input,
-                SolverConfig::LevenbergMarquardt(LmConfig::default()),
-            ),
-            (
-                "KL transmission",
-                &transmission_input,
-                SolverConfig::PoissonKL(PoissonConfig::default()),
-            ),
-            (
-                "joint-Poisson counts",
-                &counts_input,
-                SolverConfig::PoissonKL(PoissonConfig::default()),
-            ),
+        for (label, input) in [
+            ("LM transmission", &transmission_input),
+            ("joint-Poisson counts", &counts_input),
         ] {
-            let config = base_config.clone().with_solver(solver);
-            let err = fit_spectrum_typed(input, &config)
+            let err = fit_spectrum_typed(input, &base_config)
                 .expect_err(&format!("{label}: free Anorm + baseline must be rejected"));
             let msg = err.to_string();
             assert!(
@@ -7417,7 +6010,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         .with_transmission_background(BackgroundConfig {
             fit_anorm: false,
             ..BackgroundConfig::default()
@@ -7466,7 +6058,6 @@ mod tests {
                 vec![0.001],
             )
             .unwrap()
-            .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
             .with_multiplicative_baseline(bl)
         };
 
@@ -7522,7 +6113,6 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig::default()))
         .with_multiplicative_baseline(MultiplicativeBaselineConfig {
             b0_init: 0.3,
             b1_init: 0.4,
@@ -7573,10 +6163,10 @@ mod tests {
             transmission: t,
             uncertainty: sigma,
         };
-        let config = trio.with_solver(SolverConfig::LevenbergMarquardt(LmConfig {
+        let config = trio.with_lm_config(LmConfig {
             max_iter: 5,
             ..LmConfig::default()
-        }));
+        });
         let result = fit_spectrum_typed(&input, &config).unwrap();
         assert!(
             result.warnings.iter().any(|w| w.contains("degenerate")),

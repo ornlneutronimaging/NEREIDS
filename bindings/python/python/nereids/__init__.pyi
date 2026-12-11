@@ -236,12 +236,7 @@ class FitResult:
         """Conditional binomial deviance / (n - k) from the counts-KL
         dispatch (joint-Poisson profile-deviance fitter).
 
-        Primary goodness-of-fit for ``solver='kl'`` (or the
-        ``'poisson'`` / ``'joint_poisson'`` aliases) on counts data —
-        replaces the fixed-flux Pearson chi-squared
-        that scaled with ``c``.  ``None`` for LM fits and for
-        transmission + PoissonKL (those populate
-        ``reduced_chi_squared`` with Pearson chi-squared / (n - k)).
+        Conditional binomial deviance per degree of freedom for counts fits.
         """
         ...
 
@@ -1484,42 +1479,13 @@ def from_counts(
     ...
 
 
-def from_counts_with_nuisance(
-    sample_counts: NDArray[np.float64],
-    flux: NDArray[np.float64],
-    background: NDArray[np.float64],
-) -> InputData:
-    """Create InputData from raw detector counts plus explicit nuisance spectra.
-
-    Use this when the detector/counts background spectrum has been
-    estimated outside NEREIDS and should be supplied explicitly
-    alongside the open-beam flux.  Routes through the counts-KL
-    (joint-Poisson) dispatch when passed to ``spatial_map_typed``
-    with ``solver="auto"`` / ``"kl"``.  (Per-spectrum counts fitting
-    uses ``fit_counts_spectrum_typed``, which takes the raw 1D
-    ``sample_counts`` / ``open_beam_counts`` / ``detector_background``
-    arrays directly rather than an ``InputData`` wrapper.)
-
-    Args:
-        sample_counts: 3D float64 array (n_energies, height, width).
-        flux: 3D float64 array (n_energies, height, width) of open-beam flux.
-        background: 3D float64 array (n_energies, height, width) of
-            detector/counts background.
-
-    Returns:
-        InputData object to pass to ``spatial_map_typed()``.
-    """
-    ...
-
-
 def from_transmission(
     transmission: NDArray[np.float64],
     uncertainty: NDArray[np.float64],
 ) -> InputData:
     """Create InputData from normalized transmission and uncertainty.
 
-    The fitting engine uses LM by default. Pass solver="kl" to
-    spatial_map_typed() for low-count transmission data.
+    The fit uses Levenberg-Marquardt.
     """
     ...
 
@@ -1536,16 +1502,11 @@ def spatial_map_typed(
     density_free: list[bool] | None = None,
     dead_pixels: NDArray[np.bool_] | None = None,
     max_iter: int = 200,
-    solver: str = "auto",
     background: bool = False,
     fit_back_d: bool = False,
     fit_back_f: bool = False,
     back_d_init: float = 0.01,
     back_f_init: float = 1.0,
-    fit_alpha_1: bool = False,
-    fit_alpha_2: bool = False,
-    alpha_1_init: float = 1.0,
-    alpha_2_init: float = 1.0,
     c: float = 1.0,
     enable_polish: bool | None = None,
     fit_energy_scale: bool = False,
@@ -1578,19 +1539,10 @@ def spatial_map_typed(
     Either ``isotopes`` or ``groups`` must be provided, but not both.
     When ``groups`` is provided, each group maps to one fitted density parameter.
 
-    Dispatches per-pixel fitting based on InputData type:
-      - from_counts / from_counts_with_nuisance + solver="kl" / "auto"
-        -> counts-KL (joint-Poisson deviance) — the counts-path solver,
-        validated against synthetic counts benchmarks and locked by a
-        real-VENUS counts regression test on the committed aggregated-Hf
-        fixture.
-      - from_transmission + solver="lm" (default for transmission) -> LM.
-      - from_transmission + solver="kl" -> Poisson NLL on transmission values
-        (legacy niche).
+    The fit uses joint-Poisson for counts and Levenberg-Marquardt for transmission.
 
     Args:
-        data: InputData from `from_counts()`, `from_counts_with_nuisance()`,
-            or `from_transmission()`.
+        data: InputData from from_counts() or from_transmission().
         fix_densities: Freeze all densities at their initial values across
             every pixel (per-pixel temperature-only fits with a known
             calibration-foil density — the fastest thermometry path).
@@ -1653,7 +1605,6 @@ def fit_spectrum_typed(
     temperature_k: float = 293.6,
     fit_temperature: bool = False,
     max_iter: int = 200,
-    solver: str = "lm",
     background: bool = False,
     fit_back_d: bool = False,
     fit_back_f: bool = False,
@@ -1702,7 +1653,6 @@ def fit_spectrum_typed(
         temperature_k: Sample temperature in Kelvin (default 293.6).
         fit_temperature: Whether to fit temperature (default False).
         max_iter: Maximum iterations (default 200).
-        solver: 'lm' (default), 'kl', or 'auto'.
         background: Enable SAMMY transmission background.
         resolution: Optional resolution function.
         groups: List of IsotopeGroup objects (mutually exclusive with isotopes).
@@ -1714,12 +1664,7 @@ def fit_spectrum_typed(
         density_free: Per-density free/fixed mask (``free[i] == False`` freezes
             density ``i``); length must equal the number of density parameters.
             Mutually exclusive with ``fix_densities``.
-        scale_by_chi2: Inflate covariance-only uncertainties by
-            ``sqrt(chi2/dof)`` (issue #638), scaling sigma by sqrt of the
-            Gaussian ``reduced_chi_squared`` this result reports. No-op on this
-            function's default LM transmission path (already chi2-scaled); with
-            an explicit ``solver='kl'`` it opts the raw inverse-Fisher sigma into
-            the same Gaussian reduced-chi2 scaling. Default ``False``.
+        scale_by_chi2: LM already scales uncertainties by reduced chi-squared.
     """
     ...
 
@@ -1733,7 +1678,6 @@ def fit_counts_spectrum_typed(
     temperature_k: float = 293.6,
     fit_temperature: bool = False,
     max_iter: int = 200,
-    solver: str = "auto",
     background: bool = False,
     fit_back_d: bool = False,
     fit_back_f: bool = False,
@@ -1743,11 +1687,6 @@ def fit_counts_spectrum_typed(
     t0_init_us: float = 0.0,
     l_scale_init: float = 1.0,
     energy_scale_flight_path_m: float = 25.0,
-    detector_background: NDArray[np.float64] | None = None,
-    fit_alpha_1: bool = False,
-    fit_alpha_2: bool = False,
-    alpha_1_init: float = 1.0,
-    alpha_2_init: float = 1.0,
     c: float = 1.0,
     resolution: TabulatedResolution | None = None,
     flight_path_m: float | None = None,
@@ -1775,18 +1714,7 @@ def fit_counts_spectrum_typed(
 ) -> FitResult:
     """Fit a single raw-count spectrum (sample + open-beam counts).
 
-    Dispatches to a counts-domain solver based on ``solver``:
-
-    - ``'auto'`` (default), ``'kl'``, ``'poisson'``, and ``'joint_poisson'``
-      all route to the **counts-KL dispatch**: the joint-Poisson profile
-      binomial-deviance fitter.  Uses the explicit proton-charge ratio
-      ``c = Q_s / Q_ob`` from the ``c`` kwarg and populates
-      ``FitResult.deviance_per_dof`` as the primary GOF.
-      ``'joint_poisson'`` is kept as a compatibility alias; prefer ``'kl'``
-      for new code.
-    - ``'lm'`` converts counts to transmission internally and runs
-      Levenberg-Marquardt on the resulting ratio (information-lossy
-      fallback).
+    The joint-Poisson fit uses the exposure ratio c = Q_sample / Q_open_beam.
 
     For pre-normalized transmission data, use ``fit_spectrum_typed(...)``.
 
@@ -1801,20 +1729,8 @@ def fit_counts_spectrum_typed(
         temperature_k: Sample temperature in Kelvin (default 293.6).
         fit_temperature: Whether to fit temperature (default False).
         max_iter: Maximum iterations (default 200).
-        solver: ``'auto'`` (default), ``'kl'`` / ``'poisson'`` /
-            ``'joint_poisson'`` (all equivalent — counts-KL dispatch),
-            or ``'lm'``.
         background: Enable the SAMMY-style transmission-background
             wrapper inside the counts-KL fit (A_n + B_A + B_B/√E + B_C√E).
-        detector_background: Optional detector/counts background reference
-            (for LM-converted path only; counts-KL rejects non-zero values).
-        fit_alpha_1: Research-only; rejected by the counts-KL dispatch
-            because the profile λ̂ absorbs the global flux scale.
-        fit_alpha_2: Research-only; rejected by the counts-KL dispatch
-            (non-zero detector background not currently wired).
-        alpha_1_init: Initial value for alpha_1 (default 1.0); only
-            consumed by the research Fisher helper.
-        alpha_2_init: Initial value for alpha_2 (default 1.0); same.
         c: Proton-charge ratio ``Q_s / Q_ob``.  Default
             1.0 assumes the caller has already PC-normalized the flux.
             For raw VENUS-style counts, set this to the actual ratio

@@ -70,7 +70,6 @@ IsotopeGroup
 # ``docs/guide/src/python-api.md`` gains an explicit "Counts with
 # explicit background" subsection.
 # ---------------------------------------------------------------------------
-from_counts_with_nuisance
 
 # ---------------------------------------------------------------------------
 # Ikeda-Carpenter analytical resolution model + its EnergyLaw parameter

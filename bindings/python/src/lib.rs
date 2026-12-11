@@ -10,12 +10,12 @@
 //!
 //! ## Typed Input Data API
 //!
-//! Use `from_counts()`, `from_counts_with_nuisance()`, or `from_transmission()`
+//! Use `from_counts()`, or `from_transmission()`
 //! to create typed input data,
 //! then pass to `spatial_map_typed()` for per-pixel fitting:
 //!
 //! - **Counts** → Poisson KL (statistically optimal for raw detector counts)
-//! - **Transmission** → LM (default) or KL (opt-in via `solver="kl"`)
+//! - **Transmission** → LM
 //!
 //! ## Usage
 //! ```python
@@ -440,8 +440,7 @@ struct PyFitResult {
     /// consumed by `corrected_energies` so the transform is reproduced with
     /// the SAME flight path the fit used (issue #634).
     energy_scale_flight_path_m: Option<f64>,
-    /// Conditional binomial deviance / (n − k).  `Some(...)` only for the
-    /// counts-KL dispatch (`solver="kl"` on counts input).
+    /// Conditional binomial deviance per degree of freedom for counts fits.
     deviance_per_dof: Option<f64>,
     /// Fitted multiplicative-baseline coefficients `[b0, b1, b2]` (issue
     /// #635); `None` when ``baseline=False``.
@@ -596,11 +595,6 @@ impl PyFitResult {
 
     /// Conditional binomial deviance divided by (n − k) from the counts-KL
     /// dispatch (joint-Poisson profile-deviance fitter).
-    ///
-    /// Primary goodness-of-fit statistic for ``solver="kl"`` on counts
-    /// data — replaces the fixed-flux Pearson χ² that scaled with ``c``.
-    /// Returns ``None`` for LM fits and for transmission + PoissonKL;
-    /// those populate ``reduced_chi_squared`` with Pearson χ² / (n − k).
     #[getter]
     fn deviance_per_dof(&self) -> Option<f64> {
         self.deviance_per_dof
@@ -960,12 +954,6 @@ impl PySpatialResult {
     }
 
     /// Counts-KL conditional binomial deviance per degree of freedom.
-    ///
-    /// Primary goodness-of-fit for ``solver="kl"`` on counts data
-    /// (replaces the fixed-flux Pearson that scaled
-    /// with ``c``).  Returns ``None`` for LM fits and transmission +
-    /// PoissonKL; those populate ``chi_squared_map`` with Pearson χ² /
-    /// (n − k) instead.
     #[getter]
     fn deviance_per_dof_map<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<f64>>> {
         self.deviance_per_dof_map
@@ -4211,7 +4199,6 @@ fn nereids(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyInputData>()?;
     m.add_class::<PyIsotopeGroup>()?;
     m.add_function(wrap_pyfunction!(py_from_counts, m)?)?;
-    m.add_function(wrap_pyfunction!(py_from_counts_with_nuisance, m)?)?;
     m.add_function(wrap_pyfunction!(py_from_transmission, m)?)?;
     m.add_function(wrap_pyfunction!(py_spatial_map_typed, m)?)?;
     m.add_function(wrap_pyfunction!(py_fit_spectrum_typed, m)?)?;
@@ -4226,7 +4213,7 @@ use nereids_pipeline::spatial::{InputData3D, spatial_map_typed};
 
 /// Opaque wrapper around InputData3D for Python.
 ///
-/// Created via `from_counts()`, `from_counts_with_nuisance()`, or `from_transmission()`.
+/// Created via `from_counts()`, or `from_transmission()`.
 /// Passed to `spatial_map_typed()`.
 #[pyclass(name = "InputData")]
 struct PyInputData {
@@ -4235,7 +4222,6 @@ struct PyInputData {
     kind: String, // "counts" or "transmission"
     data_a: ndarray::Array3<f64>,
     data_b: ndarray::Array3<f64>,
-    data_c: Option<ndarray::Array3<f64>>,
 }
 
 #[pymethods]
@@ -4298,55 +4284,10 @@ fn py_from_counts<'py>(
         kind: "counts".into(),
         data_a: sample,
         data_b: ob,
-        data_c: None,
-    })
-}
-
-/// Create InputData from raw detector counts plus explicit nuisance spectra.
-///
-/// Use this when the detector/counts background spectrum has been estimated
-/// outside NEREIDS and should be supplied explicitly.
-#[pyfunction]
-#[pyo3(name = "from_counts_with_nuisance")]
-fn py_from_counts_with_nuisance<'py>(
-    sample_counts: PyReadonlyArray3<'py, f64>,
-    flux: PyReadonlyArray3<'py, f64>,
-    background: PyReadonlyArray3<'py, f64>,
-) -> PyResult<PyInputData> {
-    let sample = sample_counts.as_array().to_owned();
-    let flux_arr = flux.as_array().to_owned();
-    let background_arr = background.as_array().to_owned();
-    if sample.shape() != flux_arr.shape() {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "sample shape {:?} != flux shape {:?}",
-            sample.shape(),
-            flux_arr.shape()
-        )));
-    }
-    if sample.shape() != background_arr.shape() {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "sample shape {:?} != background shape {:?}",
-            sample.shape(),
-            background_arr.shape()
-        )));
-    }
-    if sample.shape()[0] == 0 {
-        return Err(pyo3::exceptions::PyValueError::new_err(
-            "spectral axis (dimension 0) must have at least 1 element",
-        ));
-    }
-    Ok(PyInputData {
-        kind: "counts_with_nuisance".into(),
-        data_a: sample,
-        data_b: flux_arr,
-        data_c: Some(background_arr),
     })
 }
 
 /// Create InputData from normalized transmission and uncertainty.
-///
-/// The fitting engine will use LM by default. Pass solver="kl" to use
-/// Poisson KL instead (for low-count transmission data).
 ///
 /// **Note:** Both arrays must have dtype `np.float64`. Call `.astype(np.float64)`
 /// if your arrays are a different type.
@@ -4381,62 +4322,7 @@ fn py_from_transmission<'py>(
         kind: "transmission".into(),
         data_a: t,
         data_b: u,
-        data_c: None,
     })
-}
-
-/// Parse a solver string into SolverConfig, resolving "auto" eagerly.
-fn parse_solver_config(
-    solver: &str,
-    is_counts: bool,
-    max_iter: usize,
-) -> PyResult<nereids_pipeline::pipeline::SolverConfig> {
-    match solver {
-        "auto" => {
-            if is_counts {
-                Ok(nereids_pipeline::pipeline::SolverConfig::PoissonKL(
-                    nereids_fitting::poisson::PoissonConfig {
-                        max_iter,
-                        ..Default::default()
-                    },
-                ))
-            } else {
-                Ok(
-                    nereids_pipeline::pipeline::SolverConfig::LevenbergMarquardt(
-                        nereids_fitting::lm::LmConfig {
-                            max_iter,
-                            ..Default::default()
-                        },
-                    ),
-                )
-            }
-        }
-        "lm" => Ok(
-            nereids_pipeline::pipeline::SolverConfig::LevenbergMarquardt(
-                nereids_fitting::lm::LmConfig {
-                    max_iter,
-                    ..Default::default()
-                },
-            ),
-        ),
-        // Counts-KL dispatch.  "kl" is the canonical name;  "poisson" and
-        // "joint_poisson" are compatibility aliases that resolve to the
-        // same path — the joint-Poisson / conditional-binomial-deviance
-        // implementation IS the KL solver.  No runtime deprecation
-        // warning is emitted; the aliases simply accept the older name
-        // strings so existing user scripts keep working.
-        "kl" | "poisson" | "joint_poisson" => {
-            Ok(nereids_pipeline::pipeline::SolverConfig::PoissonKL(
-                nereids_fitting::poisson::PoissonConfig {
-                    max_iter,
-                    ..Default::default()
-                },
-            ))
-        }
-        other => Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "Unknown solver: '{other}'. Use 'auto', 'lm', or 'kl'."
-        ))),
-    }
 }
 
 /// Validate the SAMMY TZERO kwargs before they reach
@@ -4679,7 +4565,7 @@ fn spatial_result_to_py(
 ///
 /// Dispatches per-pixel fitting based on the InputData type:
 ///   - from_counts → Poisson KL on raw counts (statistically optimal)
-///   - from_transmission → LM by default, KL opt-in via solver="kl"
+///   - from_transmission → LM
 ///
 /// Either `isotopes` or `groups` must be provided, but not both.
 /// When `groups` is provided, each group maps to one fitted density parameter.
@@ -4687,8 +4573,7 @@ fn spatial_result_to_py(
 /// Always returns SpatialResult.
 ///
 /// Args:
-///     data: InputData from `from_counts()`, `from_counts_with_nuisance()`,
-///         or `from_transmission()`.
+///     data: InputData from from_counts() or from_transmission().
 ///     energies: 1D energy grid in eV (ascending).
 ///     isotopes: list of ResonanceData objects (mutually exclusive with groups).
 ///     temperature_k: Sample temperature in Kelvin (default 293.6).
@@ -4696,17 +4581,10 @@ fn spatial_result_to_py(
 ///     initial_densities: Initial density guesses (default 0.001 each).
 ///     dead_pixels: Optional 2D boolean dead pixel mask.
 ///     max_iter: Maximum iterations per pixel (default 200).
-///     solver: "auto" (default), "lm", or "kl".
 ///     background: Enable transmission-background fitting.
 ///         For transmission data this uses the transmission-domain background model.
 ///         For counts data this enables the same transmission background inside the
 ///         count-domain KL/LM pipelines.
-///     fit_alpha_1: Fit counts nuisance flux scale `alpha_1` when using
-///         `from_counts_with_nuisance()`.
-///     fit_alpha_2: Fit detector-background scale `alpha_2` when using
-///         `from_counts_with_nuisance()`.
-///     alpha_1_init: Initial value for `alpha_1` (default 1.0).
-///     alpha_2_init: Initial value for `alpha_2` (default 1.0).
 ///     fit_energy_scale: Fit per-pixel SAMMY TZERO calibration (t0, L_scale).
 ///         Required for real VENUS counts data to match SAMMY chi2 performance.
 ///     t0_init_us: Initial TOF offset in microseconds (default 0.0).
@@ -4756,16 +4634,11 @@ fn spatial_result_to_py(
     density_free = None,
     dead_pixels = None,
     max_iter = 200,
-    solver = "auto",
     background = false,
     fit_back_d = false,
     fit_back_f = false,
     back_d_init = 0.01,
     back_f_init = 1.0,
-    fit_alpha_1 = false,
-    fit_alpha_2 = false,
-    alpha_1_init = 1.0,
-    alpha_2_init = 1.0,
     c = 1.0,
     enable_polish = None,
     fit_energy_scale = false,
@@ -4806,16 +4679,11 @@ fn py_spatial_map_typed<'py>(
     density_free: Option<Vec<bool>>,
     dead_pixels: Option<PyReadonlyArray2<'py, bool>>,
     max_iter: usize,
-    solver: &str,
     background: bool,
     fit_back_d: bool,
     fit_back_f: bool,
     back_d_init: f64,
     back_f_init: f64,
-    fit_alpha_1: bool,
-    fit_alpha_2: bool,
-    alpha_1_init: f64,
-    alpha_2_init: f64,
     c: f64,
     enable_polish: Option<bool>,
     fit_energy_scale: bool,
@@ -4868,7 +4736,7 @@ fn py_spatial_map_typed<'py>(
     // produce garbage fits deep in `joint_poisson_fit`; reject here
     // with a clear message instead of letting a PyRuntimeError
     // bubble up from the solver.
-    let is_counts_input = data.kind == "counts" || data.kind == "counts_with_nuisance";
+    let is_counts_input = data.kind == "counts";
     if is_counts_input && (!c.is_finite() || c <= 0.0) {
         return Err(pyo3::exceptions::PyValueError::new_err(format!(
             "c (proton-charge ratio Q_s/Q_ob) must be positive and finite, got {c}",
@@ -4964,15 +4832,8 @@ fn py_spatial_map_typed<'py>(
         )?
     };
 
-    // Solver — resolve "auto" eagerly so max_iter is always propagated.
-    // Issue #458 B4: `data.kind` is one of `"counts"`, `"counts_with_nuisance"`,
-    // or the transmission string produced by `from_transmission()`.  Both
-    // counts variants should route `solver="auto"` to the counts-KL
-    // (joint-Poisson) dispatch — `data.kind == "counts"` alone misses
-    // `counts_with_nuisance`, which silently fell through to LM before.
-    // (`is_counts_input` computed earlier for V1 validation.)
-    let solver_config = parse_solver_config(solver, is_counts_input, max_iter)?;
-    config = config.with_solver(solver_config);
+    config.counts_max_iter = max_iter;
+    config.lm_config.max_iter = max_iter;
 
     // Issue #638: χ²-scaled uncertainties (no-op on the LM transmission path).
     config = config.with_scale_by_chi2(scale_by_chi2);
@@ -5036,28 +4897,9 @@ fn py_spatial_map_typed<'py>(
         background,
         fit_anorm,
     )?;
-    if fit_alpha_1 || fit_alpha_2 || alpha_1_init != 1.0 || alpha_2_init != 1.0 {
-        if data.kind != "counts_with_nuisance" {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "counts background scaling requires from_counts_with_nuisance() input",
-            ));
-        }
+    if is_counts_input {
         config =
-            config.with_counts_background(nereids_pipeline::pipeline::CountsBackgroundConfig {
-                alpha_1_init,
-                alpha_2_init,
-                fit_alpha_1,
-                fit_alpha_2,
-                c,
-            });
-    } else if c != 1.0 && (data.kind == "counts" || data.kind == "counts_with_nuisance") {
-        // Caller provided `c` without alpha fitting — attach a minimal
-        // CountsBackgroundConfig carrying just the proton-charge ratio.
-        config =
-            config.with_counts_background(nereids_pipeline::pipeline::CountsBackgroundConfig {
-                c,
-                ..Default::default()
-            });
+            config.with_counts_background(nereids_pipeline::pipeline::CountsBackgroundConfig { c });
     }
 
     // Polish override.  None = auto-disable
@@ -5084,15 +4926,6 @@ fn py_spatial_map_typed<'py>(
         "counts" => InputData3D::Counts {
             sample_counts: data.data_a.view(),
             open_beam_counts: data.data_b.view(),
-        },
-        "counts_with_nuisance" => InputData3D::CountsWithNuisance {
-            sample_counts: data.data_a.view(),
-            flux: data.data_b.view(),
-            background: data
-                .data_c
-                .as_ref()
-                .expect("counts_with_nuisance requires background data")
-                .view(),
         },
         _ => InputData3D::Transmission {
             transmission: data.data_a.view(),
@@ -5155,13 +4988,7 @@ fn py_spatial_map_typed<'py>(
 ///     temperature_k: Sample temperature in Kelvin (default 293.6).
 ///     fit_temperature: Whether to fit temperature (default False).
 ///     max_iter: Maximum iterations (default 200).
-///     solver: "lm" (default), "kl", or "auto".
 ///     background: Enable transmission-lift background inside the counts fit.
-///     detector_background: Optional detector/counts background reference.
-///     fit_alpha_1: Fit flux-scale nuisance parameter `alpha_1`.
-///     fit_alpha_2: Fit detector-background scale nuisance parameter `alpha_2`.
-///     alpha_1_init: Initial value for `alpha_1` (default 1.0).
-///     alpha_2_init: Initial value for `alpha_2` (default 1.0).
 ///     resolution: Optional resolution function.
 ///     groups: list of IsotopeGroup objects (mutually exclusive with isotopes).
 ///     initial_densities: Initial density guesses when using groups (default 0.001 each).
@@ -5203,7 +5030,6 @@ fn py_spatial_map_typed<'py>(
     temperature_k = 293.6,
     fit_temperature = false,
     max_iter = 200,
-    solver = "auto",
     background = false,
     fit_back_d = false,
     fit_back_f = false,
@@ -5213,11 +5039,6 @@ fn py_spatial_map_typed<'py>(
     t0_init_us = 0.0,
     l_scale_init = 1.0,
     energy_scale_flight_path_m = 25.0,
-    detector_background = None,
-    fit_alpha_1 = false,
-    fit_alpha_2 = false,
-    alpha_1_init = 1.0,
-    alpha_2_init = 1.0,
     c = 1.0,
     resolution = None,
     flight_path_m = None,
@@ -5252,7 +5073,6 @@ fn py_fit_counts_spectrum_typed<'py>(
     temperature_k: f64,
     fit_temperature: bool,
     max_iter: usize,
-    solver: &str,
     background: bool,
     fit_back_d: bool,
     fit_back_f: bool,
@@ -5262,11 +5082,6 @@ fn py_fit_counts_spectrum_typed<'py>(
     t0_init_us: f64,
     l_scale_init: f64,
     energy_scale_flight_path_m: f64,
-    detector_background: Option<PyReadonlyArray1<'py, f64>>,
-    fit_alpha_1: bool,
-    fit_alpha_2: bool,
-    alpha_1_init: f64,
-    alpha_2_init: f64,
     c: f64,
     resolution: Option<PyTabulatedResolution>,
     flight_path_m: Option<f64>,
@@ -5355,25 +5170,6 @@ fn py_fit_counts_spectrum_typed<'py>(
         }
     }
 
-    let detector_background_vec = if let Some(bg) = detector_background {
-        let bg_slice = bg.as_slice()?;
-        if bg_slice.len() != sample_slice.len() {
-            return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                "detector_background length ({}) must match sample_counts length ({})",
-                bg_slice.len(),
-                sample_slice.len(),
-            )));
-        }
-        Some(bg_slice.to_vec())
-    } else {
-        None
-    };
-    if fit_alpha_2 && detector_background_vec.is_none() {
-        return Err(pyo3::exceptions::PyValueError::new_err(
-            "fit_alpha_2 requires detector_background to be provided",
-        ));
-    }
-
     let energies_vec = e_slice.to_vec();
     let res_fn = build_resolution(flight_path_m, delta_t_us, delta_l_m, resolution, None)?;
 
@@ -5417,7 +5213,7 @@ fn py_fit_counts_spectrum_typed<'py>(
         )?
     };
 
-    config = config.with_solver(parse_solver_config(solver, true, max_iter)?);
+    config.counts_max_iter = max_iter;
     // Issue #638: χ²-scaled uncertainties (no-op on the LM transmission path).
     config = config.with_scale_by_chi2(scale_by_chi2);
     if fit_temperature {
@@ -5450,38 +5246,10 @@ fn py_fit_counts_spectrum_typed<'py>(
     if tzero_method.is_some() {
         config = config.with_tzero_jacobian_method(tzero_method);
     }
-    // Attach CountsBackgroundConfig whenever any of its fields deviates from
-    // the default — including c, which is the explicit proton-charge ratio
-    // consumed by the counts-KL (joint-Poisson) dispatch.
-    if fit_alpha_1
-        || fit_alpha_2
-        || alpha_1_init != 1.0
-        || alpha_2_init != 1.0
-        || c != 1.0
-        || solver == "kl"
-        || solver == "poisson"
-        || solver == "joint_poisson"
-    {
-        config = config.with_counts_background(CountsBackgroundConfig {
-            alpha_1_init,
-            alpha_2_init,
-            fit_alpha_1,
-            fit_alpha_2,
-            c,
-        });
-    }
-
-    let input = if let Some(bg) = detector_background_vec {
-        InputData::CountsWithNuisance {
-            sample_counts: sample_slice.to_vec(),
-            flux: ob_slice.to_vec(),
-            background: bg,
-        }
-    } else {
-        InputData::Counts {
-            sample_counts: sample_slice.to_vec(),
-            open_beam_counts: ob_slice.to_vec(),
-        }
+    config = config.with_counts_background(CountsBackgroundConfig { c });
+    let input = InputData::Counts {
+        sample_counts: sample_slice.to_vec(),
+        open_beam_counts: ob_slice.to_vec(),
     };
 
     // #486: counts-KL polish override.  Default `None` falls through to
@@ -5677,7 +5445,6 @@ fn apply_baseline(
 ///     temperature_k: Sample temperature in Kelvin (default 293.6).
 ///     fit_temperature: Whether to fit temperature (default False).
 ///     max_iter: Maximum iterations (default 200).
-///     solver: "lm" (default), "kl", or "auto".
 ///     background: Enable SAMMY transmission background.
 ///     resolution: Optional resolution function.
 ///     groups: list of IsotopeGroup objects (mutually exclusive with isotopes).
@@ -5707,7 +5474,6 @@ fn apply_baseline(
     temperature_k = 293.6,
     fit_temperature = false,
     max_iter = 200,
-    solver = "lm",
     background = false,
     fit_back_d = false,
     fit_back_f = false,
@@ -5749,7 +5515,6 @@ fn py_fit_spectrum_typed<'py>(
     temperature_k: f64,
     fit_temperature: bool,
     max_iter: usize,
-    solver: &str,
     background: bool,
     fit_back_d: bool,
     fit_back_f: bool,
@@ -5885,17 +5650,7 @@ fn py_fit_spectrum_typed<'py>(
         )?
     };
 
-    // Solver — is_counts=false because this function only accepts transmission+uncertainty,
-    // so "auto" always resolves to LM (the signature default is "lm" to match).
-    let solver_config = parse_solver_config(solver, false, max_iter)?;
-    config = config.with_solver(solver_config);
-
-    // Issue #638: χ²-scaled uncertainties. This function takes TRANSMISSION
-    // input. Its default solver resolves to the LM transmission path, which is
-    // already χ²-scaled, so the flag is a no-op there; with ``solver='kl'`` it
-    // routes to the transmission Poisson-KL path, where the flag opts the raw
-    // inverse-Fisher σ into the SAME Gaussian reduced-χ² scaling the LM path
-    // uses (see `pipeline::poisson_to_lm_result`).
+    config.lm_config.max_iter = max_iter;
     config = config.with_scale_by_chi2(scale_by_chi2);
 
     // Temperature fitting
