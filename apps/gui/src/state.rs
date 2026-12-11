@@ -257,7 +257,7 @@ impl AppState {
     pub(crate) fn counts_charge_ratio(&self) -> f64 {
         self.counts_charge_ratio_override.unwrap_or_else(|| {
             let ratio = self.proton_charge_sample / self.proton_charge_ob;
-            if self.input_mode == InputMode::TiffPair
+            if self.input_mode != InputMode::TransmissionTiff
                 && self.proton_charge_sample > 0.0
                 && self.proton_charge_ob > 0.0
                 && ratio.is_finite()

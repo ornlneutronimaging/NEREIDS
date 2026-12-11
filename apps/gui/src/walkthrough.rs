@@ -206,6 +206,29 @@ fn measured_tiff_axis_and_normalization() {
         norm.transmission[[0, 8, 8]],
         norm.uncertainty[[0, 8, 8]]
     );
+    number(&mut gui, "PC open beam:", 2.);
+    assert!(gui.state().state.normalized.is_none());
+    press(&mut gui, "Normalize");
+    assert!(
+        (gui.state().state.normalized.as_ref().unwrap().transmission[[0, 8, 8]] - 2. * s / o).abs()
+            < 1e-12
+    );
+    activate(&mut gui, Role::Link, "Configure");
+    number(&mut gui, "PC sample:", 4.);
+    assert!(gui.state().state.normalized.is_none());
+    gui.state_mut().state.input_mode = crate::state::InputMode::Hdf5Histogram;
+    activate(&mut gui, Role::Link, "Normalize");
+    let state = &gui.state().state;
+    assert!(
+        (state.normalized.as_ref().unwrap().transmission[[0, 8, 8]] - 0.5 * s / o).abs() < 1e-12
+    );
+    assert_eq!(state.counts_charge_ratio(), 2.);
+    let times = state.spectrum_values.clone().unwrap();
+    let energy = state.energies.as_ref().unwrap()[0];
+    activate(&mut gui, Role::Link, "Configure");
+    number(&mut gui, "Flight Path (m):", 50.);
+    assert_eq!(gui.state().state.spectrum_values.as_ref().unwrap(), &times);
+    assert!((gui.state().state.energies.as_ref().unwrap()[0] / energy - 4.).abs() < 1e-10);
     activate(&mut gui, Role::Link, "Analyze");
     experiment::region(&mut gui);
 }

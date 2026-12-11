@@ -1,8 +1,7 @@
 //! Step 3: Normalize — transmission computation and preview.
 
 use crate::state::{
-    AppState, EndfStatus, InputMode, ProvenanceEventKind, SpectrumAxis,
-    SpectrumDataSource,
+    AppState, EndfStatus, InputMode, ProvenanceEventKind, SpectrumAxis, SpectrumDataSource,
 };
 use crate::widgets::design::{self, NavAction};
 use crate::widgets::image_view::show_preview;
@@ -81,29 +80,29 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
         InputMode::TiffPair => {
-            let previous_ratio = state.counts_charge_ratio();
+            let previous_charges = (state.proton_charge_sample, state.proton_charge_ob);
             egui::Grid::new("norm_params")
                 .num_columns(4)
                 .spacing([8.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label("PC sample:");
+                    let label = ui.label("PC sample:");
                     ui.add(
                         egui::DragValue::new(&mut state.proton_charge_sample)
                             .range(0.001..=1e6)
                             .speed(0.01),
-                    );
-                    ui.label("PC open beam:");
+                    )
+                    .labelled_by(label.id);
+                    let label = ui.label("PC open beam:");
                     ui.add(
                         egui::DragValue::new(&mut state.proton_charge_ob)
                             .range(0.001..=1e6)
                             .speed(0.01),
-                    );
+                    )
+                    .labelled_by(label.id);
                     ui.end_row();
                 });
-            if state.fit_input == crate::state::FitInput::RawCounts
-                && state.counts_charge_ratio() != previous_ratio
-            {
-                state.clear_analyze_downstream();
+            if previous_charges != (state.proton_charge_sample, state.proton_charge_ob) {
+                charges_changed(state);
             }
             ui.add_space(6.0);
 
@@ -485,8 +484,8 @@ pub(crate) fn normalize_hdf5_with_ob(state: &mut AppState) {
     let n_tof = sample_arc.shape()[0];
 
     let params = nereids_io::reduce::NormalizationParams {
-        proton_charge_sample: 1.0,
-        proton_charge_ob: 1.0,
+        proton_charge_sample: state.proton_charge_sample,
+        proton_charge_ob: state.proton_charge_ob,
     };
     let normalized = match nereids_io::reduce::normalize(&sample_arc, &ob_arc, &params, None) {
         Ok(data) => data,
@@ -529,6 +528,30 @@ pub(crate) fn normalize_hdf5_with_ob(state: &mut AppState) {
             e
         ),
     };
+}
+
+pub(crate) fn charges_changed(state: &mut AppState) {
+    if state.input_mode != InputMode::TransmissionTiff {
+        state.normalized = None;
+        state.clear_analyze_downstream();
+        state.mark_dirty(crate::state::GuidedStep::Normalize);
+    }
+}
+
+pub(crate) fn beamline_changed(state: &mut AppState) {
+    state.clear_analyze_downstream();
+    state.mark_dirty(crate::state::GuidedStep::Normalize);
+    if let Some(norm) = &state.normalized {
+        match compute_energies(state, norm.transmission.dim().0) {
+            Ok(energies) => state.energies = Some(energies),
+            Err(message) => {
+                state.energies = None;
+                state.status_message = message;
+            }
+        }
+    } else {
+        state.energies = None;
+    }
 }
 
 /// Compute energy bin centers using the loaded spectrum and its units.

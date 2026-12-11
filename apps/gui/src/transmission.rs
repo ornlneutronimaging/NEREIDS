@@ -125,7 +125,7 @@ impl Settings {
             t0_us: state.beamline.delay_us,
             flight_path_m: state.beamline.flight_path_m,
         };
-        let times: Vec<_> = energies.iter().map(|&e| scale.tof_us(e)).collect();
+        let times = measured_times(state, energies, scale)?;
         let panel = if state.panels_initialized
             && state.fit_input != crate::state::FitInput::NormalizedTransmission
         {
@@ -475,6 +475,27 @@ pub(crate) fn preview(
     .map_err(|e| format!("{e:?}"))
 }
 
+fn measured_times(
+    state: &AppState,
+    energies: &[f64],
+    scale: EnergyScale,
+) -> Result<Vec<f64>, String> {
+    use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
+    if state.spectrum_unit == SpectrumUnit::TofMicroseconds
+        && let Some(values) = &state.spectrum_values
+    {
+        let times: Vec<f64> = match state.spectrum_kind {
+            SpectrumValueKind::BinCenters => values.as_ref().clone(),
+            SpectrumValueKind::BinEdges => values.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect(),
+        };
+        if times.len() != energies.len() {
+            return Err("Measured time axis and transmission dimensions differ".into());
+        }
+        return Ok(times);
+    }
+    Ok(energies.iter().map(|&e| scale.tof_us(e)).collect())
+}
+
 pub(crate) fn measured_edges(state: &AppState, n: usize) -> Result<Option<Vec<f64>>, String> {
     use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
     Ok(
@@ -517,10 +538,15 @@ pub(crate) fn fitted_spectrum(
             .energy_scale_flight_path_m
             .unwrap_or(state.beamline.flight_path_m),
     );
-    let times = energies
-        .iter()
-        .map(|&e| nominal.tof_us(e))
-        .collect::<Vec<_>>();
+    let clock = EnergyScale {
+        t0_us: state.beamline.delay_us,
+        ..nominal
+    };
+    let times: Vec<_> = measured_times(state, energies, clock)
+        .ok()?
+        .into_iter()
+        .map(|t| t - clock.t0_us)
+        .collect();
     let path = nominal.flight_path_m * result.l_scale.unwrap_or(1.);
     let instrument = if let Some(c) = &state.calibration {
         Some(c.resolution.clone())
@@ -622,6 +648,17 @@ mod tests {
             config.layout.instrument,
             Instrument::Gaussian([Fixed(1.5), Fixed(0.03), Fixed(0.)])
         ));
+        state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
+        state.spectrum_kind = nereids_io::spectrum::SpectrumValueKind::BinCenters;
+        let measured = vec![1050., 850., 740., 620., 540.];
+        state.spectrum_values = Some(std::sync::Arc::new(measured.clone()));
+        for path in [20., 30.] {
+            state.beamline.flight_path_m = path;
+            let fit = Settings::new(&state, &[1., 4., 9., 16., 25.], None, None).unwrap();
+            assert_eq!(fit.times, measured);
+        }
+        state.beamline.flight_path_m = 20.;
+        state.spectrum_values = None;
         assert_eq!(config.names, ["Fe-56"]);
         assert_eq!(config.excluded, [true, false, false, false, true]);
         assert!(matches!(
