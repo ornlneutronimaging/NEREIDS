@@ -31,7 +31,7 @@ Each public library item needs a production caller in another crate or a
 Keep test-only modules private and omit test-support features.
 
 Give every new test an independent source in `tests/references.toml`. The
-lean run allows 400 cases and two seconds per case. Mark a required server test with a reason starting with `slow` and an unresolved
+lean run allows 450 cases and two seconds per case. Mark a required server test with a reason starting with `slow` and an unresolved
 comparison with `open:` followed by its specific limitation. Record its tier in
 `tests/references.toml` so the server can gate ordinary and slow tests.
 Before each milestone merge and release candidate, attach the open-comparison table
