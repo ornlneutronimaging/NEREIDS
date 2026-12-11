@@ -1,6 +1,7 @@
 mod gaussian;
 mod grid;
 pub mod ikeda_carpenter;
+mod prepared;
 mod tabulated;
 
 pub use gaussian::GaussianParams;
@@ -185,6 +186,23 @@ impl Resolution {
         grid: &WorkingGrid,
         spectrum: &[f64],
     ) -> Result<Vec<f64>, ResolutionError> {
+        if grid.energies.len() != spectrum.len() {
+            return Err(ResolutionError::LengthMismatch);
+        }
+        if let Some(prepared) = &grid.prepared
+            && prepared.matches(self, grid)
+            && spectrum.iter().all(|x| x.is_finite())
+        {
+            return prepared.apply(spectrum);
+        }
+        self.broaden_plain(grid, spectrum)
+    }
+
+    fn broaden_plain(
+        &self,
+        grid: &WorkingGrid,
+        spectrum: &[f64],
+    ) -> Result<Vec<f64>, ResolutionError> {
         if grid.energies.len() != spectrum.len()
             || grid.data_indices.iter().any(|&i| i >= spectrum.len())
         {
@@ -207,11 +225,37 @@ impl Resolution {
                 .map(|&i| {
                     let e = grid.energies[i];
                     let t = scale.tof_us(e);
+                    let mut sum = 0.0;
+                    let mut mass = 0.0;
                     g.kernel(t)
-                        .convolve_energy(e, 2.0 * e / t, &grid.energies, spectrum, i)
+                        .energy_intervals(e, 2.0 * e / t, &grid.energies, |j, p, upper| {
+                            sum += (p - upper) * spectrum[j] + upper * spectrum[j + 1];
+                            mass += p;
+                        });
+                    if mass > 0.0 { sum / mass } else { spectrum[i] }
                 })
                 .collect());
         }
+        let mut sum = vec![0.0; grid.data_indices.len()];
+        let mut mass = vec![0.0; grid.data_indices.len()];
+        self.time_weights(grid, |row, index, p| {
+            sum[row] += p * spectrum[index];
+            mass[row] += p;
+        });
+        sum.into_iter()
+            .zip(mass)
+            .map(|(s, m)| {
+                if m > 0.0 {
+                    Ok(s / m)
+                } else {
+                    Err(ResolutionError::GridRange)
+                }
+            })
+            .collect()
+    }
+
+    fn time_weights(&self, grid: &WorkingGrid, mut visit: impl FnMut(usize, usize, f64)) {
+        let scale = EnergyScale::nominal(self.flight_path_m());
         let times: Vec<_> = grid
             .energies
             .iter()
@@ -224,8 +268,6 @@ impl Resolution {
             .rev()
             .map(|&i| times[times.len() - 1 - i])
             .collect();
-        let mut sum = vec![0.0; targets.len()];
-        let mut mass = vec![0.0; targets.len()];
         for (i, &time) in times.iter().enumerate() {
             let index = times.len() - 1 - i;
             let left = if i > 0 {
@@ -244,21 +286,9 @@ impl Resolution {
             let end = targets.partition_point(|&t| t <= right + hi);
             for j in first..end {
                 let p = kernel.probability(targets[j] - right, targets[j] - left);
-                sum[j] += p * spectrum[index];
-                mass[j] += p;
+                visit(targets.len() - 1 - j, index, p);
             }
         }
-        sum.into_iter()
-            .zip(mass)
-            .rev()
-            .map(|(s, m)| {
-                if m > 0.0 {
-                    Ok(s / m)
-                } else {
-                    Err(ResolutionError::GridRange)
-                }
-            })
-            .collect()
     }
 }
 

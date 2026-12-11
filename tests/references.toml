@@ -1031,3 +1031,11 @@ source = "Analytic columns compared with symmetric parameter displacements of 1e
 ["nereids-counts::model_tests::map_and_invalid_acquisitions"]
 kind = "closed-form"
 source = "Poisson log likelihood with zero total has no identifiable finite beam gain. Invalid masks and edges violate one entry per bin, and constant cross sections have no resolved temperature signature."
+
+["nereids-physics::resolution::tests::prepared_rows_match_plain_at_window_edges"]
+kind = "consistency"
+source = "Direct per-call resolution quadrature for narrow lines at both window edges and the interior on two flight paths. A normalized row maps one to one."
+
+["nereids-physics::resolution::tests::broaden_uses_current_grid_and_kernel"]
+kind = "consistency"
+source = "Direct per-call resolution quadrature with a rebound flight path or an edited working grid."
