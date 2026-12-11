@@ -512,3 +512,7 @@ source = "SAMMY manual ORNL/TM-9179/R8, Table VI.B.2 card set 4, flag -2 selects
 ["nereids-testref::sammy::tests::tr168c_printed_conditions"]
 kind = "other-implementation"
 source = "SAMMY tr168c original listing; scripts/sammy_lpt_reference.py records the SAMMY version, printed precision and SHA-256 in tr168_fe56_transmission_pup/answers/rcc-conditions.json. Listing required on server."
+
+["nereids-io::endf::tests::cached_material_identity_and_io_errors"]
+kind = "other-implementation"
+source = "ENDF/B-VIII.0 Fe-56 evaluation in tests/data/endf/parameters/Fe-56.endf, verified by endf 0.1.12."

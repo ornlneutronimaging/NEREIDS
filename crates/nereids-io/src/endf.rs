@@ -2,7 +2,7 @@ use endf_mat as elements;
 use nereids_core::types::Isotope;
 use nereids_endf::{parser::parse_endf, resonance::ResonanceData};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -85,16 +85,12 @@ fn default_cache_root() -> PathBuf {
 
 pub struct EndfRetriever {
     cache_root: PathBuf,
-    base_url: String,
-    client: reqwest::blocking::Client,
 }
 
 impl EndfRetriever {
     pub fn new() -> Self {
         Self {
             cache_root: default_cache_root(),
-            base_url: IAEA_BASE_URL.to_string(),
-            client: build_http_client(),
         }
     }
 
@@ -113,25 +109,27 @@ impl EndfRetriever {
         isotope: &Isotope,
         library: EndfLibrary,
     ) -> Result<String, EndfRetrievalError> {
-        self.text(isotope, library, None)
+        self.with_text(isotope, library, None, |text| Ok(text.to_owned()))
     }
 
-    fn text(
+    fn with_text<T>(
         &self,
         isotope: &Isotope,
         library: EndfLibrary,
         mat: Option<u32>,
-    ) -> Result<String, EndfRetrievalError> {
-        let mat = mat
-            .or_else(|| mat_number(isotope, library))
-            .ok_or_else(|| EndfRetrievalError::UnknownIsotope(isotope_label(isotope)))?;
+        read: impl FnOnce(&str) -> Result<T, EndfRetrievalError>,
+    ) -> Result<T, EndfRetrievalError> {
         let path = self.cache_file_path(isotope, library);
         match fs::read_to_string(path) {
-            Ok(text) => Ok(text),
+            Ok(text) => read(&text),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                let mat = mat
+                    .or_else(|| mat_number(isotope, library))
+                    .ok_or_else(|| EndfRetrievalError::UnknownIsotope(isotope_label(isotope)))?;
                 let text = self.download_endf(isotope, library, mat)?;
-                self.install_endf_text(isotope, library, &text)?;
-                Ok(text)
+                let result = read(&text)?;
+                self.write_cache(isotope, library, &text)?;
+                Ok(result)
             }
             Err(err) => Err(err.into()),
         }
@@ -149,7 +147,7 @@ impl EndfRetriever {
             return Ok(text);
         }
         let zip_filename = library.zip_filename(isotope, mat);
-        let url = format!("{}/{}/{}", self.base_url, library.url_path(), zip_filename);
+        let url = format!("{IAEA_BASE_URL}/{}/{}", library.url_path(), zip_filename);
         let bytes = self
             .fetch_bytes(&url, true)
             .map_err(|err| err.into_retrieval_error(isotope, library))?;
@@ -160,8 +158,15 @@ impl EndfRetriever {
         if pace_iaea {
             wait_for_iaea_slot();
         }
-        let response = self
-            .client
+        static HTTP: OnceLock<Result<reqwest::blocking::Client, String>> = OnceLock::new();
+        let client = HTTP
+            .get_or_init(build_http_client)
+            .as_ref()
+            .map_err(|message| DownloadError::Transport {
+                url: url.to_owned(),
+                message: message.clone(),
+            })?;
+        let response = client
             .get(url)
             .send()
             .map_err(|e| DownloadError::Transport {
@@ -195,7 +200,7 @@ impl EndfRetriever {
             .map_err(|e| EndfRetrievalError::Parse(format!("Invalid UTF-8 ENDF response: {e}")))
     }
 
-    pub fn peek_local_endf(source: &Path) -> Result<(Isotope, String), EndfRetrievalError> {
+    pub fn read_local(source: &Path) -> Result<(ResonanceData, String), EndfRetrievalError> {
         let raw = fs::read(source)?;
         let endf_text = if looks_like_zip(source, &raw) {
             extract_endf_from_zip(&raw)?
@@ -205,7 +210,7 @@ impl EndfRetriever {
             })?
         };
         let parsed = parse_endf(&endf_text)?;
-        Ok((parsed.isotope, endf_text))
+        Ok((parsed, endf_text))
     }
 
     pub fn install_endf_text(
@@ -214,11 +219,22 @@ impl EndfRetriever {
         library: EndfLibrary,
         text: &str,
     ) -> Result<PathBuf, EndfRetrievalError> {
+        parse_for_isotope(text, isotope)?;
+        self.write_cache(isotope, library, text)
+    }
+
+    fn write_cache(
+        &self,
+        isotope: &Isotope,
+        library: EndfLibrary,
+        text: &str,
+    ) -> Result<PathBuf, EndfRetrievalError> {
+        let dir = self.cache_dir(library);
+        fs::create_dir_all(&dir)?;
         let cache_path = self.cache_file_path(isotope, library);
-        if let Some(parent) = cache_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&cache_path, text)?;
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        file.write_all(text.as_bytes())?;
+        file.persist(&cache_path).map_err(|e| e.error)?;
         Ok(cache_path)
     }
 }
@@ -227,8 +243,9 @@ pub fn load_endf(
     isotope: &Isotope,
     library: EndfLibrary,
 ) -> Result<ResonanceData, EndfRetrievalError> {
-    let text = EndfRetriever::new().get(isotope, library)?;
-    parse_for_isotope(&text, isotope)
+    EndfRetriever::new().with_text(isotope, library, None, |text| {
+        parse_for_isotope(text, isotope)
+    })
 }
 
 pub fn load_endf_with_mat(
@@ -236,8 +253,9 @@ pub fn load_endf_with_mat(
     library: EndfLibrary,
     mat: u32,
 ) -> Result<ResonanceData, EndfRetrievalError> {
-    let text = EndfRetriever::new().text(isotope, library, Some(mat))?;
-    parse_for_isotope(&text, isotope)
+    EndfRetriever::new().with_text(isotope, library, Some(mat), |text| {
+        parse_for_isotope(text, isotope)
+    })
 }
 
 fn parse_for_isotope(text: &str, isotope: &Isotope) -> Result<ResonanceData, EndfRetrievalError> {
@@ -421,13 +439,13 @@ fn looks_like_zip(source: &Path, raw: &[u8]) -> bool {
     by_ext || by_magic
 }
 
-fn build_http_client() -> reqwest::blocking::Client {
+fn build_http_client() -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
         .user_agent(ENDF_USER_AGENT)
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(60))
         .build()
-        .expect("failed to build reqwest blocking client")
+        .map_err(|err| format_error_chain(&err))
 }
 
 fn wait_for_iaea_slot() {
@@ -494,6 +512,33 @@ fn format_error_chain(err: &dyn std::error::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_material_identity_and_io_errors() {
+        let cache = tempfile::tempdir().unwrap();
+        let retriever = EndfRetriever {
+            cache_root: cache.path().to_path_buf(),
+        };
+        let lib = EndfLibrary::EndfB8_0;
+        let fe = Isotope::new(26, 56).unwrap();
+        let u = Isotope::new(92, 238).unwrap();
+        let source = include_str!("../../../tests/data/endf/parameters/Fe-56.endf");
+        let path = retriever.install_endf_text(&fe, lib, source).unwrap();
+        assert_eq!(retriever.get(&fe, lib).unwrap(), source);
+        assert!(matches!(
+            retriever.install_endf_text(&u, lib, source),
+            Err(EndfRetrievalError::IsotopeMismatch { .. })
+        ));
+        fs::rename(path, retriever.cache_file_path(&u, lib)).unwrap();
+        assert!(matches!(
+            retriever.with_text(&u, lib, None, |text| parse_for_isotope(text, &u)),
+            Err(EndfRetrievalError::IsotopeMismatch { .. })
+        ));
+        fs::create_dir(retriever.cache_file_path(&fe, lib)).unwrap();
+        let error = retriever.get(&fe, lib).unwrap_err();
+        assert!(matches!(error, EndfRetrievalError::Io(_)));
+        assert!(!error.is_unavailable());
+    }
 
     #[test]
     fn fe56_distribution_names() {

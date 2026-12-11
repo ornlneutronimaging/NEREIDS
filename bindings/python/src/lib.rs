@@ -43,7 +43,6 @@ use numpy::{
 use pyo3::prelude::*;
 
 use nereids_core::types::{Isotope, IsotopeGroup};
-use nereids_endf::parser::parse_endf;
 use nereids_endf::resonance::{
     LGroup, Resonance, ResonanceData, ResonanceFormalism, ResonanceRange,
 };
@@ -1717,26 +1716,9 @@ fn load_endf(
 ///     ResonanceData parsed from the file.
 #[pyfunction]
 fn load_endf_file(py: Python<'_>, path: &str) -> PyResult<PyResonanceData> {
-    // Release the GIL for the file I/O and ENDF parsing.
-    // Tag errors: false = I/O, true = parse.
-    let owned_path = path.to_owned();
-    let result: Result<ResonanceData, (bool, String)> = py.detach(move || {
-        let contents = std::fs::read_to_string(&owned_path)
-            .map_err(|e| (false, format!("Cannot read '{}': {}", owned_path, e)))?;
-
-        let data = parse_endf(&contents).map_err(|e| (true, format!("ENDF parse error: {}", e)))?;
-
-        Ok(data)
-    });
-
-    let data = result.map_err(|(is_parse, msg)| {
-        if is_parse {
-            pyo3::exceptions::PyValueError::new_err(msg)
-        } else {
-            pyo3::exceptions::PyIOError::new_err(msg)
-        }
-    })?;
-
+    let (data, _) = py
+        .detach(|| endf::EndfRetriever::read_local(std::path::Path::new(path)))
+        .map_err(endf_error)?;
     Ok(PyResonanceData {
         inner: Arc::new(data),
     })

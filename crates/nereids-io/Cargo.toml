@@ -24,6 +24,4 @@ tiff = { workspace = true }
 hdf5 = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 nereids-endf = { workspace = true }
-
-[dev-dependencies]
 tempfile = "3"
