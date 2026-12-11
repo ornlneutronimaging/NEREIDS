@@ -1,5 +1,5 @@
+use crate::reich_moore::{cross_sections_at_energy, cross_sections_on_grid};
 use nereids_endf::resonance::ResonanceFormalism;
-use nereids_physics::reich_moore::{cross_sections_at_energy, cross_sections_on_grid};
 use nereids_testref::fixtures::u238_with_formalism;
 
 #[test]

@@ -1,5 +1,5 @@
-use nereids_endf::parser::parse_endf;
-use nereids_endf::resonance::ResonanceFormalism;
+use crate::parser::parse_endf;
+use crate::resonance::ResonanceFormalism;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
@@ -94,7 +94,7 @@ fn independent_parameter_tables() {
 
 #[test]
 fn refuses_reconstructed_material() {
-    let text = include_str!("../../../tests/data/endf/parameters/Fe-56.endf");
+    let text = include_str!("../../../../tests/data/endf/parameters/Fe-56.endf");
     let mut bytes = text.as_bytes().to_vec();
     bytes[32] = b'2';
     assert!(

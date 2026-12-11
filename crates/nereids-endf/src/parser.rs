@@ -2,6 +2,8 @@ use crate::resonance::*;
 use nereids_core::types::Isotope;
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+mod parameters;
 mod records;
 mod rml;
 mod unresolved;
@@ -165,7 +167,9 @@ fn read_resolved(
         let values = parse_list_values(ctx.lines, ctx.pos, checked_count(group.n1, "NPL")?)?;
         let start = if rm { 2 } else { 3 };
         let resonances = values
-            .chunks_exact(6)
+            .as_chunks::<6>()
+            .0
+            .iter()
             .map(|r| Resonance {
                 energy: r[0],
                 j: r[1],

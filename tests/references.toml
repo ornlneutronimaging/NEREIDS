@@ -141,11 +141,11 @@ source = "ENDF-102 Appendix D.3.1, competitive width contribution required for L
 kind = "published"
 source = "ENDF-102 section 0.6, eleven-column numeric fields and implicit decimal exponent."
 
-["nereids-endf::parameters::independent_parameter_tables"]
+["nereids-endf::parser::parameters::independent_parameter_tables"]
 kind = "other-implementation"
 source = "tests/data/endf/parameters/{U-238,Fe-56,Hf-177,Ta-181}.json, endf 0.1.12, scripts/endf_parameter_reference.py."
 
-["nereids-endf::parameters::refuses_reconstructed_material"]
+["nereids-endf::parser::parameters::refuses_reconstructed_material"]
 kind = "published"
 source = "ENDF-102 File 1 MT 451 LRP=2, resonance contributions already included in File 3."
 

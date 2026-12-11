@@ -39,3 +39,6 @@ pub mod rmatrix_limited;
 pub mod slbw;
 pub mod transmission;
 pub mod urr;
+
+#[cfg(test)]
+mod competitive_range;

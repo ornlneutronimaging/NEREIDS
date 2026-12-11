@@ -3660,34 +3660,7 @@ mod tests {
         }
     }
 
-    // ── Issue #608: LM-fit resolution must use the auxiliary grid ────────────
-    //
-    // The pre-#608 cached / precomputed / energy-scale paths applied resolution
-    // broadening on the COARSE data grid, unlike `forward_model`, which broadens
-    // on the auxiliary extended grid and extracts the data points last.  The
-    // tests below pin every fixed path to `forward_model` — an INDEPENDENT
-    // oracle: it computes σ inline (`reich_moore::cross_sections_at_energy`) and
-    // never calls the `broadened_cross_sections` family this fix touches — to
-    // MACHINE PRECISION over the FULL grid, including the boundary points the
-    // earlier #442 tests (tol 2e-2, interior-only) excluded.  Each test verifies
-    // the kernel actually broadens the spectrum (a non-vacuity pre-check, so a
-    // shared-primitive oracle cannot pass vacuously) and, where it can construct the
-    // old path, shows the old coarse-grid result differed materially — proving
-    // the fix is a real correction, not a no-op.  Jacobian columns are checked
-    // against central finite differences of the (now aux-correct) `evaluate`.
-    //
-    // SCOPE of the 1e-9 bound: these tests pin GRID FIDELITY — that
-    // each fixed path builds the same auxiliary grid + layout as `forward_model`
-    // and extracts the data points identically.  The resolution KERNEL primitive
-    // itself (`apply_resolution_*`, `build_aux_grid`, `doppler::doppler_broaden`)
-    // is SHARED with the oracle, so a kernel error common to both would pass
-    // here; the kernel's physics is validated independently against SAMMY in
-    // `nereids-physics` (`resolution.rs`, `samtry_validation.rs`).  The
-    // non-vacuity `‖kernel − none‖` guards keep this shared-primitive oracle
-    // non-circular for what it asserts (the #608 grid wiring).
-
-    /// Issue #608: the spatial production path (`PrecomputedTransmissionModel`)
-    /// must broaden resolution on the auxiliary grid, matching `forward_model`.
+    // The resolution kernel must broaden on the auxiliary grid before extraction.
     #[test]
     fn issue_608_precomputed_aux_grid_resolution_matches_forward_model() {
         use nereids_physics::resolution::ResolutionFunction;
