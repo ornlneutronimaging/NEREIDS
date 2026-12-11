@@ -261,6 +261,24 @@ fn _counts(
         let bad_shape = |_| CountsFitError::new_err("wrong number of calibration shape parameters");
         let kernel =
             match family.as_str() {
+                "fixed" => {
+                    let table = match &calibration.resolution {
+                        Resolution::Tabulated(t) => t.clone(),
+                        Resolution::IkedaCarpenter(pulse) => {
+                            std::sync::Arc::new(pulse.tabulated().clone())
+                        }
+                        Resolution::Gaussian(_) => {
+                            return Err(CountsFitError::new_err(
+                                "fixed resolution requires an instrument",
+                            ));
+                        }
+                    };
+                    CalibrationKernel::Tabulated {
+                        table,
+                        reference_ev,
+                        widths: [Parameter::fixed(1.), Parameter::fixed(0.)],
+                    }
+                }
                 "gaussian" => CalibrationKernel::Gaussian(shape.try_into().map_err(bad_shape)?),
                 "tabulated" => CalibrationKernel::Tabulated {
                     table: table.ok_or_else(|| {
@@ -284,9 +302,15 @@ fn _counts(
             flight_path_m: parameter(path),
             kernel,
         };
-        let inner = py
+        let mut inner = py
             .detach(|| calibrate_counts(&cube.regions[0], &reference, &config))
             .map_err(error)?;
+        if family == "fixed" {
+            inner.resolution = calibration
+                .resolution
+                .with_flight_path(inner.energy_scale.flight_path_m)
+                .map_err(|e| CountsFitError::new_err(e.to_string()))?;
+        }
         return PyCalibration { inner }.into_py_any(py);
     }
     let result: Vec<(Option<PyCountsFit>, Option<String>)> = py.detach(|| -> PyResult<_> {

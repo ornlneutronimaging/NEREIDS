@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -254,8 +254,16 @@ class NexusData:
         """Number of rotation angles summed (1 for single-angle data)."""
         ...
     @property
-    def tof_edges_us(self) -> NDArray[np.float64]:
-        """TOF bin edges in microseconds (length = n_tof + 1)."""
+    def tof_axis_kind(self) -> Literal["edges", "centers"]:
+        """Time-axis representation, either edges or centers."""
+        ...
+    @property
+    def tof_centers_us(self) -> NDArray[np.float64] | None:
+        """Measured TOF bin centers in microseconds when present."""
+        ...
+    @property
+    def tof_edges_us(self) -> NDArray[np.float64] | None:
+        """Measured TOF bin edges in microseconds when present."""
         ...
 
 class NexusMetadata:
@@ -519,7 +527,7 @@ def beer_lambert(cross_sections: NDArray[np.float64], thickness: float) -> NDArr
 def calibrate_counts(
     sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None,
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, t0_us: float | tuple[float, float, float],
-    flight_path_m: float | tuple[float, float, float], family: str='gaussian', shape=(0.0, 0.0, 0.0),
+    flight_path_m: float | tuple[float, float, float] | None=None, family: str | None=None, shape=None,
     grid: tuple[float, float, int, int] | None=None, width_reference_ev: float=1.0, **kwargs: Any,
 ) -> Calibration:
     """Fit an instrument to reference counts on measured time-bin edges."""

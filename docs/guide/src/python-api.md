@@ -73,7 +73,9 @@ Returned by `load_nexus_histogram(...)` and `load_nexus_events(...)`.
 | Property | Type | Meaning |
 |----------|------|---------|
 | `counts` | `NDArray[float64]` | Counts cube with shape `(n_tof, height, width)`. |
-| `tof_edges_us` | `NDArray[float64]` | TOF bin edges in microseconds, length `n_tof + 1`. |
+| `tof_axis_kind` | `str` | Either `edges` or `centers`. |
+| `tof_edges_us` | `NDArray[float64] or None` | Measured TOF edges in microseconds, length `n_tof + 1`. |
+| `tof_centers_us` | `NDArray[float64] or None` | Measured TOF centers in microseconds, length `n_tof`. |
 | `flight_path_m` | `float or None` | Flight path from NeXus metadata when available. |
 | `dead_pixels` | `NDArray[bool_] or None` | Dead-pixel mask, `True` means dead. |
 | `n_rotation_angles` | `int` | Number of rotation angles in histogram input. |
