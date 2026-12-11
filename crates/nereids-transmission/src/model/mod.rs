@@ -75,7 +75,7 @@ struct Column {
     upper: f64,
 }
 
-pub struct TransmissionModel<'a> {
+pub(crate) struct TransmissionModel<'a> {
     times_us: Vec<f64>,
     reversed: bool,
     layout: Layout,
@@ -92,7 +92,7 @@ impl<'a> TransmissionModel<'a> {
     /// Prepare isotope groups for detector times in strictly monotone order.
     ///
     /// Each group has one density and finite nonnegative atom fractions summing to one. Detector times are in microseconds. Predictions preserve their input order.
-    pub fn new(
+    pub(crate) fn new(
         times_us: &[f64],
         groups: &[Vec<(&'a ResonanceData, f64)>],
         layout: Layout,
@@ -406,11 +406,11 @@ impl<'a> TransmissionModel<'a> {
     }
 
     /// Return transmission in detector-time order for the free parameter vector.
-    pub fn predict(&self, p: &[f64]) -> Result<Vec<f64>, ModelError> {
+    pub(crate) fn predict(&self, p: &[f64]) -> Result<Vec<f64>, ModelError> {
         self.evaluate(p, false)
     }
     /// Return observation-major derivatives with one column per free parameter.
-    pub fn jacobian(&self, p: &[f64]) -> Result<Vec<f64>, ModelError> {
+    pub(crate) fn jacobian(&self, p: &[f64]) -> Result<Vec<f64>, ModelError> {
         self.evaluate(p, true)
     }
 
@@ -474,7 +474,7 @@ impl<'a> TransmissionModel<'a> {
     }
 }
 
-impl crate::Model for TransmissionModel<'_> {
+impl crate::lm::Model for TransmissionModel<'_> {
     fn predict(&self, p: &[f64], out: &mut [f64]) {
         match self.predict(p) {
             Ok(v) if v.len() == out.len() => out.copy_from_slice(&v),

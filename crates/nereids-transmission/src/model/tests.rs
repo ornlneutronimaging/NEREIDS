@@ -238,7 +238,7 @@ fn fitted_flight_times_and_width() {
         model.predict(&[0.5, 26.1, 1.5]),
         Err(ModelError::OutsideBounds(Role::FlightPath))
     ));
-    let fit = crate::least_squares(
+    let fit = crate::lm::least_squares(
         &model,
         &y,
         &vec![1e-4; t.len()],

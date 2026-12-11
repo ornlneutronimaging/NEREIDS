@@ -1,0 +1,410 @@
+use crate::lm::least_squares;
+use crate::model::TransmissionModel;
+use crate::{Layout, Parameter, Role};
+use nereids_core::units::EnergyScale;
+use nereids_endf::resonance::ResonanceData;
+use nereids_physics::resolution::Resolution;
+
+pub use crate::lm::ActiveBound;
+pub use crate::model::ModelError;
+
+#[derive(Debug)]
+pub struct LastIterate {
+    pub parameters: Vec<f64>,
+    pub chi_square: f64,
+    pub iterations: usize,
+    pub active_bounds: Vec<ActiveBound>,
+}
+
+#[derive(Debug)]
+pub enum TransmissionError {
+    InvalidInput,
+    Model(ModelError),
+    NoResonance,
+    InvalidReference,
+    InvalidSigma { point: usize },
+    NonFinitePrediction { point: usize },
+    NonFiniteJacobian { point: usize, parameter: usize },
+    InsufficientPoints { included: usize, free: usize },
+    SingularNormalMatrix,
+    ArithmeticOverflow,
+    IterationLimit(LastIterate),
+}
+
+pub struct TransmissionConfig<'a> {
+    /// Isotopes and atom fractions within each density group.
+    pub groups: &'a [Vec<(&'a ResonanceData, f64)>],
+    pub layout: Layout,
+}
+
+pub struct TransmissionData<'a> {
+    pub times_us: &'a [f64],
+    pub transmission: &'a [f64],
+    pub sigma: &'a [f64],
+    /// True excludes the observation from the fit.
+    pub excluded: Option<&'a [bool]>,
+}
+
+#[derive(Debug)]
+pub struct Estimate {
+    pub role: Role,
+    pub value: f64,
+    pub bound: ActiveBound,
+    pub standard_error: Option<f64>,
+}
+
+#[derive(Debug)]
+pub struct TransmissionFit {
+    pub parameters: Vec<Estimate>,
+    /// Unscaled covariance in parameter order over entries with a standard error.
+    pub covariance: Vec<Vec<f64>>,
+    pub chi_square: f64,
+    pub degrees_of_freedom: usize,
+    pub iterations: usize,
+}
+
+struct Prepared<'a> {
+    model: TransmissionModel<'a>,
+    entries: Vec<(Role, Parameter)>,
+    start: Vec<f64>,
+    bounds: Vec<(f64, f64)>,
+    lines: Option<Vec<LineCoverage>>,
+}
+
+struct LineCoverage {
+    at_point: bool,
+    from_previous: bool,
+}
+
+fn line_coverage(times: &[f64], config: &TransmissionConfig<'_>) -> Option<Vec<LineCoverage>> {
+    let layout = &config.layout;
+    if matches!(layout.temperature_k, Parameter::Fixed(_)) {
+        return None;
+    }
+    let scale = EnergyScale {
+        t0_us: layout.time_zero_us.value(),
+        flight_path_m: layout.path_m.value(),
+    };
+    let mut centers = Vec::new();
+    for (group, density) in config.groups.iter().zip(&layout.densities) {
+        if matches!(density, Parameter::Fixed(0.0)) {
+            continue;
+        }
+        for (isotope, fraction) in group {
+            if *fraction == 0.0 {
+                continue;
+            }
+            for range in &isotope.ranges {
+                let ordinary = range
+                    .l_groups
+                    .iter()
+                    .flat_map(|g| g.resonances.iter().map(|r| r.energy));
+                let limited = range
+                    .rml
+                    .iter()
+                    .flat_map(|r| &r.spin_groups)
+                    .flat_map(|g| g.resonances.iter().map(|r| r.energy));
+                centers.extend(
+                    ordinary
+                        .chain(limited)
+                        .filter(|&e| {
+                            e > 0.0
+                                && e >= range.energy_low
+                                && e <= range.energy_high
+                                && range.is_evaluable(e)
+                        })
+                        .map(|e| scale.tof_us(e)),
+                );
+            }
+        }
+    }
+    centers.sort_by(f64::total_cmp);
+
+    let contains = |a: f64, b: f64| {
+        let i = centers.partition_point(|&c| c < a.min(b));
+        centers.get(i).is_some_and(|&c| c <= a.max(b))
+    };
+    Some(
+        times
+            .iter()
+            .enumerate()
+            .map(|(i, &time)| LineCoverage {
+                at_point: contains(time, time),
+                from_previous: i > 0 && contains(times[i - 1], time),
+            })
+            .collect(),
+    )
+}
+
+impl<'a> Prepared<'a> {
+    fn new(times: &[f64], config: &TransmissionConfig<'a>) -> Result<Self, TransmissionError> {
+        let layout = &config.layout;
+        let model = TransmissionModel::new(times, config.groups, layout.clone())
+            .map_err(TransmissionError::Model)?;
+        let (start, bounds) = layout
+            .free_parameters()
+            .into_iter()
+            .map(|(_, x, b)| (x, b))
+            .unzip();
+        Ok(Self {
+            model,
+            entries: layout.entries(),
+            start,
+            bounds,
+            lines: line_coverage(times, config),
+        })
+    }
+
+    fn validate(&self, data: &TransmissionData<'_>) -> Result<(), TransmissionError> {
+        let len = data.times_us.len();
+        if data.transmission.len() != len
+            || data.sigma.len() != len
+            || data.excluded.is_some_and(|m| m.len() != len)
+        {
+            return Err(TransmissionError::InvalidInput);
+        }
+        let mut count = 0;
+        let mut resonance = self.lines.is_none();
+        let mut previous_included = false;
+        for i in 0..len {
+            if data.excluded.is_some_and(|m| m[i]) {
+                previous_included = false;
+                continue;
+            }
+            if !data.transmission[i].is_finite() {
+                return Err(TransmissionError::InvalidInput);
+            }
+            if !(data.sigma[i].is_finite() && data.sigma[i] > 0.) {
+                return Err(TransmissionError::InvalidSigma { point: i });
+            }
+            count += 1;
+            if let Some(lines) = &self.lines {
+                resonance |= lines[i].at_point || (previous_included && lines[i].from_previous);
+            }
+            previous_included = true;
+        }
+        if count < self.start.len() {
+            return Err(TransmissionError::InsufficientPoints {
+                included: count,
+                free: self.start.len(),
+            });
+        }
+        if !resonance {
+            return Err(TransmissionError::NoResonance);
+        }
+        if count == 0 {
+            return Err(TransmissionError::InvalidInput);
+        }
+        Ok(())
+    }
+
+    fn solve(&self, data: &TransmissionData<'_>) -> Result<TransmissionFit, TransmissionError> {
+        let y: Vec<_> = data
+            .transmission
+            .iter()
+            .enumerate()
+            .map(|(i, &x)| (!data.excluded.is_some_and(|m| m[i])).then_some(x))
+            .collect();
+        let fit = least_squares(&self.model, &y, data.sigma, &self.start, &self.bounds)?;
+        let mut fitted = fit
+            .state
+            .parameters
+            .into_iter()
+            .zip(fit.state.active_bounds);
+        let mut errors = fit
+            .covariance
+            .iter()
+            .enumerate()
+            .map(|(i, row)| row[i].sqrt());
+        let parameters = self
+            .entries
+            .iter()
+            .map(|&(role, parameter)| {
+                let (value, bound) = match parameter {
+                    Parameter::Fixed(x) => (x, ActiveBound::Fixed),
+                    Parameter::Free { .. } => fitted.next().unwrap(),
+                };
+                Estimate {
+                    role,
+                    value,
+                    bound,
+                    standard_error: (bound == ActiveBound::Free).then(|| errors.next().unwrap()),
+                }
+            })
+            .collect();
+        Ok(TransmissionFit {
+            parameters,
+            covariance: fit.covariance,
+            chi_square: fit.state.chi_square,
+            iterations: fit.state.iterations,
+            degrees_of_freedom: fit.degrees_of_freedom,
+        })
+    }
+}
+
+pub fn fit_transmission(
+    data: &TransmissionData<'_>,
+    config: &TransmissionConfig<'_>,
+) -> Result<TransmissionFit, TransmissionError> {
+    let problem = Prepared::new(data.times_us, config)?;
+    problem.validate(data)?;
+    problem.solve(data)
+}
+
+pub struct TransmissionCube<'a> {
+    pub rows: usize,
+    pub columns: usize,
+    /// One shared detector axis for pixel-major spectra in row-major pixel order.
+    pub times_us: &'a [f64],
+    pub transmission: &'a [f64],
+    pub sigma: &'a [f64],
+    pub excluded: Option<&'a [bool]>,
+}
+
+pub struct Progress<'a> {
+    /// Called with completed and total pixels before each fit; true requests cancellation.
+    pub cancel: &'a dyn Fn(usize, usize) -> bool,
+}
+
+#[derive(Debug)]
+pub struct TransmissionMap {
+    pub rows: usize,
+    pub columns: usize,
+    pub pixels: Vec<Result<TransmissionFit, TransmissionError>>,
+    pub complete: bool,
+}
+
+pub fn map_transmission(
+    cube: &TransmissionCube<'_>,
+    config: &TransmissionConfig<'_>,
+    progress: &Progress<'_>,
+) -> Result<TransmissionMap, TransmissionError> {
+    let count = cube
+        .rows
+        .checked_mul(cube.columns)
+        .filter(|&n| n > 0)
+        .ok_or(TransmissionError::InvalidInput)?;
+    let n = cube.times_us.len();
+    let len = count
+        .checked_mul(n)
+        .ok_or(TransmissionError::InvalidInput)?;
+    if cube.transmission.len() != len
+        || cube.sigma.len() != len
+        || cube.excluded.is_some_and(|m| m.len() != len)
+    {
+        return Err(TransmissionError::InvalidInput);
+    }
+    let problem = Prepared::new(cube.times_us, config)?;
+    let pixel = |i| {
+        let range = i * n..(i + 1) * n;
+        TransmissionData {
+            times_us: cube.times_us,
+            transmission: &cube.transmission[range.clone()],
+            sigma: &cube.sigma[range.clone()],
+            excluded: cube.excluded.map(|m| &m[range]),
+        }
+    };
+    let checks: Vec<_> = (0..count).map(|i| problem.validate(&pixel(i))).collect();
+    let mut pixels = Vec::new();
+    for (i, check) in checks.into_iter().enumerate() {
+        if (progress.cancel)(i, count) {
+            break;
+        }
+        pixels.push(check.and_then(|()| problem.solve(&pixel(i))));
+    }
+    Ok(TransmissionMap {
+        rows: cube.rows,
+        columns: cube.columns,
+        complete: pixels.len() == count,
+        pixels,
+    })
+}
+
+pub struct Reference<'a> {
+    /// Known areal densities in configuration group order, in atoms per barn.
+    pub densities: &'a [f64],
+    pub temperature_k: f64,
+}
+
+#[derive(Debug)]
+pub struct Calibration {
+    pub energy_scale: EnergyScale,
+    pub resolution: Resolution,
+    pub covariance_roles: Vec<Role>,
+    pub covariance: Vec<Vec<f64>>,
+}
+
+pub fn calibrate_transmission(
+    data: &TransmissionData<'_>,
+    reference: &Reference<'_>,
+    config: &TransmissionConfig<'_>,
+) -> Result<Calibration, TransmissionError> {
+    let mut layout = config.layout.clone();
+    if reference.densities.len() != config.groups.len()
+        || !reference.temperature_k.is_finite()
+        || reference.temperature_k < 0.
+        || reference
+            .densities
+            .iter()
+            .any(|x| !x.is_finite() || *x < 0.)
+        || matches!(layout.time_zero_us, Parameter::Fixed(_))
+        || matches!(layout.path_m, Parameter::Fixed(_))
+    {
+        return Err(TransmissionError::InvalidReference);
+    }
+    layout.densities = reference
+        .densities
+        .iter()
+        .copied()
+        .map(Parameter::Fixed)
+        .collect();
+    layout.temperature_k = Parameter::Fixed(reference.temperature_k);
+    let fit = fit_transmission(
+        data,
+        &TransmissionConfig {
+            groups: config.groups,
+            layout,
+        },
+    )?;
+    let mut scale = EnergyScale::nominal(config.layout.path_m.value());
+    let mut widths = Vec::new();
+    for p in &fit.parameters {
+        match p.role {
+            Role::TimeZero => scale.t0_us = p.value,
+            Role::FlightPath => scale.flight_path_m = p.value,
+            Role::Resolution(_) => widths.push(p.value),
+            _ => {}
+        }
+    }
+    let resolution = config
+        .layout
+        .instrument
+        .build(&widths, scale.flight_path_m)
+        .map_err(TransmissionError::Model)?;
+    let (indices, covariance_roles): (Vec<_>, Vec<_>) = fit
+        .parameters
+        .iter()
+        .filter(|p| p.standard_error.is_some())
+        .enumerate()
+        .filter(|(_, p)| {
+            matches!(
+                p.role,
+                Role::TimeZero | Role::FlightPath | Role::Resolution(_)
+            )
+        })
+        .map(|(i, p)| (i, p.role))
+        .unzip();
+    let covariance = indices
+        .iter()
+        .map(|&i| indices.iter().map(|&j| fit.covariance[i][j]).collect())
+        .collect();
+    Ok(Calibration {
+        energy_scale: scale,
+        resolution,
+        covariance_roles,
+        covariance,
+    })
+}
+
+#[cfg(test)]
+mod tests;

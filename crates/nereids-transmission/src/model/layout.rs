@@ -21,7 +21,7 @@ impl Parameter {
             upper: f64::INFINITY,
         }
     }
-    pub(super) fn value(self) -> f64 {
+    pub(crate) fn value(self) -> f64 {
         match self {
             Self::Fixed(x) | Self::Free { start: x, .. } => x,
         }
@@ -73,7 +73,7 @@ impl Instrument {
             Self::Moderator { shape, .. } => shape,
         }
     }
-    pub(super) fn build(&self, p: &[f64], path: f64) -> Result<Resolution, ModelError> {
+    pub(crate) fn build(&self, p: &[f64], path: f64) -> Result<Resolution, ModelError> {
         let r = match self {
             Self::Fixed(r) => r.with_flight_path(path)?,
             Self::Gaussian(_) => Resolution::Gaussian(GaussianParams::new(path, p[0], p[1], p[2])?),
@@ -115,7 +115,7 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub(super) fn entries(&self) -> Vec<(Role, Parameter)> {
+    pub(crate) fn entries(&self) -> Vec<(Role, Parameter)> {
         let mut e: Vec<_> = self
             .densities
             .iter()
@@ -151,7 +151,7 @@ impl Layout {
     }
 
     /// Free columns in solver order with their initial values and inclusive bounds.
-    pub fn free_parameters(&self) -> Vec<(Role, f64, (f64, f64))> {
+    pub(crate) fn free_parameters(&self) -> Vec<(Role, f64, (f64, f64))> {
         self.entries()
             .into_iter()
             .filter_map(|(role, p)| match p {

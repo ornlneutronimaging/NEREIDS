@@ -1,10 +1,8 @@
 #![doc = include_str!("../PUBLIC_API")]
 
+pub mod detectability;
+pub mod fit;
 mod lm;
+mod model;
 
-pub use lm::{ActiveBound, LmError, LmFit, LmState, Model, least_squares};
-
-pub mod model;
-pub use model::{
-    Instrument, Layout, ModelError, Normalization, Parameter, Role, TransmissionModel,
-};
+pub use model::{Instrument, Layout, Normalization, Parameter, Role};
