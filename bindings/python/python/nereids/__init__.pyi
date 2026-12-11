@@ -495,8 +495,7 @@ class SpatialResult:
     @property
     def deviance_per_dof_map(self) -> NDArray[np.float64] | None:
         """Counts-KL conditional binomial deviance / (n − k) per pixel.
-        ``None`` for LM-only runs and for transmission +
-        PoissonKL (those populate ``chi_squared_map`` with Pearson χ²/dof)."""
+        Transmission fits report reduced chi-squared in ``chi_squared_map``."""
         ...
 
     @property

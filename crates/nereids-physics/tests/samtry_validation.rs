@@ -46,18 +46,21 @@
 //! ## Reference
 //! SAMMY source: `../SAMMY/SAMMY/sammy/samtry/`
 
+#[path = "../../nereids-endf/src/sammy.rs"]
+mod sammy;
+
 use nereids_endf::parser::parse_endf_file2;
 use nereids_endf::resonance::ResonanceData;
-use nereids_endf::sammy::{
-    SammyInpConfig, SammyObservationType, SammyParFile, SammyPltRecord, parse_sammy_inp,
-    parse_sammy_par, parse_sammy_plt, sammy_to_nereids_resolution, sammy_to_resonance_data,
-    sammy_to_resonance_data_multi,
-};
 use nereids_physics::auxiliary_grid;
 use nereids_physics::doppler::{self, DopplerParams};
 use nereids_physics::reich_moore;
 use nereids_physics::resolution::{self, ResolutionFunction, ResolutionParams};
 use nereids_physics::transmission::{self, InstrumentParams};
+use sammy::{
+    SammyInpConfig, SammyObservationType, SammyParFile, SammyPltRecord, parse_sammy_inp,
+    parse_sammy_par, parse_sammy_plt, sammy_to_nereids_resolution, sammy_to_resonance_data,
+    sammy_to_resonance_data_multi,
+};
 
 use std::path::PathBuf;
 
@@ -263,15 +266,10 @@ fn validate_broadened_cross_sections(
         && inp.observation_type == SammyObservationType::Transmission;
 
     let broadened = if use_transmission_path {
-        transmission::broadened_cross_sections_for_transmission(
-            &energies,
-            &[resonance_data],
-            temperature,
-            instrument.as_ref().unwrap(),
-            nd,
-            None,
-        )
-        .unwrap()
+        let sample =
+            transmission::SampleParams::new(temperature, vec![(resonance_data, nd)]).unwrap();
+        let t = transmission::forward_model(&energies, &sample, instrument.as_ref()).unwrap();
+        vec![t.iter().map(|&v| -v.clamp(1e-30, 1.0).ln() / nd).collect()]
     } else {
         // broadened_cross_sections returns Doppler-only σ (issue #442).
         // For non-transmission observables (total XS, etc.), resolution on σ
@@ -368,31 +366,9 @@ fn validate_transmission(
     // Broadened cross-sections with resolution.
     let instrument = build_instrument_params(inp);
     let nd = inp.thickness_atoms_barn;
-    let use_transmission_path = instrument.is_some() && nd > 0.0;
-
-    let broadened = if use_transmission_path {
-        transmission::broadened_cross_sections_for_transmission(
-            &energies,
-            &[resonance_data],
-            inp.temperature_k,
-            instrument.as_ref().unwrap(),
-            nd,
-            None,
-        )
-        .unwrap()
-    } else {
-        transmission::broadened_cross_sections(
-            &energies,
-            &[resonance_data],
-            inp.temperature_k,
-            instrument.as_ref(),
-            None,
-        )
-        .unwrap()
-    };
-
-    // Beer-Lambert transmission: T = exp(-n * σ_eff)
-    let trans = transmission::beer_lambert(&broadened[0], nd);
+    let sample =
+        transmission::SampleParams::new(inp.temperature_k, vec![(resonance_data, nd)]).unwrap();
+    let trans = transmission::forward_model(&energies, &sample, instrument.as_ref()).unwrap();
 
     let trans_map: std::collections::HashMap<u64, f64> = energies
         .iter()

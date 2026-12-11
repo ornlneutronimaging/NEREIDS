@@ -1080,12 +1080,6 @@ impl<M: FitModel> FitModel for NormalizedTransmissionModel<M> {
 ///
 /// This is equivalent to SAMMY's TZERO parameters.
 ///
-/// The Jacobian for t₀ and L_scale defaults to **partial-GAL** since
-/// issue #489: central FD on `t0` only (2 evals) plus an inline rank-1
-/// derivation of the `L_scale` column. The previous central-FD-on-both
-/// (4-eval) behaviour is reachable via `with_jacobian_method`,
-/// `NEREIDS_TZERO_JACOBIAN=fd2`, or `tzero_jacobian="fd2"` Python kwarg.
-/// See [`EnergyScaleJacobianMethod`] for full method documentation.
 pub struct EnergyScaleTransmissionModel {
     /// Resonance parameters per isotope.  Issue #608: the energy-scale model
     /// evaluates the TRUE cross-section at the corrected energies (matching
@@ -1164,11 +1158,6 @@ pub struct EnergyScaleTransmissionModel {
     /// rebuilding it twice.  `RefCell` is safe — the model is rebuilt per pixel
     /// and never shared across threads.
     cached_work_xs: RefCell<CachedWorkXs>,
-    /// Method for the t0 / L_scale Jacobian columns. Initialised from
-    /// [`EnergyScaleJacobianMethod::from_env`] in [`Self::new`], which
-    /// defaults to `PartialGal` since issue #489 (and respects the
-    /// `NEREIDS_TZERO_JACOBIAN` env var as a global override). Can be
-    /// overridden per-instance via [`Self::with_jacobian_method`].
     jacobian_method: EnergyScaleJacobianMethod,
 }
 
@@ -1220,98 +1209,16 @@ impl CachedPlanRing {
     }
 }
 
-/// Method for computing the t0 / L_scale columns of the
-/// `EnergyScaleTransmissionModel` Jacobian.
+/// Computes the time-offset and flight-path-scale Jacobian columns.
 ///
-/// - `PartialGal` (default since issue #489): central FD on `t0` only
-///   (2 evaluations); derive `L_scale` column inline via the rank-1
-///   identity `J[:, L_scale] = ((tof - t0) / L_scale) * J[:, t0]` per
-///   energy bin. Halves the FD probe count on workloads where both
-///   calibration parameters are free.
-///
-///   **Correctness regime**: exact in the no-resolution limit and the
-///   narrow-kernel limit. With a non-trivial resolution operator `R`,
-///   the rank-1 simplification additionally assumes per-bin uniformity
-///   of `(tof - t0) / L_scale` over the kernel support — necessary
-///   because `R` mixes source bins whose ratios differ. `broaden_presorted`
-///   uses `self.flight_path_m` (not the model's `L_nominal * L_scale`) so
-///   tabulated kernels satisfy the structural factorisation through
-///   `e_corr`, but the per-bin homogeneity assumption is empirical.
-///   On real VENUS Hf 120-min KL+per-iso+TZERO 4×4 the approximation is
-///   tight enough that 15/16 pixels converge within 0.1·σ_Fisher of FD2;
-///   median wall-time speedup 1.28× over FD2.
-/// - `FiniteDifference`: central FD on the full inner forward chain,
-///   4 forward evaluations per Jacobian (h_t0=1e-4, h_ls=1e-7).
-///   The pre-#489 production default; reachable via
-///   `NEREIDS_TZERO_JACOBIAN=fd2` env var or `tzero_jacobian="fd2"`
-///   Python kwarg.
+/// The partial-GAL identity is exact without resolution broadening. With broadening, it
+/// assumes that `(tof - t0) / L_scale` is constant across each resolution kernel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnergyScaleJacobianMethod {
+    /// Use central differences for both columns.
     FiniteDifference,
+    /// Differentiate the time offset and scale its column by `(tof - t0) / L_scale`.
     PartialGal,
-}
-
-impl EnergyScaleJacobianMethod {
-    /// Resolve the default Jacobian method from the
-    /// `NEREIDS_TZERO_JACOBIAN` env var.
-    ///
-    /// The env var is read **once per process** via a `OnceLock`. Per
-    /// `EnergyScaleTransmissionModel::new` is hot under
-    /// `spatial_map_typed` (one model per pixel; 262 144 calls per
-    /// 512×512 map), so `std::env::var` would otherwise be a syscall
-    /// hot spot. Tests that need to swap the default must use
-    /// `EnergyScaleTransmissionModel::with_jacobian_method` (which
-    /// bypasses the cache); changing the env var mid-process has no
-    /// effect.
-    ///
-    /// An unrecognized or removed value (e.g. the `"chain"` method dropped in
-    /// #608) emits a one-time `eprintln` warning and falls back to the
-    /// `PartialGal` default rather than being silently masked.  It does not
-    /// panic — `new` is a hot, infallible, per-pixel constructor across the
-    /// PyO3 boundary; the Python `tzero_jacobian=` kwarg is the strict
-    /// (hard-erroring) override path.
-    fn from_env() -> Self {
-        use std::sync::OnceLock;
-        static CACHED: OnceLock<EnergyScaleJacobianMethod> = OnceLock::new();
-        *CACHED.get_or_init(Self::resolve_env_uncached)
-    }
-
-    fn resolve_env_uncached() -> Self {
-        let Ok(v) = std::env::var("NEREIDS_TZERO_JACOBIAN") else {
-            // Unset → the documented #489 default, silently.
-            return Self::PartialGal;
-        };
-        if v.eq_ignore_ascii_case("fd2")
-            || v.eq_ignore_ascii_case("finite-difference")
-            || v.eq_ignore_ascii_case("finite_difference")
-        {
-            Self::FiniteDifference
-        } else if v.eq_ignore_ascii_case("partial-gal") || v.eq_ignore_ascii_case("partial_gal") {
-            Self::PartialGal
-        } else {
-            // Set to an unrecognized / removed method name.  The legacy
-            // `"chain"` / `"frozen-r"` / `"frozen_r"` FrozenResolutionChainRule
-            // method was removed in #608 (it interpolated a precomputed σ on the
-            // data grid, incompatible with the true-σ aux-grid `evaluate`;
-            // FD / PartialGal of the corrected evaluate is the exact
-            // replacement).  The Python `tzero_jacobian=` kwarg HARD-ERRORS on
-            // these names (bindings/python `parse_tzero_jacobian`); `from_env` is
-            // an infallible, process-cached, per-pixel constructor path that must
-            // not panic across the PyO3 boundary (cf. the #608 `working_xs`
-            // Err-not-panic guard), so it cannot itself return an error.  Warn
-            // loudly (once, via the `OnceLock` in `from_env`) so the override is
-            // NOT silently masked, then fall back to the PartialGal default —
-            // matching the kwarg in *surfacing* the bad value while staying
-            // non-fatal on this hot, infallible path.
-            eprintln!(
-                "warning: NEREIDS_TZERO_JACOBIAN=\"{v}\" is not a recognized \
-                 Jacobian method (\"chain\" / \"frozen-r\" were removed in #608); \
-                 using the default \"partial-gal\". Valid values: \"fd2\", \
-                 \"partial-gal\"."
-            );
-            Self::PartialGal
-        }
-    }
 }
 
 impl EnergyScaleTransmissionModel {
@@ -1362,12 +1269,10 @@ impl EnergyScaleTransmissionModel {
             instrument,
             cached_plans: RefCell::new(CachedPlanRing::default()),
             cached_work_xs: RefCell::new(None),
-            jacobian_method: EnergyScaleJacobianMethod::from_env(),
+            jacobian_method: EnergyScaleJacobianMethod::PartialGal,
         }
     }
 
-    /// Override the t0 / L_scale Jacobian method for this model instance.
-    /// Bypasses the `NEREIDS_TZERO_JACOBIAN` env var.
     #[must_use]
     pub fn with_jacobian_method(mut self, method: EnergyScaleJacobianMethod) -> Self {
         self.jacobian_method = method;
@@ -2461,9 +2366,15 @@ mod tests {
             FitParameter::non_negative("thickness", 0.001), // initial guess 2× off
         ]);
 
-        let result =
-            lm::levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &LmConfig::default())
-                .unwrap();
+        let result = lm::levenberg_marquardt_with_mask(
+            &model,
+            &y_obs,
+            &sigma,
+            &mut params,
+            &LmConfig::default(),
+            None,
+        )
+        .unwrap();
 
         assert!(result.converged, "Fit did not converge");
         let fitted = result.params[0];
@@ -2539,9 +2450,15 @@ mod tests {
             FitParameter::non_negative("Other thickness", 0.001),
         ]);
 
-        let result =
-            lm::levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &LmConfig::default())
-                .unwrap();
+        let result = lm::levenberg_marquardt_with_mask(
+            &model,
+            &y_obs,
+            &sigma,
+            &mut params,
+            &LmConfig::default(),
+            None,
+        )
+        .unwrap();
 
         assert!(
             result.converged,
@@ -2665,7 +2582,9 @@ mod tests {
             ..LmConfig::default()
         };
 
-        let result = lm::levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &config).unwrap();
+        let result =
+            lm::levenberg_marquardt_with_mask(&model, &y_obs, &sigma, &mut params, &config, None)
+                .unwrap();
 
         assert!(
             result.converged,
@@ -3322,7 +3241,10 @@ mod tests {
                 upper: 1.5,
                 fixed: false,
             },
-            FitParameter::unbounded("back_a", 0.0),
+            FitParameter {
+                fixed: false,
+                ..FitParameter::fixed("back_a", 0.0)
+            },
             FitParameter::fixed("back_b", 0.0),
             FitParameter::fixed("back_c", 0.0),
         ]);
@@ -3332,7 +3254,9 @@ mod tests {
             ..LmConfig::default()
         };
 
-        let result = lm::levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &config).unwrap();
+        let result =
+            lm::levenberg_marquardt_with_mask(&model, &y_obs, &sigma, &mut params, &config, None)
+                .unwrap();
 
         assert!(result.converged, "Fit should converge");
 
@@ -4503,7 +4427,9 @@ mod tests {
             ..LmConfig::default()
         };
 
-        let result = lm::levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &config).unwrap();
+        let result =
+            lm::levenberg_marquardt_with_mask(&model, &y_obs, &sigma, &mut params, &config, None)
+                .unwrap();
 
         assert!(result.converged, "Fit should converge");
 
@@ -4718,7 +4644,9 @@ mod tests {
             ..LmConfig::default()
         };
 
-        let result = lm::levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &config).unwrap();
+        let result =
+            lm::levenberg_marquardt_with_mask(&model, &y_obs, &sigma, &mut params, &config, None)
+                .unwrap();
 
         assert!(result.converged, "Fit should converge");
         let f = &result.params;
@@ -4743,12 +4671,6 @@ mod tests {
     #[test]
     fn partial_gal_no_resolution_matches_fd2() {
         let energies: Vec<f64> = (0..101).map(|i| 4.0 + (i as f64) * 0.06).collect();
-        // Pin both reference and alt models explicitly via
-        // `with_jacobian_method` so the test is independent of the
-        // process-global `NEREIDS_TZERO_JACOBIAN` env var.  Without
-        // pinning, the post-#489 default of `PartialGal` would make
-        // the "FD2 reference" actually run partial-GAL (vacuous
-        // self-comparison).
         let mut model = make_energy_scale_u238(energies.clone(), None)
             .with_jacobian_method(EnergyScaleJacobianMethod::FiniteDifference);
 
@@ -5000,9 +4922,6 @@ mod tests {
             ),
         }));
 
-        // Pin FD2 first so the comparison is independent of the
-        // process-global `NEREIDS_TZERO_JACOBIAN` env var, matching
-        // the pattern used by `partial_gal_no_resolution_matches_fd2`.
         let mut model = make_energy_scale_u238(energies.clone(), instrument)
             .with_jacobian_method(EnergyScaleJacobianMethod::FiniteDifference);
 

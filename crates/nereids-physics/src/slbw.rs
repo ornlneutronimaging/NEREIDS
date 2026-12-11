@@ -71,11 +71,10 @@
 //! `crates/nereids-physics/tests/slbw_elastic_oracle.rs`.
 
 use nereids_core::constants::{DIVISION_FLOOR, PIVOT_FLOOR};
-use nereids_endf::resonance::ResonanceData;
 
 use crate::channel;
 use crate::penetrability;
-use crate::reich_moore::{CrossSections, PrecomputedJGroup, group_resonances_by_j};
+use crate::reich_moore::{PrecomputedJGroup, group_resonances_by_j};
 
 // ─── Per-resonance precomputed invariants for SLBW ────────────────────────────
 //
@@ -154,138 +153,7 @@ pub(crate) fn precompute_slbw_jgroups(
     })
 }
 
-/// Compute SLBW cross-sections at a single energy.
-///
-/// Works with both SLBW and Reich-Moore ENDF data (uses the same
-/// resonance parameters but applies the SLBW formulas).
-pub fn slbw_cross_sections(data: &ResonanceData, energy_ev: f64) -> CrossSections {
-    let awr = data.awr;
-
-    let mut total = 0.0;
-    let mut elastic = 0.0;
-    let mut capture = 0.0;
-    let mut fission = 0.0;
-
-    // Use simple closed-interval logic: energy_ev must be in [e_low, e_high].
-    //
-    // This function evaluates *only* resolved SLBW/MLBW ranges and skips
-    // everything else (including URR ranges where !range.resolved).  Using
-    // half-open [e_low, e_high) when the next range is a URR range would
-    // exclude the shared boundary energy from the resolved range while still
-    // skipping the URR range, producing zero XS at the boundary — an
-    // artificial dip.  Closed intervals prevent that gap.  A double-count at
-    // a shared boundary between two resolved ranges is a negligibly small
-    // effect compared to the gap that half-open logic would introduce.
-    for range in &data.ranges {
-        if !range.resolved || energy_ev < range.energy_low || energy_ev > range.energy_high {
-            continue;
-        }
-
-        // Each range carries its own target_spin — pass per-range, not
-        // from the first range, to correctly compute statistical weights g_J.
-        let (t, e, c, f) = slbw_cross_sections_for_range(range, energy_ev, awr, range.target_spin);
-        total += t;
-        elastic += e;
-        capture += c;
-        fission += f;
-    }
-
-    CrossSections {
-        total,
-        elastic,
-        capture,
-        fission,
-    }
-}
-
-/// Compute SLBW cross-sections for a single resolved resonance range.
-///
-/// Thin wrapper: per L-group, builds the precomputed J-groups once and
-/// delegates to `slbw_evaluate_with_cached_jgroups`.  The batch grid
-/// path (`cross_sections_on_grid`) calls the same evaluator with
-/// J-groups precomputed once per range, which is how we guarantee
-/// batch/per-point bit-exact equivalence.
-///
-/// Returns `(total, elastic, capture, fission)` in barns.
-///
-/// # Panics
-/// Panics if `energy_ev` is not finite or is non-positive.  This is a
-/// defensive guard at the public boundary; the Python wrapper and the
-/// SAMMY-style dispatcher already validate the energy grid via
-/// `validate_energy_grid`, so this assertion only fires for direct
-/// callers (other Rust crates, tests) that bypass the grid check.
-pub fn slbw_cross_sections_for_range(
-    range: &nereids_endf::resonance::ResonanceRange,
-    energy_ev: f64,
-    awr: f64,
-    target_spin: f64,
-) -> (f64, f64, f64, f64) {
-    // Defensive input validation at the public boundary (issue #558).
-    // See `urr::urr_cross_sections` for rationale.  The leaf
-    // `pi_over_k_squared_barns` retains its `debug_assert!`; this entry
-    // guard makes the precondition genuinely enforced in release builds
-    // for direct Rust callers that bypass the Python wrapper's
-    // `validate_energy_grid`.
-    assert!(
-        energy_ev.is_finite() && energy_ev > 0.0,
-        "expected positive finite energy_ev, got {energy_ev}"
-    );
-
-    let pi_over_k2 = channel::pi_over_k_squared_barns(energy_ev, awr);
-
-    let mut total = 0.0;
-    let mut elastic = 0.0;
-    let mut capture = 0.0;
-    let mut fission = 0.0;
-
-    for l_group in &range.l_groups {
-        let l = l_group.l;
-        let awr_l = if l_group.awr > 0.0 { l_group.awr } else { awr };
-
-        // Scattering radius for phase shift (always AP/APL).
-        let scatt_radius = if l_group.apl > 0.0 {
-            l_group.apl
-        } else {
-            range.scattering_radius_at(energy_ev)
-        };
-        // Penetrability radius: NAPS=0 uses channel radius formula,
-        // NAPS=1 uses scattering radius (ENDF-6 §2.2.1).
-        let pen_radius = if l_group.apl > 0.0 {
-            l_group.apl
-        } else if range.naps == 0 {
-            channel::endf_channel_radius_fm(awr_l)
-        } else {
-            scatt_radius
-        };
-
-        let rho_phase = channel::rho(energy_ev, awr_l, scatt_radius);
-        let rho_pen = channel::rho(energy_ev, awr_l, pen_radius);
-        let phi = penetrability::phase_shift(l, rho_phase);
-        let sin_phi = phi.sin();
-        let cos_phi = phi.cos();
-        let sin2_phi = sin_phi * sin_phi;
-        let p_at_e = penetrability::penetrability(l, rho_pen);
-
-        let j_groups =
-            precompute_slbw_jgroups(&l_group.resonances, l, awr_l, range, l_group, target_spin);
-
-        let (t, e, c, f) = slbw_evaluate_with_cached_jgroups(
-            &j_groups, energy_ev, pi_over_k2, p_at_e, sin_phi, cos_phi, sin2_phi,
-        );
-        total += t;
-        elastic += e;
-        capture += c;
-        fission += f;
-    }
-
-    (total, elastic, capture, fission)
-}
-
 /// Evaluate SLBW cross-sections for a single L-group using pre-cached J-groups.
-///
-/// This is the per-energy inner loop extracted from `slbw_cross_sections_for_range`,
-/// used by the batch grid path (`cross_sections_on_grid`) to avoid redundant
-/// J-group precomputation at every energy point.
 ///
 /// # Arguments
 /// * `jgroups` — Pre-computed J-groups (energy-independent invariants).
@@ -505,6 +373,7 @@ pub(crate) fn mlbw_evaluate_with_cached_jgroups(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nereids_endf::resonance::ResonanceData;
     use nereids_endf::resonance::{LGroup, Resonance, ResonanceFormalism, ResonanceRange};
 
     #[test]
@@ -514,7 +383,7 @@ mod tests {
         let data =
             nereids_endf::resonance::test_support::u238_with_formalism(ResonanceFormalism::SLBW);
 
-        let xs = slbw_cross_sections(&data, 6.674);
+        let xs = crate::reich_moore::cross_sections_at_energy(&data, 6.674);
 
         // Same estimate as RM: ~22,000 barns.
         assert!(
@@ -553,7 +422,7 @@ mod tests {
         // removed.
         for &e in &[6.5, 6.674, 7.0] {
             let rm = reich_moore::cross_sections_at_energy(&rm_data, e);
-            let slbw = slbw_cross_sections(&slbw_data, e);
+            let slbw = crate::reich_moore::cross_sections_at_energy(&slbw_data, e);
 
             let rel_diff_cap =
                 (rm.capture - slbw.capture).abs() / rm.capture.max(slbw.capture).max(1e-10);
@@ -650,8 +519,8 @@ mod tests {
         };
 
         let e = 30000.0;
-        let xs_naps0 = slbw_cross_sections(&data_naps0, e);
-        let xs_naps1 = slbw_cross_sections(&data_naps1, e);
+        let xs_naps0 = crate::reich_moore::cross_sections_at_energy(&data_naps0, e);
+        let xs_naps1 = crate::reich_moore::cross_sections_at_energy(&data_naps1, e);
 
         // When AP equals the formula radius, NAPS=0 and NAPS=1 should
         // give identical results (both use the same radius everywhere).
@@ -706,7 +575,7 @@ mod tests {
                 r_external: vec![],
             }],
         };
-        let xs_diff = slbw_cross_sections(&data_naps0_diff_ap, e);
+        let xs_diff = crate::reich_moore::cross_sections_at_energy(&data_naps0_diff_ap, e);
         assert!(
             xs_diff.total.is_finite() && xs_diff.total > 0.0,
             "NAPS=0 with different AP should still produce valid XS"
@@ -746,42 +615,5 @@ mod tests {
                 sum
             );
         }
-    }
-
-    // ─── Defensive input validation at the public boundary ──────────────────
-    //
-    // `slbw_cross_sections_for_range` is `pub`, so it can be called directly
-    // from any crate without going through the Python wrapper's
-    // `validate_energy_grid`.  The entry assertion turns malformed energies
-    // (zero, negative, NaN, infinity) into a loud panic at the public
-    // boundary, rather than letting them propagate into `pi_over_k_squared`
-    // (whose `debug_assert!` is invisible in release builds).  See issue #558.
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn slbw_for_range_panics_on_zero_energy() {
-        let range = nereids_endf::resonance::test_support::minimal_slbw_range();
-        let _ = slbw_cross_sections_for_range(&range, 0.0, 236.006, 0.0);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn slbw_for_range_panics_on_negative_energy() {
-        let range = nereids_endf::resonance::test_support::minimal_slbw_range();
-        let _ = slbw_cross_sections_for_range(&range, -1.0, 236.006, 0.0);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn slbw_for_range_panics_on_nan_energy() {
-        let range = nereids_endf::resonance::test_support::minimal_slbw_range();
-        let _ = slbw_cross_sections_for_range(&range, f64::NAN, 236.006, 0.0);
-    }
-
-    #[test]
-    #[should_panic(expected = "expected positive finite energy_ev")]
-    fn slbw_for_range_panics_on_infinite_energy() {
-        let range = nereids_endf::resonance::test_support::minimal_slbw_range();
-        let _ = slbw_cross_sections_for_range(&range, f64::INFINITY, 236.006, 0.0);
     }
 }

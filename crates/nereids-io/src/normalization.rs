@@ -226,19 +226,6 @@ fn validate_counts<D: ndarray::Dimension>(
     )
 }
 
-/// Extract a single spectrum (all TOF bins) from a pixel in the 3D array.
-///
-/// # Arguments
-/// * `data` — 3D array with shape (n_tof, height, width).
-/// * `y` — Pixel row.
-/// * `x` — Pixel column.
-///
-/// # Returns
-/// 1D array of length n_tof.
-pub fn extract_spectrum(data: &Array3<f64>, y: usize, x: usize) -> Array1<f64> {
-    data.slice(ndarray::s![.., y, x]).to_owned()
-}
-
 /// Average spectra over a rectangular region of interest.
 ///
 /// # Arguments
@@ -977,21 +964,6 @@ mod tests {
         };
         let err = normalize(&sample, &ob, &params, Some(&dc)).unwrap_err();
         assert!(err.to_string().contains("dark_current"));
-    }
-
-    #[test]
-    fn test_extract_spectrum() {
-        // 3 TOF bins, 2×2 image
-        let mut data = Array3::<f64>::zeros((3, 2, 2));
-        data[[0, 1, 0]] = 10.0;
-        data[[1, 1, 0]] = 20.0;
-        data[[2, 1, 0]] = 30.0;
-
-        let spectrum = extract_spectrum(&data, 1, 0);
-        assert_eq!(spectrum.len(), 3);
-        assert_eq!(spectrum[0], 10.0);
-        assert_eq!(spectrum[1], 20.0);
-        assert_eq!(spectrum[2], 30.0);
     }
 
     #[test]

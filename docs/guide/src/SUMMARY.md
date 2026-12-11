@@ -2,7 +2,6 @@
 
 - [Introduction](./introduction.md)
 - [Installation](./installation.md)
-- [Quickstart: Rust](./quickstart-rust.md)
 - [Quickstart: Python](./quickstart-python.md)
 - [Python API Reference](./python-api.md)
 - [Data I/O and NeXus/TOF](./data-io.md)

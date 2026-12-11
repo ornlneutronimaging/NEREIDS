@@ -25,19 +25,6 @@ use nereids_physics::transmission::{self, InstrumentParams, SampleParams};
 use crate::error::PipelineError;
 use crate::pipeline::{InputData, SpectrumFitResult, UnifiedFitConfig, fit_spectrum_typed};
 
-/// Neutron mass constant: C = m_n / (2 · eV) ≈ 5.2276e-9 eV·s²/m².
-///
-/// E [eV] = C · (L [m] / t [s])²
-///
-/// Uses the CODATA 2018 values from `nereids_core::constants` so that
-/// this calibration path, `EnergyScaleTransmissionModel`, and
-/// `core::tof_to_energy` all agree to machine precision.  Production
-/// code now routes the TOF↔energy transform through
-/// `resolution_calib::corrected_energy_grid` (issue #634); this const
-/// remains for the test fixtures that synthesize ground-truth grids.
-#[cfg(test)]
-const NEUTRON_MASS_CONSTANT: f64 = 0.5 * NEUTRON_MASS_KG / EV_TO_JOULES;
-
 /// Lower / upper bounds (log10) on the `n_total` (areal density,
 /// atoms/barn) search interval for `calibrate_energy`.  The search
 /// runs in `log10(n)` so the band is sampled with relative — rather
@@ -1542,14 +1529,15 @@ mod tests {
         let abundances = vec![0.5, 0.5];
 
         let e_nominal: Vec<f64> = (0..150).map(|i| 5.0 + i as f64 * 0.2).collect();
+        let mass_factor = 0.5 * NEUTRON_MASS_KG / EV_TO_JOULES;
         let tof_s: Vec<f64> = e_nominal
             .iter()
-            .map(|&e| assumed_l * (NEUTRON_MASS_CONSTANT / e).sqrt())
+            .map(|&e| assumed_l * (mass_factor / e).sqrt())
             .collect();
         let true_t0_s = true_t0_us * 1e-6;
         let e_true: Vec<f64> = tof_s
             .iter()
-            .map(|&t| NEUTRON_MASS_CONSTANT * (true_l / (t - true_t0_s)).powi(2))
+            .map(|&t| mass_factor * (true_l / (t - true_t0_s)).powi(2))
             .collect();
 
         let pairs: Vec<_> = isotopes

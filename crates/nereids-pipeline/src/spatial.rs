@@ -3050,10 +3050,7 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_counts_background(crate::pipeline::CountsBackgroundConfig {
-            c: c_val,
-            ..Default::default()
-        });
+        .with_counts_background(crate::pipeline::CountsBackgroundConfig { c: c_val });
 
         let input = InputData3D::Counts {
             sample_counts: sample.view(),
@@ -3548,10 +3545,7 @@ mod tests {
             vec![0.001],
         )
         .unwrap()
-        .with_counts_background(crate::pipeline::CountsBackgroundConfig {
-            c: -1.0,
-            ..Default::default()
-        });
+        .with_counts_background(crate::pipeline::CountsBackgroundConfig { c: -1.0 });
 
         let err = spatial_map_typed(&data, &config, None, None, None)
             .expect_err("counts-KL with non-positive c must be rejected up-front");

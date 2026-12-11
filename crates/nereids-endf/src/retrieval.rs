@@ -145,15 +145,6 @@ impl EndfRetriever {
         }
     }
 
-    /// Create a retriever with a custom cache directory.
-    pub fn with_cache_dir(cache_dir: impl Into<PathBuf>) -> Self {
-        Self {
-            cache_root: cache_dir.into(),
-            base_url: IAEA_BASE_URL.to_string(),
-            client: build_http_client(),
-        }
-    }
-
     /// Get the cache directory for a specific library.
     ///
     /// Public so the GUI can show users exactly where to drop a manually-
@@ -744,7 +735,10 @@ mod tests {
         let src = tempfile::NamedTempFile::new().expect("src file");
         std::fs::write(src.path(), W184_FIXTURE).unwrap();
 
-        let retriever = EndfRetriever::with_cache_dir(cache.path());
+        let retriever = EndfRetriever {
+            cache_root: cache.path().to_path_buf(),
+            ..EndfRetriever::new()
+        };
         let w184 = Isotope::new(74, 184).unwrap();
         let (cache_path, text) = retriever
             .install_local_endf(&w184, EndfLibrary::EndfB8_0, src.path())
@@ -767,7 +761,10 @@ mod tests {
         write_zip_with_endf(&zip_path, "n_7437_74-W-184.endf", W184_FIXTURE)
             .expect("write zip fixture");
 
-        let retriever = EndfRetriever::with_cache_dir(cache.path());
+        let retriever = EndfRetriever {
+            cache_root: cache.path().to_path_buf(),
+            ..EndfRetriever::new()
+        };
         let w184 = Isotope::new(74, 184).unwrap();
         let (cache_path, _) = retriever
             .install_local_endf(&w184, EndfLibrary::EndfB8_0, &zip_path)
@@ -837,7 +834,10 @@ mod tests {
         let head = std::fs::read(&zip_path).unwrap();
         assert_eq!(&head[..4], b"PK\x03\x04");
 
-        let retriever = EndfRetriever::with_cache_dir(dir.path().join("cache"));
+        let retriever = EndfRetriever {
+            cache_root: dir.path().join("cache").to_path_buf(),
+            ..EndfRetriever::new()
+        };
         let w184 = Isotope::new(74, 184).unwrap();
         let (cache_path, text) = retriever
             .install_local_endf(&w184, EndfLibrary::EndfB8_0, &zip_path)
@@ -858,7 +858,10 @@ mod tests {
         let src = tempfile::NamedTempFile::new().expect("src file");
         std::fs::write(src.path(), W184_FIXTURE).unwrap();
 
-        let retriever = EndfRetriever::with_cache_dir(cache.path());
+        let retriever = EndfRetriever {
+            cache_root: cache.path().to_path_buf(),
+            ..EndfRetriever::new()
+        };
         let hf180 = Isotope::new(72, 180).unwrap();
         let err = retriever
             .install_local_endf(&hf180, EndfLibrary::EndfB8_0, src.path())

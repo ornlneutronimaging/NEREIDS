@@ -89,7 +89,6 @@ Before a release or a documentation-focused PR, verify:
 - Notebook release notes state whether notebooks were smoke-run, which subset
   was run, and which require ENDF network access or external PLEIADES/Git LFS
   data.
-- Rust quickstart snippets have been checked against current public APIs.
 
 ## Project Structure
 

@@ -1,39 +1,4 @@
-//! Common helpers for integration tests exercising the SAMMY USR
-//! (tabulated user-supplied resolution) parser + broadening pipeline
-//! on a synthetic VENUS-like kernel.
-//!
-//! # Why synthetic instead of the real VENUS fixture?
-//!
-//! The production VENUS BL10 kernel file
-//! (`_fts_bl10_0p5meV_1keV_25pts.txt`) is gitignored per `.gitignore:49`
-//! — ORNL has **not approved that file for public release**, so we
-//! cannot vendor it under `tests/data/` to make CI exercise the real
-//! kernel.
-//!
-//! Previously, a `venus_usr_resolution_path` helper returned
-//! `Option<PathBuf>::None` whenever the gitignored file was absent
-//! (i.e., on every CI run and every fresh checkout), and the 13
-//! fixture-gated tests in this directory all early-returned via
-//! `let Some(path) = … else { return; };`. The net effect was that
-//! the SAMMY USR-format kernel path that the SoftwareX paper documents
-//! had **zero CI coverage**, as confirmed empirically when issue #557
-//! moved the fixture aside and saw all 13 tests still report
-//! `passed; 0 ignored`.
-//!
-//! The fix is to generate a SAMMY USR-format kernel **in-memory** with
-//! shape comparable to the production fixture (triangular kernels,
-//! 25-point reference-energy grid spanning meV → keV) and parse it via
-//! the same [`TabulatedResolution::from_text`] entry point the
-//! production fixture uses. This exercises every stage of the
-//! production pipeline (`from_text` parser → `plan` + `apply` →
-//! `compile_to_matrix` + `apply_r`) on a kernel that is **non-trivially
-//! broadening** (verified by [`assert_kernel_broadens`] — see PR #544
-//! for the silent-no-op-regression-via-kernel-shrink failure mode this
-//! pre-check guards against).
-//!
-//! Tests that previously used the early-return idiom now unconditionally
-//! call [`synthetic_venus_usr_tab`] and assert real expectations on
-//! every `cargo test` run.
+//! Synthetic tabulated resolution fixtures.
 
 use crate::resolution::{ResolutionPlan, TabulatedResolution};
 
@@ -166,11 +131,6 @@ pub fn synthetic_venus_usr_tab() -> TabulatedResolution {
 /// strictly different from the input unless the kernel collapses to
 /// a delta, so the contrast bound below is a robust silent-no-op
 /// detector.
-///
-/// Called from every test that broadens via `plan.apply` /
-/// `compile_to_matrix` so a regression to the synthetic kernel
-/// breaks loudly at the first test instead of letting an entire
-/// `cargo test` run pass while exercising zero broadening code.
 pub fn assert_kernel_broadens(plan: &ResolutionPlan, energies: &[f64]) {
     // Sharp Gaussian dip at the centre of the grid. The σ_E = 0.3 eV
     // dip is much narrower than the broadened lobe (which spans

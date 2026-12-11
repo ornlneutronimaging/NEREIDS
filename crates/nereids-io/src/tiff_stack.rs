@@ -348,53 +348,9 @@ pub fn load_tiff_stack_with_options(
     ))
 }
 
-/// Load TIFF data from either a single multi-frame file or a directory.
-///
-/// Auto-detects based on whether `path` is a file or directory:
-/// - File → [`load_tiff_stack`] (multi-frame TIFF)
-/// - Directory → [`load_tiff_directory`] (one file per frame)
-///
-/// Directories are **not** loaded purely lexicographically: chunked VENUS
-/// folders (`<prefix>_<chunk>_<frame>.tif`) are detected automatically,
-/// ordered by numeric frame index, and chunks are summed element-wise
-/// (the [`TiffFolderOptions`] defaults — see the [module docs](self)).
-/// No provenance is returned; use [`load_tiff_auto_with_options`] to get
-/// a [`TiffLoadInfo`] and to control chunk summing.
-///
-/// # Arguments
-/// * `path` — Path to either a multi-frame TIFF file or a directory of TIFFs.
-///
-/// # Returns
-/// 3D array with shape (n_frames, height, width) and f64 values.
-pub fn load_tiff_auto(path: &Path) -> Result<Array3<f64>, IoError> {
-    match std::fs::metadata(path) {
-        Ok(meta) => {
-            if meta.is_file() {
-                load_tiff_stack(path)
-            } else if meta.is_dir() {
-                load_tiff_directory(path)
-            } else {
-                Err(IoError::FileNotFound(
-                    path.to_string_lossy().into_owned(),
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        "path is neither a regular file nor a directory",
-                    ),
-                ))
-            }
-        }
-        Err(e) => Err(IoError::FileNotFound(
-            path.to_string_lossy().into_owned(),
-            e,
-        )),
-    }
-}
-
 /// Load TIFF data from a file or directory, returning provenance metadata.
 ///
-/// Auto-detects based on whether `path` is a file or directory, like
-/// [`load_tiff_auto`], but additionally applies [`TiffFolderOptions`] (chunk
-/// summing for directories) and reports what was done via [`TiffLoadInfo`].
+/// Directory inputs use the chunk summing policy in [`TiffFolderOptions`].
 ///
 /// # Arguments
 /// * `path`    — Path to either a multi-frame TIFF file or a directory of TIFFs.
@@ -1448,7 +1404,9 @@ mod tests {
         let frame2: Vec<u16> = vec![50, 60, 70, 80];
         write_test_tiff(&path, &[frame1, frame2], 2, 2);
 
-        let arr = load_tiff_auto(&path).unwrap();
+        let arr = load_tiff_auto_with_options(&path, &Default::default())
+            .unwrap()
+            .0;
         assert_eq!(arr.shape(), &[2, 2, 2]);
         assert_eq!(arr[[0, 0, 0]], 10.0);
         assert_eq!(arr[[1, 1, 1]], 80.0);
@@ -1464,14 +1422,17 @@ mod tests {
             write_test_tiff(&path, &[data], 2, 2);
         }
 
-        let arr = load_tiff_auto(dir.path()).unwrap();
+        let arr = load_tiff_auto_with_options(dir.path(), &Default::default())
+            .unwrap()
+            .0;
         assert_eq!(arr.shape(), &[2, 2, 2]);
         assert_eq!(arr[[0, 0, 0]], 10.0);
     }
 
     #[test]
     fn test_load_tiff_auto_nonexistent() {
-        let result = load_tiff_auto(Path::new("/nonexistent/path"));
+        let result =
+            load_tiff_auto_with_options(Path::new("/nonexistent/path"), &Default::default());
         assert!(result.is_err());
     }
 
@@ -2189,7 +2150,9 @@ mod tests {
         write_chunk_files(dir.path(), "run", 764, 100, &[0, 1]);
         write_chunk_files(dir.path(), "run", 765, 200, &[0, 1]);
 
-        let arr = load_tiff_auto(dir.path()).unwrap();
+        let arr = load_tiff_auto_with_options(dir.path(), &Default::default())
+            .unwrap()
+            .0;
         assert_eq!(arr.shape(), &[2, 2, 2]);
         assert_eq!(arr[[0, 0, 0]], 300.0);
 

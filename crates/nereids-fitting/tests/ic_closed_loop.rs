@@ -234,7 +234,8 @@ fn closed_loop(t_true_k: f64) {
         max_iter: 200,
         ..LmConfig::default()
     };
-    let result = lm::levenberg_marquardt(&model, &data, &unc, &mut params, &lm_cfg).unwrap();
+    let result =
+        lm::levenberg_marquardt_with_mask(&model, &data, &unc, &mut params, &lm_cfg, None).unwrap();
 
     assert!(
         result.converged,

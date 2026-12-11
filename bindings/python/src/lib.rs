@@ -4377,9 +4377,6 @@ fn validate_energy_scale_params(
 /// removed in #608 (it interpolated a precomputed σ on the data grid,
 /// incompatible with the true-σ aux-grid `evaluate`); use `"partial-gal"`.
 ///
-/// `None` returns `Ok(None)`, deferring to the Rust model's
-/// `EnergyScaleJacobianMethod::from_env`: the `NEREIDS_TZERO_JACOBIAN`
-/// env var when set, otherwise `PartialGal` (default since issue #489).
 fn parse_tzero_jacobian(
     s: Option<&str>,
 ) -> PyResult<Option<nereids_fitting::transmission_model::EnergyScaleJacobianMethod>> {
@@ -4584,7 +4581,7 @@ fn spatial_result_to_py(
 ///     background: Enable transmission-background fitting.
 ///         For transmission data this uses the transmission-domain background model.
 ///         For counts data this enables the same transmission background inside the
-///         count-domain KL/LM pipelines.
+///         joint-Poisson fit.
 ///     fit_energy_scale: Fit per-pixel SAMMY TZERO calibration (t0, L_scale).
 ///         Required for real VENUS counts data to match SAMMY chi2 performance.
 ///     t0_init_us: Initial TOF offset in microseconds (default 0.0).
