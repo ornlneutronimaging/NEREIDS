@@ -9,6 +9,7 @@ pub enum SplineError {
     NodeOutsideRange,
     UnrepresentableSpline,
     NonFiniteCoefficient,
+    NonFiniteLogFlux,
     FluxOutOfRange,
 }
 
@@ -22,6 +23,7 @@ impl std::fmt::Display for SplineError {
             Self::NodeOutsideRange => "flight time must lie in the closed knot interval",
             Self::UnrepresentableSpline => "the requested knot vector cannot be represented",
             Self::NonFiniteCoefficient => "beam coefficients must be finite",
+            Self::NonFiniteLogFlux => "log beam intensity is not finite",
             Self::FluxOutOfRange => "beam intensity is outside the positive finite range",
         })
     }
@@ -128,19 +130,12 @@ impl BeamSpline {
     fn evaluate(&self, coefficients: &[f64], u: f64) -> Result<f64, SplineError> {
         let (first, values) = self.basis(u)?;
         let local = &coefficients[first..first + values.len()];
-        let dot = |scale: f64| {
-            values
-                .iter()
-                .zip(local)
-                .map(|(b, c)| b * (c / scale))
-                .sum::<f64>()
-        };
-        let value = dot(1.0);
+        let value: f64 = values.iter().zip(local).map(|(b, c)| b * c).sum();
         if value.is_finite() {
-            return Ok(value);
+            Ok(value)
+        } else {
+            Err(SplineError::NonFiniteLogFlux)
         }
-        let scale = local.iter().map(|c| c.abs()).fold(0.0, f64::max);
-        Ok(dot(scale).clamp(-1.0, 1.0) * scale)
     }
 
     pub fn ln_phi(&self, coefficients: &[f64], u: f64) -> Result<f64, SplineError> {

@@ -971,6 +971,6 @@ version = "SciPy 1.18.1, scipy.interpolate.BSpline"
 kind = "closed-form"
 source = "A clamped cubic over d distinct breakpoints needs d+2 finite coefficients. A basis evaluation requires a node in the closed knot range, and finite positive f64 flux excludes exp(1000) and exp(-1000)."
 
-["nereids-counts::beam_spline::tests::finite_constant_at_numeric_limit"]
+["nereids-counts::beam_spline::tests::nonfinite_log_flux"]
 kind = "closed-form"
-source = "Partition of unity gives sum(c B_i) = c for any constant finite coefficient, including the largest finite magnitude."
+source = "IEEE 754 binary64 overflow in the computed basis-weighted sum makes log intensity non-finite."

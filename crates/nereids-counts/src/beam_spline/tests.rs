@@ -116,13 +116,14 @@ fn spline_domains() {
 }
 
 #[test]
-fn finite_constant_at_numeric_limit() {
+fn nonfinite_log_flux() {
     let spline = BeamSpline::new(&[1.0, 1.25, 2.75, 3.0, 7.25, 9.0]).unwrap();
     for value in [f64::MAX, -f64::MAX] {
-        close(
-            spline.ln_phi(&[value; 8], 1.032).unwrap() / value,
-            1.0,
-            3e-16,
+        let expected = Err(SplineError::NonFiniteLogFlux);
+        assert_eq!(spline.ln_phi(&[value; 8], 1.032), expected);
+        assert_eq!(
+            spline.phi(&[value; 8], &[1.032]),
+            Err(SplineError::NonFiniteLogFlux)
         );
     }
 }
