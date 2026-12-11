@@ -200,6 +200,8 @@ fn configuration_and_observation_errors() {
         fit_transmission(&data, &cfg),
         Err(TransmissionError::InvalidInput)
     ));
+    data.excluded = None;
+    data.sigma = &[0.1; 2];
     data.times_us = &[410., 410.];
     assert!(matches!(
         fit_transmission(&data, &cfg),
@@ -768,3 +770,5 @@ fn reference_geometry_termination() {
 }
 
 mod grid;
+
+mod observations;

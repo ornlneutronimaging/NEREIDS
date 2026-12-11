@@ -1374,3 +1374,27 @@ kind = "other-implementation"
 fixture = "crates/nereids-counts/src/model_tests/thermal_bin.csv"
 generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, single-level Breit-Wigner cross section broadened at 400 K, integrated through a Gaussian of width 0.04 us."
 version = "CPython 3.15, 256 velocity and 512 flight-time midpoint panels"
+
+["nereids-transmission::fit::tests::observations::excluded_times_and_bin_edges"]
+kind = "closed-form"
+source = "Beer-Lambert attenuation for unit cross section on two disjoint bins."
+
+["tests/test_transmission.py::test_energy_window_before_origin"]
+kind = "closed-form"
+source = "Single-level Breit-Wigner attenuation restricted to positive flight times."
+
+["nereids-transmission::fit::tests::observations::infinite_sigma_per_pixel"]
+kind = "closed-form"
+source = "Infinite variance gives zero inverse-variance weight. Each remaining unit-cross-section observation gives density minus log transmission."
+
+["nereids-transmission::fit::tests::observations::difference_failure_keeps_its_role"]
+kind = "closed-form"
+source = "An interval between adjacent floating-point values has no interior node for a three-point stencil."
+
+["nereids-transmission::fit::tests::observations::unidentified_exponent_keeps_initial_value"]
+kind = "closed-form"
+source = "For D=0 the derivative of D exp(-F/sqrt(E)) with respect to F vanishes for all energies."
+
+["nereids-transmission::model::tests::gaussian_geometry_columns"]
+kind = "closed-form"
+source = "Gaussian line convolved with Gaussian resolution: deficit A w exp(-(E-c)^2/V)/sqrt(V), V=w^2+(2 E)^2 ((dt/t)^2+(dL/L)^2), E proportional to (L/t)^2. Differentiate in time origin, path and Gaussian widths at an integer padding interval count. The mode-centered exponential tail has zero first derivative at zero decay."
