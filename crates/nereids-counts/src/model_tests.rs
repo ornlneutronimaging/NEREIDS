@@ -467,3 +467,42 @@ fn indistinguishable_densities_are_named() {
     }
     assert!(!names.contains("beam"), "{names}");
 }
+
+#[test]
+fn masked_early_edges_and_disjoint_runs() {
+    let mut d = data(20);
+    d.bin_edges_us = (0..=20).map(f64::from).collect();
+    let mut c = calibration();
+    c.resolution = Resolution::Gaussian(GaussianParams::new(10., 0.2, 0., 0.).unwrap());
+    let cfg = config();
+    for start in [0, 1] {
+        d.excluded = Some((0..20).map(|i| i < start).collect());
+        assert!(fit_counts(&d, &c, &cfg).is_err());
+    }
+    d.excluded = Some((0..20).map(|i| !(8..12).contains(&i) && i < 17).collect());
+    let fit = fit_counts(&d, &c, &cfg).unwrap();
+    close(fit.densities[0], -0.4_f64.ln() / 2., 1e-7);
+    for (i, &mu) in fit.expected_open.iter().enumerate() {
+        close(mu, if d.included(i) { 100. } else { 0. }, 1e-5);
+    }
+}
+
+#[test]
+fn narrow_window_five_interior_knots() {
+    let mut d = data(200);
+    d.excluded = Some((0..200).map(|i| !(110..130).contains(&i)).collect());
+    let mut cfg = config();
+    cfg.beam = Beam::Free;
+    cfg.interior_knots = 5;
+    let c = calibration();
+    cfg.reference_energy_ev = Some(c.energy_scale.energy_ev(220.));
+    cfg.normalization[2] = Parameter::fixed(-1.);
+    let f = fit_counts(&d, &c, &cfg).unwrap();
+    assert_eq!(f.beam_coefficients.len(), 9);
+    assert!(
+        f.covariance[2..11]
+            .iter()
+            .enumerate()
+            .all(|(i, r)| r[2 + i].unwrap() > 0.)
+    );
+}

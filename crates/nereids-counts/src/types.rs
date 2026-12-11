@@ -189,12 +189,13 @@ impl CountsData {
                 "sample/open exposure ratio must be finite and positive",
             ));
         }
-        if self
-            .background
-            .iter()
-            .flatten()
-            .any(|row| row.len() != n || row.iter().any(|x| !x.is_finite() || *x < 0.0))
-        {
+        if self.background.iter().flatten().any(|row| {
+            row.len() != n
+                || row
+                    .iter()
+                    .enumerate()
+                    .any(|(i, x)| self.included(i) && (!x.is_finite() || *x < 0.0))
+        }) {
             return Err(CountsError::InvalidInput(
                 "invalid detector background shape",
             ));

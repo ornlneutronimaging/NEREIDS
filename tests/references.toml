@@ -1346,3 +1346,11 @@ kind = "other-implementation"
 fixture = "crates/nereids-transmission/tests/data/weight_bias.csv"
 generator = "crates/nereids-transmission/tests/data/weight_bias.py"
 version = "SciPy 1.18.1 independent free-gas and detector quadrature, independent Poisson arms from NumPy PCG64 seed 1947. The linearized weighted fit projects the bin displacement −(1+2T)/B onto the two density derivatives, with expected open count B."
+
+["nereids-counts::model_tests::masked_early_edges_and_disjoint_runs"]
+kind = "closed-form"
+source = "Constant flux and constant cross section give n = -ln(sample / (exposure * open)) / sigma independently on each detector interval."
+
+["nereids-counts::model_tests::narrow_window_five_interior_knots"]
+kind = "closed-form"
+source = "Cubic splines have four plus the number of interior knots coefficients. Positive Fisher variances require all nine basis functions to be observed."
