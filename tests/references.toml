@@ -1079,3 +1079,7 @@ source = "For two equally weighted observations 1 ± a, the smooth constant mode
 ["nereids-transmission::model::tests::fitted_flight_times_and_width_direct_log"]
 kind = "closed-form"
 source = "Optical depth -ln(1 - d) for two Gaussian dips. Gaussian convolution combines widths in quadrature and scales each depth by the intrinsic width divided by the combined width. Two lines at 6.4 and 10.3 eV use t0 = 0.7 us, L = 25.05 m and timing width 1.7 us."
+
+["nereids-transmission::lm::tests::uphill_jump_rejects_small_predicted_gain"]
+kind = "closed-form"
+source = "For data 1.000001 ± 0.125 at p=1, the unit-slope step predicts a chi-square decrease of 2e-12. Multiplying the prediction by 1.001 above p=1 raises chi-square by more than 2e-6 at the trial point, and every positive step is uphill."

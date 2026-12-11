@@ -313,3 +313,20 @@ fn discontinuous_prediction_at_the_mean() {
     assert!(fit.state.iterations < 500);
     assert!((fit.state.parameters[0] - 1.0).abs() <= 1e-6 * standard_error);
 }
+
+#[test]
+fn uphill_jump_rejects_small_predicted_gain() {
+    let model = Curve {
+        x: vec![0.; 2],
+        equation: |_, p: &[f64]| {
+            let factor = if p[0] > 1.0 { 1.001 } else { 1.0 };
+            (factor * p[0], vec![factor])
+        },
+    };
+    let data = [Some(0.875001), Some(1.125001)];
+    let result = least_squares(&model, &data, &[1.; 2], &[1.0], &[OPEN]);
+    let Err(LmError::IterationLimit(last)) = result else {
+        panic!("{result:?}")
+    };
+    assert_eq!(last.parameters, [1.0]);
+}

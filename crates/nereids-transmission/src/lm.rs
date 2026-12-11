@@ -356,11 +356,12 @@ fn solve(
         };
         let dof = included - free.len();
         let variance = if dof == 0 { 1.0 } else { cost / dof as f64 };
+        let tolerance = 1e-8 * variance;
         let undamped = step(0.0);
         let singular = matches!(undamped, Err(LmError::SingularNormalMatrix));
         // A predicted χ² reduction ≤ 10⁻⁸ s² bounds linearized corrections to 10⁻⁴ residual-scaled standard errors.
         if let Ok((parameters_gn, predicted)) = undamped
-            && (0.0..=1e-8 * variance).contains(&predicted)
+            && (0.0..=tolerance).contains(&predicted)
             && let Ok(trial) = evaluate((parameters_gn, predicted))
         {
             let roundoff: f64 = residual_roundoff
@@ -368,7 +369,7 @@ fn solve(
                 .zip(&residuals)
                 .map(|(e, r)| e * (2.0 * r.abs() + e))
                 .sum();
-            if trial.reduction <= roundoff {
+            if (-(tolerance + roundoff)..=roundoff).contains(&trial.reduction) {
                 free.retain(|&j| active_bounds[j] == ActiveBound::Free);
                 let covariance = linear.covariance(&free)?;
                 return Ok(LmFit {
@@ -377,7 +378,7 @@ fn solve(
                     covariance,
                 });
             }
-            if iterations < limit {
+            if trial.reduction > roundoff && iterations < limit {
                 parameters = trial.parameters;
                 residuals = trial.residuals;
                 cost = trial.cost;
