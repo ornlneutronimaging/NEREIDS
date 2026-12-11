@@ -1832,6 +1832,7 @@ fn create_resonance_data(
 
     Ok(PyResonanceData {
         inner: Arc::new(ResonanceData {
+            smooth: Default::default(),
             isotope: Isotope::new(z, a).map_err(|e| {
                 pyo3::exceptions::PyValueError::new_err(format!("Invalid isotope: {}", e))
             })?,

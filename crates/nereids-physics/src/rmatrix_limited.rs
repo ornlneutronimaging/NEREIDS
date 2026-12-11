@@ -67,7 +67,7 @@
 use num_complex::Complex64;
 
 use nereids_core::constants::{LOG_FLOOR, NEAR_ZERO_FLOOR, PIVOT_FLOOR, QUANTUM_NUMBER_EPS};
-use nereids_endf::resonance::{ParticlePair, RmlData, SpinGroup};
+use nereids_endf::resonance::{ParticlePair, RmlRange, SpinGroup};
 
 use crate::{channel, coulomb, penetrability};
 
@@ -196,7 +196,7 @@ fn resize_and_zero_bool(buf: &mut Vec<bool>, len: usize) {
 /// SAMMY-style dispatcher already validate the energy grid via
 /// `validate_energy_grid`, so this assertion only fires for direct
 /// callers (other Rust crates, tests) that bypass the grid check.
-pub fn cross_sections_for_rml_range(rml: &RmlData, energy_ev: f64) -> (f64, f64, f64, f64) {
+pub fn cross_sections_for_rml_range(rml: &RmlRange, energy_ev: f64) -> (f64, f64, f64, f64) {
     // Defensive input validation at the public boundary (issue #558).
     // See `urr::urr_cross_sections` for rationale.  Catches malformed
     // energies before any spin-group iteration, where empty spin-group
@@ -955,7 +955,7 @@ mod tests {
     /// when using A = L − R instead of SAMMY's Ỹ = L⁻¹ − R.
     #[test]
     fn test_hard_sphere_unitarity() {
-        use nereids_endf::resonance::{ParticlePair, RmlChannel, RmlData, SpinGroup};
+        use nereids_endf::resonance::{ParticlePair, RmlChannel, RmlRange, SpinGroup};
 
         // Minimal synthetic LRF=7 / KRM=2 with a single elastic channel
         // and NO resonances.  Result must be pure hard-sphere scattering.
@@ -988,7 +988,7 @@ mod tests {
             resonances: vec![], // no resonances: pure hard sphere
             has_background_correction: false,
         };
-        let rml = RmlData {
+        let rml = RmlRange {
             target_spin: 0.0,
             awr: 183.0,
             scattering_radius: 8.3,
@@ -1042,7 +1042,7 @@ mod tests {
     /// SAMMY ref: rml/mrml07.f Pgh — `if (Zeta(I).NE.Zero)` branch.
     #[test]
     fn test_coulomb_channel_open_and_closed_no_panic() {
-        use nereids_endf::resonance::{ParticlePair, RmlChannel, RmlData, SpinGroup};
+        use nereids_endf::resonance::{ParticlePair, RmlChannel, RmlRange, SpinGroup};
 
         // Entrance channel: neutron (Z=0) + W-184 target (Z=74).
         // ENDF LRF=7 stores charge directly: neutron za=0, W-184 zb=74.
@@ -1122,7 +1122,7 @@ mod tests {
                 resonances: vec![],
                 has_background_correction: false,
             };
-            let rml = RmlData {
+            let rml = RmlRange {
                 target_spin: 0.0,
                 awr: 183.0,
                 scattering_radius: 8.3,
@@ -1164,7 +1164,9 @@ mod tests {
     ///       running the rest of the pipeline), so the gate is load-bearing.
     #[test]
     fn test_rml_closed_channel_excluded_from_rmatrix() {
-        use nereids_endf::resonance::{ParticlePair, RmlChannel, RmlData, RmlResonance, SpinGroup};
+        use nereids_endf::resonance::{
+            ParticlePair, RmlChannel, RmlRange, RmlResonance, SpinGroup,
+        };
 
         // Entrance: neutron (Z=0) + target (Z=74), l=0 so the open channel has
         // full penetrability P_0 = ρ and a healthy cross-section.
@@ -1238,7 +1240,7 @@ mod tests {
             widths: vec![3.0, 0.0],
         };
 
-        let make_rml = |res: RmlResonance| RmlData {
+        let make_rml = |res: RmlResonance| RmlRange {
             target_spin: 0.0,
             awr: 183.0,
             scattering_radius: 8.3,
@@ -1294,7 +1296,7 @@ mod tests {
     /// group: builds the full complex R-matrix INCLUDING the closed-channel
     /// off-diagonal coupling, then runs the same Ỹ⁻¹/XXXX/U pipeline as the
     /// production code.  Used only to prove the Fix #6 gate is load-bearing.
-    fn ungated_total_for_two_channel(rml: &RmlData, energy_ev: f64) -> f64 {
+    fn ungated_total_for_two_channel(rml: &RmlRange, energy_ev: f64) -> f64 {
         use num_complex::Complex64;
 
         let awr = rml.awr;
@@ -1435,7 +1437,9 @@ mod tests {
     /// must produce finite, non-negative cross-sections (no NaN/Inf).
     #[test]
     fn test_rml_singular_y_matrix_regularization() {
-        use nereids_endf::resonance::{ParticlePair, RmlChannel, RmlData, RmlResonance, SpinGroup};
+        use nereids_endf::resonance::{
+            ParticlePair, RmlChannel, RmlRange, RmlResonance, SpinGroup,
+        };
 
         let pp = ParticlePair {
             ma: 1.0,
@@ -1473,7 +1477,7 @@ mod tests {
             }],
             has_background_correction: false,
         };
-        let rml = RmlData {
+        let rml = RmlRange {
             target_spin: 0.0,
             awr: 183.0,
             scattering_radius: 8.3,
@@ -1504,8 +1508,8 @@ mod tests {
     // bugs.  The entry assertion fires before any spin-group iteration.
     // See issue #558.
 
-    fn make_empty_rml() -> nereids_endf::resonance::RmlData {
-        nereids_endf::resonance::RmlData {
+    fn make_empty_rml() -> nereids_endf::resonance::RmlRange {
+        nereids_endf::resonance::RmlRange {
             target_spin: 0.0,
             awr: 183.0,
             scattering_radius: 8.3,
@@ -1592,7 +1596,7 @@ mod tests {
 
     /// Build a single-channel (elastic, neutron + W-184), single-resonance KRM=3
     /// spin group with independent effective (APE) and true (APT) radii.
-    fn rml_elastic_krm3(f: ElasticKrm3) -> RmlData {
+    fn rml_elastic_krm3(f: ElasticKrm3) -> RmlRange {
         use nereids_endf::resonance::{RmlChannel, RmlResonance};
         let pp = ParticlePair {
             ma: 1.0,
@@ -1627,7 +1631,7 @@ mod tests {
             }],
             has_background_correction: false,
         };
-        RmlData {
+        RmlRange {
             target_spin: 0.0,
             awr: 183.0,
             scattering_radius: f.apt,
@@ -1640,7 +1644,7 @@ mod tests {
     /// SAMMY Betset reduced-width amplitude for the single elastic channel,
     /// branching on PNT exactly as `mrml03.f:235-274`: PNT=1 evaluates the
     /// penetrability at |Eres−Echan| using APT; PNT≠1 uses √(½|Γ|).
-    fn oracle_reduced_width(rml: &RmlData) -> f64 {
+    fn oracle_reduced_width(rml: &RmlRange) -> f64 {
         let pp = &rml.particle_pairs[0];
         let ch = &rml.spin_groups[0].channels[0];
         let res = &rml.spin_groups[0].resonances[0];
@@ -1664,7 +1668,7 @@ mod tests {
     /// PNT=1 uses the SAMMY radius convention (APT→P/S, APE→φ); PNT≠1 uses the
     /// no-penetrability encoding (P=1, S=B_c, φ=0).  Returns
     /// (σ_total, σ_elastic, σ_capture) in barns.
-    fn oracle_xs(rml: &RmlData, energy_ev: f64, gamma: f64) -> (f64, f64, f64) {
+    fn oracle_xs(rml: &RmlRange, energy_ev: f64, gamma: f64) -> (f64, f64, f64) {
         let sg = &rml.spin_groups[0];
         let pp = &rml.particle_pairs[0];
         let ch = &sg.channels[0];

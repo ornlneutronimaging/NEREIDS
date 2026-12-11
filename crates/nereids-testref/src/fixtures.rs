@@ -52,6 +52,7 @@ fn make_range(
 
 fn wrap(z: u32, a: u32, awr: f64, range: ResonanceRange) -> ResonanceData {
     ResonanceData {
+        smooth: Default::default(),
         isotope: Isotope::new(z, a).unwrap(),
         za: z * 1000 + a,
         awr,

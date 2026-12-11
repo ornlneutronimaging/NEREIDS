@@ -1,0 +1,175 @@
+## SmoothCrossSections
+
+```rust
+use nereids_endf::resonance::*;
+let by_mt = SmoothCrossSections::new();
+assert!(by_mt.get(&102).is_none());
+```
+
+## RExternalEntry
+
+```rust
+use nereids_endf::resonance::*;
+assert_eq!(RExternalEntry::default().evaluate(1.0), 0.0);
+```
+
+## RmlChannel
+
+```rust
+use nereids_endf::resonance::*;
+fn orbital_momentum(channel: &RmlChannel) -> u32 { channel.l }
+```
+
+## RmlResonance
+
+```rust
+use nereids_endf::resonance::*;
+fn pole_energy(pole: &RmlResonance) -> f64 { pole.energy }
+```
+
+## UrrJGroup
+
+```rust
+use nereids_endf::resonance::*;
+fn spin(group: &UrrJGroup) -> f64 { group.j }
+```
+
+## UrrLGroup
+
+```rust
+use nereids_endf::resonance::*;
+fn orbital_momentum(group: &UrrLGroup) -> u32 { group.l }
+```
+
+## resonance_count
+
+```rust
+use nereids_endf::resonance::*;
+fn count(range: &ResonanceRange) -> usize { range.resonance_count() }
+```
+
+## e_up
+
+```rust
+use nereids_endf::resonance::*;
+assert_eq!(RExternalEntry::default().e_up, 0.0);
+```
+
+## r_con
+
+```rust
+use nereids_endf::resonance::*;
+assert_eq!(RExternalEntry::default().r_con, 0.0);
+```
+
+## r_lin
+
+```rust
+use nereids_endf::resonance::*;
+assert_eq!(RExternalEntry::default().r_lin, 0.0);
+```
+
+## r_quad
+
+```rust
+use nereids_endf::resonance::*;
+assert_eq!(RExternalEntry::default().r_quad, 0.0);
+```
+
+## s_con
+
+```rust
+use nereids_endf::resonance::*;
+assert_eq!(RExternalEntry::default().s_con, 0.0);
+```
+
+## s_lin
+
+```rust
+use nereids_endf::resonance::*;
+assert_eq!(RExternalEntry::default().s_lin, 0.0);
+```
+
+## ap
+
+```rust
+use nereids_endf::resonance::*;
+fn ap(entry: &UrrData) -> f64 { entry.ap }
+```
+
+## amun
+
+```rust
+use nereids_endf::resonance::*;
+fn amun(entry: &UrrJGroup) -> f64 { entry.amun }
+```
+
+## amuf
+
+```rust
+use nereids_endf::resonance::*;
+fn amuf(entry: &UrrJGroup) -> f64 { entry.amuf }
+```
+
+## channel_spin
+
+```rust
+use nereids_endf::resonance::*;
+fn channel_spin(entry: &RmlChannel) -> f64 { entry.channel_spin }
+```
+
+## ia
+
+```rust
+use nereids_endf::resonance::*;
+fn ia(entry: &ParticlePair) -> f64 { entry.ia }
+```
+
+## ib
+
+```rust
+use nereids_endf::resonance::*;
+fn ib(entry: &ParticlePair) -> f64 { entry.ib }
+```
+
+## pa
+
+```rust
+use nereids_endf::resonance::*;
+fn pa(entry: &ParticlePair) -> f64 { entry.pa }
+```
+
+## pb
+
+```rust
+use nereids_endf::resonance::*;
+fn pb(entry: &ParticlePair) -> f64 { entry.pb }
+```
+
+## parity
+
+```rust
+use nereids_endf::resonance::*;
+fn parity(entry: &SpinGroup) -> f64 { entry.parity }
+```
+
+## has_background_correction
+
+```rust
+use nereids_endf::resonance::*;
+fn has_background_correction(entry: &SpinGroup) -> bool { entry.has_background_correction }
+```
+
+## boundaries
+
+```rust
+use nereids_endf::resonance::*;
+fn regions(table: &Tab1) -> usize { table.boundaries.len() }
+```
+
+## interp_codes
+
+```rust
+use nereids_endf::resonance::*;
+fn regions(table: &Tab1) -> usize { table.interp_codes.len() }
+```

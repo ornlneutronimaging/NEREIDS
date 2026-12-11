@@ -132,3 +132,7 @@ source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i 
 ["nereids-core::types::tests::test_custom_group_rejects_empty"]
 kind = "closed-form"
 source = "IUPAC 2016 isotopic compositions and normalized composition f_i = n_i / sum(n_i), finite f_i > 0."
+
+["nereids-physics::competitive_range::competitive_width_range_is_skipped"]
+kind = "published"
+source = "ENDF-102 Appendix D.3.1, competitive width contribution required for LRX=1; unsupported ranges are skipped."

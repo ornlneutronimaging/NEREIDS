@@ -2315,6 +2315,7 @@ mod tests {
 
         // Create a minimal ResonanceData (empty ranges)
         let rd = ResonanceData {
+            smooth: Default::default(),
             isotope: nereids_core::types::Isotope::new(74, 182).unwrap(),
             za: 74182,
             awr: 180.948,
@@ -2676,6 +2677,7 @@ mod tests {
         let path = dir.path().join("rt_endf.nrd.h5");
         let mut snap = minimal_snapshot();
         let rd = ResonanceData {
+            smooth: Default::default(),
             isotope: nereids_core::types::Isotope::new(74, 182).unwrap(),
             za: 74182,
             awr: 180.948,

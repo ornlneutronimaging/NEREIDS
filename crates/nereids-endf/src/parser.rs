@@ -318,6 +318,7 @@ pub fn parse_endf_file2(endf_text: &str) -> Result<ResonanceData, EndfParseError
     }
 
     Ok(ResonanceData {
+        smooth: Default::default(),
         isotope,
         za,
         awr,
@@ -1016,7 +1017,7 @@ fn parse_rmatrix_limited_range(
         });
     }
 
-    let rml = RmlData {
+    let rml = RmlRange {
         target_spin,
         awr,
         scattering_radius,
@@ -2070,7 +2071,7 @@ mod tests {
         let rml = data.ranges[0]
             .rml
             .as_ref()
-            .expect("LRF=7 range must have RmlData");
+            .expect("LRF=7 range must have RmlRange");
         let sg = &rml.spin_groups[0];
 
         assert_eq!(sg.resonances.len(), 2, "spin group must have 2 resonances");
@@ -2165,7 +2166,7 @@ mod tests {
         let rml = data.ranges[0]
             .rml
             .as_ref()
-            .expect("LRF=7 range must have RmlData");
+            .expect("LRF=7 range must have RmlRange");
 
         assert_eq!(rml.krm, 2, "KRM must be 2");
         assert_eq!(rml.particle_pairs.len(), 2, "must have 2 particle pairs");
@@ -2840,7 +2841,7 @@ mod tests {
         let rml = data.ranges[0]
             .rml
             .as_ref()
-            .expect("LRF=7 range must have RmlData");
+            .expect("LRF=7 range must have RmlRange");
         let sg = &rml.spin_groups[0];
 
         assert_eq!(
@@ -3118,7 +3119,7 @@ mod tests {
         let rml = data.ranges[0]
             .rml
             .as_ref()
-            .expect("LRF=7 range must have RmlData");
+            .expect("LRF=7 range must have RmlRange");
         assert_eq!(
             rml.spin_groups.len(),
             1,

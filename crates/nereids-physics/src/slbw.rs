@@ -449,6 +449,7 @@ mod tests {
 
         // NAPS=0: penetrability uses formula, phase shift uses AP (= formula here)
         let data_naps0 = ResonanceData {
+            smooth: Default::default(),
             isotope: nereids_core::types::Isotope::new(26, 56).unwrap(),
             za: 26056,
             awr,
@@ -484,6 +485,7 @@ mod tests {
 
         // NAPS=1 with AP = formula_radius: both penetrability and phase use AP
         let data_naps1 = ResonanceData {
+            smooth: Default::default(),
             isotope: nereids_core::types::Isotope::new(26, 56).unwrap(),
             za: 26056,
             awr,
@@ -542,6 +544,7 @@ mod tests {
 
         // Also verify NAPS=0 with a different AP still produces valid XS
         let data_naps0_diff_ap = ResonanceData {
+            smooth: Default::default(),
             isotope: nereids_core::types::Isotope::new(26, 56).unwrap(),
             za: 26056,
             awr,

@@ -2832,6 +2832,7 @@ mod fit_input_tests {
                     za: 73181,
                     awr: 179.4,
                     ranges: vec![],
+                    smooth: Default::default(),
                 }),
             }],
             ..AppState::default()

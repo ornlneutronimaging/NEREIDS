@@ -2393,6 +2393,7 @@ mod tests {
 
         // Second isotope with resonance at 20 eV
         let other = ResonanceData {
+            smooth: Default::default(),
             isotope: Isotope::new(1, 10).unwrap(),
             za: 1010,
             awr: 10.0,

@@ -377,7 +377,7 @@ pub fn cross_sections_at_energy(data: &ResonanceData, energy_ev: f64) -> CrossSe
         let next_starts_here = data
             .ranges
             .get(range_idx + 1)
-            .is_some_and(|next| next.energy_low == range.energy_high && range_is_evaluable(next));
+            .is_some_and(|next| next.energy_low == range.energy_high && next.is_evaluable());
         let in_range = if next_starts_here {
             energy_ev >= range.energy_low && energy_ev < range.energy_high
         } else {
@@ -587,7 +587,7 @@ enum PrecomputedRangeKind<'a> {
         l_groups: Vec<PrecomputedSlbwLGroupData>,
     },
     /// R-Matrix Limited (LRF=7): no precompute, evaluate per-energy.
-    RMatrixLimited(&'a nereids_endf::resonance::RmlData),
+    RMatrixLimited(&'a nereids_endf::resonance::RmlRange),
     /// URR: no precompute, evaluate per-energy.
     Urr {
         urr_data: &'a nereids_endf::resonance::UrrData,
@@ -612,7 +612,7 @@ fn precompute_range_data<'a>(
     let next_starts_here = data
         .ranges
         .get(range_idx + 1)
-        .is_some_and(|next| next.energy_low == range.energy_high && range_is_evaluable(next));
+        .is_some_and(|next| next.energy_low == range.energy_high && next.is_evaluable());
 
     let make = |kind| PrecomputedRangeData {
         energy_low: range.energy_low,
@@ -621,13 +621,13 @@ fn precompute_range_data<'a>(
         kind,
     };
 
+    if !range.is_evaluable() {
+        return make(PrecomputedRangeKind::Skip);
+    }
+
     // URR ranges.
     if let Some(urr_data) = &range.urr {
         return make(PrecomputedRangeKind::Urr { urr_data, range });
-    }
-
-    if !range.resolved {
-        return make(PrecomputedRangeKind::Skip);
     }
 
     // RML ranges.
@@ -1052,36 +1052,6 @@ fn evaluate_precomputed_range(
             (total, elastic, capture, fission)
         }
     }
-}
-
-/// Can this range actually produce non-zero cross-sections?
-///
-/// Returns `true` for formalisms whose physics evaluation is implemented:
-/// - SLBW (LRF=1) and MLBW (LRF=2) resolved ranges
-/// - Reich-Moore (LRF=3) resolved ranges
-/// - R-Matrix Limited (LRF=7) resolved ranges
-/// - URR ranges with parsed data (`urr.is_some()`)
-///
-/// Returns `false` for URR placeholders created when unsupported INT
-/// codes force a skip, or other unrecognized formalisms.
-///
-/// **Keep in sync with `precompute_range_data`.**  Whenever a new
-/// formalism becomes evaluable there, add it to the `matches!` pattern
-/// here so the energy-boundary logic (`next_starts_here`) stays correct.
-fn range_is_evaluable(range: &ResonanceRange) -> bool {
-    if range.urr.is_some() {
-        return true;
-    }
-    if !range.resolved {
-        return false;
-    }
-    matches!(
-        range.formalism,
-        ResonanceFormalism::SLBW
-            | ResonanceFormalism::MLBW
-            | ResonanceFormalism::ReichMoore
-            | ResonanceFormalism::RMatrixLimited
-    )
 }
 
 /// Cross-sections for a single spin group (J, π) in the Reich-Moore formalism,
@@ -1764,6 +1734,7 @@ mod tests {
     #[test]
     fn test_reich_moore_fission_near_singular() {
         let data = ResonanceData {
+            smooth: Default::default(),
             isotope: nereids_core::types::Isotope::new(94, 239).unwrap(),
             za: 94239,
             awr: 236.998,
@@ -1942,6 +1913,7 @@ mod tests {
 
         // NAPS=0: penetrability uses formula, phase shift uses AP (= formula here)
         let data_naps0 = ResonanceData {
+            smooth: Default::default(),
             isotope: nereids_core::types::Isotope::new(26, 56).unwrap(),
             za: 26056,
             awr,
@@ -1977,6 +1949,7 @@ mod tests {
 
         // NAPS=1 with AP = formula_radius: both penetrability and phase use AP
         let data_naps1 = ResonanceData {
+            smooth: Default::default(),
             isotope: nereids_core::types::Isotope::new(26, 56).unwrap(),
             za: 26056,
             awr,
