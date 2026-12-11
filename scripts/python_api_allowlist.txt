@@ -60,8 +60,6 @@ IsotopeGroup
 # Research-only Jacobian/Fisher evaluator (research follow-up work); no
 # narrative section yet — pdoc reference covers the signature.
 # ---------------------------------------------------------------------------
-compute_model_jacobian
-ModelJacobianResult
 
 # ---------------------------------------------------------------------------
 # Typed-API counts+nuisance constructor (issue #555 M5).  ``from_counts``
