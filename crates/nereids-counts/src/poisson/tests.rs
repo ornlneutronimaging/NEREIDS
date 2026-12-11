@@ -447,3 +447,29 @@ fn singleton_box_and_overflow() {
         Err(PoissonError::InvalidDimensions)
     );
 }
+
+struct CutoffRate;
+
+impl PoissonModel for CutoffRate {
+    fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+        let jump = if p[0] < 1.0 { -1e-12 } else { 1e-12 };
+        Ok(vec![1e14 * (p[0] + jump)])
+    }
+
+    fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+        Ok(vec![vec![1e14]])
+    }
+}
+
+#[test]
+fn cutoff_rate_converges() {
+    let fit = fit_poisson(
+        &CutoffRate,
+        &[Some(100_000_000_000_000)],
+        &[0.9],
+        &[(0.5, 2.0)],
+    )
+    .unwrap();
+    assert!((fit.parameters[0] - 1.0).abs() <= 3e-12);
+    assert!(fit.iterations < 10);
+}

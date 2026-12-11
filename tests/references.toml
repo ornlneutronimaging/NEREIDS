@@ -1083,3 +1083,7 @@ source = "Optical depth -ln(1 - d) for two Gaussian dips. Gaussian convolution c
 ["nereids-transmission::lm::tests::uphill_jump_rejects_small_predicted_gain"]
 kind = "closed-form"
 source = "For data 1.000001 ± 0.125 at p=1, the unit-slope step predicts a chi-square decrease of 2e-12. Multiplying the prediction by 1.001 above p=1 raises chi-square by more than 2e-6 at the trial point, and every positive step is uphill."
+
+["nereids-counts::poisson::tests::cutoff_rate_converges"]
+kind = "closed-form"
+source = "Discontinuous linear mean with a relative 1e-12 jump on either side of the exact Poisson optimum at rate one."

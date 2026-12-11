@@ -265,7 +265,12 @@ impl Scoring {
                         .expected(&trial)
                         .and_then(|mu| half_deviance(counts, &mu))
                     {
-                        Ok(value) if value < deviance || (stationary && value == deviance) => {
+                        Ok(value)
+                            if stationary && deviance - value <= 4.0 * f64::EPSILON * deviance =>
+                        {
+                            return Ok(Some((parameters.to_vec(), deviance)));
+                        }
+                        Ok(value) if value < deviance => {
                             return Ok(Some((trial, value)));
                         }
                         Ok(_)
@@ -346,7 +351,6 @@ pub(crate) fn fit_poisson(
         }
         parameters.push(x.clamp(lo, hi));
     }
-    let mut relative_change = 0.0;
     for iterations in 0..=MAX_ITERATIONS {
         let expected = model.expected(&parameters)?;
         let deviance = half_deviance(counts, &expected)?;
@@ -362,25 +366,24 @@ pub(crate) fn fit_poisson(
             &active,
             included,
         )?;
-        if scoring.score.iter().all(|&s| s == 0.0) {
-            relative_change = 0.0;
-        }
-        // The projected score in the inverse Fisher metric must be small,
-        // and the step's deviance change small relative to max(1, pre-step deviance).
+        // The projected score must be within 1e-4 Fisher standard errors and a full
+        // scoring step must offer no deviance decrease beyond round-off.
         let stationary = !scoring.irregular
-            && Cholesky::factor(&scoring.information, 0.0)?.score_norm(&scoring.score) <= 1e-7;
-        let converged = stationary && relative_change <= 1e-10;
-        if converged || iterations == MAX_ITERATIONS {
-            let fit = scoring.result(parameters, active, deviance, included, iterations)?;
-            return if converged {
-                Ok(fit)
-            } else {
-                Err(PoissonError::IterationLimit(fit))
-            };
+            && Cholesky::factor(&scoring.information, 0.0)?.score_norm(&scoring.score) <= 1e-4;
+        if iterations == MAX_ITERATIONS && !stationary {
+            return Err(PoissonError::IterationLimit(
+                scoring.result(parameters, active, deviance, included, iterations)?,
+            ));
         }
-        let (trial, next) =
-            scoring.step(model, counts, &parameters, bounds, deviance, stationary)?;
-        relative_change = (deviance - next) / deviance.max(1.0);
+        let (trial, _) = scoring.step(model, counts, &parameters, bounds, deviance, stationary)?;
+        if stationary && trial == parameters {
+            return scoring.result(parameters, active, deviance, included, iterations);
+        }
+        if iterations == MAX_ITERATIONS {
+            return Err(PoissonError::IterationLimit(
+                scoring.result(parameters, active, deviance, included, iterations)?,
+            ));
+        }
         parameters = trial;
     }
     unreachable!()
