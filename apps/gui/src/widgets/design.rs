@@ -12,7 +12,7 @@ use crate::theme::{ThemeColors, semantic};
 use egui::{Color32, CornerRadius, Margin, Rect, Response, RichText, Sense, Shadow, Stroke, Ui};
 use egui_plot::{Line, PlotPoints, VLine};
 use nereids_core::types::Isotope;
-use nereids_endf::retrieval::EndfLibrary;
+use nereids_io::endf::EndfLibrary;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 use nereids_physics::resolution::{ResolutionFunction, ResolutionParams, TabulatedResolution};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -781,30 +781,12 @@ pub(crate) fn endf_fetch_worker(
     cancel: Arc<AtomicBool>,
     tx: mpsc::Sender<EndfFetchResult>,
 ) {
-    let retriever = nereids_endf::retrieval::EndfRetriever::new();
     for (idx, item) in work.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let Some(mat) = nereids_endf::retrieval::mat_number(&item.isotope, item.library) else {
-            // Defensive: should be unreachable — callers pre-filter by mat_number
-            let _ = tx.send(EndfFetchResult {
-                z: item.z,
-                a: item.a,
-                target: item.target,
-                symbol: item.symbol.clone(),
-                result: Err(format!(
-                    "No MAT number for {} — isotope not in ENDF database",
-                    item.symbol
-                )),
-            });
-            continue;
-        };
-        let result = match retriever.get_endf_file(&item.isotope, item.library, mat) {
-            Ok((_path, endf_text)) => match nereids_endf::parser::parse_endf_file2(&endf_text) {
-                Ok(data) => Ok(data),
-                Err(e) => Err(format!("Parse error for {}: {e}", item.symbol)),
-            },
+        let result = match nereids_io::endf::load_endf(&item.isotope, item.library) {
+            Ok(data) => Ok(data),
             Err(e) => {
                 let blocked = e.is_remote_access_blocked();
                 let msg = format!("Fetch error for {}: {e}", item.symbol);

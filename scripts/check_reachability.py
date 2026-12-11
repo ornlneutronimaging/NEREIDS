@@ -44,11 +44,13 @@ def check_api(root, package, crate):
         names.add(name.strip())
     artifacts = subprocess.check_output(["cargo", "build", "-j", "2", "-p", package, "--lib",
                                          "--message-format=json"], text=True)
-    libs = [Path(f) for row in map(json.loads, artifacts.splitlines()) if row.get("target", {}).get("name") == crate
+    rows = [json.loads(line) for line in artifacts.splitlines()]
+    dependencies = sorted({Path(f).parent for row in rows for f in row.get("filenames", [])})
+    libs = [Path(f) for row in rows if row.get("target", {}).get("name") == crate
             for f in row.get("filenames", []) if f.endswith(".rlib")]
     lib, = libs
     subprocess.run(["rustdoc", "--test", "-", "--edition=2024", "--extern", f"{crate}={lib}",
-                    "-L", f"dependency={lib.parent}/deps"], check=True, text=True,
+                    *[arg for folder in dependencies for arg in ("-L", f"dependency={folder}")]], check=True, text=True,
                    input=f"#![doc = include_str!({json.dumps(str(path.resolve()), ensure_ascii=False)})]")
     return names
 

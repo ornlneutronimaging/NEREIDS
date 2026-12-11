@@ -48,11 +48,11 @@ use nereids_endf::parser::parse_endf_file2;
 use nereids_endf::resonance::{
     LGroup, Resonance, ResonanceData, ResonanceFormalism, ResonanceRange,
 };
-use nereids_endf::retrieval::{EndfLibrary, EndfRetriever, mat_number};
 use nereids_fitting::resolution_calib::{
     CalibrationConfig, DEFAULT_PSR_FWHM_NS, NS_TO_US, PSR_FWHM_PIN_CEILING_US, ResolutionFamily,
     UDR_S0_MAX, UDR_S0_MIN, calibrate_resolution as rust_calibrate_resolution,
 };
+use nereids_io::endf::{self, EndfLibrary, EndfRetrievalError};
 use nereids_io::normalization::{self as norm, NormalizationParams};
 use nereids_io::tof::BeamlineParams;
 use nereids_physics::doppler::{self, DopplerParams};
@@ -192,23 +192,13 @@ fn parse_library_name(library: &str) -> PyResult<EndfLibrary> {
     }
 }
 
-/// Load and parse ENDF resonance data for a single isotope.
-///
-/// This helper encapsulates the retrieval + parse logic shared between
-/// `load_endf` and `PyIsotopeGroup.load_endf`. It does NOT hold the GIL
-/// and must be called from a `py.detach()` / `py.allow_threads()` closure.
-fn load_and_parse_endf(
-    isotope: &Isotope,
-    lib: EndfLibrary,
-    mat_num: u32,
-) -> Result<ResonanceData, (bool, String)> {
-    let retriever = EndfRetriever::new();
-    let (_path, contents) = retriever
-        .get_endf_file(isotope, lib, mat_num)
-        .map_err(|e| (false, format!("{}", e)))?;
-    let data =
-        parse_endf_file2(&contents).map_err(|e| (true, format!("ENDF parse error: {}", e)))?;
-    Ok(data)
+fn endf_error(error: EndfRetrievalError) -> PyErr {
+    use pyo3::exceptions::{PyConnectionError, PyOSError, PyValueError};
+    match error {
+        e if e.is_unavailable() => PyConnectionError::new_err(e.to_string()),
+        EndfRetrievalError::Io(e) => PyOSError::new_err(e.to_string()),
+        e => PyValueError::new_err(e.to_string()),
+    }
 }
 
 /// Python wrapper for isotope groups.
@@ -283,53 +273,16 @@ impl PyIsotopeGroup {
     fn load_endf(&mut self, py: Python<'_>, library: Option<&str>) -> PyResult<()> {
         let lib = parse_library_name(library.unwrap_or("endf8.1"))?;
 
-        // Collect (isotope, mat) pairs for all members up front.
-        let members: Vec<(Isotope, u32)> = self
-            .inner
-            .members()
-            .iter()
-            .map(|(iso, _)| {
-                let mat_num = mat_number(iso, lib).ok_or_else(|| {
-                    pyo3::exceptions::PyValueError::new_err(format!(
-                        "MAT number not found for Z={} A={}; cannot fetch ENDF data",
-                        iso.z(),
-                        iso.a(),
-                    ))
-                })?;
-                Ok((*iso, mat_num))
+        let members = self.inner.members();
+        let data = py
+            .detach(|| {
+                members
+                    .iter()
+                    .map(|(iso, _)| endf::load_endf(iso, lib).map(|data| Some(Arc::new(data))))
+                    .collect::<Result<Vec<_>, _>>()
             })
-            .collect::<PyResult<Vec<_>>>()?;
-
-        // Release the GIL for the network I/O + parsing.
-        let results: Vec<Result<ResonanceData, (bool, String)>> = py.detach(move || {
-            members
-                .iter()
-                .map(|(iso, mat)| load_and_parse_endf(iso, lib, *mat))
-                .collect()
-        });
-
-        // Stage all results first — if any failed, return error without
-        // modifying self.resonance_data (atomic update).
-        let staged: Vec<Arc<ResonanceData>> = results
-            .into_iter()
-            .enumerate()
-            .map(|(i, result)| {
-                result.map(|d| Arc::new(d)).map_err(|(is_parse, msg)| {
-                    let member = &self.inner.members()[i];
-                    let prefix = format!("Z={} A={}: ", member.0.z(), member.0.a());
-                    if is_parse {
-                        pyo3::exceptions::PyValueError::new_err(prefix + &msg)
-                    } else {
-                        pyo3::exceptions::PyRuntimeError::new_err(prefix + &msg)
-                    }
-                })
-            })
-            .collect::<PyResult<Vec<_>>>()?;
-        // All succeeded — swap in atomically.
-        for (i, data) in staged.into_iter().enumerate() {
-            self.resonance_data[i] = Some(data);
-        }
-
+            .map_err(endf_error)?;
+        self.resonance_data = data;
         Ok(())
     }
 
@@ -1744,42 +1697,12 @@ fn load_endf(
     let isotope = Isotope::new(z, a)
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Invalid isotope: {}", e)))?;
 
-    let mat_num = match mat {
-        Some(m) => m,
-        None => mat_number(&isotope, lib).ok_or_else(|| {
-            pyo3::exceptions::PyValueError::new_err(format!(
-                "MAT number not found for Z={} A={}; provide mat= explicitly",
-                z, a
-            ))
-        })?,
-    };
-
-    // Release the GIL for the network I/O (download / cache lookup) and
-    // ENDF file parsing.  All types captured by the closure are Send.
-    //
-    // We tag errors so we can map retrieval failures → PyRuntimeError and
-    // parse failures → PyValueError (preserving the pre-GIL-release contract).
-    let result: Result<ResonanceData, (bool, String)> =
-        py.detach(move || load_and_parse_endf(&isotope, lib, mat_num));
-
-    let data = result.map_err(|(is_parse, msg)| {
-        if is_parse {
-            pyo3::exceptions::PyValueError::new_err(msg)
-        } else {
-            pyo3::exceptions::PyRuntimeError::new_err(msg)
-        }
-    })?;
-
-    // Validate that the parsed ENDF data matches the requested isotope.
-    if data.isotope.z() != z || data.isotope.a() != a {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "ENDF data mismatch: requested Z={} A={} but file contains Z={} A={}",
-            z,
-            a,
-            data.isotope.z(),
-            data.isotope.a()
-        )));
-    }
+    let data = py
+        .detach(|| match mat {
+            Some(mat) => endf::load_endf_with_mat(&isotope, lib, mat),
+            None => endf::load_endf(&isotope, lib),
+        })
+        .map_err(endf_error)?;
 
     Ok(PyResonanceData {
         inner: Arc::new(data),

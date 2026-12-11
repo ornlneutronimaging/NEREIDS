@@ -5,7 +5,7 @@ use crate::state::{
 };
 use crate::widgets::design;
 use egui_plot::{Line, Plot, PlotPoints};
-use nereids_endf::retrieval::EndfLibrary;
+use nereids_io::endf::EndfLibrary;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 use nereids_physics::transmission::{self, InstrumentParams, SampleParams};
 use std::sync::Arc;
@@ -454,7 +454,7 @@ pub(crate) fn push_fm_to_config(state: &mut AppState) {
 
 pub(crate) fn fm_fetch_endf_data(state: &mut AppState) {
     use nereids_core::types::Isotope;
-    use nereids_endf::retrieval;
+    use nereids_io::endf as retrieval;
 
     let mut work: Vec<design::EndfWorkItem> = Vec::new();
     let mut failed_indices: Vec<usize> = Vec::new();

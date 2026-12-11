@@ -20,13 +20,9 @@ default = []
 test-support = []
 
 [dependencies]
-endf-mat = { workspace = true }
 nereids-core = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }
-reqwest = { workspace = true }
-zip = { workspace = true }
-dirs = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,0 +1,508 @@
+use endf_mat as elements;
+use nereids_core::types::Isotope;
+use nereids_endf::{parser::parse_endf_file2, resonance::ResonanceData};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const IAEA_BASE_URL: &str = "https://www-nds.iaea.org/public/download-endf";
+const NNDC_ENDF_BASE_URL: &str = "https://www.nndc.bnl.gov/endf-data/ENDF";
+const ENDF_USER_AGENT: &str = concat!(
+    "NEREIDS/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/ornlneutronimaging/NEREIDS; contact: zhangc@ornl.gov)",
+);
+const IAEA_MIN_REQUEST_INTERVAL: Duration = Duration::from_secs(3);
+
+static LAST_IAEA_REQUEST: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndfLibrary {
+    EndfB8_0,
+    EndfB8_1,
+    Jeff3_3,
+    Jendl5,
+    Tendl2023,
+    Cendl3_2,
+}
+
+impl EndfLibrary {
+    fn url_path(&self) -> &'static str {
+        match self {
+            Self::EndfB8_0 => "ENDF-B-VIII.0/n",
+            Self::EndfB8_1 => "ENDF-B-VIII.1/n",
+            Self::Jeff3_3 => "JEFF-3.3/n",
+            Self::Jendl5 => "JENDL-5/n",
+            Self::Tendl2023 => "TENDL-2023/n",
+            Self::Cendl3_2 => "CENDL-3.2/n",
+        }
+    }
+
+    fn cache_dir_name(&self) -> &'static str {
+        match self {
+            Self::EndfB8_0 => "ENDF-B-VIII.0",
+            Self::EndfB8_1 => "ENDF-B-VIII.1",
+            Self::Jeff3_3 => "JEFF-3.3",
+            Self::Jendl5 => "JENDL-5",
+            Self::Tendl2023 => "TENDL-2023",
+            Self::Cendl3_2 => "CENDL-3.2",
+        }
+    }
+
+    fn zip_filename(&self, isotope: &Isotope, mat: u32) -> String {
+        let sym = elements::element_symbol(isotope.z()).unwrap_or("X");
+        let z = isotope.z();
+        let a = isotope.a();
+        match self {
+            Self::EndfB8_0 | Self::Jeff3_3 => {
+                format!("n_{mat:04}_{z}-{sym}-{a}.zip")
+            }
+            Self::EndfB8_1 | Self::Jendl5 | Self::Tendl2023 | Self::Cendl3_2 => {
+                let zip_sym = if z == 0 && a == 1 { "nn" } else { sym };
+                format!("n_{z:03}-{zip_sym}-{a}_{mat:04}.zip")
+            }
+        }
+    }
+}
+
+fn default_cache_dir(library: EndfLibrary) -> PathBuf {
+    default_cache_root().join(library.cache_dir_name())
+}
+
+pub fn default_cache_file_path(isotope: &Isotope, library: EndfLibrary) -> PathBuf {
+    let sym = elements::element_symbol(isotope.z()).unwrap_or("X");
+    default_cache_dir(library).join(format!("{}-{}.endf", sym, isotope.a()))
+}
+
+fn default_cache_root() -> PathBuf {
+    dirs::cache_dir()
+        .unwrap_or_else(|| PathBuf::from(".cache"))
+        .join("nereids")
+        .join("endf")
+}
+
+pub struct EndfRetriever {
+    cache_root: PathBuf,
+    base_url: String,
+    client: reqwest::blocking::Client,
+}
+
+impl EndfRetriever {
+    pub fn new() -> Self {
+        Self {
+            cache_root: default_cache_root(),
+            base_url: IAEA_BASE_URL.to_string(),
+            client: build_http_client(),
+        }
+    }
+
+    fn cache_dir(&self, library: EndfLibrary) -> PathBuf {
+        self.cache_root.join(library.cache_dir_name())
+    }
+
+    fn cache_file_path(&self, isotope: &Isotope, library: EndfLibrary) -> PathBuf {
+        let sym = elements::element_symbol(isotope.z()).unwrap_or("X");
+        let filename = format!("{}-{}.endf", sym, isotope.a());
+        self.cache_dir(library).join(filename)
+    }
+
+    pub fn get(
+        &self,
+        isotope: &Isotope,
+        library: EndfLibrary,
+    ) -> Result<String, EndfRetrievalError> {
+        self.text(isotope, library, None)
+    }
+
+    fn text(
+        &self,
+        isotope: &Isotope,
+        library: EndfLibrary,
+        mat: Option<u32>,
+    ) -> Result<String, EndfRetrievalError> {
+        let mat = mat
+            .or_else(|| mat_number(isotope, library))
+            .ok_or_else(|| EndfRetrievalError::UnknownIsotope(isotope_label(isotope)))?;
+        let path = self.cache_file_path(isotope, library);
+        match fs::read_to_string(path) {
+            Ok(text) => Ok(text),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                let text = self.download_endf(isotope, library, mat)?;
+                self.install_endf_text(isotope, library, &text)?;
+                Ok(text)
+            }
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    fn download_endf(
+        &self,
+        isotope: &Isotope,
+        library: EndfLibrary,
+        mat: u32,
+    ) -> Result<String, EndfRetrievalError> {
+        if let Some(url) = nndc_endf_url(isotope, library)
+            && let Ok(text) = self.fetch_text(&url, false)
+        {
+            return Ok(text);
+        }
+        let zip_filename = library.zip_filename(isotope, mat);
+        let url = format!("{}/{}/{}", self.base_url, library.url_path(), zip_filename);
+        let bytes = self
+            .fetch_bytes(&url, true)
+            .map_err(|err| err.into_retrieval_error(isotope, library))?;
+        extract_endf_from_zip(&bytes)
+    }
+
+    fn fetch_bytes(&self, url: &str, pace_iaea: bool) -> Result<Vec<u8>, DownloadError> {
+        if pace_iaea {
+            wait_for_iaea_slot();
+        }
+        let response = self
+            .client
+            .get(url)
+            .send()
+            .map_err(|e| DownloadError::Transport {
+                url: url.to_string(),
+                message: format_error_chain(&e),
+            })?;
+
+        let status = response.status();
+        if !status.is_success() {
+            return Err(DownloadError::Http {
+                url: url.to_string(),
+                status,
+                cloudflare_challenge: has_cloudflare_challenge(&response),
+            });
+        }
+
+        response
+            .bytes()
+            .map(|bytes| bytes.to_vec())
+            .map_err(|e| DownloadError::Transport {
+                url: url.to_string(),
+                message: format!("Failed to read response body: {}", format_error_chain(&e)),
+            })
+    }
+
+    fn fetch_text(&self, url: &str, pace_iaea: bool) -> Result<String, EndfRetrievalError> {
+        let bytes = self
+            .fetch_bytes(url, pace_iaea)
+            .map_err(|err| err.into_retrieval_error_for_url())?;
+        String::from_utf8(bytes)
+            .map_err(|e| EndfRetrievalError::Parse(format!("Invalid UTF-8 ENDF response: {e}")))
+    }
+
+    pub fn peek_local_endf(source: &Path) -> Result<(Isotope, String), EndfRetrievalError> {
+        let raw = fs::read(source)?;
+        let endf_text = if looks_like_zip(source, &raw) {
+            extract_endf_from_zip(&raw)?
+        } else {
+            String::from_utf8(raw).map_err(|e| {
+                EndfRetrievalError::Parse(format!("ENDF file is not valid UTF-8: {e}"))
+            })?
+        };
+        let parsed = parse_endf_file2(&endf_text)
+            .map_err(|e| EndfRetrievalError::Parse(format!("Failed to parse ENDF file: {e}")))?;
+        Ok((parsed.isotope, endf_text))
+    }
+
+    pub fn install_endf_text(
+        &self,
+        isotope: &Isotope,
+        library: EndfLibrary,
+        text: &str,
+    ) -> Result<PathBuf, EndfRetrievalError> {
+        let cache_path = self.cache_file_path(isotope, library);
+        if let Some(parent) = cache_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&cache_path, text)?;
+        Ok(cache_path)
+    }
+}
+
+pub fn load_endf(
+    isotope: &Isotope,
+    library: EndfLibrary,
+) -> Result<ResonanceData, EndfRetrievalError> {
+    let text = EndfRetriever::new().get(isotope, library)?;
+    parse_for_isotope(&text, isotope)
+}
+
+pub fn load_endf_with_mat(
+    isotope: &Isotope,
+    library: EndfLibrary,
+    mat: u32,
+) -> Result<ResonanceData, EndfRetrievalError> {
+    let text = EndfRetriever::new().text(isotope, library, Some(mat))?;
+    parse_for_isotope(&text, isotope)
+}
+
+fn parse_for_isotope(text: &str, isotope: &Isotope) -> Result<ResonanceData, EndfRetrievalError> {
+    let data = parse_endf_file2(text).map_err(|e| EndfRetrievalError::Parse(e.to_string()))?;
+    if data.isotope != *isotope {
+        return Err(EndfRetrievalError::IsotopeMismatch {
+            expected: isotope_label(isotope),
+            found: isotope_label(&data.isotope),
+        });
+    }
+    Ok(data)
+}
+
+impl Default for EndfRetriever {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub fn mat_number(isotope: &Isotope, library: EndfLibrary) -> Option<u32> {
+    match library {
+        EndfLibrary::Tendl2023 => endf_mat::mat_number_tendl(isotope.z(), isotope.a()),
+        EndfLibrary::Cendl3_2 => endf_mat::mat_number_cendl(isotope.z(), isotope.a()),
+        _ => endf_mat::mat_number(isotope.z(), isotope.a()),
+    }
+}
+
+pub fn known_isotopes_for(z: u32, library: EndfLibrary) -> Vec<u32> {
+    match library {
+        EndfLibrary::Tendl2023 => endf_mat::known_isotopes_tendl(z),
+        EndfLibrary::Cendl3_2 => endf_mat::known_isotopes_cendl(z),
+        _ => endf_mat::known_isotopes(z),
+    }
+}
+
+pub fn has_endf_evaluation_for(z: u32, a: u32, library: EndfLibrary) -> bool {
+    match library {
+        EndfLibrary::Tendl2023 => endf_mat::has_endf_evaluation_tendl(z, a),
+        EndfLibrary::Cendl3_2 => endf_mat::has_endf_evaluation_cendl(z, a),
+        _ => endf_mat::has_endf_evaluation(z, a),
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum EndfRetrievalError {
+    #[error("Network error: {0}")]
+    NetworkError(String),
+
+    #[error("Remote access blocked: HTTP {status} for {url}. {message}")]
+    RemoteAccessBlocked {
+        status: u16,
+        url: String,
+        message: String,
+    },
+
+    #[error("{isotope} is not available in the {library} library")]
+    NotInLibrary { isotope: String, library: String },
+
+    #[error("ENDF file is for {found}, but expected {expected}")]
+    IsotopeMismatch { expected: String, found: String },
+
+    #[error("Parse error: {0}")]
+    Parse(String),
+
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("Isotope not found in MAT database: {0}")]
+    UnknownIsotope(String),
+}
+
+impl EndfRetrievalError {
+    pub fn is_unavailable(&self) -> bool {
+        matches!(
+            self,
+            Self::RemoteAccessBlocked { .. } | Self::NetworkError(_)
+        )
+    }
+
+    pub fn is_remote_access_blocked(&self) -> bool {
+        matches!(self, Self::RemoteAccessBlocked { .. })
+    }
+}
+
+#[derive(Debug)]
+enum DownloadError {
+    Http {
+        url: String,
+        status: reqwest::StatusCode,
+        cloudflare_challenge: bool,
+    },
+    Transport {
+        url: String,
+        message: String,
+    },
+}
+
+impl DownloadError {
+    fn into_retrieval_error(self, isotope: &Isotope, library: EndfLibrary) -> EndfRetrievalError {
+        match self {
+            Self::Http { status, .. } if status == reqwest::StatusCode::NOT_FOUND => {
+                EndfRetrievalError::NotInLibrary {
+                    isotope: isotope_label(isotope),
+                    library: library.cache_dir_name().to_string(),
+                }
+            }
+            other => other.into_retrieval_error_for_url(),
+        }
+    }
+
+    fn into_retrieval_error_for_url(self) -> EndfRetrievalError {
+        match self {
+            Self::Http {
+                url,
+                status,
+                cloudflare_challenge,
+            } if is_access_block_status(status) => EndfRetrievalError::RemoteAccessBlocked {
+                status: status.as_u16(),
+                url,
+                message: if cloudflare_challenge {
+                    "The server returned a Cloudflare managed challenge; stop batch fetches and retry later from a normal browser/network."
+                        .to_string()
+                } else {
+                    "The upstream server denied automated access; stop batch fetches and retry later."
+                        .to_string()
+                },
+            },
+            Self::Http { url, status, .. } => {
+                EndfRetrievalError::NetworkError(format!("HTTP {status} for {url}"))
+            }
+            Self::Transport { url, message } => {
+                EndfRetrievalError::NetworkError(format!("Failed to fetch {url}: {message}"))
+            }
+        }
+    }
+}
+
+fn extract_endf_from_zip(zip_bytes: &[u8]) -> Result<String, EndfRetrievalError> {
+    let cursor = std::io::Cursor::new(zip_bytes);
+    let mut archive = zip::ZipArchive::new(cursor)
+        .map_err(|e| EndfRetrievalError::Parse(format!("Invalid ZIP archive: {}", e)))?;
+
+    for i in 0..archive.len() {
+        let mut file = archive
+            .by_index(i)
+            .map_err(|e| EndfRetrievalError::Parse(format!("Failed to read ZIP entry: {}", e)))?;
+        let name = file.name().to_lowercase();
+        if name.ends_with(".endf") || name.ends_with(".dat") || name.ends_with(".txt") {
+            let mut contents = String::new();
+            file.read_to_string(&mut contents).map_err(|e| {
+                EndfRetrievalError::Parse(format!("Failed to read ENDF content: {}", e))
+            })?;
+            return Ok(contents);
+        }
+    }
+
+    if !archive.is_empty() {
+        let mut file = archive
+            .by_index(0)
+            .map_err(|e| EndfRetrievalError::Parse(format!("Failed to read ZIP entry: {}", e)))?;
+        let mut contents = String::new();
+        file.read_to_string(&mut contents).map_err(|e| {
+            EndfRetrievalError::Parse(format!("Failed to read ENDF content: {}", e))
+        })?;
+        return Ok(contents);
+    }
+
+    Err(EndfRetrievalError::Parse(
+        "No ENDF data file found in ZIP archive".to_string(),
+    ))
+}
+
+fn looks_like_zip(source: &Path, raw: &[u8]) -> bool {
+    let by_ext = source
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
+    let by_magic = raw.len() >= 4 && &raw[..4] == b"PK\x03\x04";
+    by_ext || by_magic
+}
+
+fn build_http_client() -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder()
+        .user_agent(ENDF_USER_AGENT)
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(60))
+        .build()
+        .expect("failed to build reqwest blocking client")
+}
+
+fn wait_for_iaea_slot() {
+    let mut last_request = LAST_IAEA_REQUEST
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .expect("IAEA request throttle mutex poisoned");
+    if let Some(last) = *last_request {
+        let elapsed = last.elapsed();
+        if elapsed < IAEA_MIN_REQUEST_INTERVAL {
+            std::thread::sleep(IAEA_MIN_REQUEST_INTERVAL - elapsed);
+        }
+    }
+    *last_request = Some(Instant::now());
+}
+
+fn nndc_endf_url(isotope: &Isotope, library: EndfLibrary) -> Option<String> {
+    let version = match library {
+        EndfLibrary::EndfB8_0 => "ENDF-B-VIII.0",
+        EndfLibrary::EndfB8_1 => "ENDF-B-VIII.1",
+        _ => return None,
+    };
+    let sym = elements::element_symbol(isotope.z())?;
+    Some(format!(
+        "{NNDC_ENDF_BASE_URL}/{version}/n-{z:03}_{sym}_{a:03}.endf",
+        z = isotope.z(),
+        a = isotope.a()
+    ))
+}
+
+fn is_access_block_status(status: reqwest::StatusCode) -> bool {
+    status == reqwest::StatusCode::FORBIDDEN
+        || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+        || status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+}
+
+fn has_cloudflare_challenge(response: &reqwest::blocking::Response) -> bool {
+    response
+        .headers()
+        .get("cf-mitigated")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.eq_ignore_ascii_case("challenge"))
+}
+
+fn isotope_label(isotope: &Isotope) -> String {
+    format!(
+        "{}-{}",
+        elements::element_symbol(isotope.z()).unwrap_or("?"),
+        isotope.a()
+    )
+}
+
+fn format_error_chain(err: &dyn std::error::Error) -> String {
+    let mut out = err.to_string();
+    let mut cur = err.source();
+    while let Some(s) = cur {
+        out.push_str(": ");
+        out.push_str(&s.to_string());
+        cur = s.source();
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fe56_distribution_names() {
+        let fe = Isotope::new(26, 56).unwrap();
+        let lib = EndfLibrary::EndfB8_0;
+        let url = nndc_endf_url(&fe, lib).unwrap();
+        assert_eq!(url.rsplit('/').next(), Some("n-026_Fe_056.endf"));
+        assert_eq!(
+            lib.zip_filename(&fe, mat_number(&fe, lib).unwrap()),
+            "n_2631_26-Fe-56.zip"
+        );
+    }
+}

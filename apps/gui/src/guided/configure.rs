@@ -2,7 +2,7 @@
 
 use crate::state::{AppState, EndfStatus, FetchTarget, GuidedStep, PeriodicTableTarget};
 use crate::widgets::design::{self, ChipAction, NavAction};
-use nereids_endf::retrieval::EndfLibrary;
+use nereids_io::endf::EndfLibrary;
 use std::sync::Arc;
 use std::sync::mpsc;
 
@@ -452,7 +452,7 @@ fn density_edit_window(ui: &mut egui::Ui, state: &mut AppState) {
 
 fn fetch_endf_data(state: &mut AppState) {
     use nereids_core::types::Isotope;
-    use nereids_endf::retrieval;
+    use nereids_io::endf as retrieval;
 
     let mut work: Vec<design::EndfWorkItem> = Vec::new();
     let mut failed_indices: Vec<usize> = Vec::new();
@@ -627,7 +627,7 @@ fn mark_isotope_pending(state: &mut AppState, z: u32, a: u32) {
 /// TLS context just to read the cache layout.
 fn render_failed_cache_hint(ui: &mut egui::Ui, state: &AppState) {
     use nereids_core::types::Isotope;
-    use nereids_endf::retrieval::default_cache_file_path;
+    use nereids_io::endf::default_cache_file_path;
 
     const MAX_LINES: usize = 3;
     let library = state.endf_library;
@@ -695,7 +695,7 @@ pub(crate) fn install_local_endf(
     library: EndfLibrary,
 ) {
     use nereids_core::types::Isotope;
-    use nereids_endf::retrieval::EndfRetriever;
+    use nereids_io::endf::EndfRetriever;
 
     let (file_isotope, endf_text) = match EndfRetriever::peek_local_endf(path) {
         Ok(v) => v,

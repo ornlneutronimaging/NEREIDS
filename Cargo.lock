@@ -2735,15 +2735,11 @@ dependencies = [
 name = "nereids-endf"
 version = "0.3.0"
 dependencies = [
- "dirs",
- "endf-mat",
  "nereids-core",
  "nereids-endf",
- "reqwest",
  "serde",
  "tempfile",
  "thiserror 2.0.18",
- "zip",
 ]
 
 [[package]]
@@ -2795,14 +2791,18 @@ dependencies = [
 name = "nereids-io"
 version = "0.3.0"
 dependencies = [
+ "dirs",
+ "endf-mat",
  "hdf5-metno",
  "ndarray",
  "nereids-core",
  "nereids-endf",
+ "reqwest",
  "serde_json",
  "tempfile",
  "thiserror 2.0.18",
  "tiff",
+ "zip",
 ]
 
 [[package]]

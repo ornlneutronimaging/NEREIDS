@@ -4,7 +4,7 @@
 use crate::state::{AppState, EndfStatus, FetchTarget, GuidedStep, PeriodicTableTarget};
 use crate::widgets::design;
 use egui_plot::{HLine, Line, Plot, PlotPoints};
-use nereids_endf::retrieval::EndfLibrary;
+use nereids_io::endf::EndfLibrary;
 use std::sync::Arc;
 use std::sync::mpsc;
 
@@ -708,7 +708,7 @@ pub(crate) fn copy_config_to_detect_matrix(state: &mut AppState) {
 /// list mutations during the background fetch.
 pub(crate) fn detect_fetch_endf_data(state: &mut AppState) {
     use nereids_core::types::Isotope;
-    use nereids_endf::retrieval;
+    use nereids_io::endf as retrieval;
 
     let mut work: Vec<design::EndfWorkItem> = Vec::new();
     let mut failed_matrix: Vec<usize> = Vec::new();

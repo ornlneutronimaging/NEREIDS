@@ -11,7 +11,7 @@ use crate::state::{
 };
 use egui::{Color32, CornerRadius};
 use nereids_core::types::Isotope;
-use nereids_endf::retrieval::{self, EndfLibrary};
+use nereids_io::endf::{self as retrieval, EndfLibrary};
 
 // ---------------------------------------------------------------------------
 // Element categories for color coding

@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 
 use nereids_endf::resonance::ResonanceData;
-use nereids_endf::retrieval::EndfLibrary;
 use nereids_fitting::lm::LmConfig;
+use nereids_io::endf::EndfLibrary;
 use nereids_io::nexus::{Hdf5TreeEntry, NexusMetadata};
 use nereids_io::normalization::NormalizedData;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
@@ -247,12 +247,12 @@ impl SessionCache {
 
         // Restore library by matching label
         state.endf_library = match self.endf_library_name.as_str() {
-            "ENDF/B-VIII.1" => nereids_endf::retrieval::EndfLibrary::EndfB8_1,
-            "JEFF-3.3" => nereids_endf::retrieval::EndfLibrary::Jeff3_3,
-            "JENDL-5" => nereids_endf::retrieval::EndfLibrary::Jendl5,
-            "TENDL-2023" => nereids_endf::retrieval::EndfLibrary::Tendl2023,
-            "CENDL-3.2" => nereids_endf::retrieval::EndfLibrary::Cendl3_2,
-            _ => nereids_endf::retrieval::EndfLibrary::EndfB8_0,
+            "ENDF/B-VIII.1" => nereids_io::endf::EndfLibrary::EndfB8_1,
+            "JEFF-3.3" => nereids_io::endf::EndfLibrary::Jeff3_3,
+            "JENDL-5" => nereids_io::endf::EndfLibrary::Jendl5,
+            "TENDL-2023" => nereids_io::endf::EndfLibrary::Tendl2023,
+            "CENDL-3.2" => nereids_io::endf::EndfLibrary::Cendl3_2,
+            _ => nereids_io::endf::EndfLibrary::EndfB8_0,
         };
 
         state.fit_input = self.fit_input;

@@ -49,7 +49,6 @@ crates/nereids-core/src/validation.rs
 crates/nereids-endf/src/lib.rs
 crates/nereids-endf/src/parser.rs
 crates/nereids-endf/src/resonance.rs
-crates/nereids-endf/src/retrieval.rs
 crates/nereids-endf/src/sammy.rs
 crates/nereids-fitting/src/active_mask.rs
 crates/nereids-fitting/src/error.rs
