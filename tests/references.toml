@@ -1000,7 +1000,7 @@ version = "mpmath 1.3.0, 70 decimal digits"
 
 ["nereids-counts::poisson::tests::rate_and_included_bins"]
 kind = "closed-form"
-source = "mu_i = theta x_i gives theta = sum(y)/sum(x) and variance theta/sum(x), including observed zeros."
+source = "mu_i = theta x_i gives theta = sum(y)/sum(x) and variance theta/sum(x), including observed zeros. For seven counts, a rate bounded above by two has no interior covariance direction. Identical grids at the interior maximum of seven yield a measured shift of zero."
 
 ["nereids-counts::poisson::tests::open_and_sample"]
 kind = "closed-form"
@@ -1070,7 +1070,7 @@ source = "At b=5, d(log L)/da=15/(a+5)-2 gives a=2.5 and Var(a)=[1/a+1/(a+5)]^-1
 
 ["nereids-counts::poisson::tests::equal_deviance_overshoot"]
 kind = "closed-form"
-source = "The MLE solves 1/4 + (7/4)t^2 - (13/64)t^4 = 2 inside [0,2]. Even symmetry gives identical deviance at opposite endpoints."
+source = "The MLE solves 1/4 + (7/4)t^2 - (13/64)t^4 = 2 inside [0,2]. Even symmetry gives identical deviance at opposite endpoints. For mu = exp(p) and y = 4, the first Fisher step from zero is 3 and crosses the domain p < 2. The maximum likelihood estimate is ln(4)."
 
 ["nereids-counts::poisson::tests::correlated_score"]
 kind = "closed-form"
@@ -1397,11 +1397,11 @@ source = "For alpha(E)=0.5 sqrt(E)+1, alpha(4)=2. A normalized moderator kernel 
 
 ["nereids-counts::model_tests::density_gain_and_log_transmission_variance"]
 kind = "closed-form"
-source = "n=-ln(S/(c O))/sigma; Var(ln T)=1/S+1/O. A constant log flux fits each equal-width bin at O/width."
+source = "For constant flux and cross section, n=-ln(S/(c O))/sigma and Var(ln T)=1/S+1/O on each included interval. The beam rate is O/width. Excluded bins contribute zero expected counts."
 
 ["nereids-counts::model_tests::sample_normalization_and_group_density"]
 kind = "closed-form"
-source = "Grouped sigma=0.25(2)+0.75(6)=5 barns. With known T=1/2 and c=2, N=S/(c O T)=0.8. At z=1 and coefficients (c0,0.12,-0.02), c0=0.7."
+source = "Grouped sigma=0.25(2)+0.75(6)=5 barns. With known T=1/2 and c=2, N=S/(c O T)=0.8. At z=1 and coefficients (c0,0.12,-0.02), c0=0.7. Cubic splines have four plus the number of interior knots coefficients. Positive Fisher variances require all nine basis functions to be observed."
 
 ["nereids-counts::model_tests::delta_bins_and_analytic_jacobian"]
 kind = "consistency"
@@ -1409,7 +1409,7 @@ source = "Analytic columns compared with symmetric parameter displacements of 1e
 
 ["nereids-counts::model_tests::map_and_invalid_acquisitions"]
 kind = "closed-form"
-source = "Poisson log likelihood with zero total has no identifiable finite beam gain. Invalid masks and edges violate one entry per bin, and constant cross sections have no resolved temperature signature."
+source = "Poisson log likelihood with zero total has no identifiable finite beam gain. Invalid masks and edges violate one entry per bin, and constant cross sections have no resolved temperature signature. One pooled fit and three regions yield four callbacks. Cancellation before the last region retains two regional outcomes, including the masked region error."
 
 ["nereids-physics::resolution::tests::prepared_rows_match_plain_at_window_edges"]
 kind = "consistency"
@@ -1479,8 +1479,10 @@ kind = "closed-form"
 source = "Poisson deviance is nonnegative at every valid fitted pixel. Server supplies the measured cube and independent evaluation."
 
 ["nereids-counts::model_tests::thermal_jacobian_and_resonance_window"]
-kind = "consistency"
-source = "Central differences of both detector-arm predictions at 400 K with a 0.01 K perturbation; a mask admitting only the resonance bin supplies no off-resonance normalization."
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/thermal_bin.csv"
+generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, single-level Breit-Wigner cross section broadened at 400 K, integrated through a Gaussian of width 0.04 us."
+version = "CPython 3.15, 256 velocity and 512 flight-time midpoint panels. The Jacobian check uses central differences at 400 K with a 0.01 K displacement. A resonance-only mask supplies no off-resonance normalization."
 
 ["nereids-counts::model_tests::pooled_shape_and_model_domains"]
 kind = "closed-form"
@@ -2048,33 +2050,11 @@ fixture = "crates/nereids-transmission/tests/data/weight_bias.csv"
 generator = "crates/nereids-transmission/tests/data/weight_bias.py"
 version = "SciPy 1.18.1 independent free-gas and detector quadrature, independent Poisson arms from NumPy PCG64 seed 1947. The linearized weighted fit projects the bin displacement −(1+2T)/B onto the two density derivatives, with expected open count B."
 
-["nereids-counts::model_tests::masked_early_edges_and_disjoint_runs"]
-kind = "closed-form"
-source = "Constant flux and constant cross section give n = -ln(sample / (exposure * open)) / sigma independently on each detector interval."
-
-["nereids-counts::model_tests::narrow_window_five_interior_knots"]
-kind = "closed-form"
-source = "Cubic splines have four plus the number of interior knots coefficients. Positive Fisher variances require all nine basis functions to be observed."
-
-["nereids-counts::model_tests::map_masks_progress_and_spectra"]
-kind = "consistency"
-source = "One pooled fit and three regions yield four callbacks. Cancellation before the last region retains two regional outcomes, including the masked region error."
-
-["nereids-counts::poisson::tests::backtrack_at_model_domain_boundary"]
-kind = "closed-form"
-source = "For mu = exp(p) and y = 4, the first Fisher step from zero is 3 and crosses the domain p < 2. The maximum likelihood estimate is ln(4)."
-
 ["nereids-counts::model_tests::poisson_joint_geometry_calibration"]
 kind = "other-implementation"
 fixture = "crates/nereids-counts/src/model_tests/geometry_counts.csv"
 generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, rate 12000/us and transmission exp(-0.02 E) at t0 = 1.7 us and L = 9.75 m. Poisson draws use exponential arrivals with seed 979."
 version = "CPython 3.15, 512 midpoint panels per detector bin"
-
-["nereids-counts::model_tests::free_temperature_with_detector_width"]
-kind = "other-implementation"
-fixture = "crates/nereids-counts/src/model_tests/thermal_bin.csv"
-generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, single-level Breit-Wigner cross section broadened at 400 K, integrated through a Gaussian of width 0.04 us."
-version = "CPython 3.15, 256 velocity and 512 flight-time midpoint panels"
 
 ["nereids-transmission::fit::tests::observations::excluded_times_and_bin_edges"]
 kind = "closed-form"
@@ -2099,7 +2079,3 @@ source = "For D=0 the derivative of D exp(-F/sqrt(E)) with respect to F vanishes
 ["nereids-transmission::model::tests::gaussian_geometry_columns"]
 kind = "closed-form"
 source = "Gaussian line convolved with Gaussian resolution: deficit A w exp(-(E-c)^2/V)/sqrt(V), V=w^2+(2 E)^2 ((dt/t)^2+(dL/L)^2), E proportional to (L/t)^2. Differentiate in time origin, path and Gaussian widths at an integer padding interval count. The mode-centered exponential tail has zero first derivative at zero decay."
-
-["nereids-counts::poisson::tests::grid_shift_requires_an_interior_parameter"]
-kind = "closed-form"
-source = "For seven counts, a rate bounded above by two has no interior covariance direction. Identical grids at the interior maximum of seven yield a measured shift of zero."
