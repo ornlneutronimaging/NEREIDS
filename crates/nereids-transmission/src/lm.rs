@@ -476,7 +476,7 @@ fn solve(
                             })
                             .collect(),
                         termination,
-                        degrees_of_freedom: included - interior,
+                        degrees_of_freedom: included - free.len(),
                         state: state(active_bounds),
                         covariance,
                     });

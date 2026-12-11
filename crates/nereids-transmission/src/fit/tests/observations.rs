@@ -100,7 +100,7 @@ pub(super) fn unidentified_exponent_keeps_initial_value() {
     assert_eq!(exponent.value, 3.);
     assert_eq!(exponent.standard_error, None);
     assert_eq!(fit.iterations, 0);
-    assert_eq!(fit.degrees_of_freedom, 1);
+    assert_eq!(fit.degrees_of_freedom, 2);
     assert_eq!(fit.covariance.len(), 1);
 }
 
