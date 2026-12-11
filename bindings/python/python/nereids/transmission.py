@@ -48,10 +48,17 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
         calibration = Calibration.from_dict(calibration)
     if calibration is not None and (mode == "calibrate" or resolution is not None or shape is not None or flight_path_m is not None):
         raise ValueError("specify a calibration or instrument parameters")
-    path = _limits(flight_path_m if flight_path_m is not None else
-                   (calibration or resolution).flight_path_m if calibration or resolution else 1.)
+    if flight_path_m is None:
+        if calibration is None and resolution is None:
+            raise ValueError("detector times require a flight path or reference calibration")
+        flight_path_m = (calibration or resolution).flight_path_m
+    path = _limits(flight_path_m)
     t0 = _limits(calibration.t0_us if calibration else t0_us)
     family = family or ("fixed" if resolution is not None else "gaussian")
+    if family in {"fixed", "tabulated"} and any((delta_t_us, delta_l_m, delta_e_us)):
+        raise ValueError("specify a resolution object or Gaussian widths")
+    if mode == "calibrate" and fit_temperature:
+        raise ValueError("reference calibration requires a known temperature")
     if shape is None:
         shape = () if family == "fixed" else (delta_t_us, delta_l_m, delta_e_us)
     options = dict(densities=densities, temperature=(temperature_k, *temperature_bounds) if fit_temperature else _limits(temperature_k),
@@ -113,7 +120,25 @@ class TransmissionMap:
 
     @property
     def chi_squared_map(self):
-        return self._field("chi_square")
+        cost = self._field("chi_square")
+        dof = self._field("degrees_of_freedom")
+        return np.divide(cost, dof, out=np.full_like(cost, np.nan), where=dof > 0)
+
+    @property
+    def temperature_map(self):
+        return self._field("temperature_k")
+
+    @property
+    def temperature_uncertainty_map(self):
+        return self._field("temperature_uncertainty")
+
+    @property
+    def normalization_maps(self):
+        return self._field("normalization", 3)
+
+    @property
+    def background_maps(self):
+        return self._field("background", 5)
 
     @property
     def converged_map(self):

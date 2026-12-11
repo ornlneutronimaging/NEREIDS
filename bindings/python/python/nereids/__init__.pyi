@@ -1034,6 +1034,10 @@ class TransmissionMap:
     density_maps: np.ndarray
     uncertainty_maps: np.ndarray
     chi_squared_map: np.ndarray
+    temperature_map: np.ndarray
+    temperature_uncertainty_map: np.ndarray
+    normalization_maps: np.ndarray
+    background_maps: np.ndarray
     converged_map: np.ndarray
     fits: np.ndarray
     errors: np.ndarray

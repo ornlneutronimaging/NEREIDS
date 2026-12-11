@@ -142,7 +142,12 @@ fn _counts(
         };
         Calibration::new(energy_scale, resolution)
     };
-    let energy_scale = calibration.energy_scale;
+    let energy_scale = reference
+        .as_ref()
+        .map_or(calibration.energy_scale, |(t0, path, ..)| EnergyScale {
+            t0_us: t0.0,
+            flight_path_m: path.0,
+        });
     let members = members(isotopes, groups)?;
     if members.len() != densities.len() {
         return Err(CountsFitError::new_err(
