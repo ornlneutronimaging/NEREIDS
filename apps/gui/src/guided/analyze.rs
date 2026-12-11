@@ -161,7 +161,7 @@ pub(crate) fn fit_input_picker(ui: &mut egui::Ui, state: &mut AppState) {
     };
     let mut choice = selected;
     ui.horizontal(|ui| {
-        ui.label("Fit input:");
+        let label = ui.label("Fit input:");
         egui::ComboBox::from_id_salt("fit_input")
             .selected_text(match selected {
                 FitInput::NormalizedTransmission => "Normalized transmission",
@@ -177,7 +177,7 @@ pub(crate) fn fit_input_picker(ui: &mut egui::Ui, state: &mut AppState) {
                     ui.selectable_value(&mut choice, FitInput::RawCounts, "Raw counts")
                         .on_hover_text("Fit paired sample and open-beam counts for each pixel.");
                 });
-            });
+            }).response.labelled_by(label.id);
     });
     if choice != state.fit_input {
         state.set_fit_input(choice);
@@ -194,7 +194,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
     }
 
     let auto_show_advanced = available_height_hint > 300.0;
-    let show_advanced = auto_show_advanced || state.show_advanced_solver;
+    let show_advanced = state.show_advanced_solver.unwrap_or(auto_show_advanced);
     let gear = if show_advanced {
         "\u{2699} Advanced \u{25b2}"
     } else {
@@ -204,7 +204,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
         .add(egui::Button::new(egui::RichText::new(gear).small()).frame(false))
         .clicked()
     {
-        state.show_advanced_solver = !state.show_advanced_solver;
+        state.show_advanced_solver = Some(!show_advanced);
     }
 
     if show_advanced {

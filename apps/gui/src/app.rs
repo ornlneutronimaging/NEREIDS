@@ -114,7 +114,7 @@ impl eframe::App for NereidsApp {
         }
 
         if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S)) {
-            let has_results = self.state.spatial_result.is_some();
+            let has_results = self.state.spatial_result.is_some() || self.state.pixel_fit_result.is_some();
             if has_results && !self.state.is_saving {
                 crate::project::save_project_quick(&mut self.state);
             }

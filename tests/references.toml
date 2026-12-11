@@ -1923,3 +1923,7 @@ source = "Seed 1947, Beer–Lambert attenuation with two s-wave Breit–Wigner l
 ["nereids-gui::bin/nereids-gui::walkthrough::configured_single_and_natural_group"]
 kind = "closed-form"
 source = "Synthetic Fe-56 and naturally monoisotopic F-19 (unit atom fraction), 25 m flight path and 2 μs time zero. GUI fixture uses 48 and 58 eV single-level resonances."
+
+["nereids-gui::bin/nereids-gui::walkthrough::both_panels_fit_and_restore_a_pixel"]
+kind = "closed-form"
+source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a one-barn cross section give areal density ln(2) atoms/barn; round-trip equality for both reported estimates."

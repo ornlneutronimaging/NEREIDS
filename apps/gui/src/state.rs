@@ -71,7 +71,7 @@ pub(crate) struct AppState {
     pub(crate) fit_energy_scale: bool,
     /// Optional energy interval in eV for fitted detector bins.
     pub(crate) fit_energy_range: Option<(f64, f64)>,
-    pub(crate) show_advanced_solver: bool,
+    pub(crate) show_advanced_solver: Option<bool>,
 
     /// Whether uncertainties were estimated without an open-beam measurement.
     pub(crate) uncertainty_is_estimated: bool,
@@ -589,7 +589,7 @@ impl Default for AppState {
             fit_temperature: false,
             fit_energy_scale: false,
             fit_energy_range: None,
-            show_advanced_solver: false,
+            show_advanced_solver: None,
             uncertainty_is_estimated: false,
             transmission_background: false,
             counts_fit_anorm: false,

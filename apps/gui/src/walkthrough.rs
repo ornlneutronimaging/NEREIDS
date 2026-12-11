@@ -3,7 +3,7 @@ use crate::state::GuidedStep;
 use egui::accesskit::Role;
 use egui_kittest::{
     Harness,
-    kittest::{By, Queryable},
+    kittest::{By, NodeT, Queryable},
 };
 use std::time::{Duration, Instant};
 
@@ -139,7 +139,6 @@ fn measured_tiff_axis_and_normalization() {
 
 fn number(gui: &mut Gui, label: &str, value: f64) {
     use egui::accesskit::{Action, ActionData, ActionRequest};
-    use egui_kittest::kittest::NodeT;
     let (target_node, target_tree) = gui
         .get(By::new().role(Role::SpinButton).label(label))
         .accesskit_node()
@@ -208,4 +207,61 @@ fn configured_single_and_natural_group() {
     let mut gui = start();
     start_pair(&mut gui);
     configure(&mut gui);
+}
+
+fn choose_panel(gui: &mut Gui, panel: &str) {
+    let menu = gui.get(By::new().role(Role::ComboBox).label("Fit input:"));
+    menu.click_accesskit();
+    gui.run_steps(2);
+    press(gui, panel);
+}
+
+#[test]
+fn both_panels_fit_and_restore_a_pixel() {
+    let mut gui = start();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/single-pixel.h5");
+    pick(&mut gui, "📂 Open", &path);
+    activate(&mut gui, Role::Link, "Analyze");
+    for panel in ["Normalized transmission", "Raw counts"] {
+        if panel == "Raw counts" {
+            choose_panel(&mut gui, panel);
+        }
+        press(&mut gui, "●");
+        let s = &gui.state().state;
+        let fit = s
+            .pixel_fit_result
+            .as_ref()
+            .unwrap_or_else(|| panic!("{}", s.status_message));
+        let error = fit.uncertainties.as_ref().unwrap()[0];
+        assert!(error.is_finite() && error > 0.);
+        assert!((fit.densities[0] - std::f64::consts::LN_2).abs() < 3. * error);
+        eprintln!("{panel}: {} ± {error}", fit.densities[0]);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let saved = dir.path().join("pixel.nrd.h5");
+    press(&mut gui, "💾 Save");
+    activate(&mut gui, Role::RadioButton, "Embed all data (for sharing)");
+    let label = gui
+        .get(By::new().role(Role::Button).label_contains("Save (~"))
+        .accesskit_node()
+        .label()
+        .unwrap();
+    pick(&mut gui, &label, &saved);
+    let start_time = Instant::now();
+    while gui.state().state.is_saving {
+        assert!(start_time.elapsed() < Duration::from_secs(2));
+        gui.step();
+    }
+    assert!(saved.is_file(), "{}", gui.state().state.status_message);
+    let before = gui.state().state.pixel_fit_result.as_ref().unwrap().clone();
+    drop(gui);
+    let mut gui = start();
+    pick(&mut gui, "📂 Open", &saved);
+    let restored = gui.state().state.pixel_fit_result.as_ref().unwrap();
+    assert_eq!(restored.densities, before.densities);
+    assert_eq!(restored.uncertainties, before.uncertainties);
+    assert_eq!(
+        gui.state().state.fit_input,
+        crate::state::FitInput::RawCounts
+    );
 }
