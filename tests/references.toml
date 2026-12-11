@@ -2066,3 +2066,8 @@ version = "SciPy 1.18.1, SLBW and Voigt attenuation with Gaussian and exponentia
 tier = "slow"
 kind = "consistency"
 source = "tests/doppler_speed.rs, LCG seed 0x6d38e7b514ace910, multiplier 6364136223846793005, increment 1. Four hundred Reich-Moore levels with mean spacing 4 eV and widths near 60 meV. Beer-Lambert means at 296 K and 0.00018 atoms/barn define the synthetic recovery values."
+
+["nereids-testref::imperfect_foil::imperfect_foil_solver_recovery"]
+tier = "slow"
+kind = "consistency"
+source = "tests/imperfect_foil.rs. Seeded 400-level foil with independent Poisson detector observations under a two-component Erlang and exponential moderator."

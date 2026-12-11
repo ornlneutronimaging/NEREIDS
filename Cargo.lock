@@ -2843,8 +2843,12 @@ version = "0.3.0"
 dependencies = [
  "endf-mat",
  "nereids-core",
+ "nereids-counts",
  "nereids-endf",
  "nereids-physics",
+ "nereids-transmission",
+ "rand 0.9.4",
+ "rand_distr",
  "serde_json",
 ]
 

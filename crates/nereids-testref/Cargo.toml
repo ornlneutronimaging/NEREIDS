@@ -12,4 +12,12 @@ endf-mat = { workspace = true }
 
 [dev-dependencies]
 nereids-physics = { workspace = true }
+nereids-counts.workspace = true
+nereids-transmission.workspace = true
+rand = "0.9"
+rand_distr = "0.5"
 serde_json = { workspace = true }
+
+[[test]]
+name = "imperfect_foil"
+path = "../../tests/imperfect_foil.rs"
