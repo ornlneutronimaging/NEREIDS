@@ -6,6 +6,7 @@ use nereids_counts::{
     CountsFit, CountsGroup, EnergyScale, GaussianParams, Parameter, Reference, Resolution,
     calibrate_counts, fit_counts, map_counts,
 };
+use numpy::PyReadonlyArray2;
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -82,8 +83,8 @@ impl From<CountsFit> for PyCountsFit {
 fn _counts(
     py: Python<'_>,
     single: bool,
-    sample: Vec<Vec<u64>>,
-    open: Vec<Vec<u64>>,
+    sample: PyReadonlyArray2<u64>,
+    open: PyReadonlyArray2<u64>,
     edges: Vec<f64>,
     exposure: f64,
     excluded: Option<Vec<bool>>,
@@ -197,17 +198,20 @@ fn _counts(
             *masked |= !(lo..=hi).contains(&energy);
         }
     }
-    if sample.len() != open.len() || (single && sample.len() != 1) {
+    let sample = sample.as_array();
+    let open = open.as_array();
+    if sample.dim() != open.dim() || (single && sample.nrows() != 1) {
         return Err(CountsFitError::new_err("inconsistent region counts"));
     }
     let cube = CountsCube {
         regions: sample
+            .rows()
             .into_iter()
-            .zip(open)
+            .zip(open.rows())
             .map(|(sample, open)| CountsData {
                 bin_edges_us: edges.clone(),
-                sample,
-                open,
+                sample: sample.to_vec(),
+                open: open.to_vec(),
                 exposure_ratio: exposure,
                 background: backgrounds.clone(),
                 excluded: Some(excluded.clone()),

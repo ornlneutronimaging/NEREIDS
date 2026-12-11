@@ -1,3 +1,4 @@
+"tests/test_counts.py::test_counts_bindings_receive_numpy" = { kind = "closed-form", source = "Single, mapped and reference-fit native inputs retain uint64 spectra in detector time order." }
 "nereids-io::project_schema::project_permissions" = { kind = "closed-form", source = "POSIX open mode 0666 is filtered by the process umask; replacement retains its destination permissions." }
 "tests/test_mcp.py::test_calibration_requires_reference_density" = { kind = "closed-form", source = "Reference transmission calibration requires known areal density for each component." }
 "tests/test_mcp.py::test_nexus_requires_flight_path" = { kind = "closed-form", source = "Converting time of flight to energy requires a known positive flight path." }
