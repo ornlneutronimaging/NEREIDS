@@ -631,7 +631,9 @@ class IsotopeGroup:
         ...
 
     def load_endf(self, library: str | None = None) -> None:
-        """Fetch ENDF data for all members.
+        """Fetch and validate ENDF data for all members.
+
+        Raises ConnectionError for an unavailable service, OSError for cache access, and ValueError for an invalid isotope or evaluation.
 
         Args:
             library: ENDF library name (default "endf8.1").
@@ -824,11 +826,17 @@ def load_endf(
     library: str = "endf8.1",
     mat: int | None = None,
 ) -> ResonanceData:
-    """Load ENDF resonance data for an isotope from the IAEA database."""
+    """Load the selected library evaluation and verify its isotope.
+
+    Raises ConnectionError for an unavailable service, OSError for cache access, and ValueError for an invalid isotope or evaluation.
+    """
     ...
 
 def load_endf_file(path: str) -> ResonanceData:
-    """Load ENDF resonance data from a local file."""
+    """Load a local ENDF text file or ZIP archive.
+
+    Raises OSError if the file cannot be read and ValueError if the evaluation is invalid.
+    """
     ...
 
 def create_resonance_data(

@@ -1163,18 +1163,10 @@ mod tests {
         );
     }
 
-    /// SAMMY ex001 validation: single resonance, A=10, T=300K, FGM Doppler.
-    ///
-    /// Reference: ex001a.lst (column 4 = theoretical Doppler-broadened capture σ)
-    /// Par file: E₀ = 10 eV, Γγ = 1.0 meV, Γn = 0.5 meV
-    /// SAMMY par file widths are in meV; we convert to eV (×0.001) for our code.
-    /// AWR = 10.0, radius = 2.908 fm, T = 300 K
+    /// Compare 300 K capture broadening for a 10 u target with the ex001 reference curve.
     #[test]
     #[ignore = "slow"]
     fn test_sammy_ex001_fgm_doppler() {
-        // Build the ex001 resonance data: single SLBW resonance at 10 eV,
-        // ZA=1010, AWR=10.0, AP=2.908 fm (SAMMY par-file widths in meV are
-        // pre-converted to eV inside `ex001_hydrogen_single_resonance`).
         let data = nereids_testref::fixtures::ex001_hydrogen_single_resonance();
 
         // Generate unbroadened cross-sections on a non-uniform grid.
@@ -1228,11 +1220,6 @@ mod tests {
             max_rel_err = max_rel_err.max(rel_err);
         }
         eprintln!("ex001 FGM: max_rel_err={max_rel_err:.6}");
-        // PW-linear segment integration differs from SAMMY's quadrature at
-        // grid-spacing transitions (wing region).  Measured with the exact
-        // w²-weighted kernel: 2.37%; the legacy w¹ kernel measured 5.48%
-        // (the A=10 target makes u/v large, so the kernel's first-order
-        // term was a visible part of the old error).
         assert!(
             max_rel_err < 0.03,
             "Max relative error = {:.2}% (exceeds 3%)",

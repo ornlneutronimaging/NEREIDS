@@ -63,6 +63,7 @@ impl Isotope {
         Ok(Self { z, a })
     }
 
+    /// Parse an element symbol and mass number separated by a hyphen.
     pub fn parse(label: &str) -> Option<Self> {
         let (symbol, mass) = label.split_once('-')?;
         Self::new(
@@ -72,18 +73,22 @@ impl Isotope {
         .ok()
     }
 
+    /// Decode a single isotope from its ENDF identifier Z × 1000 + A.
     pub fn from_za(za: u32) -> Result<Self, NereidsError> {
         Self::new(endf_mat::z_from_za(za), endf_mat::a_from_za(za))
     }
 
+    /// Return the chemical symbol for the atomic number.
     pub fn element_symbol(&self) -> Option<&'static str> {
         endf_mat::element_symbol(self.z)
     }
 
+    /// Return the natural atomic fraction when available.
     pub fn natural_abundance(&self) -> Option<f64> {
         endf_mat::natural_abundance(self.z, self.a)
     }
 
+    /// Return the isotopes of an element with their natural atomic fractions.
     pub fn natural_isotopes(z: u32) -> Vec<(Self, f64)> {
         endf_mat::natural_isotopes(z)
             .into_iter()

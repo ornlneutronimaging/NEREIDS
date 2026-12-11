@@ -2028,16 +2028,7 @@ mod tests {
     // with ≥2 resonances).  The Hf-177 test provides a real-world anchor
     // against ENDF-B-VIII.1 data committed under `tests/data/endf/`.
 
-    /// Synthetic MLBW fixture: the batch API and per-point API MUST agree
-    /// bit-exactly.  This is the root cause of #465 — the batch
-    /// dispatcher lumped MLBW into the SLBW evaluator (incoherent sum)
-    /// while the per-point dispatcher correctly routed through the
-    /// coherent-sum MLBW evaluator.  Both paths now share
-    /// `slbw::mlbw_evaluate_with_cached_jgroups`.
-    ///
-    /// Uses the Hf-177 high-J fixture from `test_support`: two s-wave
-    /// resonances at 2.386 eV and 5.89 eV in the same J = 4.0 group
-    /// (`hf177_mlbw_two_resonances_high_j`).
+    /// Compare scalar and grid MLBW cross sections for two interfering J = 4 resonances.
     #[test]
     fn test_batch_matches_per_point_mlbw_synthetic() {
         let data = nereids_testref::fixtures::hf177_mlbw_two_resonances_high_j();

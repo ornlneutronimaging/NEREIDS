@@ -139,11 +139,12 @@ cargo test --workspace --exclude nereids-python
 crates/
   endf-mat/           ENDF MAT lookup tables (standalone)
   nereids-core/       Shared types, constants, isotope registry
-  nereids-endf/       ENDF file retrieval and resonance parsing
+  nereids-endf/       ENDF File 2 resonance parameters and File 3 cross sections
   nereids-physics/    Cross-section calculation and broadening
   nereids-fitting/    LM and Poisson/KL optimizers
-  nereids-io/         TIFF/NeXus I/O, normalization
+  nereids-io/         ENDF retrieval and caching, TIFF/NeXus I/O, normalization
   nereids-pipeline/   Spatial mapping orchestration
+  nereids-testref     SAMMY readers and resonance fixtures for tests only
 bindings/python/      PyO3 Python bindings (excluded from workspace clippy/test)
 apps/gui/             egui desktop application
 examples/notebooks/   Jupyter tutorials (4 tiers)

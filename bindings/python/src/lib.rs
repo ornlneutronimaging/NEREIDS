@@ -263,7 +263,9 @@ impl PyIsotopeGroup {
         })
     }
 
-    /// Fetch ENDF data for all members.
+    /// Fetch and validate ENDF data for all members.
+    ///
+    /// Raises ConnectionError for an unavailable service, OSError for cache access, and ValueError for an invalid isotope or evaluation.
     ///
     /// Args:
     ///     library: ENDF library name (default "endf8.1").
@@ -1666,18 +1668,16 @@ fn energy_to_tof(energy_ev: f64, flight_path_m: f64) -> PyResult<f64> {
     ))
 }
 
-/// Load ENDF resonance data for an isotope from the IAEA database.
+/// Load the selected library evaluation and verify its isotope.
 ///
-/// Downloads and parses the ENDF file, caching it locally at
-/// ``~/.cache/nereids/endf/`` for subsequent calls.
+/// Raises ConnectionError for an unavailable service, OSError for cache access, and ValueError for an invalid isotope or evaluation.
 ///
 /// Args:
 ///     z: Atomic number (e.g. 92 for uranium).
 ///     a: Mass number (e.g. 238).
 ///     library: ENDF library name. One of "endf8.0", "endf8.1" (default),
 ///              "jeff3.3", "jendl5", "tendl2023", "cendl3.2".
-///     mat: ENDF MAT (material) number. If None, looks up from built-in table
-///          (~40 common isotopes). Provide explicitly for uncommon isotopes.
+///     mat: ENDF material number. The library table supplies the default.
 ///
 /// Returns:
 ///     ResonanceData parsed from the ENDF file.
@@ -1707,7 +1707,9 @@ fn load_endf(
     })
 }
 
-/// Load ENDF resonance data from a local file.
+/// Load a local ENDF text file or ZIP archive.
+///
+/// Raises OSError if the file cannot be read and ValueError if the evaluation is invalid.
 ///
 /// Args:
 ///     path: Path to an ENDF-format file on disk.

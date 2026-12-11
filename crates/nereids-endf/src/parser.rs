@@ -217,6 +217,7 @@ struct RangeParseContext<'a> {
     ap_table: Option<Tab1>,
 }
 
+/// Errors in ENDF structure, numeric fields, or isotope identity.
 #[derive(Debug, thiserror::Error)]
 pub enum EndfParseError {
     #[error("Missing section: {0}")]
