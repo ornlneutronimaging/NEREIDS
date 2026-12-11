@@ -37,4 +37,3 @@ crates/nereids-io/src/export.rs
 crates/nereids-io/src/lib.rs
 crates/nereids-io/src/runlog.rs
 crates/nereids-io/src/tof.rs
-crates/nereids-physics/src/lib.rs
