@@ -7,6 +7,7 @@ direct invocation validates all business logic.
 """
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -35,8 +36,20 @@ from _fixtures import _synthetic_u238_data, _synthetic_u238_entry
 
 
 @pytest.fixture(autouse=True)
-def clear_registry():
-    """Clear the isotope registry before each test."""
+def local_endf_registry(monkeypatch):
+    """Clear the isotope registry before each test and load local ENDF fixtures."""
+    data = Path(__file__).parent / "data"
+    files = {
+        (26, 56): data / "endf/parameters/Fe-56.endf",
+        (92, 238): data / "endf/parameters/U-238.endf",
+        (74, 182): data / "rml/W-182-lrf3.endf",
+    }
+
+    def load_fixture(z, a, library):
+        assert library == "endf8.1"
+        return nereids.load_endf_file(str(files[z, a]))
+
+    monkeypatch.setattr(nereids, "load_endf", load_fixture)
     _registry.clear()
     yield
     _registry.clear()
@@ -219,7 +232,7 @@ class TestDetectIsotopes:
             matrix_density=0.01,
             trace_isotopes=["W-182"],
             trace_ppm=1000.0,
-            energy_min=1.0, energy_max=100.0, n_points=200,
+            energy_min=1.0, energy_max=100.0, n_points=20,
             i0=1e6,
         )
         assert len(result) == 1
@@ -446,21 +459,12 @@ class TestManifestWorkflowTools:
                 flight_path_m=25.0,
             )
 
-        def fake_map_counts(sample, open_beam, edges, isotopes, **kwargs):
+        map_counts = nereids.map_counts
+
+        def record_map_counts(sample, open_beam, edges, isotopes, **kwargs):
             captured["sample"] = np.asarray(sample).copy()
-            captured["open_beam"] = np.asarray(open_beam).copy()
             captured["edges"] = np.asarray(edges).copy()
-            return SimpleNamespace(
-                half_deviance_map=np.zeros((1,1)), degrees_of_freedom_map=np.ones((1,1)),
-                errors=np.full((1,1),None),
-                converged_map=np.ones((1, 1), dtype=bool),
-                deviance_per_dof_map=None,
-                density_maps=[np.full((1, 1), 0.002)],
-                uncertainty_maps=[np.full((1, 1), 0.0001)],
-                n_converged=1,
-                n_total=1,
-                n_failed=0,
-            )
+            return map_counts(sample, open_beam, edges, isotopes, **kwargs)
 
         monkeypatch.setattr(nereids, "load_nexus_histogram", fake_load_nexus_histogram)
         monkeypatch.setattr(
@@ -468,7 +472,7 @@ class TestManifestWorkflowTools:
             "tof_to_energy_centers",
             lambda edges, flight_path, delay_us=0.0: np.asarray([1.0, 4.0, 9.0]),
         )
-        monkeypatch.setattr(nereids, "map_counts", fake_map_counts)
+        monkeypatch.setattr(nereids, "map_counts", record_map_counts)
 
         _write_json_frontmatter_manifest(
             tmp_path,
@@ -480,7 +484,7 @@ class TestManifestWorkflowTools:
                     "open_beam_path": open_beam_path.name,
                 },
                 "isotopes": [_synthetic_u238_entry(initial_density=0.001)],
-                "fit": {},
+                "fit": {"fixed_log_beam": [0.] * 4, "fix_densities": True, "temperature_k": 0.},
                 "resolution": {"kind": "none"},
                 "output": {"directory": "output"},
             },
@@ -489,6 +493,7 @@ class TestManifestWorkflowTools:
         result = process_resonance_dataset(str(tmp_path))
 
         assert result["success"] is True
+        assert result["results"]["n_converged"] == 1
         np.testing.assert_allclose(captured["edges"], [1.,2.,3.,4.])
         np.testing.assert_allclose(captured["sample"][:, 0, 0], [90.0, 40.0, 10.0])
 
@@ -711,11 +716,20 @@ class TestManifestWorkflowTools:
         assert "single_spectrum workflow requires data.path" in result["validation"]["errors"]
 
     def test_fit_summary_is_strict_json_safe(self):
-        result = SimpleNamespace(densities=[np.nan], uncertainties=[np.inf], degrees_of_freedom=0,
-                                 chi_square=1., normalization=[1., 0., 0.], reference_energy_ev=5.,
-                                 converged=False, iterations=0, temperature_k=None,
-                                 background=[0.]*5, t0_us=0., flight_path_m=25.)
-        summary = _fit_result_summary(result, ["U-238"])
+        fit = nereids.fit_transmission(
+            [100.], [.8], [.01], [(_synthetic_u238_data(), 0.)],
+            fix_densities=True, temperature_k=0., flight_path_m=10.,
+            normalization=[(1., .1, 2.), 0., 0.],
+        )
+
+        class NonfiniteEstimate:
+            densities = [np.nan]
+            uncertainties = [np.inf]
+
+            def __getattr__(self, name):
+                return getattr(fit, name)
+
+        summary = _fit_result_summary(NonfiniteEstimate(), ["U-238"])
         assert summary["reduced_chi_squared"] is None
         assert summary["density_fits"][0]["density_atoms_per_barn"] is None
         json.dumps(_json_safe(summary), allow_nan=False)

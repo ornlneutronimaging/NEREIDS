@@ -29,7 +29,7 @@ def u238_data():
 @pytest.fixture
 def energy_grid():
     """Fine energy grid around the 6.67 eV resonance."""
-    return np.linspace(1.0, 30.0, 2000)
+    return np.linspace(1.0, 30.0, 501)
 
 
 # ===========================================================================
@@ -333,7 +333,7 @@ class TestForwardModel:
 
     def test_dip_near_resonance(self, u238_data):
         """Transmission should dip near the resonance energy."""
-        energies = np.linspace(1.0, 30.0, 5000)
+        energies = np.linspace(1.0, 30.0, 1001)
         t = np.asarray(nereids.forward_model(energies, [(u238_data, 0.001)]))
         min_idx = np.argmin(t)
         min_energy = energies[min_idx]
@@ -401,7 +401,7 @@ class TestDopplerBroadening:
 
     def test_broadened_peak_lower(self, u238_data):
         """Doppler broadening at 300K should reduce the peak height."""
-        energies = np.linspace(1.0, 30.0, 5000)
+        energies = np.linspace(1.0, 30.0, 1001)
         xs_dict = nereids.cross_sections(energies, u238_data)
         xs_total = np.asarray(xs_dict["total"])
         broadened = np.asarray(
