@@ -516,6 +516,7 @@ pub fn calibrate_energy(
     // `with_energy_scale_seed(false)` call and its rationale below) — with
     // the grouped density either free or frozen (#633) at `d_init`.
     let run_lm = |grid: &[f64],
+                  scale: f64,
                   d_init: f64,
                   freeze_density: bool|
      -> Result<SpectrumFitResult, PipelineError> {
@@ -542,7 +543,7 @@ pub fn calibrate_energy(
             lambda_init: 1.0e2,
             ..LmConfig::default()
         })
-        .with_energy_scale(0.0, 1.0, assumed_flight_path_m)
+        .with_energy_scale(0.0, 1.0, assumed_flight_path_m * scale)
         // The anchor stages already seed (t0, L_scale); the fitters' internal
         // peak-match seed mislocates saturated flat-bottom dips and would
         // overwrite the anchor with an in-bounds wrong seed (issue #634).
@@ -562,7 +563,7 @@ pub fn calibrate_energy(
     };
     // `golden_at`: the ORIGINAL exact 1-D density optimisation (golden
     // section in log10 n against `compute_chi2`) at a given corrected grid.
-    let golden_at = |e_corr: &[f64]| {
+    let golden_at = |e_corr: &[f64], scale: f64| {
         golden_section_n_total(
             CALIBRATION_LOG10_N_LO,
             CALIBRATION_LOG10_N_HI,
@@ -578,6 +579,7 @@ pub fn calibrate_energy(
                     temperature_k,
                     &valid,
                     resolution,
+                    assumed_flight_path_m * scale,
                 )
             },
         )
@@ -587,7 +589,7 @@ pub fn calibrate_energy(
     // If no candidate yields a finite chi² (wildly out-of-scale data), fall
     // back to the band midpoint — the no-finite-chi² guard below reports
     // the failure.
-    let (n_seed, seed_chi2) = golden_at(energies_nominal);
+    let (n_seed, seed_chi2) = golden_at(energies_nominal, 1.0);
     let n_seed = if seed_chi2.is_finite() {
         n_seed
     } else {
@@ -634,7 +636,7 @@ pub fn calibrate_energy(
             else {
                 continue; // degenerate candidate (t0 past the shortest TOF)
             };
-            let (n_c, chi2_c) = golden_at(&e_c);
+            let (n_c, chi2_c) = golden_at(&e_c, ls);
             if chi2_c < anchor_chi2 {
                 anchor_chi2 = chi2_c;
                 t0_tot = t0;
@@ -683,6 +685,7 @@ pub fn calibrate_energy(
                             temperature_k,
                             &valid,
                             resolution,
+                            assumed_flight_path_m * ls,
                         )
                     });
                 if chi2_c < best.3 {
@@ -775,9 +778,9 @@ pub fn calibrate_energy(
             let mut candidates: Vec<(f64, f64, SpectrumFitResult)> = Vec::new();
 
             // (a) direct joint fit from the anchor.
-            match run_lm(&anchor_grid, start_n * total_abundance, false) {
+            match run_lm(&anchor_grid, a_ls, start_n * total_abundance, false) {
                 Ok(fit) => {
-                    let t0_c = a_t0 + a_ls * fit.t0_us.unwrap_or(0.0);
+                    let t0_c = a_t0 + fit.t0_us.unwrap_or(0.0);
                     let ls_c = a_ls * fit.l_scale.unwrap_or(1.0);
                     candidates.push((t0_c, ls_c, fit));
                 }
@@ -795,12 +798,12 @@ pub fn calibrate_energy(
                 // multi-start); later cycles re-optimise it at the improved
                 // alignment.
                 if cycle > 0 {
-                    let (n_new, chi2_n) = golden_at(&grid);
+                    let (n_new, chi2_n) = golden_at(&grid, ls_tot);
                     if chi2_n.is_finite() {
                         n_cur = n_new;
                     }
                 }
-                let align = match run_lm(&grid, n_cur * total_abundance, true) {
+                let align = match run_lm(&grid, ls_tot, n_cur * total_abundance, true) {
                     Ok(a) => a,
                     Err(e) => {
                         last_lm_err = Some(e);
@@ -810,7 +813,7 @@ pub fn calibrate_energy(
                 };
                 let t0_k = align.t0_us.unwrap_or(0.0);
                 let ls_k = align.l_scale.unwrap_or(1.0);
-                t0_tot += ls_tot * t0_k;
+                t0_tot += t0_k;
                 ls_tot *= ls_k;
                 // Alignment converged (no further shift found) → stop.
                 if t0_k.abs() < 1e-6 && (ls_k - 1.0).abs() < 1e-9 {
@@ -831,13 +834,13 @@ pub fn calibrate_energy(
             }
             if !failed {
                 // Joint refinement of the alternation result.
-                let (n_stage, chi2_stage) = golden_at(&grid);
+                let (n_stage, chi2_stage) = golden_at(&grid, ls_tot);
                 if chi2_stage.is_finite() {
                     n_cur = n_stage;
                 }
-                match run_lm(&grid, n_cur * total_abundance, false) {
+                match run_lm(&grid, ls_tot, n_cur * total_abundance, false) {
                     Ok(fit) => {
-                        let t0_c = t0_tot + ls_tot * fit.t0_us.unwrap_or(0.0);
+                        let t0_c = t0_tot + fit.t0_us.unwrap_or(0.0);
                         let ls_c = ls_tot * fit.l_scale.unwrap_or(1.0);
                         candidates.push((t0_c, ls_c, fit));
                     }
@@ -875,6 +878,7 @@ pub fn calibrate_energy(
                     temperature_k,
                     &valid,
                     resolution,
+                    assumed_flight_path_m * ls_c,
                 );
                 let better = chi2_c.is_finite()
                     && match &winner {
@@ -939,11 +943,6 @@ pub fn calibrate_energy(
         )));
     }
 
-    // Corrected energy grid at the composed (t0_tot, ls_tot): the same
-    // canonical transform the LM evaluated (SAMMY −t0 convention,
-    // `resolution_calib::corrected_energy_grid`), expressed relative to
-    // the caller's ORIGINAL nominal grid and assumed flight path — the
-    // pre-#634 output convention.
     let energies_corrected =
         EnergyScale::calibrate_grid(energies_nominal, t0_tot, ls_tot, assumed_flight_path_m)
             .map_err(|e| {
@@ -980,6 +979,7 @@ pub fn calibrate_energy(
         temperature_k,
         &valid,
         resolution,
+        assumed_flight_path_m * ls_tot,
     );
     if !best_chi2.is_finite() {
         return Err(PipelineError::InvalidParameter(format!(
@@ -1020,6 +1020,7 @@ fn compute_chi2(
     temperature_k: f64,
     valid: &[bool],
     resolution: Option<&InstrumentParams>,
+    path_m: f64,
 ) -> f64 {
     // Build (isotope, density) pairs
     let pairs: Vec<(ResonanceData, f64)> = isotopes
@@ -1035,7 +1036,18 @@ fn compute_chi2(
 
     // P-5: Include resolution broadening when available.
     // Without it, fitted L and t₀ absorb the missing broadening bias.
-    let model = match transmission::forward_model(energies, &sample, resolution) {
+    let instrument = match resolution
+        .map(|i| {
+            i.resolution
+                .with_flight_path(path_m)
+                .map(|resolution| InstrumentParams { resolution })
+        })
+        .transpose()
+    {
+        Ok(i) => i,
+        Err(_) => return f64::INFINITY,
+    };
+    let model = match transmission::forward_model(energies, &sample, instrument.as_ref()) {
         Ok(m) => m,
         Err(_) => return f64::INFINITY,
     };

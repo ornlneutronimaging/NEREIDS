@@ -3051,15 +3051,6 @@ class TestFitEnergyScaleRecovery:
             f"may be silently disabled"
         )
 
-        # 4. Effective energy-mapping recovery.  Recompute the fit's
-        # corrected energies in Python using the SAME formula as
-        # `EnergyScaleTransmissionModel::corrected_energies`, then
-        # compare against E_true.  This gates the *physics* without
-        # being sensitive to which point in the (t0, L_scale) valley
-        # the LM solver settled at.  1 % relative is well inside the
-        # ~0.5 % calibration offset injected — a silent disable would
-        # leave the mapping at identity (E_corr = E_meas), producing
-        # max-rel-err ~5 % at the low-energy end of the grid.
         tof_meas = _flight_times(e_meas, L_NOM)
         l_eff_fit = L_NOM * float(r_calibrated.l_scale)
         e_corr_fit = _energies_at(tof_meas - float(r_calibrated.t0_us), l_eff_fit)
@@ -3984,9 +3975,8 @@ class TestMultiplicativeBaseline:
         energies = np.linspace(1.0, 30.0, 400)
         true_density, true_temp = 8.0e-4, 350.0
         t0_true, ls_true, flight_path = 0.4, 1.003, 25.0
-        k = nereids.energy_to_tof(1.0, 1.0)
-        tof = k * flight_path / np.sqrt(energies)
-        e_corr = (k * flight_path * ls_true / (tof - t0_true)) ** 2
+        tof = _flight_times(energies, flight_path)
+        e_corr = _energies_at(tof - t0_true, flight_path * ls_true)
         t_phys = np.asarray(
             nereids.forward_model(
                 e_corr, [(data, true_density)], temperature_k=true_temp

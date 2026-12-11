@@ -1,0 +1,254 @@
+mod gaussian;
+mod grid;
+pub mod ikeda_carpenter;
+mod tabulated;
+
+pub use gaussian::GaussianParams;
+pub use grid::{WorkingGrid, working_grid};
+pub use ikeda_carpenter::IkedaCarpenter;
+use nereids_core::units::EnergyScale;
+use std::sync::Arc;
+pub use tabulated::TabulatedResolution;
+
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum ResolutionError {
+    #[error("energies must be finite, positive and strictly increasing")]
+    UnsortedEnergies,
+    #[error("spectrum length differs from grid length")]
+    LengthMismatch,
+    #[error("flight_path_m must be positive and finite")]
+    InvalidFlightPath,
+    #[error("invalid resolution width {0}")]
+    InvalidWidth(&'static str),
+    #[error("moderator rates must be positive and finite")]
+    InvalidRate,
+    #[error("invalid flight time or detector bin edges")]
+    InvalidTime,
+    #[error("resolution support exceeds the representable working grid")]
+    GridRange,
+    #[error("{0}")]
+    InvalidFormat(String),
+}
+
+#[derive(Clone, Debug)]
+pub enum Resolution {
+    Gaussian(GaussianParams),
+    Tabulated(Arc<TabulatedResolution>),
+    IkedaCarpenter(Arc<IkedaCarpenter>),
+}
+
+enum Kernel<'a> {
+    Gaussian(gaussian::Gaussian),
+    Tabulated(tabulated::TableKernel<'a>),
+    Pulse(ikeda_carpenter::Pulse),
+    Folded(TabulatedResolution),
+}
+
+impl Kernel<'_> {
+    fn support(&self) -> (f64, f64) {
+        match self {
+            Self::Gaussian(k) => k.support(),
+            Self::Pulse(k) => (0.0, k.horizon()),
+            Self::Folded(t) => t.kernel(t.ref_energies()[0]).support(),
+            Self::Tabulated(k) => k.support(),
+        }
+    }
+    fn probability(&self, lo: f64, hi: f64) -> f64 {
+        match self {
+            Self::Gaussian(k) => k.probability(lo, hi),
+            Self::Pulse(k) => k.probability(lo, hi),
+            Self::Folded(t) => (t.cdf(0, hi) - t.cdf(0, lo)).max(0.0),
+            Self::Tabulated(k) => (k.cdf(hi) - k.cdf(lo)).max(0.0),
+        }
+    }
+}
+
+impl Resolution {
+    pub fn flight_path_m(&self) -> f64 {
+        match self {
+            Self::Gaussian(g) => g.flight_path_m(),
+            Self::Tabulated(t) => t.flight_path_m(),
+            Self::IkedaCarpenter(ic) => ic.flight_path_m(),
+        }
+    }
+    pub fn with_flight_path(&self, path: f64) -> Result<Self, ResolutionError> {
+        if !path.is_finite() || path <= 0.0 {
+            return Err(ResolutionError::InvalidFlightPath);
+        }
+        let mut result = self.clone();
+        if path != self.flight_path_m() {
+            match &mut result {
+                Self::Gaussian(g) => g.flight_path_m = path,
+                Self::Tabulated(t) => Arc::make_mut(t).flight_path_m = path,
+                Self::IkedaCarpenter(ic) => Arc::make_mut(ic).tabulated.flight_path_m = path,
+            }
+        }
+        Ok(result)
+    }
+    fn kernel(&self, flight: f64, energy: f64) -> Result<Kernel<'_>, ResolutionError> {
+        match self {
+            Self::Gaussian(g) => Ok(Kernel::Gaussian(g.kernel(flight))),
+            Self::Tabulated(t) => Ok(Kernel::Tabulated(t.kernel(energy))),
+            Self::IkedaCarpenter(ic) => ic.kernel(energy),
+        }
+    }
+
+    fn flight_bounds(&self, lo: f64, hi: f64) -> Result<(f64, f64), ResolutionError> {
+        if let Self::Gaussian(g) = self {
+            let scale = EnergyScale::nominal(g.flight_path_m());
+            let mut minimum = lo;
+            let mut maximum = hi;
+            for t in [lo, hi] {
+                let e = scale.energy_ev(t);
+                let (a, b) = g.kernel(t).support();
+                let low = e + a * (2.0 * e / t);
+                let high = e + b * (2.0 * e / t);
+                minimum = minimum.min(scale.tof_us(high));
+                maximum = if low > 0.0 {
+                    maximum.max(scale.tof_us(low))
+                } else {
+                    f64::INFINITY
+                };
+            }
+            return Ok((minimum, maximum));
+        }
+        let bounds = match self {
+            Self::Tabulated(t) => t.flight_bounds(lo, hi),
+            Self::IkedaCarpenter(ic) => ic.flight_bounds(lo, hi),
+            _ => unreachable!(),
+        };
+        Ok(bounds)
+    }
+
+    /// True-energy bounds in eV contributing to a detected energy interval.
+    pub fn energy_bounds(&self, low_ev: f64, high_ev: f64) -> Result<(f64, f64), ResolutionError> {
+        if !low_ev.is_finite() || !high_ev.is_finite() || low_ev <= 0.0 || high_ev < low_ev {
+            return Err(ResolutionError::UnsortedEnergies);
+        }
+        let scale = EnergyScale::nominal(self.flight_path_m());
+        let (lo, hi) = self.flight_bounds(scale.tof_us(high_ev), scale.tof_us(low_ev))?;
+        Ok((
+            if hi.is_infinite() {
+                0.0
+            } else {
+                scale.energy_ev(hi).min(low_ev)
+            },
+            if lo <= 0.0 {
+                f64::INFINITY
+            } else {
+                scale.energy_ev(lo).max(high_ev)
+            },
+        ))
+    }
+
+    /// Integrate the detection-time distribution over consecutive half-open bins.
+    pub fn detector_bin_probabilities(
+        &self,
+        flight_times_us: &[f64],
+        bin_edges_us: &[f64],
+    ) -> Result<Vec<Vec<f64>>, ResolutionError> {
+        if bin_edges_us.len() < 2
+            || bin_edges_us.iter().any(|t| t.is_nan())
+            || bin_edges_us.windows(2).any(|t| t[1] <= t[0])
+            || flight_times_us.iter().any(|t| !t.is_finite() || *t <= 0.0)
+        {
+            return Err(ResolutionError::InvalidTime);
+        }
+        let scale = EnergyScale::nominal(self.flight_path_m());
+        flight_times_us
+            .iter()
+            .map(|&t| {
+                let kernel = self.kernel(t, scale.energy_ev(t))?;
+                Ok(bin_edges_us
+                    .windows(2)
+                    .map(|b| kernel.probability(b[0] - t, b[1] - t))
+                    .collect())
+            })
+            .collect()
+    }
+
+    /// Convolve a transmission spectrum sampled at the working energies and return values at the data energies.
+    pub fn broaden(
+        &self,
+        grid: &WorkingGrid,
+        spectrum: &[f64],
+    ) -> Result<Vec<f64>, ResolutionError> {
+        if grid.energies.len() != spectrum.len()
+            || grid.data_indices.iter().any(|&i| i >= spectrum.len())
+        {
+            return Err(ResolutionError::LengthMismatch);
+        }
+        if grid.energies.windows(2).any(|e| e[1] <= e[0])
+            || grid.energies.iter().any(|e| !e.is_finite() || *e <= 0.0)
+            || grid.data_indices.windows(2).any(|i| i[1] <= i[0])
+        {
+            return Err(ResolutionError::UnsortedEnergies);
+        }
+        if spectrum.len() < 2 {
+            return Ok(grid.extract(spectrum));
+        }
+        let scale = EnergyScale::nominal(self.flight_path_m());
+        if let Self::Gaussian(g) = self {
+            return Ok(grid
+                .data_indices
+                .iter()
+                .map(|&i| {
+                    let e = grid.energies[i];
+                    let t = scale.tof_us(e);
+                    g.kernel(t)
+                        .convolve_energy(e, 2.0 * e / t, &grid.energies, spectrum, i)
+                })
+                .collect());
+        }
+        let times: Vec<_> = grid
+            .energies
+            .iter()
+            .rev()
+            .map(|&e| scale.tof_us(e))
+            .collect();
+        let targets: Vec<_> = grid
+            .data_indices
+            .iter()
+            .rev()
+            .map(|&i| times[times.len() - 1 - i])
+            .collect();
+        let mut sum = vec![0.0; targets.len()];
+        let mut mass = vec![0.0; targets.len()];
+        for (i, &time) in times.iter().enumerate() {
+            let index = times.len() - 1 - i;
+            let left = if i > 0 {
+                0.5 * (time + times[i - 1])
+            } else {
+                (time - 0.5 * (times[1] - time)).max(0.0)
+            };
+            let right = if i + 1 < times.len() {
+                0.5 * (time + times[i + 1])
+            } else {
+                time + 0.5 * (time - times[i - 1])
+            };
+            let kernel = self.kernel(time, grid.energies[index])?;
+            let (lo, hi) = kernel.support();
+            let first = targets.partition_point(|&t| t < left + lo);
+            let end = targets.partition_point(|&t| t <= right + hi);
+            for j in first..end {
+                let p = kernel.probability(targets[j] - right, targets[j] - left);
+                sum[j] += p * spectrum[index];
+                mass[j] += p;
+            }
+        }
+        sum.into_iter()
+            .zip(mass)
+            .rev()
+            .map(|(s, m)| {
+                if m > 0.0 {
+                    Ok(s / m)
+                } else {
+                    Err(ResolutionError::GridRange)
+                }
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;

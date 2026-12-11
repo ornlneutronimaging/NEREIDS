@@ -366,7 +366,7 @@ class IkedaCarpenter:
         ...
 
     def kernel_at(self, energy_ev: float) -> tuple[list[float], list[float]]:
-        """``(tof_offsets_us, weights)`` at one energy; mode at offset 0.
+        """Emission delays in microseconds and pulse densities at one energy.
 
         Raises ``ValueError`` when the tau-grid cannot resolve the prompt
         core and requested folds within the sample cap at this energy.

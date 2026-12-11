@@ -25,10 +25,10 @@ use nereids_fitting::resolution_calib::{
     CalibrationConfig, ResolutionFamily, calibrate_resolution,
 };
 use nereids_fitting::transmission_model::TransmissionFitModel;
-use nereids_physics::ikeda_carpenter::{
+use nereids_physics::resolution::Resolution;
+use nereids_physics::resolution::ikeda_carpenter::{
     EnergyLaw, IkedaCarpenter, IkedaCarpenterParams, SynthesisGrid,
 };
-use nereids_physics::resolution::ResolutionFunction;
 use nereids_physics::transmission::{InstrumentParams, SampleParams, forward_model};
 use nereids_testref::fixtures::synthetic_isotope_multi;
 use rand::SeedableRng;
@@ -118,7 +118,7 @@ fn closed_loop(t_true_k: f64) {
     )
     .unwrap();
     let inst_truth = InstrumentParams {
-        resolution: ResolutionFunction::IkedaCarpenter(Arc::new(ic_truth)),
+        resolution: Resolution::IkedaCarpenter(Arc::new(ic_truth)),
     };
     // FGM Doppler broadening at t_true_k is applied inside forward_model.
     let clean = forward_model(&energies, &sample, Some(&inst_truth)).unwrap();
@@ -171,7 +171,7 @@ fn closed_loop(t_true_k: f64) {
     );
     // Decoded recovery (loose windows: β and R act jointly via the storage
     // tail, so their marginals are broad under noise).
-    let ResolutionFunction::IkedaCarpenter(ic_cal) = &cal.resolution else {
+    let Resolution::IkedaCarpenter(ic_cal) = &cal.resolution else {
         panic!("expected an IC resolution");
     };
     let p = ic_cal.params();

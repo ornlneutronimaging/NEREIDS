@@ -10,34 +10,13 @@ use std::sync::Arc;
 
 use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
-use nereids_physics::resolution::{self, ResolutionPlan};
+use nereids_physics::resolution::{self, Resolution, ResolutionError};
 use nereids_physics::transmission::{self, InstrumentParams, SampleParams};
 
 use crate::error::FittingError;
 use crate::lm::{FitModel, FlatMatrix};
 
-/// Absolute-magnitude threshold for `L_scale` division safety in the
-/// partial-GAL rank-1 derivation of the energy-scale Jacobian.  When
-/// `|l_scale| < L_SCALE_EPSILON`, the per-bin
-/// `(tof_i - t0_clamped) / l_scale` factor in
-/// [`EnergyScaleTransmissionModel::analytical_jacobian`] blows up,
-/// and combined with the FD-based reference t0 column (which goes to
-/// ~0 at the same boundary) produces NaN entries in the L_scale
-/// Jacobian column.
-///
-/// Below this threshold the L_scale column falls through to the
-/// per-coordinate central-FD path that already follows the partial-GAL
-/// block in the same function.
-///
-/// **Note:** the literal `1.0e-12` matches the `1e-12` factor in the
-/// t0 clamp at [`EnergyScaleTransmissionModel::corrected_energies`]
-/// and the partial-GAL t0 FD precompute, but the semantic role
-/// differs — the t0 clamp is *relative* (`min_tof_us * (1 - 1e-12)`)
-/// while this constant is an *absolute* magnitude bound.  Both
-/// guards protect against the same `(tof - t0) / l_eff` blow-up at
-/// the energy-scale-degenerate corner; the value choice is
-/// coincident, not tied.  See issue #500 for the L_scale gap
-/// closure.
+/// Minimum path scale for a finite rank-one Jacobian factor.
 const L_SCALE_EPSILON: f64 = 1.0e-12;
 
 /// Transmission model backed by precomputed Doppler-broadened cross-sections.
@@ -59,19 +38,7 @@ pub struct PrecomputedTransmissionModel {
     /// Doppler-broadened cross-sections σ_D(E) per isotope, shape
     /// \[n_isotopes\]\[n_grid_energies\].
     ///
-    /// **The grid these σ live on is determined by
-    /// [`work_layout`](Self::work_layout):**
-    ///
-    /// * `work_layout` is `Some` (Gaussian resolution → auxiliary extended
-    ///   grid): σ live on the **working grid**, i.e.
-    ///   `work_layout.energies`, with `n_grid_energies ==
-    ///   work_layout.energies.len()`.  `evaluate()` / `analytical_jacobian()`
-    ///   apply Beer-Lambert + resolution on this working grid and extract the
-    ///   data points LAST via `work_layout.extract(..)` — matching
-    ///   `forward_model` (issue #608).
-    /// * `work_layout` is `None` (tabulated resolution, or no resolution): the
-    ///   working grid IS the data grid, so σ live on the **data grid**
-    ///   (`energies`), with `n_grid_energies == energies.len()`.
+    /// With a working layout, each row covers its energies. Otherwise each row covers the supplied data energies.
     pub cross_sections: Arc<Vec<Vec<f64>>>,
     /// Mapping: `params[density_indices[i]]` is the density of isotope `i`.
     ///
@@ -88,33 +55,11 @@ pub struct PrecomputedTransmissionModel {
     /// When `Some`, resolution broadening is applied to the total
     /// transmission after Beer-Lambert in `evaluate()`.
     pub instrument: Option<Arc<InstrumentParams>>,
-    /// Optional pre-built broadening plan for `(energies, resolution)`.
-    ///
-    /// When a caller builds the plan once (e.g. spatial dispatch for
-    /// a grid shared across every pixel) and passes it via
-    /// `with_resolution_plan`, `evaluate()` and `analytical_jacobian()`
-    /// skip the per-call kernel-interp / bracket / trap-weight work
-    /// and reduce each broadening call to a gather + multiply-add.
-    /// `None` ⇒ fall back to the per-call broadening path, byte-
-    /// identical output.
-    pub resolution_plan: Option<Arc<ResolutionPlan>>,
-    /// Working-grid layout matching [`cross_sections`](Self::cross_sections).
-    ///
-    /// Issue #608: when `cross_sections` is stored on the auxiliary extended
-    /// grid (Gaussian resolution), this maps the working grid back to the data
-    /// grid so `evaluate()` / `analytical_jacobian()` apply resolution on the
-    /// working grid and extract the data points last.  `None` ⇒ the working
-    /// grid is the data grid (tabulated / no resolution): Beer-Lambert and
-    /// resolution run directly on `energies` and no extraction is needed.
-    pub work_layout: Option<Arc<transmission::WorkingGridLayout>>,
+    /// Working energies and data indices for the precomputed cross sections.
+    pub work_layout: Option<Arc<resolution::WorkingGrid>>,
 }
 
 impl PrecomputedTransmissionModel {
-    /// Working-grid energies for resolution broadening (issue #608).
-    ///
-    /// Returns the auxiliary extended grid when `work_layout` is set (Gaussian
-    /// resolution), otherwise the data grid (`energies`).  Returns `None` only
-    /// when no instrument is configured (Beer-Lambert-only path).
     fn work_energies(&self) -> Option<&[f64]> {
         match (&self.work_layout, &self.energies) {
             (Some(layout), _) => Some(layout.energies.as_slice()),
@@ -127,6 +72,19 @@ impl PrecomputedTransmissionModel {
     ///
     /// When `work_layout` is `None` the working grid IS the data grid, so this
     /// is the identity (a plain clone).
+    fn resolve(
+        &self,
+        res: &Resolution,
+        energies: &[f64],
+        spectrum: &[f64],
+    ) -> Result<Vec<f64>, ResolutionError> {
+        if let Some(layout) = &self.work_layout {
+            return res.broaden(layout, spectrum);
+        }
+        let grid = resolution::working_grid(energies, res)?;
+        res.broaden(&grid, &grid.extend_spectrum(spectrum)?)
+    }
+
     fn extract_data_points(&self, working: &[f64]) -> Vec<f64> {
         match &self.work_layout {
             Some(layout) => layout.extract(working),
@@ -144,10 +102,6 @@ impl FitModel for PrecomputedTransmissionModel {
         }
         let n_e = self.cross_sections[0].len();
 
-        // Beer-Lambert on the WORKING grid (issue #608): `cross_sections` are
-        // stored on the working grid (auxiliary extended grid for Gaussian
-        // resolution; the data grid for tabulated / no resolution), so `n_e`
-        // is the working-grid length.
         let mut neg_opt = vec![0.0f64; n_e];
         // #109.1: No density > 0 guard — let Beer-Lambert handle all densities
         // naturally.  exp(−n·σ) is well-defined for negative n (gives T > 1,
@@ -163,25 +117,13 @@ impl FitModel for PrecomputedTransmissionModel {
         }
         let transmission: Vec<f64> = neg_opt.iter().map(|&d| d.exp()).collect();
 
-        // Issue #442 + #608: apply resolution broadening to the total
-        // transmission AFTER Beer-Lambert, on the WORKING grid, then extract
-        // the data points LAST.  When `work_layout` is `None` (tabulated / no
-        // resolution) the working grid IS the data grid (`self.energies`), the
-        // extraction is the identity, and the data-grid `resolution_plan` still
-        // matches — byte-identical to the pre-#608 path.
-        // Resolution applies iff there is an instrument AND a working grid to
-        // apply it on (`work_energies()` = the layout grid when present, else the
-        // data grid).  `evaluate` and `analytical_jacobian` share this exact
-        // guard so the two paths cannot diverge (issue #608).
         if let (Some(inst), Some(work_energies)) = (&self.instrument, self.work_energies()) {
-            let t_broadened = resolution::apply_resolution_with_plan(
-                self.resolution_plan.as_deref(),
-                work_energies,
-                &transmission,
-                &inst.resolution,
-            )
-            .map_err(|e| FittingError::EvaluationFailed(format!("resolution broadening: {e}")))?;
-            Ok(self.extract_data_points(&t_broadened))
+            let t_broadened = self
+                .resolve(&inst.resolution, work_energies, &transmission)
+                .map_err(|e| {
+                    FittingError::EvaluationFailed(format!("resolution broadening: {e}"))
+                })?;
+            Ok(t_broadened)
         } else {
             Ok(self.extract_data_points(&transmission))
         }
@@ -259,14 +201,9 @@ impl FitModel for PrecomputedTransmissionModel {
             for (col, xs_sum) in fp_xs_sums.iter().enumerate() {
                 let inner_deriv: Vec<f64> =
                     (0..n_e).map(|i| -xs_sum[i] * t_unresolved[i]).collect();
-                let resolved_deriv = resolution::apply_resolution_with_plan(
-                    self.resolution_plan.as_deref(),
-                    work_energies,
-                    &inner_deriv,
-                    &inst.resolution,
-                )
-                .ok()?;
-                let resolved_deriv = self.extract_data_points(&resolved_deriv);
+                let resolved_deriv = self
+                    .resolve(&inst.resolution, work_energies, &inner_deriv)
+                    .ok()?;
                 for (i, &val) in resolved_deriv.iter().enumerate() {
                     *jacobian.get_mut(i, col) = val;
                 }
@@ -328,14 +265,7 @@ pub struct TransmissionFitModel {
     /// and included as a free parameter in the fit. The Doppler broadening
     /// kernel is recomputed at each `evaluate()` call.
     temperature_index: Option<usize>,
-    /// Cached broadened cross-sections from the last `evaluate()` call, on the
-    /// **working grid** (auxiliary extended grid when Gaussian resolution is
-    /// active, else the data grid).  Used by `analytical_jacobian()` to provide
-    /// density columns without rebroadening AND to build the inner derivative
-    /// `−σ·T` on the working grid before resolution + data-point extraction
-    /// (issue #608).  Interior mutability via `RefCell` is needed because
-    /// `FitModel::evaluate` takes `&self`.  Safe because `TransmissionFitModel`
-    /// is constructed per-pixel and never shared across threads.
+    /// Cross sections on the working grid at the most recent trial temperature.
     cached_broadened_xs: RefCell<Option<Rc<Vec<Vec<f64>>>>>,
     /// Temperature derivatives on the working grid.
     cached_dxs_dt: RefCell<Option<Rc<Vec<Vec<f64>>>>>,
@@ -343,18 +273,10 @@ pub struct TransmissionFitModel {
     /// `cached_broadened_xs` / `cached_dxs_dt`.  Resolution broadening is
     /// applied on `layout.energies` and the data points are extracted last
     /// (issue #608).  Set in `evaluate()` alongside the broadened σ cache.
-    cached_work_layout: RefCell<Option<Rc<transmission::WorkingGridLayout>>>,
+    cached_work_layout: RefCell<Option<Rc<resolution::WorkingGrid>>>,
     /// Temperature at which `cached_broadened_xs` was computed.
     /// `Cell` is sufficient because `f64` is `Copy`.
     cached_temperature: Cell<f64>,
-    /// Optional prebuilt resolution plan for [`Self::energies`].
-    ///
-    /// When a caller (typically spatial dispatch) builds the plan
-    /// once for a shared grid, passing it here lets every per-pixel
-    /// `evaluate()` / `analytical_jacobian()` call reuse the hoisted
-    /// TOF / kernel-interp / bracket work.  `None` ⇒ per-call
-    /// broadening (same output as pre-plan main).
-    resolution_plan: Option<Arc<ResolutionPlan>>,
 }
 
 impl TransmissionFitModel {
@@ -405,21 +327,7 @@ impl TransmissionFitModel {
             cached_dxs_dt: RefCell::new(None),
             cached_work_layout: RefCell::new(None),
             cached_temperature: Cell::new(f64::NAN),
-            resolution_plan: None,
         })
-    }
-
-    /// Attach a prebuilt resolution plan for the model's energy grid.
-    ///
-    /// Safe to call before any `evaluate()`.  Caller contract:
-    /// `plan.target_energies() == energies` — violating this will
-    /// fail on the first broadening call, either via a length
-    /// mismatch or, for a different same-length grid,
-    /// `ResolutionError::PlanGridMismatch`.
-    #[must_use]
-    pub fn with_resolution_plan(mut self, plan: Option<Arc<ResolutionPlan>>) -> Self {
-        self.resolution_plan = plan;
-        self
     }
 }
 
@@ -486,23 +394,14 @@ impl FitModel for TransmissionFitModel {
             }
             let transmission: Vec<f64> = neg_opt.iter().map(|&d| d.exp()).collect();
 
-            // Issue #442: apply resolution broadening to the total transmission
-            // AFTER Beer-Lambert, on the working grid; then extract the data
-            // points last (issue #608).  For Gaussian resolution `resolution_plan`
-            // is `None` (the planned path is tabulated-only) and broadening runs
-            // on `layout.energies`; for tabulated resolution the working grid IS
-            // the data grid so the data-grid plan still matches.
             if let Some(ref inst) = self.instrument {
-                let t_broadened = resolution::apply_resolution_with_plan(
-                    self.resolution_plan.as_deref(),
-                    &layout.energies,
-                    &transmission,
-                    &inst.resolution,
-                )
-                .map_err(|e| {
-                    FittingError::EvaluationFailed(format!("resolution broadening: {e}"))
-                })?;
-                Ok(layout.extract(&t_broadened))
+                let t_broadened = inst
+                    .resolution
+                    .broaden(&layout, &transmission)
+                    .map_err(|e| {
+                        FittingError::EvaluationFailed(format!("resolution broadening: {e}"))
+                    })?;
+                Ok(t_broadened)
             } else {
                 Ok(layout.extract(&transmission))
             }
@@ -611,14 +510,7 @@ impl FitModel for TransmissionFitModel {
             if let Some(ref inst) = self.instrument {
                 // ∂T_obs/∂N_g = extract(R[inner]) — resolution on the working
                 // grid, data points extracted last (issue #608).
-                let resolved = resolution::apply_resolution_with_plan(
-                    self.resolution_plan.as_deref(),
-                    &layout.energies,
-                    &inner,
-                    &inst.resolution,
-                )
-                .ok()?;
-                let resolved = layout.extract(&resolved);
+                let resolved = inst.resolution.broaden(&layout, &inner).ok()?;
                 for (i, &val) in resolved.iter().enumerate() {
                     *jacobian.get_mut(i, col) = val;
                 }
@@ -649,14 +541,7 @@ impl FitModel for TransmissionFitModel {
                 .collect();
 
             if let Some(ref inst) = self.instrument {
-                let resolved = resolution::apply_resolution_with_plan(
-                    self.resolution_plan.as_deref(),
-                    &layout.energies,
-                    &inner,
-                    &inst.resolution,
-                )
-                .ok()?;
-                let resolved = layout.extract(&resolved);
+                let resolved = inst.resolution.broaden(&layout, &inner).ok()?;
                 for (i, &val) in resolved.iter().enumerate() {
                     *jacobian.get_mut(i, col) = val;
                 }
@@ -1001,30 +886,6 @@ pub struct EnergyScaleTransmissionModel {
     l_scale_index: usize,
     /// Instrument resolution parameters (applied after Beer-Lambert).
     instrument: Option<Arc<transmission::InstrumentParams>>,
-    /// Plan cache keyed on `(t0_bits, l_scale_bits)`.  Within one KL
-    /// outer iteration (deviance + gradient + Fisher all at the same
-    /// `params`) `evaluate_at` is called 3× at identical `(t0, L)`;
-    /// the density-column path of `analytical_jacobian` wants a plan
-    /// at that same `(t0, L)` too — that's 4 cache hits per outer
-    /// iter on KL+periso+TZERO.  Finite-difference probes land at a
-    /// different `(t0, L)` bit-pattern from the accepted probe and
-    /// are routed through `evaluate_at_with_cache(..., false)` so
-    /// they stay on the non-plan broadening path — no plan is built
-    /// or inserted for FD probes, so they neither miss nor pollute
-    /// the cache.
-    ///
-    /// **Capacity 2** (FIFO on miss): this survives LM backtracking,
-    /// where a proposed-but-rejected trial step evaluates at a new
-    /// `(t0, L)` key and would otherwise evict the accepted-step
-    /// plan.  With capacity 2, the accepted plan stays resident
-    /// alongside the trial plan; if the trial is rejected, the next
-    /// iteration's evaluate at the accepted `(t0, L)` still hits.
-    /// Only when a genuine new accepted step lands do we start
-    /// aging the oldest entry out (#483 A1).
-    ///
-    /// `RefCell` is safe: `TransmissionFitModel`-family models are
-    /// rebuilt per-pixel and never shared across rayon workers.
-    cached_plans: RefCell<CachedPlanRing>,
     /// Capacity-1 cache of the working-grid σ keyed on `(t0_bits, L_scale_bits)`
     /// (issue #608 perf): a base-point `evaluate` + the Jacobian's density
     /// columns at the same probe reuse one reich_moore+Doppler build instead of
@@ -1040,47 +901,6 @@ pub struct EnergyScaleTransmissionModel {
 /// a σ built at the base temperature. Named alias to keep the field type within
 /// clippy's `type_complexity` budget (issue #608).
 type CachedWorkXs = Option<((u64, u64, u64), Rc<transmission::WorkingGridXs>)>;
-
-/// One `(t0_bits, l_scale_bits)` → `ResolutionPlan` entry.  Named
-/// struct to keep the cache field type within clippy's
-/// `type_complexity` budget.
-#[derive(Debug, Clone)]
-struct CachedPlanEntry {
-    key: (u64, u64),
-    plan: Arc<ResolutionPlan>,
-}
-
-/// Capacity-2 FIFO ring of plan entries.  Two entries suffice to
-/// survive a single-trial LM backtrack (accepted + trial); deeper
-/// backtracking chains still lose the accepted plan eventually, but
-/// those are rare in production and cheaper to miss than the default
-/// non-plan path.  Issue #483 A1.
-#[derive(Debug, Default)]
-struct CachedPlanRing {
-    /// Slot 0 is the most-recently-inserted entry; slot 1 is the
-    /// previous entry.  Lookup checks both; insert shifts 0 → 1 and
-    /// places the new entry at 0.
-    slots: [Option<CachedPlanEntry>; 2],
-}
-
-impl CachedPlanRing {
-    fn lookup(&self, key: (u64, u64)) -> Option<Arc<ResolutionPlan>> {
-        for slot in &self.slots {
-            if let Some(entry) = slot
-                && entry.key == key
-            {
-                return Some(Arc::clone(&entry.plan));
-            }
-        }
-        None
-    }
-
-    fn insert(&mut self, entry: CachedPlanEntry) {
-        // Shift oldest out, newest to slot 0.
-        self.slots[1] = self.slots[0].take();
-        self.slots[0] = Some(entry);
-    }
-}
 
 /// Computes the time-offset and flight-path-scale Jacobian columns.
 ///
@@ -1133,7 +953,6 @@ impl EnergyScaleTransmissionModel {
             t0_index,
             l_scale_index,
             instrument,
-            cached_plans: RefCell::new(CachedPlanRing::default()),
             cached_work_xs: RefCell::new(None),
             jacobian_method: EnergyScaleJacobianMethod::PartialGal,
         }
@@ -1189,62 +1008,16 @@ impl EnergyScaleTransmissionModel {
         }
     }
 
-    /// Build or reuse the broadening plan for the current `(t0, L_scale)`
-    /// probe.  Capacity-2 FIFO ring keyed on raw `f64` bits, matching
-    /// the invariant that `corrected_energies(t0, L)` is a pure
-    /// function of `(t0_bits, L_bits)` and `self.nominal_energies`
-    /// (fixed for the model's lifetime).
-    ///
-    /// Capacity 2 survives one LM backtrack rejection: the previous
-    /// (accepted) entry stays in slot 1 while the trial-step entry
-    /// occupies slot 0, so a rejection followed by an evaluate at the
-    /// restored accepted `(t0, L)` still hits (#483 A1).
-    ///
-    /// Returns `None` for Gaussian resolution (no plan representation)
-    /// or when the `build_resolution_plan` call fails (unsorted grid) —
-    /// both cases transparently fall back to the non-plan
-    /// `apply_resolution` path via `apply_resolution_with_plan(None, …)`.
-    ///
-    /// `working_energies` is the broadening grid the plan is built on — the
-    /// model's WORKING grid (`work.layout.energies`), which every caller passes
-    /// post-#608.  For tabulated resolution (the only case that builds a plan)
-    /// the working grid IS the corrected data grid; for Gaussian it is the
-    /// auxiliary extended grid, but that path returns `None` above before the
-    /// grid is used.
-    fn cached_resolution_plan(
-        &self,
-        t0_us: f64,
-        l_scale: f64,
-        working_energies: &[f64],
-    ) -> Option<Arc<ResolutionPlan>> {
-        let inst = self.instrument.as_ref()?;
-        // Match on a reference to `inst.resolution` defensively so the
-        // check never attempts to move a non-`Copy` `ResolutionFunction`
-        // out of a shared `Arc<InstrumentParams>`.
-        if !matches!(
-            &inst.resolution,
-            nereids_physics::resolution::ResolutionFunction::Tabulated(_)
-        ) {
-            // Only Tabulated opts into plan caching. Gaussian genuinely has no
-            // plan; IkedaCarpenter *does* have one (build_resolution_plan returns
-            // Some) but is intentionally not cached here — it falls back to the
-            // per-call resynthesis path (the W6 perf follow-up).
-            return None;
-        }
-        let key = (t0_us.to_bits(), l_scale.to_bits());
-        if let Some(plan) = self.cached_plans.borrow().lookup(key) {
-            return Some(plan);
-        }
-        // Miss: build, insert, return.
-        let plan = resolution::build_resolution_plan(working_energies, &inst.resolution)
-            .ok()
-            .flatten()?;
-        let arc = Arc::new(plan);
-        self.cached_plans.borrow_mut().insert(CachedPlanEntry {
-            key,
-            plan: Arc::clone(&arc),
-        });
-        Some(arc)
+    fn fitted_instrument(&self, l_scale: f64) -> Result<Option<InstrumentParams>, FittingError> {
+        self.instrument
+            .as_ref()
+            .map(|i| {
+                i.resolution
+                    .with_flight_path(self.flight_path_m * l_scale)
+                    .map(|resolution| InstrumentParams { resolution })
+                    .map_err(|e| FittingError::EvaluationFailed(e.to_string()))
+            })
+            .transpose()
     }
 
     fn probe_energies(&self, t0_us: f64, l_scale: f64) -> Vec<f64> {
@@ -1263,21 +1036,12 @@ impl EnergyScaleTransmissionModel {
             .collect()
     }
 
-    /// Doppler-broadened TRUE σ per isotope on the working grid built from the
-    /// corrected energies, plus the data-grid layout (issue #608).
-    ///
-    /// Mirrors `forward_model`: builds the auxiliary extended grid on `e_corr`
-    /// WITH the model's resonance data (boundary extension + resonance
-    /// fine-structure), evaluates σ via `reich_moore` at those energies, and
-    /// Doppler-broadens there.  The corrected grid is re-derived per
-    /// `(t0, L_scale)` probe, so the working grid + σ are rebuilt each call —
-    /// the only way to reproduce SAMMY's σ(E_corr) under the energy-scale shift
-    /// (boundary + fine-structure fidelity).  For tabulated / no resolution the
-    /// working grid is `e_corr` itself with an identity layout.
+    /// Evaluate Doppler-broadened cross sections on the fitted instrument grid.
     fn working_xs(
         &self,
         e_corr: &[f64],
         temperature_k: f64,
+        l_scale: f64,
     ) -> Result<transmission::WorkingGridXs, FittingError> {
         // Issue #634 review: validate the (possibly fitted) temperature at
         // the point of consumption, mirroring
@@ -1318,7 +1082,7 @@ impl EnergyScaleTransmissionModel {
             e_corr,
             &self.resonance_data,
             temperature_k,
-            self.instrument.as_deref(),
+            self.fitted_instrument(l_scale)?.as_ref(),
             None,
         )
         .map_err(|e| FittingError::EvaluationFailed(e.to_string()))
@@ -1348,34 +1112,12 @@ impl EnergyScaleTransmissionModel {
         if let Some(xs) = hit {
             return Ok(xs);
         }
-        let xs = Rc::new(self.working_xs(e_corr, temperature_k)?);
+        let xs = Rc::new(self.working_xs(e_corr, temperature_k, params[self.l_scale_index])?);
         *self.cached_work_xs.borrow_mut() = Some((key, Rc::clone(&xs)));
         Ok(xs)
     }
 
-    /// Evaluate transmission at given parameters (densities + t0 + l_scale).
-    ///
-    /// When `use_plan_cache` is `true`, the struct-level `(t0, L_scale)`-
-    /// keyed plan cache is consulted and populated — appropriate for
-    /// evaluate calls that will be followed by more work at the SAME
-    /// probe (e.g. `FitModel::evaluate` + `analytical_jacobian` density
-    /// cols within one KL outer iter).  When `false`, broadening goes
-    /// through the non-plan path unchanged — appropriate for the
-    /// one-shot LM FD probes at `(t0 ± h, L)` / `(t0, L ± h)` where
-    /// a plan build has no reuse to amortize.  Issue #483 A1.
-    fn evaluate_at_with_cache(
-        &self,
-        params: &[f64],
-        e_corr: &[f64],
-        use_plan_cache: bool,
-    ) -> Result<Vec<f64>, FittingError> {
-        // Issue #608: evaluate the TRUE σ at the corrected energies on the
-        // working grid (auxiliary extended grid for Gaussian resolution; the
-        // data grid for tabulated / no resolution) — reich_moore + Doppler on
-        // the working grid, Beer-Lambert, resolution, extract the data points
-        // last — exactly as `forward_model` does.  This replaces interpolating
-        // a precomputed σ, which clamped at the auxiliary boundary and dropped
-        // resonance fine-structure (a forward_model-fidelity gap; #608).
+    fn evaluate_at(&self, params: &[f64], e_corr: &[f64]) -> Result<Vec<f64>, FittingError> {
         let work = self.working_xs_for(params, e_corr)?;
         let work_e = &work.layout.energies;
 
@@ -1393,32 +1135,13 @@ impl EnergyScaleTransmissionModel {
         }
         let t_unbroadened: Vec<f64> = neg_opt.iter().map(|&d| d.exp()).collect();
 
-        let Some(inst) = self.instrument.as_ref() else {
-            // No resolution: the working grid IS the data grid (identity
-            // layout), so `extract` is a no-op clone.
-            return Ok(work.layout.extract(&t_unbroadened));
-        };
-
-        // Resolution on the working grid, then extract the data points last
-        // (issue #442 + #608).  For tabulated resolution the working grid IS
-        // `e_corr`, so the `(t0, L_scale)`-keyed plan (built on `e_corr`) still
-        // matches; for Gaussian the plan is `None` and broadening runs on the
-        // auxiliary grid via `apply_resolution`.
-        let plan = if use_plan_cache {
-            let t0 = params[self.t0_index];
-            let l_scale = params[self.l_scale_index];
-            self.cached_resolution_plan(t0, l_scale, work_e)
-        } else {
-            None
-        };
-        let t_broadened = resolution::apply_resolution_with_plan(
-            plan.as_deref(),
-            work_e,
-            &t_unbroadened,
-            &inst.resolution,
-        )
-        .map_err(|e| FittingError::EvaluationFailed(format!("resolution broadening: {e}")))?;
-        Ok(work.layout.extract(&t_broadened))
+        match self.fitted_instrument(params[self.l_scale_index])? {
+            Some(inst) => inst
+                .resolution
+                .broaden(&work.layout, &t_unbroadened)
+                .map_err(|e| FittingError::EvaluationFailed(e.to_string())),
+            None => Ok(work.layout.extract(&t_unbroadened)),
+        }
     }
 }
 
@@ -1427,17 +1150,7 @@ impl FitModel for EnergyScaleTransmissionModel {
         let t0 = params[self.t0_index];
         let l_scale = params[self.l_scale_index];
         let e_corr = self.probe_energies(t0, l_scale);
-        // Public `evaluate` uses the plan cache: downstream the
-        // Jacobian (+ joint-Poisson's gradient + Fisher) will re-call
-        // `evaluate` at the SAME `(t0, L_scale)` before the next LM
-        // step, and the density-col path of `analytical_jacobian`
-        // also wants a plan at this probe — all of those hit the
-        // cache.  LM's own FD probes — one-coordinate-at-a-time
-        // central differences at `(t0 ± h, L_scale)` or
-        // `(t0, L_scale ± h)` — go through a dedicated non-cache
-        // path in `analytical_jacobian` below, so they don't add
-        // plan-build overhead.  Issue #483 A1.
-        self.evaluate_at_with_cache(params, &e_corr, true)
+        self.evaluate_at(params, &e_corr)
     }
 
     /// Jacobian: analytical for density parameters, finite-difference for t₀ and L_scale.
@@ -1474,7 +1187,8 @@ impl FitModel for EnergyScaleTransmissionModel {
         //   `L_scale`. Falling through here lets the standard
         //   per-coordinate FD path below compute the L_scale column
         //   correctly. Issue #489.
-        let partial_gal_t0_column = if energy_scale_method == EnergyScaleJacobianMethod::PartialGal
+        let partial_gal_t0_column = if self.instrument.is_none()
+            && energy_scale_method == EnergyScaleJacobianMethod::PartialGal
             && t0_free_pos.is_some()
             && l_scale_free_pos.is_some()
         {
@@ -1498,11 +1212,11 @@ impl FitModel for EnergyScaleTransmissionModel {
                     self.probe_energies(p_plus[self.t0_index], p_plus[self.l_scale_index]);
                 let e_corr_minus =
                     self.probe_energies(p_minus[self.t0_index], p_minus[self.l_scale_index]);
-                let y_plus = match self.evaluate_at_with_cache(&p_plus, &e_corr_plus, false) {
+                let y_plus = match self.evaluate_at(&p_plus, &e_corr_plus) {
                     Ok(v) => v,
                     Err(_) => return None,
                 };
-                let y_minus = match self.evaluate_at_with_cache(&p_minus, &e_corr_minus, false) {
+                let y_minus = match self.evaluate_at(&p_minus, &e_corr_minus) {
                     Ok(v) => v,
                     Err(_) => return None,
                 };
@@ -1533,11 +1247,6 @@ impl FitModel for EnergyScaleTransmissionModel {
             None
         };
 
-        // Issue #608: density columns are formed on the WORKING grid (auxiliary
-        // extended grid for Gaussian resolution; `e_corr` for tabulated / no
-        // resolution) from the TRUE σ at the corrected energies (reich_moore +
-        // Doppler), resolution-broadened there, and the data points extracted
-        // last — matching `forward_model` and `evaluate`.
         let work = match self.working_xs_for(params, &e_corr) {
             Ok(w) => w,
             Err(_) => return None,
@@ -1556,23 +1265,7 @@ impl FitModel for EnergyScaleTransmissionModel {
         }
         let t_unresolved: Vec<f64> = neg_opt.iter().map(|&d| d.exp()).collect();
 
-        // Density-column plan: Issue #483 A1 routes through the
-        // struct-level `(t0, L_scale)`-keyed cache.  Built on the working grid
-        // (== `e_corr` for tabulated, where the plan is meaningful; `None` for
-        // Gaussian).  When `self.evaluate(params)` ran earlier in the same KL
-        // outer iteration the cache was already populated at the current
-        // `(t0, L_scale)` and this lookup is a cheap Arc clone.
-        //
-        // An earlier `n_density_cols >= 2` gate is
-        // dropped here: the cache makes the plan build a one-shot
-        // cost amortized across every evaluate at `(t0, L_scale)` in
-        // the surrounding KL iteration, so even the N_density = 1
-        // case (A.1 / KL+grouped+TZERO) now benefits from plan
-        // reuse across 3 evaluates + 2 jacobians per outer iter.
-        // The non-tabulated / build-failure branches still return
-        // `None` → `apply_resolution_with_plan(None, …)` forwards
-        // byte-identically to `apply_resolution`.
-        let density_plan = self.cached_resolution_plan(t0, l_scale, work_e);
+        let fitted_instrument = self.fitted_instrument(l_scale).ok()?;
 
         for (col, &fp_idx) in free_param_indices.iter().enumerate() {
             // Temperature (issue #634), when free, is differentiated by the
@@ -1642,34 +1335,12 @@ impl FitModel for EnergyScaleTransmissionModel {
                         // through to the FD path below for this column.
                     }
                 }
-                // Finite difference for energy-scale parameters.
-                //
-                // Central-difference probes perturb one coordinate at
-                // a time: `(t0 ± h, L_scale)` when differentiating in
-                // `t0`, or `(t0, L_scale ± h)` when differentiating
-                // in `L_scale`.  Each perturbed point is a distinct
-                // `(t0, L_scale)` key that would miss the struct
-                // plan cache, and building a plan for the probe has
-                // no reuse to amortize.  Route them through
-                // `evaluate_at_with_cache(..., false)` so they stay
-                // on the original non-plan `apply_resolution` path.
-                // The public `FitModel::evaluate` path continues to
-                // use the cache for the many-uses-per-probe callers
-                // (KL solver's deviance + gradient + Fisher at the
-                // current probe).  Issue #483 A1.
-                // FD step per coordinate: t0 in μs → absolute 1e-4; L_scale
-                // dimensionless → absolute 1e-7; temperature in K → a RELATIVE
-                // step (1e-4·T, i.e. ~0.03 K at 300 K, matching L_scale's
-                // relative scale) since T is O(300 K) and an absolute 1e-7 K
-                // would be pure round-off. Central differences make the
-                // truncation error O((h/T)²) ~ 1e-9, far below the analytic
-                // column it is validated against (see the FD-vs-analytic test).
                 let h = if fp_idx == self.t0_index {
                     1e-4
                 } else if is_temperature {
                     1e-4 * params[fp_idx].max(1.0)
                 } else {
-                    1e-7
+                    1e-7_f64.min(0.5 * l_scale)
                 };
                 let mut p_plus = params.to_vec();
                 let mut p_minus = params.to_vec();
@@ -1681,11 +1352,11 @@ impl FitModel for EnergyScaleTransmissionModel {
                 let l_minus = p_minus[self.l_scale_index];
                 let e_corr_plus = self.probe_energies(t0_plus, l_plus);
                 let e_corr_minus = self.probe_energies(t0_minus, l_minus);
-                let y_plus = match self.evaluate_at_with_cache(&p_plus, &e_corr_plus, false) {
+                let y_plus = match self.evaluate_at(&p_plus, &e_corr_plus) {
                     Ok(v) => v,
                     Err(_) => return None,
                 };
-                let y_minus = match self.evaluate_at_with_cache(&p_minus, &e_corr_minus, false) {
+                let y_minus = match self.evaluate_at(&p_minus, &e_corr_minus) {
                     Ok(v) => v,
                     Err(_) => return None,
                 };
@@ -1721,27 +1392,11 @@ impl FitModel for EnergyScaleTransmissionModel {
                     .map(|i| -sigma_sum[i] * t_unresolved[i])
                     .collect();
 
-                // Apply resolution to derivative if enabled.
-                //
-                // When `density_plan` is `Some` (tabulated resolution
-                // + populated cache) we hit the struct-level
-                // `(t0, L_scale)`-keyed plan (built on the working grid, which
-                // equals `e_corr` for tabulated).  When `None` (Gaussian
-                // resolution or build failure),
-                // `apply_resolution_with_plan(None, …)` transparently
-                // forwards to `apply_resolution` — bit-exact with
-                // the pre-cache path.  Issue #483 A1.
-                if let Some(inst) = &self.instrument {
-                    let resolved_deriv = match resolution::apply_resolution_with_plan(
-                        density_plan.as_deref(),
-                        work_e,
-                        &inner_deriv,
-                        &inst.resolution,
-                    ) {
+                if let Some(inst) = &fitted_instrument {
+                    let resolved_deriv = match inst.resolution.broaden(work_layout, &inner_deriv) {
                         Ok(v) => v,
                         Err(_) => return None,
                     };
-                    let resolved_deriv = work_layout.extract(&resolved_deriv);
                     for (i, &val) in resolved_deriv.iter().enumerate() {
                         *jacobian.get_mut(i, col) = val;
                     }
@@ -2581,7 +2236,6 @@ mod tests {
             density_indices: Arc::new(density_indices),
             energies: None,
             instrument: None,
-            resolution_plan: None,
 
             work_layout: None,
         }
@@ -3117,7 +2771,7 @@ mod tests {
     /// forward_model() with resolution for the same single-isotope sample.
     #[test]
     fn precomputed_with_resolution_matches_forward_model() {
-        use nereids_physics::resolution::ResolutionFunction;
+        use nereids_physics::resolution::Resolution;
 
         let data = u238_single_resonance();
         let thickness = 0.0005;
@@ -3125,8 +2779,8 @@ mod tests {
         let energies: Vec<f64> = (0..401).map(|i| 4.0 + (i as f64) * 0.015).collect();
 
         let inst = Arc::new(InstrumentParams {
-            resolution: ResolutionFunction::Gaussian(
-                nereids_physics::resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+            resolution: Resolution::Gaussian(
+                nereids_physics::resolution::GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
             ),
         });
 
@@ -3148,7 +2802,6 @@ mod tests {
             density_indices: Arc::new(vec![0]),
             energies: Some(Arc::new(energies.clone())),
             instrument: Some(Arc::clone(&inst)),
-            resolution_plan: None,
 
             work_layout: None,
         };
@@ -3208,14 +2861,14 @@ mod tests {
     /// exists and density derivative matches finite difference.
     #[test]
     fn precomputed_jacobian_with_resolution_matches_fd() {
-        use nereids_physics::resolution::ResolutionFunction;
+        use nereids_physics::resolution::Resolution;
 
         let data = u238_single_resonance();
         let temperature = 300.0;
         let energies: Vec<f64> = (0..201).map(|i| 4.0 + (i as f64) * 0.025).collect();
         let inst = Arc::new(InstrumentParams {
-            resolution: ResolutionFunction::Gaussian(
-                nereids_physics::resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+            resolution: Resolution::Gaussian(
+                nereids_physics::resolution::GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
             ),
         });
 
@@ -3232,7 +2885,6 @@ mod tests {
             density_indices: Arc::new(vec![0]),
             energies: Some(Arc::new(energies.clone())),
             instrument: Some(Arc::clone(&inst)),
-            resolution_plan: None,
 
             work_layout: None,
         };
@@ -3268,12 +2920,12 @@ mod tests {
     /// grouped isotope Jacobian matches FD.
     #[test]
     fn precomputed_jacobian_grouped_with_resolution_matches_fd() {
-        use nereids_physics::resolution::ResolutionFunction;
+        use nereids_physics::resolution::Resolution;
 
         let energies: Vec<f64> = (0..100).map(|i| 1.0 + i as f64 * 0.1).collect();
         let inst = Arc::new(InstrumentParams {
-            resolution: ResolutionFunction::Gaussian(
-                nereids_physics::resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+            resolution: Resolution::Gaussian(
+                nereids_physics::resolution::GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
             ),
         });
         // Two isotopes sharing one density parameter.
@@ -3283,7 +2935,6 @@ mod tests {
             density_indices: Arc::new(vec![0, 0]), // both share param[0]
             energies: Some(Arc::new(energies.clone())),
             instrument: Some(Arc::clone(&inst)),
-            resolution_plan: None,
 
             work_layout: None,
         };
@@ -3318,13 +2969,13 @@ mod tests {
     /// density + temperature columns match finite difference.
     #[test]
     fn transmission_fit_model_jacobian_with_resolution_matches_fd() {
-        use nereids_physics::resolution::ResolutionFunction;
+        use nereids_physics::resolution::Resolution;
 
         let data = u238_single_resonance();
         let energies: Vec<f64> = (0..201).map(|i| 4.0 + (i as f64) * 0.025).collect();
         let inst = Arc::new(InstrumentParams {
-            resolution: ResolutionFunction::Gaussian(
-                nereids_physics::resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+            resolution: Resolution::Gaussian(
+                nereids_physics::resolution::GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
             ),
         });
 
@@ -3408,7 +3059,7 @@ mod tests {
     /// resolution enabled must match forward_model() for the same sample.
     #[test]
     fn transmission_fit_model_temp_path_with_resolution_matches_forward_model() {
-        use nereids_physics::resolution::ResolutionFunction;
+        use nereids_physics::resolution::Resolution;
 
         let data = u238_single_resonance();
         let thickness = 0.0005;
@@ -3416,8 +3067,8 @@ mod tests {
         let energies: Vec<f64> = (0..401).map(|i| 4.0 + (i as f64) * 0.015).collect();
 
         let inst = Arc::new(InstrumentParams {
-            resolution: ResolutionFunction::Gaussian(
-                nereids_physics::resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+            resolution: Resolution::Gaussian(
+                nereids_physics::resolution::GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
             ),
         });
 
@@ -3484,95 +3135,6 @@ mod tests {
                 energies[i]
             );
         }
-    }
-
-    // The resolution kernel must broaden on the auxiliary grid before extraction.
-    #[test]
-    fn issue_608_precomputed_aux_grid_resolution_matches_forward_model() {
-        use nereids_physics::resolution::ResolutionFunction;
-
-        let data = u238_single_resonance();
-        let thickness = 0.0005;
-        let temperature = 300.0;
-        let energies: Vec<f64> = (0..401).map(|i| 4.0 + (i as f64) * 0.015).collect();
-        let inst = Arc::new(InstrumentParams {
-            resolution: ResolutionFunction::Gaussian(
-                nereids_physics::resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
-            ),
-        });
-
-        // Independent oracle (computes σ inline; broadens on the aux grid).
-        let sample = SampleParams::new(temperature, vec![(data.clone(), thickness)]).unwrap();
-        let t_ref = transmission::forward_model(&energies, &sample, Some(&inst)).unwrap();
-
-        // Non-vacuity: the kernel must actually broaden the spectrum, else
-        // aux-grid vs data-grid broadening would be indistinguishable.
-        let t_nores = transmission::forward_model(&energies, &sample, None).unwrap();
-        let broaden = max_abs_diff(&t_ref, &t_nores);
-        assert!(
-            broaden > 1e-3 * max_abs(&t_nores),
-            "resolution kernel must broaden the spectrum non-trivially (got {broaden:.3e})"
-        );
-
-        // FIXED path: working-grid σ + layout, exactly as `spatial_map_typed` builds it.
-        let working = transmission::broadened_cross_sections_on_working_grid(
-            &energies,
-            std::slice::from_ref(&data),
-            temperature,
-            Some(&inst),
-            None,
-        )
-        .unwrap();
-        assert!(
-            !working.layout.is_identity(),
-            "Gaussian resolution must build a non-identity auxiliary grid — else \
-             this test does not exercise the #608 fix"
-        );
-        let model_fixed = PrecomputedTransmissionModel {
-            cross_sections: Arc::new(working.sigma),
-            density_indices: Arc::new(vec![0]),
-            energies: Some(Arc::new(energies.clone())),
-            instrument: Some(Arc::clone(&inst)),
-            resolution_plan: None,
-
-            work_layout: Some(Arc::new(working.layout)),
-        };
-        let t_fixed = model_fixed.evaluate(&[thickness]).unwrap();
-
-        // OLD path: data-grid σ, no layout — broadens on the coarse data grid
-        // (the configuration the pre-#608 spatial pipeline produced).
-        let xs_data = transmission::broadened_cross_sections(
-            &energies,
-            std::slice::from_ref(&data),
-            temperature,
-            Some(&inst),
-            None,
-        )
-        .unwrap();
-        let model_old = PrecomputedTransmissionModel {
-            cross_sections: Arc::new(xs_data),
-            density_indices: Arc::new(vec![0]),
-            energies: Some(Arc::new(energies.clone())),
-            instrument: Some(Arc::clone(&inst)),
-            resolution_plan: None,
-
-            work_layout: None,
-        };
-        let t_old = model_old.evaluate(&[thickness]).unwrap();
-
-        let err_fixed = max_abs_diff(&t_fixed, &t_ref);
-        let err_old = max_abs_diff(&t_old, &t_ref);
-
-        assert!(
-            err_fixed < 1e-9,
-            "aux-grid PrecomputedTransmissionModel must match forward_model to \
-             machine precision over the full grid (got {err_fixed:.3e})"
-        );
-        assert!(
-            err_old > 1e-4 && err_old > 1e4 * err_fixed.max(1e-15),
-            "old coarse-grid path should differ from forward_model far more than \
-             the fixed path (old={err_old:.3e}, fixed={err_fixed:.3e})"
-        );
     }
 
     /// Issue #634: the energy-scale model's FINITE-DIFFERENCE temperature
@@ -3668,15 +3230,15 @@ mod tests {
     /// differences of the (aux-correct) `evaluate`.
     #[test]
     fn issue_608_precomputed_aux_grid_jacobian_matches_fd() {
-        use nereids_physics::resolution::ResolutionFunction;
+        use nereids_physics::resolution::Resolution;
 
         let data = u238_single_resonance();
         let thickness = 0.0005;
         let temperature = 300.0;
         let energies: Vec<f64> = (0..401).map(|i| 4.0 + (i as f64) * 0.015).collect();
         let inst = Arc::new(InstrumentParams {
-            resolution: ResolutionFunction::Gaussian(
-                nereids_physics::resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+            resolution: Resolution::Gaussian(
+                nereids_physics::resolution::GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
             ),
         });
         let working = transmission::broadened_cross_sections_on_working_grid(
@@ -3692,7 +3254,6 @@ mod tests {
             density_indices: Arc::new(vec![0]),
             energies: Some(Arc::new(energies.clone())),
             instrument: Some(Arc::clone(&inst)),
-            resolution_plan: None,
 
             work_layout: Some(Arc::new(working.layout)),
         };
@@ -3732,15 +3293,15 @@ mod tests {
     /// precision over the full grid (the #442 test tolerated 2e-2, interior-only).
     #[test]
     fn issue_608_transmission_fit_temp_path_aux_grid_matches_forward_model() {
-        use nereids_physics::resolution::ResolutionFunction;
+        use nereids_physics::resolution::Resolution;
 
         let data = u238_single_resonance();
         let thickness = 0.0005;
         let temperature = 300.0;
         let energies: Vec<f64> = (0..401).map(|i| 4.0 + (i as f64) * 0.015).collect();
         let inst = Arc::new(InstrumentParams {
-            resolution: ResolutionFunction::Gaussian(
-                nereids_physics::resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+            resolution: Resolution::Gaussian(
+                nereids_physics::resolution::GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
             ),
         });
 
@@ -3777,15 +3338,15 @@ mod tests {
     /// both columns must match central finite differences of `evaluate`.
     #[test]
     fn issue_608_transmission_fit_temp_path_jacobian_matches_fd() {
-        use nereids_physics::resolution::ResolutionFunction;
+        use nereids_physics::resolution::Resolution;
 
         let data = u238_single_resonance();
         let thickness = 0.0005;
         let temperature = 300.0;
         let energies: Vec<f64> = (0..401).map(|i| 4.0 + (i as f64) * 0.015).collect();
         let inst = Arc::new(InstrumentParams {
-            resolution: ResolutionFunction::Gaussian(
-                nereids_physics::resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+            resolution: Resolution::Gaussian(
+                nereids_physics::resolution::GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
             ),
         });
 
@@ -3835,52 +3396,43 @@ mod tests {
         }
     }
 
-    /// Issue #608: EnergyScale must evaluate the TRUE σ at the
-    /// corrected energies on the auxiliary grid — INCLUDING the boundary
-    /// extension points — exactly like `forward_model`, not clamp a precomputed
-    /// σ.  With the U-238 resonance near the grid EDGE (where the pre-fix clamp
-    /// deviated most) and Gaussian resolution active, EnergyScale at identity
-    /// calibration must match `forward_model` — an independent oracle that
-    /// evaluates σ inline — to machine precision over the FULL grid.  This is the
-    /// non-circular replacement for the previous flat-σ/clamp-oracle test (which
-    /// could not detect the boundary deviation).
     #[test]
     fn issue_608_energy_scale_aux_grid_true_sigma_matches_forward_model() {
-        use nereids_physics::resolution::ResolutionFunction;
+        use nereids_physics::resolution::Resolution;
 
         let data = u238_single_resonance();
         let density = 0.01;
-        // Grid placing the U-238 resonance (~6.67 eV) near the UPPER edge, so σ
-        // is strongly non-flat at the boundary — exactly where clamping (the
-        // pre-#608 behaviour) deviated from true physics.
         let energies: Vec<f64> = (0..121).map(|i| 5.0 + (i as f64) * 0.015).collect();
         let inst = Arc::new(InstrumentParams {
-            resolution: ResolutionFunction::Gaussian(
-                nereids_physics::resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+            resolution: Resolution::Gaussian(
+                nereids_physics::resolution::GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
             ),
         });
 
         let model = make_energy_scale_u238(energies.clone(), Some(Arc::clone(&inst)));
-        let t_es = model.evaluate(&[density, 0.0, 1.0]).unwrap();
+        let l_scale = 1.01;
+        let t_es = model.evaluate(&[density, 0.0, l_scale]).unwrap();
+        let true_energies = EnergyScale::calibrate_grid(&energies, 0.0, l_scale, 25.0).unwrap();
+        let true_inst = InstrumentParams {
+            resolution: Resolution::Gaussian(
+                nereids_physics::resolution::GaussianParams::new(25.25, 0.5, 0.005, 0.0).unwrap(),
+            ),
+        };
 
-        // Independent oracle: forward_model evaluates σ inline on the aux grid.
         let sample = SampleParams::new(300.0, vec![(data, density)]).unwrap();
-        let t_ref = transmission::forward_model(&energies, &sample, Some(&inst)).unwrap();
+        let t_ref = transmission::forward_model(&true_energies, &sample, Some(&true_inst)).unwrap();
 
-        // Non-vacuity: the resolution kernel must broaden the spectrum.
-        let t_nores = transmission::forward_model(&energies, &sample, None).unwrap();
+        let t_nores = transmission::forward_model(&true_energies, &sample, None).unwrap();
         let broaden = max_abs_diff(&t_ref, &t_nores);
         assert!(
             broaden > 1e-3 * max_abs(&t_nores),
             "resolution kernel must broaden the spectrum non-trivially (got {broaden:.3e})"
         );
 
-        // True-σ aux-grid EnergyScale matches forward_model over the FULL grid,
-        // including the resonance-near-edge boundary where the old clamp failed.
         let err = max_abs_diff(&t_es, &t_ref);
         assert!(
             err < 1e-9,
-            "EnergyScale identity-calibration evaluate must match forward_model to \
+            "Fitted flight path must reproduce the true-path spectrum to \
              machine precision over the full grid (got {err:.3e})"
         );
     }
@@ -3896,7 +3448,7 @@ mod tests {
     /// density column.
     #[test]
     fn issue_608_energy_scale_grouped_density_matches_forward_model() {
-        use nereids_physics::resolution::ResolutionFunction;
+        use nereids_physics::resolution::Resolution;
         use nereids_testref::fixtures::synthetic_single_resonance;
 
         let iso0 = u238_single_resonance(); // resonance @ ~6.674 eV
@@ -3907,8 +3459,8 @@ mod tests {
         // index shifts T detectably — proven by the swap guard below).
         let energies: Vec<f64> = (0..201).map(|i| 5.0 + (i as f64) * 0.02).collect();
         let inst = Arc::new(InstrumentParams {
-            resolution: ResolutionFunction::Gaussian(
-                nereids_physics::resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+            resolution: Resolution::Gaussian(
+                nereids_physics::resolution::GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
             ),
         });
 
@@ -4006,7 +3558,7 @@ mod tests {
     /// results from the unresolved path (verifies resolution is being applied).
     #[test]
     fn transmission_fit_model_temp_path_resolution_makes_difference() {
-        use nereids_physics::resolution::ResolutionFunction;
+        use nereids_physics::resolution::Resolution;
 
         let data = u238_single_resonance();
         let thickness = 0.0005;
@@ -4014,8 +3566,8 @@ mod tests {
         let energies: Vec<f64> = (0..401).map(|i| 4.0 + (i as f64) * 0.015).collect();
 
         let inst = Arc::new(InstrumentParams {
-            resolution: ResolutionFunction::Gaussian(
-                nereids_physics::resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+            resolution: Resolution::Gaussian(
+                nereids_physics::resolution::GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
             ),
         });
 
@@ -4654,7 +4206,7 @@ mod tests {
     /// bound is ever exceeded so future tightening is straightforward.
     #[test]
     fn partial_gal_with_resolution_matches_fd2() {
-        use nereids_physics::resolution::{ResolutionFunction, ResolutionParams};
+        use nereids_physics::resolution::{GaussianParams, Resolution};
 
         // Tolerance for relative L₂ error on the L_scale column.
         // Measured rel L₂ on this synthetic grid is ~9.3e-4; 3e-3
@@ -4674,9 +4226,7 @@ mod tests {
         // A kernel-too-narrow vacuous-test regression has occurred before;
         // the pre-check guards against re-introducing it.
         let instrument = Some(Arc::new(InstrumentParams {
-            resolution: ResolutionFunction::Gaussian(
-                ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
-            ),
+            resolution: Resolution::Gaussian(GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap()),
         }));
 
         let mut model = make_energy_scale_u238(energies.clone(), instrument)

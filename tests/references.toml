@@ -780,3 +780,39 @@ version = "mpmath 1.3.0, 70 decimal digits"
 ["nereids-core::units::tests::thermal_neutron_with_time_offset"]
 kind = "published"
 source = "IAEA-TECDOC-1681, p. 23 (PDF p. 33), thermal neutron velocity 2200 m/s at 0.0253 eV. Flight time over 22 m is 10 ms."
+
+["nereids-physics::resolution::tests::error_function_values"]
+kind = "other-implementation"
+source = "CPython 3.13.18 math.erfc (Darwin libSystem), scripts/resolution_reference.py."
+
+["nereids-physics::resolution::tests::emission_area_and_mean"]
+kind = "closed-form"
+source = "Ikeda and Carpenter, NIM A239 (1985), 536-544. Gamma(3, alpha) plus Bernoulli(R) times Exp(beta) gives mean 3/alpha + R/beta. Storage integral at t=1 from SciPy 1.17.1 quad, scripts/resolution_reference.py."
+
+["nereids-physics::resolution::tests::rates_on_emission_clock"]
+kind = "closed-form"
+source = "Positive gamma rate; mode of Gamma(3, alpha) = 2/alpha."
+
+["nereids-physics::resolution::tests::detector_bin_quadrature"]
+kind = "other-implementation"
+source = "scripts/resolution_reference.py, SciPy 1.17.1 integrate.quad over emission and detection times."
+
+["nereids-physics::resolution::tests::exponential_area_and_mean"]
+kind = "closed-form"
+source = "Larson ORNL/TM-9179/R8 Eq. III C1 c.2; exponential mean minus mode, computed by SciPy 1.17.1 brentq in scripts/resolution_reference.py."
+
+["nereids-physics::resolution::tests::gaussian_widths_and_quadrature"]
+kind = "closed-form"
+source = "Larson ORNL/TM-9179/R8 III.C.1.a: variance W^2/2, FWHM=2 sqrt(ln 2) W, convolution of Gaussians adds their variances."
+
+["nereids-physics::resolution::tests::rebound_path_and_window_support"]
+kind = "closed-form"
+source = "The emission delay is independent of the detector flight path; equal physical paths give identical transforms and support includes delayed arrivals."
+
+["nereids-physics::resolution::tests::delayed_linear_spectrum_at_window_edge"]
+kind = "closed-form"
+source = "Translation of a linear function by mean delay: a symmetric triangle centered at 1 us maps 0.6 + 0.1 (t - 100) to 0.5 at t = 100 us."
+
+["nereids-physics::resolution::tests::emission_mean_between_reference_energies"]
+kind = "closed-form"
+source = "Ikeda and Carpenter, NIM A 239 (1985) 536: 3/alpha(E) + R/beta = 2.5 microseconds at 9 eV."

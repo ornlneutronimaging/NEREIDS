@@ -18,7 +18,7 @@ use nereids_fitting::transmission_model::{
     EnergyScaleTransmissionModel, MultiplicativeBaselineModel, NormalizedTransmissionModel,
     PrecomputedTransmissionModel, TransmissionFitModel,
 };
-use nereids_physics::resolution::ResolutionFunction;
+use nereids_physics::resolution::Resolution;
 use nereids_physics::transmission::InstrumentParams;
 
 use crate::error::PipelineError;
@@ -29,7 +29,7 @@ use crate::error::PipelineError;
 /// Gaussian-resolution path.
 type PrecomputedWorkXs = (
     Arc<Vec<Vec<f64>>>,
-    Arc<nereids_physics::transmission::WorkingGridLayout>,
+    Arc<nereids_physics::resolution::WorkingGrid>,
 );
 
 /// SAMMY-style normalization and background configuration.
@@ -264,7 +264,7 @@ pub struct UnifiedFitConfig {
     resonance_data: Vec<ResonanceData>,
     isotope_names: Vec<String>,
     temperature_k: f64,
-    resolution: Option<ResolutionFunction>,
+    resolution: Option<Resolution>,
     initial_densities: Vec<f64>,
     fit_temperature: bool,
     compute_covariance: bool,
@@ -292,32 +292,8 @@ pub struct UnifiedFitConfig {
 
     // ── Precomputed caches (injected by spatial_map_typed) ──
     precomputed_cross_sections: Option<Arc<Vec<Vec<f64>>>>,
-    /// Doppler-broadened σ on the **working grid** + the working-grid layout,
-    /// injected by [`spatial_map_typed`] for the fixed-calibration /
-    /// fixed-temperature precomputed path (issue #608).
-    ///
-    /// When a Gaussian resolution function is active, the working grid is the
-    /// auxiliary extended grid (boundary extension + resonance fine-structure);
-    /// storing σ there lets each per-pixel [`PrecomputedTransmissionModel`]
-    /// apply Beer-Lambert + resolution on the working grid and extract the data
-    /// points last — matching `forward_model`.  For tabulated / no resolution
-    /// the working grid IS the data grid and this is `None` (the model uses the
-    /// data-grid `precomputed_cross_sections` directly).
-    ///
-    /// `precomputed_cross_sections` still carries the **data-grid** σ for the
-    /// shape validation; this field is the separate
-    /// working-grid copy consumed only by `build_transmission_model`'s
-    /// precomputed branch.
+    /// Cross sections sampled at the extended working energies.
     precomputed_work_cross_sections: Option<PrecomputedWorkXs>,
-    /// Resolution broadening plan built once for `(energies, resolution)`.
-    ///
-    /// Populated by [`spatial_map_typed`] when the data grid is shared
-    /// across every pixel, so each per-pixel fit reuses a single
-    /// hoisted TOF / kernel-interpolation / bracket table instead of
-    /// rebuilding it every broadening call.  `None` ⇒ the fit-model
-    /// layer falls back to the per-call broadening path with byte-
-    /// identical output.
-    precomputed_resolution_plan: Option<Arc<nereids_physics::resolution::ResolutionPlan>>,
 
     // ── Energy-scale calibration (SAMMY TZERO equivalent) ──
     /// Fit the time origin and flight path scale.
@@ -339,24 +315,7 @@ pub struct UnifiedFitConfig {
     energy_scale_seed_enabled: bool,
 
     // ── Fit energy range restriction (SAMMY EMIN/EMAX equivalent) ──
-    /// User-specified fit-energy-range restriction.  When `Some((min,
-    /// max))`, the configured `energies` grid is expected to extend
-    /// beyond `[min, max]` by a kernel-margin (~5×FWHM); the GUI / pre-
-    /// processing layer slices the input data to that extended grid
-    /// before constructing this config.  The solver cost functions
-    /// (LM transmission and joint-Poisson PBD) mask residuals outside
-    /// `[min, max]` to zero so resonance contributions just inside the
-    /// boundaries are correctly broadened.
-    ///
-    /// `None` (default) = full grid, no masking.  Reduced χ² / dof
-    /// counts are computed against the active bin count when masking
-    /// is in effect.  SAMMY equivalent: the `EMIN` / `EMAX` analysis
-    /// limits (INPut-file card set 2, manual Table VI A.1); the kernel
-    /// margin follows the same endpoint-extension principle as SAMMY's
-    /// auxiliary grid (general construction Sec. III.A.2(c); the
-    /// quantitative `[Emin − Wmin, Emax + Wmax]` statement is in the
-    /// Leal-Hwang procedure, Sec. III.B.2), with a deliberately
-    /// conservative 5×FWHM margin.
+    /// Optional energy interval in eV used for residuals and degrees of freedom.
     fit_energy_range: Option<(f64, f64)>,
 
     // ── Isotope group mapping (optional) ──
@@ -396,7 +355,7 @@ impl UnifiedFitConfig {
         resonance_data: Vec<ResonanceData>,
         isotope_names: Vec<String>,
         temperature_k: f64,
-        resolution: Option<ResolutionFunction>,
+        resolution: Option<Resolution>,
         initial_densities: Vec<f64>,
     ) -> Result<Self, FitConfigError> {
         if energies.is_empty() {
@@ -441,7 +400,6 @@ impl UnifiedFitConfig {
             counts_enable_polish: None,
             precomputed_cross_sections: None,
             precomputed_work_cross_sections: None,
-            precomputed_resolution_plan: None,
 
             fit_energy_scale: false,
             t0_init_us: 0.0,
@@ -603,47 +561,14 @@ impl UnifiedFitConfig {
         self
     }
 
-    /// Attach the **working-grid** Doppler-broadened σ + its layout for the
-    /// fixed-calibration / fixed-temperature precomputed path (issue #608).
-    ///
-    /// When set, `build_transmission_model` builds a
-    /// [`PrecomputedTransmissionModel`] whose σ live on the working grid and
-    /// whose `evaluate` / `analytical_jacobian` apply resolution on the working
-    /// grid and extract the data points last — matching `forward_model`.  The
-    /// data-grid `precomputed_cross_sections` must still be set (for the
-    /// shape validation); for tabulated / no
-    /// resolution the working grid equals the data grid and this is left
-    /// `None`.
-    ///
-    /// The σ + layout are not validated here (this is an infallible builder
-    /// setter); shape/consistency are checked once up front in
-    /// `validate_precomputed_cross_sections`, which every public entry point
-    /// (`fit_spectrum_typed`, `spatial_map_typed`)
-    /// calls before any forward-model build or per-pixel loop — mirroring how
-    /// [`Self::with_precomputed_cross_sections`] is validated.
+    /// Cross sections sampled at the extended working energies.
     #[must_use]
     pub fn with_precomputed_work_cross_sections(
         mut self,
         xs: Arc<Vec<Vec<f64>>>,
-        layout: Arc<nereids_physics::transmission::WorkingGridLayout>,
+        layout: Arc<nereids_physics::resolution::WorkingGrid>,
     ) -> Self {
         self.precomputed_work_cross_sections = Some((xs, layout));
-        self
-    }
-
-    /// Attach a prebuilt resolution plan for the config's energy grid.
-    ///
-    /// The caller (typically `spatial_map_typed`) must ensure that
-    /// `plan.target_energies()` equals `self.energies()`, otherwise
-    /// the fit-model layer will return either a length-mismatch
-    /// error or `ResolutionError::PlanGridMismatch` (for a different
-    /// same-length grid) on the first broadening call.
-    #[must_use]
-    pub fn with_precomputed_resolution_plan(
-        mut self,
-        plan: Arc<nereids_physics::resolution::ResolutionPlan>,
-    ) -> Self {
-        self.precomputed_resolution_plan = Some(plan);
         self
     }
 
@@ -739,7 +664,7 @@ impl UnifiedFitConfig {
     pub fn temperature_k(&self) -> f64 {
         self.temperature_k
     }
-    pub fn resolution(&self) -> Option<&ResolutionFunction> {
+    pub fn resolution(&self) -> Option<&Resolution> {
         self.resolution.as_ref()
     }
     pub fn initial_densities(&self) -> &[f64] {
@@ -2284,7 +2209,6 @@ fn build_transmission_model(
         )
         .map_err(PipelineError::Transmission)?;
         if working.layout.is_identity() {
-            // Tabulated / no resolution: the working grid IS the data grid.
             computed_xs_storage = Arc::new(working.sigma);
             Some(&computed_xs_storage)
         } else {
@@ -2337,7 +2261,6 @@ fn build_transmission_model(
                     .as_ref()
                     .map(|_| Arc::new(config.energies.clone())),
                 instrument,
-                resolution_plan: None,
 
                 work_layout: Some(Arc::new(working.layout)),
             }));
@@ -2368,14 +2291,9 @@ fn build_transmission_model(
             Arc::clone(xs)
         };
 
-        // Issue #608: prefer the WORKING-grid σ + layout when the spatial
-        // builder injected it (Gaussian resolution → auxiliary extended grid).
-        // The model then applies resolution on the working grid and extracts
-        // the data points last.  When absent (tabulated / no resolution) the
-        // working grid is the data grid: use the data-grid σ with no layout.
         let (effective_xs, work_layout): (
             Arc<Vec<Vec<f64>>>,
-            Option<Arc<nereids_physics::transmission::WorkingGridLayout>>,
+            Option<Arc<nereids_physics::resolution::WorkingGrid>>,
         ) = match &config.precomputed_work_cross_sections {
             Some((work_xs, layout)) => (collapse_by_groups(work_xs), Some(Arc::clone(layout))),
             None => (collapse_by_groups(xs), None),
@@ -2386,11 +2304,6 @@ fn build_transmission_model(
             .resolution
             .clone()
             .map(|r| Arc::new(InstrumentParams { resolution: r }));
-        let resolution_plan = if instrument.is_some() {
-            config.precomputed_resolution_plan.clone()
-        } else {
-            None
-        };
         return Ok(Box::new(PrecomputedTransmissionModel {
             cross_sections: effective_xs,
             density_indices: Arc::new((0..n_params).collect()),
@@ -2398,7 +2311,6 @@ fn build_transmission_model(
                 .as_ref()
                 .map(|_| Arc::new(config.energies.clone())),
             instrument,
-            resolution_plan,
 
             work_layout,
         }));
@@ -2417,22 +2329,14 @@ fn build_transmission_model(
         .density_indices
         .clone()
         .unwrap_or_else(|| (0..n_density_params).collect());
-    let resolution_plan = if instrument.is_some() {
-        config.precomputed_resolution_plan.clone()
-    } else {
-        None
-    };
-    Ok(Box::new(
-        TransmissionFitModel::new(
-            config.energies.clone(),
-            config.resonance_data.clone(),
-            config.temperature_k,
-            instrument,
-            (density_indices, density_ratios),
-            temperature_index,
-        )?
-        .with_resolution_plan(resolution_plan),
-    ))
+    Ok(Box::new(TransmissionFitModel::new(
+        config.energies.clone(),
+        config.resonance_data.clone(),
+        config.temperature_k,
+        instrument,
+        (density_indices, density_ratios),
+        temperature_index,
+    )?))
 }
 
 /// Uncertainty of the full-layout parameter `full_index`, read from the
@@ -3111,7 +3015,6 @@ mod tests {
             density_indices: Arc::new(vec![0]),
             energies: None,
             instrument: None,
-            resolution_plan: None,
 
             work_layout: None,
         };
@@ -3480,7 +3383,6 @@ mod tests {
             density_indices: Arc::new(vec![0]),
             energies: None,
             instrument: None,
-            resolution_plan: None,
 
             work_layout: None,
         };
@@ -3864,7 +3766,7 @@ mod tests {
     /// so a no-op fit cannot pass (non-vacuity).
     ///
     /// Oracle-dependency note: the truth grid is built with the SAME
-    /// `corrected_energy_grid` transform the fitter is pinned to, so a
+    /// energy calibration the fitter is pinned to, so a
     /// sign/convention error in that shared transform would cancel here.
     /// The convention itself is covered independently: the Python
     /// `TestFitEnergyScaleRecovery` derives measured energies through a
@@ -4887,18 +4789,18 @@ mod tests {
     /// `ShapeMismatch` instead of a per-pixel panic.
     #[test]
     fn validate_precomputed_work_cross_sections_error_branches() {
-        use nereids_physics::transmission::WorkingGridLayout;
+        use nereids_physics::resolution::WorkingGrid;
         let data = u238_single_resonance();
         let energies: Vec<f64> = (0..11).map(|i| 1.0 + (i as f64) * 0.1).collect();
         let n_e = energies.len();
         let n_work = n_e + 2; // a non-identity aux grid
         let good_layout = || {
-            Arc::new(WorkingGridLayout {
+            Arc::new(WorkingGrid {
                 energies: (0..n_work).map(|i| 1.0 + (i as f64) * 0.09).collect(),
                 data_indices: (0..n_e).collect(),
             })
         };
-        let cfg = |work_xs: Vec<Vec<f64>>, layout: Arc<WorkingGridLayout>| {
+        let cfg = |work_xs: Vec<Vec<f64>>, layout: Arc<WorkingGrid>| {
             UnifiedFitConfig::new(
                 energies.clone(),
                 vec![data.clone()],
@@ -4935,13 +4837,13 @@ mod tests {
             "rows but",
         );
         // layout maps a different number of data points than config.energies
-        let short = Arc::new(WorkingGridLayout {
+        let short = Arc::new(WorkingGrid {
             energies: (0..n_work).map(|i| 1.0 + (i as f64) * 0.09).collect(),
             data_indices: (0..n_e - 1).collect(),
         });
         expect(&cfg(vec![vec![1.0; n_work]], short), "layout maps");
         // layout index out of range for the working grid
-        let oor = Arc::new(WorkingGridLayout {
+        let oor = Arc::new(WorkingGrid {
             energies: (0..n_work).map(|i| 1.0 + (i as f64) * 0.09).collect(),
             data_indices: {
                 let mut v: Vec<usize> = (0..n_e).collect();
@@ -5870,8 +5772,8 @@ mod tests {
         }
 
         // Arm 2: Gaussian resolution (auxiliary extended working grid, #608).
-        let res = nereids_physics::resolution::ResolutionFunction::Gaussian(
-            nereids_physics::resolution::ResolutionParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
+        let res = nereids_physics::resolution::Resolution::Gaussian(
+            nereids_physics::resolution::GaussianParams::new(25.0, 0.5, 0.005, 0.0).unwrap(),
         );
         let config_res = UnifiedFitConfig::new(
             energies.clone(),
@@ -5897,13 +5799,6 @@ mod tests {
             );
         }
 
-        // Arm 3 (review R3): tabulated resolution — build_aux_grid returns
-        // None for ResolutionFunction::Tabulated, so this exercises the
-        // identity-layout arm WITH an instrument attached (the working
-        // grid IS the data grid; resolution applies on it after
-        // Beer-Lambert).  A plausible production input now that tabulated
-        // VENUS kernels landed (#631), and the arm the two pins above do
-        // not cover.
         let tab_text = "header\n---\n\
              5.0 0.0\n\
              -0.01 0.0\n\
@@ -5920,7 +5815,7 @@ mod tests {
              0.02 0.0\n";
         let tab = nereids_physics::resolution::TabulatedResolution::from_text(tab_text, 25.0)
             .expect("synthetic tabulated kernel parses");
-        let res_tab = nereids_physics::resolution::ResolutionFunction::Tabulated(Arc::new(tab));
+        let res_tab = nereids_physics::resolution::Resolution::Tabulated(Arc::new(tab));
         let config_tab = UnifiedFitConfig::new(
             energies.clone(),
             vec![data.clone()],

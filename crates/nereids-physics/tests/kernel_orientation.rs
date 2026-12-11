@@ -15,16 +15,10 @@
 //!
 //! The synthetic kernel goes through [`TabulatedResolution::from_text`]
 //! so the parser is part of the pinned path, and the assertions run
-//! through BOTH the direct path (`apply_resolution`) and the plan path
-//! (`build_resolution_plan` + `apply_resolution_with_plan`).
-
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use nereids_physics::resolution::{
-    ResolutionFunction, TabulatedResolution, apply_resolution, apply_resolution_with_plan,
-    build_resolution_plan,
-};
+use nereids_physics::resolution::{Resolution, TabulatedResolution, working_grid};
 
 const FLIGHT_PATH_M: f64 = 25.0;
 const E0: f64 = 20.0;
@@ -91,7 +85,7 @@ fn dip_moments(broadened: &[f64], energies: &[f64]) -> (f64, f64) {
 }
 
 fn grid_and_dip() -> (Vec<f64>, Vec<f64>) {
-    let n = 8001;
+    let n = 1601;
     let energies: Vec<f64> = (0..n)
         .map(|i| (E0 - 3.0) + 6.0 * i as f64 / (n - 1) as f64)
         .collect();
@@ -108,10 +102,13 @@ fn delayed_tail_shifts_broadened_dip_to_lower_energy() {
         .expect("synthetic kernel must parse");
     let (energies, spectrum) = grid_and_dip();
 
-    let res = ResolutionFunction::Tabulated(Arc::new(tab));
+    let res = Resolution::Tabulated(Arc::new(tab));
 
     // Direct path.
-    let direct = apply_resolution(&energies, &spectrum, &res).expect("direct broaden");
+    let grid = working_grid(&energies, &res).unwrap();
+    let direct = res
+        .broaden(&grid, &grid.extend_spectrum(&spectrum).unwrap())
+        .unwrap();
 
     // Non-vacuity pre-check (same guard idea as
     // `common::assert_kernel_broadens` in the VENUS USR tests): the
@@ -138,18 +135,5 @@ fn delayed_tail_shifts_broadened_dip_to_lower_energy() {
     assert!(
         skew < 0.0,
         "broadened dip must be skewed toward LOWER energy: got skew {skew:+.3e}"
-    );
-
-    // Plan path must agree in sign (bit-exactness with the direct path
-    // is pinned elsewhere; this guards the orientation specifically).
-    let plan = build_resolution_plan(&energies, &res)
-        .expect("plan build")
-        .expect("tabulated resolution must yield a plan");
-    let planned =
-        apply_resolution_with_plan(Some(&plan), &energies, &spectrum, &res).expect("plan broaden");
-    let (shift_p, skew_p) = dip_moments(&planned, &energies);
-    assert!(
-        shift_p < 0.0 && skew_p < 0.0,
-        "plan path orientation: shift {shift_p:+.4e}, skew {skew_p:+.3e}"
     );
 }

@@ -126,3 +126,10 @@ fn file3_contains_dilute_cross_section(range: &UrrData) -> bool {
 use nereids_endf::rml::Level;
 fn radiative_width_ev(level: &Level) -> f64 { level.gamma_gamma }
 ```
+
+## e_high
+
+```rust
+use nereids_endf::resonance::UrrData;
+fn energy_window(urr: &UrrData) -> (f64, f64) { (urr.e_low, urr.e_high) }
+```

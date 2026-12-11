@@ -1,0 +1,112 @@
+use super::{Resolution, ResolutionError};
+use nereids_core::units::EnergyScale;
+
+#[derive(Clone, Debug)]
+pub struct WorkingGrid {
+    pub energies: Vec<f64>,
+    pub data_indices: Vec<usize>,
+}
+
+impl WorkingGrid {
+    pub fn identity(energies: &[f64]) -> Self {
+        Self {
+            energies: energies.to_vec(),
+            data_indices: (0..energies.len()).collect(),
+        }
+    }
+    pub fn is_identity(&self) -> bool {
+        self.data_indices.len() == self.energies.len()
+            && self.data_indices.iter().copied().eq(0..self.energies.len())
+    }
+    pub fn extract(&self, values: &[f64]) -> Vec<f64> {
+        self.data_indices.iter().map(|&i| values[i]).collect()
+    }
+
+    /// Extend sampled data with constant endpoint values.
+    pub fn extend_spectrum(&self, values: &[f64]) -> Result<Vec<f64>, ResolutionError> {
+        if values.len() != self.data_indices.len()
+            || self.data_indices.iter().any(|&i| i >= self.energies.len())
+            || self.data_indices.windows(2).any(|i| i[0] >= i[1])
+        {
+            return Err(ResolutionError::LengthMismatch);
+        }
+        if values.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut out = vec![values[0]; self.energies.len()];
+        for (index, &value) in self.data_indices.iter().zip(values) {
+            out[*index] = value;
+        }
+        for (indices, ends) in self.data_indices.windows(2).zip(values.windows(2)) {
+            let (a, b) = (indices[0], indices[1]);
+            for i in a + 1..b {
+                let f =
+                    (self.energies[i] - self.energies[a]) / (self.energies[b] - self.energies[a]);
+                out[i] = ends[0] + f * (ends[1] - ends[0]);
+            }
+        }
+        out[*self.data_indices.last().unwrap()..].fill(*values.last().unwrap());
+        Ok(out)
+    }
+}
+
+pub fn working_grid(
+    energies: &[f64],
+    resolution: &Resolution,
+) -> Result<WorkingGrid, ResolutionError> {
+    if energies.iter().any(|e| !e.is_finite() || *e <= 0.0)
+        || energies.windows(2).any(|e| e[1] <= e[0])
+    {
+        return Err(ResolutionError::UnsortedEnergies);
+    }
+    if energies.is_empty() {
+        return Ok(WorkingGrid::identity(energies));
+    }
+    let scale = EnergyScale::nominal(resolution.flight_path_m());
+    let last = energies.len() - 1;
+    let earliest = scale.tof_us(energies[last]);
+    let latest = scale.tof_us(energies[0]);
+    let (lo, hi) = resolution.flight_bounds(earliest, latest)?;
+    let emin = if hi == f64::INFINITY {
+        0.0
+    } else if hi == latest {
+        energies[0]
+    } else {
+        scale.energy_ev(hi)
+    };
+    let low_extent = (energies[0] - emin).max(0.0);
+    let high_extent = (earliest - lo).max(0.0);
+    let low_step = if last == 0 {
+        low_extent.max(energies[0] * 1e-6) / 64.0
+    } else {
+        energies[1] - energies[0]
+    };
+    let high_step = if last == 0 {
+        high_extent.max(earliest * 1e-6) / 64.0
+    } else {
+        scale.tof_us(energies[last - 1]) - earliest
+    };
+    let nlow = (low_extent / low_step).ceil();
+    let nhigh = (high_extent / high_step).ceil();
+    if !nlow.is_finite() || !nhigh.is_finite() || nlow + nhigh > 1_000_000.0 {
+        return Err(ResolutionError::GridRange);
+    }
+    let mut work = Vec::new();
+    for i in (1..=nlow as usize).rev() {
+        let steps = if emin == 0.0 { nlow + 0.5 } else { nlow };
+        work.push(energies[0] - low_extent * (i as f64 / steps));
+    }
+    let start = work.len();
+    work.extend_from_slice(energies);
+    for i in 1..=nhigh as usize {
+        let steps = if lo == 0.0 { nhigh + 0.5 } else { nhigh };
+        work.push(scale.energy_ev(earliest - (earliest - lo) * (i as f64 / steps)));
+    }
+    if work.iter().any(|e| !e.is_finite() || *e <= 0.0) || work.windows(2).any(|e| e[1] <= e[0]) {
+        return Err(ResolutionError::GridRange);
+    }
+    Ok(WorkingGrid {
+        energies: work,
+        data_indices: (start..start + energies.len()).collect(),
+    })
+}

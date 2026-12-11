@@ -1,0 +1,246 @@
+use super::ResolutionError;
+
+#[derive(Clone, Copy, Debug)]
+pub struct GaussianParams {
+    pub(super) flight_path_m: f64,
+    delta_t_us: f64,
+    delta_l_m: f64,
+    delta_e_us: f64,
+}
+
+impl GaussianParams {
+    /// Construct a Gaussian from its timing and path exp(−x²/W²) widths and exponential decay time.
+    pub fn new(
+        flight_path_m: f64,
+        delta_t_us: f64,
+        delta_l_m: f64,
+        delta_e_us: f64,
+    ) -> Result<Self, ResolutionError> {
+        if !flight_path_m.is_finite() || flight_path_m <= 0.0 {
+            return Err(ResolutionError::InvalidFlightPath);
+        }
+        for (name, width) in [
+            ("delta_t_us", delta_t_us),
+            ("delta_l_m", delta_l_m),
+            ("delta_e_us", delta_e_us),
+        ] {
+            if !width.is_finite() || width < 0.0 {
+                return Err(ResolutionError::InvalidWidth(name));
+            }
+        }
+        Ok(Self {
+            flight_path_m,
+            delta_t_us,
+            delta_l_m,
+            delta_e_us,
+        })
+    }
+
+    pub fn from_sigma(
+        path: f64,
+        timing_us: f64,
+        length_m: f64,
+        decay_us: f64,
+    ) -> Result<Self, ResolutionError> {
+        Self::new(
+            path,
+            timing_us * std::f64::consts::SQRT_2,
+            length_m * std::f64::consts::SQRT_2,
+            decay_us,
+        )
+    }
+    pub fn from_fwhm(
+        path: f64,
+        timing_us: f64,
+        length_m: f64,
+        decay_us: f64,
+    ) -> Result<Self, ResolutionError> {
+        let factor = 2.0 * std::f64::consts::LN_2.sqrt();
+        Self::new(path, timing_us / factor, length_m / factor, decay_us)
+    }
+    pub fn flight_path_m(&self) -> f64 {
+        self.flight_path_m
+    }
+    pub fn delta_t_us(&self) -> f64 {
+        self.delta_t_us
+    }
+    pub fn delta_l_m(&self) -> f64 {
+        self.delta_l_m
+    }
+    pub(super) fn time_width(&self, flight: f64) -> f64 {
+        self.delta_t_us
+            .hypot(self.delta_l_m / self.flight_path_m * flight)
+    }
+
+    pub(super) fn kernel(&self, flight: f64) -> Gaussian {
+        Gaussian::new(self.time_width(flight), self.delta_e_us)
+    }
+}
+
+pub(super) struct Gaussian {
+    width: f64,
+    decay: f64,
+    mode: f64,
+}
+
+// Larson, ORNL/TM-9179/R8, III.C.1.c.2.
+fn scaled_tail(x: f64, c: f64) -> f64 {
+    let z = c - x;
+    if z > 20.0 {
+        let mut sum = 1.0;
+        let mut term = 1.0;
+        for k in 1.. {
+            term *= -((2 * k - 1) as f64) / (2.0 * z * z);
+            let next = sum + term;
+            if next == sum {
+                break;
+            }
+            sum = next;
+        }
+        return (-x * x).exp() * sum / (std::f64::consts::PI.sqrt() * z);
+    }
+    let erfc = complementary_error(z);
+    if erfc == 0.0 {
+        return 0.0;
+    }
+    ((c - 2.0 * x) * c + erfc.ln()).exp()
+}
+
+pub(super) fn complementary_error(x: f64) -> f64 {
+    libm::erfc(x)
+}
+
+impl Gaussian {
+    fn new(width: f64, decay: f64) -> Self {
+        let mut mode = 0.0;
+        if width > 0.0 && decay > 0.0 {
+            let c = 0.5 * width / decay;
+            let mut lo = 0.0;
+            let mut hi = decay.min(30.0 * width);
+            for _ in 0..52 {
+                let mid = 0.5 * (lo + hi);
+                let x = mid / width;
+                if c * std::f64::consts::PI.sqrt() * scaled_tail(x, c) < (-x * x).exp() {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            mode = (lo + hi) * 0.5;
+        }
+        Self { width, decay, mode }
+    }
+    pub(super) fn convolve_energy(
+        &self,
+        center: f64,
+        jacobian: f64,
+        energies: &[f64],
+        spectrum: &[f64],
+        index: usize,
+    ) -> f64 {
+        if self.width == 0.0 && self.decay == 0.0 {
+            return spectrum[index];
+        }
+        let (lo, hi) = self.support();
+        let start = energies
+            .partition_point(|&e| e < center + jacobian * lo)
+            .saturating_sub(1);
+        let end = energies
+            .partition_point(|&e| e <= center + jacobian * hi)
+            .min(energies.len() - 1);
+        let mut sum = 0.0;
+        let mut norm = 0.0;
+        for j in start..end {
+            let a = (energies[j] - center) / jacobian;
+            let b = (energies[j + 1] - center) / jacobian;
+            let p = self.probability(a, b);
+            if p <= 0.0 {
+                continue;
+            }
+            let width = b - a;
+            let moment = if self.width == 0.0 {
+                let t = a.max(0.0);
+                (t - a) * p + self.decay * p - (b - t) * (-b / self.decay).exp()
+            } else {
+                let za = (a + self.mode) / self.width;
+                let zb = (b + self.mode) / self.width;
+                let normal_mass = if za > 0.0 {
+                    0.5 * (complementary_error(za) - complementary_error(zb))
+                } else {
+                    0.5 * (complementary_error(-zb) - complementary_error(-za))
+                };
+                let mut moment = self.width / (2.0 * std::f64::consts::PI.sqrt())
+                    * ((-za * za).exp() - (-zb * zb).exp())
+                    - (a + self.mode) * normal_mass;
+                if self.decay > 0.0 {
+                    moment += self.decay * p
+                        - 0.5 * width * scaled_tail(zb, self.width / (2.0 * self.decay));
+                }
+                moment
+            };
+            let upper = (moment / width).clamp(0.0, p);
+            sum += (p - upper) * spectrum[j] + upper * spectrum[j + 1];
+            norm += p;
+        }
+        if norm > 0.0 {
+            sum / norm
+        } else {
+            spectrum[index]
+        }
+    }
+
+    pub(super) fn support(&self) -> (f64, f64) {
+        (
+            -7.0 * self.width - self.mode,
+            7.0 * self.width + 38.0 * self.decay - self.mode,
+        )
+    }
+    pub(super) fn probability(&self, lo: f64, hi: f64) -> f64 {
+        if self.width == 0.0 && self.decay == 0.0 {
+            return f64::from(lo <= 0.0 && hi > 0.0);
+        }
+        if lo + self.mode > 0.0 {
+            return (self.survival(lo) - self.survival(hi)).clamp(0.0, 1.0);
+        }
+        (self.cdf(hi) - self.cdf(lo)).clamp(0.0, 1.0)
+    }
+
+    fn survival(&self, delay: f64) -> f64 {
+        let t = delay + self.mode;
+        if t == f64::INFINITY {
+            return 0.0;
+        }
+        if self.width == 0.0 {
+            return (-t / self.decay).exp();
+        }
+        let x = t / self.width;
+        let normal = 0.5 * complementary_error(x);
+        if self.decay == 0.0 {
+            return normal;
+        }
+        (normal + 0.5 * scaled_tail(x, 0.5 * self.width / self.decay)).clamp(0.0, 1.0)
+    }
+
+    pub(super) fn cdf(&self, delay: f64) -> f64 {
+        let t = delay + self.mode;
+        if self.width == 0.0 {
+            if t <= 0.0 {
+                return 0.0;
+            }
+            return if self.decay == 0.0 {
+                1.0
+            } else {
+                -(-t / self.decay).exp_m1()
+            };
+        }
+        let x = t / self.width;
+        if !x.is_finite() {
+            return f64::from(x > 0.0);
+        }
+        let normal = 0.5 * complementary_error(-x);
+        if self.decay == 0.0 {
+            return normal;
+        }
+        (normal - 0.5 * scaled_tail(x, 0.5 * self.width / self.decay)).clamp(0.0, 1.0)
+    }
+}

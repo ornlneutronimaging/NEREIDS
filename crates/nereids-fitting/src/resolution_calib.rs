@@ -7,7 +7,7 @@
 //! fit unknown samples ([`crate::transmission_model`] / the typed fitters).
 //!
 //! Mechanism: an outer [`crate::nelder_mead`] optimizer over the few resolution
-//! parameters; each evaluation builds a [`ResolutionFunction`] from the
+//! parameters; each evaluation builds a [`Resolution`] from the
 //! parameter vector, runs the existing [`forward_model`] at the fixed
 //! [`SampleParams`], and returns χ²/dof after analytically fitting a
 //! normalization (`anorm`) and optional low-order baseline (so a baseline offset
@@ -34,10 +34,10 @@
 
 use std::sync::Arc;
 
-use nereids_physics::ikeda_carpenter::{
+use nereids_physics::resolution::ikeda_carpenter::{
     EnergyLaw, IkedaCarpenter, IkedaCarpenterParams, SynthesisGrid,
 };
-use nereids_physics::resolution::{ResolutionFunction, ResolutionParams, TabulatedResolution};
+use nereids_physics::resolution::{GaussianParams, Resolution, TabulatedResolution};
 use nereids_physics::transmission::{InstrumentParams, SampleParams, forward_model};
 
 use crate::error::FittingError;
@@ -408,7 +408,7 @@ pub struct CalibrationResult {
     /// [`prior_penalty`](Self::prior_penalty).
     pub chi2_dof: f64,
     /// The calibrated resolution, ready to pin into a sample fit.
-    pub resolution: ResolutionFunction,
+    pub resolution: Resolution,
     /// Optimizer iterations of the winning restart.
     pub iterations: usize,
     /// Whether the winning restart self-converged.
@@ -450,20 +450,20 @@ fn build_resolution(
     e_min: f64,
     e_max: f64,
     cfg: &CalibrationConfig,
-) -> Result<ResolutionFunction, FittingError> {
+) -> Result<Resolution, FittingError> {
     match family {
         ResolutionFamily::Gaussian => {
             let params =
-                ResolutionParams::new(cfg.flight_path_m, theta[0].abs(), theta[1].abs(), 0.0)
+                GaussianParams::new(cfg.flight_path_m, theta[0].abs(), theta[1].abs(), 0.0)
                     .map_err(|e| FittingError::EvaluationFailed(format!("gaussian res: {e:?}")))?;
-            Ok(ResolutionFunction::Gaussian(params))
+            Ok(Resolution::Gaussian(params))
         }
         ResolutionFamily::UdrCorr { base } => {
             let s0 = theta[0].exp().clamp(UDR_S0_MIN, UDR_S0_MAX);
             let corrected = base
                 .width_corrected(s0, theta[1], UDR_E_REF)
                 .map_err(|e| FittingError::EvaluationFailed(format!("udr_corr width: {e}")))?;
-            Ok(ResolutionFunction::Tabulated(Arc::new(corrected)))
+            Ok(Resolution::Tabulated(Arc::new(corrected)))
         }
         ResolutionFamily::IkedaCarpenter { fit_psr } => {
             // θ = [ln a0, ln a1, ln β, R, (PSR FWHM µs iff fit_psr)] — see the
@@ -499,7 +499,7 @@ fn build_resolution(
             };
             let ic = IkedaCarpenter::new(params, cfg.flight_path_m, &grid)
                 .map_err(|e| FittingError::EvaluationFailed(format!("ic res: {e:?}")))?;
-            Ok(ResolutionFunction::IkedaCarpenter(Arc::new(ic)))
+            Ok(Resolution::IkedaCarpenter(Arc::new(ic)))
         }
     }
 }
@@ -643,7 +643,7 @@ fn solve_small(a: &[f64], b: &[f64], k: usize) -> Option<Vec<f64>> {
 ///
 /// Returns the fitted shape parameters, the reduced **data** χ²/dof, the fitted (or
 /// pinned) `(t0, L_scale)`, the prior penalty, the calibrated
-/// [`ResolutionFunction`] (ready to pin), the free-parameter count
+/// [`Resolution`] (ready to pin), the free-parameter count
 /// ([`CalibrationResult::n_free_params`]), and the pinned-bound report
 /// ([`CalibrationResult::bounds_hit`]).
 ///
@@ -837,10 +837,7 @@ pub fn calibrate_resolution(
     // every energy, i.e. `t0 < min(tof)`. Far outside ±5 µs in
     // the eV regime, but clamp defensively so a wide window can never make it bite.
     let min_tof = nereids_core::units::EnergyScale::nominal(config.flight_path_m).tof_us(e_max);
-    // The (pinned or prior-mean) t0 center must itself be feasible: corrected_energy_grid
-    // needs `t0 < min(tof)` for every energy. In the eV regime min_tof ≫ 5 µs, but a
-    // short flight path or very high E_max can shrink it — reject up front with a precise
-    // message instead of a late, generic "corrected TOF ≤ 0" from the final recompute.
+    // The time-origin center must give positive flight times.
     if config.position_t0_center_us >= min_tof {
         return Err(FittingError::InvalidConfig(format!(
             "position_t0_center_us ({:.3} µs) must be below the shortest flight time \
@@ -949,8 +946,11 @@ pub fn calibrate_resolution(
             let Ok(res) = build_resolution(&family, theta, e_min, e_max, config) else {
                 return Ok(f64::INFINITY);
             };
-            let inst = InstrumentParams { resolution: res };
             let (t0, l_scale) = unpack_position(theta);
+            let Ok(resolution) = res.with_flight_path(config.flight_path_m * l_scale) else {
+                return Ok(f64::INFINITY);
+            };
+            let inst = InstrumentParams { resolution };
             // Infeasible energy scale (corrected TOF ≤ 0) → step away.
             let Ok(grid) = nereids_core::units::EnergyScale::calibrate_grid(
                 energies,
@@ -1033,7 +1033,9 @@ pub fn calibrate_resolution(
     // prior penalty, so `best.fun` is the penalized objective, not the data χ². dof
     // subtracts the linear anorm/baseline columns AND the outer-loop params
     // (resolution + any fitted position).
-    let resolution = build_resolution(&family, &best.x, e_min, e_max, config)?;
+    let resolution = build_resolution(&family, &best.x, e_min, e_max, config)?
+        .with_flight_path(config.flight_path_m * position_l_scale)
+        .map_err(|e| FittingError::EvaluationFailed(e.to_string()))?;
     let grid = nereids_core::units::EnergyScale::calibrate_grid(
         energies,
         position_t0_us,
@@ -1102,7 +1104,7 @@ mod tests {
     /// the result's resolution — the single source of truth (raw `theta` is
     /// ln/box-encoded).
     fn decoded_ic(r: &CalibrationResult) -> (f64, f64, f64, f64, f64) {
-        let ResolutionFunction::IkedaCarpenter(ic) = &r.resolution else {
+        let Resolution::IkedaCarpenter(ic) = &r.resolution else {
             panic!("expected an IC resolution for family {}", r.family);
         };
         let p = ic.params();
@@ -1180,9 +1182,8 @@ mod tests {
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
-        let truth = ResolutionFunction::Tabulated(Arc::new(
-            base.width_corrected(1.5, 0.0, UDR_E_REF).unwrap(),
-        ));
+        let truth =
+            Resolution::Tabulated(Arc::new(base.width_corrected(1.5, 0.0, UDR_E_REF).unwrap()));
         let data = forward_model(
             &energies,
             &sample,
@@ -1209,7 +1210,7 @@ mod tests {
         let s0 = r.theta[0].exp().clamp(UDR_S0_MIN, UDR_S0_MAX);
         assert!((s0 - 1.5).abs() < 0.05, "recovered s0={s0}, expected 1.5");
         assert!(r.chi2_dof < 1e-2, "matched χ²/dof={} too high", r.chi2_dof);
-        assert!(matches!(r.resolution, ResolutionFunction::Tabulated(_)));
+        assert!(matches!(r.resolution, Resolution::Tabulated(_)));
     }
 
     #[test]
@@ -1224,7 +1225,7 @@ mod tests {
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
         let (s0_true, p_true) = (1.3, -0.5);
-        let truth = ResolutionFunction::Tabulated(Arc::new(
+        let truth = Resolution::Tabulated(Arc::new(
             base.width_corrected(s0_true, p_true, UDR_E_REF).unwrap(),
         ));
         let data = forward_model(
@@ -1276,7 +1277,7 @@ mod tests {
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
         // Truth = the RAW base kernel (no width_corrected call).
-        let truth = ResolutionFunction::Tabulated(Arc::new(base.clone()));
+        let truth = Resolution::Tabulated(Arc::new(base.clone()));
         let data = forward_model(
             &energies,
             &sample,
@@ -1315,9 +1316,7 @@ mod tests {
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let (dt_true, dl_true) = (1.5, 1.0e-3);
-        let truth = ResolutionFunction::Gaussian(
-            ResolutionParams::new(25.0, dt_true, dl_true, 0.0).unwrap(),
-        );
+        let truth = Resolution::Gaussian(GaussianParams::new(25.0, dt_true, dl_true, 0.0).unwrap());
         let data = forward_model(
             &energies,
             &sample,
@@ -1363,7 +1362,7 @@ mod tests {
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
         let (s0_true, t0_inject) = (1.4, 1.5_f64); // µs (energy-scale −t0 convention)
-        let truth = ResolutionFunction::Tabulated(Arc::new(
+        let truth = Resolution::Tabulated(Arc::new(
             base.width_corrected(s0_true, 0.0, UDR_E_REF).unwrap(),
         ));
         // Calibrant generated on a grid displaced by the energy-scale t0.
@@ -1424,7 +1423,7 @@ mod tests {
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
-        let truth = ResolutionFunction::Tabulated(Arc::new(base.clone()));
+        let truth = Resolution::Tabulated(Arc::new(base.clone()));
         let data = forward_model(
             &energies,
             &sample,
@@ -1482,7 +1481,7 @@ mod tests {
             },
         )
         .unwrap();
-        let truth = ResolutionFunction::IkedaCarpenter(Arc::new(ic));
+        let truth = Resolution::IkedaCarpenter(Arc::new(ic));
         let data = forward_model(
             &energies,
             &sample,
@@ -1535,9 +1534,8 @@ mod tests {
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
         let t0_inject = 1.5_f64;
-        let truth = ResolutionFunction::Tabulated(Arc::new(
-            base.width_corrected(1.0, 0.0, UDR_E_REF).unwrap(),
-        ));
+        let truth =
+            Resolution::Tabulated(Arc::new(base.width_corrected(1.0, 0.0, UDR_E_REF).unwrap()));
         let shifted =
             nereids_core::units::EnergyScale::calibrate_grid(&energies, t0_inject, 1.0, 25.0)
                 .unwrap();
@@ -1609,7 +1607,7 @@ mod tests {
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
-        let truth = ResolutionFunction::Tabulated(Arc::new(base.clone()));
+        let truth = Resolution::Tabulated(Arc::new(base.clone()));
         let data = forward_model(
             &energies,
             &sample,
@@ -1678,7 +1676,7 @@ mod tests {
             },
         )
         .unwrap();
-        let truth = ResolutionFunction::IkedaCarpenter(Arc::new(ic));
+        let truth = Resolution::IkedaCarpenter(Arc::new(ic));
         let data = forward_model(
             &energies,
             &sample,
@@ -1716,9 +1714,8 @@ mod tests {
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..300).map(|i| 12.0 + i as f64 * 0.05).collect();
         let base = synthetic_base_udr();
-        let truth = ResolutionFunction::Tabulated(Arc::new(
-            base.width_corrected(1.2, 0.0, UDR_E_REF).unwrap(),
-        ));
+        let truth =
+            Resolution::Tabulated(Arc::new(base.width_corrected(1.2, 0.0, UDR_E_REF).unwrap()));
         let data = forward_model(
             &energies,
             &sample,
@@ -1890,7 +1887,7 @@ mod tests {
 
     #[test]
     fn invalid_flight_path_propagates_build_error() {
-        // flight_path <= 0 makes ResolutionParams::new fail on every eval, so the
+        // flight_path <= 0 makes GaussianParams::new fail on every eval, so the
         // calibration cannot build a resolution and returns an error.
         let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
@@ -1924,9 +1921,8 @@ mod tests {
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..200).map(|i| 14.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
-        let truth = ResolutionFunction::Tabulated(Arc::new(
-            base.width_corrected(1.3, 0.0, UDR_E_REF).unwrap(),
-        ));
+        let truth =
+            Resolution::Tabulated(Arc::new(base.width_corrected(1.3, 0.0, UDR_E_REF).unwrap()));
         let data = forward_model(
             &energies,
             &sample,
@@ -1986,7 +1982,7 @@ mod tests {
             },
         )
         .unwrap();
-        let truth = ResolutionFunction::IkedaCarpenter(Arc::new(ic_truth));
+        let truth = Resolution::IkedaCarpenter(Arc::new(ic_truth));
         let data = forward_model(
             &energies,
             &sample,
@@ -2068,7 +2064,7 @@ mod tests {
             },
         )
         .unwrap();
-        let truth = ResolutionFunction::IkedaCarpenter(Arc::new(ic_truth));
+        let truth = Resolution::IkedaCarpenter(Arc::new(ic_truth));
         let data = forward_model(
             &energies,
             &sample,
@@ -2125,7 +2121,7 @@ mod tests {
             },
         )
         .unwrap();
-        let truth = ResolutionFunction::IkedaCarpenter(Arc::new(ic_truth));
+        let truth = Resolution::IkedaCarpenter(Arc::new(ic_truth));
         let data = forward_model(
             &energies,
             &sample,
@@ -2142,7 +2138,7 @@ mod tests {
             &cfg,
         )
         .unwrap();
-        let ResolutionFunction::IkedaCarpenter(ic) = &r.resolution else {
+        let Resolution::IkedaCarpenter(ic) = &r.resolution else {
             panic!("expected an IC resolution");
         };
         assert!(
@@ -2188,7 +2184,7 @@ mod tests {
             },
         )
         .unwrap();
-        let truth = ResolutionFunction::IkedaCarpenter(Arc::new(ic_truth));
+        let truth = Resolution::IkedaCarpenter(Arc::new(ic_truth));
         let data = forward_model(
             &energies,
             &sample,

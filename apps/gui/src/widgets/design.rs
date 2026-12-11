@@ -14,7 +14,7 @@ use egui_plot::{Line, PlotPoints, VLine};
 use nereids_core::types::Isotope;
 use nereids_io::endf::EndfLibrary;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
-use nereids_physics::resolution::{ResolutionFunction, ResolutionParams, TabulatedResolution};
+use nereids_physics::resolution::{GaussianParams, Resolution, TabulatedResolution};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
@@ -635,13 +635,15 @@ pub fn resolution_card(
                 let prev_dt = *delta_t_us;
                 let prev_dl = *delta_l_m;
                 ui.horizontal(|ui| {
-                    ui.label("\u{0394}t (\u{03bc}s):");
+                    ui.label("Timing W (µs)")
+                        .on_hover_text("Gaussian width W = √2 σ");
                     ui.add(
                         egui::DragValue::new(delta_t_us)
                             .speed(0.1)
                             .range(0.0..=100.0),
                     );
-                    ui.label("\u{0394}L (m):");
+                    ui.label("Path W (m)")
+                        .on_hover_text("Gaussian width W = √2 σ");
                     ui.add(
                         egui::DragValue::new(delta_l_m)
                             .speed(0.001)
@@ -709,15 +711,13 @@ pub fn apply_resolution_file(
     file: std::path::PathBuf,
     flight_path_m: f64,
 ) -> bool {
-    let (data, error) = match file.to_str() {
-        Some(path_str) => match TabulatedResolution::from_file(path_str, flight_path_m) {
-            Ok(tab) => (Some(Arc::new(tab)), None),
-            Err(e) => (None, Some(format!("{e}"))),
-        },
-        None => (
-            None,
-            Some("File path is not valid UTF-8; please choose a different file".into()),
-        ),
+    let (data, error) = match std::fs::read_to_string(&file)
+        .map_err(|e| e.to_string())
+        .and_then(|text| {
+            TabulatedResolution::from_text(&text, flight_path_m).map_err(|e| e.to_string())
+        }) {
+        Ok(tab) => (Some(Arc::new(tab)), None),
+        Err(e) => (None, Some(e)),
     };
     *mode = ResolutionMode::Tabulated {
         path: file,
@@ -831,7 +831,7 @@ pub(crate) fn endf_fetch_worker(
     }
 }
 
-/// Build an `Option<ResolutionFunction>` from the current resolution settings.
+/// Build an `Option<Resolution>` from the current resolution settings.
 ///
 /// Returns `Ok(None)` if resolution is disabled, `Ok(Some(..))` on success,
 /// or `Err(msg)` if parameters are invalid or a file isn't loaded.
@@ -839,7 +839,7 @@ pub(crate) fn build_resolution_function(
     enabled: bool,
     mode: &ResolutionMode,
     flight_path_m: f64,
-) -> Result<Option<ResolutionFunction>, String> {
+) -> Result<Option<Resolution>, String> {
     if !enabled {
         return Ok(None);
     }
@@ -848,13 +848,13 @@ pub(crate) fn build_resolution_function(
             delta_t_us,
             delta_l_m,
         } => {
-            let params = ResolutionParams::new(flight_path_m, *delta_t_us, *delta_l_m, 0.0)
+            let params = GaussianParams::new(flight_path_m, *delta_t_us, *delta_l_m, 0.0)
                 .map_err(|e| format!("Invalid resolution parameters: {e}"))?;
-            Ok(Some(ResolutionFunction::Gaussian(params)))
+            Ok(Some(Resolution::Gaussian(params)))
         }
         ResolutionMode::Tabulated {
             data: Some(tab), ..
-        } => Ok(Some(ResolutionFunction::Tabulated(Arc::clone(tab)))),
+        } => Ok(Some(Resolution::Tabulated(Arc::clone(tab)))),
         ResolutionMode::Tabulated { data: None, .. } => Err("Resolution file not loaded".into()),
     }
 }
