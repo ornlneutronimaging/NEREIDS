@@ -176,6 +176,7 @@ fn _counts(
         reference_energy_ev,
         background_scales: scales.map(parameter),
         shared_beam_shape,
+        keep_map_spectra: false,
     };
     if edges.is_empty() {
         return Err(error(CountsError::EdgesRequired));
@@ -198,6 +199,9 @@ fn _counts(
     if sample.len() != open.len() || (single && sample.len() != 1) {
         return Err(CountsFitError::new_err("inconsistent region counts"));
     }
+    let edges: std::sync::Arc<[f64]> = edges.into();
+    let excluded: std::sync::Arc<[bool]> = excluded.into();
+    let backgrounds = backgrounds.map(|shape| shape.map(std::sync::Arc::<[f64]>::from));
     let cube = CountsCube {
         regions: sample
             .into_iter()
@@ -255,7 +259,7 @@ fn _counts(
             let fit = fit_counts(&cube.regions[0], &calibration, &config).map_err(error)?;
             Ok(vec![(Some(fit.into()), None)])
         } else {
-            let map = map_counts(&cube, &calibration, &config, &|_, _| {}).map_err(error)?;
+            let map = map_counts(&cube, &calibration, &config, &|_, _| false).map_err(error)?;
             Ok(map
                 .fits
                 .into_iter()

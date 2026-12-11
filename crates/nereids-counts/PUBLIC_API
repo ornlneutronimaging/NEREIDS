@@ -105,7 +105,7 @@ assert_eq!(spline.design(&[2.0]).unwrap(), [[0.0, 0.0, 0.0, 1.0]]);
 use nereids_counts::*;
 let cal = Calibration::new(EnergyScale::nominal(10.0),
     Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()));
-let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+let data = CountsData { bin_edges_us: vec![100.0,101.0].into(), open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
 let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
 let fit = fit_counts(&data, &cal, &config).unwrap();
 assert!(fit.half_deviance < 1e-12);
@@ -117,9 +117,9 @@ assert!(fit.half_deviance < 1e-12);
 # use nereids_counts::*;
 # let cal = Calibration::new(EnergyScale::nominal(10.0),
 #     Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()));
-# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0].into(), open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
 # let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
-let map = map_counts(&CountsCube { regions: vec![data] }, &cal, &config, &|_, _| {}).unwrap();
+let map = map_counts(&CountsCube { regions: vec![data] }, &cal, &config, &|_, _| false).unwrap();
 assert!(map.fits[0].is_ok());
 ```
 
@@ -129,7 +129,7 @@ assert!(map.fits[0].is_ok());
 # use nereids_counts::*;
 # let cal = Calibration::new(EnergyScale::nominal(10.0),
 #     Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()));
-# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0].into(), open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
 # let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
 let reference = Reference { composition: vec![], temperature_k: 293.6, t0_us: Parameter::fixed(0.0), flight_path_m: Parameter::fixed(10.0), kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.0);3]) };
 let result = calibrate_counts(&data, &reference, &config).unwrap();
@@ -140,8 +140,8 @@ assert_eq!(result.energy_scale.flight_path_m, 10.0);
 
 ```rust
 use nereids_counts::*;
-let f: &Progress = &|i,n| assert!(i <= n);
-f(1, 1);
+let f: &Progress = &|i,n| i == n;
+assert!(f(1, 1));
 ```
 
 ## ActiveBound
@@ -203,7 +203,7 @@ assert!(matches!(reference.kernel,CalibrationKernel::Gaussian(_)));
 
 ```rust
 use nereids_counts::*;
-assert!(CountsMap { fits: vec![Err(CountsError::NoCounts)] }.fits[0].is_err());
+assert!(CountsMap { complete: true, fits: vec![Err(CountsError::NoCounts)] }.fits[0].is_err());
 ```
 
 ## beam_shape_held
@@ -211,4 +211,10 @@ assert!(CountsMap { fits: vec![Err(CountsError::NoCounts)] }.fits[0].is_err());
 ```rust
 use nereids_counts::*;
 fn conditional(fit: &CountsFit) -> bool { fit.beam_shape_held }
+```
+
+## keep_map_spectra
+
+```rust
+assert!(!nereids_counts::CountsConfig::default().keep_map_spectra);
 ```

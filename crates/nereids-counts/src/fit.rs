@@ -109,14 +109,14 @@ pub fn fit_counts(
     calibration: &Calibration,
     config: &CountsConfig,
 ) -> Result<CountsFit, CountsError> {
-    let mut levels = vec![Arc::new(Prepared::new(data, calibration, config, 0)?)];
+    data.validate()?;
     solve(
         data,
         calibration,
         config,
-        config,
-        &mut levels,
+        &mut Vec::new(),
         &data.observed(),
+        true,
     )
 }
 
@@ -167,11 +167,14 @@ pub(crate) fn grid_shift(
 fn solve<'a>(
     data: &CountsData,
     calibration: &Calibration,
-    config: &CountsConfig,
-    grid_config: &'a CountsConfig,
+    config: &'a CountsConfig,
     levels: &mut Vec<Arc<Prepared<'a>>>,
     observed: &[Option<u64>],
+    keep_spectra: bool,
 ) -> Result<CountsFit, CountsError> {
+    if levels.is_empty() {
+        levels.push(Arc::new(Prepared::new(data, calibration, config, 0)?));
+    }
     let first = CountsModel::for_region(data, config, levels[0].clone())?;
     let mut start: Vec<_> = first.parameters.iter().map(|p| p.initial).collect();
     let bounds: Vec<_> = first
@@ -187,7 +190,7 @@ fn solve<'a>(
             levels.push(Arc::new(Prepared::new(
                 data,
                 calibration,
-                grid_config,
+                config,
                 level + 1,
             )?));
         }
@@ -219,7 +222,11 @@ fn solve<'a>(
     let mut scales = p[model.norm_start + 3..].iter().copied();
     let fitted_background =
         std::array::from_fn(|i| data.background[i].as_ref().and_then(|_| scales.next()));
-    let (expected_open, expected_sample) = model.predict(p)?;
+    let (expected_open, expected_sample) = if keep_spectra {
+        model.predict(p)?
+    } else {
+        Default::default()
+    };
     Ok(CountsFit {
         beam_shape_held: matches!(config.beam, Beam::FixedShape(_)),
         refinement_level: level,
@@ -249,10 +256,12 @@ pub struct CountsCube {
 
 #[derive(Clone, Debug)]
 pub struct CountsMap {
+    pub complete: bool,
     pub fits: Vec<Result<CountsFit, CountsError>>,
 }
 
-pub type Progress<'a> = dyn Fn(usize, usize) + 'a;
+/// Return true before a fit to cancel, given completed and total fits including pooling.
+pub type Progress<'a> = dyn Fn(usize, usize) -> bool + 'a;
 
 pub fn map_counts(
     cube: &CountsCube,
@@ -270,83 +279,117 @@ pub fn map_counts(
             return Err(CountsError::InvalidInput("region detector edges differ"));
         }
     }
-    let mut levels = vec![Arc::new(Prepared::new(first, calibration, config, 0)?)];
+    let shared = config.shared_beam_shape && matches!(config.beam, Beam::Free);
+    let total = cube.regions.len() + usize::from(shared);
     let mut regional = config.clone();
-    if config.shared_beam_shape && matches!(config.beam, Beam::Free) {
-        let mut total = first.clone();
-        total.sample.fill(0);
-        total.background[1] = None;
-        total.exposure_ratio = 1.;
-        for region in &cube.regions[1..] {
-            if region.excluded != first.excluded {
+    let mut pool_error = None;
+    if shared {
+        if progress(0, total) {
+            return Ok(CountsMap {
+                fits: vec![],
+                complete: false,
+            });
+        }
+        match pooled_shape(cube, calibration, config) {
+            Ok(coefficients) => regional.beam = Beam::FixedShape(coefficients),
+            Err(e) => pool_error = Some(e),
+        }
+    }
+    let mut levels = Vec::new();
+    let mut previous_mask = None;
+    let mut fits = Vec::with_capacity(cube.regions.len());
+    for (i, region) in cube.regions.iter().enumerate() {
+        if progress(i + usize::from(shared), total) {
+            break;
+        }
+        if region.excluded.as_deref() != previous_mask {
+            levels.clear();
+            previous_mask = region.excluded.as_deref();
+        }
+        let result = if region
+            .excluded
+            .as_ref()
+            .is_some_and(|m| m.iter().all(|&v| v))
+        {
+            Err(CountsError::NoCounts)
+        } else if let Some(e) = &pool_error {
+            Err(e.clone())
+        } else {
+            solve(
+                region,
+                calibration,
+                &regional,
+                &mut levels,
+                &region.observed(),
+                config.keep_map_spectra,
+            )
+        };
+        fits.push(result);
+    }
+    Ok(CountsMap {
+        complete: fits.len() == cube.regions.len(),
+        fits,
+    })
+}
+
+fn pooled_shape(
+    cube: &CountsCube,
+    calibration: &Calibration,
+    config: &CountsConfig,
+) -> Result<Vec<f64>, CountsError> {
+    let mut regions = cube
+        .regions
+        .iter()
+        .filter(|r| r.excluded.as_ref().is_none_or(|m| m.iter().any(|&v| !v)));
+    let first = regions.next().ok_or(CountsError::NoCounts)?;
+    let mut total = first.clone();
+    total.sample.fill(0);
+    total.background[1] = None;
+    total.exposure_ratio = 1.;
+    for region in regions {
+        if region.excluded != first.excluded {
+            return Err(CountsError::InvalidInput(
+                "pooled regions require common exclusions",
+            ));
+        }
+        for (i, (sum, add)) in total.open.iter_mut().zip(&region.open).enumerate() {
+            if !region.included(i) {
+                continue;
+            }
+            *sum = sum
+                .checked_add(*add)
+                .ok_or(CountsError::InvalidInput("pooled count overflow"))?;
+        }
+        match (&mut total.background[0], &region.background[0]) {
+            (Some(sum), Some(add)) => {
+                for (v, a) in Arc::make_mut(sum).iter_mut().zip(add.iter()) {
+                    *v += *a;
+                }
+            }
+            (None, None) => {}
+            _ => {
                 return Err(CountsError::InvalidInput(
-                    "pooled regions require common exclusions",
+                    "pooled open background shapes differ",
                 ));
             }
-            for (sum, add) in total.open.iter_mut().zip(&region.open) {
-                *sum = sum
-                    .checked_add(*add)
-                    .ok_or(CountsError::InvalidInput("pooled count overflow"))?;
-            }
-            match (&mut total.background[0], &region.background[0]) {
-                (Some(sum), Some(add)) => {
-                    for (v, a) in sum.iter_mut().zip(add) {
-                        *v += *a;
-                    }
-                }
-                (None, None) => {}
-                _ => {
-                    return Err(CountsError::InvalidInput(
-                        "pooled open background shapes differ",
-                    ));
-                }
-            }
-        }
-        let open_config = CountsConfig {
-            interior_knots: config.interior_knots,
-            nodes_per_bin: config.nodes_per_bin,
-            max_iterations: config.max_iterations,
-            background_scales: config.background_scales,
-            ..Default::default()
-        };
-        let mut observed = total.observed();
-        observed[total.open.len()..].fill(None);
-        let mut open_levels = vec![Arc::new(Prepared::new(
-            &total,
-            calibration,
-            &open_config,
-            0,
-        )?)];
-        match solve(
-            &total,
-            calibration,
-            &open_config,
-            &open_config,
-            &mut open_levels,
-            &observed,
-        ) {
-            Ok(fit) => regional.beam = Beam::FixedShape(fit.beam_coefficients),
-            Err(e) => {
-                return Ok(CountsMap {
-                    fits: vec![Err(e); cube.regions.len()],
-                });
-            }
         }
     }
-    for d in &cube.regions {
-        CountsModel::for_region(d, &regional, levels[0].clone())?;
-    }
-    let mut fits = Vec::with_capacity(cube.regions.len());
-    for (i, d) in cube.regions.iter().enumerate() {
-        fits.push(solve(
-            d,
-            calibration,
-            &regional,
-            config,
-            &mut levels,
-            &d.observed(),
-        ));
-        progress(i + 1, cube.regions.len());
-    }
-    Ok(CountsMap { fits })
+    let open_config = CountsConfig {
+        interior_knots: config.interior_knots,
+        nodes_per_bin: config.nodes_per_bin,
+        max_iterations: config.max_iterations,
+        background_scales: config.background_scales,
+        ..Default::default()
+    };
+    let mut observed = total.observed();
+    observed[total.open.len()..].fill(None);
+    let fit = solve(
+        &total,
+        calibration,
+        &open_config,
+        &mut Vec::new(),
+        &observed,
+        false,
+    )?;
+    Ok(fit.beam_coefficients)
 }

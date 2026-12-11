@@ -71,6 +71,8 @@ pub struct CountsConfig {
     pub background_scales: [Parameter; 2],
     /// Holding the pooled open-beam shape omits about T/R of the per-bin variance of ln T for R comparable regions at transmission T.
     pub shared_beam_shape: bool,
+    /// Retain both expected detector spectra for each completed map region.
+    pub keep_map_spectra: bool,
 }
 
 impl Default for CountsConfig {
@@ -90,18 +92,19 @@ impl Default for CountsConfig {
             reference_energy_ev: None,
             background_scales: [Parameter::fixed(1.0); 2],
             shared_beam_shape: false,
+            keep_map_spectra: false,
         }
     }
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct CountsData {
-    pub bin_edges_us: Vec<f64>,
+    pub bin_edges_us: Arc<[f64]>,
     pub open: Vec<u64>,
     pub sample: Vec<u64>,
     pub exposure_ratio: f64,
-    pub background: [Option<Vec<f64>>; 2],
-    pub excluded: Option<Vec<bool>>,
+    pub background: [Option<Arc<[f64]>>; 2],
+    pub excluded: Option<Arc<[bool]>>,
 }
 
 #[derive(Clone, Debug)]

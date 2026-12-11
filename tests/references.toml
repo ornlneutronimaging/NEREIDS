@@ -1354,3 +1354,7 @@ source = "Constant flux and constant cross section give n = -ln(sample / (exposu
 ["nereids-counts::model_tests::narrow_window_five_interior_knots"]
 kind = "closed-form"
 source = "Cubic splines have four plus the number of interior knots coefficients. Positive Fisher variances require all nine basis functions to be observed."
+
+["nereids-counts::model_tests::map_masks_progress_and_spectra"]
+kind = "consistency"
+source = "One pooled fit and three regions yield four callbacks. Cancellation before the last region retains two regional outcomes, including the masked region error."

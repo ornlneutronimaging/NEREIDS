@@ -32,12 +32,13 @@ fn joint(dt: f64, noisy: bool) -> CountsFit {
         exposure_ratio: 1.,
         ..Default::default()
     };
+    let mut edges = Vec::<f64>::new();
     for l in include_str!("grid_counts.csv").lines() {
         let mut cols = l.split(',');
         if cols.next().unwrap().parse::<f64>().unwrap() != dt {
             continue;
         }
-        d.bin_edges_us.push(cols.next().unwrap().parse().unwrap());
+        edges.push(cols.next().unwrap().parse().unwrap());
         if noisy {
             cols.next();
             cols.next();
@@ -45,7 +46,8 @@ fn joint(dt: f64, noisy: bool) -> CountsFit {
         d.open.push(cols.next().unwrap().parse().unwrap());
         d.sample.push(cols.next().unwrap().parse().unwrap());
     }
-    d.bin_edges_us.push(d.bin_edges_us.last().unwrap() + dt);
+    edges.push(edges.last().unwrap() + dt);
+    d.bin_edges_us = edges.into();
     let cal = Calibration::new(
         EnergyScale {
             t0_us: 2.,

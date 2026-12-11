@@ -115,8 +115,8 @@ fn sample_normalization_and_group_density() {
 fn delta_bins_and_analytic_jacobian() {
     let mut d = data(5);
     d.background = [
-        Some(vec![0.0, 1.0, 2.0, 3.0, 1.0]),
-        Some(vec![1.0, 2.0, 3.0, 2.0, 1.0]),
+        Some(vec![0.0, 1.0, 2.0, 3.0, 1.0].into()),
+        Some(vec![1.0, 2.0, 3.0, 2.0, 1.0].into()),
     ];
     let c = calibration();
     let mut cfg = config();
@@ -160,16 +160,16 @@ fn map_and_invalid_acquisitions() {
     let cube = CountsCube {
         regions: vec![good.clone(), zero.clone()],
     };
-    let out = map_counts(&cube, &c, &cfg, &|_, _| {}).unwrap();
+    let out = map_counts(&cube, &c, &cfg, &|_, _| false).unwrap();
     assert!(out.fits[0].is_ok());
     assert_eq!(out.fits[1].as_ref().unwrap_err(), &CountsError::NoCounts);
     let mut bad = good.clone();
-    bad.excluded = Some(vec![]);
+    bad.excluded = Some(vec![].into());
     assert!(matches!(
         fit_counts(&bad, &c, &cfg),
         Err(CountsError::InvalidInput(_))
     ));
-    bad.bin_edges_us.clear();
+    bad.bin_edges_us = Default::default();
     assert_eq!(
         fit_counts(&bad, &c, &cfg).unwrap_err(),
         CountsError::EdgesRequired
@@ -365,7 +365,7 @@ fn pooled_shape_and_model_domains() {
         regions.push(d);
     }
     let first = regions[0].clone();
-    let map = map_counts(&CountsCube { regions }, &c, &cfg, &|_, _| {}).unwrap();
+    let map = map_counts(&CountsCube { regions }, &c, &cfg, &|_, _| false).unwrap();
     for (fit, (gain, density)) in map.fits.into_iter().zip(truth) {
         let fit = fit.unwrap();
         assert!(fit.beam_shape_held);
@@ -525,4 +525,33 @@ fn narrow_window_five_interior_knots() {
             .enumerate()
             .all(|(i, r)| r[2 + i].unwrap() > 0.)
     );
+}
+
+#[test]
+fn map_masks_progress_and_spectra() {
+    let mut masked = data(8);
+    masked.excluded = Some(vec![true; 8].into());
+    let cube = CountsCube {
+        regions: vec![masked, data(8), data(8)],
+    };
+    let c = calibration();
+    let mut cfg = config();
+    let map = map_counts(&cube, &c, &cfg, &|_, _| false).unwrap();
+    assert_eq!(map.fits[0].as_ref().unwrap_err(), &CountsError::NoCounts);
+    assert!(map.fits[1].as_ref().unwrap().expected_open.is_empty());
+    cfg.beam = Beam::Free;
+    cfg.shared_beam_shape = true;
+    let calls = std::cell::RefCell::new(vec![]);
+    cfg.keep_map_spectra = true;
+    let partial = map_counts(&cube, &c, &cfg, &|done, total| {
+        calls.borrow_mut().push((done, total));
+        done == 3
+    })
+    .unwrap();
+    assert_eq!(calls.into_inner(), [(0, 4), (1, 4), (2, 4), (3, 4)]);
+    assert!(!partial.complete);
+    assert_eq!(partial.fits.len(), 2);
+    assert_eq!(partial.fits[1].as_ref().unwrap().expected_sample.len(), 8);
+    let cancelled = map_counts(&cube, &c, &cfg, &|_, _| true).unwrap();
+    assert!(cancelled.fits.is_empty() && !cancelled.complete);
 }
