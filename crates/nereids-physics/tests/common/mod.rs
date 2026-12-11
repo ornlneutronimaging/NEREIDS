@@ -35,7 +35,7 @@
 //! call [`synthetic_venus_usr_tab`] and assert real expectations on
 //! every `cargo test` run.
 
-use nereids_physics::resolution::{ResolutionPlan, TabulatedResolution};
+use crate::resolution::{ResolutionPlan, TabulatedResolution};
 
 /// Flight path (m) the synthetic kernel is built for. Matches the
 /// `flight_path_m = 25.0` argument previously used with the real

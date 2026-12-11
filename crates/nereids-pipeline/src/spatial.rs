@@ -948,18 +948,7 @@ pub fn spatial_map_typed(
         }
     };
 
-    // Precompute cross-sections once (shared across all pixels).
-    //
-    // Issue #608: broaden σ on the WORKING grid (auxiliary extended grid when a
-    // Gaussian resolution function is active, else the data grid) so each
-    // per-pixel `PrecomputedTransmissionModel` applies Beer-Lambert +
-    // resolution on the working grid and extracts the data points last —
-    // matching `forward_model`.  `xs` (data-grid σ) is still needed for the
-    // cubature / scalar surrogate builders and shape validation; `work_xs`
-    // carries the working-grid σ.  For tabulated / no resolution the working
-    // grid IS the data grid, the layout is the identity, and `work_xs` is left
-    // unset (the model falls back to the data-grid σ, preserving the surrogate
-    // fast paths byte-for-byte).
+    // Gaussian resolution needs cross sections on the extended energy grid.
     let instrument = config.resolution().map(|r| InstrumentParams {
         resolution: r.clone(),
     });
@@ -1101,209 +1090,6 @@ pub fn spatial_map_typed(
             None
         };
 
-    // Build the sparse empirical cubature plan (epic #472) when the
-    // fit is on the k ≥ 2 multi-isotope fixed-calibration path.  The
-    // plan compiles the exact ResolutionMatrix from the resolution
-    // plan above, then runs a per-row feasibility LP to collapse each
-    // row to ≤ `S + k + 1` atoms.  One-shot cost per spatial_map
-    // call, amortized across every pixel.  Falls back to `None` when:
-    //   * no resolution plan (Gaussian or missing);
-    //   * temperature or energy-scale fitting is active (σ / grid
-    //     can change at runtime, invalidating atoms);
-    //   * k == 1 (handled by the separate scalar surrogate plan below);
-    //   * xs is not pre-collapsed to per-group σ (cubature needs the
-    //     final σ stack, not per-isotope σ × ratios).
-    // Capture any caller-supplied cubature plan BEFORE the local
-    // rebuild pathway — the `with_precomputed_cross_sections` setter
-    // clears `precomputed_sparse_cubature_plan` as a defence against
-    // stale-XS dispatch, so without this snapshot a plan the caller
-    // attached via `UnifiedFitConfig::with_precomputed_sparse_cubature_plan`
-    // would be dropped and lost on every call.
-    let caller_cubature = config.precomputed_sparse_cubature_plan().cloned();
-    let sparse_cubature_plan: Option<Arc<nereids_physics::surrogate::SparseEmpiricalCubaturePlan>> =
-        if !config.fit_temperature()
-            && !config.fit_energy_scale()
-            && resolution_plan.is_some()
-            && xs.len() >= 2
-        {
-            let plan = resolution_plan.as_deref().expect("guarded above");
-            let matrix = plan.compile_to_matrix();
-            let k = xs.len();
-            let n_rows = matrix.len();
-            // Flatten xs (Vec<Vec<f64>> of shape [k][n_rows]) into the
-            // row-major `sigmas[j * n_rows + ℓ]` layout the cubature
-            // builder expects.
-            let mut sigmas_flat = Vec::with_capacity(k * n_rows);
-            for row in xs.iter() {
-                if row.len() != n_rows {
-                    // Shape mismatch — surrender cubature, fall back.
-                    sigmas_flat.clear();
-                    break;
-                }
-                sigmas_flat.extend_from_slice(row);
-            }
-            if sigmas_flat.len() == k * n_rows {
-                // Invariant pinning: the caller (this function's xs
-                // assembly above) must have pre-aggregated σ by
-                // isotope-group ratios so `xs[j]` already stores the
-                // per-density-param effective σ that the cubature
-                // builder needs.  If a future refactor inserts a
-                // different σ mutation after this point, or the
-                // collapse stops running first, the builder will
-                // receive wrong σ and this assertion catches it in
-                // debug builds.
-                debug_assert_eq!(
-                    sigmas_flat.len(),
-                    k * n_rows,
-                    "cubature σ dimensions: expected {k} × {n_rows} = {}, got {}",
-                    k * n_rows,
-                    sigmas_flat.len(),
-                );
-                // Training box: 2 × the initial density — same convention
-                // the design study's reference implementation uses.
-                // Anchor at the midpoint (0.5 × train_max).
-                //
-                let train_max: Vec<f64> = config
-                    .initial_densities()
-                    .iter()
-                    .map(|&n0| 2.0 * n0.max(1e-6))
-                    .collect();
-                let training =
-                nereids_physics::surrogate::SparseEmpiricalCubaturePlan::default_training_points(
-                    &train_max,
-                );
-                let anchor =
-                nereids_physics::surrogate::SparseEmpiricalCubaturePlan::default_jacobian_anchor(
-                    &train_max,
-                );
-                match nereids_physics::surrogate::SparseEmpiricalCubaturePlan::build(
-                    &matrix,
-                    &sigmas_flat,
-                    k,
-                    &training,
-                    &anchor,
-                ) {
-                    Ok(plan) => {
-                        // Record the training box on the plan so
-                        // the per-pixel dispatch can safely refuse
-                        // to fire when a fit iterate escapes the
-                        // trained region — rather than silently
-                        // running the surrogate out-of-domain.
-                        Some(Arc::new(plan.with_density_box(train_max.clone())))
-                    }
-                    Err(e) => {
-                        // Surface the build failure to stderr rather
-                        // than silently swallow it — downstream fits
-                        // continue via the exact path, but a missing
-                        // cubature on a supposedly-eligible call is
-                        // a debugging signal that deserves
-                        // visibility.
-                        eprintln!(
-                            "spatial_map_typed: sparse cubature build failed ({e}); \
-                             falling back to exact ResolutionPlan path for this call",
-                        );
-                        None
-                    }
-                }
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-    // Caller-fallback: if we didn't build a local plan (build
-    // failed, or conditions weren't met), but the caller supplied
-    // one that matches the current grid + k, reuse it.  This
-    // saves the LP build cost on repeat spatial_map calls that
-    // share the same `(grid, isotope_set, density_box)` and
-    // preserves explicit `with_precomputed_sparse_cubature_plan`
-    // attachments across the setter chain below.
-    let sparse_cubature_plan = sparse_cubature_plan.or_else(|| {
-        caller_cubature.filter(|p| {
-            p.len() == xs.first().map(|r| r.len()).unwrap_or(0)
-                && p.k() == xs.len()
-                && p.target_energies() == config.energies()
-        })
-    });
-
-    // Scalar (k = 1) surrogate plan — parallels the cubature build
-    // but dispatches on `xs.len() == 1` (grouped fits / single-
-    // isotope).  Reuses the compiled ResolutionMatrix from the
-    // resolution plan.  Falls back silently on build failure; no
-    // local plan means the exact `apply_resolution_with_plan` path
-    // runs as today.  A bench-off compared Lanczos σ-pushforward
-    // Gauss quadrature and Chebyshev-in-density on real VENUS
-    // (3471-bin production grid); Chebyshev won on both the
-    // accuracy (≤ 2e-15 vs ≤ 4e-15) and wall-time axes.  Lanczos
-    // code was deleted per the issue's "drop the loser" contract;
-    // this build site now always returns the Chebyshev variant
-    // via the public `ScalarSurrogatePlan` type alias
-    // (= `ScalarChebyshevPlan`).
-    let caller_scalar = config.precomputed_sparse_scalar_plan().cloned();
-    let sparse_scalar_plan: Option<Arc<nereids_physics::surrogate::ScalarSurrogatePlan>> =
-        if let Some(plan) = resolution_plan.as_ref()
-            && !config.fit_temperature()
-            && !config.fit_energy_scale()
-            && xs.len() == 1
-        {
-            let sigma_row = &xs[0];
-            // Chebyshev-in-density at M = 16 (bench-off winner).
-            // Training box: 2 × the initial density;
-            // Chebyshev's interpolant is exact at its nodes and
-            // tight (≤ 1e-15 rel err) across a well-chosen box.
-            //
-            // If `n_max` is too wide for 16 nodes to resolve
-            // `exp(-n · σ)` accurately (e.g. caller passes a
-            // giant `initial_density` on a strong-peak σ), the
-            // build's midpoint self-check fires and returns
-            // `InsufficientAccuracyOnBox`; we log and fall back
-            // to the exact path rather than install a plan that
-            // could corrupt the fit.
-            //
-            const CHEBYSHEV_NODES: usize = 16;
-            let n_max: f64 = 2.0 * config.initial_densities()[0].max(1e-6);
-            match nereids_physics::surrogate::ScalarChebyshevPlan::build(
-                Arc::clone(plan),
-                sigma_row,
-                n_max,
-                CHEBYSHEV_NODES,
-            ) {
-                Ok(plan) => Some(Arc::new(plan)),
-                Err(e) => {
-                    eprintln!(
-                        "spatial_map_typed: scalar Chebyshev build failed ({e}); \
-                         falling back to exact ResolutionPlan path",
-                    );
-                    None
-                }
-            }
-        } else {
-            None
-        };
-    // Preserve caller-supplied scalar plan if local build didn't run.
-    // Grid-identity check uses `to_bits()` per element (matches
-    // `scalar_eligible` / `cubature_eligible`), not `==`, so `-0.0`
-    // vs `+0.0` and NaN-bit mismatches can't silently slip through
-    // the caller-fallback pre-filter.
-    let sparse_scalar_plan = sparse_scalar_plan.or_else(|| {
-        caller_scalar.filter(|p| {
-            let expected_len = xs.first().map(|r| r.len()).unwrap_or(0);
-            if p.len() != expected_len {
-                return false;
-            }
-            let plan_grid = p.target_energies();
-            let cfg_grid = config.energies();
-            if plan_grid.len() != cfg_grid.len() {
-                return false;
-            }
-            plan_grid
-                .iter()
-                .zip(cfg_grid)
-                .all(|(a, b)| a.to_bits() == b.to_bits())
-        })
-    });
-
     // Precompute unbroadened (base) cross-sections for temperature fitting.
     // This avoids 74× overhead from redundant Reich-Moore evaluation per
     // KL iteration (112ms Reich-Moore vs 1.5ms Doppler rebroadening).
@@ -1324,9 +1110,6 @@ pub fn spatial_map_typed(
         if let Some(plan) = resolution_plan.clone() {
             cfg = cfg.with_precomputed_resolution_plan(plan);
         }
-        // Cubature / scalar plans stay None on the temperature path
-        // (builder guards above).  No-op here but explicit for
-        // future readers.
         cfg
     } else {
         // For non-temperature path: xs is already collapsed to σ_eff when
@@ -1351,12 +1134,6 @@ pub fn spatial_map_typed(
         }
         if let Some(plan) = resolution_plan.clone() {
             cfg = cfg.with_precomputed_resolution_plan(plan);
-        }
-        if let Some(plan) = sparse_cubature_plan.clone() {
-            cfg = cfg.with_precomputed_sparse_cubature_plan(plan);
-        }
-        if let Some(plan) = sparse_scalar_plan.clone() {
-            cfg = cfg.with_precomputed_sparse_scalar_plan(plan);
         }
         cfg
     };
@@ -1754,8 +1531,7 @@ mod tests {
             energies: None,
             instrument: None,
             resolution_plan: None,
-            sparse_cubature_plan: None,
-            sparse_scalar_plan: None,
+
             work_layout: None,
         };
         let t_1d = model.evaluate(&[true_density]).unwrap();
@@ -4229,8 +4005,7 @@ mod tests {
             energies: None,
             instrument: None,
             resolution_plan: None,
-            sparse_cubature_plan: None,
-            sparse_scalar_plan: None,
+
             work_layout: None,
         };
         let t_1d = model.evaluate(&[true_density]).unwrap();
