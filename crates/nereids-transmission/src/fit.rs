@@ -304,6 +304,7 @@ impl<'a> Prepared<'a> {
 
     fn error(&self, error: LmError) -> TransmissionError {
         match error {
+            LmError::Model(e) => TransmissionError::Model(e),
             LmError::InvalidInput => TransmissionError::InvalidInput,
             LmError::InvalidSigma { point } => TransmissionError::InvalidSigma { point },
             LmError::NonFinitePrediction { point } => {
@@ -407,15 +408,13 @@ impl<'a> Prepared<'a> {
 }
 
 impl crate::lm::Model for Prepared<'_> {
-    fn predict(&self, p: &[f64], out: &mut [f64]) {
-        if let Ok(v) = self.evaluate(p, false) {
-            out.copy_from_slice(&v);
-        }
+    fn predict(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+        out.copy_from_slice(&self.evaluate(p, false)?);
+        Ok(())
     }
-    fn jacobian(&self, p: &[f64], out: &mut [f64]) {
-        if let Ok(v) = self.evaluate(p, true) {
-            out.copy_from_slice(&v);
-        }
+    fn jacobian(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+        out.copy_from_slice(&self.evaluate(p, true)?);
+        Ok(())
     }
 }
 

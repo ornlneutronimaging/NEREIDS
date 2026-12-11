@@ -1358,3 +1358,7 @@ source = "Single-level Breit-Wigner attenuation restricted to positive flight ti
 ["nereids-transmission::fit::tests::observations::infinite_sigma_per_pixel"]
 kind = "closed-form"
 source = "Infinite variance gives zero inverse-variance weight. Each remaining unit-cross-section observation gives density minus log transmission."
+
+["nereids-transmission::fit::tests::observations::difference_failure_keeps_its_role"]
+kind = "closed-form"
+source = "An interval between adjacent floating-point values has no interior node for a three-point stencil."

@@ -58,3 +58,24 @@ fn infinite_sigma_per_pixel() {
         Err(TransmissionError::InsufficientPoints { included: 0, .. })
     ));
 }
+
+#[test]
+fn difference_failure_keeps_its_role() {
+    let m = flat(1.);
+    let mut cfg = TransmissionConfig {
+        groups: &[vec![(&m, 1.)]],
+        layout: layout(),
+    };
+    cfg.layout.time_zero_us = Free {
+        start: 1.,
+        lower: 1.,
+        upper: 1_f64.next_up(),
+    };
+    let data = spectrum(&[400., 410.], &[0.9; 2], &[0.1; 2]);
+    assert!(matches!(
+        fit_transmission(&data, &cfg),
+        Err(TransmissionError::Model(ModelError::DifferenceStep(
+            Role::TimeZero
+        )))
+    ));
+}

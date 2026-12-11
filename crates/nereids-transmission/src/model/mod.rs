@@ -599,17 +599,13 @@ impl<'a> TransmissionModel<'a> {
 }
 
 impl crate::lm::Model for TransmissionModel<'_> {
-    fn predict(&self, p: &[f64], out: &mut [f64]) {
-        match self.predict(p) {
-            Ok(v) if v.len() == out.len() => out.copy_from_slice(&v),
-            _ => out.fill(f64::NAN),
-        }
+    fn predict(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+        out.copy_from_slice(&self.predict(p)?);
+        Ok(())
     }
-    fn jacobian(&self, p: &[f64], out: &mut [f64]) {
-        match self.jacobian(p) {
-            Ok(v) if v.len() == out.len() => out.copy_from_slice(&v),
-            _ => out.fill(f64::NAN),
-        }
+    fn jacobian(&self, p: &[f64], out: &mut [f64]) -> Result<(), ModelError> {
+        out.copy_from_slice(&self.jacobian(p)?);
+        Ok(())
     }
 }
 
