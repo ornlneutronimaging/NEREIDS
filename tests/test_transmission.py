@@ -58,3 +58,24 @@ def test_calibration_exchange():
                                      calibration=c.as_dict(), temperature_k=0., fix_densities=True,
                                      normalization=[(1., .01, 3.), 0., 0.])
     assert result.normalization[0] == pytest.approx(.8)
+
+
+def test_mcp_reference_calibration():
+    pytest.importorskip("fastmcp")
+    from nereids.mcp import server
+
+    _, times, y, sigma = _reference()
+    entry = {"isotope": "Fe-56", "initial_density": .00015, "synthetic_resonance": {
+        "awr": 55., "scattering_radius": 1e-5, "formalism": "slbw",
+        "resonances": [[50., .5, .15, .8]]}}
+    c = server.calibrate_transmission(times.tolist(), y.tolist(), sigma.tolist(), [entry],
+                                      dict(temperature_k=0., t0_us=(.02,-.3,.3), flight_path_m=(10.001,9.9,10.1)))
+    assert c["t0_us"] == pytest.approx(0., abs=.002)
+    assert c["flight_path_m"] == pytest.approx(10., abs=.0002)
+    path = Path(__file__).resolve().parents[1] / "crates/nereids-counts/src/model_tests/detector_counts.csv"
+    beam, sample = np.rint(np.loadtxt(path, delimiter=",").T * 1e7).astype(np.uint64)
+    coeff = .32 * (np.linspace(97 - 7*.6 - 38*.7, 107 + 7*.6 + .7, 4) - 102.)
+    c = server.calibrate_counts(sample.tolist(), beam.tolist(), list(range(97,108)), [entry],
+                                dict(temperature_k=0., t0_us=(.04,-.3,.3), flight_path_m=10., shape=(.6,0.,.7),
+                                     fixed_log_beam=coeff.tolist(), nodes_per_bin=12, c=1.3))
+    assert c["t0_us"] == pytest.approx(0., abs=2e-6)

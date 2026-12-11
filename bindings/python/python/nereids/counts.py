@@ -64,6 +64,9 @@ def _run(
         _parameter(b1_init, baseline and fit_b1, b1_bounds),
         _parameter(b2_init, baseline and fit_b2, b2_bounds),
     ]
+    if normalization is not None:
+        from .transmission import _limits
+        norm = list(map(_limits, normalization))
     if isinstance(calibration, dict):
         from .nereids import Calibration
         calibration = Calibration.from_dict(calibration)
@@ -71,7 +74,7 @@ def _run(
         single, sample.tolist(), open_beam.tolist(), edges, c, excluded,
         background_shapes, background_scales, isotopes, groups, densities,
         _parameter(temperature_k, fit_temperature, temperature_bounds),
-        fixed_log_beam, interior_knots, nodes_per_bin, max_iter, norm if normalization is None else normalization, reference_energy_ev, shared_beam_shape, t0_us,
+        fixed_log_beam, interior_knots, nodes_per_bin, max_iter, norm, reference_energy_ev, shared_beam_shape, t0_us,
         flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference,
     )
 

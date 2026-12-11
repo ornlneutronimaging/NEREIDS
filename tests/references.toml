@@ -1143,3 +1143,7 @@ source = "crates/nereids-counts/src/model_tests/detector_counts.csv from generat
 ["nereids-gui::bin/nereids-gui::transmission::tests::fit_options_from_settings"]
 kind = "closed-form"
 source = "At nominal path 20 m and time zero 2 microseconds, the 4 to 16 eV fit window gives reference energy sqrt(4*16)=8 eV, path bounds 19 to 21 m and time offset bounds -8 to 12 microseconds."
+
+["tests/test_transmission.py::test_mcp_reference_calibration"]
+kind = "other-implementation"
+source = "crates/nereids-counts/src/model_tests/detector_counts.csv from generate.py (SciPy 1.18.1 quadrature), and closed-form single-level Breit-Wigner transmission at 10 m and zero time offset."

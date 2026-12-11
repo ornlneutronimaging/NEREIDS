@@ -4,14 +4,14 @@
 //!
 //! Provides a Pythonic API for:
 //! - Computing theoretical transmission spectra (`forward_model`)
-//! - Spatial mapping across imaging data (`spatial_map_typed`)
+//! - Spatial mapping across imaging data (`map_transmission` and `map_counts`)
 //! - Trace-detectability analysis (`trace_detectability`)
-//! - Energy calibration (`calibrate_energy`)
+//! - Energy calibration (`calibrate_transmission` and `calibrate_counts`)
 //!
 //! ## Typed Input Data API
 //!
 //! Fit measured count histograms with `fit_counts` or `map_counts`.
-//! Use `from_transmission` with `spatial_map_typed` for a transmission cube.
+//! Fit transmission measured on detector-time centres with `fit_transmission` or `map_transmission`.
 //!
 //! ## Usage
 //! ```python
@@ -25,12 +25,15 @@
 //! energies = np.linspace(1.0, 30.0, 1000)
 //! transmission = nereids.forward_model(energies, [(isotope, 0.001)], temperature_k=293.6)
 //!
-//! # Spatial mapping with typed API
-//! data = nereids.from_transmission(transmission_3d, uncertainty_3d)
-//! result = nereids.spatial_map_typed(data, energies, [isotope])
+//! times = [nereids.energy_to_tof(e, 25.) for e in energies]
+//! cube = transmission[:, None, None]
+//! result = nereids.map_transmission(times, cube, np.full_like(cube, 0.01), [(isotope, 0.001)], flight_path_m=25.)
 //! ```
 
 use std::sync::Arc;
+
+type ResonanceTuple = (f64, f64, f64, f64);
+type CubePair<'py> = (Bound<'py, PyArray3<f64>>, Bound<'py, PyArray3<f64>>);
 
 use numpy::{
     PyArray1, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3,
@@ -521,12 +524,12 @@ impl PyIkedaCarpenter {
             ("burst_sigma_us", burst_sigma_us),
             ("channel_fwhm_us", channel_fwhm_us),
         ] {
-            if let Some(x) = v {
-                if !x.is_finite() || x < 0.0 {
-                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                        "{name} must be finite and >= 0, got {x}"
-                    )));
-                }
+            if let Some(x) = v
+                && (!x.is_finite() || x < 0.0)
+            {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "{name} must be finite and >= 0, got {x}"
+                )));
             }
         }
         let params = IkedaCarpenterParams {
@@ -669,6 +672,7 @@ fn cross_sections<'py>(
 ///     1D numpy array of transmission values.
 #[pyfunction]
 #[pyo3(signature = (energies, isotopes=None, temperature_k=293.6, flight_path_m=None, delta_t_us=None, delta_l_m=None, resolution=None, delta_e_us=None, groups=None))]
+#[allow(clippy::too_many_arguments)]
 fn forward_model<'py>(
     py: Python<'py>,
     energies: PyReadonlyArray1<f64>,
@@ -870,6 +874,7 @@ fn load_endf_file(py: Python<'_>, path: &str) -> PyResult<PyResonanceData> {
 ///     ResonanceData object.
 #[pyfunction]
 #[pyo3(signature = (z, a, awr, scattering_radius, resonances, target_spin=0.0, l_groups=None, formalism=None))]
+#[allow(clippy::too_many_arguments)]
 fn create_resonance_data(
     z: u32,
     a: u32,
@@ -877,7 +882,7 @@ fn create_resonance_data(
     scattering_radius: f64,
     resonances: Vec<(f64, f64, f64, f64)>,
     target_spin: f64,
-    l_groups: Option<Vec<(u32, Vec<(f64, f64, f64, f64)>)>>,
+    l_groups: Option<Vec<(u32, Vec<ResonanceTuple>)>>,
     formalism: Option<&str>,
 ) -> PyResult<PyResonanceData> {
     let res_formalism = match formalism {
@@ -1630,7 +1635,7 @@ fn normalize<'py>(
     pc_sample: f64,
     pc_ob: f64,
     dark_current: Option<PyReadonlyArray2<f64>>,
-) -> PyResult<(Bound<'py, PyArray3<f64>>, Bound<'py, PyArray3<f64>>)> {
+) -> PyResult<CubePair<'py>> {
     // Validate shapes using cheap PyReadonly views before cloning
     let s_shape = sample.shape();
     let ob_shape = open_beam.shape();
@@ -1870,6 +1875,7 @@ impl PyTraceDetectabilityReport {
 ///     TraceDetectabilityReport with peak SNR, peak energy, and |ΔT| spectrum.
 #[pyfunction]
 #[pyo3(name = "trace_detectability", signature = (matrix, matrix_density, trace, trace_ppm, energies, i0, temperature_k=293.6, flight_path_m=None, delta_t_us=None, delta_l_m=None, resolution=None, delta_e_us=None, snr_threshold=3.0))]
+#[allow(clippy::too_many_arguments)]
 fn py_trace_detectability(
     py: Python<'_>,
     matrix: &PyResonanceData,
@@ -1942,7 +1948,7 @@ fn py_trace_detectability(
         })
         .map_err(|e| format!("trace_detectability failed: {e:?}"))
     });
-    let report = report.map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
+    let report = report.map_err(pyo3::exceptions::PyValueError::new_err)?;
 
     Ok(PyTraceDetectabilityReport { inner: report })
 }
@@ -1975,6 +1981,7 @@ fn py_trace_detectability(
 ///     List of (isotope_name, TraceDetectabilityReport) sorted by peak_snr descending.
 #[pyfunction]
 #[pyo3(name = "trace_detectability_survey", signature = (matrix, matrix_density, trace_candidates, trace_ppm, energies, i0, temperature_k=293.6, flight_path_m=None, delta_t_us=None, delta_l_m=None, resolution=None, delta_e_us=None, snr_threshold=3.0))]
+#[allow(clippy::too_many_arguments)]
 fn py_trace_detectability_survey(
     py: Python<'_>,
     matrix: &PyResonanceData,
@@ -2056,7 +2063,7 @@ fn py_trace_detectability_survey(
         )
         .map_err(|e| format!("trace_detectability_survey failed: {e:?}"))
     });
-    let results = results.map_err(|e| pyo3::exceptions::PyValueError::new_err(e))?;
+    let results = results.map_err(pyo3::exceptions::PyValueError::new_err)?;
 
     Ok(results
         .into_iter()

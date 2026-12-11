@@ -2,7 +2,9 @@ use super::{PyIsotopeGroup, PyResolution, PyResonanceData, PyTabulatedResolution
 use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
 use nereids_physics::calibration::Calibration;
-use nereids_physics::resolution::ikeda_carpenter::SynthesisGrid;
+use nereids_physics::resolution::ikeda_carpenter::{
+    EnergyLaw, IkedaCarpenter, IkedaCarpenterParams, SynthesisGrid,
+};
 use nereids_physics::resolution::{GaussianParams, Resolution, TabulatedResolution};
 use nereids_transmission::fit::*;
 use nereids_transmission::{Instrument, Layout, Normalization, Parameter, Role};
@@ -78,6 +80,26 @@ pub(super) fn grid((e_min_ev, e_max_ev, n_energies, n_tau): GridSpec) -> Synthes
     }
 }
 
+type LawSpec = (String, Vec<f64>);
+
+fn encode_law(law: &EnergyLaw) -> (&'static str, Vec<f64>) {
+    match *law {
+        EnergyLaw::Const(c) => ("constant", vec![c]),
+        EnergyLaw::SqrtE { a0, a1 } => ("sqrt_energy", vec![a0, a1]),
+        EnergyLaw::InverseLambda { a0, a1 } => ("inverse_lambda", vec![a0, a1]),
+        EnergyLaw::ExpMilliEv { kappa } => ("exp_mev", vec![kappa]),
+    }
+}
+fn decode_law((name, parameters): LawSpec) -> PyResult<EnergyLaw> {
+    match (name.as_str(), parameters.as_slice()) {
+        ("constant", [c]) => Ok(EnergyLaw::Const(*c)),
+        ("sqrt_energy", [a, b]) => Ok(EnergyLaw::SqrtE { a0: *a, a1: *b }),
+        ("inverse_lambda", [a, b]) => Ok(EnergyLaw::InverseLambda { a0: *a, a1: *b }),
+        ("exp_mev", [k]) => Ok(EnergyLaw::ExpMilliEv { kappa: *k }),
+        _ => Err(PyValueError::new_err("invalid moderator energy law")),
+    }
+}
+
 #[pyclass(name = "Calibration", from_py_object, frozen)]
 #[derive(Clone)]
 pub(super) struct PyCalibration {
@@ -132,7 +154,22 @@ impl PyCalibration {
                 return Ok(d);
             }
             Resolution::Tabulated(t) => t.as_ref(),
-            Resolution::IkedaCarpenter(ic) => ic.tabulated(),
+            Resolution::IkedaCarpenter(ic) => {
+                let p = ic.params();
+                let g = ic.synthesis_grid();
+                d.set_item(
+                    "moderator",
+                    (
+                        encode_law(&p.alpha),
+                        p.beta,
+                        encode_law(&p.r),
+                        p.burst_sigma_us,
+                        p.channel_fwhm_us,
+                    ),
+                )?;
+                d.set_item("grid", (g.e_min_ev, g.e_max_ev, g.n_energies, g.n_tau))?;
+                return Ok(d);
+            }
         };
         d.set_item("ref_energies", table.ref_energies())?;
         d.set_item("kernels", table.kernels())?;
@@ -152,6 +189,21 @@ impl PyCalibration {
                 GaussianParams::new(flight_path_m, a, b, c)
                     .map_err(|e| PyValueError::new_err(e.to_string()))?,
             )
+        } else if let Some(p) = d.get_item("moderator")? {
+            let (alpha, beta, r, burst_sigma_us, channel_fwhm_us) =
+                p.extract::<(LawSpec, f64, LawSpec, Option<f64>, Option<f64>)>()?;
+            let params = IkedaCarpenterParams {
+                alpha: decode_law(alpha)?,
+                beta,
+                r: decode_law(r)?,
+                burst_sigma_us,
+                channel_fwhm_us,
+            };
+            let synthesis = grid(item("grid")?.extract()?);
+            Resolution::IkedaCarpenter(Arc::new(
+                IkedaCarpenter::new(params, flight_path_m, &synthesis)
+                    .map_err(|e| PyValueError::new_err(e.to_string()))?,
+            ))
         } else {
             Resolution::Tabulated(Arc::new(
                 TabulatedResolution::from_kernels(

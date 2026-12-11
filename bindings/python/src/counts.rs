@@ -15,6 +15,8 @@ fn error(e: CountsError) -> PyErr {
     CountsFitError::new_err(e.to_string())
 }
 
+type ReferenceSpec = (Limits, Limits, String, Vec<Limits>, Option<GridSpec>, f64);
+
 fn parameter((initial, lower, upper): Limits) -> Parameter {
     Parameter {
         initial,
@@ -100,7 +102,7 @@ fn _counts(
     resolution: Option<PyResolution>,
     fit_energy_range: Option<(f64, f64)>,
     calibration: Option<PyCalibration>,
-    reference: Option<(Limits, Limits, String, Vec<Limits>, Option<GridSpec>, f64)>,
+    reference: Option<ReferenceSpec>,
 ) -> PyResult<Py<PyAny>> {
     let table = match &resolution {
         Some(PyResolution::Tabulated(t)) => Some(t.inner.clone()),

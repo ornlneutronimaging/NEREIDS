@@ -138,7 +138,6 @@ class ResonanceData:
         ...
 
 
-
 class TabulatedResolution:
     """Tabulated instrument resolution function."""
 
@@ -228,7 +227,6 @@ class IkedaCarpenter:
     def n_energies(self) -> int:
         """Number of synthesized reference energies."""
         ...
-
 
 
 class IsotopeGroup:
@@ -932,7 +930,7 @@ def detect_bad_pixels(
     ratio computed from it — so the masks of both stacks are unioned:
     ``dead(sample) | hot(sample) [| dead(open_beam) | hot(open_beam)]``.
     Frame counts may differ between the stacks; spatial dimensions must
-    agree.  The result can be passed to ``spatial_map_typed(dead_pixels=...)``.
+    agree.  The result can be passed to ``map_transmission(dead_pixels=...)``.
 
     Both stacks must be RAW detected counts (unscaled) — see
     ``detect_hot_pixels()``: scaling distorts the Poisson floor of the hot
@@ -963,19 +961,6 @@ def detect_bad_pixels(
         ``hot_k_mad`` is not finite and positive.
     """
     ...
-
-
-
-# ---------------------------------------------------------------------------
-# Typed Input Data API (Phase 5)
-# ---------------------------------------------------------------------------
-
-
-
-
-
-
-
 
 
 class CountsFitError(ValueError): ...

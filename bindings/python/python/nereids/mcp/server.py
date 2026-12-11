@@ -1038,6 +1038,9 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
         if mode in {"single_spectrum", "fit_spectrum", "spectrum"}
         else "transmission_npz",
     )
+    if effective_kind.startswith("transmission") or effective_kind in {"tiff", "spectrum"}:
+        if "max_iter" in _get_fit_config(config):
+            errors.append("max_iter is available only for counts fits")
     has_path = data_config.get("path") is not None and data_config.get("path") != ""
     has_sample_path = (
         data_config.get("sample_path") is not None and data_config.get("sample_path") != ""
@@ -1076,7 +1079,7 @@ def _validate_workflow(manifest: dict[str, Any]) -> dict[str, Any]:
             errors.append(f"{key} does not exist: {path}")
 
     entries = _get_isotope_entries(config, frontmatter)
-    if not entries and not (effective_kind in {"counts_npz","counts","nexus","nexus_histogram"} and config.get("groups")):
+    if not entries and not config.get("groups"):
         errors.append("no isotopes configured")
     for entry in entries:
         if isinstance(entry, str):
