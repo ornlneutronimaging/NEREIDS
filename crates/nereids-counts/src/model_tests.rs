@@ -42,7 +42,10 @@ fn config() -> CountsConfig {
     CountsConfig {
         groups: vec![group(2.0)],
         temperature: Parameter::fixed(0.0),
-        beam: Beam::FixedShape(vec![0.0; 4]),
+        beam: Beam::FixedShape(nereids_core::types::BeamShape {
+            knots_us: vec![100., 110.],
+            coefficients: vec![0.0; 4],
+        }),
         ..CountsConfig::default()
     }
 }
@@ -59,13 +62,13 @@ fn density_gain_and_log_transmission_variance() {
         1.0 / 80.0 + 1.0 / 100.0,
         1e-9,
     );
-    close(f.beam_coefficients[0], 100.0_f64.ln(), 1e-8);
+    close(f.beam_shape.coefficients[0], 100.0_f64.ln(), 1e-8);
     assert_eq!(f.degrees_of_freedom, 0);
     let mut free = config();
     free.beam = Beam::Free;
     let f = fit_counts(&data(5), &calibration(), &free).unwrap();
     close(f.densities[0], -(0.4_f64).ln() / 2.0, 2e-8);
-    for c in f.beam_coefficients {
+    for c in f.beam_shape.coefficients {
         close(c, 100.0_f64.ln(), 2e-8);
     }
 
@@ -148,7 +151,7 @@ fn sample_normalization_and_group_density() {
     cfg.reference_energy_ev = Some(c.energy_scale.energy_ev(220.));
     cfg.normalization[2] = Parameter::fixed(-1.);
     let f = fit_counts(&d, &c, &cfg).unwrap();
-    assert_eq!(f.beam_coefficients.len(), 9);
+    assert_eq!(f.beam_shape.coefficients.len(), 9);
     assert!(
         f.covariance[2..11]
             .iter()
@@ -184,6 +187,8 @@ fn sample_normalization_and_group_density() {
 
 #[test]
 fn delta_bins_and_analytic_jacobian() {
+    beam::edges_and_mask();
+    beam::refinement_budget();
     let mut d = data(5);
     d.background = [
         Some(vec![0.0, 1.0, 2.0, 3.0, 1.0].into()),
@@ -349,7 +354,10 @@ fn scipy_sloped_beam_and_reference_calibration() {
     let coeff: Vec<_> = (0..4)
         .map(|i| 0.32 * (first + (last - first) * f64::from(i) / 3.0 - 102.0))
         .collect();
-    cfg.beam = Beam::FixedShape(coeff);
+    cfg.beam = Beam::FixedShape(BeamShape {
+        knots_us: vec![first, last],
+        coefficients: coeff,
+    });
     cfg.nodes_per_bin = 12;
     let model = CountsModel::new(&d, &c, &cfg).unwrap();
     let params: Vec<_> = model.parameters.iter().map(|p| p.initial).collect();
@@ -454,7 +462,10 @@ fn thermal_jacobian_and_resonance_window() {
         lower: 250.,
         upper: 500.,
     };
-    cfg.beam = Beam::FixedShape(vec![2e6_f64.ln(); 4]);
+    cfg.beam = Beam::FixedShape(nereids_core::types::BeamShape {
+        knots_us: vec![100., 110.],
+        coefficients: vec![2e6_f64.ln(); 4],
+    });
     c.resolution = Resolution::Gaussian(GaussianParams::new(10., 0.04, 0., 0.).unwrap());
     let fit = fit_counts(&d, &c, &cfg).unwrap();
     close(fit.temperature_k, 400., 0.1);
@@ -495,14 +506,16 @@ fn pooled_shape_and_model_domains() {
         regions.push(d);
     }
     let first = regions[0].clone();
+    regions[1].excluded = Some((0..40).map(|i| i == 0 || i == 17).collect());
     let map = map_counts(&CountsCube { regions }, &c, &cfg, &|_, _| false).unwrap();
     for (fit, (gain, density)) in map.fits.into_iter().zip(truth) {
         let fit = fit.unwrap();
         assert!(fit.beam_shape_held);
         close(fit.densities[0], density, 2e-6);
-        assert_eq!(fit.beam_coefficients.len(), 4);
-        for (i, value) in fit.beam_coefficients.iter().enumerate() {
-            close(*value, gain.ln() + 0.8 * i as f64 / 3., 2e-6);
+        assert_eq!(fit.beam_shape.coefficients.len(), 4);
+        for (i, value) in fit.beam_shape.coefficients.iter().enumerate() {
+            assert_eq!(fit.beam_shape.knots_us, [101., 140.]);
+            close(*value, gain.ln() + 0.02 * (1. + 39. * i as f64 / 3.), 2e-6);
         }
     }
     cfg.nodes_per_bin = 0;
@@ -540,6 +553,7 @@ fn pooled_shape_and_model_domains() {
     ));
 }
 
+mod beam;
 mod grid;
 
 #[test]

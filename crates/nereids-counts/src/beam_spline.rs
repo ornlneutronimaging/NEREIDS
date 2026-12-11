@@ -171,6 +171,30 @@ impl BeamSpline {
             .collect()
     }
 
+    pub(crate) fn extended_design(&self, nodes: &[f64]) -> Result<Vec<Vec<f64>>, SplineError> {
+        let n = self.coefficient_count();
+        let (lo, hi) = (self.knots[3], self.knots[n]);
+        nodes
+            .iter()
+            .map(|&u| {
+                let mut row = vec![0.; n];
+                if u < lo {
+                    let k = 3. * ((u - lo) / (self.knots[4] - lo));
+                    row[0] = 1. - k;
+                    row[1] = k;
+                } else if u > hi {
+                    let k = 3. * ((u - hi) / (hi - self.knots[n - 1]));
+                    row[n - 2] = -k;
+                    row[n - 1] = 1. + k;
+                } else {
+                    let (first, values) = self.basis(u)?;
+                    row[first..first + values.len()].copy_from_slice(&values);
+                }
+                Ok(row)
+            })
+            .collect()
+    }
+
     pub fn design(&self, nodes: &[f64]) -> Result<Vec<Vec<f64>>, SplineError> {
         nodes
             .iter()

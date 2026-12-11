@@ -15,7 +15,7 @@ def check_groups(path):
         calibration = json.loads(project["calibration"].attrs["settings"])
         assert transmission["spectrum"]["reference_ev"] == 4
         assert transmission["instrument"]["Gaussian"][0] == {"Fixed": 1.5}
-        assert counts["beam_shape"] == [1, 2]
+        assert counts["beam_shape"] == {"knots_us": [1, 7], "coefficients": [1, 2, 2, 1]}
         assert calibration["covariance"] == [[0.125]]
         assert project["data/bin_edges_us"][:].tolist() == [1, 3, 7]
 

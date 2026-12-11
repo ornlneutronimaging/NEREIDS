@@ -27,7 +27,7 @@ fn observations(material: &ResonanceData, bins: usize) -> counts::CountsData {
     let last = edges[bins];
     for i in 0..((last - start) / du).ceil() as usize {
         let u = start + (i as f64 + 0.5) * du;
-        let x = ((u - first) / (last - first)).clamp(0., 1.);
+        let x = (u - first) / (last - first);
         let phase = std::f64::consts::TAU * x;
         let rate = (5e5 / DT) * (0.06 * (phase * 2.).sin() + 0.027 * (phase * 3.).cos()).exp();
         let e = scale.energy_ev(u);
@@ -66,6 +66,50 @@ fn observations(material: &ResonanceData, bins: usize) -> counts::CountsData {
         bin_edges_us: edges.into(),
         exposure_ratio: 1.,
         ..Default::default()
+    }
+}
+
+fn calibration_checks(
+    name: &str,
+    fitted: &counts::Calibration,
+    stats: &nereids_physics::calibration::CalibrationStatistics,
+    initial: f64,
+    failures: &mut Vec<String>,
+) {
+    use nereids_physics::calibration::FitStatistic;
+    let statistic = match stats.statistic {
+        FitStatistic::Deviance(value) | FitStatistic::ChiSquare(value) => value,
+    };
+    let reduced = statistic / stats.degrees_of_freedom as f64;
+    eprintln!(
+        "{name}: statistic/dof={reduced}, iterations={}",
+        stats.iterations
+    );
+    if stats.degrees_of_freedom == 0
+        || !(0. < reduced && reduced < initial / stats.degrees_of_freedom as f64)
+        || stats.iterations > 90
+    {
+        failures.push(format!(
+            "{name}: invalid objective reduction or iteration margin"
+        ));
+    }
+    for (role, truth) in [
+        (counts::CalibrationRole::TimeZero, 0.),
+        (counts::CalibrationRole::FlightPath, 25.),
+    ] {
+        let j = fitted
+            .covariance_roles
+            .iter()
+            .position(|r| *r == role)
+            .unwrap();
+        let value = fitted.values[j];
+        let sigma = fitted.covariance[j][j].map(f64::sqrt);
+        if !sigma.is_some_and(|s| s.is_finite() && (value - truth).abs() <= 5. * s) {
+            failures.push(format!(
+                "{name}: {role} {value}, truth {truth}, standard error {sigma:?}, bound {:?}",
+                fitted.active_bounds[j]
+            ));
+        }
     }
 }
 
@@ -113,7 +157,11 @@ fn imperfect_foil_solver_recovery() {
         .map(|s| s.parse::<usize>().unwrap());
     assert!(selected_knots.is_none_or(|k| [2, 6, 12, 24, 48].contains(&k)));
     let run = |name| selected == "all" || selected == name;
+    let initial = std::cell::Cell::new(f64::NAN);
     let progress = |iteration, statistic, change| {
+        if iteration == 0 && initial.get().is_nan() {
+            initial.set(statistic);
+        }
         eprintln!("iteration={iteration} statistic={statistic} relative_change={change}");
         false
     };
@@ -135,6 +183,7 @@ fn imperfect_foil_solver_recovery() {
             eprintln!("Starting beam fit with {knots} interior knots");
             let start = Instant::now();
             for joint in [true, false] {
+                initial.set(f64::NAN);
                 let result = if joint {
                     counts::fit_counts_with_control(&data, &instrument, &cfg, &control)
                 } else {
@@ -155,7 +204,7 @@ fn imperfect_foil_solver_recovery() {
                 );
                 match result {
                     Ok(fit) => {
-                        let mut params = fit.beam_coefficients;
+                        let mut params = fit.beam_shape.coefficients;
                         if joint {
                             params.push(fit.normalization[0].ln());
                         }
@@ -170,9 +219,15 @@ fn imperfect_foil_solver_recovery() {
                             fit.iterations,
                             start.elapsed()
                         );
-                        if (deviance - reference).abs() > 1e-5
+                        let reduced = deviance / fit.degrees_of_freedom as f64;
+                        let initial_reduced = initial.get() / fit.degrees_of_freedom as f64;
+                        eprintln!("joint={joint} knots={knots} deviance/dof={reduced}");
+                        let poisson_ceiling = 1. + 5. * (2. / fit.degrees_of_freedom as f64).sqrt();
+                        if (!joint && knots >= 12 && reduced > poisson_ceiling)
+                            || !(0. < reduced && reduced < initial_reduced)
+                            || (deviance - reference).abs() > 1e-5
                             || difference > 1e-5
-                            || fit.iterations > 30
+                            || fit.iterations > 28
                         {
                             failures.push(format!("joint={joint} knots={knots}: deviance difference {}, coefficient difference {difference}", deviance-reference));
                         }
@@ -189,6 +244,7 @@ fn imperfect_foil_solver_recovery() {
         if run("calibration") && [6, 12, 24].contains(&knots) {
             eprintln!("Starting counts calibration with {knots} interior knots");
             let start = Instant::now();
+            initial.set(f64::NAN);
             match counts::calibrate_counts_with_control(
                 &data,
                 &reference,
@@ -196,6 +252,13 @@ fn imperfect_foil_solver_recovery() {
                 &calibration_control,
             ) {
                 Ok((cal, stats)) => {
+                    calibration_checks(
+                        &format!("counts {knots}"),
+                        &cal,
+                        &stats,
+                        initial.get(),
+                        &mut failures,
+                    );
                     eprintln!(
                         "calibration {knots} {stats:?} values={:?} bounds={:?} time={:?}",
                         cal.values,
@@ -256,6 +319,7 @@ fn imperfect_foil_solver_recovery() {
             sigma: &sigma,
             excluded: None,
         };
+        initial.set(f64::NAN);
         match calibrate_transmission_with_control(
             &obs,
             &Reference {
@@ -265,8 +329,21 @@ fn imperfect_foil_solver_recovery() {
             &config,
             &calibration_control,
         ) {
-            Ok((c, s)) => eprintln!("transmission {s:?} values={:?}", c.values),
-            Err(e) => failures.push(format!("transmission: {e:?}")),
+            Ok((c, s)) => {
+                eprintln!("transmission {s:?} values={:?}", c.values);
+                calibration_checks("transmission", &c, &s, initial.get(), &mut failures);
+            }
+            Err(TransmissionError::IterationLimit(last)) => {
+                for p in last
+                    .parameters
+                    .iter()
+                    .filter(|p| p.bound != ActiveBound::Fixed)
+                {
+                    eprintln!("{} {} ({:?})", p.role, p.value, p.bound);
+                }
+                failures.push(last.to_string());
+            }
+            Err(e) => failures.push(format!("transmission: {e}")),
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

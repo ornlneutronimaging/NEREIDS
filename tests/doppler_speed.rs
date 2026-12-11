@@ -175,7 +175,10 @@ fn seeded_multilevel_detector_timing() {
     let calibration = counts::Calibration::new(scale, resolution);
     let mut cfg = counts::CountsConfig {
         groups: vec![group.clone()],
-        beam: counts::Beam::FixedShape(vec![(1e6_f64 / 0.16).ln(); 4]),
+        beam: counts::Beam::FixedShape(nereids_core::types::BeamShape {
+            knots_us: vec![100., 110.],
+            coefficients: vec![(1e6_f64 / 0.16).ln(); 4],
+        }),
         temperature: fixed(296.),
         normalization: [bound(1.01, 0.8, 1.2), fixed(0.), fixed(0.)],
         ..Default::default()

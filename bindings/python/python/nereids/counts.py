@@ -74,6 +74,10 @@ def _run(
     if isinstance(calibration, dict):
         from .nereids import Calibration
         calibration = Calibration.from_dict(calibration)
+    if fixed_log_beam is not None:
+        if not isinstance(fixed_log_beam, dict) or not {"knots_us", "coefficients"} <= fixed_log_beam.keys():
+            raise CountsFitError("Fixed beam shape requires knots_us and coefficients. Refit the open beam with fit_open_beam_shape.")
+        fixed_log_beam = fixed_log_beam["knots_us"], fixed_log_beam["coefficients"]
     return _counts(
         mode, sample, open_beam, edges, c, excluded,
         background[0], background[1], isotopes, groups, densities,
@@ -224,7 +228,7 @@ def fit_open_beam_shape(open_beam_counts, bin_edges_us, *, flight_path_m=None, t
                         calibration=None, resolution=None, delta_t_us=None, delta_l_m=None,
                         delta_e_us=None, interior_knots=0, nodes_per_bin=4, max_iter=200,
                         progress=None, excluded=None, open_beam_background_shape=None, open_beam_background_scale=1.):
-    """Estimate log-beam spline coefficients from one open-beam spectrum on measured time bins."""
+    """Estimate log-beam coefficients and flight-time knots from one open-beam spectrum."""
     beam = _integers(open_beam_counts)
     if beam.ndim != 1:
         raise CountsFitError("one-dimensional open-beam counts are required")

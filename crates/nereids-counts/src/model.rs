@@ -16,21 +16,21 @@ pub(crate) struct Prepared<'a> {
     edges: Vec<f64>,
     nominal: EnergyScale,
     peaks: Vec<f64>,
-    coefficients: usize,
+    pub(crate) knots_us: Vec<f64>,
     pub(crate) plans: Vec<GroupPlan<'a>>,
     cached_spectra: Mutex<Option<(f64, Arc<Spectra>)>>,
     energies: Vec<f64>,
     source_energies: Vec<f64>,
     quadratures: Vec<DetectorQuadrature>,
-    response: Vec<Vec<(usize, f64)>>,
-    basis: Vec<Vec<f64>>,
+    pub(super) response: Vec<Vec<(usize, f64)>>,
+    pub(super) basis: Vec<Vec<f64>>,
     fixed_spectra: Option<Spectra>,
 }
 
 pub(crate) struct CountsModel<'a> {
     data: &'a CountsData,
     config: &'a CountsConfig,
-    prepared: std::sync::Arc<Prepared<'a>>,
+    pub(crate) prepared: std::sync::Arc<Prepared<'a>>,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) beam_start: usize,
     pub(crate) norm_start: usize,
@@ -213,22 +213,20 @@ impl<'a> Prepared<'a> {
         if features.is_empty() {
             source_knots.clear();
         }
-        let measured = if config.interior_knots == 0 {
-            None
+        let knots = if let Beam::FixedShape(shape) = &config.beam {
+            if shape.knots_us.is_empty() {
+                return Err(CountsError::InvalidInput(
+                    "Fixed beam shape has no knots. Refit the open beam with fit_open_beam_shape.",
+                ));
+            }
+            shape.knots_us.clone()
         } else {
             let included: Vec<_> = runs.iter().flat_map(|&(lo, hi)| lo..hi).collect();
             let n = config
                 .interior_knots
                 .checked_add(4)
                 .ok_or(crate::SplineError::UnrepresentableSpline)?;
-            if let Beam::FixedShape(coefficients) = &config.beam
-                && coefficients.len() != n
-            {
-                return Err(CountsError::InvalidInput(
-                    "invalid fixed log-beam coefficients",
-                ));
-            }
-            if n > included.len() && matches!(config.beam, Beam::Free) {
+            if n > included.len() {
                 return Err(CountsError::UnidentifiableParameters(format!(
                     "{n} beam coefficients from {} included time bins. Reduce the interior knot count",
                     included.len()
@@ -272,11 +270,10 @@ impl<'a> Prepared<'a> {
                 );
             }
             knots.push(last);
-            source_knots.extend(&knots);
-            Some((BeamSpline::new(&knots)?, first, last))
+            knots
         };
-        let mut first = f64::INFINITY;
-        let mut last = f64::NEG_INFINITY;
+        let spline = BeamSpline::new(&knots)?;
+        source_knots.extend(&knots);
         let mut quadratures = Vec::new();
         let mut source_energies = Vec::new();
         let mut nodes = Vec::new();
@@ -289,9 +286,6 @@ impl<'a> Prepared<'a> {
                 level,
                 config.nodes_per_bin,
             )?;
-            let boundaries = quadrature.grid.cell_boundaries();
-            first = first.min(boundaries[0]);
-            last = last.max(boundaries[boundaries.len() - 1]);
             nodes.extend_from_slice(quadrature.grid.nodes());
             source_energies.extend(
                 quadrature
@@ -311,17 +305,7 @@ impl<'a> Prepared<'a> {
             quadratures.push(quadrature);
         }
         let energies: Vec<_> = nodes.iter().map(|&u| nominal.energy_ev(u)).collect();
-        let (spline, first, last) = match measured {
-            Some(domain) => domain,
-            None => (BeamSpline::on_interval(first, last, 0)?, first, last),
-        };
-        // Constant endpoint extension ties the unobserved response tails to measured bins.
-        let basis = spline.design(
-            &nodes
-                .iter()
-                .map(|t| t.clamp(first, last))
-                .collect::<Vec<_>>(),
-        )?;
+        let basis = spline.extended_design(&nodes)?;
         let fixed_spectra = if config.temperature.free() {
             None
         } else {
@@ -338,7 +322,7 @@ impl<'a> Prepared<'a> {
             nominal,
             edges,
             peaks,
-            coefficients: spline.coefficient_count(),
+            knots_us: knots,
             plans,
             energies,
             quadratures,
@@ -403,7 +387,7 @@ impl<'a> CountsModel<'a> {
         }
         parameters.push(config.temperature);
         let beam_start = parameters.len();
-        let n = prepared.coefficients;
+        let n = prepared.knots_us.len() + 2;
         let (count, initial) = match &config.beam {
             Beam::Free => {
                 let total: f64 = data
@@ -423,7 +407,7 @@ impl<'a> CountsModel<'a> {
                 (n, (total.max(1.0) / width).ln())
             }
             Beam::FixedShape(c) => {
-                if c.len() != n || c.iter().any(|v| !v.is_finite()) {
+                if c.coefficients.len() != n || c.coefficients.iter().any(|v| !v.is_finite()) {
                     return Err(CountsError::InvalidInput(
                         "invalid fixed log-beam coefficients",
                     ));
@@ -528,7 +512,7 @@ impl<'a> CountsModel<'a> {
             let basis = &self.prepared.basis[j];
             let (coeff, gain) = match &self.config.beam {
                 Beam::Free => (beam, 0.0),
-                Beam::FixedShape(c) => (c.as_slice(), beam[0]),
+                Beam::FixedShape(c) => (c.coefficients.as_slice(), beam[0]),
             };
             let flux = (gain + basis.iter().zip(coeff).map(|(b, c)| b * c).sum::<f64>()).exp();
             let tau: f64 = sigma.iter().zip(p).map(|(s, n)| s[j] * n).sum();

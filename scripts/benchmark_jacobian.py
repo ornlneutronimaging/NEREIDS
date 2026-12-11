@@ -30,7 +30,7 @@ def main():
             if free_background:
                 options.update(background_shapes=(None, np.linspace(0., 500., len(sample))),
                                background_scales=((0., 0., 0.), (0., 0., 1.)))
-            fit = nr.fit_counts(sample, beam, edges, [(iron, .00014)], fixed_log_beam=[0.] * 4, **options)
+            fit = nr.fit_counts(sample, beam, edges, [(iron, .00014)], fixed_log_beam={"knots_us": [edges[0], edges[-1]], "coefficients": [0.] * 4}, **options)
             objective = fit.half_deviance
         elapsed = perf_counter() - start
         print(f"{path:12} free_temperature={free_temperature!s:5} free_background={free_background!s:5} "

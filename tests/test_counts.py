@@ -38,7 +38,7 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
             fit(*args, t0_us=0., flight_path_m=10., fit_temperature=True)
 
     options = dict(isotopes=[(_isotope(), 0.)], temperature_k=0., t0_us=0.,
-                   fixed_log_beam=[0.] * 4)
+                   fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.] * 4})
     def calibrate(**instrument):
         return nereids.calibrate_counts([100, 100], [100, 100], [99., 100., 101.],
                                         **options, **instrument)[0].as_dict()
@@ -53,7 +53,7 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
 
 def test_fixed_transmission_normalization_and_pixel_errors():
     edges = [100.0, 101.0]
-    kwargs = dict(flight_path_m=10, c=2, baseline=True, fit_b1=False, fit_b2=False, b0_bounds=(0.01, 2.0), fixed_log_beam=[0.0] * 4)
+    kwargs = dict(flight_path_m=10, c=2, baseline=True, fit_b1=False, fit_b2=False, b0_bounds=(0.01, 2.0), fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.0] * 4})
     fit = nereids.fit_counts([80], [100], edges, [], **kwargs)
     assert fit.normalization[0] == pytest.approx(0.4)
     assert fit.half_deviance == pytest.approx(0.0, abs=1e-11)
@@ -75,7 +75,7 @@ def test_fixed_transmission_normalization_and_pixel_errors():
             assert err.moving and len(err.parameters) == len(err.parameter_names) == len(err.active_bounds)
     with pytest.raises(nereids.CountsFitError) as invalid:
         nereids.fit_counts([80], [100], edges, [], flight_path_m=10.,
-                          normalization=[-1., 0., 0.], fixed_log_beam=[0.] * 4)
+                          normalization=[-1., 0., 0.], fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.] * 4})
     assert (invalid.value.arm, invalid.value.time_us, invalid.value.value) == ("sample", 100.5, -1.)
     result = nereids.map_counts([[[80, 0]]], [[[100, 0]]], edges, [], **kwargs)
     assert result.statistic_map[0, 0] == pytest.approx(fit.statistic)
@@ -86,7 +86,7 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     assert result.fits[0, 0].normalization[0] == pytest.approx(0.4)
 
     sample, beam = np.array([115, 103, 106]), np.array([102, 104, 108])
-    options = dict(flight_path_m=10., fixed_log_beam=[0.] * 4, fix_densities=True,
+    options = dict(flight_path_m=10., fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.] * 4}, fix_densities=True,
                    temperature_k=0., open_beam_background_shape=[1., 2., 4.],
                    open_beam_background_scale=2., sample_background_shape=[5., 1., 2.],
                    sample_background_scale=3.)
@@ -108,7 +108,7 @@ def test_fixed_transmission_normalization_and_pixel_errors():
     def stop(done, total):
         seen.append((done, total))
         return done == 1
-    options = dict(flight_path_m=10., fixed_log_beam=[0.] * 4)
+    options = dict(flight_path_m=10., fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.] * 4})
     result = nereids.map_counts(beam, beam, [100., 101.], [], progress=stop, **options)
     assert seen == [(0, 3), (1, 3)]
     assert not result.complete and result.n_converged == 1 and result.n_failed == 0
@@ -139,7 +139,7 @@ def test_joint_density_temperature_coverage():
         open_beam, sample = rng.poisson(means).T
         fit = nereids.fit_counts(sample, open_beam, edges, [(isotope, 0.00014)],
                                  temperature_k=350, fit_temperature=True, flight_path_m=10,
-                                 fixed_log_beam=[np.log(2e6)] * 4)
+                                 fixed_log_beam={"knots_us": [99., 108.], "coefficients": [np.log(2e6)] * 4})
         covered += [abs(fit.densities[0] - 0.00015) <= fit.uncertainties[0],
                     abs(fit.temperature_k - 400) <= fit.temperature_uncertainty]
     assert np.all((covered >= 88) & (covered <= 129)), covered
@@ -175,9 +175,9 @@ def test_grouped_fixed_density_has_held_covariance():
     group = nereids.IsotopeGroup.from_data("mixture", [(_isotope(), 0.25), (_isotope(), 0.75)])
     result = nereids.fit_counts([100], [100], [100, 101], groups=[group],
                                 initial_densities=[0.0], fix_densities=True,
-                                temperature_k=0, flight_path_m=10, fixed_log_beam=[0.0] * 4)
+                                temperature_k=0, flight_path_m=10, fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.0] * 4})
     assert result.densities == [0.0]
-    assert result.roles[0] == "Density(0)"
+    assert result.roles[0] == "density group 1 (Z=26, A=56 + Z=26, A=56)"
     assert np.asarray(result.covariance).shape == (len(result.roles), len(result.roles))
     assert np.isnan(result.covariance[0]).all()
     assert result.statistic == pytest.approx(2 * result.half_deviance)
@@ -185,7 +185,10 @@ def test_grouped_fixed_density_has_held_covariance():
     assert result.beam_shape_held
     assert result.max_grid_shift == pytest.approx(0.)
     coeff = nereids.fit_open_beam_shape(np.full(8, 100), np.arange(99., 108.), flight_path_m=10.)
-    np.testing.assert_allclose(np.exp(coeff), np.full(4, 100.), rtol=1e-7)
+    assert coeff["knots_us"] == [99., 107.]
+    with pytest.raises(nereids.CountsFitError, match="Refit the open beam"):
+        nereids.fit_counts([1]*8, [1]*8, np.arange(99., 108.), [], flight_path_m=10., fixed_log_beam=coeff["coefficients"])
+    np.testing.assert_allclose(np.exp(coeff["coefficients"]), np.full(4, 100.), rtol=1e-7)
 
     edges = np.arange(99., 108.)
     energy = lambda t: .5 * 1.67492749804e-27 * 1e14 / (1.602176634e-19 * t**2)
@@ -197,7 +200,7 @@ def test_grouped_fixed_density_has_held_covariance():
     fit = nereids.fit_counts(sample, np.full(8, 100), edges, **settings,
                              excluded=[False, False, True, False, False, False, False, False],
                              fit_energy_range=(energy(106.), energy(100.)),
-                             fixed_log_beam=[0.] * 4, normalization=[(1., .1, 2.), 0., 0.])
+                             fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.] * 4}, normalization=[(1., .1, 2.), 0., 0.])
     assert fit.normalization[0] == pytest.approx(.8)
     assert fit.statistic == pytest.approx(0., abs=1e-10)
     trend = np.arange(-7, 8, 2)

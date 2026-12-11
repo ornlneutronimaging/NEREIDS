@@ -5,7 +5,7 @@ import sys
 
 import numpy as np
 from scipy.interpolate import BSpline
-from scipy.optimize import least_squares
+from scipy.optimize import least_squares, root
 from scipy.sparse import csc_array
 
 
@@ -16,13 +16,15 @@ def fit(stream):
     bins, nodes, weights, interior, joint = read(5, "<u8").tolist()
     edges = read(bins + 1)
     counts = read(bins * (1 + joint))
-    times = read(nodes).clip(edges[0], edges[-1])
+    times = read(nodes)
     transmission = read(nodes)
     pointers = read(nodes + 1, "<u8").astype(np.int64)
     indices = read(weights, "<u8").astype(np.int64)
     response = csc_array((read(weights), indices, pointers), shape=(bins, nodes)).tocsr()
     knots = np.r_[[edges[0]] * 3, np.geomspace(edges[0], edges[-1], interior + 2), [edges[-1]] * 3]
-    basis = BSpline.design_matrix(times, knots, 3)
+    bounded = times.clip(edges[0], edges[-1])
+    splines = BSpline(knots, np.eye(knots.size - 4), 3)
+    basis = csc_array(splines(bounded) + (times - bounded)[:, None] * splines(bounded, 1))
     start = np.full(basis.shape[1], np.log(counts[:bins].sum() / np.ptp(edges)))
     if joint:
         start = np.r_[start, 0.]
@@ -56,8 +58,23 @@ def fit(stream):
                            max_nfev=600)
     if not result.success:
         raise RuntimeError(result.message)
-    print(f"SciPy evaluations={result.nfev} optimality={result.optimality:.3g} condition={np.linalg.cond(result.jac):.3g}",file=sys.stderr)
-    print(json.dumps([2 * result.cost, result.x.tolist()]))
+    active = result.active_mask == 0
+    def score(parameters):
+        p = result.x.copy()
+        p[active] = parameters
+        residual = evaluate(p, False)
+        jac = evaluate(p, True)
+        return jac[:, active].T @ residual
+
+    refined = root(score, result.x[active], method="hybr", options={"xtol": 1e-11})
+    params = result.x.copy()
+    if np.linalg.norm(refined.fun) < np.linalg.norm(score(params[active])):
+        params[active] = refined.x
+    if np.any(params < bounds[0]) or np.any(params > bounds[1]):
+        raise ValueError("Score solution outside parameter bounds")
+    residual = evaluate(params, False)
+    print(f"SciPy evaluations={result.nfev} score={np.linalg.norm(score(params[active])):.3g}", file=sys.stderr)
+    print(json.dumps([residual @ residual, params.tolist()]))
 
 
 if __name__ == "__main__":

@@ -49,7 +49,7 @@ class BankSpectrum:
 class Calibration:
     """Reference geometry, instrument resolution and their fitted covariance."""
     @property
-    def active_bounds(self) -> list[str | None]: ...
+    def active_bounds(self) -> list[str]: ...
     def as_dict(self, /) -> dict:
         """Return a calibration record suitable for JSON storage."""
         ...
@@ -77,7 +77,9 @@ class CountsFit:
     @property
     def beam_shape_held(self) -> bool: ...
     @property
-    def active_bounds(self) -> list[str | None]: ...
+    def active_bounds(self) -> list[str]: ...
+    @property
+    def beam_knots_us(self) -> list[float]: ...
     @property
     def beam_coefficients(self) -> list[float]: ...
     @property
@@ -622,9 +624,8 @@ def fit_open_beam_shape(open_beam_counts: ArrayLike, bin_edges_us: ArrayLike, *,
                         t0_us=None, calibration=None, resolution=None, delta_t_us=None,
                         delta_l_m=None, delta_e_us=None, interior_knots=0, nodes_per_bin=4,
                         max_iter=200, progress=None, excluded=None, open_beam_background_shape=None,
-                        open_beam_background_scale=1.) -> list[float]:
-    """Estimate log-beam spline coefficients from one open-beam spectrum on measured time bins."""
-    ...
+                        open_beam_background_scale=1.) -> dict[str, list[float]]:
+    """Estimate log-beam coefficients and flight-time knots from one open-beam spectrum."""
 
 def fit_counts(
     sample_counts: ArrayLike, open_beam_counts: ArrayLike, bin_edges_us: ArrayLike | None=None,

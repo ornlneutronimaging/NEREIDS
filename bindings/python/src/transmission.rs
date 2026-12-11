@@ -372,7 +372,7 @@ impl From<TransmissionFit> for PyFit {
             }
         }
         let mut out = Self {
-            undetermined: f.undetermined.iter().map(|r| format!("{r:?}")).collect(),
+            undetermined: f.undetermined.iter().map(ToString::to_string).collect(),
             dropped_infinite_sigma: f.dropped_infinite_sigma,
             bin_averaged: f.bin_averaged,
             termination: match f.termination {
@@ -401,9 +401,9 @@ impl From<TransmissionFit> for PyFit {
             active_bounds: vec![],
         };
         for p in f.parameters {
-            out.roles.push(format!("{:?}", p.role));
+            out.roles.push(p.role.to_string());
             out.values.push(p.value);
-            out.active_bounds.push(format!("{:?}", p.bound));
+            out.active_bounds.push(bound_name(p.bound).into());
             match p.role {
                 Role::Density(_) => {
                     out.densities.push(p.value);
@@ -442,6 +442,15 @@ struct Options {
     shape: Vec<Limits>,
     grid: Option<GridSpec>,
     width_reference_ev: f64,
+}
+
+fn bound_name(bound: ActiveBound) -> &'static str {
+    match bound {
+        ActiveBound::Lower => "lower",
+        ActiveBound::Upper => "upper",
+        ActiveBound::Fixed => "fixed",
+        ActiveBound::Free => "free",
+    }
 }
 
 fn error(e: TransmissionError) -> PyErr {
@@ -485,12 +494,7 @@ fn error(e: TransmissionError) -> PyErr {
     let bounds: Vec<_> = last
         .parameters
         .iter()
-        .map(|p| match p.bound {
-            ActiveBound::Lower => "lower",
-            ActiveBound::Upper => "upper",
-            ActiveBound::Fixed => "fixed",
-            ActiveBound::Free => "free",
-        })
+        .map(|p| bound_name(p.bound))
         .collect();
     let moving: Vec<_> = last.moving.iter().map(ToString::to_string).collect();
     let statistic = last.chi_square;
@@ -722,15 +726,13 @@ fn _transmission(
                 .into_iter()
                 .map(|r| match r {
                     Ok(f) => (Some(PyFit::from(f)), None),
-                    Err(e) => (None, Some(format!("{e}"))),
+                    Err(e) => (None, Some(error(e).into_value(py))),
                 })
                 .collect();
             let held: Vec<_> = map
                 .held_nuisance
                 .into_iter()
-                .map(|(role, bound, determined)| {
-                    (format!("{role:?}"), format!("{bound:?}"), determined)
-                })
+                .map(|(role, bound, determined)| (role.to_string(), bound_name(bound), determined))
                 .collect();
             (pixels, map.complete, map.region_fit.map(PyFit::from), held).into_py_any(py)
         }

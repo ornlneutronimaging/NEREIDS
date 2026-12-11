@@ -23,7 +23,10 @@ fn settings_calibration_and_edges() {
     ]));
     source.counts.spectrum.temperature = FitParameter::Fixed(315.);
     source.counts.spectrum.excluded = vec![false, true];
-    source.counts.beam_shape = Some(vec![1., 2.]);
+    source.counts.beam_shape = Some(nereids_core::types::BeamShape {
+        knots_us: vec![1., 7.],
+        coefficients: vec![1., 2., 2., 1.],
+    });
     source.measured_edges_us = Some(vec![1., 3., 7.]);
     source.calibration = Some(SavedCalibration {
         time_zero_us: 2.,
@@ -51,6 +54,10 @@ fn settings_calibration_and_edges() {
         save_project(&path, &source).unwrap();
         assert_eq!(mode(&path), 0o640);
     }
+    let mut legacy = serde_json::to_value(&source.counts).unwrap();
+    legacy["beam_shape"] = serde_json::json!([1., 2.]);
+    let old: CountsSettings = serde_json::from_value(legacy).unwrap();
+    assert!(old.beam_shape.unwrap().knots_us.is_empty());
     let saved = load_project(&path).unwrap();
     assert_eq!(saved.transmission, source.transmission);
     assert_eq!(saved.counts, source.counts);

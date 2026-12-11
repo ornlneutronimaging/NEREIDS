@@ -2636,6 +2636,7 @@ dependencies = [
  "nereids-core",
  "nereids-endf",
  "nereids-physics",
+ "serde_json",
  "thiserror 2.0.18",
 ]
 

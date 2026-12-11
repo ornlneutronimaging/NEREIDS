@@ -54,7 +54,7 @@ impl CountsGroup {
 #[derive(Clone, Debug)]
 pub enum Beam {
     Free,
-    FixedShape(Vec<f64>),
+    FixedShape(crate::BeamShape),
 }
 
 #[derive(Clone, Debug)]
@@ -109,6 +109,7 @@ pub struct CountsData {
 
 #[derive(Clone, Debug)]
 pub struct CountsFit {
+    pub parameter_names: Vec<String>,
     /// Regional covariance is conditional on the supplied or pooled beam shape.
     pub beam_shape_held: bool,
     pub refinement_level: usize,
@@ -120,7 +121,7 @@ pub struct CountsFit {
     pub density_errors: Vec<Option<f64>>,
     pub temperature_k: f64,
     pub temperature_error: Option<f64>,
-    pub beam_coefficients: Vec<f64>,
+    pub beam_shape: crate::BeamShape,
     pub normalization: [f64; 3],
     pub reference_energy_ev: f64,
     pub fitted_background: [Option<f64>; 2],
@@ -159,7 +160,7 @@ pub enum CountsError {
     #[error("no feasible descent step")]
     NoDescent,
     #[error(
-        "Fit {reason} after {iterations} iterations at half deviance {half_deviance:.6}. Inspect the last parameters and active bounds before restarting."
+        "Fit {reason} after {iterations} iterations at deviance {deviance:.6}. Inspect the last parameters and active bounds before restarting."
     )]
     IterationLimit {
         reason: &'static str,
@@ -167,7 +168,7 @@ pub enum CountsError {
         moving: Vec<usize>,
         active_bounds: Vec<Option<crate::ActiveBound>>,
         parameters: Vec<f64>,
-        half_deviance: f64,
+        deviance: f64,
         iterations: usize,
     },
     #[error("{0}")]

@@ -33,7 +33,7 @@ impl From<PoissonError> for CountsError {
                 active_bounds: f.active_bounds,
                 parameter_names: vec![],
                 parameters: f.parameters,
-                half_deviance: f.half_deviance,
+                deviance: 2. * f.half_deviance,
                 iterations: f.iterations,
             },
         }
@@ -85,14 +85,14 @@ pub(crate) fn counts_parameter_names(
         .collect();
     names.push("temperature".into());
     match config.beam {
-        Beam::Free => names.extend((0..beam_count).map(|i| format!("beam coefficient {i}"))),
+        Beam::Free => names.extend((0..beam_count).map(|i| format!("beam coefficient {}", i + 1))),
         Beam::FixedShape(_) => names.push("beam gain".into()),
     }
     names.extend(
         [
-            "normalization",
-            "normalization slope",
-            "normalization curvature",
+            "normalization coefficient 1",
+            "normalization coefficient 2",
+            "normalization coefficient 3",
         ]
         .map(String::from),
     );
@@ -281,7 +281,11 @@ fn solve<'a>(
         .collect();
     let coefficients = match &config.beam {
         Beam::Free => p[model.beam_start..model.norm_start].to_vec(),
-        Beam::FixedShape(shape) => shape.iter().map(|s| s + p[model.beam_start]).collect(),
+        Beam::FixedShape(shape) => shape
+            .coefficients
+            .iter()
+            .map(|s| s + p[model.beam_start])
+            .collect(),
     };
     let mut scales = p[model.norm_start + 3..].iter().copied();
     let fitted_background =
@@ -292,6 +296,7 @@ fn solve<'a>(
         Default::default()
     };
     Ok(CountsFit {
+        parameter_names: counts_parameter_names(config, data, coefficients.len()),
         beam_shape_held: matches!(config.beam, Beam::FixedShape(_)),
         refinement_level: level,
         max_grid_shift,
@@ -301,7 +306,10 @@ fn solve<'a>(
         density_errors: errors[..ng].to_vec(),
         temperature_k: p[ng],
         temperature_error: errors[ng],
-        beam_coefficients: coefficients,
+        beam_shape: crate::BeamShape {
+            knots_us: model.prepared.knots_us.clone(),
+            coefficients,
+        },
         normalization: std::array::from_fn(|i| p[model.norm_start + i]),
         reference_energy_ev: model.reference_energy,
         fitted_background,
@@ -402,7 +410,7 @@ fn pooled_shape(
     cube: &CountsCube,
     calibration: &Calibration,
     config: &CountsConfig,
-) -> Result<Vec<f64>, CountsError> {
+) -> Result<crate::BeamShape, CountsError> {
     let mut regions = cube
         .regions
         .iter()
@@ -410,13 +418,15 @@ fn pooled_shape(
     let first = regions.next().ok_or(CountsError::NoCounts)?;
     let mut total = first.clone();
     for region in regions {
-        if region.excluded != first.excluded {
-            return Err(CountsError::InvalidInput(
-                "pooled regions require common exclusions",
-            ));
+        if region.excluded != total.excluded {
+            total.excluded = Some(
+                (0..total.open.len())
+                    .map(|i| !total.included(i) || !region.included(i))
+                    .collect(),
+            );
         }
         for (i, (sum, add)) in total.open.iter_mut().zip(&region.open).enumerate() {
-            if !region.included(i) {
+            if total.excluded.as_ref().is_some_and(|mask| mask[i]) {
                 continue;
             }
             *sum = sum
@@ -445,14 +455,14 @@ pub fn fit_open_beam_shape(
     total: CountsData,
     calibration: &Calibration,
     config: &CountsConfig,
-) -> Result<Vec<f64>, CountsError> {
+) -> Result<crate::BeamShape, CountsError> {
     fit_open_beam_shape_with_control(
         total,
         calibration,
         config,
         &FitControl::new(config.max_iterations),
     )
-    .map(|fit| fit.beam_coefficients)
+    .map(|fit| fit.beam_shape)
 }
 
 pub fn fit_open_beam_shape_with_control(

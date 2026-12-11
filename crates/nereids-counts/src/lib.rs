@@ -11,6 +11,7 @@ pub use fit::{
     fit_open_beam_shape_with_control, map_counts,
 };
 pub use flight_time::{FlightTimeGrid, GridError};
+pub use nereids_core::types::BeamShape;
 pub use poisson::ActiveBound;
 pub use types::*;
 mod calibrate;

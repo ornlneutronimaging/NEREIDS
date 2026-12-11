@@ -13,6 +13,18 @@ use pyo3::prelude::*;
 
 pyo3::create_exception!(nereids, CountsFitError, PyValueError);
 
+fn bound_names(active_bounds: &[Option<nereids_counts::ActiveBound>]) -> Vec<&'static str> {
+    active_bounds
+        .iter()
+        .map(|b| match b {
+            Some(nereids_counts::ActiveBound::Lower) => "lower",
+            Some(nereids_counts::ActiveBound::Upper) => "upper",
+            Some(nereids_counts::ActiveBound::Both) => "fixed",
+            None => "free",
+        })
+        .collect()
+}
+
 fn error(e: CountsError) -> PyErr {
     let message = e.to_string();
     if let CountsError::InvalidBin {
@@ -40,7 +52,7 @@ fn error(e: CountsError) -> PyErr {
         parameter_names,
         moving,
         active_bounds,
-        half_deviance,
+        deviance: statistic,
         iterations,
         reason,
     } = e
@@ -56,17 +68,8 @@ fn error(e: CountsError) -> PyErr {
         }
         return err;
     };
-    let bounds: Vec<_> = active_bounds
-        .iter()
-        .map(|b| match b {
-            Some(nereids_counts::ActiveBound::Lower) => "lower",
-            Some(nereids_counts::ActiveBound::Upper) => "upper",
-            Some(nereids_counts::ActiveBound::Both) => "fixed",
-            None => "free",
-        })
-        .collect();
+    let bounds = bound_names(&active_bounds);
     let moving: Vec<_> = moving.iter().map(|&i| parameter_names[i].clone()).collect();
-    let statistic = 2. * half_deviance;
     let cancelled = reason == "cancelled";
     Python::attach(|py| -> PyResult<PyErr> {
         let class = py
@@ -109,6 +112,7 @@ struct PyCountsFit {
     temperature_k: f64,
     temperature_uncertainty: Option<f64>,
     beam_coefficients: Vec<f64>,
+    beam_knots_us: Vec<f64>,
     normalization: [f64; 3],
     reference_energy_ev: f64,
     fitted_background: [Option<f64>; 2],
@@ -117,33 +121,12 @@ struct PyCountsFit {
     statistic: f64,
     half_deviance: f64,
     degrees_of_freedom: usize,
-    active_bounds: Vec<Option<String>>,
+    active_bounds: Vec<&'static str>,
     iterations: usize,
 }
 
 impl From<CountsFit> for PyCountsFit {
     fn from(f: CountsFit) -> Self {
-        let mut roles: Vec<_> = (0..f.densities.len())
-            .map(|i| format!("Density({i})"))
-            .collect();
-        roles.push("Temperature".into());
-        let backgrounds = f.fitted_background.iter().flatten().count();
-        let beams = f.covariance.len() - roles.len() - 3 - backgrounds;
-        if beams == 1 {
-            roles.push("BeamGain".into());
-        } else {
-            roles.extend((0..beams).map(|i| format!("BeamCoefficient({i})")));
-        }
-        roles.extend((0..3).map(|i| format!("Normalization({i})")));
-        for (shape, role) in f
-            .fitted_background
-            .iter()
-            .zip(["OpenBackground", "SampleBackground"])
-        {
-            if shape.is_some() {
-                roles.push(role.into());
-            }
-        }
         Self {
             beam_shape_held: f.beam_shape_held,
             expected_open: f.expected_open,
@@ -152,11 +135,12 @@ impl From<CountsFit> for PyCountsFit {
             uncertainties: f.density_errors,
             temperature_k: f.temperature_k,
             temperature_uncertainty: f.temperature_error,
-            beam_coefficients: f.beam_coefficients,
+            beam_coefficients: f.beam_shape.coefficients,
+            beam_knots_us: f.beam_shape.knots_us,
             normalization: f.normalization,
             reference_energy_ev: f.reference_energy_ev,
             fitted_background: f.fitted_background,
-            roles,
+            roles: f.parameter_names,
             covariance: f
                 .covariance
                 .into_iter()
@@ -165,11 +149,7 @@ impl From<CountsFit> for PyCountsFit {
             statistic: 2. * f.half_deviance,
             half_deviance: f.half_deviance,
             degrees_of_freedom: f.degrees_of_freedom,
-            active_bounds: f
-                .active_bounds
-                .into_iter()
-                .map(|a| a.map(|b| format!("{b:?}")))
-                .collect(),
+            active_bounds: bound_names(&f.active_bounds),
             iterations: f.iterations,
             refinement_level: f.refinement_level,
             max_grid_shift: f.max_grid_shift,
@@ -194,7 +174,7 @@ fn _counts(
     groups: Option<Vec<PyIsotopeGroup>>,
     densities: Vec<Limits>,
     temperature: Limits,
-    shape: Option<Vec<f64>>,
+    shape: Option<(Vec<f64>, Vec<f64>)>,
     interior_knots: usize,
     nodes_per_bin: usize,
     max_iterations: usize,
@@ -274,7 +254,12 @@ fn _counts(
             })
             .collect(),
         temperature: parameter(temperature),
-        beam: shape.map_or(Beam::Free, Beam::FixedShape),
+        beam: shape.map_or(Beam::Free, |(knots_us, coefficients)| {
+            Beam::FixedShape(nereids_counts::BeamShape {
+                knots_us,
+                coefficients,
+            })
+        }),
         interior_knots,
         nodes_per_bin,
         max_iterations,
@@ -331,7 +316,7 @@ fn _counts(
     };
     if mode == "open" {
         let total = cube.regions.into_iter().next().unwrap();
-        return py
+        let shape = py
             .detach(|| {
                 super::core::with_fit_progress(
                     config.max_iterations,
@@ -347,8 +332,11 @@ fn _counts(
                 )
             })?
             .map_err(error)?
-            .beam_coefficients
-            .into_py_any(py);
+            .beam_shape;
+        let record = pyo3::types::PyDict::new(py);
+        record.set_item("knots_us", shape.knots_us)?;
+        record.set_item("coefficients", shape.coefficients)?;
+        return record.into_py_any(py);
     }
     if let Some((t0, path, family, shape, synthesis, reference_ev)) = reference {
         if !single {

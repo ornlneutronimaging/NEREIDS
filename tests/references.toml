@@ -1393,8 +1393,10 @@ kind = "closed-form"
 source = "Grouped sigma=0.25(2)+0.75(6)=5 barns. With known T=1/2 and c=2, N=S/(c O T)=0.8. At z=1 and coefficients (c0,0.12,-0.02), c0=0.7. Cubic splines have four plus the number of interior knots coefficients. Positive Fisher variances require all nine basis functions to be observed. Eight interior knots are log-uniform between the retained flight bounds."
 
 ["nereids-counts::model_tests::delta_bins_and_analytic_jacobian"]
-kind = "consistency"
-source = "Analytic columns compared with symmetric parameter displacements of 1e-5. The identity kernel integrates constant phi and phi T over the 1 us bins."
+kind = "other-implementation"
+fixture = "tests/support/beam_edges.json"
+generator = "tests/support/beam_edges.py"
+version = "SciPy 1.18.1 BSpline and adaptive quadrature with analytic constant transmission, masked rank-constrained knots, tangent extrapolation, and exponential detector delay."
 
 ["nereids-counts::model_tests::map_and_invalid_acquisitions"]
 kind = "closed-form"
@@ -2069,7 +2071,7 @@ source = "tests/doppler_speed.rs, LCG seed 0x6d38e7b514ace910, multiplier 636413
 
 ["nereids-testref::imperfect_foil::imperfect_foil_solver_recovery"]
 tier = "slow"
-kind = "other-implementation"
-source = "Joint and open-only Poisson deviance and fitted coefficients for a seeded imperfect foil."
+kind = "consistency"
+source = "Independent SciPy spline and optimizer on the Rust detector response and broadened cross sections, comparing joint and open-only fits on a seeded imperfect foil."
 generator = "tests/support/beam_reference.py"
 version = "SciPy 1.18.1, cubic BSpline design matrix and trust-region least_squares applied to signed deviance residuals using the fixed detector response and Beer-Lambert attenuation."

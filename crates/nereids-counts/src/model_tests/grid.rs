@@ -27,7 +27,10 @@ fn joint(dt: f64, noisy: bool) -> CountsFit {
         upper: 600.,
     };
     cfg.nodes_per_bin = 1;
-    cfg.beam = Beam::FixedShape(vec![if noisy { 2e6_f64 } else { 1e10_f64 }.ln(); 4]);
+    cfg.beam = Beam::FixedShape(nereids_core::types::BeamShape {
+        knots_us: vec![100., 110.],
+        coefficients: vec![if noisy { 2e6_f64 } else { 1e10_f64 }.ln(); 4],
+    });
     let mut d = CountsData {
         exposure_ratio: 1.,
         ..Default::default()

@@ -27,7 +27,7 @@ def _counts_reference():
     edges = 97. + boundaries
     beam, sample = np.add.reduceat(counts, boundaries[:-1], axis=0).T
     coeff = .32 * (np.linspace(edges[0] - 7*.6 - 38*.7, edges[-1] + 7*.6 + .7, 4) - 102.)
-    return edges, beam, sample, coeff
+    return edges, beam, sample, {"knots_us": [edges[0] - 7*.6 - 38*.7, edges[-1] + 7*.6 + .7], "coefficients": coeff.tolist()}
 
 
 def test_exact_two_group_densities():
@@ -56,7 +56,7 @@ def test_weighted_normalization_and_fit_window():
                                   flight_path_m=10., fix_densities=True, temperature_k=0.,
                                   excluded=[False, False, False, True], normalization=[(1., 0., 5.), 0., 0.])
     assert fit.normalization[0] == pytest.approx((.25 + 2/16 + 3) / (.25 + 1/16 + 1))
-    i = fit.roles.index("Normalization(0)")
+    i = fit.roles.index("normalization coefficient 1")
     cov = np.asarray(fit.covariance)
     assert cov.shape == (len(fit.roles), len(fit.roles))
     assert np.all(np.isnan(np.delete(cov, i, axis=0)))
@@ -73,7 +73,7 @@ def test_weighted_normalization_and_fit_window():
         normalization=[(1., .5, 2.), 0., 0.], background=[0., 0., 0., 0., (3., 0., 8.)])
     from nereids.mcp.workflow import _fit_result_summary
     summary = _fit_result_summary(diagnostic, ["Fe"])
-    assert summary["undetermined"] == ["Background(4)"]
+    assert summary["undetermined"] == ["background coefficient 5"]
     assert summary["dropped_infinite_sigma"] == 1
     assert fit.reference_energy_ev == pytest.approx(0.5 * 1.67492749804e-27 * 1e14 / (1.602176634e-19 * times[0] * times[2]))
 
@@ -97,12 +97,17 @@ def test_density_map_and_cancellation():
     assert not fit.complete and fit.n_converged == 2 and fit.n_failed == 0
     np.testing.assert_allclose(fit.density_maps[0, 0], .00015, rtol=1e-5)
 
+    failed = nereids.map_transmission(times, values[:, None, None], np.zeros_like(values[:, None, None]), isotope,
+                                     temperature_k=0., flight_path_m=10.)
+    assert isinstance(failed.errors[0, 0], ValueError)
+    assert failed.errors[0, 0].bin == 0
+
     flat = np.broadcast_to([[[.5, 1., 9.]]], (len(times), 1, 3))
     errors = np.broadcast_to([[[1., 2., 1.]]], flat.shape)
     region = nereids.map_transmission(times, flat, errors, [(isotope[0][0], 0.)], temperature_k=0.,
                                       fix_densities=True, flight_path_m=10., normalization=[(1., 0., 10.), 0., 0.],
                                       region_mask=[[True, True, False]])
-    assert region.held_nuisance == (("Normalization(0)", "Free", True),)
+    assert region.held_nuisance == (("normalization coefficient 1", "free", True),)
     assert region.region_fit.normalization[0] == pytest.approx(.75)
     np.testing.assert_allclose(region.normalization_maps[0], .75)
     levels = np.array([[1., 2.], [3., 4.]])
@@ -141,7 +146,7 @@ def test_calibration_exchange():
     assert stats["chi_square"] >= 0 and stats["degrees_of_freedom"] == len(times)-2
     assert c.t0_us == pytest.approx(0., abs=.002)
     assert c.flight_path_m == pytest.approx(10., abs=.0002)
-    args = dict(calibration=nereids.Calibration.from_dict(c.as_dict()), fixed_log_beam=[0.] * 4,
+    args = dict(calibration=nereids.Calibration.from_dict(c.as_dict()), fixed_log_beam={"knots_us": [99., 108.], "coefficients": [0.] * 4},
                 normalization=[(1., .01, 3.), (0.,)*3, (0.,)*3])
     fit = nereids.fit_counts([80], [100], [100., 101.], [], **args)
     assert fit.normalization[0] == pytest.approx(.8)
@@ -173,7 +178,7 @@ def test_mcp_reference_calibration(tmp_path):
     c = server.calibrate_counts(sample.tolist(), beam.tolist(), edges.tolist(), [entry],
                                 dict(temperature_k=0., t0_us=(.04,-.3,.3), resolution=dict(kind="gaussian",
                                      flight_path_m=10., delta_t_us=.6, delta_l_m=0., delta_e_us=.7),
-                                     fixed_log_beam=coeff.tolist(), nodes_per_bin=12, c=1.3))
+                                     fixed_log_beam=coeff, nodes_per_bin=12, c=1.3))
     assert c["calibration"]["t0_us"] == pytest.approx(0., abs=2e-6)
     (tmp_path / "instrument.json").write_text(json.dumps(c["calibration"], allow_nan=False))
     entry["initial_density"] = 0.
@@ -210,7 +215,8 @@ def test_reference_geometry_counts(free_time, free_path):
     path = Path(__file__).resolve().parents[1] / "crates/nereids-counts/src/model_tests/detector_counts.csv"
     beam, sample = np.rint(np.loadtxt(path, delimiter=",").T * 1e7).astype(np.uint64)
     isotope, _, _, _ = _reference()
-    coeff = .32 * (np.linspace(97 - 7*.6 - 38*.7, 107 + 7*.6 + .7, 4) - 102.)
+    knots = [97 - 7*.6 - 38*.7, 107 + 7*.6 + .7]
+    coeff = {"knots_us": knots, "coefficients": .32 * (np.linspace(*knots, 4) - 102.)}
     width = .6 if free_time or free_path else (.605, .5, .7)
     result, stats = nereids.calibrate_counts(
         sample, beam, np.arange(97, 108.), isotope, temperature_k=0., shape=(width, 0., .7),
@@ -270,7 +276,7 @@ def test_common_bin_integrals():
         y = sample/beam
         ratio = nereids.fit_transmission(None, y, np.full_like(y, .001), isotopes, bin_edges_us=edges, **args)
         counts = nereids.fit_counts(sample.astype(np.uint64), beam.astype(np.uint64), edges, isotopes,
-                                     fixed_log_beam=[np.log(1e10)]*4, nodes_per_bin=1, **args)
+                                     fixed_log_beam={"knots_us": [99., 108.], "coefficients": [np.log(1e10)]*4}, nodes_per_bin=1, **args)
         assert ratio.bin_averaged
         for fit in (ratio, counts):
             np.testing.assert_allclose(fit.densities, [.00025, .00045], rtol=1e-5, atol=0)

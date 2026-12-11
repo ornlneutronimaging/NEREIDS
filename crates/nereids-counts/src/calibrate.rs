@@ -259,7 +259,7 @@ pub fn calibrate_counts_with_control(
         .into_iter()
         .chain(widths.iter().copied())
         .collect();
-    let mut parameter_names: Vec<_> = roles.iter().map(|role| format!("{role:?}")).collect();
+    let mut parameter_names: Vec<_> = roles.iter().map(ToString::to_string).collect();
     parameter_names.extend(crate::fit::counts_parameter_names(
         &config,
         data,
