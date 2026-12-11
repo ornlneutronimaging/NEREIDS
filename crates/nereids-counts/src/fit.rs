@@ -125,12 +125,15 @@ pub(crate) fn grid_shift(
     fine: &impl PoissonModel,
     observed: &[Option<u64>],
     fit: &PoissonFit,
-) -> Result<f64, CountsError> {
+) -> Result<Option<f64>, CountsError> {
+    if fit.active_bounds.iter().all(Option::is_some) {
+        return Ok(None);
+    }
     let p = &fit.parameters;
     let coarse = model.expected(p)?;
     let finer = fine.expected(p)?;
     if finer == coarse {
-        return Ok(0.);
+        return Ok(Some(0.));
     }
     let jac = model.jacobian(p)?;
     let mut score = vec![0.; p.len()];
@@ -161,7 +164,7 @@ pub(crate) fn grid_shift(
         }
         largest = largest.max(shift);
     }
-    Ok(largest)
+    Ok(Some(largest))
 }
 
 fn solve<'a>(
@@ -196,8 +199,11 @@ fn solve<'a>(
         }
         let fine = CountsModel::for_region(data, config, levels[level + 1].clone())?;
         let shift = grid_shift(&model, &fine, observed, &fit)?;
+        let Some(shift) = shift else {
+            break (model, fit, None);
+        };
         if shift <= 0.1 {
-            break (model, fit, shift);
+            break (model, fit, Some(shift));
         }
         if level == 3 {
             return Err(CountsError::GridNotConverged {

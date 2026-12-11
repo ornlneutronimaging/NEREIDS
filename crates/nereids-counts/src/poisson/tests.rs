@@ -525,3 +525,16 @@ fn backtrack_at_model_domain_boundary() {
         );
     }
 }
+
+#[test]
+fn grid_shift_requires_an_interior_parameter() {
+    let counts = [Some(7)];
+    let model = Rate(vec![1.]);
+    let fine = Rate(vec![1.01]);
+    let bounded = fit_poisson(&model, &counts, &[2.], &[(0., 2.)]).unwrap();
+    let shift = crate::fit::grid_shift(&model, &fine, &counts, &bounded).unwrap();
+    assert_eq!(shift, None);
+    let interior = fit_poisson(&model, &counts, &[2.], &[(0., 10.)]).unwrap();
+    let shift = crate::fit::grid_shift(&model, &model, &counts, &interior).unwrap();
+    assert_eq!(shift, Some(0.));
+}

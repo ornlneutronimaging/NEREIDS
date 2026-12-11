@@ -67,7 +67,7 @@ fn joint_grid_recovery() {
             assert!((n / truth - 1.).abs() < 1e-5);
         }
         assert!((f.temperature_k - 296.).abs() < 0.05);
-        assert!(f.max_grid_shift < 0.1 && f.refinement_level <= 3);
+        assert!(f.max_grid_shift.unwrap() < 0.1 && f.refinement_level <= 3);
     }
 }
 
@@ -84,5 +84,5 @@ fn poisson_grid_recovery() {
         assert!((n - truth).abs() < 3. * se.unwrap());
     }
     assert!((f.temperature_k - 296.).abs() < 3. * f.temperature_error.unwrap());
-    assert!(f.max_grid_shift < 0.1 && f.refinement_level <= 3);
+    assert!(f.max_grid_shift.unwrap() < 0.1 && f.refinement_level <= 3);
 }

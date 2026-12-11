@@ -1398,3 +1398,7 @@ source = "For D=0 the derivative of D exp(-F/sqrt(E)) with respect to F vanishes
 ["nereids-transmission::model::tests::gaussian_geometry_columns"]
 kind = "closed-form"
 source = "Gaussian line convolved with Gaussian resolution: deficit A w exp(-(E-c)^2/V)/sqrt(V), V=w^2+(2 E)^2 ((dt/t)^2+(dL/L)^2), E proportional to (L/t)^2. Differentiate in time origin, path and Gaussian widths at an integer padding interval count. The mode-centered exponential tail has zero first derivative at zero decay."
+
+["nereids-counts::poisson::tests::grid_shift_requires_an_interior_parameter"]
+kind = "closed-form"
+source = "For seven counts, a rate bounded above by two has no interior covariance direction. Identical grids at the interior maximum of seven yield a measured shift of zero."

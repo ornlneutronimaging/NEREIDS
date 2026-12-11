@@ -112,7 +112,8 @@ pub struct CountsFit {
     /// Regional covariance is conditional on the supplied or pooled beam shape.
     pub beam_shape_held: bool,
     pub refinement_level: usize,
-    pub max_grid_shift: f64,
+    /// Maximum shift in standard errors, or None in the absence of an interior parameter.
+    pub max_grid_shift: Option<f64>,
     pub expected_open: Vec<f64>,
     pub expected_sample: Vec<f64>,
     pub densities: Vec<f64>,

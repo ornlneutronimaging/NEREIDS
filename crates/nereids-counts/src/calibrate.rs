@@ -211,7 +211,9 @@ pub fn calibrate_counts(
             level: model.level + 1,
             ..model.clone()
         };
-        let shift = crate::fit::grid_shift(&model, &fine, &observed, &fit)?;
+        let Some(shift) = crate::fit::grid_shift(&model, &fine, &observed, &fit)? else {
+            break fit;
+        };
         if shift <= 0.1 {
             break fit;
         }

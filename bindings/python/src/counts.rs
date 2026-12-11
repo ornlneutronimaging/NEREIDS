@@ -28,7 +28,7 @@ fn parameter((initial, lower, upper): Limits) -> Parameter {
 #[pyclass(name = "CountsFit", get_all, frozen)]
 struct PyCountsFit {
     refinement_level: usize,
-    max_grid_shift: f64,
+    max_grid_shift: Option<f64>,
     expected_open: Vec<f64>,
     expected_sample: Vec<f64>,
     densities: Vec<f64>,
