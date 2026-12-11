@@ -38,6 +38,25 @@ pub fn normalize(
     params: &NormalizationParams,
     dark_current: Option<&ndarray::Array2<f64>>,
 ) -> Result<NormalizedData, IoError> {
+    normalize_with_dark_scales(sample, open_beam, params, dark_current, [1., 1.])
+}
+
+/// Normalize counts using the sample and open-beam exposures relative to the dark exposure.
+///
+/// The same Poisson dark image contributes correlated uncertainty to both corrected counts.
+pub fn normalize_with_dark_scales(
+    sample: &Array3<f64>,
+    open_beam: &Array3<f64>,
+    params: &NormalizationParams,
+    dark_current: Option<&Array2<f64>>,
+    dark_scales: [f64; 2],
+) -> Result<NormalizedData, IoError> {
+    let [a, b] = dark_scales;
+    if !dark_scales.iter().all(|v| v.is_finite() && *v >= 0.) {
+        return Err(IoError::InvalidParameter(
+            "dark exposure ratios must be finite and nonnegative".into(),
+        ));
+    }
     if sample.shape() != open_beam.shape() {
         return Err(IoError::ShapeMismatch(format!(
             "Sample shape {:?} != open-beam shape {:?}",
@@ -85,15 +104,20 @@ pub fn normalize(
         for y in 0..height {
             for x in 0..width {
                 let dc = dark_current.map_or(0.0, |dc| dc[[y, x]]);
-                let c_s = (sample[[t, y, x]] - dc).max(0.0);
-                let c_o = (open_beam[[t, y, x]] - dc).max(0.0);
+                let c_s = (sample[[t, y, x]] - a * dc).max(0.0);
+                let c_o = (open_beam[[t, y, x]] - b * dc).max(0.0);
 
                 if c_o > 0.0 {
                     let t_val = (c_s / c_o) * pc_ratio;
                     transmission[[t, y, x]] = t_val;
 
-                    let c_s_eff = if c_s > 0.0 { c_s } else { 0.5 };
-                    let abs_var_t = (pc_ratio / c_o).powi(2) * (c_s_eff + c_s * c_s / c_o);
+                    let sample_raw = sample[[t, y, x]];
+                    let var_s = if sample_raw == 0. { 0.5 } else { sample_raw };
+                    let ratio = c_s / c_o;
+                    let abs_var_t = (pc_ratio / c_o).powi(2)
+                        * (var_s
+                            + ratio.powi(2) * open_beam[[t, y, x]]
+                            + (a - b * ratio).powi(2) * dc);
                     uncertainty[[t, y, x]] = abs_var_t.sqrt();
                 } else {
                     transmission[[t, y, x]] = 0.0;

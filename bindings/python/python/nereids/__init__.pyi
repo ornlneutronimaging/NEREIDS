@@ -668,6 +668,7 @@ def natural_isotopes(z: int) -> list[tuple[tuple[int, int], float]]:
 def normalize(
     sample: NDArray[np.float64], open_beam: NDArray[np.float64], pc_sample: float, pc_ob: float,
     dark_current: NDArray[np.float64] | None = None,
+    dark_scales: tuple[float, float] = (1., 1.),
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Normalize raw sample and open-beam data to transmission."""
     ...

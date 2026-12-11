@@ -99,12 +99,13 @@ fn read_tof_sidecar<'py>(
 /// - `open_beam` — 3D numpy array of open-beam counts (same shape).
 /// - `pc_sample` — Proton charge for the sample measurement.
 /// - `pc_ob` — Proton charge for the open-beam measurement.
-/// - `dark_current` — Optional 2D numpy array (height, width) to subtract.
+/// - `dark_current` — Optional 2D raw dark counts (height, width).
+/// - `dark_scales` — Sample and open-beam exposures divided by dark exposure.
 ///
 /// # Returns
 ///     Tuple of (transmission, uncertainty) as 3D numpy arrays.
 #[pyfunction]
-#[pyo3(signature = (sample, open_beam, pc_sample, pc_ob, dark_current=None))]
+#[pyo3(signature = (sample, open_beam, pc_sample, pc_ob, dark_current=None, dark_scales=(1., 1.)))]
 fn normalize<'py>(
     py: Python<'py>,
     sample: PyReadonlyArray3<f64>,
@@ -112,6 +113,7 @@ fn normalize<'py>(
     pc_sample: f64,
     pc_ob: f64,
     dark_current: Option<PyReadonlyArray2<f64>>,
+    dark_scales: (f64, f64),
 ) -> PyResult<CubePair<'py>> {
     let s = sample.as_array().to_owned();
     let ob = open_beam.as_array().to_owned();
@@ -122,7 +124,9 @@ fn normalize<'py>(
         proton_charge_ob: pc_ob,
     };
 
-    let result = py.detach(move || norm::normalize(&s, &ob, &params, dc.as_ref()));
+    let result = py.detach(move || {
+        norm::normalize_with_dark_scales(&s, &ob, &params, dc.as_ref(), dark_scales.into())
+    });
     let result = result.map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{}", e)))?;
 
     Ok((
