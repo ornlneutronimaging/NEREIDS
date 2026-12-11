@@ -383,10 +383,9 @@ pub fn load_nexus_events(
     })?;
     let tof_units = read_string_attr(&tof_ds, "units")?;
     let tof_scale = tof_scale_to_us(tof_units.as_deref())?;
-    let tof_raw: Vec<u64> = tof_ds
-        .read_1d()
-        .map_err(|e| IoError::InvalidParameter(format!("Failed to read event_time_offset: {e}")))?
-        .to_vec();
+    let tof_raw = tof_ds
+        .read_1d::<f64>()
+        .map_err(|e| IoError::InvalidParameter(format!("Failed to read event_time_offset: {e}")))?;
 
     let x_coords: Vec<f64> = neutrons
         .dataset("x")
@@ -423,7 +422,7 @@ pub fn load_nexus_events(
     let mut dropped_spatial = 0usize;
 
     for i in 0..tof_raw.len() {
-        let tof_us = tof_raw[i] as f64 * tof_scale;
+        let tof_us = tof_raw[i] * tof_scale;
         if !tof_us.is_finite() {
             dropped_non_finite += 1;
             continue;
