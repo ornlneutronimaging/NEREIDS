@@ -229,20 +229,26 @@ fn pick_path(gui: &mut Gui, label: &str, path: &std::path::Path) {
 
 #[test]
 fn measured_tiff_axis_and_normalization() {
+    let mut gui = start();
+    let state = &mut gui.state_mut().state;
+    state.fitting_type = Some(crate::state::FittingType::Spatial);
+    state.data_type = Some(crate::state::DataType::PreNormalized);
+    state.rebuild_pipeline();
     for mode in [
         crate::state::InputMode::Hdf5Histogram,
         crate::state::InputMode::Hdf5Event,
     ] {
-        let mut gui = start();
-        start_pair(&mut gui);
         let state = &mut gui.state_mut().state;
+        state.invalidate_results();
+        state.beamline.flight_path_m = 0.;
+        state.guided_step = GuidedStep::Normalize;
         state.input_mode = mode;
         state.sample_data = Some(std::sync::Arc::new(ndarray::Array3::from_elem(
             (2, 1, 1),
             7.,
         )));
         state.spectrum_values = Some(std::sync::Arc::new(vec![100., 200., 300.]));
-        activate(&mut gui, Role::Link, "Normalize");
+        gui.run_steps(2);
         assert!(gui.state().state.normalized.is_none());
         assert!(
             gui.state()
@@ -277,12 +283,17 @@ fn measured_tiff_axis_and_normalization() {
     }
 
     let dir = tempfile::tempdir().unwrap();
-    let edges = fixture::generate(dir.path());
+    let edges = fixture::normalization_files(dir.path());
     let wrong = dir.path().join("wrong.txt");
     std::fs::write(&wrong, "221\n222\n223\n").unwrap();
-    let mut gui = start();
-    start_pair(&mut gui);
-    activate(&mut gui, Role::Link, "Configure");
+    let state = &mut gui.state_mut().state;
+    state.invalidate_results();
+    state.input_mode = crate::state::InputMode::TiffPair;
+    state.data_type = Some(crate::state::DataType::PreNormalized);
+    state.rebuild_pipeline();
+    state.sample_data = None;
+    state.guided_step = GuidedStep::Configure;
+    gui.run_steps(2);
     number(&mut gui, "Flight Path (m):", fixture::PATH_M);
     activate(&mut gui, Role::Link, "Load");
     pick(
@@ -297,7 +308,7 @@ fn measured_tiff_axis_and_normalization() {
     );
     pick_path(&mut gui, "Click to select spectrum file...", &wrong);
     assert!(gui.state().state.load_error);
-    let rejection = "Failed to parse spectrum: Shape mismatch: Spectrum has 3 rows for 240 frames";
+    let rejection = "Failed to parse spectrum: Shape mismatch: Spectrum has 3 rows for 4 frames";
     assert_eq!(gui.state().state.status_message, rejection);
     assert!(gui.query_all_by_label(rejection).next().is_some());
     pick(&mut gui, "wrong.txt", &edges);
@@ -329,24 +340,21 @@ fn measured_tiff_axis_and_normalization() {
             "frame {i}: {actual} vs {expected} eV"
         );
     }
-    let s = state.sample_data.as_ref().unwrap()[[0, 8, 8]];
-    let o = state.open_beam_data.as_ref().unwrap()[[0, 8, 8]];
-    assert_eq!(
-        norm.transmission.dim(),
-        (fixture::BINS, fixture::SIDE, fixture::SIDE)
-    );
-    assert!((norm.transmission[[0, 8, 8]] - s / o).abs() < 1e-12);
-    assert!((norm.uncertainty[[0, 8, 8]] - s / o * (1. / s + 1. / o).sqrt()).abs() < 1e-12);
+    let s = state.sample_data.as_ref().unwrap()[[0, 2, 2]];
+    let o = state.open_beam_data.as_ref().unwrap()[[0, 2, 2]];
+    assert_eq!(norm.transmission.dim(), (4, 4, 4));
+    assert!((norm.transmission[[0, 2, 2]] - s / o).abs() < 1e-12);
+    assert!((norm.uncertainty[[0, 2, 2]] - s / o * (1. / s + 1. / o).sqrt()).abs() < 1e-12);
     eprintln!(
-        "bin 0 pixel (8,8): {s}/{o}, T={} ± {}",
-        norm.transmission[[0, 8, 8]],
-        norm.uncertainty[[0, 8, 8]]
+        "bin 0 pixel (2,2): {s}/{o}, T={} ± {}",
+        norm.transmission[[0, 2, 2]],
+        norm.uncertainty[[0, 2, 2]]
     );
     number(&mut gui, "PC open beam:", 2.);
     assert!(gui.state().state.normalized.is_none());
     press(&mut gui, "Normalize");
     assert!(
-        (gui.state().state.normalized.as_ref().unwrap().transmission[[0, 8, 8]] - 2. * s / o).abs()
+        (gui.state().state.normalized.as_ref().unwrap().transmission[[0, 2, 2]] - 2. * s / o).abs()
             < 1e-12
     );
     activate(&mut gui, Role::Link, "Configure");
@@ -356,7 +364,7 @@ fn measured_tiff_axis_and_normalization() {
     activate(&mut gui, Role::Link, "Normalize");
     let state = &gui.state().state;
     assert!(
-        (state.normalized.as_ref().unwrap().transmission[[0, 8, 8]] - 0.5 * s / o).abs() < 1e-12
+        (state.normalized.as_ref().unwrap().transmission[[0, 2, 2]] - 0.5 * s / o).abs() < 1e-12
     );
     assert_eq!(state.counts_charge_ratio(), 2.);
     let times = state.spectrum_values.clone().unwrap();

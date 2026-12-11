@@ -144,6 +144,29 @@ pub(super) fn transmission_mean_pulls() -> [f64; 2] {
     std::array::from_fn(|a| (thin[a] + thick[a]) / 2.)
 }
 
+pub(super) fn normalization_files(dir: &Path) -> PathBuf {
+    for (name, counts) in [
+        ("sample.tif", 50),
+        ("open.tif", 100),
+        ("reference-open.tif", 200),
+    ] {
+        let mut tiff = stack(dir, name);
+        for frame in 0..4 {
+            tiff.write_image::<Gray32>(4, 4, &[counts + frame; 16])
+                .unwrap();
+        }
+    }
+    let axis = dir.join("edges.txt");
+    std::fs::write(
+        &axis,
+        (0..=4)
+            .map(|i| format!("{}\n", edge(i)))
+            .collect::<String>(),
+    )
+    .unwrap();
+    axis
+}
+
 pub(super) fn generate(dir: &Path) -> PathBuf {
     let mut rng = StdRng::seed_from_u64(1947);
     let mut sample = stack(dir, "sample.tif");

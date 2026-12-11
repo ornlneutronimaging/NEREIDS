@@ -521,15 +521,11 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
     let axis = dir.join("energy.txt");
     {
         let mut stack = TiffEncoder::new(std::fs::File::create(&sample).unwrap()).unwrap();
-        for _ in 0..16 {
+        for _ in 0..4 {
             stack.write_image::<Gray32Float>(1, 1, &[0.5]).unwrap();
         }
     }
-    std::fs::write(
-        &axis,
-        (1..=17).map(|i| format!("{i}\n")).collect::<String>(),
-    )
-    .unwrap();
+    std::fs::write(&axis, (1..=5).map(|i| format!("{i}\n")).collect::<String>()).unwrap();
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/single-pixel.h5");
     pick(gui, "📂 Open", &project);
     activate(gui, Role::Link, "Configure");
