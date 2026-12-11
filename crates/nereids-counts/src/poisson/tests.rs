@@ -1,0 +1,439 @@
+use super::*;
+
+fn close(actual: f64, expected: f64, tolerance: f64) {
+    assert!(
+        (actual - expected).abs() <= tolerance,
+        "{actual} vs {expected} (tol {tolerance})"
+    );
+}
+
+struct Rate(Vec<f64>);
+
+impl PoissonModel for Rate {
+    fn expected(&self, p: &[f64]) -> Vec<f64> {
+        self.0.iter().map(|x| x * p[0]).collect()
+    }
+
+    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> {
+        self.0.iter().map(|&x| vec![x]).collect()
+    }
+}
+
+#[test]
+fn rate_and_included_bins() {
+    let counts = [Some(4), Some(0), Some(8), None, Some(0)];
+    let model = Rate(vec![1.0, 2.0, 3.0, f64::NAN, 0.0]);
+    let fit = fit_poisson(&model, &counts, &[0.25], &[(0.25, 30.0)]).unwrap();
+    close(fit.parameters[0], 2.0, 1e-12);
+    close(fit.covariance[0][0].unwrap(), 1.0 / 3.0, 1e-12);
+    assert_eq!(fit.degrees_of_freedom, 3);
+    assert_eq!(fit.active_bounds, [None]);
+}
+
+struct Arms;
+
+impl PoissonModel for Arms {
+    fn expected(&self, p: &[f64]) -> Vec<f64> {
+        vec![p[0], 2.0 * p[0] * p[1]]
+    }
+    fn jacobian(&self, p: &[f64]) -> Vec<Vec<f64>> {
+        vec![vec![1.0, 0.0], vec![2.0 * p[1], 2.0 * p[0]]]
+    }
+}
+
+#[test]
+fn open_and_sample() {
+    let fit = fit_poisson(
+        &Arms,
+        &[Some(20), Some(30)],
+        &[8.0, 0.4],
+        &[(1.0, 100.0), (0.01, 2.0)],
+    )
+    .unwrap();
+    close(fit.parameters[0], 20.0, 1e-7);
+    close(fit.parameters[1], 0.75, 1e-8);
+    close(
+        fit.covariance[1][1].unwrap() / fit.parameters[1].powi(2),
+        1.0 / 12.0,
+        1e-9,
+    );
+    assert_eq!(fit.degrees_of_freedom, 0);
+}
+
+#[test]
+fn held_transmission() {
+    let fit = fit_poisson(
+        &Arms,
+        &[Some(20), Some(30)],
+        &[8.0, 0.4],
+        &[(1.0, 100.0), (0.01, 0.5)],
+    )
+    .unwrap();
+    close(fit.parameters[0], 25.0, 1e-8);
+    assert_eq!(fit.parameters[1], 0.5);
+    assert_eq!(fit.active_bounds, [None, Some(ActiveBound::Upper)]);
+    close(fit.covariance[0][0].unwrap(), 12.5, 1e-8);
+    assert_eq!(fit.covariance[0][1], None);
+    assert_eq!(fit.covariance[1], [None, None]);
+    assert_eq!(fit.degrees_of_freedom, 1);
+}
+
+#[test]
+fn deviance_values() {
+    let y = [Some(0), Some(2), Some(4), None, Some(0)];
+    let mu = [3.0, 1.0, 8.0, f64::NAN, 0.0];
+    close(
+        half_deviance(&y, &mu).unwrap(),
+        6.0 - 2.0 * 2_f64.ln(),
+        1e-14,
+    );
+    close(
+        half_deviance(&[Some(1)], &[1.0 + 2_f64.powi(-30)]).unwrap(),
+        4.3368086872493725e-19,
+        1e-32,
+    );
+}
+
+struct Given(Vec<f64>, Vec<Vec<f64>>);
+
+impl PoissonModel for Given {
+    fn expected(&self, _: &[f64]) -> Vec<f64> {
+        self.0.clone()
+    }
+    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> {
+        self.1.clone()
+    }
+}
+
+#[test]
+fn invalid_acquisition_and_domain() {
+    for y in [
+        vec![],
+        vec![None],
+        vec![Some(0), Some(0)],
+        vec![Some(0), None],
+    ] {
+        assert_eq!(
+            fit_poisson(&Rate(vec![]), &y, &[1.0], &[(0.0, 2.0)]),
+            Err(PoissonError::NoCounts)
+        );
+    }
+    for mu in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            half_deviance(&[Some(4)], &[mu]),
+            Err(PoissonError::InvalidExpected(0))
+        );
+    }
+    assert_eq!(
+        half_deviance(&[Some(0)], &[-1.0]),
+        Err(PoissonError::InvalidExpected(0))
+    );
+    assert_eq!(
+        half_deviance(&[Some(0); 2], &[f64::MAX; 2]),
+        Err(PoissonError::NumericalRange)
+    );
+    let model = Given(vec![2.0], vec![vec![f64::NAN]]);
+    assert_eq!(
+        fit_poisson(&model, &[Some(2)], &[1.0], &[(0.0, 2.0)]),
+        Err(PoissonError::NonFiniteJacobian {
+            bin: 0,
+            parameter: 0
+        })
+    );
+}
+
+#[test]
+fn invalid_shapes_and_bounds() {
+    let y = [Some(2)];
+    let fit = |m: &Given, p: &[f64], b: &[(f64, f64)]| fit_poisson(m, &y, p, b);
+    let m = Given(vec![2.0], vec![vec![1.0]]);
+    assert_eq!(fit(&m, &[1.0], &[]), Err(PoissonError::InvalidDimensions));
+    for (p, b) in [
+        (f64::NAN, (0.0, 2.0)),
+        (1.0, (2.0, 1.0)),
+        (1.0, (f64::NAN, 1.0)),
+    ] {
+        assert_eq!(fit(&m, &[p], &[b]), Err(PoissonError::InvalidParameter(0)));
+    }
+    for m in [
+        Given(vec![], vec![]),
+        Given(vec![2.0], vec![]),
+        Given(vec![2.0], vec![vec![]]),
+    ] {
+        assert_eq!(
+            fit(&m, &[1.0], &[(0.0, 2.0)]),
+            Err(PoissonError::InvalidDimensions)
+        );
+    }
+}
+
+#[test]
+fn insufficient_or_singular_information() {
+    let m = Given(vec![2.0], vec![vec![1.0, 2.0]]);
+    assert_eq!(
+        fit_poisson(&m, &[Some(2)], &[1.0; 2], &[(0.0, 2.0); 2]),
+        Err(PoissonError::InsufficientBins {
+            included: 1,
+            free: 2
+        })
+    );
+    let m = Given(vec![2.0; 2], vec![vec![1.0, 2.0]; 2]);
+    assert_eq!(
+        fit_poisson(&m, &[Some(2); 2], &[1.0; 2], &[(0.0, 2.0); 2]),
+        Err(PoissonError::SingularInformation)
+    );
+}
+
+struct ZeroBin;
+
+impl PoissonModel for ZeroBin {
+    fn expected(&self, p: &[f64]) -> Vec<f64> {
+        vec![1.0, p[0].exp()]
+    }
+    fn jacobian(&self, p: &[f64]) -> Vec<Vec<f64>> {
+        vec![vec![0.0], vec![p[0].exp()]]
+    }
+}
+
+#[test]
+fn limit_returns_last_state() {
+    let err = fit_poisson(&ZeroBin, &[Some(1), Some(0)], &[500.0], &[(-600.0, 600.0)]).unwrap_err();
+    let PoissonError::IterationLimit(last) = err else {
+        panic!("{err:?}")
+    };
+    assert_eq!(last.iterations, 200);
+    close(last.parameters[0], 300.0, 1e-10);
+    close(last.half_deviance.ln(), 300.0, 1e-10);
+    close(last.covariance[0][0].unwrap().ln(), -300.0, 1e-10);
+    assert_eq!(last.degrees_of_freedom, 1);
+    assert_eq!(last.active_bounds, [None]);
+}
+
+struct IsolatedPoint;
+
+impl PoissonModel for IsolatedPoint {
+    fn expected(&self, p: &[f64]) -> Vec<f64> {
+        vec![if p[0] == 1.0 { 2.0 } else { 10.0 }]
+    }
+    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> {
+        vec![vec![1.0]]
+    }
+}
+
+#[test]
+fn no_admissible_descent() {
+    assert_eq!(
+        fit_poisson(&IsolatedPoint, &[Some(3)], &[1.0], &[(0.0, 2.0)]),
+        Err(PoissonError::NoDescent)
+    );
+}
+
+struct Curve {
+    x: Vec<f64>,
+}
+
+impl Curve {
+    fn peaks(x: f64) -> [f64; 3] {
+        [
+            1.0,
+            (-0.5 * ((x + 0.5) / 0.22).powi(2)).exp(),
+            (-0.5 * ((x - 0.4) / 0.24).powi(2)).exp(),
+        ]
+    }
+}
+
+impl PoissonModel for Curve {
+    fn expected(&self, p: &[f64]) -> Vec<f64> {
+        self.x
+            .iter()
+            .map(|&x| match p {
+                &[a, b] => (a + b * x).exp(),
+                _ => Self::peaks(x).iter().zip(p).map(|(w, a)| w * a).sum(),
+            })
+            .collect()
+    }
+    fn jacobian(&self, p: &[f64]) -> Vec<Vec<f64>> {
+        self.x
+            .iter()
+            .map(|&x| match p {
+                &[a, b] => {
+                    let mu = (a + b * x).exp();
+                    vec![mu, x * mu]
+                }
+                _ => Self::peaks(x).to_vec(),
+            })
+            .collect()
+    }
+}
+
+fn reference(csv: &str) {
+    let mut rows = csv.lines();
+    let counts: Vec<_> = rows
+        .next()
+        .unwrap()
+        .split(',')
+        .map(|v| Some(v.parse::<u64>().unwrap()))
+        .collect();
+    let rows: Vec<Vec<f64>> = rows
+        .map(|s| s.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    let bounds: Vec<_> = rows[0]
+        .iter()
+        .copied()
+        .zip(rows[1].iter().copied())
+        .collect();
+    let x = (0..counts.len())
+        .map(|i| -1.0 + 2.0 * i as f64 / (counts.len() - 1) as f64)
+        .collect();
+    let fit = fit_poisson(&Curve { x }, &counts, &rows[2], &bounds).unwrap();
+    for (i, (&p, &expected)) in fit.parameters.iter().zip(&rows[3]).enumerate() {
+        close(p, expected, 2e-6);
+        let expected_bound = if expected == bounds[i].0 {
+            Some(ActiveBound::Lower)
+        } else if expected == bounds[i].1 {
+            Some(ActiveBound::Upper)
+        } else {
+            None
+        };
+        assert_eq!(fit.active_bounds[i], expected_bound);
+        for (j, &value) in rows[5 + i].iter().enumerate() {
+            if value.is_nan() {
+                assert_eq!(fit.covariance[i][j], None);
+            } else {
+                close(fit.covariance[i][j].unwrap(), value, 2e-6);
+            }
+        }
+    }
+    close(fit.half_deviance, rows[4][0], 2e-11);
+    assert_eq!(
+        fit.degrees_of_freedom,
+        counts.len()
+            - rows[5..]
+                .iter()
+                .enumerate()
+                .filter(|(i, r)| r[*i].is_finite())
+                .count()
+    );
+}
+
+#[test]
+fn exponential() {
+    reference(include_str!("../../tests/data/exponential.csv"));
+}
+#[test]
+fn bounded_slope() {
+    reference(include_str!("../../tests/data/bounded_slope.csv"));
+}
+#[test]
+fn sparse_exponential() {
+    reference(include_str!("../../tests/data/sparse_exponential.csv"));
+}
+#[test]
+fn peaks() {
+    reference(include_str!("../../tests/data/peaks.csv"));
+}
+#[test]
+fn bounded_peaks() {
+    reference(include_str!("../../tests/data/bounded_peaks.csv"));
+}
+
+struct Offset;
+
+impl PoissonModel for Offset {
+    fn expected(&self, p: &[f64]) -> Vec<f64> {
+        vec![p[0], p[0] + p[1]]
+    }
+    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> {
+        vec![vec![1.0, 0.0], vec![1.0, 1.0]]
+    }
+}
+
+#[test]
+fn leave_zero_mean_boundary() {
+    for start in [[2.0, 1.0], [0.0, 5.0]] {
+        let fit = fit_poisson(
+            &Offset,
+            &[Some(0), Some(15)],
+            &start,
+            &[(0.0, 20.0), (0.0, 5.0)],
+        )
+        .unwrap();
+        close(fit.parameters[0], 2.5, 3e-7);
+        assert_eq!(fit.parameters[1], 5.0);
+        close(fit.covariance[0][0].unwrap(), 1.875, 2e-7);
+        assert_eq!(fit.active_bounds, [None, Some(ActiveBound::Upper)]);
+    }
+}
+
+struct EvenMean;
+
+impl PoissonModel for EvenMean {
+    fn expected(&self, p: &[f64]) -> Vec<f64> {
+        let t = p[0];
+        vec![0.25 + t * t * (1.75 - 0.203125 * t * t)]
+    }
+    fn jacobian(&self, p: &[f64]) -> Vec<Vec<f64>> {
+        let t = p[0];
+        vec![vec![t * (3.5 - 0.8125 * t * t)]]
+    }
+}
+
+#[test]
+fn equal_deviance_overshoot() {
+    let fit = fit_poisson(&EvenMean, &[Some(2)], &[2.0], &[(-2.0, 2.0)]).unwrap();
+    let root =
+        ((1.75 - (1.75_f64.powi(2) - 4.0 * 0.203125 * 1.75).sqrt()) / (2.0 * 0.203125)).sqrt();
+    close(fit.parameters[0], root, 1e-7);
+    close(fit.half_deviance, 0.0, 1e-14);
+}
+
+struct Correlated;
+
+impl PoissonModel for Correlated {
+    fn expected(&self, p: &[f64]) -> Vec<f64> {
+        let base = 10000.5 + (p[0] + p[1]);
+        vec![base, base + 1e-5 * p[1]]
+    }
+    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> {
+        vec![vec![1.0, 1.0], vec![1.0, 1.00001]]
+    }
+}
+
+#[test]
+fn correlated_score() {
+    let fit = fit_poisson(
+        &Correlated,
+        &[Some(10000), Some(10001)],
+        &[0.0; 2],
+        &[(f64::NEG_INFINITY, f64::INFINITY); 2],
+    )
+    .unwrap();
+    close(fit.parameters[0], -100000.5, 0.01);
+    close(fit.parameters[1], 100000.0, 0.01);
+    close(fit.half_deviance, 0.0, 1e-15);
+}
+
+#[test]
+fn singleton_box_and_overflow() {
+    let model = Rate(vec![1.0]);
+    let fit = fit_poisson(&model, &[Some(1)], &[-2.0], &[(2.0, 2.0)]).unwrap();
+    assert_eq!(fit.parameters, [2.0]);
+    assert_eq!(fit.active_bounds, [Some(ActiveBound::Both)]);
+    assert_eq!(fit.covariance, [[None]]);
+    assert_eq!(fit.iterations, 0);
+    for endpoint in [f64::NEG_INFINITY, f64::INFINITY] {
+        assert_eq!(
+            fit_poisson(&model, &[Some(1)], &[1.0], &[(endpoint, endpoint)]),
+            Err(PoissonError::InvalidParameter(0))
+        );
+    }
+    let model = Given(vec![1.0], vec![vec![1e155]]);
+    assert_eq!(
+        fit_poisson(&model, &[Some(1)], &[1.0], &[(0.0, 2.0)]),
+        Err(PoissonError::NumericalRange)
+    );
+    assert_eq!(
+        half_deviance(&[Some(1)], &[]),
+        Err(PoissonError::InvalidDimensions)
+    );
+}

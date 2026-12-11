@@ -1,0 +1,138 @@
+## PoissonModel
+
+```rust
+use nereids_counts::PoissonModel;
+struct Rate;
+impl PoissonModel for Rate {
+    fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
+    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
+}
+assert_eq!(Rate.jacobian(&[2.0]), [[1.0]]);
+```
+
+## fit_poisson
+
+```rust
+use nereids_counts::{fit_poisson, PoissonModel};
+struct Rate;
+impl PoissonModel for Rate {
+    fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
+    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
+}
+let fit = fit_poisson(&Rate, &[Some(2)], &[1.0], &[(0.5, 4.0)]).unwrap();
+assert!(fit.half_deviance < 1e-20);
+assert!((fit.parameters[0] - 2.0).abs() < 1e-10);
+```
+
+## half_deviance
+
+```rust
+use nereids_counts::half_deviance;
+assert_eq!(half_deviance(&[Some(0), None], &[2.5, 9.0]), Ok(2.5));
+```
+
+## ActiveBound
+
+```rust
+use nereids_counts::{fit_poisson, PoissonModel};
+struct Rate;
+impl PoissonModel for Rate {
+    fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
+    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
+}
+use nereids_counts::ActiveBound;
+let fit = fit_poisson(&Rate, &[Some(5)], &[1.0], &[(1.0, 2.0)]).unwrap();
+assert_eq!(fit.active_bounds, [Some(ActiveBound::Upper)]);
+```
+
+## PoissonError
+
+```rust
+use nereids_counts::{fit_poisson, PoissonModel};
+struct Rate;
+impl PoissonModel for Rate {
+    fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
+    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
+}
+use nereids_counts::PoissonError;
+assert_eq!(fit_poisson(&Rate, &[Some(0)], &[1.0], &[(0.5, 4.0)]), Err(PoissonError::NoCounts));
+```
+
+## PoissonFit
+
+```rust
+# use nereids_counts::{fit_poisson, PoissonModel};
+# struct Rate;
+# impl PoissonModel for Rate {
+#     fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
+#     fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
+# }
+let fit = fit_poisson(&Rate, &[Some(5)], &[1.0], &[(1.0, 2.0)]).unwrap();
+let nereids_counts::PoissonFit { parameters, .. } = fit;
+assert_eq!(parameters, [2.0]);
+```
+
+## parameters
+
+```rust
+# use nereids_counts::{fit_poisson, PoissonModel};
+# struct Rate;
+# impl PoissonModel for Rate {
+#     fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
+#     fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
+# }
+let fit = fit_poisson(&Rate, &[Some(5)], &[1.0], &[(1.0, 2.0)]).unwrap();
+assert_eq!(fit.parameters, [2.0]);
+```
+
+## degrees_of_freedom
+
+```rust
+# use nereids_counts::{fit_poisson, PoissonModel};
+# struct Rate;
+# impl PoissonModel for Rate {
+#     fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
+#     fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
+# }
+let fit = fit_poisson(&Rate, &[Some(5)], &[1.0], &[(1.0, 2.0)]).unwrap();
+assert_eq!(fit.degrees_of_freedom, 1);
+```
+
+## covariance
+
+```rust
+# use nereids_counts::{fit_poisson, PoissonModel};
+# struct Rate;
+# impl PoissonModel for Rate {
+#     fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
+#     fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
+# }
+let fit = fit_poisson(&Rate, &[Some(5)], &[1.0], &[(1.0, 2.0)]).unwrap();
+assert_eq!(fit.covariance, [[None]]);
+```
+
+## iterations
+
+```rust
+# use nereids_counts::{fit_poisson, PoissonModel};
+# struct Rate;
+# impl PoissonModel for Rate {
+#     fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
+#     fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
+# }
+let fit = fit_poisson(&Rate, &[Some(5)], &[1.0], &[(1.0, 2.0)]).unwrap();
+assert!(fit.iterations > 0);
+```
+
+## active_bounds
+
+```rust
+# use nereids_counts::{fit_poisson, PoissonModel};
+# struct Rate;
+# impl PoissonModel for Rate {
+#     fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
+#     fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
+# }
+let fit = fit_poisson(&Rate, &[Some(5)], &[1.0], &[(1.0, 2.0)]).unwrap();
+assert_eq!(fit.active_bounds, [Some(nereids_counts::ActiveBound::Upper)]);
+```

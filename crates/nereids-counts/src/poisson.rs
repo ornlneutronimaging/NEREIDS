@@ -1,0 +1,378 @@
+mod linear;
+
+use linear::Cholesky;
+
+pub trait PoissonModel {
+    fn expected(&self, parameters: &[f64]) -> Vec<f64>;
+    /// Returns one row of partial derivatives per bin, in parameter order.
+    fn jacobian(&self, parameters: &[f64]) -> Vec<Vec<f64>>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveBound {
+    Lower,
+    Upper,
+    Both,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct PoissonFit {
+    pub parameters: Vec<f64>,
+    pub half_deviance: f64,
+    pub degrees_of_freedom: usize,
+    /// Entries involving a held parameter are absent.
+    pub covariance: Vec<Vec<Option<f64>>>,
+    pub iterations: usize,
+    pub active_bounds: Vec<Option<ActiveBound>>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum PoissonError {
+    InvalidDimensions,
+    InvalidParameter(usize),
+    InvalidExpected(usize),
+    NonFiniteJacobian { bin: usize, parameter: usize },
+    InsufficientBins { included: usize, free: usize },
+    NoCounts,
+    SingularInformation,
+    NumericalRange,
+    NoDescent,
+    IterationLimit(PoissonFit),
+}
+
+impl std::fmt::Display for PoissonError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidDimensions => f.write_str("incompatible model or parameter dimensions"),
+            Self::InvalidParameter(i) => write!(f, "invalid start or bounds for parameter {i}"),
+            Self::InvalidExpected(i) => write!(f, "invalid expected count in bin {i}"),
+            Self::NonFiniteJacobian { bin, parameter } => write!(
+                f,
+                "non-finite derivative for bin {bin}, parameter {parameter}"
+            ),
+            Self::InsufficientBins { included, free } => {
+                write!(f, "{included} bins for {free} free parameters")
+            }
+            Self::NoCounts => f.write_str("no positive observation in the included bins"),
+            Self::SingularInformation => f.write_str("singular Fisher information"),
+            Self::NumericalRange => f.write_str("value outside floating-point range"),
+            Self::NoDescent => f.write_str("no feasible descent step"),
+            Self::IterationLimit(fit) => {
+                write!(f, "iteration limit reached after {} steps", fit.iterations)
+            }
+        }
+    }
+}
+
+impl std::error::Error for PoissonError {}
+
+fn bin_deviance(y: f64, mu: f64) -> f64 {
+    if y == 0.0 {
+        return mu;
+    }
+    let t = (mu - y) / y;
+    if t.abs() < 1e-4 {
+        y * t * t * (0.5 + t * (-1.0 / 3.0 + t * (0.25 - t / 5.0)))
+    } else if t > -0.5 {
+        y * (t - t.ln_1p())
+    } else {
+        mu - y + y * (y.ln() - mu.ln())
+    }
+}
+
+/// Sums the Poisson half deviance over the included bins.
+///
+/// Each absent observation excludes its bin. Zero counts contribute the expected count.
+pub fn half_deviance(observed: &[Option<u64>], expected: &[f64]) -> Result<f64, PoissonError> {
+    if expected.len() != observed.len() {
+        return Err(PoissonError::InvalidDimensions);
+    }
+    let mut total = 0.0;
+    for (i, (&y, &mu)) in observed.iter().zip(expected).enumerate() {
+        if let Some(y) = y {
+            if !mu.is_finite() || mu < 0.0 || (mu == 0.0 && y > 0) {
+                return Err(PoissonError::InvalidExpected(i));
+            }
+            total += bin_deviance(y as f64, mu);
+        }
+    }
+    if total.is_finite() {
+        Ok(total)
+    } else {
+        Err(PoissonError::NumericalRange)
+    }
+}
+
+type Bounds = [(f64, f64)];
+
+fn bound_at(value: f64, (lower, upper): (f64, f64)) -> Option<ActiveBound> {
+    match (value == lower, value == upper) {
+        (true, true) => Some(ActiveBound::Both),
+        (true, false) => Some(ActiveBound::Lower),
+        (false, true) => Some(ActiveBound::Upper),
+        _ => None,
+    }
+}
+
+struct Scoring {
+    free: Vec<usize>,
+    score: Vec<f64>,
+    information: Vec<Vec<f64>>,
+    irregular: bool,
+}
+
+impl Scoring {
+    fn evaluate(
+        counts: &[Option<u64>],
+        expected: &[f64],
+        jacobian: &[Vec<f64>],
+        active: &[Option<ActiveBound>],
+        included: usize,
+    ) -> Result<Self, PoissonError> {
+        let n = active.len();
+        if jacobian.len() != counts.len() {
+            return Err(PoissonError::InvalidDimensions);
+        }
+        let mut score = vec![0.0; n];
+        for (bin, (&y, row)) in counts.iter().zip(jacobian).enumerate() {
+            let Some(y) = y else { continue };
+            if row.len() != n {
+                return Err(PoissonError::InvalidDimensions);
+            }
+            let mu = expected[bin];
+            for (parameter, &derivative) in row.iter().enumerate() {
+                if !derivative.is_finite() {
+                    return Err(PoissonError::NonFiniteJacobian { bin, parameter });
+                }
+                score[parameter] += if y == 0 {
+                    -derivative
+                } else {
+                    (derivative / mu.sqrt()) * ((y as f64 - mu) / mu.sqrt())
+                };
+            }
+        }
+        if score.iter().any(|s| !s.is_finite()) {
+            return Err(PoissonError::NumericalRange);
+        }
+        let free: Vec<_> = (0..n)
+            .filter(|&i| match active[i] {
+                None => true,
+                Some(ActiveBound::Lower) => score[i] > 0.0,
+                Some(ActiveBound::Upper) => score[i] < 0.0,
+                Some(ActiveBound::Both) => false,
+            })
+            .collect();
+        if included < free.len() {
+            return Err(PoissonError::InsufficientBins {
+                included,
+                free: free.len(),
+            });
+        }
+        let mut irregular = false;
+        let mut information = vec![vec![0.0; free.len()]; free.len()];
+        for (bin, row) in jacobian.iter().enumerate() {
+            if counts[bin].is_none() {
+                continue;
+            }
+            let root = expected[bin].sqrt();
+            if root == 0.0 {
+                irregular |= free.iter().any(|&i| row[i] != 0.0);
+                continue;
+            }
+            let weighted: Vec<_> = free.iter().map(|&i| row[i] / root).collect();
+            for (i, &left) in weighted.iter().enumerate() {
+                for (j, &right) in weighted.iter().enumerate() {
+                    information[i][j] += left * right;
+                }
+            }
+        }
+        if information.iter().flatten().any(|v| !v.is_finite()) {
+            return Err(PoissonError::NumericalRange);
+        }
+        let score = free.iter().map(|&i| score[i]).collect();
+        Ok(Self {
+            free,
+            score,
+            information,
+            irregular,
+        })
+    }
+
+    fn result(
+        &self,
+        parameters: Vec<f64>,
+        active_bounds: Vec<Option<ActiveBound>>,
+        half_deviance: f64,
+        included: usize,
+        iterations: usize,
+    ) -> Result<PoissonFit, PoissonError> {
+        let interior: Vec<_> = self
+            .free
+            .iter()
+            .enumerate()
+            .filter_map(|(k, &i)| active_bounds[i].is_none().then_some(k))
+            .collect();
+        let matrix: Vec<Vec<_>> = interior
+            .iter()
+            .map(|&i| interior.iter().map(|&j| self.information[i][j]).collect())
+            .collect();
+        let inverse = Cholesky::factor(&matrix, 0.0)?.inverse()?;
+        let mut covariance = vec![vec![None; parameters.len()]; parameters.len()];
+        for (i, &k) in interior.iter().enumerate() {
+            for (j, &l) in interior.iter().enumerate() {
+                covariance[self.free[k]][self.free[l]] = Some(inverse[i][j]);
+            }
+        }
+        Ok(PoissonFit {
+            parameters,
+            half_deviance,
+            degrees_of_freedom: included - interior.len(),
+            covariance,
+            iterations,
+            active_bounds,
+        })
+    }
+
+    fn step(
+        &self,
+        model: &impl PoissonModel,
+        counts: &[Option<u64>],
+        parameters: &[f64],
+        bounds: &Bounds,
+        deviance: f64,
+        stationary: bool,
+    ) -> Result<(Vec<f64>, f64), PoissonError> {
+        let search = |direction: &[f64]| -> Result<Option<(Vec<f64>, f64)>, PoissonError> {
+            let mut fraction = 1.0;
+            for _ in 0..64 {
+                let mut trial = parameters.to_vec();
+                for (&i, &delta) in self.free.iter().zip(direction) {
+                    trial[i] = (parameters[i] + fraction * delta).clamp(bounds[i].0, bounds[i].1);
+                }
+                if trial == parameters {
+                    if stationary {
+                        return Ok(Some((trial, deviance)));
+                    }
+                    break;
+                }
+                if trial.iter().all(|x| x.is_finite()) {
+                    match half_deviance(counts, &model.expected(&trial)) {
+                        Ok(value) if value < deviance || (stationary && value == deviance) => {
+                            return Ok(Some((trial, value)));
+                        }
+                        Ok(_)
+                        | Err(PoissonError::InvalidExpected(_) | PoissonError::NumericalRange) => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+                fraction *= 0.5;
+            }
+            Ok(None)
+        };
+        if self.irregular {
+            // At zero mean the likelihood has a one-sided score but no finite Fisher weight.
+            let direction: Vec<_> = self
+                .score
+                .iter()
+                .zip(&self.free)
+                .map(|(&s, &i)| {
+                    if s == 0.0 {
+                        0.0
+                    } else {
+                        s.signum() * parameters[i].abs().max(1.0)
+                    }
+                })
+                .collect();
+            return search(&direction)?.ok_or(PoissonError::NoDescent);
+        }
+        for damping in [0.0, 1e-4, 1e-2, 1.0, 100.0, 1e4] {
+            let direction = Cholesky::factor(&self.information, damping)?.solve(&self.score)?;
+            if let Some(step) = search(&direction)? {
+                return Ok(step);
+            }
+        }
+        let diagonal: Vec<_> = self
+            .score
+            .iter()
+            .enumerate()
+            .map(|(i, &s)| s / self.information[i][i])
+            .collect();
+        if diagonal.iter().all(|v| v.is_finite()) {
+            return search(&diagonal)?.ok_or(PoissonError::NoDescent);
+        }
+        Err(PoissonError::NumericalRange)
+    }
+}
+
+/// Fits expected counts on a box by projected Fisher scoring.
+///
+/// Supply one observation per model bin and one inclusive bound pair per parameter. Absent observations are excluded. Finite starting values are projected into the box.
+pub fn fit_poisson(
+    model: &impl PoissonModel,
+    counts: &[Option<u64>],
+    start: &[f64],
+    bounds: &[(f64, f64)],
+) -> Result<PoissonFit, PoissonError> {
+    const MAX_ITERATIONS: usize = 200;
+    if start.len() != bounds.len() {
+        return Err(PoissonError::InvalidDimensions);
+    }
+    if !counts.iter().flatten().any(|&y| y > 0) {
+        return Err(PoissonError::NoCounts);
+    }
+    let included = counts.iter().flatten().count();
+    let mut parameters = Vec::with_capacity(start.len());
+    for (i, (&x, &(lo, hi))) in start.iter().zip(bounds).enumerate() {
+        if !x.is_finite()
+            || lo.is_nan()
+            || hi.is_nan()
+            || lo > hi
+            || lo == f64::INFINITY
+            || hi == f64::NEG_INFINITY
+        {
+            return Err(PoissonError::InvalidParameter(i));
+        }
+        parameters.push(x.clamp(lo, hi));
+    }
+    let mut relative_change = 0.0;
+    for iterations in 0..=MAX_ITERATIONS {
+        let expected = model.expected(&parameters);
+        let deviance = half_deviance(counts, &expected)?;
+        let active = parameters
+            .iter()
+            .zip(bounds)
+            .map(|(&p, &b)| bound_at(p, b))
+            .collect::<Vec<_>>();
+        let scoring = Scoring::evaluate(
+            counts,
+            &expected,
+            &model.jacobian(&parameters),
+            &active,
+            included,
+        )?;
+        if scoring.score.iter().all(|&s| s == 0.0) {
+            relative_change = 0.0;
+        }
+        // The projected score in the inverse Fisher metric must be small,
+        // and the step's deviance change small relative to max(1, pre-step deviance).
+        let stationary = !scoring.irregular
+            && Cholesky::factor(&scoring.information, 0.0)?.score_norm(&scoring.score) <= 1e-7;
+        let converged = stationary && relative_change <= 1e-10;
+        if converged || iterations == MAX_ITERATIONS {
+            let fit = scoring.result(parameters, active, deviance, included, iterations)?;
+            return if converged {
+                Ok(fit)
+            } else {
+                Err(PoissonError::IterationLimit(fit))
+            };
+        }
+        let (trial, next) =
+            scoring.step(model, counts, &parameters, bounds, deviance, stationary)?;
+        relative_change = (deviance - next) / deviance.max(1.0);
+        parameters = trial;
+    }
+    unreachable!()
+}
+
+#[cfg(test)]
+mod tests;

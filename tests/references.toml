@@ -798,3 +798,85 @@ kind = "other-implementation"
 fixture = "tests/data/rml/neutral-threshold.csv"
 generator = "scripts/rml_reference.py, neutral s-wave single-level exit cross section integrated from the channel opening with the free-gas velocity kernel and differentiated in temperature"
 version = "mpmath 1.3.0, 70 decimal digits"
+
+["nereids-counts::poisson::tests::rate_and_included_bins"]
+kind = "closed-form"
+source = "mu_i = theta x_i gives theta = sum(y)/sum(x) and variance theta/sum(x), including observed zeros."
+
+["nereids-counts::poisson::tests::open_and_sample"]
+kind = "closed-form"
+source = "Independent Poisson arms give phi = O, T = S/(2 O), and Fisher variance of log(T) = 1/S + 1/O."
+
+["nereids-counts::poisson::tests::held_transmission"]
+kind = "closed-form"
+source = "At T = 1/2 both arm means equal phi. The reduced MLE is (O+S)/2 and its variance is phi/2."
+
+["nereids-counts::poisson::tests::deviance_values"]
+kind = "closed-form"
+source = "D/2 = sum(mu-y+y ln(y/mu)). For y=1 and mu=1+2^-30 use the Taylor series of t-ln(1+t)."
+
+["nereids-counts::poisson::tests::invalid_acquisition_and_domain"]
+kind = "closed-form"
+source = "A positive total is required. The Poisson log likelihood and Fisher derivatives must be finite on included bins."
+
+["nereids-counts::poisson::tests::invalid_shapes_and_bounds"]
+kind = "closed-form"
+source = "J has one row per model bin and one column per parameter. The box requires ordered endpoints and a finite starting point."
+
+["nereids-counts::poisson::tests::insufficient_or_singular_information"]
+kind = "closed-form"
+source = "rank(J^T W J) cannot exceed the number of included bins or the number of linearly independent columns of J."
+
+["nereids-counts::poisson::tests::limit_returns_last_state"]
+kind = "closed-form"
+source = "For y=(1,0), mu=(1,exp(t)), the scoring increment is -1, half deviance exp(t), and variance exp(-t)."
+
+["nereids-counts::poisson::tests::no_admissible_descent"]
+kind = "closed-form"
+source = "For y=3 the deviance at mu=10 exceeds that at mu=2, for every nonzero displacement in the supplied map."
+
+["nereids-counts::poisson::tests::exponential"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/tests/data/exponential.csv"
+generator = "crates/nereids-counts/tests/data/generate.py"
+version = "SciPy 1.18.1, L-BFGS-B"
+
+["nereids-counts::poisson::tests::bounded_slope"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/tests/data/bounded_slope.csv"
+generator = "crates/nereids-counts/tests/data/generate.py"
+version = "SciPy 1.18.1, L-BFGS-B"
+
+["nereids-counts::poisson::tests::sparse_exponential"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/tests/data/sparse_exponential.csv"
+generator = "crates/nereids-counts/tests/data/generate.py"
+version = "SciPy 1.18.1, L-BFGS-B"
+
+["nereids-counts::poisson::tests::peaks"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/tests/data/peaks.csv"
+generator = "crates/nereids-counts/tests/data/generate.py"
+version = "SciPy 1.18.1, L-BFGS-B"
+
+["nereids-counts::poisson::tests::bounded_peaks"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/tests/data/bounded_peaks.csv"
+generator = "crates/nereids-counts/tests/data/generate.py"
+version = "SciPy 1.18.1, L-BFGS-B"
+
+["nereids-counts::poisson::tests::leave_zero_mean_boundary"]
+kind = "closed-form"
+source = "At b=5, d(log L)/da=15/(a+5)-2 gives a=2.5 and Var(a)=[1/a+1/(a+5)]^-1=1.875."
+
+["nereids-counts::poisson::tests::equal_deviance_overshoot"]
+kind = "closed-form"
+source = "The MLE solves 1/4 + (7/4)t^2 - (13/64)t^4 = 2 inside [0,2]. Even symmetry gives identical deviance at opposite endpoints."
+
+["nereids-counts::poisson::tests::correlated_score"]
+kind = "closed-form"
+source = "Exact saturation of two independent bins gives b=(10001-10000)/1e-5 and a=10000-10000.5-b."
+
+["nereids-counts::poisson::tests::singleton_box_and_overflow"]
+kind = "closed-form"
+source = "A singleton interval admits only its endpoint; the inverse on its zero-dimensional tangent space is empty. The scalar information (1e155)^2/1 exceeds f64::MAX."

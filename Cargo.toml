@@ -7,6 +7,7 @@ members = [
     "crates/nereids-testref",
     "crates/nereids-physics",
     "crates/nereids-transmission",
+    "crates/nereids-counts",
     "crates/nereids-io",
     "crates/nereids-fitting",
     "crates/nereids-pipeline",
@@ -28,6 +29,7 @@ nereids-core = { version = "0.3.0", path = "crates/nereids-core" }
 nereids-endf = { version = "0.3.0", path = "crates/nereids-endf" }
 nereids-physics = { version = "0.3.0", path = "crates/nereids-physics" }
 nereids-transmission = { version = "0.3.0", path = "crates/nereids-transmission" }
+nereids-counts = { version = "0.3.0", path = "crates/nereids-counts" }
 nereids-io = { version = "0.3.0", path = "crates/nereids-io" }
 nereids-fitting = { version = "0.3.0", path = "crates/nereids-fitting" }
 nereids-pipeline = { version = "0.3.0", path = "crates/nereids-pipeline" }
