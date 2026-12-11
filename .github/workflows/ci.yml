@@ -2,9 +2,11 @@ name: CI
 
 on:
   push:
-    branches: [main, v0.4.0rc1]
+    branches: [next, qa, main]
+    tags: ['v*rc*', 'v*alpha*', 'v*beta*']
   pull_request:
-    branches: [main, v0.4.0rc1]
+    branches: [next, qa, main]
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -20,6 +22,11 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
+      - name: Refuse pull requests into fast-forward-only branches
+        if: github.base_ref == 'qa' || github.base_ref == 'main'
+        run: |
+          echo "::error::Target next. The qa and main branches only fast-forward."
+          exit 1
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
         with:
@@ -35,6 +42,7 @@ jobs:
       - run: python3 scripts/branch_tests.py lean
 
   build:
+    if: github.event_name != 'pull_request' || github.base_ref == 'next'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

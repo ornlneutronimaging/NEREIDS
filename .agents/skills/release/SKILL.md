@@ -1,6 +1,6 @@
 # Release Pipeline
 
-Cut a new NEREIDS release. The work is mostly bumping versions in 4 files,
+Cut a new NEREIDS release. The work is mostly bumping workspace versions,
 tagging, and pushing — the actual building / publishing / homebrew update
 happens on CI when the tag arrives. This skill is the wrapper that gets
 the bumps right and verifies CI succeeded.
@@ -17,21 +17,19 @@ the bumps right and verifies CI succeeded.
 
 ## Pre-flight gates (Step 1)
 
-1. **On main, clean tree.** Stash unrelated working-tree items first; the
-   release commit must be the *next* commit on main with no other staged
-   changes.
-2. **`origin/main` up to date.** `git fetch origin && git status` should
-   confirm `Your branch is up to date with 'origin/main'`. If not, `git
-   pull --ff-only` before proceeding.
-3. **Last batch's post-merge gate passed.** The release tag is cut on the
-   commit you just verified through `/post-merge`. Don't tag a commit
-   that hasn't passed the integration gate.
-4. **Tag does not already exist.** `git tag -l v<version>` should be empty
-   locally and on origin (`git ls-remote --tags origin v<version>`).
+1. Start release preparation on a clean feature branch from the current
+   `origin/next`. All feature and version-bump PRs target `next`.
+2. Choose the stable package version and an unused candidate tag. Check tag
+   names locally and on origin before tagging.
+3. Verify the merged preparation commit through the post-merge gate and run
+   the server tests before cutting the candidate.
 
 ## Step 2: Bump versions
 
-Five files (treat as a single atomic edit; do not commit each separately):
+Run `pixi run bump-version <NEW>` to update the release files and refresh
+`Cargo.lock`. Stage them together in Step 5.
+
+- [README.md](README.md) — use the workspace version for every crate in the Rust install command.
 
 - [Cargo.toml](Cargo.toml)
   - `workspace.package.version = "<NEW>"` (around L16)
@@ -49,8 +47,8 @@ Five files (treat as a single atomic edit; do not commit each separately):
     `homebrew-nereids` tap repo (`Casks/nereids.rb`). Bumping the in-repo
     template anyway keeps it as a useful reference.
 
-Reference: see commit `973bdf2` (Release v0.1.7) for the exact diff
-shape — five files, ~26 line changes total.
+- [CITATION.cff](CITATION.cff) — release version and date.
+- [CHANGELOG.md](CHANGELOG.md) — dated release notes and comparison links.
 
 **Skip in the bump** anything matching `0.1.<old>` in code/docs that isn't
 a version declaration (e.g. example notebooks may have hardcoded version
@@ -65,8 +63,7 @@ cargo check --workspace --exclude nereids-python
 ```
 
 This regenerates `Cargo.lock` with the new internal-crate version pins.
-The lockfile delta should be a clean version bump for the 7 internal
-crates (no drift in third-party deps).
+All ten workspace packages inherit the workspace version.
 
 ## Step 4: Pre-commit checklist (mandatory)
 
@@ -80,45 +77,37 @@ pixi run test-python
 All four must pass before tagging. If any fails, the release commit
 should NOT be created.
 
-## Step 5: Commit + tag
+## Step 5: Merge release preparation into `next`
 
-```
-git add Cargo.toml Cargo.lock pyproject.toml apps/gui/pyproject.toml homebrew/nereids.rb
-git commit -S -m "Release v<NEW>"
-git tag -s v<NEW> -m "Release v<NEW>"
-```
-
-**Always sign the tag** (`-s`) and the commit (`-S`) — the project's
-publish workflow doesn't enforce signatures, but the project AGENTS.md
-mandates GPG-signed commits and the same standard applies to tags. Use
-the same key configured for `git commit -S`.
-
-The tag *message* is what `softprops/action-gh-release@v2 +
-generate_release_notes: true` will surface alongside the auto-generated
-PR list. Keep it short ("Release v<NEW>") — the body comes from the
-auto-generated notes, not the tag message.
-
-## Step 6: Push (this is the trigger)
-
-```
-git push origin main
-git push origin v<NEW>
+```sh
+git add Cargo.toml Cargo.lock README.md pyproject.toml apps/gui/pyproject.toml homebrew/nereids.rb CITATION.cff CHANGELOG.md
+git commit -S -m "Prepare v<NEW>"
 ```
 
-The `publish.yml` workflow fires on the tag push (matches `tags: ['v*']`).
-**Push the branch first** so the tagged commit is reachable on origin/main
-before CI starts pulling it.
+Push the feature branch and merge its reviewed PR into `next`.
 
-For `--dry-run`: skip the tag push entirely. Instead use
-`gh workflow run publish.yml -f dry_run=true` to exercise the build matrix
-without publishing.
+## Step 6: Promote and tag
+
+Follow the [release commands](../../../docs/guide/src/releases.md). Fast-forward
+`qa` to the tested `next` commit and push a lightweight RC tag. Hold `next` at
+the candidate through acceptance. Then fast-forward `main` to the same commit
+and push the lightweight stable tag to publish. Both release branches only
+fast-forward and never receive merges. Documentation goes live when `main` advances.
+
+Use `vX.Y.Z` for stable releases. Candidate tags append `rcN`, `alphaN` or
+`betaN`; a hyphen before the label and a dot before the number are optional.
+The numeric version must match the Cargo workspace and both Python manifests.
+Use archive tags such as `archive/main-pre-0.4.0` outside the `v*` namespace.
+
+For `--dry-run`, leave the branches and tags in place and run
+`gh workflow run publish.yml --ref next -f dry_run=true`.
 
 ## Step 7: Monitor the pipeline
 
-The pipeline has 9 jobs and runs ~20-30 min end-to-end. Stream:
+Set `TAG` to the candidate or stable tag and select its run:
 
 ```
-gh run watch $(gh run list --workflow=publish.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run watch $(gh run list --workflow=publish.yml --branch "$TAG" --limit 1 --json databaseId --jq '.[0].databaseId')
 ```
 
 Or check status without blocking:
@@ -127,7 +116,10 @@ Or check status without blocking:
 gh run list --workflow=publish.yml --limit 3
 ```
 
-Jobs to expect (from [`.github/workflows/publish.yml`](.github/workflows/publish.yml)):
+The `release-tag` job validates the tag and package versions. Candidate tags
+run CI and the four artifact builds, and attach the artifacts to a GitHub
+prerelease. Stable tags enable all publication jobs in the
+[workflow](../../../.github/workflows/publish.yml).
 
 1. `build-wheels` — Python library wheels for Linux x86_64, macOS arm64,
    Windows. Windows is `continue-on-error: true` (HDF5 static-link can
@@ -137,8 +129,9 @@ Jobs to expect (from [`.github/workflows/publish.yml`](.github/workflows/publish
 4. `build-macos-app` — macOS `.app` bundle + DMG via `cargo bundle`.
 5. `publish-pypi` — uploads `nereids` to PyPI (env: `pypi`).
 6. `publish-gui-pypi` — uploads `nereids-gui` to PyPI (env: `pypi-gui`).
-7. `publish-crates` — publishes 7 crates to crates.io in dependency order
-   with 60s sleeps between, gracefully skipping already-published versions.
+7. `publish-crates` — publishes `endf-mat`, `nereids-core`, `nereids-endf`,
+   `nereids-physics`, `nereids-io`, `nereids-counts`, then `nereids-transmission`.
+   `nereids-testref` is development-only. The Python binding and GUI ship as wheels.
 8. `github-release` — creates the GitHub Release with all artifacts and
    `generate_release_notes: true` (auto-fills from merged PRs since the
    previous tag).
@@ -147,7 +140,7 @@ Jobs to expect (from [`.github/workflows/publish.yml`](.github/workflows/publish
 
 ## Step 8: Verify artifacts landed
 
-Run all four checks; report failures explicitly.
+For a stable release, run all four checks and report any failures.
 
 ```
 # PyPI library
@@ -163,7 +156,7 @@ curl -sf "https://crates.io/api/v1/crates/nereids-core/<NEW>" >/dev/null && echo
 gh release view v<NEW> >/dev/null 2>&1 && echo OK || echo MISSING
 ```
 
-## Step 9: Post-release housekeeping
+## Step 9: Stable release housekeeping
 
 1. **Visual check** of the GitHub Release page — confirm the auto-generated
    notes captured the expected PRs and the release-asset list contains
@@ -201,9 +194,8 @@ explicitly so the user can decide whether to investigate or accept.
 
 ## Failure modes & remediation
 
-- **Tag exists locally but not on origin (or vice versa).** Resolve with
-  `git tag -d v<NEW>` (local) or `git push --delete origin v<NEW>`
-  (remote). Re-tag and push fresh.
+- **Tag already exists.** Verify its target. Use the next RC number for a
+  revised candidate and a new stable version for a new release.
 - **`publish-pypi` succeeded but `publish-gui-pypi` failed.** PyPI
   rejects re-uploads of the same filename, so deleting the partial
   release and re-running won't help. Fix: bump to `v<NEW>.1` or `v<NEW>+1`

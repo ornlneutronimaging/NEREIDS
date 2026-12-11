@@ -50,13 +50,10 @@ macOS (ARM), and Windows (x86_64).
 
 ### Rust
 
-Add individual crates to your `Cargo.toml`:
+Add the libraries your application uses with Cargo.
 
-```toml
-[dependencies]
-nereids-core = "0.1"
-nereids-endf = "0.1"
-nereids-physics = "0.1"
+```sh
+cargo add nereids-core@0.3.0 nereids-endf@0.3.0 nereids-physics@0.3.0
 ```
 
 ### GUI application
@@ -223,7 +220,7 @@ Frontends
 | `endf-mat` | ENDF MAT number lookup, element symbols, natural isotopic abundances |
 | `nereids-core` | Core types, physical constants, traits |
 | `nereids-endf` | ENDF File 2 resonance parameters and File 3 cross sections |
-| `nereids-physics` | Cross-section calculation, broadening, transmission model |
+| `nereids-physics` | Cross-section calculation, broadening, resolution and calibration |
 | `nereids-testref` | SAMMY readers and fixtures for tests only |
 | `nereids-io` | ENDF retrieval and caching, TIFF/NeXus data I/O, VENUS normalization |
 | `nereids-transmission` | Weighted transmission fits, spatial maps, reference calibration and trace detectability |

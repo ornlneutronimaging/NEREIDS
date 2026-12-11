@@ -35,8 +35,8 @@ export const meta = {
 //
 // args (all optional):
 //   args.domains      : string[]  subset of domain keys to audit (default: all 8)
-//   args.mode         : 'sweep' (default, whole-crate) | 'diff' (only main...HEAD)
-//   args.diffSpec     : string    diff range for mode='diff' (default 'main...HEAD')
+//   args.mode         : 'sweep' (default, whole-crate) | 'diff' (only next...HEAD)
+//   args.diffSpec     : string    diff range for mode='diff' (default 'next...HEAD')
 //   args.contextNote  : string    recent-changes context injected into prompts
 //                                  (e.g. "post audit-R3 fix batch at <sha>")
 //   args.roundNote    : string    label for the report header (e.g. "Round 4")
@@ -61,7 +61,7 @@ else if (typeof args === 'string' && args.trim().startsWith('{')) {
   }
 }
 const MODE = A.mode === 'diff' ? 'diff' : 'sweep'
-const DIFF_SPEC = A.diffSpec || 'main...HEAD'
+const DIFF_SPEC = A.diffSpec || 'next...HEAD'
 const CONTEXT_NOTE = A.contextNote || ''
 const ROUND_NOTE = A.roundNote || 'bug-hunt'
 const SKIP_CODEX = A.skipCodex === true
@@ -94,7 +94,7 @@ const ALL_DOMAINS = [
   {
     key: '02-endf',
     name: 'nereids-endf',
-    paths: ['crates/nereids-endf/', 'crates/endf-mat/'],
+    paths: ['crates/nereids-endf/', 'crates/endf-mat/', 'crates/nereids-testref/'],
     sammy: true,
     blurb: 'ENDF/B file parsing and resonance data structures (LRF=1/2/3/7, URR).',
     p0: 'Record-layout error (wrong field column / count), a resonance parsed into the wrong parameter slot, NIS/NER/NRS mismatch accepted silently, URR LSSF/per-J layout error.',
@@ -124,18 +124,18 @@ const ALL_DOMAINS = [
       'SAMMY SLBW/MLBW: `src/mlb/mmlb3.f90` (Elastc_Mlb), `mmlb4.f90` (Cs/Si). Phase/penetrability: `src/xxx/mxxx9.f90` (Cs2sn2 cos/sin 2phi), `mxxx6.f90` (Cossin). RML: `src/rml/`. Reich-Moore: `src/endf/` + `src/mlb/`.',
   },
   {
-    key: '04-fitting',
-    name: 'nereids-fitting',
-    paths: ['crates/nereids-fitting/'],
+    key: '04-transmission',
+    name: 'nereids-transmission',
+    paths: ['crates/nereids-transmission/'],
     sammy: false,
     blurb:
-      'Levenberg-Marquardt engine, Poisson / joint-Poisson profile-binomial-deviance fitters, gradient/Fisher/covariance.',
-    p0: 'Gradient/Fisher derivative evaluated at a different clamp than the objective, NaN injected into gradients via finite-difference probes, covariance panic on rank-deficient/exactly-determined systems, convergence declared on a NaN.',
+      'Weighted transmission fits, calibration, maps and trace detectability.',
+    p0: 'Incorrect weighting, singular covariance reported as finite, or convergence declared on a non-finite residual.',
     lookFor: [
-      'Helper-contract consistency: do the gradient, Fisher, and deviance helpers all clamp at the SAME epsilon? (a known P0 shape near saturated transmission).',
-      '`y_obs` / model-output finiteness + length checks in ALL branches (all-fixed branch, polish branch), not just the main path.',
-      'sigma=0 / NaN / Inf weights silently clamped to a tiny number (masks bad data); polish-on-NaN-stage1 short-circuit.',
-      'Exactly-determined (NRS == NX) and over-/under-determined system handling without panic.',
+      'Check uncertainties, exclusion masks and degrees of freedom for each fitted spectrum.',
+      'Check predicted transmission and its Jacobian on integrated time bins.',
+      'Check active bounds, lost sensitivity and rank deficiency in covariance estimates.',
+      'Verify pixel order, masks and cancellation in transmission maps.',
     ],
   },
   {
@@ -153,24 +153,23 @@ const ALL_DOMAINS = [
     ],
   },
   {
-    key: '06-pipeline',
-    name: 'nereids-pipeline',
-    paths: ['crates/nereids-pipeline/'],
+    key: '06-counts',
+    name: 'nereids-counts',
+    paths: ['crates/nereids-counts/'],
     sammy: false,
-    blurb: 'rayon spatial mapping over a 2D detector, energy calibration grid/golden-section search, per-pixel orchestration.',
-    p0: 'Race/data-corruption under parallelism, whole-config error masked per-pixel (hides a config bug), calibration converging to wrong minimum, mid-run cancellation returning Ok with partial maps, panic-on-valid-input.',
+    blurb: 'Joint Poisson sample and open-beam fits, beam splines, calibration and counts maps.',
+    p0: 'Incorrect expected counts or likelihood, biased calibration, or an invalid pixel fit reported as successful.',
     lookFor: [
-      'config errors raised BEFORE the rayon iterator, not inside `par_iter().filter_map(Err=>None)` (only per-pixel edge cases may use that).',
-      '2D<->flat index conversion (no off-by-one); spatial order preserved; masked pixels handled.',
-      'calibration objective returns the GLOBAL minimum; `chi2.is_finite()` post-check; t0/L and temperature_k boundary guards.',
-      '`with_precomputed_cross_sections` / project-restore rejecting wrong shapes (mismatched-shape SpatialResult -> GUI panic).',
-      'cancellation semantics: partial result must NOT masquerade as a complete Ok(SpatialResult).',
+      'Check the Poisson likelihood and its derivatives at empty bins and active bounds.',
+      'Verify sample and open-beam exposures, time-bin integration and spline normalization.',
+      'Check covariance and identifiability when fitting backgrounds and beam coefficients.',
+      'Verify pixel order, failure reporting and cancellation in counts maps.',
     ],
   },
   {
     key: '07-python',
     name: 'bindings/python (PyO3)',
-    paths: ['bindings/python/', 'crates/nereids-python/'],
+    paths: ['bindings/python/'],
     sammy: false,
     blurb: 'PyO3 bindings + type stubs for the public Python API.',
     p0: 'A PyO3 entry that panics (aborts the interpreter) on plausible input, an "absent when unset" accessor returning an f64 sentinel instead of Option, a type stub that lies about the runtime return type.',

@@ -4,6 +4,7 @@ description = "Weighted least squares for neutron transmission fitting"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+readme.workspace = true
 repository.workspace = true
 keywords = ["neutron", "transmission", "least-squares"]
 categories = ["science"]
