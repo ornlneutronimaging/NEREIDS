@@ -58,7 +58,7 @@ impl Panel {
     }
 }
 
-pub(super) fn calibrate_pixel(
+pub(crate) fn calibrate_pixel(
     state: &AppState,
 ) -> Result<
     (

@@ -379,13 +379,8 @@ fn reference_calibration_in_both_panels() {
     ] {
         checkbox(&mut gui, "Calibrate time zero", time);
         checkbox(&mut gui, "Calibrate flight path", !time);
-        let before = Instant::now();
-        gui.get_by_label("Calibrate on selected reference pixel")
-            .click_accesskit();
-        gui.run_steps(2);
-        assert!(before.elapsed() < Duration::from_secs(20));
+        check_calibration_status(&mut gui, "chi-square");
         let state = &gui.state().state;
-        assert_eq!(state.status_message, "Reference calibration applied");
         let calibration = state.calibration.as_ref().unwrap();
         let index = calibration
             .covariance_roles
@@ -394,10 +389,7 @@ fn reference_calibration_in_both_panels() {
             .unwrap();
         let error = calibration.covariance[index][index].unwrap().sqrt();
         let estimate = calibration.values[index];
-        eprintln!(
-            "{role:?}: {estimate} ± {error} vs {truth} in {:?}",
-            before.elapsed()
-        );
+        eprintln!("{role:?}: {estimate} ± {error} vs {truth}");
         assert!(
             error.is_finite() && error > 0. && (estimate - truth).abs() <= 3. * error,
             "{role:?} gave {estimate} ± {error} for truth {truth}. Three standard errors cover about 99.7% of Gaussian draws."
@@ -451,6 +443,44 @@ fn reference_calibration_in_both_panels() {
     assert_eq!(
         state.pixel_fit_result.as_ref().unwrap().densities,
         densities
+    );
+    pair(
+        &mut fresh,
+        dir.path(),
+        "reference.tif",
+        "reference-open.tif",
+    );
+    choose_panel(&mut fresh, "Raw counts");
+    advanced(&mut fresh);
+    press(&mut fresh, "Clear reference calibration");
+    checkbox(&mut fresh, "Calibrate time zero", true);
+    checkbox(&mut fresh, "Calibrate flight path", false);
+    check_calibration_status(&mut fresh, "deviance");
+}
+
+fn check_calibration_status(gui: &mut Gui, label: &str) {
+    use nereids_physics::calibration::FitStatistic;
+    let (_, quality) = crate::guided::analyze::calibrate_pixel(&gui.state().state).unwrap();
+    let value = match quality.statistic {
+        FitStatistic::ChiSquare(x) | FitStatistic::Deviance(x) => x,
+    };
+    let before = Instant::now();
+    gui.get_by_label("Calibrate on selected reference pixel")
+        .click_accesskit();
+    gui.run_steps(2);
+    assert!(before.elapsed() < Duration::from_secs(20));
+    let message = gui
+        .state()
+        .state
+        .status_message
+        .strip_prefix("Reference calibration applied with ")
+        .unwrap();
+    assert_eq!(
+        message,
+        format!(
+            "{label} {value:.1} for {} degrees of freedom.",
+            quality.degrees_of_freedom
+        )
     );
 }
 

@@ -1935,7 +1935,7 @@ tier = "slow"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::experiment::reference_calibration_in_both_panels"]
 kind = "closed-form"
-source = "walkthrough/fixture.rs: t=t0+L sqrt(m/2E) for L=25 m and t0=2 μs, known reference densities 0.001 atoms/barn each, Gaussian timing width 1 μs and path width 0.01 m."
+source = "walkthrough/fixture.rs: t=t0+L sqrt(m/2E) for L=25 m and t0=2 μs, known reference densities 0.001 atoms/barn each, Gaussian timing width 1 μs and path width 0.01 m. The status shows the returned chi-square or deviance to one decimal place and the integer degrees of freedom."
 tier = "slow"
 
 ["nereids-gui::bin/nereids-gui::walkthrough::forward_and_trace_tools"]

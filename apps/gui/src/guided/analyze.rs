@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 
-use run::calibrate_pixel;
+pub(crate) use run::calibrate_pixel;
 pub(crate) use run::{Selection, run};
 
 struct TickRow<'a> {
@@ -271,7 +271,16 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                 if ui.add_enabled(state.require_flight_path().is_ok(), egui::Button::new("Calibrate on selected reference pixel")).clicked(){
                     let result=calibrate_pixel(state);
                     match result{
-                        Ok((c, quality))=>{state.calibration=Some(c);state.clear_analyze_downstream();state.status_message=format!("Reference calibration applied. {:?}, {} degrees of freedom, {} termination", quality.statistic, quality.degrees_of_freedom, quality.termination);}
+                        Ok((c, quality)) => {
+                            use nereids_physics::calibration::FitStatistic;
+                            let (label, value) = match quality.statistic {
+                                FitStatistic::ChiSquare(x) => ("chi-square", x),
+                                FitStatistic::Deviance(x) => ("deviance", x),
+                            };
+                            state.calibration = Some(c);
+                            state.clear_analyze_downstream();
+                            state.status_message = format!("Reference calibration applied with {label} {value:.1} for {} degrees of freedom.", quality.degrees_of_freedom);
+                        }
                         Err(e)=>state.status_message=e,
                     }
                 }
