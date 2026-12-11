@@ -86,8 +86,14 @@ def test_weighted_normalization_and_fit_window():
 def test_density_map_and_cancellation():
     isotope, times, values, sigma = _reference()
     cube = np.tile(values[:, None, None], (1, 2, 2))
-    fit = nereids.map_transmission(times, cube, np.broadcast_to(sigma[:, None, None], cube.shape), isotope,
-                                  temperature_k=0., flight_path_m=10., progress=lambda done, total: done == 2)
+    caller_times = times.copy()
+    def stop(done, total):
+        if done == 0:
+            caller_times.fill(0.)
+            cube.fill(0.)
+        return done == 2
+    fit = nereids.map_transmission(caller_times, cube, np.broadcast_to(sigma[:, None, None], cube.shape), isotope,
+                                  temperature_k=0., flight_path_m=10., progress=stop)
     assert not fit.complete and fit.n_converged == 2 and fit.n_failed == 0
     np.testing.assert_allclose(fit.density_maps[0, 0], .00015, rtol=1e-5)
 
@@ -98,6 +104,12 @@ def test_density_map_and_cancellation():
                                       region_mask=[[True, True, False]])
     assert region.region_fit.normalization[0] == pytest.approx(.75)
     np.testing.assert_allclose(region.normalization_maps[0], .75)
+    levels = np.array([[1., 2.], [3., 4.]])
+    sparse = nereids.map_transmission(times, np.broadcast_to(levels, (len(times), 2, 2)),
+                                      np.ones((len(times), 2, 2)), [(isotope[0][0], 0.)],
+                                      temperature_k=0., fix_densities=True, flight_path_m=10.,
+                                      normalization=[(1., 0., 10.), 0., 0.], dead_pixels=[[True, False], [False, True]])
+    np.testing.assert_allclose(sparse.normalization_maps[0], [[np.nan, 2.], [3., np.nan]])
 
 
 def test_calibration_exchange():

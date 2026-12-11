@@ -1515,7 +1515,7 @@ source = "The fitted constant is sum(w*y)/sum(w), with variance 1/sum(w) and w=1
 
 ["tests/test_transmission.py::test_density_map_and_cancellation"]
 kind = "closed-form"
-source = "Single-level Breit-Wigner s-wave cross section, ENDF-102 section 2.1.1, with Beer-Lambert attenuation and areal density 0.00015. The two selected pixels have arithmetic mean (0.5+1)/2 = 0.75."
+source = "Single-level Breit-Wigner s-wave cross section, ENDF-102 section 2.1.1, with Beer-Lambert attenuation and areal density 0.00015 at map entry. The two selected pixels have arithmetic mean (0.5+1)/2 = 0.75. Constant live pixels at levels 2 and 3 give those fitted normalizations."
 
 ["tests/test_transmission.py::test_calibration_exchange"]
 kind = "other-implementation"

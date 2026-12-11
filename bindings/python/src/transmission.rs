@@ -446,16 +446,41 @@ fn error(e: TransmissionError) -> PyErr {
     PyValueError::new_err(format!("{e:?}"))
 }
 
+fn owned_spectra<T: numpy::Element + Copy>(
+    input: numpy::PyReadonlyArrayDyn<T>,
+    live: Option<&[bool]>,
+) -> PyResult<Vec<T>> {
+    let array = input.as_array();
+    let Some((&bins, detector)) = array.shape().split_first() else {
+        return Err(PyValueError::new_err("expected a time axis"));
+    };
+    let size = if let Some(mask) = live {
+        if mask.len() != detector.iter().product::<usize>() {
+            return Err(PyValueError::new_err("mask must match detector dimensions"));
+        }
+        bins * mask.iter().filter(|p| **p).count()
+    } else {
+        array.len()
+    };
+    let mut spectra = Vec::with_capacity(size);
+    for (pixel, spectrum) in array.lanes(ndarray::Axis(0)).into_iter().enumerate() {
+        if live.is_none_or(|mask| mask[pixel]) {
+            spectra.extend(spectrum.iter().copied());
+        }
+    }
+    Ok(spectra)
+}
+
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature=(mode, times, values, sigma, excluded, rows, columns, isotopes, groups, options, resolution, calibration, progress))]
+#[pyo3(signature=(mode, times, values, sigma, excluded, rows, columns, isotopes, groups, options, resolution, calibration, progress, live=None))]
 fn _transmission(
     py: Python<'_>,
     mode: &str,
     times: numpy::PyReadonlyArray1<f64>,
-    values: numpy::PyReadonlyArray1<f64>,
-    sigma: numpy::PyReadonlyArray1<f64>,
-    excluded: numpy::PyReadonlyArray1<bool>,
+    values: numpy::PyReadonlyArrayDyn<f64>,
+    sigma: numpy::PyReadonlyArrayDyn<f64>,
+    excluded: numpy::PyReadonlyArrayDyn<bool>,
     rows: usize,
     columns: usize,
     isotopes: Option<Vec<PyResonanceData>>,
@@ -464,11 +489,13 @@ fn _transmission(
     resolution: Option<PyResolution>,
     calibration: Option<PyCalibration>,
     progress: Option<Py<PyAny>>,
+    live: Option<numpy::PyReadonlyArray1<bool>>,
 ) -> PyResult<Py<PyAny>> {
-    let times = times.as_slice()?;
-    let values = values.as_slice()?;
-    let sigma = sigma.as_slice()?;
-    let excluded = excluded.as_slice()?;
+    let times = times.as_slice()?.to_vec();
+    let live = live.as_ref().map(|a| a.as_slice()).transpose()?;
+    let values = owned_spectra(values, live)?;
+    let sigma = owned_spectra(sigma, live)?;
+    let excluded = owned_spectra(excluded, live)?;
     let members = members(isotopes, groups)?;
     let groups: Vec<Vec<_>> = members
         .iter()
@@ -532,7 +559,7 @@ fn _transmission(
         normalization: Normalization::new(
             parameters(options.normalization)?,
             options.reference_energy_ev,
-            times,
+            &times,
             scale,
             Some(&window_mask),
         )
@@ -552,10 +579,10 @@ fn _transmission(
     let data = TransmissionData {
         bin_edges_us: options.bin_edges_us.as_deref(),
         incident_flux: options.incident_flux.as_deref(),
-        times_us: times,
-        transmission: values,
-        sigma,
-        excluded: Some(excluded),
+        times_us: &times,
+        transmission: &values,
+        sigma: &sigma,
+        excluded: Some(&excluded),
     };
     match mode {
         "fit" => PyFit::from(
@@ -582,9 +609,9 @@ fn _transmission(
                 rows,
                 columns,
                 times_us: &times,
-                transmission: values,
-                sigma,
-                excluded: Some(excluded),
+                transmission: &values,
+                sigma: &sigma,
+                excluded: Some(&excluded),
             };
             let region = options
                 .region

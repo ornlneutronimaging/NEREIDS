@@ -116,7 +116,7 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
     if mode != "map":
         if region_mask is not None:
             raise ValueError("region_mask requires a transmission map")
-        return _transmission(mode, times, np.ascontiguousarray(values), np.ascontiguousarray(errors), mask, 1, 1, *args)
+        return _transmission(mode, times, values, errors, mask, 1, 1, *args)
     rows, columns = values.shape[1:]
     live = np.ones((rows, columns), dtype=bool) if dead_pixels is None else ~np.asarray(dead_pixels, dtype=bool)
     if live.shape != (rows, columns):
@@ -134,8 +134,8 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
             raise ValueError("unknown regional nuisance parameter")
         options["region"] = (region[live].tolist(), *(name in region_parameters for name in names))
     if live.any():
-        flattened = [array[:, live].T.ravel() for array in (values, errors, mask)]
-        results, complete, region_fit = _transmission(mode, times, *flattened, 1, int(live.sum()), *args)
+        selection = None if live.all() else live.ravel()
+        results, complete, region_fit = _transmission(mode, times, values, errors, mask, 1, int(live.sum()), *args, selection)
         for (y, x), (fit, error) in zip(zip(*np.nonzero(live)), results):
             fits[y, x], failures[y, x] = fit, error
     return TransmissionMap(fits, failures, complete, n, region_fit)
