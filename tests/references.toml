@@ -1007,3 +1007,11 @@ source = "SAMMY SAMTRY TR047, tests/data/samtry/tr047_fe56_transmission_cooled/a
 ["nereids-transmission::model::tests::rebound_kernel_delay"]
 kind = "closed-form"
 source = "A normalized triangular kernel of mean delay 1 us maps T(t)=0.6+0.01(t-100) to T(t-1); subtract the detector origin of 1 us separately at the fitted path of 30 m."
+
+["nereids-transmission::model::tests::time_origin_stencil_at_bounds"]
+kind = "closed-form"
+source = "For a transparent sample and B=sqrt(E), the derivative with respect to t0 is sqrt(E)/(t-t0) at either endpoint of the allowed interval."
+
+["nereids-transmission::model::tests::moderator_rates_and_physical_path"]
+kind = "closed-form"
+source = "For alpha(E)=0.5 sqrt(E)+1, alpha(4)=2. A normalized moderator kernel preserves a constant exp(-1) transmission. Positive neutron flight length is required independently of free shape parameters."

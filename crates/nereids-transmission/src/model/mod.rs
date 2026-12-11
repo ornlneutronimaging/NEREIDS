@@ -169,6 +169,9 @@ impl<'a> TransmissionModel<'a> {
             fixed_baseline: None,
         };
         let v = Values::new(&result.start, result.plans.len());
+        if v.scale.flight_path_m <= 0.0 {
+            return Err(ModelError::OutsideBounds(Role::FlightPath));
+        }
         let fixed_shape = !result
             .columns
             .iter()
@@ -428,37 +431,45 @@ impl<'a> TransmissionModel<'a> {
         let nominal = f64::EPSILON.cbrt() * scale;
         let lower = x - c.lower;
         let upper = c.upper - x;
-        let probe = |offset: f64| {
+        let probe = |value: f64| {
             let mut trial = p.to_vec();
-            trial[j] = x + offset;
-            if trial[j] == x && offset != 0.0 {
-                return Err(ModelError::DifferenceStep(c.role));
-            }
+            trial[j] = value;
             self.predict(&trial)
         };
         // A three-point stencil balances O(h²) truncation with O(ε/h) roundoff.
         if lower >= nominal && upper >= nominal {
-            let a = probe(-nominal)?;
-            let b = probe(nominal)?;
+            let left = (x - nominal).max(c.lower);
+            let right = (x + nominal).min(c.upper);
+            if left >= x || right <= x {
+                return Err(ModelError::DifferenceStep(c.role));
+            }
+            let a = probe(left)?;
+            let b = probe(right)?;
             return Ok(a
                 .iter()
                 .zip(b)
-                .map(|(lo, hi)| (hi - lo) / (2.0 * nominal))
+                .map(|(lo, hi)| (hi - lo) / (right - left))
                 .collect());
         }
-        let h = if upper >= lower {
-            nominal.min(upper / 2.0)
+        let end = if upper >= lower {
+            (x + 2.0 * nominal).min(c.upper)
         } else {
-            -nominal.min(lower / 2.0)
+            (x - 2.0 * nominal).max(c.lower)
         };
-        if h == 0.0 {
+        let middle = x + (end - x) / 2.0;
+        let (h1, h2) = (middle - x, end - x);
+        if h1 == 0.0 || middle == end {
             return Err(ModelError::DifferenceStep(c.role));
         }
-        let a = probe(0.0)?;
-        let b = probe(h)?;
-        let d = probe(2.0 * h)?;
+        let a = probe(x)?;
+        let b = probe(middle)?;
+        let d = probe(end)?;
         Ok((0..a.len())
-            .map(|i| (4.0 * (b[i] - a[i]) - (d[i] - a[i])) / (2.0 * h))
+            .map(|i| {
+                let first = (b[i] - a[i]) / h1;
+                let second = (d[i] - a[i]) / h2;
+                first + (first - second) * h1 / (h2 - h1)
+            })
             .collect())
     }
 }

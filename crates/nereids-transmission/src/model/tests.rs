@@ -120,7 +120,14 @@ fn gaussian_line_quadrature() {
 
 #[test]
 fn derivative_consistency() {
-    let m = material(vec![(0.01, 1.0), (100.0, 25.0)]);
+    let m = material(vec![
+        (0.01, 0.1),
+        (6.8, 0.2),
+        (7.04, 4.0),
+        (7.2, 0.4),
+        (9.0, 0.2),
+        (100.0, 0.1),
+    ]);
     let signed = |v| Free {
         start: v,
         lower: -100.,
@@ -145,7 +152,7 @@ fn derivative_consistency() {
     l.path_m = positive(25.);
     l.instrument = Instrument::Gaussian([positive(0.5), positive(0.001), positive(0.05)]);
     let p: Vec<_> = l.free_parameters().iter().map(|e| e.1).collect();
-    let t = times(&[9., 8., 7., 6.]);
+    let t = times(&[7.22, 7.13, 7.08, 7.04, 7.01, 6.98, 6.9, 6.8]);
     let model = TransmissionModel::new(&t, &[vec![(&m, 1.)]], l).unwrap();
     let jac = model.jacobian(&p).unwrap();
     for (j, &v) in p.iter().enumerate() {
@@ -155,14 +162,18 @@ fn derivative_consistency() {
         let hi = model.predict(&q).unwrap();
         q[j] -= 2. * h;
         let lo = model.predict(&q).unwrap();
+        let mut amplitude = 0.0_f64;
+        let mut max_error = 0.0_f64;
         for i in 0..t.len() {
             let expected = (hi[i] - lo[i]) / (2. * h);
-            let d = jac[i * p.len() + j];
-            assert!(
-                (expected - d).abs() < 5e-7 * (1. + expected.abs()),
-                "column {j}: {d} vs {expected}"
-            );
+            amplitude = amplitude.max(expected.abs());
+            max_error = max_error.max((expected - jac[i * p.len() + j]).abs());
         }
+        assert!(amplitude > 1e-7, "insensitive column {j}: {amplitude}");
+        assert!(
+            max_error < 5e-5 * amplitude,
+            "column {j}: {max_error} for signal {amplitude}"
+        );
     }
 }
 
@@ -284,5 +295,76 @@ fn rebound_kernel_delay() {
     for (t, value) in times.iter().zip(model.predict(&[path]).unwrap()) {
         let expected = 0.6 + 0.01 * (t - 1. - 1. - 100.);
         assert!((value - expected).abs() < 1e-5, "{value} vs {expected}");
+    }
+}
+
+#[test]
+fn time_origin_stencil_at_bounds() {
+    let m = material(vec![(0.01, 0.0), (20.0, 0.0)]);
+    let mut l = layout();
+    l.densities = vec![Fixed(1.)];
+    l.background[2] = Fixed(1.);
+    let (lower, upper) = (-1e-6, 2e-8);
+    l.time_zero_us = Free {
+        start: lower,
+        lower,
+        upper,
+    };
+    let t = times(&[5., 9.]);
+    let model = TransmissionModel::new(&t, &[vec![(&m, 1.0)]], l).unwrap();
+    for origin in [lower, upper] {
+        let scale = EnergyScale {
+            t0_us: origin,
+            flight_path_m: 25.,
+        };
+        for (&time, d) in t.iter().zip(model.jacobian(&[origin]).unwrap()) {
+            let expected = scale.energy_ev(time).sqrt() / (time - origin);
+            assert!((d / expected - 1.0).abs() < 5e-6);
+        }
+    }
+}
+
+#[test]
+fn moderator_rates_and_physical_path() {
+    use nereids_physics::resolution::ikeda_carpenter::SynthesisGrid;
+    let shape = [0.5, 1.0, 0.25, 0.4, 0., 0.];
+    let instrument = Instrument::Moderator {
+        grid: SynthesisGrid {
+            e_min_ev: 1.,
+            e_max_ev: 9.,
+            n_energies: 2,
+            n_tau: 601,
+        },
+        shape: shape.map(Fixed),
+    };
+    let Resolution::IkedaCarpenter(kernel) = instrument.build(&shape, 30.).unwrap() else {
+        panic!()
+    };
+    assert_eq!(kernel.flight_path_m(), 30.);
+    assert_eq!(kernel.params().alpha.eval(4.), 2.);
+    assert_eq!(kernel.params().r.eval(4.), 0.4);
+    assert_eq!(kernel.params().beta, 0.25);
+    let m = material(vec![(0.01, 2.0), (100.0, 2.0)]);
+    let mut l = layout();
+    l.instrument = instrument;
+    let model =
+        TransmissionModel::new(&times(&[4., 5., 6.]), &[vec![(&m, 1.0)]], l.clone()).unwrap();
+    for y in model.predict(&[0.5]).unwrap() {
+        assert!((y - (-1.0_f64).exp()).abs() < 1e-12);
+    }
+    l.path_m = Fixed(0.);
+    for width in [
+        Fixed(1.),
+        Free {
+            start: 1.,
+            lower: 0.,
+            upper: 2.,
+        },
+    ] {
+        l.instrument = Instrument::Gaussian([width, Fixed(0.), Fixed(0.)]);
+        assert!(matches!(
+            TransmissionModel::new(&times(&[4., 5.]), &[vec![(&m, 1.0)]], l.clone()),
+            Err(ModelError::OutsideBounds(Role::FlightPath))
+        ));
     }
 }
