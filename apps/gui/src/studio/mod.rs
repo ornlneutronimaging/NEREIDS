@@ -328,10 +328,6 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
             .as_ref()
             .ok()
     });
-    let mut x_values = x_values;
-    if counts_fit.is_some() && state.analyze_spectrum_axis == SpectrumAxis::EnergyEv {
-        x_values.reverse();
-    }
     let measured_points: PlotPoints = (0..n_plot)
         .filter(|&i| x_values[i].is_finite())
         .filter_map(|i| {

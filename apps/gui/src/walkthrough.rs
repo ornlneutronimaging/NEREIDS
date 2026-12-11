@@ -114,6 +114,11 @@ fn measured_tiff_axis_and_normalization() {
     press(&mut gui, "Normalize");
     let state = &gui.state().state;
     let norm = state.normalized.as_ref().unwrap();
+    let energy = |t: f64| 0.5 * 1.67492749804e-27 * (25e6 / t).powi(2) / 1.602176634e-19;
+    for (i, &actual) in state.energies.as_ref().unwrap().iter().enumerate() {
+        let expected = (energy(fixture::edge(i)) * energy(fixture::edge(i+1))).sqrt();
+        assert!((actual / expected - 1.).abs() < 1e-8, "frame {i}: {actual} vs {expected} eV");
+    }
     let s = state.sample_data.as_ref().unwrap()[[0, 8, 8]];
     let o = state.open_beam_data.as_ref().unwrap()[[0, 8, 8]];
     assert_eq!(

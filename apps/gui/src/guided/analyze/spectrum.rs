@@ -200,10 +200,6 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     }
 
     let show_counts = display_as_counts(state);
-    let mut x_values = x_values;
-    if show_counts && state.analyze_spectrum_axis == SpectrumAxis::EnergyEv {
-        x_values.reverse();
-    }
 
     let observed = state
         .counts_pixel

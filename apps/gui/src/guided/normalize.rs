@@ -30,8 +30,10 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
             let shape = norm.transmission.shape();
             let bins = format!("{}", shape[0]);
             let pixels = format!("{}", shape[1] * shape[2]);
-            let e_min = format!("{:.2}", energies.first().unwrap_or(&0.0));
-            let e_max = format!("{:.2}", energies.last().unwrap_or(&0.0));
+            let first = energies.first().copied().unwrap_or_default();
+            let last = energies.last().copied().unwrap_or_default();
+            let e_min = format!("{:.2}", first.min(last));
+            let e_max = format!("{:.2}", first.max(last));
             design::stat_row(
                 ui,
                 &[
@@ -626,14 +628,14 @@ fn compute_energies(state: &AppState, n_tof: usize) -> Result<Vec<f64>, String> 
     let energies = match (state.spectrum_unit, state.spectrum_kind) {
         (SpectrumUnit::TofMicroseconds, SpectrumValueKind::BinEdges) => {
             nereids_io::tof::tof_edges_to_energy_centers(values, &state.beamline)
-                .map(|a| a.to_vec())
+                .map(|a| a.iter().rev().copied().collect())
                 .map_err(|e| format!("{}", e))?
         }
         (SpectrumUnit::TofMicroseconds, SpectrumValueKind::BinCenters) => {
             if !state.beamline.flight_path_m.is_finite() || state.beamline.flight_path_m <= 0.0 {
                 return Err("Flight path must be positive and finite".into());
             }
-            let mut energies: Vec<f64> = values
+            let energies: Vec<f64> = values
                 .iter()
                 .map(|&tof| {
                     let corrected = tof - state.beamline.delay_us;
@@ -646,7 +648,6 @@ fn compute_energies(state: &AppState, n_tof: usize) -> Result<Vec<f64>, String> 
                     Ok(nereids_core::units::EnergyScale { t0_us: state.beamline.delay_us, flight_path_m: state.beamline.flight_path_m }.energy_ev(tof))
                 })
                 .collect::<Result<Vec<f64>, String>>()?;
-            energies.reverse();
             energies
         }
         (SpectrumUnit::EnergyEv, SpectrumValueKind::BinEdges) => {

@@ -333,6 +333,12 @@ pub(super) fn state_from_snapshot(
         }));
     }
     state.energies = snap.energies;
+    if state.spectrum_unit == SpectrumUnit::TofMicroseconds
+        && let Some(energies) = &mut state.energies
+        && energies.first() < energies.last()
+    {
+        energies.reverse();
+    }
 
     let mut mask_notices: Vec<String> = Vec::new();
     let expected_dims = state.normalized.as_ref().map(|n| {

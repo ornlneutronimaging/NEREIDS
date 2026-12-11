@@ -1918,4 +1918,4 @@ source = "egui_kittest 0.34.3, AccessKit Click on each named workflow button ope
 
 ["nereids-gui::bin/nereids-gui::walkthrough::measured_tiff_axis_and_normalization"]
 kind = "closed-form"
-source = "Seed 1947, Beer–Lambert attenuation with two s-wave Breit–Wigner lines and Gaussian time resolution. Independent rand_distr 0.5.1 Poisson draws. T=S/O and var(T)=T²(1/S+1/O)."
+source = "Seed 1947, Beer–Lambert attenuation with two s-wave Breit–Wigner lines and Gaussian time resolution. Independent rand_distr 0.5.1 Poisson draws. T=S/O and var(T)=T²(1/S+1/O). Each frame energy is the geometric mean of its edge energies, E=mL²/(2t²)."

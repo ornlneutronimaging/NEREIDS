@@ -232,7 +232,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                         state
                             .energies
                             .as_ref()
-                            .and_then(|e| (e.len() >= 2).then_some((e[0], e[e.len() - 1])))
+                            .and_then(|e| Some((e.first()?.min(*e.last()?), e.first()?.max(*e.last()?))))
                     } else {
                         None
                     };
