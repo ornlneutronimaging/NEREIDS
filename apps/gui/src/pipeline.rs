@@ -49,7 +49,7 @@ pub fn run_pipeline(state: &mut AppState, from_step: GuidedStep) -> Result<(), S
     for step in &stages {
         match step {
             GuidedStep::Rebin => {
-                run_rebin(state);
+                run_rebin(state)?;
             }
             GuidedStep::Normalize => {
                 run_normalize(state)?;
@@ -87,22 +87,19 @@ pub fn run_pipeline(state: &mut AppState, from_step: GuidedStep) -> Result<(), S
 /// In a re-run scenario, data loading is handled by the GUI before
 /// `run_pipeline` is called, so the data is already fresh when we
 /// reach Rebin.
-fn run_rebin(state: &mut AppState) {
-    use crate::state::InputMode;
-
+fn run_rebin(state: &mut AppState) -> Result<(), String> {
     // Nothing to do if factor is trivial or already applied.
     if state.rebin_factor <= 1 || state.rebin_applied {
-        return;
+        return Ok(());
     }
 
     // Need data to rebin.
     if state.sample_data.is_none() {
         state.status_message = "Rebin skipped: no data loaded".into();
-        return;
+        return Ok(());
     }
 
-    let is_transmission = state.input_mode == InputMode::TransmissionTiff;
-    crate::guided::rebin::apply_rebin(state, is_transmission);
+    crate::guided::rebin::apply_rebin(state)
 }
 
 /// Execute the normalize stage synchronously.
@@ -221,20 +218,20 @@ mod tests {
         };
 
         // With no data, rebin should set a status message and return.
-        run_rebin(&mut state);
+        run_rebin(&mut state).unwrap();
         assert!(!state.rebin_applied);
         assert!(state.status_message.contains("no data loaded"));
 
         // With trivial factor, rebin should be skipped entirely.
         state.rebin_factor = 1;
         state.status_message.clear();
-        run_rebin(&mut state);
+        run_rebin(&mut state).unwrap();
         assert!(!state.rebin_applied);
 
         // With already-applied flag, rebin should be skipped.
         state.rebin_factor = 2;
         state.rebin_applied = true;
-        run_rebin(&mut state);
+        run_rebin(&mut state).unwrap();
         assert!(state.rebin_applied); // unchanged
     }
 

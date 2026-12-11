@@ -114,17 +114,24 @@ fn histogram_events(state: &mut AppState) {
         Ok(data) => {
             let shape = data.counts.shape();
             state.preview_image = Some(data.counts.sum_axis(ndarray::Axis(0)));
-            if let Some(ref stats) = data.event_stats {
+            if let Some(nereids_io::nexus::EventRetentionStats {
+                kept,
+                total,
+                dropped_tof_range,
+                dropped_spatial,
+                dropped_non_finite,
+            }) = &data.event_stats
+            {
                 state.status_message = format!(
                     "Histogrammed {}/{} events ({} bins, {}×{} px) — dropped: {} TOF range, {} spatial, {} non-finite",
-                    stats.kept,
-                    stats.total,
+                    kept,
+                    total,
                     shape[0],
                     shape[1],
                     shape[2],
-                    stats.dropped_tof_range,
-                    stats.dropped_spatial,
-                    stats.dropped_non_finite,
+                    dropped_tof_range,
+                    dropped_spatial,
+                    dropped_non_finite,
                 );
             } else {
                 state.status_message = format!(
@@ -168,6 +175,7 @@ fn histogram_events(state: &mut AppState) {
                 ),
             );
             state.sample_data = Some(Arc::new(data.counts));
+            super::load::pair_open_beam(state, Some(&params));
         }
         Err(e) => {
             state.status_message = format!("Event histogramming failed: {e}");

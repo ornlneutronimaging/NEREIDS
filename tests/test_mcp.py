@@ -435,7 +435,8 @@ class TestManifestWorkflowTools:
         open_beam_path.touch()
         captured = {}
 
-        def fake_load_nexus_histogram(path):
+        def fake_load_nexus_histogram(path, *, multi_angle_mode):
+            assert multi_angle_mode == "error"
             if path == str(sample_path):
                 counts = np.asarray([[[90.0]], [[40.0]], [[10.0]]])
             else:
@@ -645,11 +646,12 @@ class TestManifestWorkflowTools:
         sample_path.touch()
         open_beam_path.touch()
 
-        def fake_load_nexus_histogram(path):
+        def fake_load_nexus_histogram(path, *, multi_angle_mode):
+            assert multi_angle_mode == "error"
             tof_edges = (
                 np.asarray([1.0, 2.0, 3.0, 4.0])
                 if path == str(sample_path)
-                else np.asarray([1.0, 2.0, 3.2, 4.0])
+                else np.asarray([1.0, 2.0, np.nextafter(3.0, 4.0), 4.0])
             )
             return SimpleNamespace(
                 counts=np.ones((3, 1, 1)),
@@ -676,7 +678,7 @@ class TestManifestWorkflowTools:
         result = process_resonance_dataset(str(tmp_path))
 
         assert result["success"] is False
-        assert "TOF bin edges must match" in result["error"]
+        assert "TOF bin edges must match at index 2" in result["error"]
 
     def test_validation_messages_match_allowed_values(self, tmp_path):
         frontmatter = {

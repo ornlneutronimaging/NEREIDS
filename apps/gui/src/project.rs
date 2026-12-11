@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use nereids_endf::resonance::ResonanceData;
-use nereids_io::normalization::NormalizedData;
+use nereids_io::reduce::NormalizedData;
 use nereids_io::project::{EmbeddedData, PROJECT_SCHEMA_VERSION, ProjectSnapshot};
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 use nereids_pipeline::spatial::SpatialResult;
@@ -772,6 +772,7 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
     state.residuals_cache = None;
     state.sample_data = None;
     state.open_beam_data = None;
+    state.open_beam_tof_axis = None;
     state.spectrum_values = None;
     state.dead_pixels = None;
     state.file_dead_pixels = None;
@@ -1058,6 +1059,9 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
         }
         if let Some(data) = snap.spectrum_values {
             state.spectrum_values = Some(Arc::new(data));
+            if state.open_beam_data.is_some() && state.spectrum_unit == SpectrumUnit::TofMicroseconds {
+                state.open_beam_tof_axis = state.spectrum_values.clone();
+            }
         }
         state.last_save_mode = SaveDataMode::Embedded;
     } else {
@@ -1179,10 +1183,10 @@ fn state_from_snapshot(snap: ProjectSnapshot, state: &mut AppState, path: &Path)
                 InputMode::Hdf5Histogram | InputMode::Hdf5Event => Some((sample.as_ref(), ob)),
             };
             stacks.and_then(|(s, o)| {
-                match nereids_io::normalization::detect_bad_pixels(
+                match nereids_io::reduce::detect_bad_pixels(
                     s,
                     o,
-                    Some(nereids_io::normalization::HOT_PIXEL_K_MAD),
+                    Some(nereids_io::reduce::HOT_PIXEL_K_MAD),
                 ) {
                     Ok(fresh) if fresh.dim() == persisted.dim() => {
                         let n_diff = fresh
@@ -1613,10 +1617,10 @@ mod tests {
         // test_detect_hot_pixels_uniform_image_poisson_floor_path).
         let mut sample = Array3::from_elem((1, 3, 3), 100.0);
         sample[[0, 1, 1]] = 65535.0;
-        let detected = nereids_io::normalization::detect_bad_pixels(
+        let detected = nereids_io::reduce::detect_bad_pixels(
             &sample,
             None,
-            Some(nereids_io::normalization::HOT_PIXEL_K_MAD),
+            Some(nereids_io::reduce::HOT_PIXEL_K_MAD),
         )
         .unwrap();
         assert!(detected[[1, 1]], "fixture must detect the railed pixel");

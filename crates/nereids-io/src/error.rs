@@ -33,6 +33,15 @@ pub enum IoError {
     #[error("No files matching pattern '{pattern}' in directory: {directory}")]
     NoMatchingFiles { directory: String, pattern: String },
 
+    #[error(
+        "TOF bin edges must match at index {index}: sample {sample:?}, open beam {open_beam:?}"
+    )]
+    EdgeMismatch {
+        index: usize,
+        sample: Option<f64>,
+        open_beam: Option<f64>,
+    },
+
     /// Invalid parameter.
     #[error("Invalid parameter: {0}")]
     InvalidParameter(String),

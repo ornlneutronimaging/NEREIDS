@@ -1,8 +1,4 @@
-//! Rebin step: optional energy rebinning by integer factor.
-//!
-//! - **Counts data** (TiffPair, HDF5): sum adjacent bins (conserves counts).
-//! - **Transmission data** (TransmissionTiff): average adjacent bins
-//!   (assumes uniform I₀ — this is an approximation).
+//! Count and edge rebinning for the guided workflow.
 
 use std::sync::Arc;
 
@@ -19,7 +15,6 @@ pub fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
         "Optionally coarsen the energy binning (this step can be skipped)",
     );
 
-    let is_transmission = state.input_mode == InputMode::TransmissionTiff;
     let n_bins = current_bin_count(state);
 
     design::card_with_header(ui, "Rebinning", None, |ui| {
@@ -36,19 +31,6 @@ pub fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
 
         ui.add_space(4.0);
 
-        // Transmission warning
-        if is_transmission {
-            ui.label(
-                egui::RichText::new(
-                    "\u{26a0} Transmission data: rebinning uses bin-averaging \
-                     (assumes uniform I\u{2080}). This is an approximation.",
-                )
-                .size(11.0)
-                .color(tc.fg3),
-            );
-            ui.add_space(4.0);
-        }
-
         if state.rebin_applied {
             // Show applied state
             ui.horizontal(|ui| {
@@ -61,6 +43,7 @@ pub fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                     // Clear data to trigger auto-load from disk
                     state.sample_data = None;
                     state.open_beam_data = None;
+                    state.open_beam_tof_axis = None;
                     state.spectrum_values = None;
                     state.rebin_applied = false;
                     state.rebin_factor = 1;
@@ -74,6 +57,8 @@ pub fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                     state.guided_step = crate::state::GuidedStep::Load;
                 }
             });
+        } else if let Err(message) = rebin_inputs(state) {
+            ui.label(egui::RichText::new(message).color(tc.fg3));
         } else {
             // Factor selector
             ui.horizontal(|ui| {
@@ -110,7 +95,9 @@ pub fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
             let can_apply = state.rebin_factor > 1 && state.sample_data.is_some();
             ui.add_enabled_ui(can_apply, |ui| {
                 if ui.button("Apply Rebinning").clicked() {
-                    apply_rebin(state, is_transmission);
+                    if let Err(message) = apply_rebin(state) {
+                        state.status_message = message;
+                    }
                 }
             });
         }
@@ -139,71 +126,63 @@ fn current_bin_count(state: &AppState) -> Option<usize> {
     })
 }
 
-pub(crate) fn apply_rebin(state: &mut AppState, is_transmission: bool) {
+fn rebin_inputs(state: &AppState) -> Result<(), String> {
+    if state.input_mode == InputMode::TransmissionTiff
+        || (state.input_mode == InputMode::TiffPair && state.open_beam_data.is_none())
+    {
+        return Err("Rebinning requires sample and open-beam counts.".into());
+    }
+    if state.spectrum_kind != SpectrumValueKind::BinEdges {
+        return Err("Rebinning requires bin edges.".into());
+    }
+    let sample = state
+        .sample_data
+        .as_ref()
+        .ok_or("Load sample counts to rebin.")?;
+    let edges = state
+        .spectrum_values
+        .as_ref()
+        .ok_or("Load bin edges to rebin.")?;
+    if edges.len().checked_sub(1) != Some(sample.shape()[0])
+        || state
+            .open_beam_data
+            .as_ref()
+            .is_some_and(|ob| ob.shape() != sample.shape())
+    {
+        return Err(
+            "Rebinning requires matching sample, open-beam and bin-edge dimensions.".into(),
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn apply_rebin(state: &mut AppState) -> Result<(), String> {
+    rebin_inputs(state)?;
+    state.invalidate_fit_results();
     let factor = state.rebin_factor;
-
-    // Cancel any in-flight fitting tasks before mutating data arrays
-    state.cancel_pending_tasks();
-
-    // Validate spectrum axis matches data axis-0
-    if let (Some(data), Some(vals)) = (&state.sample_data, &state.spectrum_values) {
-        let expected = if state.spectrum_kind == SpectrumValueKind::BinEdges {
-            vals.len().saturating_sub(1)
-        } else {
-            vals.len()
-        };
-        if expected != data.shape()[0] {
-            state.status_message = format!(
-                "Spectrum length ({}) doesn't match data bins ({})",
-                expected,
-                data.shape()[0]
-            );
-            return;
-        }
-    }
-
-    // Rebin sample_data
-    if let Some(ref data) = state.sample_data {
-        let rebinned = if is_transmission {
-            nereids_io::rebin::rebin_transmission(data, factor)
-        } else {
-            nereids_io::rebin::rebin_counts(data, factor)
-        };
-        state.sample_data = Some(Arc::new(rebinned));
-    }
-
-    // Rebin open_beam_data (always counts)
-    if let Some(ref data) = state.open_beam_data {
-        let rebinned = nereids_io::rebin::rebin_counts(data, factor);
-        state.open_beam_data = Some(Arc::new(rebinned));
-    }
-
-    // Rebin spectrum axis
-    if let Some(ref vals) = state.spectrum_values {
-        let new_vals = if state.spectrum_kind == SpectrumValueKind::BinEdges {
-            nereids_io::rebin::rebin_edges(vals, factor)
-        } else {
-            nereids_io::rebin::rebin_centers(vals, factor)
-        };
-        state.spectrum_values = Some(Arc::new(new_vals));
-    }
-
-    // Update preview image (sum along TOF axis of new data)
-    if let Some(ref data) = state.sample_data {
-        state.preview_image = Some(data.sum_axis(ndarray::Axis(0)));
+    let sample = nereids_io::reduce::rebin_counts(state.sample_data.as_ref().unwrap(), factor);
+    let ob = state
+        .open_beam_data
+        .as_ref()
+        .map(|counts| Arc::new(nereids_io::reduce::rebin_counts(counts, factor)));
+    let edges = nereids_io::reduce::rebin_edges(state.spectrum_values.as_ref().unwrap(), factor);
+    state.preview_image = Some(sample.sum_axis(ndarray::Axis(0)));
+    state.sample_data = Some(Arc::new(sample));
+    state.open_beam_data = ob;
+    state.spectrum_values = Some(Arc::new(edges));
+    if state.open_beam_tof_axis.is_some() {
+        state.open_beam_tof_axis = state.spectrum_values.clone();
     }
 
     state.rebin_applied = true;
     state.energies = None;
-    // Rebinning invalidates the normalized data, forcing re-normalization
-    // from the rebinned counts.  This ensures uncertainty is recomputed
-    // from the rebinned counts rather than becoming stale.
-    state.normalized = None;
-    state.spatial_result = None;
-    state.pixel_fit_result = None;
     state.status_message = format!("Rebinned by factor {factor}");
     state.log_provenance(
         crate::state::ProvenanceEventKind::ConfigChanged,
         format!("Rebinned by factor {factor}"),
     );
+    Ok(())
 }
+
+#[cfg(test)]
+mod tests;

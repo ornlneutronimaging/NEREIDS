@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Literal, overload
 
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 # ---------------------------------------------------------------------------
 # Classes
@@ -996,6 +996,10 @@ def run_health(
     undefined — see ``RunHealth.beam_dip_fraction``).
     """
     ...
+
+class EdgeMismatchError(ValueError): ...
+
+def require_matching_edges(sample: ArrayLike, open_beam: ArrayLike) -> None: ...
 
 def load_nexus_histogram(
     path: str,

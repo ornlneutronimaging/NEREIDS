@@ -840,3 +840,183 @@ source = "Logarithmic midpoint of triangular half-widths 1 and 4 gives 2; piecew
 ["nereids-physics::resolution::tests::extreme_width_and_rate_limits"]
 kind = "closed-form"
 source = "Convolution with a delta distribution preserves the exponential law. For W tending to zero the exponential bin has mass exp(-1/2)-exp(-5/2); for alpha tending to infinity and beta=R=1 the emission density at t=1 tends to exp(-1)."
+
+["nereids-io::nexus::bank_tests::unfiltered_spectrum_counts_all_events"]
+kind = "closed-form"
+source = "Six events in two half-open bins produce [2,4] across three pulses."
+
+["nereids-io::nexus::bank_tests::interval_filter_keeps_only_matching_pulses_with_boundary_semantics"]
+kind = "closed-form"
+source = "[10,30) contains the pulses at 10 and 20 s with 2+4=6 events; an empty interval set contains none."
+
+["nereids-io::nexus::bank_tests::empty_bank_loads_gracefully"]
+kind = "closed-form"
+source = "Zero events imply zero bin occupancy even when pulse times are present."
+
+["nereids-io::nexus::bank_tests::tof_units_are_scaled_and_required"]
+kind = "closed-form"
+source = "1 ns = 0.001 us; each of two time bins contains one converted event. A bank requires a unit identifier."
+
+["nereids-io::nexus::bank_tests::fixed_length_ascii_attributes_read_correctly"]
+kind = "closed-form"
+source = "The ASCII unit ns denotes 0.001 us independent of the HDF5 storage width; two events occupy separate bins."
+
+["nereids-io::nexus::bank_tests::non_finite_pulse_time_fails_loud"]
+kind = "closed-form"
+source = "Interval containment requires a finite pulse time."
+
+["nereids-io::nexus::bank_tests::orphan_head_events_fail_loud"]
+kind = "closed-form"
+source = "The first cumulative pulse offset is zero when every event belongs to one of the pulses."
+
+["nereids-io::nexus::bank_tests::malformed_inputs_error"]
+kind = "closed-form"
+source = "Histogram domain: finite ordered bounds, positive bin count, valid half-open intervals and a bank containing data."
+
+["nereids-io::nexus::event_tests::test_probe_missing_dataset"]
+kind = "closed-form"
+source = "An empty entry has no histogram shape or event count."
+
+["nereids-io::nexus::event_tests::test_histogram_known_events"]
+kind = "closed-form"
+source = "Half-open time intervals [1000,2000), [2000,3000) contain two and one events respectively. Detector row = height-1-round(y)."
+
+["nereids-io::nexus::event_tests::test_filter_out_of_range_events"]
+kind = "closed-form"
+source = "One event inside both the spatial and time domain; one outside time and one outside position."
+
+["nereids-io::nexus::event_tests::test_empty_events"]
+kind = "closed-form"
+source = "Counting measure of an empty set is zero in every bin."
+
+["nereids-io::nexus::event_tests::test_probe_with_events"]
+kind = "closed-form"
+source = "Three event offsets and no histogram dataset imply event count three and no histogram."
+
+["nereids-io::nexus::event_tests::test_list_hdf5_tree"]
+kind = "closed-form"
+source = "HDF5 group membership of /entry/histogram/data yields two groups and one dataset."
+
+["nereids-io::nexus::event_tests::test_nan_xy_coords_dropped"]
+kind = "closed-form"
+source = "Only events with finite x and y have a valid detector coordinate: two of four."
+
+["nereids-io::nexus::event_tests::test_tof_scale_to_us_table"]
+kind = "closed-form"
+source = "SI prefixes: 1 ns = 0.001 us, 1 ms = 1000 us, 1 s = 1e6 us. Missing units default to ns for imaging events and histograms."
+
+["nereids-io::nexus::event_tests::test_load_nexus_events_units_us_no_rescale"]
+kind = "closed-form"
+source = "Half-open bins [1000,2000), [2000,3000) microseconds contain [1500,1800] and [2500]."
+
+["nereids-io::nexus::event_tests::test_load_nexus_events_units_unknown_rejected"]
+kind = "closed-form"
+source = "An unrecognized time unit has no specified conversion factor."
+
+["nereids-io::nexus::histogram_tests::histogram_angles_and_axes"]
+kind = "other-implementation"
+fixture = "tests/data/io/angles.h5"
+generator = "tests/data/io/generate.py"
+version = "h5py 3.16.0, NumPy 2.5.5"
+
+["nereids-io::nexus::histogram_tests::invalid_histogram_inputs"]
+kind = "other-implementation"
+fixture = "tests/data/io/bad_counts.h5"
+generator = "tests/data/io/generate.py"
+version = "h5py 3.16.0, NumPy 2.5.5"
+
+["nereids-io::reduce::tests::transmission_and_uncertainty"]
+kind = "closed-form"
+source = "T=S/(c O); sigma=T sqrt(1/S+1/O). S=25, O=100, c=2 gives 0.125 and 0.02795084971874737. At zero sample use variance 1/2; zero open beam has infinite uncertainty."
+
+["nereids-io::reduce::tests::sum_counts_before_division"]
+kind = "closed-form"
+source = "Sums by pairs are [82,3] and [100,5], yielding T=[0.82,0.6]. Edges are the input boundaries at indices 0,2,3."
+
+["nereids-io::reduce::tests::median_and_mad"]
+kind = "closed-form"
+source = "Order statistics of [1,3,5,9] give median 4. Sorted absolute deviations [1,1,3,5] give MAD 2."
+
+["nereids-io::reduce::tests::first_differing_edge"]
+kind = "closed-form"
+source = "Elementwise exact equality, including length. The next binary64 value above 2 differs at index 1."
+
+["nereids-io::reduce::tests::test_average_roi"]
+kind = "closed-form"
+source = "Arithmetic mean of four identical pixels at each time is the common value, 100 and 200."
+
+["nereids-io::reduce::tests::test_normalize_with_dark_current"]
+kind = "closed-form"
+source = "(60-10)/(110-10) = 1/2."
+
+["nereids-io::reduce::tests::test_detect_bad_pixels_union"]
+kind = "closed-form"
+source = "Set union of zero-total pixels and isolated hot pixels over both count cubes."
+
+["nereids-io::reduce::tests::test_detect_dead_pixels_chunked_catches_intermittent"]
+kind = "closed-form"
+source = "A pixel is dead if any acquisition chunk has zero counts in every time bin."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_large_psf_bright_region_not_eroded"]
+kind = "closed-form"
+source = "Smooth radial intensity has no bright pixel above ten times its eight-neighbor median."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_3x3_railed_blob_fully_caught"]
+kind = "closed-form"
+source = "A square of 9 high pixels loses its four corners to the tenfold local threshold, then its edges and center."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_mad_term_just_above_poisson_floor_wins"]
+kind = "closed-form"
+source = "At geometric center 100, 1.4826022185 log(1.08) exceeds 1/sqrt(100). Threshold 100 exp(6*1.4826022185*log(1.08)) exceeds 190."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_poisson_floor_just_above_mad_term_wins"]
+kind = "closed-form"
+source = "At geometric center 100, 1/sqrt(100) exceeds 1.4826022185 log(1.06). Threshold 100 exp(0.6) exceeds 175."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_hard_edged_bright_rectangle_corners_only"]
+kind = "closed-form"
+source = "Each corner has five low neighbors; each other border pixel has at least five bright neighbors before corner removal."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_isolated_live_pixel_keeps_global_verdict"]
+kind = "closed-form"
+source = "A bright candidate with zero live neighbors has no local veto."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_edge_to_edge_2px_band_not_flagged_by_design"]
+kind = "closed-form"
+source = "Each pixel in a two-column strip spanning the detector has at least half of its neighbors inside that strip."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_full_railed_column_caught"]
+kind = "closed-form"
+source = "In a single bright column each pixel has a strict majority of low neighbors. Seven pixels meet the contrast criterion."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_mad_scale_decides_stage1_threshold"]
+kind = "closed-form"
+source = "At median log(10000), Gaussian-consistent MAD is 1.4826022185 log(1.25); 10000 exp(6*1.4826022185*log(1.25)) lies between 40000 and 200000."
+
+["nereids-io::spectrum::tests::axis_units_and_final_width"]
+kind = "closed-form"
+source = "One second is 1e6 microseconds. The last bin spans 128 microseconds, ending at 320 microseconds."
+
+["nereids-io::spectrum::tests::invalid_spectrum_inputs"]
+kind = "closed-form"
+source = "Finite strictly increasing binary64 values after scaling and final-width extrapolation. Adjacent representable seconds may round to the same microsecond value."
+
+["nereids-io::tiff::tests::pages_and_frames"]
+kind = "other-implementation"
+fixture = "tests/data/io/pages.tif"
+generator = "tests/data/io/generate.py"
+version = "tifffile 2026.11.26, NumPy 2.5.5"
+
+["nereids-io::tiff::tests::invalid_tiff_inputs"]
+kind = "other-implementation"
+fixture = "tests/data/io/ragged.tif"
+generator = "tests/data/io/generate.py"
+version = "tifffile 2026.11.26, NumPy 2.5.5"
+
+["nereids-gui::bin/nereids-gui::guided::rebin::tests::raw_counts_and_bin_edges"]
+kind = "closed-form"
+source = "T = (1+81)/(10+90) = 0.82; sigma = 0.82 sqrt(1/82 + 1/100) = 0.1221638244326036. Outer energy boundaries are 1 and 8 eV."
+
+["nereids-gui::bin/nereids-gui::guided::load::tests::open_beam_grid_in_either_load_order"]
+kind = "closed-form"
+source = "After ns-to-us conversion the fixture axis is [1,3,9]. The next binary64 value above 3 first differs at index 1 in either load order."

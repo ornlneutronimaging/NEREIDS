@@ -796,7 +796,9 @@ pub fn dispatch_results(state: &mut AppState) {
         DialogIntent::SpectrumFile => crate::guided::load::on_spectrum_picked(state, path),
         DialogIntent::Hdf5Sample => crate::guided::load::on_hdf5_sample_picked(state, path),
         DialogIntent::Hdf5OpenBeam { mode, event_params } => {
-            crate::guided::load::on_hdf5_ob_picked(state, path, mode, &event_params);
+            crate::guided::load::on_hdf5_ob_picked(
+                state, path, (mode == InputMode::Hdf5Event).then_some(&event_params),
+            );
         }
         DialogIntent::ResolutionFile(target) => on_resolution_file_picked(state, target, path),
     }

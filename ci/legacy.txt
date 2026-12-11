@@ -40,8 +40,6 @@ crates/endf-mat/src/lib.rs
 crates/endf-mat/src/mat.rs
 crates/endf-mat/src/za.rs
 crates/nereids-core/src/constants.rs
-crates/nereids-core/src/stats.rs
-crates/nereids-core/src/validation.rs
 crates/nereids-fitting/src/active_mask.rs
 crates/nereids-fitting/src/error.rs
 crates/nereids-fitting/src/joint_poisson.rs
@@ -56,13 +54,8 @@ crates/nereids-io/src/daslogs.rs
 crates/nereids-io/src/error.rs
 crates/nereids-io/src/export.rs
 crates/nereids-io/src/lib.rs
-crates/nereids-io/src/nexus.rs
-crates/nereids-io/src/normalization.rs
 crates/nereids-io/src/project.rs
-crates/nereids-io/src/rebin.rs
 crates/nereids-io/src/runlog.rs
-crates/nereids-io/src/spectrum.rs
-crates/nereids-io/src/tiff_stack.rs
 crates/nereids-io/src/tof.rs
 crates/nereids-physics/src/lib.rs
 crates/nereids-physics/src/transmission.rs

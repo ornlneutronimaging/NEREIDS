@@ -51,7 +51,7 @@ use nereids_fitting::resolution_calib::{
     UDR_S0_MAX, UDR_S0_MIN, calibrate_resolution as rust_calibrate_resolution,
 };
 use nereids_io::endf::{self, EndfLibrary, EndfRetrievalError};
-use nereids_io::normalization::{self as norm, NormalizationParams};
+use nereids_io::reduce::{self as norm, NormalizationParams};
 use nereids_io::tof::BeamlineParams;
 use nereids_physics::doppler;
 use nereids_physics::resolution::ikeda_carpenter::{
@@ -2109,8 +2109,8 @@ fn py_apply_resolution<'py>(
 /// Accepted values: ``"reject"`` (default — negative or non-finite pixels
 /// are an error), ``"clip"`` (clamp negatives to 0.0; NaN still errors),
 /// ``"allow"`` (verbatim pass-through for pre-normalized transmission).
-fn parse_pixel_policy(policy: &str) -> PyResult<nereids_io::tiff_stack::PixelValuePolicy> {
-    use nereids_io::tiff_stack::PixelValuePolicy;
+fn parse_pixel_policy(policy: &str) -> PyResult<nereids_io::tiff::PixelValuePolicy> {
+    use nereids_io::tiff::PixelValuePolicy;
     match policy {
         "reject" => Ok(PixelValuePolicy::Reject),
         "clip" => Ok(PixelValuePolicy::ClipToZero),
@@ -2141,7 +2141,7 @@ fn is_genuine_not_found(e: &nereids_io::error::IoError) -> bool {
 }
 
 /// Emit Python ``UserWarning``s for semantically significant TIFF-load
-/// events recorded in a [`nereids_io::tiff_stack::TiffLoadInfo`].
+/// events recorded in a [`nereids_io::tiff::TiffLoadInfo`].
 ///
 /// Python callers otherwise have zero observability of chunk summing (a
 /// semantic change versus the old concatenate behavior: the returned stack
@@ -2160,7 +2160,7 @@ fn is_genuine_not_found(e: &nereids_io::error::IoError) -> bool {
 /// their own, so there is no "extension frame" to skip.
 fn emit_tiff_load_warnings(
     py: Python<'_>,
-    info: &nereids_io::tiff_stack::TiffLoadInfo,
+    info: &nereids_io::tiff::TiffLoadInfo,
 ) -> PyResult<()> {
     /// ``warnings.warn`` stacklevel.  pyo3 ``#[pyfunction]``s run in the
     /// *caller's* Python frame (no extension frame exists), so level 1 is
@@ -2257,17 +2257,28 @@ fn load_tiff_stack<'py>(
     pixel_policy: &str,
 ) -> PyResult<Bound<'py, PyArray3<f64>>> {
     let policy = parse_pixel_policy(pixel_policy)?;
-    let (arr, info) =
-        nereids_io::tiff_stack::load_tiff_stack_with_options(std::path::Path::new(path), policy)
-            .map_err(|e| match &e {
-                nereids_io::error::IoError::BadPixelValue { .. } => {
-                    pyo3::exceptions::PyValueError::new_err(format!("{}", e))
-                }
-                err if is_genuine_not_found(err) => {
-                    pyo3::exceptions::PyFileNotFoundError::new_err(format!("{}", e))
-                }
-                _ => pyo3::exceptions::PyIOError::new_err(format!("{}", e)),
-            })?;
+    if std::path::Path::new(path).is_dir() {
+        return Err(pyo3::exceptions::PyIsADirectoryError::new_err(
+            path.to_owned(),
+        ));
+    }
+    let (arr, info) = nereids_io::tiff::load(
+        std::path::Path::new(path),
+        None,
+        &nereids_io::tiff::TiffOptions {
+            pixel_policy: policy,
+            ..Default::default()
+        },
+    )
+    .map_err(|e| match &e {
+        nereids_io::error::IoError::BadPixelValue { .. } => {
+            pyo3::exceptions::PyValueError::new_err(format!("{}", e))
+        }
+        err if is_genuine_not_found(err) => {
+            pyo3::exceptions::PyFileNotFoundError::new_err(format!("{}", e))
+        }
+        _ => pyo3::exceptions::PyIOError::new_err(format!("{}", e)),
+    })?;
     emit_tiff_load_warnings(py, &info)?;
     Ok(PyArray3::from_owned_array(py, arr))
 }
@@ -2365,36 +2376,40 @@ fn load_tiff_folder<'py>(
     pixel_policy: &str,
     return_info: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
-    let options = nereids_io::tiff_stack::TiffFolderOptions {
+    let options = nereids_io::tiff::TiffOptions {
         sum_chunks,
         pixel_policy: parse_pixel_policy(pixel_policy)?,
     };
-    let (arr, info) = nereids_io::tiff_stack::load_tiff_folder_with_options(
-        std::path::Path::new(folder),
-        pattern,
-        &options,
-    )
-    .map_err(|e| match &e {
-        nereids_io::error::IoError::NoMatchingFiles { .. } => {
-            pyo3::exceptions::PyFileNotFoundError::new_err(format!("{}", e))
-        }
-        nereids_io::error::IoError::NotADirectory(_) => {
-            pyo3::exceptions::PyNotADirectoryError::new_err(format!("{}", e))
-        }
-        err if is_genuine_not_found(err) => {
-            pyo3::exceptions::PyFileNotFoundError::new_err(format!("{}", e))
-        }
-        nereids_io::error::IoError::DimensionMismatch { .. } => {
-            pyo3::exceptions::PyValueError::new_err(format!("{}", e))
-        }
-        nereids_io::error::IoError::ChunkMismatch { .. } => {
-            pyo3::exceptions::PyValueError::new_err(format!("{}", e))
-        }
-        nereids_io::error::IoError::BadPixelValue { .. } => {
-            pyo3::exceptions::PyValueError::new_err(format!("{}", e))
-        }
-        _ => pyo3::exceptions::PyIOError::new_err(format!("{}", e)),
-    })?;
+    if std::path::Path::new(folder)
+        .metadata()
+        .is_ok_and(|m| !m.is_dir())
+    {
+        return Err(pyo3::exceptions::PyNotADirectoryError::new_err(
+            folder.to_owned(),
+        ));
+    }
+    let (arr, info) = nereids_io::tiff::load(std::path::Path::new(folder), pattern, &options)
+        .map_err(|e| match &e {
+            nereids_io::error::IoError::NoMatchingFiles { .. } => {
+                pyo3::exceptions::PyFileNotFoundError::new_err(format!("{}", e))
+            }
+            nereids_io::error::IoError::NotADirectory(_) => {
+                pyo3::exceptions::PyNotADirectoryError::new_err(format!("{}", e))
+            }
+            err if is_genuine_not_found(err) => {
+                pyo3::exceptions::PyFileNotFoundError::new_err(format!("{}", e))
+            }
+            nereids_io::error::IoError::DimensionMismatch { .. } => {
+                pyo3::exceptions::PyValueError::new_err(format!("{}", e))
+            }
+            nereids_io::error::IoError::ChunkMismatch { .. } => {
+                pyo3::exceptions::PyValueError::new_err(format!("{}", e))
+            }
+            nereids_io::error::IoError::BadPixelValue { .. } => {
+                pyo3::exceptions::PyValueError::new_err(format!("{}", e))
+            }
+            _ => pyo3::exceptions::PyIOError::new_err(format!("{}", e)),
+        })?;
     emit_tiff_load_warnings(py, &info)?;
     let arr = PyArray3::from_owned_array(py, arr);
     if return_info {
@@ -2459,16 +2474,21 @@ fn read_tof_sidecar<'py>(
     path: &str,
     n_frames: Option<usize>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let edges = nereids_io::spectrum::read_tof_sidecar(std::path::Path::new(path), n_frames)
-        .map_err(|e| match &e {
-            nereids_io::error::IoError::InvalidParameter(_) => {
-                pyo3::exceptions::PyValueError::new_err(format!("{}", e))
-            }
-            err if is_genuine_not_found(err) => {
-                pyo3::exceptions::PyFileNotFoundError::new_err(format!("{}", e))
-            }
-            _ => pyo3::exceptions::PyIOError::new_err(format!("{}", e)),
-        })?;
+    let edges = nereids_io::spectrum::read(
+        std::path::Path::new(path),
+        nereids_io::spectrum::SpectrumFormat::FrameStartsSeconds,
+        n_frames,
+    )
+    .map_err(|e| match &e {
+        nereids_io::error::IoError::InvalidParameter(_)
+        | nereids_io::error::IoError::ShapeMismatch(_) => {
+            pyo3::exceptions::PyValueError::new_err(format!("{}", e))
+        }
+        err if is_genuine_not_found(err) => {
+            pyo3::exceptions::PyFileNotFoundError::new_err(format!("{}", e))
+        }
+        _ => pyo3::exceptions::PyIOError::new_err(format!("{}", e)),
+    })?;
     Ok(PyArray1::from_vec(py, edges))
 }
 
@@ -3647,7 +3667,7 @@ fn load_nexus_histogram(
             )));
         }
     };
-    let data = nereids_io::nexus::load_nexus_histogram_with_mode(std::path::Path::new(path), mode)
+    let data = nereids_io::nexus::load_histogram(std::path::Path::new(path), mode)
         .map_err(map_io_error)?;
     Ok(nexus_data_to_py(py, data))
 }
@@ -3966,7 +3986,7 @@ fn load_nexus_bank_spectrum(
         tof_min_us,
         tof_max_us,
     };
-    let s = nereids_io::nexus::load_nexus_bank_spectrum(
+    let s: nereids_io::nexus::BankSpectrum = nereids_io::nexus::load_nexus_bank_spectrum(
         std::path::Path::new(path),
         bank,
         &params,
@@ -4006,6 +4026,14 @@ fn nexus_data_to_py(py: Python<'_>, data: nereids_io::nexus::NexusHistogramData)
     }
 }
 
+pyo3::create_exception!(nereids, EdgeMismatchError, pyo3::exceptions::PyValueError);
+
+#[pyfunction]
+fn require_matching_edges(sample: Vec<f64>, open_beam: Vec<f64>) -> PyResult<()> {
+    nereids_io::reduce::require_matching_edges(&sample, &open_beam)
+        .map_err(|e| EdgeMismatchError::new_err(e.to_string()))
+}
+
 /// NEREIDS Python module.
 #[pymodule]
 fn nereids(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -4038,6 +4066,8 @@ fn nereids(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRunHealth>()?;
     m.add_function(wrap_pyfunction!(probe_nexus, m)?)?;
     m.add_function(wrap_pyfunction!(run_health, m)?)?;
+    m.add("EdgeMismatchError", m.py().get_type::<EdgeMismatchError>())?;
+    m.add_function(wrap_pyfunction!(require_matching_edges, m)?)?;
     m.add_function(wrap_pyfunction!(load_nexus_histogram, m)?)?;
     m.add_function(wrap_pyfunction!(load_nexus_events, m)?)?;
     m.add_class::<PyRunLog>()?;

@@ -347,6 +347,7 @@ edges_us = nereids.read_tof_sidecar(
 
 sample = nereids.load_nexus_histogram("sample.nxs")
 open_beam = nereids.load_nexus_histogram("open_beam.nxs")
+nereids.require_matching_edges(sample.tof_edges_us, open_beam.tof_edges_us)
 energies = nereids.tof_to_energy_centers(
     sample.tof_edges_us,
     sample.flight_path_m or 25.0,
@@ -366,6 +367,10 @@ into the N+1 ascending microsecond TOF bin edges that
 at load time unless `pixel_policy` says otherwise. `run_health` returns a
 `RunHealth` summary of the `/entry/DASlogs` pause and beam-power logs using
 last-value-held time-weighted integration (SNS PV-name defaults).
+
+`require_matching_edges` checks the two axes in acquisition order. A difference in
+length or value raises `EdgeMismatchError` with the first differing index and
+the corresponding sample and open-beam values.
 
 See [Data I/O and NeXus/TOF](./data-io.md) for ordering and pairing rules,
 chunk semantics, the pixel-value policy, and run health.

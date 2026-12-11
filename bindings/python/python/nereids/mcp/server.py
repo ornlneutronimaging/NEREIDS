@@ -862,22 +862,18 @@ def _process_density_map(
         open_beam_path = _resolve_path(base, data_config.get("open_beam_path"))
         if sample_path is None or open_beam_path is None:
             raise ValueError("nexus data requires sample_path and open_beam_path")
-        sample_data = nereids.load_nexus_histogram(str(sample_path))
-        ob_data = nereids.load_nexus_histogram(str(open_beam_path))
+        sample_data = nereids.load_nexus_histogram(str(sample_path), multi_angle_mode="error")
+        ob_data = nereids.load_nexus_histogram(str(open_beam_path), multi_angle_mode="error")
         sample = _validate_array("sample_counts", sample_data.counts, ndim=3)
         open_beam = _validate_array("open_beam_counts", ob_data.counts, ndim=3)
-        _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))
         sample_tof_edges = _validate_array(
             "sample_tof_edges_us", sample_data.tof_edges_us, ndim=1
         )
         open_beam_tof_edges = _validate_array(
             "open_beam_tof_edges_us", ob_data.tof_edges_us, ndim=1
         )
-        if (
-            sample_tof_edges.shape != open_beam_tof_edges.shape
-            or not np.allclose(sample_tof_edges, open_beam_tof_edges)
-        ):
-            raise ValueError("nexus sample and open_beam TOF bin edges must match")
+        nereids.require_matching_edges(sample_tof_edges, open_beam_tof_edges)
+        _require_same_shape("sample_counts", sample, ("open_beam_counts", open_beam))
         flight_path = float(
             data_config.get(
                 "flight_path_m",

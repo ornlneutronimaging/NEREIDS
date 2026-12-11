@@ -288,7 +288,7 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         },
         SpectrumDataSource::RoiAverage => {
             if let Some(roi) = state.bounding_roi() {
-                match nereids_io::normalization::average_roi(
+                match nereids_io::reduce::average_roi(
                     &norm.transmission,
                     roi.y_start..roi.y_end,
                     roi.x_start..roi.x_end,
@@ -459,12 +459,12 @@ pub(crate) fn normalize_data(state: &mut AppState) {
         None => return,
     };
 
-    let params = nereids_io::normalization::NormalizationParams {
+    let params = nereids_io::reduce::NormalizationParams {
         proton_charge_sample: state.proton_charge_sample,
         proton_charge_ob: state.proton_charge_ob,
     };
 
-    match nereids_io::normalization::normalize(&sample, &open_beam, &params, None) {
+    match nereids_io::reduce::normalize(&sample, &open_beam, &params, None) {
         Ok(norm) => {
             // Pipeline-integrity mask: dead ∪ hot over BOTH stacks — a pixel
             // dead or railed only in the open-beam run still corrupts every
@@ -473,10 +473,10 @@ pub(crate) fn normalize_data(state: &mut AppState) {
             // single AppState helper — see set_detected_dead_pixels (#646).
             // TIFF stacks carry no declared mask, so this is normally the
             // detected mask alone.
-            let (mask_notice, mask_err) = match nereids_io::normalization::detect_bad_pixels(
+            let (mask_notice, mask_err) = match nereids_io::reduce::detect_bad_pixels(
                 &sample,
                 Some(open_beam.as_ref()),
-                Some(nereids_io::normalization::HOT_PIXEL_K_MAD),
+                Some(nereids_io::reduce::HOT_PIXEL_K_MAD),
             ) {
                 Ok(mask) => (state.set_detected_dead_pixels(Some(mask)), None),
                 // Unreachable in practice: normalize() above already validated
@@ -566,10 +566,10 @@ pub(crate) fn prepare_transmission(state: &mut AppState) {
     // dead detector — so no detection runs for that mode.
     let (mask_notice, mask_err) = match state.input_mode {
         InputMode::Hdf5Histogram | InputMode::Hdf5Event => {
-            match nereids_io::normalization::detect_bad_pixels(
+            match nereids_io::reduce::detect_bad_pixels(
                 &sample,
                 None,
-                Some(nereids_io::normalization::HOT_PIXEL_K_MAD),
+                Some(nereids_io::reduce::HOT_PIXEL_K_MAD),
             ) {
                 // Effective mask recomputed from scratch as
                 // declared ∪ detected — see set_detected_dead_pixels.
@@ -616,7 +616,7 @@ pub(crate) fn prepare_transmission(state: &mut AppState) {
         }
     }
 
-    state.normalized = Some(Arc::new(nereids_io::normalization::NormalizedData {
+    state.normalized = Some(Arc::new(nereids_io::reduce::NormalizedData {
         transmission: sample,
         uncertainty,
     }));
@@ -663,65 +663,30 @@ pub(crate) fn normalize_hdf5_with_ob(state: &mut AppState) {
         // Clear OB to break the infinite retry loop — the caller checks
         // `open_beam_data.is_some()` and will route to `prepare_transmission`.
         state.open_beam_data = None;
+        state.open_beam_tof_axis = None;
         state.hdf5_ob_path = None;
         return;
     }
 
     let n_tof = sample_arc.shape()[0];
 
-    // Normalization: T = sample / OB
-    //
-    // Uncertainty uses the same absolute-error formula as the canonical
-    // nereids_io::normalization::normalize():
-    //
-    //   σ_T = (1/c_o) · √(c_s_eff + c_s²/c_o)
-    //
-    // where c_s_eff = max(c_s, 0.5) is a Bayesian floor (Jeffreys prior)
-    // ensuring σ > 0 even when sample counts are zero.  This prevents
-    // infinite LM weights at T=0 bins.  No proton charge correction is
-    // applied (HDF5 path does not carry proton charges; pc_ratio = 1.0).
-    //
-    // When OB ≤ 0: T=0, σ=∞ (invalid bin, effectively masked by solver).
-    let mut transmission = Array3::zeros(sample_arc.raw_dim());
-    let mut uncertainty = Array3::zeros(sample_arc.raw_dim());
-    ndarray::Zip::from(&mut transmission)
-        .and(&mut uncertainty)
-        .and(&*sample_arc)
-        .and(&*ob_arc)
-        .for_each(|t, u, &s, &ob| {
-            let c_s = s.max(0.0);
-            let c_o = ob.max(0.0);
-            if c_o > 0.0 {
-                *t = c_s / c_o;
-                // Absolute-error form: σ > 0 even at T=0 via Bayesian floor.
-                let c_s_eff = if c_s > 0.0 { c_s } else { 0.5 };
-                let abs_var = (1.0 / c_o).powi(2) * (c_s_eff + c_s * c_s / c_o);
-                *u = abs_var.sqrt();
-            } else {
-                *t = 0.0;
-                *u = f64::INFINITY;
-            }
-        });
-
-    // Pipeline-integrity mask: dead ∪ hot over BOTH stacks, same as the
-    // TIFF-pair path (#643).  HDF5 files may also carry their own declared
-    // mask (kept in state.file_dead_pixels since load time); the effective
-    // mask is recomputed FROM SCRATCH as declared ∪ freshly-detected via
-    // the single AppState helper — never unioned into the previous
-    // dead_pixels, which after an open-beam swap still holds the previous
-    // run's detection and would accumulate stale flags monotonically
-    // (#646).  See set_detected_dead_pixels for the full semantics.
-    let (mask_notice, mask_err) = match nereids_io::normalization::detect_bad_pixels(
+    let params = nereids_io::reduce::NormalizationParams {
+        proton_charge_sample: 1.0,
+        proton_charge_ob: 1.0,
+    };
+    let normalized = match nereids_io::reduce::normalize(&sample_arc, &ob_arc, &params, None) {
+        Ok(data) => data,
+        Err(e) => {
+            state.status_message = format!("Normalization failed: {e}");
+            return;
+        }
+    };
+    let (mask_notice, mask_err) = match nereids_io::reduce::detect_bad_pixels(
         &sample_arc,
         Some(ob_arc.as_ref()),
-        Some(nereids_io::normalization::HOT_PIXEL_K_MAD),
+        Some(nereids_io::reduce::HOT_PIXEL_K_MAD),
     ) {
         Ok(detected) => (state.set_detected_dead_pixels(Some(detected)), None),
-        // Unlike the TIFF path, these stacks are not pre-validated by
-        // normalize(): negative/non-finite HDF5 values are clamped by the
-        // transmission loop above but rejected by detect_bad_pixels.  Fall
-        // back to the file-declared mask alone (never a stale detection)
-        // and surface the failure in the final status.
         Err(e) => (state.set_detected_dead_pixels(None), Some(e)),
     };
     // Surface a declared-mask drop immediately (#646 F1) — see
@@ -739,10 +704,7 @@ pub(crate) fn normalize_hdf5_with_ob(state: &mut AppState) {
         }
     }
 
-    state.normalized = Some(Arc::new(nereids_io::normalization::NormalizedData {
-        transmission,
-        uncertainty,
-    }));
+    state.normalized = Some(Arc::new(normalized));
     state.uncertainty_is_estimated = false; // real counting statistics
     state.log_provenance(
         ProvenanceEventKind::Normalized,

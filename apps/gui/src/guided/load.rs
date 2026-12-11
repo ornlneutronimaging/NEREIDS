@@ -39,6 +39,7 @@ pub fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
         state.invalidate_results();
         state.sample_data = None;
         state.open_beam_data = None;
+        state.open_beam_tof_axis = None;
         state.hdf5_ob_path = None;
         state.load_error = false;
     }
@@ -297,6 +298,7 @@ fn show_loaded_info(ui: &mut egui::Ui, state: &mut AppState) {
     if ui.small_button("\u{21bb} Reload").clicked() {
         state.sample_data = None;
         state.open_beam_data = None;
+        state.open_beam_tof_axis = None;
         state.load_error = false;
         state.nexus_probe_error = None;
         state.invalidate_results();
@@ -405,6 +407,7 @@ fn hdf5_ob_picker(ui: &mut egui::Ui, state: &mut AppState) {
         if loaded && ui.small_button("Clear OB").clicked() {
             state.hdf5_ob_path = None;
             state.open_beam_data = None;
+            state.open_beam_tof_axis = None;
             // Same reasoning as the load path above — OB removal
             // invalidates downstream fit/normalization state only.
             state.invalidate_fit_results();
@@ -549,6 +552,7 @@ fn load_status_ui(ui: &mut egui::Ui, state: &mut AppState) {
                 state.load_error = false;
                 state.sample_data = None;
                 state.open_beam_data = None;
+                state.open_beam_tof_axis = None;
                 state.spectrum_values = None;
             }
         });
@@ -567,10 +571,7 @@ fn load_hdf5_histogram(state: &mut AppState) {
     // Issue #430: explicit opt-in to the legacy sum-over-angles
     // behaviour on the sample-data load.  The status banner below
     // tells the user how many angles were combined.
-    match nereids_io::nexus::load_nexus_histogram_with_mode(
-        &path,
-        nereids_io::nexus::MultiAngleMode::Sum,
-    ) {
+    match nereids_io::nexus::load_histogram(&path, nereids_io::nexus::MultiAngleMode::Sum) {
         Ok(data) => {
             let shape = data.counts.shape();
             state.preview_image = Some(data.counts.sum_axis(ndarray::Axis(0)));
@@ -634,6 +635,7 @@ fn load_hdf5_histogram(state: &mut AppState) {
                 ),
             );
             state.sample_data = Some(Arc::new(data.counts));
+            pair_open_beam(state, None);
         }
         Err(e) => {
             state.status_message = format!("HDF5 load failed: {e}");
@@ -645,7 +647,7 @@ fn load_hdf5_histogram(state: &mut AppState) {
 /// Format the chunk-summing / chunk-concatenation / stray-file /
 /// inconsistent-chunk / pixel-clipping provenance suffix for a TIFF load, or
 /// an empty string when nothing noteworthy happened.
-fn tiff_load_suffix(info: &nereids_io::tiff_stack::TiffLoadInfo) -> String {
+fn tiff_load_suffix(info: &nereids_io::tiff::TiffLoadInfo) -> String {
     let mut suffix = String::new();
     if info.n_chunks > 1 {
         let ids = info
@@ -712,18 +714,18 @@ fn load_all_data(state: &mut AppState) {
     // which is physically meaningless — so TransmissionTiff mode also
     // disables it, exactly mirroring the pixel-policy switch.
     let options = if state.input_mode == InputMode::TransmissionTiff {
-        nereids_io::tiff_stack::TiffFolderOptions {
-            pixel_policy: nereids_io::tiff_stack::PixelValuePolicy::Allow,
+        nereids_io::tiff::TiffOptions {
+            pixel_policy: nereids_io::tiff::PixelValuePolicy::Allow,
             sum_chunks: false,
         }
     } else {
         // Raw counts: Reject bad pixels, sum DAQ chunks (the defaults).
-        nereids_io::tiff_stack::TiffFolderOptions::default()
+        nereids_io::tiff::TiffOptions::default()
     };
 
     // Load sample TIFF (auto-detect file vs directory)
     if let Some(ref path) = state.sample_path {
-        match nereids_io::tiff_stack::load_tiff_auto_with_options(path, &options) {
+        match nereids_io::tiff::load(path, None, &options) {
             Ok((data, info)) => {
                 state.preview_image = Some(data.sum_axis(Axis(0)));
                 let n_frames = data.shape()[0];
@@ -750,7 +752,7 @@ fn load_all_data(state: &mut AppState) {
     if state.input_mode == InputMode::TiffPair
         && let Some(ref path) = state.open_beam_path
     {
-        match nereids_io::tiff_stack::load_tiff_auto_with_options(path, &options) {
+        match nereids_io::tiff::load(path, None, &options) {
             Ok((data, info)) => {
                 let suffix = tiff_load_suffix(&info);
                 if !suffix.is_empty() {
@@ -787,100 +789,46 @@ fn load_all_data(state: &mut AppState) {
         );
         state.sample_data = None;
         state.open_beam_data = None;
+        state.open_beam_tof_axis = None;
         state.load_error = true;
         return;
     }
 
     // Parse spectrum file with auto-detect bin type
     if let Some(ref path) = state.spectrum_path {
-        // VENUS sidecar auto-detect: *_Spectra.txt files hold frame START
-        // times in SECONDS, not verbatim-µs edges — feeding them to the
-        // plain parser would be a 10^6 unit error, so the sidecar reader
-        // handles them and a sidecar parse failure is surfaced, never
-        // silently retried with the verbatim parser.  Detection is by
-        // filename suffix only; an explicit format selector in the UI is a
-        // possible follow-up, so the provenance log records which parser
-        // was chosen and why.
-        let is_sidecar = path
+        use nereids_io::spectrum::{SpectrumFormat, SpectrumValueKind};
+        let sidecar = path
             .file_name()
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.to_lowercase().ends_with("_spectra.txt"));
-        if is_sidecar {
-            // Cross-check the sidecar frame count against the sample stack only
-            // when it is already loaded; with no stack yet, pass `None` so a
-            // valid sidecar parses instead of failing the count check against a
-            // spurious n_frames = 0.
-            let n_frames = state.sample_data.as_ref().map(|d| d.shape()[0]);
-            match nereids_io::spectrum::read_tof_sidecar(path, n_frames) {
-                Ok(edges) => {
-                    state.spectrum_kind = nereids_io::spectrum::SpectrumValueKind::BinEdges;
-                    state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
-                    state.log_provenance(
-                        ProvenanceEventKind::DataLoaded,
-                        format!(
-                            "Spectrum parser: TOF sidecar (filename ends in \
-                             _Spectra.txt): {} frame start times in seconds \
-                             converted to {} µs bin edges",
-                            edges.len() - 1,
-                            edges.len(),
-                        ),
-                    );
-                    state.spectrum_values = Some(Arc::new(edges));
-                    state.status_message = "All data loaded".into();
-                }
-                Err(e) => {
-                    state.status_message = format!("Failed to parse TOF sidecar: {}", e);
-                    state.load_error = true;
-                }
-            }
-            return;
-        }
-        match nereids_io::spectrum::parse_spectrum_file(path) {
+        let format = if sidecar {
+            SpectrumFormat::FrameStartsSeconds
+        } else {
+            SpectrumFormat::AxisValues
+        };
+        let n_frames = state.sample_data.as_ref().map(|d| d.shape()[0]);
+        match nereids_io::spectrum::read(path, format, n_frames) {
             Ok(values) => {
-                // Validate monotonicity
-                if let Err(e) = nereids_io::spectrum::validate_monotonic(&values) {
-                    state.status_message = format!("Spectrum: {}", e);
-                    state.load_error = true;
-                    return;
-                }
-
-                // Auto-detect bin type from frame count
-                let n_frames = state.sample_data.as_ref().map_or(0, |d| d.shape()[0]);
-                let n_values = values.len();
-                state.spectrum_kind = if n_values == n_frames + 1 {
-                    nereids_io::spectrum::SpectrumValueKind::BinEdges
-                } else if n_values == n_frames {
-                    nereids_io::spectrum::SpectrumValueKind::BinCenters
+                state.spectrum_kind = if sidecar || n_frames == Some(values.len() - 1) {
+                    SpectrumValueKind::BinEdges
+                } else if n_frames == Some(values.len()) {
+                    SpectrumValueKind::BinCenters
                 } else {
-                    state.status_message = format!(
-                        "Spectrum mismatch: {n_values} values vs {n_frames} frames \
-                         (expected {f1} for BinEdges or {n_frames} for BinCenters)",
-                        f1 = n_frames + 1,
-                    );
+                    state.status_message =
+                        "Load sample frames to identify spectrum edges or centers".into();
                     state.load_error = true;
                     return;
                 };
-
-                // Default to TOF microseconds
                 state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
-
-                // Validate with auto-detected kind
-                if let Err(e) = nereids_io::spectrum::validate_spectrum_frame_count(
-                    values.len(),
-                    n_frames,
-                    state.spectrum_kind,
-                ) {
-                    state.status_message = format!("Spectrum: {}", e);
-                    state.load_error = true;
-                    return;
-                }
-
                 state.log_provenance(
                     ProvenanceEventKind::DataLoaded,
                     format!(
-                        "Spectrum parser: verbatim spectrum file (no \
-                         _Spectra.txt suffix): {} values used as-is (µs/eV), \
-                         detected as {:?}",
+                        "Spectrum parser: {} produced {} values ({:?})",
+                        if sidecar {
+                            "frame starts in seconds"
+                        } else {
+                            "verbatim axis"
+                        },
                         values.len(),
                         state.spectrum_kind,
                     ),
@@ -921,6 +869,7 @@ pub(crate) fn on_tiff_sample_picked(state: &mut AppState, path: std::path::PathB
 pub(crate) fn on_tiff_open_beam_picked(state: &mut AppState, path: std::path::PathBuf) {
     state.open_beam_path = Some(path);
     state.open_beam_data = None;
+    state.open_beam_tof_axis = None;
     state.normalized = None;
     state.dead_pixels = None;
     state.file_dead_pixels = None;
@@ -937,6 +886,7 @@ pub(crate) fn on_spectrum_picked(state: &mut AppState, path: std::path::PathBuf)
     state.spectrum_values = None;
     state.sample_data = None;
     state.open_beam_data = None;
+    state.open_beam_tof_axis = None;
     state.energies = None;
     state.normalized = None;
     state.load_error = false;
@@ -949,6 +899,7 @@ pub(crate) fn on_hdf5_sample_picked(state: &mut AppState, file: std::path::PathB
     state.invalidate_results();
     state.sample_data = None;
     state.open_beam_data = None;
+    state.open_beam_tof_axis = None;
     state.hdf5_ob_path = None;
     state.load_error = false;
     state.nexus_probe_error = None;
@@ -983,94 +934,20 @@ pub(crate) fn on_hdf5_sample_picked(state: &mut AppState, file: std::path::PathB
 pub(crate) fn on_hdf5_ob_picked(
     state: &mut AppState,
     path: std::path::PathBuf,
-    mode: InputMode,
-    event_params: &nereids_io::nexus::EventBinningParams,
+    event_params: Option<&nereids_io::nexus::EventBinningParams>,
 ) {
-    state.hdf5_ob_path = Some(path.clone());
-    // Event-vs-histogram dispatch and binning use ONLY the values
-    // captured when the dialog was requested (`mode`, `event_params`) —
-    // state edits made while the dialog is pending must not change how
-    // the picked file is loaded. The shape/TOF validation below reads
-    // CURRENT state on purpose: the OB must match whatever sample is
-    // loaded now.
-    let ob_result = if mode == InputMode::Hdf5Event {
-        nereids_io::nexus::load_nexus_events(&path, event_params)
-            .map(|d| (d.counts, d.tof_edges_us, d.n_rotation_angles))
+    state.invalidate_fit_results();
+    let result = if let Some(params) = event_params {
+        nereids_io::nexus::load_nexus_events(&path, params)
     } else {
-        // Issue #430: the loader refuses multi-angle files by
-        // default to prevent silent sum-over-angles.  The GUI
-        // makes the explicit opt-in to preserve existing
-        // single-volume analysis behaviour on OB input.
-        //
-        // Issue #462: surface the rotation-angle count to the
-        // user via the status banner, mirroring the sample-load
-        // path.  `data.n_rotation_angles` is carried through the
-        // tuple so the success arm can build the same `angle_note`
-        // suffix.
-        nereids_io::nexus::load_nexus_histogram_with_mode(
-            &path,
-            nereids_io::nexus::MultiAngleMode::Sum,
-        )
-        .map(|d| (d.counts, d.tof_edges_us, d.n_rotation_angles))
+        nereids_io::nexus::load_histogram(&path, nereids_io::nexus::MultiAngleMode::Sum)
     };
-    match ob_result {
-        Ok((ob_counts, ob_tof_edges, n_rotation_angles)) => {
-            // P1-7: Validate shape matches sample
-            if let Some(ref sample) = state.sample_data
-                && sample.shape() != ob_counts.shape()
-            {
-                state.status_message = format!(
-                    "OB shape {:?} != sample {:?}",
-                    ob_counts.shape(),
-                    sample.shape()
-                );
-                state.hdf5_ob_path = None;
-                state.open_beam_data = None;
-                return;
-            }
-            // Validate TOF grid matches sample — reject if edges differ.
-            // Positional bin pairing in the counts path is only correct
-            // when sample and OB share the exact same TOF grid.
-            if let Some(ref sv) = state.spectrum_values {
-                if ob_tof_edges.len() != sv.len() {
-                    state.status_message = format!(
-                        "OB rejected: {} TOF edges vs sample {} — grids must match",
-                        ob_tof_edges.len(),
-                        sv.len()
-                    );
-                    state.hdf5_ob_path = None;
-                    state.open_beam_data = None;
-                    return;
-                }
-                let max_edge_diff: f64 = ob_tof_edges
-                    .iter()
-                    .zip(sv.iter())
-                    .map(|(a, b)| (a - b).abs())
-                    .fold(0.0f64, f64::max);
-                let edge_scale = sv.last().copied().unwrap_or(1.0).max(1.0);
-                if max_edge_diff > 1e-6 * edge_scale {
-                    state.status_message = format!(
-                        "OB rejected: TOF edges differ (max delta = {:.3} µs) — \
-                         sample and OB must use the same TOF grid",
-                        max_edge_diff
-                    );
-                    state.hdf5_ob_path = None;
-                    state.open_beam_data = None;
-                    return;
-                }
-            }
-            state.open_beam_data = Some(Arc::new(ob_counts));
-            // OB swap invalidates normalization + fit results,
-            // but NOT the sample's TOF spectrum, energies,
-            // preview image, ROIs, or rebin state.  The broad
-            // `invalidate_results()` would clear `spectrum_values`,
-            // which gates the Continue button on Hdf5Histogram
-            // mode (`has_required_data`) — using the narrow
-            // variant keeps Continue enabled.
-            state.invalidate_fit_results();
-            // #462: mirror the sample-load rotation-angle note
-            // so OB and sample banners use identical wording
-            // when angles were collapsed.
+    match result {
+        Ok(ob) => {
+            let n_rotation_angles = ob.n_rotation_angles;
+            state.open_beam_data = Some(Arc::new(ob.counts));
+            state.open_beam_tof_axis = Some(Arc::new(ob.tof_edges_us));
+            state.hdf5_ob_path = Some(path);
             let angle_note = if n_rotation_angles > 1 {
                 format!(
                     " ({} rotation angles summed — multi-angle analysis not yet supported, \
@@ -1081,12 +958,62 @@ pub(crate) fn on_hdf5_ob_picked(
                 String::new()
             };
             state.status_message = format!("Open beam loaded{angle_note}");
+            validate_open_beam(state);
         }
         Err(e) => {
             state.status_message = format!("Open beam load failed: {e}");
-            state.hdf5_ob_path = None;
-            // P1-8: Clear data on failure
             state.open_beam_data = None;
+            state.open_beam_tof_axis = None;
+            state.hdf5_ob_path = None;
         }
     }
 }
+
+pub(super) fn pair_open_beam(
+    state: &mut AppState,
+    event_params: Option<&nereids_io::nexus::EventBinningParams>,
+) {
+    if state.open_beam_data.is_none()
+        && let Some(path) = state.hdf5_ob_path.clone()
+    {
+        on_hdf5_ob_picked(state, path, event_params);
+    } else {
+        validate_open_beam(state);
+    }
+}
+
+fn validate_open_beam(state: &mut AppState) {
+    let (Some(sample), Some(edges), Some(beam)) = (
+        &state.sample_data,
+        &state.spectrum_values,
+        &state.open_beam_data,
+    ) else {
+        return;
+    };
+    let beam_edges = state
+        .open_beam_tof_axis
+        .as_deref()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let result = nereids_io::reduce::require_matching_edges(edges, beam_edges).and_then(|()| {
+        if sample.dim() == beam.dim() {
+            Ok(())
+        } else {
+            Err(nereids_io::error::IoError::ShapeMismatch(format!(
+                "Open-beam shape {:?} differs from sample {:?}",
+                beam.dim(),
+                sample.dim()
+            )))
+        }
+    });
+    if let Err(error) = result {
+        state.open_beam_data = None;
+        state.open_beam_tof_axis = None;
+        state.hdf5_ob_path = None;
+        state.invalidate_fit_results();
+        state.status_message = format!("Open beam rejected: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests;

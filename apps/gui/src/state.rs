@@ -10,7 +10,7 @@ use nereids_endf::resonance::ResonanceData;
 use nereids_fitting::lm::LmConfig;
 use nereids_io::endf::EndfLibrary;
 use nereids_io::nexus::{Hdf5TreeEntry, NexusMetadata};
-use nereids_io::normalization::NormalizedData;
+use nereids_io::reduce::NormalizedData;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 use nereids_io::tof::BeamlineParams;
 use nereids_pipeline::detectability::TraceDetectabilityReport;
@@ -698,6 +698,8 @@ pub struct AppState {
     pub open_beam_path: Option<PathBuf>,
     pub sample_data: Option<Arc<Array3<f64>>>,
     pub open_beam_data: Option<Arc<Array3<f64>>>,
+    /// Time-of-flight axis in microseconds for the loaded open beam.
+    pub open_beam_tof_axis: Option<Arc<Vec<f64>>>,
     pub normalized: Option<Arc<NormalizedData>>,
     /// Effective pixel mask applied by the analysis:
     /// `file_dead_pixels ∪ latest detection`.  Recomputed FROM SCRATCH on
@@ -1608,6 +1610,7 @@ impl Default for AppState {
             open_beam_path: None,
             sample_data: None,
             open_beam_data: None,
+            open_beam_tof_axis: None,
             normalized: None,
             dead_pixels: None,
             file_dead_pixels: None,
