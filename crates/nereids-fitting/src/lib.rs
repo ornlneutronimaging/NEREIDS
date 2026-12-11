@@ -9,7 +9,6 @@
 //! - [`lm`] — Levenberg-Marquardt least-squares optimizer
 //! - [`nelder_mead`] — Bounded Nelder-Mead polish optimizer
 //! - [`parameters`] — Fit parameter types, bounds, constraints
-//! - [`poisson`] — Poisson-likelihood optimizer for low-count data
 //! - [`transmission_model`] — Transmission forward model adapter for fitting
 //!
 //! ## SAMMY Reference
@@ -24,6 +23,5 @@ pub mod joint_poisson;
 pub mod lm;
 pub mod nelder_mead;
 pub mod parameters;
-pub mod poisson;
 pub mod resolution_calib;
 pub mod transmission_model;
