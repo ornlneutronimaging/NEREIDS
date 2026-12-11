@@ -1,25 +1,19 @@
 # Architecture
 
 NEREIDS is organized as a Rust workspace with seven library crates, a GUI
-application, and Python bindings.
+application, Python bindings, and an unpublished test reference crate.
 
 ## Crate Dependency Graph
 
 ```text
-                    endf-mat (standalone lookup tables)
-                        |
-                   nereids-core (types, constants)
-                   /    |    \
-          nereids-endf  |  nereids-io
-            (ENDF)      |    (TIFF, NeXus)
-               \        |
-           nereids-physics
-            (cross-sections)
-                /          \
-       nereids-counts    nereids-transmission
-                \          /
-           Python, MCP and GUI
+endf-mat → nereids-core → nereids-endf
+                              ├── nereids-io
+                              └── nereids-physics
+                                      ├── nereids-counts
+                                      └── nereids-transmission
 ```
+
+The Python binding and GUI use all seven libraries. The MCP server uses the Python binding.
 
 ## Crate Overview
 
@@ -80,8 +74,8 @@ details.
 ### Workspace Architecture
 
 The workspace is structured so that each crate has a single responsibility
-and minimal dependencies. `nereids-core` is the foundation with zero internal
-dependencies. Higher-level crates compose lower-level ones.
+and minimal dependencies. `endf-mat` supplies isotope and element data to
+`nereids-core`. The counts and transmission fits share the physics library.
 
 See [ADR 0001](https://github.com/ornlneutronimaging/NEREIDS/blob/main/docs/adr/0001-workspace-layout.md)
 for the full rationale.

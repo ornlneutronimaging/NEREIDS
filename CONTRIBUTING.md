@@ -73,7 +73,7 @@ cd NEREIDS
 # Rust library
 cargo build --workspace
 
-# Python bindings (uses pixi for environment management)
+# Build and install bindings/python/Cargo.toml in the Pixi environment
 pixi run build
 ```
 
@@ -146,7 +146,7 @@ crates/
   nereids-transmission/    Transmission fitting, calibration and mapping
   nereids-io/         ENDF retrieval and caching, TIFF/NeXus I/O, normalization
   nereids-counts/          Joint sample and open-beam counts fitting, calibration and mapping
-  nereids-testref/    SAMMY readers and resonance fixtures for tests only
+  nereids-testref/    Unpublished SAMMY readers and fixtures for tests
 bindings/python/      PyO3 Python bindings (excluded from workspace clippy/test)
 apps/gui/             egui desktop application
 examples/notebooks/   Jupyter tutorials (4 tiers)

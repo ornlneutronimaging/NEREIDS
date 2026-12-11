@@ -65,8 +65,7 @@ cargo check --workspace --exclude nereids-python
 ```
 
 This regenerates `Cargo.lock` with the new internal-crate version pins.
-The lockfile delta should be a clean version bump for the 7 internal
-crates (no drift in third-party deps).
+All ten workspace packages inherit the workspace version.
 
 ## Step 4: Pre-commit checklist (mandatory)
 
@@ -137,8 +136,9 @@ Jobs to expect (from [`.github/workflows/publish.yml`](.github/workflows/publish
 4. `build-macos-app` — macOS `.app` bundle + DMG via `cargo bundle`.
 5. `publish-pypi` — uploads `nereids` to PyPI (env: `pypi`).
 6. `publish-gui-pypi` — uploads `nereids-gui` to PyPI (env: `pypi-gui`).
-7. `publish-crates` — publishes 7 crates to crates.io in dependency order
-   with 60s sleeps between, gracefully skipping already-published versions.
+7. `publish-crates` — publishes `endf-mat`, `nereids-core`, `nereids-endf`,
+   `nereids-physics`, `nereids-io`, `nereids-counts`, then `nereids-transmission`.
+   `nereids-testref` is development-only. The Python binding and GUI ship as wheels.
 8. `github-release` — creates the GitHub Release with all artifacts and
    `generate_release_notes: true` (auto-fills from merged PRs since the
    previous tag).
