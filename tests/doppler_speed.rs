@@ -491,6 +491,30 @@ fn moderator_window_calibration() {
                     Err(e) => failures.push(format!("{name}: {e}")),
                 }
             }
+            if size == 2773 && stage == 2 {
+                let cfg = counts::CountsConfig {
+                    interior_knots: 2,
+                    beam: counts::Beam::Free,
+                    ..cfg.clone()
+                };
+                let started = Instant::now();
+                match counts::calibrate_counts(&data, &reference, &cfg) {
+                    Ok((cal, stats)) => {
+                        let Resolution::IkedaCarpenter(ic) = &cal.resolution else {
+                            panic!("counts calibration lost its moderator shape")
+                        };
+                        let fraction = ic.params().r.eval(50.);
+                        eprintln!(
+                            "counts {size} bins, two free beam knots: {:.6} s, {} iterations, R={fraction:.8}, max omission {:.8e}",
+                            started.elapsed().as_secs_f64(), stats.iterations, stats.max_pre_origin_fraction
+                        );
+                        if (fraction - truth[3]).abs() >= 0.005 {
+                            failures.push(format!("counts two-knot recovery: R={fraction}"));
+                        }
+                    }
+                    Err(e) => failures.push(format!("counts {size} bins, two free beam knots: {e}")),
+                }
+            }
         }
     }
     assert!(

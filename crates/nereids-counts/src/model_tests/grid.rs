@@ -89,6 +89,7 @@ fn poisson_grid_recovery() {
 
 #[test]
 fn saturated_detector_bins() {
+    moderator_zero_weight_nodes();
     let mut group = material(26, 56, 55., 48., 1.);
     let m = Arc::make_mut(&mut group.members[0].0);
     m.ranges[0].l_groups[0].resonances[0].gn = 0.015;
@@ -149,4 +150,59 @@ fn saturated_detector_bins() {
         minimum >= 0. && worst < 1e-6,
         "minimum {minimum:e}, maximum absolute error {worst:e}"
     );
+}
+
+fn moderator_zero_weight_nodes() {
+    use nereids_physics::resolution::{Moderator, ikeda_carpenter::SynthesisGrid};
+    let grid = SynthesisGrid {
+        e_min_ev: 5.,
+        e_max_ev: 300.,
+        n_energies: 32,
+        n_tau: 129,
+    };
+    let mut shape = [0.48, 0.27, 0.1, 0., 0., 0.];
+    let moderator = Moderator::new(grid, shape);
+    let scale = EnergyScale::nominal(25.);
+    let base = Calibration::new(scale, moderator.resolution(&shape, 25.).unwrap());
+    shape[3] = f64::EPSILON.cbrt();
+    let probe = Calibration::new(scale, moderator.resolution(&shape, 25.).unwrap());
+    let n = 2773;
+    let mut d = data(n);
+    d.bin_edges_us = (0..=n).map(|i| 127.8 + 0.16 * i as f64).collect();
+    let mut cfg = config();
+    cfg.beam = Beam::Free;
+    cfg.interior_knots = 2;
+    cfg.reference_energy_ev = Some(200.);
+    cfg.normalization = [
+        Parameter::fixed(1.),
+        Parameter::fixed(-1.5),
+        Parameter::fixed(0.),
+    ];
+    let receives = |c: &Calibration| {
+        c.resolution
+            .detector_bin_probabilities(&[63.495354], &d.bin_edges_us)
+            .unwrap()[0][0]
+    };
+    assert_eq!(receives(&base), 0.);
+    assert!(receives(&probe) > 0.);
+    let inputs = |cal: &Calibration| {
+        let prepared = crate::model::Prepared::with_stencil(
+            &d,
+            cal,
+            &cfg,
+            0,
+            None,
+            None,
+            &base.resolution,
+            std::slice::from_ref(&probe.resolution),
+        )
+        .unwrap();
+        let model = CountsModel::for_region(&d, &cfg, Arc::new(prepared)).unwrap();
+        let p: Vec<_> = model.parameters.iter().map(|x| x.initial).collect();
+        model.predict(&p)
+    };
+    let (o, s) = inputs(&base).unwrap();
+    assert!(o.iter().chain(&s).all(|x| x.is_finite() && *x > 0.));
+    let error = inputs(&probe).unwrap_err().to_string();
+    assert!(error.contains("sample bin 0 at 127.880000") && error.contains("normalization"));
 }

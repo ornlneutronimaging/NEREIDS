@@ -556,7 +556,7 @@ fn gaussian_geometry_columns() {
     };
     assert!(bins.source_energies.iter().any(|&e| e > 2514.));
     compare_direct(&model, &[300., 0., 25., 2.4], &limited, &mid, Some(&early));
-    moderator::storage_column(&limited,&mid,&early);
+    moderator::storage_column(&limited, &mid, &early);
     let built = SPECTRUM_BUILDS.get();
     let warm = TransmissionModel::at_level(
         &centres,

@@ -335,6 +335,14 @@ impl DetectorQuadrature {
         }
     }
 
+    /// First detector bin receiving a contribution from the incident quadrature node.
+    pub fn first_receiving_bin(&self, node: usize) -> Option<usize> {
+        match &self.pulse {
+            Some(pulse) => pulse.first_bin(node),
+            None => self.response.get(node)?.first().map(|&(bin, _)| bin),
+        }
+    }
+
     /// Integrate incident values at the quadrature nodes into detector bins.
     pub fn integrate(&self, values: &[f64]) -> Result<Vec<f64>, ResolutionError> {
         if values.len() != self.grid.nodes().len() {

@@ -5,6 +5,7 @@ const ORDER: usize = 8;
 
 struct Event {
     group: usize,
+    first_bin: Option<usize>,
     weight: f64,
     prompt: [[f64; 3]; ORDER],
     storage: f64,
@@ -66,7 +67,7 @@ impl PulseResponse {
         }
         let mut events = Vec::with_capacity(rates.len());
         let mut ends = Vec::with_capacity(edges.len());
-        for &edge in edges {
+        for (i_edge, &edge) in edges.iter().enumerate() {
             while let Some(&time) = grid.nodes().get(events.len()) {
                 if time > edge {
                     break;
@@ -78,6 +79,27 @@ impl PulseResponse {
                 let x = ((rate - a) / half - 1.).clamp(-1., 1.);
                 let delay = edge - time;
                 let r = params.r.eval(energies[i]);
+                let first_bin = if time == edge {
+                    i_edge
+                } else {
+                    i_edge.saturating_sub(1)
+                };
+                let horizon = super::ikeda_carpenter::Pulse {
+                    alpha: rate,
+                    beta,
+                    r,
+                }
+                .horizon();
+                if first_bin >= edges.len() - 1 || (i_edge == 0 && delay > horizon) {
+                    events.push(Event {
+                        group,
+                        first_bin: None,
+                        weight: 0.,
+                        prompt: [[0.; 3]; ORDER],
+                        storage: 0.,
+                    });
+                    continue;
+                }
                 let mut storage_weight = 0.;
                 let weight = grid.weights()[i];
                 let prompt = std::array::from_fn(|j| {
@@ -109,6 +131,7 @@ impl PulseResponse {
                 });
                 events.push(Event {
                     group,
+                    first_bin: Some(first_bin),
                     weight,
                     prompt,
                     storage: if r == 0. {
@@ -141,6 +164,10 @@ impl PulseResponse {
             ends,
             edges: edges.to_vec(),
         })
+    }
+
+    pub(super) fn first_bin(&self, node: usize) -> Option<usize> {
+        self.events.get(node)?.first_bin
     }
 
     pub(super) fn apply(&self, values: &[f64]) -> Vec<f64> {
@@ -186,7 +213,7 @@ impl PulseResponse {
             }
             let mut incident = 0.;
             for (event, &v) in self.events[start..end].iter().zip(&values[start..end]) {
-                if v == 0. {
+                if v == 0. || event.first_bin.is_none() {
                     continue;
                 }
                 last[event.group] = self.edges[i];

@@ -23,6 +23,8 @@ pub(crate) struct Prepared<'a> {
     source_energies: Vec<f64>,
     quadratures: Vec<DetectorQuadrature>,
     run_starts: Vec<usize>,
+    first_bins: Vec<Option<usize>>,
+    moderator: bool,
     basis: Vec<Vec<f64>>,
     fixed_spectra: Option<Spectra>,
 }
@@ -284,6 +286,7 @@ impl<'a> Prepared<'a> {
         let mut source_energies = Vec::new();
         let mut nodes = Vec::new();
         let mut run_starts = Vec::new();
+        let mut first_bins = Vec::new();
         for (start, end) in runs {
             let quadrature = layout.stencil_quadrature(
                 &edges[start..=end],
@@ -308,6 +311,10 @@ impl<'a> Prepared<'a> {
                     .source_nodes()
                     .iter()
                     .map(|&t| nominal.energy_ev(t)),
+            );
+            first_bins.extend(
+                (0..quadrature.grid.nodes().len())
+                    .map(|j| quadrature.first_receiving_bin(j).map(|i| start + i)),
             );
             run_starts.push(start);
             quadratures.push(quadrature);
@@ -345,6 +352,8 @@ impl<'a> Prepared<'a> {
             energies,
             quadratures,
             run_starts,
+            first_bins,
+            moderator: matches!(calibration.resolution, Resolution::IkedaCarpenter(_)),
             source_energies,
             basis,
             fixed_spectra,
@@ -543,6 +552,13 @@ impl<'a> CountsModel<'a> {
             Beam::FixedShape(c) => (c.as_slice(), beam[0]),
         };
         for (j, &energy) in self.prepared.energies.iter().enumerate() {
+            let Some(bin) = self.prepared.first_bins[j] else {
+                flux.push(0.);
+                sample.push(0.);
+                transmitted.push(0.);
+                log_energy.push(0.);
+                continue;
+            };
             let basis = &self.prepared.basis[j];
             let incident = (gain + basis.iter().zip(coeff).map(|(b, c)| b * c).sum::<f64>()).exp();
             let tau: f64 = sigma.iter().zip(p).map(|(s, n)| s[j] * n).sum();
@@ -551,6 +567,21 @@ impl<'a> CountsModel<'a> {
             let attenuated = self.data.exposure_ratio * incident * (-tau).exp();
             let expected = attenuated * baseline;
             if !incident.is_finite() || incident <= 0. || !expected.is_finite() || baseline <= 0. {
+                if self.prepared.moderator {
+                    let (arm, quantity, value) = if !incident.is_finite() || incident <= 0. {
+                        ("open", "beam flux", incident)
+                    } else if !baseline.is_finite() || baseline <= 0. {
+                        ("sample", "normalization", baseline)
+                    } else {
+                        ("sample", "attenuated rate", expected)
+                    };
+                    let time =
+                        self.data.bin_edges_us[bin].midpoint(self.data.bin_edges_us[bin + 1]);
+                    let incident_time = self.prepared.nominal.tof_us(energy);
+                    return Err(CountsError::Physics(format!(
+                        "{arm} bin {bin} at {time:.6} µs has invalid {quantity} {value:.8e} at incident flight time {incident_time:.6} µs"
+                    )));
+                }
                 return Err(CountsError::InvalidPrediction);
             }
             flux.push(incident);
@@ -579,7 +610,13 @@ impl<'a> CountsModel<'a> {
         if derivatives {
             let mut column =
                 |arm: usize, i: usize, value: &dyn Fn(usize) -> f64| -> Result<(), CountsError> {
-                    let values: Vec<_> = (0..flux.len()).map(value).collect();
+                    let values: Vec<_> = self
+                        .prepared
+                        .first_bins
+                        .iter()
+                        .enumerate()
+                        .map(|(j, bin)| if bin.is_some() { value(j) } else { 0. })
+                        .collect();
                     for (row, v) in jac[arm * bins..].iter_mut().zip(project(&values)?) {
                         row[i] = v;
                     }
