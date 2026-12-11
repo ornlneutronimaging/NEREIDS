@@ -26,6 +26,8 @@ pub struct TransmissionMap {
     pub pixels: Vec<Result<TransmissionFit, TransmissionError>>,
     pub complete: bool,
     pub region_fit: Option<TransmissionFit>,
+    /// Regional free roles held in pixels, their regional bounds and whether they have an interior determined estimate.
+    pub held_nuisance: Vec<(Role, ActiveBound, bool)>,
 }
 
 pub fn map_transmission(
@@ -36,6 +38,9 @@ pub fn map_transmission(
     map_transmission_with_region(cube, config, progress, None)
 }
 
+/// Select nuisance parameters from an arithmetic region spectrum for all pixel fits.
+///
+/// Pixel uncertainties are conditional on the held values and omit their regional estimation uncertainty.
 pub struct RegionNuisance<'a> {
     pub pixels: &'a [bool],
     pub normalization: bool,
@@ -64,6 +69,7 @@ pub fn map_transmission_with_region(
     {
         return Err(TransmissionError::InvalidInput);
     }
+    crate::model::validate_axis(cube.times_us, cube.bin_edges_us)?;
     let pixel = |i| {
         let range = i * n..(i + 1) * n;
         TransmissionData {
@@ -77,10 +83,12 @@ pub fn map_transmission_with_region(
     };
     let mut layout = config.layout.clone();
     let mut region_fit = None;
+    let mut held_nuisance = Vec::new();
     if let Some(region) = region {
         if region.pixels.len() != count || !region.pixels.contains(&true) {
             return Err(TransmissionError::InvalidInput);
         }
+        let mut excluded = vec![true; n];
         let mut mean = vec![0.; n];
         let mut sigma = vec![0_f64; n];
         let mut contributors = vec![0_usize; n];
@@ -91,7 +99,11 @@ pub fn map_transmission_with_region(
             let data = pixel(index);
             for i in 0..n {
                 let s = data.sigma[i];
-                if data.excluded.is_some_and(|m| m[i]) || s == f64::INFINITY {
+                if data.excluded.is_some_and(|m| m[i]) {
+                    continue;
+                }
+                excluded[i] = false;
+                if s == f64::INFINITY {
                     continue;
                 }
                 if !s.is_finite() || s <= 0. {
@@ -117,7 +129,7 @@ pub fn map_transmission_with_region(
             &TransmissionData {
                 transmission: &mean,
                 sigma: &sigma,
-                excluded: None,
+                excluded: Some(&excluded),
                 ..pixel(0)
             },
             config,
@@ -130,7 +142,10 @@ pub fn map_transmission_with_region(
                 }
                 Role::Background(i) if region.background => layout.background[i] = value,
                 Role::Temperature if region.temperature => layout.temperature_k = value,
-                _ => {}
+                _ => continue,
+            }
+            if p.bound != ActiveBound::Fixed {
+                held_nuisance.push((p.role, p.bound, p.standard_error.is_some()));
             }
         }
         region_fit = Some(fit);
@@ -139,20 +154,21 @@ pub fn map_transmission_with_region(
         groups: config.groups,
         layout,
     };
-    let mut levels = Vec::new();
-    let mut previous = Vec::new();
+    let mut models = std::collections::HashMap::new();
     let mut pixels = Vec::new();
     for i in 0..count {
         if (progress.cancel)(i, count) {
             break;
         }
         let data = pixel(i);
-        pixels.push(fit_cached(&data, config, &mut levels, &mut previous));
+        let levels = models.entry(data.excluded).or_default();
+        pixels.push(fit_cached(&data, config, levels, true));
     }
     Ok(TransmissionMap {
         rows: cube.rows,
         columns: cube.columns,
         region_fit,
+        held_nuisance,
         complete: pixels.len() == count,
         pixels,
     })

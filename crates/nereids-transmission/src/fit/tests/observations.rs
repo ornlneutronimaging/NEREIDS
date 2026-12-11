@@ -19,6 +19,13 @@ pub(super) fn excluded_times_and_bin_edges() {
         assert!((fit.parameters[0].value + 0.8_f64.ln()).abs() < 1e-10);
         assert!(fit.predicted[0].is_nan() && fit.predicted[2].is_nan());
     }
+    data.times_us = &[400., 415., 410., 420.];
+    data.excluded = Some(&[false, true, true, false]);
+    data.bin_edges_us = None;
+    assert!(matches!(
+        fit_transmission(&data, &cfg),
+        Err(TransmissionError::Model(ModelError::InvalidTimes))
+    ));
 }
 
 pub(super) fn infinite_sigma_per_pixel() {
@@ -55,6 +62,16 @@ pub(super) fn infinite_sigma_per_pixel() {
         map.pixels[2],
         Err(TransmissionError::InsufficientPoints { included: 0, .. })
     ));
+    let mut levels = Vec::new();
+    let first = spectrum(cube.times_us, &cube.transmission[..2], &cube.sigma[..2]);
+    let second = spectrum(cube.times_us, &cube.transmission[2..4], &cube.sigma[2..4]);
+    fit_cached(&first, &cfg, &mut levels, true).unwrap();
+    let grid = levels[0].segments.as_ptr();
+    assert_eq!(levels[0].segments[0].0, 0..2);
+    let fit = fit_cached(&second, &cfg, &mut levels, true).unwrap();
+    assert_eq!(grid, levels[0].segments.as_ptr());
+    assert_eq!(fit.degrees_of_freedom, 0);
+    assert!(fit.predicted[1].is_nan());
 }
 
 pub(super) fn difference_failure_keeps_its_role() {
@@ -195,40 +212,56 @@ pub(super) fn region_mean_normalization() {
     };
     cfg.layout.densities[0] = Fixed(0.);
     cfg.layout.normalization.coefficients[0] = Parameter::density(1.);
+    cfg.layout.background[4] = Parameter::density(1.);
     let cube = TransmissionCube {
         rows: 1,
         columns: 3,
-        times_us: &[400., 410., 420.],
+        times_us: &[400., 410., 420., 430.],
         bin_edges_us: None,
         incident_flux: None,
-        transmission: &[0.5, 0.25, 0., 1., f64::NAN, 0., 9., 9., 9.],
+        transmission: &[0.5, 0.25, 0., 0., 1., f64::NAN, 0., 0., 9., 9., 9., 9.],
         sigma: &[
             3.,
             2.5,
             f64::INFINITY,
+            1.,
             4.,
             f64::INFINITY,
             f64::INFINITY,
             1.,
             1.,
             1.,
+            1.,
+            1.,
         ],
-        excluded: None,
+        excluded: Some(&[
+            false, false, false, true, false, false, false, true, false, false, false, false,
+        ]),
     };
-    let map = map_transmission_with_region(
-        &cube,
-        &cfg,
-        &Progress {
-            cancel: &|_, _| false,
-        },
-        Some(&RegionNuisance {
-            pixels: &[true, true, false],
-            normalization: true,
-            background: false,
-            temperature: false,
-        }),
-    )
-    .unwrap();
+    let run = |cfg: &TransmissionConfig<'_>| {
+        map_transmission_with_region(
+            &cube,
+            cfg,
+            &Progress {
+                cancel: &|_, _| false,
+            },
+            Some(&RegionNuisance {
+                pixels: &[true, true, false],
+                normalization: true,
+                background: true,
+                temperature: false,
+            }),
+        )
+        .unwrap()
+    };
+    let map = run(&cfg);
+    assert_eq!(
+        map.held_nuisance,
+        [
+            (Role::Normalization(0), ActiveBound::Free, true),
+            (Role::Background(4), ActiveBound::Free, false)
+        ]
+    );
     let region = map.region_fit.unwrap();
     let norm = region
         .parameters
@@ -242,10 +275,10 @@ pub(super) fn region_mean_normalization() {
     assert_eq!(region.dropped_infinite_sigma, 1);
     assert!(region.predicted[2].is_nan());
     assert_eq!(norm.bound, ActiveBound::Free);
-    for (fit, uncertainties) in map.pixels.into_iter().zip(cube.sigma.chunks_exact(3)) {
+    for (i, fit) in map.pixels.into_iter().enumerate() {
         let fit = fit.unwrap();
-        for (&value, &s) in fit.predicted.iter().zip(uncertainties) {
-            if s.is_finite() {
+        for (j, &value) in fit.predicted.iter().enumerate() {
+            if cube.sigma[4 * i + j].is_finite() && !cube.excluded.unwrap()[4 * i + j] {
                 assert_eq!(value, norm.value);
             } else {
                 assert!(value.is_nan());
@@ -253,4 +286,14 @@ pub(super) fn region_mean_normalization() {
         }
         assert!(fit.parameters.iter().all(|p| p.bound == ActiveBound::Fixed));
     }
+    cfg.layout.normalization.coefficients[0] = Free {
+        start: 0.3,
+        lower: 0.1,
+        upper: 0.4,
+    };
+    let map = run(&cfg);
+    assert_eq!(
+        map.held_nuisance[0],
+        (Role::Normalization(0), ActiveBound::Upper, false)
+    );
 }

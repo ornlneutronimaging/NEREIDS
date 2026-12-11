@@ -1042,6 +1042,7 @@ class TransmissionFit:
 
 class TransmissionMap:
     region_fit: TransmissionFit | None
+    held_nuisance: tuple[tuple[str, str, bool], ...]
     refinement_level_map: np.ndarray
     max_grid_shift_map: np.ndarray
     density_maps: np.ndarray

@@ -1128,7 +1128,7 @@ source = "Beer-Lambert T=exp(-2.5*0.4), Var(n)=1/sum((2.5*T/s)^2). Weighted norm
 
 ["nereids-transmission::fit::tests::mapped_spectra_and_cancellation"]
 kind = "closed-form"
-source = "At constant unit cross section the bounded solution is max(0,-ln(T)) independently at each pixel. A zero standard deviation invalidates that pixel, and cancellation after two records gives a two-pixel prefix. Infinite variance gives zero inverse-variance weight. Each remaining unit-cross-section observation gives density minus log transmission. The first regional mean is (0.5+1)/2 with uncertainty hypot(3,4)/2 = 2.5. The second has one contributor at 0.25 with uncertainty 2.5. Their fitted constant is 0.5 with standard error 2.5/sqrt(2)."
+source = "At constant unit cross section the bounded solution is max(0,-ln(T)) independently at each pixel. A zero standard deviation invalidates that pixel, and cancellation after two records gives a two-pixel prefix. Infinite variance gives zero inverse-variance weight. Each remaining unit-cross-section observation gives density minus log transmission. The first regional mean is (0.5+1)/2 with uncertainty hypot(3,4)/2 = 2.5. The second has one contributor at 0.25 with uncertainty 2.5. Their fitted constant is 0.5 with standard error 2.5/sqrt(2). A bin excluded throughout the region consumes no observation. A zero-column exponent and a bound-constrained normalization have no interior regional standard error."
 
 ["nereids-transmission::fit::tests::configuration_and_observation_errors"]
 kind = "closed-form"
