@@ -16,9 +16,9 @@ use nereids_io::reduce::NormalizedData;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 
 use crate::state::{
-    AppState, DataType, EndfStatus, FitFeedback, FitInput, FittingType,
-    GroupMemberState, GuidedStep, InputMode, IsotopeEntry, IsotopeGroupEntry, ProvenanceEvent,
-    ProvenanceEventKind, ResolutionMode, RoiSelection, SaveDataMode, UiMode,
+    AppState, DataType, EndfStatus, FitFeedback, FitInput, FittingType, GroupMemberState,
+    GuidedStep, InputMode, IsotopeEntry, IsotopeGroupEntry, ProvenanceEvent, ProvenanceEventKind,
+    ResolutionMode, RoiSelection, SaveDataMode, UiMode,
 };
 use crate::widgets::design::library_name;
 
@@ -77,7 +77,7 @@ pub(crate) fn save_modal(ctx: &egui::Context, state: &mut AppState) {
         nereids_io::project::estimate_embedded_size(
             state.sample_data.as_deref(),
             state.open_beam_data.as_deref(),
-            state.spectrum_values.as_ref().map(|v| v.as_slice()),
+            state.spectrum_values().map(|v| v.as_slice()),
         )
     } else {
         (0, 0)
@@ -136,7 +136,7 @@ pub(crate) fn save_modal(ctx: &egui::Context, state: &mut AppState) {
                             crate::telemetry::format_bytes((s as f64 / ratio) as u64),
                         ));
                     }
-                    if let Some(ref sp) = state.spectrum_values {
+                    if let Some(sp) = state.spectrum_values() {
                         let s = (sp.len() as u64) * 8;
                         ui.label(format!(
                             "Spectrum: {} \u{2192} ~{}",
@@ -247,7 +247,7 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
         Some((
             state.sample_data.clone(),
             state.open_beam_data.clone(),
-            state.spectrum_values.clone(),
+            state.spectrum_values().cloned().map(Arc::new),
         ))
     } else {
         None

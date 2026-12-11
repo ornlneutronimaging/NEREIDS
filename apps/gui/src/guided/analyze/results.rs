@@ -255,7 +255,13 @@ fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDispl
             .map_or(("chi2_r", result.reduced_chi_squared), |f| {
                 ("Half deviance", f.half_deviance)
             });
-        if state.uncertainty_is_estimated {
+        if result
+            .report
+            .as_ref()
+            .map_or(state.uncertainty_is_estimated, |f| {
+                f.errors_scaled_by_residual_variance
+            })
+        {
             ui.label(
                 egui::RichText::new(format!("{} = {:.4} (approx.)", gof_label, quality))
                     .color(crate::theme::semantic::ORANGE),
@@ -282,32 +288,60 @@ fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDispl
         if result.termination.is_some() || result.iterations > 0 {
             ui.label(format!("iter = {}", result.iterations));
         }
+        if let Some(path) = result.energy_scale_flight_path_m {
+            ui.label(format!("Flight path = {path:.6} m"));
+            if let Some(t) = result
+                .report
+                .as_ref()
+                .and_then(|r| r.estimates.iter().find(|e| e.name == "time origin"))
+            {
+                ui.label(format!("Time origin = {:.6} μs", t.value));
+            }
+        }
         if let Some(t) = result.temperature_k {
-            if !state.uncertainty_is_estimated {
-                if let Some(u) = result.temperature_k_unc {
-                    ui.label(format!("T = {t:.1} \u{00b1} {u:.1} K"));
-                } else {
-                    ui.label(format!("T = {t:.1} K"));
-                }
+            if let Some(u) = result.temperature_k_unc {
+                ui.label(format!("T = {t:.1} \u{00b1} {u:.1} K"));
             } else {
                 ui.label(format!("T = {t:.1} K"));
             }
         }
     });
 
+    if result
+        .report
+        .as_ref()
+        .is_some_and(|r| r.errors_scaled_by_residual_variance)
+    {
+        ui.label("Standard errors scaled by the residual variance");
+    }
     ui.add_space(4.0);
 
-    let mut fit_labels: Vec<String> = state
-        .isotope_entries
-        .iter()
-        .filter(|e| e.enabled && e.resonance_data.is_some())
-        .map(|e| e.symbol.clone())
-        .collect();
-    for g in &state.isotope_groups {
-        if g.enabled && g.overall_status() == EndfStatus::Loaded {
-            fit_labels.push(g.name.clone());
-        }
-    }
+    let fit_labels: Vec<_> = result.report.as_ref().map_or_else(
+        || {
+            state
+                .isotope_entries
+                .iter()
+                .filter(|e| e.enabled && e.resonance_data.is_some())
+                .map(|e| e.symbol.clone())
+                .chain(
+                    state
+                        .isotope_groups
+                        .iter()
+                        .filter(|g| g.enabled && g.overall_status() == EndfStatus::Loaded)
+                        .map(|g| g.name.clone()),
+                )
+                .collect()
+        },
+        |f| {
+            f.provenance
+                .settings
+                .spectrum
+                .groups
+                .iter()
+                .map(|g| g.name.clone())
+                .collect()
+        },
+    );
     egui::Grid::new("analyze_fit_result_grid")
         .num_columns(3)
         .spacing([8.0, 4.0])
@@ -321,9 +355,7 @@ fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDispl
                 let name = fit_labels.get(i).map(|s| s.as_str()).unwrap_or("?");
                 ui.label(name);
                 ui.label(format!("{:.6e}", result.densities[i]));
-                if state.uncertainty_is_estimated {
-                    ui.label("approx.");
-                } else {
+                {
                     let unc_str = result
                         .uncertainties
                         .as_ref()
@@ -341,6 +373,7 @@ pub(super) fn calibration_summary(
     cal: &nereids_physics::calibration::Calibration,
 ) {
     use nereids_physics::calibration::CalibrationRole;
+    let errors = nereids_analysis::calibration::standard_errors(cal);
     for (role, label, value, unit) in [
         (
             CalibrationRole::TimeZero,
@@ -357,16 +390,8 @@ pub(super) fn calibration_summary(
     ] {
         let detail = match cal.covariance_roles.iter().position(|r| *r == role) {
             None => " (fixed)".into(),
-            Some(i) => match cal
-                .covariance
-                .get(i)
-                .and_then(|row| row.get(i))
-                .copied()
-                .flatten()
-            {
-                Some(variance) if variance.is_finite() && variance >= 0.0 => {
-                    format!(" ± {:.6}", variance.sqrt())
-                }
+            Some(i) => match errors.get(i).copied().flatten() {
+                Some(error) => format!(" ± {error:.6}"),
                 _ => " (uncertainty unavailable)".into(),
             },
         };

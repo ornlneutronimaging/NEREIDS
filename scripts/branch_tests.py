@@ -120,8 +120,8 @@ def references(names, reasons):
 def run(rust, python):
     selected = [(b, n) for b, n, lean in rust.values() if lean]
     count = len(selected) + len(python)
-    if count > 450:
-        raise SystemExit(f"{count} lean cases exceed the 450-case budget")
+    if count > 475:
+        raise SystemExit(f"{count} lean cases exceed the 475-case budget")
     print(f"{count} lean cases", flush=True)
     if selected:
         filters = []

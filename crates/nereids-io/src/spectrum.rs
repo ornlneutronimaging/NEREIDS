@@ -2,7 +2,7 @@ use crate::error::IoError;
 use std::path::Path;
 
 /// Whether spectrum values represent TOF or energy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SpectrumUnit {
     /// Values are TOF bin edges/centers in microseconds.
     TofMicroseconds,
@@ -11,7 +11,7 @@ pub enum SpectrumUnit {
 }
 
 /// Whether values are bin edges (N+1 for N bins) or bin centers (N for N bins).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SpectrumValueKind {
     /// N+1 values defining the boundaries of N bins.
     BinEdges,

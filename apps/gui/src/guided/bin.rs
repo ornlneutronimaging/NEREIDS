@@ -139,9 +139,9 @@ fn histogram_events(state: &mut AppState) {
                 );
             }
 
-            state.spectrum_values = Some(Arc::new(data.tof_edges_us.clone()));
-            state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
-            state.spectrum_kind = nereids_io::spectrum::SpectrumValueKind::BinEdges;
+            state.axis.values = data.tof_edges_us.clone();
+            state.axis.unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
+            state.axis.kind = nereids_io::spectrum::SpectrumValueKind::BinEdges;
 
             if let Some(fp) = data.flight_path_m
                 && fp.is_finite()

@@ -115,7 +115,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         baseline_global,
         baseline_e_ref_ev,
         baseline_maps,
-    ) = if let Some(ref sr) = state.spatial_result {
+    ) = if let Some(sr) = state.spatial_result.as_ref().filter(|s| s.report.is_none()) {
         (
             Some(sr.density_maps.clone()),
             Some(sr.uncertainty_maps.clone()),
@@ -157,7 +157,11 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         single_fit_background,
         single_fit_baseline,
         single_fit_baseline_e_ref_ev,
-    ) = if let Some(ref pfr) = state.pixel_fit_result {
+    ) = if let Some(pfr) = state
+        .pixel_fit_result
+        .as_ref()
+        .filter(|s| s.report.is_none())
+    {
         let labels: Vec<String> = match state.last_fit_feedback.as_ref() {
             Some(fb) if fb.densities.len() == pfr.densities.len() && !fb.densities.is_empty() => {
                 fb.densities.iter().map(|(s, _)| s.clone()).collect()
@@ -207,16 +211,25 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
 
     let endf_library_name = library_name(state.endf_library).to_string();
 
-    let spectrum_unit = match state.spectrum_unit {
+    let spectrum_unit = match state.axis.unit {
         SpectrumUnit::TofMicroseconds => "tof_us",
         SpectrumUnit::EnergyEv => "energy_ev",
     };
-    let spectrum_kind = match state.spectrum_kind {
+    let spectrum_kind = match state.axis.kind {
         SpectrumValueKind::BinEdges => "bin_edges",
         SpectrumValueKind::BinCenters => "bin_centers",
     };
 
     ProjectSnapshot {
+        reports: nereids_io::project::ProjectReports {
+            fit: state
+                .pixel_fit_result
+                .as_ref()
+                .and_then(|f| f.report.clone()),
+            map: state.spatial_result.as_ref().and_then(|m| m.report.clone()),
+            calibration: state.calibration_report.clone(),
+        },
+        unweighted: state.unweighted,
         transmission: crate::panel_settings::transmission(state),
         counts: if !state.panels_initialized || state.fit_input == FitInput::RawCounts {
             crate::panel_settings::counts(state)
@@ -228,7 +241,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
             .as_ref()
             .map(crate::project_calibration::save),
         measured_edges_us: (spectrum_kind == "bin_edges" && spectrum_unit == "tof_us")
-            .then(|| state.spectrum_values.as_deref().cloned())
+            .then(|| state.spectrum_values().cloned())
             .flatten(),
         load_notice: None,
         schema_version: PROJECT_SCHEMA_VERSION.to_string(),

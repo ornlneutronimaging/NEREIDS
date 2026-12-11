@@ -41,7 +41,7 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                     state.sample_data = None;
                     state.open_beam_data = None;
                     state.open_beam_tof_axis = None;
-                    state.spectrum_values = None;
+                    state.axis.values.clear();
                     state.rebin_applied = false;
                     state.rebin_factor = 1;
                     state.load_error = false;
@@ -109,8 +109,8 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 fn current_bin_count(state: &AppState) -> Option<usize> {
-    let vals = state.spectrum_values.as_ref()?;
-    Some(if state.spectrum_kind == SpectrumValueKind::BinEdges {
+    let vals = state.spectrum_values()?;
+    Some(if state.axis.kind == SpectrumValueKind::BinEdges {
         vals.len().saturating_sub(1)
     } else {
         vals.len()
@@ -123,17 +123,14 @@ fn rebin_inputs(state: &AppState) -> Result<(), String> {
     {
         return Err("Rebinning requires sample and open-beam counts.".into());
     }
-    if state.spectrum_kind != SpectrumValueKind::BinEdges {
+    if state.axis.kind != SpectrumValueKind::BinEdges {
         return Err("Rebinning requires bin edges.".into());
     }
     let sample = state
         .sample_data
         .as_ref()
         .ok_or("Load sample counts to rebin.")?;
-    let edges = state
-        .spectrum_values
-        .as_ref()
-        .ok_or("Load bin edges to rebin.")?;
+    let edges = state.spectrum_values().ok_or("Load bin edges to rebin.")?;
     if edges.len().checked_sub(1) != Some(sample.shape()[0])
         || state
             .open_beam_data
@@ -156,13 +153,13 @@ pub(crate) fn apply_rebin(state: &mut AppState) -> Result<(), String> {
         .open_beam_data
         .as_ref()
         .map(|counts| Arc::new(nereids_io::reduce::rebin_counts(counts, factor)));
-    let edges = nereids_io::reduce::rebin_edges(state.spectrum_values.as_ref().unwrap(), factor);
+    let edges = nereids_io::reduce::rebin_edges(state.spectrum_values().unwrap(), factor);
     state.preview_image = Some(sample.sum_axis(ndarray::Axis(0)));
     state.sample_data = Some(Arc::new(sample));
     state.open_beam_data = ob;
-    state.spectrum_values = Some(Arc::new(edges));
+    state.axis.values = edges;
     if state.open_beam_tof_axis.is_some() {
-        state.open_beam_tof_axis = state.spectrum_values.clone();
+        state.open_beam_tof_axis = state.spectrum_values().cloned().map(Arc::new);
     }
 
     state.rebin_applied = true;

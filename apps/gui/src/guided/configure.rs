@@ -191,13 +191,13 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                     state.periodic_table_open = true;
                     state.periodic_table_target = PeriodicTableTarget::Configure;
                     state.periodic_table_selected_z = None;
-                    state.periodic_table_density = 0.001;
+                    state.periodic_table_density = nereids_analysis::defaults::INITIAL_DENSITY;
                 }
                 if ui.button("Add Element...").clicked() {
                     state.periodic_table_open = true;
                     state.periodic_table_target = PeriodicTableTarget::ConfigureGroup;
                     state.periodic_table_selected_z = None;
-                    state.periodic_table_density = 0.001;
+                    state.periodic_table_density = nereids_analysis::defaults::INITIAL_DENSITY;
                 }
                 ui.add_enabled_ui(!any_fetch_active, |ui| {
                     if ui.button("Load local ENDF file\u{2026}").clicked() {

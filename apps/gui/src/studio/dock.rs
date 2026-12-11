@@ -172,25 +172,12 @@ fn dock_residuals(ui: &mut egui::Ui, state: &mut AppState) {
             .ok()
     });
     if let Some(fit) = counts {
-        let Some(sample) = state.sample_data.as_ref() else {
-            return;
-        };
-        let observed = state
-            .counts_pixel
-            .as_ref()
-            .and(state.counts_observed.as_ref());
         let points: egui_plot::PlotPoints = fit
-            .expected_sample
+            .sample_residuals
+            .values
             .iter()
             .enumerate()
-            .filter_map(|(k, mu)| {
-                let y = match observed {
-                    Some(d) if d.excluded.as_ref().is_some_and(|mask| mask[k]) => return None,
-                    Some(d) => d.sample[k] as f64,
-                    None => *sample.get((k, py, px))?,
-                };
-                Some([k as f64, y - mu])
-            })
+            .filter_map(|(k, v)| Some([k as f64, (*v)?]))
             .collect();
         ui.label(format!(
             "Half deviance {:.4}, {} degrees of freedom",
@@ -340,41 +327,17 @@ fn build_residuals_cache(
     chi2_r: f64,
 ) -> Option<crate::state::CachedResiduals> {
     let energies = state.energies.as_ref()?;
-    let norm = state.normalized.as_ref()?;
-    let (py, px) = pixel;
-
-    let shape = norm.transmission.shape();
-    let n_tof = shape[0];
-    if py >= shape[1] || px >= shape[2] {
-        return None;
-    }
-
-    let fit = crate::guided::analyze::selected_pixel_fit_result_for_overlay(state, py, px)?;
-    let fitted = crate::transmission::fitted_spectrum(state, &fit, energies)?;
-    let n_plot = n_tof.min(energies.len()).min(fitted.len());
-    if n_plot == 0 {
-        return None;
-    }
-
-    let mut residuals = Vec::with_capacity(n_plot);
-    let mut sum_sq = 0.0;
-    let mut max_abs = 0.0f64;
-    for i in 0..n_plot {
-        let meas = norm.transmission[[i, py, px]];
-        let res = meas - fitted[i];
-        if res.is_finite() {
-            residuals.push((energies[i], res));
-            sum_sq += res * res;
-            max_abs = max_abs.max(res.abs());
-        }
-    }
+    let fit =
+        crate::guided::analyze::selected_pixel_fit_result_for_overlay(state, pixel.0, pixel.1)?;
+    let r = &fit.report.as_ref()?.residuals;
+    let residuals: Vec<_> = energies
+        .iter()
+        .zip(&r.values)
+        .filter_map(|(&e, v)| Some((e, (*v)?)))
+        .collect();
     let n_points = residuals.len();
-    let rms = if n_points > 0 {
-        (sum_sq / n_points as f64).sqrt()
-    } else {
-        0.0
-    };
-
+    let rms = r.rms?;
+    let max_abs = r.max_abs?;
     Some(crate::state::CachedResiduals {
         fit_gen: state.fit_result_gen,
         pixel,

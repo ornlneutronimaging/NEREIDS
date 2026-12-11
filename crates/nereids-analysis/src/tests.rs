@@ -1,0 +1,426 @@
+use super::*;
+use ndarray::{Array2, arr3};
+use nereids_core::units::EnergyScale;
+use nereids_io::spectrum::{SpectrumUnit::*, SpectrumValueKind::*};
+use std::sync::Arc;
+
+fn transmission() -> Dataset {
+    Dataset {
+        axis: Axis {
+            values: vec![3., 4.],
+            unit: EnergyEv,
+            kind: BinCenters,
+        },
+        geometry: Geometry::default(),
+        measurement: Measurement::Transmission {
+            values: Arc::new(arr3(&[[[1., 3.]], [[2., 4.]]])),
+            uncertainty: Uncertainty::Supplied(Arc::new(arr3(&[[[3., 4.]], [[4., 3.]]]))),
+        },
+        pixel_mask: None,
+        proton_charges: None,
+    }
+}
+
+#[test]
+fn detector_clock_and_selection() {
+    let scale = EnergyScale {
+        t0_us: 3.,
+        flight_path_m: 12.,
+    };
+    for unit in [TofMicroseconds, EnergyEv] {
+        for kind in [BinEdges, BinCenters] {
+            let values = match unit {
+                TofMicroseconds => vec![40., 60., 100.],
+                EnergyEv => vec![1., 4., 9.],
+            };
+            let raw = match unit {
+                TofMicroseconds => values.clone(),
+                EnergyEv => values.iter().map(|&e| scale.tof_us(e)).collect(),
+            };
+            let times = match kind {
+                BinEdges => raw.windows(2).map(|w| (w[0] + w[1]) / 2.).collect(),
+                BinCenters => raw.clone(),
+            };
+            let axis = Axis { values, unit, kind };
+            assert_eq!(axis.detector_times(scale).unwrap(), times);
+            assert_eq!(
+                axis.bin_edges_us(scale).unwrap(),
+                (kind == BinEdges).then_some(raw)
+            );
+            for (actual, expected) in axis
+                .energies(scale)
+                .unwrap()
+                .iter()
+                .zip(times.into_iter().map(|t| scale.energy_ev(t)))
+            {
+                assert!((actual / expected - 1.).abs() < 4. * f64::EPSILON);
+            }
+        }
+    }
+    assert_eq!(
+        crate::axis::exclusion_mask(
+            &[1., 2., 3., 4.],
+            &[false, true, false, false],
+            Some((2., 3.))
+        )
+        .unwrap(),
+        [true, true, false, true]
+    );
+    let mut d = transmission();
+    let selection = Selection::Region(vec![
+        Rect {
+            y_start: 0,
+            y_end: 1,
+            x_start: 0,
+            x_end: 2
+        };
+        2
+    ]);
+    let t = spectrum(&d, &selection).unwrap();
+    assert_eq!(t.values, [2., 3.]);
+    assert_eq!(t.uncertainty, [2.5, 2.5]);
+    d.measurement = Measurement::Counts {
+        sample: Arc::new(arr3(&[[[1., 9.]], [[3., 1.]]])),
+        open_beam: Arc::new(arr3(&[[[2., 10.]], [[8., 2.]]])),
+        exposure_ratio: 2.,
+        backgrounds: [None, None],
+    };
+    let pooled = spectrum(&d, &selection).unwrap();
+    assert_eq!(pooled.values, [5. / 12., 0.2]);
+    assert!((pooled.uncertainty[0] - (5. / 12.) * (1_f64 / 10. + 1. / 12.).sqrt()).abs() < 1e-14);
+    let a = ndarray::arr2(&[[false, true]]);
+    let b = ndarray::arr2(&[[true, false]]);
+    assert_eq!(
+        nereids_io::reduce::combine_masks(Some(&a), Some(&b))
+            .unwrap()
+            .unwrap(),
+        ndarray::arr2(&[[true, true]])
+    );
+    for (charges, over, expected) in [
+        (Some((12., 2.)), None, 6.),
+        (Some((12., 0.)), None, 1.),
+        (None, None, 1.),
+        (Some((12., 2.)), Some(0.5), 0.5),
+    ] {
+        assert_eq!(nereids_io::reduce::exposure_ratio(charges, over), expected);
+    }
+}
+
+#[test]
+fn defaults_and_quality() {
+    assert_eq!(defaults::markdown(), include_str!("../DEFAULTS.md"));
+    let d = transmission();
+    for path in [FitPath::Transmission, FitPath::Counts] {
+        let s = defaults::fit(
+            &d,
+            vec![FitGroup {
+                name: "Fe".into(),
+                members: vec![(26, 56, 1.)],
+                density: Param::Fixed(1.),
+            }],
+            path,
+        );
+        assert_eq!(s.spectrum.temperature, Param::Fixed(293.6));
+        assert_eq!(
+            s.spectrum.normalization,
+            [
+                Param::Free {
+                    start: 1.,
+                    lower: Some(0.5),
+                    upper: Some(1.5)
+                },
+                Param::Fixed(0.),
+                Param::Fixed(0.)
+            ]
+        );
+        assert_eq!(
+            s.spectrum.groups[0].density,
+            Param::Free {
+                start: 0.001,
+                lower: Some(0.),
+                upper: None
+            }
+        );
+        assert_eq!(s.background, [Param::Fixed(0.); 5]);
+        assert!(s.instrument.is_none());
+    }
+    for statistic in [
+        Statistic::ChiSquare as fn(f64) -> Statistic,
+        Statistic::Deviance,
+    ] {
+        for (v, dof, expected) in [
+            (1., 0, Quality::Unknown),
+            (3.9, 2, Quality::Good),
+            (4., 2, Quality::Caution),
+            (10., 2, Quality::Poor),
+        ] {
+            assert_eq!(Quality::from_reduced(statistic(v).reduced(dof)), expected);
+        }
+    }
+}
+
+#[test]
+fn actionable_messages() {
+    let cases = [
+        AnalysisError::Input("Supply an uncertainty for every observation.".into()),
+        Geometry::default().scale(true).unwrap_err(),
+        crate::run::cancelled(),
+        AnalysisError::Model {
+            message: "Check the bounds for temperature at bin 2.".into(),
+            bin: Some(1),
+            time_us: None,
+            energy_ev: None,
+            parameter: Some("temperature".into()),
+        },
+        AnalysisError::from(nereids_io::error::IoError::ShapeMismatch(
+            "detector dimensions differ".into(),
+        )),
+    ];
+    for e in cases {
+        let message = e.to_string();
+        assert!(
+            ["Supply", "Enter", "Run", "Check"]
+                .iter()
+                .any(|v| message.contains(v)),
+            "{message}"
+        );
+        assert!(message.split_terminator('.').count() <= 2);
+        for token in ["{", "}", "Some(", "Err(", "AnalysisError", "IoError"] {
+            assert!(!message.contains(token));
+        }
+    }
+}
+
+#[test]
+fn embedded_project_matches_library_calls() {
+    use nereids_counts::{Beam, CountsConfig, CountsData, CountsGroup, Parameter as C, fit_counts};
+    use nereids_io::project::{load_project, save_project};
+    use nereids_physics::{
+        calibration::Calibration,
+        resolution::{GaussianParams, Resolution},
+    };
+    use nereids_transmission::fit::{TransmissionConfig, TransmissionData, fit_transmission};
+    use nereids_transmission::{Instrument, Layout, Normalization, Parameter as T, Role};
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/gui/tests/data/single-pixel.h5");
+    let mut project = load_project(&fixture).unwrap();
+    let sample = Arc::new(project.sample_data.clone().unwrap());
+    let open = Arc::new(project.open_beam_data.clone().unwrap());
+    let edges = project.measured_edges_us.clone().unwrap();
+    let times = edges
+        .windows(2)
+        .map(|w| w[0].midpoint(w[1]))
+        .collect::<Vec<_>>();
+    let d = Dataset {
+        axis: Axis {
+            values: edges.clone(),
+            unit: TofMicroseconds,
+            kind: BinEdges,
+        },
+        geometry: Geometry {
+            time_zero_us: Some(project.delay_us),
+            flight_path_m: Some(project.flight_path_m),
+        },
+        measurement: Measurement::Counts {
+            sample,
+            open_beam: open,
+            exposure_ratio: 1.,
+            backgrounds: [None, None],
+        },
+        pixel_mask: None,
+        proton_charges: Some((1., 1.)),
+    };
+    let rd = Arc::new(project.endf_cache[0].1.clone());
+    let isotopes = Isotopes::from([((26, 56), rd.clone())]);
+    let t = &project.transmission;
+    let c = &project.counts;
+    let selection = Selection::Pixel(0, 0);
+    let no_progress = |_: usize, _: usize, _: Option<f64>| false;
+    let tf = fit(&d, &selection, &isotopes, t, None, &no_progress).unwrap();
+    let cf = fit(&d, &selection, &isotopes, c, None, &no_progress).unwrap();
+    let data = spectrum(&d, &selection).unwrap();
+    let scale = d.geometry.scale(true).unwrap();
+    let layout = Layout {
+        densities: vec![T::Free {
+            start: 0.4,
+            lower: 0.,
+            upper: 2.,
+        }],
+        temperature_k: T::Fixed(0.),
+        normalization: Normalization::new(
+            [T::Fixed(1.), T::Fixed(0.), T::Fixed(0.)],
+            t.spectrum.reference_ev,
+            &times,
+            scale,
+            None,
+        )
+        .unwrap(),
+        background: [T::Fixed(0.); 5],
+        time_zero_us: T::Fixed(scale.t0_us),
+        path_m: T::Fixed(scale.flight_path_m),
+        instrument: Instrument::Gaussian([T::Fixed(0.); 3]),
+    };
+    let groups = vec![vec![(rd.as_ref(), 1.)]];
+    let td = TransmissionData {
+        times_us: &times,
+        bin_edges_us: Some(&edges),
+        incident_flux: None,
+        transmission: &data.values,
+        sigma: &data.uncertainty,
+        excluded: None,
+    };
+    let direct = fit_transmission(
+        &td,
+        &TransmissionConfig {
+            groups: &groups,
+            layout,
+        },
+    )
+    .unwrap();
+    for (r, e) in tf.estimates.iter().zip(&direct.parameters) {
+        assert_eq!(r.value.to_bits(), e.value.to_bits());
+        assert_eq!(
+            r.standard_error.map(f64::to_bits),
+            e.standard_error.map(f64::to_bits)
+        );
+    }
+    assert!(matches!(direct.parameters[0].role, Role::Density(0)));
+    assert_eq!(tf.predicted, direct.predicted);
+    assert!(
+        matches!(tf.statistic,Statistic::ChiSquare(v) if v.to_bits()==direct.chi_square.to_bits())
+    );
+    let observed = Arc::new(ndarray::Array3::from_shape_fn(
+        (times.len(), 1, 1),
+        |(i, _, _)| 0.4 + 0.01 * i as f64,
+    ));
+    let mut unit = d.clone();
+    unit.measurement = Measurement::Transmission {
+        values: observed.clone(),
+        uncertainty: Uncertainty::Supplied(Arc::new(ndarray::Array3::ones((times.len(), 1, 1)))),
+    };
+    let weighted = fit(&unit, &selection, &isotopes, t, None, &no_progress).unwrap();
+    unit.measurement = Measurement::Transmission {
+        values: observed,
+        uncertainty: Uncertainty::Unweighted,
+    };
+    let unweighted = fit(&unit, &selection, &isotopes, t, None, &no_progress).unwrap();
+    assert!(unweighted.errors_scaled_by_residual_variance);
+    assert_eq!(unweighted.predicted, weighted.predicted);
+    let variance = weighted
+        .statistic
+        .reduced(weighted.degrees_of_freedom)
+        .unwrap();
+    for (a, b) in weighted.estimates.iter().zip(&unweighted.estimates) {
+        assert_eq!(a.value, b.value);
+        assert_eq!(
+            a.standard_error.map(|s| s * variance.sqrt()),
+            b.standard_error
+        );
+    }
+    for (a, b) in weighted
+        .covariance
+        .iter()
+        .flatten()
+        .zip(unweighted.covariance.iter().flatten())
+    {
+        assert_eq!(a.map(|v| v * variance), *b);
+    }
+    let [sample, open] = data.counts.unwrap();
+    let cd = CountsData {
+        sample,
+        open,
+        bin_edges_us: edges.into(),
+        exposure_ratio: 1.,
+        ..Default::default()
+    };
+    let cal = Calibration::new(
+        scale,
+        Resolution::Gaussian(GaussianParams::new(scale.flight_path_m, 0., 0., 0.).unwrap()),
+    );
+    let cfg = CountsConfig {
+        groups: vec![CountsGroup {
+            members: vec![(rd, 1.)],
+            density: C {
+                initial: 0.4,
+                lower: 0.,
+                upper: 2.,
+            },
+        }],
+        temperature: C::fixed(0.),
+        beam: Beam::FixedShape(vec![0.; 4]),
+        reference_energy_ev: c.spectrum.reference_ev,
+        ..Default::default()
+    };
+    let direct = fit_counts(&cd, &cal, &cfg).unwrap();
+    assert_eq!(
+        cf.estimates[0].value.to_bits(),
+        direct.densities[0].to_bits()
+    );
+    assert_eq!(cf.estimates[0].standard_error, direct.density_errors[0]);
+    assert_eq!(cf.covariance, direct.covariance);
+    assert_eq!(cf.degrees_of_freedom, direct.degrees_of_freedom);
+    assert!(matches!(cf.statistic,Statistic::Deviance(v) if v==2.*direct.half_deviance));
+    let arms = cf.counts.as_ref().unwrap();
+    assert_eq!(arms.expected_open, direct.expected_open);
+    assert_eq!(arms.expected_sample, direct.expected_sample);
+    let mask = Array2::from_elem((1, 1), false);
+    for (config, single) in [(t, &tf), (c, &cf)] {
+        let m = map(&d, &mask, &isotopes, config, None, &no_progress).unwrap();
+        let pixel = m.pixel(0, 0).unwrap().as_ref().unwrap();
+        assert_eq!(pixel.predicted, single.predicted);
+        assert_eq!(pixel.covariance, single.covariance);
+        assert_eq!(pixel.estimates[0].value, single.estimates[0].value);
+        project.reports.map = Some(Arc::new(m));
+    }
+    let mut tiled = d.clone();
+    let Measurement::Counts {
+        sample, open_beam, ..
+    } = &mut tiled.measurement
+    else {
+        unreachable!()
+    };
+    *sample = Arc::new(sample.broadcast((times.len(), 1, 9)).unwrap().to_owned());
+    *open_beam = Arc::new(open_beam.broadcast((times.len(), 1, 9)).unwrap().to_owned());
+    let mut map_config = c.clone();
+    map_config.beam_shape = None;
+    map_config.spectrum.groups[0].density = Param::Fixed(0.4);
+    for shared in [false, true] {
+        map_config.shared_beam_shape = shared;
+        let calls = std::cell::RefCell::new(Vec::new());
+        let map = map(
+            &tiled,
+            &Array2::from_elem((1, 9), false),
+            &isotopes,
+            &map_config,
+            None,
+            &|d, n, _| {
+                calls.borrow_mut().push((d, n));
+                false
+            },
+        )
+        .unwrap();
+        assert_eq!(map.status_counts["fitted"], 9);
+        assert_eq!(
+            calls.into_inner(),
+            shared
+                .then_some((0, 9))
+                .into_iter()
+                .chain((0..=9).map(|i| (i, 9)))
+                .collect::<Vec<_>>()
+        );
+    }
+    project.reports.fit = Some(Arc::new(tf));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fit.h5");
+    save_project(&path, &project).unwrap();
+    let saved = load_project(&path).unwrap();
+    assert_eq!(
+        saved.reports.fit.unwrap().predicted,
+        project.reports.fit.unwrap().predicted
+    );
+    let restored = saved.reports.map.unwrap();
+    let pixel = restored.pixel(0, 0).unwrap().as_ref().unwrap();
+    assert_eq!(pixel.predicted, cf.predicted);
+    assert_eq!(pixel.covariance, cf.covariance);
+    assert_eq!(pixel.provenance.settings, cf.provenance.settings);
+}

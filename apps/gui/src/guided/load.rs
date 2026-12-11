@@ -81,14 +81,14 @@ fn has_required_data(state: &AppState) -> bool {
         InputMode::TiffPair => {
             state.sample_data.is_some()
                 && state.open_beam_data.is_some()
-                && state.spectrum_values.is_some()
+                && state.spectrum_values().is_some()
         }
         InputMode::TransmissionTiff => {
-            state.sample_data.is_some() && state.spectrum_values.is_some()
+            state.sample_data.is_some() && state.spectrum_values().is_some()
         }
         InputMode::Hdf5Histogram => {
             state.sample_data.is_some()
-                && state.spectrum_values.is_some()
+                && state.spectrum_values().is_some()
                 && state.open_beam_data.is_some()
         }
         InputMode::Hdf5Event => {
@@ -254,25 +254,21 @@ fn spectrum_section(ui: &mut egui::Ui, state: &mut AppState) {
             .is_some_and(|p| !tiff::is_frame_starts(p))
     {
         use nereids_io::spectrum::SpectrumUnit;
-        let previous = state.spectrum_unit;
+        let previous = state.axis.unit;
         ui.horizontal(|ui| {
             ui.label("Spectrum units");
             ui.radio_value(
-                &mut state.spectrum_unit,
+                &mut state.axis.unit,
                 SpectrumUnit::TofMicroseconds,
                 "Time (µs)",
             );
-            ui.radio_value(
-                &mut state.spectrum_unit,
-                SpectrumUnit::EnergyEv,
-                "Energy (eV)",
-            );
+            ui.radio_value(&mut state.axis.unit, SpectrumUnit::EnergyEv, "Energy (eV)");
         });
-        if previous != state.spectrum_unit {
+        if previous != state.axis.unit {
             super::normalize::beamline_changed(state);
         }
     }
-    if let Some(ref vals) = state.spectrum_values {
+    if let Some(vals) = state.spectrum_values() {
         ui.label(
             egui::RichText::new(format!("Parsed: {} values", vals.len()))
                 .size(10.0)
@@ -551,7 +547,7 @@ fn load_status_ui(ui: &mut egui::Ui, state: &mut AppState) {
                 state.sample_data = None;
                 state.open_beam_data = None;
                 state.open_beam_tof_axis = None;
-                state.spectrum_values = None;
+                state.axis.values.clear();
             }
         });
     }
@@ -584,12 +580,12 @@ fn load_hdf5_histogram(state: &mut AppState) {
                 shape[0], shape[1], shape[2]
             );
 
-            state.spectrum_values = Some(Arc::new(data.tof_edges_us.clone()));
-            state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
+            state.axis.values = data.tof_edges_us.clone();
+            state.axis.unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
 
             let n_frames = data.counts.shape()[0];
             let n_tof_vals = data.tof_edges_us.len();
-            state.spectrum_kind = if n_tof_vals == n_frames + 1 {
+            state.axis.kind = if n_tof_vals == n_frames + 1 {
                 nereids_io::spectrum::SpectrumValueKind::BinEdges
             } else {
                 nereids_io::spectrum::SpectrumValueKind::BinCenters
@@ -730,7 +726,7 @@ pub(super) fn pair_open_beam(
 fn validate_open_beam(state: &mut AppState) {
     let (Some(sample), Some(edges), Some(beam)) = (
         &state.sample_data,
-        &state.spectrum_values,
+        state.spectrum_values(),
         &state.open_beam_data,
     ) else {
         return;

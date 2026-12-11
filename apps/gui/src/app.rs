@@ -114,7 +114,8 @@ impl eframe::App for NereidsApp {
         }
 
         if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S)) {
-            let has_results = self.state.spatial_result.is_some() || self.state.pixel_fit_result.is_some();
+            let has_results =
+                self.state.spatial_result.is_some() || self.state.pixel_fit_result.is_some();
             if has_results && !self.state.is_saving {
                 crate::project::save_project_quick(&mut self.state);
             }
@@ -254,7 +255,6 @@ fn poll_pending_tasks(state: &mut AppState) {
                                 state.status_message = format!("Loaded {}", fetch.symbol);
                                 state.spatial_result = None;
                                 state.pixel_fit_result = None;
-                                state.counts_observed = None;
                                 state.counts_pixel = None;
                                 state.counts_spatial = None;
                             }
@@ -278,7 +278,6 @@ fn poll_pending_tasks(state: &mut AppState) {
                                     state.status_message = format!("Loaded {}", fetch.symbol);
                                     state.spatial_result = None;
                                     state.pixel_fit_result = None;
-                                    state.counts_observed = None;
                                     state.counts_pixel = None;
                                     state.counts_spatial = None;
                                 }

@@ -1,8 +1,10 @@
 //! HDF5 project archives for neutron imaging analyses.
 //!
-//! The groups `/config/transmission`, `/config/counts` and optional `/calibration` hold a UTF-8 JSON attribute named `settings`.
+//! Fit configurations and calibration use JSON. Full reports are compressed UTF-8 RON datasets under `/results`.
 //! The optional float64 dataset `/data/bin_edges_us` contains measured detector-time edges in microseconds.
 
+mod reports;
+pub use reports::ProjectReports;
 mod read_config;
 mod read_data;
 mod read_results;
@@ -13,7 +15,7 @@ mod write_results;
 use read_config::{read_config, read_meta};
 use read_data::{read_data_links, read_endf_cache_into, read_intermediate, read_provenance_into};
 use read_results::read_results;
-use settings::{CountsSettings, SavedCalibration, TransmissionSettings};
+use settings::{FitPath, FitSettings, SavedCalibration};
 use write::{
     write_config, write_data_links, write_endf_cache, write_intermediate, write_meta,
     write_provenance,
@@ -30,7 +32,7 @@ use nereids_endf::resonance::ResonanceData;
 use crate::error::{IoError, format_shape};
 
 /// Current schema version written to `/meta/version`.
-pub const PROJECT_SCHEMA_VERSION: &str = "2.0";
+pub const PROJECT_SCHEMA_VERSION: &str = "2.1";
 
 /// Dataset format for the detected dead-pixel mask.
 const DETECTED_DEAD_PIXELS_FORMAT_VERSION: u32 = 1;
@@ -42,8 +44,10 @@ const DETECTED_DEAD_PIXELS_FORMAT_VERSION: u32 = 1;
 /// `AppState <-> ProjectSnapshot` conversion.
 #[derive(Debug)]
 pub struct ProjectSnapshot {
-    pub transmission: TransmissionSettings,
-    pub counts: CountsSettings,
+    pub reports: ProjectReports,
+    pub unweighted: bool,
+    pub transmission: FitSettings,
+    pub counts: FitSettings,
     pub calibration: Option<SavedCalibration>,
     pub measured_edges_us: Option<Vec<f64>>,
     pub load_notice: Option<String>,
@@ -244,8 +248,10 @@ impl ProjectSnapshot {
 impl Default for ProjectSnapshot {
     fn default() -> Self {
         Self {
-            transmission: Default::default(),
-            counts: Default::default(),
+            transmission: FitSettings::for_path(FitPath::Transmission),
+            counts: FitSettings::for_path(FitPath::Counts),
+            reports: Default::default(),
+            unweighted: false,
             calibration: None,
             measured_edges_us: None,
             load_notice: None,
@@ -379,7 +385,12 @@ pub fn estimate_embedded_size(
 
 /// Write a project snapshot to an HDF5 file at `path` (linked mode).
 pub fn save_project(path: &Path, snap: &ProjectSnapshot) -> Result<(), IoError> {
-    save_project_with_data(path, snap, None)
+    let embedded = (snap.data_mode == "embedded").then(|| EmbeddedData {
+        sample: snap.sample_data.as_ref(),
+        open_beam: snap.open_beam_data.as_ref(),
+        spectrum: snap.spectrum_values.as_deref(),
+    });
+    save_project_with_data(path, snap, embedded.as_ref())
 }
 
 /// Write a project snapshot with optional embedded raw data.
@@ -410,7 +421,9 @@ pub fn save_project_with_data(
             Err(e) => return Err(hdf5_err("project permissions", e)),
         }
     };
-    let tmp = builder.tempfile_in(dir).map_err(|e| hdf5_err("create project", e))?;
+    let tmp = builder
+        .tempfile_in(dir)
+        .map_err(|e| hdf5_err("create project", e))?;
     let file = hdf5::File::create(tmp.path()).map_err(|e| hdf5_err("create project", e))?;
 
     write_meta(&file, snap)?;
@@ -419,12 +432,15 @@ pub fn save_project_with_data(
     settings::write_analysis(&file, snap)?;
     write_intermediate(&file, snap)?;
     write_results(&file, snap)?;
+    reports::save(&file, &snap.reports)?;
     write_endf_cache(&file, snap)?;
     write_provenance(&file, snap)?;
     file.close().map_err(|e| hdf5_err("close project", e))?;
     #[cfg(unix)]
     if let Some(permissions) = permissions {
-        tmp.as_file().set_permissions(permissions).map_err(|e| hdf5_err("project permissions", e))?;
+        tmp.as_file()
+            .set_permissions(permissions)
+            .map_err(|e| hdf5_err("project permissions", e))?;
     }
     tmp.persist(path).map_err(|e| hdf5_err("save project", e))?;
 
@@ -545,7 +561,10 @@ pub fn load_project(path: &Path) -> Result<ProjectSnapshot, IoError> {
     let file = hdf5::File::open(path).map_err(|e| IoError::Hdf5Error(format!("open: {e}")))?;
 
     let mut snap = read_meta(&file)?;
-    if !matches!(snap.schema_version.as_str(), "1.0" | PROJECT_SCHEMA_VERSION) {
+    if !matches!(
+        snap.schema_version.as_str(),
+        "1.0" | "2.0" | PROJECT_SCHEMA_VERSION
+    ) {
         return Err(hdf5_err("unsupported project schema", &snap.schema_version));
     }
     read_config(&file, &mut snap)?;
@@ -558,6 +577,9 @@ pub fn load_project(path: &Path) -> Result<ProjectSnapshot, IoError> {
     }
     read_intermediate(&file, &mut snap)?;
     read_results(&file, &mut snap)?;
+    if snap.schema_version == PROJECT_SCHEMA_VERSION {
+        snap.reports = reports::load(&file)?;
+    }
     read_endf_cache_into(&file, &mut snap)?;
     read_provenance_into(&file, &mut snap)?;
 

@@ -75,7 +75,7 @@ pub(crate) fn memory_breakdown(state: &AppState) -> Vec<(&'static str, u64)> {
     if let Some(ref e) = state.energies {
         items.push(("Energy grid", (e.len() * 8) as u64));
     }
-    if let Some(ref v) = state.spectrum_values {
+    if let Some(v) = state.spectrum_values() {
         items.push(("Spectrum values", (v.len() * 8) as u64));
     }
 

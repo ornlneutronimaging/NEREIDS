@@ -2066,3 +2066,21 @@ version = "SciPy 1.18.1, SLBW and Voigt attenuation with Gaussian and exponentia
 tier = "slow"
 kind = "consistency"
 source = "tests/doppler_speed.rs, LCG seed 0x6d38e7b514ace910, multiplier 6364136223846793005, increment 1. Four hundred Reich-Moore levels with mean spacing 4 eV and widths near 60 meV. Beer-Lambert means at 296 K and 0.00018 atoms/barn define the synthetic recovery values."
+
+["nereids-analysis::tests::detector_clock_and_selection"]
+kind = "closed-form"
+source = "E = m L²/(2(t-t0)²) evaluated at each measured time midpoint. Two independent pixel means have standard error hypot(3,4)/2. Paired counts pool to 10 sample and 12 open with exposure ratio 2."
+
+["nereids-analysis::tests::defaults_and_quality"]
+kind = "consistency"
+source = "GUI design section 4, crates/nereids-analysis/DEFAULTS.md. Reduced chi-square and deviance use their degrees of freedom and thresholds at 2 and 5."
+
+["nereids-analysis::tests::actionable_messages"]
+kind = "consistency"
+source = "GUI design section 3.2: input, geometry, model, convergence and file errors give a next action in at most two sentences."
+
+["nereids-analysis::tests::embedded_project_matches_library_calls"]
+kind = "other-implementation"
+fixture = "apps/gui/tests/data/single-pixel.h5"
+generator = "apps/gui/tests/data/generate_project.py, 50 and 100 counts per detector bin with a constant 1 barn cross section; direct fitting library calls under the same configuration."
+version = "h5py 3.16.0 and NumPy 2.5.5"

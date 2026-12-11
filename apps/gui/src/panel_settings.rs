@@ -1,30 +1,6 @@
 use crate::state::{AppState, FitInput};
-use FitParameter::{Fixed, Free};
-use nereids_io::project::settings::{
-    CountsSettings, FitGroup, FitParameter, SpectrumSettings, TransmissionSettings,
-};
-
-fn parameter(
-    old: FitParameter,
-    start: f64,
-    free: bool,
-    lower: Option<f64>,
-    upper: Option<f64>,
-) -> FitParameter {
-    match (old, free) {
-        (Free { lower, upper, .. }, true) => Free {
-            start,
-            lower,
-            upper,
-        },
-        (_, true) => Free {
-            start,
-            lower,
-            upper,
-        },
-        (_, false) => Fixed(start),
-    }
-}
+use FitParameter::Free;
+use nereids_io::project::settings::{FitGroup, FitParameter, FitSettings, SpectrumSettings};
 
 fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSettings {
     let mut settings = old.clone();
@@ -34,12 +10,13 @@ fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSe
             .iter()
             .find(|g| g.name == name)
             .map(|g| g.density)
-            .unwrap_or(Free {
-                start,
-                lower: Some(0.),
-                upper: None,
-            });
-        parameter(prior, start, matches!(prior, Free { .. }), Some(0.), None)
+            .unwrap_or_else(|| nereids_analysis::defaults::density(start));
+        nereids_analysis::defaults::edit_parameter(
+            prior,
+            start,
+            matches!(prior, Free { .. }),
+            nereids_analysis::defaults::density(start),
+        )
     };
     settings.groups = state
         .isotope_entries
@@ -68,12 +45,11 @@ fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSe
             .position(|old| old.name == g.name)
             .unwrap_or(usize::MAX)
     });
-    settings.temperature = parameter(
+    settings.temperature = nereids_analysis::defaults::edit_parameter(
         old.temperature,
         state.temperature_k,
         state.fit_temperature,
-        Some(1.),
-        None,
+        nereids_analysis::defaults::temperature(state.temperature_k, true),
     );
     settings.energy_range_ev = state.fit_energy_range;
     settings.reference_ev = state.normalization_reference_ev;
@@ -81,42 +57,15 @@ fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSe
         matches!(old.normalization[1], Free { .. }) || matches!(old.normalization[2], Free { .. });
     let free_amplitude = matches!(old.normalization[0], Free { .. });
     if state.baseline_enabled != baseline || (!baseline && anorm != free_amplitude) {
-        settings.normalization = if state.baseline_enabled {
-            [
-                Free {
-                    start: 1.,
-                    lower: Some(0.9),
-                    upper: Some(1.1),
-                },
-                Free {
-                    start: 0.,
-                    lower: Some(-0.05),
-                    upper: Some(0.05),
-                },
-                Free {
-                    start: 0.,
-                    lower: Some(-0.05),
-                    upper: Some(0.05),
-                },
-            ]
-        } else if anorm {
-            [
-                Free {
-                    start: 1.,
-                    lower: Some(0.),
-                    upper: None,
-                },
-                Fixed(0.),
-                Fixed(0.),
-            ]
-        } else {
-            [Fixed(1.), Fixed(0.), Fixed(0.)]
-        };
+        settings.normalization = nereids_analysis::defaults::normalization(
+            anorm || state.baseline_enabled,
+            state.baseline_enabled,
+        );
     }
     settings
 }
 
-pub(crate) fn transmission(state: &AppState) -> TransmissionSettings {
+pub(crate) fn transmission(state: &AppState) -> FitSettings {
     let mut panel = if state.panels_initialized && state.fit_input == FitInput::RawCounts {
         state.transmission_settings.clone()
     } else {
@@ -127,63 +76,26 @@ pub(crate) fn transmission(state: &AppState) -> TransmissionSettings {
 }
 
 pub(crate) fn sync_geometry(
-    panel: &mut TransmissionSettings,
+    panel: &mut FitSettings,
     fit: bool,
     beamline: nereids_io::tof::BeamlineParams,
 ) {
-    let t = beamline.delay_us;
-    let l = beamline.flight_path_m;
-    let free = |p| matches!(p, Some(Free { .. }));
-    let both = !free(panel.time_zero_us) && !free(panel.flight_path_m);
-    let setting = |old, start, lower, upper| {
-        if !l.is_finite() || l <= 0. {
-            None
-        } else if fit && (both || free(old)) {
-            Some(Free {
-                start,
-                lower: Some(lower),
-                upper: Some(upper),
-            })
-        } else if matches!(old, Some(Fixed(_))) {
-            Some(Fixed(start))
-        } else {
-            None
-        }
-    };
-    panel.time_zero_us = setting(panel.time_zero_us, t, t - 10., t + 10.);
-    panel.flight_path_m = setting(panel.flight_path_m, l, l * 0.95, l * 1.05);
+    nereids_analysis::defaults::sync_geometry(
+        panel,
+        fit,
+        beamline.delay_us,
+        beamline.flight_path_m,
+    );
 }
 
-fn active_transmission(state: &AppState) -> TransmissionSettings {
+fn active_transmission(state: &AppState) -> FitSettings {
     let mut panel = state.transmission_settings.clone();
-    let had_background = panel.background[..3]
-        .iter()
-        .any(|p| matches!(p, Free { .. }));
-    let amplitude = if had_background == state.transmission_background {
-        matches!(panel.spectrum.normalization[0], Free { .. })
-    } else {
-        state.transmission_background
-    };
+    let amplitude = matches!(panel.spectrum.normalization[0], Free { .. });
     panel.spectrum = spectrum(state, &panel.spectrum, amplitude);
-    if state.transmission_background
-        != panel.background[..3]
-            .iter()
-            .any(|p| matches!(p, Free { .. }))
-    {
-        panel.background[..3].fill(if state.transmission_background {
-            Free {
-                start: 0.,
-                lower: None,
-                upper: None,
-            }
-        } else {
-            Fixed(0.)
-        });
-    }
     panel
 }
 
-pub(crate) fn counts(state: &AppState) -> CountsSettings {
+pub(crate) fn counts(state: &AppState) -> FitSettings {
     let mut panel = state.counts_settings.clone();
     panel.spectrum = spectrum(state, &panel.spectrum, state.counts_fit_anorm);
     panel.max_iterations = state.counts_max_iterations;
@@ -223,9 +135,6 @@ pub(crate) fn apply(state: &mut AppState) {
             state.counts_max_iterations = state.counts_settings.max_iterations;
         }
         FitInput::NormalizedTransmission => {
-            state.transmission_background = state.transmission_settings.background[..3]
-                .iter()
-                .any(|p| matches!(p, Free { .. }));
             if state.transmission_settings.time_zero_us.is_some()
                 || state.transmission_settings.flight_path_m.is_some()
             {
@@ -336,4 +245,51 @@ pub(crate) fn member(
                 .find_map(|m| m.resonance_data.as_ref())
         })
         .ok_or_else(|| format!("Load resonance data for Z={z}, A={a}"))
+}
+
+pub(crate) fn geometry(state: &AppState) -> nereids_analysis::Geometry {
+    nereids_analysis::Geometry {
+        time_zero_us: Some(state.beamline.delay_us),
+        flight_path_m: state.require_flight_path().ok(),
+    }
+}
+
+pub(crate) fn settings(
+    state: &AppState,
+    path: nereids_analysis::FitPath,
+) -> Result<nereids_analysis::FitSettings, String> {
+    let mut settings = match path {
+        nereids_analysis::FitPath::Transmission => transmission(state),
+        nereids_analysis::FitPath::Counts
+            if state.panels_initialized && state.fit_input != FitInput::RawCounts =>
+        {
+            state.counts_settings.clone()
+        }
+        nereids_analysis::FitPath::Counts => counts(state),
+    };
+    if state.calibration.is_none()
+        && settings.instrument.is_none()
+        && let Some(r) = crate::widgets::design::build_resolution_function(
+            state.resolution_enabled,
+            &state.resolution_mode,
+            state.beamline.flight_path_m,
+        )?
+    {
+        settings.instrument = Some(nereids_io::settings::TransmissionInstrument::Measured(
+            nereids_analysis::calibration::save_resolution(&r),
+        ));
+    }
+    Ok(settings)
+}
+
+pub(crate) fn isotopes(
+    state: &AppState,
+    s: &nereids_analysis::FitSettings,
+) -> Result<nereids_analysis::Isotopes, String> {
+    s.spectrum
+        .groups
+        .iter()
+        .flat_map(|g| g.members.iter())
+        .map(|&(z, a, _)| Ok(((z, a), std::sync::Arc::new(member(state, z, a)?.clone()))))
+        .collect()
 }

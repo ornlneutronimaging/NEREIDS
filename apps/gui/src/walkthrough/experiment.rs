@@ -194,11 +194,7 @@ fn map(gui: &mut Gui, cancel: bool) {
         .unwrap_or_else(|| panic!("{}", state.status_message));
     assert_eq!(results.n_total, fixture::SIDE * fixture::SIDE);
     assert_eq!(results.n_converged, results.n_total);
-    assert!(
-        state.pixel_fit_result.is_none()
-            && state.counts_observed.is_none()
-            && state.counts_pixel.is_none()
-    );
+    assert!(state.pixel_fit_result.is_none() && state.counts_pixel.is_none());
     let selected = state.selected_pixel.unwrap();
     eprintln!(
         "Map elapsed {:?}, levels {:?}..{:?}, largest shift {:?}",
@@ -459,7 +455,7 @@ fn reference_calibration_in_both_panels() {
 }
 
 fn check_calibration_status(gui: &mut Gui, label: &str) {
-    use nereids_physics::calibration::FitStatistic;
+    use nereids_analysis::Statistic as FitStatistic;
     let (_, quality) = crate::guided::analyze::calibrate_pixel(&gui.state().state).unwrap();
     let value = match quality.statistic {
         FitStatistic::ChiSquare(x) | FitStatistic::Deviance(x) => x,
@@ -550,9 +546,18 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
     activate(gui, Role::Link, "Load");
     activate(gui, Role::RadioButton, "Energy (eV)");
     activate(gui, Role::Link, "Normalize");
+    checkbox(
+        gui,
+        "Fit unweighted (scale errors by residual variance)",
+        true,
+    );
     let s = &gui.state().state;
     assert!(s.preparation_error.is_none());
-    assert_eq!(s.energies.as_ref().unwrap()[0], 2_f64.sqrt());
+    let scale = nereids_core::units::EnergyScale::nominal(1.);
+    assert_eq!(
+        s.energies.as_ref().unwrap()[0],
+        scale.energy_ev(scale.tof_us(1.).midpoint(scale.tof_us(2.)))
+    );
     activate(gui, Role::Link, "Analyze");
     press(gui, "●");
     let state = &gui.state().state;

@@ -582,3 +582,12 @@ fn unity(cal: &Calibration) -> Normalization {
     Normalization::new([Fixed(1.),Fixed(0.),Fixed(0.)], None, &[100.,101.], cal.energy_scale, None).unwrap()
 }
 ```
+
+## predict_sampled_transmission
+
+```rust
+use nereids_transmission::fit::{TransmissionConfig, predict_sampled_transmission};
+fn observe(config: &TransmissionConfig<'_>) -> Vec<f64> {
+    predict_sampled_transmission(&[12.], Some(&[11., 13.]), None, config).unwrap()
+}
+```

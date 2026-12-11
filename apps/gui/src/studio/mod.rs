@@ -289,9 +289,9 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
     let Some((x_values, x_label)) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
         axis: state.analyze_spectrum_axis,
         energies: state.energies.as_deref(),
-        spectrum_values: state.spectrum_values.as_ref().map(|v| v.as_slice()),
-        spectrum_unit: state.spectrum_unit,
-        spectrum_kind: state.spectrum_kind,
+        spectrum_values: state.spectrum_values().map(|v| v.as_slice()),
+        spectrum_unit: state.axis.unit,
+        spectrum_kind: state.axis.kind,
         flight_path_m: state.beamline.flight_path_m,
         delay_us: state.beamline.delay_us,
         n_tof,
@@ -331,22 +331,8 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
     let measured_points: PlotPoints = (0..n_plot)
         .filter(|&i| x_values[i].is_finite())
         .filter_map(|i| {
-            let ratio = if counts_fit.is_some() {
-                let (sample, open) = match state
-                    .counts_pixel
-                    .as_ref()
-                    .and(state.counts_observed.as_ref())
-                {
-                    Some(d) => (d.sample[i] as f64, d.open[i] as f64),
-                    None => (
-                        state.sample_data.as_ref()?[[i, y, x]],
-                        state.open_beam_data.as_ref()?[[i, y, x]],
-                    ),
-                };
-                if open == 0.0 {
-                    return None;
-                }
-                sample / (state.counts_charge_ratio() * open)
+            let ratio = if let Some(f) = counts_fit {
+                *f.observed_transmission.get(i)?
             } else {
                 norm.transmission[[i, y, x]]
             };
@@ -354,21 +340,8 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
         })
         .collect();
     let measured_line = Line::new("Measured", measured_points);
-    let fit_line = if let Some(f) = counts_fit {
-        let c = state.counts_charge_ratio();
-        let pts: PlotPoints = x_values
-            .iter()
-            .zip(f.expected_sample.iter().zip(&f.expected_open))
-            .filter(|(_, (_, o))| **o > 0.0)
-            .map(|(&x, (&s, &o))| [x, s / (c * o)])
-            .collect();
-        Some(Line::new("Fitted transmission", pts))
-    } else {
-        state
-            .pixel_fit_result
-            .as_ref()
-            .and_then(|result| design::build_fit_line(state, result, &x_values, n_plot))
-    };
+    let fit_line = crate::guided::analyze::selected_pixel_fit_result_for_overlay(state, y, x)
+        .and_then(|result| design::build_fit_line(state, &result, &x_values, n_plot));
     let plot_height = ui.available_height().clamp(200.0, 400.0);
     Plot::new("studio_spectrum")
         .height(plot_height)
@@ -429,9 +402,7 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
                     let (rect, _) =
                         ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                     ui.painter().circle_filled(rect.center(), 4.0, dot_color);
-                    if state.uncertainty_is_estimated {
-                        ui.label(format!("{}: {:.4e}", entry.symbol, result.densities[i]));
-                    } else {
+                    {
                         let unc_str = result
                             .uncertainties
                             .as_ref()
@@ -446,6 +417,13 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
 
+        if result
+            .report
+            .as_ref()
+            .is_some_and(|r| r.errors_scaled_by_residual_variance)
+        {
+            ui.label("Standard errors scaled by the residual variance");
+        }
         let enabled_individual_count = state
             .isotope_entries
             .iter()
@@ -466,12 +444,7 @@ fn analysis_spectrum_column(ui: &mut egui::Ui, state: &mut AppState) {
                             let (rect, _) = ui
                                 .allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                             ui.painter().circle_filled(rect.center(), 4.0, dot_color);
-                            if state.uncertainty_is_estimated {
-                                ui.label(format!(
-                                    "{}: {:.4e}",
-                                    group.name, result.densities[group_idx]
-                                ));
-                            } else {
+                            {
                                 let unc_str = result
                                     .uncertainties
                                     .as_ref()

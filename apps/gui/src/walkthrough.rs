@@ -96,10 +96,7 @@ fn accessible_workflow_cards() {
     activate(&mut gui, Role::Link, "Normalize");
     let s = &gui.state().state;
     assert_eq!(s.beamline.delay_us, 0.);
-    assert_eq!(
-        s.spectrum_values.as_ref().unwrap().as_slice(),
-        [0.75, 2.75, 8.75]
-    );
+    assert_eq!(s.spectrum_values().unwrap().as_slice(), [0.75, 2.75, 8.75]);
     let e = |raw: f64| 0.5 * 1.67492749804e-27 * (20e6 / (raw - 0.25)).powi(2) / 1.602176634e-19;
     for (&actual, (lo, hi)) in s
         .energies
@@ -108,7 +105,7 @@ fn accessible_workflow_cards() {
         .iter()
         .zip([(1., 3.), (3., 9.)])
     {
-        assert!((actual / (e(lo) * e(hi)).sqrt() - 1.).abs() < 1e-8);
+        assert!((actual / e((lo + hi) / 2.) - 1.).abs() < 1e-8);
     }
     assert_eq!(s.beamline.flight_path_m, 20.);
     missing_flight_path(&mut gui);
@@ -185,7 +182,7 @@ fn missing_flight_path(gui: &mut Gui) {
         let energies = s.energies.as_ref().unwrap();
         assert_eq!(energies.len(), 16);
         let e = |t: f64| 0.5 * 1.67492749804e-27 * (12.5e6 / t).powi(2) / 1.602176634e-19;
-        assert!((energies[0] / (e(400.) * e(410.)).sqrt() - 1.).abs() < 1e-8);
+        assert!((energies[0] / e(405.) - 1.).abs() < 1e-8);
         activate(gui, Role::Link, "Analyze");
         choose_panel(gui, "Normalized transmission");
         press(gui, "●");
@@ -247,7 +244,7 @@ fn measured_tiff_axis_and_normalization() {
             (2, 1, 1),
             7.,
         )));
-        state.spectrum_values = Some(std::sync::Arc::new(vec![100., 200., 300.]));
+        state.axis.values = vec![100., 200., 300.];
         gui.run_steps(2);
         assert!(gui.state().state.normalized.is_none());
         assert!(
@@ -274,6 +271,7 @@ fn measured_tiff_axis_and_normalization() {
         }
         let state = &mut gui.state_mut().state;
         assert!(state.preparation_error.is_none());
+        state.unweighted = true;
         crate::guided::normalize::prepare_transmission(state);
         if mode == crate::state::InputMode::Hdf5Histogram {
             assert!(state.status_message.contains("flight path is required"));
@@ -334,7 +332,7 @@ fn measured_tiff_axis_and_normalization() {
     assert!(gui.query_by_label("ROI → Single Spectrum").is_none());
     let energy = |t: f64| 0.5 * 1.67492749804e-27 * (25e6 / t).powi(2) / 1.602176634e-19;
     for (i, &actual) in state.energies.as_ref().unwrap().iter().enumerate() {
-        let expected = (energy(fixture::edge(i)) * energy(fixture::edge(i + 1))).sqrt();
+        let expected = energy((fixture::edge(i) + fixture::edge(i + 1)) / 2.);
         assert!(
             (actual / expected - 1.).abs() < 1e-8,
             "frame {i}: {actual} vs {expected} eV"
@@ -367,11 +365,11 @@ fn measured_tiff_axis_and_normalization() {
         (state.normalized.as_ref().unwrap().transmission[[0, 2, 2]] - 0.5 * s / o).abs() < 1e-12
     );
     assert_eq!(state.counts_charge_ratio(), 2.);
-    let times = state.spectrum_values.clone().unwrap();
+    let times = state.axis.values.clone();
     let energy = state.energies.as_ref().unwrap()[0];
     activate(&mut gui, Role::Link, "Configure");
     number(&mut gui, "Flight Path (m):", 50.);
-    assert_eq!(gui.state().state.spectrum_values.as_ref().unwrap(), &times);
+    assert_eq!(gui.state().state.spectrum_values().unwrap(), &times);
     assert!((gui.state().state.energies.as_ref().unwrap()[0] / energy - 4.).abs() < 1e-10);
     activate(&mut gui, Role::Link, "Analyze");
     experiment::region(&mut gui);
@@ -438,7 +436,10 @@ fn configure(gui: &mut Gui) {
     activate(gui, Role::Link, "Configure");
     number(gui, "Flight Path (m):", fixture::PATH_M);
     number(gui, "Delay (μs):", fixture::T0_US);
+    number(gui, "Temperature (K):", fixture::TEMPERATURE_K);
     activate(gui, Role::CheckBox, "Enable broadening");
+    number(gui, "Timing W (µs)", 1.);
+    number(gui, "Path W (m)", 0.01);
     press(gui, "Add Isotope...");
     press(gui, "Fe");
     press(gui, "Fe-56 (91.75%)");
@@ -572,11 +573,7 @@ fn both_panels_fit_and_restore_a_pixel() {
     }
     press(&mut gui, "Sample counts (TOF slice):");
     let state = &gui.state().state;
-    assert!(
-        state.pixel_fit_result.is_none()
-            && state.counts_pixel.is_none()
-            && state.counts_observed.is_none()
-    );
+    assert!(state.pixel_fit_result.is_none() && state.counts_pixel.is_none());
     drop(gui);
     let mut gui = start();
     pick(&mut gui, "📂 Open", &saved);
@@ -736,8 +733,9 @@ fn forward_and_trace_tools() {
     assert_eq!(report.energies.len(), 100);
     let matrix = 0.65_f64;
     let ppm = 1000.;
-    let base = (-0.8 * sigma(fe.awr, 296., 1.)).exp();
-    let contrast = base * (-(-ppm * 1e-6 * matrix * sigma(19., 296., 1.)).exp_m1());
+    let base = (-0.8 * sigma(fe.awr, s.detect_temperature_k, 1.)).exp();
+    let contrast =
+        base * (-(-ppm * 1e-6 * matrix * sigma(19., s.detect_temperature_k, 1.)).exp_m1());
     let snr = contrast * (s.detect_i0 / base).sqrt();
     assert!((report.peak_snr - snr).abs() < 1e-9);
     assert!((report.peak_delta_t_per_ppm * ppm - contrast).abs() < 1e-11);

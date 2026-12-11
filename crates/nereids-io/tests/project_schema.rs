@@ -56,6 +56,29 @@ fn settings_calibration_and_edges() {
     assert_eq!(saved.counts, source.counts);
     assert_eq!(saved.calibration, source.calibration);
     assert_eq!(saved.measured_edges_us, source.measured_edges_us);
+    assert_eq!(saved.schema_version, "2.1");
+    for version in ["v1", "v2"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("tests/data/project-{version}.h5"));
+        let old = load_project(&path).unwrap();
+        let migrated = dir.path().join(format!("{version}.h5"));
+        save_project(&migrated, &old).unwrap();
+        let reloaded = load_project(&migrated).unwrap();
+        assert_eq!(reloaded.schema_version, "2.1");
+        assert_eq!(reloaded.transmission, old.transmission);
+        assert_eq!(reloaded.counts, old.counts);
+        let file = hdf5::File::open(&migrated).unwrap();
+        assert!(!file.link_exists("config/transmission") && !file.link_exists("config/counts"));
+        assert!(
+            !file
+                .group("config/analysis")
+                .unwrap()
+                .attr_names()
+                .unwrap()
+                .iter()
+                .any(|a| a == "temperature_k" || a == "max_iter")
+        );
+    }
     assert_eq!(saved.load_notice, None);
 }
 
@@ -92,6 +115,22 @@ fn legacy_project_and_truncation() {
     save_project(&path, &snap).unwrap();
     {
         let file = hdf5::File::open_rw(&path).unwrap();
+        let g = file.group("config/analysis").unwrap();
+        g.new_attr::<u32>()
+            .create("max_iter")
+            .unwrap()
+            .write_scalar(&200)
+            .unwrap();
+        g.new_attr::<f64>()
+            .create("temperature_k")
+            .unwrap()
+            .write_scalar(&293.6)
+            .unwrap();
+        g.new_attr::<u8>()
+            .create("fit_temperature")
+            .unwrap()
+            .write_scalar(&0)
+            .unwrap();
         file.group("config")
             .unwrap()
             .relink("analysis", "solver")
@@ -146,8 +185,8 @@ fn invalid_archive_retains_saved_project() {
     {
         let file = hdf5::File::open_rw(&path).unwrap();
         let config = file.group("config").unwrap();
-        config.unlink("counts").unwrap();
-        config.new_dataset::<u32>().create("counts").unwrap();
+        config.unlink("fit").unwrap();
+        config.new_dataset::<u32>().create("fit").unwrap();
     }
     assert!(matches!(load_project(&path), Err(IoError::Hdf5Error(_))));
 }

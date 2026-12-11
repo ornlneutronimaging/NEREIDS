@@ -39,9 +39,10 @@ pub(crate) struct SessionCache {
     /// Whether the sidebar is collapsed (icon-only mode).
     #[serde(default)]
     pub(crate) sidebar_collapsed: bool,
-    /// Vary the transmission amplitude and additive background.
-    #[serde(default, alias = "background_enabled")]
+    #[serde(default, skip_serializing, alias = "background_enabled")]
     pub(crate) transmission_background: bool,
+    #[serde(default)]
+    background: Option<[nereids_analysis::Param; 5]>,
     #[serde(default, alias = "kl_background_enabled")]
     pub(crate) counts_fit_anorm: bool,
     /// Vary the multiplicative baseline.
@@ -144,7 +145,8 @@ impl SessionCache {
             rebin_factor: state.rebin_factor,
             rebin_applied: state.rebin_applied,
             sidebar_collapsed: state.sidebar_collapsed,
-            transmission_background: state.transmission_background,
+            transmission_background: false,
+            background: Some(state.transmission_settings.background),
             counts_fit_anorm: state.counts_fit_anorm,
             baseline_enabled: state.baseline_enabled,
             counts_charge_ratio_override: state.counts_charge_ratio_override,
@@ -260,7 +262,12 @@ impl SessionCache {
 
         state.sidebar_collapsed = self.sidebar_collapsed;
 
-        state.transmission_background = self.transmission_background;
+        if let Some(background) = self.background {
+            state.transmission_settings.background = background;
+        } else if self.transmission_background {
+            state.transmission_settings.background[..3]
+                .fill(nereids_analysis::defaults::background(0., true));
+        }
         state.counts_fit_anorm = self.counts_fit_anorm;
         state.baseline_enabled = self.baseline_enabled;
         state.counts_charge_ratio_override = self

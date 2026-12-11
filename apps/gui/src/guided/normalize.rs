@@ -6,8 +6,8 @@ use crate::state::{
 use crate::widgets::design::{self, NavAction};
 use crate::widgets::image_view::show_preview;
 use egui_plot::{Line, Plot, PlotPoints, VLine};
-use ndarray::{Array3, Axis};
-use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
+use ndarray::Axis;
+use nereids_io::spectrum::SpectrumUnit;
 use std::sync::Arc;
 
 /// Draw the normalization controls within the guided scroll area.
@@ -65,6 +65,18 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
 fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
     design::card_with_header(ui, "Normalization", None, |ui| match state.input_mode {
         InputMode::TransmissionTiff | InputMode::Hdf5Histogram | InputMode::Hdf5Event => {
+            if state.input_mode == InputMode::TransmissionTiff
+                && ui
+                    .checkbox(
+                        &mut state.unweighted,
+                        "Fit unweighted (scale errors by residual variance)",
+                    )
+                    .changed()
+            {
+                state.normalized = None;
+                state.preparation_error = None;
+                state.clear_analyze_downstream();
+            }
             if state.normalized.is_some() && state.energies.is_some() {
                 let label = if state.open_beam_data.is_some() {
                     "Normalized (sample/OB). Counts-domain fitting available."
@@ -72,7 +84,7 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
                     "Transmission data ready (pre-normalized)."
                 };
                 ui.label(label);
-            } else if state.sample_data.is_some() && state.spectrum_values.is_some() {
+            } else if state.sample_data.is_some() && state.spectrum_values().is_some() {
                 prepare_transmission(state);
                 ui.label(
                     state
@@ -184,16 +196,6 @@ fn preview_image_panel(ui: &mut egui::Ui, state: &mut AppState) {
     );
 }
 
-/// Compute the spatially-averaged transmission spectrum (mean over y, x axes).
-///
-/// Returns `None` when either spatial dimension has length 0, which would cause
-/// `ndarray::mean_axis()` to return `None`.
-fn full_image_average(transmission: &Array3<f64>) -> Option<Vec<f64>> {
-    let avg_x = transmission.mean_axis(Axis(2))?;
-    let avg_xy = avg_x.mean_axis(Axis(1))?;
-    Some(avg_xy.to_vec())
-}
-
 fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
         ui.label("Source:");
@@ -232,67 +234,37 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
     let n_tof = norm.transmission.shape()[0];
 
-    let full_avg_cache_id = egui::Id::new("norm_full_avg_cache");
-    let trans_ptr = norm.transmission.as_ptr() as usize;
-    let cached_full_avg: Option<(usize, Vec<f64>)> = ui.data(|d| d.get_temp(full_avg_cache_id));
-    let full_avg = if let Some((ptr, avg)) = cached_full_avg
-        && ptr == trans_ptr
-    {
-        Some(avg)
+    let (_, h, w) = norm.transmission.dim();
+    let region =
+        state.normalize_spectrum_source == SpectrumDataSource::RoiAverage && !state.rois.is_empty();
+    let data = if region {
+        super::analyze::run::region_data(state, norm)
     } else {
-        let avg = full_image_average(&norm.transmission);
-        if let Some(ref a) = avg {
-            ui.data_mut(|d| d.insert_temp(full_avg_cache_id, (trans_ptr, a.clone())));
-        }
-        avg
+        super::analyze::run::display_spectrum(
+            state,
+            norm,
+            nereids_analysis::Selection::Region(vec![nereids_analysis::Rect {
+                y_start: 0,
+                y_end: h,
+                x_start: 0,
+                x_end: w,
+            }]),
+        )
     };
-
-    let spectrum: Vec<f64> = match state.normalize_spectrum_source {
-        SpectrumDataSource::FullImage => match full_avg {
-            Some(ref avg) => avg.clone(),
-            None => {
-                ui.label("(empty spatial dimensions)");
-                return;
-            }
-        },
-        SpectrumDataSource::RoiAverage => {
-            if let Some(roi) = state.bounding_roi() {
-                match nereids_io::reduce::average_roi(
-                    &norm.transmission,
-                    roi.y_start..roi.y_end,
-                    roi.x_start..roi.x_end,
-                ) {
-                    Ok(avg) => avg.to_vec(),
-                    Err(_) => {
-                        ui.label("Invalid ROI \u{2014} using full image.");
-                        match full_avg {
-                            Some(ref avg) => avg.clone(),
-                            None => {
-                                ui.label("(empty spatial dimensions)");
-                                return;
-                            }
-                        }
-                    }
-                }
-            } else {
-                ui.label("No ROI set \u{2014} showing full image average.");
-                match full_avg {
-                    Some(ref avg) => avg.clone(),
-                    None => {
-                        ui.label("(empty spatial dimensions)");
-                        return;
-                    }
-                }
-            }
+    let spectrum = match data {
+        Ok(d) => d.values,
+        Err(e) => {
+            ui.label(e);
+            return;
         }
     };
 
     let Some((x_values, x_label)) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
         axis: state.normalize_spectrum_axis,
         energies: state.energies.as_deref(),
-        spectrum_values: state.spectrum_values.as_ref().map(|v| v.as_slice()),
-        spectrum_unit: state.spectrum_unit,
-        spectrum_kind: state.spectrum_kind,
+        spectrum_values: state.spectrum_values().map(|v| v.as_slice()),
+        spectrum_unit: state.axis.unit,
+        spectrum_kind: state.axis.kind,
         flight_path_m: state.beamline.flight_path_m,
         delay_us: state.beamline.delay_us,
         n_tof,
@@ -442,20 +414,22 @@ fn prepare(state: &mut AppState) -> Result<(), String> {
         return normalize_hdf5_with_ob(state, energies);
     }
 
-    state.normalized = Some(Arc::new(nereids_io::reduce::NormalizedData {
-        transmission: sample.clone(),
-        uncertainty: ndarray::Array3::from_elem(sample.raw_dim(), 1.0),
-    }));
+    let uncertainty = nereids_analysis::Uncertainty::from_input(None, state.unweighted)
+        .map_err(|e| e.to_string())?;
+    state.normalized = Some(Arc::new(
+        uncertainty.prepare(sample).map_err(|e| e.to_string())?,
+    ));
     state.energies = Some(energies);
-    state.dead_pixels = None;
-    state.file_dead_pixels = None;
-    state.detected_dead_pixels = None;
+    if let Some(message) = state.set_detected_dead_pixels(None) {
+        state.log_provenance(ProvenanceEventKind::ConfigChanged, message);
+    }
     state.uncertainty_is_estimated = true;
     state.log_provenance(
         ProvenanceEventKind::Normalized,
-        "Transmission data prepared (uniform σ=1 — no open-beam data)",
+        "Transmission prepared for an unweighted fit.",
     );
-    state.status_message = "Transmission ready (uniform weighting — chi² is approximate)".into();
+    state.status_message =
+        "Unweighted transmission ready. Reported errors use the residual variance.".into();
     Ok(())
 }
 
@@ -555,53 +529,22 @@ pub(crate) fn beamline_changed(state: &mut AppState) {
 
 /// Compute energy bin centers using the loaded spectrum and its units.
 pub(crate) fn compute_energies(state: &AppState, n_tof: usize) -> Result<Vec<f64>, String> {
-    let values = state.spectrum_values.as_ref().ok_or_else(|| {
+    state.spectrum_values().ok_or_else(|| {
         "No spectrum file loaded — a spectrum file is required to define \
          the energy axis. Load a spectrum file in the Load step before \
          proceeding to normalization."
             .to_string()
     })?;
 
-    if state.spectrum_unit == SpectrumUnit::TofMicroseconds {
+    if state.axis.unit == SpectrumUnit::TofMicroseconds {
         state
             .require_flight_path()
             .map_err(|_| crate::state::MEASURED_TIME_PATH_REQUIRED)?;
     }
-    let energies = match (state.spectrum_unit, state.spectrum_kind) {
-        (SpectrumUnit::TofMicroseconds, SpectrumValueKind::BinEdges) => {
-            nereids_io::tof::tof_edges_to_energy_centers(values, &state.beamline)
-                .map(|a| a.iter().rev().copied().collect())
-                .map_err(|e| format!("{}", e))?
-        }
-        (SpectrumUnit::TofMicroseconds, SpectrumValueKind::BinCenters) => {
-            let energies: Vec<f64> = values
-                .iter()
-                .map(|&tof| {
-                    let corrected = tof - state.beamline.delay_us;
-                    if corrected <= 0.0 || !corrected.is_finite() {
-                        return Err(format!(
-                            "TOF {:.2} \u{03bc}s - delay {:.2} \u{03bc}s = {:.2} \u{03bc}s is not positive",
-                            tof, state.beamline.delay_us, corrected
-                        ));
-                    }
-                    Ok(nereids_core::units::EnergyScale { t0_us: state.beamline.delay_us, flight_path_m: state.beamline.flight_path_m }.energy_ev(tof))
-                })
-                .collect::<Result<Vec<f64>, String>>()?;
-            energies
-        }
-        (SpectrumUnit::EnergyEv, SpectrumValueKind::BinEdges) => {
-            if values.iter().any(|&v| v <= 0.0) {
-                return Err("Energy bin edges must be positive for geometric mean".into());
-            }
-            values.windows(2).map(|w| (w[0] * w[1]).sqrt()).collect()
-        }
-        (SpectrumUnit::EnergyEv, SpectrumValueKind::BinCenters) => {
-            if values.iter().any(|&v| v <= 0.0) {
-                return Err("Energy bin centers must be positive".into());
-            }
-            values.to_vec()
-        }
-    };
+    let scale = crate::panel_settings::geometry(state)
+        .scale(state.axis.unit == SpectrumUnit::TofMicroseconds)
+        .map_err(|e| e.to_string())?;
+    let energies = state.axis.energies(scale).map_err(|e| e.to_string())?;
 
     if energies.len() != n_tof {
         return Err(format!(

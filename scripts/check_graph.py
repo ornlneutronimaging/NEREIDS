@@ -19,8 +19,14 @@ def check(packages):
         name = package["name"]
         for dep in package["dependencies"]:
             other = dep["name"]
+            if name in LAYERS | PATHS | {"nereids-io"} and other == "nereids-analysis":
+                raise SystemExit(f"{name} cannot depend on {other}")
+            if name == "nereids-analysis" and other in workspace - LAYERS - PATHS - {"nereids-io"}:
+                raise SystemExit(f"{name} cannot depend on {other}")
             if dep["kind"] == "dev" and name not in PATHS:
                 continue
+            if name == "nereids-gui" and other in PATHS:
+                raise SystemExit(f"{name} must use nereids-analysis for {other}")
             if other == "nereids-testref" and dep["kind"] != "dev":
                 raise SystemExit(f"{name} may use {other} only for tests")
             if name not in LAYERS | PATHS:

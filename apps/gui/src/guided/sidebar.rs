@@ -695,13 +695,13 @@ fn step_is_complete(step: GuidedStep, state: &AppState) -> bool {
             InputMode::TiffPair => {
                 state.sample_data.is_some()
                     && state.open_beam_data.is_some()
-                    && state.spectrum_values.is_some()
+                    && state.spectrum_values().is_some()
             }
             InputMode::TransmissionTiff => {
-                state.sample_data.is_some() && state.spectrum_values.is_some()
+                state.sample_data.is_some() && state.spectrum_values().is_some()
             }
             InputMode::Hdf5Histogram => {
-                state.sample_data.is_some() && state.spectrum_values.is_some()
+                state.sample_data.is_some() && state.spectrum_values().is_some()
             }
             InputMode::Hdf5Event => {
                 state.hdf5_path.is_some()

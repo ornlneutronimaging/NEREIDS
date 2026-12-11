@@ -4,8 +4,17 @@ use ndarray::{Array2, Array3};
 
 fn minimal_snapshot() -> ProjectSnapshot {
     ProjectSnapshot {
-        transmission: Default::default(),
-        counts: Default::default(),
+        reports: Default::default(),
+        unweighted: false,
+        transmission: FitSettings::for_path(FitPath::Transmission),
+        counts: FitSettings {
+            max_iterations: 20,
+            spectrum: settings::SpectrumSettings {
+                temperature: settings::FitParameter::Fixed(300.),
+                ..Default::default()
+            },
+            ..FitSettings::for_path(FitPath::Counts)
+        },
         calibration: None,
         measured_edges_us: None,
         load_notice: None,

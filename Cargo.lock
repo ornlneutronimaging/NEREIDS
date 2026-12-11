@@ -2587,6 +2587,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "rawpointer",
+ "serde",
 ]
 
 [[package]]
@@ -2617,6 +2618,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.0",
+]
+
+[[package]]
+name = "nereids-analysis"
+version = "0.3.0"
+dependencies = [
+ "ndarray",
+ "nereids-core",
+ "nereids-counts",
+ "nereids-endf",
+ "nereids-io",
+ "nereids-physics",
+ "nereids-transmission",
+ "serde",
+ "tempfile",
 ]
 
 [[package]]
@@ -2664,6 +2680,7 @@ dependencies = [
  "image",
  "log",
  "ndarray",
+ "nereids-analysis",
  "nereids-core",
  "nereids-counts",
  "nereids-endf",
@@ -2697,6 +2714,7 @@ dependencies = [
  "nereids-core",
  "nereids-endf",
  "reqwest",
+ "ron",
  "serde",
  "serde_json",
  "tempfile",

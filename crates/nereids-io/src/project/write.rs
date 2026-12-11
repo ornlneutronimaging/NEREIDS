@@ -157,21 +157,12 @@ pub(super) fn write_config(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<
         .create_group("analysis")
         .map_err(|e| hdf5_err("create /config/analysis", e))?;
     write_str_attr(&solver, "fit_input", &snap.fit_input)?;
-    write_u32_attr(&solver, "max_iter", snap.max_iter)?;
-    write_f64_attr(&solver, "temperature_k", snap.temperature_k)?;
-    write_bool_attr(&solver, "fit_temperature", snap.fit_temperature)?;
+    write_bool_attr(&solver, "unweighted", snap.unweighted)?;
     if let Some(fes) = snap.fit_energy_scale {
         write_bool_attr(&solver, "fit_energy_scale", fes)?;
     }
-    if let Some((fr_min, fr_max)) = snap.fit_energy_range {
-        write_f64_attr(&solver, "fit_energy_range_min_ev", fr_min)?;
-        write_f64_attr(&solver, "fit_energy_range_max_ev", fr_max)?;
-    }
     if let Some(ue) = snap.uncertainty_is_estimated {
         write_bool_attr(&solver, "uncertainty_is_estimated", ue)?;
-    }
-    if let Some(bl) = snap.baseline_enabled {
-        write_bool_attr(&solver, "baseline_enabled", bl)?;
     }
     if let Some(c) = snap.counts_charge_ratio_override {
         write_f64_attr(&solver, "counts_charge_ratio_override", c)?;

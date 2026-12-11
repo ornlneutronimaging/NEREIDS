@@ -1,0 +1,77 @@
+use crate::error::IoError;
+use ndarray::{Array2, ArrayView3, Zip};
+
+pub fn exposure_ratio(charges: Option<(f64, f64)>, override_ratio: Option<f64>) -> f64 {
+    override_ratio
+        .or_else(|| {
+            charges.and_then(|(sample, open)| {
+                let ratio = sample / open;
+                (sample > 0. && open > 0. && ratio.is_finite() && ratio > 0.).then_some(ratio)
+            })
+        })
+        .unwrap_or(1.)
+}
+
+pub fn combine_masks(
+    declared: Option<&Array2<bool>>,
+    detected: Option<&Array2<bool>>,
+) -> Result<Option<Array2<bool>>, IoError> {
+    match (declared, detected) {
+        (Some(a), Some(b)) if a.dim() == b.dim() => {
+            Ok(Some(Zip::from(a).and(b).map_collect(|a, b| *a || *b)))
+        }
+        (Some(_), Some(_)) => Err(IoError::ShapeMismatch(
+            "Check the declared and detected pixel mask dimensions".into(),
+        )),
+        (a, b) => Ok(a.or(b).cloned()),
+    }
+}
+
+pub fn pool_counts(
+    cube: ArrayView3<'_, f64>,
+    pixels: &[(usize, usize)],
+) -> Result<Vec<u64>, IoError> {
+    let (bins, h, w) = cube.dim();
+    if pixels.is_empty() || pixels.iter().any(|&(y, x)| y >= h || x >= w) {
+        return Err(IoError::InvalidParameter(
+            "Select a usable detector region".into(),
+        ));
+    }
+    (0..bins)
+        .map(|k| {
+            pixels.iter().try_fold(0u64, |sum, &(y, x)| {
+                let v = cube[[k, y, x]];
+                if !v.is_finite() || v < 0. || v.fract() != 0. || v >= u64::MAX as f64 {
+                    return Err(IoError::InvalidParameter(
+                        "Supply nonnegative integer counts within the uint64 range".into(),
+                    ));
+                }
+                sum.checked_add(v as u64).ok_or_else(|| {
+                    IoError::InvalidParameter(
+                        "Reduce the region size to avoid count overflow".into(),
+                    )
+                })
+            })
+        })
+        .collect()
+}
+
+pub fn normalize_pooled(
+    arms: &[Vec<u64>; 2],
+    exposure_ratio: f64,
+) -> Result<(Vec<f64>, Vec<f64>, Vec<bool>), IoError> {
+    let cube =
+        |v: &Vec<u64>| ndarray::Array3::from_shape_fn((v.len(), 1, 1), |(i, _, _)| v[i] as f64);
+    let result = super::normalize(
+        &cube(&arms[0]),
+        &cube(&arms[1]),
+        &super::NormalizationParams {
+            proton_charge_sample: exposure_ratio,
+            proton_charge_ob: 1.,
+        },
+        None,
+    )?;
+    let errors: Vec<_> = result.uncertainty.into_iter().collect();
+    let missing = errors.iter().map(|v| *v == f64::INFINITY).collect();
+    Ok((result.transmission.into_iter().collect(), errors, missing))
+}

@@ -14,18 +14,14 @@ pub(crate) fn summary_card(
     uncertainty_is_estimated: bool,
     counts: Option<&crate::counts::PixelFits>,
 ) {
-    let pct = if result.n_total > 0 {
-        100.0 * result.n_converged as f64 / result.n_total as f64
-    } else {
-        0.0
+    let (pct, convergence) =
+        nereids_analysis::convergence_count(result.n_converged, result.n_total);
+    let badge = |q| match q {
+        nereids_analysis::Quality::Good => BadgeVariant::Green,
+        nereids_analysis::Quality::Caution => BadgeVariant::Orange,
+        _ => BadgeVariant::Red,
     };
-    let conv_badge = if pct > 95.0 {
-        BadgeVariant::Green
-    } else if pct > 50.0 {
-        BadgeVariant::Orange
-    } else {
-        BadgeVariant::Red
-    };
+    let conv_badge = badge(convergence);
 
     design::card_with_header(
         ui,
@@ -37,27 +33,14 @@ pub(crate) fn summary_card(
                 result.n_converged, result.n_total, pct
             ));
 
-            let (gof_label, chi2_vals): (_, Vec<f64>) = if let Some(fits) = counts {
-                (
-                    "Half deviance",
-                    fits.iter()
-                        .flatten()
-                        .filter_map(|r| r.as_ref().ok().map(|f| f.half_deviance))
-                        .collect(),
-                )
+            let gof_label = if counts.is_some() {
+                "deviance / dof"
             } else {
-                (
-                    "chi2_r",
-                    result
-                        .chi_squared_map
-                        .iter()
-                        .copied()
-                        .filter(|c| c.is_finite())
-                        .collect(),
-                )
+                "chi2_r"
             };
-            if !chi2_vals.is_empty() {
-                let mean_chi2: f64 = chi2_vals.iter().sum::<f64>() / chi2_vals.len() as f64;
+            if let Some(mean_chi2) =
+                nereids_analysis::map_mean(&result.chi_squared_map, &result.converged_map)
+            {
                 ui.horizontal(|ui| {
                     if uncertainty_is_estimated {
                         ui.label(
@@ -70,58 +53,30 @@ pub(crate) fn summary_card(
                     } else {
                         ui.label(format!("Mean {}: {:.4}", gof_label, mean_chi2));
                     }
-                    let chi2_variant = if mean_chi2 < 2.0 {
-                        BadgeVariant::Green
-                    } else if mean_chi2 < 5.0 {
-                        BadgeVariant::Orange
-                    } else {
-                        BadgeVariant::Red
-                    };
+                    let chi2_variant =
+                        badge(nereids_analysis::Quality::from_reduced(Some(mean_chi2)));
                     let chi2_text = format!("{:.2}", mean_chi2);
                     design::badge(ui, &chi2_text, chi2_variant);
                 });
                 if uncertainty_is_estimated {
                     ui.label(
-                        egui::RichText::new(
-                            "⚠ chi² approximate (uncertainty estimated, not measured)",
-                        )
-                        .small()
-                        .color(crate::theme::semantic::ORANGE),
+                        egui::RichText::new("Standard errors scaled by the residual variance")
+                            .small()
+                            .color(crate::theme::semantic::ORANGE),
                     );
                 }
             }
 
-            if let Some(ref t_map) = result.temperature_map {
-                let (sum_t, count_t) = t_map.iter().zip(result.converged_map.iter()).fold(
-                    (0.0_f64, 0_usize),
-                    |(sum, count), (&t, &conv)| {
-                        if conv && t.is_finite() {
-                            (sum + t, count + 1)
-                        } else {
-                            (sum, count)
-                        }
-                    },
-                );
-                if count_t > 0 {
-                    let mean_t = sum_t / count_t as f64;
-                    ui.label(format!("Mean temperature: {mean_t:.1} K"));
-                }
+            if let Some(mean_t) = result
+                .temperature_map
+                .as_ref()
+                .and_then(|m| nereids_analysis::map_mean(m, &result.converged_map))
+            {
+                ui.label(format!("Mean temperature: {mean_t:.1} K"));
             }
-
-            for (i, label) in result.isotope_labels.iter().enumerate() {
-                if i < result.density_maps.len() {
-                    let map = &result.density_maps[i];
-                    let conv_vals: Vec<f64> = map
-                        .iter()
-                        .zip(result.converged_map.iter())
-                        .filter(|&(_, &conv)| conv)
-                        .map(|(&d, _)| d)
-                        .filter(|&d| d.is_finite())
-                        .collect();
-                    if !conv_vals.is_empty() {
-                        let mean: f64 = conv_vals.iter().sum::<f64>() / conv_vals.len() as f64;
-                        ui.label(format!("{label}: mean density = {:.4e} atoms/barn", mean));
-                    }
+            for (label, map) in result.isotope_labels.iter().zip(&result.density_maps) {
+                if let Some(mean) = nereids_analysis::map_mean(map, &result.converged_map) {
+                    ui.label(format!("{label}: mean density = {mean:.4e} atoms/barn"));
                 }
             }
         },
@@ -346,8 +301,6 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
                     let density = result.density_maps[i][[y, x]];
                     if !density.is_finite() {
                         ui.label(format!("  {}: \u{2014} atoms/barn", entry.symbol));
-                    } else if state.uncertainty_is_estimated {
-                        ui.label(format!("  {}: {:.6e} atoms/barn", entry.symbol, density));
                     } else {
                         let unc = result.uncertainty_maps.get(i).map(|u| u[[y, x]]).map_or(
                             "N/A".to_string(),

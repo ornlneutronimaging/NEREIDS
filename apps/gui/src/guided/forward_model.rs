@@ -213,7 +213,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
                 state.periodic_table_open = true;
                 state.periodic_table_target = PeriodicTableTarget::ForwardModel;
                 state.periodic_table_selected_z = None;
-                state.periodic_table_density = 0.001;
+                state.periodic_table_density = nereids_analysis::defaults::INITIAL_DENSITY;
             }
         });
 
@@ -287,9 +287,7 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         let n = 2000;
         let e_min = 1.0_f64;
         let e_max = 100.0_f64;
-        (0..n)
-            .map(|i| e_min * (e_max / e_min).powf(i as f64 / (n - 1).max(1) as f64))
-            .collect()
+        nereids_analysis::energy_grid(e_min, e_max, n, nereids_analysis::Spacing::Log).unwrap()
     };
 
     let current_grid = state.energies.as_deref();
@@ -319,12 +317,14 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .collect();
 
         let predict = |materials: &[(nereids_endf::resonance::ResonanceData, f64)]| {
-            crate::transmission::preview(
+            nereids_analysis::predict(
                 &energies,
                 materials,
                 state.fm_temperature_k,
                 instrument.as_ref(),
             )
+            .map(|r| r.predicted)
+            .map_err(|e| e.to_string())
         };
         match predict(&isotopes) {
             Ok(combined) => state.fm_spectrum = Some(combined),

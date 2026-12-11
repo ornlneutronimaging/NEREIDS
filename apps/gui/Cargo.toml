@@ -11,13 +11,12 @@ name = "nereids-gui"
 path = "src/main.rs"
 
 [dependencies]
+nereids-analysis.workspace = true
 endf-mat = { workspace = true }
-nereids-counts.workspace = true
 nereids-core = { workspace = true }
 nereids-endf = { workspace = true }
 nereids-physics = { workspace = true }
 nereids-io = { workspace = true, features = ["hdf5"] }
-nereids-transmission.workspace = true
 eframe = { workspace = true }
 egui = { workspace = true }
 egui_extras = { workspace = true }
@@ -54,6 +53,8 @@ egui-file-dialog = { workspace = true }
 winit = { version = "0.30", default-features = false, features = ["wayland-dlopen"] }
 
 [dev-dependencies]
+nereids-counts.workspace = true
+nereids-transmission.workspace = true
 tiff.workspace = true
 rand = "0.9"
 rand_distr = "0.5"
