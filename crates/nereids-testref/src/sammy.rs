@@ -199,6 +199,19 @@ mod inp;
 mod par;
 #[cfg(test)]
 mod samtry;
+#[cfg(test)]
+fn parse_endf_deck(text: &str) -> Result<ResonanceData, nereids_endf::parser::EndfParseError> {
+    // Some SAMMY decks end with a bare file number.
+    let records = text
+        .trim_end()
+        .rsplit_once('\n')
+        .filter(|(_, last)| last.trim() == "2")
+        .map_or(text, |(records, _)| records);
+    nereids_endf::parser::parse_endf(records)
+}
+
+#[cfg(test)]
+mod unbroadened;
 
 use convert::{sammy_to_resonance_data, sammy_to_resonance_data_multi};
 use inp::parse_sammy_inp;

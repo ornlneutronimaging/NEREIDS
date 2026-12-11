@@ -31,8 +31,8 @@ use rayon::prelude::*;
 use nereids_endf::resonance::ResonanceData;
 
 use crate::doppler::{self, DopplerParams, DopplerParamsError};
-use crate::reich_moore;
 use crate::resolution::{self, ResolutionError, ResolutionFunction};
+use crate::xs::{CrossSectionError, CrossSectionPlan};
 
 /// Build the auxiliary extended grid for resolution broadening.
 ///
@@ -187,17 +187,18 @@ fn build_extended_xs_from_base(
     is_data_point: &[bool],
     xs_raw: &[f64],
     rd: &ResonanceData,
-) -> Vec<f64> {
+) -> Result<Vec<f64>, TransmissionError> {
+    let plan = CrossSectionPlan::new(rd)?;
     let mut xs_ext = vec![0.0f64; ext_energies.len()];
     for (data_i, &ext_i) in data_indices.iter().enumerate() {
         xs_ext[ext_i] = xs_raw[data_i];
     }
     for (j, &e) in ext_energies.iter().enumerate() {
         if !is_data_point[j] {
-            xs_ext[j] = reich_moore::cross_sections_at_energy(rd, e).total;
+            xs_ext[j] = plan.evaluate_one(e)?.total;
         }
     }
-    xs_ext
+    Ok(xs_ext)
 }
 
 /// Validate `base_xs` shape against `resonance_data` and `energies`.
@@ -302,6 +303,8 @@ pub enum TransmissionError {
     Doppler(DopplerParamsError),
     /// Doppler broadening input validation failed (e.g. length mismatch).
     DopplerBroadening(crate::doppler::DopplerError),
+    /// Invalid evaluation data or an unsupported energy range.
+    CrossSection(CrossSectionError),
     /// Computation was cancelled via the cancel token.
     Cancelled,
     /// Input array mismatch (e.g. cross-sections vs thicknesses length).
@@ -311,6 +314,7 @@ pub enum TransmissionError {
 impl fmt::Display for TransmissionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::CrossSection(e) => e.fmt(f),
             Self::Resolution(e) => write!(f, "resolution broadening error: {}", e),
             Self::Doppler(e) => write!(f, "Doppler parameter error: {}", e),
             Self::DopplerBroadening(e) => write!(f, "Doppler broadening error: {}", e),
@@ -323,12 +327,19 @@ impl fmt::Display for TransmissionError {
 impl std::error::Error for TransmissionError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::CrossSection(e) => Some(e),
             Self::Resolution(e) => Some(e),
             Self::Doppler(e) => Some(e),
             Self::DopplerBroadening(e) => Some(e),
             Self::Cancelled => None,
             Self::InputMismatch(_) => None,
         }
+    }
+}
+
+impl From<CrossSectionError> for TransmissionError {
+    fn from(e: CrossSectionError) -> Self {
+        Self::CrossSection(e)
     }
 }
 
@@ -604,10 +615,7 @@ pub fn forward_model(
         .par_iter()
         .filter(|(_, thickness)| *thickness > 0.0)
         .map(|(res_data, thickness)| {
-            let unbroadened: Vec<f64> = work_energies
-                .iter()
-                .map(|&e| reich_moore::cross_sections_at_energy(res_data, e).total)
-                .collect();
+            let unbroadened: Vec<f64> = CrossSectionPlan::new(res_data)?.totals(work_energies)?;
             let after_doppler = if sample.temperature_k() > 0.0 {
                 let params = DopplerParams::new(sample.temperature_k(), res_data.awr)?;
                 doppler::doppler_broaden(work_energies, &unbroadened, &params)?
@@ -742,10 +750,7 @@ pub fn broadened_cross_sections_on_working_grid(
                 return Err(TransmissionError::Cancelled);
             }
 
-            let unbroadened: Vec<f64> = work_energies
-                .iter()
-                .map(|&e| reich_moore::cross_sections_at_energy(rd, e).total)
-                .collect();
+            let unbroadened: Vec<f64> = CrossSectionPlan::new(rd)?.totals(work_energies)?;
             if temperature_k > 0.0 {
                 let params = DopplerParams::new(temperature_k, rd.awr)?;
                 doppler::doppler_broaden(work_energies, &unbroadened, &params).map_err(Into::into)
@@ -787,10 +792,7 @@ pub fn unbroadened_cross_sections(
             if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
                 return Err(TransmissionError::Cancelled);
             }
-            let xs: Vec<f64> = energies
-                .iter()
-                .map(|&e| reich_moore::cross_sections_at_energy(rd, e).total)
-                .collect();
+            let xs: Vec<f64> = CrossSectionPlan::new(rd)?.totals(energies)?;
             Ok(xs)
         })
         .collect();
@@ -838,7 +840,7 @@ pub fn broadened_cross_sections_from_base_on_working_grid(
         .map(|(xs_raw, rd)| {
             let xs_work = if let Some((ref ext_energies, ref data_indices)) = ext_grid {
                 let mask = is_data_point.as_ref().unwrap();
-                build_extended_xs_from_base(ext_energies, data_indices, mask, xs_raw, rd)
+                build_extended_xs_from_base(ext_energies, data_indices, mask, xs_raw, rd)?
             } else {
                 xs_raw.clone()
             };
@@ -892,7 +894,7 @@ pub fn broadened_cross_sections_with_analytical_derivative_from_base_on_working_
         .map(|(xs_raw, rd)| {
             let xs_work = if let Some((ref ext_energies, ref data_indices)) = ext_grid {
                 let mask = is_data_point.as_ref().unwrap();
-                build_extended_xs_from_base(ext_energies, data_indices, mask, xs_raw, rd)
+                build_extended_xs_from_base(ext_energies, data_indices, mask, xs_raw, rd)?
             } else {
                 xs_raw.clone()
             };
@@ -1014,10 +1016,10 @@ mod tests {
 
         // Evaluate at a few energies
         let energies = [1.0, 3.0, 6.674, 10.0, 20.0];
-        let xs: Vec<f64> = energies
-            .iter()
-            .map(|&e| reich_moore::cross_sections_at_energy(&data, e).total)
-            .collect();
+        let xs: Vec<f64> = CrossSectionPlan::new(&data)
+            .unwrap()
+            .totals(&energies)
+            .unwrap();
         let trans = beer_lambert(&xs, thickness);
 
         // At 6.674 eV (on resonance), transmission should be much lower
@@ -1049,10 +1051,10 @@ mod tests {
         let energies: Vec<f64> = (0..101).map(|i| 1.0 + (i as f64) * 0.1).collect();
 
         // Direct calculation
-        let xs: Vec<f64> = energies
-            .iter()
-            .map(|&e| reich_moore::cross_sections_at_energy(&data, e).total)
-            .collect();
+        let xs: Vec<f64> = CrossSectionPlan::new(&data)
+            .unwrap()
+            .totals(&energies)
+            .unwrap();
         let t_direct = beer_lambert(&xs, thickness);
 
         // Forward model
@@ -1428,10 +1430,10 @@ mod tests {
         // --- Build expected from first principles ---
 
         // Step 1: Doppler-broadened σ on the data grid.
-        let unbroadened: Vec<f64> = energies
-            .iter()
-            .map(|&e| reich_moore::cross_sections_at_energy(&data, e).total)
-            .collect();
+        let unbroadened: Vec<f64> = CrossSectionPlan::new(&data)
+            .unwrap()
+            .totals(&energies)
+            .unwrap();
         let doppler_params = doppler::DopplerParams::new(temperature, data.awr).unwrap();
         let sigma_d = doppler::doppler_broaden(&energies, &unbroadened, &doppler_params).unwrap();
 

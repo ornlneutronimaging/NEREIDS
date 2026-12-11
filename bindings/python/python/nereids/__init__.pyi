@@ -718,10 +718,8 @@ def cross_sections(
 ) -> dict[str, NDArray[np.float64]]:
     """Compute cross-sections at given energies for an isotope.
 
-    Returns a dict with keys 'total', 'elastic', 'capture', 'fission'.
-
-    Note: MLBW (Multi-Level Breit-Wigner) ranges use SLBW approximation
-    (resonance-resonance interference is ignored).
+    Returns total, elastic, capture, fission, and reaction cross sections in barns.
+    Raises ValueError for an unsupported range at a requested energy.
     """
     ...
 

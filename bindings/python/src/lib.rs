@@ -1067,51 +1067,44 @@ impl PySpatialResult {
 ///     data: ResonanceData for the isotope.
 ///
 /// Returns:
-///     Dictionary with 'total', 'elastic', 'capture', 'fission' arrays.
+///     Dictionary with 'total', 'elastic', 'capture', 'fission', and 'reaction' arrays.
 ///
 /// Raises:
 ///     ValueError: If the grid contains NaN/∞, non-positive entries, or
-///         is not strictly ascending.
+///         is not strictly ascending, or a resonance range is unsupported at a requested energy.
 #[pyfunction]
 fn cross_sections<'py>(
     py: Python<'py>,
     energies: PyReadonlyArray1<f64>,
     data: &PyResonanceData,
 ) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
-    // Validate the full grid up front so invalid input surfaces as ValueError
-    // rather than a release-mode `PanicException` from the per-point
-    // `assert!(energy_ev.is_finite() && energy_ev > 0.0)` guards added to
-    // the SLBW / RML / URR leaf paths.  Sibling PyO3 entries
-    // (`doppler_broaden`, `resolution_broaden`, `forward_model`, etc.)
-    // already validate via this same helper; this entry was the lone gap.
     let e_slice = energies.as_slice()?;
     validate_energy_grid(e_slice)?;
     let e_owned = e_slice.to_vec();
     let res_data = data.inner.clone();
 
-    // Release the GIL for the cross-section computation.
-    // Use cross_sections_on_grid() which precomputes J-group data once,
-    // rather than recomputing per energy point via cross_sections_at_energy().
-    let (total, elastic, capture, fission) = py.detach(move || {
-        let results = nereids_physics::reich_moore::cross_sections_on_grid(&res_data, &e_owned);
-        let mut total = Vec::with_capacity(results.len());
-        let mut elastic = Vec::with_capacity(results.len());
-        let mut capture = Vec::with_capacity(results.len());
-        let mut fission = Vec::with_capacity(results.len());
-        for xs in results {
-            total.push(xs.total);
-            elastic.push(xs.elastic);
-            capture.push(xs.capture);
-            fission.push(xs.fission);
-        }
-        (total, elastic, capture, fission)
-    });
+    let results = py
+        .detach(move || nereids_physics::xs::CrossSectionPlan::new(&res_data)?.evaluate(&e_owned))
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    let mut total = Vec::with_capacity(results.len());
+    let mut elastic = Vec::with_capacity(results.len());
+    let mut capture = Vec::with_capacity(results.len());
+    let mut fission = Vec::with_capacity(results.len());
+    let mut reaction = Vec::with_capacity(results.len());
+    for xs in results {
+        reaction.push(xs.reaction);
+        total.push(xs.total);
+        elastic.push(xs.elastic);
+        capture.push(xs.capture);
+        fission.push(xs.fission);
+    }
 
     let dict = pyo3::types::PyDict::new(py);
     dict.set_item("total", PyArray1::from_vec(py, total))?;
     dict.set_item("elastic", PyArray1::from_vec(py, elastic))?;
     dict.set_item("capture", PyArray1::from_vec(py, capture))?;
     dict.set_item("fission", PyArray1::from_vec(py, fission))?;
+    dict.set_item("reaction", PyArray1::from_vec(py, reaction))?;
     Ok(dict)
 }
 

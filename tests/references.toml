@@ -556,3 +556,155 @@ source = "SAMMY tr157a original listing, extracted by scripts/sammy_lpt_referenc
 ["nereids-endf::parser::parameters::unresolved_fission_flag_layouts"]
 kind = "published"
 source = "ENDF-102 section 2.3, LRU=2 LRF=1, cases A and B. LSSF occupies L1 of the spin and radius record."
+
+["nereids-physics::xs::channel::tests::test_wave_number_u238"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D.1, neutron laboratory wave number k, rho = ka and g = (2J+1)/(2(2I+1)); CODATA 2018."
+
+["nereids-physics::xs::channel::tests::test_rho_u238"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D.1, neutron laboratory wave number k, rho = ka and g = (2J+1)/(2(2I+1)); CODATA 2018."
+
+["nereids-physics::xs::channel::tests::test_statistical_weight"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D.1, neutron laboratory wave number k, rho = ka and g = (2J+1)/(2(2I+1)); CODATA 2018."
+
+["nereids-physics::xs::channel::tests::test_pi_over_k2_u238"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D.1, neutron laboratory wave number k, rho = ka and g = (2J+1)/(2(2I+1)); CODATA 2018."
+
+["nereids-physics::xs::channel::tests::test_k_squared_negative_energy"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D.1, neutron laboratory wave number k, rho = ka and g = (2J+1)/(2(2I+1)); CODATA 2018."
+
+["nereids-physics::xs::channel::tests::test_wave_number_from_cm_negative_energy"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D.1, neutron laboratory wave number k, rho = ka and g = (2J+1)/(2(2I+1)); CODATA 2018."
+
+["nereids-physics::xs::penetrability::tests::test_penetrability_l0"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_penetrability_l1"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_penetrability_l2"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_shift_factor_l0"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_shift_factor_l1"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_phase_shift_l0"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_phase_shift_l1"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_phase_shift_small_rho"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_shift_factor_closed_l0"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_shift_factor_closed_l1_continuity"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_shift_factor_closed_l1_exact"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_shift_factor_closed_l2_exact"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::penetrability::tests::test_phase_shift_continuous_across_pole"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere penetration, shift and phase functions; closed-channel shift from logarithmic derivative of the decaying radial wave."
+
+["nereids-physics::xs::coulomb::tests::coulomb_zero_eta_l0_matches_hard_sphere"]
+kind = "closed-form"
+source = "NIST DLMF 33.2, 33.5 and 33.14: Sommerfeld parameter, neutral Coulomb functions and Coulomb Wronskian."
+
+["nereids-physics::xs::coulomb::tests::sommerfeld_eta_neutral_is_zero"]
+kind = "closed-form"
+source = "NIST DLMF 33.2, 33.5 and 33.14: Sommerfeld parameter, neutral Coulomb functions and Coulomb Wronskian."
+
+["nereids-physics::xs::coulomb::tests::sommerfeld_eta_proton_oxygen_known_value"]
+kind = "closed-form"
+source = "NIST DLMF 33.2, 33.5 and 33.14: Sommerfeld parameter, neutral Coulomb functions and Coulomb Wronskian."
+
+["nereids-physics::xs::coulomb::tests::coulomb_wronskian_identity"]
+kind = "closed-form"
+source = "NIST DLMF 33.2, 33.5 and 33.14: Sommerfeld parameter, neutral Coulomb functions and Coulomb Wronskian."
+
+["nereids-physics::slbw_elastic_oracle::slbw_elastic_matches_u_matrix_oracle_high_rho_at_peak"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, isolated s-wave scattering from pi g |1-U|^2 / k^2."
+
+["nereids-physics::slbw_elastic_oracle::slbw_elastic_matches_u_matrix_oracle_high_rho_off_peak"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, isolated s-wave scattering from pi g |1-U|^2 / k^2."
+
+["nereids-physics::slbw_elastic_oracle::slbw_elastic_matches_u_matrix_oracle_low_rho_swave"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, isolated s-wave scattering from pi g |1-U|^2 / k^2."
+
+["nereids-physics::slbw_velocity_factor::slbw_capture_scales_as_one_over_v_below_resonance"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, isolated s-wave capture tail is proportional to 1/v at E much less than Er."
+
+["nereids-physics::slbw_velocity_factor::mlbw_capture_scales_as_one_over_v_below_resonance"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, isolated s-wave capture tail is proportional to 1/v at E much less than Er."
+
+["nereids-physics::xs::tests::empty_spin_channels_scatter"]
+kind = "closed-form"
+source = "ENDF-102 section 2.4.20, Eq. 2.9: 4 pi (2l+1) sin²(phi_l) / k². CODATA 2018 at 4 eV and AWR=4."
+
+["nereids-physics::xs::tests::file_three_background_in_its_energy_interval"]
+kind = "closed-form"
+source = "ENDF-102 sections 0.5 and 3.4: linear interpolation within the MT table and MT1 = MT2 + MT3."
+
+["nereids-physics::xs::tests::unresolved_file_three_ownership"]
+kind = "closed-form"
+source = "ENDF-102 section 2.3, LSSF=0 versus LSSF=1; for zero compound widths the s-wave potential cross section is 4 pi a²."
+
+["nereids-physics::xs::tests::neutral_channel_functions_at_unit_radius"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, neutral hard-sphere functions for l = 0, 1, 2, 3 at rho = 1."
+
+["nereids-physics::xs::tests::thermal_capture_hafnium_and_tantalum"]
+kind = "published"
+source = "Mughabghab, Atlas of Neutron Resonances, as tabulated in Evaluation of Neutron Nuclear Data on Hafnium Isotopes for JENDL-4, Table 3: Hf-177 375 ± 10 b (quoted uncertainty). Barry et al., Ann. Nucl. Energy 208 (2024) 110778, Table 1: Ta-181 ENDF/B-VIII.0 21.1 b (0.05 b rounding), Atlas 2018 20.4 ± 0.3 b. The library lies outside the Atlas uncertainty."
+
+["nereids-testref::sammy::unbroadened::tr101_aluminum_p_waves"]
+kind = "other-implementation"
+source = "SAMMY samtry distributed answer tests/data/samtry/tr101_al27_total_xs_new_format/answers/raa.plt (Th_initial, keV); fixture revision v0.3.0 of the NEREIDS distribution."
+
+["nereids-testref::sammy::unbroadened::tr037_nickel_reconstruction"]
+kind = "other-implementation"
+source = "SAMMY samtry distributed answer tests/data/samtry/tr037_ni60_transmission_reconstruct/answers/r06.plt (reconstructed total, eV); fixture revision v0.3.0 of the NEREIDS distribution."
+
+["nereids-testref::sammy::unbroadened::tr050_cobalt_total"]
+kind = "other-implementation"
+source = "SAMMY samtry distributed answer tests/data/samtry/tr050_co59_transmission_endf/answers/raa.plt (Th_initial, keV); fixture revision v0.3.0 of the NEREIDS distribution."
+
+["nereids-physics::xs::tests::file_three_owns_the_upper_resonance_limit"]
+kind = "published"
+source = "File 3 MT1 at the right limit of the last File 2 range in the distributed ENDF evaluations: Ta-181 at 5000 eV, 21.32 b; Hf-177 at 50000 eV, 9.728018 b."
+
+["nereids-physics::xs::tests::two_levels_interfere_in_one_spin_group"]
+kind = "closed-form"
+source = "ENDF-102 Appendix D, MLBW elastic collision matrix at zero phase. At the midpoint of two equal running widths the dispersive terms cancel and |1-U|² = (Gn G / (delta²+G²/4))²."

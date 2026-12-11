@@ -1,0 +1,24 @@
+## evaluate_one
+
+```rust
+use nereids_physics::xs::CrossSectionPlan;
+fn thermal_capture(plan: &CrossSectionPlan<'_>) -> Result<f64, nereids_physics::xs::CrossSectionError> {
+    Ok(plan.evaluate_one(0.0253)?.capture)
+}
+```
+
+## CrossSections
+
+```rust
+use nereids_physics::xs::CrossSections;
+let xs = CrossSections::default();
+assert_eq!(xs.reaction, xs.total - xs.elastic);
+```
+
+## CrossSectionError
+
+```rust
+use nereids_physics::xs::CrossSectionError;
+let error = CrossSectionError::InvalidEnergy(-1.0);
+assert!(error.to_string().contains("-1"));
+```

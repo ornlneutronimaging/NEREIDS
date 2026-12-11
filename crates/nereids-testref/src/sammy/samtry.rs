@@ -3,9 +3,9 @@ use nereids_endf::parser::parse_endf;
 use nereids_endf::resonance::ResonanceData;
 use nereids_physics::auxiliary_grid;
 use nereids_physics::doppler::{self, DopplerParams};
-use nereids_physics::reich_moore;
 use nereids_physics::resolution::{self, ResolutionFunction, ResolutionParams};
 use nereids_physics::transmission::{self, InstrumentParams};
+use nereids_physics::xs::CrossSectionPlan;
 
 use std::path::PathBuf;
 
@@ -57,9 +57,10 @@ fn validate_unbroadened_cross_sections(
     let mut n_above = 0;
     let mut worst_energy_kev = 0.0;
 
+    let plan = CrossSectionPlan::new(&resonance_data).unwrap();
     for rec in reference {
         let energy_ev = rec.energy_kev * 1000.0;
-        let xs = reich_moore::cross_sections_at_energy(&resonance_data, energy_ev);
+        let xs = plan.evaluate_one(energy_ev).unwrap();
         let nereids_total = xs.total;
         let sammy_total = rec.theory_initial;
 
@@ -402,12 +403,16 @@ fn validate_unbroadened_cross_sections_multi(
     let mut n_above = 0;
     let mut worst_energy_kev = 0.0;
 
+    let plans: Vec<_> = multi
+        .iter()
+        .map(|(rd, abundance)| (CrossSectionPlan::new(rd).unwrap(), *abundance))
+        .collect();
     for rec in reference {
         let energy_ev = rec.energy_kev * 1000.0;
 
         let mut nereids_total = 0.0;
-        for (rd, abundance) in &multi {
-            let xs = reich_moore::cross_sections_at_energy(rd, energy_ev);
+        for (plan, abundance) in &plans {
+            let xs = plan.evaluate_one(energy_ev).unwrap();
             nereids_total += abundance * xs.total;
         }
 
@@ -483,9 +488,12 @@ fn validate_broadened_fission(
     let (ext_energies, data_indices) =
         auxiliary_grid::build_extended_grid(&energies, res_params, &resonances);
 
-    let unbroadened: Vec<f64> = ext_energies
-        .iter()
-        .map(|&e| reich_moore::cross_sections_at_energy(&resonance_data, e).fission)
+    let unbroadened: Vec<f64> = CrossSectionPlan::new(&resonance_data)
+        .unwrap()
+        .evaluate(&ext_energies)
+        .unwrap()
+        .into_iter()
+        .map(|xs| xs.fission)
         .collect();
 
     let after_doppler = if inp.temperature_k > 0.0 {
@@ -562,7 +570,7 @@ fn load_samtry_endf_case(
         .unwrap_or_else(|e| panic!("failed to read answers/{plt_name}: {e}"));
 
     let inp = parse_sammy_inp(&inp_content).unwrap();
-    let rd = parse_endf(&endf_content).unwrap();
+    let rd = parse_endf_deck(&endf_content).unwrap();
     let plt = parse_sammy_plt(
         &plt_content,
         plot_energy_to_kev(&inp_content, inp.energy_max_ev),
@@ -581,9 +589,10 @@ fn validate_unbroadened_with_resonance_data(
     let mut n_above = 0;
     let mut worst_energy_kev = 0.0;
 
+    let plan = CrossSectionPlan::new(rd).unwrap();
     for rec in reference {
         let energy_ev = rec.energy_kev * 1000.0;
-        let xs = reich_moore::cross_sections_at_energy(rd, energy_ev);
+        let xs = plan.evaluate_one(energy_ev).unwrap();
         let nereids_total = xs.total;
         let sammy_total = rec.theory_initial;
 

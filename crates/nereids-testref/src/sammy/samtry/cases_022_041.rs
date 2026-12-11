@@ -405,9 +405,10 @@ fn test_tr037_ni60_unbroadened() {
     let mut n_above = 0;
     let mut worst_energy_kev = 0.0;
 
+    let plan = CrossSectionPlan::new(&resonance_data).unwrap();
     for rec in &plt {
         let energy_ev = rec.energy_kev * 1000.0;
-        let xs = reich_moore::cross_sections_at_energy(&resonance_data, energy_ev);
+        let xs = plan.evaluate_one(energy_ev).unwrap();
         let nereids_total = xs.total;
         let sammy_total = rec.data;
 

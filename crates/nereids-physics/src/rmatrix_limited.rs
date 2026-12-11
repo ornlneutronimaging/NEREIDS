@@ -69,7 +69,7 @@ use num_complex::Complex64;
 use nereids_core::constants::{LOG_FLOOR, NEAR_ZERO_FLOOR, PIVOT_FLOOR, QUANTUM_NUMBER_EPS};
 use nereids_endf::resonance::{ParticlePair, RmlRange, SpinGroup};
 
-use crate::{channel, coulomb, penetrability};
+use crate::xs::{channel, coulomb, penetrability};
 
 /// Pre-allocated workspace for RML cross-section evaluation.
 ///
@@ -191,16 +191,8 @@ fn resize_and_zero_bool(buf: &mut Vec<bool>, len: usize) {
 /// A single `RmlWorkspace` is allocated once and reused across spin groups.
 ///
 /// # Panics
-/// Panics if `energy_ev` is not finite or is non-positive.  This is a
-/// defensive guard at the public boundary; the Python wrapper and the
-/// SAMMY-style dispatcher already validate the energy grid via
-/// `validate_energy_grid`, so this assertion only fires for direct
-/// callers (other Rust crates, tests) that bypass the grid check.
-pub fn cross_sections_for_rml_range(rml: &RmlRange, energy_ev: f64) -> (f64, f64, f64, f64) {
-    // Defensive input validation at the public boundary (issue #558).
-    // See `urr::urr_cross_sections` for rationale.  Catches malformed
-    // energies before any spin-group iteration, where empty spin-group
-    // vecs would otherwise silently return (0, 0, 0, 0) for NaN/∞.
+/// Panics for nonpositive or non-finite energy.
+pub(super) fn cross_sections_for_rml_range(rml: &RmlRange, energy_ev: f64) -> (f64, f64, f64, f64) {
     assert!(
         energy_ev.is_finite() && energy_ev > 0.0,
         "expected positive finite energy_ev, got {energy_ev}"
@@ -1498,15 +1490,6 @@ mod tests {
         );
         assert!(cap.is_finite(), "σ_capture must be finite, got {cap}");
     }
-
-    // ─── Defensive input validation at the public boundary ──────────────────
-    //
-    // `cross_sections_for_rml_range` is `pub`, so it can be called directly
-    // from any crate without going through the Python wrapper's
-    // `validate_energy_grid`.  An empty `spin_groups` vec would otherwise
-    // silently return (0, 0, 0, 0) for malformed energies, hiding caller
-    // bugs.  The entry assertion fires before any spin-group iteration.
-    // See issue #558.
 
     fn make_empty_rml() -> nereids_endf::resonance::RmlRange {
         nereids_endf::resonance::RmlRange {

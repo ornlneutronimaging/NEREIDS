@@ -304,7 +304,7 @@ class TestCrossSections:
     def test_basic(self, u238_data, energy_grid):
         xs = nereids.cross_sections(energy_grid, u238_data)
         assert isinstance(xs, dict)
-        for key in ("total", "elastic", "capture", "fission"):
+        for key in ("total", "elastic", "capture", "fission", "reaction"):
             assert key in xs
             arr = np.asarray(xs[key])
             assert arr.shape == energy_grid.shape

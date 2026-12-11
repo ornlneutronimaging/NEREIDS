@@ -1191,9 +1191,12 @@ mod tests {
         }
         energies.sort_by(|a, b| a.partial_cmp(b).unwrap());
         energies.dedup();
-        let unbroadened: Vec<f64> = energies
-            .iter()
-            .map(|&e| crate::reich_moore::cross_sections_at_energy(&data, e).capture)
+        let unbroadened: Vec<f64> = crate::xs::CrossSectionPlan::new(&data)
+            .unwrap()
+            .evaluate(&energies)
+            .unwrap()
+            .into_iter()
+            .map(|xs| xs.capture)
             .collect();
 
         // Apply FGM Doppler broadening.

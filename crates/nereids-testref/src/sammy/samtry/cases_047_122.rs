@@ -144,12 +144,16 @@ fn test_tr055_natfe_unbroadened() {
     let mut n_above = 0;
     let mut worst_energy_kev = 0.0;
 
+    let plans: Vec<_> = multi
+        .iter()
+        .map(|(rd, abundance)| (CrossSectionPlan::new(rd).unwrap(), *abundance))
+        .collect();
     for rec in &plt {
         let energy_ev = rec.energy_kev * 1000.0;
 
         let mut nereids_total = 0.0;
-        for (rd, ab) in &multi {
-            let xs = reich_moore::cross_sections_at_energy(rd, energy_ev);
+        for (plan, ab) in &plans {
+            let xs = plan.evaluate_one(energy_ev).unwrap();
             nereids_total += ab * xs.total;
         }
 

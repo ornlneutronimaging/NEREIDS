@@ -1,0 +1,332 @@
+//! Neutron cross sections in barns at laboratory energies in eV.
+
+mod breit_wigner;
+pub(crate) mod channel;
+pub(crate) mod coulomb;
+pub(crate) mod penetrability;
+mod reich;
+mod resolved;
+mod unresolved;
+
+use crate::rmatrix_limited;
+use nereids_core::constants::QUANTUM_NUMBER_EPS;
+use nereids_endf::resonance::Resonance;
+use nereids_endf::resonance::{
+    ResonanceData, ResonanceFormalism, ResonanceRange, RmlRange, SmoothCrossSections,
+};
+use resolved::Orbital;
+use unresolved::Unresolved;
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CrossSections {
+    pub total: f64,
+    pub elastic: f64,
+    pub capture: f64,
+    pub fission: f64,
+    /// Nonelastic cross section in barns.
+    pub reaction: f64,
+}
+
+type Components = (f64, f64, f64, f64);
+
+#[derive(Debug)]
+pub enum CrossSectionError {
+    InvalidEnergy(f64),
+    UnsupportedRange { energy_ev: f64, range_index: usize },
+    InvalidData(&'static str),
+}
+
+impl std::fmt::Display for CrossSectionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidEnergy(e) => {
+                write!(f, "expected a positive finite neutron energy, got {e} eV")
+            }
+            Self::UnsupportedRange {
+                energy_ev,
+                range_index,
+            } => write!(
+                f,
+                "resonance range {range_index} cannot be evaluated at {energy_ev} eV"
+            ),
+            Self::InvalidData(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for CrossSectionError {}
+
+struct SpinGroup<R> {
+    j: f64,
+    g_j: f64,
+    resonances: Vec<R>,
+}
+
+fn group_resonances<R>(
+    resonances: &[Resonance],
+    spin: f64,
+    build: impl Fn(&Resonance) -> R,
+) -> Vec<SpinGroup<R>> {
+    let mut groups: Vec<SpinGroup<R>> = vec![];
+    for res in resonances {
+        let j = res.j;
+        if let Some(group) = groups
+            .iter_mut()
+            .find(|group| (group.j - j).abs() < QUANTUM_NUMBER_EPS)
+        {
+            group.resonances.push(build(res));
+        } else {
+            groups.push(SpinGroup {
+                j,
+                g_j: channel::statistical_weight(j, spin),
+                resonances: vec![build(res)],
+            });
+        }
+    }
+    groups
+}
+
+enum Formalism<'a> {
+    Resolved(Vec<Orbital>),
+    Limited(&'a RmlRange),
+    Unresolved(Unresolved),
+    SmoothOnly,
+    Unsupported,
+}
+
+struct Range<'a> {
+    data: &'a ResonanceRange,
+    half_open: bool,
+    formalism: Formalism<'a>,
+}
+
+/// Energy-independent parameters for one ENDF material.
+pub struct CrossSectionPlan<'a> {
+    smooth: &'a SmoothCrossSections,
+    ranges: Vec<Range<'a>>,
+}
+
+impl<'a> CrossSectionPlan<'a> {
+    /// Prepare energy-independent resonance parameters for a material.
+    pub fn new(data: &'a ResonanceData) -> Result<Self, CrossSectionError> {
+        if !data.awr.is_finite() || data.awr <= 0.0 {
+            return Err(CrossSectionError::InvalidData(
+                "invalid material mass ratio",
+            ));
+        }
+        for tab in data
+            .smooth
+            .values()
+            .chain(data.ranges.iter().filter_map(|r| r.ap_table.as_ref()))
+        {
+            if tab.points.is_empty()
+                || tab
+                    .points
+                    .iter()
+                    .any(|(x, y)| !x.is_finite() || !y.is_finite())
+                || tab.points.windows(2).any(|pair| pair[0].0 > pair[1].0)
+                || tab.boundaries.len() != tab.interp_codes.len()
+                || tab
+                    .boundaries
+                    .last()
+                    .is_some_and(|&n| n != tab.points.len())
+                || tab.boundaries.windows(2).any(|n| n[0] >= n[1])
+                || tab.interp_codes.iter().any(|law| !(1..=5).contains(law))
+            {
+                return Err(CrossSectionError::InvalidData(
+                    "invalid interpolation table",
+                ));
+            }
+        }
+        let mut ranges = Vec::with_capacity(data.ranges.len());
+        for (i, range) in data.ranges.iter().enumerate() {
+            if !range.energy_low.is_finite()
+                || !range.energy_high.is_finite()
+                || range.energy_high < range.energy_low
+            {
+                return Err(CrossSectionError::InvalidData("invalid resonance interval"));
+            }
+            if !range.scattering_radius.is_finite()
+                || !range.target_spin.is_finite()
+                || range.l_groups.iter().any(|g| {
+                    !g.apl.is_finite()
+                        || !g.qx.is_finite()
+                        || !g.awr.is_finite()
+                        || g.resonances.iter().any(|r| {
+                            [r.energy, r.j, r.gn, r.gg, r.gfa, r.gfb]
+                                .iter()
+                                .any(|v| !v.is_finite())
+                        })
+                })
+            {
+                return Err(CrossSectionError::InvalidData(
+                    "non-finite resolved parameters",
+                ));
+            }
+            let half_open = match data.ranges.get(i + 1) {
+                Some(next) if next.energy_low == range.energy_high => match next.formalism {
+                    ResonanceFormalism::SLBW | ResonanceFormalism::MLBW => next.resolved,
+                    _ => next.is_evaluable(next.energy_low),
+                },
+                _ => [1, 2, 3, 18, 102]
+                    .iter()
+                    .filter_map(|mt| data.smooth.get(mt))
+                    .any(|t| {
+                        t.points[0].0 <= range.energy_high
+                            && range.energy_high < t.points[t.points.len() - 1].0
+                    }),
+            };
+            let formalism = if !range.is_evaluable(range.energy_low) {
+                Formalism::Unsupported
+            } else {
+                match range.formalism {
+                    ResonanceFormalism::Unresolved => {
+                        let urr = range.urr.as_deref().unwrap();
+                        if urr.self_shielding_only {
+                            Formalism::SmoothOnly
+                        } else {
+                            Formalism::Unresolved(Unresolved::new(urr)?)
+                        }
+                    }
+                    ResonanceFormalism::RMatrixLimited => {
+                        let rml = range.rml.as_deref().unwrap();
+                        if !matches!(rml.krm, 2 | 3)
+                            || rml.spin_groups.iter().any(|g| {
+                                g.channels
+                                    .iter()
+                                    .any(|c| c.particle_pair_idx >= rml.particle_pairs.len())
+                                    || g.resonances
+                                        .iter()
+                                        .any(|r| r.widths.len() != g.channels.len())
+                            })
+                        {
+                            return Err(CrossSectionError::InvalidData(
+                                "invalid limited R-matrix channels",
+                            ));
+                        }
+                        Formalism::Limited(rml)
+                    }
+                    _ => Formalism::Resolved(
+                        range
+                            .l_groups
+                            .iter()
+                            .map(|group| Orbital::new(range, group, data.awr))
+                            .collect(),
+                    ),
+                }
+            };
+            ranges.push(Range {
+                data: range,
+                half_open,
+                formalism,
+            });
+        }
+        Ok(Self {
+            smooth: &data.smooth,
+            ranges,
+        })
+    }
+
+    pub(crate) fn totals(&self, energies: &[f64]) -> Result<Vec<f64>, CrossSectionError> {
+        energies
+            .iter()
+            .map(|&e| self.evaluate_one(e).map(|xs| xs.total))
+            .collect()
+    }
+
+    /// Evaluate energies in input order and report the first unsupported range.
+    pub fn evaluate(&self, energies: &[f64]) -> Result<Vec<CrossSections>, CrossSectionError> {
+        energies
+            .iter()
+            .map(|&energy| self.evaluate_one(energy))
+            .collect()
+    }
+
+    /// Combine File 2 and File 3 at a positive laboratory energy in eV.
+    pub fn evaluate_one(&self, energy_ev: f64) -> Result<CrossSections, CrossSectionError> {
+        if !energy_ev.is_finite() || energy_ev <= 0.0 {
+            return Err(CrossSectionError::InvalidEnergy(energy_ev));
+        }
+        let smooth = |mt| {
+            self.smooth.get(&mt).and_then(|tab| {
+                let points = &tab.points;
+                (energy_ev >= points[0].0 && energy_ev <= points[points.len() - 1].0)
+                    .then(|| tab.evaluate(energy_ev))
+            })
+        };
+        let file_total = smooth(1);
+        let file_elastic = smooth(2);
+        let file_capture = smooth(102);
+        let file_fission = smooth(18);
+        let nonelastic = smooth(3);
+        let has_smooth = [
+            file_total,
+            file_elastic,
+            file_capture,
+            file_fission,
+            nonelastic,
+        ]
+        .iter()
+        .any(Option::is_some);
+        let elastic = file_elastic.unwrap_or_default();
+        let capture = file_capture.unwrap_or_default();
+        let fission = file_fission.unwrap_or_default();
+        let total = file_total.unwrap_or_else(|| elastic + nonelastic.unwrap_or(capture + fission));
+        let mut xs = CrossSections {
+            total,
+            elastic,
+            capture,
+            fission,
+            reaction: nonelastic.unwrap_or(total - elastic),
+        };
+        for (range_index, plan) in self.ranges.iter().enumerate() {
+            let r = plan.data;
+            if energy_ev < r.energy_low
+                || energy_ev > r.energy_high
+                || (plan.half_open && energy_ev == r.energy_high)
+            {
+                continue;
+            }
+            if !r.is_evaluable(energy_ev)
+                || (matches!(plan.formalism, Formalism::SmoothOnly) && !has_smooth)
+            {
+                return Err(CrossSectionError::UnsupportedRange {
+                    range_index,
+                    energy_ev,
+                });
+            }
+            let mut add = |(t, e, c, f): Components| {
+                xs.total += t;
+                xs.elastic += e;
+                xs.capture += c;
+                xs.fission += f;
+                xs.reaction += t - e;
+            };
+            match &plan.formalism {
+                Formalism::Resolved(groups) => {
+                    for group in groups {
+                        add(group.evaluate(r, energy_ev));
+                    }
+                }
+                Formalism::Limited(rml) => add(rmatrix_limited::cross_sections_for_rml_range(
+                    rml, energy_ev,
+                )),
+                Formalism::Unresolved(urr) => {
+                    add(urr.evaluate(energy_ev, r.scattering_radius_at(energy_ev)))
+                }
+                Formalism::SmoothOnly => (),
+                Formalism::Unsupported => {
+                    return Err(CrossSectionError::UnsupportedRange {
+                        range_index,
+                        energy_ev,
+                    });
+                }
+            }
+        }
+
+        Ok(xs)
+    }
+}
+
+#[cfg(test)]
+mod tests;
