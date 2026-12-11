@@ -107,6 +107,7 @@ fn wizard_q2(ui: &mut egui::Ui, state: &mut AppState) {
         "This determines which processing steps are needed before fitting.",
     );
 
+    let previous_mode = state.input_mode;
     let selected_events = state.data_type == Some(DataType::Events);
     if wizard_option_card(
         ui,
@@ -147,6 +148,10 @@ fn wizard_q2(ui: &mut egui::Ui, state: &mut AppState) {
         state.data_type = Some(DataType::Transmission);
         state.input_mode = InputMode::TransmissionTiff;
         state.wizard_step = 2;
+    }
+
+    if state.input_mode != previous_mode {
+        state.preparation_error = None;
     }
 
     ui.add_space(12.0);

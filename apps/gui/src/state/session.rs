@@ -178,6 +178,7 @@ impl SessionCache {
     pub(crate) fn apply_to(&self, state: &mut AppState) {
         state.fitting_type = self.fitting_type;
         state.data_type = self.data_type;
+        state.preparation_error = None;
         state.input_mode = self.input_mode;
         state.beamline.flight_path_m = self.flight_path_m;
         state.beamline.delay_us = self.delay_us;

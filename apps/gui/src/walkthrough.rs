@@ -253,6 +253,27 @@ fn measured_tiff_axis_and_normalization() {
         activate(&mut gui, Role::Link, "Analyze");
         assert!(gui.state().state.normalized.is_none());
         assert!(gui.state().state.pixel_fit_result.is_none());
+        let state = &mut gui.state_mut().state;
+        assert!(state.preparation_error.is_some());
+        if mode == crate::state::InputMode::Hdf5Histogram {
+            state.guided_step = GuidedStep::Wizard;
+            state.wizard_step = 1;
+            gui.run_steps(2);
+            press(&mut gui, "Transmission (Already Normalized)");
+        } else {
+            let mut session = crate::state::SessionCache::from_state(state).unwrap();
+            session.input_mode = crate::state::InputMode::TransmissionTiff;
+            session.flight_path_m = 15.;
+            session.apply_to(state);
+        }
+        let state = &mut gui.state_mut().state;
+        assert!(state.preparation_error.is_none());
+        crate::guided::normalize::prepare_transmission(state);
+        if mode == crate::state::InputMode::Hdf5Histogram {
+            assert!(state.status_message.contains("flight path is required"));
+        } else {
+            assert!(state.normalized.is_some());
+        }
     }
 
     let dir = tempfile::tempdir().unwrap();
