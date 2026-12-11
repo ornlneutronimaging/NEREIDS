@@ -1,0 +1,227 @@
+use super::*;
+
+/// Describe frame adjustments and clipping encountered while loading the stack.
+fn tiff_load_suffix(info: &nereids_io::tiff::TiffLoadInfo) -> String {
+    let mut suffix = String::new();
+    if info.n_chunks > 1 {
+        let ids = info
+            .chunk_ids
+            .iter()
+            .map(|id| id.to_string())
+            .collect::<Vec<String>>()
+            .join(", ");
+        if info.chunks_summed {
+            suffix.push_str(&format!(", summed {} DAQ chunks ({ids})", info.n_chunks));
+        } else {
+            suffix.push_str(&format!(
+                ", detected {} DAQ chunks ({ids}) — NOT summed (transmission \
+                 mode); frames are concatenated",
+                info.n_chunks,
+            ));
+        }
+    }
+    if info.n_unrecognized_files > 0 {
+        suffix.push_str(&format!(
+            ", {} file(s) did not match the chunk naming pattern (e.g. {}) — \
+             chunk detection disabled, frames concatenated in numeric acquisition order",
+            info.n_unrecognized_files,
+            info.unrecognized_examples.join(", "),
+        ));
+    }
+    if info.chunk_inconsistent {
+        suffix.push_str(
+            " — WARNING: DAQ chunks are internally inconsistent (ragged frame \
+             counts/sets or duplicate frames); frames concatenated in numeric acquisition order",
+        );
+    }
+    if info.n_clipped_pixels > 0 {
+        suffix.push_str(&format!(
+            ", {} negative pixels clipped to 0",
+            info.n_clipped_pixels
+        ));
+    }
+    suffix
+}
+
+pub(super) fn is_frame_starts(path: &std::path::Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.to_lowercase().ends_with("_spectra.txt"))
+}
+
+/// Load all data: TIFF stacks + spectrum file with validation and auto-detect.
+pub(super) fn load_all_data(state: &mut AppState) {
+    state.invalidate_results();
+
+    let options = if state.input_mode == InputMode::TransmissionTiff {
+        nereids_io::tiff::TiffOptions {
+            pixel_policy: nereids_io::tiff::PixelValuePolicy::Allow,
+            sum_chunks: false,
+        }
+    } else {
+        nereids_io::tiff::TiffOptions::default()
+    };
+
+    if let Some(ref path) = state.sample_path {
+        match nereids_io::tiff::load(path, None, &options) {
+            Ok((data, info)) => {
+                state.preview_image = Some(data.sum_axis(Axis(0)));
+                let n_frames = data.shape()[0];
+                state.log_provenance(
+                    ProvenanceEventKind::DataLoaded,
+                    format!(
+                        "Loaded sample TIFF: {n_frames} frames from {}{}",
+                        path.display(),
+                        tiff_load_suffix(&info),
+                    ),
+                );
+                state.sample_data = Some(Arc::new(data));
+                state.status_message = "Sample loaded".into();
+            }
+            Err(e) => {
+                state.status_message = format!("Failed to load sample: {}", e);
+                state.load_error = true;
+                return;
+            }
+        }
+    }
+
+    if state.input_mode == InputMode::TiffPair
+        && let Some(ref path) = state.open_beam_path
+    {
+        match nereids_io::tiff::load(path, None, &options) {
+            Ok((data, info)) => {
+                let suffix = tiff_load_suffix(&info);
+                if !suffix.is_empty() {
+                    state.log_provenance(
+                        ProvenanceEventKind::DataLoaded,
+                        format!(
+                            "Loaded open-beam TIFF: {} frames from {}{}",
+                            data.shape()[0],
+                            path.display(),
+                            suffix,
+                        ),
+                    );
+                }
+                state.open_beam_data = Some(Arc::new(data));
+                state.status_message = "Sample and open beam loaded".into();
+            }
+            Err(e) => {
+                state.status_message = format!("Failed to load open beam: {}", e);
+                state.sample_data = None;
+                state.load_error = true;
+                return;
+            }
+        }
+    }
+
+    if let (Some(sample), Some(ob)) = (&state.sample_data, &state.open_beam_data)
+        && sample.shape()[0] != ob.shape()[0]
+    {
+        state.status_message = format!(
+            "Frame count mismatch: sample has {} frames, open beam has {}",
+            sample.shape()[0],
+            ob.shape()[0]
+        );
+        state.sample_data = None;
+        state.open_beam_data = None;
+        state.open_beam_tof_axis = None;
+        state.load_error = true;
+        return;
+    }
+
+    if let Some(ref path) = state.spectrum_path {
+        use nereids_io::spectrum::{SpectrumFormat, SpectrumValueKind};
+        let sidecar = is_frame_starts(path);
+        let format = if sidecar {
+            SpectrumFormat::FrameStartsSeconds
+        } else {
+            SpectrumFormat::AxisValues
+        };
+        let n_frames = state.sample_data.as_ref().map(|d| d.shape()[0]);
+        match nereids_io::spectrum::read(path, format, n_frames) {
+            Ok(values) => {
+                state.spectrum_kind = if sidecar || n_frames == Some(values.len() - 1) {
+                    SpectrumValueKind::BinEdges
+                } else if n_frames == Some(values.len()) {
+                    SpectrumValueKind::BinCenters
+                } else {
+                    state.status_message =
+                        "Load sample frames to identify spectrum edges or centers".into();
+                    state.load_error = true;
+                    return;
+                };
+                if sidecar || state.input_mode != InputMode::TransmissionTiff {
+                    state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
+                }
+                state.log_provenance(
+                    ProvenanceEventKind::DataLoaded,
+                    format!(
+                        "Spectrum parser: {} produced {} values ({})",
+                        if sidecar {
+                            "frame starts in seconds"
+                        } else {
+                            "verbatim axis"
+                        },
+                        values.len(),
+                        match state.spectrum_kind {
+                            SpectrumValueKind::BinEdges => "bin edges",
+                            SpectrumValueKind::BinCenters => "bin centers",
+                        },
+                    ),
+                );
+                state.spectrum_values = Some(Arc::new(values));
+                state.status_message = "All data loaded".into();
+            }
+            Err(e) => {
+                state.status_message = format!("Failed to parse spectrum: {}", e);
+                state.load_error = true;
+            }
+        }
+    }
+}
+
+/// Select the sample TIFF path and invalidate results for the prior sample.
+pub(crate) fn on_tiff_sample_picked(state: &mut AppState, path: std::path::PathBuf) {
+    state.sample_path = Some(path);
+    state.sample_data = None;
+    state.preparation_error = None;
+    state.normalized = None;
+    state.dead_pixels = None;
+    state.file_dead_pixels = None;
+    state.detected_dead_pixels = None;
+    state.energies = None;
+    state.pixel_fit_result = None;
+    state.spatial_result = None;
+    state.load_error = false;
+}
+
+/// Open-beam TIFF stack picked.
+pub(crate) fn on_tiff_open_beam_picked(state: &mut AppState, path: std::path::PathBuf) {
+    state.open_beam_path = Some(path);
+    state.open_beam_data = None;
+    state.open_beam_tof_axis = None;
+    state.preparation_error = None;
+    state.normalized = None;
+    state.dead_pixels = None;
+    state.file_dead_pixels = None;
+    state.detected_dead_pixels = None;
+    state.energies = None;
+    state.pixel_fit_result = None;
+    state.spatial_result = None;
+    state.load_error = false;
+}
+
+/// TOF spectrum file picked.
+pub(crate) fn on_spectrum_picked(state: &mut AppState, path: std::path::PathBuf) {
+    state.spectrum_path = Some(path);
+    state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
+    state.spectrum_values = None;
+    state.sample_data = None;
+    state.open_beam_data = None;
+    state.open_beam_tof_axis = None;
+    state.energies = None;
+    state.preparation_error = None;
+    state.normalized = None;
+    state.load_error = false;
+}

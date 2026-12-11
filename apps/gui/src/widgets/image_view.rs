@@ -5,8 +5,7 @@
 
 use crate::state::{Colormap, RoiSelection};
 
-/// Minimum range for colormap normalisation.  When `vmax - vmin` is smaller
-/// than this, we treat the image as uniform to avoid division by near-zero.
+/// Minimum colormap span before the image is treated as uniform.
 const COLORMAP_RANGE_EPSILON: f64 = 1e-30;
 
 /// Cached GPU texture to avoid per-frame pixel generation and re-upload.
@@ -30,7 +29,7 @@ fn cache_key(parts: &[usize]) -> u64 {
 }
 
 /// Result of an ROI editor interaction this frame.
-pub enum RoiEditorResult {
+pub(crate) enum RoiEditorResult {
     /// No interaction this frame.
     None,
     /// User finished drawing a new ROI rectangle.
@@ -61,52 +60,22 @@ enum RoiDragMode {
     },
 }
 
-/// Display a 2D f64 array as a viridis-colormapped image with click-to-select-pixel.
-///
-/// Normalizes the data range to [0, 1], maps through the viridis colormap,
-/// and renders as an egui texture.  Returns `Some((row, col))` if the user
-/// clicked on the image this frame, `None` otherwise.
-///
-/// Uses `ui.allocate_response` with `Sense::click()` so that clicks are
-/// properly registered (unlike `ui.image()` which does not enable click
-/// sensing by default).
-pub fn show_viridis_image(
-    ui: &mut egui::Ui,
-    data: &ndarray::Array2<f64>,
-    tex_id: &str,
-) -> Option<(usize, usize)> {
-    show_colormapped_image(ui, data, tex_id, Colormap::Viridis)
-}
-
-/// Display a 2D f64 array with a configurable colormap and click-to-select-pixel.
-pub fn show_colormapped_image(
-    ui: &mut egui::Ui,
-    data: &ndarray::Array2<f64>,
-    tex_id: &str,
-    colormap: Colormap,
-) -> Option<(usize, usize)> {
-    show_colormapped_image_with_roi(ui, data, tex_id, colormap, &[], None).0
-}
-
-/// Display a viridis-colormapped image with ROI overlays and optional pixel marker.
-///
-/// Returns `(clicked_pixel, image_rect)`.  Each ROI in the slice is drawn
-/// as a semi-transparent blue rectangle overlay.
-/// When `selected_pixel` is `Some`, an orange crosshair is drawn at that pixel.
-pub fn show_viridis_image_with_roi(
-    ui: &mut egui::Ui,
-    data: &ndarray::Array2<f64>,
-    tex_id: &str,
-    rois: &[RoiSelection],
-    selected_pixel: Option<(usize, usize)>,
-) -> (Option<(usize, usize)>, egui::Rect) {
-    show_colormapped_image_with_roi(ui, data, tex_id, Colormap::Viridis, rois, selected_pixel)
+pub(crate) fn show_preview(ui: &mut egui::Ui, data: &ndarray::Array2<f64>, label: &str) {
+    if data.is_empty() {
+        ui.label("(empty image)");
+        return;
+    }
+    let (response, _, _) =
+        prepare_image_painter(ui, data, label, Colormap::Viridis, egui::Sense::hover());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Image, response.enabled(), label)
+    });
 }
 
 /// Display a colormapped image with ROI overlays and optional pixel marker.
 ///
 /// Returns `(clicked_pixel, image_rect)`.
-pub fn show_colormapped_image_with_roi(
+pub(crate) fn show_colormapped_image_with_roi(
     ui: &mut egui::Ui,
     data: &ndarray::Array2<f64>,
     tex_id: &str,
@@ -123,19 +92,21 @@ pub fn show_colormapped_image_with_roi(
     let (response, painter, image_rect) =
         prepare_image_painter(ui, data, tex_id, colormap, egui::Sense::click());
 
-    // Draw ROI overlays
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), tex_id)
+    });
     for roi in rois {
         draw_roi_overlay(&painter, image_rect, (height, width), roi);
     }
 
-    // Draw selected pixel marker
     if let Some((py, px)) = selected_pixel {
         draw_pixel_marker(&painter, image_rect, (height, width), py, px);
     }
 
-    if response.clicked()
-        && let Some(pos) = response.interact_pointer_pos()
-    {
+    if response.clicked() {
+        let pos = response
+            .interact_pointer_pos()
+            .unwrap_or(image_rect.center());
         let (py, px) = screen_to_pixel(pos, image_rect, (height, width));
         return (Some((py, px)), image_rect);
     }
@@ -143,17 +114,8 @@ pub fn show_colormapped_image_with_roi(
     (None, image_rect)
 }
 
-/// Display a colormapped image with interactive multi-ROI editor.
-///
-/// Supports:
-/// - **Draw new**: drag on empty space to create a new ROI rectangle
-/// - **Select**: click on an existing ROI to select it
-/// - **Move**: Shift+drag on a selected ROI to reposition it
-/// - **Select/Deselect ROI**: Shift+click on/off an ROI
-/// - **Select pixel**: plain click (no Shift)
-///
-/// Returns `(RoiEditorResult, image_rect)`.
-pub fn show_image_with_roi_editor(
+/// Display the image with interactive rectangular region selection and editing.
+pub(crate) fn show_image_with_roi_editor(
     ui: &mut egui::Ui,
     data: &ndarray::Array2<f64>,
     tex_id: &str,
@@ -171,22 +133,22 @@ pub fn show_image_with_roi_editor(
     let (response, painter, image_rect) =
         prepare_image_painter(ui, data, tex_id, colormap, egui::Sense::click_and_drag());
 
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), tex_id)
+    });
     let dims = (height, width);
     let drag_id = response.id;
     let last_pixel_id = drag_id.with("last_drag_pixel");
     let mut result = RoiEditorResult::None;
     let mut is_dragging = false;
 
-    // Shift key gates ROI operations; plain click selects a pixel.
     let shift_held = ui.input(|i| i.modifiers.shift);
 
-    // --- Drag state machine (only when Shift is held) ---
     if shift_held
         && response.drag_started()
         && let Some(pos) = response.interact_pointer_pos()
     {
         let (py, px) = screen_to_pixel(pos, image_rect, dims);
-        // Hit test: if we're on a selected ROI, start moving it
         if let Some(sel_idx) = selected_roi {
             if sel_idx < rois.len() && point_in_roi(py, px, &rois[sel_idx]) {
                 ui.data_mut(|d| {
@@ -230,7 +192,6 @@ pub fn show_image_with_roi_editor(
         is_dragging = true;
         if let Some(pos) = response.interact_pointer_pos() {
             let (cy, cx) = screen_to_pixel(pos, image_rect, dims);
-            // Store last known pixel for fallback if pointer leaves image on release
             ui.data_mut(|d| d.insert_temp(last_pixel_id, (cy, cx)));
             match mode {
                 RoiDragMode::DrawNew { origin_y, origin_x } => {
@@ -259,7 +220,6 @@ pub fn show_image_with_roi_editor(
     if response.drag_stopped()
         && let Some(mode) = ui.data(|d| d.get_temp::<RoiDragMode>(drag_id))
     {
-        // Use interact_pointer_pos, falling back to last stored pixel if pointer left image
         let end_pixel = response
             .interact_pointer_pos()
             .map(|pos| screen_to_pixel(pos, image_rect, dims))
@@ -268,7 +228,6 @@ pub fn show_image_with_roi_editor(
             match mode {
                 RoiDragMode::DrawNew { origin_y, origin_x } => {
                     if cy == origin_y && cx == origin_x {
-                        // Shift+click — select or deselect ROI
                         if let Some(hit_idx) = hit_test_rois(cy, cx, rois) {
                             result = RoiEditorResult::Selected(hit_idx);
                         } else {
@@ -303,29 +262,19 @@ pub fn show_image_with_roi_editor(
         });
     }
 
-    // Shift+click (no drag) → select/deselect ROI
-    if shift_held
-        && response.clicked()
-        && let Some(pos) = response.interact_pointer_pos()
-    {
+    if response.clicked() {
+        let pos = response
+            .interact_pointer_pos()
+            .unwrap_or(image_rect.center());
         let (py, px) = screen_to_pixel(pos, image_rect, dims);
-        if let Some(hit_idx) = hit_test_rois(py, px, rois) {
-            result = RoiEditorResult::Selected(hit_idx);
+        result = if shift_held {
+            hit_test_rois(py, px, rois)
+                .map_or(RoiEditorResult::Deselected, RoiEditorResult::Selected)
         } else {
-            result = RoiEditorResult::Deselected;
-        }
+            RoiEditorResult::ClickedPixel(py, px)
+        };
     }
 
-    // Plain click (no Shift) → select pixel
-    if !shift_held
-        && response.clicked()
-        && let Some(pos) = response.interact_pointer_pos()
-    {
-        let (py, px) = screen_to_pixel(pos, image_rect, dims);
-        result = RoiEditorResult::ClickedPixel(py, px);
-    }
-
-    // Draw all committed ROI overlays when not actively dragging
     if !is_dragging {
         for (i, roi) in rois.iter().enumerate() {
             if Some(i) == selected_roi {
@@ -335,7 +284,6 @@ pub fn show_image_with_roi_editor(
             }
         }
     } else {
-        // While dragging, draw non-dragged ROIs normally
         let dragged_idx = ui
             .data(|d| d.get_temp::<RoiDragMode>(drag_id))
             .and_then(|m| match m {
@@ -344,7 +292,7 @@ pub fn show_image_with_roi_editor(
             });
         for (i, roi) in rois.iter().enumerate() {
             if Some(i) == dragged_idx {
-                continue; // draft is drawn above
+                continue;
             }
             if Some(i) == selected_roi {
                 draw_roi_selected_overlay(&painter, image_rect, dims, roi);
@@ -354,12 +302,10 @@ pub fn show_image_with_roi_editor(
         }
     }
 
-    // Draw selected pixel marker
     if let Some((py, px)) = selected_pixel {
         draw_pixel_marker(&painter, image_rect, dims, py, px);
     }
 
-    // Cursor: crosshair for ROI mode (Shift held), default for pixel mode
     if response.hovered()
         && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
     {
@@ -395,7 +341,6 @@ fn prepare_image_painter(
 ) -> (egui::Response, egui::Painter, egui::Rect) {
     let (height, width) = (data.shape()[0], data.shape()[1]);
 
-    // Texture cache: skip pixel generation + GPU upload when data unchanged.
     let cid = egui::Id::new(tex_id).with("tex_cache");
     let key = cache_key(&[data.as_ptr() as usize, height, width, colormap as usize]);
     let cached: Option<CachedTexture> = ui.data(|d| d.get_temp(cid));
@@ -404,7 +349,7 @@ fn prepare_image_painter(
     let texture = if cache_hit {
         let c = cached.unwrap();
         let handle = c.handle.clone();
-        ui.data_mut(|d| d.insert_temp(cid, c)); // refresh TTL
+        ui.data_mut(|d| d.insert_temp(cid, c));
         handle
     } else {
         let (vmin, vmax) = data_range(data);
@@ -450,8 +395,6 @@ fn prepare_image_painter(
     let available_width = ui.available_width();
     let available_height = ui.available_height();
     let scale_w = available_width / width.max(1) as f32;
-    // In ScrollArea contexts, available_height is infinite — use width-only
-    // scaling so tiles don't grow unbounded.
     let scale = if available_height > 2000.0 {
         scale_w
     } else {
@@ -461,9 +404,6 @@ fn prepare_image_painter(
     let display_size = egui::Vec2::new(width as f32 * scale, height as f32 * scale);
 
     let (response, painter) = ui.allocate_painter(display_size, sense);
-    // egui column layouts may stretch the allocated rect wider than
-    // display_size.  Center the image within the allocation to
-    // preserve the data's aspect ratio.
     let image_rect =
         egui::Rect::from_center_size(response.rect.center(), display_size).intersect(response.rect);
     painter.image(
@@ -500,8 +440,7 @@ fn point_in_roi(py: usize, px: usize, roi: &RoiSelection) -> bool {
     py >= roi.y_start && py < roi.y_end && px >= roi.x_start && px < roi.x_end
 }
 
-/// Hit-test a pixel coordinate against a list of ROIs.
-/// Returns the index of the first ROI containing the point, or `None`.
+/// Return the first region containing the supplied pixel.
 fn hit_test_rois(py: usize, px: usize, rois: &[RoiSelection]) -> Option<usize> {
     rois.iter().position(|roi| point_in_roi(py, px, roi))
 }
@@ -519,11 +458,9 @@ fn move_roi(
     let roi_h = orig.y_end.saturating_sub(orig.y_start);
     let roi_w = orig.x_end.saturating_sub(orig.x_start);
 
-    // Compute signed delta
     let dy = cur_y as isize - grab_y as isize;
     let dx = cur_x as isize - grab_x as isize;
 
-    // Apply delta to origin, clamp so ROI stays in bounds
     let new_y_start = (orig.y_start as isize + dy)
         .max(0)
         .min((height.saturating_sub(roi_h)) as isize) as usize;
@@ -577,18 +514,16 @@ fn draw_roi_draft_overlay(
 
     let roi_rect = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
 
-    // White semi-transparent fill (distinct from blue committed overlay)
     painter.rect_filled(
         roi_rect,
         0.0,
         egui::Color32::from_rgba_unmultiplied(255, 255, 255, 30),
     );
-    // White border
     painter.rect_stroke(
         roi_rect,
         0.0,
         egui::Stroke::new(
-            1.5,
+            1.5_f32,
             egui::Color32::from_rgba_unmultiplied(255, 255, 255, 180),
         ),
         egui::StrokeKind::Outside,
@@ -598,7 +533,7 @@ fn draw_roi_draft_overlay(
 /// Compute the (min, max) of finite values in a 2D array.
 ///
 /// Returns `(0.0, 0.0)` when no finite values exist (empty or all-NaN).
-pub fn data_range(data: &ndarray::Array2<f64>) -> (f64, f64) {
+pub(crate) fn data_range(data: &ndarray::Array2<f64>) -> (f64, f64) {
     let mut vmin = f64::INFINITY;
     let mut vmax = f64::NEG_INFINITY;
     for &v in data.iter() {
@@ -608,7 +543,6 @@ pub fn data_range(data: &ndarray::Array2<f64>) -> (f64, f64) {
         }
     }
     if vmin > vmax {
-        // No finite values found
         (0.0, 0.0)
     } else {
         (vmin, vmax)
@@ -618,7 +552,7 @@ pub fn data_range(data: &ndarray::Array2<f64>) -> (f64, f64) {
 /// Render a 2D f64 array to RGBA bytes using the specified colormap.
 ///
 /// Returns a Vec of length `width * height * 4` in RGBA order.
-pub fn render_to_rgba(data: &ndarray::Array2<f64>, colormap: Colormap) -> Vec<u8> {
+pub(crate) fn render_to_rgba(data: &ndarray::Array2<f64>, colormap: Colormap) -> Vec<u8> {
     let (height, width) = (data.shape()[0], data.shape()[1]);
     if width == 0 || height == 0 {
         return Vec::new();
@@ -671,17 +605,15 @@ fn draw_roi_overlay(
 
     let roi_rect = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
 
-    // Semi-transparent fill
     painter.rect_filled(
         roi_rect,
         0.0,
         egui::Color32::from_rgba_unmultiplied(0, 120, 255, 40),
     );
-    // Border
     painter.rect_stroke(
         roi_rect,
         0.0,
-        egui::Stroke::new(1.5, egui::Color32::from_rgb(0, 120, 255)),
+        egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(0, 120, 255)),
         egui::StrokeKind::Outside,
     );
 }
@@ -709,17 +641,15 @@ fn draw_roi_selected_overlay(
 
     let roi_rect = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
 
-    // Green semi-transparent fill
     painter.rect_filled(
         roi_rect,
         0.0,
         egui::Color32::from_rgba_unmultiplied(0, 200, 80, 50),
     );
-    // Green border (thicker)
     painter.rect_stroke(
         roi_rect,
         0.0,
-        egui::Stroke::new(2.0, egui::Color32::from_rgb(0, 200, 80)),
+        egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(0, 200, 80)),
         egui::StrokeKind::Outside,
     );
 }
@@ -742,7 +672,7 @@ fn draw_pixel_marker(
         rect.top() + frac_y * rect.height(),
     );
     let r = 4.0;
-    let stroke = egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 165, 0));
+    let stroke = egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 165, 0));
     painter.circle_stroke(center, r, stroke);
     painter.line_segment(
         [
@@ -760,137 +690,5 @@ fn draw_pixel_marker(
     );
 }
 
-/// Dispatch to the appropriate colormap function.
-pub fn apply_colormap(colormap: Colormap, t: f64) -> (u8, u8, u8) {
-    match colormap {
-        Colormap::Viridis => viridis(t),
-        Colormap::Inferno => inferno(t),
-        Colormap::Plasma => plasma(t),
-        Colormap::Grayscale => grayscale(t),
-    }
-}
-
-/// 4-segment linear approximation of the viridis colormap.
-pub fn viridis(t: f64) -> (u8, u8, u8) {
-    let (r, g, b) = if t < 0.25 {
-        let s = t / 0.25;
-        (
-            68.0 + s * (49.0 - 68.0),
-            1.0 + s * (54.0 - 1.0),
-            84.0 + s * (149.0 - 84.0),
-        )
-    } else if t < 0.5 {
-        let s = (t - 0.25) / 0.25;
-        (
-            49.0 + s * (33.0 - 49.0),
-            54.0 + s * (145.0 - 54.0),
-            149.0 + s * (140.0 - 149.0),
-        )
-    } else if t < 0.75 {
-        let s = (t - 0.5) / 0.25;
-        (
-            33.0 + s * (143.0 - 33.0),
-            145.0 + s * (215.0 - 145.0),
-            140.0 + s * (68.0 - 140.0),
-        )
-    } else {
-        let s = (t - 0.75) / 0.25;
-        (
-            143.0 + s * (253.0 - 143.0),
-            215.0 + s * (231.0 - 215.0),
-            68.0 + s * (37.0 - 68.0),
-        )
-    };
-
-    (
-        r.clamp(0.0, 255.0) as u8,
-        g.clamp(0.0, 255.0) as u8,
-        b.clamp(0.0, 255.0) as u8,
-    )
-}
-
-/// 4-segment linear approximation of the inferno colormap.
-/// Control points sampled from matplotlib's inferno at t = 0, 0.25, 0.5, 0.75, 1.0.
-pub fn inferno(t: f64) -> (u8, u8, u8) {
-    let (r, g, b) = if t < 0.25 {
-        let s = t / 0.25;
-        (
-            0.0 + s * (87.0 - 0.0),
-            0.0 + s * (16.0 - 0.0),
-            4.0 + s * (110.0 - 4.0),
-        )
-    } else if t < 0.5 {
-        let s = (t - 0.25) / 0.25;
-        (
-            87.0 + s * (188.0 - 87.0),
-            16.0 + s * (55.0 - 16.0),
-            110.0 + s * (84.0 - 110.0),
-        )
-    } else if t < 0.75 {
-        let s = (t - 0.5) / 0.25;
-        (
-            188.0 + s * (249.0 - 188.0),
-            55.0 + s * (142.0 - 55.0),
-            84.0 + s * (9.0 - 84.0),
-        )
-    } else {
-        let s = (t - 0.75) / 0.25;
-        (
-            249.0 + s * (252.0 - 249.0),
-            142.0 + s * (255.0 - 142.0),
-            9.0 + s * (164.0 - 9.0),
-        )
-    };
-
-    (
-        r.clamp(0.0, 255.0) as u8,
-        g.clamp(0.0, 255.0) as u8,
-        b.clamp(0.0, 255.0) as u8,
-    )
-}
-
-/// 4-segment linear approximation of the plasma colormap.
-/// Control points sampled from matplotlib's plasma at t = 0, 0.25, 0.5, 0.75, 1.0.
-pub fn plasma(t: f64) -> (u8, u8, u8) {
-    let (r, g, b) = if t < 0.25 {
-        let s = t / 0.25;
-        (
-            13.0 + s * (126.0 - 13.0),
-            8.0 + s * (3.0 - 8.0),
-            135.0 + s * (168.0 - 135.0),
-        )
-    } else if t < 0.5 {
-        let s = (t - 0.25) / 0.25;
-        (
-            126.0 + s * (203.0 - 126.0),
-            3.0 + s * (71.0 - 3.0),
-            168.0 + s * (119.0 - 168.0),
-        )
-    } else if t < 0.75 {
-        let s = (t - 0.5) / 0.25;
-        (
-            203.0 + s * (248.0 - 203.0),
-            71.0 + s * (149.0 - 71.0),
-            119.0 + s * (40.0 - 119.0),
-        )
-    } else {
-        let s = (t - 0.75) / 0.25;
-        (
-            248.0 + s * (240.0 - 248.0),
-            149.0 + s * (249.0 - 149.0),
-            40.0 + s * (33.0 - 40.0),
-        )
-    };
-
-    (
-        r.clamp(0.0, 255.0) as u8,
-        g.clamp(0.0, 255.0) as u8,
-        b.clamp(0.0, 255.0) as u8,
-    )
-}
-
-/// Linear grayscale colormap (black to white).
-pub fn grayscale(t: f64) -> (u8, u8, u8) {
-    let v = (t.clamp(0.0, 1.0) * 255.0) as u8;
-    (v, v, v)
-}
+mod colormap;
+pub(crate) use colormap::apply_colormap;

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .nereids import Calibration, _transmission, tof_to_energy
+from .nereids import Calibration, TabulatedResolution, _transmission, tof_to_energy
 
 
 def _limits(p):
@@ -15,12 +15,43 @@ def _limits(p):
     return tuple(p)
 
 
+def _check_calibration(mode, calibration, fit_temperature, *instrument):
+    if calibration is not None and (mode == "calibrate" or any(v is not None for v in instrument)):
+        raise ValueError("specify a calibration or instrument parameters")
+    if mode == "calibrate" and fit_temperature:
+        raise ValueError("reference calibration requires a known temperature")
+
+
+def _resolution_shape(mode, family, resolution, shape, widths):
+    if family is None:
+        if mode == "calibrate" and isinstance(resolution, TabulatedResolution):
+            family = "tabulated"
+        else:
+            family = "fixed" if resolution is not None else "gaussian"
+    if resolution is not None and family not in {"fixed", "tabulated"}:
+        raise ValueError("specify a resolution object or a parametric resolution family")
+    if any(w is not None for w in widths) and (family != "gaussian" or shape is not None):
+        raise ValueError("specify Gaussian widths or a resolution shape")
+    if shape is None:
+        if family == "gaussian":
+            shape = tuple(0. if w is None else w for w in widths)
+        elif family == "tabulated":
+            shape = (1., 0.)
+        elif family == "fixed":
+            shape = ()
+        else:
+            raise ValueError("moderator resolution requires shape")
+    if family == "fixed" and len(shape):
+        raise ValueError("fixed resolution takes no shape parameters")
+    return family, shape
+
+
 def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_densities=None,
          density_bounds=None, density_free=None, fix_densities=False, temperature_k=293.6,
          fit_temperature=False, temperature_bounds=(0., np.inf), normalization=(1., 0., 0.),
-         reference_energy_ev=None, background=(0., 0., 0., 0., 0.), t0_us=0., flight_path_m=None,
+         reference_energy_ev=None, background=(0., 0., 0., 0., 0.), t0_us=None, flight_path_m=None,
          resolution=None, family=None, shape=None, grid=None, width_reference_ev=1.,
-         delta_t_us=0., delta_l_m=0., delta_e_us=0., calibration=None, excluded=None,
+         delta_t_us=None, delta_l_m=None, delta_e_us=None, calibration=None, excluded=None,
          fit_energy_range=None, progress=None, dead_pixels=None, bin_edges_us=None, incident_flux=None,
          region_mask=None, region_parameters=("normalization", "background")):
     if (isotopes is None) == (groups is None):
@@ -47,28 +78,24 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
         times = edges[:-1] + np.diff(edges) / 2
     if incident_flux is not None:
         incident_flux = [tuple(pair) for pair in incident_flux]
-    times = np.asarray(times, dtype=float)
+    times = np.asarray(times, dtype=float, order="C")
     values = np.asarray(transmission, dtype=float)
     errors = np.asarray(sigma, dtype=float)
     if times.ndim != 1 or values.ndim != (3 if mode == "map" else 1) or values.shape != errors.shape or values.shape[0] != times.size:
         raise ValueError("time, transmission and sigma dimensions must agree")
+    _check_calibration(mode, calibration, fit_temperature, t0_us, flight_path_m, resolution, family,
+                       shape, grid, delta_t_us, delta_l_m, delta_e_us)
     if isinstance(calibration, dict):
         calibration = Calibration.from_dict(calibration)
-    if calibration is not None and (mode == "calibrate" or resolution is not None or shape is not None or flight_path_m is not None):
-        raise ValueError("specify a calibration or instrument parameters")
+    if t0_us is None:
+        t0_us = 0.
     if flight_path_m is None:
         if calibration is None and resolution is None:
             raise ValueError("detector times require a flight path or reference calibration")
         flight_path_m = (calibration or resolution).flight_path_m
     path = _limits(flight_path_m)
     t0 = _limits(calibration.t0_us if calibration else t0_us)
-    family = family or ("fixed" if resolution is not None else "gaussian")
-    if family in {"fixed", "tabulated"} and any((delta_t_us, delta_l_m, delta_e_us)):
-        raise ValueError("specify a resolution object or Gaussian widths")
-    if mode == "calibrate" and fit_temperature:
-        raise ValueError("reference calibration requires a known temperature")
-    if shape is None:
-        shape = () if family == "fixed" else (delta_t_us, delta_l_m, delta_e_us)
+    family, shape = _resolution_shape(mode, family, resolution, shape, (delta_t_us, delta_l_m, delta_e_us))
     options = dict(region=None, bin_edges_us=bin_edges_us, incident_flux=incident_flux, densities=densities, temperature=(temperature_k, *temperature_bounds) if fit_temperature else _limits(temperature_k),
                    normalization=list(map(_limits, normalization)), reference_energy_ev=reference_energy_ev,
                    background=list(map(_limits, background)), t0_us=t0, flight_path_m=path, family=family,
@@ -107,8 +134,8 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
             raise ValueError("unknown regional nuisance parameter")
         options["region"] = (region[live].tolist(), *(name in region_parameters for name in names))
     if live.any():
-        flattened = [array[:, live].T.ravel() for array in (values, errors, mask)]
-        results, complete, region_fit, held_nuisance = _transmission(mode, times, *flattened, 1, int(live.sum()), *args)
+        selection = None if live.all() else live.ravel()
+        results, complete, region_fit, held_nuisance = _transmission(mode, times, values, errors, mask, 1, int(live.sum()), *args, selection)
         for (y, x), (fit, error) in zip(zip(*np.nonzero(live)), results):
             fits[y, x], failures[y, x] = fit, error
     return TransmissionMap(fits, failures, complete, n, region_fit, tuple(held_nuisance))
@@ -141,9 +168,26 @@ class TransmissionMap:
 
     @property
     def chi_squared_map(self):
-        cost = self._field("chi_square")
-        dof = self._field("degrees_of_freedom")
-        return np.divide(cost, dof, out=np.full_like(cost, np.nan), where=dof > 0)
+        return self._field("chi_square")
+
+    @property
+    def dropped_infinite_sigma_map(self):
+        return self._field("dropped_infinite_sigma")
+
+    @property
+    def undetermined_map(self):
+        roles = np.full(self.fits.shape, None, dtype=object)
+        for p in zip(*np.nonzero(self.converged_map)):
+            roles[p] = self.fits[p].undetermined
+        return roles
+
+    @property
+    def statistic_map(self):
+        return self._field("statistic")
+
+    @property
+    def degrees_of_freedom_map(self):
+        return self._field("degrees_of_freedom")
 
     @property
     def refinement_level_map(self):

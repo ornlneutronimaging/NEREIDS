@@ -350,9 +350,6 @@ fn pooled_shape(
         .filter(|r| r.excluded.as_ref().is_none_or(|m| m.iter().any(|&v| !v)));
     let first = regions.next().ok_or(CountsError::NoCounts)?;
     let mut total = first.clone();
-    total.sample.fill(0);
-    total.background[1] = None;
-    total.exposure_ratio = 1.;
     for region in regions {
         if region.excluded != first.excluded {
             return Err(CountsError::InvalidInput(
@@ -381,6 +378,19 @@ fn pooled_shape(
             }
         }
     }
+    fit_open_beam_shape(total, calibration, config)
+}
+
+/// Estimate log-beam coefficients from an aggregate open spectrum and its detector background.
+pub fn fit_open_beam_shape(
+    mut total: CountsData,
+    calibration: &Calibration,
+    config: &CountsConfig,
+) -> Result<Vec<f64>, CountsError> {
+    total.sample.resize(total.open.len(), 0);
+    total.background[1] = None;
+    total.exposure_ratio = 1.;
+    total.validate()?;
     let open_config = CountsConfig {
         interior_knots: config.interior_knots,
         nodes_per_bin: config.nodes_per_bin,

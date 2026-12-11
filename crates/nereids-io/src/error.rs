@@ -1,4 +1,17 @@
-//! Error types for the nereids-io crate.
+pub(crate) fn format_shape(shape: &[usize]) -> String {
+    if shape.is_empty() {
+        return "scalar".into();
+    }
+    shape
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join("×")
+}
+
+fn format_edge(value: &Option<f64>) -> String {
+    value.map_or_else(|| "missing".into(), |v| v.to_string())
+}
 
 /// Errors that can occur during I/O operations.
 #[derive(Debug, thiserror::Error)]
@@ -33,6 +46,16 @@ pub enum IoError {
     #[error("No files matching pattern '{pattern}' in directory: {directory}")]
     NoMatchingFiles { directory: String, pattern: String },
 
+    #[error(
+        "TOF bin edges must match at index {index}: sample {s}, open beam {ob}",
+        s = format_edge(.sample), ob = format_edge(.open_beam)
+    )]
+    EdgeMismatch {
+        index: usize,
+        sample: Option<f64>,
+        open_beam: Option<f64>,
+    },
+
     /// Invalid parameter.
     #[error("Invalid parameter: {0}")]
     InvalidParameter(String),
@@ -49,10 +72,7 @@ pub enum IoError {
     #[error("HDF5 error: {0}")]
     Hdf5Error(String),
 
-    /// Chunked TIFF folder is internally inconsistent (ragged chunks or
-    /// duplicate (chunk, frame) pairs).  Summing across inconsistent chunks
-    /// would silently corrupt counts, so this is a hard error — never a
-    /// partial sum, never a silent fallback to plain stacking.
+    /// Chunked TIFF frames are missing or duplicated.
     #[error("Inconsistent DAQ chunks in directory {directory}: {details}")]
     ChunkMismatch { directory: String, details: String },
 

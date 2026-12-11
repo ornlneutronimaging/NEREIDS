@@ -101,42 +101,43 @@ fn poisson_ratio_weight_bias() {
     };
     let edges: Vec<_> = (0..=beam.len()).map(|i| 221. + 2. * i as f64).collect();
     let times: Vec<_> = edges.windows(2).map(|e| e[0].midpoint(e[1])).collect();
+    let pixels = values.len() / beam.len();
+    values.extend_from_within(..);
+    let mut sigma = expected_sigma;
+    sigma.extend(observed_sigma);
     let cube = TransmissionCube {
         times_us: &times,
         bin_edges_us: Some(&edges),
         incident_flux: None,
-        rows: 8,
-        columns: 16,
+        rows: 2,
+        columns: pixels,
         transmission: &values,
-        sigma: &expected_sigma,
+        sigma: &sigma,
         excluded: None,
     };
-    let mean_pull = |cube: &TransmissionCube<'_>| {
-        let map = map_transmission(
-            cube,
-            &cfg,
-            &Progress {
-                cancel: &|_, _| false,
-            },
-        )
-        .unwrap();
-        assert!(map.complete);
-        let n = map.pixels.len() as f64;
+    let map = map_transmission(
+        &cube,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+    )
+    .unwrap();
+    assert!(map.complete);
+    let mean_pull = |row: &[Result<TransmissionFit, TransmissionError>]| {
         let mut sum = [0.; 2];
-        for result in map.pixels {
-            let f = result.unwrap();
+        for result in row {
+            let f = result.as_ref().unwrap();
             for ((s, p), truth) in sum.iter_mut().zip(&f.parameters).zip([0.00025, 0.00045]) {
                 *s += (p.value - truth) / p.standard_error.unwrap();
             }
         }
-        sum.map(|x| x / n)
+        sum.map(|x| x / row.len() as f64)
     };
-    let mean_limit = 3. / ((cube.rows * cube.columns) as f64).sqrt();
-    let fixed = mean_pull(&cube);
-    let observed = mean_pull(&TransmissionCube {
-        sigma: &observed_sigma,
-        ..cube
-    });
+    let mean_limit = 3. / (pixels as f64).sqrt();
+    let (fixed, observed) = map.pixels.split_at(pixels);
+    let fixed = mean_pull(fixed);
+    let observed = mean_pull(observed);
     for k in 0..2 {
         assert!(fixed[k].abs() < mean_limit, "fixed mean pull {}", fixed[k]);
         assert!(observed[k] > fixed[k]);

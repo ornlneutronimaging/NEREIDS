@@ -1,0 +1,95 @@
+"""Compare the built wheel's Python interface with the source type stub."""
+
+import argparse
+import ast
+import dataclasses
+import inspect
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from zipfile import ZipFile
+
+
+def summary(obj):
+    doc = getattr(obj, "__doc__", None)
+    return " ".join(inspect.cleandoc(doc).split("\n\n", 1)[0].split()) if doc else ""
+
+
+def signature(obj):
+    try:
+        sig = inspect.signature(obj)
+    except (ValueError, TypeError):
+        return None
+    return sig.replace(parameters=[p.replace(annotation=p.empty) for p in sig.parameters.values()],
+                       return_annotation=sig.empty)
+
+
+def compare(stub_path, module):
+    source = stub_path.read_text()
+    nodes = ast.parse(source).body
+    declared = {n.name for n in nodes if isinstance(n, (ast.ClassDef, ast.FunctionDef))}
+    scope = {}
+    exec(compile(source, str(stub_path), "exec"), scope)
+    errors = []
+
+    def same(name, field, actual, expected):
+        if actual != expected:
+            errors.append(f"{name} {field}: wheel {actual!s}, stub {expected!s}")
+
+    same(module.__name__, "exports", sorted(module.__all__), sorted(declared))
+    for name in sorted(set(module.__all__) & declared):
+        live, stub = getattr(module, name), scope[name]
+        same(name, "docstring summary", summary(live), summary(stub))
+        if not isinstance(live, type):
+            same(name, "signature", signature(live), signature(stub))
+            continue
+        if "__init__" in vars(stub) or getattr(live, "__text_signature__", None) or dataclasses.is_dataclass(live):
+            same(name, "constructor", signature(live), signature(stub))
+        fields = {f.name for f in dataclasses.fields(live)} if dataclasses.is_dataclass(live) else set()
+        public = {s for s in vars(live) if not s.startswith("_")} | fields
+        typed = {s for s in vars(stub) if not s.startswith("_")} | set(stub.__annotations__)
+        same(name, "members", sorted(public), sorted(typed))
+        for member in sorted(public & typed):
+            if member in fields:
+                continue
+            key = f"{name}.{member}"
+            value = getattr(live, member)
+            declaration = getattr(stub, member, None)
+            same(key, "docstring summary", summary(value), summary(declaration) if declaration is not None else "")
+            if isinstance(value, property) or inspect.isgetsetdescriptor(value):
+                same(key, "property", True, isinstance(declaration, property))
+            if callable(value):
+                same(key, "signature", signature(value), signature(declaration))
+                same(key, "static method", isinstance(vars(live)[member], staticmethod),
+                     isinstance(vars(stub).get(member), staticmethod))
+    if errors:
+        raise SystemExit("\n".join(errors))
+    print(f"Type stub matches {len(declared)} exports and their public members.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--wheel", type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as folder:
+        if args.wheel is None:
+            subprocess.run([sys.executable, "-m", "maturin", "build", "-j", "2", "-i", sys.executable,
+                            "--out", folder], check=True)
+            wheel, = Path(folder).glob("*.whl")
+        else:
+            wheel = args.wheel
+        with ZipFile(wheel) as archive:
+            archive.extractall(folder)
+        sys.path.insert(0, folder)
+        import nereids
+
+        source = Path("bindings/python/python/nereids/__init__.pyi")
+        packaged = Path(folder) / "nereids/__init__.pyi"
+        if not packaged.is_file() or packaged.read_bytes() != source.read_bytes():
+            raise SystemExit("The wheel must contain the current nereids/__init__.pyi")
+        compare(source, nereids)
+
+
+if __name__ == "__main__":
+    main()

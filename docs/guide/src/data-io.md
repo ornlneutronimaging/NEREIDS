@@ -13,7 +13,7 @@ NEREIDS uses the spectral axis first:
 
 This applies to TIFF stacks, NeXus counts, normalized transmission cubes,
 uncertainty cubes, and the cubes passed to `map_counts(...)` and
-`from_transmission(...)`.
+`map_transmission(...)`.
 
 For single spectra, use 1D arrays with shape `(n_energy,)`.
 
@@ -47,7 +47,7 @@ model concerns handled downstream, not I/O concerns.
 
 The VENUS DAQ sometimes splits one run into several chunks, each covering
 the full TOF frame range, with files named `<prefix>_<chunk>_<frame>.tif`
-(for example `run_764_00042.tif`). When every filename in the folder follows
+(for example `scan_2_00042.tif`). When every filename in the folder follows
 this convention with a single common prefix, `load_tiff_folder(...)` detects
 the layout automatically:
 
@@ -72,7 +72,7 @@ the layout automatically:
 
 Folders with two or more distinct prefixes fall back to legacy
 lexicographic loading (summing across prefixes would merge different runs);
-use `pattern` to select one run, e.g. `pattern="run_764_*"`.
+use `pattern` to select one run, e.g. `pattern="scan_*"`.
 
 A *mixed* folder — at least one chunk-patterned name alongside files that
 do not match (a stray overview TIFF, a misnamed frame) — also falls back
@@ -89,7 +89,7 @@ clamped anything. Pass `return_info=True` to get the full provenance as
 a second return value:
 
 ```python
-counts, info = nereids.load_tiff_folder("run_764", return_info=True)
+counts, info = nereids.load_tiff_folder("scan", return_info=True)
 # info == {"n_files": ..., "n_chunks": ..., "chunk_ids": [...],
 #          "chunks_summed": ..., "n_clipped_pixels": ...,
 #          "n_unrecognized_files": ..., "unrecognized_examples": [...],
@@ -98,7 +98,7 @@ counts, info = nereids.load_tiff_folder("run_764", return_info=True)
 
 **One acquisition per folder.** The chunk heuristic assumes the folder
 holds a single acquisition — the VENUS autoreduce layout, where each run
-gets its own directory (verified on IPTS-37432 output; the `<chunk>`
+gets its own directory (the `<chunk>`
 field in real names is a run-ish id, e.g. `..._ob_0_116_00000.tif`). It
 cannot distinguish same-prefix sibling *runs* co-located in one folder
 from DAQ chunks — such siblings would be summed. When a folder may hold
@@ -129,7 +129,7 @@ edge from the last frame width. Bin uniformity is not required — MCP
 shutter segments change the frame width mid-run.
 
 The start-time = left-bin-edge semantics is established from measured
-VENUS autoreduce output (IPTS-37432, OB run 19385): the sidecar holds
+VENUS autoreduce output: the sidecar holds
 exactly one row per TIFF frame, starts at 1.12 µs — not zero; the
 autoreduce already drops the pre-trigger bins — in uniform 160 ns steps,
 and every time value is an exact integer multiple of the 160 ns bin
@@ -150,9 +150,9 @@ A complete VENUS run folder loads to a stack plus energy axis in three
 calls:
 
 ```python
-counts = nereids.load_tiff_folder("run_764")                # chunk-aware
+counts = nereids.load_tiff_folder("scan")                # chunk-aware
 edges_us = nereids.read_tof_sidecar(
-    "run_764/run_764_Spectra.txt",
+    "scan/scan_Spectra.txt",
     n_frames=counts.shape[0],                               # validated
 )
 energies = nereids.tof_to_energy_centers(edges_us, flight_path_m=25.0)

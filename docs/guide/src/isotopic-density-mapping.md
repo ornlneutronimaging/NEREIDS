@@ -1,0 +1,59 @@
+# Mapping isotopic areal densities
+
+Use paired sample and open-beam histograms with measured detector time-bin edges. The worked example also has a reference of known areal density, equal exposures, a flat incident spectrum and negligible instrument broadening. Start in a working directory containing copies of `beam.h5`, `reference.h5` and `sample.h5` from `examples/density_mapping/`. The accompanying generator records the independently integrated bin means.
+
+```python
+from pathlib import Path
+import json
+
+import numpy as np
+import nereids as nr
+
+beam = nr.load_nexus_histogram("beam.h5")
+ref = nr.load_nexus_histogram("reference.h5")
+sample = nr.load_nexus_histogram("sample.h5")
+edges = beam.tof_edges_us
+for run in [ref, sample]:
+    nr.require_matching_edges(edges, run.tof_edges_us)
+```
+
+The model below defines the synthetic iron line in the example files. For measured data, load the material evaluation with `nr.load_endf_file` or `nr.load_endf`. Supply the reference density in atoms/barn and temperature in kelvin. A scalar holds a calibration parameter fixed. A triple gives its start, lower bound and upper bound.
+
+```python
+iron = nr.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, .8)], formalism="slbw")
+reference = [(iron, .00015)]
+flat_beam = [0.] * 4
+cal, statistics = nr.calibrate_counts(
+    ref.counts.sum(axis=(1, 2)), beam.counts.sum(axis=(1, 2)), edges, reference,
+    flight_path_m=beam.flight_path_m, t0_us=(.02, -.25, .25), temperature_k=0.,
+    fixed_log_beam=flat_beam,
+)
+Path("calibration.json").write_text(json.dumps(cal.as_dict(), allow_nan=False))
+geometry = nr.Calibration.from_dict(json.loads(Path("calibration.json").read_text()))
+```
+
+Both fitting paths accept this calibration. Raw counts remain in increasing detector-time order with shape (bin, row, column). For unequal exposures, set `c` to the sample-to-beam exposure ratio. A region can be fitted as one spectrum by summing each count arm over the same pixels before calling `fit_counts`.
+
+```python
+material = [(iron, .00012)]
+counts_map = nr.map_counts(sample.counts, beam.counts, edges, material, calibration=geometry,
+                           temperature_k=0., fixed_log_beam=flat_beam)
+```
+
+For the transmission path, normalize with the two exposure values and pass the measured standard deviations. Use the bin-center times in microseconds and keep both arrays in detector order. A transmission reference with known density and uncertainties can also be calibrated with `calibrate_transmission`.
+
+```python
+transmission, sigma = nr.normalize(sample.counts, beam.counts, 1., 1.)
+times = (edges[1:] + edges[:-1]) / 2
+transmission_map = nr.map_transmission(times, transmission, sigma, material,
+                                        calibration=geometry, temperature_k=0.)
+
+for result in [counts_map, transmission_map]:
+    for y, x in np.ndindex(result.converged_map.shape):
+        if result.converged_map[y, x]:
+            print(y, x, result.density_maps[0, y, x], result.uncertainty_maps[0, y, x])
+        else:
+            print(y, x, result.errors[y, x])
+```
+
+The first map index selects the isotope or group. Densities and their one-standard-deviation uncertainties are in atoms/barn. Inspect the convergence mask before using either value. Masked pixels have no fit.

@@ -1,0 +1,375 @@
+use super::*;
+fn has_fit_details(state: &AppState) -> bool {
+    if state.pixel_fit_result.is_some() || state.last_fit_feedback.is_some() {
+        return true;
+    }
+
+    let Some((y, x)) = state.selected_pixel else {
+        return false;
+    };
+    state.spatial_result.as_ref().is_some_and(|r| {
+        y < r.converged_map.shape()[0] && x < r.converged_map.shape()[1] && r.converged_map[[y, x]]
+    })
+}
+
+pub(super) fn fit_info_button(ui: &mut egui::Ui, state: &mut AppState) {
+    let enabled = has_fit_details(state);
+    let response = ui.add_enabled(
+        enabled,
+        egui::Button::new(egui::RichText::new("i").strong()).small(),
+    );
+    if response.clicked() {
+        state.show_analyze_fit_info = true;
+    }
+    response.on_hover_text(if enabled {
+        "Show fit details"
+    } else {
+        "Run a fit to enable fit details"
+    });
+}
+
+pub(super) fn fit_info_drawer(ctx: &egui::Context, state: &mut AppState) {
+    if !has_fit_details(state) {
+        state.show_analyze_fit_info = false;
+        return;
+    }
+    if !state.show_analyze_fit_info {
+        return;
+    }
+
+    let mut open = state.show_analyze_fit_info;
+    egui::Window::new("Fit Details")
+        .open(&mut open)
+        .default_width(360.0)
+        .default_height(420.0)
+        .resizable(true)
+        .collapsible(false)
+        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-24.0, 96.0))
+        .show(ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("analyze_fit_details_drawer")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    fit_feedback_panel(ui, state);
+
+                    let selected_fit = state
+                        .selected_pixel
+                        .and_then(|(y, x)| selected_pixel_fit_result_for_overlay(state, y, x));
+                    if let Some(ref result) = selected_fit {
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.label(egui::RichText::new("Selected Fit").strong());
+                        ui.add_space(4.0);
+                        fit_results_panel(ui, state, result);
+                    }
+
+                    convergence_summary(ui, state);
+                });
+        });
+    state.show_analyze_fit_info = open;
+}
+
+/// Select isotope tracks displayed below the spectrum.
+pub(super) fn isotope_track_picker(ctx: &egui::Context, state: &mut AppState) {
+    if !state.show_isotope_track_picker {
+        return;
+    }
+
+    struct PickerRow {
+        z: u32,
+        a: u32,
+        label: String,
+        color: egui::Color32,
+    }
+    let mut entries: Vec<PickerRow> = Vec::new();
+    for entry in &state.isotope_entries {
+        if entry.enabled && entry.resonance_data.is_some() {
+            entries.push(PickerRow {
+                z: entry.z,
+                a: entry.a,
+                label: isotope_track_label(&entry.symbol, entry.a),
+                color: design::isotope_dot_color(&entry.symbol),
+            });
+        }
+    }
+    for group in &state.isotope_groups {
+        if group.enabled && group.overall_status() == EndfStatus::Loaded {
+            for member in &group.members {
+                if member.resonance_data.is_some() {
+                    entries.push(PickerRow {
+                        z: member.z,
+                        a: member.a,
+                        label: isotope_track_label(&member.symbol, member.a),
+                        color: design::isotope_dot_color(&member.symbol),
+                    });
+                }
+            }
+        }
+    }
+
+    if entries.is_empty() {
+        state.show_isotope_track_picker = false;
+        return;
+    }
+
+    let mut open = state.show_isotope_track_picker;
+    egui::Window::new("Tick Strips")
+        .open(&mut open)
+        .default_width(280.0)
+        .default_height(320.0)
+        .resizable(true)
+        .collapsible(false)
+        .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-24.0, -120.0))
+        .show(ctx, |ui| {
+            ui.label(egui::RichText::new("Show diagnostic tick strip for:").small());
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.small_button("Show all").clicked() {
+                    state.hidden_isotope_tracks.clear();
+                }
+                if ui.small_button("Hide all").clicked() {
+                    state.hidden_isotope_tracks = entries.iter().map(|r| (r.z, r.a)).collect();
+                }
+            });
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .id_salt("analyze_track_picker")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for row in &entries {
+                        let key = (row.z, row.a);
+                        let mut visible = !state.hidden_isotope_tracks.contains(&key);
+                        ui.horizontal(|ui| {
+                            if ui.checkbox(&mut visible, "").changed() {
+                                if visible {
+                                    state.hidden_isotope_tracks.remove(&key);
+                                } else {
+                                    state.hidden_isotope_tracks.insert(key);
+                                }
+                            }
+
+                            let (rect, _) = ui
+                                .allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                            ui.painter().circle_filled(rect.center(), 4.0, row.color);
+                            ui.label(egui::RichText::new(&row.label).color(row.color));
+                        });
+                    }
+                });
+        });
+    state.show_isotope_track_picker = open;
+}
+
+fn fit_feedback_panel(ui: &mut egui::Ui, state: &AppState) {
+    let Some(ref fb) = state.last_fit_feedback else {
+        return;
+    };
+
+    let (border_color, bg_color) = if fb.success {
+        (
+            egui::Color32::from_rgb(60, 160, 60),
+            egui::Color32::from_rgba_premultiplied(30, 80, 30, 40),
+        )
+    } else {
+        (
+            egui::Color32::from_rgb(200, 60, 60),
+            egui::Color32::from_rgba_premultiplied(80, 30, 30, 40),
+        )
+    };
+    egui::Frame::default()
+        .fill(bg_color)
+        .stroke(egui::Stroke::new(1.5_f32, border_color))
+        .corner_radius(4.0)
+        .inner_margin(6.0)
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new(&fb.summary)
+                    .color(border_color)
+                    .strong(),
+            );
+            for (symbol, density) in &fb.densities {
+                ui.label(format!("{symbol}: {density:.4e} at/barn"));
+            }
+            if let Some(t) = fb.temperature_k {
+                ui.label(format!("T = {t:.1} K"));
+            }
+
+            for w in &fb.warnings {
+                ui.label(
+                    egui::RichText::new(format!("\u{26A0} {w}"))
+                        .color(egui::Color32::from_rgb(220, 160, 40))
+                        .size(11.0),
+                );
+            }
+        });
+}
+
+/// Small convergence map + summary, shown in the controls column after spatial map.
+fn convergence_summary(ui: &mut egui::Ui, state: &AppState) {
+    let result = match state.spatial_result {
+        Some(ref r) => r,
+        None => return,
+    };
+
+    ui.add_space(12.0);
+    ui.label(egui::RichText::new("Convergence").strong());
+    let conv_f64 = result.converged_map.mapv(|b| if b { 1.0 } else { 0.0 });
+    show_preview(ui, &conv_f64, "Convergence map");
+    ui.label(
+        egui::RichText::new(format!(
+            "{}/{} converged",
+            result.n_converged, result.n_total
+        ))
+        .size(11.0),
+    );
+
+    for w in &result.warnings {
+        ui.label(
+            egui::RichText::new(format!("\u{26A0} {w}"))
+                .color(egui::Color32::from_rgb(220, 160, 40))
+                .size(11.0),
+        );
+    }
+}
+
+fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDisplay) {
+    ui.horizontal_wrapped(|ui| {
+        let (label, color) = if result.converged {
+            ("Converged", crate::theme::semantic::GREEN)
+        } else {
+            ("NOT converged", crate::theme::semantic::RED)
+        };
+        ui.label(egui::RichText::new(label).color(color).strong());
+
+        let (gof_label, quality) = state
+            .counts_pixel
+            .as_ref()
+            .or_else(|| {
+                state
+                    .counts_spatial
+                    .as_ref()?
+                    .get(state.selected_pixel?)?
+                    .as_ref()?
+                    .as_ref()
+                    .ok()
+            })
+            .map_or(("chi2_r", result.reduced_chi_squared), |f| {
+                ("Half deviance", f.half_deviance)
+            });
+        if state.uncertainty_is_estimated {
+            ui.label(
+                egui::RichText::new(format!("{} = {:.4} (approx.)", gof_label, quality))
+                    .color(crate::theme::semantic::ORANGE),
+            );
+        } else {
+            ui.label(format!("{} = {:.4}", gof_label, quality));
+        }
+        if let Some(grid) = result.grid {
+            ui.label(if grid.bin_averaged {
+                "Bin-averaged prediction"
+            } else {
+                "Point prediction"
+            });
+            ui.label(format!("Grid refinement level: {}", grid.level));
+            if let Some(shift) = grid.max_shift {
+                ui.label(format!("Largest grid shift: {shift:.3e} standard errors"));
+            } else {
+                ui.label("Grid shift unchecked (no interior parameter)");
+            }
+        }
+        if let Some(reason) = result.termination {
+            ui.label(reason);
+        }
+        if result.termination.is_some() || result.iterations > 0 {
+            ui.label(format!("iter = {}", result.iterations));
+        }
+        if let Some(t) = result.temperature_k {
+            if !state.uncertainty_is_estimated {
+                if let Some(u) = result.temperature_k_unc {
+                    ui.label(format!("T = {t:.1} \u{00b1} {u:.1} K"));
+                } else {
+                    ui.label(format!("T = {t:.1} K"));
+                }
+            } else {
+                ui.label(format!("T = {t:.1} K"));
+            }
+        }
+    });
+
+    ui.add_space(4.0);
+
+    let mut fit_labels: Vec<String> = state
+        .isotope_entries
+        .iter()
+        .filter(|e| e.enabled && e.resonance_data.is_some())
+        .map(|e| e.symbol.clone())
+        .collect();
+    for g in &state.isotope_groups {
+        if g.enabled && g.overall_status() == EndfStatus::Loaded {
+            fit_labels.push(g.name.clone());
+        }
+    }
+    egui::Grid::new("analyze_fit_result_grid")
+        .num_columns(3)
+        .spacing([8.0, 4.0])
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new("Entity").small().strong());
+            ui.label(egui::RichText::new("Density").small().strong());
+            ui.label(egui::RichText::new("Unc.").small().strong());
+            ui.end_row();
+
+            for i in 0..result.densities.len() {
+                let name = fit_labels.get(i).map(|s| s.as_str()).unwrap_or("?");
+                ui.label(name);
+                ui.label(format!("{:.6e}", result.densities[i]));
+                if state.uncertainty_is_estimated {
+                    ui.label("approx.");
+                } else {
+                    let unc_str = result
+                        .uncertainties
+                        .as_ref()
+                        .and_then(|u| u.get(i))
+                        .map_or("N/A".to_string(), |u| format!("{:.2e}", u));
+                    ui.label(unc_str);
+                }
+                ui.end_row();
+            }
+        });
+}
+
+pub(super) fn calibration_summary(
+    ui: &mut egui::Ui,
+    cal: &nereids_physics::calibration::Calibration,
+) {
+    use nereids_physics::calibration::CalibrationRole;
+    for (role, label, value, unit) in [
+        (
+            CalibrationRole::TimeZero,
+            "Time zero",
+            cal.energy_scale.t0_us,
+            "μs",
+        ),
+        (
+            CalibrationRole::FlightPath,
+            "Flight path",
+            cal.energy_scale.flight_path_m,
+            "m",
+        ),
+    ] {
+        let detail = match cal.covariance_roles.iter().position(|r| *r == role) {
+            None => " (fixed)".into(),
+            Some(i) => match cal
+                .covariance
+                .get(i)
+                .and_then(|row| row.get(i))
+                .copied()
+                .flatten()
+            {
+                Some(variance) if variance.is_finite() && variance >= 0.0 => {
+                    format!(" ± {:.6}", variance.sqrt())
+                }
+                _ => " (uncertainty unavailable)".into(),
+            },
+        };
+        ui.label(format!("{label}: {value:.6}{detail} {unit}"));
+    }
+}

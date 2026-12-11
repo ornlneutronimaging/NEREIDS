@@ -1,26 +1,30 @@
-//! Step 4: Analyze -- solver configuration, fit execution, spectrum/map display.
-//!
-//! Layout: asymmetric analysis cockpit: square image workbench and run controls
-//! on the left, spectrum + resonance tracks in the wide center workspace, and
-//! fit results in an on-demand drawer.  The Guided sidebar and app
-//! toolbar/status live outside this page; `analyze_step` works inside the
-//! remaining central viewport.
+mod image;
+mod results;
+mod run;
+mod spectrum;
+mod ticks;
 
 use crate::fit_display::SpectrumDisplay;
 use crate::state::{AppState, EndfStatus, FitInput, InputMode, RoiSelection, SpectrumAxis};
 use crate::transmission::Settings;
 use crate::widgets::design::{self, NavAction};
 use crate::widgets::image_view::{
-    RoiEditorResult, apply_colormap, data_range, show_image_with_roi_editor, show_viridis_image,
-    show_viridis_image_with_roi,
+    RoiEditorResult, apply_colormap, data_range, show_colormapped_image_with_roi,
+    show_image_with_roi_editor, show_preview,
 };
 use egui_plot::{Corner, Line, Plot, PlotPoints, PlotTransform, Points, VLine};
-use ndarray::{Axis, s};
-use nereids_physics::resolution::Resolution;
-use std::ops::Range;
+use image::image_panel;
+use ndarray::Axis;
+use results::{fit_info_button, fit_info_drawer, isotope_track_picker};
+use spectrum::{compact_isotope_label_from_name, isotope_track_label, spectrum_panel};
+use ticks::{draw_aligned_tick_row, draw_dragged_resonance_ruler};
+
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
+
+pub(crate) use run::calibrate_pixel;
+pub(crate) use run::{Selection, run};
 
 struct TickRow<'a> {
     z: u32,
@@ -50,18 +54,8 @@ struct TickCandidate {
     x_pos: f32,
 }
 
-/// Draw the Analyze step content.
-///
-/// Two-column cockpit layout:
-/// ```text
-/// +-- Image workbench + run controls --+-- Spectrum + isotope tracks -------+
-/// | density/preview + colorbar          | measured · c·OB · fit lines       |
-/// |  · click pixel / shift+drag ROI     | linked resonance tick strips      |
-/// |  · solver/run controls              | shared energy / TOF axis          |
-/// +-------------------------------------+-----------------------------------+
-/// ```
-pub fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
-    // Auto-prepare pre-normalized data if the user skipped the Normalize step.
+/// Display the image, fit controls and spectrum for the selection.
+pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
     if matches!(
         state.input_mode,
         InputMode::TransmissionTiff | InputMode::Hdf5Histogram | InputMode::Hdf5Event
@@ -69,20 +63,13 @@ pub fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
         && state.sample_data.is_some()
         && state.spectrum_values.is_some()
     {
-        if state.open_beam_data.is_some() {
-            crate::guided::normalize::normalize_hdf5_with_ob(state);
-        } else {
-            crate::guided::normalize::prepare_transmission(state);
-        }
+        crate::guided::normalize::prepare_transmission(state);
     }
     ensure_selected_pixel(state);
 
     let available_width = ui.available_width();
     let spacing_x = ui.spacing().item_spacing.x;
 
-    // `col_height` is the available room above the nav strip. Keep this bounded
-    // by the real viewport height; Analyze is intentionally not inside a page
-    // ScrollArea so fixed-aspect image sizing can use `available_height()`.
     let col_height = (ui.available_height() - 40.0).max(120.0);
     let (image_width, spectrum_width) = cockpit_column_widths(available_width, spacing_x);
 
@@ -109,7 +96,6 @@ pub fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
     fit_info_drawer(ui.ctx(), state);
     isotope_track_picker(ui.ctx(), state);
 
-    // -- Navigation --
     let can_continue = state.spatial_result.is_some();
     match design::nav_buttons(
         ui,
@@ -129,24 +115,16 @@ fn cockpit_column_widths(available_width: f32, spacing_x: f32) -> (f32, f32) {
     const IMAGE_MAX: f32 = 720.0;
     const CENTER_MIN: f32 = 520.0;
 
-    // Account for the separator and surrounding horizontal layout spacing.
     let chrome = spacing_x * 4.0;
     let usable = (available_width - chrome).max(120.0);
     let minimum_total = CENTER_MIN + IMAGE_MIN;
 
     if usable < minimum_total {
-        // Below the minimum: split proportionally and accept that both
-        // panels will be tight.
         let image = usable * 0.42;
         let center = usable - image;
         return (image, center);
     }
 
-    // Above the minimum: clamp the image to [IMAGE_MIN, IMAGE_MAX] and
-    // give the rest to the center.  Because IMAGE_MIN + CENTER_MIN ==
-    // minimum_total and image grows at 0.38 × usable (center at 0.62 ×
-    // usable), `center >= CENTER_MIN` is guaranteed throughout this
-    // branch — no deficit redistribution is needed.
     let image = (usable * 0.38).clamp(IMAGE_MIN, IMAGE_MAX);
     let center = usable - image;
     (image, center)
@@ -169,9 +147,8 @@ fn ensure_selected_pixel(state: &mut AppState) {
     state.selected_pixel = Some((shape[1] / 2, shape[2] / 2));
 }
 
-// ---- Fit Controls ----
-
 pub(crate) fn fit_input_picker(ui: &mut egui::Ui, state: &mut AppState) {
+    crate::panel_settings::initialize(state);
     let has_counts = counts_available(state);
     let selected = if has_counts {
         state.fit_input
@@ -180,7 +157,7 @@ pub(crate) fn fit_input_picker(ui: &mut egui::Ui, state: &mut AppState) {
     };
     let mut choice = selected;
     ui.horizontal(|ui| {
-        ui.label("Fit input:");
+        let label = ui.label("Fit input:");
         egui::ComboBox::from_id_salt("fit_input")
             .selected_text(match selected {
                 FitInput::NormalizedTransmission => "Normalized transmission",
@@ -196,9 +173,11 @@ pub(crate) fn fit_input_picker(ui: &mut egui::Ui, state: &mut AppState) {
                     ui.selectable_value(&mut choice, FitInput::RawCounts, "Raw counts")
                         .on_hover_text("Fit paired sample and open-beam counts for each pixel.");
                 });
-            });
+            })
+            .response
+            .labelled_by(label.id);
     });
-    if choice != selected {
+    if choice != state.fit_input {
         state.set_fit_input(choice);
     }
 }
@@ -212,9 +191,8 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
         });
     }
 
-    // Advanced solver controls (collapsible)
     let auto_show_advanced = available_height_hint > 300.0;
-    let show_advanced = auto_show_advanced || state.show_advanced_solver;
+    let show_advanced = state.show_advanced_solver.unwrap_or(auto_show_advanced);
     let gear = if show_advanced {
         "\u{2699} Advanced \u{25b2}"
     } else {
@@ -224,28 +202,19 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
         .add(egui::Button::new(egui::RichText::new(gear).small()).frame(false))
         .clicked()
     {
-        state.show_advanced_solver = !state.show_advanced_solver;
+        state.show_advanced_solver = Some(!show_advanced);
     }
 
     if show_advanced {
-        // Snapshot solver controls so we can detect a change after the
-        // panel runs and invalidate cached fit results.  egui's
-        // `selectable_value` mutates state in place with no change
-        // callback, so the previous-value-capture pattern (per MEMORY.md
-        // "GUI state management lesson") is the cleanest way.
-        let prev_counts_fit_anorm = state.counts_fit_anorm;
         let prev_fit_temperature = state.fit_temperature;
-        let prev_fit_energy_scale = state.fit_energy_scale;
+
         let prev_fit_energy_range = state.fit_energy_range;
-        let prev_lm_background_enabled = state.lm_background_enabled;
+
         let prev_baseline_enabled = state.baseline_enabled;
 
         let draw_advanced_solver = |ui: &mut egui::Ui, state: &mut AppState| {
             ui.indent("advanced_solver", |ui| {
                 ui.checkbox(&mut state.fit_temperature, "Fit temperature");
-                if !display_as_counts(state) && state.calibration.is_none() {
-                    ui.checkbox(&mut state.fit_energy_scale, "Fit detector time offset and flight path");
-                }
                 let mut restrict_enabled = state.fit_energy_range.is_some();
                 let cb = ui
                     .checkbox(
@@ -257,13 +226,11 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                     );
                 if cb.changed() {
                     state.fit_energy_range = if restrict_enabled {
-                        // Seed at the full-grid bounds so the user narrows
-                        // from there; if no grid is loaded, leave None
-                        // (the checkbox flips back when the seed fails).
+
                         state
                             .energies
                             .as_ref()
-                            .and_then(|e| (e.len() >= 2).then_some((e[0], e[e.len() - 1])))
+                            .and_then(|e| Some((e.first()?.min(*e.last()?), e.first()?.max(*e.last()?))))
                     } else {
                         None
                     };
@@ -285,41 +252,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                     });
                     state.fit_energy_range = Some((min_ev, max_ev));
                 }
-                if !display_as_counts(state) {
-                    ui.checkbox(
-                        &mut state.lm_background_enabled,
-                        "Fit normalization constant and additive background",
-                    );
-                }
-                if display_as_counts(state) {
-                    ui.checkbox(
-                        &mut state.counts_fit_anorm,
-                        "Fit sample normalization constant",
-                    );
-                    ui.horizontal(|ui| {
-                        ui.label("c = Q_s / Q_ob:");
-                        let mut ratio = state.counts_charge_ratio();
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut ratio)
-                                    .speed(0.01)
-                                    .range(f64::MIN_POSITIVE..=f64::MAX),
-                            )
-                            .changed()
-                        {
-                            state.set_counts_charge_ratio_override(Some(ratio));
-                        }
-                        if ui
-                            .add_enabled(
-                                state.counts_charge_ratio_override.is_some(),
-                                egui::Button::new("Use default"),
-                            )
-                            .clicked()
-                        {
-                            state.set_counts_charge_ratio_override(None);
-                        }
-                    });
-                }
+                if display_as_counts(state) { crate::counts::controls(ui,state); } else { crate::transmission::controls(ui,state); }
                 ui.checkbox(
                     &mut state.baseline_enabled,
                     "Multiplicative baseline B(E) (bounded, ln-E quadratic)",
@@ -330,17 +263,34 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                     state.normalization_reference_ev=if automatic {None} else {Some(1.)};
                     state.clear_analyze_downstream();
                 }
-                if let Some(e)=state.normalization_reference_ev.as_mut(){
-                    if ui.add(egui::DragValue::new(e).range(1e-12..=1e9).suffix(" eV")).changed(){state.clear_analyze_downstream();}
-                }
-                if ui.button("Calibrate on selected reference pixel").clicked(){
+                if let Some(e)=state.normalization_reference_ev.as_mut()
+                    && ui.add(egui::DragValue::new(e).range(1e-12..=1e9).suffix(" eV")).changed(){state.clear_analyze_downstream();}
+                let calibration = if display_as_counts(state) { &mut state.counts_settings.spectrum } else { &mut state.transmission_settings.spectrum };
+                ui.checkbox(&mut calibration.calibrate_time_zero, "Calibrate time zero");
+                ui.checkbox(&mut calibration.calibrate_flight_path, "Calibrate flight path");
+                if ui.add_enabled(state.require_flight_path().is_ok(), egui::Button::new("Calibrate on selected reference pixel")).clicked(){
                     let result=calibrate_pixel(state);
                     match result{
-                        Ok((c, quality))=>{state.calibration=Some(c);state.clear_analyze_downstream();state.status_message=format!("Reference calibration applied. {:?}, {} degrees of freedom, {} termination", quality.statistic, quality.degrees_of_freedom, quality.termination);}
+                        Ok((c, quality)) => {
+                            use nereids_physics::calibration::FitStatistic;
+                            let (label, value) = match quality.statistic {
+                                FitStatistic::ChiSquare(x) => ("chi-square", x),
+                                FitStatistic::Deviance(x) => ("deviance", x),
+                            };
+                            state.calibration = Some(c);
+                            state.clear_analyze_downstream();
+                            state.status_message = format!("Reference calibration applied with {label} {value:.1} for {} degrees of freedom.", quality.degrees_of_freedom);
+                        }
                         Err(e)=>state.status_message=e,
                     }
                 }
-                if state.calibration.is_some() && ui.button("Clear reference calibration").clicked(){state.calibration=None;state.clear_analyze_downstream();}
+                if let Some(c) = &state.calibration {
+                    results::calibration_summary(ui, c);
+                    if ui.button("Clear reference calibration").clicked() {
+                        state.calibration = None;
+                        state.clear_analyze_downstream();
+                    }
+                }
             });
         };
 
@@ -354,16 +304,8 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                 .show(ui, |ui| draw_advanced_solver(ui, state));
         }
 
-        // If any solver control changed, downstream fit results no
-        // longer reflect the active configuration — invalidate them so
-        // the Results panel doesn't show stale densities/D-per-dof.
-        // Compare bit-pattern for the f64 to avoid the +0.0 == -0.0
-        // edge case, then exact compare for the bool / Option<bool>.
-        let solver_changed = state.counts_fit_anorm != prev_counts_fit_anorm
-            || state.fit_temperature != prev_fit_temperature
-            || state.fit_energy_scale != prev_fit_energy_scale
+        let solver_changed = state.fit_temperature != prev_fit_temperature
             || state.fit_energy_range != prev_fit_energy_range
-            || state.lm_background_enabled != prev_lm_background_enabled
             || state.baseline_enabled != prev_baseline_enabled;
         if solver_changed {
             state.clear_analyze_downstream();
@@ -392,11 +334,15 @@ fn run_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
         .isotope_groups
         .iter()
         .any(|g| g.enabled && g.overall_status() == EndfStatus::Loaded);
-    let ready = state.normalized.is_some()
-        && state.energies.is_some()
+    let ready = (display_as_counts(state)
+        || (state.normalized.is_some() && state.energies.is_some()))
         && (has_enabled_iso || has_enabled_grp);
 
-    let can_run = ready && !state.is_fitting;
+    let missing_path = state.fit_path_requirement();
+    if let Some(message) = missing_path {
+        ui.label(message);
+    }
+    let can_run = ready && missing_path.is_none() && !state.is_fitting;
 
     ui.horizontal(|ui| {
         if ui
@@ -404,607 +350,24 @@ fn run_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
             .on_hover_text("Fit selected pixel")
             .clicked()
         {
-            fit_pixel(state);
+            run(state, Selection::Pixel);
         }
         if ui
             .add_enabled(can_run, egui::Button::new("▣"))
             .on_hover_text("Fit ROI average")
             .clicked()
         {
-            fit_roi(state);
+            run(state, Selection::Region);
         }
         if ui
             .add_enabled(can_run, egui::Button::new("▦"))
             .on_hover_text("Fit spatial map for all pixels")
             .clicked()
         {
-            run_spatial_map(state);
+            run(state, Selection::Map);
         }
     });
 }
-
-fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolStripCenter) {
-    ui.horizontal(|ui| {
-        let has_sel = state.selected_roi.is_some_and(|i| i < state.rois.len());
-        if ui
-            .add_enabled(has_sel, egui::Button::new("⌫"))
-            .on_hover_text("Delete selected ROI")
-            .clicked()
-            && let Some(idx) = state.selected_roi
-            && idx < state.rois.len()
-        {
-            state.log_provenance(
-                crate::state::ProvenanceEventKind::ConfigChanged,
-                format!("ROI #{} deleted", idx + 1),
-            );
-            state.rois.remove(idx);
-            state.selected_roi = match state.selected_roi {
-                Some(s) if s == idx => None,
-                Some(s) if s > idx => Some(s - 1),
-                other => other,
-            };
-            state.clear_analyze_downstream();
-        }
-
-        if ui
-            .add_enabled(!state.rois.is_empty(), egui::Button::new("⊘"))
-            .on_hover_text("Clear all ROIs")
-            .clicked()
-        {
-            let n = state.rois.len();
-            state.log_provenance(
-                crate::state::ProvenanceEventKind::ConfigChanged,
-                format!("Cleared all {n} ROIs"),
-            );
-            state.rois.clear();
-            state.selected_roi = None;
-            state.clear_analyze_downstream();
-        }
-
-        ui.separator();
-
-        match center {
-            ImageToolStripCenter::None => {}
-            ImageToolStripCenter::Tof { n_bins } => {
-                let slider_width = (ui.available_width() - 118.0).clamp(180.0, 360.0);
-                let slider = egui::Slider::new(
-                    &mut state.analyze_tof_slice_index,
-                    0..=n_bins.saturating_sub(1),
-                )
-                .show_value(true);
-                ui.add_sized([slider_width, 18.0], slider)
-                    .on_hover_text("TOF slice shown in the image");
-            }
-            ImageToolStripCenter::Isotope { labels } => {
-                let n_isotopes = labels.len();
-                if n_isotopes > 1 {
-                    let idx = state.map_display_isotope.min(n_isotopes - 1);
-                    let current = labels.get(idx).map(String::as_str).unwrap_or("?");
-                    egui::ComboBox::from_id_salt("isotope_map_select")
-                        .selected_text(current)
-                        .width(88.0)
-                        .show_ui(ui, |ui| {
-                            for (i, name) in labels.iter().enumerate() {
-                                ui.selectable_value(&mut state.map_display_isotope, i, name);
-                            }
-                        })
-                        .response
-                        .on_hover_text("Density map isotope");
-                }
-            }
-        }
-
-        ui.separator();
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            run_action_buttons(ui, state);
-        });
-    });
-}
-
-fn has_fit_details(state: &AppState) -> bool {
-    if state.pixel_fit_result.is_some() || state.last_fit_feedback.is_some() {
-        return true;
-    }
-
-    let Some((y, x)) = state.selected_pixel else {
-        return false;
-    };
-    state.spatial_result.as_ref().is_some_and(|r| {
-        y < r.converged_map.shape()[0] && x < r.converged_map.shape()[1] && r.converged_map[[y, x]]
-    })
-}
-
-fn fit_info_button(ui: &mut egui::Ui, state: &mut AppState) {
-    let enabled = has_fit_details(state);
-    let response = ui.add_enabled(
-        enabled,
-        egui::Button::new(egui::RichText::new("i").strong()).small(),
-    );
-    if response.clicked() {
-        state.show_analyze_fit_info = true;
-    }
-    response.on_hover_text(if enabled {
-        "Show fit details"
-    } else {
-        "Run a fit to enable fit details"
-    });
-}
-
-fn fit_info_drawer(ctx: &egui::Context, state: &mut AppState) {
-    if !has_fit_details(state) {
-        state.show_analyze_fit_info = false;
-        return;
-    }
-    if !state.show_analyze_fit_info {
-        return;
-    }
-
-    let mut open = state.show_analyze_fit_info;
-    egui::Window::new("Fit Details")
-        .open(&mut open)
-        .default_width(360.0)
-        .default_height(420.0)
-        .resizable(true)
-        .collapsible(false)
-        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-24.0, 96.0))
-        .show(ctx, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("analyze_fit_details_drawer")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    fit_feedback_panel(ui, state);
-
-                    let selected_fit = state
-                        .selected_pixel
-                        .and_then(|(y, x)| selected_pixel_fit_result_for_overlay(state, y, x));
-                    if let Some(ref result) = selected_fit {
-                        ui.add_space(8.0);
-                        ui.separator();
-                        ui.label(egui::RichText::new("Selected Fit").strong());
-                        ui.add_space(4.0);
-                        fit_results_panel(ui, state, result);
-                    }
-
-                    convergence_summary(ui, state);
-                });
-        });
-    state.show_analyze_fit_info = open;
-}
-
-/// Floating popover that lets the user hide / show individual isotope tick
-/// strips when more isotopes are loaded than fit on-screen at once. Mirrors
-/// the iteration order of `collect_all_resonance_data_with_mapping` so the
-/// picker rows match the strip block's ordering exactly.
-fn isotope_track_picker(ctx: &egui::Context, state: &mut AppState) {
-    if !state.show_isotope_track_picker {
-        return;
-    }
-
-    // Snapshot the list of pickable isotopes BEFORE entering the closure so
-    // we don't hold simultaneous shared + mutable borrows on `state`.
-    struct PickerRow {
-        z: u32,
-        a: u32,
-        label: String,
-        color: egui::Color32,
-    }
-    let mut entries: Vec<PickerRow> = Vec::new();
-    for entry in &state.isotope_entries {
-        if entry.enabled && entry.resonance_data.is_some() {
-            entries.push(PickerRow {
-                z: entry.z,
-                a: entry.a,
-                label: isotope_track_label(&entry.symbol, entry.a),
-                color: design::isotope_dot_color(&entry.symbol),
-            });
-        }
-    }
-    for group in &state.isotope_groups {
-        if group.enabled && group.overall_status() == EndfStatus::Loaded {
-            for member in &group.members {
-                if member.resonance_data.is_some() {
-                    entries.push(PickerRow {
-                        z: group.z,
-                        a: member.a,
-                        label: isotope_track_label(&member.symbol, member.a),
-                        color: design::isotope_dot_color(&member.symbol),
-                    });
-                }
-            }
-        }
-    }
-
-    if entries.is_empty() {
-        state.show_isotope_track_picker = false;
-        return;
-    }
-
-    let mut open = state.show_isotope_track_picker;
-    egui::Window::new("Tick Strips")
-        .open(&mut open)
-        .default_width(280.0)
-        .default_height(320.0)
-        .resizable(true)
-        .collapsible(false)
-        .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-24.0, -120.0))
-        .show(ctx, |ui| {
-            ui.label(egui::RichText::new("Show diagnostic tick strip for:").small());
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if ui.small_button("Show all").clicked() {
-                    state.hidden_isotope_tracks.clear();
-                }
-                if ui.small_button("Hide all").clicked() {
-                    state.hidden_isotope_tracks = entries.iter().map(|r| (r.z, r.a)).collect();
-                }
-            });
-            ui.separator();
-            egui::ScrollArea::vertical()
-                .id_salt("analyze_track_picker")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    for row in &entries {
-                        let key = (row.z, row.a);
-                        let mut visible = !state.hidden_isotope_tracks.contains(&key);
-                        ui.horizontal(|ui| {
-                            if ui.checkbox(&mut visible, "").changed() {
-                                if visible {
-                                    state.hidden_isotope_tracks.remove(&key);
-                                } else {
-                                    state.hidden_isotope_tracks.insert(key);
-                                }
-                            }
-                            // Colored dot matching the strip's color.
-                            let (rect, _) = ui
-                                .allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                            ui.painter().circle_filled(rect.center(), 4.0, row.color);
-                            ui.label(egui::RichText::new(&row.label).color(row.color));
-                        });
-                    }
-                });
-        });
-    state.show_isotope_track_picker = open;
-}
-
-fn fit_feedback_panel(ui: &mut egui::Ui, state: &AppState) {
-    let Some(ref fb) = state.last_fit_feedback else {
-        return;
-    };
-
-    let (border_color, bg_color) = if fb.success {
-        (
-            egui::Color32::from_rgb(60, 160, 60),
-            egui::Color32::from_rgba_premultiplied(30, 80, 30, 40),
-        )
-    } else {
-        (
-            egui::Color32::from_rgb(200, 60, 60),
-            egui::Color32::from_rgba_premultiplied(80, 30, 30, 40),
-        )
-    };
-    egui::Frame::default()
-        .fill(bg_color)
-        .stroke(egui::Stroke::new(1.5, border_color))
-        .corner_radius(4.0)
-        .inner_margin(6.0)
-        .show(ui, |ui| {
-            ui.label(
-                egui::RichText::new(&fb.summary)
-                    .color(border_color)
-                    .strong(),
-            );
-            for (symbol, density) in &fb.densities {
-                ui.label(format!("{symbol}: {density:.4e} at/barn"));
-            }
-            if let Some(t) = fb.temperature_k {
-                ui.label(format!("T = {t:.1} K"));
-            }
-            // Structured pipeline warnings (issue #635) — amber so they are
-            // visible on both the success (green) and failure (red) frames.
-            for w in &fb.warnings {
-                ui.label(
-                    egui::RichText::new(format!("\u{26A0} {w}"))
-                        .color(egui::Color32::from_rgb(220, 160, 40))
-                        .size(11.0),
-                );
-            }
-        });
-}
-
-/// Small convergence map + summary, shown in the controls column after spatial map.
-fn convergence_summary(ui: &mut egui::Ui, state: &AppState) {
-    let result = match state.spatial_result {
-        Some(ref r) => r,
-        None => return,
-    };
-
-    ui.add_space(12.0);
-    ui.label(egui::RichText::new("Convergence").strong());
-    let conv_f64 = result.converged_map.mapv(|b| if b { 1.0 } else { 0.0 });
-    let _ = show_viridis_image(ui, &conv_f64, "conv_tex");
-    ui.label(
-        egui::RichText::new(format!(
-            "{}/{} converged",
-            result.n_converged, result.n_total
-        ))
-        .size(11.0),
-    );
-    // Structured pipeline warnings (#635) — the degenerate-trio diagnostic
-    // was built for exactly this spatial workflow (the field failure was a
-    // silent spatial run); render them amber alongside the result, same
-    // style as the pixel/ROI fit-feedback panel.
-    for w in &result.warnings {
-        ui.label(
-            egui::RichText::new(format!("\u{26A0} {w}"))
-                .color(egui::Color32::from_rgb(220, 160, 40))
-                .size(11.0),
-        );
-    }
-}
-
-// ---- Image Panel (Column 2) ----
-
-/// Shows spatial result density maps if available, otherwise the preview image
-/// with interactive ROI editor. Click to select pixel, Shift+drag to draw ROIs.
-fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
-    if let Some(ref result) = state.spatial_result {
-        // -- Density map display (read-only ROI overlay) --
-        let n_isotopes = result.density_maps.len();
-        if n_isotopes == 0 {
-            ui.label("No density maps available.");
-            return;
-        }
-
-        let idx = state.map_display_isotope.min(n_isotopes - 1);
-        let isotope_labels = result
-            .isotope_labels
-            .iter()
-            .map(|s| compact_isotope_label_from_name(s))
-            .collect();
-
-        let (clicked, image_rect) = show_viridis_image_with_roi(
-            ui,
-            &result.density_maps[idx],
-            "density_tex",
-            &state.rois,
-            if state.selected_roi.is_some() {
-                None
-            } else {
-                state.selected_pixel
-            },
-        );
-        image_color_bar(
-            ui,
-            &result.density_maps[idx],
-            crate::state::Colormap::Viridis,
-            image_rect.width(),
-        );
-        image_tool_strip(
-            ui,
-            state,
-            ImageToolStripCenter::Isotope {
-                labels: isotope_labels,
-            },
-        );
-        if let Some((y, x)) = clicked {
-            state.selected_pixel = Some((y, x));
-            state.selected_roi = None;
-            state.pixel_fit_result = None;
-            state.residuals_cache = None;
-            state.last_fit_feedback = None;
-        }
-    } else if let Some(ref norm) = state.normalized {
-        // -- TOF-sliced preview with interactive ROI editor --
-        let n_tof = norm.transmission.shape()[0];
-        if n_tof == 0 {
-            ui.label("(no data)");
-        } else {
-            if state.analyze_tof_slice_index >= n_tof {
-                state.analyze_tof_slice_index = n_tof - 1;
-            }
-
-            let show_counts = display_as_counts(state);
-            let (label, slice) = if show_counts {
-                let s = state
-                    .sample_data
-                    .as_ref()
-                    .unwrap()
-                    .index_axis(Axis(0), state.analyze_tof_slice_index)
-                    .to_owned();
-                ("Sample counts (TOF slice):", s)
-            } else {
-                let s = norm
-                    .transmission
-                    .index_axis(Axis(0), state.analyze_tof_slice_index)
-                    .to_owned();
-                ("Transmission (TOF slice):", s)
-            };
-            ui.label(label);
-
-            let sel_roi = state.selected_roi;
-            let sel_px = if sel_roi.is_some() {
-                None
-            } else {
-                state.selected_pixel
-            };
-            let (editor_result, image_rect) = show_image_with_roi_editor(
-                ui,
-                &slice,
-                "analyze_preview_tex",
-                crate::state::Colormap::Viridis,
-                &state.rois,
-                sel_roi,
-                sel_px,
-            );
-            apply_roi_editor_result(state, editor_result);
-            image_color_bar(
-                ui,
-                &slice,
-                crate::state::Colormap::Viridis,
-                image_rect.width(),
-            );
-            image_tool_strip(ui, state, ImageToolStripCenter::Tof { n_bins: n_tof });
-        }
-    } else if let Some(ref preview) = state.preview_image {
-        // -- Raw preview with interactive ROI editor --
-        ui.label("Preview (summed counts):");
-        let sel_roi = state.selected_roi;
-        let sel_px = if sel_roi.is_some() {
-            None
-        } else {
-            state.selected_pixel
-        };
-        let (editor_result, image_rect) = show_image_with_roi_editor(
-            ui,
-            preview,
-            "preview_tex",
-            crate::state::Colormap::Viridis,
-            &state.rois,
-            sel_roi,
-            sel_px,
-        );
-        image_color_bar(
-            ui,
-            preview,
-            crate::state::Colormap::Viridis,
-            image_rect.width(),
-        );
-        image_tool_strip(ui, state, ImageToolStripCenter::None);
-        apply_roi_editor_result(state, editor_result);
-    } else {
-        ui.label("Load and normalize data to see preview.");
-    }
-
-    ui.add_space(8.0);
-    ui.separator();
-    let fit_controls_height = (ui.available_height() - 4.0).max(120.0);
-    egui::ScrollArea::vertical()
-        .id_salt("analyze_image_fit_controls")
-        .max_height(fit_controls_height)
-        .show(ui, |ui| fit_controls(ui, state, fit_controls_height));
-}
-
-fn image_color_bar(
-    ui: &mut egui::Ui,
-    data: &ndarray::Array2<f64>,
-    colormap: crate::state::Colormap,
-    target_width: f32,
-) {
-    let width = target_width.min(ui.available_width()).max(96.0).round();
-    if !width.is_finite() {
-        return;
-    }
-    let (vmin, vmax) = data_range(data);
-    let (response, painter) = ui.allocate_painter(egui::vec2(width, 10.0), egui::Sense::hover());
-    let steps = 96;
-    for i in 0..steps {
-        let t0 = i as f32 / steps as f32;
-        let t1 = (i + 1) as f32 / steps as f32;
-        let (r, g, b) = apply_colormap(colormap, t0 as f64);
-        let x0 = response.rect.left() + t0 * response.rect.width();
-        let x1 = response.rect.left() + t1 * response.rect.width();
-        painter.rect_filled(
-            egui::Rect::from_min_max(
-                egui::pos2(x0, response.rect.top()),
-                egui::pos2(x1, response.rect.bottom()),
-            ),
-            0.0,
-            egui::Color32::from_rgb(r, g, b),
-        );
-    }
-    painter.rect_stroke(
-        response.rect,
-        0.0,
-        egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
-        egui::StrokeKind::Inside,
-    );
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(format_value(vmin)).small().weak());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(egui::RichText::new(format_value(vmax)).small().weak());
-        });
-    });
-}
-
-fn format_value(value: f64) -> String {
-    if !value.is_finite() {
-        "NaN".to_string()
-    } else if value.abs() >= 1.0e4 || (value != 0.0 && value.abs() < 1.0e-3) {
-        format!("{value:.3e}")
-    } else {
-        format!("{value:.4}")
-    }
-}
-
-/// Apply the result of the ROI editor interaction to the state.
-fn apply_roi_editor_result(state: &mut AppState, result: RoiEditorResult) {
-    match result {
-        RoiEditorResult::DrawnNew(roi) => {
-            state.rois.push(roi);
-            state.selected_roi = Some(state.rois.len() - 1);
-            state.clear_analyze_downstream();
-            state.log_provenance(
-                crate::state::ProvenanceEventKind::ConfigChanged,
-                format!(
-                    "ROI #{} drawn: y=[{}, {}] x=[{}, {}]",
-                    state.rois.len(),
-                    roi.y_start,
-                    roi.y_end,
-                    roi.x_start,
-                    roi.x_end,
-                ),
-            );
-        }
-        RoiEditorResult::Moved { index, new_roi } => {
-            if index < state.rois.len() {
-                state.rois[index] = new_roi;
-                state.clear_analyze_downstream();
-                state.selected_roi = Some(index);
-                state.log_provenance(
-                    crate::state::ProvenanceEventKind::ConfigChanged,
-                    format!(
-                        "ROI #{} moved: y=[{}, {}] x=[{}, {}]",
-                        index + 1,
-                        new_roi.y_start,
-                        new_roi.y_end,
-                        new_roi.x_start,
-                        new_roi.x_end,
-                    ),
-                );
-            }
-        }
-        RoiEditorResult::Moving { index, new_roi } => {
-            if index < state.rois.len() {
-                state.rois[index] = new_roi;
-                state.selected_roi = Some(index);
-                state.pixel_fit_result = None;
-                state.residuals_cache = None;
-                state.last_fit_feedback = None;
-                state.show_analyze_fit_info = false;
-            }
-        }
-        RoiEditorResult::Selected(idx) => {
-            state.selected_roi = Some(idx);
-            state.pixel_fit_result = None;
-            state.residuals_cache = None;
-            state.last_fit_feedback = None;
-            state.show_analyze_fit_info = false;
-        }
-        RoiEditorResult::Deselected => {
-            state.selected_roi = None;
-        }
-        RoiEditorResult::ClickedPixel(y, x) => {
-            state.selected_pixel = Some((y, x));
-            state.selected_roi = None;
-            state.pixel_fit_result = None;
-            state.residuals_cache = None;
-            state.last_fit_feedback = None;
-        }
-        RoiEditorResult::None => {}
-    }
-}
-
-// ---- Spectrum Panel (Column 3) ----
 
 fn display_as_counts(state: &AppState) -> bool {
     state.fit_input == FitInput::RawCounts && counts_available(state)
@@ -1052,12 +415,29 @@ pub(crate) fn selected_pixel_fit_result_for_overlay(
         [maps[0][[y, x]], maps[1][[y, x]], maps[2][[y, x]]]
     });
 
+    let termination = result
+        .termination_map
+        .get((y, x))
+        .copied()
+        .flatten()
+        .or_else(|| {
+            let fit = state
+                .counts_spatial
+                .as_ref()?
+                .get((y, x))?
+                .as_ref()?
+                .as_ref()
+                .ok()?;
+            Some(("Stationary Poisson score", fit.iterations))
+        });
     Some(SpectrumDisplay {
         densities,
         uncertainties,
         reduced_chi_squared: result.chi_squared_map[[y, x]],
         converged: true,
-        iterations: 0,
+        iterations: termination.map_or(0, |(_, iterations)| iterations),
+        grid: result.grid.get((y, x)).copied().flatten(),
+        termination: termination.map(|(reason, _)| reason),
         temperature_k: result.temperature_map.as_ref().map(|map| map[[y, x]]),
         temperature_k_unc: result
             .temperature_uncertainty_map
@@ -1065,25 +445,14 @@ pub(crate) fn selected_pixel_fit_result_for_overlay(
             .map(|map| map[[y, x]]),
         anorm: result.anorm_map.as_ref().map_or(1.0, |map| map[[y, x]]),
         background,
-        // `SpectrumDisplay.back_d` / `back_f` are `Option<f64>`
-        // (`None` = "not fit").  Mapping the spatial `back_d_map` /
-        // `back_f_map` to `Option<f64>` here preserves the
-        // distinction across snapshot reload: when the spatial maps
-        // are `None` (reload, or `fit_back_d=false`), the overlay
-        // carries `None` and `widgets::design::build_fit_line` drops
-        // the exponential-tail term rather than rendering a
-        // misleading 0.0-sentinel contribution.
+
         back_d: result.back_d_map.as_ref().map(|map| map[[y, x]]),
         back_f: result.back_f_map.as_ref().map(|map| map[[y, x]]),
         t0_us: result.t0_us_map.as_ref().map(|map| map[[y, x]]),
         l_scale: result.l_scale_map.as_ref().map(|map| map[[y, x]]),
-        // Use the flight path RECORDED AT FIT TIME on the spatial result —
-        // not the live beamline setting, which the user may have edited
-        // since the fit (issue #634 review: a stale-state flight path would
-        // reopen the mismatch channel the stored field exists to close).
+
         energy_scale_flight_path_m: result.energy_scale_flight_path_m,
-        // Per-pixel maps take precedence (per-pixel mode); the global
-        // triple applies uniformly to every pixel in global mode.
+
         baseline: result
             .baseline_maps
             .as_ref()
@@ -1092,1361 +461,6 @@ pub(crate) fn selected_pixel_fit_result_for_overlay(
         baseline_e_ref_ev: result.baseline_e_ref_ev,
         warnings: result.warnings.clone(),
     })
-}
-
-fn isotope_track_label(symbol: &str, a: u32) -> String {
-    let bare_symbol = symbol.split_once('-').map_or(symbol, |(s, _)| s);
-    format!("{}{}", superscript_u32(a), bare_symbol)
-}
-
-fn compact_isotope_label_from_name(name: &str) -> String {
-    if let Some((symbol, mass)) = name.split_once('-')
-        && let Ok(a) = mass.parse::<u32>()
-    {
-        return format!("{}{}", superscript_u32(a), symbol);
-    }
-    name.to_string()
-}
-
-fn superscript_u32(value: u32) -> String {
-    value
-        .to_string()
-        .chars()
-        .map(|c| match c {
-            '0' => '⁰',
-            '1' => '¹',
-            '2' => '²',
-            '3' => '³',
-            '4' => '⁴',
-            '5' => '⁵',
-            '6' => '⁶',
-            '7' => '⁷',
-            '8' => '⁸',
-            '9' => '⁹',
-            _ => c,
-        })
-        .collect()
-}
-
-#[derive(Clone, Copy)]
-enum SpectrumSelection {
-    Pixel { y: usize, x: usize },
-    Roi { index: usize, roi: RoiSelection },
-}
-
-fn active_spectrum_selection(state: &AppState) -> Option<SpectrumSelection> {
-    if let Some(index) = state.selected_roi
-        && let Some(&roi) = state.rois.get(index)
-        && roi.y_end > roi.y_start
-        && roi.x_end > roi.x_start
-    {
-        return Some(SpectrumSelection::Roi { index, roi });
-    }
-
-    state
-        .selected_pixel
-        .map(|(y, x)| SpectrumSelection::Pixel { y, x })
-}
-
-fn roi_mean_at(data: &ndarray::Array3<f64>, i: usize, roi: RoiSelection) -> f64 {
-    let shape = data.shape();
-    let y0 = roi.y_start.min(shape[1]);
-    let y1 = roi.y_end.min(shape[1]);
-    let x0 = roi.x_start.min(shape[2]);
-    let x1 = roi.x_end.min(shape[2]);
-    if y0 >= y1 || x0 >= x1 {
-        return f64::NAN;
-    }
-
-    let mut sum = 0.0;
-    let mut n = 0usize;
-    for yy in y0..y1 {
-        for xx in x0..x1 {
-            let v = data[[i, yy, xx]];
-            if v.is_finite() {
-                sum += v;
-                n += 1;
-            }
-        }
-    }
-    if n == 0 { f64::NAN } else { sum / n as f64 }
-}
-
-fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
-    let selection = active_spectrum_selection(state);
-
-    // Active selection selector. Pixel coordinate editing is intentionally
-    // disabled while an ROI is selected because the spectrum is ROI-averaged.
-    ui.horizontal(|ui| {
-        ui.label("Selection:");
-        match selection {
-            Some(SpectrumSelection::Roi { index, roi }) => {
-                ui.label(format!(
-                    "ROI {}  y:{}-{} x:{}-{}",
-                    index + 1,
-                    roi.y_start,
-                    roi.y_end.saturating_sub(1),
-                    roi.x_start,
-                    roi.x_end.saturating_sub(1)
-                ));
-            }
-            Some(SpectrumSelection::Pixel { y, x }) => {
-                ui.label(format!("Pixel ({y}, {x})"));
-            }
-            None => {
-                ui.label("(none)");
-            }
-        }
-        if let Some(ref norm) = state.normalized {
-            let shape = norm.transmission.shape();
-            let height = shape[1];
-            let width = shape[2];
-
-            let mut y_val = state.selected_pixel.map_or(0, |(y, _)| y);
-            let mut x_val = state.selected_pixel.map_or(0, |(_, x)| x);
-            let pixel_mode = !matches!(selection, Some(SpectrumSelection::Roi { .. }));
-
-            let y_changed = ui
-                .add_enabled(
-                    pixel_mode,
-                    egui::DragValue::new(&mut y_val)
-                        .prefix("y: ")
-                        .range(0..=height.saturating_sub(1)),
-                )
-                .changed();
-            let x_changed = ui
-                .add_enabled(
-                    pixel_mode,
-                    egui::DragValue::new(&mut x_val)
-                        .prefix("x: ")
-                        .range(0..=width.saturating_sub(1)),
-                )
-                .changed();
-
-            if y_changed || x_changed {
-                state.selected_pixel = Some((y_val, x_val));
-                state.selected_roi = None;
-                state.pixel_fit_result = None;
-                state.residuals_cache = None;
-            }
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            fit_info_button(ui, state);
-        });
-    });
-
-    // Axis toggle + resonance dips
-    ui.horizontal(|ui| {
-        ui.label("Axis:");
-        ui.selectable_value(
-            &mut state.analyze_spectrum_axis,
-            SpectrumAxis::EnergyEv,
-            "Energy (eV)",
-        );
-        ui.selectable_value(
-            &mut state.analyze_spectrum_axis,
-            SpectrumAxis::TofMicroseconds,
-            "TOF (\u{03bc}s)",
-        );
-        ui.separator();
-        ui.checkbox(&mut state.show_resonance_dips, "Resonance tracks");
-    });
-
-    let norm = match state.normalized {
-        Some(ref n) => n,
-        None => {
-            ui.label("No normalized data available.");
-            return;
-        }
-    };
-
-    let n_tof = norm.transmission.shape()[0];
-
-    // Build x-axis values
-    let Some((x_values, x_label)) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
-        axis: state.analyze_spectrum_axis,
-        energies: state.energies.as_deref(),
-        spectrum_values: state.spectrum_values.as_ref().map(|v| v.as_slice()),
-        spectrum_unit: state.spectrum_unit,
-        spectrum_kind: state.spectrum_kind,
-        flight_path_m: state.beamline.flight_path_m,
-        delay_us: state.beamline.delay_us,
-        n_tof,
-    }) else {
-        ui.label("Load and normalize data to see spectrum.");
-        return;
-    };
-
-    let selection = match selection {
-        Some(selection) => selection,
-        None => {
-            ui.label("Select a pixel or ROI to view its spectrum.");
-            return;
-        }
-    };
-
-    let shape = norm.transmission.shape();
-    if let SpectrumSelection::Pixel { y, x } = selection
-        && (y >= shape[1] || x >= shape[2])
-    {
-        ui.label("Selected pixel is out of bounds. Click the image to select a new pixel.");
-        return;
-    }
-
-    let n_plot = n_tof.min(x_values.len());
-    if n_plot == 0 {
-        return;
-    }
-
-    let show_counts = display_as_counts(state);
-    let mut x_values = x_values;
-    if show_counts && state.analyze_spectrum_axis == SpectrumAxis::EnergyEv {
-        x_values.reverse();
-    }
-
-    let observed = state
-        .counts_pixel
-        .as_ref()
-        .and(state.counts_observed.as_ref());
-    let counts_scale: Vec<f64> = if show_counts {
-        let ob = state.open_beam_data.as_ref().unwrap();
-        let c = state.counts_charge_ratio();
-        (0..n_plot)
-            .map(|i| match selection {
-                _ if let Some(data) = observed => c * data.open[i] as f64,
-                SpectrumSelection::Pixel { y, x } => c * ob[[i, y, x]],
-                SpectrumSelection::Roi { roi, .. } => c * roi_mean_at(ob, i, roi),
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    // Measured spectrum (skip points where x is non-finite, e.g. from
-    // non-positive energies).  In counts mode plot raw sample counts;
-    // else plot the normalised transmission ratio.
-    let measured_points: PlotPoints = if show_counts {
-        let sample = state.sample_data.as_ref().unwrap();
-        (0..n_plot)
-            .filter(|&i| x_values[i].is_finite())
-            .map(|i| {
-                let y_value = match selection {
-                    _ if let Some(data) = observed => data.sample[i] as f64,
-                    SpectrumSelection::Pixel { y, x } => sample[[i, y, x]],
-                    SpectrumSelection::Roi { roi, .. } => roi_mean_at(sample, i, roi),
-                };
-                [x_values[i], y_value]
-            })
-            .collect()
-    } else {
-        (0..n_plot)
-            .filter(|&i| x_values[i].is_finite())
-            .map(|i| {
-                let y_value = match selection {
-                    SpectrumSelection::Pixel { y, x } => norm.transmission[[i, y, x]],
-                    SpectrumSelection::Roi { roi, .. } => roi_mean_at(&norm.transmission, i, roi),
-                };
-                [x_values[i], y_value]
-            })
-            .collect()
-    };
-    let measured_points = Points::new("Measured", measured_points)
-        .radius(1.4)
-        .color(crate::theme::semantic::RED);
-
-    let ob_line = if show_counts {
-        let pts: PlotPoints = (0..n_plot)
-            .filter(|&i| x_values[i].is_finite())
-            .map(|i| [x_values[i], counts_scale[i]])
-            .collect();
-        Some(Line::new("c \u{00B7} OB", pts))
-    } else {
-        None
-    };
-
-    let fit_result_for_overlay = match selection {
-        SpectrumSelection::Pixel { y, x } => selected_pixel_fit_result_for_overlay(state, y, x),
-        SpectrumSelection::Roi { .. } => state.pixel_fit_result.clone(),
-    };
-    let fit_line = if show_counts {
-        let fitted = state.counts_pixel.as_ref().or_else(|| match selection {
-            SpectrumSelection::Pixel { y, x } => state
-                .counts_spatial
-                .as_ref()?
-                .get((y, x))?
-                .as_ref()?
-                .as_ref()
-                .ok(),
-            SpectrumSelection::Roi { .. } => None,
-        });
-        fitted.map(|fit| {
-            Line::new(
-                "Fitted sample",
-                x_values
-                    .iter()
-                    .zip(&fit.expected_sample)
-                    .map(|(&x, &s)| [x, s])
-                    .collect::<PlotPoints>(),
-            )
-        })
-    } else {
-        fit_result_for_overlay
-            .as_ref()
-            .and_then(|result| design::build_fit_line(state, result, &x_values, n_plot))
-    };
-    // TOF position marker x-value
-    let tof_marker_x = x_values
-        .get(state.analyze_tof_slice_index.min(n_plot.saturating_sub(1)))
-        .copied();
-
-    // Per-isotope resonance tick strips (GSAS-II-style fit-diagnostic panel,
-    // issue #510).  Each loaded isotope gets a thin row below the spectrum
-    // showing its resolved-resonance positions, color-keyed to match the
-    // isotope chips elsewhere in the UI.  Strips share the spectrum's
-    // x-axis via egui_plot's `link_axis`, so panning/zooming the spectrum
-    // moves all strip ticks in lockstep.  Gated on `show_resonance_dips`
-    // (same toggle that controls the on-main-plot dip overlay) so a single
-    // user action turns ALL resonance indicators on or off.
-    //
-    // Iteration order MIRRORS `design::collect_all_resonance_data_with_mapping`:
-    // individual isotope_entries first, then enabled-and-fully-loaded group
-    // members.  Keeping the same gate (`g.enabled && overall_status() ==
-    // Loaded`) ensures the strips show exactly the resonances the fit + dip
-    // overlay are using — otherwise users fitting an element group would see
-    // dips on the spectrum with no per-isotope row to attribute them to.
-    const STRIP_HEIGHT: f32 = 18.0;
-    const MAX_VISIBLE_STRIPS: usize = 6;
-    let mut strip_rows: Vec<TickRow<'_>> = Vec::new();
-    if state.show_resonance_dips {
-        for entry in &state.isotope_entries {
-            if entry.enabled
-                && let Some(data) = entry.resonance_data.as_ref()
-            {
-                strip_rows.push(TickRow {
-                    z: entry.z,
-                    a: entry.a,
-                    label: isotope_track_label(&entry.symbol, entry.a),
-                    color: design::isotope_dot_color(&entry.symbol),
-                    data,
-                });
-            }
-        }
-        for group in &state.isotope_groups {
-            if group.enabled && group.overall_status() == EndfStatus::Loaded {
-                for member in &group.members {
-                    if let Some(data) = member.resonance_data.as_ref() {
-                        strip_rows.push(TickRow {
-                            z: group.z,
-                            a: member.a,
-                            label: isotope_track_label(&member.symbol, member.a),
-                            color: design::isotope_dot_color(&member.symbol),
-                            data,
-                        });
-                    }
-                }
-            }
-        }
-    }
-    // Apply the user's visibility filter (set via the picker popover).  Hidden
-    // tracks are still part of the fit — this only suppresses the diagnostic
-    // strip so the visible list stays focused when many isotopes are loaded.
-    let total_strip_count = strip_rows.len();
-    let visible_indices: Vec<usize> = strip_rows
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| !state.hidden_isotope_tracks.contains(&(r.z, r.a)))
-        .map(|(i, _)| i)
-        .take(MAX_VISIBLE_STRIPS)
-        .collect();
-    let n_strips = visible_indices.len();
-    let overflow_count = total_strip_count - n_strips;
-    let footer_height = if total_strip_count > 0
-        && (overflow_count > 0 || !state.hidden_isotope_tracks.is_empty())
-    {
-        STRIP_HEIGHT + 4.0
-    } else {
-        0.0
-    };
-    let strips_total_height = if n_strips > 0 || footer_height > 0.0 {
-        // +4.0 padding for the separator above the strip block.
-        (n_strips as f32) * STRIP_HEIGHT + 4.0 + footer_height
-    } else {
-        0.0
-    };
-
-    // Reserve space below the plot for the tick strips so neither the plot
-    // nor the track viewport pushes past the cockpit column.  Fit results
-    // live in the right inspector, not below the spectrum.
-    //
-    // No hard floor: the plot claims exactly what's left after the strip
-    // block (`strips_total_height`) and a 20 px buffer.  With the picker's
-    // `MAX_VISIBLE_STRIPS = 6`, the strip block peaks at 6×18 + 4 +
-    // footer 22 = 134 px.  In a typical desktop window (`col_height` ≈
-    // 600+) the plot gets the lion's share; in a small window with many
-    // strips it collapses gracefully (egui draws axis labels at any
-    // height).  The user can recover plot space by hiding tracks via the
-    // picker or by enlarging the window.
-    //
-    // The `.max(0.0)` is defensive — `ui.available_height()` is never
-    // negative in practice, but the subtractions could drive the
-    // expression negative if some future call site allocates the panel
-    // with insufficient room.
-    let plot_height = (ui.available_height() - 20.0 - strips_total_height).max(0.0);
-
-    // Plot
-    let y_label = if show_counts {
-        "Counts"
-    } else {
-        "Transmission"
-    };
-    let plot_response = Plot::new("spectrum_plot")
-        .height(plot_height)
-        .x_axis_label(x_label)
-        .y_axis_label(y_label)
-        .legend(egui_plot::Legend::default().position(Corner::RightBottom))
-        .link_axis("analyze_xaxis", [true, false])
-        .show(ui, |plot_ui| {
-            plot_ui.points(measured_points);
-            if let Some(ob) = ob_line {
-                plot_ui.line(ob);
-            }
-            if let Some(fit) = fit_line {
-                plot_ui.line(fit);
-            }
-
-            // Current TOF position marker
-            if let Some(xv) = tof_marker_x {
-                plot_ui.vline(
-                    VLine::new("TOF position", xv)
-                        .color(egui::Color32::from_rgb(255, 165, 0))
-                        .style(egui_plot::LineStyle::dashed_dense()),
-                );
-            }
-
-            // SAMMY EMIN/EMAX fit-energy-range guides (#514).  Only render
-            // on the energy axis — the bounds are stored in eV and the
-            // TOF projection would require an extra energy↔TOF
-            // conversion for marginal user value.  Users can toggle to
-            // the eV axis to see the markers.
-            if state.analyze_spectrum_axis == SpectrumAxis::EnergyEv
-                && let Some((min_ev, max_ev)) = state.fit_energy_range
-            {
-                let style = egui_plot::LineStyle::dashed_dense();
-                let colour = egui::Color32::from_rgb(160, 160, 160);
-                plot_ui.vline(VLine::new("Fit min", min_ev).color(colour).style(style));
-                plot_ui.vline(VLine::new("Fit max", max_ev).color(colour).style(style));
-            }
-        });
-
-    // Tick strips below the main plot.  Render up to `MAX_VISIBLE_STRIPS`
-    // visible (non-hidden) tracks directly into the spectrum column so the
-    // strip plot widths match the spectrum's plot frame pixel-for-pixel —
-    // no `ScrollArea` chrome to narrow the rightmost ticks.  Overflow and
-    // user-hidden tracks are reachable via the footer chip → picker popover.
-    let mut dragged_ruler = None;
-    let mut open_picker = false;
-    if n_strips > 0 {
-        ui.add_space(2.0);
-        for (slot, &source_index) in visible_indices.iter().enumerate() {
-            let row = &strip_rows[source_index];
-            if let Some(ruler) =
-                draw_aligned_tick_row(ui, slot, row, &plot_response.transform, state)
-            {
-                dragged_ruler = Some(ruler);
-            }
-        }
-    }
-    if total_strip_count > 0 && (overflow_count > 0 || !state.hidden_isotope_tracks.is_empty()) {
-        let hidden_count = state.hidden_isotope_tracks.len();
-        let label = if overflow_count > 0 && hidden_count > 0 {
-            format!("+{overflow_count} more  ({hidden_count} hidden)  [pick…]")
-        } else if overflow_count > 0 {
-            format!("+{overflow_count} more  [pick…]")
-        } else {
-            format!("{hidden_count} hidden  [pick…]")
-        };
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            if ui
-                .add(egui::Button::new(egui::RichText::new(label).small()).frame(false))
-                .clicked()
-            {
-                open_picker = true;
-            }
-        });
-    }
-    if let Some(ruler) = dragged_ruler {
-        draw_dragged_resonance_ruler(ui, &plot_response.transform, &ruler, state);
-    }
-    if open_picker {
-        state.show_isotope_track_picker = !state.show_isotope_track_picker;
-    }
-}
-
-fn draw_aligned_tick_row(
-    ui: &mut egui::Ui,
-    row_index: usize,
-    row: &TickRow<'_>,
-    transform: &PlotTransform,
-    state: &AppState,
-) -> Option<DraggedResonanceRuler> {
-    const STRIP_HEIGHT: f32 = 18.0;
-
-    let available_width = ui.available_width();
-    let (response, painter) = ui.allocate_painter(
-        egui::vec2(available_width, STRIP_HEIGHT),
-        egui::Sense::click_and_drag(),
-    );
-    let plot_frame = *transform.frame();
-    let track_left = plot_frame.left().max(response.rect.left());
-    let track_right = plot_frame.right().min(response.rect.right());
-    if track_right <= track_left {
-        return None;
-    }
-
-    let track_rect = egui::Rect::from_min_max(
-        egui::pos2(track_left, response.rect.top() + 2.0),
-        egui::pos2(track_right, response.rect.bottom() - 2.0),
-    );
-    painter.rect_stroke(
-        track_rect,
-        2.0,
-        egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
-        egui::StrokeKind::Inside,
-    );
-
-    let bounds = transform.bounds();
-    let x_lo = bounds.min()[0];
-    let x_hi = bounds.max()[0];
-    if !x_lo.is_finite() || !x_hi.is_finite() || x_lo >= x_hi {
-        return None;
-    }
-
-    let mut candidates = Vec::new();
-    for range in row.data.ranges.iter().filter(|r| r.resolved) {
-        for lg in &range.l_groups {
-            for res in &lg.resonances {
-                let Some(x) = design::resonance_energy_to_axis(
-                    res.energy,
-                    state.analyze_spectrum_axis,
-                    state.spectrum_unit,
-                    state.beamline.flight_path_m,
-                    state.beamline.delay_us,
-                ) else {
-                    continue;
-                };
-                if x < x_lo || x > x_hi {
-                    continue;
-                }
-                let x_pos = transform
-                    .position_from_point_x(x)
-                    .clamp(track_rect.left(), track_rect.right());
-                candidates.push(TickCandidate {
-                    axis_x: x,
-                    energy_ev: res.energy,
-                    x_pos,
-                });
-                painter.line_segment(
-                    [
-                        egui::pos2(x_pos, track_rect.top()),
-                        egui::pos2(x_pos, track_rect.bottom()),
-                    ],
-                    egui::Stroke::new(1.0, row.color),
-                );
-            }
-        }
-    }
-
-    let label_right = (track_left - 6.0).max(response.rect.left());
-    if label_right > response.rect.left() + 18.0 {
-        let label_rect = egui::Rect::from_min_max(
-            egui::pos2(response.rect.left(), response.rect.top()),
-            egui::pos2(label_right, response.rect.bottom()),
-        );
-        painter.circle_filled(
-            egui::pos2(label_rect.left() + 7.0, label_rect.center().y),
-            3.0,
-            row.color,
-        );
-        painter.text(
-            egui::pos2(label_rect.left() + 14.0, label_rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            &row.label,
-            egui::FontId::proportional(12.0),
-            row.color,
-        );
-    }
-    let response = response.on_hover_text(format!(
-        "{} resonance track #{}\nDrag a tick upward to compare it against the spectrum",
-        row.label,
-        row_index + 1
-    ));
-    dragged_resonance_from_response(ui, response, &candidates, row)
-}
-
-fn dragged_resonance_from_response(
-    ui: &mut egui::Ui,
-    response: egui::Response,
-    candidates: &[TickCandidate],
-    row: &TickRow<'_>,
-) -> Option<DraggedResonanceRuler> {
-    let drag_key = egui::Id::new("analyze_dragged_resonance_ruler");
-
-    if response.drag_started()
-        && let Some(pointer) = response.interact_pointer_pos()
-        && let Some(candidate) = candidates
-            .iter()
-            .min_by(|a, b| {
-                (a.x_pos - pointer.x)
-                    .abs()
-                    .total_cmp(&(b.x_pos - pointer.x).abs())
-            })
-            .filter(|candidate| (candidate.x_pos - pointer.x).abs() <= 12.0)
-    {
-        ui.data_mut(|data| {
-            data.insert_temp(
-                drag_key,
-                DraggedResonanceRuler {
-                    label: row.label.clone(),
-                    color: row.color,
-                    axis_x: candidate.axis_x,
-                    energy_ev: candidate.energy_ev,
-                },
-            );
-        });
-    }
-
-    if response.drag_stopped() {
-        ui.data_mut(|data| data.remove::<DraggedResonanceRuler>(drag_key));
-        return None;
-    }
-
-    if response.dragged() {
-        return ui.data(|data| data.get_temp::<DraggedResonanceRuler>(drag_key));
-    }
-
-    None
-}
-
-fn draw_dragged_resonance_ruler(
-    ui: &egui::Ui,
-    transform: &PlotTransform,
-    ruler: &DraggedResonanceRuler,
-    state: &AppState,
-) {
-    let frame = *transform.frame();
-    let x = transform
-        .position_from_point_x(ruler.axis_x)
-        .clamp(frame.left(), frame.right());
-    let pointer_y = ui
-        .input(|i| i.pointer.hover_pos())
-        .map_or(frame.top() + 14.0, |pos| {
-            pos.y.clamp(frame.top() + 14.0, frame.bottom() - 14.0)
-        });
-    let label = match state.analyze_spectrum_axis {
-        SpectrumAxis::EnergyEv => format!("{}  {:.4} eV", ruler.label, ruler.energy_ev),
-        SpectrumAxis::TofMicroseconds => {
-            format!(
-                "{}  {:.4} \u{03bc}s ({:.4} eV)",
-                ruler.label, ruler.axis_x, ruler.energy_ev
-            )
-        }
-    };
-
-    let painter = ui.ctx().layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::new("analyze_dragged_resonance_ruler_layer"),
-    ));
-    painter.line_segment(
-        [egui::pos2(x, frame.top()), egui::pos2(x, frame.bottom())],
-        egui::Stroke::new(2.0, ruler.color),
-    );
-    painter.text(
-        egui::pos2(x + 6.0, pointer_y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        egui::FontId::proportional(12.0),
-        ruler.color,
-    );
-}
-
-fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDisplay) {
-    ui.horizontal_wrapped(|ui| {
-        let (label, color) = if result.converged {
-            ("Converged", crate::theme::semantic::GREEN)
-        } else {
-            ("NOT converged", crate::theme::semantic::RED)
-        };
-        ui.label(egui::RichText::new(label).color(color).strong());
-        // When the joint-Poisson solver populated
-        // deviance_per_dof, label as D/dof; else keep chi2_r.
-        let (gof_label, quality) = state
-            .counts_pixel
-            .as_ref()
-            .or_else(|| {
-                state
-                    .counts_spatial
-                    .as_ref()?
-                    .get(state.selected_pixel?)?
-                    .as_ref()?
-                    .as_ref()
-                    .ok()
-            })
-            .map_or(("chi2_r", result.reduced_chi_squared), |f| {
-                ("Half deviance", f.half_deviance)
-            });
-        if state.uncertainty_is_estimated {
-            ui.label(
-                egui::RichText::new(format!("{} = {:.4} (approx.)", gof_label, quality))
-                    .color(crate::theme::semantic::ORANGE),
-            );
-        } else {
-            ui.label(format!("{} = {:.4}", gof_label, quality));
-        }
-        ui.label(format!("iter = {}", result.iterations));
-        if let Some(t) = result.temperature_k {
-            if !state.uncertainty_is_estimated {
-                if let Some(u) = result.temperature_k_unc {
-                    ui.label(format!("T = {t:.1} \u{00b1} {u:.1} K"));
-                } else {
-                    ui.label(format!("T = {t:.1} K"));
-                }
-            } else {
-                ui.label(format!("T = {t:.1} K"));
-            }
-        }
-    });
-
-    ui.add_space(4.0);
-
-    // Display per-entity density results — build labels in the same order
-    // as build_fit_config (individuals first, then groups).
-    let mut fit_labels: Vec<String> = state
-        .isotope_entries
-        .iter()
-        .filter(|e| e.enabled && e.resonance_data.is_some())
-        .map(|e| e.symbol.clone())
-        .collect();
-    for g in &state.isotope_groups {
-        if g.enabled && g.overall_status() == EndfStatus::Loaded {
-            fit_labels.push(g.name.clone());
-        }
-    }
-    egui::Grid::new("analyze_fit_result_grid")
-        .num_columns(3)
-        .spacing([8.0, 4.0])
-        .show(ui, |ui| {
-            ui.label(egui::RichText::new("Entity").small().strong());
-            ui.label(egui::RichText::new("Density").small().strong());
-            ui.label(egui::RichText::new("Unc.").small().strong());
-            ui.end_row();
-
-            for i in 0..result.densities.len() {
-                let name = fit_labels.get(i).map(|s| s.as_str()).unwrap_or("?");
-                ui.label(name);
-                ui.label(format!("{:.6e}", result.densities[i]));
-                if state.uncertainty_is_estimated {
-                    ui.label("approx.");
-                } else {
-                    let unc_str = result
-                        .uncertainties
-                        .as_ref()
-                        .and_then(|u| u.get(i))
-                        .map_or("N/A".to_string(), |u| format!("{:.2e}", u));
-                    ui.label(unc_str);
-                }
-                ui.end_row();
-            }
-        });
-}
-
-// ---- Fit Helpers ----
-
-/// Indices of the loaded samples contributing to the fitted energy interval.
-fn fit_energy_range_indices(
-    energies: &[f64],
-    range: (f64, f64),
-    resolution: Option<&Resolution>,
-) -> Result<Range<usize>, String> {
-    let (e_min, e_max) = range;
-    if !e_min.is_finite() || !e_max.is_finite() {
-        return Err("Fit energy range bounds must be finite".into());
-    }
-    if e_min >= e_max {
-        return Err(format!(
-            "Fit energy range min ({e_min} eV) must be less than max ({e_max} eV)"
-        ));
-    }
-    if energies.len() < 2 {
-        return Err("Energy grid must have at least 2 points".into());
-    }
-    let grid_lo = energies[0];
-    let grid_hi = energies[energies.len() - 1];
-    if e_max < grid_lo || e_min > grid_hi {
-        return Err(format!(
-            "Fit energy range [{e_min}, {e_max}] eV does not overlap the loaded grid \
-             [{grid_lo}, {grid_hi}] eV"
-        ));
-    }
-
-    let (lo_target, hi_target) = match resolution {
-        Some(r) => r
-            .energy_bounds(e_min.max(grid_lo), e_max.min(grid_hi))
-            .map_err(|e| e.to_string())?,
-        None => (e_min, e_max),
-    };
-
-    // `partition_point` returns the first index where the predicate is
-    // false; for a sorted ascending grid this is exactly the lower /
-    // upper bracketing index for our half-open range.
-    let lo = energies.partition_point(|&e| e < lo_target);
-    let hi = energies.partition_point(|&e| e <= hi_target);
-    let lo = lo.min(energies.len());
-    let hi = hi.min(energies.len()).max(lo);
-
-    if hi.saturating_sub(lo) < 2 {
-        return Err(format!(
-            "Fit energy range [{e_min}, {e_max}] eV with its kernel margin \
-             yields fewer than 2 bins on the loaded grid"
-        ));
-    }
-    Ok(lo..hi)
-}
-
-fn build_fit_config(state: &AppState) -> Result<(Settings, Range<usize>), String> {
-    let full_energies = state
-        .energies
-        .as_ref()
-        .ok_or_else(|| "No energy grid loaded".to_string())?;
-
-    // Validate that all loaded data cubes' spectral (axis-0) length
-    // matches the energy grid before any caller slices into them with
-    // the `energy_range` returned below.  A project-load mismatch (or
-    // a stale energy axis after re-normalising) would otherwise panic
-    // via out-of-bounds when `fit_pixel` / `fit_roi` / `run_spatial_map`
-    // index `data[[e, y, x]]` for `e >= shape[0]`.  This belongs in
-    // `build_fit_config` so all three call sites benefit (#514).
-    let n_energies = full_energies.len();
-    if let Some(norm) = state.normalized.as_ref() {
-        let shape = norm.transmission.shape();
-        if shape[0] != n_energies {
-            return Err(format!(
-                "Energy grid length ({n_energies}) does not match the loaded \
-                 transmission cube spectral axis ({}). Reload the project or \
-                 normalize again.",
-                shape[0]
-            ));
-        }
-        let unc_shape = norm.uncertainty.shape();
-        if unc_shape[0] != n_energies {
-            return Err(format!(
-                "Energy grid length ({n_energies}) does not match the loaded \
-                 transmission-uncertainty cube spectral axis ({}). Reload the \
-                 project or normalize again.",
-                unc_shape[0]
-            ));
-        }
-    }
-    if let Some(sample) = state.sample_data.as_ref() {
-        let shape = sample.shape();
-        if shape[0] != n_energies {
-            return Err(format!(
-                "Energy grid length ({n_energies}) does not match the loaded \
-                 sample-counts cube spectral axis ({}). Reload the project or \
-                 normalize again.",
-                shape[0]
-            ));
-        }
-    }
-    if let Some(open_beam) = state.open_beam_data.as_ref() {
-        let shape = open_beam.shape();
-        if shape[0] != n_energies {
-            return Err(format!(
-                "Energy grid length ({n_energies}) does not match the loaded \
-                 open-beam-counts cube spectral axis ({}). Reload the project \
-                 or normalize again.",
-                shape[0]
-            ));
-        }
-    }
-
-    let resolution = design::build_resolution_function(
-        state.resolution_enabled,
-        &state.resolution_mode,
-        state.beamline.flight_path_m,
-    )
-    .map_err(|e| format!("{e} \u{2014} load a resolution file or disable broadening"))?;
-
-    let energy_range: Range<usize> = match state.fit_energy_range {
-        Some(range) => fit_energy_range_indices(full_energies, range, resolution.as_ref())?,
-        None => 0..full_energies.len(),
-    };
-    let energies: Vec<f64> = full_energies[energy_range.clone()].to_vec();
-
-    let edges = crate::transmission::measured_edges(state, full_energies.len())?
-        .map(|clock| clock[energy_range.start..=energy_range.end].to_vec());
-    let config = Settings::new(state, &energies, edges, resolution)?;
-    Ok((config, energy_range))
-}
-
-fn calibrate_pixel(
-    state: &AppState,
-) -> Result<
-    (
-        nereids_physics::calibration::Calibration,
-        nereids_physics::calibration::CalibrationStatistics,
-    ),
-    String,
-> {
-    let (y, x) = state.selected_pixel.ok_or("Select a reference pixel")?;
-    if display_as_counts(state) {
-        return crate::counts::Acquisition::new(state)?.calibrate(y, x);
-    }
-    let (config, range) = build_fit_config(state)?;
-    let norm = state.normalized.as_ref().ok_or("Load normalized data")?;
-    let (_, h, w) = norm.transmission.dim();
-    if y >= h || x >= w {
-        return Err("Selected reference pixel is outside the detector".into());
-    }
-    let ydata: Vec<_> = range
-        .clone()
-        .map(|i| norm.transmission[[i, y, x]])
-        .collect();
-    let sigma: Vec<_> = range.map(|i| norm.uncertainty[[i, y, x]]).collect();
-    config.calibrate(&ydata, &sigma, state)
-}
-
-fn fit_pixel(state: &mut AppState) {
-    if display_as_counts(state) {
-        if let Some(p) = state.selected_pixel {
-            crate::counts::single(state, &[p]);
-        } else {
-            state.status_message = "Select a pixel".into();
-        }
-        return;
-    }
-    state.counts_pixel = None;
-    state.last_fit_feedback = None;
-
-    let (config, energy_range) = match build_fit_config(state) {
-        Ok(c) => c,
-        Err(e) => {
-            state.last_fit_feedback = Some(crate::state::FitFeedback {
-                success: false,
-                summary: e.clone(),
-                densities: vec![],
-                temperature_k: None,
-                warnings: vec![],
-            });
-            state.status_message = e;
-            return;
-        }
-    };
-
-    let (y, x) = match state.selected_pixel {
-        Some(px) => px,
-        None => {
-            let msg = "No pixel selected".to_string();
-            state.last_fit_feedback = Some(crate::state::FitFeedback {
-                success: false,
-                summary: msg.clone(),
-                densities: vec![],
-                temperature_k: None,
-                warnings: vec![],
-            });
-            state.status_message = msg;
-            return;
-        }
-    };
-
-    let norm = match state.normalized {
-        Some(ref n) => n,
-        None => return,
-    };
-
-    let shape = norm.transmission.shape();
-    if y >= shape[1] || x >= shape[2] {
-        let msg = "Selected pixel is out of bounds".to_string();
-        state.last_fit_feedback = Some(crate::state::FitFeedback {
-            success: false,
-            summary: msg.clone(),
-            densities: vec![],
-            temperature_k: None,
-            warnings: vec![],
-        });
-        state.status_message = msg;
-        return;
-    }
-
-    // Slice per-bin data to the same `energy_range` produced by
-    // `build_fit_config` (SAMMY EMIN/EMAX-equivalent fit-energy-range
-    // restriction with kernel-margin extension, #514).  When the user
-    // hasn't restricted the range, `energy_range` is `0..n_energies`,
-    // so this is identical to the previous full-grid behaviour.
-    let t_spectrum: Vec<f64> = energy_range
-        .clone()
-        .map(|e| norm.transmission[[e, y, x]])
-        .collect();
-    let sigma: Vec<f64> = energy_range
-        .clone()
-        .map(|e| norm.uncertainty[[e, y, x]])
-        .collect();
-
-    let mut enabled_symbols: Vec<String> = state
-        .isotope_entries
-        .iter()
-        .filter(|e| e.enabled && e.resonance_data.is_some())
-        .map(|e| e.symbol.clone())
-        .collect();
-    // Append group names in the same order as build_fit_config
-    // (individuals first as single-member groups, then actual groups).
-    for g in &state.isotope_groups {
-        if g.enabled && g.overall_status() == EndfStatus::Loaded {
-            enabled_symbols.push(g.name.clone());
-        }
-    }
-
-    let result = match config.single(&t_spectrum, &sigma) {
-        Ok(r) => r,
-        Err(e) => {
-            let msg = format!("Fit error: {e}");
-            state.last_fit_feedback = Some(crate::state::FitFeedback {
-                success: false,
-                summary: msg.clone(),
-                densities: vec![],
-                temperature_k: None,
-                warnings: vec![],
-            });
-            state.status_message = msg;
-            return;
-        }
-    };
-
-    let chi2_suffix = if state.uncertainty_is_estimated {
-        " (approx.)"
-    } else {
-        ""
-    };
-    let summary = if result.converged {
-        format!(
-            "Pixel ({},{}) converged, \u{03C7}\u{00B2}\u{1D63} = {:.4}{}",
-            y, x, result.reduced_chi_squared, chi2_suffix
-        )
-    } else {
-        format!("Pixel ({},{}) did NOT converge", y, x)
-    };
-
-    let densities: Vec<(String, f64)> = enabled_symbols
-        .iter()
-        .zip(result.densities.iter())
-        .map(|(s, &d)| (s.clone(), d))
-        .collect();
-
-    let fitted_temp = result.temperature_k;
-    state.last_fit_feedback = Some(crate::state::FitFeedback {
-        success: result.converged,
-        summary: summary.clone(),
-        densities,
-        temperature_k: fitted_temp,
-        warnings: result.warnings.clone(),
-    });
-    state.status_message = summary;
-    state.pixel_fit_result = Some(result);
-    state.fit_result_gen = state.fit_result_gen.wrapping_add(1);
-}
-
-fn fit_roi(state: &mut AppState) {
-    if display_as_counts(state)
-        && let Some(s) = &state.sample_data
-    {
-        let (_, h, w) = s.dim();
-        let pixels: Vec<_> = (0..h)
-            .flat_map(|y| (0..w).map(move |x| (y, x)))
-            .filter(|&(y, x)| {
-                state.rois.iter().any(|r| r.contains(y, x))
-                    && state
-                        .dead_pixels
-                        .as_ref()
-                        .is_none_or(|m| m.get((y, x)) == Some(&false))
-            })
-            .collect();
-        if pixels.is_empty() {
-            state.status_message = "Select a nonempty ROI".into();
-        } else {
-            crate::counts::single(state, &pixels);
-        }
-        return;
-    }
-    state.counts_pixel = None;
-    state.last_fit_feedback = None;
-
-    let (config, energy_range) = match build_fit_config(state) {
-        Ok(c) => c,
-        Err(e) => {
-            state.last_fit_feedback = Some(crate::state::FitFeedback {
-                success: false,
-                summary: e.clone(),
-                densities: vec![],
-                temperature_k: None,
-                warnings: vec![],
-            });
-            state.status_message = e;
-            return;
-        }
-    };
-
-    let norm = match state.normalized {
-        Some(ref n) => n,
-        None => return,
-    };
-
-    if state.rois.is_empty() {
-        let msg = "No ROI defined".to_string();
-        state.last_fit_feedback = Some(crate::state::FitFeedback {
-            success: false,
-            summary: msg.clone(),
-            densities: vec![],
-            temperature_k: None,
-            warnings: vec![],
-        });
-        state.status_message = msg;
-        return;
-    }
-
-    let shape = norm.transmission.shape();
-    let (n_tof, height, width) = (shape[0], shape[1], shape[2]);
-
-    // Build union mask: average transmission across all pixels inside any ROI
-    let mut sum_t = vec![0.0f64; n_tof];
-    let mut sum_w = vec![0.0f64; n_tof]; // inverse-variance weights
-    let mut n_pixels = 0usize;
-    let mut pixels: Vec<(usize, usize)> = Vec::new();
-
-    for y in 0..height {
-        for x in 0..width {
-            if !state.rois.iter().any(|r| r.contains(y, x)) {
-                continue;
-            }
-            n_pixels += 1;
-            pixels.push((y, x));
-            for t in 0..n_tof {
-                let val = norm.transmission[[t, y, x]];
-                let sig = norm.uncertainty[[t, y, x]];
-                if val.is_finite() && sig.is_finite() && sig > 0.0 {
-                    let w = 1.0 / (sig * sig);
-                    sum_t[t] += val * w;
-                    sum_w[t] += w;
-                }
-            }
-        }
-    }
-
-    if n_pixels == 0 {
-        let msg = "No valid pixels in ROI".to_string();
-        state.last_fit_feedback = Some(crate::state::FitFeedback {
-            success: false,
-            summary: msg.clone(),
-            densities: vec![],
-            temperature_k: None,
-            warnings: vec![],
-        });
-        state.status_message = msg;
-        return;
-    }
-
-    // Weighted average transmission and propagated uncertainty.
-    //
-    // We build the full-grid averaged arrays first, then slice to
-    // `energy_range` for the fit (SAMMY EMIN/EMAX-equivalent fit-energy-
-    // range restriction with kernel-margin extension, #514).  The
-    // ROI averaging is unaffected by the slice — it's the same
-    // `n_tof` arithmetic regardless of which bins end up in the fit.
-    let avg_t_full: Vec<f64> = sum_t
-        .iter()
-        .zip(sum_w.iter())
-        .map(|(&s, &w)| if w > 0.0 { s / w } else { 0.0 })
-        .collect();
-    let sigma_full: Vec<f64> = sum_w
-        .iter()
-        .map(|&w| if w > 0.0 { 1.0 / w.sqrt() } else { 1.0e30 })
-        .collect();
-    let avg_t: Vec<f64> = avg_t_full[energy_range.clone()].to_vec();
-    let sigma: Vec<f64> = sigma_full[energy_range.clone()].to_vec();
-
-    let mut enabled_symbols: Vec<String> = state
-        .isotope_entries
-        .iter()
-        .filter(|e| e.enabled && e.resonance_data.is_some())
-        .map(|e| e.symbol.clone())
-        .collect();
-    // Append group names in the same order as build_fit_config
-    for g in &state.isotope_groups {
-        if g.enabled && g.overall_status() == EndfStatus::Loaded {
-            enabled_symbols.push(g.name.clone());
-        }
-    }
-
-    let result = match config.single(&avg_t, &sigma) {
-        Ok(r) => r,
-        Err(e) => {
-            let msg = format!("ROI fit error: {e}");
-            state.last_fit_feedback = Some(crate::state::FitFeedback {
-                success: false,
-                summary: msg.clone(),
-                densities: vec![],
-                temperature_k: None,
-                warnings: vec![],
-            });
-            state.status_message = msg;
-            return;
-        }
-    };
-
-    let chi2_suffix = if state.uncertainty_is_estimated {
-        " (approx.)"
-    } else {
-        ""
-    };
-    let summary = if result.converged {
-        format!(
-            "ROI fit ({n_pixels} px) converged, \u{03C7}\u{00B2}\u{1D63} = {:.4}{}",
-            result.reduced_chi_squared, chi2_suffix
-        )
-    } else {
-        format!("ROI fit ({n_pixels} px) did NOT converge")
-    };
-
-    let densities: Vec<(String, f64)> = enabled_symbols
-        .iter()
-        .zip(result.densities.iter())
-        .map(|(s, d)| (s.clone(), *d))
-        .collect();
-
-    let fitted_temp = result.temperature_k;
-    state.last_fit_feedback = Some(crate::state::FitFeedback {
-        success: result.converged,
-        summary: summary.clone(),
-        densities,
-        temperature_k: fitted_temp,
-        warnings: result.warnings.clone(),
-    });
-    state.status_message = summary;
-    state.pixel_fit_result = Some(result);
-    state.fit_result_gen = state.fit_result_gen.wrapping_add(1);
-}
-
-pub fn run_spatial_map(state: &mut AppState) {
-    state.last_fit_feedback = None;
-
-    let transmission = if display_as_counts(state) {
-        None
-    } else {
-        match build_fit_config(state) {
-            Ok(config) => Some(config),
-            Err(error) => {
-                state.status_message = error;
-                return;
-            }
-        }
-    };
-
-    let norm = match state.normalized {
-        Some(ref n) => Arc::clone(n),
-        None => return,
-    };
-
-    // Combine dead_pixels with ROI mask: pixels outside all ROIs are treated as dead.
-    let shape = norm.transmission.shape();
-    let (height, width) = (shape[1], shape[2]);
-    if state
-        .dead_pixels
-        .as_ref()
-        .is_some_and(|m| m.dim() != (height, width))
-    {
-        state.status_message = "Dead-pixel mask dimensions differ from the detector".into();
-        return;
-    }
-    let dead_pixels = if !state.rois.is_empty() {
-        let mut mask = ndarray::Array2::from_elem((height, width), true);
-        for roi in &state.rois {
-            for y in roi.y_start..roi.y_end.min(height) {
-                for x in roi.x_start..roi.x_end.min(width) {
-                    mask[[y, x]] = false;
-                }
-            }
-        }
-        // Merge with existing dead_pixels
-        if let Some(ref dp) = state.dead_pixels {
-            ndarray::Zip::from(&mut mask)
-                .and(dp)
-                .for_each(|m, &d| *m = *m || d);
-        }
-        Some(mask)
-    } else {
-        state.dead_pixels.clone()
-    };
-
-    // Snapshot ROIs at fit time for overlay rendering in Results
-    state.fitting_rois = state.rois.clone();
-
-    let (tx, rx) = mpsc::channel();
-    state.pending_spatial = Some(rx);
-    state.is_fitting = true;
-    state.status_message = "Running spatial mapping...".into();
-
-    // Progress: single FittingProgress struct holds the Arc<AtomicUsize> counter
-    // and the pixel total.  Display code reads the atomic directly each frame.
-    let n_live = match dead_pixels {
-        Some(ref dp) => dp.iter().filter(|&&d| !d).count(),
-        None => height * width,
-    };
-    let (fp, progress) = crate::state::FittingProgress::new(n_live);
-    let cancel = Arc::clone(&fp.cancel);
-    state.fitting_progress = Some(fp);
-    let Some((config, energy_range)) = transmission else {
-        let acquisition = crate::counts::Acquisition::new(state);
-        let ctx = state.egui_ctx.clone();
-        std::thread::spawn(move || {
-            let result = acquisition
-                .and_then(|a| {
-                    a.map(dead_pixels.as_ref(), &|done, _| {
-                        progress.store(done, Ordering::Relaxed);
-                        if let Some(ctx) = &ctx {
-                            ctx.request_repaint();
-                        }
-                    })
-                })
-                .map(|(shared, fits)| (shared, Some(fits)));
-            if !cancel.load(Ordering::Relaxed) {
-                let _ = tx.send(result);
-            }
-            if let Some(ctx) = ctx {
-                ctx.request_repaint();
-            }
-        });
-        return;
-    };
-    let ctx = state.egui_ctx.clone();
-    std::thread::spawn(move || {
-        let result = config.map(
-            norm.transmission.slice(s![energy_range.clone(), .., ..]),
-            norm.uncertainty.slice(s![energy_range, .., ..]),
-            dead_pixels.as_ref(),
-            &|done, _| {
-                progress.store(done, Ordering::Relaxed);
-                if let Some(ctx) = &ctx {
-                    ctx.request_repaint();
-                }
-                cancel.load(Ordering::Relaxed)
-            },
-        );
-        if !cancel.load(Ordering::Relaxed) {
-            let _ = tx.send(result.map(|r| (r, None)));
-        }
-        if let Some(ctx) = ctx {
-            ctx.request_repaint();
-        }
-    });
 }
 
 #[cfg(test)]
@@ -2507,6 +521,7 @@ mod fit_input_tests {
             }],
             ..AppState::default()
         };
+        state.beamline.flight_path_m = 15.;
         let config = crate::counts::Acquisition::new(&state).unwrap();
         assert_eq!(config.template.exposure_ratio, 6.0);
         state.counts_charge_ratio_override = Some(1.0);
@@ -2516,7 +531,7 @@ mod fit_input_tests {
         state.counts_charge_ratio_override = None;
         assert_eq!(state.counts_charge_ratio(), 10.0);
         state.input_mode = InputMode::Hdf5Histogram;
-        assert_eq!(state.counts_charge_ratio(), 1.0);
+        assert_eq!(state.counts_charge_ratio(), 10.0);
     }
 
     #[test]

@@ -18,11 +18,12 @@ const IAEA_MIN_REQUEST_INTERVAL: Duration = Duration::from_secs(3);
 static LAST_IAEA_REQUEST: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
 /// Evaluated neutron data libraries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum EndfLibrary {
     /// ENDF/B-VIII.0.
     EndfB8_0,
     /// ENDF/B-VIII.1.
+    #[default]
     EndfB8_1,
     /// Joint Evaluated Fission and Fusion File 3.3.
     Jeff3_3,

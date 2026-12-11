@@ -641,8 +641,12 @@ pub fn calibrate_transmission(
             .densities
             .iter()
             .any(|x| !x.is_finite() || *x < 0.)
-        || matches!(layout.time_zero_us, Parameter::Fixed(_))
-        || matches!(layout.path_m, Parameter::Fixed(_))
+        || !layout.free_parameters().iter().any(|(role, _, _)| {
+            matches!(
+                role,
+                Role::TimeZero | Role::FlightPath | Role::Resolution(_)
+            )
+        })
     {
         return Err(TransmissionError::InvalidReference);
     }

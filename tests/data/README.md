@@ -119,20 +119,4 @@ cd tests/data/pleiades_data && git lfs pull
 
 ### Usage with NEREIDS
 
-```python
-import nereids
-import numpy as np
-
-# Energy grid matching the TIFF stack
-energies = np.linspace(1.0, 50.0, 500)
-
-# Load the TIFF stack (requires tifffile or PIL)
-# transmission shape: (500, 256, 256) — (n_energies, height, width)
-
-# Define isotopes (requires ENDF retrieval — see issue #27)
-# u235 = nereids.fetch_endf(92, 235)
-# pu241 = nereids.fetch_endf(94, 241)
-
-# Spatial mapping (requires Python API — see issue #31)
-# result = nereids.spatial_map(transmission, uncertainty, energies, [u235, pu241], ...)
-```
+The [density mapping guide](../../docs/guide/src/isotopic-density-mapping.md) shows how to load paired acquisitions, use their measured time axis, and recover a density and uncertainty for each pixel.

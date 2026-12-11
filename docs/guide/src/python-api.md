@@ -44,7 +44,7 @@ Important properties:
 
 ### `TransmissionFit`
 
-`fit_transmission` returns densities in atoms/barn, temperature in kelvin, the three normalization coefficients and reference energy in eV. It also returns predicted transmission, chi-square, degrees of freedom, parameter roles, active bounds and unscaled covariance.
+`fit_transmission` returns densities in atoms/barn, temperature in kelvin, the three normalization coefficients and reference energy in eV. `undetermined` lists free parameter roles with vanishing derivatives. `dropped_infinite_sigma` counts bins excluded for infinite uncertainty. It also returns predicted transmission, chi-square, degrees of freedom, parameter roles, active bounds and unscaled covariance.
 
 Supply measured `bin_edges_us` for transmission obtained by dividing sample counts by open-beam counts. Use N+1 edges in the same order as the N observations. Passing `times_us=None` takes the bin midpoints. With edges, `fit.bin_averaged` is true. Without edges the model evaluates each supplied time as a point.
 
@@ -64,7 +64,7 @@ For the two-resonance, 296 K example below, point-mode bias on noise-free bin-in
 
 ### `Calibration`
 
-`calibrate_transmission` and `calibrate_counts` return a calibration for either path. Pass it through the `calibration` keyword. Use `as_dict()` for JSON and `Calibration.from_dict()` to restore it.
+`calibrate_transmission` and `calibrate_counts` return a pair of a calibration and a fit-statistics dictionary. Pass the calibration through the `calibration` keyword. Use `as_dict()` for JSON and `Calibration.from_dict()` to restore it.
 
 ### `NexusData`
 
@@ -73,7 +73,9 @@ Returned by `load_nexus_histogram(...)` and `load_nexus_events(...)`.
 | Property | Type | Meaning |
 |----------|------|---------|
 | `counts` | `NDArray[float64]` | Counts cube with shape `(n_tof, height, width)`. |
-| `tof_edges_us` | `NDArray[float64]` | TOF bin edges in microseconds, length `n_tof + 1`. |
+| `tof_axis_kind` | `str` | Either `edges` or `centers`. |
+| `tof_edges_us` | `NDArray[float64] or None` | Measured TOF edges in microseconds, length `n_tof + 1`. |
+| `tof_centers_us` | `NDArray[float64] or None` | Measured TOF centers in microseconds, length `n_tof`. |
 | `flight_path_m` | `float or None` | Flight path from NeXus metadata when available. |
 | `dead_pixels` | `NDArray[bool_] or None` | Dead-pixel mask, `True` means dead. |
 | `n_rotation_angles` | `int` | Number of rotation angles in histogram input. |
@@ -139,7 +141,7 @@ result = nereids.fit_counts(
 
 Provide nonnegative integer counts in increasing detector time and one more measured edge in microseconds than bins. Both arms share a fitted incident beam. The sample normalization multiplies the attenuated beam before the resolution fold.
 
-`CountsFit` includes the two predicted histograms, fitted densities, temperature, standard errors and covariance. A held parameter has an absent covariance entry. The fit reports `half_deviance` and `degrees_of_freedom`. Configuration and fit failures raise `CountsFitError`.
+`CountsFit` includes the two predicted histograms, fitted densities, temperature, standard errors and covariance. On both paths, `roles` gives the row and column order of the full covariance matrix. Rows and columns without estimated uncertainty contain NaN. Both fits report `statistic` and `degrees_of_freedom`. The statistic is the Poisson deviance (twice `half_deviance`) for counts and raw χ² for transmission. Maps expose `statistic_map` and `degrees_of_freedom_map`. Transmission’s `chi_squared_map` contains raw χ². Configuration and fit failures raise `CountsFitError`.
 
 | Option | Meaning |
 |--------|---------|
@@ -147,7 +149,8 @@ Provide nonnegative integer counts in increasing detector time and one more meas
 | `density_bounds`, `density_free` | Bounds and fit flags in component order. |
 | `fit_temperature` | Fit temperature together with the densities. |
 | `fixed_log_beam` | Supply spline coefficients for a fixed shape with a free gain. |
-| `background_shapes`, `background_scales` | Supply separate open and sample templates and their scale triples (initial, lower, upper). |
+| `open_beam_background_shape`, `sample_background_shape` | Additive background counts per measured bin for each arm. |
+| `open_beam_background_scale`, `sample_background_scale` | A fixed multiplier or (initial, lower, upper) for the corresponding template. Both default to one. |
 | `fit_anorm`, `baseline` | Fit sample normalization and configure the quadratic baseline in log energy. |
 | `excluded` | One boolean per detector bin. True excludes both arms. |
 | `flight_path_m`, `t0_us`, `resolution` | Fixed instrument calibration. A resolution object supplies its own flight path. |
@@ -180,7 +183,11 @@ result = nereids.map_counts(
 )
 ```
 
-`CountsMap` holds `half_deviance_map`, `degrees_of_freedom_map` and a fit or error for each live pixel. With `shared_beam_shape=True`, a pooled fit estimates the spectral shape and each region fits its own gain. Spectral shape variation across the detector can bias those fits.
+`CountsMap` holds `half_deviance_map`, `degrees_of_freedom_map` and a fit or error for each live pixel. `beam_shape_held` records whether a fit held the spectral shape fixed.
+`max_grid_shift` is `None` when the refinement check had no interior parameter.
+`fit_open_beam_shape(open_beam_counts, bin_edges_us, flight_path_m=...)` returns log-spline coefficients for `fixed_log_beam`.
+Map fits have empty predicted spectra by default. Pass `keep_map_spectra=True` to retain `expected_open` and `expected_sample` per pixel.
+A truthy return from `progress(done, total)` cancels before the next fit. A pooled shape counts as one fit. Partial maps have `complete=False` and retain completed pixels. With `shared_beam_shape=True`, a pooled fit estimates the spectral shape and each region fits its own gain. Spectral shape variation across the detector can bias those fits.
 
 Shape contract:
 
@@ -210,7 +217,7 @@ dead = nereids.detect_dead_pixels(sample)             # exactly zero in every TO
 hot  = nereids.detect_hot_pixels(sample, k_mad=6.0)   # railed/hot point defects
 gone = nereids.detect_dead_pixels_chunked([chunk_a, chunk_b])  # intermittent deadness
 
-result = nereids.spatial_map(cube, energies, isotopes, dead_pixels=mask)
+result = nereids.map_transmission(times_us, cube, uncertainty, isotopes, calibration=calibration, dead_pixels=mask)
 ```
 
 ### `detect_bad_pixels(sample, open_beam=None, hot_k_mad=6.0)`
@@ -265,12 +272,13 @@ info["n_clipped_pixels"]    # pixels clamped under pixel_policy="clip"
 # n_clipped_pixels, chunk_inconsistent, n_unrecognized_files,
 # unrecognized_examples
 edges_us = nereids.read_tof_sidecar(
-    "run_764/run_764_Spectra.txt",
+    "scan/scan_Spectra.txt",
     n_frames=folder_stack.shape[0],
 )
 
 sample = nereids.load_nexus_histogram("sample.nxs")
 open_beam = nereids.load_nexus_histogram("open_beam.nxs")
+nereids.require_matching_edges(sample.tof_edges_us, open_beam.tof_edges_us)
 energies = nereids.tof_to_energy_centers(
     sample.tof_edges_us,
     sample.flight_path_m or 25.0,
@@ -290,6 +298,10 @@ into the N+1 ascending microsecond TOF bin edges that
 at load time unless `pixel_policy` says otherwise. `run_health` returns a
 `RunHealth` summary of the `/entry/DASlogs` pause and beam-power logs using
 last-value-held time-weighted integration (SNS PV-name defaults).
+
+`require_matching_edges` checks the two axes in acquisition order. A difference in
+length or value raises `EdgeMismatchError` with the first differing index and
+the corresponding sample and open-beam values.
 
 See [Data I/O and NeXus/TOF](./data-io.md) for ordering and pairing rules,
 chunk semantics, the pixel-value policy, and run health.
@@ -387,7 +399,7 @@ pixi run doc         # serves target/book/ at http://localhost:8000
 `doc-python` invokes `pdoc -o target/book/python --no-show-source nereids`
 after `pixi run build` has produced an importable wheel. Whenever
 `bindings/python/python/nereids/__init__.pyi` or PyO3 docstrings in
-`bindings/python/src/lib.rs` change, both the auto-generated `python/`
+`bindings/python/src/` change, both the auto-generated `python/`
 reference and any affected sections of this curated page should be reviewed
 in the same PR.
 

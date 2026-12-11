@@ -1,5 +1,110 @@
+"tests/test_nereids.py::test_readers_release_gil" = { kind = "closed-form", source = "A runnable Python thread can execute during native file reads." }
+"tests/test_counts.py::test_counts_bindings_receive_numpy" = { kind = "closed-form", source = "Single, mapped and reference-fit native inputs retain uint64 spectra in detector time order." }
 # Key each table by its nextest binary ID and test name (joined by ::), or its pytest node ID.
 # Set kind to closed-form, published, or other-implementation. Give source, or fixture with generator and version.
+
+"endf-mat::abundances::tests::test_natural_abundances" = { kind = "published", source = "NIST Atomic Weights and Isotopic Compositions, IUPAC 2016 representative mole fractions; normalized isotope fractions sum to one." }
+"endf-mat::abundances::tests::test_missing_natural_abundances" = { kind = "published", source = "NIST Atomic Weights and Isotopic Compositions, IUPAC 2016 representative mole fractions; normalized isotope fractions sum to one." }
+"endf-mat::abundances::tests::test_natural_isotope_counts" = { kind = "published", source = "NIST Atomic Weights and Isotopic Compositions, IUPAC 2016 representative mole fractions; normalized isotope fractions sum to one." }
+"endf-mat::abundances::tests::test_natural_isotope_totals" = { kind = "published", source = "NIST Atomic Weights and Isotopic Compositions, IUPAC 2016 representative mole fractions; normalized isotope fractions sum to one." }
+"endf-mat::abundances::tests::test_natural_isotopes_mono_isotopic" = { kind = "published", source = "NIST Atomic Weights and Isotopic Compositions, IUPAC 2016 representative mole fractions; normalized isotope fractions sum to one." }
+"endf-mat::abundances::tests::test_table_size" = { kind = "published", source = "NIST Atomic Weights and Isotopic Compositions, IUPAC 2016 representative mole fractions; normalized isotope fractions sum to one." }
+"endf-mat::abundances::tests::test_table_sorted" = { kind = "closed-form", source = "Binary-search ordering invariant: every adjacent (Z,A) pair increases strictly." }
+"endf-mat::mat::tests::test_mat_number" = { kind = "published", source = "IAEA evaluated neutron file directory, https://www-nds.iaea.org/public/download-endf/ENDF-B-VIII.0/n/; ground-state (Z,A,MAT) records including the free neutron." }
+"endf-mat::mat::tests::test_mat_number_tendl" = { kind = "published", source = "IAEA evaluated neutron file directory, https://www-nds.iaea.org/public/download-endf/TENDL-2023/n/; ground-state (Z,A,MAT) records including the free neutron." }
+"endf-mat::mat::tests::test_mat_number_cendl" = { kind = "published", source = "IAEA evaluated neutron file directory, https://www-nds.iaea.org/public/download-endf/CENDL-3.2/n/; ground-state (Z,A,MAT) records including the free neutron." }
+"endf-mat::mat::tests::test_isotope_from_mat" = { kind = "published", source = "IAEA evaluated neutron file directory, https://www-nds.iaea.org/public/download-endf/ENDF-B-VIII.0/n/; ground-state (Z,A,MAT) records including the free neutron." }
+"endf-mat::mat::tests::test_known_isotopes" = { kind = "published", source = "IAEA evaluated neutron file directory, https://www-nds.iaea.org/public/download-endf/ENDF-B-VIII.0/n/; ground-state (Z,A,MAT) records including the free neutron." }
+"endf-mat::mat::tests::test_known_isotopes_cendl" = { kind = "published", source = "IAEA evaluated neutron file directory, https://www-nds.iaea.org/public/download-endf/CENDL-3.2/n/; ground-state (Z,A,MAT) records including the free neutron." }
+"endf-mat::mat::tests::test_has_endf_evaluation" = { kind = "published", source = "IAEA evaluated neutron file directory, https://www-nds.iaea.org/public/download-endf/ENDF-B-VIII.0/n/; ground-state (Z,A,MAT) records including the free neutron." }
+"endf-mat::mat::tests::test_has_endf_evaluation_cendl" = { kind = "published", source = "IAEA evaluated neutron file directory, https://www-nds.iaea.org/public/download-endf/CENDL-3.2/n/; ground-state (Z,A,MAT) records including the free neutron." }
+"endf-mat::mat::tests::test_tables_sorted" = { kind = "closed-form", source = "Binary-search ordering invariant: every adjacent (Z,A) pair increases strictly." }
+"endf-mat::mat::tests::test_table_sizes" = { kind = "published", source = "IAEA evaluated neutron file directories for ENDF/B-VIII.0, TENDL-2023 and CENDL-3.2 contain 535, 2300 and 259 ground-state records respectively." }
+"tests/test_transmission.py::test_exact_two_group_densities" = { kind = "closed-form", source = "Beer-Lambert transmission exp(-0.00012 sigma_56 - 0.00003 sigma_57) has unique zero-residual densities for independent resonance profiles at 50 and 54 eV." }
+
+"nereids-io::daslogs::tests::test_pause_fraction_basic" = { kind = "closed-form", source = "Paused for 10 seconds in a 100-second acquisition gives 0.1." }
+"nereids-io::daslogs::tests::test_absent_pause_pv_is_none" = { kind = "closed-form", source = "Absent pause records give zero entries and no fraction." }
+"nereids-io::daslogs::tests::test_single_entry_holds_whole_window" = { kind = "closed-form", source = "A single nonzero pause state persists for the entire observation, giving fraction 1." }
+"nereids-io::daslogs::tests::test_beam_dip_fraction_and_median" = { kind = "closed-form", source = "Power below 5 between 10 and 20 seconds occupies 10/40 of the run. The four samples have median 10." }
+"nereids-io::daslogs::tests::test_length_mismatch_errors" = { kind = "closed-form", source = "Three timestamps and two samples cannot form paired observations." }
+"nereids-io::daslogs::tests::test_non_ascending_time_errors" = { kind = "closed-form", source = "A transition earlier than its predecessor violates chronological order." }
+"nereids-io::daslogs::tests::test_subnormal_reconnect_records_dropped" = { kind = "closed-form", source = "After excluding subnormal entries the three samples have median 20 and zero time below half median." }
+"nereids-io::daslogs::tests::test_duration_fallback_and_zero_window" = { kind = "closed-form", source = "Latest time 20 s sets the duration and 10 paused seconds give 1/2. A zero-duration window has no defined fraction." }
+"nereids-io::daslogs::tests::test_missing_daslogs_group_all_none" = { kind = "closed-form", source = "Without transition records the counts are zero, fractions absent and stored duration 100 s." }
+"nereids-io::daslogs::tests::test_nonpositive_duration_errors" = { kind = "closed-form", source = "A time-weighted fraction requires a positive finite denominator." }
+"nereids-io::daslogs::tests::test_zero_median_power_dip_is_none" = { kind = "closed-form", source = "For a zero power median the relative dip statistic is undefined." }
+"nereids-io::daslogs::tests::test_negative_power_errors_negative_pause_allowed" = { kind = "closed-form", source = "Power must be nonnegative. A nonzero signed pause state for 10/100 seconds gives 0.1." }
+"nereids-io::daslogs::tests::test_empty_pv_is_none_other_pv_survives" = { kind = "closed-form", source = "Zero pause records have no fraction. Two equal power records have median 10 and dip fraction 0." }
+"nereids-io::daslogs::tests::test_invalid_dip_fraction_rejected" = { kind = "closed-form", source = "The relative dip criterion requires a finite positive multiplier." }
+"nereids-io::runlog::tests::step_semantics_pause_transition_log" = { kind = "closed-form", source = "Stepwise zero-valued intervals have endpoints [0,1000), [20000,21500), [42589,44100), and [44338,44339] with duration padding." }
+"nereids-io::runlog::tests::last_value_persists_to_duration_and_pre_log_time_excluded" = { kind = "closed-form", source = "A lone matching sample at 100 s in a 500 s run contributes only the final 400 s." }
+"nereids-io::runlog::tests::adjacent_matching_segments_merge" = { kind = "closed-form", source = "The union of adjacent matching intervals [0,10) and [10,20) is [0,20)." }
+"nereids-io::runlog::tests::nan_values_never_match_and_bounds_validate" = { kind = "closed-form", source = "NaN fails each inclusive comparison. Nonfinite times, decreasing times and reversed bounds violate the interval domain." }
+"nereids-io::runlog::tests::corrupt_reconnect_record_dropped_and_counted" = { kind = "closed-form", source = "Of six HDF5 records the backward timestamp and the subnormal sample are invalid, leaving four records." }
+"nereids-io::runlog::tests::read_run_log_round_trip_and_missing_pv" = { kind = "closed-form", source = "Explicit HDF5 transition values [0,1,0], run duration 44339.29 s and matching epoch determine two live intervals." }
+"nereids-io::runlog::tests::final_pulse_survives_f32_duration_quantization" = { kind = "closed-form", source = "One binary32 ULP above a rounded acquisition duration covers pulses that precede the unrounded duration." }
+"nereids-io::runlog::tests::intersect_basic_disjoint_nested_touching_and_unsorted" = { kind = "closed-form", source = "Intersection endpoints are max(left) and min(right). Empty and touching intersections contribute no interval." }
+"nereids-io::tof::tests::test_invalid_time_grid" = { kind = "closed-form", source = "Positive bin width requires finite increasing nonnegative endpoints and a positive bin count." }
+"nereids-io::tof::tests::test_invalid_energy_conversion" = { kind = "closed-form", source = "A time interval requires two edges. E=m_n L^2/(2 e (t-t0)^2) requires finite times and offset, plus a finite positive path." }
+"nereids-io::tof::tests::test_tof_to_energy_with_delay" = { kind = "closed-form", source = "E in eV equals m_n (25e6/(t-10))^2/(2 e), with m_n=1.67492749804e-27 kg and e=1.602176634e-19 J/eV." }
+"nereids-io::tof::tests::test_energy_centers_geometric_mean" = { kind = "closed-form", source = "Geometric centers are m_n (25e6)^2/(2 e t_i t_j) at adjacent times, with m_n=1.67492749804e-27 kg and e=1.602176634e-19 J/eV." }
+"nereids-io::tof::tests::test_linspace_tof_edges" = { kind = "closed-form", source = "Five equal bins from 100 to 200 have six edges and width 20." }
+
+"endf-mat::za::tests::test_za_known_values" = { kind = "closed-form", source = "ENDF-102 section 0.5: ZA=1000Z+A; integer division and remainder recover Z and A." }
+"endf-mat::elements::tests::test_element_symbol" = { kind = "published", source = "IUPAC Periodic Table of the Elements, atomic numbers 1\u2013118, with entry 0 reserved for the neutron." }
+"endf-mat::elements::tests::test_element_name" = { kind = "published", source = "IUPAC Periodic Table of the Elements, atomic numbers 1\u2013118, with entry 0 reserved for the neutron." }
+"endf-mat::elements::tests::test_symbol_to_z" = { kind = "published", source = "IUPAC Periodic Table of the Elements, atomic numbers 1\u2013118, with entry 0 reserved for the neutron." }
+"endf-mat::elements::tests::test_table_sizes" = { kind = "published", source = "IUPAC Periodic Table of the Elements, atomic numbers 1\u2013118, with entry 0 reserved for the neutron." }
+
+"tests/test_nereids.py::test_element_symbol" = { kind = "published", source = "IUPAC periodic table, Fe has atomic number 26." }
+"tests/test_nereids.py::test_element_name" = { kind = "published", source = "IUPAC periodic table, atomic number 26 is iron." }
+"tests/test_nereids.py::test_parse_isotope_str" = { kind = "closed-form", source = "IUPAC isotope notation: Fe-56 denotes Z=26 and A=56." }
+"tests/test_nereids.py::test_natural_abundance" = { kind = "published", source = "IUPAC Isotopic Compositions of the Elements 2013, iron-56 abundance 0.91754." }
+"tests/test_nereids.py::test_natural_isotopes" = { kind = "published", source = "IUPAC Isotopic Compositions of the Elements 2013, iron-54/56/57/58 fractions." }
+"tests/test_nereids.py::test_tof_to_energy" = { kind = "closed-form", source = "E = m_n (L/t)^2 / 2, with seconds and joules converted to microseconds and electronvolts." }
+"tests/test_nereids.py::test_energy_to_tof" = { kind = "closed-form", source = "t = L sqrt(m_n/(2E)); CODATA neutron mass and SI elementary charge." }
+"tests/test_nereids.py::test_tof_to_energy_centers" = { kind = "closed-form", source = "Geometric mean of adjacent m_n L^2 / (2(t-t0)^2) energies, ascending in eV." }
+"tests/test_nereids.py::test_create_resonance_data" = { kind = "closed-form", source = "One supplied Fe-56 s-wave level has L=0, isotope (26,56), and AWR=55." }
+"tests/test_nereids.py::test_load_endf" = { kind = "closed-form", source = "Unknown text is outside the enumerated evaluated-library domain." }
+"tests/test_nereids.py::test_load_endf_file" = { kind = "published", source = "ENDF/B-VIII.0 Fe-56 fixture ZA=26056 and AWR=55.45443 in tests/data/endf/parameters/Fe-56.json, endf 0.1.12." }
+"tests/test_nereids.py::test_cross_sections" = { kind = "published", source = "ENDF-102 MF2, LRF=1 s-wave Breit-Wigner total cross section with negligible potential scattering." }
+"tests/test_nereids.py::test_doppler_broaden" = { kind = "published", source = "At zero temperature the Doppler kernel is the identity; ENDF-102 MF2 single-level Breit-Wigner." }
+"tests/test_nereids.py::test_forward_model" = { kind = "closed-form", source = "Beer-Lambert exp(-n sigma) with the independently evaluated ENDF-102 SLBW cross section." }
+"tests/test_nereids.py::test_beer_lambert" = { kind = "closed-form", source = "Beer-Lambert, transmission = exp(-n sigma)." }
+"tests/test_nereids.py::test_resolution_broaden" = { kind = "closed-form", source = "Zero temporal and path widths give the identity convolution." }
+"tests/test_nereids.py::test_load_resolution" = { kind = "closed-form", source = "Two triangular kernels in the supplied text table have reference energies 50 and 100 eV." }
+"tests/test_nereids.py::test_apply_resolution" = { kind = "closed-form", source = "A normalized convolution preserves a constant 0.75." }
+"tests/test_nereids.py::test_trace_detectability" = { kind = "closed-form", source = "Beer-Lambert difference exp(-tau) (1-exp(-0.01 tau)), with ENDF-102 SLBW tau." }
+"tests/test_nereids.py::test_trace_detectability_survey" = { kind = "closed-form", source = "SNR = contrast / sqrt(T/I0), T=exp(-tau), with ENDF-102 SLBW tau." }
+"tests/test_nereids.py::test_load_tiff_stack" = { kind = "closed-form", source = "tests/data/io/generate.py writes integers 1 through 12 in (frame,row,column) order to pages.tif." }
+"tests/test_nereids.py::test_load_tiff_folder" = { kind = "closed-form", source = "tests/data/io/generate.py writes integers 1 through 12 with frame numbers 2 and 10." }
+"tests/test_nereids.py::test_read_tof_sidecar" = { kind = "closed-form", source = "100 and 140 microsecond frame starts with repeated 40 microsecond final width." }
+"tests/test_nereids.py::test_require_matching_edges" = { kind = "closed-form", source = "Elementwise boundary equality agrees for (1,3,9) and differs from (1,4,9)." }
+"tests/test_nereids.py::test_normalize" = { kind = "closed-form", source = "T=S/(2O), sigma=sqrt(S+S^2/O)/(2O) for independent Poisson counts." }
+"tests/test_nereids.py::test_detect_dead_pixels" = { kind = "closed-form", source = "A single all-zero pixel at (1,2) across every frame." }
+"tests/test_nereids.py::test_detect_dead_pixels_chunked" = { kind = "closed-form", source = "Union across chunk masks contains only the all-zero pixel of the first chunk." }
+"tests/test_nereids.py::test_detect_hot_pixels" = { kind = "closed-form", source = "Only the isolated 10000-count pixel exceeds its uniform 10-count neighborhood." }
+"tests/test_nereids.py::test_detect_bad_pixels" = { kind = "closed-form", source = "Union of the all-zero and isolated high-count pixels." }
+"tests/test_nereids.py::test_probe_nexus" = { kind = "closed-form", source = "tests/data/io/generate.py stores angles.h5 as a (2,2,2,2) histogram." }
+"tests/test_nereids.py::test_load_nexus_histogram" = { kind = "closed-form", source = "tests/data/io/generate.py writes the second angle as 9..16 and edges (1000,3000,9000) ns. Two bin centers describe two histogram bins; missing files raise FileNotFoundError." }
+"tests/test_nereids.py::test_load_nexus_events" = { kind = "closed-form", source = "Three point events in two 1-us time bins occupy pixels x=0,1,1 in row zero." }
+"tests/test_nereids.py::test_load_nexus_bank_spectrum" = { kind = "closed-form", source = "Pulses at seconds 0 and 2 retain one event per 1-us bin." }
+"tests/test_nereids.py::test_read_run_log" = { kind = "closed-form", source = "Three recorded transitions at seconds (0,1,2) have values (0,1,0)." }
+"tests/test_nereids.py::test_run_health" = { kind = "closed-form", source = "One second paused in a three-second acquisition." }
+"tests/test_nereids.py::test_intervals_where" = { kind = "closed-form", source = "Step value 1 holds only on [1,2)." }
+"tests/test_nereids.py::test_intervals_intersect" = { kind = "closed-form", source = "Intersection of [0,2) union [4,5) with [1,4) equals [1,2)." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[accepted]" = { kind = "closed-form", source = "S/O = 0.8 for zero density and free normalization. Energy centres follow E = m_n L²/(2t²) for the measured time bins. Independent errors give sigma(mean) = sqrt(sum(sigma_i^2))/N over valid pixels. For positive energies detector flight time decreases with energy. Converting time of flight to energy requires a known positive flight path. Reference transmission calibration requires known areal density for each component. Three transmission residuals of -2, 0, and 2 standard deviations give chi-square 8 with 2 degrees of freedom." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[rejected_data]" = { kind = "closed-form", source = "Poisson observations require ordered time bins and nonnegative integral counts with positive exposure. Each energy centre must lie in its bin and Gaussian errors must be positive." }
+"tests/test_mcp.py::test_manifest_validation_matches_execution[rejected_manifest]" = { kind = "closed-form", source = "The manifest schema requires recognized modes and fit options, a readable input file and a directory for output." }
+"tests/test_transmission.py::test_reference_geometry_transmission[time]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L sqrt(m/2E), L=10 m and t0=0 us." }
+"tests/test_transmission.py::test_reference_geometry_counts[time]" = { kind = "other-implementation", source = "crates/nereids-counts/src/model_tests/detector_counts.csv, generated with SciPy by crates/nereids-counts/src/model_tests/generate.py at t0=0, L=10 and Gaussian timing width 0.6 us." }
+"tests/test_transmission.py::test_reference_geometry_transmission[path]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L sqrt(m/2E), L=10 m and t0=0 us." }
+"tests/test_transmission.py::test_reference_geometry_counts[path]" = { kind = "other-implementation", source = "crates/nereids-counts/src/model_tests/detector_counts.csv, generated with SciPy by crates/nereids-counts/src/model_tests/generate.py at t0=0, L=10 and Gaussian timing width 0.6 us." }
+"tests/test_transmission.py::test_reference_geometry_transmission[time_and_path]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L sqrt(m/2E), L=10 m and t0=0 us." }
+"tests/test_transmission.py::test_reference_geometry_counts[time_and_path]" = { kind = "other-implementation", source = "crates/nereids-counts/src/model_tests/detector_counts.csv, generated with SciPy by crates/nereids-counts/src/model_tests/generate.py at t0=0, L=10 and Gaussian timing width 0.6 us." }
+"tests/test_transmission.py::test_reference_geometry_transmission[resolution]" = { kind = "closed-form", source = "ENDF-102 single-level s-wave profile on t=L sqrt(m/2E), L=10 m and t0=0 us." }
+"tests/test_transmission.py::test_reference_geometry_counts[resolution]" = { kind = "other-implementation", source = "crates/nereids-counts/src/model_tests/detector_counts.csv, generated with SciPy by crates/nereids-counts/src/model_tests/generate.py at t0=0, L=10 and Gaussian timing width 0.6 us." }
+"tests/test_mapping_guide.py::test_mapping_guide" = { kind = "closed-form", source = "Beer-Lambert transmission for ENDF-102 SLBW, integrated by 32-node Gauss-Legendre quadrature at densities 0.0001 and 0.0002 atoms/barn in examples/density_mapping/make_example.py." }
 
 "nereids-transmission::lm::nist::misra1a" = { kind = "published", source = "NIST StRD Misra1a, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Misra1a.dat" }
 "nereids-transmission::lm::nist::chwirut2" = { kind = "published", source = "NIST StRD Chwirut2, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Chwirut2.dat" }
@@ -1027,6 +1132,187 @@ source = "Logarithmic midpoint of triangular half-widths 1 and 4 gives 2; piecew
 kind = "closed-form"
 source = "Convolution with a delta distribution preserves the exponential law. For W tending to zero the exponential bin has mass exp(-1/2)-exp(-5/2); for alpha tending to infinity and beta=R=1 the emission density at t=1 tends to exp(-1)."
 
+["nereids-io::nexus::bank_tests::unfiltered_spectrum_counts_all_events"]
+kind = "closed-form"
+source = "Six events in two half-open bins produce [2,4] across three pulses."
+
+["nereids-io::nexus::bank_tests::interval_filter_keeps_only_matching_pulses_with_boundary_semantics"]
+kind = "closed-form"
+source = "[10,30) contains the pulses at 10 and 20 s with 2+4=6 events; an empty interval set contains none."
+
+["nereids-io::nexus::bank_tests::empty_bank_loads_gracefully"]
+kind = "closed-form"
+source = "Zero events imply zero bin occupancy even when pulse times are present."
+
+["nereids-io::nexus::bank_tests::tof_units_are_scaled_and_required"]
+kind = "closed-form"
+source = "1 ns = 0.001 us; each of two time bins contains one converted event. A bank requires a unit identifier."
+
+["nereids-io::nexus::bank_tests::fixed_length_ascii_attributes_read_correctly"]
+kind = "closed-form"
+source = "The ASCII unit ns denotes 0.001 us independent of the HDF5 storage width; two events occupy separate bins."
+
+["nereids-io::nexus::bank_tests::non_finite_pulse_time_fails_loud"]
+kind = "closed-form"
+source = "Interval containment requires a finite pulse time."
+
+["nereids-io::nexus::bank_tests::orphan_head_events_fail_loud"]
+kind = "closed-form"
+source = "The first cumulative pulse offset is zero when every event belongs to one of the pulses."
+
+["nereids-io::nexus::bank_tests::malformed_inputs_error"]
+kind = "closed-form"
+source = "Histogram domain: finite ordered bounds, positive bin count, valid half-open intervals and a bank containing data."
+
+["nereids-io::nexus::event_tests::test_probe_missing_dataset"]
+kind = "closed-form"
+source = "An empty entry has no histogram shape or event count."
+
+["nereids-io::nexus::event_tests::test_histogram_known_events"]
+kind = "closed-form"
+source = "Half-open time intervals [1000,2000), [2000,3000) contain two and one events respectively. Detector row = height-1-round(y). 1.25 and 1.75 ms fall on opposite sides of the 1500 us bin boundary."
+
+["nereids-io::nexus::event_tests::test_filter_out_of_range_events"]
+kind = "closed-form"
+source = "One event inside both the spatial and time domain; one outside time and one outside position."
+
+["nereids-io::nexus::event_tests::test_empty_events"]
+kind = "closed-form"
+source = "Counting measure of an empty set is zero in every bin."
+
+["nereids-io::nexus::event_tests::test_probe_with_events"]
+kind = "closed-form"
+source = "Three event offsets and no histogram dataset imply event count three and no histogram."
+
+["nereids-io::nexus::event_tests::test_list_hdf5_tree"]
+kind = "closed-form"
+source = "HDF5 group membership of /entry/histogram/data yields two groups and one dataset."
+
+["nereids-io::nexus::event_tests::test_nan_xy_coords_dropped"]
+kind = "closed-form"
+source = "Only events with finite x and y have a valid detector coordinate: two of four."
+
+["nereids-io::nexus::event_tests::test_tof_scale_to_us_table"]
+kind = "closed-form"
+source = "SI prefixes: 1 ns = 0.001 us, 1 ms = 1000 us, 1 s = 1e6 us. Missing units default to ns for imaging events and histograms."
+
+["nereids-io::nexus::event_tests::test_load_nexus_events_units_us_no_rescale"]
+kind = "closed-form"
+source = "Half-open bins [1000,2000), [2000,3000) microseconds contain [1500,1800] and [2500]."
+
+["nereids-io::nexus::event_tests::test_load_nexus_events_units_unknown_rejected"]
+kind = "closed-form"
+source = "An unrecognized time unit has no specified conversion factor."
+
+["nereids-io::nexus::histogram_tests::histogram_angles_and_axes"]
+kind = "other-implementation"
+fixture = "tests/data/io/angles.h5"
+generator = "tests/data/io/generate.py"
+version = "h5py 3.16.0, NumPy 2.5.5"
+
+["nereids-io::nexus::histogram_tests::invalid_histogram_inputs"]
+kind = "other-implementation"
+fixture = "tests/data/io/bad_counts.h5"
+generator = "tests/data/io/generate.py"
+version = "h5py 3.16.0, NumPy 2.5.5"
+
+["nereids-io::reduce::tests::transmission_and_uncertainty"]
+kind = "closed-form"
+source = "T=S/(c O); sigma=T sqrt(1/S+1/O). S=25, O=100, c=2 gives 0.125 and 0.02795084971874737. At zero sample use variance 1/2; zero open beam has infinite uncertainty."
+
+["nereids-io::reduce::tests::sum_counts_before_division"]
+kind = "closed-form"
+source = "Sums by pairs are [82,3] and [100,5], yielding T=[0.82,0.6]. Edges are the input boundaries at indices 0,2,3."
+
+["nereids-io::reduce::tests::median_and_mad"]
+kind = "closed-form"
+source = "Order statistics of [1,3,5,9] give median 4. Sorted absolute deviations [1,1,3,5] give MAD 2."
+
+["nereids-io::reduce::tests::first_differing_edge"]
+kind = "closed-form"
+source = "Elementwise exact equality, including length. The next binary64 value above 2 differs at index 1."
+
+["nereids-io::reduce::tests::test_average_roi"]
+kind = "closed-form"
+source = "Arithmetic mean of four identical pixels at each time is the common value, 100 and 200."
+
+["nereids-io::reduce::tests::test_normalize_with_dark_current"]
+kind = "closed-form"
+source = "(60-10)/(110-10) = 1/2."
+
+["nereids-io::reduce::tests::test_detect_bad_pixels_union"]
+kind = "closed-form"
+source = "Set union of zero-total pixels and isolated hot pixels over both count cubes."
+
+["nereids-io::reduce::tests::test_detect_dead_pixels_chunked_catches_intermittent"]
+kind = "closed-form"
+source = "A pixel is dead if any acquisition chunk has zero counts in every time bin."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_large_psf_bright_region_not_eroded"]
+kind = "closed-form"
+source = "Smooth radial intensity has no bright pixel above ten times its eight-neighbor median."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_3x3_railed_blob_fully_caught"]
+kind = "closed-form"
+source = "A square of 9 high pixels loses its four corners to the tenfold local threshold, then its edges and center."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_mad_term_just_above_poisson_floor_wins"]
+kind = "closed-form"
+source = "At geometric center 100, 1.4826022185 log(1.08) exceeds 1/sqrt(100). Threshold 100 exp(6*1.4826022185*log(1.08)) exceeds 190."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_poisson_floor_just_above_mad_term_wins"]
+kind = "closed-form"
+source = "At geometric center 100, 1/sqrt(100) exceeds 1.4826022185 log(1.06). Threshold 100 exp(0.6) exceeds 175."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_hard_edged_bright_rectangle_corners_only"]
+kind = "closed-form"
+source = "Each corner has five low neighbors; each other border pixel has at least five bright neighbors before corner removal."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_isolated_live_pixel_keeps_global_verdict"]
+kind = "closed-form"
+source = "A bright candidate with zero live neighbors has no local veto."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_edge_to_edge_2px_band_not_flagged_by_design"]
+kind = "closed-form"
+source = "Each pixel in a two-column strip spanning the detector has at least half of its neighbors inside that strip."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_full_railed_column_caught"]
+kind = "closed-form"
+source = "In a single bright column each pixel has a strict majority of low neighbors. Seven pixels meet the contrast criterion."
+
+["nereids-io::reduce::tests::test_detect_hot_pixels_mad_scale_decides_stage1_threshold"]
+kind = "closed-form"
+source = "At median log(10000), Gaussian-consistent MAD is 1.4826022185 log(1.25); 10000 exp(6*1.4826022185*log(1.25)) lies between 40000 and 200000."
+
+["nereids-io::spectrum::tests::axis_units_and_final_width"]
+kind = "closed-form"
+source = "One second is 1e6 microseconds. The last bin spans 128 microseconds, ending at 320 microseconds."
+
+["nereids-io::spectrum::tests::invalid_spectrum_inputs"]
+kind = "closed-form"
+source = "Finite strictly increasing binary64 values after scaling and final-width extrapolation. Adjacent representable seconds may round to the same microsecond value."
+
+["nereids-io::tiff::tests::pages_and_frames"]
+kind = "other-implementation"
+source = "The two pages in pages.tif retain their file order when selected through a folder. Numeric acquisition order places chunk 2 before 10 and frame 2 before 10."
+fixture = "tests/data/io/pages.tif"
+generator = "tests/data/io/generate.py"
+version = "tifffile 2026.11.26, NumPy 2.5.5"
+
+["nereids-io::tiff::tests::invalid_tiff_inputs"]
+kind = "other-implementation"
+fixture = "tests/data/io/ragged.tif"
+generator = "tests/data/io/generate.py"
+version = "tifffile 2026.11.26, NumPy 2.5.5"
+
+["nereids-gui::bin/nereids-gui::guided::rebin::tests::raw_counts_and_bin_edges"]
+kind = "closed-form"
+source = "T = (1+81)/(10+90) = 0.82; sigma = 0.82 sqrt(1/82 + 1/100) = 0.1221638244326036. Outer energy boundaries are 1 and 8 eV. TOF preparation reuses an error until entry of the missing path."
+
+["nereids-gui::bin/nereids-gui::guided::load::tests::open_beam_grid_in_either_load_order"]
+kind = "closed-form"
+source = "After ns-to-us conversion the fixture axis is [1,3,9]. The next binary64 value above 3 first differs at index 1 in either load order."
+
 ["nereids-counts::flight_time::tests::composite_polynomial_moments"]
 kind = "closed-form"
 source = "An m-node Gauss-Legendre rule is exact through degree 2m-1. On [a,b] the integral of ((u-a)/(b-a))^k is (b-a)/(k+1); the k=0 moment is the interval length."
@@ -1163,11 +1449,11 @@ version = "SciPy 1.18.1 adaptive Gauss-Kronrod quadrature of a single Breit-Wign
 
 ["tests/test_counts.py::test_measured_edges_and_reference_only_geometry"]
 kind = "closed-form"
-source = "A histogram with K bins has K+1 measured edges; geometry is fixed in the counts likelihood."
+source = "A histogram with K bins has K+1 measured edges; geometry is fixed in the counts likelihood. Reference geometry and manual instrument parameters are mutually exclusive; reference temperature is known. Held Gaussian widths and tabulated reference energies survive reference calibration."
 
 ["tests/test_counts.py::test_fixed_transmission_normalization_and_pixel_errors"]
 kind = "closed-form"
-source = "For T=1, fitted Anorm=S/(c O)=0.4, and both fitted means equal observations. A zero-count region cannot estimate a beam gain."
+source = "For T=1, fitted Anorm=S/(c O)=0.4, and both fitted means equal observations. A zero-count region cannot estimate a beam gain. Means equal 100 plus each arm template times its known scale. Stopping at (1, 3) retains one pixel. Completion reports (3, 3) and callback exceptions propagate to the caller."
 
 ["tests/test_counts.py::test_joint_density_temperature_coverage"]
 tier = "slow"
@@ -1201,7 +1487,7 @@ source = "A histogram with K counts and K energy centers supplies no measured ti
 
 ["tests/test_counts.py::test_grouped_fixed_density_has_held_covariance"]
 kind = "closed-form"
-source = "At fixed zero group density the transmission is unity and the held parameter has no estimated variance."
+source = "At fixed zero group density the transmission is unity and the held parameter has no estimated variance. Included S/O = 0.8; opposing pixel trends cancel in the pooled beam, giving per-pixel means 100 and 50 and six cubic spline coefficients for two interior knots."
 
 ["nereids-transmission::lm::tests::discontinuous_prediction_at_the_mean"]
 kind = "closed-form"
@@ -1229,7 +1515,7 @@ source = "The fitted constant is sum(w*y)/sum(w), with variance 1/sum(w) and w=1
 
 ["tests/test_transmission.py::test_density_map_and_cancellation"]
 kind = "closed-form"
-source = "Single-level Breit-Wigner s-wave cross section, ENDF-102 section 2.1.1, with Beer-Lambert attenuation and areal density 0.00015. The two selected pixels have arithmetic mean (0.5+1)/2 = 0.75."
+source = "Single-level Breit-Wigner s-wave cross section, ENDF-102 section 2.1.1, with Beer-Lambert attenuation and areal density 0.00015 at map entry. The two selected pixels have arithmetic mean (0.5+1)/2 = 0.75. Constant live pixels at levels 2 and 3 give those fitted normalizations."
 
 ["tests/test_transmission.py::test_calibration_exchange"]
 kind = "other-implementation"
@@ -1237,11 +1523,245 @@ source = "crates/nereids-counts/src/model_tests/detector_counts.csv from generat
 
 ["nereids-gui::bin/nereids-gui::transmission::tests::fit_options_from_settings"]
 kind = "closed-form"
-source = "At nominal path 20 m and time zero 2 microseconds, the 4 to 16 eV fit window gives reference energy sqrt(4*16)=8 eV, path bounds 19 to 21 m and time offset bounds -8 to 12 microseconds."
+source = "At nominal path 20 m and time zero 2 microseconds, the 4 to 16 eV fit window gives reference energy sqrt(4*16)=8 eV, path bounds 19 to 21 m and time offset bounds -8 to 12 microseconds. Changing the nominal geometry moves the bounds by the same formulas. A missing path has no bounds in the saved project. For an energy-only fit, the model clock inverts the observation clock at 1, 4 and 9 eV."
 
 ["tests/test_transmission.py::test_mcp_reference_calibration"]
 kind = "other-implementation"
 source = "crates/nereids-counts/src/model_tests/detector_counts.csv from generate.py (SciPy 1.18.1 quadrature), summed over detector edges [97, 101, 102, 103, 107] microseconds, and closed-form single-level Breit-Wigner transmission at 10 m and zero time offset."
+
+["nereids-io::project_schema::settings_calibration_and_edges"]
+kind = "closed-form"
+source = "Fe fractions 1/4 and 3/4, counts temperature 315 K, variance 1/8 and measured edges [1,3,7]. POSIX open mode 0666 is filtered by the process umask; replacement retains its destination permissions."
+
+["nereids-io::project_schema::legacy_project_and_truncation"]
+kind = "other-implementation"
+source = "crates/nereids-io/tests/data/project-v1.h5 generated by the v0.3.0 ProjectSnapshot writer, with 321 K and 125 iterations. Normalized isotope fractions sum to one; NaN temperature is invalid."
+
+["nereids-transmission::fit::tests::independent_geometry_calibration"]
+kind = "closed-form"
+source = "For sigma(E)=E and density 0.1, T(t)=exp[-0.1 m_n L^2/(2 e (t-t0)^2)] with L=25 m and t0=2 microseconds."
+
+["nereids-gui::bin/nereids-gui::guided::analyze::fit_input_tests::saved_input_choice_selects_pair_or_normalized_data"]
+kind = "closed-form"
+source = "The session selection table maps normalized transmission and raw counts independently, with transmission for unpaired data."
+
+["nereids-gui::bin/nereids-gui::guided::analyze::fit_input_tests::counts_fit_uses_sample_to_open_beam_charge"]
+kind = "closed-form"
+source = "Sample/open exposure 12/2 gives ratio 6."
+
+["nereids-gui::bin/nereids-gui::guided::analyze::fit_input_tests::invalidated_fit_discards_pending_spatial_map"]
+kind = "closed-form"
+source = "Invalidating analysis closes the receiver and signals its map token."
+
+["nereids-gui::bin/nereids-gui::guided::analyze::run::tests::map_tokens_and_library_defaults"]
+kind = "closed-form"
+source = "Cancelling one of two runs gives token values [true,false]. All analysis modes default to ENDF/B-VIII.1."
+
+["nereids-gui::bin/nereids-gui::guided::analyze::run::tests::region_excludes_empty_bins"]
+kind = "closed-form"
+source = "Observations 0 and 1 with errors 1 and 2 have mean 1/2 and propagated error sqrt(5)/2. The sum of sample counts 1+9 divided by beam counts 2+10 and a charge ratio of two gives 5/12."
+
+["nereids-gui::bin/nereids-gui::counts::tests::counts_configuration_from_panel"]
+kind = "closed-form"
+source = "Counts input has fixed Fe density 1/8, temperature 350 K bounded by [200,500], reference energy 5 eV and beam coefficients [1,2]. An acquisition rebuilt at 17 m and time zero 4 microseconds carries that geometry. Nine pixels across two chunks report completion once, including with a pooled beam."
+
+["nereids-io::project::tests::test_save_minimal"]
+kind = "closed-form"
+source = "Required HDF5 meta, config, data, intermediate, results, cache and provenance groups."
+
+["nereids-io::project::tests::test_save_with_results"]
+kind = "closed-form"
+source = "A 3 by 4 W map has density 0.001 at the first pixel."
+
+["nereids-io::project::tests::test_save_with_intermediate"]
+kind = "closed-form"
+source = "Stack dimensions [10,3,4] and five stored energy coordinates."
+
+["nereids-io::project::tests::test_save_endf_cache"]
+kind = "closed-form"
+source = "Synthetic W-182 cache contains ZA 74182 and AWR 180.948."
+
+["nereids-io::project::tests::test_save_provenance"]
+kind = "closed-form"
+source = "Two ordered records beginning at 2026-03-07T12:00:00Z."
+
+["nereids-io::project::tests::test_save_isotope_config"]
+kind = "closed-form"
+source = "Z columns [74,26] with enabled flags [1,0]."
+
+["nereids-io::project::tests::test_save_rois"]
+kind = "closed-form"
+source = "Two rectangles give rows [10,20,30,40] and [50,60,70,80]."
+
+["nereids-io::project::tests::test_save_temperature_map_present"]
+kind = "closed-form"
+source = "A 3 by 4 grid contains 295 K in the first pixel."
+
+["nereids-io::project::tests::test_save_temperature_map_absent"]
+kind = "closed-form"
+source = "Omitting the temperature map yields no temperature dataset."
+
+["nereids-io::project::tests::test_roundtrip_temperature_uncertainty_map"]
+kind = "closed-form"
+source = "A 3 by 4 uncertainty map contains 5.2 K at (0,0)."
+
+["nereids-io::project::tests::test_load_old_project_without_temperature_uncertainty"]
+kind = "closed-form"
+source = "Temperature can exist without an uncertainty dataset."
+
+["nereids-io::project::tests::test_save_beamline_config"]
+kind = "closed-form"
+source = "Flight path 15.3 m and time offset 42.5 microseconds."
+
+["nereids-io::project::tests::test_roundtrip_minimal"]
+kind = "closed-form"
+source = "Minimal project metadata and scalar beamline inputs survive the identity transformation."
+
+["nereids-io::project::tests::test_roundtrip_with_results"]
+kind = "closed-form"
+source = "Two density maps have first W value 0.001 atoms/barn."
+
+["nereids-io::project::tests::test_roundtrip_with_intermediate"]
+kind = "closed-form"
+source = "A [10,3,4] array has transmission 0.5 in the first bin."
+
+["nereids-io::project::tests::test_roundtrip_detected_dead_pixels_independent_of_declared"]
+kind = "closed-form"
+source = "Declared and detected boolean masks are separate ordered arrays."
+
+["nereids-io::project::tests::test_load_without_detected_dataset_is_declared_only"]
+kind = "closed-form"
+source = "The union of the declared mask and an absent detected mask is the declared mask."
+
+["nereids-io::project::tests::test_detected_dead_pixels_future_format_version_ignored"]
+kind = "closed-form"
+source = "An unsupported version of the detected mask does not contribute to the effective mask."
+
+["nereids-io::project::tests::test_roundtrip_endf_cache"]
+kind = "closed-form"
+source = "One synthetic W-182 cache entry with Z=74 and A=182."
+
+["nereids-io::project::tests::test_roundtrip_provenance"]
+kind = "closed-form"
+source = "Two time-ordered provenance records, first at 2026-03-07 12:00:00 UTC."
+
+["nereids-io::project::tests::test_roundtrip_isotope_config"]
+kind = "closed-form"
+source = "The W-182 and Fe-56 rows have Z=[74,26], A=[182,56]."
+
+["nereids-io::project::tests::test_roundtrip_rois"]
+kind = "closed-form"
+source = "Two rectangles preserve their ordered four half-open bounds."
+
+["nereids-io::project::tests::test_load_missing_version"]
+kind = "closed-form"
+source = "Schema version is required in an HDF5 project."
+
+["nereids-io::project::tests::test_load_future_version"]
+kind = "closed-form"
+source = "Version 99.0 lies outside the supported set {1.0,2.0}."
+
+["nereids-io::project::tests::test_roundtrip_empty_isotopes"]
+kind = "closed-form"
+source = "An empty isotope table has zero entries in every column."
+
+["nereids-io::project::tests::data::test_roundtrip_embedded_sample_only"]
+kind = "closed-form"
+source = "S(t,y,x)=12t+4y+x for a [5,3,4] sample without open beam."
+
+["nereids-io::project::tests::data::test_roundtrip_embedded_full"]
+kind = "closed-form"
+source = "S(t,y,x)=6t+3y+x+0.5 and O(t,y,x)=2(6t+3y+x) for [4,2,3] arrays."
+
+["nereids-io::project::tests::data::test_roundtrip_embedded_preserves_links"]
+kind = "closed-form"
+source = "The embedded mode retains the two supplied acquisition paths."
+
+["nereids-io::project::tests::data::test_embedded_file_size"]
+kind = "closed-form"
+source = "Uniform 100 by 10 by 10 float64 array has 80000 raw bytes and repeated symbols compress under DEFLATE (RFC 1951)."
+
+["nereids-io::project::tests::data::test_estimate_embedded_size"]
+kind = "closed-form"
+source = "Two 10 by 5 by 4 float64 arrays and eleven float64 coordinates require 411 times 8 bytes."
+
+["nereids-io::project::tests::data::test_linked_mode_no_embedded_group"]
+kind = "closed-form"
+source = "Linked acquisition mode contains no embedded acquisition arrays."
+
+["nereids-io::project::tests::data::test_embedded_missing_group_errors"]
+kind = "closed-form"
+source = "Embedded acquisition mode requires the embedded data group."
+
+["nereids-io::project::tests::data::test_embedded_wrong_dimensionality_errors"]
+kind = "closed-form"
+source = "A sample stack has rank three."
+
+["nereids-io::project::tests::data::test_roundtrip_single_fit"]
+kind = "closed-form"
+source = "Densities [0.001,0.002], standard errors [1e-5,2e-5], T=296 K and fit pixel (10,20)."
+
+["nereids-io::project::tests::data::test_roundtrip_baseline_fields"]
+kind = "closed-form"
+source = "Log-energy polynomial coefficients [1.02,-0.03,0.01] specify the global baseline."
+
+["nereids-io::project::tests::data::test_malformed_baseline_fails_closed"]
+kind = "closed-form"
+source = "A quadratic baseline requires three coefficients, a reference energy and equal map shapes."
+
+["nereids-io::project::tests::data::test_roundtrip_no_single_fit"]
+kind = "closed-form"
+source = "Absent fit inputs yield absent serialized fit outputs."
+
+["nereids-io::project::tests::data::test_roundtrip_isotope_groups"]
+kind = "closed-form"
+source = "Two natural material groups have atomic numbers [72,74]."
+
+["nereids-io::project::tests::data::test_roundtrip_workflow_mode_and_event_params"]
+kind = "closed-form"
+source = "Event input and spatial binning preserve the specified event histogram dimensions."
+
+["nereids-gui::bin/nereids-gui::project::tests::test_snapshot_persists_split_mask_components_no_growth_across_cycles"]
+kind = "closed-form"
+source = "Boolean set union is idempotent, with declared and detected components kept separately."
+
+["nereids-gui::bin/nereids-gui::project::tests::test_save_restore_refit_active_mask_without_raw_stacks"]
+kind = "closed-form"
+source = "With no raw counts the active mask equals the union of the two saved masks."
+
+["nereids-gui::bin/nereids-gui::project::tests::test_save_restore_refit_active_mask_with_raw_stacks"]
+kind = "closed-form"
+source = "A saturated (1,1) pixel remains detected after restoring the raw stack."
+
+["nereids-gui::bin/nereids-gui::project::tests::test_restore_with_raw_stacks_warns_on_detection_drift_keeps_saved_mask"]
+kind = "closed-form"
+source = "A changed detected mask differs by symmetric difference, while the saved mask determines the fit."
+
+["nereids-gui::bin/nereids-gui::project::tests::test_restore_mismatched_mask_pair_drop_notice_survives_provenance_replacement"]
+kind = "closed-form"
+source = "Union requires equal shapes and incompatible components produce a load notice."
+
+["nereids-gui::bin/nereids-gui::project::tests::test_restore_drops_wrong_geometry_detected_component_with_notice"]
+kind = "closed-form"
+source = "Only the declared mask matches restored detector dimensions."
+
+["nereids-gui::bin/nereids-gui::project::tests::test_restore_drops_both_wrong_geometry_mask_components"]
+kind = "closed-form"
+source = "Neither mask matches the detector dimensions, so both are absent in the restored session."
+
+["nereids-gui::bin/nereids-gui::project::tests::independent_panel_settings_and_session_calibration"]
+kind = "closed-form"
+source = "Panel temperatures 318 and 357 K and reference energies 3 and 12 eV, with t0=2 microseconds, L=24 m, time variance 1/4 and detector edges [10,14,21]. External projects supply 4 µs and 20 m with fixed or free path. The first bin is the geometric mean of the energies at 400 and 410 µs."
+
+["crates/nereids-io/tests/test_project_schema.py::test_project_groups"]
+kind = "other-implementation"
+fixture = "crates/nereids-io/tests/data/project-v2.h5"
+generator = "crates/nereids-io/tests/data/write_v2.rs"
+version = "nereids-io schema 2.0, h5py 3.16.0"
+
+["nereids-io::project_schema::invalid_archive_retains_saved_project"]
+kind = "closed-form"
+source = "Equal adjacent edges have zero width. A failed replacement retains [10,20], and a scalar in place of the counts group violates the schema."
 
 ["nereids-transmission::lm::tests::exact_exponential_amplitudes"]
 kind = "closed-form"
@@ -1255,7 +1775,127 @@ source = "y = 4 + 2x at x = -1, 0, 1 has exactly zero residual."
 kind = "closed-form"
 source = "Beer–Lambert product exp(-2500 n1) exp(-1000 E n2) at n1 = 0.00012 and n2 = 0.00003 atoms/barn."
 
-["nereids-transmission::fit::tests::reference_geometry_termination"]
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_export_directory_sets_state"]
+kind = "closed-form"
+source = "Selecting the export directory gives the chosen path. Refused renames preserve the staged bytes through copy. A failed copy or an existing destination leaves only the pre-existing files."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_resolution_file_bad_file_sets_error"]
+kind = "closed-form"
+source = "An unknown flight path leaves the selected resolution untouched. With a positive path, an empty tabulated resolution file yields a parse error and no table."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_save_tile_png_maps_tiles_like_studio"]
+kind = "closed-form"
+source = "For one density plus temperature, temperature is tile 1 and tile 2 is outside the map array."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_save_tile_png_refuses_stale_label"]
+kind = "closed-form"
+source = "A label differing from the selected map prevents file creation."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_save_tile_png_saves_matching_density_tile"]
+kind = "closed-form"
+source = "A matching first-density label at index zero creates the selected PNG file."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_save_tile_png_without_result_errors"]
+kind = "closed-form"
+source = "The empty map collection has no exportable tile."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_spectrum_clears_derived_data"]
+kind = "closed-form"
+source = "Replacing the axis invalidates the cached energies and normalization."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_tiff_sample_sets_path_and_invalidates"]
+kind = "closed-form"
+source = "Selecting a replacement sample clears load errors and derived data."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::dispatch_without_pending_is_noop"]
+kind = "closed-form"
+source = "The empty event stream leaves an unset export directory empty."
+
+["nereids-gui::bin/nereids-gui::file_dialog::tests::native_dialog_lifecycle"]
+kind = "closed-form"
+source = "A completed path is delivered once and an idle picker has no pending request. Linux also checks native, fallback, cancellation and backend-failure transitions."
+
+["nereids-gui::bin/nereids-gui::logging::tests::compute_log_dir_creates_the_directory"]
+kind = "closed-form"
+source = "The requested log directory exists in an initially empty temporary directory."
+
+["nereids-gui::bin/nereids-gui::logging::tests::compute_log_dir_surfaces_creation_error"]
+kind = "closed-form"
+source = "POSIX mkdir fails with ENOTDIR when a parent component is a regular file."
+
+["nereids-gui::bin/nereids-gui::logging::tests::compute_log_dir_tail_is_nereids_logs"]
+kind = "closed-form"
+source = "Log layout appends NEREIDS/logs to the user data root."
+
+["nereids-gui::bin/nereids-gui::logging::tests::current_utc_date_is_yyyy_mm_dd"]
+kind = "closed-form"
+source = "ISO 8601 calendar date in YYYY-MM-DD form."
+
+["nereids-gui::bin/nereids-gui::logging::tests::log_bridge_latches_only_rfd_errors"]
+kind = "closed-form"
+source = "Only native dialog backend errors enter the consume-once failure queue."
+
+["nereids-gui::bin/nereids-gui::logging::tests::log_file_path_uses_dated_filename"]
+kind = "closed-form"
+source = "The rolling log basename consists of nereids-gui, the ISO 8601 UTC date, and the log extension."
+
+["nereids-gui::bin/nereids-gui::logging::tests::log_level_hint_mapping_covers_every_level"]
+kind = "closed-form"
+source = "Standard tracing and log level correspondence with an error floor and trace default."
+
+["nereids-gui::bin/nereids-gui::state::tests::dirty_stages_retain_the_earliest_edit"]
+kind = "closed-form"
+source = "The first invalidated stage is min(Analyze, Normalize, Analyze) = Normalize."
+
+["nereids-gui::bin/nereids-gui::state::tests::test_set_detected_dead_pixels_dim_mismatch_uses_detected_and_returns_notice"]
+kind = "closed-form"
+source = "Unequal detector shapes preclude a union; only the current detection mask is valid."
+
+["nereids-gui::bin/nereids-gui::state::tests::test_set_detected_dead_pixels_failure_keeps_declared_only"]
+kind = "closed-form"
+source = "The declared mask union the empty set equals the declared mask."
+
+["nereids-gui::bin/nereids-gui::state::tests::test_set_detected_dead_pixels_no_accumulation_across_runs"]
+kind = "closed-form"
+source = "The effective mask is the union of the declared mask and the most recent detection."
+
+["nereids-gui::bin/nereids-gui::telemetry::tests::test_format_bytes"]
+kind = "closed-form"
+source = "Binary size units use powers of 1024; 1610612736 bytes equal 1.5 GiB."
+
+["nereids-gui::bin/nereids-gui::telemetry::tests::test_memory_breakdown_empty_state"]
+kind = "closed-form"
+source = "The sum of resident array sizes for an empty collection is zero."
+
+["nereids-gui::bin/nereids-gui::guided::configure::tests::failed_keys_collect_failed_entries_only"]
+kind = "closed-form"
+source = "Set intersection of enabled isotope keys and failed isotope keys."
+
+["nereids-gui::bin/nereids-gui::guided::configure::tests::failed_keys_include_failed_group_members_and_dedup_across_lists"]
+kind = "closed-form"
+source = "Set union of enabled failed isotope keys in the individual and grouped selections."
+
+["nereids-gui::bin/nereids-gui::guided::configure::tests::isotope_in_selection_matches_entries_and_group_members"]
+kind = "closed-form"
+source = "Membership in the union of individual and grouped isotope identifiers."
+
+["nereids-gui::bin/nereids-gui::guided::configure::tests::mark_pending_resets_group_member_status_too"]
+kind = "closed-form"
+source = "Invalidating an isotope key includes every matching group member."
+
+["nereids-gui::bin/nereids-gui::guided::configure::tests::mark_pending_resets_status_and_data_for_entries"]
+kind = "closed-form"
+source = "Invalidating an individual isotope removes the cached resonance data for that key."
+
+["nereids-gui::bin/nereids-gui::rerun::tests::clean_workflow_skips_rerun"]
+kind = "closed-form"
+source = "An empty set of invalidated stages requires zero dispatches."
+
+["nereids-gui::bin/nereids-gui::startup::fits_embedded_project_in_both_panels"]
+kind = "closed-form"
+source = "For a constant one-barn cross section, Beer-Lambert density = -ln(50/100) = ln(2); joint Poisson means equal 50 sample and 100 open-beam counts. Fixture apps/gui/tests/data/single-pixel.h5 from generate_project.py. A negative reference energy and a fully fixed reference calibration each give a diagnostic."
+
+["nereids-transmission::fit::tests::geometry::reference_geometry_termination"]
 kind = "closed-form"
 source = "Single-level Breit–Wigner total cross section with a 50 eV resonance, neutron and capture widths of 0.15 and 0.8 eV, a 10 m path and zero time offset; Beer–Lambert transmission at 0.00015 atoms/barn."
 
@@ -1266,6 +1906,56 @@ source = "First seeded Gaussian draw of the density-temperature coverage fixture
 ["nereids-transmission::lm::tests::relative_step_uphill_bound"]
 kind = "closed-form"
 source = "Two unit-weight observations of 1+1e-9. At p=1 the unit-slope model predicts gain 2e-18; jumps of 2e-9 and 1e-3 yield uphill chi-square changes below and above the scaled-step bound."
+
+["nereids-gui::bin/nereids-gui::walkthrough::accessible_workflow_cards"]
+kind = "other-implementation"
+source = "egui_kittest 0.34.3, AccessKit Click on each named workflow button opens the TIFF pair form with three named file pickers. The h5py offset fixture has raw edges 1, 3, 9 microseconds and a 250 ns offset: E=mL²/[2(t-0.25 microseconds)²]. A histogram and event fixture omits the flight path. After entry of 12.5 m, its first energy is the geometric mean of E(400 us) and E(410 us)."
+
+["nereids-gui::bin/nereids-gui::walkthrough::measured_tiff_axis_and_normalization"]
+kind = "closed-form"
+source = "Four 4-by-4 TIFF frames start at S=50 and O=100, increasing by one count per frame. T=(S/O)(Q_open/Q_sample) and var(T)=T²(1/S+1/O). Each frame energy is the geometric mean of its edge energies, E=mL²/(2t²). An energy-axis transmission of 0.5 at unit cross section gives density ln(2) without a flight path."
+
+["nereids-gui::bin/nereids-gui::walkthrough::configured_single_and_natural_group"]
+kind = "closed-form"
+source = "Synthetic Fe-56 and naturally monoisotopic F-19 (unit atom fraction), 25 m flight path and 2 μs time zero. GUI fixture uses 48 and 58 eV single-level resonances. Normalized natural abundances sum to one for every tabulated element."
+
+["nereids-gui::bin/nereids-gui::walkthrough::both_panels_fit_and_restore_a_pixel"]
+kind = "closed-form"
+source = "apps/gui/tests/data/generate_project.py: paired 50/100 counts and a one-barn cross section give areal density ln(2) atoms/barn; round-trip equality for both reported estimates. One zero open-beam bin reduces the usable observations from 16 to 15 in one pixel. Export labels Hf, Fe-56 and W correspond to map values 1, 2 and 3."
+
+["nereids-gui::bin/nereids-gui::walkthrough::experiment::transmission_region_on_measured_edges"]
+kind = "closed-form"
+source = "walkthrough/fixture.rs: Beer–Lambert law with 48 and 58 eV single-level Breit–Wigner resonances, Maxwellian velocity average and Gaussian time response integrated over the detector bins. Thin-half region densities 0.00025 and 0.00045 atoms/barn."
+tier = "slow"
+
+["nereids-gui::bin/nereids-gui::walkthrough::experiment::transmission_map_cancel_and_restart"]
+kind = "closed-form"
+source = "walkthrough/fixture.rs: independent Maxwellian average of isolated-level Breit–Wigner lines and Gaussian response. Two-region Beer–Lambert density pairs (0.00025, 0.00045) and (0.00065, 0.00035) at 296 K. Poisson ratio bias T/B and covariance with log inverse variance −(1+3T)/B, projected through the bin-integrated density gradient and Hessian."
+tier = "slow"
+
+["nereids-gui::bin/nereids-gui::walkthrough::experiment::reference_calibration_in_both_panels"]
+kind = "closed-form"
+source = "walkthrough/fixture.rs: t=t0+L sqrt(m/2E) for L=25 m and t0=2 μs, known reference densities 0.001 atoms/barn each, Gaussian timing width 1 μs and path width 0.01 m. The status shows the returned chi-square or deviance to one decimal place and the integer degrees of freedom."
+tier = "slow"
+
+["nereids-gui::bin/nereids-gui::walkthrough::forward_and_trace_tools"]
+kind = "closed-form"
+source = "Beer–Lambert optical depth is 0.4 + 0.25(0.4 + 2×0.6) = 0.8 for one- and two-barn members with common mass. Matrix density is 0.65 atoms/barn and trace density is 1000 ppm of the matrix. Maxwellian factor is 1+kT/(2AE), SNR=contrast sqrt(I0/T). Enabled broadening requires a flight path and a valid resolution."
+
+["nereids-gui::bin/nereids-gui::walkthrough::experiment::counts_pixel_region_and_map"]
+kind = "closed-form"
+source = "walkthrough/fixture.rs: two fixed-density halves, seeded independent Poisson signal and open beam draws for 48 and 58 eV resonances."
+tier = "slow"
+
+["nereids-gui::bin/nereids-gui::walkthrough::experiment::panel_settings_and_region_temperature"]
+kind = "closed-form"
+source = "walkthrough/fixture.rs: 296 K Maxwellian thermal distribution, two thin-region areal densities 0.00025 and 0.00045 atoms/barn."
+tier = "slow"
+
+["nereids-gui::bin/nereids-gui::walkthrough::experiment::counts_region_temperature"]
+kind = "closed-form"
+source = "Beer–Lambert attenuation averaged over a 296 K Maxwellian gas, Gaussian arrival-time density integrated over measured bins, and paired Poisson draws with seed 1947. Thin-region densities 0.00025 and 0.00045 atoms/barn."
+tier = "slow"
 
 ["nereids-transmission::fit::tests::grid::joint_grid_recovery"]
 tier = "slow"
@@ -1347,7 +2037,7 @@ version = "SciPy 1.18.1 root of the ex-Gaussian mode equation and analytic secon
 kind = "other-implementation"
 fixture = "crates/nereids-transmission/tests/data/weight_bias.csv"
 generator = "crates/nereids-transmission/tests/data/weight_bias.py"
-version = "SciPy 1.18.1 independent free-gas and detector quadrature, independent Poisson arms from NumPy PCG64 seed 1947. The linearized weighted fit projects the bin displacement −(1+2T)/B onto the two density derivatives, with expected open count B."
+version = "SciPy 1.18.1 independent free-gas and detector quadrature, 32 independent Poisson pairs of spectra from NumPy PCG64 seed 1947 with 250 expected open counts per bin. The linearized weighted fit projects the bin displacement −(1+2T)/B onto the two density derivatives, with expected open count B."
 
 ["nereids-counts::model_tests::poisson_joint_geometry_calibration"]
 kind = "other-implementation"

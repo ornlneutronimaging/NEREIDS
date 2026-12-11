@@ -4,7 +4,7 @@ use crate::state::{AppState, UiMode};
 use crate::theme::{ThemeColors, semantic};
 
 /// Render the bottom status bar.
-pub fn status_bar(ui: &mut egui::Ui, state: &AppState, rss_bytes: u64) {
+pub(crate) fn status_bar(ui: &mut egui::Ui, state: &AppState, rss_bytes: u64) {
     let colors = ThemeColors::from_ctx(ui.ctx());
     egui::Panel::bottom("status_bar")
         .exact_size(28.0)
@@ -12,11 +12,10 @@ pub fn status_bar(ui: &mut egui::Ui, state: &AppState, rss_bytes: u64) {
             egui::Frame::NONE
                 .fill(colors.bg2)
                 .inner_margin(egui::Margin::symmetric(12, 4))
-                .stroke(egui::Stroke::new(1.0, colors.border)),
+                .stroke(egui::Stroke::new(1.0_f32, colors.border)),
         )
         .show_inside(ui, |ui| {
             ui.horizontal(|ui| {
-                // Status dot
                 let dot_color = if state.is_fitting || state.is_fetching_endf || state.is_saving {
                     semantic::ORANGE
                 } else {
@@ -25,7 +24,6 @@ pub fn status_bar(ui: &mut egui::Ui, state: &AppState, rss_bytes: u64) {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
                 ui.painter().circle_filled(rect.center(), 4.0, dot_color);
 
-                // Mode + step
                 let mode_text = match state.ui_mode {
                     UiMode::Guided => {
                         if let Some(n) = state.step_display_number(state.guided_step) {
@@ -39,7 +37,6 @@ pub fn status_bar(ui: &mut egui::Ui, state: &AppState, rss_bytes: u64) {
                 ui.label(egui::RichText::new(mode_text).small());
                 ui.separator();
 
-                // Data dimensions
                 if let Some(ref data) = state.sample_data {
                     let s = data.shape();
                     ui.label(
@@ -50,7 +47,6 @@ pub fn status_bar(ui: &mut egui::Ui, state: &AppState, rss_bytes: u64) {
                     ui.separator();
                 }
 
-                // Isotope count
                 let n_enabled = state.isotope_entries.iter().filter(|e| e.enabled).count();
                 if n_enabled > 0 {
                     ui.label(
@@ -65,18 +61,12 @@ pub fn status_bar(ui: &mut egui::Ui, state: &AppState, rss_bytes: u64) {
                     ui.separator();
                 }
 
-                // Beamline
-                let fp = state.beamline.flight_path_m;
-                let fp_text = if !fp.is_finite() {
-                    "VENUS \u{2014}".to_owned()
-                } else if (fp - fp.round()).abs() < 1e-6 {
-                    format!("VENUS {} m", fp.round() as i64)
-                } else {
-                    format!("VENUS {} m", fp)
+                let fp_text = match state.require_flight_path() {
+                    Ok(path) => format!("Flight path: {path} m"),
+                    Err(_) => "Flight path unset".to_owned(),
                 };
                 ui.label(egui::RichText::new(fp_text).small().color(colors.fg2));
 
-                // Right-aligned: RAM + version
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         egui::RichText::new(format!("NEREIDS v{}", env!("CARGO_PKG_VERSION")))
@@ -129,6 +119,13 @@ pub fn status_bar(ui: &mut egui::Ui, state: &AppState, rss_bytes: u64) {
                             );
                         });
                         ui.separator();
+                    }
+                    if state.ui_mode == UiMode::Studio || state.sidebar_collapsed {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&state.status_message).small())
+                                .truncate(),
+                        )
+                        .on_hover_text(&state.status_message);
                     }
                 });
             });

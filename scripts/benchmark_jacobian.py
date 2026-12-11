@@ -1,251 +1,41 @@
-#!/usr/bin/env python3
-"""Benchmark: analytical Jacobian performance and correctness.
+"""Time density, temperature and background fits to paired iron spectra."""
 
-Systematically tests ALL valid pipeline paths with and without the
-analytical Jacobian optimization. Measures wall-clock time and verifies
-correctness (density/temperature recovery) at multiple noise levels.
+from itertools import product
+from pathlib import Path
+from time import perf_counter
 
-Usage:
-    pixi run python scripts/benchmark_jacobian.py
-"""
-import time
 import numpy as np
-import nereids
+import nereids as nr
 
-# ── Shared setup ──────────────────────────────────────────────────────
-
-FLIGHT_PATH_M = 25.0
-TIME_EDGES_US = np.linspace(255.0, 1800.0, 301)
-ENERGIES = np.asarray(nereids.tof_to_energy_centers(TIME_EDGES_US, FLIGHT_PATH_M, 0.0))
-DELTA_T_US = 0.3
-DELTA_L_M = 0.01
-TEMP_K = 293.6
-TRUE_TEMP = 400.0
-TRUE_DENSITY = 0.001
-
-# Load Hf group (6 isotopes) and individual isotopes
-group_hf = nereids.IsotopeGroup.natural(72)
-group_hf.load_endf()
-
-hf_mass_numbers = [a for (_, a), _ in group_hf.members]
-hf_abundances = [r for (_, _), r in group_hf.members]
-hf_isotopes = [nereids.load_endf(72, a) for a in hf_mass_numbers]
-
-RESOLUTION_KWARGS = dict(
-    flight_path_m=FLIGHT_PATH_M,
-    delta_t_us=DELTA_T_US,
-    delta_l_m=DELTA_L_M,
-)
-
-
-def generate_data(temperature_k, I0, rng):
-    """Generate synthetic transmission and counts data."""
-    T_true = np.asarray(nereids.forward_model(
-        ENERGIES,
-        groups=[(group_hf, TRUE_DENSITY)],
-        temperature_k=temperature_k,
-        **RESOLUTION_KWARGS,
-    ))
-    counts_sample = rng.poisson(np.maximum(I0 * T_true, 0))
-    counts_ob = rng.poisson(I0 * np.ones_like(T_true))
-    T_noisy = counts_sample / np.maximum(counts_ob, 1).astype(float)
-    sigma = np.sqrt(np.maximum(counts_sample, 1)) / np.maximum(counts_ob, 1).astype(float)
-    return T_true, T_noisy, sigma, counts_sample.astype(float), counts_ob.astype(float)
-
-
-# ── Define ALL valid pipeline paths ───────────────────────────────────
-
-PATHS = [
-    # (name, input_type, background, fit_temperature)
-    ("Trans+LM",           "transmission", False, False),
-    ("Trans+LM+temp",      "transmission", False, True),
-    ("Trans+LM+bg",        "transmission", True,  False),
-    ("Trans+LM+bg+temp",   "transmission", True,  True),
-    ("Counts+KL",          "counts", False, False),
-    ("Counts+KL+temp",     "counts", False, True),
-    ("Counts+KL+bg",       "counts", True,  False),
-    ("Counts+KL+bg+temp",  "counts", True,  True),
-]
-
-
-def run_fit(input_type, background, fit_temperature,
-            T_noisy, sigma, counts_sample, counts_ob, temperature_k):
-    """Run a single fit and return (densities, temperature, goodness per dof, converged, elapsed)."""
-    kwargs = dict(
-        temperature_k=temperature_k if not fit_temperature else TEMP_K,
-        fit_temperature=fit_temperature,
-        max_iter=200,
-        background=background,
-        **RESOLUTION_KWARGS,
-    )
-
-    t0 = time.perf_counter()
-    try:
-        if input_type == "transmission":
-            result = nereids.fit_spectrum_typed(
-                T_noisy, sigma, ENERGIES,
-                groups=[group_hf],
-                initial_densities=[TRUE_DENSITY],
-                **kwargs,
-            )
-            quality = result.reduced_chi_squared
-            converged = result.converged
-        else:
-            result = nereids.fit_counts(
-                counts_sample[::-1], counts_ob[::-1], TIME_EDGES_US,
-                groups=[group_hf], initial_densities=[TRUE_DENSITY], **kwargs,
-            )
-            quality = 2 * result.half_deviance / max(result.degrees_of_freedom, 1)
-            converged = True
-    except Exception as e:
-        elapsed = time.perf_counter() - t0
-        return None, None, None, False, elapsed, str(e)
-
-    elapsed = time.perf_counter() - t0
-    density = result.densities[0]
-    temp = getattr(result, "temperature_k", None)
-    return density, temp, quality, converged, elapsed, None
-
-
-# ── Run benchmark ─────────────────────────────────────────────────────
 
 def main():
-    I0_VALUES = [30, 100, 500]
-    N_TRIALS = 3
-
-    print("=" * 120)
-    print("NEREIDS Analytical Jacobian Benchmark")
-    print("=" * 120)
-    print(f"Isotope: Hf (nat), {group_hf.n_members} members")
-    print(f"Energy grid: {len(ENERGIES)} bins, {ENERGIES[0]:.1f}-{ENERGIES[-1]:.1f} eV")
-    print(f"True density: {TRUE_DENSITY} at/barn")
-    print(f"True temperature (when fitted): {TRUE_TEMP} K")
-    print(f"Trials per condition: {N_TRIALS}")
-    print()
-
-    # Header
-    print(f"{'Path':<22} {'I0':>4} {'Density':>10} {'D_err%':>8} "
-          f"{'Temp':>8} {'T_err':>8} {'GOF/dof':>8} {'Conv':>5} {'Time':>8} {'Error'}")
-    print("-" * 120)
-
-    for path_name, input_type, background, fit_temperature in PATHS:
-        for I0 in I0_VALUES:
-            densities, temps, qualities, times = [], [], [], []
-            all_conv = True
-            error_msg = None
-
-            for trial in range(N_TRIALS):
-                rng = np.random.default_rng(1000 * I0 + trial)
-                temp_k = TRUE_TEMP if fit_temperature else TEMP_K
-                T_true, T_noisy, sigma, counts_s, counts_ob = generate_data(temp_k, I0, rng)
-
-                d, t, c2, conv, elapsed, err = run_fit(
-                    input_type, background, fit_temperature,
-                    T_noisy, sigma, counts_s, counts_ob, temp_k,
-                )
-
-                if err is not None:
-                    error_msg = err
-                    break
-
-                densities.append(d)
-                if t is not None:
-                    temps.append(t)
-                qualities.append(c2)
-                times.append(elapsed)
-                if not conv:
-                    all_conv = False
-
-            if error_msg is not None:
-                print(f"{path_name:<22} {I0:>4} {'':>10} {'':>8} "
-                      f"{'':>8} {'':>8} {'':>8} {'':>5} {'':>8} {error_msg[:40]}")
-                break  # skip other I0 for this path
-
-            mean_d = np.mean(densities)
-            true_d = TRUE_DENSITY
-            d_err = abs(mean_d - true_d) / true_d * 100
-
-            if temps:
-                mean_t = np.mean(temps)
-                t_err = f"{abs(mean_t - TRUE_TEMP):.1f}K"
-                t_str = f"{mean_t:.1f}"
-            else:
-                t_str = "—"
-                t_err = "—"
-
-            mean_c2 = np.mean(qualities)
-            mean_time = np.mean(times)
-
-            print(f"{path_name:<22} {I0:>4} {mean_d:>10.6f} {d_err:>7.1f}% "
-                  f"{t_str:>8} {t_err:>8} {mean_c2:>8.3f} "
-                  f"{'Y' if all_conv else 'N':>5} {mean_time:>7.3f}s")
-
-        print()
-
-    # ── Correctness verification: noiseless round-trip ──
-    print()
-    print("=" * 120)
-    print("CORRECTNESS VERIFICATION: Noiseless round-trip (perfect data)")
-    print("=" * 120)
-    print()
-
-    sigma_perfect = np.full_like(ENERGIES, 0.001)
-    n_pass = 0
-    n_fail = 0
-
-    for path_name, input_type, background, fit_temperature in PATHS:
-        temp_k = TRUE_TEMP if fit_temperature else TEMP_K
-        T_true = np.asarray(nereids.forward_model(
-            ENERGIES,
-            groups=[(group_hf, TRUE_DENSITY)],
-            temperature_k=temp_k,
-            **RESOLUTION_KWARGS,
-        ))
-        # For counts path, use very high I0 to approximate noiseless
-        counts_s = np.rint(10000 * T_true).astype(np.uint64)
-        counts_ob = np.full_like(T_true, 10000.0)
-
-        d, t, c2, conv, elapsed, err = run_fit(
-            input_type, background, fit_temperature,
-            T_true, sigma_perfect, counts_s, counts_ob, temp_k,
-        )
-
-        if err is not None:
-            print(f"  {path_name:<22} ERROR: {err[:60]}")
-            n_fail += 1
-            continue
-
-        d_err = abs(d - TRUE_DENSITY) / TRUE_DENSITY * 100
-        d_ok = d_err < 5.0  # 5% tolerance on noiseless
-
-        if fit_temperature and t is not None:
-            t_err = abs(t - TRUE_TEMP)
-            t_ok = t_err < 50.0  # 50K tolerance (temperature is weakly constrained)
-            status = "PASS" if (d_ok and t_ok and conv) else "FAIL"
-            detail = f"d={d:.6f} ({d_err:.2f}%)  T={t:.1f}K (err={t_err:.1f}K)  conv={conv}"
+    root = Path(__file__).resolve().parents[1]
+    table = root / "crates/nereids-counts/src/model_tests/thermal_counts.csv"
+    beam, sample = np.rint(np.loadtxt(table, delimiter=",").T).astype(np.uint64)
+    edges = np.linspace(98., 106., len(sample) + 1)
+    times = (edges[1:] + edges[:-1]) / 2
+    value = sample / beam
+    sigma = value * np.sqrt(1 / sample + 1 / beam)
+    iron = nr.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, .8)], formalism="slbw")
+    for path, free_temperature, free_background in product(("transmission", "counts"), (False, True), (False, True)):
+        options = dict(flight_path_m=10., temperature_k=390. if free_temperature else 400.,
+                       fit_temperature=free_temperature, temperature_bounds=(200., 600.))
+        start = perf_counter()
+        if path == "transmission":
+            if free_background:
+                options["background"] = [(.0, -.05, .05), 0., 0., 0., 0.]
+            fit = nr.fit_transmission(times, value, sigma, [(iron, .00014)], **options)
+            objective = fit.chi_square
         else:
-            t_ok = True
-            status = "PASS" if (d_ok and conv) else "FAIL"
-            detail = f"d={d:.6f} ({d_err:.2f}%)  conv={conv}"
-
-        if status == "PASS":
-            n_pass += 1
-        else:
-            n_fail += 1
-
-        print(f"  {path_name:<22} [{status}]  {detail}")
-
-    print()
-    print(f"Results: {n_pass} PASS, {n_fail} FAIL out of {n_pass + n_fail} paths")
-    if n_fail > 0:
-        print("*** CORRECTNESS REGRESSION DETECTED ***")
-        exit(1)
-    else:
-        print("All paths produce correct results on noiseless data.")
-
-    print()
-    print("=" * 120)
-    print("Benchmark complete.")
+            if free_background:
+                options.update(background_shapes=(None, np.linspace(0., 500., len(sample))),
+                               background_scales=((0., 0., 0.), (0., 0., 1.)))
+            fit = nr.fit_counts(sample, beam, edges, [(iron, .00014)], fixed_log_beam=[0.] * 4, **options)
+            objective = fit.half_deviance
+        elapsed = perf_counter() - start
+        print(f"{path:12} free_temperature={free_temperature!s:5} free_background={free_background!s:5} "
+              f"{elapsed:.3f} s  density={fit.densities[0]:.7f}  T={fit.temperature_k:.1f} K  objective={objective:.6g}")
+        np.testing.assert_allclose(fit.densities, [.00015], rtol=.05)
 
 
 if __name__ == "__main__":

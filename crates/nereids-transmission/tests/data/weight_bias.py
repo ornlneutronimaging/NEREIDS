@@ -1,4 +1,4 @@
-"""Generate a 8 × 16 Poisson map and its linearized density pull with SciPy 1.18.1."""
+"""Generate a 4 × 8 Poisson map and its linearized density pull with SciPy 1.18.1."""
 
 from pathlib import Path
 
@@ -15,7 +15,7 @@ def generate():
     weights = np.tile(.125 * WG, len(panels) - 1)
     width = np.hypot(1., times * .01 / 25.) / np.sqrt(2.)
     response = np.diff(ndtr((edges[:, None] - times) / width), axis=0) * weights
-    beam = response.sum(axis=1) * 500.
+    beam = response.sum(axis=1) * 125.
     response /= response.sum(axis=1)[:, None]
     density = np.array([.00025, .00045])
 
@@ -29,11 +29,11 @@ def generate():
     cov = np.linalg.inv(jac.T @ (w[:, None]*jac))
     pull = (cov @ jac.T @ (-w*(1+2*t)/beam)) / np.sqrt(cov.diagonal())
     rng = np.random.default_rng(1947)
-    arms = rng.poisson(np.column_stack((beam*t, beam)), size=(128, len(t), 2))
+    arms = rng.poisson(np.column_stack((beam*t, beam)), size=(32, len(t), 2))
     with Path(__file__).with_name("weight_bias.csv").open("w") as f:
         for row in [pull, beam, t]:
             np.savetxt(f, row[None, :], fmt="%.17g", delimiter=",")
-        np.savetxt(f, arms.reshape(128, -1), fmt="%d", delimiter=",")
+        np.savetxt(f, arms.reshape(len(arms), -1), fmt="%d", delimiter=",")
 
 
 if __name__ == "__main__":

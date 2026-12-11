@@ -1,10 +1,12 @@
-use super::fitting::{GridSpec, Limits, PyCalibration, grid, members};
+use super::core::{Limits, members};
+use super::physics::{GridSpec, PyCalibration, grid};
 use super::{PyIsotopeGroup, PyResolution, PyResonanceData};
 use nereids_counts::{
     Beam, Calibration, CalibrationKernel, CountsConfig, CountsCube, CountsData, CountsError,
     CountsFit, CountsGroup, EnergyScale, GaussianParams, Parameter, Reference, Resolution,
     calibrate_counts, fit_counts, map_counts,
 };
+use numpy::PyReadonlyArray2;
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -25,10 +27,12 @@ fn parameter((initial, lower, upper): Limits) -> Parameter {
     }
 }
 
+/// Poisson fit estimates, uncertainties and expected counts in acquisition order.
 #[pyclass(name = "CountsFit", get_all, frozen)]
 struct PyCountsFit {
     refinement_level: usize,
     max_grid_shift: Option<f64>,
+    beam_shape_held: bool,
     expected_open: Vec<f64>,
     expected_sample: Vec<f64>,
     densities: Vec<f64>,
@@ -39,7 +43,9 @@ struct PyCountsFit {
     normalization: [f64; 3],
     reference_energy_ev: f64,
     fitted_background: [Option<f64>; 2],
-    covariance: Vec<Vec<Option<f64>>>,
+    covariance: Vec<Vec<f64>>,
+    roles: Vec<String>,
+    statistic: f64,
     half_deviance: f64,
     degrees_of_freedom: usize,
     active_bounds: Vec<Option<String>>,
@@ -48,7 +54,29 @@ struct PyCountsFit {
 
 impl From<CountsFit> for PyCountsFit {
     fn from(f: CountsFit) -> Self {
+        let mut roles: Vec<_> = (0..f.densities.len())
+            .map(|i| format!("Density({i})"))
+            .collect();
+        roles.push("Temperature".into());
+        let backgrounds = f.fitted_background.iter().flatten().count();
+        let beams = f.covariance.len() - roles.len() - 3 - backgrounds;
+        if beams == 1 {
+            roles.push("BeamGain".into());
+        } else {
+            roles.extend((0..beams).map(|i| format!("BeamCoefficient({i})")));
+        }
+        roles.extend((0..3).map(|i| format!("Normalization({i})")));
+        for (shape, role) in f
+            .fitted_background
+            .iter()
+            .zip(["OpenBackground", "SampleBackground"])
+        {
+            if shape.is_some() {
+                roles.push(role.into());
+            }
+        }
         Self {
+            beam_shape_held: f.beam_shape_held,
             expected_open: f.expected_open,
             expected_sample: f.expected_sample,
             densities: f.densities,
@@ -59,7 +87,13 @@ impl From<CountsFit> for PyCountsFit {
             normalization: f.normalization,
             reference_energy_ev: f.reference_energy_ev,
             fitted_background: f.fitted_background,
-            covariance: f.covariance,
+            roles,
+            covariance: f
+                .covariance
+                .into_iter()
+                .map(|row| row.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect())
+                .collect(),
+            statistic: 2. * f.half_deviance,
             half_deviance: f.half_deviance,
             degrees_of_freedom: f.degrees_of_freedom,
             active_bounds: f
@@ -76,12 +110,12 @@ impl From<CountsFit> for PyCountsFit {
 
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature=(single, sample, open, edges, exposure, excluded, backgrounds, scales, isotopes, groups, densities, temperature, shape, interior_knots, nodes_per_bin, max_iterations, normalization, reference_energy_ev, shared_beam_shape, t0_us, flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference))]
+#[pyo3(signature=(mode, sample, open, edges, exposure, excluded, backgrounds, scales, isotopes, groups, densities, temperature, shape, interior_knots, nodes_per_bin, max_iterations, normalization, reference_energy_ev, shared_beam_shape, t0_us, flight_path_m, delta_t_us, delta_l_m, delta_e_us, resolution, fit_energy_range, calibration, reference, progress, keep_map_spectra))]
 fn _counts(
     py: Python<'_>,
-    single: bool,
-    sample: Vec<Vec<u64>>,
-    open: Vec<Vec<u64>>,
+    mode: &str,
+    sample: PyReadonlyArray2<u64>,
+    open: PyReadonlyArray2<u64>,
     edges: Vec<f64>,
     exposure: f64,
     excluded: Option<Vec<bool>>,
@@ -107,7 +141,10 @@ fn _counts(
     fit_energy_range: Option<(f64, f64)>,
     calibration: Option<PyCalibration>,
     reference: Option<ReferenceSpec>,
+    progress: Option<Py<PyAny>>,
+    keep_map_spectra: bool,
 ) -> PyResult<Py<PyAny>> {
+    let single = mode != "map";
     let table = match &resolution {
         Some(PyResolution::Tabulated(t)) => Some(t.inner.clone()),
         _ => None,
@@ -176,7 +213,7 @@ fn _counts(
         reference_energy_ev,
         background_scales: scales.map(parameter),
         shared_beam_shape,
-        keep_map_spectra: false,
+        keep_map_spectra,
     };
     if edges.is_empty() {
         return Err(error(CountsError::EdgesRequired));
@@ -196,7 +233,9 @@ fn _counts(
             *masked |= !(lo..=hi).contains(&energy);
         }
     }
-    if sample.len() != open.len() || (single && sample.len() != 1) {
+    let sample = sample.as_array();
+    let open = open.as_array();
+    if sample.dim() != open.dim() || (single && sample.nrows() != 1) {
         return Err(CountsFitError::new_err("inconsistent region counts"));
     }
     let edges: std::sync::Arc<[f64]> = edges.into();
@@ -204,18 +243,30 @@ fn _counts(
     let backgrounds = backgrounds.map(|shape| shape.map(std::sync::Arc::<[f64]>::from));
     let cube = CountsCube {
         regions: sample
+            .rows()
             .into_iter()
-            .zip(open)
+            .zip(open.rows())
             .map(|(sample, open)| CountsData {
                 bin_edges_us: edges.clone(),
-                sample,
-                open,
+                sample: if mode == "open" {
+                    Vec::new()
+                } else {
+                    sample.to_vec()
+                },
+                open: open.to_vec(),
                 exposure_ratio: exposure,
                 background: backgrounds.clone(),
                 excluded: Some(excluded.clone()),
             })
             .collect(),
     };
+    if mode == "open" {
+        let total = cube.regions.into_iter().next().unwrap();
+        return py
+            .detach(|| nereids_counts::fit_open_beam_shape(total, &calibration, &config))
+            .map_err(error)?
+            .into_py_any(py);
+    }
     if let Some((t0, path, family, shape, synthesis, reference_ev)) = reference {
         if !single {
             return Err(CountsFitError::new_err(
@@ -226,6 +277,24 @@ fn _counts(
         let bad_shape = |_| CountsFitError::new_err("wrong number of calibration shape parameters");
         let kernel =
             match family.as_str() {
+                "fixed" => {
+                    let table = match &calibration.resolution {
+                        Resolution::Tabulated(t) => t.clone(),
+                        Resolution::IkedaCarpenter(pulse) => {
+                            std::sync::Arc::new(pulse.tabulated().clone())
+                        }
+                        Resolution::Gaussian(_) => {
+                            return Err(CountsFitError::new_err(
+                                "fixed resolution requires an instrument",
+                            ));
+                        }
+                    };
+                    CalibrationKernel::Tabulated {
+                        table,
+                        reference_ev,
+                        widths: [Parameter::fixed(1.), Parameter::fixed(0.)],
+                    }
+                }
                 "gaussian" => CalibrationKernel::Gaussian(shape.try_into().map_err(bad_shape)?),
                 "tabulated" => CalibrationKernel::Tabulated {
                     table: table.ok_or_else(|| {
@@ -249,28 +318,39 @@ fn _counts(
             flight_path_m: parameter(path),
             kernel,
         };
-        let inner = py
+        let (mut inner, stats) = py
             .detach(|| calibrate_counts(&cube.regions[0], &reference, &config))
             .map_err(error)?;
-        return super::fitting::calibration_result(py, inner);
-    }
-    let result: Vec<(Option<PyCountsFit>, Option<String>)> = py.detach(|| -> PyResult<_> {
-        if single {
-            let fit = fit_counts(&cube.regions[0], &calibration, &config).map_err(error)?;
-            Ok(vec![(Some(fit.into()), None)])
-        } else {
-            let map = map_counts(&cube, &calibration, &config, &|_, _| false).map_err(error)?;
-            Ok(map
-                .fits
-                .into_iter()
-                .map(|r| match r {
-                    Ok(f) => (Some(f.into()), None),
-                    Err(e) => (None, Some(e.to_string())),
-                })
-                .collect())
+        if family == "fixed" {
+            inner.resolution = calibration
+                .resolution
+                .with_flight_path(inner.energy_scale.flight_path_m)
+                .map_err(|e| CountsFitError::new_err(e.to_string()))?;
         }
-    })?;
-    result.into_py_any(py)
+        return super::transmission::calibration_result(py, (inner, stats));
+    }
+    if single {
+        let fit = py
+            .detach(|| fit_counts(&cube.regions[0], &calibration, &config))
+            .map_err(error)?;
+        return vec![(PyCountsFit::from(fit), Option::<String>::None)].into_py_any(py);
+    }
+    let map = py
+        .detach(|| {
+            super::core::with_progress(progress.as_ref(), |cancel| {
+                map_counts(&cube, &calibration, &config, cancel)
+            })
+        })?
+        .map_err(error)?;
+    let fits: Vec<_> = map
+        .fits
+        .into_iter()
+        .map(|r| match r {
+            Ok(f) => (Some(PyCountsFit::from(f)), None),
+            Err(e) => (None, Some(e.to_string())),
+        })
+        .collect();
+    (fits, map.complete).into_py_any(py)
 }
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

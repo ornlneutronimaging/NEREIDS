@@ -1,9 +1,13 @@
+mod errors;
+pub(crate) use errors::fit_error;
+
 use crate::fit_display::{MapDisplay, SpectrumDisplay};
-use crate::state::{AppState, EndfStatus};
+use crate::state::AppState;
 use Parameter::{Fixed, Free};
 use ndarray::{Array2, ArrayView3};
 use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
+use nereids_io::project::settings::{FitParameter, TransmissionInstrument};
 use nereids_physics::resolution::Resolution;
 use nereids_transmission::fit::*;
 use nereids_transmission::{Instrument, Layout, Normalization, Parameter, Role};
@@ -16,7 +20,76 @@ pub(crate) struct Settings {
     excluded: Vec<bool>,
     layout: Layout,
     scale: EnergyScale,
+    physical_path_m: Option<f64>,
 }
+pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
+    let geometry_changed = state.calibration.is_none()
+        && ui
+            .checkbox(
+                &mut state.fit_energy_scale,
+                "Fit detector time offset and flight path",
+            )
+            .changed();
+    let background_changed = ui
+        .checkbox(
+            &mut state.transmission_background,
+            "Fit normalization constant and additive background",
+        )
+        .changed();
+    if geometry_changed || background_changed {
+        state.clear_analyze_downstream();
+    }
+}
+
+fn parameter(p: FitParameter) -> Parameter {
+    match p {
+        FitParameter::Fixed(x) => Fixed(x),
+        FitParameter::Free {
+            start,
+            lower,
+            upper,
+        } => free(
+            start,
+            lower.unwrap_or(f64::NEG_INFINITY),
+            upper.unwrap_or(f64::INFINITY),
+        ),
+    }
+}
+fn instrument(saved: TransmissionInstrument, path: f64) -> Result<Instrument, String> {
+    use nereids_physics::resolution::{TabulatedResolution, ikeda_carpenter::SynthesisGrid};
+    Ok(match saved {
+        TransmissionInstrument::Measured(res) => {
+            Instrument::Fixed(crate::project_calibration::resolution(res, path)?)
+        }
+        TransmissionInstrument::Gaussian(p) => Instrument::Gaussian(p.map(parameter)),
+        TransmissionInstrument::Tabulated {
+            energies,
+            kernels,
+            reference_ev,
+            width,
+        } => Instrument::Tabulated {
+            base: TabulatedResolution::from_kernels(energies, kernels, path)
+                .map_err(|e| e.to_string())?
+                .into(),
+            reference_ev,
+            width: width.map(parameter),
+        },
+        TransmissionInstrument::Moderator {
+            energy_bounds: [e_min_ev, e_max_ev],
+            grid_shape: [n_energies, n_tau],
+            shape,
+        } => Instrument::Moderator {
+            grid: SynthesisGrid {
+                e_min_ev,
+                e_max_ev,
+                n_energies,
+                n_tau,
+            },
+            shape: shape.map(parameter),
+        },
+    })
+}
+
 fn free(start: f64, lower: f64, upper: f64) -> Parameter {
     Free {
         start,
@@ -50,90 +123,61 @@ impl Settings {
         edges: Option<Vec<f64>>,
         resolution: Option<Resolution>,
     ) -> Result<Self, String> {
-        let scale = EnergyScale {
-            t0_us: state.beamline.delay_us,
-            flight_path_m: state.beamline.flight_path_m,
-        };
-        let times: Vec<_> = energies.iter().map(|&e| scale.tof_us(e)).collect();
+        let scale = fit_clock(state)?;
+        let times = measured_times(state, energies, scale)?;
+        let panel = crate::panel_settings::transmission(state);
+        let spectrum = panel.spectrum;
+        if !spectrum.excluded.is_empty() && spectrum.excluded.len() != times.len() {
+            return Err("Transmission exclusion mask length differs from the data".into());
+        }
         let excluded: Vec<_> = energies
             .iter()
-            .map(|e| {
-                state
-                    .fit_energy_range
-                    .is_some_and(|(lo, hi)| !(lo..=hi).contains(e))
+            .enumerate()
+            .map(|(i, e)| {
+                spectrum.excluded.get(i) == Some(&true)
+                    || spectrum
+                        .energy_range_ev
+                        .is_some_and(|(lo, hi)| !(lo..=hi).contains(e))
             })
             .collect();
-        let mut layout = blank_layout(scale, state.temperature_k, resolution);
-        let mut names = vec![];
-        let mut members = vec![];
-        for entry in state.isotope_entries.iter().filter(|e| e.enabled) {
-            if let Some(rd) = &entry.resonance_data {
-                names.push(entry.symbol.clone());
-                members.push(vec![(rd.clone(), 1.)]);
-                layout
-                    .densities
-                    .push(Parameter::density(entry.initial_density));
-            }
-        }
-        for group in state
-            .isotope_groups
-            .iter()
-            .filter(|g| g.enabled && g.overall_status() == EndfStatus::Loaded)
-        {
-            names.push(group.name.clone());
+        let mut layout = blank_layout(scale, spectrum.temperature.start(), resolution);
+        let mut names = Vec::new();
+        let mut members = Vec::new();
+        for group in spectrum.groups {
+            names.push(group.name);
             members.push(
                 group
                     .members
-                    .iter()
-                    .map(|m| {
-                        Ok((
-                            m.resonance_data
-                                .clone()
-                                .ok_or("Missing group member data")?,
-                            m.ratio,
-                        ))
-                    })
+                    .into_iter()
+                    .map(|(z, a, f)| Ok((crate::panel_settings::member(state, z, a)?.clone(), f)))
                     .collect::<Result<Vec<_>, String>>()?,
             );
-            layout
-                .densities
-                .push(Parameter::density(group.initial_density));
+            layout.densities.push(parameter(group.density));
         }
         if members.is_empty() {
             return Err("Select a loaded isotope or group".into());
         }
-        if state.fit_temperature {
-            layout.temperature_k = free(state.temperature_k, 1., f64::INFINITY);
+        if let Some(saved) = panel.instrument {
+            layout.instrument = instrument(saved, scale.flight_path_m)?;
         }
-        if state.fit_energy_scale {
-            layout.time_zero_us = free(scale.t0_us, scale.t0_us - 10., scale.t0_us + 10.);
-            layout.path_m = free(
-                scale.flight_path_m,
-                0.95 * scale.flight_path_m,
-                1.05 * scale.flight_path_m,
-            );
+        layout.temperature_k = parameter(spectrum.temperature);
+        if let Some(p) = panel.time_zero_us {
+            layout.time_zero_us = parameter(p);
         }
-        let mut coeff = [Fixed(1.), Fixed(0.), Fixed(0.)];
-        if state.lm_background_enabled {
-            layout.background[..3].fill(free(0., f64::NEG_INFINITY, f64::INFINITY));
-            coeff[0] = free(1., 0., f64::INFINITY);
+        if let Some(p) = panel.flight_path_m {
+            layout.path_m = parameter(p);
         }
-        if state.baseline_enabled {
-            coeff = [
-                free(1., 0.9, 1.1),
-                free(0., -0.05, 0.05),
-                free(0., -0.05, 0.05),
-            ];
-        }
+        layout.background = panel.background.map(parameter);
+        let coeff = spectrum.normalization.map(parameter);
         let measured_scale = state.calibration.as_ref().map_or(scale, |c| c.energy_scale);
         layout.normalization = Normalization::new(
             coeff,
-            state.normalization_reference_ev,
+            spectrum.reference_ev,
             &times,
             measured_scale,
             Some(&excluded),
         )
-        .map_err(|e| format!("{e:?}"))?;
+        .map_err(errors::model_error)?;
         if let Some(c) = &state.calibration {
             layout.apply_calibration(c);
         }
@@ -145,7 +189,11 @@ impl Settings {
             excluded,
             layout,
             scale,
+            physical_path_m: state.require_flight_path().ok(),
         })
+    }
+    pub(crate) fn names(&self) -> &[String] {
+        &self.names
     }
     fn groups(&self) -> Vec<Vec<(&ResonanceData, f64)>> {
         self.members
@@ -171,7 +219,7 @@ impl Settings {
         };
         fit_transmission(&self.data(y, sigma), &config)
             .map(|f| self.display(&f))
-            .map_err(|e| format!("{e:?}"))
+            .map_err(fit_error)
     }
     pub(crate) fn calibrate(
         &self,
@@ -189,27 +237,43 @@ impl Settings {
         let densities: Vec<_> = self.layout.densities.iter().copied().map(value).collect();
         let reference = Reference {
             densities: &densities,
-            temperature_k: state.temperature_k,
+            temperature_k: value(self.layout.temperature_k),
         };
         let mut layout = self.layout.clone();
-        let t = self.scale.t0_us;
-        let path = self.scale.flight_path_m;
-        layout.time_zero_us = free(t, t - 10., t + 10.);
-        layout.path_m = free(path, path * 0.95, path * 1.05);
-        if state.resolution_enabled {
-            layout.instrument = match &state.resolution_mode {
-                crate::state::ResolutionMode::Gaussian {
-                    delta_t_us,
-                    delta_l_m,
-                } => {
-                    Instrument::Gaussian([free(*delta_t_us, 0., 20.), Fixed(*delta_l_m), Fixed(0.)])
-                }
-                crate::state::ResolutionMode::Tabulated { data, .. } => Instrument::Tabulated {
-                    base: data.clone().ok_or("Load a resolution table")?,
+        let scale = state
+            .calibration
+            .as_ref()
+            .map_or(self.scale, |c| c.energy_scale);
+        let t = scale.t0_us;
+        let path = scale.flight_path_m;
+        layout.time_zero_us = if state.transmission_settings.spectrum.calibrate_time_zero {
+            free(t, t - 10., t + 10.)
+        } else {
+            Fixed(t)
+        };
+        layout.path_m = if state.transmission_settings.spectrum.calibrate_flight_path {
+            free(path, path * 0.95, path * 1.05)
+        } else {
+            Fixed(path)
+        };
+        if state.resolution_enabled || state.calibration.is_some() {
+            layout.instrument = match layout.instrument {
+                Instrument::Fixed(Resolution::Gaussian(g)) => Instrument::Gaussian([
+                    if g.delta_t_us() > 0. {
+                        free(g.delta_t_us(), 0., 20.)
+                    } else {
+                        Fixed(0.)
+                    },
+                    Fixed(g.delta_l_m()),
+                    Fixed(g.delta_e_us()),
+                ]),
+                Instrument::Fixed(Resolution::Tabulated(base)) => Instrument::Tabulated {
+                    base,
                     reference_ev: layout.normalization.reference_ev,
                     width: [free(1., 0.1, 10.), free(0., -1., 1.)],
                 },
-            }
+                other => other,
+            };
         }
         calibrate_transmission(
             &self.data(y, sigma),
@@ -219,14 +283,23 @@ impl Settings {
                 layout,
             },
         )
-        .map_err(|e| format!("{e:?}"))
+        .map_err(fit_error)
     }
     fn display(&self, f: &TransmissionFit) -> SpectrumDisplay {
         let mut coeff = [0.; 3];
         let mut errors = vec![];
         let mut out = SpectrumDisplay {
             converged: true,
+            grid: Some(crate::fit_display::GridDiagnostics {
+                bin_averaged: f.bin_averaged,
+                level: f.refinement_level,
+                max_shift: f.max_grid_shift,
+            }),
             iterations: f.iterations,
+            termination: Some(match f.termination {
+                Termination::Statistical => "Statistical convergence",
+                Termination::StepSize => "Step-size convergence",
+            }),
             reduced_chi_squared: if f.degrees_of_freedom == 0 {
                 f64::NAN
             } else {
@@ -234,7 +307,7 @@ impl Settings {
             },
             anorm: 1.,
             baseline_e_ref_ev: Some(f.reference_energy_ev),
-            energy_scale_flight_path_m: Some(self.scale.flight_path_m),
+            energy_scale_flight_path_m: self.physical_path_m,
             ..Default::default()
         };
         for p in &f.parameters {
@@ -251,8 +324,12 @@ impl Settings {
                     out.temperature_k = Some(p.value);
                     out.temperature_k_unc = p.standard_error;
                 }
-                Role::TimeZero => out.t0_us = Some(p.value - self.scale.t0_us),
-                Role::FlightPath => out.l_scale = Some(p.value / self.scale.flight_path_m),
+                Role::TimeZero if self.physical_path_m.is_some() => {
+                    out.t0_us = Some(p.value - self.scale.t0_us)
+                }
+                Role::FlightPath if self.physical_path_m.is_some() => {
+                    out.l_scale = Some(p.value / self.scale.flight_path_m)
+                }
                 _ => {}
             }
         }
@@ -281,6 +358,8 @@ impl Settings {
             uncertainty_maps: vec![empty(); self.names.len()],
             chi_squared_map: empty(),
             converged_map: Array2::from_elem((h, w), false),
+            grid: Array2::from_elem((h, w), None),
+            termination_map: Array2::from_elem((h, w), None),
             temperature_map: Some(empty()),
             temperature_uncertainty_map: Some(empty()),
             isotope_labels: self.names.clone(),
@@ -288,9 +367,9 @@ impl Settings {
             background_maps: Some(std::array::from_fn(|_| empty())),
             back_d_map: Some(empty()),
             back_f_map: Some(empty()),
-            t0_us_map: Some(empty()),
-            l_scale_map: Some(empty()),
-            energy_scale_flight_path_m: Some(self.scale.flight_path_m),
+            t0_us_map: self.physical_path_m.map(|_| empty()),
+            l_scale_map: self.physical_path_m.map(|_| empty()),
+            energy_scale_flight_path_m: self.physical_path_m,
             baseline_e_ref_ev: Some(self.layout.normalization.reference_ev),
             n_total: coords.len(),
             ..Default::default()
@@ -326,7 +405,7 @@ impl Settings {
             },
             &Progress { cancel: progress },
         )
-        .map_err(|e| format!("{e:?}"))?;
+        .map_err(fit_error)?;
         for (xy, fit) in coords.into_iter().zip(result.pixels) {
             let Ok(f) = fit else {
                 out.n_failed += 1;
@@ -335,6 +414,8 @@ impl Settings {
             out.n_converged += 1;
             out.converged_map[xy] = true;
             let display = self.display(&f);
+            out.grid[xy] = display.grid;
+            out.termination_map[xy] = display.termination.map(|reason| (reason, f.iterations));
             out.chi_squared_map[xy] = display.reduced_chi_squared;
             for (i, v) in display.densities.into_iter().enumerate() {
                 out.density_maps[i][xy] = v;
@@ -349,8 +430,12 @@ impl Settings {
                 display.temperature_k_unc.unwrap_or(f64::NAN);
             out.back_d_map.as_mut().unwrap()[xy] = display.back_d.unwrap();
             out.back_f_map.as_mut().unwrap()[xy] = display.back_f.unwrap();
-            out.t0_us_map.as_mut().unwrap()[xy] = display.t0_us.unwrap();
-            out.l_scale_map.as_mut().unwrap()[xy] = display.l_scale.unwrap();
+            if let (Some(map), Some(value)) = (&mut out.t0_us_map, display.t0_us) {
+                map[xy] = value;
+            }
+            if let (Some(map), Some(value)) = (&mut out.l_scale_map, display.l_scale) {
+                map[xy] = value;
+            }
         }
         Ok(out)
     }
@@ -379,7 +464,42 @@ pub(crate) fn preview(
             layout,
         },
     )
-    .map_err(|e| format!("{e:?}"))
+    .map_err(fit_error)
+}
+
+fn fit_clock(state: &AppState) -> Result<EnergyScale, &'static str> {
+    if let Some(reason) = state.fit_path_requirement() {
+        return Err(reason);
+    }
+    Ok(match state.require_flight_path() {
+        Ok(path) => EnergyScale {
+            t0_us: state.beamline.delay_us,
+            flight_path_m: path,
+        },
+        // For an energy-only fit the coordinate scale cancels in the inverse conversion.
+        Err(_) => EnergyScale::nominal(1.),
+    })
+}
+
+fn measured_times(
+    state: &AppState,
+    energies: &[f64],
+    scale: EnergyScale,
+) -> Result<Vec<f64>, String> {
+    use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
+    if state.spectrum_unit == SpectrumUnit::TofMicroseconds
+        && let Some(values) = &state.spectrum_values
+    {
+        let times: Vec<f64> = match state.spectrum_kind {
+            SpectrumValueKind::BinCenters => values.as_ref().clone(),
+            SpectrumValueKind::BinEdges => values.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect(),
+        };
+        if times.len() != energies.len() {
+            return Err("Measured time axis and transmission dimensions differ".into());
+        }
+        return Ok(times);
+    }
+    Ok(energies.iter().map(|&e| scale.tof_us(e)).collect())
 }
 
 pub(crate) fn measured_edges(state: &AppState, n: usize) -> Result<Option<Vec<f64>>, String> {
@@ -394,17 +514,13 @@ pub(crate) fn measured_edges(state: &AppState, n: usize) -> Result<Option<Vec<f6
                 if values.len() != n + 1 {
                     return Err("Energy grid and measured bin edges differ in length".into());
                 }
-                let scale = nereids_core::units::EnergyScale {
-                    t0_us: state.beamline.delay_us,
-                    flight_path_m: state.beamline.flight_path_m,
-                };
-                let mut clock: Vec<_> = match unit {
+                let clock: Vec<_> = match unit {
                     SpectrumUnit::TofMicroseconds => values.as_ref().clone(),
-                    SpectrumUnit::EnergyEv => values.iter().map(|&e| scale.tof_us(e)).collect(),
+                    SpectrumUnit::EnergyEv => {
+                        let scale = fit_clock(state)?;
+                        values.iter().map(|&e| scale.tof_us(e)).collect()
+                    }
                 };
-                if clock.first() < clock.last() {
-                    clock.reverse();
-                }
                 Some(clock)
             }
             _ => None,
@@ -422,16 +538,16 @@ pub(crate) fn fitted_spectrum(
     if materials.is_empty() || !result.converged {
         return None;
     }
-    let nominal = EnergyScale::nominal(
-        result
-            .energy_scale_flight_path_m
-            .unwrap_or(state.beamline.flight_path_m),
-    );
-    let times = energies
-        .iter()
-        .map(|&e| nominal.tof_us(e))
-        .collect::<Vec<_>>();
-    let path = nominal.flight_path_m * result.l_scale.unwrap_or(1.);
+    let mut clock = fit_clock(state).ok()?;
+    if let Some(path) = result.energy_scale_flight_path_m {
+        clock.flight_path_m = path;
+    }
+    let times: Vec<_> = measured_times(state, energies, clock)
+        .ok()?
+        .into_iter()
+        .map(|t| t - clock.t0_us)
+        .collect();
+    let path = clock.flight_path_m * result.l_scale.unwrap_or(1.);
     let instrument = if let Some(c) = &state.calibration {
         Some(c.resolution.clone())
     } else {
@@ -469,10 +585,10 @@ pub(crate) fn fitted_spectrum(
         *p = Fixed(b);
     }
     let groups = materials.iter().map(|r| vec![(r, 1.)]).collect::<Vec<_>>();
-    let edges = measured_edges(state, times.len()).ok()?.map(|clock| {
-        clock
+    let edges = measured_edges(state, times.len()).ok()?.map(|edges| {
+        edges
             .into_iter()
-            .map(|t| t - state.beamline.delay_us)
+            .map(|t| t - clock.t0_us)
             .collect::<Vec<_>>()
     });
     predict_sampled_transmission(
@@ -490,7 +606,7 @@ pub(crate) fn fitted_spectrum(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::IsotopeEntry;
+    use crate::state::{EndfStatus, IsotopeEntry};
     use nereids_core::types::Isotope;
 
     #[test]
@@ -508,7 +624,7 @@ mod tests {
             fit_energy_scale: true,
             fit_energy_range: Some((4., 16.)),
             baseline_enabled: true,
-            lm_background_enabled: true,
+            transmission_background: true,
             isotope_entries: vec![IsotopeEntry {
                 z: 26,
                 a: 56,
@@ -520,9 +636,88 @@ mod tests {
             }],
             ..Default::default()
         };
+        state.transmission_settings.instrument = Some(TransmissionInstrument::Gaussian([
+            FitParameter::Fixed(1.5),
+            FitParameter::Fixed(0.03),
+            FitParameter::Fixed(0.),
+        ]));
+        crate::panel_settings::initialize(&mut state);
+        for panel in [
+            crate::state::FitInput::RawCounts,
+            crate::state::FitInput::NormalizedTransmission,
+        ] {
+            state.set_fit_input(panel);
+            let snapshot = crate::project::snapshot_from_state(&state);
+            assert_eq!(
+                (
+                    snapshot.transmission.time_zero_us,
+                    snapshot.transmission.flight_path_m
+                ),
+                (None, None)
+            );
+            assert_eq!(snapshot.fit_energy_scale, Some(true));
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("unset-path.h5");
+            nereids_io::project::save_project(&file, &snapshot).unwrap();
+            let saved = nereids_io::project::load_project(&file).unwrap();
+            assert_eq!(saved.transmission.flight_path_m, None);
+            assert_eq!(saved.fit_energy_scale, Some(true));
+        }
         state.beamline.flight_path_m = 20.;
         state.beamline.delay_us = 2.;
         let config = Settings::new(&state, &[1., 4., 9., 16., 25.], None, None).unwrap();
+        assert!(matches!(
+            config.layout.instrument,
+            Instrument::Gaussian([Fixed(1.5), Fixed(0.03), Fixed(0.)])
+        ));
+        state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
+        state.spectrum_kind = nereids_io::spectrum::SpectrumValueKind::BinCenters;
+        let measured = vec![1050., 850., 740., 620., 540.];
+        state.spectrum_values = Some(std::sync::Arc::new(measured.clone()));
+        crate::panel_settings::capture(&mut state);
+        state.set_fit_input(crate::state::FitInput::RawCounts);
+        for path in [20., 30.] {
+            state.beamline.flight_path_m = path;
+            state.beamline.delay_us = path / 10.;
+            let fit = Settings::new(&state, &[1., 4., 9., 16., 25.], None, None).unwrap();
+            assert_eq!(fit.times, measured);
+            for (parameter, expected) in [
+                (fit.layout.path_m, [path, 0.95 * path, 1.05 * path]),
+                (
+                    fit.layout.time_zero_us,
+                    [path / 10., path / 10. - 10., path / 10. + 10.],
+                ),
+            ] {
+                let Free {
+                    start,
+                    lower,
+                    upper,
+                } = parameter
+                else {
+                    panic!("Expected free geometry");
+                };
+                assert_eq!([start, lower, upper], expected);
+            }
+            let snapshot = crate::project::snapshot_from_state(&state);
+            assert_eq!(snapshot.transmission.flight_path_m.unwrap().start(), path);
+        }
+        state.fit_energy_scale = false;
+        state.spectrum_unit = nereids_io::spectrum::SpectrumUnit::EnergyEv;
+        state.beamline.flight_path_m = 0.;
+        state.transmission_settings.instrument = None;
+        state.transmission_settings.time_zero_us = Some(FitParameter::Fixed(17.));
+        state.transmission_settings.flight_path_m = Some(FitParameter::Fixed(30.));
+        let energy_only = Settings::new(&state, &[1., 4., 9.], None, None).unwrap();
+        assert!(energy_only.physical_path_m.is_none());
+        let scale = EnergyScale {
+            t0_us: value(energy_only.layout.time_zero_us),
+            flight_path_m: value(energy_only.layout.path_m),
+        };
+        for (t, e) in energy_only.times.iter().zip([1., 4., 9.]) {
+            assert!((scale.energy_ev(*t) - e).abs() < 1e-12);
+        }
+        state.beamline.flight_path_m = 20.;
+        state.spectrum_values = None;
         assert_eq!(config.names, ["Fe-56"]);
         assert_eq!(config.excluded, [true, false, false, false, true]);
         assert!(matches!(

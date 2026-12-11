@@ -5,12 +5,12 @@
 //! colormaps, per-tile toolbelt) lives exclusively in Studio mode.
 
 use super::result_widgets;
-use crate::state::{AppState, Colormap, StudioDocTab, UiMode};
+use crate::state::{AppState, StudioDocTab, UiMode};
 use crate::widgets::design;
-use crate::widgets::image_view::show_colormapped_image;
+use crate::widgets::image_view::show_preview;
 
 /// Draw the Results step content.
-pub fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
+pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
     design::content_header(ui, "Results", "Analysis summary");
 
     match state.spatial_result {
@@ -40,7 +40,6 @@ pub fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
 
     let result = state.spatial_result.as_ref().unwrap();
 
-    // -- Summary Statistics Card --
     result_widgets::summary_card(
         ui,
         result,
@@ -49,7 +48,6 @@ pub fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
     );
     ui.add_space(4.0);
 
-    // -- Stat Row --
     {
         let conv_pct = if result.n_total > 0 {
             100.0 * result.n_converged as f64 / result.n_total as f64
@@ -91,18 +89,16 @@ pub fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
     }
     ui.add_space(12.0);
 
-    // -- Thumbnail: first density map (compact, no toolbelt) --
     if let Some(data) = result.density_maps.first() {
         design::card_with_header(ui, "Density Map Preview", None, |ui| {
             if let Some(sym) = result.isotope_labels.first() {
                 ui.label(egui::RichText::new(sym).small());
             }
-            let _ = show_colormapped_image(ui, data, "results_thumb", Colormap::Viridis);
+            show_preview(ui, data, "Results preview");
         });
     }
     ui.add_space(12.0);
 
-    // -- Navigation: Back + Open in Studio --
     match design::nav_buttons(
         ui,
         Some("\u{2190} Back"),

@@ -1,41 +1,36 @@
-//! Step 3: Normalize — transmission computation, preview, and analysis mode selection.
+//! Step 3: Normalize — transmission computation and preview.
 
 use crate::state::{
-    AnalysisMode, AppState, EndfStatus, InputMode, ProvenanceEventKind, SpectrumAxis,
-    SpectrumDataSource,
+    AppState, EndfStatus, InputMode, ProvenanceEventKind, SpectrumAxis, SpectrumDataSource,
 };
 use crate::widgets::design::{self, NavAction};
-use crate::widgets::image_view::show_viridis_image;
+use crate::widgets::image_view::show_preview;
 use egui_plot::{Line, Plot, PlotPoints, VLine};
 use ndarray::{Array3, Axis};
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
 use std::sync::Arc;
 
-/// Draw the Normalize step content.
-///
-/// No inner ScrollArea -- the guided content area in app.rs already wraps
-/// everything in a vertical ScrollArea, so nesting would clip content.
-pub fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
+/// Draw the normalization controls within the guided scroll area.
+pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
     let subtitle = match state.input_mode {
         InputMode::TiffPair => "Normalize raw data and preview transmission",
-        _ => "Preview transmission and select analysis mode",
+        _ => "Preview transmission",
     };
     design::content_header(ui, "Normalize", subtitle);
 
     let has_data = state.normalized.is_some() && state.energies.is_some();
 
-    // --- Normalization status + Analysis Mode (compact, full width) ---
     normalization_controls_card(ui, state);
 
     if has_data {
-        analysis_mode_card(ui, state);
-
         if let (Some(norm), Some(energies)) = (&state.normalized, &state.energies) {
             let shape = norm.transmission.shape();
             let bins = format!("{}", shape[0]);
             let pixels = format!("{}", shape[1] * shape[2]);
-            let e_min = format!("{:.2}", energies.first().unwrap_or(&0.0));
-            let e_max = format!("{:.2}", energies.last().unwrap_or(&0.0));
+            let first = energies.first().copied().unwrap_or_default();
+            let last = energies.last().copied().unwrap_or_default();
+            let e_min = format!("{:.2}", first.min(last));
+            let e_max = format!("{:.2}", first.max(last));
             design::stat_row(
                 ui,
                 &[
@@ -61,100 +56,83 @@ pub fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
         NavAction::None => {}
     }
 
-    // --- Transmission preview (full width, tall) ---
     if has_data {
         ui.add_space(8.0);
         transmission_preview_card(ui, state);
     }
 }
 
-// ---- Normalization Controls Card ----
-
 fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
-    design::card_with_header(ui, "Normalization", None, |ui| {
-        match state.input_mode {
-            InputMode::TransmissionTiff | InputMode::Hdf5Histogram | InputMode::Hdf5Event => {
-                if state.normalized.is_some() && state.energies.is_some() {
-                    let label = if state.open_beam_data.is_some() {
-                        "Normalized (sample/OB). Counts-domain fitting available."
-                    } else {
-                        match state.input_mode {
-                            InputMode::Hdf5Histogram => {
-                                "HDF5 histogram data ready (no OB — uniform weighting)."
-                            }
-                            InputMode::Hdf5Event => {
-                                "Histogrammed event data ready (no OB — uniform weighting)."
-                            }
-                            _ => "Transmission data ready (pre-normalized).",
-                        }
-                    };
-                    ui.label(label);
-                } else if state.sample_data.is_some() && state.spectrum_values.is_some() {
-                    // Auto-prepare: when OB is available, do proper normalization.
-                    // Otherwise, wrap as transmission with uniform uncertainty.
-                    if state.open_beam_data.is_some() {
-                        normalize_hdf5_with_ob(state);
-                    } else {
-                        prepare_transmission(state);
-                    }
-                    ui.label("Preparing data...");
+    design::card_with_header(ui, "Normalization", None, |ui| match state.input_mode {
+        InputMode::TransmissionTiff | InputMode::Hdf5Histogram | InputMode::Hdf5Event => {
+            if state.normalized.is_some() && state.energies.is_some() {
+                let label = if state.open_beam_data.is_some() {
+                    "Normalized (sample/OB). Counts-domain fitting available."
                 } else {
-                    ui.label("Load data first (Step 1).");
-                }
+                    "Transmission data ready (pre-normalized)."
+                };
+                ui.label(label);
+            } else if state.sample_data.is_some() && state.spectrum_values.is_some() {
+                prepare_transmission(state);
+                ui.label(
+                    state
+                        .preparation_error
+                        .as_ref()
+                        .unwrap_or(&state.status_message),
+                );
+            } else {
+                ui.label("Load data first (Step 1).");
             }
-            InputMode::TiffPair => {
-                let previous_ratio = state.counts_charge_ratio();
-                egui::Grid::new("norm_params")
-                    .num_columns(4)
-                    .spacing([8.0, 6.0])
-                    .show(ui, |ui| {
-                        ui.label("PC sample:");
-                        ui.add(
-                            egui::DragValue::new(&mut state.proton_charge_sample)
-                                .range(0.001..=1e6)
-                                .speed(0.01),
-                        );
-                        ui.label("PC open beam:");
-                        ui.add(
-                            egui::DragValue::new(&mut state.proton_charge_ob)
-                                .range(0.001..=1e6)
-                                .speed(0.01),
-                        );
-                        ui.end_row();
-                    });
-                if state.fit_input == crate::state::FitInput::RawCounts
-                    && state.counts_charge_ratio() != previous_ratio
-                {
-                    state.clear_analyze_downstream();
-                }
-                ui.add_space(6.0);
-
-                let can_normalize = state.sample_data.is_some()
-                    && state.open_beam_data.is_some()
-                    && !state.is_fitting;
-                ui.add_enabled_ui(can_normalize, |ui| {
-                    if ui.button("Normalize").clicked() {
-                        normalize_data(state);
-                    }
+        }
+        InputMode::TiffPair => {
+            let previous_charges = (state.proton_charge_sample, state.proton_charge_ob);
+            egui::Grid::new("norm_params")
+                .num_columns(4)
+                .spacing([8.0, 6.0])
+                .show(ui, |ui| {
+                    let label = ui.label("PC sample:");
+                    ui.add(
+                        egui::DragValue::new(&mut state.proton_charge_sample)
+                            .range(0.001..=1e6)
+                            .speed(0.01),
+                    )
+                    .labelled_by(label.id);
+                    let label = ui.label("PC open beam:");
+                    ui.add(
+                        egui::DragValue::new(&mut state.proton_charge_ob)
+                            .range(0.001..=1e6)
+                            .speed(0.01),
+                    )
+                    .labelled_by(label.id);
+                    ui.end_row();
                 });
+            if previous_charges != (state.proton_charge_sample, state.proton_charge_ob) {
+                charges_changed(state);
+            }
+            ui.add_space(6.0);
 
-                if state.normalized.is_some() {
-                    ui.label("Transmission computed.");
-                    if let Some(ref dead) = state.dead_pixels {
-                        let n_dead = dead.iter().filter(|&&d| d).count();
-                        ui.label(format!("Masked pixels (dead/hot): {}", n_dead));
-                    }
-                } else if state.sample_data.is_some() && state.open_beam_data.is_some() {
-                    ui.label("Click Normalize to compute transmission.");
-                } else {
-                    ui.label("Load sample and open beam data first (Step 1).");
+            let can_normalize =
+                state.sample_data.is_some() && state.open_beam_data.is_some() && !state.is_fitting;
+            ui.add_enabled_ui(can_normalize, |ui| {
+                if ui.button("Normalize").clicked() {
+                    normalize_data(state);
                 }
+            });
+
+            if state.normalized.is_some() {
+                ui.label("Transmission computed.");
+                if let Some(ref dead) = state.dead_pixels {
+                    let n_dead = dead.iter().filter(|&&d| d).count();
+                    ui.label(format!("Masked pixels (dead/hot): {}", n_dead));
+                }
+            } else if state.sample_data.is_some() && state.open_beam_data.is_some() {
+                ui.label("Click Normalize to compute transmission.");
+            } else {
+                ui.label("Load sample and open beam data first (Step 1).");
             }
         }
     });
 }
-
-// ---- Transmission Preview Card ----
 
 fn transmission_preview_card(ui: &mut egui::Ui, state: &mut AppState) {
     design::card_with_header(ui, "Transmission Preview", None, |ui| {
@@ -162,7 +140,6 @@ fn transmission_preview_card(ui: &mut egui::Ui, state: &mut AppState) {
         let image_width = 220.0_f32.min(available_width * 0.35);
 
         ui.horizontal(|ui| {
-            // Left: image + TOF slicer
             ui.allocate_ui_with_layout(
                 egui::vec2(image_width, ui.available_height()),
                 egui::Layout::top_down(egui::Align::LEFT),
@@ -173,7 +150,6 @@ fn transmission_preview_card(ui: &mut egui::Ui, state: &mut AppState) {
 
             ui.separator();
 
-            // Right: spectrum plot + controls
             ui.vertical(|ui| {
                 preview_spectrum_panel(ui, state);
             });
@@ -193,19 +169,16 @@ fn preview_image_panel(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
-    // Clamp TOF index
     if state.tof_slice_index >= n_tof {
         state.tof_slice_index = n_tof - 1;
     }
 
-    // Extract 2D slice at current TOF index
     let slice = norm
         .transmission
         .index_axis(Axis(0), state.tof_slice_index)
         .to_owned();
-    let _ = show_viridis_image(ui, &slice, "norm_preview_tex");
+    show_preview(ui, &slice, "Transmission preview");
 
-    // TOF slicer
     ui.add(
         egui::Slider::new(&mut state.tof_slice_index, 0..=n_tof.saturating_sub(1)).text("TOF bin"),
     );
@@ -222,7 +195,6 @@ fn full_image_average(transmission: &Array3<f64>) -> Option<Vec<f64>> {
 }
 
 fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
-    // Controls row
     ui.horizontal(|ui| {
         ui.label("Source:");
         ui.selectable_value(
@@ -260,8 +232,6 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
     let n_tof = norm.transmission.shape()[0];
 
-    // Cache `full_image_average` in egui temp data, keyed by the transmission
-    // data pointer.  The transmission is in an Arc so the pointer is stable.
     let full_avg_cache_id = egui::Id::new("norm_full_avg_cache");
     let trans_ptr = norm.transmission.as_ptr() as usize;
     let cached_full_avg: Option<(usize, Vec<f64>)> = ui.data(|d| d.get_temp(full_avg_cache_id));
@@ -277,7 +247,6 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         avg
     };
 
-    // Compute averaged spectrum based on data source
     let spectrum: Vec<f64> = match state.normalize_spectrum_source {
         SpectrumDataSource::FullImage => match full_avg {
             Some(ref avg) => avg.clone(),
@@ -288,7 +257,7 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         },
         SpectrumDataSource::RoiAverage => {
             if let Some(roi) = state.bounding_roi() {
-                match nereids_io::normalization::average_roi(
+                match nereids_io::reduce::average_roi(
                     &norm.transmission,
                     roi.y_start..roi.y_end,
                     roi.x_start..roi.x_end,
@@ -318,7 +287,6 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         }
     };
 
-    // Build x-axis values and label, respecting spectrum_unit and spectrum_kind.
     let Some((x_values, x_label)) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
         axis: state.normalize_spectrum_axis,
         energies: state.energies.as_deref(),
@@ -340,7 +308,6 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let points: PlotPoints = (0..n_plot).map(|i| [x_values[i], spectrum[i]]).collect();
     let line = Line::new("Transmission", points);
 
-    // TOF marker line
     let tof_marker_x = x_values
         .get(state.tof_slice_index.min(n_plot.saturating_sub(1)))
         .copied();
@@ -352,7 +319,6 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         .show(ui, |plot_ui| {
             plot_ui.line(line);
 
-            // Current TOF position marker
             if let Some(x) = tof_marker_x {
                 plot_ui.vline(
                     VLine::new("TOF position", x)
@@ -361,7 +327,6 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 );
             }
 
-            // Resonance dip markers (energy axis only)
             if state.show_resonance_dips && state.normalize_spectrum_axis == SpectrumAxis::EnergyEv
             {
                 let mut all_rd: Vec<nereids_endf::resonance::ResonanceData> = state
@@ -384,61 +349,6 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         });
 }
 
-// ---- Analysis Mode Card ----
-
-fn analysis_mode_card(ui: &mut egui::Ui, state: &mut AppState) {
-    design::card_with_header(ui, "Analysis Mode", None, |ui| {
-        ui.horizontal(|ui| {
-            // Full Spatial Map
-            let is_spatial = state.analysis_mode == AnalysisMode::FullSpatialMap;
-            if ui.radio(is_spatial, "Full Spatial Map").clicked() {
-                state.analysis_mode = AnalysisMode::FullSpatialMap;
-            }
-            ui.label(
-                egui::RichText::new("Fit every pixel independently.")
-                    .small()
-                    .weak(),
-            );
-
-            ui.add_space(16.0);
-
-            // ROI Single Spectrum
-            let is_roi = state.analysis_mode == AnalysisMode::RoiSingleSpectrum;
-            if ui.radio(is_roi, "ROI \u{2192} Single Spectrum").clicked() {
-                state.analysis_mode = AnalysisMode::RoiSingleSpectrum;
-            }
-            ui.label(egui::RichText::new("Average ROI, fit once.").small().weak());
-
-            ui.add_space(16.0);
-
-            // Spatial Binning
-            let is_binning = matches!(state.analysis_mode, AnalysisMode::SpatialBinning(_));
-            if ui.radio(is_binning, "Spatial Binning").clicked() && !is_binning {
-                state.analysis_mode = AnalysisMode::SpatialBinning(2);
-            }
-            if is_binning {
-                let mut bin_size = match state.analysis_mode {
-                    AnalysisMode::SpatialBinning(n) => n,
-                    _ => 2,
-                };
-                egui::ComboBox::from_id_salt("bin_size")
-                    .selected_text(format!("{}x{}", bin_size, bin_size))
-                    .width(50.0)
-                    .show_ui(ui, |ui| {
-                        for &n in &[2u8, 4, 8] {
-                            ui.selectable_value(&mut bin_size, n, format!("{}x{}", n, n));
-                        }
-                    });
-                state.analysis_mode = AnalysisMode::SpatialBinning(bin_size);
-            } else {
-                ui.label(egui::RichText::new("Bin NxN, fit map.").small().weak());
-            }
-        });
-    });
-}
-
-// ---- Normalization Logic (unchanged from Phase 2a) ----
-
 /// Standard normalization: sample + open beam → transmission.
 ///
 /// Public within the crate so the pipeline executor can call it for TiffPair
@@ -448,8 +358,6 @@ pub(crate) fn normalize_data(state: &mut AppState) {
     state.pixel_fit_result = None;
     state.spatial_result = None;
 
-    // Clone Arcs (O(1)) so no field borrow is held across the
-    // set_detected_dead_pixels(&mut self) call below.
     let sample = match state.sample_data {
         Some(ref d) => Arc::clone(d),
         None => return,
@@ -459,36 +367,21 @@ pub(crate) fn normalize_data(state: &mut AppState) {
         None => return,
     };
 
-    let params = nereids_io::normalization::NormalizationParams {
+    let params = nereids_io::reduce::NormalizationParams {
         proton_charge_sample: state.proton_charge_sample,
         proton_charge_ob: state.proton_charge_ob,
     };
 
-    match nereids_io::normalization::normalize(&sample, &open_beam, &params, None) {
+    match nereids_io::reduce::normalize(&sample, &open_beam, &params, None) {
         Ok(norm) => {
-            // Pipeline-integrity mask: dead ∪ hot over BOTH stacks — a pixel
-            // dead or railed only in the open-beam run still corrupts every
-            // transmission ratio computed from it (#643).  The effective
-            // mask is recomputed from scratch (declared ∪ detected) via the
-            // single AppState helper — see set_detected_dead_pixels (#646).
-            // TIFF stacks carry no declared mask, so this is normally the
-            // detected mask alone.
-            let (mask_notice, mask_err) = match nereids_io::normalization::detect_bad_pixels(
+            let (mask_notice, mask_err) = match nereids_io::reduce::detect_bad_pixels(
                 &sample,
                 Some(open_beam.as_ref()),
-                Some(nereids_io::normalization::HOT_PIXEL_K_MAD),
+                Some(nereids_io::reduce::HOT_PIXEL_K_MAD),
             ) {
                 Ok(mask) => (state.set_detected_dead_pixels(Some(mask)), None),
-                // Unreachable in practice: normalize() above already validated
-                // both stacks finite/non-negative and shape-equal; fall back
-                // to the declared component rather than keep a stale
-                // detection if that invariant ever breaks.
                 Err(e) => (state.set_detected_dead_pixels(None), Some(e)),
             };
-            // A declared-mask drop (geometry mismatch) is RETURNED by the
-            // setter, not logged inside it (#646 F1 — restore must defer
-            // it past its provenance replacement).  Here the provenance
-            // log is stable: surface it immediately.
             if let Some(notice) = mask_notice {
                 state.log_provenance(ProvenanceEventKind::ConfigChanged, notice);
             }
@@ -505,13 +398,11 @@ pub(crate) fn normalize_data(state: &mut AppState) {
             }
 
             state.normalized = Some(Arc::new(norm));
-            state.uncertainty_is_estimated = false; // real counting statistics
+            state.uncertainty_is_estimated = false;
             state.log_provenance(
                 ProvenanceEventKind::Normalized,
                 "Normalization complete (Method 2)",
             );
-            // Compose the mask failure into the final status — a plain
-            // "Normalization complete" would silently swallow it.
             state.status_message = match mask_err {
                 None => "Normalization complete".into(),
                 Some(e) => format!(
@@ -527,229 +418,101 @@ pub(crate) fn normalize_data(state: &mut AppState) {
     }
 }
 
-/// Wrap the sample stack as transmission with uniform σ = 1 (no open beam).
-///
-/// Serves TransmissionTiff (pre-normalized transmission read from file)
-/// and the HDF5 modes (`Hdf5Histogram` / `Hdf5Event` — raw counts) when no
-/// open beam is loaded.  Called automatically when data is ready but not
-/// yet wrapped as `NormalizedData`.  Idempotent — does nothing if already
-/// prepared.
 pub(crate) fn prepare_transmission(state: &mut AppState) {
-    state.cancel_pending_tasks();
-    state.pixel_fit_result = None;
-    state.spatial_result = None;
+    if state.preparation_error.is_some() || (state.normalized.is_some() && state.energies.is_some())
+    {
+        return;
+    }
+    if let Err(message) = prepare(state) {
+        state.status_message.clone_from(&message);
+        state.preparation_error = Some(message);
+    }
+}
 
-    let sample = match state.sample_data {
-        Some(ref d) => (**d).clone(),
-        None => return,
-    };
-
-    // Only clear dead pixels for TransmissionTiff (TIFFs carry no declared
-    // mask) — HDF5 modes keep the file-declared mask installed at load time.
-    if state.input_mode == InputMode::TransmissionTiff {
-        state.dead_pixels = None;
-        state.file_dead_pixels = None;
-        // No detection ever runs for TransmissionTiff (see below), so the
-        // component would otherwise stay stale from a previous mode.
-        state.detected_dead_pixels = None;
+fn prepare(state: &mut AppState) -> Result<(), String> {
+    if state.input_mode != InputMode::TransmissionTiff && state.open_beam_data.is_none() {
+        return Err("An open beam is required to normalize and fit counts.".into());
+    }
+    let sample = state
+        .sample_data
+        .as_deref()
+        .ok_or("Load sample data first.")?;
+    let energies = compute_energies(state, sample.dim().0)?;
+    if state.input_mode != InputMode::TransmissionTiff {
+        return normalize_hdf5_with_ob(state, energies);
     }
 
-    // Pipeline-integrity mask (#643, #646 review R3 F2): the HDF5 modes
-    // reach this path with RAW counts — histogram datasets are read
-    // verbatim, events are histogrammed at +1 per event (unweighted), and
-    // the optional rebin SUMS adjacent TOF bins — exactly the raw-counts
-    // precondition of detect_bad_pixels, applied to the sample stack alone
-    // (no open beam exists on this path).  TransmissionTiff data is a
-    // pre-normalized transmission RATIO, not raw counts: the hot screen's
-    // Poisson floor assumes Var[N] = N and would be silently distorted,
-    // and an all-zero "dead" test on ratios conflates opaque scene with a
-    // dead detector — so no detection runs for that mode.
-    let (mask_notice, mask_err) = match state.input_mode {
-        InputMode::Hdf5Histogram | InputMode::Hdf5Event => {
-            match nereids_io::normalization::detect_bad_pixels(
-                &sample,
-                None,
-                Some(nereids_io::normalization::HOT_PIXEL_K_MAD),
-            ) {
-                // Effective mask recomputed from scratch as
-                // declared ∪ detected — see set_detected_dead_pixels.
-                Ok(detected) => (state.set_detected_dead_pixels(Some(detected)), None),
-                // These stacks are not pre-validated by normalize():
-                // negative/non-finite HDF5 values are rejected by
-                // detect_bad_pixels.  Fall back to the file-declared mask
-                // alone (never a stale detection) and surface the failure
-                // in the final status.
-                Err(e) => (state.set_detected_dead_pixels(None), Some(e)),
-            }
-        }
-        _ => (None, None),
-    };
-    // Surface a declared-mask drop immediately (#646 F1) — see
-    // normalize_data above for why the setter returns it instead of
-    // logging.
-    if let Some(notice) = mask_notice {
-        state.log_provenance(ProvenanceEventKind::ConfigChanged, notice);
-    }
-
-    let n_tof = sample.shape()[0];
-    // Uniform uncertainty: σ = 1 for all bins.
-    //
-    // TransmissionTiff mode has no open-beam data, so true per-bin
-    // Poisson uncertainty is unknown. Using uniform weights ensures the
-    // fitter treats all bins equally — no fabricated weighting pattern
-    // that could bias fitted densities toward specific spectral features.
-    //
-    // Consequence: chi-squared values are not physically meaningful
-    // (they reflect residuals in transmission units, not statistical
-    // significance). The GUI marks them as "(approx.)" via
-    // `uncertainty_is_estimated`.
-    //
-    // For rigorous uncertainty-weighted fitting, provide sample +
-    // open-beam data via the TiffPair workflow.
-    let uncertainty = ndarray::Array3::from_elem(sample.raw_dim(), 1.0);
-
-    match compute_energies(state, n_tof) {
-        Ok(energies) => state.energies = Some(energies),
-        Err(e) => {
-            state.status_message = format!("Energy conversion: {}", e);
-            return;
-        }
-    }
-
-    state.normalized = Some(Arc::new(nereids_io::normalization::NormalizedData {
-        transmission: sample,
-        uncertainty,
+    state.normalized = Some(Arc::new(nereids_io::reduce::NormalizedData {
+        transmission: sample.clone(),
+        uncertainty: ndarray::Array3::from_elem(sample.raw_dim(), 1.0),
     }));
+    state.energies = Some(energies);
+    state.dead_pixels = None;
+    state.file_dead_pixels = None;
+    state.detected_dead_pixels = None;
     state.uncertainty_is_estimated = true;
     state.log_provenance(
         ProvenanceEventKind::Normalized,
         "Transmission data prepared (uniform σ=1 — no open-beam data)",
     );
-    // Compose the mask failure into the final status — a plain "ready"
-    // would silently swallow it (same rationale as normalize_data above).
-    state.status_message = match mask_err {
-        None => "Transmission ready (uniform weighting — chi² is approximate)".into(),
-        Some(e) => format!(
-            "Transmission ready (uniform weighting — chi² is approximate) — \
-             pixel-mask detection failed ({}), detected mask not applied",
-            e
-        ),
-    };
+    state.status_message = "Transmission ready (uniform weighting — chi² is approximate)".into();
+    Ok(())
 }
 
-/// Normalize HDF5 counts with open beam: T = sample / open_beam.
-/// Uses real counting statistics for uncertainty.
-pub(crate) fn normalize_hdf5_with_ob(state: &mut AppState) {
+/// Normalize sample counts by open-beam counts with Poisson uncertainty.
+fn normalize_hdf5_with_ob(state: &mut AppState, energies: Vec<f64>) -> Result<(), String> {
     state.cancel_pending_tasks();
     state.pixel_fit_result = None;
     state.spatial_result = None;
 
-    // Clone Arcs (O(1)) to avoid deep-cloning multi-GB arrays.
-    let sample_arc = match state.sample_data {
-        Some(ref d) => Arc::clone(d),
-        None => return,
-    };
-    let ob_arc = match state.open_beam_data {
-        Some(ref d) => Arc::clone(d),
-        None => return,
-    };
+    let sample_arc = state
+        .sample_data
+        .as_ref()
+        .ok_or("Load sample data first.")?
+        .clone();
+    let ob_arc = state
+        .open_beam_data
+        .as_ref()
+        .ok_or("Load open beam data first.")?
+        .clone();
 
     if sample_arc.shape() != ob_arc.shape() {
-        state.status_message = format!(
-            "Shape mismatch: sample {:?} vs OB {:?}",
-            sample_arc.shape(),
-            ob_arc.shape()
+        let message = format!(
+            "Sample dimensions {} differ from open-beam dimensions {}.",
+            crate::fit_display::dimensions(sample_arc.shape()),
+            crate::fit_display::dimensions(ob_arc.shape())
         );
-        // Clear OB to break the infinite retry loop — the caller checks
-        // `open_beam_data.is_some()` and will route to `prepare_transmission`.
         state.open_beam_data = None;
+        state.open_beam_tof_axis = None;
         state.hdf5_ob_path = None;
-        return;
+        return Err(message);
     }
 
-    let n_tof = sample_arc.shape()[0];
-
-    // Normalization: T = sample / OB
-    //
-    // Uncertainty uses the same absolute-error formula as the canonical
-    // nereids_io::normalization::normalize():
-    //
-    //   σ_T = (1/c_o) · √(c_s_eff + c_s²/c_o)
-    //
-    // where c_s_eff = max(c_s, 0.5) is a Bayesian floor (Jeffreys prior)
-    // ensuring σ > 0 even when sample counts are zero.  This prevents
-    // infinite LM weights at T=0 bins.  No proton charge correction is
-    // applied (HDF5 path does not carry proton charges; pc_ratio = 1.0).
-    //
-    // When OB ≤ 0: T=0, σ=∞ (invalid bin, effectively masked by solver).
-    let mut transmission = Array3::zeros(sample_arc.raw_dim());
-    let mut uncertainty = Array3::zeros(sample_arc.raw_dim());
-    ndarray::Zip::from(&mut transmission)
-        .and(&mut uncertainty)
-        .and(&*sample_arc)
-        .and(&*ob_arc)
-        .for_each(|t, u, &s, &ob| {
-            let c_s = s.max(0.0);
-            let c_o = ob.max(0.0);
-            if c_o > 0.0 {
-                *t = c_s / c_o;
-                // Absolute-error form: σ > 0 even at T=0 via Bayesian floor.
-                let c_s_eff = if c_s > 0.0 { c_s } else { 0.5 };
-                let abs_var = (1.0 / c_o).powi(2) * (c_s_eff + c_s * c_s / c_o);
-                *u = abs_var.sqrt();
-            } else {
-                *t = 0.0;
-                *u = f64::INFINITY;
-            }
-        });
-
-    // Pipeline-integrity mask: dead ∪ hot over BOTH stacks, same as the
-    // TIFF-pair path (#643).  HDF5 files may also carry their own declared
-    // mask (kept in state.file_dead_pixels since load time); the effective
-    // mask is recomputed FROM SCRATCH as declared ∪ freshly-detected via
-    // the single AppState helper — never unioned into the previous
-    // dead_pixels, which after an open-beam swap still holds the previous
-    // run's detection and would accumulate stale flags monotonically
-    // (#646).  See set_detected_dead_pixels for the full semantics.
-    let (mask_notice, mask_err) = match nereids_io::normalization::detect_bad_pixels(
+    let params = nereids_io::reduce::NormalizationParams {
+        proton_charge_sample: state.proton_charge_sample,
+        proton_charge_ob: state.proton_charge_ob,
+    };
+    let normalized = nereids_io::reduce::normalize(&sample_arc, &ob_arc, &params, None)
+        .map_err(|e| format!("Normalization failed: {e}"))?;
+    let (mask_notice, mask_err) = match nereids_io::reduce::detect_bad_pixels(
         &sample_arc,
         Some(ob_arc.as_ref()),
-        Some(nereids_io::normalization::HOT_PIXEL_K_MAD),
+        Some(nereids_io::reduce::HOT_PIXEL_K_MAD),
     ) {
         Ok(detected) => (state.set_detected_dead_pixels(Some(detected)), None),
-        // Unlike the TIFF path, these stacks are not pre-validated by
-        // normalize(): negative/non-finite HDF5 values are clamped by the
-        // transmission loop above but rejected by detect_bad_pixels.  Fall
-        // back to the file-declared mask alone (never a stale detection)
-        // and surface the failure in the final status.
         Err(e) => (state.set_detected_dead_pixels(None), Some(e)),
     };
-    // Surface a declared-mask drop immediately (#646 F1) — see
-    // normalize_data above for why the setter returns it instead of
-    // logging.
     if let Some(notice) = mask_notice {
         state.log_provenance(ProvenanceEventKind::ConfigChanged, notice);
     }
 
-    match compute_energies(state, n_tof) {
-        Ok(energies) => state.energies = Some(energies),
-        Err(e) => {
-            state.status_message = format!("Energy conversion: {}", e);
-            return;
-        }
-    }
-
-    state.normalized = Some(Arc::new(nereids_io::normalization::NormalizedData {
-        transmission,
-        uncertainty,
-    }));
-    state.uncertainty_is_estimated = false; // real counting statistics
+    state.energies = Some(energies);
+    state.normalized = Some(Arc::new(normalized));
+    state.uncertainty_is_estimated = false;
     state.log_provenance(
         ProvenanceEventKind::Normalized,
         "HDF5 normalized with open beam (T = sample/OB)",
     );
-    // Compose the mask failure into the final status so it is not
-    // silently overwritten (same rationale as normalize_data above).
     state.status_message = match mask_err {
         None => "Normalized with open beam — counts-domain fitting available".into(),
         Some(e) => format!(
@@ -758,16 +521,40 @@ pub(crate) fn normalize_hdf5_with_ob(state: &mut AppState) {
             e
         ),
     };
+    Ok(())
 }
 
-/// Compute energy bin centers from the spectrum file loaded in state.
-///
-/// Uses the spectrum file values and unit/kind settings from state.
-/// Returns an error if no spectrum file is loaded — a real instrument
-/// spectrum is required for meaningful energy calibration.  Silently
-/// fabricating a synthetic linear TOF axis would place resonance
-/// positions at wrong energies, producing unphysical fit results.
-fn compute_energies(state: &AppState, n_tof: usize) -> Result<Vec<f64>, String> {
+pub(crate) fn charges_changed(state: &mut AppState) {
+    state.preparation_error = None;
+    if state.input_mode != InputMode::TransmissionTiff {
+        state.normalized = None;
+        state.clear_analyze_downstream();
+        state.mark_dirty(crate::state::GuidedStep::Normalize);
+    }
+}
+
+pub(crate) fn beamline_changed(state: &mut AppState) {
+    state.fm_spectrum = None;
+    state.fm_per_isotope_spectra.clear();
+    state.detect_results.clear();
+    state.clear_analyze_downstream();
+    state.mark_dirty(crate::state::GuidedStep::Normalize);
+    state.preparation_error = None;
+    if let Some(norm) = &state.normalized {
+        match compute_energies(state, norm.transmission.dim().0) {
+            Ok(energies) => state.energies = Some(energies),
+            Err(message) => {
+                state.energies = None;
+                state.status_message = message;
+            }
+        }
+    } else {
+        state.energies = None;
+    }
+}
+
+/// Compute energy bin centers using the loaded spectrum and its units.
+pub(crate) fn compute_energies(state: &AppState, n_tof: usize) -> Result<Vec<f64>, String> {
     let values = state.spectrum_values.as_ref().ok_or_else(|| {
         "No spectrum file loaded — a spectrum file is required to define \
          the energy axis. Load a spectrum file in the Load step before \
@@ -775,19 +562,19 @@ fn compute_energies(state: &AppState, n_tof: usize) -> Result<Vec<f64>, String> 
             .to_string()
     })?;
 
+    if state.spectrum_unit == SpectrumUnit::TofMicroseconds {
+        state
+            .require_flight_path()
+            .map_err(|_| crate::state::MEASURED_TIME_PATH_REQUIRED)?;
+    }
     let energies = match (state.spectrum_unit, state.spectrum_kind) {
         (SpectrumUnit::TofMicroseconds, SpectrumValueKind::BinEdges) => {
-            // TOF edges → energy centers via geometric mean
             nereids_io::tof::tof_edges_to_energy_centers(values, &state.beamline)
-                .map(|a| a.to_vec())
+                .map(|a| a.iter().rev().copied().collect())
                 .map_err(|e| format!("{}", e))?
         }
         (SpectrumUnit::TofMicroseconds, SpectrumValueKind::BinCenters) => {
-            // Convert each TOF center to energy directly
-            if !state.beamline.flight_path_m.is_finite() || state.beamline.flight_path_m <= 0.0 {
-                return Err("Flight path must be positive and finite".into());
-            }
-            let mut energies: Vec<f64> = values
+            let energies: Vec<f64> = values
                 .iter()
                 .map(|&tof| {
                     let corrected = tof - state.beamline.delay_us;
@@ -800,19 +587,15 @@ fn compute_energies(state: &AppState, n_tof: usize) -> Result<Vec<f64>, String> 
                     Ok(nereids_core::units::EnergyScale { t0_us: state.beamline.delay_us, flight_path_m: state.beamline.flight_path_m }.energy_ev(tof))
                 })
                 .collect::<Result<Vec<f64>, String>>()?;
-            // TOF ascending → energy descending, so reverse
-            energies.reverse();
             energies
         }
         (SpectrumUnit::EnergyEv, SpectrumValueKind::BinEdges) => {
-            // Energy edges → geometric mean centers
             if values.iter().any(|&v| v <= 0.0) {
                 return Err("Energy bin edges must be positive for geometric mean".into());
             }
             values.windows(2).map(|w| (w[0] * w[1]).sqrt()).collect()
         }
         (SpectrumUnit::EnergyEv, SpectrumValueKind::BinCenters) => {
-            // Direct: energy centers
             if values.iter().any(|&v| v <= 0.0) {
                 return Err("Energy bin centers must be positive".into());
             }

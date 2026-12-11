@@ -84,8 +84,7 @@ Workflow tools operate on a dataset directory or a manifest path:
 
 - `extract_resonance_manifest(dataset_path)` reads the manifest and returns
   parsed metadata.
-- `validate_resonance_dataset(dataset_path)` checks required paths, isotope
-  entries, and resolution configuration.
+- `validate_resonance_dataset(dataset_path)` loads the data and runs the configured fit without writing results.
 - `process_resonance_dataset(dataset_path, output_dir=None, max_pixels=None,
   dry_run=False)` runs the analysis and writes compact result artifacts.
 
@@ -125,9 +124,7 @@ Minimal single-spectrum manifest:
         "library": "endf8.1"
       }
     ],
-    "fit": {
-      "max_iter": 100
-    },
+    "fit": {},
     "resolution": {
       "kind": "gaussian",
       "flight_path_m": 25.0,
@@ -154,10 +151,20 @@ file; real experiments normally do.
 
 ## Supported Workflow Inputs
 
+The `fit_open_beam_shape` tool estimates log-spline coefficients from open counts, measured time edges in microseconds, and instrument settings.
+Counts fits report `beam_shape_held` and a nullable `max_grid_shift`. Transmission fits report
+`undetermined` parameter roles and `dropped_infinite_sigma`. Map archives store per-pixel diagnostics
+under the corresponding `_map` names and encode each list in `undetermined_map` as JSON.
+With `fit.keep_map_spectra` enabled, counts archives include `expected_open` and `expected_sample` in frame order.
+
+Counts manifests accept `open_beam_background_shape` and `sample_background_shape` in
+`fit`, with one background count per measured bin. Set `open_beam_background_scale`
+and `sample_background_scale` to fixed multipliers or `[initial, lower, upper]` triples.
+
 `single_spectrum` fits one spectrum. It supports:
 
 - `counts_npz` or `counts`: a `.npz` file with `sample_counts`,
-  `open_beam_counts`, and `energies_ev` by default. Arrays may be 1D spectra
+  `open_beam_counts`, and measured `tof_edges_us` by default. Arrays may be 1D spectra
   or 3D cubes; 3D cubes are summed over pixels before fitting one spectrum.
 - `transmission_npz`, `transmission`, or `spectrum`: a `.npz` or text file
   with `transmission`, optional `uncertainty`, and an energy grid.
@@ -167,25 +174,17 @@ file; real experiments normally do.
 - `transmission_npz` or `transmission`: a `.npz` file with 3D
   `transmission` and optional 3D `uncertainty` arrays.
 - `transmission_tiff` or `tiff`: a multi-frame TIFF transmission stack plus
-  an `energy_grid` entry.
+  an `energy_grid` in frame order. Set `start_ev` to the first frame’s energy,
+  `stop_ev` to the last frame’s lower energy, and `n_points` to the frame count.
+  Times and any measured time-bin edges must increase along the stack.
 - `counts_npz` or `counts`: a `.npz` file with 3D `sample_counts` and
-  `open_beam_counts` arrays.
+  `open_beam_counts` arrays and their measured `tof_edges_us`.
 - `nexus_histogram` or `nexus`: sample and open-beam NeXus histogram files,
   configured with `sample_path` and `open_beam_path`.
 
-Paired arrays must have matching shapes. The number of energy points must
-match the first axis of the data arrays. Energy grids must be strictly
-monotonic. See
-[Data I/O and NeXus/TOF](./data-io.md#tof-edges-to-energy-centers) for the
-energy-ordering contract (descending grids are reversed with the aligned
-arrays before fitting).
+Paired arrays must have matching shapes. A transmission spectrum has one energy or time coordinate per plane. Raw counts require one more detector time-bin edge than planes. NeXus histograms retain their acquisition order. The sample and open-beam edges must agree.
 
-For NeXus histogram inputs, MCP follows the conventions documented in
-[Data I/O and NeXus/TOF](./data-io.md). Briefly: NeXus loaders return counts
-in ascending TOF order; the workflow derives ascending energy centers with
-`tof_to_energy_centers(...)` and reverses counts along axis 0 to match before
-fitting. If the manifest does not specify `flight_path_m`, the loader metadata
-is used when available, with a 25 m fallback. `delay_us` defaults to 0.
+The `calibrate_counts` and `calibrate_transmission` tools fit a reference sample of known density and temperature. Each returns a `calibration` record and `fit_statistics` containing the fit quality. Set `fit.calibration` to the calibration record or to its JSON filename relative to the manifest. Both sample fitting paths accept a calibration from either reference path. Without a calibration, provide the instrument geometry. NeXus files can supply the nominal flight path in their metadata.
 
 Example NeXus density-map manifest:
 
@@ -234,6 +233,9 @@ For `density_map` or `spatial_map`, it writes:
 
 - `nereids_density_map.npz`
 - `nereids_mcp_result.json`
+
+Use `statistic_map` for the raw per-pixel chi-square (transmission) or Poisson deviance (counts).
+Divide by `degrees_of_freedom_map` where it is positive to obtain the reduced statistic.
 
 The JSON summary is strict JSON: non-finite fit values are represented as
 `null`, not `NaN` or `Infinity`.

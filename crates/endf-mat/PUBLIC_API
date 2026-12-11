@@ -1,0 +1,11 @@
+## isotope_from_mat
+
+```rust
+assert_eq!(endf_mat::isotope_from_mat(2631), Some((26, 56)));
+```
+
+## za
+
+```rust
+assert_eq!(endf_mat::za(26, 56), 26056);
+```

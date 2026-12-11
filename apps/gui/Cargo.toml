@@ -34,6 +34,7 @@ log = { workspace = true }
 tracing-appender = { workspace = true }
 tracing-subscriber = { workspace = true }
 time = { workspace = true }
+tempfile = { workspace = true }
 
 # Dialogs: native rfd on every platform, but on Linux only the portal
 # backend (zero link-time C deps: dlopens libdbus, falls back to the
@@ -53,7 +54,10 @@ egui-file-dialog = { workspace = true }
 winit = { version = "0.30", default-features = false, features = ["wayland-dlopen"] }
 
 [dev-dependencies]
-tempfile = { workspace = true }
+tiff.workspace = true
+rand = "0.9"
+rand_distr = "0.5"
+egui_kittest = { version = "=0.34.3", features = ["eframe"] }
 
 # macOS app bundle configuration for cargo-bundle
 [package.metadata.bundle]

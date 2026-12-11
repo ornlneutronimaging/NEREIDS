@@ -1,32 +1,23 @@
-//! Element symbol and name lookup by atomic number.
-//!
-//! Complete periodic table data for Z=0 (neutron) through Z=118 (Oganesson).
+//! Element names and symbols indexed by atomic number.
 
-/// Element symbol from atomic number Z.
+/// Return the element symbol for atomic number Z.
 ///
-/// Returns `Some("H")` for Z=1, `Some("U")` for Z=92, etc.
-/// Returns `Some("n")` for Z=0 (neutron).
-/// Returns `None` for Z > 118.
+/// Zero denotes a neutron. Values above 118 have no symbol.
 pub fn element_symbol(z: u32) -> Option<&'static str> {
     ELEMENT_SYMBOLS.get(z as usize).copied()
 }
 
-/// Element name from atomic number Z.
+/// Return the element name for atomic number Z.
 ///
-/// Returns `Some("Hydrogen")` for Z=1, `Some("Uranium")` for Z=92, etc.
-/// Returns `None` for Z > 118.
+/// Zero denotes a neutron. Values above 118 have no name.
 pub fn element_name(z: u32) -> Option<&'static str> {
     ELEMENT_NAMES.get(z as usize).copied()
 }
 
-/// Atomic number Z from element symbol (case-insensitive for elements Z≥1).
+/// Return the atomic number for an element symbol.
 ///
-/// Accepts "U", "u", "Fe", "fe", etc.
-///
-/// **Neutron special case**: the neutron symbol `"n"` (Z=0) is matched
-/// case-sensitively. Passing `"N"` returns `Some(7)` (Nitrogen), not Z=0.
+/// Element symbols are case-insensitive except for N (nitrogen) and n (neutron).
 pub fn symbol_to_z(symbol: &str) -> Option<u32> {
-    // Neutron "n" is exact-match only to avoid shadowing Nitrogen "N"
     if symbol == "n" {
         return Some(0);
     }
@@ -39,21 +30,20 @@ pub fn symbol_to_z(symbol: &str) -> Option<u32> {
     None
 }
 
-// Element symbols indexed by Z. Z=0 is the neutron.
 #[rustfmt::skip]
 static ELEMENT_SYMBOLS: &[&str] = &[
-    "n",  "H",  "He", "Li", "Be", "B",  "C",  "N",  "O",  "F",  // 0-9
-    "Ne", "Na", "Mg", "Al", "Si", "P",  "S",  "Cl", "Ar", "K",  // 10-19
-    "Ca", "Sc", "Ti", "V",  "Cr", "Mn", "Fe", "Co", "Ni", "Cu", // 20-29
-    "Zn", "Ga", "Ge", "As", "Se", "Br", "Kr", "Rb", "Sr", "Y",  // 30-39
-    "Zr", "Nb", "Mo", "Tc", "Ru", "Rh", "Pd", "Ag", "Cd", "In", // 40-49
-    "Sn", "Sb", "Te", "I",  "Xe", "Cs", "Ba", "La", "Ce", "Pr", // 50-59
-    "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er", "Tm", // 60-69
-    "Yb", "Lu", "Hf", "Ta", "W",  "Re", "Os", "Ir", "Pt", "Au", // 70-79
-    "Hg", "Tl", "Pb", "Bi", "Po", "At", "Rn", "Fr", "Ra", "Ac", // 80-89
-    "Th", "Pa", "U",  "Np", "Pu", "Am", "Cm", "Bk", "Cf", "Es", // 90-99
-    "Fm", "Md", "No", "Lr", "Rf", "Db", "Sg", "Bh", "Hs", "Mt", // 100-109
-    "Ds", "Rg", "Cn", "Nh", "Fl", "Mc", "Lv", "Ts", "Og",       // 110-118
+    "n",  "H",  "He", "Li", "Be", "B",  "C",  "N",  "O",  "F",
+    "Ne", "Na", "Mg", "Al", "Si", "P",  "S",  "Cl", "Ar", "K",
+    "Ca", "Sc", "Ti", "V",  "Cr", "Mn", "Fe", "Co", "Ni", "Cu",
+    "Zn", "Ga", "Ge", "As", "Se", "Br", "Kr", "Rb", "Sr", "Y",
+    "Zr", "Nb", "Mo", "Tc", "Ru", "Rh", "Pd", "Ag", "Cd", "In",
+    "Sn", "Sb", "Te", "I",  "Xe", "Cs", "Ba", "La", "Ce", "Pr",
+    "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er", "Tm",
+    "Yb", "Lu", "Hf", "Ta", "W",  "Re", "Os", "Ir", "Pt", "Au",
+    "Hg", "Tl", "Pb", "Bi", "Po", "At", "Rn", "Fr", "Ra", "Ac",
+    "Th", "Pa", "U",  "Np", "Pu", "Am", "Cm", "Bk", "Cf", "Es",
+    "Fm", "Md", "No", "Lr", "Rf", "Db", "Sg", "Bh", "Hs", "Mt",
+    "Ds", "Rg", "Cn", "Nh", "Fl", "Mc", "Lv", "Ts", "Og",
 ];
 
 #[rustfmt::skip]
@@ -85,50 +75,4 @@ static ELEMENT_NAMES: &[&str] = &[
 ];
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_element_symbol() {
-        assert_eq!(element_symbol(0), Some("n"));
-        assert_eq!(element_symbol(1), Some("H"));
-        assert_eq!(element_symbol(26), Some("Fe"));
-        assert_eq!(element_symbol(92), Some("U"));
-        assert_eq!(element_symbol(118), Some("Og"));
-        assert_eq!(element_symbol(119), None);
-    }
-
-    #[test]
-    fn test_element_name() {
-        assert_eq!(element_name(1), Some("Hydrogen"));
-        assert_eq!(element_name(92), Some("Uranium"));
-        assert_eq!(element_name(26), Some("Iron"));
-        assert_eq!(element_name(119), None);
-    }
-
-    #[test]
-    fn test_symbol_to_z() {
-        assert_eq!(symbol_to_z("H"), Some(1));
-        assert_eq!(symbol_to_z("Fe"), Some(26));
-        assert_eq!(symbol_to_z("U"), Some(92));
-        assert_eq!(symbol_to_z("fe"), Some(26)); // case-insensitive
-        assert_eq!(symbol_to_z("Xx"), None);
-        // Neutron: exact lowercase match only
-        assert_eq!(symbol_to_z("n"), Some(0));
-        assert_eq!(symbol_to_z("N"), Some(7)); // "N" is Nitrogen, not neutron
-    }
-
-    #[test]
-    fn test_symbol_roundtrip() {
-        for z in 1..=118 {
-            let sym = element_symbol(z).unwrap();
-            assert_eq!(symbol_to_z(sym), Some(z));
-        }
-    }
-
-    #[test]
-    fn test_table_sizes() {
-        assert_eq!(ELEMENT_SYMBOLS.len(), 119); // Z=0..118
-        assert_eq!(ELEMENT_NAMES.len(), 119);
-    }
-}
+mod tests;

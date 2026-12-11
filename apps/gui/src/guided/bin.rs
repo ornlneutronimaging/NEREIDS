@@ -11,7 +11,7 @@ use crate::theme::ThemeColors;
 use crate::widgets::design;
 
 /// Render the Bin step.
-pub fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
+pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
     design::content_header(
         ui,
         "Bin Events",
@@ -70,7 +70,6 @@ pub fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
             });
         });
 
-        // Show result summary if histogrammed
         if let Some(ref data) = state.sample_data {
             let shape = data.shape();
             let bins = format!("{}", shape[0]);
@@ -114,17 +113,24 @@ fn histogram_events(state: &mut AppState) {
         Ok(data) => {
             let shape = data.counts.shape();
             state.preview_image = Some(data.counts.sum_axis(ndarray::Axis(0)));
-            if let Some(ref stats) = data.event_stats {
+            if let Some(nereids_io::nexus::EventRetentionStats {
+                kept,
+                total,
+                dropped_tof_range,
+                dropped_spatial,
+                dropped_non_finite,
+            }) = &data.event_stats
+            {
                 state.status_message = format!(
                     "Histogrammed {}/{} events ({} bins, {}×{} px) — dropped: {} TOF range, {} spatial, {} non-finite",
-                    stats.kept,
-                    stats.total,
+                    kept,
+                    total,
                     shape[0],
                     shape[1],
                     shape[2],
-                    stats.dropped_tof_range,
-                    stats.dropped_spatial,
-                    stats.dropped_non_finite,
+                    dropped_tof_range,
+                    dropped_spatial,
+                    dropped_non_finite,
                 );
             } else {
                 state.status_message = format!(
@@ -144,18 +150,8 @@ fn histogram_events(state: &mut AppState) {
                 state.beamline.flight_path_m = fp;
             }
 
-            if let Some(offset_ns) = state.nexus_metadata.as_ref().and_then(|m| m.tof_offset_ns) {
-                let delay_us = offset_ns / 1000.0;
-                if delay_us.is_finite() {
-                    state.beamline.delay_us = delay_us;
-                }
-            }
+            state.beamline.delay_us = 0.;
 
-            // Declared-mask provenance (#646) — same contract as the
-            // histogram load site (guided::load::load_hdf5_histogram): the
-            // file-declared mask is assigned unconditionally to its own
-            // field, and normalization recomputes the effective mask via
-            // AppState::set_detected_dead_pixels.
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;
             state.detected_dead_pixels = None;
@@ -168,6 +164,7 @@ fn histogram_events(state: &mut AppState) {
                 ),
             );
             state.sample_data = Some(Arc::new(data.counts));
+            super::load::pair_open_beam(state, Some(&params));
         }
         Err(e) => {
             state.status_message = format!("Event histogramming failed: {e}");
