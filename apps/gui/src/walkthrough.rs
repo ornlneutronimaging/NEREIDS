@@ -407,6 +407,34 @@ fn both_panels_fit_and_restore_a_pixel() {
         gui.state().state.fit_input,
         crate::state::FitInput::RawCounts
     );
+    let state = &mut gui.state_mut().state;
+    state.export_directory = Some(dir.path().to_owned());
+    state.spatial_result = Some(crate::fit_display::MapDisplay {
+        isotope_labels: ["Hf", "Fe-56", "W"].map(String::from).to_vec(),
+        density_maps: [1., 2., 3.].map(|v| ndarray::arr2(&[[v]])).to_vec(),
+        converged_map: ndarray::arr2(&[[true]]),
+        ..Default::default()
+    });
+    crate::guided::result_widgets::run_export(state);
+    for (label, expected) in [("Hf", 1.), ("Fe-56", 2.), ("W", 3.)] {
+        let file = std::fs::File::open(dir.path().join(format!("{label}_density.tiff"))).unwrap();
+        let mut decoder = tiff::decoder::Decoder::new(file).unwrap();
+        let tiff::decoder::DecodingResult::F32(values) = decoder.read_image().unwrap() else {
+            panic!()
+        };
+        assert_eq!(values, [expected]);
+    }
+    let existing = dir.path().join("W_density.tiff");
+    std::fs::write(&existing, b"keep").unwrap();
+    crate::guided::result_widgets::run_export(state);
+    assert!(state.export_status.as_ref().unwrap().starts_with("Error:"));
+    assert_eq!(std::fs::read(existing).unwrap(), b"keep");
+    state.export_format = crate::state::ExportFormat::Markdown;
+    crate::guided::result_widgets::run_export(state);
+    let report = std::fs::read_to_string(dir.path().join("nereids_report.md")).unwrap();
+    assert!(report.contains("| Hf | 1.000000e0 |"));
+    assert!(report.contains("| Fe-56 | 2.000000e0 |"));
+    assert!(report.contains("| W | 3.000000e0 |"));
 }
 
 mod experiment;
