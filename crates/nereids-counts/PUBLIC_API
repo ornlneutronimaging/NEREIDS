@@ -1,0 +1,220 @@
+## FlightTimeGrid
+
+```rust
+let grid = nereids_counts::FlightTimeGrid::new(&[1.0, 3.0], 1, 0.0, 0.0).unwrap();
+assert_eq!(grid.nodes(), [2.0]);
+```
+
+## GridError
+
+```rust
+use nereids_counts::{FlightTimeGrid, GridError};
+assert_eq!(FlightTimeGrid::new(&[1.0, 2.0], 0, 0.0, 0.0).unwrap_err(), GridError::ZeroNodes);
+```
+
+## new
+
+```rust
+let grid = nereids_counts::FlightTimeGrid::new(&[1.0, 3.0], 1, 0.0, 0.0).unwrap();
+let spline = nereids_counts::BeamSpline::new(&[1.0, 2.0]).unwrap();
+assert_eq!(grid.weights(), [2.0]);
+assert_eq!(spline.coefficient_count(), 4);
+```
+
+## nodes
+
+```rust
+let grid = nereids_counts::FlightTimeGrid::new(&[1.0, 3.0], 1, 0.0, 0.0).unwrap();
+assert_eq!(grid.nodes(), [2.0]);
+```
+
+## weights
+
+```rust
+let grid = nereids_counts::FlightTimeGrid::new(&[1.0, 3.0], 1, 0.0, 0.0).unwrap();
+assert_eq!(grid.weights(), [2.0]);
+```
+
+## cell_boundaries
+
+```rust
+let grid = nereids_counts::FlightTimeGrid::new(&[2.0, 4.0], 1, 0.5, 3.0).unwrap();
+assert_eq!(grid.cell_boundaries(), [1.5, 2.0, 4.0, 6.0, 7.0]);
+```
+
+## BeamSpline
+
+```rust
+let spline = nereids_counts::BeamSpline::new(&[1.0, 2.0]).unwrap();
+assert_eq!(spline.coefficient_count(), 4);
+```
+
+## SplineError
+
+```rust
+use nereids_counts::{BeamSpline, SplineError};
+assert_eq!(BeamSpline::new(&[1.0, 1.0]).unwrap_err(), SplineError::NonIncreasingKnots);
+```
+
+## log_uniform
+
+```rust
+let grid = nereids_counts::FlightTimeGrid::new(&[1.0, 3.0], 1, 0.0, 0.0).unwrap();
+let spline = nereids_counts::BeamSpline::log_uniform(&grid, 2).unwrap();
+assert_eq!(spline.coefficient_count(), 6);
+```
+
+## coefficient_count
+
+```rust
+let spline = nereids_counts::BeamSpline::new(&[1.0, 2.0]).unwrap();
+assert_eq!(spline.coefficient_count(), 4);
+```
+
+## basis
+
+```rust
+let spline = nereids_counts::BeamSpline::new(&[1.0, 2.0]).unwrap();
+assert_eq!(spline.basis(1.5).unwrap(), (0, vec![0.125, 0.375, 0.375, 0.125]));
+```
+
+## ln_phi
+
+```rust
+let spline = nereids_counts::BeamSpline::new(&[1.0, 2.0]).unwrap();
+assert_eq!(spline.ln_phi(&[0.0, 2.0, 2.0, 0.0], 1.5).unwrap(), 1.5);
+```
+
+## phi
+
+```rust
+let spline = nereids_counts::BeamSpline::new(&[1.0, 2.0]).unwrap();
+assert_eq!(spline.phi(&[0.0; 4], &[1.0, 1.5, 2.0]).unwrap(), [1.0; 3]);
+```
+
+## design
+
+```rust
+let spline = nereids_counts::BeamSpline::new(&[1.0, 2.0]).unwrap();
+assert_eq!(spline.design(&[2.0]).unwrap(), [[0.0, 0.0, 0.0, 1.0]]);
+```
+
+## fit_counts
+
+```rust
+use nereids_counts::*;
+let cal = Calibration::new(EnergyScale::nominal(10.0),
+    Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()));
+let data = CountsData { bin_edges_us: vec![100.0,101.0].into(), open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let fit = fit_counts(&data, &cal, &config).unwrap();
+assert!(fit.half_deviance < 1e-12);
+```
+
+## map_counts
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration::new(EnergyScale::nominal(10.0),
+#     Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()));
+# let data = CountsData { bin_edges_us: vec![100.0,101.0].into(), open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let map = map_counts(&CountsCube { regions: vec![data] }, &cal, &config, &|_, _| false).unwrap();
+assert!(map.fits[0].is_ok());
+```
+
+## calibrate_counts
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration::new(EnergyScale::nominal(10.0),
+#     Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()));
+# let data = CountsData { bin_edges_us: vec![100.0,101.0].into(), open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let reference = Reference { composition: vec![], temperature_k: 293.6, t0_us: Parameter::fixed(0.0), flight_path_m: Parameter::fixed(10.0), kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.0);3]) };
+let (result, statistics) = calibrate_counts(&data, &reference, &config).unwrap();
+assert_eq!(result.energy_scale.flight_path_m, 10.0);
+```
+
+## Progress
+
+```rust
+use nereids_counts::*;
+let f: &Progress = &|i,n| i == n;
+assert!(f(1, 1));
+```
+
+## ActiveBound
+
+```rust
+use nereids_counts::*;
+assert_ne!(ActiveBound::Lower, ActiveBound::Upper);
+```
+
+## Reference
+
+```rust
+use nereids_counts::*;
+let reference = Reference { composition: vec![], temperature_k: 293.6, t0_us: Parameter::fixed(0.0), flight_path_m: Parameter::fixed(10.0), kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.0);3]) };
+let _: &Reference = &reference;
+```
+
+## composition
+
+```rust
+use nereids_counts::*;
+let reference = Reference { composition: vec![], temperature_k: 293.6, t0_us: Parameter::fixed(0.0), flight_path_m: Parameter::fixed(10.0), kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.0);3]) };
+assert!(reference.composition.is_empty());
+```
+
+## t0_us
+
+```rust
+use nereids_counts::*;
+let reference = Reference { composition: vec![], temperature_k: 293.6, t0_us: Parameter::fixed(0.0), flight_path_m: Parameter::fixed(10.0), kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.0);3]) };
+assert_eq!(reference.t0_us.initial,0.0);
+```
+
+## flight_path_m
+
+```rust
+use nereids_counts::*;
+let reference = Reference { composition: vec![], temperature_k: 293.6, t0_us: Parameter::fixed(0.0), flight_path_m: Parameter::fixed(10.0), kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.0);3]) };
+assert_eq!(reference.flight_path_m.initial,10.0);
+```
+
+## kernel
+
+```rust
+use nereids_counts::*;
+let reference = Reference { composition: vec![], temperature_k: 293.6, t0_us: Parameter::fixed(0.0), flight_path_m: Parameter::fixed(10.0), kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.0);3]) };
+assert!(matches!(reference.kernel,CalibrationKernel::Gaussian(_)));
+```
+
+## CalibrationKernel
+
+```rust
+use nereids_counts::*;
+let reference = Reference { composition: vec![], temperature_k: 293.6, t0_us: Parameter::fixed(0.0), flight_path_m: Parameter::fixed(10.0), kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.0);3]) };
+assert!(matches!(reference.kernel,CalibrationKernel::Gaussian(_)));
+```
+
+## CountsMap
+
+```rust
+use nereids_counts::*;
+assert!(CountsMap { complete: true, fits: vec![Err(CountsError::NoCounts)] }.fits[0].is_err());
+```
+
+## beam_shape_held
+
+```rust
+use nereids_counts::*;
+fn conditional(fit: &CountsFit) -> bool { fit.beam_shape_held }
+```
+
+## keep_map_spectra
+
+```rust
+assert!(!nereids_counts::CountsConfig::default().keep_map_spectra);
+```

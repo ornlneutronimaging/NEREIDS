@@ -6,9 +6,9 @@
 //! toolbar/status live outside this page; `analyze_step` works inside the
 //! remaining central viewport.
 
-use crate::state::{
-    AppState, EndfStatus, FitInput, InputMode, IsotopeEntry, RoiSelection, SpectrumAxis,
-};
+use crate::fit_display::SpectrumDisplay;
+use crate::state::{AppState, EndfStatus, FitInput, InputMode, RoiSelection, SpectrumAxis};
+use crate::transmission::Settings;
 use crate::widgets::design::{self, NavAction};
 use crate::widgets::image_view::{
     RoiEditorResult, apply_colormap, data_range, show_image_with_roi_editor, show_viridis_image,
@@ -17,12 +17,9 @@ use crate::widgets::image_view::{
 use egui_plot::{Corner, Line, Plot, PlotPoints, PlotTransform, Points, VLine};
 use ndarray::{Axis, s};
 use nereids_physics::resolution::Resolution;
-use nereids_pipeline::pipeline::{
-    BackgroundConfig, InputData, SpectrumFitResult, UnifiedFitConfig,
-};
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 
 struct TickRow<'a> {
@@ -197,7 +194,7 @@ pub(crate) fn fit_input_picker(ui: &mut egui::Ui, state: &mut AppState) {
                 );
                 ui.add_enabled_ui(has_counts, |ui| {
                     ui.selectable_value(&mut choice, FitInput::RawCounts, "Raw counts")
-                        .on_hover_text("Spatial counts fits use a shared mean open beam. Use normalized transmission for pixel-wise open-beam correction.");
+                        .on_hover_text("Fit paired sample and open-beam counts for each pixel.");
                 });
             });
     });
@@ -208,10 +205,12 @@ pub(crate) fn fit_input_picker(ui: &mut egui::Ui, state: &mut AppState) {
 
 fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: f32) {
     fit_input_picker(ui, state);
-    ui.horizontal(|ui| {
-        ui.label("Max iter:");
-        ui.add(egui::DragValue::new(&mut state.lm_config.max_iter).range(1..=10000));
-    });
+    if display_as_counts(state) {
+        ui.horizontal(|ui| {
+            ui.label("Max iter:");
+            ui.add(egui::DragValue::new(&mut state.counts_max_iterations).range(1..=10000));
+        });
+    }
 
     // Advanced solver controls (collapsible)
     let auto_show_advanced = available_height_hint > 300.0;
@@ -234,42 +233,19 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
         // `selectable_value` mutates state in place with no change
         // callback, so the previous-value-capture pattern (per MEMORY.md
         // "GUI state management lesson") is the cleanest way.
-        let prev_kl_background_enabled = state.kl_background_enabled;
+        let prev_counts_fit_anorm = state.counts_fit_anorm;
         let prev_fit_temperature = state.fit_temperature;
         let prev_fit_energy_scale = state.fit_energy_scale;
         let prev_fit_energy_range = state.fit_energy_range;
         let prev_lm_background_enabled = state.lm_background_enabled;
         let prev_baseline_enabled = state.baseline_enabled;
-        let prev_compute_covariance = state.lm_config.compute_covariance;
-        let prev_tol_param = state.lm_config.tol_param;
-        let prev_lambda_init = state.lm_config.lambda_init;
 
         let draw_advanced_solver = |ui: &mut egui::Ui, state: &mut AppState| {
             ui.indent("advanced_solver", |ui| {
-                // Fit temperature and Fit energy scale can be combined since
-                // issue #634 (the energy-scale model carries a fitted
-                // temperature column) — the joint (t\u{2080}, L_scale, T) fit
-                // is the standard resonance-thermometry workflow.
-                ui.checkbox(
-                    &mut state.fit_temperature,
-                    "Fit temperature (slow for Spatial Map)",
-                );
-                ui.checkbox(
-                    &mut state.fit_energy_scale,
-                    "Fit energy scale (TZERO t\u{2080} + L_scale, SAMMY equivalent)",
-                )
-                .on_hover_text(
-                    "Adds the residual time-zero offset t\u{2080} (\u{03BC}s) \
-                 and flight-path scale L_scale (dimensionless) as free \
-                 parameters during the fit.  Both seed at identity \
-                 (t\u{2080} = 0.0, L_scale = 1.0) — the nominal Delay \
-                 has already been subtracted when building the energy \
-                 grid, and L_scale multiplies the configured Flight \
-                 Path.  Optimiser bound: t\u{2080} \u{2208} \u{00B1}10 \
-                 \u{03BC}s, L_scale \u{2208} [0.99, 1.01].  Can be \
-                 combined with Fit temperature (issue #634) for joint \
-                 energy-scale + temperature thermometry.",
-                );
+                ui.checkbox(&mut state.fit_temperature, "Fit temperature");
+                if !display_as_counts(state) && state.calibration.is_none() {
+                    ui.checkbox(&mut state.fit_energy_scale, "Fit detector time offset and flight path");
+                }
                 let mut restrict_enabled = state.fit_energy_range.is_some();
                 let cb = ui
                     .checkbox(
@@ -312,13 +288,13 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                 if !display_as_counts(state) {
                     ui.checkbox(
                         &mut state.lm_background_enabled,
-                        "Transmission background (SAMMY: Anorm + BackA/B/C)",
+                        "Fit normalization constant and additive background",
                     );
                 }
                 if display_as_counts(state) {
                     ui.checkbox(
-                        &mut state.kl_background_enabled,
-                        "Counts background (SAMMY: A\u{2099} + B_A + B_B/\u{221A}E + B_C\u{221A}E)",
+                        &mut state.counts_fit_anorm,
+                        "Fit sample normalization constant",
                     );
                     ui.horizontal(|ui| {
                         ui.label("c = Q_s / Q_ob:");
@@ -348,38 +324,23 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                     &mut state.baseline_enabled,
                     "Multiplicative baseline B(E) (bounded, ln-E quadratic)",
                 )
-                .on_hover_text(
-                    "Fits y = B(E)\u{00B7}[model] with B(E) = b\u{2080} + \
-                     b\u{2081}\u{00B7}ln(E/E_ref) + b\u{2082}\u{00B7}ln\u{00B2}(E/E_ref), \
-                     with box-bounded coefficients \u{2014} absorbs smooth open-beam \
-                     mismatch (filters, holders, scattering); too smooth to \
-                     absorb resonance dips. When combined with a background, Anorm \
-                     is held fixed automatically (b\u{2080} and Anorm are degenerate \
-                     normalizations). For Spatial Map the baseline is fitted once \
-                     on the aggregated spectrum and frozen per-pixel.",
-                );
-                ui.checkbox(
-                    &mut state.lm_config.compute_covariance,
-                    "Compute covariance (single-pixel/ROI only)",
-                );
-                ui.horizontal(|ui| {
-                    ui.label("Tol (param):");
-                    ui.add(
-                        egui::DragValue::new(&mut state.lm_config.tol_param)
-                            .speed(1e-9)
-                            .range(1e-12..=1.0),
-                    );
-                });
-                if !display_as_counts(state) {
-                    ui.horizontal(|ui| {
-                        ui.label("Lambda init:");
-                        ui.add(
-                            egui::DragValue::new(&mut state.lm_config.lambda_init)
-                                .speed(1e-4)
-                                .range(1e-10..=1e6),
-                        );
-                    });
+                .on_hover_text("Fit constant, slope and curvature in log energy independently for each spectrum.");
+                let mut automatic=state.normalization_reference_ev.is_none();
+                if ui.checkbox(&mut automatic,"Use fit-window midpoint for normalization").changed(){
+                    state.normalization_reference_ev=if automatic {None} else {Some(1.)};
+                    state.clear_analyze_downstream();
                 }
+                if let Some(e)=state.normalization_reference_ev.as_mut(){
+                    if ui.add(egui::DragValue::new(e).range(1e-12..=1e9).suffix(" eV")).changed(){state.clear_analyze_downstream();}
+                }
+                if ui.button("Calibrate on selected reference pixel").clicked(){
+                    let result=calibrate_pixel(state);
+                    match result{
+                        Ok((c, quality))=>{state.calibration=Some(c);state.clear_analyze_downstream();state.status_message=format!("Reference calibration applied. {:?}, {} degrees of freedom, {} termination", quality.statistic, quality.degrees_of_freedom, quality.termination);}
+                        Err(e)=>state.status_message=e,
+                    }
+                }
+                if state.calibration.is_some() && ui.button("Clear reference calibration").clicked(){state.calibration=None;state.clear_analyze_downstream();}
             });
         };
 
@@ -398,15 +359,12 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
         // the Results panel doesn't show stale densities/D-per-dof.
         // Compare bit-pattern for the f64 to avoid the +0.0 == -0.0
         // edge case, then exact compare for the bool / Option<bool>.
-        let solver_changed = state.kl_background_enabled != prev_kl_background_enabled
+        let solver_changed = state.counts_fit_anorm != prev_counts_fit_anorm
             || state.fit_temperature != prev_fit_temperature
             || state.fit_energy_scale != prev_fit_energy_scale
             || state.fit_energy_range != prev_fit_energy_range
             || state.lm_background_enabled != prev_lm_background_enabled
-            || state.baseline_enabled != prev_baseline_enabled
-            || state.lm_config.compute_covariance != prev_compute_covariance
-            || state.lm_config.tol_param.to_bits() != prev_tol_param.to_bits()
-            || state.lm_config.lambda_init.to_bits() != prev_lambda_init.to_bits();
+            || state.baseline_enabled != prev_baseline_enabled;
         if solver_changed {
             state.clear_analyze_downstream();
         }
@@ -1058,11 +1016,11 @@ fn counts_available(state: &AppState) -> bool {
         && !matches!(state.input_mode, InputMode::TransmissionTiff)
 }
 
-fn selected_pixel_fit_result_for_overlay(
+pub(crate) fn selected_pixel_fit_result_for_overlay(
     state: &AppState,
     y: usize,
     x: usize,
-) -> Option<SpectrumFitResult> {
+) -> Option<SpectrumDisplay> {
     if let Some(result) = state.pixel_fit_result.clone() {
         return Some(result);
     }
@@ -1094,7 +1052,7 @@ fn selected_pixel_fit_result_for_overlay(
         [maps[0][[y, x]], maps[1][[y, x]], maps[2][[y, x]]]
     });
 
-    Some(SpectrumFitResult {
+    Some(SpectrumDisplay {
         densities,
         uncertainties,
         reduced_chi_squared: result.chi_squared_map[[y, x]],
@@ -1107,7 +1065,7 @@ fn selected_pixel_fit_result_for_overlay(
             .map(|map| map[[y, x]]),
         anorm: result.anorm_map.as_ref().map_or(1.0, |map| map[[y, x]]),
         background,
-        // `SpectrumFitResult.back_d` / `back_f` are `Option<f64>`
+        // `SpectrumDisplay.back_d` / `back_f` are `Option<f64>`
         // (`None` = "not fit").  Mapping the spatial `back_d_map` /
         // `back_f_map` to `Option<f64>` here preserves the
         // distinction across snapshot reload: when the spatial maps
@@ -1124,7 +1082,6 @@ fn selected_pixel_fit_result_for_overlay(
         // since the fit (issue #634 review: a stale-state flight path would
         // reopen the mismatch channel the stored field exists to close).
         energy_scale_flight_path_m: result.energy_scale_flight_path_m,
-        deviance_per_dof: result.deviance_per_dof_map.as_ref().map(|map| map[[y, x]]),
         // Per-pixel maps take precedence (per-pixel mode); the global
         // triple applies uniformly to every pixel in global mode.
         baseline: result
@@ -1342,15 +1299,21 @@ fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     }
 
     let show_counts = display_as_counts(state);
+    let mut x_values = x_values;
+    if show_counts && state.analyze_spectrum_axis == SpectrumAxis::EnergyEv {
+        x_values.reverse();
+    }
 
-    // Per-bin multiplier `c · OB[i, y, x]` — used to scale both the
-    // fit overlay (T_fit → expected sample counts) and the OB
-    // reference line.  Empty when not in counts mode.
+    let observed = state
+        .counts_pixel
+        .as_ref()
+        .and(state.counts_observed.as_ref());
     let counts_scale: Vec<f64> = if show_counts {
         let ob = state.open_beam_data.as_ref().unwrap();
         let c = state.counts_charge_ratio();
         (0..n_plot)
             .map(|i| match selection {
+                _ if let Some(data) = observed => c * data.open[i] as f64,
                 SpectrumSelection::Pixel { y, x } => c * ob[[i, y, x]],
                 SpectrumSelection::Roi { roi, .. } => c * roi_mean_at(ob, i, roi),
             })
@@ -1368,6 +1331,7 @@ fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .filter(|&i| x_values[i].is_finite())
             .map(|i| {
                 let y_value = match selection {
+                    _ if let Some(data) = observed => data.sample[i] as f64,
                     SpectrumSelection::Pixel { y, x } => sample[[i, y, x]],
                     SpectrumSelection::Roi { roi, .. } => roi_mean_at(sample, i, roi),
                 };
@@ -1390,9 +1354,6 @@ fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         .radius(1.4)
         .color(crate::theme::semantic::RED);
 
-    // OB reference line (counts mode only): the c·OB curve the KL
-    // model multiplies T against to predict sample counts.  Showing
-    // it makes the data flow into the solver visible.
     let ob_line = if show_counts {
         let pts: PlotPoints = (0..n_plot)
             .filter(|&i| x_values[i].is_finite())
@@ -1403,48 +1364,36 @@ fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         None
     };
 
-    // Fit result (if available).  In counts mode, scale T_fit by
-    // `c · OB[i, y, x]` (via the `y_multiplier` field on `FitLineParams`)
-    // so the overlay sits on the same axis as the raw sample-counts
-    // measured line.  `build_fit_line` itself applies the fitted Anorm
-    // and the SAMMY 6-term background polynomial
-    // (BackA + BackB/√E + BackC·√E + BackD·exp(-BackF/√E)) before
-    // multiplying by the counts scale, so the overlay reflects the
-    // full forward model the solver fit — not just bare T·c·OB.
     let fit_result_for_overlay = match selection {
         SpectrumSelection::Pixel { y, x } => selected_pixel_fit_result_for_overlay(state, y, x),
         SpectrumSelection::Roi { .. } => state.pixel_fit_result.clone(),
     };
-    let fit_line = fit_result_for_overlay.as_ref().and_then(|result| {
-        let energies = state.energies.as_ref()?;
-        let (all_rd, density_indices, density_ratios) =
-            design::collect_all_resonance_data_with_mapping(state);
-        let instrument = design::build_resolution_function(
-            state.resolution_enabled,
-            &state.resolution_mode,
-            state.beamline.flight_path_m,
-        )
-        .ok()
-        .flatten()
-        .map(|r| Arc::new(nereids_physics::transmission::InstrumentParams { resolution: r }));
-        design::build_fit_line(&design::FitLineParams {
-            result,
-            resonance_data: &all_rd,
-            density_indices: &density_indices,
-            density_ratios: &density_ratios,
-            energies,
-            temperature_k: state.temperature_k,
-            x_values: &x_values,
-            n_plot,
-            instrument,
-            y_multiplier: if show_counts {
-                Some(&counts_scale)
-            } else {
-                None
-            },
+    let fit_line = if show_counts {
+        let fitted = state.counts_pixel.as_ref().or_else(|| match selection {
+            SpectrumSelection::Pixel { y, x } => state
+                .counts_spatial
+                .as_ref()?
+                .get((y, x))?
+                .as_ref()?
+                .as_ref()
+                .ok(),
+            SpectrumSelection::Roi { .. } => None,
+        });
+        fitted.map(|fit| {
+            Line::new(
+                "Fitted sample",
+                x_values
+                    .iter()
+                    .zip(&fit.expected_sample)
+                    .map(|(&x, &s)| [x, s])
+                    .collect::<PlotPoints>(),
+            )
         })
-    });
-
+    } else {
+        fit_result_for_overlay
+            .as_ref()
+            .and_then(|result| design::build_fit_line(state, result, &x_values, n_plot))
+    };
     // TOF position marker x-value
     let tof_marker_x = x_values
         .get(state.analyze_tof_slice_index.min(n_plot.saturating_sub(1)))
@@ -1821,7 +1770,7 @@ fn draw_dragged_resonance_ruler(
     );
 }
 
-fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumFitResult) {
+fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDisplay) {
     ui.horizontal_wrapped(|ui| {
         let (label, color) = if result.converged {
             ("Converged", crate::theme::semantic::GREEN)
@@ -1831,21 +1780,28 @@ fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumFitRe
         ui.label(egui::RichText::new(label).color(color).strong());
         // When the joint-Poisson solver populated
         // deviance_per_dof, label as D/dof; else keep chi2_r.
-        let gof_label = if result.deviance_per_dof.is_some() {
-            "D/dof"
-        } else {
-            "chi2_r"
-        };
+        let (gof_label, quality) = state
+            .counts_pixel
+            .as_ref()
+            .or_else(|| {
+                state
+                    .counts_spatial
+                    .as_ref()?
+                    .get(state.selected_pixel?)?
+                    .as_ref()?
+                    .as_ref()
+                    .ok()
+            })
+            .map_or(("chi2_r", result.reduced_chi_squared), |f| {
+                ("Half deviance", f.half_deviance)
+            });
         if state.uncertainty_is_estimated {
             ui.label(
-                egui::RichText::new(format!(
-                    "{} = {:.4} (approx.)",
-                    gof_label, result.reduced_chi_squared
-                ))
-                .color(crate::theme::semantic::ORANGE),
+                egui::RichText::new(format!("{} = {:.4} (approx.)", gof_label, quality))
+                    .color(crate::theme::semantic::ORANGE),
             );
         } else {
-            ui.label(format!("{} = {:.4}", gof_label, result.reduced_chi_squared));
+            ui.label(format!("{} = {:.4}", gof_label, quality));
         }
         ui.label(format!("iter = {}", result.iterations));
         if let Some(t) = result.temperature_k {
@@ -1957,7 +1913,7 @@ fn fit_energy_range_indices(
     Ok(lo..hi)
 }
 
-fn build_fit_config(state: &AppState) -> Result<(UnifiedFitConfig, Range<usize>), String> {
+fn build_fit_config(state: &AppState) -> Result<(Settings, Range<usize>), String> {
     let full_energies = state
         .energies
         .as_ref()
@@ -2027,184 +1983,49 @@ fn build_fit_config(state: &AppState) -> Result<(UnifiedFitConfig, Range<usize>)
     };
     let energies: Vec<f64> = full_energies[energy_range.clone()].to_vec();
 
-    let enabled: Vec<&IsotopeEntry> = state
-        .isotope_entries
-        .iter()
-        .filter(|e| e.enabled && e.resonance_data.is_some())
-        .collect();
-
-    // Collect enabled groups with all members loaded
-    let enabled_groups: Vec<_> = state
-        .isotope_groups
-        .iter()
-        .filter(|g| g.enabled && g.overall_status() == EndfStatus::Loaded)
-        .collect();
-
-    if enabled.is_empty() && enabled_groups.is_empty() {
-        return Err("No enabled isotopes with resonance data".into());
-    }
-
-    // When groups are present, use with_groups() to build the config.
-    // Individual isotopes are wrapped as single-member groups for uniformity.
-    let mut config = if !enabled_groups.is_empty() {
-        use nereids_core::types::{Isotope, IsotopeGroup};
-        use nereids_endf::resonance::ResonanceData;
-
-        let mut group_specs: Vec<(IsotopeGroup, Vec<ResonanceData>)> = Vec::new();
-        let mut group_densities: Vec<f64> = Vec::new();
-
-        // Wrap individual isotopes as single-member groups
-        for iso in &enabled {
-            let isotope = Isotope::new(iso.z, iso.a)
-                .map_err(|e| format!("Invalid isotope {}: {e}", iso.symbol))?;
-            let group = IsotopeGroup::custom(iso.symbol.clone(), vec![(isotope, 1.0)])
-                .map_err(|e| format!("Group wrap error for {}: {e}", iso.symbol))?;
-            group_specs.push((group, vec![iso.resonance_data.clone().unwrap()]));
-            group_densities.push(iso.initial_density);
-        }
-
-        // Add actual groups
-        for g in &enabled_groups {
-            let members: Vec<(Isotope, f64)> = g
-                .members
-                .iter()
-                .map(|m| Isotope::new(g.z, m.a).map(|iso| (iso, m.ratio)))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| format!("Group {} isotope error: {e}", g.name))?;
-            let group = IsotopeGroup::custom(g.name.clone(), members)
-                .map_err(|e| format!("Group config error for {}: {e}", g.name))?;
-            let rd: Vec<ResonanceData> = g
-                .members
-                .iter()
-                .filter_map(|m| m.resonance_data.clone())
-                .collect();
-            group_specs.push((group, rd));
-            group_densities.push(g.initial_density);
-        }
-
-        let refs: Vec<(&IsotopeGroup, &[ResonanceData])> = group_specs
-            .iter()
-            .map(|(g, rd)| (g, rd.as_slice()))
-            .collect();
-
-        // Guard: group_specs must have at least one group with at least one member.
-        let (first_group, first_rd) = group_specs
-            .first()
-            .filter(|(_, rd)| !rd.is_empty())
-            .ok_or_else(|| {
-                "No groups with loaded resonance data — cannot build fit config".to_string()
-            })?;
-
-        // Build a base config using the first group's real data, then replace via with_groups.
-        // with_groups() replaces everything, so the base values are overwritten immediately,
-        // but using real data avoids sentinel values and documents the provenance.
-        let base_rd = vec![first_rd[0].clone()];
-        let base_names = vec![first_group.name().to_string()];
-        let base_densities = vec![group_densities[0]];
-        let base = UnifiedFitConfig::new(
-            energies,
-            base_rd,
-            base_names,
-            state.temperature_k,
-            resolution,
-            base_densities,
-        )
-        .map_err(|e| format!("Config validation error: {e}"))?;
-
-        base.with_groups(&refs, group_densities)
-            .map_err(|e| format!("Group config error: {e}"))?
-    } else {
-        // No groups — use the standard per-isotope path
-        let resonance_data: Vec<_> = enabled
-            .iter()
-            .filter_map(|e| e.resonance_data.clone())
-            .collect();
-        let isotope_names: Vec<_> = enabled.iter().map(|e| e.symbol.clone()).collect();
-        let initial_densities: Vec<_> = enabled.iter().map(|e| e.initial_density).collect();
-
-        UnifiedFitConfig::new(
-            energies,
-            resonance_data,
-            isotope_names,
-            state.temperature_k,
-            resolution,
-            initial_densities,
-        )
-        .map_err(|e| format!("Config validation error: {e}"))?
-    };
-
-    config = config.with_compute_covariance(state.lm_config.compute_covariance);
-
-    config.counts_max_iter = state.lm_config.max_iter;
-    config.lm_config = state.lm_config.clone();
-
-    if state.fit_temperature {
-        config = config.with_fit_temperature(true);
-    }
-
-    // Energy-scale calibration: TZERO t₀ (μs) + flight-path L_scale
-    // (dimensionless) as free parameters.  Composes with
-    // fit_temperature since issue #634 (joint thermometry fit).
-    //
-    // **Why `t0_init_us = 0.0`** (not `state.beamline.delay_us`):
-    // `tof_edges_to_energy` (`nereids-io::tof`) already subtracts
-    // the configured Delay from raw TOF before building the nominal
-    // energy grid the model sees.  The fit `t0` parameter therefore
-    // represents the *residual* timing offset on top of that
-    // already-corrected grid — its physical zero is 0.0 μs, and the
-    // optimiser bound is ±10 μs (`pipeline::add_energy_scale_params`).
-    // Seeding at the configured Delay would double-subtract and, for
-    // VENUS-typical delays > 10 μs, fall outside the bound.
-    //
-    // `L_scale = 1.0` (identity) seeds the multiplicative correction
-    // on top of the nominal `flight_path_m` the grid was built with.
-    if state.fit_energy_scale {
-        config = config.with_energy_scale(0.0, 1.0, state.beamline.flight_path_m);
-    }
-
-    let bg_enabled = if display_as_counts(state) {
-        state.kl_background_enabled
-    } else {
-        state.lm_background_enabled
-    };
-    if bg_enabled {
-        config = config.with_transmission_background(BackgroundConfig {
-            // #635: when the multiplicative baseline is also enabled, hold
-            // Anorm fixed — b0 and Anorm are degenerate normalizations and
-            // the pipeline hard-rejects freeing both.  The GUI wires the
-            // sanctioned combination automatically so the user can never
-            // submit the rejected config.
-            fit_anorm: !state.baseline_enabled,
-            ..BackgroundConfig::default()
-        });
-    }
-    if state.baseline_enabled {
-        config = config.with_multiplicative_baseline(
-            nereids_pipeline::pipeline::MultiplicativeBaselineConfig::default(),
-        );
-    }
-
-    if display_as_counts(state) {
-        config =
-            config.with_counts_background(nereids_pipeline::pipeline::CountsBackgroundConfig {
-                c: state.counts_charge_ratio(),
-            });
-    }
-
-    // Attach the user-specified fit-energy range (provenance + solver
-    // mask).  The pipeline / solver paths build a per-bin active mask
-    // from this `[E_min, E_max]` against the (already margin-extended)
-    // `energies` grid stored above (#514).  `with_fit_energy_range` is
-    // fallible: non-finite or reversed bounds are rejected here rather
-    // than silently producing an empty mask downstream.
-    config = config
-        .with_fit_energy_range(state.fit_energy_range)
-        .map_err(|e| format!("Config validation error: {e}"))?;
-
+    let edges = crate::transmission::measured_edges(state, full_energies.len())?
+        .map(|clock| clock[energy_range.start..=energy_range.end].to_vec());
+    let config = Settings::new(state, &energies, edges, resolution)?;
     Ok((config, energy_range))
 }
 
+fn calibrate_pixel(
+    state: &AppState,
+) -> Result<
+    (
+        nereids_physics::calibration::Calibration,
+        nereids_physics::calibration::CalibrationStatistics,
+    ),
+    String,
+> {
+    let (y, x) = state.selected_pixel.ok_or("Select a reference pixel")?;
+    if display_as_counts(state) {
+        return crate::counts::Acquisition::new(state)?.calibrate(y, x);
+    }
+    let (config, range) = build_fit_config(state)?;
+    let norm = state.normalized.as_ref().ok_or("Load normalized data")?;
+    let (_, h, w) = norm.transmission.dim();
+    if y >= h || x >= w {
+        return Err("Selected reference pixel is outside the detector".into());
+    }
+    let ydata: Vec<_> = range
+        .clone()
+        .map(|i| norm.transmission[[i, y, x]])
+        .collect();
+    let sigma: Vec<_> = range.map(|i| norm.uncertainty[[i, y, x]]).collect();
+    config.calibrate(&ydata, &sigma, state)
+}
+
 fn fit_pixel(state: &mut AppState) {
+    if display_as_counts(state) {
+        if let Some(p) = state.selected_pixel {
+            crate::counts::single(state, &[p]);
+        } else {
+            state.status_message = "Select a pixel".into();
+        }
+        return;
+    }
+    state.counts_pixel = None;
     state.last_fit_feedback = None;
 
     let (config, energy_range) = match build_fit_config(state) {
@@ -2268,7 +2089,7 @@ fn fit_pixel(state: &mut AppState) {
         .collect();
     let sigma: Vec<f64> = energy_range
         .clone()
-        .map(|e| norm.uncertainty[[e, y, x]].max(1e-10))
+        .map(|e| norm.uncertainty[[e, y, x]])
         .collect();
 
     let mut enabled_symbols: Vec<String> = state
@@ -2285,25 +2106,7 @@ fn fit_pixel(state: &mut AppState) {
         }
     }
 
-    let use_counts = display_as_counts(state);
-    let input = if use_counts
-        && let (Some(sample), Some(open_beam)) = (&state.sample_data, &state.open_beam_data)
-    {
-        let sample_counts: Vec<f64> = energy_range.clone().map(|e| sample[[e, y, x]]).collect();
-        let open_beam_counts: Vec<f64> =
-            energy_range.clone().map(|e| open_beam[[e, y, x]]).collect();
-        InputData::Counts {
-            sample_counts,
-            open_beam_counts,
-        }
-    } else {
-        InputData::Transmission {
-            transmission: t_spectrum,
-            uncertainty: sigma,
-        }
-    };
-
-    let result = match nereids_pipeline::pipeline::fit_spectrum_typed(&input, &config) {
+    let result = match config.single(&t_spectrum, &sigma) {
         Ok(r) => r,
         Err(e) => {
             let msg = format!("Fit error: {e}");
@@ -2353,6 +2156,28 @@ fn fit_pixel(state: &mut AppState) {
 }
 
 fn fit_roi(state: &mut AppState) {
+    if display_as_counts(state)
+        && let Some(s) = &state.sample_data
+    {
+        let (_, h, w) = s.dim();
+        let pixels: Vec<_> = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (y, x)))
+            .filter(|&(y, x)| {
+                state.rois.iter().any(|r| r.contains(y, x))
+                    && state
+                        .dead_pixels
+                        .as_ref()
+                        .is_none_or(|m| m.get((y, x)) == Some(&false))
+            })
+            .collect();
+        if pixels.is_empty() {
+            state.status_message = "Select a nonempty ROI".into();
+        } else {
+            crate::counts::single(state, &pixels);
+        }
+        return;
+    }
+    state.counts_pixel = None;
     state.last_fit_feedback = None;
 
     let (config, energy_range) = match build_fit_config(state) {
@@ -2461,42 +2286,7 @@ fn fit_roi(state: &mut AppState) {
         }
     }
 
-    let use_counts = display_as_counts(state);
-    let roi_input = if use_counts
-        && let (Some(sample), Some(open_beam)) = (&state.sample_data, &state.open_beam_data)
-    {
-        // Counts paths slice the energy axis to `energy_range` — same
-        // SAMMY EMIN/EMAX semantics as the LM transmission path above.
-        let sample_counts: Vec<f64> = energy_range
-            .clone()
-            .map(|t| {
-                pixels
-                    .iter()
-                    .map(|&(y, x)| sample[[t, y, x]].max(0.0))
-                    .sum::<f64>()
-            })
-            .collect();
-        let open_beam_counts: Vec<f64> = energy_range
-            .clone()
-            .map(|t| {
-                pixels
-                    .iter()
-                    .map(|&(y, x)| open_beam[[t, y, x]].max(0.0))
-                    .sum::<f64>()
-            })
-            .collect();
-        InputData::Counts {
-            sample_counts,
-            open_beam_counts,
-        }
-    } else {
-        InputData::Transmission {
-            transmission: avg_t,
-            uncertainty: sigma,
-        }
-    };
-
-    let result = match nereids_pipeline::pipeline::fit_spectrum_typed(&roi_input, &config) {
+    let result = match config.single(&avg_t, &sigma) {
         Ok(r) => r,
         Err(e) => {
             let msg = format!("ROI fit error: {e}");
@@ -2548,11 +2338,15 @@ fn fit_roi(state: &mut AppState) {
 pub fn run_spatial_map(state: &mut AppState) {
     state.last_fit_feedback = None;
 
-    let (config, energy_range) = match build_fit_config(state) {
-        Ok(c) => c,
-        Err(e) => {
-            state.status_message = e;
-            return;
+    let transmission = if display_as_counts(state) {
+        None
+    } else {
+        match build_fit_config(state) {
+            Ok(config) => Some(config),
+            Err(error) => {
+                state.status_message = error;
+                return;
+            }
         }
     };
 
@@ -2564,6 +2358,14 @@ pub fn run_spatial_map(state: &mut AppState) {
     // Combine dead_pixels with ROI mask: pixels outside all ROIs are treated as dead.
     let shape = norm.transmission.shape();
     let (height, width) = (shape[1], shape[2]);
+    if state
+        .dead_pixels
+        .as_ref()
+        .is_some_and(|m| m.dim() != (height, width))
+    {
+        state.status_message = "Dead-pixel mask dimensions differ from the detector".into();
+        return;
+    }
     let dead_pixels = if !state.rois.is_empty() {
         let mut mask = ndarray::Array2::from_elem((height, width), true);
         for roi in &state.rois {
@@ -2601,115 +2403,48 @@ pub fn run_spatial_map(state: &mut AppState) {
     let (fp, progress) = crate::state::FittingProgress::new(n_live);
     let cancel = Arc::clone(&fp.cancel);
     state.fitting_progress = Some(fp);
-    let sample_data = state.sample_data.clone();
-    let use_counts = display_as_counts(state);
-    let open_beam_data = state.open_beam_data.clone();
-
-    // Clone the egui context so the background thread can poke the GUI
-    // event loop directly via ctx.request_repaint().  This sends an
-    // OS-level wake signal — far more reliable than timer-based repaints
-    // when rayon saturates the CPU.
-    let ctx = state.egui_ctx.clone();
-
-    // Build a DEDICATED rayon pool for per-pixel fitting.
-    //
-    // spatial_map uses par_iter over pixels, and each pixel's forward-model
-    // evaluation calls broadened_cross_sections / unbroadened_cross_sections
-    // which ALSO use par_iter on the global rayon pool.  If both the outer
-    // pixel loop and the inner physics functions share the global pool, all
-    // pool threads block on inner par_iter tasks that can only run when outer
-    // tasks yield — creating massive contention and effectively deadlocking
-    // the pool (especially with heavy temperature fitting).
-    //
-    // By running the outer pixel loop on a dedicated pool, the inner physics
-    // par_iter calls dispatch to the *global* pool instead.  The two pools
-    // are independent, so there is no nested contention.
-    let n_threads = std::thread::available_parallelism()
-        .map(|n| n.get().saturating_sub(1).max(1))
-        .unwrap_or(1);
-    let pool = match rayon::ThreadPoolBuilder::new()
-        .num_threads(n_threads)
-        .build()
-    {
-        Ok(p) => p,
-        Err(e) => {
-            tracing::error!(error = %e, "rayon pool creation failed for spatial fit");
-            state.status_message = format!("Failed to create thread pool: {e}");
-            state.is_fitting = false;
-            state.fitting_progress = None;
-            return;
-        }
-    };
-
-    tracing::info!(threads = n_threads, "spawning spatial-fit thread");
-    std::thread::spawn(move || {
-        let _span = tracing::info_span!("spatial_map").entered();
-        // Watcher thread: poke the GUI every 100ms so the progress bar
-        // repaints.  Uses near-zero CPU (sleep + one syscall per wake).
-        let done_flag = Arc::new(AtomicBool::new(false));
-        let watcher = {
-            let done = Arc::clone(&done_flag);
-            let repaint_ctx = ctx.clone();
-            std::thread::spawn(move || {
-                while !done.load(Ordering::Relaxed) {
-                    if let Some(ref c) = repaint_ctx {
-                        c.request_repaint();
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                }
-                // One final poke so the completion frame renders immediately.
-                if let Some(ref c) = repaint_ctx {
-                    c.request_repaint();
-                }
-            })
-        };
-
-        // Run spatial_map_typed on the dedicated pool so its par_iter doesn't
-        // share the global pool with inner physics par_iter calls.
-        //
-        // SAMMY EMIN/EMAX-equivalent fit-energy-range restriction (#514):
-        // when `state.fit_energy_range` is set, `build_fit_config` slices
-        // the energy grid to `energy_range` (with kernel-margin extension);
-        // here we slice the per-pixel data views to the same axis-0 range
-        // so the pipeline's shape-validation passes and per-pixel fits see
-        // a grid consistent with the configured `energies`.
-        let input = if use_counts
-            && let (Some(sample), Some(open_beam)) = (&sample_data, &open_beam_data)
-        {
-            nereids_pipeline::spatial::InputData3D::Counts {
-                sample_counts: sample.slice(s![energy_range.clone(), .., ..]),
-                open_beam_counts: open_beam.slice(s![energy_range.clone(), .., ..]),
+    let Some((config, energy_range)) = transmission else {
+        let acquisition = crate::counts::Acquisition::new(state);
+        let ctx = state.egui_ctx.clone();
+        std::thread::spawn(move || {
+            let result = acquisition
+                .and_then(|a| {
+                    a.map(dead_pixels.as_ref(), &|done, _| {
+                        progress.store(done, Ordering::Relaxed);
+                        if let Some(ctx) = &ctx {
+                            ctx.request_repaint();
+                        }
+                    })
+                })
+                .map(|(shared, fits)| (shared, Some(fits)));
+            if !cancel.load(Ordering::Relaxed) {
+                let _ = tx.send(result);
             }
-        } else {
-            nereids_pipeline::spatial::InputData3D::Transmission {
-                transmission: norm.transmission.slice(s![energy_range.clone(), .., ..]),
-                uncertainty: norm.uncertainty.slice(s![energy_range.clone(), .., ..]),
+            if let Some(ctx) = ctx {
+                ctx.request_repaint();
             }
-        };
-        let result = pool.install(|| {
-            nereids_pipeline::spatial::spatial_map_typed(
-                &input,
-                &config,
-                dead_pixels.as_ref(),
-                Some(&cancel),
-                Some(&progress),
-            )
         });
-
-        // Signal watcher to stop, then send result.
-        done_flag.store(true, Ordering::Relaxed);
-        watcher.join().ok();
-
-        match result {
-            Ok(r) => {
-                if !cancel.load(Ordering::Relaxed) {
-                    let _ = tx.send(Ok(r));
+        return;
+    };
+    let ctx = state.egui_ctx.clone();
+    std::thread::spawn(move || {
+        let result = config.map(
+            norm.transmission.slice(s![energy_range.clone(), .., ..]),
+            norm.uncertainty.slice(s![energy_range, .., ..]),
+            dead_pixels.as_ref(),
+            &|done, _| {
+                progress.store(done, Ordering::Relaxed);
+                if let Some(ctx) = &ctx {
+                    ctx.request_repaint();
                 }
-            }
-            Err(nereids_pipeline::error::PipelineError::Cancelled) => {}
-            Err(e) => {
-                let _ = tx.send(Err(format!("{e}")));
-            }
+                cancel.load(Ordering::Relaxed)
+            },
+        );
+        if !cancel.load(Ordering::Relaxed) {
+            let _ = tx.send(result.map(|r| (r, None)));
+        }
+        if let Some(ctx) = ctx {
+            ctx.request_repaint();
         }
     });
 }
@@ -2717,6 +2452,7 @@ pub fn run_spatial_map(state: &mut AppState) {
 #[cfg(test)]
 mod fit_input_tests {
     use super::*;
+    use crate::state::IsotopeEntry;
 
     #[test]
     fn saved_input_choice_selects_pair_or_normalized_data() {
@@ -2746,6 +2482,9 @@ mod fit_input_tests {
     #[test]
     fn counts_fit_uses_sample_to_open_beam_charge() {
         let mut state = AppState {
+            spectrum_values: Some(Arc::new(vec![100.0, 101.0, 102.0])),
+            spectrum_unit: nereids_io::spectrum::SpectrumUnit::TofMicroseconds,
+            spectrum_kind: nereids_io::spectrum::SpectrumValueKind::BinEdges,
             proton_charge_sample: 12.0,
             proton_charge_ob: 2.0,
             sample_data: Some(Arc::new(ndarray::Array3::ones((2, 1, 1)))),
@@ -2768,12 +2507,12 @@ mod fit_input_tests {
             }],
             ..AppState::default()
         };
-        let (config, _) = build_fit_config(&state).unwrap();
-        assert_eq!(config.counts_background().unwrap().c, 6.0);
+        let config = crate::counts::Acquisition::new(&state).unwrap();
+        assert_eq!(config.template.exposure_ratio, 6.0);
         state.counts_charge_ratio_override = Some(1.0);
         state.proton_charge_sample = 20.0;
-        let (config, _) = build_fit_config(&state).unwrap();
-        assert_eq!(config.counts_background().unwrap().c, 1.0);
+        let config = crate::counts::Acquisition::new(&state).unwrap();
+        assert_eq!(config.template.exposure_ratio, 1.0);
         state.counts_charge_ratio_override = None;
         assert_eq!(state.counts_charge_ratio(), 10.0);
         state.input_mode = InputMode::Hdf5Histogram;

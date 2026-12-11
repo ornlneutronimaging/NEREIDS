@@ -75,75 +75,21 @@ energy for inspection.
 > calibrate → pin → fit workflow is unaffected; for production spatial maps, pin
 > the calibrated kernel via `as_tabulated()` (which is plan-cached).
 
-## The calibrate → pin → fit procedure
+## Calibrate on a reference
 
-Instrument resolution and flight-path geometry are **beamline constants**;
-density, temperature, background and normalization are **per-measurement**. So:
-
-1. **Calibrate** — measure a calibrant of *known* density and temperature; fit
-   the resolution parameters with `ρ, T` fixed.
-2. **Pin** — keep the calibrated resolution; switch to the sample (same geometry).
-3. **Fit** — fit the sample `ρ` / `T` / both with the resolution pinned; re-fit
-   background and normalization per measurement.
-
-### `calibrate_resolution`
+Pass measured detector times, a known reference composition and its temperature. Supply the starting time offset and flight path with bounds. For the Gaussian family the three shape parameters are the timing width in microseconds, path width in metres and decay time in microseconds.
 
 ```python
-cal = nereids.calibrate_resolution(
-    energies, data, uncertainty,
-    family="udr_corr",                  # "gaussian" | "udr_corr" | "ic"
-    isotopes=[(hf, 5e-5)],              # KNOWN calibrant composition + density
-    temperature_k=300.0,                # KNOWN calibrant temperature
-    base_udr=udr,                       # required for family="udr_corr"
-    restarts=2,
+calibration, statistics = nereids.calibrate_transmission(
+    times_us, ref_transmission, ref_sigma, [(hf, known_density)], temperature_k=300.,
+    t0_us=(0., -5., 5.), flight_path_m=(25., 24., 26.),
+    shape=[(1., 0., 5.), 0.001, 0.],
 )
-print(cal)                # ResolutionCalibration(family=udr_corr, chi2/dof=..., converged=..., n_free_params=2, bounds_hit=[])
-print(cal.params())       # decoded fitted parameters
-calibrated = cal.as_tabulated()         # pin this into the sample fit
+sample = nereids.fit_transmission(times_us, transmission, sigma, [(hf, 5e-5)],
+                                 fit_temperature=True, calibration=calibration)
 ```
 
-The families calibrate different knobs:
-
-| family       | fits                                        | meaning                                   |
-|--------------|---------------------------------------------|-------------------------------------------|
-| `gaussian`   | `Δt, ΔL`                                    | analytical Gaussian width                 |
-| `udr_corr`   | `s(E)=s0·(E/E_ref)^p` on a base UDR         | trust the MC *shape*, calibrate its width |
-| `ic`         | `α(E)=e^c0·√E+e^c1`, `β`, `R` (⊗ PSR triangle) | full bounded analytic moderator shape     |
-
-The `ic` family fits the **complete bounded Ikeda–Carpenter shape**: the
-prompt law `α(E) = e^{c0}·√E + e^{c1}` is *positive at every energy by
-construction* (the coefficients are exp-encoded — a calibration can no longer
-return an `a1 < 0` that flips α negative below the fit window), and the
-storage rate `β` and mixing fraction `R ∈ [0, 1]` are free within physics
-bounds. The kernel is convolved with the SNS PSR (accumulator-ring) channel
-triangle — FWHM `psr_fwhm_ns` (default 350 ns, the value the VENUS FTS file
-header records as already folded into the *tabulated* kernel; `0` disables).
-Pass `fit_psr=True` to also fit the triangle FWHM as a 5th parameter.
-The PSR fold applies to `ic` only: tabulated/UDR kernels already carry it in
-the file and are never re-folded.
-
-Every result echoes `n_free_params` and `bounds_hit` — a list of
-`"name:lower"` / `"name:upper"` strings for parameters pinned at a box bound.
-A pinned bound flags a degenerate direction: e.g. an eV-regime calibrant with
-no storage tail drives `R → 0` (`"r:lower"`), and on that β↔R ridge the
-reported `β` carries no information.
-
-Use `.as_tabulated()` for `udr_corr` / `ic` (a `TabulatedResolution` to pass as
-`resolution=`); use `.gaussian_params()` → `(delta_t_us, delta_l_m)` for the
-Gaussian family. For `ic`, `cal.params()` returns the decoded
-`{a0, a1, beta, r, psr_fwhm_us}` (the raw `theta` is ln/box-encoded optimizer
-space).
-
-### Pin and fit the sample
-
-```python
-fit = nereids.fit_spectrum_typed(
-    sample_T, sample_unc, energies, [(hf, 1e-4)],
-    temperature_k=300.0, fit_temperature=True,   # recover ρ and T
-    resolution=calibrated,                        # PINNED
-)
-print(fit.densities, fit.temperature_k, fit.reduced_chi_squared)
-```
+For counts, use `calibrate_counts(sample_counts, open_counts, bin_edges_us, isotopes, ...)`. Both paths support Gaussian widths, width corrections to a tabulated kernel and moderator pulse parameters. A moderator grid contains minimum and maximum energy in eV, reference energy count and pulse sample count. Transmission moderator parameters are the two prompt rate coefficients, storage rate, storage fraction, burst sigma and channel FWHM. Counts use constant prompt and storage rates and a constant storage fraction.
 
 ## Choosing a calibrant (important)
 
@@ -154,7 +100,7 @@ calibrant yields a contaminated, non-transferable result:
   enough — at a strong resonance the cross-section is thousands of barns, so even
   a thin foil is optically thick at the peak and its self-shielding / multiple
   scattering would be soaked into the "resolution".
-- **Model the background / normalization** during calibration (`fit_background=True`),
+- **Model the background / normalization** during calibration using the background and normalization coefficient bounds,
   then re-fit it per sample (it does not transfer).
 - **Same geometry** for calibrant and sample (flight path, sample-to-detector).
 
@@ -168,20 +114,4 @@ calibrant yields a contaminated, non-transferable result:
   right-skewed pulse's centroid lags by ~1/α(E), shifting a broadened dip's
   apparent energy. For the `a1=0` prompt law that lag is **≈1/√E — the same basis as
   a flight-path (`L_scale`) error** (leading-order for `a1≠0`) — so absolute dip
-  position cannot distinguish an asymmetric kernel from a small `L` miscalibration. By default `calibrate_resolution`
-  **pins** the energy scale (`fit_t0=fit_l_scale=False`): a pure shape/width fit on
-  the already energy-calibrated grid. The cross-family χ² then discriminates on
-  shape **and** position, which is honest only when `(t0, L)` are independently
-  known; otherwise the position part is confounded with `L`.
-- **To handle position honestly, fit the *shared* energy scale under a metrology
-  prior.** Set `fit_t0=True` / `fit_l_scale=True` (centered at `t0_center_us` /
-  `l_scale_center`, with Gaussian priors `t0_prior_us` / `l_scale_prior` from the
-  instrument's flight-path / timing metrology). The fit reports `position_t0_us`,
-  `position_l_scale`, and `prior_penalty`. **Do not fit position with a flat
-  prior** — a free `L_scale` absorbs the asymmetric-kernel lag and corrupts the
-  calibrated width. With a weak prior, family discrimination collapses toward the
-  position-independent *skew/tail* evidence only (χ²/dof ≈ 1.1–1.3 in synthetic
-  Hf-177 studies), so report it as a function of the prior strength rather than
-  claiming strong discrimination.
-- A worked end-to-end example (build the models, calibrate, pin, fit) is in
-  `examples/notebooks/workflows/06_resolution_calibration.ipynb`.
+  position cannot distinguish an asymmetric kernel from a small `L` miscalibration. Fit the time offset and flight path within bounds supported by instrument metrology, and inspect their covariance with the fitted resolution parameters.

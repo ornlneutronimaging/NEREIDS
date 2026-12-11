@@ -1,6 +1,28 @@
 # Key each table by its nextest binary ID and test name (joined by ::), or its pytest node ID.
 # Set kind to closed-form, published, or other-implementation. Give source, or fixture with generator and version.
 
+"nereids-transmission::lm::nist::misra1a" = { kind = "published", source = "NIST StRD Misra1a, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Misra1a.dat" }
+"nereids-transmission::lm::nist::chwirut2" = { kind = "published", source = "NIST StRD Chwirut2, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Chwirut2.dat" }
+"nereids-transmission::lm::nist::danwood" = { kind = "published", source = "NIST StRD DanWood, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/DanWood.dat" }
+"nereids-transmission::lm::nist::gauss1" = { kind = "published", source = "NIST StRD Gauss1, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Gauss1.dat" }
+"nereids-transmission::lm::nist::lanczos3" = { kind = "published", source = "NIST StRD Lanczos3, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Lanczos3.dat" }
+"nereids-transmission::lm::nist::box_bod" = { kind = "published", source = "NIST StRD BoxBOD, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/BoxBOD.dat" }
+"nereids-transmission::lm::nist::thurber" = { kind = "published", source = "NIST StRD Thurber, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Thurber.dat" }
+"nereids-transmission::lm::nist::mgh10" = { kind = "published", source = "NIST StRD MGH10, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/MGH10.dat" }
+"nereids-transmission::lm::nist::eckerle4" = { kind = "published", source = "NIST StRD Eckerle4, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Eckerle4.dat" }
+"nereids-transmission::lm::tests::weighted_normal_equations" = { kind = "closed-form", source = "For x=(0,1,2), weights=(1,1/4,1), y=(1,2,5), XTWX=[[9,9],[9,17]]/4 and XTWy=[13,21]/2." }
+"nereids-transmission::lm::tests::upper_bound_covariance" = { kind = "closed-form", source = "With slope 1, intercept is sum(w*(y-x))/sum(w)=17/9 and its variance is 1/sum(w)=4/9." }
+"nereids-transmission::lm::tests::insufficient_points_and_fixed_parameter" = { kind = "closed-form", source = "Rank(X) <= number of included rows. At x=0 the slope column vanishes, leaving an intercept of unit variance whether the slope is fixed or free." }
+"nereids-transmission::lm::tests::invalid_standard_deviations" = { kind = "closed-form", source = "Gaussian diagonal precision weights 1/sigma^2 require finite positive standard deviations." }
+"nereids-transmission::lm::tests::invalid_inputs_and_overflow" = { kind = "closed-form", source = "Finite observations and feasible starts define the weighted objective. The square of 1e300 exceeds binary64 range." }
+"nereids-transmission::lm::tests::nonfinite_model_outputs" = { kind = "closed-form", source = "A real least-squares linearization requires finite f and df/dtheta on included rows." }
+"nereids-transmission::lm::tests::singular_design" = { kind = "closed-form", source = "Two repeated rows (1,1) give determinant zero." }
+"nereids-transmission::lm::tests::iteration_limit_state" = { kind = "closed-form", source = "For y=2, f(p)=p at p=0, the damped normal equation gives p1=2/(1+0.001). For y=5 on [0,1], the minimum is at p=1 with RSS=16." }
+"nereids-transmission::lm::tests::scipy_bounded_regressions" = { kind = "other-implementation", fixture = "crates/nereids-transmission/tests/data/scipy_reference.txt", generator = "crates/nereids-transmission/tests/data/scipy_reference.py", version = "SciPy 1.18.1" }
+"nereids-transmission::lm::tests::rounded_linear_solution" = { kind = "closed-form", source = "For y=7p=29 the solution is 29/7 rounded to binary64; its unit-weight variance is 1/49." }
+
+"nereids-transmission::lm::tests::nearly_parallel_columns" = { kind = "closed-form", source = "For x=(-1,0,1), y=(1,-2,1)+0.01x and f=a+b(1+1e-6x), orthogonality gives b=10000, a=-b and RSS=6." }
+"nereids-transmission::lm::tests::logarithm_domain" = { kind = "closed-form", source = "The real solution of log(p)=-10 is p=exp(-10)." }
 ["nereids-io::endf::tests::fe56_distribution_names"]
 kind = "published"
 source = "NNDC ENDF/B-VIII.0 neutron release notes p. 14, https://www.nndc.bnl.gov/endf-b8.0/lists/neutrons-releaseNotes.pdf; IAEA ENDF/B-VIII.0 neutron directory, https://www-nds.iaea.org/public/download-endf/ENDF-B-VIII.0/n/"
@@ -859,6 +881,88 @@ fixture = "tests/data/rml/neutral-threshold.csv"
 generator = "scripts/rml_reference.py, neutral s-wave single-level exit cross section integrated from the channel opening with the free-gas velocity kernel and differentiated in temperature"
 version = "mpmath 1.3.0, 70 decimal digits"
 
+["nereids-counts::poisson::tests::rate_and_included_bins"]
+kind = "closed-form"
+source = "mu_i = theta x_i gives theta = sum(y)/sum(x) and variance theta/sum(x), including observed zeros. For seven counts, a rate bounded above by two has no interior covariance direction. Identical grids at the interior maximum of seven yield a measured shift of zero."
+
+["nereids-counts::poisson::tests::open_and_sample"]
+kind = "closed-form"
+source = "Independent Poisson arms give phi = O, T = S/(2 O), and Fisher variance of log(T) = 1/S + 1/O."
+
+["nereids-counts::poisson::tests::held_transmission"]
+kind = "closed-form"
+source = "At T = 1/2 both arm means equal phi. The reduced MLE is (O+S)/2 and its variance is phi/2."
+
+["nereids-counts::poisson::tests::deviance_values"]
+kind = "closed-form"
+source = "D/2 = sum(mu-y+y ln(y/mu)). For y=1 and mu=1+2^-30 use the Taylor series of t-ln(1+t)."
+
+["nereids-counts::poisson::tests::invalid_acquisition_and_domain"]
+kind = "closed-form"
+source = "A positive total is required. The Poisson log likelihood and Fisher derivatives must be finite on included bins."
+
+["nereids-counts::poisson::tests::invalid_shapes_and_bounds"]
+kind = "closed-form"
+source = "J has one row per model bin and one column per parameter. The box requires ordered endpoints and a finite starting point."
+
+["nereids-counts::poisson::tests::insufficient_or_singular_information"]
+kind = "closed-form"
+source = "rank(J^T W J) cannot exceed the number of included bins or the number of linearly independent columns of J."
+
+["nereids-counts::poisson::tests::limit_returns_last_state"]
+kind = "closed-form"
+source = "For y=(1,0), mu=(1,exp(t)), the scoring increment is -1, half deviance exp(t), and variance exp(-t)."
+
+["nereids-counts::poisson::tests::no_admissible_descent"]
+kind = "closed-form"
+source = "For y=3 the deviance at mu=10 exceeds that at mu=2, for every nonzero displacement in the supplied map."
+
+["nereids-counts::poisson::tests::exponential"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/tests/data/exponential.csv"
+generator = "crates/nereids-counts/tests/data/generate.py"
+version = "SciPy 1.18.1, L-BFGS-B"
+
+["nereids-counts::poisson::tests::bounded_slope"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/tests/data/bounded_slope.csv"
+generator = "crates/nereids-counts/tests/data/generate.py"
+version = "SciPy 1.18.1, L-BFGS-B"
+
+["nereids-counts::poisson::tests::sparse_exponential"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/tests/data/sparse_exponential.csv"
+generator = "crates/nereids-counts/tests/data/generate.py"
+version = "SciPy 1.18.1, L-BFGS-B"
+
+["nereids-counts::poisson::tests::peaks"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/tests/data/peaks.csv"
+generator = "crates/nereids-counts/tests/data/generate.py"
+version = "SciPy 1.18.1, L-BFGS-B"
+
+["nereids-counts::poisson::tests::bounded_peaks"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/tests/data/bounded_peaks.csv"
+generator = "crates/nereids-counts/tests/data/generate.py"
+version = "SciPy 1.18.1, L-BFGS-B"
+
+["nereids-counts::poisson::tests::leave_zero_mean_boundary"]
+kind = "closed-form"
+source = "At b=5, d(log L)/da=15/(a+5)-2 gives a=2.5 and Var(a)=[1/a+1/(a+5)]^-1=1.875."
+
+["nereids-counts::poisson::tests::equal_deviance_overshoot"]
+kind = "closed-form"
+source = "The MLE solves 1/4 + (7/4)t^2 - (13/64)t^4 = 2 inside [0,2]. Even symmetry gives identical deviance at opposite endpoints. For mu = exp(p) and y = 4, the first Fisher step from zero is 3 and crosses the domain p < 2. The maximum likelihood estimate is ln(4)."
+
+["nereids-counts::poisson::tests::correlated_score"]
+kind = "closed-form"
+source = "Exact saturation of two independent bins gives b=(10001-10000)/1e-5 and a=10000-10000.5-b."
+
+["nereids-counts::poisson::tests::singleton_box_and_overflow"]
+kind = "closed-form"
+source = "A singleton interval admits only its endpoint; the inverse on its zero-dimensional tangent space is empty. The scalar information (1e155)^2/1 exceeds f64::MAX."
+
 ["nereids-core::units::tests::thermal_neutron_with_time_offset"]
 kind = "published"
 source = "IAEA-TECDOC-1681, p. 23 (PDF p. 33), thermal neutron velocity 2200 m/s at 0.0253 eV. Flight time over 22 m is 10 ms."
@@ -923,11 +1027,347 @@ source = "Logarithmic midpoint of triangular half-widths 1 and 4 gives 2; piecew
 kind = "closed-form"
 source = "Convolution with a delta distribution preserves the exponential law. For W tending to zero the exponential bin has mass exp(-1/2)-exp(-5/2); for alpha tending to infinity and beta=R=1 the emission density at t=1 tends to exp(-1)."
 
+["nereids-counts::flight_time::tests::composite_polynomial_moments"]
+kind = "closed-form"
+source = "An m-node Gauss-Legendre rule is exact through degree 2m-1. On [a,b] the integral of ((u-a)/(b-a))^k is (b-a)/(k+1); the k=0 moment is the interval length."
+
+["nereids-counts::flight_time::tests::grid_domains"]
+kind = "closed-form"
+source = "Finite strictly increasing edges, positive lower support, nonnegative finite margins and positive order define the integration cells. Adjacent floating-point times have no representable interior node."
+
+["nereids-counts::beam_spline::tests::partition_and_polynomial_reproduction"]
+kind = "closed-form"
+source = "Cubic B-splines form a partition of unity. For knots t, the linear precision coefficients are the means of consecutive triples t[i+1..i+4], and the cubic monomial blossom is their product."
+
+["nereids-counts::beam_spline::tests::geometric_knot_spacing_and_flux"]
+kind = "closed-form"
+source = "Three equally spaced interior log-time knots on [1,16] are 2,4,8. The Greville coefficients reproduce u there and the corresponding flux is exp(u)."
+
+["nereids-counts::beam_spline::tests::scipy_nonuniform_basis"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/beam_spline/scipy_basis.csv"
+generator = "crates/nereids-counts/src/beam_spline/generate.py"
+version = "SciPy 1.18.1, scipy.interpolate.BSpline"
+
+["nereids-counts::beam_spline::tests::spline_domains"]
+kind = "closed-form"
+source = "A clamped cubic over d distinct breakpoints needs d+2 finite coefficients. A basis evaluation requires a node in the closed knot range, and finite positive f64 flux excludes exp(1000) and exp(-1000)."
+
+["nereids-counts::beam_spline::tests::nonfinite_log_flux"]
+kind = "closed-form"
+source = "IEEE 754 binary64 overflow in the computed basis-weighted sum makes log intensity non-finite."
+
+["nereids-transmission::model::tests::beer_lambert_group_and_baseline"]
+kind = "closed-form"
+source = "Beer-Lambert T=N exp(-n(0.25*2+0.75*6))+B, dT/dn=-5N exp(-5n); N=c0+c1 ln(E/8)+c2 ln(E/8)^2 and B=A+B1/sqrt(E)+C sqrt(E)+D exp(-F/sqrt(E))."
+
+["nereids-transmission::model::tests::gaussian_line_quadrature"]
+kind = "closed-form"
+source = "Convolution of A exp(-((E-c)/w)^2) with a unit-mass Gaussian of width W gives width hypot(w,W) and amplitude A*w/hypot(w,W); sampled linear segments allow absolute error 5e-5."
+
+["nereids-transmission::model::tests::fitted_flight_times_and_width"]
+kind = "closed-form"
+source = "Two Gaussian transmission dips under Gaussian convolution with w_total^2=w_line^2+w_kernel^2, CODATA kinetic energy, and deterministic sinusoidal observation residuals."
+
+["nereids-transmission::model::tests::derivative_consistency"]
+kind = "other-implementation"
+source = "Consistency only: symmetric prediction differences independently assembled in the test, against each observation-major Jacobian column."
+validation = "consistency"
+
+["nereids-transmission::model::sammy::tr007"]
+kind = "other-implementation"
+source = "SAMMY SAMTRY TR007, tests/data/samtry/tr007_fe56_transmission_doppler_resolution/answers/raa.plt all Th_initial rows converted to transmission using the deck thickness and spin-group abundances. Finite response limits: ORNL/TM-9179/R8 III.C.1.c."
+
+["nereids-transmission::model::sammy::tr022"]
+kind = "other-implementation"
+source = "SAMMY SAMTRY TR022, tests/data/samtry/tr022_fe56_transmission_exp_tail/answers/raa.plt all Th_initial rows converted to transmission using the deck thickness and spin-group abundances. Finite response limits: ORNL/TM-9179/R8 III.C.1.c."
+
+["nereids-transmission::model::sammy::tr047"]
+kind = "other-implementation"
+source = "SAMMY SAMTRY TR047, tests/data/samtry/tr047_fe56_transmission_cooled/answers/raa.plt all Th_initial rows converted to transmission using the deck thickness and spin-group abundances. Finite response limits: ORNL/TM-9179/R8 III.C.1.c."
+
+["nereids-transmission::model::tests::rebound_kernel_delay"]
+kind = "closed-form"
+source = "A normalized triangular kernel of mean delay 1 us maps T(t)=0.6+0.01(t-100) to T(t-1); subtract the detector origin of 1 us separately at the fitted path of 30 m."
+
+["nereids-transmission::model::tests::time_origin_stencil_at_bounds"]
+kind = "closed-form"
+source = "For a transparent sample and B=sqrt(E), the derivative with respect to t0 is sqrt(E)/(t-t0) at either endpoint of the allowed interval."
+
+["nereids-transmission::model::tests::moderator_rates_and_physical_path"]
+kind = "closed-form"
+source = "For alpha(E)=0.5 sqrt(E)+1, alpha(4)=2. A normalized moderator kernel preserves a constant exp(-1) transmission. Positive neutron flight length is required independently of free shape parameters."
+
+["nereids-counts::model_tests::density_gain_and_log_transmission_variance"]
+kind = "closed-form"
+source = "For constant flux and cross section, n=-ln(S/(c O))/sigma and Var(ln T)=1/S+1/O on each included interval. The beam rate is O/width. Excluded bins contribute zero expected counts. Near-zero resolved flight times with positive open flux and finite attenuation yield positive means in both arms."
+
+["nereids-counts::model_tests::sample_normalization_and_group_density"]
+kind = "closed-form"
+source = "Grouped sigma=0.25(2)+0.75(6)=5 barns. With known T=1/2 and c=2, N=S/(c O T)=0.8. At z=1 and coefficients (c0,0.12,-0.02), c0=0.7. Cubic splines have four plus the number of interior knots coefficients. Positive Fisher variances require all nine basis functions to be observed. Eight interior knots are log-uniform between the retained flight bounds."
+
+["nereids-counts::model_tests::delta_bins_and_analytic_jacobian"]
+kind = "consistency"
+source = "Analytic columns compared with symmetric parameter displacements of 1e-5. The identity kernel integrates constant phi and phi T over the 1 us bins."
+
+["nereids-counts::model_tests::map_and_invalid_acquisitions"]
+kind = "closed-form"
+source = "Poisson log likelihood with zero total has no identifiable finite beam gain. Invalid masks and edges violate one entry per bin, and constant cross sections have no resolved temperature signature. Two completed fits report (2, 2). With one pooled fit and three regions, cancellation before the last region retains two regional outcomes, including the masked region error."
+
+["nereids-physics::resolution::tests::prepared_rows_match_plain_at_window_edges"]
+kind = "consistency"
+source = "Direct per-call resolution quadrature for narrow lines at both window edges and the interior on two flight paths. A normalized row maps one to one."
+
+["nereids-physics::resolution::tests::broaden_uses_current_grid_and_kernel"]
+kind = "consistency"
+source = "Direct per-call resolution quadrature with a rebound flight path or an edited working grid."
+
+["nereids-transmission::fit::tests::density_variance_and_weighted_normalization"]
+kind = "closed-form"
+source = "Beer-Lambert T=exp(-2.5*0.4), Var(n)=1/sum((2.5*T/s)^2). Weighted normalization mean is 33750/13125 with variance 1/13125. For D=0 the derivative of D exp(-F/sqrt(E)) with respect to F vanishes for all energies."
+
+["nereids-transmission::fit::tests::mapped_spectra_and_cancellation"]
+kind = "closed-form"
+source = "At constant unit cross section the bounded solution is max(0,-ln(T)) independently at each pixel. A zero standard deviation invalidates that pixel, and cancellation after two records gives a two-pixel prefix. Infinite variance gives zero inverse-variance weight. Each remaining unit-cross-section observation gives density minus log transmission. The first regional mean is (0.5+1)/2 with uncertainty hypot(3,4)/2 = 2.5. The second has one contributor at 0.25 with uncertainty 2.5. Their fitted constant is 0.5 with standard error 2.5/sqrt(2). A bin excluded throughout the region consumes no observation. A zero-column exponent and a bound-constrained normalization have no interior regional standard error. Globally weightless early bins yield the same domain as in a single fit."
+
+["nereids-transmission::fit::tests::configuration_and_observation_errors"]
+kind = "closed-form"
+source = "Weighted least squares needs positive sigmas, matching observation lengths, distinct detector times, and at least one included observation per independently determined free parameter. A constant cross section has no resolved line and fixed flight geometry cannot be calibrated. Beer-Lambert attenuation for unit cross section on two disjoint bins."
+
+["nereids-transmission::fit::tests::gaussian_calibration"]
+kind = "closed-form"
+source = "Convolution of exp(-((E-c)/w)^2) with a unit-area Gaussian of width k multiplies its depth by w/hypot(w,k). Two independent lines at 6.4 and 10.3 eV use t0=0.7 us, L=25.05 m and timing width 1.7 us, with a sinusoidal perturbation of amplitude 1e-4."
+
+["nereids-transmission::fit::tests::poisson_trace_contrast_and_survey"]
+kind = "closed-form"
+source = "T0=exp(-0.6), T1=exp(-0.612), contrast T0-T1, Poisson sigma=sqrt(T0/1e6). Peak SNR strictly greater than three detects the stronger trace. The optical depth increment at zero trace density is exactly zero. No interior parameter exists for a covariance-normalized grid shift at the density bound."
+
+["nereids-transmission::fit::tests::excluded_resonance_is_unidentifiable"]
+kind = "closed-form"
+source = "Excluding the sole line at 10 eV leaves two observed windows ending at 9.5 eV and starting at 10.5 eV."
+
+["nereids-transmission::fit::tests::density_temperature_coverage"]
+tier = "slow"
+kind = "closed-form"
+source = "One-standard-deviation Gaussian coverage erf(1/sqrt(2))=0.682689492, with binomial sampling deviation sqrt(N*p*(1-p)) over 160 fixed-seed independent noise draws at n=0.0001 and T=300 K."
+
+["nereids-transmission::fit::tests::errors_identify_physical_inputs"]
+kind = "closed-form"
+source = "A reference with zero areal density has no foil attenuation. Energies must be finite and strictly positive, and the trace areal density c*1e-6*sum(n) must be representable. With only t0 and path free, solver column 1 denotes path. An interval between adjacent floating-point values has no interior node for a three-point stencil."
+
+["nereids-counts::model_tests::scipy_sloped_beam_and_reference_calibration"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/detector_counts.csv"
+generator = "crates/nereids-counts/src/model_tests/generate.py"
+version = "SciPy 1.18.1 adaptive Gauss-Kronrod quadrature of a single Breit-Wigner line and exponentially modified Gaussian delay"
+
+["tests/test_counts.py::test_measured_edges_and_reference_only_geometry"]
+kind = "closed-form"
+source = "A histogram with K bins has K+1 measured edges; geometry is fixed in the counts likelihood."
+
+["tests/test_counts.py::test_fixed_transmission_normalization_and_pixel_errors"]
+kind = "closed-form"
+source = "For T=1, fitted Anorm=S/(c O)=0.4, and both fitted means equal observations. A zero-count region cannot estimate a beam gain."
+
+["tests/test_counts.py::test_joint_density_temperature_coverage"]
+tier = "slow"
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/thermal_counts.csv"
+generator = "crates/nereids-counts/src/model_tests/generate.py"
+version = "SciPy 1.18.1 Gauss-Hermite quadrature, 400 K, n=0.00015, 160 independent Poisson draws with seed 17531. Acceptance interval 88 to 129 of 160 for nominal 68.27% marginal coverage."
+
+["tests/test_counts.py::test_measured_counts_cube"]
+tier = "open"
+kind = "closed-form"
+source = "Poisson deviance is nonnegative at every valid fitted pixel. Server supplies the measured cube and independent evaluation."
+
+["nereids-counts::model_tests::thermal_jacobian_and_resonance_window"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/thermal_bin.csv"
+generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, single-level Breit-Wigner cross section broadened at 400 K, integrated through a Gaussian of width 0.04 us."
+version = "CPython 3.15, 256 velocity and 512 flight-time midpoint panels. The Jacobian check uses central differences at 400 K with a 0.01 K displacement. A resonance-only mask supplies no off-resonance normalization."
+
+["nereids-counts::model_tests::pooled_shape_and_model_domains"]
+kind = "closed-form"
+source = "A linear log-beam has Bernstein coefficients ln(gain) + 0.8 i/3. Independent midpoint integration of exp(-0.1 E n) gives sample counts for densities 0.03 and 0.55. No quadrature exists at order zero, negative normalization is unphysical, and a zero iteration limit preserves the initial state."
+
+["nereids-counts::poisson::tests::cutoff_rate_converges"]
+kind = "closed-form"
+source = "Discontinuous linear mean with a relative 1e-12 jump on either side of the exact Poisson optimum at rate one."
+
+["tests/test_counts.py::test_measured_histogram_requires_recorded_edges"]
+kind = "closed-form"
+source = "A histogram with K counts and K energy centers supplies no measured time-bin boundaries."
+
+["tests/test_counts.py::test_grouped_fixed_density_has_held_covariance"]
+kind = "closed-form"
+source = "At fixed zero group density the transmission is unity and the held parameter has no estimated variance."
+
+["nereids-transmission::lm::tests::discontinuous_prediction_at_the_mean"]
+kind = "closed-form"
+source = "For two equally weighted observations 1 ± a, the smooth constant model has mean 1, residual variance 2a² and standard error a = 1e-5. The piecewise prediction has a multiplicative perturbation of ±1e-12."
+
+["nereids-transmission::model::tests::fitted_flight_times_and_width_direct_log"]
+kind = "closed-form"
+source = "Optical depth -ln(1 - d) for two Gaussian dips. Gaussian convolution combines widths in quadrature and scales each depth by the intrinsic width divided by the combined width. Two lines at 6.4 and 10.3 eV use t0 = 0.7 us, L = 25.05 m and timing width 1.7 us."
+
+["nereids-transmission::lm::tests::uphill_jump_rejects_small_predicted_gain"]
+kind = "closed-form"
+source = "For data 1.000001 ± 0.125 at p=1, the unit-slope step predicts a chi-square decrease of 2e-12. Multiplying the prediction by 1.001 above p=1 raises chi-square by more than 2e-6 at the trial point, and every positive step is uphill."
+
 ["nereids-testref::sammy::tests::isotopic_abundance_assignments"]
 kind = "published"
 source = "ORNL/TM-9179/R8, Tables VI A.1 and VI B.2, isotopic abundances and IFLISO, applied to tests/data/samtry/tr007_fe56_transmission_doppler_resolution/."
 
-["nereids-fitting::resolution_calib::tests::bounds_hit_reports_pinned_parameter"]
-tier = "open"
+["nereids-transmission::fit::tests::prompt_moderator_reference"]
+kind = "other-implementation"
+source = "tests/data/zero_storage.csv generated by the adjacent zero_storage.py with SciPy 1.18.1 quad, integrating the zero-storage prompt gamma density alpha^3 t^2 exp(-alpha*t)/2 and two intrinsic Gaussian transmission dips."
+
+["tests/test_transmission.py::test_weighted_normalization_and_fit_window"]
 kind = "closed-form"
-source = "The synthetic zero-tail response has storage fraction R = 0, the lower parameter bound."
+source = "The fitted constant is sum(w*y)/sum(w), with variance 1/sum(w) and w=1/sigma^2. Single-level Breit-Wigner attenuation restricted to positive flight times."
+
+["tests/test_transmission.py::test_density_map_and_cancellation"]
+kind = "closed-form"
+source = "Single-level Breit-Wigner s-wave cross section, ENDF-102 section 2.1.1, with Beer-Lambert attenuation and areal density 0.00015. The two selected pixels have arithmetic mean (0.5+1)/2 = 0.75."
+
+["tests/test_transmission.py::test_calibration_exchange"]
+kind = "other-implementation"
+source = "crates/nereids-counts/src/model_tests/detector_counts.csv from generate.py (SciPy 1.18.1 quadrature), summed over detector edges [97, 101, 102, 103, 107] microseconds, and single-level Breit-Wigner transmission at 10 m and zero time offset."
+
+["nereids-gui::bin/nereids-gui::transmission::tests::fit_options_from_settings"]
+kind = "closed-form"
+source = "At nominal path 20 m and time zero 2 microseconds, the 4 to 16 eV fit window gives reference energy sqrt(4*16)=8 eV, path bounds 19 to 21 m and time offset bounds -8 to 12 microseconds."
+
+["tests/test_transmission.py::test_mcp_reference_calibration"]
+kind = "other-implementation"
+source = "crates/nereids-counts/src/model_tests/detector_counts.csv from generate.py (SciPy 1.18.1 quadrature), summed over detector edges [97, 101, 102, 103, 107] microseconds, and closed-form single-level Breit-Wigner transmission at 10 m and zero time offset."
+
+["nereids-transmission::lm::tests::exact_exponential_amplitudes"]
+kind = "closed-form"
+source = "y(x) = 2 (1/2)^x + 3 (4/5)^x for x = 0 through 7, including an upper bound of 3 on the second amplitude."
+
+["nereids-transmission::lm::tests::exact_straight_line"]
+kind = "closed-form"
+source = "y = 4 + 2x at x = -1, 0, 1 has exactly zero residual."
+
+["nereids-transmission::fit::tests::exact_two_group_densities"]
+kind = "closed-form"
+source = "Beer–Lambert product exp(-2500 n1) exp(-1000 E n2) at n1 = 0.00012 and n2 = 0.00003 atoms/barn."
+
+["nereids-transmission::fit::tests::reference_geometry_termination"]
+kind = "closed-form"
+source = "Single-level Breit–Wigner total cross section with a 50 eV resonance, neutron and capture widths of 0.15 and 0.8 eV, a 10 m path and zero time offset; Beer–Lambert transmission at 0.00015 atoms/barn."
+
+["nereids-transmission::fit::tests::noisy_thermometry_termination"]
+kind = "consistency"
+source = "First seeded Gaussian draw of the density-temperature coverage fixture, with the projected chi-square reduction criterion of 1e-8 times the residual variance. Symmetric parameter perturbations of the bin-integrated SLBW prediction with Doppler broadening, Gaussian resolution, log-energy normalization and additive background."
+
+["nereids-transmission::lm::tests::relative_step_uphill_bound"]
+kind = "closed-form"
+source = "Two unit-weight observations of 1+1e-9. At p=1 the unit-slope model predicts gain 2e-18; jumps of 2e-9 and 1e-3 yield uphill chi-square changes below and above the scaled-step bound."
+
+["nereids-transmission::fit::tests::grid::joint_grid_recovery"]
+tier = "slow"
+kind = "other-implementation"
+fixture = "crates/nereids-transmission/tests/data/grid_points.csv"
+generator = "crates/nereids-transmission/tests/data/grid_quadrature.py"
+version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947."
+
+["nereids-transmission::fit::tests::grid::grid_limit_returns_shift"]
+tier = "slow"
+kind = "other-implementation"
+fixture = "crates/nereids-transmission/tests/data/grid_points.csv"
+generator = "crates/nereids-transmission/tests/data/grid_quadrature.py"
+version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947."
+
+["nereids-counts::model_tests::grid::joint_grid_recovery"]
+tier = "slow"
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/grid_counts.csv"
+generator = "crates/nereids-transmission/tests/data/grid_quadrature.py"
+version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947."
+
+["nereids-counts::model_tests::grid::poisson_grid_recovery"]
+tier = "slow"
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/grid_counts.csv"
+generator = "crates/nereids-transmission/tests/data/grid_quadrature.py"
+version = "SciPy 1.18.1, 96-point Gauss-Hermite free-gas and Gaussian response integrals, 24-point Gauss-Legendre time integration, 296 K and seed 1947."
+
+["nereids-physics::resolution::tests::gaussian_quadratic_moment"]
+kind = "closed-form"
+source = "Gaussian second central moment of the exp(-x²/W²) density is W²/2. Folding (E−10)² at e therefore gives (e−10)² + W²/2."
+
+["nereids-counts::model_tests::pooled_temperature_region"]
+tier = "slow"
+kind = "consistency"
+fixture = "crates/nereids-counts/src/model_tests/temperature_region.csv"
+generator = "Headless GUI synthetic acquisition, seed 1947. Gaussian bin-integrated means with 296 K Fe-56 and F-19 at 250 and 450 micro-atoms/barn, sampled as Poisson counts and summed over 35 pixels. Columns are open and sample counts in 240 equal detector bins from 221 to 281 microseconds."
+version = "GUI harness 87ecb94d with bin-integrated Gaussian source"
+
+["nereids-counts::model_tests::indistinguishable_densities_are_named"]
+kind = "closed-form"
+source = "For identical cross sections, transmission depends only on the sum of the two densities. Their Fisher columns are equal. The gain is independently determined by the open beam."
+
+["nereids-counts::poisson::tests::transient_zero_column"]
+kind = "closed-form"
+source = "Means 10+x and 10+xy match 12 and 16 at x=2, y=3. At x=0 the y column vanishes. The variance of y is (16+9*12)/4 at the optimum."
+
+["tests/test_transmission.py::test_bin_flux_and_orientation"]
+kind = "closed-form"
+source = "A delta response integrates the background 1/t to log(b/a)/(b−a) with flat flux and 2/(a+b) with incident rate proportional to t."
+
+["tests/test_transmission.py::test_common_bin_integrals"]
+tier = "slow"
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/grid_counts.csv"
+generator = "crates/nereids-transmission/tests/data/grid_quadrature.py"
+version = "SciPy 1.18.1, thermal and detector response integration at 296 K. Both fits use the same rounded sample and open means."
+
+["nereids-physics::resolution::tests::refinement::resonant_point_quadrature"]
+kind = "other-implementation"
+fixture = "crates/nereids-physics/tests/data/voigt_reference.csv"
+generator = "crates/nereids-physics/tests/data/voigt_reference.py"
+version = "SciPy 1.18.1 Voigt profile of a Lorentzian with 0.08 eV half-width and a Gaussian detector response."
+
+["nereids-physics::resolution::tests::refinement::resonant_bin_quadrature"]
+kind = "other-implementation"
+fixture = "crates/nereids-physics/tests/data/voigt_reference.csv"
+generator = "crates/nereids-physics/tests/data/voigt_reference.py"
+version = "SciPy 1.18.1 quadrature of the Voigt profile over four detector-time bins and the flat-flux mass over positive flight times for a path-dependent exponentially modified Gaussian."
+
+["nereids-physics::resolution::tests::refinement::resonant_tail_moment"]
+kind = "other-implementation"
+fixture = "crates/nereids-physics/tests/data/voigt_reference.csv"
+generator = "crates/nereids-physics/tests/data/voigt_reference.py"
+version = "SciPy 1.18.1 root of the ex-Gaussian mode equation and analytic second moment of independent Gaussian and exponential delays."
+
+["nereids-transmission::fit::tests::grid::poisson_ratio_weight_bias"]
+kind = "other-implementation"
+fixture = "crates/nereids-transmission/tests/data/weight_bias.csv"
+generator = "crates/nereids-transmission/tests/data/weight_bias.py"
+version = "SciPy 1.18.1 independent free-gas and detector quadrature, independent Poisson arms from NumPy PCG64 seed 1947. The linearized weighted fit projects the bin displacement −(1+2T)/B onto the two density derivatives, with expected open count B."
+
+["nereids-counts::model_tests::poisson_joint_geometry_calibration"]
+kind = "other-implementation"
+fixture = "crates/nereids-counts/src/model_tests/geometry_counts.csv"
+generator = "crates/nereids-counts/src/model_tests/generate_calibration.py, rate 12000/us and transmission exp(-0.02 E) at t0 = 1.7 us and L = 9.75 m. Poisson draws use exponential arrivals with seed 979. Analytic derivatives of the integrated means give the Fisher standard errors after profiling the shared log beam gain."
+version = "CPython 3.15, 512 midpoint panels per detector bin"
+
+
+["nereids-transmission::model::tests::gaussian_geometry_columns"]
+kind = "closed-form"
+source = "Gaussian line convolved with Gaussian resolution: deficit A w exp(-(E-c)^2/V)/sqrt(V), V=w^2+(2 E)^2 ((dt/t)^2+(dL/L)^2), E proportional to (L/t)^2. Differentiate in time origin, path and Gaussian widths at an integer padding interval count. The mode-centered exponential tail has zero first derivative at zero decay. Binned derivatives of all five geometry parameters are compared with central differences on independently rebuilt grids at two refinements. A free time origin must admit both derivative probes when the first bin starts at 83 us."
+
+["nereids-counts::model_tests::grid::saturated_detector_bins"]
+kind = "other-implementation"
+fixture = "crates/nereids-transmission/tests/data/saturated.csv"
+generator = "crates/nereids-transmission/tests/data/saturated.py"
+version = "SciPy 1.18.1, independent SLBW attenuation, Gaussian CDF and composite 20-point Gauss-Legendre integration."
+
+["nereids-transmission::fit::tests::grid::saturated_detector_bins"]
+kind = "other-implementation"
+fixture = "crates/nereids-transmission/tests/data/saturated.csv"
+generator = "crates/nereids-transmission/tests/data/saturated.py"
+version = "SciPy 1.18.1, SLBW and Voigt attenuation with Gaussian and exponentially modified Gaussian bin probabilities, integrated by composite 20-point Gauss-Legendre quadrature."

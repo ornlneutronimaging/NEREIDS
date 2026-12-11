@@ -1,0 +1,160 @@
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import nereids
+
+
+def _reference():
+    isotope = nereids.create_resonance_data(26, 56, 55., 1e-5, [(50., 0.5, 0.15, 0.8)], formalism="slbw")
+    times = np.linspace(97., 107., 41)
+    energy = 0.5 * 1.67492749804e-27 * (1e7 / times)**2 / 1.602176634e-19
+    k2 = 2 * 939565420.52 * (55 / 56)**2 * energy / 197326980.4**2
+    neutron = .15 * np.sqrt(energy / 50.)
+    total = neutron + .8
+    xs = np.pi / (100 * k2) * neutron * total / ((energy - 50.)**2 + (total / 2)**2)
+    return [(isotope, .00015)], times, np.exp(-.00015 * xs), np.full(times.shape, .001)
+
+
+def _counts_reference():
+    path = Path(__file__).resolve().parents[1] / "crates/nereids-counts/src/model_tests/detector_counts.csv"
+    counts = np.rint(np.loadtxt(path, delimiter=",") * 1e7).astype(np.uint64)
+    boundaries = np.array([0, 4, 5, 6, 10])
+    edges = 97. + boundaries
+    beam, sample = np.add.reduceat(counts, boundaries[:-1], axis=0).T
+    coeff = .32 * (np.linspace(edges[0] - 7*.6 - 38*.7, edges[-1] + 7*.6 + .7, 4) - 102.)
+    return edges, beam, sample, coeff
+
+
+def test_weighted_normalization_and_fit_window():
+    isotope, times, _, sigma = _reference()
+    times, sigma = times[:4], sigma[:4] * [2, 4, 1, 0]
+    fit = nereids.fit_transmission(times, [1, 2, 3, np.nan], sigma, [(isotope[0][0], 0.)],
+                                  flight_path_m=10., fix_densities=True, temperature_k=0.,
+                                  excluded=[False, False, False, True], normalization=[(1., 0., 5.), 0., 0.])
+    assert fit.normalization[0] == pytest.approx((.25 + 2/16 + 3) / (.25 + 1/16 + 1))
+    assert fit.covariance[0][0] == pytest.approx(1e-6 / (.25 + 1/16 + 1))
+    assert fit.reference_energy_ev == pytest.approx(0.5 * 1.67492749804e-27 * 1e14 / (1.602176634e-19 * times[0] * times[2]))
+
+    isotope, times, values, sigma = _reference()
+    fit = nereids.fit_transmission(np.r_[0., times], np.r_[0., values], np.r_[1., sigma], isotope,
+                                  temperature_k=0., flight_path_m=10., fit_energy_range=(1., 100.))
+    assert fit.densities[0] == pytest.approx(.00015, rel=1e-5)
+
+
+def test_density_map_and_cancellation():
+    isotope, times, values, sigma = _reference()
+    cube = np.tile(values[:, None, None], (1, 2, 2))
+    fit = nereids.map_transmission(times, cube, np.broadcast_to(sigma[:, None, None], cube.shape), isotope,
+                                  temperature_k=0., flight_path_m=10., progress=lambda done, total: done == 2)
+    assert not fit.complete and fit.n_converged == 2 and fit.n_failed == 0
+    np.testing.assert_allclose(fit.density_maps[0, 0], .00015, rtol=1e-5)
+
+    flat = np.broadcast_to([[[.5, 1., 9.]]], (len(times), 1, 3))
+    errors = np.broadcast_to([[[1., 2., 1.]]], flat.shape)
+    region = nereids.map_transmission(times, flat, errors, [(isotope[0][0], 0.)], temperature_k=0.,
+                                      fix_densities=True, flight_path_m=10., normalization=[(1., 0., 10.), 0., 0.],
+                                      region_mask=[[True, True, False]])
+    assert region.held_nuisance == (("Normalization(0)", "Free", True),)
+    assert region.region_fit.normalization[0] == pytest.approx(.75)
+    np.testing.assert_allclose(region.normalization_maps[0], .75)
+
+
+def test_calibration_exchange():
+    isotope, times, values, sigma = _reference()
+    c, stats = nereids.calibrate_transmission(times, values, sigma, isotope, temperature_k=0.,
+                                      t0_us=(.02, -.3, .3), flight_path_m=(10.001, 9.9, 10.1))
+    assert stats["chi_square"] >= 0 and stats["degrees_of_freedom"] == len(times)-2
+    assert c.t0_us == pytest.approx(0., abs=.002)
+    assert c.flight_path_m == pytest.approx(10., abs=.0002)
+    args = dict(calibration=nereids.Calibration.from_dict(c.as_dict()), fixed_log_beam=[0.] * 4,
+                normalization=[(1., .01, 3.), (0.,)*3, (0.,)*3])
+    fit = nereids.fit_counts([80], [100], [100., 101.], [], **args)
+    assert fit.normalization[0] == pytest.approx(.8)
+    edges, beam, sample, coeff = _counts_reference()
+    c, stats = nereids.calibrate_counts(sample, beam, edges, isotope, temperature_k=0.,
+                                t0_us=(.04, -.3, .3), flight_path_m=10., shape=(.6, 0., .7),
+                                nodes_per_bin=12, fixed_log_beam=coeff, c=1.3)
+    assert stats["deviance"] >= 0 and stats["termination"] == "stationary"
+    assert c.t0_us == pytest.approx(0., abs=2e-6)
+    result = nereids.fit_transmission(times, np.full_like(times, .8), sigma, [(isotope[0][0], 0.)],
+                                     calibration=c.as_dict(), temperature_k=0., fix_densities=True,
+                                     normalization=[(1., .01, 3.), 0., 0.])
+    assert result.normalization[0] == pytest.approx(.8)
+
+
+def test_mcp_reference_calibration():
+    pytest.importorskip("fastmcp")
+    from nereids.mcp import server
+
+    _, times, y, sigma = _reference()
+    entry = {"isotope": "Fe-56", "initial_density": .00015, "synthetic_resonance": {
+        "awr": 55., "scattering_radius": 1e-5, "formalism": "slbw",
+        "resonances": [[50., .5, .15, .8]]}}
+    c = server.calibrate_transmission(times.tolist(), y.tolist(), sigma.tolist(), [entry],
+                                      dict(temperature_k=0., t0_us=(.02,-.3,.3), flight_path_m=(10.001,9.9,10.1)))
+    assert c["calibration"]["t0_us"] == pytest.approx(0., abs=.002)
+    assert c["calibration"]["flight_path_m"] == pytest.approx(10., abs=.0002)
+    edges, beam, sample, coeff = _counts_reference()
+    c = server.calibrate_counts(sample.tolist(), beam.tolist(), edges.tolist(), [entry],
+                                dict(temperature_k=0., t0_us=(.04,-.3,.3), flight_path_m=10., shape=(.6,0.,.7),
+                                     fixed_log_beam=coeff.tolist(), nodes_per_bin=12, c=1.3))
+    assert c["calibration"]["t0_us"] == pytest.approx(0., abs=2e-6)
+
+
+def test_bin_flux_and_orientation():
+    isotope, _, _, _ = _reference()
+    edges = np.array([98., 100., 103., 107.])
+    centres = (edges[:-1] + edges[1:]) / 2
+    scale = np.sqrt(0.5 * 1.67492749804e-27 / 1.602176634e-19) * 1e7
+    args = dict(flight_path_m=10., temperature_k=0., fix_densities=True,
+                normalization=[(.45, 0., 1.), 0., 0.], background=[0., 0., 1/scale, 0., 0.])
+    isotopes = [(isotope[0][0], 0.)]
+    flux = [(98., 98.), (107., 107.)]
+    for bins, times in [(edges, centres), (edges[::-1], centres[::-1])]:
+        y = .5 + 1/times
+        fit = nereids.fit_transmission(times, y, np.full(3, .001), isotopes,
+                                       bin_edges_us=bins, incident_flux=flux, **args)
+        assert fit.bin_averaged and fit.normalization[0] == pytest.approx(.5, abs=1e-12)
+        np.testing.assert_allclose(fit.predicted, y, atol=1e-12, rtol=0)
+    y = .5 + np.diff(np.log(edges))/np.diff(edges)
+    flat = nereids.map_transmission(None, y[:, None, None], np.full((3, 1, 1), .001), isotopes,
+                                    bin_edges_us=edges, **args)
+    assert flat.fits[0, 0].bin_averaged
+    assert flat.fits[0, 0].normalization[0] == pytest.approx(.5, abs=1e-12)
+    centre, half_width, height = 98.9, .01, 200.
+    flux = [(98., 1.), (centre-half_width, 1.), (centre, 1.+height), (centre+half_width, 1.), (107., 1.)]
+    a, b = centre-half_width, centre+half_width
+    triangle = height/half_width * (b*np.log1p(half_width/centre) - a*np.log1p(half_width/a))
+    y[0] = .5 + (np.log(edges[1]/edges[0]) + triangle)/(edges[1]-edges[0]+height*half_width)
+    narrow = nereids.fit_transmission(centres, y, np.full(3, .001), isotopes,
+                                      bin_edges_us=edges, incident_flux=flux, **args)
+    np.testing.assert_allclose(narrow.predicted, y, atol=1e-12, rtol=0)
+    with pytest.raises(ValueError):
+        nereids.fit_transmission(centres, y, np.ones(3), isotopes, bin_edges_us=edges[::-1], **args)
+    with pytest.raises(ValueError):
+        nereids.fit_transmission(centres, y, np.ones(3), isotopes, incident_flux=flux, **args)
+
+
+@pytest.mark.skipif(os.getenv("NEREIDS_BIN_QUADRATURE") != "1", reason="slow: joint thermometry on paired detector arms")
+def test_common_bin_integrals():
+    isotopes = [(nereids.create_resonance_data(z, a, mass, 1e-5, [(e, .5, .15, .8)], formalism="slbw"), start)
+                for z, a, mass, e, start in [(26, 56, 55, 48, .00022), (9, 19, 19, 58, .00040)]]
+    path = Path(__file__).resolve().parents[1] / "crates/nereids-counts/src/model_tests/grid_counts.csv"
+    table = np.loadtxt(path, delimiter=",")
+    args = dict(flight_path_m=25., t0_us=2., fit_temperature=True, temperature_k=290.,
+                temperature_bounds=(100., 600.), delta_t_us=1., delta_l_m=.01)
+    for width in [.125, .25, 2.]:
+        lo, beam, sample, _, _ = table[table[:, 0] == width, 1:].T
+        edges = np.r_[lo, lo[-1]+width]
+        y = sample/beam
+        ratio = nereids.fit_transmission(None, y, np.full_like(y, .001), isotopes, bin_edges_us=edges, **args)
+        counts = nereids.fit_counts(sample.astype(np.uint64), beam.astype(np.uint64), edges, isotopes,
+                                     fixed_log_beam=[np.log(1e10)]*4, nodes_per_bin=1, **args)
+        assert ratio.bin_averaged
+        for fit in (ratio, counts):
+            np.testing.assert_allclose(fit.densities, [.00025, .00045], rtol=1e-5, atol=0)
+            assert abs(fit.temperature_k-296.) < .05
+            assert fit.max_grid_shift <= .1

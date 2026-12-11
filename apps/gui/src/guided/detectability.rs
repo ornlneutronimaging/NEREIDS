@@ -585,7 +585,7 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
 
 /// Run detectability analysis for all trace candidates against the matrix.
 fn run_detectability(state: &mut AppState) {
-    use nereids_pipeline::detectability::{TraceDetectabilityConfig, trace_detectability};
+    use nereids_transmission::detectability::{TraceConfig, TraceWindow, trace_detectability};
 
     let matrix_isotopes: Vec<_> = state
         .detect_matrix_entries
@@ -626,8 +626,9 @@ fn run_detectability(state: &mut AppState) {
         }
     };
 
-    let config = TraceDetectabilityConfig {
-        matrix_isotopes: &matrix_isotopes,
+    let members: Vec<_> = matrix_isotopes.iter().map(|(d, n)| (d, *n)).collect();
+    let config = TraceWindow {
+        matrix: &members,
         energies: &energies,
         i0: state.detect_i0,
         temperature_k: state.detect_temperature_k,
@@ -642,11 +643,15 @@ fn run_detectability(state: &mut AppState) {
             Some(rd) => rd,
             None => continue,
         };
-        match trace_detectability(&config, trace_rd, trace_entry.concentration_ppm) {
+        match trace_detectability(&TraceConfig {
+            window: &config,
+            trace: trace_rd,
+            trace_ppm: trace_entry.concentration_ppm,
+        }) {
             Ok(report) => results.push((trace_entry.symbol.clone(), report)),
             Err(e) => {
                 state.status_message =
-                    format!("Detectability error for {}: {}", trace_entry.symbol, e);
+                    format!("Detectability error for {}: {:?}", trace_entry.symbol, e);
                 n_errors += 1;
             }
         }

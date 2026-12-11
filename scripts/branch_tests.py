@@ -104,7 +104,7 @@ def references(names, reasons):
         expected = tier(reasons[name]) if name in reasons else None
         if entry.get("tier") != expected:
             raise SystemExit(f"{name}: expected tier {expected!r}, got {entry.get('tier')!r}")
-        if not isinstance(entry, dict) or entry.get("kind") not in {"closed-form", "published", "other-implementation"}:
+        if not isinstance(entry, dict) or entry.get("kind") not in {"closed-form", "published", "other-implementation", "consistency"}:
             raise SystemExit(f"{name}: invalid reference kind")
         if isinstance(entry.get("source"), str) and entry["source"].strip():
             continue
@@ -131,22 +131,23 @@ def run(rust, python):
         subprocess.run(["cargo", "nextest", "run", "--profile", "lean", "--build-jobs", "2", "-j", "2",
                         *args, "-E", " | ".join(filters)], check=True)
     if python:
-        subprocess.run([sys.executable, "-m", "pytest", "--rootdir=.", "--timeout=2", *python], check=True)
+        subprocess.run([sys.executable, "-m", "pytest", "--rootdir=.", "--timeout=2", "-v", *python], check=True)
 
 
 if __name__ == "__main__":
     files = set(sources())
-    python = python_files(sorted(files))
+    workspace = workspace_files()
+    python = python_files(workspace)
     if sys.argv[1:] == ["needs-python"]:
         print("true" if python else "false")
     else:
-        workspace = workspace_files()
         reasons = {}
         rust = rust_cases(files, rust_annotations(workspace), reasons)
-        collection = sorted(set(python) | set(python_tier_files(workspace)))
-        cases = [c for c in python_cases(collection, reasons) if c.split("::")[0] in python]
+        python_tier_files(workspace)
+        cases = python_cases(python, reasons)
         if sys.argv[1:] == ["references"]:
-            references(rust.keys() | set(cases), reasons)
+            registered = set(python_files(files))
+            references(rust.keys() | {c for c in cases if c.split("::")[0] in registered}, reasons)
         elif sys.argv[1:] == ["lean"]:
             run(rust, [c for c in cases if c not in reasons])
         else:

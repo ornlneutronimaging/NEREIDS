@@ -1,10 +1,15 @@
+mod detector;
+mod flight_time;
 mod gaussian;
 mod grid;
 pub mod ikeda_carpenter;
+mod prepared;
 mod tabulated;
 
+pub use detector::DetectorQuadrature;
+pub use flight_time::{FlightTimeGrid, GridError};
 pub use gaussian::GaussianParams;
-pub use grid::{WorkingGrid, working_grid};
+pub use grid::{WorkingGrid, refine_energy_grid, working_grid};
 pub use ikeda_carpenter::IkedaCarpenter;
 use nereids_core::units::EnergyScale;
 use std::sync::Arc;
@@ -12,6 +17,8 @@ pub use tabulated::TabulatedResolution;
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum ResolutionError {
+    #[error(transparent)]
+    FlightGrid(#[from] GridError),
     #[error("energies must be finite, positive and strictly increasing")]
     UnsortedEnergies,
     #[error("spectrum length differs from grid length")]
@@ -26,6 +33,8 @@ pub enum ResolutionError {
     InvalidTime,
     #[error("resolution support exceeds the representable working grid")]
     GridRange,
+    #[error("quadrature cell limit reached at refinement level {level}")]
+    GridNotConverged { level: usize },
     #[error("{0}")]
     InvalidFormat(String),
 }
@@ -138,6 +147,117 @@ impl Resolution {
         ))
     }
 
+    /// Bounds true flight times contributing to a detector-time interval in microseconds relative to t0.
+    ///
+    /// The omitted flat-flux bin mass below zero may be at most 1e-8 times the bin width. Tabulated and moderator kernels use their zero-flight limit below the origin.
+    pub fn detector_flight_bounds(
+        &self,
+        early: f64,
+        late: f64,
+    ) -> Result<(f64, f64), ResolutionError> {
+        self.detector_axis_bounds(&[early, late])
+    }
+
+    /// True flight-time bounds in microseconds with at most 1e-8 of each flat-flux bin omitted at the origin.
+    pub fn detector_axis_bounds(&self, edges: &[f64]) -> Result<(f64, f64), ResolutionError> {
+        if edges.len() < 2
+            || edges.iter().any(|&x| !x.is_finite() || x <= 0.)
+            || edges.windows(2).any(|w| w[0] >= w[1])
+        {
+            return Err(ResolutionError::InvalidTime);
+        }
+        let (early, late) = (edges[0], edges[edges.len() - 1]);
+        let (lo, hi) = self.detector_support(early, late)?;
+        if lo > 0. {
+            return Ok((lo, hi));
+        }
+        let origin = self.kernel(0., f64::MAX);
+        let extent = match self {
+            Self::Gaussian(g) => {
+                let slope = 7. * g.delta_l_m() / g.flight_path_m();
+                if slope >= 1. {
+                    return Err(ResolutionError::GridRange);
+                }
+                -lo * (1. + slope) / (1. - slope)
+            }
+            _ => (origin.support().1 - early).max(0.),
+        };
+        let rule = FlightTimeGrid::on_boundaries(vec![0., 1.], 12)?;
+        let scale = EnergyScale::nominal(self.flight_path_m());
+        let decreasing_after = match self {
+            Self::Gaussian(_) => 0.,
+            Self::Tabulated(t) => t.decreasing_after(None),
+            Self::IkedaCarpenter(ic) => ic.decreasing_after(),
+        };
+        let mut cut = early;
+        for bin in edges.windows(2) {
+            let limit = 1e-8 * (bin[1] - bin[0]);
+            let integrate = |a: f64, b: f64| -> f64 {
+                rule.nodes()
+                    .iter()
+                    .zip(rule.weights())
+                    .map(|(&x, &w)| {
+                        let t = (b - a).mul_add(x, a);
+                        let variable;
+                        let kernel = match self {
+                            Self::Gaussian(g) if g.delta_l_m() == 0. => &origin,
+                            _ if t <= 0. && !matches!(self, Self::Gaussian(_)) => &origin,
+                            _ => {
+                                variable = self.kernel(t.abs(), scale.energy_ev(t.abs()));
+                                &variable
+                            }
+                        };
+                        w * kernel.probability(bin[0] - t, bin[1] - t)
+                    })
+                    .sum::<f64>()
+                    * (b - a)
+            };
+            let mut mass = 0.;
+            for i in 0..16 {
+                mass += integrate(
+                    -extent * (1. - f64::from(i) / 16.),
+                    -extent * (1. - f64::from(i + 1) / 16.),
+                );
+            }
+            if mass >= limit {
+                return Err(ResolutionError::GridRange);
+            }
+            for i in 0..16 {
+                let a = cut * f64::from(i) / 16.;
+                let b = cut * f64::from(i + 1) / 16.;
+                let panel = integrate(a, b);
+                if mass + panel >= limit {
+                    let (mut left, mut right) = (a, b);
+                    for _ in 0..36 {
+                        let mid = left.midpoint(right);
+                        if mass + integrate(a, mid) <= limit {
+                            left = mid;
+                        } else {
+                            right = mid;
+                        }
+                    }
+                    cut = left;
+                    break;
+                }
+                mass += panel;
+            }
+            if bin[0] - cut >= decreasing_after {
+                break;
+            }
+        }
+        if cut <= 0. {
+            return Err(ResolutionError::GridRange);
+        }
+        Ok((cut, hi))
+    }
+
+    fn detector_support(&self, early: f64, late: f64) -> Result<(f64, f64), ResolutionError> {
+        match self {
+            Self::Gaussian(g) => Ok(g.detector_flight_bounds(early, late)),
+            _ => self.flight_bounds(early, late),
+        }
+    }
+
     /// Integrate the detection-time distribution over consecutive half-open bins.
     pub fn detector_bin_probabilities(
         &self,
@@ -152,10 +272,21 @@ impl Resolution {
             return Err(ResolutionError::InvalidTime);
         }
         let scale = EnergyScale::nominal(self.flight_path_m());
+        let constant = match self {
+            Self::Gaussian(g) if g.delta_l_m() == 0. => Some(Kernel::Gaussian(g.kernel(1.))),
+            _ => None,
+        };
         Ok(flight_times_us
             .iter()
             .map(|&t| {
-                let kernel = self.kernel(t, scale.energy_ev(t));
+                let variable;
+                let kernel = match &constant {
+                    Some(k) => k,
+                    None => {
+                        variable = self.kernel(t, scale.energy_ev(t));
+                        &variable
+                    }
+                };
                 bin_edges_us
                     .windows(2)
                     .map(|b| kernel.probability(b[0] - t, b[1] - t))
@@ -166,6 +297,23 @@ impl Resolution {
 
     /// Convolve a transmission spectrum sampled at the working energies and return values at the data energies.
     pub fn broaden(
+        &self,
+        grid: &WorkingGrid,
+        spectrum: &[f64],
+    ) -> Result<Vec<f64>, ResolutionError> {
+        if grid.energies.len() != spectrum.len() {
+            return Err(ResolutionError::LengthMismatch);
+        }
+        if let Some(prepared) = &grid.prepared
+            && prepared.matches(self, grid)
+            && spectrum.iter().all(|x| x.is_finite())
+        {
+            return prepared.apply(spectrum);
+        }
+        self.broaden_plain(grid, spectrum)
+    }
+
+    fn broaden_plain(
         &self,
         grid: &WorkingGrid,
         spectrum: &[f64],
@@ -192,11 +340,48 @@ impl Resolution {
                 .map(|&i| {
                     let e = grid.energies[i];
                     let t = scale.tof_us(e);
-                    g.kernel(t)
-                        .convolve_energy(e, 2.0 * e / t, &grid.energies, spectrum, i)
+                    let mut sum = 0.0;
+                    let mut mass = 0.0;
+                    g.kernel(t).energy_intervals(
+                        e,
+                        2.0 * e / t,
+                        &grid.energies,
+                        grid.quadratic && grid.energies.len() >= 3,
+                        |j, p, upper, curvature| {
+                            sum += (p - upper) * spectrum[j] + upper * spectrum[j + 1];
+                            if curvature != 0. {
+                                let (k, left, right) = grid.curvature_weights(j);
+                                sum -= curvature
+                                    * (left * (spectrum[k] - spectrum[k + 1])
+                                        + right * (spectrum[k + 2] - spectrum[k + 1]));
+                            }
+                            mass += p;
+                        },
+                    );
+                    if mass > 0.0 { sum / mass } else { spectrum[i] }
                 })
                 .collect());
         }
+        let mut sum = vec![0.0; grid.data_indices.len()];
+        let mut mass = vec![0.0; grid.data_indices.len()];
+        self.time_weights(grid, |row, index, p| {
+            sum[row] += p * spectrum[index];
+            mass[row] += p;
+        });
+        sum.into_iter()
+            .zip(mass)
+            .map(|(s, m)| {
+                if m > 0.0 {
+                    Ok(s / m)
+                } else {
+                    Err(ResolutionError::GridRange)
+                }
+            })
+            .collect()
+    }
+
+    fn time_weights(&self, grid: &WorkingGrid, mut visit: impl FnMut(usize, usize, f64)) {
+        let scale = EnergyScale::nominal(self.flight_path_m());
         let times: Vec<_> = grid
             .energies
             .iter()
@@ -209,8 +394,6 @@ impl Resolution {
             .rev()
             .map(|&i| times[times.len() - 1 - i])
             .collect();
-        let mut sum = vec![0.0; targets.len()];
-        let mut mass = vec![0.0; targets.len()];
         for (i, &time) in times.iter().enumerate() {
             let index = times.len() - 1 - i;
             let left = if i > 0 {
@@ -229,21 +412,9 @@ impl Resolution {
             let end = targets.partition_point(|&t| t <= right + hi);
             for j in first..end {
                 let p = kernel.probability(targets[j] - right, targets[j] - left);
-                sum[j] += p * spectrum[index];
-                mass[j] += p;
+                visit(targets.len() - 1 - j, index, p);
             }
         }
-        sum.into_iter()
-            .zip(mass)
-            .rev()
-            .map(|(s, m)| {
-                if m > 0.0 {
-                    Ok(s / m)
-                } else {
-                    Err(ResolutionError::GridRange)
-                }
-            })
-            .collect()
     }
 }
 

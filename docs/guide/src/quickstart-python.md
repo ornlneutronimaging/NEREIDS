@@ -56,11 +56,9 @@ For imaging data (3D transmission arrays), use the typed API:
 # transmission_3d: shape (n_energies, height, width)
 # uncertainty_3d:  shape (n_energies, height, width)
 
-data = nereids.from_transmission(transmission_3d, uncertainty_3d)
-result = nereids.spatial_map_typed(
-    data,
-    energies,
-    [u238],
+times_us = [nereids.energy_to_tof(e, 25.) for e in energies]
+result = nereids.map_transmission(
+    times_us, transmission_3d, uncertainty_3d, [(u238, 0.0005)],
     temperature_k=300.0,
     flight_path_m=25.0,
     delta_t_us=5.0,
@@ -75,37 +73,37 @@ print(f"Converged: {result.n_converged}/{result.n_total} pixels")
 For raw count data (Poisson-optimal fitting):
 
 ```python
-data = nereids.from_counts(sample_counts_3d, open_beam_counts_3d)
-result = nereids.spatial_map_typed(data, energies, [u238])
+result = nereids.map_counts(
+    sample_counts_3d, open_beam_counts_3d, bin_edges_us, [(u238, 0.0005)],
+    flight_path_m=flight_path_m, c=sample_charge / open_beam_charge,
+)
 ```
 
 ## Single-Spectrum Fitting
 
-Use `fit_spectrum_typed(...)` for pre-normalized transmission spectra:
+Use `fit_transmission(...)` for pre-normalized transmission spectra:
 
 ```python
 uncertainty = np.full_like(transmission, 0.01)
-fit = nereids.fit_spectrum_typed(
-    transmission,
-    uncertainty,
-    energies,
+fit = nereids.fit_transmission(
+    times_us, transmission, uncertainty,
     [(u238, 0.0005)],
-    temperature_k=300.0,
+    temperature_k=300.0, flight_path_m=25.,
 )
-print(fit.densities, fit.reduced_chi_squared)
+print(fit.densities, fit.chi_square)
 ```
 
-Use `fit_counts_spectrum_typed(...)` for raw sample/open-beam counts:
+Use `fit_counts(...)` for raw sample/open-beam counts:
 
 ```python
-fit = nereids.fit_counts_spectrum_typed(
+fit = nereids.fit_counts(
     sample_counts_1d,
     open_beam_counts_1d,
-    energies,
+    bin_edges_us,
     [(u238, 0.0005)],
-    c=sample_charge / open_beam_charge,
+    flight_path_m=flight_path_m, c=sample_charge / open_beam_charge,
 )
-print(fit.densities, fit.deviance_per_dof)
+print(fit.densities, fit.half_deviance, fit.degrees_of_freedom)
 ```
 
 See the [Python API reference](./python-api.md) for argument details, shape
@@ -158,4 +156,4 @@ print(f"Peak SNR: {report.peak_snr:.1f} at {report.peak_energy_ev:.2f} eV")
 - Browse the [Python API reference](./python-api.md)
 - Read [Data I/O and NeXus/TOF](./data-io.md) for TIFF, NeXus, and TOF data handling
 - Explore the [Architecture](./architecture.md) chapter for the crate structure
-- Browse the [API Reference](api/nereids_pipeline/) for the full Rust docs
+- Browse the [API Reference](api/nereids_transmission/) for the full Rust docs

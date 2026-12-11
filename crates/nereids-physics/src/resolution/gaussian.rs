@@ -1,12 +1,15 @@
 use super::ResolutionError;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GaussianParams {
     pub(super) flight_path_m: f64,
     delta_t_us: f64,
     delta_l_m: f64,
     delta_e_us: f64,
 }
+
+const GAUSSIAN_SPAN: f64 = 7.0;
+const EXPONENTIAL_SPAN: f64 = 38.0;
 
 impl GaussianParams {
     /// Construct a Gaussian from its timing and path exp(−x²/W²) widths and exponential decay time.
@@ -66,6 +69,20 @@ impl GaussianParams {
     }
     pub fn delta_l_m(&self) -> f64 {
         self.delta_l_m
+    }
+    pub fn delta_e_us(&self) -> f64 {
+        self.delta_e_us
+    }
+    pub(super) fn detector_flight_bounds(&self, early: f64, late: f64) -> (f64, f64) {
+        let slope = GAUSSIAN_SPAN * self.delta_l_m / self.flight_path_m;
+        let low = (early - GAUSSIAN_SPAN * self.delta_t_us - EXPONENTIAL_SPAN * self.delta_e_us)
+            / (1.0 + slope);
+        let high = if slope < 1.0 {
+            (late + GAUSSIAN_SPAN * self.delta_t_us + self.delta_e_us) / (1.0 - slope)
+        } else {
+            f64::INFINITY
+        };
+        (low, high)
     }
     pub(super) fn time_width(&self, flight: f64) -> f64 {
         self.delta_t_us
@@ -143,16 +160,16 @@ impl Gaussian {
         }
         Self { width, decay, mode }
     }
-    pub(super) fn convolve_energy(
+    pub(super) fn energy_intervals(
         &self,
         center: f64,
         jacobian: f64,
         energies: &[f64],
-        spectrum: &[f64],
-        index: usize,
-    ) -> f64 {
+        quadratic: bool,
+        mut visit: impl FnMut(usize, f64, f64, f64),
+    ) {
         if self.width == 0.0 && self.decay == 0.0 {
-            return spectrum[index];
+            return;
         }
         let (lo, hi) = self.support();
         let start = energies
@@ -161,57 +178,134 @@ impl Gaussian {
         let end = energies
             .partition_point(|&e| e <= center + jacobian * hi)
             .min(energies.len() - 1);
-        let mut sum = 0.0;
-        let mut norm = 0.0;
+        if quadratic && self.decay == 0. && self.width > 0. {
+            let energy_width = self.width * jacobian;
+            if energy_width.is_finite() && energy_width > 0. {
+                let edge = |e: f64| {
+                    let z = (e - center) / energy_width;
+                    let tail = 0.5 * complementary_error(z.abs());
+                    let density = if z.abs() < 28. {
+                        (-z * z).exp() / (2. * std::f64::consts::PI.sqrt())
+                    } else {
+                        0.
+                    };
+                    (
+                        z,
+                        tail,
+                        density,
+                        if density == 0. { 0. } else { z * density },
+                    )
+                };
+                let mut left = edge(energies[start]);
+                for j in start..end {
+                    let right = edge(energies[j + 1]);
+                    let (a, ta, wa, za_wa) = left;
+                    let (b, tb, wb, zb_wb) = right;
+                    left = right;
+                    let mass = if a >= 0. {
+                        ta - tb
+                    } else if b <= 0. {
+                        tb - ta
+                    } else {
+                        1. - ta - tb
+                    };
+                    if mass <= 0. {
+                        continue;
+                    }
+                    let width = energies[j + 1] - energies[j];
+                    let r = energy_width / width;
+                    let q = (center - energies[j]) / width;
+                    let moment = wa - wb;
+                    let upper = if r > 1e4 {
+                        mass * (0.5 - (a + b) / (12. * r))
+                    } else {
+                        (q * mass + r * moment).clamp(0., mass)
+                    };
+                    // Half the Gaussian integral of u(1−u), with u in [0,1].
+                    let curve = if r > 1e4 {
+                        mass / 12.
+                    } else {
+                        (0.5 * (q * (1. - q) * mass + r * (1. - 2. * q) * moment
+                            - r * r * (0.5 * mass + za_wa - zb_wb)))
+                            .clamp(0., mass / 8.)
+                    };
+                    visit(j, mass, upper, curve);
+                }
+                return;
+            }
+        }
+        if self.width > 0. {
+            let half = self.width / (2. * std::f64::consts::PI.sqrt());
+            let edge = |e: f64| {
+                let t = (e - center) / jacobian + self.mode;
+                let z = t / self.width;
+                let tail = if self.decay > 0. {
+                    0.5 * scaled_tail(z, 0.5 * self.width / self.decay, t / self.decay)
+                } else {
+                    0.
+                };
+                (t, 0.5 * complementary_error(z.abs()), (-z * z).exp(), tail)
+            };
+            let mut left = edge(energies[start]);
+            for j in start..end {
+                let right = edge(energies[j + 1]);
+                let (a, na, ea, ta) = left;
+                let (b, nb, eb, tb) = right;
+                left = right;
+                let normal = if a >= 0. {
+                    na - nb
+                } else if b <= 0. {
+                    nb - na
+                } else {
+                    1. - na - nb
+                };
+                let mass = (normal + ta - tb).clamp(0., 1.);
+                if mass == 0. {
+                    continue;
+                }
+                let width = (energies[j + 1] - energies[j]) / jacobian;
+                let g1 = half * (ea - eb) - a * normal;
+                let m1 = g1 + self.decay * mass - width * tb;
+                let upper = (m1 / width).clamp(0., mass);
+                let curve = if quadratic {
+                    // The ex-Gaussian density satisfies K + τ K′ = G.
+                    let g2 = self.width * self.width * 0.5 * normal - width * half * eb - a * g1;
+                    let m2 = g2 + 2. * self.decay * m1 - width * width * tb;
+                    (0.5 * (upper - m2 / (width * width))).clamp(0., mass / 8.)
+                } else {
+                    0.
+                };
+                visit(j, mass, upper, curve);
+            }
+            return;
+        }
         for j in start..end {
             let a = (energies[j] - center) / jacobian;
             let b = (energies[j + 1] - center) / jacobian;
-            let p = self.probability(a, b);
-            if p <= 0.0 {
+            let mass = self.probability(a, b);
+            if mass <= 0. {
                 continue;
             }
+            let t = a.max(0.);
             let width = b - a;
-            let moment = if self.width == 0.0 {
-                let t = a.max(0.0);
-                (t - a) * p + self.decay * p - (b - t) * (-b / self.decay).exp()
+            let end_mass = (-b / self.decay).exp();
+            let m1 = (t - a) * mass + self.decay * mass - (b - t) * end_mass;
+            let upper = (m1 / width).clamp(0., mass);
+            let curve = if quadratic {
+                let m2 = (t - a).powi(2) * (-t / self.decay).exp() + 2. * self.decay * m1
+                    - width * width * end_mass;
+                (0.5 * (upper - m2 / (width * width))).clamp(0., mass / 8.)
             } else {
-                let za = (a + self.mode) / self.width;
-                let zb = (b + self.mode) / self.width;
-                let normal_mass = if za > 0.0 {
-                    0.5 * (complementary_error(za) - complementary_error(zb))
-                } else {
-                    0.5 * (complementary_error(-zb) - complementary_error(-za))
-                };
-                let mut moment = self.width / (2.0 * std::f64::consts::PI.sqrt())
-                    * ((-za * za).exp() - (-zb * zb).exp())
-                    - (a + self.mode) * normal_mass;
-                if self.decay > 0.0 {
-                    moment += self.decay * p
-                        - 0.5
-                            * width
-                            * scaled_tail(
-                                zb,
-                                0.5 * self.width / self.decay,
-                                (b + self.mode) / self.decay,
-                            );
-                }
-                moment
+                0.
             };
-            let upper = (moment / width).clamp(0.0, p);
-            sum += (p - upper) * spectrum[j] + upper * spectrum[j + 1];
-            norm += p;
-        }
-        if norm > 0.0 {
-            sum / norm
-        } else {
-            spectrum[index]
+            visit(j, mass, upper, curve);
         }
     }
 
     pub(super) fn support(&self) -> (f64, f64) {
         (
-            -7.0 * self.width - self.mode,
-            7.0 * self.width + 38.0 * self.decay - self.mode,
+            -GAUSSIAN_SPAN * self.width - self.mode,
+            GAUSSIAN_SPAN * self.width + EXPONENTIAL_SPAN * self.decay - self.mode,
         )
     }
     pub(super) fn probability(&self, lo: f64, hi: f64) -> f64 {

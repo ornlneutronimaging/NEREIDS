@@ -12,7 +12,7 @@ NEREIDS uses the spectral axis first:
 ```
 
 This applies to TIFF stacks, NeXus counts, normalized transmission cubes,
-uncertainty cubes, and the arrays passed to `from_counts(...)` and
+uncertainty cubes, and the cubes passed to `map_counts(...)` and
 `from_transmission(...)`.
 
 For single spectra, use 1D arrays with shape `(n_energy,)`.
@@ -180,9 +180,7 @@ T = (C_sample / C_open_beam) * (PC_open_beam / PC_sample)
 `sample_counts` and `open_beam_counts` must have identical shape. Optional
 `dark_current` is a 2D `(height, width)` array.
 
-For fitting raw counts directly, prefer `from_counts(...)` or
-`fit_counts_spectrum_typed(...)` so the counts-KL dispatch can use the
-counts-domain likelihood.
+Use `fit_counts` for one raw spectrum and `map_counts` for paired cubes. Both require measured detector time-bin edges in microseconds.
 
 ## NeXus Histogram Loading
 
@@ -297,20 +295,13 @@ energies = nereids.tof_to_energy_centers(
 )
 ```
 
-When pairing these energies with NeXus counts, keep arrays aligned. The MCP
-workflow reverses counts to the same ascending-energy order before fitting.
-For direct Python workflows, use this pattern:
+Pass raw NeXus counts in increasing time order with their measured edges.
 
 ```python
-energies = nereids.tof_to_energy_centers(sample.tof_edges_us, flight_path_m)
-
-# load_nexus_histogram returns ascending TOF. Reverse axis 0 to align with
-# ascending energy centers.
-sample_counts = sample.counts[::-1, :, :]
-open_beam_counts = open_beam.counts[::-1, :, :]
-
-data = nereids.from_counts(sample_counts, open_beam_counts)
-result = nereids.spatial_map_typed(data, energies, [u238], c=charge_ratio)
+result = nereids.map_counts(
+    sample.counts, open_beam.counts, sample.tof_edges_us,
+    [(u238, 0.0005)], flight_path_m=flight_path_m, c=charge_ratio,
+)
 ```
 
 If you construct an energy grid yourself, make sure the grid and every
@@ -322,29 +313,26 @@ first array dimension.
 Use counts APIs when you have raw sample and open-beam counts:
 
 ```python
-fit = nereids.fit_counts_spectrum_typed(
+fit = nereids.fit_counts(
     sample_counts_1d,
     open_beam_counts_1d,
-    energies,
+    bin_edges_us,
     [(u238, 0.0005)],
-    c=charge_ratio,
+    flight_path_m=flight_path_m, c=charge_ratio,
 )
 ```
 
 Use transmission APIs when your data is already normalized:
 
 ```python
-fit = nereids.fit_spectrum_typed(
-    transmission_1d,
-    uncertainty_1d,
-    energies,
-    [(u238, 0.0005)],
+fit = nereids.fit_transmission(
+    times_us, transmission_1d, uncertainty_1d,
+    [(u238, 0.0005)], flight_path_m=flight_path_m,
 )
 ```
 
-For spatial maps, the same distinction is encoded by the input constructor:
+Fit raw count cubes with `map_counts`. Pass transmission cubes to `map_transmission`.
 
 ```python
-counts_data = nereids.from_counts(sample_counts_3d, open_beam_counts_3d)
-trans_data = nereids.from_transmission(transmission_3d, uncertainty_3d)
+mapped = nereids.map_transmission(times_us, transmission_3d, uncertainty_3d, [(u238, 0.0005)], flight_path_m=flight_path_m)
 ```

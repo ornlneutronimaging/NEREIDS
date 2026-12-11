@@ -143,9 +143,9 @@ crates/
   nereids-core/       Shared types, constants, isotope registry
   nereids-endf/       ENDF File 2 resonance parameters and File 3 cross sections
   nereids-physics/    Cross-section calculation and broadening
-  nereids-fitting/    LM and Poisson/KL optimizers
+  nereids-transmission/    Transmission fitting, calibration and mapping
   nereids-io/         ENDF retrieval and caching, TIFF/NeXus I/O, normalization
-  nereids-pipeline/   Spatial mapping orchestration
+  nereids-counts/          Joint sample and open-beam counts fitting, calibration and mapping
   nereids-testref/    SAMMY readers and resonance fixtures for tests only
 bindings/python/      PyO3 Python bindings (excluded from workspace clippy/test)
 apps/gui/             egui desktop application

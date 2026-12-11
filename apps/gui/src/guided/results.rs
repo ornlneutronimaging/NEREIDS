@@ -41,7 +41,12 @@ pub fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
     let result = state.spatial_result.as_ref().unwrap();
 
     // -- Summary Statistics Card --
-    result_widgets::summary_card(ui, result, state.uncertainty_is_estimated);
+    result_widgets::summary_card(
+        ui,
+        result,
+        state.uncertainty_is_estimated && state.counts_spatial.is_none(),
+        state.counts_spatial.as_ref(),
+    );
     ui.add_space(4.0);
 
     // -- Stat Row --
@@ -51,17 +56,26 @@ pub fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
         } else {
             0.0
         };
-        let (chi2_sum, chi2_count) = result
-            .chi_squared_map
-            .iter()
-            .zip(result.converged_map.iter())
-            .filter(|(v, c)| **c && v.is_finite())
-            .fold((0.0_f64, 0usize), |(s, n), (v, _)| (s + *v, n + 1));
-        let mean_chi2 = if chi2_count == 0 {
-            0.0
+        let (quality_label, values): (_, Vec<f64>) = if let Some(fits) = &state.counts_spatial {
+            (
+                "Mean half deviance",
+                fits.iter()
+                    .flatten()
+                    .filter_map(|r| r.as_ref().ok().map(|f| f.half_deviance))
+                    .collect(),
+            )
         } else {
-            chi2_sum / chi2_count as f64
+            (
+                "Mean χ²ᵣ",
+                result
+                    .chi_squared_map
+                    .iter()
+                    .copied()
+                    .filter(|x| x.is_finite())
+                    .collect(),
+            )
         };
+        let mean_chi2 = values.iter().sum::<f64>() / values.len() as f64;
         let n_iso = result.density_maps.len();
         let pct = format!("{conv_pct:.1}%");
         let chi2 = format!("{mean_chi2:.2}");
@@ -70,7 +84,7 @@ pub fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
             ui,
             &[
                 (&pct, "Converged"),
-                (&chi2, "Mean \u{03C7}\u{00B2}\u{1D63}"),
+                (&chi2, quality_label),
                 (&n_iso_str, "Isotopes"),
             ],
         );

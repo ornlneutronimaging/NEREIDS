@@ -220,7 +220,7 @@ impl SynthesisGrid {
 #[derive(Debug, Clone)]
 pub struct IkedaCarpenter {
     params: IkedaCarpenterParams,
-    n_tau: usize,
+    grid: SynthesisGrid,
     pub(super) tabulated: TabulatedResolution,
 }
 
@@ -306,9 +306,13 @@ impl IkedaCarpenter {
 
         Ok(Self {
             params,
-            n_tau: grid.n_tau,
+            grid: grid.clone(),
             tabulated,
         })
+    }
+
+    pub fn synthesis_grid(&self) -> &SynthesisGrid {
+        &self.grid
     }
 
     #[must_use]
@@ -364,6 +368,23 @@ impl IkedaCarpenter {
             .hypot(self.params.channel_fwhm_us.unwrap_or(0.0) / 6.0_f64.sqrt())
     }
 
+    pub(super) fn decreasing_after(&self) -> f64 {
+        let refs = self.ref_energies();
+        let a = self.pulse(refs[0]);
+        let b = self.pulse(refs[refs.len() - 1]);
+        let slow = Pulse {
+            alpha: a.alpha.min(b.alpha),
+            beta: a.beta,
+            r: a.r.max(b.r),
+        };
+        if margin_of(&self.params) == 0. {
+            3. / slow.alpha.min(slow.beta)
+        } else {
+            self.tabulated
+                .decreasing_after(Some((slow.mean(), self.sigma(&slow))))
+        }
+    }
+
     pub(super) fn flight_bounds(&self, early: f64, late: f64) -> (f64, f64) {
         let refs = self.ref_energies();
         let scale = nereids_core::units::EnergyScale::nominal(self.flight_path_m());
@@ -416,7 +437,7 @@ impl IkedaCarpenter {
 
     /// Sample the emission delay in microseconds and its density per microsecond.
     pub fn kernel_at(&self, energy_ev: f64) -> Result<(Vec<f64>, Vec<f64>), ResolutionError> {
-        synth_kernel(&self.params, self.n_tau, self.energy(energy_ev))
+        synth_kernel(&self.params, self.grid.n_tau, self.energy(energy_ev))
     }
 }
 

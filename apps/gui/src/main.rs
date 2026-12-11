@@ -4,7 +4,9 @@
 //! isotope identification, and spatial composition mapping.
 
 mod app;
+mod counts;
 mod file_dialog;
+mod fit_display;
 mod guided;
 mod logging;
 mod pipeline;
@@ -13,6 +15,7 @@ mod state;
 mod studio;
 mod telemetry;
 mod theme;
+mod transmission;
 mod widgets;
 
 fn main() -> eframe::Result {

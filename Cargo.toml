@@ -6,9 +6,9 @@ members = [
     "crates/nereids-endf",
     "crates/nereids-testref",
     "crates/nereids-physics",
+    "crates/nereids-transmission",
+    "crates/nereids-counts",
     "crates/nereids-io",
-    "crates/nereids-fitting",
-    "crates/nereids-pipeline",
     "bindings/python",
     "apps/gui",
 ]
@@ -26,16 +26,15 @@ endf-mat = { version = "0.3.0", path = "crates/endf-mat" }
 nereids-core = { version = "0.3.0", path = "crates/nereids-core" }
 nereids-endf = { version = "0.3.0", path = "crates/nereids-endf" }
 nereids-physics = { version = "0.3.0", path = "crates/nereids-physics" }
+nereids-transmission = { version = "0.3.0", path = "crates/nereids-transmission" }
+nereids-counts = { version = "0.3.0", path = "crates/nereids-counts" }
 nereids-io = { version = "0.3.0", path = "crates/nereids-io" }
-nereids-fitting = { version = "0.3.0", path = "crates/nereids-fitting" }
-nereids-pipeline = { version = "0.3.0", path = "crates/nereids-pipeline" }
 
 # Common external dependencies
 libm = "0.2"
 thiserror = "2"
 ndarray = "0.17"
 num-complex = "0.4"
-rayon = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
@@ -89,12 +88,6 @@ rfd = { version = "=0.17.2", default-features = false }
 # any egui/eframe bump MUST bump this together.
 egui-file-dialog = "0.13"
 hdf5 = { package = "hdf5-metno", version = "0.12", features = ["static", "zlib"] }
-rand = "0.10"
-# Stable-stream RNG for seeded test noise: StdRng's stream is documented
-# UNSTABLE across rand versions, so acceptance tests that pin a noise
-# realization must name a concrete algorithm (ChaCha12) instead.
-rand_chacha = "0.10"
-rand_distr = "0.6"
 tracing = "0.1"
 # log-crate facade: bridged into tracing by apps/gui/src/logging.rs so
 # diagnostics from log-based deps (rfd, opener) reach the log files.

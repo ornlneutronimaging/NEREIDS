@@ -1,0 +1,213 @@
+use super::*;
+
+fn reference() -> Vec<f64> {
+    include_str!("../../../tests/data/voigt_reference.csv")
+        .lines()
+        .map(|v| v.parse().unwrap())
+        .collect()
+}
+
+#[test]
+fn resonant_point_quadrature() {
+    let res = Resolution::Gaussian(GaussianParams::new(25., 2.5, 0., 0.).unwrap());
+    let energies = [9.92, 10., 10.08];
+    let line = [(10., 0.16)];
+    let profile = |e: &f64| 1. / (1. + ((e - 10.) / 0.08).powi(2));
+    let mut fine = working_grid(&energies, &res, &[], 0).unwrap();
+    fine.energies = grid::refine_intervals(&fine.energies, &line, 0, 1, 96.).unwrap();
+    fine.data_indices = energies
+        .iter()
+        .map(|e| fine.energies.partition_point(|x| x < e))
+        .collect();
+    let oracle = res
+        .broaden_plain(
+            &fine,
+            &fine.energies.iter().map(profile).collect::<Vec<_>>(),
+        )
+        .unwrap();
+    for level in [0, 2] {
+        let grid = working_grid(&energies, &res, &line, level).unwrap();
+        let values: Vec<_> = grid.energies.iter().map(profile).collect();
+        let actual = res.broaden(&grid, &values).unwrap();
+        let plain = res.broaden_plain(&grid, &values).unwrap();
+        for (k, target) in reference()[..3].iter().enumerate() {
+            assert!((actual[k] - plain[k]).abs() < 1e-13);
+            assert!((actual[k] - target).abs() < if level == 0 { 5e-5 } else { 5e-7 });
+            assert!((actual[k] - oracle[k]).abs() < 1e-4);
+        }
+    }
+}
+
+#[test]
+fn resonant_bin_quadrature() {
+    negligible_pre_origin_tail();
+    moderator_and_tabulated_cutoffs();
+    let narrow = Resolution::Gaussian(GaussianParams::new(25., 0.00005, 0., 0.0005).unwrap());
+    let axis: Vec<_> = (0..=100).map(|i| 220. + f64::from(i) * 0.03).collect();
+    let cells = [0, 1].map(|level| {
+        narrow
+            .detector_quadrature(&axis, &[], &[(48., 0.95)], level, 4)
+            .unwrap()
+            .grid
+            .cell_boundaries()
+            .len()
+            - 1
+    });
+    assert!(cells[0] <= 24 * (axis.len() - 1));
+    assert_eq!(cells[1], 2 * cells[0]);
+    let res = Resolution::Gaussian(GaussianParams::new(25., 0.8, 0., 0.).unwrap());
+    let edges = [97., 98.5, 99.7, 100.4, 102.7];
+    let scale = EnergyScale::nominal(25.);
+    let centre = scale.energy_ev(100.);
+    let line = [(centre, 0.74 * 2. * centre / 100.)];
+    let profile = |t: f64| 1. / (1. + ((t - 100.) / 0.37).powi(2));
+    let (lo, hi) = res.detector_flight_bounds(edges[0], edges[4]).unwrap();
+    let fine = grid::refine_intervals(
+        &[scale.energy_ev(hi), scale.energy_ev(lo)],
+        &line,
+        0,
+        1,
+        96.,
+    )
+    .unwrap();
+    let times = fine.iter().rev().map(|&e| scale.tof_us(e)).collect();
+    let fine = FlightTimeGrid::on_boundaries(times, 4).unwrap();
+    let plain = res
+        .detector_bin_probabilities(fine.nodes(), &edges)
+        .unwrap();
+    let mut oracle = [0.; 4];
+    for ((&t, &w), row) in fine.nodes().iter().zip(fine.weights()).zip(plain) {
+        for (sum, p) in oracle.iter_mut().zip(row) {
+            *sum += w * profile(t) * p;
+        }
+    }
+    let mut base_cells = 0;
+    for level in [0, 1, 2] {
+        let q = res
+            .detector_quadrature(&edges, &[], &line, level, 4)
+            .unwrap();
+        let cells = q.grid.cell_boundaries().len() - 1;
+        if level == 0 {
+            base_cells = cells;
+        }
+        assert_eq!(cells, base_cells << level);
+        let mut actual = [0.; 4];
+        let line = q
+            .interpolate(q.source_nodes().iter().map(|&t| profile(t)).collect())
+            .unwrap();
+        for (value, row) in line.iter().zip(q.response) {
+            for (k, w) in row {
+                actual[k] += w * value;
+            }
+        }
+        for (k, target) in reference()[3..7].iter().enumerate() {
+            assert!((oracle[k] - target).abs() < 1e-10);
+            assert!((actual[k] - oracle[k]).abs() < if level < 2 { 2e-5 } else { 2e-8 });
+        }
+    }
+}
+
+#[test]
+fn resonant_tail_moment() {
+    let res = Resolution::Gaussian(GaussianParams::new(25., 1.2, 0., 0.85).unwrap());
+    let grid = working_grid(&[9.92, 10., 10.08], &res, &[(10., 0.16)], 0).unwrap();
+    let spectrum: Vec<_> = grid.energies.iter().map(|e| (e - 10.).powi(2)).collect();
+    for (actual, expected) in res
+        .broaden(&grid, &spectrum)
+        .unwrap()
+        .iter()
+        .zip(&reference()[7..])
+    {
+        assert!((actual - expected).abs() < 1e-11);
+    }
+}
+
+fn negligible_pre_origin_tail() {
+    let res = Resolution::Gaussian(GaussianParams::new(25., 1., 0.1, 3.).unwrap());
+    let edges = [83., 84., 85.];
+    let q = res.detector_quadrature(&edges, &[], &[], 0, 4).unwrap();
+    let mut mass = [0.; 2];
+    for &(i, w) in q.response.iter().flatten() {
+        mass[i] += w;
+    }
+    assert!(q.grid.nodes().iter().all(|&t| t > 0.));
+    for (observed, expected) in mass.iter().zip(&reference()[10..]) {
+        assert!(
+            (observed - expected).abs() < 3e-10,
+            "{observed} vs {expected}"
+        );
+    }
+    assert!(matches!(
+        res.detector_quadrature(&[2., 3.], &[], &[], 0, 4),
+        Err(ResolutionError::GridRange)
+    ));
+    let decay = Resolution::Gaussian(GaussianParams::new(25., 0., 0., 3.).unwrap());
+    assert!(decay.detector_flight_bounds(54., 60.).is_ok());
+    assert!(matches!(
+        decay.detector_flight_bounds(54., 55.),
+        Err(ResolutionError::GridRange)
+    ));
+    assert!(matches!(
+        decay.detector_quadrature(&[54., 55., 60.], &[], &[], 0, 4),
+        Err(ResolutionError::GridRange)
+    ));
+    assert!(matches!(
+        refine_energy_grid(&[1., 2.], &[], 20, 4),
+        Err(ResolutionError::GridNotConverged { level: 20 })
+    ));
+}
+
+fn moderator_and_tabulated_cutoffs() {
+    let scale = EnergyScale::nominal(25.);
+    let kernel = |late| {
+        (
+            vec![0., 10., 20., 180., 200., 220., 400.],
+            vec![0., 1., 0., 0., late, 0., 0.],
+        )
+    };
+    let tab = Resolution::Tabulated(Arc::new(
+        TabulatedResolution::from_kernels(
+            vec![scale.energy_ev(100.), scale.energy_ev(60.)],
+            vec![kernel(0.0001), kernel(1e-16)],
+            25.,
+        )
+        .unwrap(),
+    ));
+    let edges: Vec<_> = (0..=80).map(|j| 120. + f64::from(j) * 4.).collect();
+    let first = tab.detector_axis_bounds(&edges[..2]).unwrap().0;
+    let all = tab.detector_axis_bounds(&edges).unwrap().0;
+    assert!((95. ..101.).contains(&first));
+    assert!((60. ..62.).contains(&all));
+
+    let grid = SynthesisGrid {
+        e_min_ev: 0.1,
+        e_max_ev: 2000.,
+        n_energies: 4,
+        n_tau: 80,
+    };
+    for burst_sigma_us in [None, Some(0.5)] {
+        let params = IkedaCarpenterParams {
+            alpha: EnergyLaw::SqrtE { a0: 0.03, a1: 0.4 },
+            burst_sigma_us,
+            ..IkedaCarpenterParams::constant(1., 0.05, 0.4)
+        };
+        let ic = IkedaCarpenter::new(params, 25., &grid).unwrap();
+        let tail = ic.decreasing_after();
+        for energy in [0.01, 1., 16., 100., 1e4] {
+            let k = ic.kernel(energy);
+            let mut previous = k.probability(tail, tail + 1.);
+            for step in 1..=100 {
+                let t = tail + f64::from(step);
+                let next = k.probability(t, t + 1.);
+                assert!(next <= previous + 4. * f64::EPSILON);
+                previous = next;
+            }
+        }
+        let res = Resolution::IkedaCarpenter(Arc::new(ic));
+        let edges = [400., 416., 417., 431., 475.];
+        assert_eq!(
+            res.detector_axis_bounds(&edges).unwrap().0,
+            res.detector_axis_bounds(&edges[..2]).unwrap().0
+        );
+    }
+}
