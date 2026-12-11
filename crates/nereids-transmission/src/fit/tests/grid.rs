@@ -62,3 +62,89 @@ fn grid_limit_returns_shift() {
         Err(TransmissionError::GridNotConverged { max_grid_shift }) if max_grid_shift > 0.1
     ));
 }
+
+#[test]
+fn poisson_ratio_weight_bias() {
+    let mut rows = include_str!("../../../tests/data/weight_bias.csv")
+        .lines()
+        .map(|line| {
+            line.split(',')
+                .map(|s| s.parse::<f64>().unwrap())
+                .collect::<Vec<_>>()
+        });
+    let analytic = rows.next().unwrap();
+    let beam = rows.next().unwrap();
+    let expected = rows.next().unwrap();
+    let mut values = Vec::new();
+    let mut observed_sigma = Vec::new();
+    let mut expected_sigma = Vec::new();
+    for pixel in rows {
+        assert_eq!(pixel.len(), 2 * beam.len());
+        for ((pair, &b), &t) in pixel.as_chunks::<2>().0.iter().zip(&beam).zip(&expected) {
+            let y = pair[0] / pair[1];
+            values.push(y);
+            observed_sigma.push((y * (1. + y) / pair[1]).sqrt());
+            expected_sigma.push((t * (1. + t) / b).sqrt());
+        }
+    }
+    let fe = isotope(26, 56, 55., 48.);
+    let fluorine = isotope(9, 19, 19., 58.);
+    let cfg = TransmissionConfig {
+        groups: &[vec![(&fe, 1.)], vec![(&fluorine, 1.)]],
+        layout: Layout {
+            densities: [0.00022, 0.00040].map(Parameter::density).to_vec(),
+            temperature_k: Fixed(296.),
+            time_zero_us: Fixed(2.),
+            instrument: Instrument::Gaussian([Fixed(1.), Fixed(0.01), Fixed(0.)]),
+            ..layout()
+        },
+    };
+    let edges: Vec<_> = (0..=beam.len()).map(|i| 221. + 2. * i as f64).collect();
+    let times: Vec<_> = edges.windows(2).map(|e| e[0].midpoint(e[1])).collect();
+    let cube = TransmissionCube {
+        times_us: &times,
+        bin_edges_us: Some(&edges),
+        incident_flux: None,
+        rows: 8,
+        columns: 16,
+        transmission: &values,
+        sigma: &expected_sigma,
+        excluded: None,
+    };
+    let mean_pull = |cube: &TransmissionCube<'_>| {
+        let map = map_transmission(
+            cube,
+            &cfg,
+            &Progress {
+                cancel: &|_, _| false,
+            },
+        )
+        .unwrap();
+        assert!(map.complete);
+        let n = map.pixels.len() as f64;
+        let mut sum = [0.; 2];
+        for result in map.pixels {
+            let f = result.unwrap();
+            for ((s, p), truth) in sum.iter_mut().zip(&f.parameters).zip([0.00025, 0.00045]) {
+                *s += (p.value - truth) / p.standard_error.unwrap();
+            }
+        }
+        sum.map(|x| x / n)
+    };
+    let mean_limit = 3. / ((cube.rows * cube.columns) as f64).sqrt();
+    let fixed = mean_pull(&cube);
+    let observed = mean_pull(&TransmissionCube {
+        sigma: &observed_sigma,
+        ..cube
+    });
+    for k in 0..2 {
+        assert!(fixed[k].abs() < mean_limit, "fixed mean pull {}", fixed[k]);
+        assert!(observed[k] > fixed[k]);
+        assert!(
+            (0.5 * analytic[k]..=2. * analytic[k]).contains(&observed[k]),
+            "observed mean pull {} vs {}",
+            observed[k],
+            analytic[k]
+        );
+    }
+}

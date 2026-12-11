@@ -1340,3 +1340,9 @@ kind = "other-implementation"
 fixture = "crates/nereids-physics/tests/data/voigt_reference.csv"
 generator = "crates/nereids-physics/tests/data/voigt_reference.py"
 version = "SciPy 1.18.1 root of the ex-Gaussian mode equation and analytic second moment of independent Gaussian and exponential delays."
+
+["nereids-transmission::fit::tests::grid::poisson_ratio_weight_bias"]
+kind = "other-implementation"
+fixture = "crates/nereids-transmission/tests/data/weight_bias.csv"
+generator = "crates/nereids-transmission/tests/data/weight_bias.py"
+version = "SciPy 1.18.1 independent free-gas and detector quadrature, independent Poisson arms from NumPy PCG64 seed 1947. The linearized weighted fit projects the bin displacement −(1+2T)/B onto the two density derivatives, with expected open count B."

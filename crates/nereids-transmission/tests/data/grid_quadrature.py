@@ -12,9 +12,9 @@ G, WG = roots_legendre(24)
 TOF = 0.5 * 1.67492749804e-27 * (25e6)**2 / 1.602176634e-19
 
 
-def attenuation(energy):
+def attenuation(energy, densities=(0.00025, 0.00045)):
     depth = np.zeros_like(energy)
-    for awr, er, density in [(55, 48, 0.00025), (19, 58, 0.00045)]:
+    for (awr, er), density in zip([(55, 48), (19, 58)], densities):
         v = np.sqrt(energy)[..., None]
         w = v + H * np.sqrt(8.617333262e-5 * 296 / awr)
         e = w*w
