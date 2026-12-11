@@ -52,6 +52,8 @@ GAP_SLOPE_CURVATURE_F: tuple[float, ...] = tuple(_native._GAP_SLOPE_CURVATURE_F)
 FLIGHT_PATH_M: float = _native._FLIGHT_PATH_M
 # Starts of the fitted alpha0 and beta0 in 1/(us eV^0.5), of R, and of h squared in us squared.
 PULSE_START: tuple[float, ...] = tuple(_native._PULSE_START)
+# Intervals of the first capped beam tried when a free fit is restarted.
+START_BEAM_INTERVALS: int = _native._START_BEAM_INTERVALS
 # Energy span of the pulse's storage fraction, in eV.
 PULSE_SPAN_EV = _native._PULSE_SPAN_EV
 # Half-deviance rise allowed when a fit with R on a bound drops the storage term:
@@ -421,6 +423,10 @@ def calibrate_pooled(
     FoilCalibration
         The calibration, usable or not; under the zero-gap rule it is not
         converged when no flight path within ``LENGTH_REACH`` gives that reading.
+
+        Only a free fit that is unconverged, on a bound or without an sd is
+        restarted, from the coarsest capped beam whose fit has none of these. The
+        restart is kept only if it has none; no deviances are compared.
 
     Raises
     ------

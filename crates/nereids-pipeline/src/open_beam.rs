@@ -217,6 +217,8 @@ pub enum LadderEnd {
     /// The next beam is not admitted: its coefficients would number over half
     /// the bins, or one of its intervals would span under two bins.
     Admission,
+    /// The next beam has more than the `intervals` intervals the caller allows.
+    AtMost { intervals: usize },
     /// The fit of the beam of `intervals` intervals did not converge, by `rule`.
     Unconverged { intervals: usize, rule: String },
     /// The grid of the beam of `intervals` intervals needs more points than allowed.
@@ -227,7 +229,7 @@ impl LadderEnd {
     /// Whether an admitted beam could not be fitted.
     #[must_use]
     pub fn is_early(&self) -> bool {
-        !matches!(self, Self::Admission)
+        !matches!(self, Self::Admission | Self::AtMost { .. })
     }
 }
 
@@ -235,6 +237,10 @@ impl std::fmt::Display for LadderEnd {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Admission => f.write_str("the bins admit no richer beam"),
+            Self::AtMost { intervals } => write!(
+                f,
+                "the caller allows no beam of more than {intervals} intervals"
+            ),
             Self::Unconverged { intervals, rule } => write!(
                 f,
                 "the open-beam fit with {intervals} intervals did not converge: {rule}"
@@ -359,7 +365,7 @@ pub fn fit_open_beam(
         calibration,
         Acquisition::Poisson(open_live),
         known,
-        None,
+        Rungs::default(),
         None,
     )
     .map(|start| start.fit)
@@ -402,15 +408,24 @@ pub fn grid_energy_span_ev(
     Ok((energies[energies.len() - 1], energies[0]))
 }
 
-/// The open-beam fit with `intervals` chosen, or by the ladder for `None`,
-/// through `filter` at its areal density, or through none.
+/// The rungs an open-beam ladder may fit, and the one it keeps.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Rungs {
+    /// The interval count kept; the ladder's choice for `None`.
+    pub(crate) kept: Option<usize>,
+    /// The most intervals a rung may have; the bins' limit for `None`.
+    pub(crate) at_most: Option<usize>,
+}
+
+/// The open-beam fit on the ladder's `rungs`, through `filter` at its areal
+/// density, or through none.
 pub(crate) fn open_beam_with_intervals(
     time_edges_us: &[f64],
     open_counts: &[f64],
     calibration: &Calibration,
     acquisition: Acquisition<'_>,
     known: Option<&[f64]>,
-    intervals: Option<usize>,
+    rungs: Rungs,
     filter: Option<(&Filter, f64)>,
 ) -> Result<OpenBeamStart, PipelineError> {
     let (open_live, first_hit) = match acquisition {
@@ -523,6 +538,9 @@ pub(crate) fn open_beam_with_intervals(
         if !admits(intervals) {
             break LadderEnd::Admission;
         }
+        if let Some(most) = rungs.at_most.filter(|&most| intervals > most) {
+            break LadderEnd::AtMost { intervals: most };
+        }
         // A richer beam bends before the first knot as the one-interval beam does.
         match fit_beam(&last.beam.with_held_curvature().refined()) {
             Ok(candidate) => match richer_end(&candidate.fit, intervals) {
@@ -563,7 +581,7 @@ pub(crate) fn open_beam_with_intervals(
                     if q < best.1 { (i, q) } else { best }
                 },
             );
-    let chosen = match intervals {
+    let chosen = match rungs.kept {
         None => chosen,
         Some(k) => ladder
             .iter()
@@ -1457,7 +1475,7 @@ pub(crate) mod tests {
             &calibration,
             Acquisition::FirstHit(&acquisition),
             None,
-            None,
+            Rungs::default(),
             None,
         )
         .unwrap()

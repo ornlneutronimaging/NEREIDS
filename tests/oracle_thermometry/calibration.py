@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 
 import nereids
+from nereids import nereids as _native
 from nereids.thermometry import FoilCalibration, FoilRegion, Pooled, Reading
 
 from .reading import (
@@ -64,6 +65,8 @@ GAP_SLOPE_CURVATURE_F = (405284.07, 998.5, 167.03, 74.14, 47.18, 35.51, 29.25)
 FLIGHT_PATH_M = 25.0
 # Starts of the fitted alpha0 and beta0 in 1/(us eV^0.5), of R, and of h squared in us squared.
 PULSE_START = (0.35, 0.25, 0.15, 0.1225)
+# Intervals of the first capped beam tried when a free fit is restarted: the open-beam ladder's first rung.
+START_BEAM_INTERVALS = 1
 # Half-deviance rise allowed when a fit with R on a bound drops the storage term:
 # half the 0.90 quantile of chi-squared with 2 degrees of freedom, those of R and beta0.
 STORAGE_HALF_DEVIANCE = math.log(10.0)
@@ -482,6 +485,48 @@ def _instrument_fit(
     return full, True
 
 
+def _fixes_the_instrument(fit: Any) -> bool:
+    """Whether `fit` converged off every bound with a finite positive variance for each fitted quantity."""
+    if not fit.converged or any(fit.on_bound) or fit.covariance is None:
+        return False
+    variances = np.diag(np.asarray(fit.covariance, dtype=float))
+    return len(variances) == len(fit.on_bound) and bool(np.all(np.isfinite(variances) & (variances > 0)))
+
+
+def _restarted(measurement: Any, aligned: Any, finest: int) -> tuple[Any, bool, int] | None:
+    """The free fit from where the coarsest capped beam whose fit fixes the instrument places it, and that beam's intervals.
+
+    Beams of at most `START_BEAM_INTERVALS` intervals, doubling, are fitted with `aligned` as their start while
+    coarser than `finest`. A capped fit that is refused, or does not fix the instrument, gives no start. None if none
+    gives one or the free fit is refused.
+    """
+    value = nereids.Value
+    calibration = nereids.Calibration(
+        t0_us=value.fitted(float(aligned.t0_us)),
+        flight_path_m=value.fitted(float(aligned.flight_path_m)),
+        pulse=_pulse(tuple(value.fitted(start) for start in PULSE_START)),
+    )
+    intervals = START_BEAM_INTERVALS
+    while True:
+        if intervals >= finest:
+            return None
+        try:
+            capped = _native._fit_counts_with_beam_at_most(measurement, calibration, intervals)
+        except ValueError:
+            capped = None
+        if capped is not None and _fixes_the_instrument(capped):
+            break
+        intervals *= 2
+    starts = (float(capped.alpha[0]), float(capped.beta[0]), float(capped.r), float(capped.fwhm_squared_us2))
+    try:
+        fit, storage = _instrument_fit(
+            measurement, float(capped.t0_us), float(capped.flight_path_m), True, starts, True
+        )
+    except ValueError:
+        return None
+    return fit, storage, intervals
+
+
 def _half_deviance_rise(fit: Any, nesting: Any) -> float:
     """How far `fit`'s half count deviance lies above that of `nesting`, the fit it is nested in."""
     # Each run is weighted with the nesting fit's dispersion, the larger model's, as in a quasi-likelihood test.
@@ -607,6 +652,10 @@ def calibrate_pooled(
         The calibration, usable or not; under the zero-gap rule it is not
         converged when no flight path within ``LENGTH_REACH`` gives that reading.
 
+        Only a free fit that is unconverged, on a bound or without an sd is
+        restarted, from the coarsest capped beam whose fit has none of these. The
+        restart is kept only if it has none; no deviances are compared.
+
     Raises
     ------
     ValueError
@@ -643,7 +692,6 @@ def calibrate_pooled(
         lattice=foil["lattice"],
     )
     measurement = _measurement(pair, window, solid)
-    # Two fits: one fit from this start can end with R on its bound and beta0 without an sd.
     aligned = nereids.fit_counts(
         measurement,
         nereids.Calibration(
@@ -655,6 +703,12 @@ def calibrate_pooled(
     free_fit, storage = _instrument_fit(
         measurement, float(aligned.t0_us), float(aligned.flight_path_m), True, PULSE_START, True
     )
+    restart_beam_intervals = None
+    if not _fixes_the_instrument(free_fit):
+        # Only a restart that fixes the instrument replaces a free fit that does not; no deviances are compared.
+        restart = _restarted(measurement, aligned, int(free_fit.regions[0].beam.intervals))
+        if restart is not None and _fixes_the_instrument(restart[0]):
+            free_fit, storage, restart_beam_intervals = restart
     defaults = {
         "library": LIBRARY,
         "isotopes": foil["names"],
@@ -671,6 +725,7 @@ def calibrate_pooled(
         "fitted_flight_path": True,
         "storage_term": storage,
         "pulse_start": PULSE_START,
+        "restart_beam_intervals": restart_beam_intervals,
         "aligned_start": {
             "t0_us": float(aligned.t0_us),
             "flight_path_m": float(aligned.flight_path_m),
