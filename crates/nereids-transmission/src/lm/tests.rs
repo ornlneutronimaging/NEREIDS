@@ -330,3 +330,46 @@ fn uphill_jump_rejects_small_predicted_gain() {
     };
     assert_eq!(last.parameters, [1.0]);
 }
+
+#[test]
+fn exact_exponential_amplitudes() {
+    let model = Curve {
+        x: (0..8).map(f64::from).collect(),
+        equation: |x: f64, p: &[f64]| {
+            let a = (-x * 2.0_f64.ln()).exp();
+            let b = (-x * 1.25_f64.ln()).exp();
+            (p[0] * a + p[1] * b, vec![a, b])
+        },
+    };
+    let data: [Option<f64>; 8] =
+        std::array::from_fn(|i| Some(2.0 * 0.5_f64.powi(i as i32) + 3.0 * 0.8_f64.powi(i as i32)));
+    for (bound, active) in [(OPEN, ActiveBound::Free), ((0.0, 3.0), ActiveBound::Upper)] {
+        let fit = least_squares(&model, &data, &[1.0; 8], &[1.0, 1.0], &[OPEN, bound]).unwrap();
+        assert_eq!(fit.state.active_bounds, [ActiveBound::Free, active]);
+        for (p, truth) in fit.state.parameters.iter().zip([2.0, 3.0]) {
+            assert!((p / truth - 1.0).abs() < 1e-12);
+        }
+        assert!(fit.state.chi_square < 1e-28);
+        eprintln!("{active:?} exponential amplitudes: {:?}", fit.state);
+    }
+}
+
+#[test]
+fn exact_straight_line() {
+    let model = Curve {
+        x: vec![-1.0, 0.0, 1.0],
+        equation: line,
+    };
+    let fit = least_squares(
+        &model,
+        &[Some(2.0), Some(4.0), Some(6.0)],
+        &[1.0; 3],
+        &[0.0; 2],
+        &[OPEN; 2],
+    )
+    .unwrap();
+    assert_eq!(fit.state.chi_square, 0.0);
+    assert_eq!(fit.state.parameters, [4.0, 2.0]);
+    assert!(fit.state.iterations <= 8);
+    eprintln!("exact line: {:?}", fit.state);
+}

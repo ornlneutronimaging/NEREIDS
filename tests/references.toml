@@ -1714,3 +1714,15 @@ version = "nereids-io schema 2.0, h5py 3.16.0"
 ["nereids-io::project_schema::invalid_archive_retains_saved_project"]
 kind = "closed-form"
 source = "Equal adjacent edges have zero width. A failed replacement retains [10,20], and a scalar in place of the counts group violates the schema."
+
+["nereids-transmission::lm::tests::exact_exponential_amplitudes"]
+kind = "closed-form"
+source = "y(x) = 2 (1/2)^x + 3 (4/5)^x for x = 0 through 7, including an upper bound of 3 on the second amplitude."
+
+["nereids-transmission::lm::tests::exact_straight_line"]
+kind = "closed-form"
+source = "y = 4 + 2x at x = -1, 0, 1 has exactly zero residual."
+
+["nereids-transmission::fit::tests::exact_two_group_densities"]
+kind = "closed-form"
+source = "Beer–Lambert product exp(-2500 n1) exp(-1000 E n2) at n1 = 0.00012 and n2 = 0.00003 atoms/barn."

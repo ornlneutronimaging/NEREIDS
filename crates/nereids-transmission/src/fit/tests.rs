@@ -711,3 +711,28 @@ fn independent_geometry_calibration() {
         assert!((result.energy_scale.flight_path_m - 25.).abs() < 1e-6);
     }
 }
+
+#[test]
+fn exact_two_group_densities() {
+    let uniform = flat(2500.);
+    let ramp = material(vec![(1., 1000.), (20., 20000.)]);
+    let mut l = layout();
+    l.densities = vec![Parameter::density(0.00008), Parameter::density(0.00006)];
+    let cfg = TransmissionConfig {
+        groups: &[vec![(&uniform, 1.)], vec![(&ramp, 1.)]],
+        layout: l,
+    };
+    let energies: [f64; 33] = std::array::from_fn(|i| 2. + 0.5 * i as f64);
+    let times = energies.map(|e| EnergyScale::nominal(25.).tof_us(e));
+    let truth = [0.00012_f64, 0.00003];
+    let y = energies.map(|e| (-0.3 - 0.03 * e).exp());
+    let fit = fit_transmission(&spectrum(&times, &y, &[1.; 33]), &cfg).unwrap();
+    for (p, n) in fit.parameters.iter().zip(truth) {
+        assert!((p.value / n - 1.).abs() < 1e-12);
+    }
+    assert!(fit.chi_square < 1e-28);
+    eprintln!(
+        "exact densities: {} iterations, chi-square {}",
+        fit.iterations, fit.chi_square
+    );
+}
