@@ -144,7 +144,7 @@ pub(crate) struct AppState {
     pub(crate) rebin_applied: bool,
 
     pub(crate) hdf5_path: Option<PathBuf>,
-    /// Optional open-beam file for histogram or event data.
+    /// Open-beam file for histogram or event data.
     pub(crate) hdf5_ob_path: Option<PathBuf>,
     pub(crate) nexus_metadata: Option<NexusMetadata>,
     /// Inline error message from NeXus probe (shown in red below metadata).

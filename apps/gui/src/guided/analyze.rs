@@ -63,11 +63,7 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
         && state.sample_data.is_some()
         && state.spectrum_values.is_some()
     {
-        if state.open_beam_data.is_some() {
-            crate::guided::normalize::normalize_hdf5_with_ob(state);
-        } else {
-            crate::guided::normalize::prepare_transmission(state);
-        }
+        crate::guided::normalize::prepare_transmission(state);
     }
     ensure_selected_pixel(state);
 

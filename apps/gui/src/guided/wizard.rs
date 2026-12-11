@@ -114,7 +114,7 @@ fn wizard_q2(ui: &mut egui::Ui, state: &mut AppState) {
         ui,
         "Raw Events (HDF5/NeXus)",
         "Time-stamped neutron detection events. Requires binning into \
-         histogram before fitting. Open beam file is optional (enables counts-domain fitting).",
+         histogram before fitting. An open beam is required for fitting.",
         Some("Full flexibility"),
         selected_events,
     ) {
@@ -350,7 +350,7 @@ fn limitations_for(fitting: FittingType, data: DataType) -> Vec<&'static str> {
     match (fitting, data) {
         (FittingType::Spatial, DataType::Events) => vec![
             "Full flexibility: choose bin count, mode, and TOF range.",
-            "Open beam file is optional (enables counts-domain KL fitting).",
+            "An open beam is required for fitting.",
             "ROI crops the result region (each pixel fitted independently).",
         ],
         (FittingType::Single, DataType::Events) => vec![

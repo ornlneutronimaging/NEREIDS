@@ -72,24 +72,12 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
                 let label = if state.open_beam_data.is_some() {
                     "Normalized (sample/OB). Counts-domain fitting available."
                 } else {
-                    match state.input_mode {
-                        InputMode::Hdf5Histogram => {
-                            "HDF5 histogram data ready (no OB — uniform weighting)."
-                        }
-                        InputMode::Hdf5Event => {
-                            "Histogrammed event data ready (no OB — uniform weighting)."
-                        }
-                        _ => "Transmission data ready (pre-normalized).",
-                    }
+                    "Transmission data ready (pre-normalized)."
                 };
                 ui.label(label);
             } else if state.sample_data.is_some() && state.spectrum_values.is_some() {
-                if state.open_beam_data.is_some() {
-                    normalize_hdf5_with_ob(state);
-                } else {
-                    prepare_transmission(state);
-                }
-                ui.label("Preparing data...");
+                prepare_transmission(state);
+                ui.label(&state.status_message);
             } else {
                 ui.label("Load data first (Step 1).");
             }
@@ -476,39 +464,23 @@ pub(crate) fn normalize_data(state: &mut AppState) {
     }
 }
 
-/// Use the sample as transmission with unit uncertainty in the absence of an open beam.
 pub(crate) fn prepare_transmission(state: &mut AppState) {
-    state.cancel_pending_tasks();
-    state.pixel_fit_result = None;
-    state.spatial_result = None;
-
-    let sample = match state.sample_data {
-        Some(ref d) => (**d).clone(),
-        None => return,
-    };
-
-    if state.input_mode == InputMode::TransmissionTiff {
-        state.dead_pixels = None;
-        state.file_dead_pixels = None;
-        state.detected_dead_pixels = None;
-    }
-
-    let (mask_notice, mask_err) = match state.input_mode {
-        InputMode::Hdf5Histogram | InputMode::Hdf5Event => {
-            match nereids_io::reduce::detect_bad_pixels(
-                &sample,
-                None,
-                Some(nereids_io::reduce::HOT_PIXEL_K_MAD),
-            ) {
-                Ok(detected) => (state.set_detected_dead_pixels(Some(detected)), None),
-                Err(e) => (state.set_detected_dead_pixels(None), Some(e)),
-            }
+    if state.input_mode != InputMode::TransmissionTiff {
+        if state.open_beam_data.is_some() {
+            normalize_hdf5_with_ob(state);
+        } else {
+            state.status_message = "An open beam is required to normalize and fit counts.".into();
         }
-        _ => (None, None),
-    };
-    if let Some(notice) = mask_notice {
-        state.log_provenance(ProvenanceEventKind::ConfigChanged, notice);
+        return;
     }
+
+    let Some(sample) = state.sample_data.as_deref() else {
+        return;
+    };
+    let sample = sample.clone();
+    state.dead_pixels = None;
+    state.file_dead_pixels = None;
+    state.detected_dead_pixels = None;
 
     let n_tof = sample.shape()[0];
     let uncertainty = ndarray::Array3::from_elem(sample.raw_dim(), 1.0);
@@ -530,14 +502,7 @@ pub(crate) fn prepare_transmission(state: &mut AppState) {
         ProvenanceEventKind::Normalized,
         "Transmission data prepared (uniform σ=1 — no open-beam data)",
     );
-    state.status_message = match mask_err {
-        None => "Transmission ready (uniform weighting — chi² is approximate)".into(),
-        Some(e) => format!(
-            "Transmission ready (uniform weighting — chi² is approximate) — \
-             pixel-mask detection failed ({}), detected mask not applied",
-            e
-        ),
-    };
+    state.status_message = "Transmission ready (uniform weighting — chi² is approximate)".into();
 }
 
 /// Normalize sample counts by open-beam counts with Poisson uncertainty.

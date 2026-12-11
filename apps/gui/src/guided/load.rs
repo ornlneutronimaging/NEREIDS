@@ -80,9 +80,15 @@ fn has_required_data(state: &AppState) -> bool {
         InputMode::TransmissionTiff => {
             state.sample_data.is_some() && state.spectrum_values.is_some()
         }
-        InputMode::Hdf5Histogram => state.sample_data.is_some() && state.spectrum_values.is_some(),
+        InputMode::Hdf5Histogram => {
+            state.sample_data.is_some()
+                && state.spectrum_values.is_some()
+                && state.open_beam_data.is_some()
+        }
         InputMode::Hdf5Event => {
-            state.hdf5_path.is_some() && state.nexus_metadata.as_ref().is_some_and(|m| m.has_events)
+            state.hdf5_path.is_some()
+                && state.open_beam_data.is_some()
+                && state.nexus_metadata.as_ref().is_some_and(|m| m.has_events)
         }
     }
 }
@@ -333,11 +339,11 @@ fn hdf5_event_tab(ui: &mut egui::Ui, state: &mut AppState) {
     show_loaded_info(ui, state);
 }
 
-/// Select an optional open beam for normalization and counts fitting.
+/// Select an open beam for normalization and counts fitting.
 fn hdf5_ob_picker(ui: &mut egui::Ui, state: &mut AppState) {
     design::card(ui, |ui| {
         ui.label(
-            egui::RichText::new("Open beam (optional — enables counts-domain fitting)")
+            egui::RichText::new("Open beam (required for fitting)")
                 .size(10.0)
                 .color(ThemeColors::from_ctx(ui.ctx()).fg3),
         );

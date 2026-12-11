@@ -117,6 +117,32 @@ fn pick_path(gui: &mut Gui, label: &str, path: &std::path::Path) {
 
 #[test]
 fn measured_tiff_axis_and_normalization() {
+    for mode in [
+        crate::state::InputMode::Hdf5Histogram,
+        crate::state::InputMode::Hdf5Event,
+    ] {
+        let mut gui = start();
+        start_pair(&mut gui);
+        let state = &mut gui.state_mut().state;
+        state.input_mode = mode;
+        state.sample_data = Some(std::sync::Arc::new(ndarray::Array3::from_elem(
+            (2, 1, 1),
+            7.,
+        )));
+        state.spectrum_values = Some(std::sync::Arc::new(vec![100., 200., 300.]));
+        activate(&mut gui, Role::Link, "Normalize");
+        assert!(gui.state().state.normalized.is_none());
+        assert!(
+            gui.state()
+                .state
+                .status_message
+                .contains("open beam is required")
+        );
+        activate(&mut gui, Role::Link, "Analyze");
+        assert!(gui.state().state.normalized.is_none());
+        assert!(gui.state().state.pixel_fit_result.is_none());
+    }
+
     let dir = tempfile::tempdir().unwrap();
     let edges = fixture::generate(dir.path());
     let wrong = dir.path().join("wrong.txt");
