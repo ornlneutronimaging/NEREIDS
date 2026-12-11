@@ -306,6 +306,7 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
         summary.update(half_deviance=result.half_deviance, fitted_background=result.fitted_background)
     else:
         summary.update(bin_averaged=result.bin_averaged, chi_square=result.chi_square,
+                       dropped_infinite_sigma=result.dropped_infinite_sigma, undetermined=result.undetermined,
                        reduced_chi_squared=_finite_float_or_none(result.chi_square/result.degrees_of_freedom)
                        if result.degrees_of_freedom else None,
                        background=result.background, t0_us=result.t0_us, flight_path_m=result.flight_path_m)

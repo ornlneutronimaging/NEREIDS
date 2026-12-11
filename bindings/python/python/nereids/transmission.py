@@ -52,7 +52,8 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
          reference_energy_ev=None, background=(0., 0., 0., 0., 0.), t0_us=None, flight_path_m=None,
          resolution=None, family=None, shape=None, grid=None, width_reference_ev=1.,
          delta_t_us=None, delta_l_m=None, delta_e_us=None, calibration=None, excluded=None,
-         fit_energy_range=None, progress=None, dead_pixels=None, bin_edges_us=None, incident_flux=None):
+         fit_energy_range=None, progress=None, dead_pixels=None, bin_edges_us=None, incident_flux=None,
+         region_mask=None, region_parameters=("normalization", "background")):
     if (isotopes is None) == (groups is None):
         raise ValueError("provide isotopes or groups")
     if isotopes is None:
@@ -95,7 +96,7 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
     path = _limits(flight_path_m)
     t0 = _limits(calibration.t0_us if calibration else t0_us)
     family, shape = _resolution_shape(mode, family, resolution, shape, (delta_t_us, delta_l_m, delta_e_us))
-    options = dict(bin_edges_us=bin_edges_us, incident_flux=incident_flux, densities=densities, temperature=(temperature_k, *temperature_bounds) if fit_temperature else _limits(temperature_k),
+    options = dict(region=None, bin_edges_us=bin_edges_us, incident_flux=incident_flux, densities=densities, temperature=(temperature_k, *temperature_bounds) if fit_temperature else _limits(temperature_k),
                    normalization=list(map(_limits, normalization)), reference_energy_ev=reference_energy_ev,
                    background=list(map(_limits, background)), t0_us=t0, flight_path_m=path, family=family,
                    shape=list(map(_limits, shape)), grid=grid, width_reference_ev=width_reference_ev)
@@ -113,6 +114,8 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
         mask |= outside[:, None, None] if mode == "map" else outside
     args = (isotopes, groups, options, resolution, calibration, progress)
     if mode != "map":
+        if region_mask is not None:
+            raise ValueError("region_mask requires a transmission map")
         return _transmission(mode, times, np.ascontiguousarray(values), np.ascontiguousarray(errors), mask, 1, 1, *args)
     rows, columns = values.shape[1:]
     live = np.ones((rows, columns), dtype=bool) if dead_pixels is None else ~np.asarray(dead_pixels, dtype=bool)
@@ -121,12 +124,21 @@ def _run(mode, times, transmission, sigma, isotopes, *, groups=None, initial_den
     fits = np.full(live.shape, None)
     failures = np.full(live.shape, None)
     complete = True
+    region_fit = None
+    if region_mask is not None:
+        region = np.asarray(region_mask, dtype=bool)
+        if region.shape != live.shape or not (region & live).any():
+            raise ValueError("region_mask must select live detector pixels")
+        names = ("normalization", "background", "temperature")
+        if set(region_parameters) - set(names):
+            raise ValueError("unknown regional nuisance parameter")
+        options["region"] = (region[live].tolist(), *(name in region_parameters for name in names))
     if live.any():
         flattened = [array[:, live].T.ravel() for array in (values, errors, mask)]
-        results, complete = _transmission(mode, times, *flattened, 1, int(live.sum()), *args)
+        results, complete, region_fit = _transmission(mode, times, *flattened, 1, int(live.sum()), *args)
         for (y, x), (fit, error) in zip(zip(*np.nonzero(live)), results):
             fits[y, x], failures[y, x] = fit, error
-    return TransmissionMap(fits, failures, complete, n)
+    return TransmissionMap(fits, failures, complete, n, region_fit)
 
 
 @dataclass
@@ -137,6 +149,7 @@ class TransmissionMap:
     errors: np.ndarray
     complete: bool
     n_groups: int
+    region_fit: object = None
 
     def _field(self, name, size=None):
         result = np.full(self.fits.shape if size is None else (size, *self.fits.shape), np.nan)

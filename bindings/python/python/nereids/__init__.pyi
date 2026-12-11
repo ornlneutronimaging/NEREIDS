@@ -431,11 +431,15 @@ class TraceDetectabilityReport:
 class TransmissionFit:
     """Weighted transmission fit with parameter estimates and covariance."""
     @property
+    def undetermined(self) -> list[str]: ...
+    @property
+    def dropped_infinite_sigma(self) -> int: ...
+    @property
     def bin_averaged(self) -> bool: ...
     @property
     def refinement_level(self) -> int: ...
     @property
-    def max_grid_shift(self) -> float: ...
+    def max_grid_shift(self) -> float | None: ...
     @property
     def active_bounds(self) -> list[str]: ...
     @property
@@ -477,11 +481,12 @@ class TransmissionFit:
 
 class TransmissionMap:
     """Per-pixel fits, failures and cancellation status in detector coordinates."""
-    def __init__(self, fits: np.ndarray, errors: np.ndarray, complete: bool, n_groups: int) -> None: ...
+    def __init__(self, fits: np.ndarray, errors: np.ndarray, complete: bool, n_groups: int, region_fit: TransmissionFit | None=None) -> None: ...
     fits: np.ndarray
     errors: np.ndarray
     complete: bool
     n_groups: int
+    region_fit: TransmissionFit | None
     @property
     def max_grid_shift_map(self) -> np.ndarray: ...
     @property
@@ -529,14 +534,14 @@ def calibrate_counts(
     isotopes: list[tuple[ResonanceData, float]] | None=None, *, t0_us: float | tuple[float, float, float],
     flight_path_m: float | tuple[float, float, float] | None=None, family: str | None=None, shape=None,
     grid: tuple[float, float, int, int] | None=None, width_reference_ev: float=1.0, **kwargs: Any,
-) -> Calibration:
+) -> tuple[Calibration, dict[str, Any]]:
     """Fit an instrument to reference counts on measured time-bin edges."""
     ...
 
 def calibrate_transmission(
     times_us: ArrayLike, transmission: ArrayLike, sigma: ArrayLike,
     isotopes: list[tuple[ResonanceData, float]] | None=None, **kwargs: Any,
-) -> Calibration:
+) -> tuple[Calibration, dict[str, Any]]:
     """Fit energy scale and resolution to a reference of known density and temperature."""
     ...
 

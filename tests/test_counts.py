@@ -117,7 +117,7 @@ def test_reference_resolution_arguments(tmp_path):
                    fixed_log_beam=[0.] * 4)
     def calibrate(**instrument):
         return nereids.calibrate_counts([100, 100], [100, 100], [99., 100., 101.],
-                                        **options, **instrument).as_dict()
+                                        **options, **instrument)[0].as_dict()
     gaussian = calibrate(flight_path_m=10., delta_t_us=.6, delta_l_m=.01, delta_e_us=.7)
     assert gaussian["gaussian"] == pytest.approx([.6, .01, .7])
     table = tmp_path / "delay.txt"

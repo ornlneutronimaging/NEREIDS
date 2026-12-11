@@ -302,7 +302,7 @@ fn _counts(
             flight_path_m: parameter(path),
             kernel,
         };
-        let mut inner = py
+        let (mut inner, stats) = py
             .detach(|| calibrate_counts(&cube.regions[0], &reference, &config))
             .map_err(error)?;
         if family == "fixed" {
@@ -311,7 +311,7 @@ fn _counts(
                 .with_flight_path(inner.energy_scale.flight_path_m)
                 .map_err(|e| CountsFitError::new_err(e.to_string()))?;
         }
-        return PyCalibration { inner }.into_py_any(py);
+        return super::transmission::calibration_result(py, (inner, stats));
     }
     let result: Vec<(Option<PyCountsFit>, Option<String>)> = py.detach(|| -> PyResult<_> {
         if single {

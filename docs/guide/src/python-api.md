@@ -64,7 +64,7 @@ For the two-resonance, 296 K example below, point-mode bias on noise-free bin-in
 
 ### `Calibration`
 
-`calibrate_transmission` and `calibrate_counts` return a calibration for either path. Pass it through the `calibration` keyword. Use `as_dict()` for JSON and `Calibration.from_dict()` to restore it.
+`calibrate_transmission` and `calibrate_counts` return a pair of a calibration and a fit-statistics dictionary. Pass the calibration through the `calibration` keyword. Use `as_dict()` for JSON and `Calibration.from_dict()` to restore it.
 
 ### `NexusData`
 

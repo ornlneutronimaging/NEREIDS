@@ -1,7 +1,6 @@
 use super::*;
 
-#[test]
-fn excluded_times_and_bin_edges() {
+pub(super) fn excluded_times_and_bin_edges() {
     let m = flat(1.);
     let cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],
@@ -22,8 +21,7 @@ fn excluded_times_and_bin_edges() {
     }
 }
 
-#[test]
-fn infinite_sigma_per_pixel() {
+pub(super) fn infinite_sigma_per_pixel() {
     let m = flat(1.);
     let cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],
@@ -59,8 +57,7 @@ fn infinite_sigma_per_pixel() {
     ));
 }
 
-#[test]
-fn difference_failure_keeps_its_role() {
+pub(super) fn difference_failure_keeps_its_role() {
     let m = flat(1.);
     let mut cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],
@@ -80,8 +77,7 @@ fn difference_failure_keeps_its_role() {
     ));
 }
 
-#[test]
-fn unidentified_exponent_keeps_initial_value() {
+pub(super) fn unidentified_exponent_keeps_initial_value() {
     let m = flat(1.);
     let mut cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],
@@ -106,4 +102,134 @@ fn unidentified_exponent_keeps_initial_value() {
     assert_eq!(fit.iterations, 0);
     assert_eq!(fit.degrees_of_freedom, 1);
     assert_eq!(fit.covariance.len(), 1);
+}
+
+pub(super) fn zero_trace_and_pinned_grid_shift() {
+    let matrix = resonance();
+    let mut trace = resonance();
+    trace.ranges[0].l_groups[0].resonances[0].energy = 9.7;
+    let resolution = Resolution::Gaussian(
+        nereids_physics::resolution::GaussianParams::new(25., 2., 0., 0.).unwrap(),
+    );
+    let window = TraceWindow {
+        matrix: &[(&matrix, 0.0001)],
+        energies: &[9.4, 9.7, 9.9, 10., 10.3],
+        temperature_k: 0.,
+        resolution: Some(&resolution),
+        i0: 1e6,
+        snr_threshold: 1.,
+    };
+    let r = trace_detectability(&TraceConfig {
+        window: &window,
+        trace: &trace,
+        trace_ppm: 0.,
+    })
+    .unwrap();
+    assert!(r.delta_t_spectrum.iter().all(|&v| v == 0.));
+    let m = flat(1.);
+    let cfg = TransmissionConfig {
+        groups: &[vec![(&m, 1.)]],
+        layout: layout(),
+    };
+    let fit = fit_transmission(&spectrum(&[400., 410.], &[1.2; 2], &[0.1; 2]), &cfg).unwrap();
+    assert_eq!(fit.max_grid_shift, None);
+}
+
+pub(super) fn resolved_bin_jacobian() {
+    let m = resonance();
+    let mut l = thermometry();
+    let free = |x| Free {
+        start: x,
+        lower: -10.,
+        upper: 10.,
+    };
+    l.normalization.coefficients = [free(1.), free(0.07), free(0.01)];
+    l.normalization.reference_ev = 7.;
+    l.background = [free(0.01), free(0.02), free(0.03), free(0.04), free(0.5)];
+    l.instrument = Instrument::Gaussian([Fixed(1.2), Fixed(0.), Fixed(0.)]);
+    let edges = [10.3, 10.09, 10.01, 9.97, 9.7].map(|e| EnergyScale::nominal(25.).tof_us(e));
+    let times = edges
+        .windows(2)
+        .map(|w| w[0].midpoint(w[1]))
+        .collect::<Vec<_>>();
+    let p = l.free_parameters().iter().map(|e| e.1).collect::<Vec<_>>();
+    let mut fixed = l.clone();
+    fixed.temperature_k = Fixed(p[1]);
+    let fixed =
+        TransmissionModel::at_level(&times, &[vec![(&m, 1.)]], fixed, 0, Some(&edges), None)
+            .unwrap();
+    let model =
+        TransmissionModel::at_level(&times, &[vec![(&m, 1.)]], l, 0, Some(&edges), None).unwrap();
+    let jac = model.jacobian(&p).unwrap();
+    for (j, &v) in p.iter().enumerate() {
+        let h = 1e-4 * v.abs().max(1e-4);
+        let mut probe = p.clone();
+        probe[j] += h;
+        let predict = |probe: &[f64]| {
+            if j == 1 {
+                return model.predict(probe).unwrap();
+            }
+            let mut q = probe.to_vec();
+            q.remove(1);
+            fixed.predict(&q).unwrap()
+        };
+        let hi = predict(&probe);
+        probe[j] -= 2. * h;
+        let lo = predict(&probe);
+        for (i, (a, b)) in hi.iter().zip(lo).enumerate() {
+            let expected = (a - b) / (2. * h);
+            assert!(
+                (jac[i * p.len() + j] - expected).abs() < 2e-5 * expected.abs() + 1e-9,
+                "bin {i}, column {j}, analytic {} vs {expected}",
+                jac[i * p.len() + j]
+            );
+        }
+    }
+}
+
+pub(super) fn region_weighted_normalization() {
+    let m = flat(1.);
+    let mut cfg = TransmissionConfig {
+        groups: &[vec![(&m, 1.)]],
+        layout: layout(),
+    };
+    cfg.layout.densities[0] = Fixed(0.);
+    cfg.layout.normalization.coefficients[0] = Parameter::density(1.);
+    let cube = TransmissionCube {
+        rows: 1,
+        columns: 3,
+        times_us: &[400., 410.],
+        bin_edges_us: None,
+        incident_flux: None,
+        transmission: &[0.5, 0.5, 1., 1., 9., 9.],
+        sigma: &[1., 1., 2., 2., 1., 1.],
+        excluded: None,
+    };
+    let map = map_transmission_with_region(
+        &cube,
+        &cfg,
+        &Progress {
+            cancel: &|_, _| false,
+        },
+        Some(&RegionNuisance {
+            pixels: &[true, true, false],
+            normalization: true,
+            background: false,
+            temperature: false,
+        }),
+    )
+    .unwrap();
+    let region = map.region_fit.unwrap();
+    let norm = region
+        .parameters
+        .iter()
+        .find(|p| p.role == Role::Normalization(0))
+        .unwrap();
+    assert!((norm.value - 0.6).abs() < 1e-12);
+    assert_eq!(norm.bound, ActiveBound::Free);
+    for fit in map.pixels {
+        let fit = fit.unwrap();
+        assert_eq!(fit.predicted, region.predicted);
+        assert!(fit.parameters.iter().all(|p| p.bound == ActiveBound::Fixed));
+    }
 }

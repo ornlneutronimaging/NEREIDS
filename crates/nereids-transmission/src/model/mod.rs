@@ -389,7 +389,10 @@ impl<'a> TransmissionModel<'a> {
     }
 
     fn cross_sections(&self, g: &Geometry, v: &Values<'_>) -> Result<Vec<GroupXs>, ModelError> {
-        let energies = g.sampling.energies();
+        let energies = match &g.sampling {
+            Sampling::Bins(b) => &b.source_energies,
+            other => other.energies(),
+        };
         let mut groups = Vec::new();
         for plans in &self.plans {
             let mut sigma = vec![0.0; energies.len()];
@@ -407,6 +410,10 @@ impl<'a> TransmissionModel<'a> {
                         dt[i] += f * x.dsigma_dt[i].total;
                     }
                 }
+            }
+            if let Sampling::Bins(b) = &g.sampling {
+                sigma = b.grid.interpolate(sigma)?;
+                dt = b.grid.interpolate(dt)?;
             }
             groups.push(GroupXs { sigma, dt });
         }

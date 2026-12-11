@@ -3,6 +3,7 @@ use crate::model::TransmissionModel;
 use crate::{Layout, Parameter, Role};
 use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
+use nereids_physics::calibration::{CalibrationStatistics, FitStatistic};
 #[cfg(test)]
 use nereids_physics::resolution::Resolution;
 
@@ -23,14 +24,41 @@ pub enum TransmissionError {
     Model(ModelError),
     NoResonance,
     InvalidReference,
-    InvalidSigma { point: usize },
-    NonFinitePrediction { point: usize },
-    NonFiniteJacobian { point: usize, role: Role },
-    InsufficientPoints { included: usize, free: usize },
+    InvalidSigma {
+        point: usize,
+    },
+    NonFinitePrediction {
+        point: usize,
+    },
+    NonFiniteJacobian {
+        point: usize,
+        role: Role,
+    },
+    InsufficientPoints {
+        included: usize,
+        free: usize,
+    },
     SingularNormalMatrix,
     ArithmeticOverflow,
     IterationLimit(LastIterate),
-    GridNotConverged { max_grid_shift: f64 },
+    GridNotConverged {
+        level: usize,
+        max_grid_shift: Option<f64>,
+    },
+}
+
+impl From<ModelError> for TransmissionError {
+    fn from(error: ModelError) -> Self {
+        match error {
+            ModelError::Resolution(
+                nereids_physics::resolution::ResolutionError::GridNotConverged { level },
+            ) => Self::GridNotConverged {
+                level,
+                max_grid_shift: None,
+            },
+            other => Self::Model(other),
+        }
+    }
 }
 
 pub struct TransmissionConfig<'a> {
@@ -68,7 +96,7 @@ pub struct TransmissionFit {
     pub dropped_infinite_sigma: usize,
     pub bin_averaged: bool,
     pub refinement_level: usize,
-    pub max_grid_shift: f64,
+    pub max_grid_shift: Option<f64>,
     pub termination: Termination,
     pub reference_energy_ev: f64,
     pub predicted: Vec<f64>,
@@ -198,7 +226,7 @@ impl<'a> Prepared<'a> {
                 edges.map(|e| &e[start..=i]),
                 flux,
             )
-            .map_err(TransmissionError::Model)?;
+            .map_err(TransmissionError::from)?;
             segments.push((start..i, model));
         }
         let (start, bounds) = layout
@@ -314,7 +342,7 @@ impl<'a> Prepared<'a> {
 
     fn error(&self, error: LmError) -> TransmissionError {
         match error {
-            LmError::Model(e) => TransmissionError::Model(e),
+            LmError::Model(e) => e.into(),
             LmError::InvalidInput => TransmissionError::InvalidInput,
             LmError::InvalidSigma { point } => TransmissionError::InvalidSigma { point },
             LmError::NonFinitePrediction { point } => {
@@ -359,8 +387,8 @@ impl<'a> Prepared<'a> {
             least_squares(self, &y, data.sigma, start, &self.bounds).map_err(|e| self.error(e))?;
         let parameters = self.estimates(&fit.state, &fit.covariance, &fit.undetermined);
         let p = &fit.state.parameters;
-        let predicted = self.evaluate(p, false).map_err(TransmissionError::Model)?;
-        let finer = fine.evaluate(p, false).map_err(TransmissionError::Model)?;
+        let predicted = self.evaluate(p, false).map_err(TransmissionError::from)?;
+        let finer = fine.evaluate(p, false).map_err(TransmissionError::from)?;
         let free: Vec<_> = fit
             .state
             .active_bounds
@@ -376,7 +404,7 @@ impl<'a> Prepared<'a> {
                 .enumerate()
                 .any(|(i, y)| y.is_some() && finer[i] != predicted[i])
         {
-            let jacobian = self.evaluate(p, true).map_err(TransmissionError::Model)?;
+            let jacobian = self.evaluate(p, true).map_err(TransmissionError::from)?;
             let mut score = vec![0.; free.len()];
             for (i, row) in jacobian
                 .chunks_exact(p.len())
@@ -413,7 +441,7 @@ impl<'a> Prepared<'a> {
             dropped_infinite_sigma: 0,
             bin_averaged: data.bin_edges_us.is_some(),
             refinement_level: level,
-            max_grid_shift,
+            max_grid_shift: (!free.is_empty()).then_some(max_grid_shift),
             termination: fit.termination,
             reference_energy_ev: self.reference_energy_ev,
             predicted,
@@ -456,11 +484,12 @@ fn checked_fit<'a>(
             )?);
         }
         let fit = levels[level].solve(data, &start, &levels[level + 1], level)?;
-        if fit.max_grid_shift <= 0.1 {
+        if fit.max_grid_shift.is_none_or(|shift| shift <= 0.1) {
             return Ok(fit);
         }
         if level == 5 {
             return Err(TransmissionError::GridNotConverged {
+                level,
                 max_grid_shift: fit.max_grid_shift,
             });
         }
@@ -527,81 +556,11 @@ fn fit_cached<'a>(
     Ok(fit)
 }
 
-pub struct TransmissionCube<'a> {
-    pub rows: usize,
-    pub columns: usize,
-    /// One shared detector axis for pixel-major spectra in row-major pixel order.
-    pub times_us: &'a [f64],
-    /// Measured time-bin edges in microseconds, in observation order.
-    pub bin_edges_us: Option<&'a [f64]>,
-    /// Incident rate versus unbroadened detector-clock time (µs), linearly interpolated with constant endpoints.
-    pub incident_flux: Option<&'a [(f64, f64)]>,
-    pub transmission: &'a [f64],
-    pub sigma: &'a [f64],
-    pub excluded: Option<&'a [bool]>,
-}
-
-pub struct Progress<'a> {
-    /// Called with completed and total pixels before each fit; true requests cancellation.
-    pub cancel: &'a dyn Fn(usize, usize) -> bool,
-}
-
-#[derive(Debug)]
-pub struct TransmissionMap {
-    pub rows: usize,
-    pub columns: usize,
-    pub pixels: Vec<Result<TransmissionFit, TransmissionError>>,
-    pub complete: bool,
-}
-
-pub fn map_transmission(
-    cube: &TransmissionCube<'_>,
-    config: &TransmissionConfig<'_>,
-    progress: &Progress<'_>,
-) -> Result<TransmissionMap, TransmissionError> {
-    let count = cube
-        .rows
-        .checked_mul(cube.columns)
-        .filter(|&n| n > 0)
-        .ok_or(TransmissionError::InvalidInput)?;
-    let n = cube.times_us.len();
-    let len = count
-        .checked_mul(n)
-        .ok_or(TransmissionError::InvalidInput)?;
-    if cube.transmission.len() != len
-        || cube.sigma.len() != len
-        || cube.excluded.is_some_and(|m| m.len() != len)
-    {
-        return Err(TransmissionError::InvalidInput);
-    }
-    let pixel = |i| {
-        let range = i * n..(i + 1) * n;
-        TransmissionData {
-            times_us: cube.times_us,
-            bin_edges_us: cube.bin_edges_us,
-            incident_flux: cube.incident_flux,
-            transmission: &cube.transmission[range.clone()],
-            sigma: &cube.sigma[range.clone()],
-            excluded: cube.excluded.map(|m| &m[range]),
-        }
-    };
-    let mut levels = Vec::new();
-    let mut previous = Vec::new();
-    let mut pixels = Vec::new();
-    for i in 0..count {
-        if (progress.cancel)(i, count) {
-            break;
-        }
-        let data = pixel(i);
-        pixels.push(fit_cached(&data, config, &mut levels, &mut previous));
-    }
-    Ok(TransmissionMap {
-        rows: cube.rows,
-        columns: cube.columns,
-        complete: pixels.len() == count,
-        pixels,
-    })
-}
+mod map;
+pub use map::{
+    Progress, RegionNuisance, TransmissionCube, TransmissionMap, map_transmission,
+    map_transmission_with_region,
+};
 
 pub struct Reference<'a> {
     /// Known areal densities in configuration group order, in atoms per barn.
@@ -630,21 +589,21 @@ pub fn predict_sampled_transmission(
         bin_edges_us,
         incident_flux,
     )
-    .map_err(TransmissionError::Model)?;
+    .map_err(TransmissionError::from)?;
     let start = config
         .layout
         .free_parameters()
         .into_iter()
         .map(|(_, x, _)| x)
         .collect::<Vec<_>>();
-    model.predict(&start).map_err(TransmissionError::Model)
+    model.predict(&start).map_err(TransmissionError::from)
 }
 
 pub fn calibrate_transmission(
     data: &TransmissionData<'_>,
     reference: &Reference<'_>,
     config: &TransmissionConfig<'_>,
-) -> Result<Calibration, TransmissionError> {
+) -> Result<(Calibration, CalibrationStatistics), TransmissionError> {
     let mut layout = config.layout.clone();
     let total: f64 = reference.densities.iter().sum();
     if !total.is_finite()
@@ -693,7 +652,7 @@ pub fn calibrate_transmission(
         .layout
         .instrument
         .build(&widths, scale.flight_path_m)
-        .map_err(TransmissionError::Model)?;
+        .map_err(TransmissionError::from)?;
     let mut result = Calibration::new(scale, resolution);
     use CalibrationRole::*;
     let widths: &[CalibrationRole] = match config.layout.instrument {
@@ -744,7 +703,21 @@ pub fn calibrate_transmission(
                 .collect()
         })
         .collect();
-    Ok(result)
+    Ok((
+        result,
+        CalibrationStatistics {
+            statistic: FitStatistic::ChiSquare(fit.chi_square),
+            degrees_of_freedom: fit.degrees_of_freedom,
+            termination: match fit.termination {
+                Termination::Statistical => "statistical",
+                Termination::StepSize => "step_size",
+            },
+            iterations: fit.iterations,
+            refinement_level: fit.refinement_level,
+            max_grid_shift: fit.max_grid_shift,
+            reference_energy_ev: fit.reference_energy_ev,
+        },
+    ))
 }
 
 #[cfg(test)]

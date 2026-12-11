@@ -3,8 +3,9 @@ use super::{EnergyScale, ModelError, Resolution};
 use nereids_physics::resolution::DetectorQuadrature;
 
 pub(super) struct BinResponse {
-    grid: DetectorQuadrature,
+    pub(super) grid: DetectorQuadrature,
     origin: f64,
+    pub(super) source_energies: Vec<f64>,
     pub(super) energies: Vec<f64>,
     rows: Vec<Vec<(usize, f64)>>,
 }
@@ -55,6 +56,11 @@ impl BinResponse {
     ) -> Result<Self, ModelError> {
         let mut rows = vec![Vec::new(); bins];
         let nominal = EnergyScale::nominal(scale.flight_path_m);
+        let source_energies = q
+            .source_nodes()
+            .iter()
+            .map(|&t| nominal.energy_ev(t))
+            .collect();
         let energies = q
             .grid
             .nodes()
@@ -84,6 +90,7 @@ impl BinResponse {
         }
         rows.reverse();
         Ok(Self {
+            source_energies,
             energies,
             rows,
             grid: q,

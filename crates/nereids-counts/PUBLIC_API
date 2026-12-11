@@ -132,7 +132,7 @@ assert!(map.fits[0].is_ok());
 # let data = CountsData { bin_edges_us: vec![100.0,101.0].into(), open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
 # let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
 let reference = Reference { composition: vec![], temperature_k: 293.6, t0_us: Parameter::fixed(0.0), flight_path_m: Parameter::fixed(10.0), kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.0);3]) };
-let result = calibrate_counts(&data, &reference, &config).unwrap();
+let (result, statistics) = calibrate_counts(&data, &reference, &config).unwrap();
 assert_eq!(result.energy_scale.flight_path_m, 10.0);
 ```
 

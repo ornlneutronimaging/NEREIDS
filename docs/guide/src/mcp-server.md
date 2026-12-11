@@ -174,7 +174,7 @@ file; real experiments normally do.
 
 Paired arrays must have matching shapes. A transmission spectrum has one energy or time coordinate per plane. Raw counts require one more detector time-bin edge than planes. NeXus histograms retain their acquisition order. The sample and open-beam edges must agree.
 
-The `calibrate_counts` and `calibrate_transmission` tools fit a reference sample of known density and temperature. Each returns a plain calibration record. Set `fit.calibration` to this record or to its JSON filename relative to the manifest. Both sample fitting paths accept a calibration from either reference path. Without a calibration, provide the instrument geometry. NeXus files can supply the nominal flight path in their metadata.
+The `calibrate_counts` and `calibrate_transmission` tools fit a reference sample of known density and temperature. Each returns a `calibration` record and `fit_statistics` containing the fit quality. Set `fit.calibration` to the calibration record or to its JSON filename relative to the manifest. Both sample fitting paths accept a calibration from either reference path. Without a calibration, provide the instrument geometry. NeXus files can supply the nominal flight path in their metadata.
 
 Example NeXus density-map manifest:
 

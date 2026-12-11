@@ -1,9 +1,10 @@
-use super::{FlightTimeGrid, Resolution, ResolutionError, refine_energy_grid};
+use super::{FlightTimeGrid, Resolution, ResolutionError, grid::refine_intervals};
 use nereids_core::units::EnergyScale;
 
 pub struct DetectorQuadrature {
     pub grid: FlightTimeGrid,
-    integration: Option<FlightTimeGrid>,
+    source: Option<FlightTimeGrid>,
+    interpolation: Vec<(usize, [f64; 4])>,
     /// Detector-bin weights for each node of the incident spectrum.
     pub response: Vec<Vec<(usize, f64)>>,
 }
@@ -29,7 +30,7 @@ fn refine_times(
     order: usize,
 ) -> Result<Vec<f64>, ResolutionError> {
     let original: Vec<_> = times.iter().rev().map(|&t| scale.energy_ev(t)).collect();
-    Ok(refine_energy_grid(&original, features, level, order)?
+    Ok(refine_intervals(&original, features, level, order, 20.)?
         .iter()
         .rev()
         .map(|&e| match original.binary_search_by(|x| x.total_cmp(&e)) {
@@ -79,7 +80,18 @@ impl Resolution {
         );
         let boundaries = refine_times(&panels, scale, features, level, 4)?;
         let grid = FlightTimeGrid::on_boundaries(boundaries, 4)?;
-        let detector_cells = refine_times(&times, scale, &[], level, order)?;
+        let mut transitions = Vec::new();
+        for (i, &edge) in edges.iter().enumerate() {
+            let (early, late) = self.kernel(edge, scale.energy_ev(edge)).support();
+            let step = (late - early) / 24.;
+            let adjacent =
+                (edge - edges[i.saturating_sub(1)]).max(edges[(i + 1).min(edges.len() - 1)] - edge);
+            if step > 0. && step < adjacent {
+                transitions.extend((0..=24).map(|j| edge - late + f64::from(j) * step));
+            }
+        }
+        let detector_cells =
+            refine_times(&split_times(times, &transitions), scale, &[], level, order)?;
         let integration = FlightTimeGrid::on_boundaries(
             split_times(detector_cells, grid.cell_boundaries()),
             order.max(4),
@@ -87,65 +99,9 @@ impl Resolution {
         Ok(DetectorQuadrature::on_grid(
             self,
             edges,
-            grid,
-            Some(integration),
+            integration,
+            Some(grid),
         ))
-    }
-
-    fn cubic_bin_weights(
-        &self,
-        edges: &[f64],
-        grid: &FlightTimeGrid,
-        integration: &FlightTimeGrid,
-        scale: EnergyScale,
-    ) -> Vec<Vec<(usize, f64)>> {
-        let mut response = Vec::with_capacity(grid.nodes().len());
-        let mut quadrature = integration
-            .nodes()
-            .iter()
-            .copied()
-            .zip(integration.weights())
-            .peekable();
-        let mut accumulated = vec![[0.; 4]; edges.len() - 1];
-        for (cell, nodes) in grid
-            .cell_boundaries()
-            .windows(2)
-            .zip(grid.nodes().as_chunks::<4>().0)
-        {
-            let mut first = accumulated.len();
-            let mut end = 0;
-            while let Some(&(t, &w)) = quadrature.peek() {
-                if t >= cell[1] {
-                    break;
-                }
-                quadrature.next();
-                // Integrate the four cubic Lagrange basis functions against each detector bin.
-                let coefficients: [f64; 4] = std::array::from_fn(|i| {
-                    nodes
-                        .iter()
-                        .enumerate()
-                        .filter(|&(j, _)| j != i)
-                        .fold(w, |value, (_, x)| value * ((t - x) / (nodes[i] - x)))
-                });
-                self.bin_weights(t, edges, scale, |k, p| {
-                    first = first.min(k);
-                    end = end.max(k + 1);
-                    for (sum, c) in accumulated[k].iter_mut().zip(coefficients) {
-                        *sum += c * p;
-                    }
-                });
-            }
-            let mut weights: [Vec<(usize, f64)>; 4] = Default::default();
-            for (k, sums) in accumulated.iter_mut().enumerate().take(end).skip(first) {
-                for (row, w) in weights.iter_mut().zip(std::mem::take(sums)) {
-                    if w != 0. {
-                        row.push((k, w));
-                    }
-                }
-            }
-            response.extend(weights);
-        }
-        response
     }
 
     fn bin_weights(
@@ -177,27 +133,77 @@ impl DetectorQuadrature {
         resolution: &Resolution,
         edges: &[f64],
         grid: FlightTimeGrid,
-        integration: Option<FlightTimeGrid>,
+        source: Option<FlightTimeGrid>,
     ) -> Self {
         let scale = EnergyScale::nominal(resolution.flight_path_m());
-        let response = match &integration {
-            Some(cells) => resolution.cubic_bin_weights(edges, &grid, cells, scale),
-            None => grid
-                .nodes()
-                .iter()
-                .zip(grid.weights())
-                .map(|(&t, &w)| {
-                    let mut row = Vec::new();
-                    resolution.bin_weights(t, edges, scale, |k, p| row.push((k, w * p)));
-                    row
-                })
-                .collect(),
-        };
+        let mut response: Vec<Vec<(usize, f64)>> = grid
+            .nodes()
+            .iter()
+            .zip(grid.weights())
+            .map(|(&t, &w)| {
+                let mut row = Vec::new();
+                resolution.bin_weights(t, edges, scale, |k, p| row.push((k, w * p)));
+                row
+            })
+            .collect();
+        if matches!(resolution.detector_support(edges[0], edges[edges.len()-1]), Ok((lo,_)) if lo <= 0.)
+        {
+            let mut masses = vec![0.; edges.len() - 1];
+            for &(k, w) in response.iter().flatten() {
+                masses[k] += w;
+            }
+            for (k, w) in response.iter_mut().flatten() {
+                *w *= (edges[*k + 1] - edges[*k]) / masses[*k];
+            }
+        }
+        let mut interpolation = Vec::new();
+        if let Some(source) = &source {
+            let mut cell = 0;
+            for &t in grid.nodes() {
+                while t >= source.cell_boundaries()[cell + 1] {
+                    cell += 1;
+                }
+                let start = 4 * cell;
+                let nodes = &source.nodes()[start..start + 4];
+                let coefficients = std::array::from_fn(|i| {
+                    nodes
+                        .iter()
+                        .enumerate()
+                        .filter(|&(j, _)| j != i)
+                        .fold(1., |w, (_, &x)| w * (t - x) / (nodes[i] - x))
+                });
+                interpolation.push((start, coefficients));
+            }
+        }
         Self {
             grid,
             response,
-            integration,
+            source,
+            interpolation,
         }
+    }
+
+    /// Flight times at which to evaluate cross sections before detector integration.
+    pub fn source_nodes(&self) -> &[f64] {
+        self.source.as_ref().unwrap_or(&self.grid).nodes()
+    }
+
+    /// Interpolate cross sections or their temperature derivatives onto integration nodes.
+    pub fn interpolate(&self, values: Vec<f64>) -> Result<Vec<f64>, ResolutionError> {
+        if values.len() != self.source_nodes().len() {
+            return Err(ResolutionError::LengthMismatch);
+        }
+        if self.source.is_none() {
+            return Ok(values);
+        }
+        Ok(self
+            .interpolation
+            .iter()
+            .map(|&(start, w)| {
+                let v = &values[start..start + 4];
+                w[0] * v[0] + w[1] * v[1] + w[2] * v[2] + w[3] * v[3]
+            })
+            .collect())
     }
 
     /// Recompute detector probabilities on the same quadrature cells translated by a flight-time offset in microseconds.
@@ -215,7 +221,7 @@ impl DetectorQuadrature {
         }
         let grid = self.grid.translated(shift)?;
         let integration = self
-            .integration
+            .source
             .as_ref()
             .map(|g| g.translated(shift))
             .transpose()?;

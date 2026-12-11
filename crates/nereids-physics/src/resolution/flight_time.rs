@@ -167,7 +167,10 @@ fn extend_margin(edges: &mut Vec<f64>, origin: f64, step: f64, end: f64) -> Resu
     let mut previous = origin;
     for i in 1..count {
         let edge = (i as f64).mul_add(step, origin);
-        if (step > 0.0 && edge >= end) || (step < 0.0 && edge <= end) {
+        if edge.to_bits().abs_diff(end.to_bits()) <= 64
+            || (step > 0.0 && edge >= end)
+            || (step < 0.0 && edge <= end)
+        {
             break;
         }
         if edge == previous {

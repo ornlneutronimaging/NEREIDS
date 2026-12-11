@@ -282,7 +282,11 @@ fn scipy_sloped_beam_and_reference_calibration() {
             Parameter::fixed(0.7),
         ]),
     };
-    let fitted = calibrate_counts(&d, &r, &cfg).unwrap();
+    let (fitted, quality) = calibrate_counts(&d, &r, &cfg).unwrap();
+    assert!(
+        matches!(quality.statistic, nereids_physics::calibration::FitStatistic::Deviance(x) if x >= 0. && x.is_finite())
+    );
+    assert!(quality.degrees_of_freedom > 0 && quality.max_grid_shift.is_some());
     close(fitted.energy_scale.t0_us, 0.0, 2e-6);
     assert!(fitted.covariance[0][0].unwrap() > 0.0);
 }
@@ -493,7 +497,7 @@ fn masked_early_edges_and_disjoint_runs() {
     let mut d = data(20);
     d.bin_edges_us = (0..=20).map(f64::from).collect();
     let mut c = calibration();
-    c.resolution = Resolution::Gaussian(GaussianParams::new(10., 0.2, 0., 0.).unwrap());
+    c.resolution = Resolution::Gaussian(GaussianParams::new(10., 0.5, 0., 0.).unwrap());
     let cfg = config();
     for start in [0, 1] {
         d.excluded = Some((0..20).map(|i| i < start).collect());
@@ -591,7 +595,7 @@ fn poisson_joint_geometry_calibration() {
         },
         kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.); 3]),
     };
-    let fitted = calibrate_counts(&d, &r, &config()).unwrap();
+    let (fitted, _) = calibrate_counts(&d, &r, &config()).unwrap();
     assert_eq!(
         fitted.covariance_roles,
         [CalibrationRole::TimeZero, CalibrationRole::FlightPath]

@@ -57,6 +57,7 @@ fn spectrum<'a>(times: &'a [f64], y: &'a [f64], s: &'a [f64]) -> TransmissionDat
 
 #[test]
 fn density_variance_and_weighted_normalization() {
+    observations::unidentified_exponent_keeps_initial_value();
     let m = flat(2.5);
     let mut cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],
@@ -100,6 +101,8 @@ fn density_variance_and_weighted_normalization() {
 
 #[test]
 fn mapped_spectra_and_cancellation() {
+    observations::infinite_sigma_per_pixel();
+    observations::region_weighted_normalization();
     let m = flat(1.);
     let cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],
@@ -166,6 +169,7 @@ fn mapped_spectra_and_cancellation() {
 
 #[test]
 fn configuration_and_observation_errors() {
+    observations::excluded_times_and_bin_edges();
     let m = flat(1.);
     let mut cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],
@@ -293,7 +297,7 @@ fn gaussian_calibration() {
         Fixed(0.),
         Fixed(0.),
     ]);
-    let c = calibrate_transmission(
+    let (c, quality) = calibrate_transmission(
         &spectrum(&t, &y, &vec![1e-4; t.len()]),
         &Reference {
             densities: &[1.],
@@ -302,6 +306,11 @@ fn gaussian_calibration() {
         &cfg,
     )
     .unwrap();
+    assert_eq!(quality.degrees_of_freedom, t.len() - 3);
+    assert!(
+        matches!(quality.statistic, nereids_physics::calibration::FitStatistic::ChiSquare(x) if x > 0. && x.is_finite())
+    );
+    assert!(quality.max_grid_shift.is_some_and(|x| x <= 0.1));
     let Resolution::Gaussian(g) = c.resolution else {
         panic!()
     };
@@ -325,6 +334,7 @@ fn gaussian_calibration() {
 
 #[test]
 fn poisson_trace_contrast_and_survey() {
+    observations::zero_trace_and_pinned_grid_shift();
     let matrix = flat(1.);
     let mut trace = flat(4.);
     trace.isotope = Isotope::new(28, 58).unwrap();
@@ -478,6 +488,7 @@ fn sample_thermometry(draws: usize, mut check: impl FnMut(TransmissionFit, [f64;
 
 #[test]
 fn noisy_thermometry_termination() {
+    observations::resolved_bin_jacobian();
     sample_thermometry(1, |fit, _| {
         assert_eq!(fit.termination, Termination::Statistical);
     });
@@ -506,6 +517,7 @@ fn density_temperature_coverage() {
 
 #[test]
 fn errors_identify_physical_inputs() {
+    observations::difference_failure_keeps_its_role();
     let m = flat(1.);
     let mut cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],
@@ -651,7 +663,7 @@ fn prompt_moderator_reference() {
             Fixed(0.),
         ],
     };
-    let cal = calibrate_transmission(
+    let (cal, _) = calibrate_transmission(
         &spectrum(&t, &y, &vec![0.002; t.len()]),
         &Reference {
             densities: &[1.],
@@ -717,7 +729,7 @@ fn independent_geometry_calibration() {
         let mut layout = layout();
         layout.time_zero_us = t0;
         layout.path_m = path;
-        let result = calibrate_transmission(
+        let (result, _) = calibrate_transmission(
             &spectrum(&t, &y, &[0.001; 30]),
             &Reference {
                 densities: &[0.1],
