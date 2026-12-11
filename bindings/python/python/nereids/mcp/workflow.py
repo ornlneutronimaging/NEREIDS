@@ -618,7 +618,6 @@ def _process_density_map(
             arrays_to_save.update(temperature_map=result.temperature_map,
                                   temperature_uncertainty_map=result.temperature_uncertainty_map)
     else:
-        arrays_to_save["chi_squared_map"] = np.asarray(result.chi_squared_map)
         arrays_to_save["dropped_infinite_sigma_map"] = result.dropped_infinite_sigma_map
         roles = result.undetermined_map
         arrays_to_save["undetermined_map"] = np.array([json.dumps(v) for v in roles.flat]).reshape(roles.shape)
