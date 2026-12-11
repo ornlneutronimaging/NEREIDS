@@ -216,14 +216,8 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         SpectrumValueKind::BinCenters => "bin_centers",
     };
 
-    let transmission =
-        if !state.panels_initialized || state.fit_input == FitInput::NormalizedTransmission {
-            crate::panel_settings::transmission(state)
-        } else {
-            state.transmission_settings.clone()
-        };
     ProjectSnapshot {
-        transmission,
+        transmission: crate::panel_settings::transmission(state),
         counts: if !state.panels_initialized || state.fit_input == FitInput::RawCounts {
             crate::panel_settings::counts(state)
         } else {

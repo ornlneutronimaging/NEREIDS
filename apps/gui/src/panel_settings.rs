@@ -117,6 +117,38 @@ fn spectrum(state: &AppState, old: &SpectrumSettings, anorm: bool) -> SpectrumSe
 }
 
 pub(crate) fn transmission(state: &AppState) -> TransmissionSettings {
+    let mut panel = if state.panels_initialized && state.fit_input == FitInput::RawCounts {
+        state.transmission_settings.clone()
+    } else {
+        active_transmission(state)
+    };
+    let free = |p| matches!(p, Some(Free { .. }));
+    let adjusted = free(panel.time_zero_us) || free(panel.flight_path_m);
+    if state.fit_energy_scale && state.require_flight_path().is_ok() {
+        let t = state.beamline.delay_us;
+        let l = state.beamline.flight_path_m;
+        if !adjusted || free(panel.time_zero_us) {
+            panel.time_zero_us = Some(Free {
+                start: t,
+                lower: Some(t - 10.),
+                upper: Some(t + 10.),
+            });
+        }
+        if !adjusted || free(panel.flight_path_m) {
+            panel.flight_path_m = Some(Free {
+                start: l,
+                lower: Some(l * 0.95),
+                upper: Some(l * 1.05),
+            });
+        }
+    } else if adjusted {
+        panel.time_zero_us = None;
+        panel.flight_path_m = None;
+    }
+    panel
+}
+
+fn active_transmission(state: &AppState) -> TransmissionSettings {
     let mut panel = state.transmission_settings.clone();
     let had_background = panel.background[..3]
         .iter()
@@ -141,28 +173,6 @@ pub(crate) fn transmission(state: &AppState) -> TransmissionSettings {
         } else {
             Fixed(0.)
         });
-    }
-    let adjusted = matches!(panel.time_zero_us, Some(Free { .. }))
-        || matches!(panel.flight_path_m, Some(Free { .. }));
-    if adjusted != state.fit_energy_scale {
-        let t = state.beamline.delay_us;
-        let l = state.beamline.flight_path_m;
-        (panel.time_zero_us, panel.flight_path_m) = if state.fit_energy_scale {
-            (
-                Some(Free {
-                    start: t,
-                    lower: Some(t - 10.),
-                    upper: Some(t + 10.),
-                }),
-                Some(Free {
-                    start: l,
-                    lower: Some(l * 0.95),
-                    upper: Some(l * 1.05),
-                }),
-            )
-        } else {
-            (None, None)
-        };
     }
     panel
 }
@@ -210,9 +220,13 @@ pub(crate) fn apply(state: &mut AppState) {
             state.transmission_background = state.transmission_settings.background[..3]
                 .iter()
                 .any(|p| matches!(p, Free { .. }));
-            state.fit_energy_scale =
-                matches!(state.transmission_settings.time_zero_us, Some(Free { .. }))
-                    || matches!(state.transmission_settings.flight_path_m, Some(Free { .. }));
+            if state.transmission_settings.time_zero_us.is_some()
+                || state.transmission_settings.flight_path_m.is_some()
+            {
+                state.fit_energy_scale =
+                    matches!(state.transmission_settings.time_zero_us, Some(Free { .. }))
+                        || matches!(state.transmission_settings.flight_path_m, Some(Free { .. }));
+            }
         }
     }
     let groups = s.groups.clone();

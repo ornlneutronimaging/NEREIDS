@@ -1523,7 +1523,7 @@ source = "crates/nereids-counts/src/model_tests/detector_counts.csv from generat
 
 ["nereids-gui::bin/nereids-gui::transmission::tests::fit_options_from_settings"]
 kind = "closed-form"
-source = "At nominal path 20 m and time zero 2 microseconds, the 4 to 16 eV fit window gives reference energy sqrt(4*16)=8 eV, path bounds 19 to 21 m and time offset bounds -8 to 12 microseconds."
+source = "At nominal path 20 m and time zero 2 microseconds, the 4 to 16 eV fit window gives reference energy sqrt(4*16)=8 eV, path bounds 19 to 21 m and time offset bounds -8 to 12 microseconds. Changing the nominal geometry moves the bounds by the same formulas. A missing path has no bounds in the saved project."
 
 ["tests/test_transmission.py::test_mcp_reference_calibration"]
 kind = "other-implementation"
@@ -1563,7 +1563,7 @@ source = "Observations 0 and 1 with errors 1 and 2 have mean 1/2 and propagated 
 
 ["nereids-gui::bin/nereids-gui::counts::tests::counts_configuration_from_panel"]
 kind = "closed-form"
-source = "Counts input has fixed Fe density 1/8, temperature 350 K bounded by [200,500], reference energy 5 eV and beam coefficients [1,2]."
+source = "Counts input has fixed Fe density 1/8, temperature 350 K bounded by [200,500], reference energy 5 eV and beam coefficients [1,2]. An acquisition rebuilt at 17 m and time zero 4 microseconds carries that geometry."
 
 ["nereids-io::project::tests::test_save_minimal"]
 kind = "closed-form"

@@ -124,13 +124,7 @@ impl Settings {
             flight_path_m: state.beamline.flight_path_m,
         };
         let times = measured_times(state, energies, scale)?;
-        let panel = if state.panels_initialized
-            && state.fit_input != crate::state::FitInput::NormalizedTransmission
-        {
-            state.transmission_settings.clone()
-        } else {
-            crate::panel_settings::transmission(state)
-        };
+        let panel = crate::panel_settings::transmission(state);
         let spectrum = panel.spectrum;
         if !spectrum.excluded.is_empty() && spectrum.excluded.len() != times.len() {
             return Err("Transmission exclusion mask length differs from the data".into());
@@ -629,6 +623,28 @@ mod tests {
             FitParameter::Fixed(0.03),
             FitParameter::Fixed(0.),
         ]));
+        crate::panel_settings::initialize(&mut state);
+        for panel in [
+            crate::state::FitInput::RawCounts,
+            crate::state::FitInput::NormalizedTransmission,
+        ] {
+            state.set_fit_input(panel);
+            let snapshot = crate::project::snapshot_from_state(&state);
+            assert_eq!(
+                (
+                    snapshot.transmission.time_zero_us,
+                    snapshot.transmission.flight_path_m
+                ),
+                (None, None)
+            );
+            assert_eq!(snapshot.fit_energy_scale, Some(true));
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("unset-path.h5");
+            nereids_io::project::save_project(&file, &snapshot).unwrap();
+            let saved = nereids_io::project::load_project(&file).unwrap();
+            assert_eq!(saved.transmission.flight_path_m, None);
+            assert_eq!(saved.fit_energy_scale, Some(true));
+        }
         state.beamline.flight_path_m = 20.;
         state.beamline.delay_us = 2.;
         let config = Settings::new(&state, &[1., 4., 9., 16., 25.], None, None).unwrap();
@@ -640,10 +656,32 @@ mod tests {
         state.spectrum_kind = nereids_io::spectrum::SpectrumValueKind::BinCenters;
         let measured = vec![1050., 850., 740., 620., 540.];
         state.spectrum_values = Some(std::sync::Arc::new(measured.clone()));
+        crate::panel_settings::capture(&mut state);
+        state.set_fit_input(crate::state::FitInput::RawCounts);
         for path in [20., 30.] {
             state.beamline.flight_path_m = path;
+            state.beamline.delay_us = path / 10.;
             let fit = Settings::new(&state, &[1., 4., 9., 16., 25.], None, None).unwrap();
             assert_eq!(fit.times, measured);
+            for (parameter, expected) in [
+                (fit.layout.path_m, [path, 0.95 * path, 1.05 * path]),
+                (
+                    fit.layout.time_zero_us,
+                    [path / 10., path / 10. - 10., path / 10. + 10.],
+                ),
+            ] {
+                let Free {
+                    start,
+                    lower,
+                    upper,
+                } = parameter
+                else {
+                    panic!("Expected free geometry");
+                };
+                assert_eq!([start, lower, upper], expected);
+            }
+            let snapshot = crate::project::snapshot_from_state(&state);
+            assert_eq!(snapshot.transmission.flight_path_m.unwrap().start(), path);
         }
         state.beamline.flight_path_m = 20.;
         state.spectrum_values = None;

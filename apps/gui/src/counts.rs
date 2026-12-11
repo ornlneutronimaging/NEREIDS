@@ -531,6 +531,16 @@ mod tests {
         state.transmission_settings.spectrum.temperature = Fixed(777.);
         crate::panel_settings::apply(&mut state);
         let a = Acquisition::new(&state).unwrap();
+        state.beamline.flight_path_m = 17.;
+        state.beamline.delay_us = 4.;
+        let edited = Acquisition::new(&state).unwrap();
+        assert_eq!(
+            edited.calibration.energy_scale,
+            EnergyScale {
+                flight_path_m: 17.,
+                t0_us: 4.
+            }
+        );
         assert_eq!(
             (
                 a.config.temperature.initial,
