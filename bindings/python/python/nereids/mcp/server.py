@@ -86,8 +86,9 @@ def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_
     """Calibrate paired counts on measured bin edges in microseconds.
 
     Each isotope or group requires initial_density or density in atoms/barn."""
-    return nereids.calibrate_counts(sample_counts, open_beam_counts, bin_edges_us,
-                                   **_reference_options(isotopes, config)).as_dict()
+    calibration, statistics = nereids.calibrate_counts(sample_counts, open_beam_counts, bin_edges_us,
+                                   **_reference_options(isotopes, config))
+    return {"calibration": calibration.as_dict(), "fit_statistics": statistics}
 
 
 @mcp.tool()
@@ -96,8 +97,9 @@ def calibrate_transmission(times_us: list[float], transmission: list[float], sig
     """Calibrate transmission on detector times in microseconds.
 
     Each isotope or group requires initial_density or density in atoms/barn."""
-    return nereids.calibrate_transmission(times_us, transmission, sigma,
-                                         **_reference_options(isotopes, config)).as_dict()
+    calibration, statistics = nereids.calibrate_transmission(times_us, transmission, sigma,
+                                         **_reference_options(isotopes, config))
+    return {"calibration": calibration.as_dict(), "fit_statistics": statistics}
 
 
 @mcp.tool()

@@ -271,7 +271,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                 if ui.add_enabled(state.require_flight_path().is_ok(), egui::Button::new("Calibrate on selected reference pixel")).clicked(){
                     let result=calibrate_pixel(state);
                     match result{
-                        Ok(c)=>{state.calibration=Some(c);state.clear_analyze_downstream();state.status_message="Reference calibration applied".into();}
+                        Ok((c, quality))=>{state.calibration=Some(c);state.clear_analyze_downstream();state.status_message=format!("Reference calibration applied. {:?}, {} degrees of freedom, {} termination", quality.statistic, quality.degrees_of_freedom, quality.termination);}
                         Err(e)=>state.status_message=e,
                     }
                 }

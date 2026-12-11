@@ -230,7 +230,13 @@ impl Settings {
         y: &[f64],
         sigma: &[f64],
         state: &AppState,
-    ) -> Result<Calibration, String> {
+    ) -> Result<
+        (
+            Calibration,
+            nereids_physics::calibration::CalibrationStatistics,
+        ),
+        String,
+    > {
         let groups = self.groups();
         let densities: Vec<_> = self.layout.densities.iter().copied().map(value).collect();
         let reference = Reference {
@@ -291,7 +297,7 @@ impl Settings {
             grid: Some(crate::fit_display::GridDiagnostics {
                 bin_averaged: f.bin_averaged,
                 level: f.refinement_level,
-                max_shift: f.max_grid_shift.into(),
+                max_shift: f.max_grid_shift,
             }),
             iterations: f.iterations,
             termination: Some(match f.termination {

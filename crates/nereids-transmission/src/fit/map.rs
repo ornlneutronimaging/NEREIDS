@@ -1,0 +1,153 @@
+use super::*;
+
+pub struct TransmissionCube<'a> {
+    pub rows: usize,
+    pub columns: usize,
+    /// One shared detector axis for pixel-major spectra in row-major pixel order.
+    pub times_us: &'a [f64],
+    /// Measured time-bin edges in microseconds, in observation order.
+    pub bin_edges_us: Option<&'a [f64]>,
+    /// Incident rate versus unbroadened detector-clock time (µs), linearly interpolated with constant endpoints.
+    pub incident_flux: Option<&'a [(f64, f64)]>,
+    pub transmission: &'a [f64],
+    pub sigma: &'a [f64],
+    pub excluded: Option<&'a [bool]>,
+}
+
+pub struct Progress<'a> {
+    /// Called with completed and total pixels before each fit; true requests cancellation.
+    pub cancel: &'a dyn Fn(usize, usize) -> bool,
+}
+
+#[derive(Debug)]
+pub struct TransmissionMap {
+    pub rows: usize,
+    pub columns: usize,
+    pub pixels: Vec<Result<TransmissionFit, TransmissionError>>,
+    pub complete: bool,
+    pub region_fit: Option<TransmissionFit>,
+}
+
+pub fn map_transmission(
+    cube: &TransmissionCube<'_>,
+    config: &TransmissionConfig<'_>,
+    progress: &Progress<'_>,
+) -> Result<TransmissionMap, TransmissionError> {
+    map_transmission_with_region(cube, config, progress, None)
+}
+
+pub struct RegionNuisance<'a> {
+    pub pixels: &'a [bool],
+    pub normalization: bool,
+    pub background: bool,
+    pub temperature: bool,
+}
+
+pub fn map_transmission_with_region(
+    cube: &TransmissionCube<'_>,
+    config: &TransmissionConfig<'_>,
+    progress: &Progress<'_>,
+    region: Option<&RegionNuisance<'_>>,
+) -> Result<TransmissionMap, TransmissionError> {
+    let count = cube
+        .rows
+        .checked_mul(cube.columns)
+        .filter(|&n| n > 0)
+        .ok_or(TransmissionError::InvalidInput)?;
+    let n = cube.times_us.len();
+    let len = count
+        .checked_mul(n)
+        .ok_or(TransmissionError::InvalidInput)?;
+    if cube.transmission.len() != len
+        || cube.sigma.len() != len
+        || cube.excluded.is_some_and(|m| m.len() != len)
+    {
+        return Err(TransmissionError::InvalidInput);
+    }
+    let pixel = |i| {
+        let range = i * n..(i + 1) * n;
+        TransmissionData {
+            times_us: cube.times_us,
+            bin_edges_us: cube.bin_edges_us,
+            incident_flux: cube.incident_flux,
+            transmission: &cube.transmission[range.clone()],
+            sigma: &cube.sigma[range.clone()],
+            excluded: cube.excluded.map(|m| &m[range]),
+        }
+    };
+    let mut layout = config.layout.clone();
+    let mut region_fit = None;
+    if let Some(region) = region {
+        if region.pixels.len() != count || !region.pixels.contains(&true) {
+            return Err(TransmissionError::InvalidInput);
+        }
+        let mut mean = vec![0.; n];
+        let mut sigma = vec![f64::INFINITY; n];
+        for (index, &selected) in region.pixels.iter().enumerate() {
+            if !selected {
+                continue;
+            }
+            let data = pixel(index);
+            for i in 0..n {
+                let s = data.sigma[i];
+                if data.excluded.is_some_and(|m| m[i]) || s == f64::INFINITY {
+                    continue;
+                }
+                if !s.is_finite() || s <= 0. {
+                    return Err(TransmissionError::InvalidSigma { point: i });
+                }
+                let x = data.transmission[i];
+                if !x.is_finite() {
+                    return Err(TransmissionError::InvalidInput);
+                }
+                let unit = s.min(sigma[i]);
+                let a = (unit / sigma[i]).powi(2);
+                let b = (unit / s).powi(2);
+                mean[i] = mean[i] * (a / (a + b)) + x * (b / (a + b));
+                sigma[i] = unit / (a + b).sqrt();
+            }
+        }
+        let fit = fit_transmission(
+            &TransmissionData {
+                transmission: &mean,
+                sigma: &sigma,
+                excluded: None,
+                ..pixel(0)
+            },
+            config,
+        )?;
+        for p in &fit.parameters {
+            let value = Parameter::Fixed(p.value);
+            match p.role {
+                Role::Normalization(i) if region.normalization => {
+                    layout.normalization.coefficients[i] = value
+                }
+                Role::Background(i) if region.background => layout.background[i] = value,
+                Role::Temperature if region.temperature => layout.temperature_k = value,
+                _ => {}
+            }
+        }
+        region_fit = Some(fit);
+    }
+    let config = &TransmissionConfig {
+        groups: config.groups,
+        layout,
+    };
+    let mut levels = Vec::new();
+    let mut previous = Vec::new();
+    let mut pixels = Vec::new();
+    for i in 0..count {
+        if (progress.cancel)(i, count) {
+            break;
+        }
+        let data = pixel(i);
+        pixels.push(fit_cached(&data, config, &mut levels, &mut previous));
+    }
+    Ok(TransmissionMap {
+        rows: cube.rows,
+        columns: cube.columns,
+        region_fit,
+        complete: pixels.len() == count,
+        pixels,
+    })
+}

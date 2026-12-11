@@ -33,6 +33,8 @@ pub enum ResolutionError {
     InvalidTime,
     #[error("resolution support exceeds the representable working grid")]
     GridRange,
+    #[error("quadrature cell limit reached at refinement level {level}")]
+    GridNotConverged { level: usize },
     #[error("{0}")]
     InvalidFormat(String),
 }
@@ -154,6 +156,40 @@ impl Resolution {
         if !(early.is_finite() && late.is_finite() && early > 0.0 && late > early) {
             return Err(ResolutionError::InvalidTime);
         }
+        let (lo, hi) = self.detector_support(early, late)?;
+        if lo > 0. {
+            return Ok((lo, hi));
+        }
+        let scale = EnergyScale::nominal(self.flight_path_m());
+        let lost = |u: f64| {
+            self.kernel(
+                u,
+                if u == 0. {
+                    f64::MAX
+                } else {
+                    scale.energy_ev(u)
+                },
+            )
+            .probability(early - u, f64::INFINITY)
+        };
+        // At most 1e-8 of the earliest bin's delay distribution may precede positive flight time.
+        if !(lost(0.) <= 1e-8) {
+            return Err(ResolutionError::GridRange);
+        }
+        let mut lower: f64 = 0.;
+        let mut upper = early;
+        for _ in 0..48 {
+            let mid = lower.midpoint(upper);
+            if lost(mid) <= 1e-8 {
+                lower = mid;
+            } else {
+                upper = mid;
+            }
+        }
+        Ok((lower.max(early * f64::EPSILON), hi))
+    }
+
+    fn detector_support(&self, early: f64, late: f64) -> Result<(f64, f64), ResolutionError> {
         match self {
             Self::Gaussian(g) => Ok(g.detector_flight_bounds(early, late)),
             _ => self.flight_bounds(early, late),

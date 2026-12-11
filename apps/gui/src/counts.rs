@@ -233,7 +233,17 @@ impl Acquisition {
         Ok(d)
     }
 
-    pub(crate) fn calibrate(&self, y: usize, x: usize) -> Result<Calibration, String> {
+    pub(crate) fn calibrate(
+        &self,
+        y: usize,
+        x: usize,
+    ) -> Result<
+        (
+            Calibration,
+            nereids_physics::calibration::CalibrationStatistics,
+        ),
+        String,
+    > {
         use nereids_counts::{CalibrationKernel, Reference, calibrate_counts};
         let data = self.region(&[(y, x)])?;
         let scale = self.calibration.energy_scale;

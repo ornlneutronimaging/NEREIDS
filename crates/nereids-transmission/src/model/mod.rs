@@ -389,7 +389,10 @@ impl<'a> TransmissionModel<'a> {
     }
 
     fn cross_sections(&self, g: &Geometry, v: &Values<'_>) -> Result<Vec<GroupXs>, ModelError> {
-        let energies = g.sampling.energies();
+        let energies = match &g.sampling {
+            Sampling::Bins(b) => &b.source_energies,
+            other => other.energies(),
+        };
         let mut groups = Vec::new();
         for plans in &self.plans {
             let mut sigma = vec![0.0; energies.len()];
@@ -407,6 +410,10 @@ impl<'a> TransmissionModel<'a> {
                         dt[i] += f * x.dsigma_dt[i].total;
                     }
                 }
+            }
+            if let Sampling::Bins(b) = &g.sampling {
+                sigma = b.grid.interpolate(sigma)?;
+                dt = b.grid.interpolate(dt)?;
             }
             groups.push(GroupXs { sigma, dt });
         }
@@ -449,16 +456,15 @@ impl<'a> TransmissionModel<'a> {
             Some(x) => Cow::Borrowed(x.as_slice()),
             None => Cow::Owned(self.baseline(g, &v)),
         };
-        let bare: Vec<_> = (0..g.sampling.energies().len())
-            .map(|i| {
-                let depth: f64 = xs
-                    .iter()
-                    .zip(v.densities)
-                    .map(|(x, n)| n * x.sigma[i])
-                    .sum();
-                (-depth).exp()
-            })
-            .collect();
+        let mut bare = vec![0.; g.sampling.energies().len()];
+        for (x, &density) in xs.iter().zip(v.densities) {
+            for (depth, &sigma) in bare.iter_mut().zip(&x.sigma) {
+                *depth += density * sigma;
+            }
+        }
+        for depth in &mut bare {
+            *depth = (-*depth).exp();
+        }
         let convolved = if !derivatives
             || self
                 .columns
@@ -474,6 +480,7 @@ impl<'a> TransmissionModel<'a> {
         } else {
             vec![0.0; self.times_us.len()]
         };
+        let unit_norm = v.norm == [1., 0., 0.];
         if derivatives {
             for (j, c) in self.columns.iter().enumerate() {
                 let physical = match c.role {
@@ -497,10 +504,20 @@ impl<'a> TransmissionModel<'a> {
                     ),
                     _ => None,
                 };
-                let blurred = physical
-                    .as_ref()
-                    .map(|x| g.sampling.broaden(x))
-                    .transpose()?;
+                if let Some(mut values) = physical {
+                    if let Cow::Owned(blurred) = g.sampling.broaden(&values)? {
+                        values = blurred;
+                    }
+                    if !unit_norm {
+                        for (x, &(norm, _)) in values.iter_mut().zip(baseline.iter()) {
+                            *x *= norm;
+                        }
+                    }
+                    for (i, d) in g.sampling.observations(values).into_iter().enumerate() {
+                        out[self.row(i) * p.len() + j] = d;
+                    }
+                    continue;
+                }
                 if matches!(
                     c.role,
                     Role::TimeZero | Role::FlightPath | Role::Resolution(_)
@@ -515,9 +532,6 @@ impl<'a> TransmissionModel<'a> {
                     .iter()
                     .enumerate()
                     .map(|(i, &(z, root))| match c.role {
-                        Role::Density(_) | Role::Temperature => {
-                            baseline[i].0 * blurred.as_ref().unwrap()[i]
-                        }
                         Role::Normalization(k) => [1.0, z, z * z][k] * convolved[i],
                         Role::Background(k) => {
                             let tail = (-v.background[4] / root).exp();
@@ -531,11 +545,15 @@ impl<'a> TransmissionModel<'a> {
                 }
             }
         } else {
-            let values = convolved
-                .iter()
-                .zip(baseline.iter())
-                .map(|(&t, &(n, b))| n * t + b)
-                .collect();
+            let mut values = match convolved {
+                Cow::Owned(blurred) => blurred,
+                Cow::Borrowed(_) => bare,
+            };
+            if !unit_norm || v.background[..4] != [0.; 4] {
+                for (x, &(n, b)) in values.iter_mut().zip(baseline.iter()) {
+                    *x = n * *x + b;
+                }
+            }
             for (i, y) in g.sampling.observations(values).into_iter().enumerate() {
                 out[self.row(i)] = y;
             }

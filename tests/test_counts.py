@@ -41,7 +41,7 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
                    fixed_log_beam=[0.] * 4)
     def calibrate(**instrument):
         return nereids.calibrate_counts([100, 100], [100, 100], [99., 100., 101.],
-                                        **options, **instrument).as_dict()
+                                        **options, **instrument)[0].as_dict()
     gaussian = calibrate(flight_path_m=10., delta_t_us=.6, delta_l_m=.01, delta_e_us=.7)
     assert gaussian["gaussian"] == pytest.approx([.6, .01, .7])
     table = tmp_path / "delay.txt"
@@ -80,8 +80,9 @@ def test_fixed_transmission_normalization_and_pixel_errors():
         np.testing.assert_allclose(fit.expected_open, beam, rtol=1e-7)
         np.testing.assert_allclose(fit.expected_sample, sample, rtol=1e-7)
         assert fit.fitted_background == pytest.approx([2., 3.])
-    cal = nereids.calibrate_counts(sample, beam, *args, t0_us=0., **options)
+    cal, statistics = nereids.calibrate_counts(sample, beam, *args, t0_us=0., **options)
     assert cal.flight_path_m == 10.
+    assert statistics["deviance"] == pytest.approx(single.statistic)
 
     beam = np.full((1, 1, 3), 100)
     seen = []

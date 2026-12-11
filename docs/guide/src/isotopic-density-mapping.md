@@ -23,7 +23,7 @@ The model below defines the synthetic iron line in the example files. For measur
 iron = nr.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, .8)], formalism="slbw")
 reference = [(iron, .00015)]
 flat_beam = [0.] * 4
-cal = nr.calibrate_counts(
+cal, statistics = nr.calibrate_counts(
     ref.counts.sum(axis=(1, 2)), beam.counts.sum(axis=(1, 2)), edges, reference,
     flight_path_m=beam.flight_path_m, t0_us=(.02, -.25, .25), temperature_k=0.,
     fixed_log_beam=flat_beam,

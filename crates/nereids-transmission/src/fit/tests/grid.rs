@@ -49,7 +49,7 @@ fn joint_grid_recovery() {
             assert!((p.value / n - 1.).abs() < 1e-5);
         }
         assert!((fit.parameters[2].value - 296.).abs() < 0.05);
-        assert!(fit.max_grid_shift < 0.1 && fit.refinement_level <= 5);
+        assert!(fit.max_grid_shift.unwrap() < 0.1 && fit.refinement_level <= 5);
     }
 }
 
@@ -57,9 +57,9 @@ fn joint_grid_recovery() {
 #[ignore = "slow: successive refinements of the joint thermometry fit"]
 fn grid_limit_returns_shift() {
     let fit = joint(2., 1e-8).unwrap();
-    assert!(fit.refinement_level > 0 && fit.max_grid_shift <= 0.1);
+    assert!(fit.refinement_level > 0 && fit.max_grid_shift.unwrap() <= 0.1);
     assert!(matches!(joint(2., 1e-12),
-        Err(TransmissionError::GridNotConverged { max_grid_shift }) if max_grid_shift > 0.1
+        Err(TransmissionError::GridNotConverged { max_grid_shift: Some(max_grid_shift), .. }) if max_grid_shift > 0.1
     ));
 }
 
@@ -147,4 +147,52 @@ fn poisson_ratio_weight_bias() {
             analytic[k]
         );
     }
+}
+
+#[test]
+fn saturated_detector_bins() {
+    let mut m = isotope(26, 56, 55., 48.);
+    m.ranges[0].energy_high = 1e6;
+    m.ranges[0].energy_low = 0.0001;
+    m.ranges[0].l_groups[0].resonances[0].gn = 0.015;
+    m.ranges[0].l_groups[0].resonances[0].gg = 0.08;
+
+    let rows: Vec<[f64; 5]> = include_str!("../../../tests/data/saturated.csv")
+        .lines()
+        .map(|line| {
+            line.split(',')
+                .map(|s| s.parse().unwrap())
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap()
+        })
+        .collect();
+    let mut worst = 0_f64;
+    let mut minimum = 1_f64;
+    for case in rows.chunk_by(|a, b| a[..2] == b[..2]) {
+        let mut edges: Vec<_> = case.iter().map(|r| r[2]).collect();
+        edges.push(case.last().unwrap()[3]);
+        let timing = case[0][0];
+        let density = case[0][1];
+
+        let times: Vec<_> = edges.windows(2).map(|w| w[0].midpoint(w[1])).collect();
+        let cfg = TransmissionConfig {
+            groups: &[vec![(&m, 1.)]],
+            layout: Layout {
+                densities: vec![Fixed(density)],
+                instrument: Instrument::Gaussian([Fixed(timing), Fixed(0.), Fixed(0.)]),
+                ..layout()
+            },
+        };
+        let values = predict_sampled_transmission(&times, Some(&edges), None, &cfg).unwrap();
+
+        for (value, row) in values.iter().zip(case) {
+            minimum = minimum.min(*value);
+            worst = worst.max((value - row[4]).abs());
+        }
+    }
+    assert!(
+        minimum >= 0. && worst < 1e-6,
+        "minimum {minimum:e}, maximum absolute error {worst:e}"
+    );
 }

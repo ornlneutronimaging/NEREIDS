@@ -77,6 +77,11 @@ def test_weighted_normalization_and_fit_window():
     assert summary["dropped_infinite_sigma"] == 1
     assert fit.reference_energy_ev == pytest.approx(0.5 * 1.67492749804e-27 * 1e14 / (1.602176634e-19 * times[0] * times[2]))
 
+    isotope, times, values, sigma = _reference()
+    fit = nereids.fit_transmission(np.r_[0., times], np.r_[0., values], np.r_[1., sigma], isotope,
+                                  temperature_k=0., flight_path_m=10., fit_energy_range=(1., 100.))
+    assert fit.densities[0] == pytest.approx(.00015, rel=1e-5)
+
 
 def test_density_map_and_cancellation():
     isotope, times, values, sigma = _reference()
@@ -86,11 +91,20 @@ def test_density_map_and_cancellation():
     assert not fit.complete and fit.n_converged == 2 and fit.n_failed == 0
     np.testing.assert_allclose(fit.density_maps[0, 0], .00015, rtol=1e-5)
 
+    flat = np.broadcast_to([[[.5, 1., 9.]]], (len(times), 1, 3))
+    errors = np.broadcast_to([[[1., 2., 1.]]], flat.shape)
+    region = nereids.map_transmission(times, flat, errors, [(isotope[0][0], 0.)], temperature_k=0.,
+                                      fix_densities=True, flight_path_m=10., normalization=[(1., 0., 10.), 0., 0.],
+                                      region_mask=[[True, True, False]])
+    assert region.region_fit.normalization[0] == pytest.approx(.6)
+    np.testing.assert_allclose(region.normalization_maps[0], .6)
+
 
 def test_calibration_exchange():
     isotope, times, values, sigma = _reference()
-    c = nereids.calibrate_transmission(times, values, sigma, isotope, temperature_k=0.,
+    c, stats = nereids.calibrate_transmission(times, values, sigma, isotope, temperature_k=0.,
                                       t0_us=(.02, -.3, .3), flight_path_m=(10.001, 9.9, 10.1))
+    assert stats["chi_square"] >= 0 and stats["degrees_of_freedom"] == len(times)-2
     assert c.t0_us == pytest.approx(0., abs=.002)
     assert c.flight_path_m == pytest.approx(10., abs=.0002)
     args = dict(calibration=nereids.Calibration.from_dict(c.as_dict()), fixed_log_beam=[0.] * 4,
@@ -98,9 +112,10 @@ def test_calibration_exchange():
     fit = nereids.fit_counts([80], [100], [100., 101.], [], **args)
     assert fit.normalization[0] == pytest.approx(.8)
     edges, beam, sample, coeff = _counts_reference()
-    c = nereids.calibrate_counts(sample, beam, edges, isotope, temperature_k=0.,
+    c, stats = nereids.calibrate_counts(sample, beam, edges, isotope, temperature_k=0.,
                                 t0_us=(.04, -.3, .3), flight_path_m=10., shape=(.6, 0., .7),
                                 nodes_per_bin=12, fixed_log_beam=coeff, c=1.3)
+    assert stats["deviance"] >= 0 and stats["termination"] == "stationary"
     assert c.t0_us == pytest.approx(0., abs=2e-6)
     result = nereids.fit_transmission(times, np.full_like(times, .8), sigma, [(isotope[0][0], 0.)],
                                      calibration=c.as_dict(), temperature_k=0., fix_densities=True,
@@ -118,15 +133,15 @@ def test_mcp_reference_calibration(tmp_path):
         "resonances": [[50., .5, .15, .8]]}}
     c = server.calibrate_transmission(times.tolist(), y.tolist(), sigma.tolist(), [entry],
                                       dict(temperature_k=0., t0_us=(.02,-.3,.3), flight_path_m=(10.001,9.9,10.1)))
-    assert c["t0_us"] == pytest.approx(0., abs=.002)
-    assert c["flight_path_m"] == pytest.approx(10., abs=.0002)
+    assert c["calibration"]["t0_us"] == pytest.approx(0., abs=.002)
+    assert c["calibration"]["flight_path_m"] == pytest.approx(10., abs=.0002)
     edges, beam, sample, coeff = _counts_reference()
     c = server.calibrate_counts(sample.tolist(), beam.tolist(), edges.tolist(), [entry],
                                 dict(temperature_k=0., t0_us=(.04,-.3,.3), resolution=dict(kind="gaussian",
                                      flight_path_m=10., delta_t_us=.6, delta_l_m=0., delta_e_us=.7),
                                      fixed_log_beam=coeff.tolist(), nodes_per_bin=12, c=1.3))
-    assert c["t0_us"] == pytest.approx(0., abs=2e-6)
-    (tmp_path / "instrument.json").write_text(json.dumps(c, allow_nan=False))
+    assert c["calibration"]["t0_us"] == pytest.approx(0., abs=2e-6)
+    (tmp_path / "instrument.json").write_text(json.dumps(c["calibration"], allow_nan=False))
     entry["initial_density"] = 0.
     np.savez(tmp_path / "spectrum.npz", energies_ev=[45., 50., 55.], transmission=[.8, .8, .8],
              uncertainty=[.1, .1, .1])
@@ -150,7 +165,7 @@ def test_reference_geometry_transmission(free_time, free_path):
                     flight_path_m=(10.001, 9.9, 10.1) if free_path else 10.)
     if width_only:
         geometry["shape"] = [(.02, 0., .5), 0., 0.]
-    calibration = nereids.calibrate_transmission(times, y, sigma, isotope, temperature_k=0., **geometry)
+    calibration, stats = nereids.calibrate_transmission(times, y, sigma, isotope, temperature_k=0., **geometry)
     assert calibration.t0_us == pytest.approx(0., abs=.002)
     assert calibration.flight_path_m == pytest.approx(10., abs=.0002)
 
@@ -163,7 +178,7 @@ def test_reference_geometry_counts(free_time, free_path):
     isotope, _, _, _ = _reference()
     coeff = .32 * (np.linspace(97 - 7*.6 - 38*.7, 107 + 7*.6 + .7, 4) - 102.)
     width = .6 if free_time or free_path else (.605, .5, .7)
-    result = nereids.calibrate_counts(
+    result, stats = nereids.calibrate_counts(
         sample, beam, np.arange(97, 108.), isotope, temperature_k=0., shape=(width, 0., .7),
         fixed_log_beam=coeff, nodes_per_bin=12, c=1.3, t0_us=(.00001, -.2, .2) if free_time else 0.,
         flight_path_m=(10.000001, 9.9, 10.1) if free_path else 10.,
@@ -227,10 +242,3 @@ def test_common_bin_integrals():
             np.testing.assert_allclose(fit.densities, [.00025, .00045], rtol=1e-5, atol=0)
             assert abs(fit.temperature_k-296.) < .05
             assert fit.max_grid_shift <= .1
-
-
-def test_energy_window_before_origin():
-    isotope, times, values, sigma = _reference()
-    fit = nereids.fit_transmission(np.r_[0., times], np.r_[0., values], np.r_[1., sigma], isotope,
-                                  temperature_k=0., flight_path_m=10., fit_energy_range=(1., 100.))
-    assert fit.densities[0] == pytest.approx(.00015, rel=1e-5)

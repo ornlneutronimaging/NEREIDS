@@ -58,7 +58,13 @@ impl Panel {
 
 pub(super) fn calibrate_pixel(
     state: &AppState,
-) -> Result<nereids_physics::calibration::Calibration, String> {
+) -> Result<
+    (
+        nereids_physics::calibration::Calibration,
+        nereids_physics::calibration::CalibrationStatistics,
+    ),
+    String,
+> {
     let (y, x) = state.selected_pixel.ok_or("Select a reference pixel")?;
     let panel = Panel::new(state)?;
     let (h, w) = panel.shape();

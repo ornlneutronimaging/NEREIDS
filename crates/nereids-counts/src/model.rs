@@ -1,6 +1,7 @@
 use crate::poisson::{PoissonError, PoissonModel};
 use crate::{Beam, BeamSpline, Calibration, CountsConfig, CountsData, CountsError, Parameter};
 use nereids_core::units::EnergyScale;
+use nereids_physics::resolution::DetectorQuadrature;
 use nereids_physics::{doppler, xs::CrossSectionPlan};
 
 type GroupPlan<'a> = Vec<(CrossSectionPlan<'a>, f64)>;
@@ -13,6 +14,8 @@ pub(crate) struct Prepared<'a> {
     coefficients: usize,
     plans: Vec<GroupPlan<'a>>,
     energies: Vec<f64>,
+    source_energies: Vec<f64>,
+    quadratures: Vec<DetectorQuadrature>,
     response: Vec<Vec<(usize, f64)>>,
     basis: Vec<Vec<f64>>,
     fixed_spectra: Option<Spectra>,
@@ -33,7 +36,19 @@ fn spectra(
     energies: &[f64],
     temp: f64,
     fixed: bool,
+    quadratures: &[DetectorQuadrature],
 ) -> Result<Spectra, CountsError> {
+    let project = |values: Vec<f64>| -> Result<Vec<f64>, CountsError> {
+        if let [q] = quadratures {
+            return Ok(q.interpolate(values)?);
+        }
+        let mut values = values.into_iter();
+        let mut result = Vec::new();
+        for q in quadratures {
+            result.extend(q.interpolate(values.by_ref().take(q.source_nodes().len()).collect())?);
+        }
+        Ok(result)
+    };
     let mut values = Vec::new();
     let mut slopes = Vec::new();
     for group in plans {
@@ -52,8 +67,8 @@ fn spectra(
                 slope[j] += fraction * xs.dsigma_dt[j].total;
             }
         }
-        values.push(value);
-        slopes.push(slope);
+        values.push(project(value)?);
+        slopes.push(project(slope)?);
     }
     Ok((values, slopes))
 }
@@ -181,10 +196,12 @@ impl<'a> Prepared<'a> {
             source_knots.clear();
         }
         source_knots.extend(spline.interior_knots());
+        let mut quadratures = Vec::new();
+        let mut source_energies = Vec::new();
         let mut nodes = Vec::new();
         let mut response = Vec::new();
         for (start, end) in runs {
-            let quadrature = calibration.resolution.detector_quadrature(
+            let mut quadrature = calibration.resolution.detector_quadrature(
                 &edges[start..=end],
                 &source_knots,
                 &features,
@@ -192,11 +209,22 @@ impl<'a> Prepared<'a> {
                 config.nodes_per_bin,
             )?;
             nodes.extend_from_slice(quadrature.grid.nodes());
-            response.extend(quadrature.response.into_iter().map(|row| {
-                row.into_iter()
-                    .map(|(bin, weight)| (start + bin, weight))
-                    .collect()
-            }));
+            source_energies.extend(
+                quadrature
+                    .source_nodes()
+                    .iter()
+                    .map(|&t| nominal.energy_ev(t)),
+            );
+            response.extend(
+                std::mem::take(&mut quadrature.response)
+                    .into_iter()
+                    .map(|row| {
+                        row.into_iter()
+                            .map(|(bin, weight)| (start + bin, weight))
+                            .collect()
+                    }),
+            );
+            quadratures.push(quadrature);
         }
         let energies: Vec<_> = nodes.iter().map(|&u| nominal.energy_ev(u)).collect();
         let basis = spline.design(&nodes)?;
@@ -205,9 +233,10 @@ impl<'a> Prepared<'a> {
         } else {
             Some(spectra(
                 &plans,
-                &energies,
+                &source_energies,
                 config.temperature.initial,
                 true,
+                &quadratures,
             )?)
         };
         Ok(Self {
@@ -217,7 +246,9 @@ impl<'a> Prepared<'a> {
             coefficients: spline.coefficient_count(),
             plans,
             energies,
+            quadratures,
             response,
+            source_energies,
             basis,
             fixed_spectra,
         })
@@ -384,9 +415,10 @@ impl<'a> CountsModel<'a> {
         } else {
             owned = spectra(
                 &self.prepared.plans,
-                &self.prepared.energies,
+                &self.prepared.source_energies,
                 p[groups],
                 false,
+                &self.prepared.quadratures,
             )?;
             &owned
         };
