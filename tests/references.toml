@@ -1,6 +1,27 @@
 # Key each table by its nextest binary ID and test name (joined by ::), or its pytest node ID.
 # Set kind to closed-form, published, or other-implementation. Give source, or fixture with generator and version.
 
+"nereids-transmission::lm::nist::misra1a" = { kind = "published", source = "NIST StRD Misra1a, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Misra1a.dat" }
+"nereids-transmission::lm::nist::chwirut2" = { kind = "published", source = "NIST StRD Chwirut2, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Chwirut2.dat" }
+"nereids-transmission::lm::nist::danwood" = { kind = "published", source = "NIST StRD DanWood, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/DanWood.dat" }
+"nereids-transmission::lm::nist::gauss1" = { kind = "published", source = "NIST StRD Gauss1, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Gauss1.dat" }
+"nereids-transmission::lm::nist::lanczos3" = { kind = "published", source = "NIST StRD Lanczos3, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Lanczos3.dat" }
+"nereids-transmission::lm::nist::box_bod" = { kind = "published", source = "NIST StRD BoxBOD, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/BoxBOD.dat" }
+"nereids-transmission::lm::nist::thurber" = { kind = "published", source = "NIST StRD Thurber, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Thurber.dat" }
+"nereids-transmission::lm::nist::mgh10" = { kind = "published", source = "NIST StRD MGH10, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/MGH10.dat" }
+"nereids-transmission::lm::nist::eckerle4" = { kind = "published", source = "NIST StRD Eckerle4, https://www.itl.nist.gov/div898/strd/nls/data/LINKS/DATA/Eckerle4.dat" }
+"nereids-transmission::lm::tests::weighted_normal_equations" = { kind = "closed-form", source = "For x=(0,1,2), weights=(1,1/4,1), y=(1,2,5), XTWX=[[9,9],[9,17]]/4 and XTWy=[13,21]/2." }
+"nereids-transmission::lm::tests::upper_bound_covariance" = { kind = "closed-form", source = "With slope 1, intercept is sum(w*(y-x))/sum(w)=17/9 and its variance is 1/sum(w)=4/9." }
+"nereids-transmission::lm::tests::insufficient_points_and_fixed_parameter" = { kind = "closed-form", source = "Rank(X) <= number of included rows. Fixing slope at zero leaves a single unit column of variance one." }
+"nereids-transmission::lm::tests::invalid_standard_deviations" = { kind = "closed-form", source = "Gaussian diagonal precision weights 1/sigma^2 require finite positive standard deviations." }
+"nereids-transmission::lm::tests::invalid_inputs_and_overflow" = { kind = "closed-form", source = "Finite observations and feasible starts define the weighted objective. The square of 1e300 exceeds binary64 range." }
+"nereids-transmission::lm::tests::nonfinite_model_outputs" = { kind = "closed-form", source = "A real least-squares linearization requires finite f and df/dtheta on included rows." }
+"nereids-transmission::lm::tests::singular_design" = { kind = "closed-form", source = "Two repeated rows (1,1) give determinant zero." }
+"nereids-transmission::lm::tests::iteration_limit_state" = { kind = "closed-form", source = "For y=2, f(p)=p at p=0, the damped normal equation gives p1=2/(1+0.001)." }
+"nereids-transmission::lm::tests::scipy_bounded_regressions" = { kind = "other-implementation", fixture = "crates/nereids-transmission/tests/data/scipy_reference.txt", generator = "crates/nereids-transmission/tests/data/scipy_reference.py", version = "SciPy 1.18.1" }
+
+"nereids-transmission::lm::tests::rounded_linear_solution" = { kind = "closed-form", source = "For y=7p=29 the solution is 29/7 rounded to binary64; its unit-weight variance is 1/49." }
+
 ["nereids-io::endf::tests::fe56_distribution_names"]
 kind = "published"
 source = "NNDC ENDF/B-VIII.0 neutron release notes p. 14, https://www.nndc.bnl.gov/endf-b8.0/lists/neutrons-releaseNotes.pdf; IAEA ENDF/B-VIII.0 neutron directory, https://www-nds.iaea.org/public/download-endf/ENDF-B-VIII.0/n/"

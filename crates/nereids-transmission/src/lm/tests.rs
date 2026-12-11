@@ -1,0 +1,260 @@
+use super::*;
+
+struct Curve<F> {
+    x: Vec<f64>,
+    equation: F,
+}
+
+impl<F: Fn(f64, &[f64]) -> (f64, Vec<f64>)> Model for Curve<F> {
+    fn predict(&self, p: &[f64], values: &mut [f64]) {
+        for (&x, v) in self.x.iter().zip(values) {
+            *v = (self.equation)(x, p).0;
+        }
+    }
+
+    fn jacobian(&self, p: &[f64], derivatives: &mut [f64]) {
+        for (&x, row) in self.x.iter().zip(derivatives.chunks_exact_mut(p.len())) {
+            row.copy_from_slice(&(self.equation)(x, p).1);
+        }
+    }
+}
+
+const OPEN: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
+
+fn line(x: f64, p: &[f64]) -> (f64, Vec<f64>) {
+    (p[0] + p[1] * x, vec![1.0, x])
+}
+
+fn weighted_line(slope: (f64, f64)) -> LmFit {
+    let model = Curve {
+        x: vec![0.0, 1.0, 2.0, f64::NAN],
+        equation: line,
+    };
+    least_squares(
+        &model,
+        &[Some(1.0), Some(2.0), Some(5.0), None],
+        &[1.0, 2.0, 1.0, 0.0],
+        &[0.0, 0.0],
+        &[OPEN, slope],
+    )
+    .unwrap()
+}
+
+fn close(actual: f64, expected: f64) {
+    assert!(
+        (actual - expected).abs() <= 1e-7 * expected.abs().max(1.0),
+        "{actual} vs {expected}"
+    );
+}
+
+#[test]
+fn weighted_normal_equations() {
+    let fit = weighted_line(OPEN);
+    close(fit.state.parameters[0], 8.0 / 9.0);
+    close(fit.state.parameters[1], 2.0);
+    close(fit.state.chi_square, 2.0 / 9.0);
+    assert_eq!(fit.degrees_of_freedom, 1);
+    close(fit.covariance[0][0], 17.0 / 18.0);
+    close(fit.covariance[0][1], -0.5);
+    close(fit.covariance[1][0], -0.5);
+    close(fit.covariance[1][1], 0.5);
+}
+
+#[test]
+fn upper_bound_covariance() {
+    let fit = weighted_line((0.0, 1.0));
+    close(fit.state.parameters[0], 17.0 / 9.0);
+    assert_eq!(fit.state.parameters[1], 1.0);
+    close(fit.state.chi_square, 20.0 / 9.0);
+    assert_eq!(
+        fit.state.active_bounds,
+        [ActiveBound::Free, ActiveBound::Upper]
+    );
+    assert_eq!(fit.degrees_of_freedom, 2);
+    assert_eq!(fit.covariance.len(), 1);
+    assert_eq!(fit.covariance[0].len(), 1);
+    close(fit.covariance[0][0], 4.0 / 9.0);
+}
+
+#[test]
+fn insufficient_points_and_fixed_parameter() {
+    let model = Curve {
+        x: vec![0.0],
+        equation: line,
+    };
+    let fit = |bounds: &[_]| least_squares(&model, &[Some(2.0)], &[1.0], &[2.0, 0.0], bounds);
+    assert!(matches!(
+        fit(&[OPEN, OPEN]),
+        Err(LmError::InsufficientPoints {
+            included: 1,
+            free: 2
+        })
+    ));
+    let result = fit(&[OPEN, (0.0, 0.0)]).unwrap();
+    assert_eq!(
+        result.state.active_bounds,
+        [ActiveBound::Free, ActiveBound::Fixed]
+    );
+    assert_eq!(result.degrees_of_freedom, 0);
+    close(result.covariance[0][0], 1.0);
+}
+
+#[test]
+fn invalid_standard_deviations() {
+    let model = Curve {
+        x: vec![0.0],
+        equation: line,
+    };
+    for sigma in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert!(matches!(
+            least_squares(&model, &[Some(0.0)], &[sigma], &[1.0, 1.0], &[OPEN; 2]),
+            Err(LmError::InvalidSigma { point: 0 })
+        ));
+    }
+}
+
+#[test]
+fn invalid_inputs_and_overflow() {
+    let model = Curve {
+        x: vec![0.0],
+        equation: line,
+    };
+    let run = |y, sigma: &[_], bounds: &[_]| {
+        least_squares(&model, &[Some(y)], sigma, &[1.0, 2.0], bounds)
+    };
+    assert!(matches!(
+        run(f64::NAN, &[1.0], &[OPEN; 2]),
+        Err(LmError::InvalidInput)
+    ));
+    assert!(matches!(
+        run(0.0, &[], &[OPEN; 2]),
+        Err(LmError::InvalidInput)
+    ));
+    assert!(matches!(
+        run(0.0, &[1.0], &[OPEN, (0.0, 1.0)]),
+        Err(LmError::InvalidInput)
+    ));
+    assert!(matches!(
+        run(1e300, &[1.0], &[OPEN; 2]),
+        Err(LmError::ArithmeticOverflow)
+    ));
+}
+
+#[test]
+fn nonfinite_model_outputs() {
+    let run = |value, derivative| {
+        let model = Curve {
+            x: vec![0.0],
+            equation: |_, _: &[f64]| (value, vec![derivative]),
+        };
+        least_squares(&model, &[Some(0.0)], &[1.0], &[0.0], &[OPEN])
+    };
+    assert!(matches!(
+        run(f64::NAN, 1.0),
+        Err(LmError::NonFinitePrediction { point: 0 })
+    ));
+    assert!(matches!(
+        run(0.0, f64::INFINITY),
+        Err(LmError::NonFiniteJacobian {
+            point: 0,
+            parameter: 0
+        })
+    ));
+}
+
+#[test]
+fn singular_design() {
+    let model = Curve {
+        x: vec![1.0, 1.0],
+        equation: line,
+    };
+    assert!(matches!(
+        least_squares(&model, &[Some(2.0); 2], &[1.0; 2], &[1.0; 2], &[OPEN; 2]),
+        Err(LmError::SingularNormalMatrix)
+    ));
+}
+
+#[test]
+fn iteration_limit_state() {
+    let model = Curve {
+        x: vec![0.0],
+        equation: |_, p: &[f64]| (p[0], vec![1.0]),
+    };
+    let Err(LmError::IterationLimit(last)) =
+        solve(&model, &[Some(2.0)], &[1.0], &[0.0], &[OPEN], 1)
+    else {
+        panic!()
+    };
+    assert_eq!(last.iterations, 1);
+    close(last.parameters[0], 2.0 / 1.001);
+    close(last.chi_square, (2.0 - 2.0 / 1.001_f64).powi(2));
+    assert_eq!(last.active_bounds, [ActiveBound::Free]);
+}
+
+#[test]
+fn scipy_bounded_regressions() {
+    let text = include_str!("../../tests/data/scipy_reference.txt");
+    for row in text.lines().skip(1) {
+        let (name, numbers) = row.split_once(' ').unwrap();
+        let reference: Vec<f64> = numbers
+            .split_whitespace()
+            .map(|s| s.parse().unwrap())
+            .collect();
+        let (data, bounds, active) = match name {
+            "decay" => (
+                [5.3, 3.5, 2.7, 1.7, 1.3, 0.85],
+                [(1.0, 4.0), (0.1, 2.0)],
+                [ActiveBound::Upper, ActiveBound::Free],
+            ),
+            "saturation" => (
+                [0.1, 1.5, 2.3, 2.8, 3.1, 3.5],
+                [(2.0, 8.0), (0.2, 6.0)],
+                [ActiveBound::Free; 2],
+            ),
+            _ => unreachable!(),
+        };
+        let model = Curve {
+            x: (0..6).map(f64::from).collect(),
+            equation: |x: f64, p: &[f64]| {
+                if name == "decay" {
+                    let e = (-p[1] * x).exp();
+                    (p[0] * e, vec![e, -x * p[0] * e])
+                } else {
+                    let d = p[1] + x;
+                    (p[0] * x / d, vec![x / d, -p[0] * x / d.powi(2)])
+                }
+            },
+        };
+        let fit = least_squares(
+            &model,
+            &data.map(Some),
+            &[1.0, 0.75, 1.25, 0.5, 1.0, 1.5],
+            &[3.0, 1.0],
+            &bounds,
+        )
+        .unwrap();
+        assert_eq!(fit.state.active_bounds, active);
+        let actual: Vec<_> = fit
+            .state
+            .parameters
+            .into_iter()
+            .chain([fit.state.chi_square])
+            .chain(fit.covariance.into_iter().flatten())
+            .collect();
+        assert_eq!(actual.len(), reference.len());
+        for (a, b) in actual.into_iter().zip(reference) {
+            close(a, b);
+        }
+    }
+}
+
+#[test]
+fn rounded_linear_solution() {
+    let model = Curve {
+        x: vec![7.0],
+        equation: |x, p: &[f64]| (x * p[0], vec![x]),
+    };
+    let fit = least_squares(&model, &[Some(29.0)], &[1.0], &[0.0], &[OPEN]).unwrap();
+    assert!((fit.state.parameters[0] - 29.0 / 7.0).abs() <= f64::EPSILON * 29.0 / 7.0);
+    close(fit.covariance[0][0], 1.0 / 49.0);
+}

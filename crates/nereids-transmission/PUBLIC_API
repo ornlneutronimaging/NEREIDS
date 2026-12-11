@@ -1,0 +1,116 @@
+## least_squares
+
+```rust
+use nereids_transmission::{Model, least_squares};
+
+struct Constant;
+impl Model for Constant {
+    fn predict(&self, p: &[f64], values: &mut [f64]) { values.fill(p[0]); }
+    fn jacobian(&self, _: &[f64], derivatives: &mut [f64]) { derivatives.fill(1.0); }
+}
+
+let fit = least_squares(&Constant, &[Some(1.0), None, Some(3.0)], &[1.0, 0.0, 1.0],
+                        &[0.0], &[(-10.0, 10.0)]).unwrap();
+assert!((fit.state.parameters[0] - 2.0).abs() < 1e-8);
+assert!((fit.covariance[0][0] - 0.5).abs() < 1e-14);
+```
+
+## Model
+
+```rust
+use nereids_transmission::Model;
+fn predictions(model: &impl Model, p: &[f64], points: usize) -> Vec<f64> {
+    let mut values = vec![0.0; points];
+    model.predict(p, &mut values);
+    values
+}
+```
+
+## LmFit
+
+```rust
+use nereids_transmission::LmFit;
+fn residual_variance(fit: &LmFit) -> Option<f64> {
+    (fit.degrees_of_freedom > 0).then(|| fit.state.chi_square / fit.degrees_of_freedom as f64)
+}
+```
+
+## LmState
+
+```rust
+use nereids_transmission::{LmState, LmError};
+fn last_state(error: &LmError) -> Option<&LmState> {
+    if let LmError::IterationLimit(state) = error { Some(state) } else { None }
+}
+```
+
+## LmError
+
+```rust
+use nereids_transmission::LmError;
+let error = LmError::InvalidSigma { point: 3 };
+assert!(matches!(error, LmError::InvalidSigma { point: 3 }));
+```
+
+## ActiveBound
+
+```rust
+use nereids_transmission::ActiveBound;
+let bounds = [ActiveBound::Free, ActiveBound::Lower];
+assert_eq!(bounds.iter().filter(|b| **b == ActiveBound::Free).count(), 1);
+```
+
+## state
+
+```rust
+use nereids_transmission::{LmFit, LmState};
+fn solution(fit: &LmFit) -> &LmState { &fit.state }
+```
+
+## parameters
+
+```rust
+use nereids_transmission::LmState;
+fn estimates(state: &LmState) -> &[f64] { &state.parameters }
+```
+
+## chi_square
+
+```rust
+use nereids_transmission::LmState;
+fn residual_norm(state: &LmState) -> f64 { state.chi_square.sqrt() }
+```
+
+## iterations
+
+```rust
+use nereids_transmission::LmState;
+fn used_start(state: &LmState) -> bool { state.iterations == 0 }
+```
+
+## active_bounds
+
+```rust
+use nereids_transmission::{ActiveBound, LmState};
+fn free_indices(state: &LmState) -> impl Iterator<Item = usize> + '_ {
+    state.active_bounds.iter().enumerate().filter_map(|(i, b)| (*b == ActiveBound::Free).then_some(i))
+}
+```
+
+## degrees_of_freedom
+
+```rust
+use nereids_transmission::LmFit;
+fn reduced_chi_square(fit: &LmFit) -> Option<f64> {
+    (fit.degrees_of_freedom > 0).then(|| fit.state.chi_square / fit.degrees_of_freedom as f64)
+}
+```
+
+## covariance
+
+```rust
+use nereids_transmission::LmFit;
+fn free_standard_deviations(fit: &LmFit) -> Vec<f64> {
+    fit.covariance.iter().enumerate().map(|(j, row)| row[j].sqrt()).collect()
+}
+```
