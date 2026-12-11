@@ -89,8 +89,7 @@ pub struct ProjectSnapshot {
     pub event_width: u32,
 
     // -- config/solver --
-    /// "lm" | "poisson_kl"
-    pub solver_method: String,
+    pub fit_input: String,
     pub max_iter: u32,
     pub temperature_k: f64,
     pub fit_temperature: bool,
@@ -242,15 +241,8 @@ pub struct ProjectSnapshot {
     /// while a refit silently runs a different model.  `None` for
     /// pre-#635 files; restore-side defaults to false.
     pub baseline_enabled: Option<bool>,
-    /// Counts-KL proton-charge ratio `c = Q_s / Q_ob`.
-    /// `None` for project files predating the field; restore-side
-    /// defaults to 1.0.
-    pub kl_c_ratio: Option<f64>,
-    /// Counts-KL Nelder-Mead polish override.  `None` =
-    /// dispatcher auto-disable for multi-pixel; `Some(true/false)` =
-    /// forced.  Outer `Option` distinguishes "not stored" from
-    /// "explicitly None".
-    pub kl_enable_polish_override: Option<Option<bool>>,
+    /// Explicit sample-to-open-beam charge ratio for counts fits.
+    pub counts_charge_ratio_override: Option<f64>,
 
     // -- endf_cache --
     /// (symbol, resonance_data) pairs for offline loading.
@@ -291,7 +283,7 @@ impl Default for ProjectSnapshot {
             event_tof_max_us: 0.0,
             event_height: 0,
             event_width: 0,
-            solver_method: String::new(),
+            fit_input: "raw_counts".into(),
             max_iter: 0,
             temperature_k: 0.0,
             fit_temperature: false,
@@ -354,8 +346,7 @@ impl Default for ProjectSnapshot {
             lm_background_enabled: None,
             kl_background_enabled: None,
             baseline_enabled: None,
-            kl_c_ratio: None,
-            kl_enable_polish_override: None,
+            counts_charge_ratio_override: None,
             endf_cache: vec![],
             provenance: vec![],
         }
@@ -656,7 +647,7 @@ fn write_config(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError
     let solver = config
         .create_group("solver")
         .map_err(|e| hdf5_err("create /config/solver", e))?;
-    write_str_attr(&solver, "method", &snap.solver_method)?;
+    write_str_attr(&solver, "fit_input", &snap.fit_input)?;
     write_u32_attr(&solver, "max_iter", snap.max_iter)?;
     write_f64_attr(&solver, "temperature_k", snap.temperature_k)?;
     write_bool_attr(&solver, "fit_temperature", snap.fit_temperature)?;
@@ -682,18 +673,8 @@ fn write_config(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError
     if let Some(kl_bg) = snap.kl_background_enabled {
         write_bool_attr(&solver, "kl_background_enabled", kl_bg)?;
     }
-    if let Some(c) = snap.kl_c_ratio {
-        write_f64_attr(&solver, "kl_c_ratio", c)?;
-    }
-    // Tri-state polish override is encoded as a string attribute so the
-    // distinction between "auto" (None) and "Some(false)" is preserved.
-    if let Some(polish) = snap.kl_enable_polish_override {
-        let s = match polish {
-            None => "auto",
-            Some(true) => "on",
-            Some(false) => "off",
-        };
-        write_str_attr(&solver, "kl_polish_override", s)?;
+    if let Some(c) = snap.counts_charge_ratio_override {
+        write_f64_attr(&solver, "counts_charge_ratio_override", c)?;
     }
 
     // Resolution
@@ -1409,7 +1390,13 @@ fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoEr
     let solver = config
         .group("solver")
         .map_err(|e| hdf5_err("open /config/solver", e))?;
-    snap.solver_method = read_str_attr(&solver, "method")?;
+    snap.fit_input = read_str_attr_opt(&solver, "fit_input").unwrap_or_else(|| {
+        match read_str_attr_opt(&solver, "method").as_deref() {
+            Some("lm") => "normalized_transmission",
+            _ => "raw_counts",
+        }
+        .into()
+    });
     snap.max_iter = read_u32_attr(&solver, "max_iter")?;
     snap.temperature_k = read_f64_attr(&solver, "temperature_k")?;
     snap.fit_temperature = read_bool_attr(&solver, "fit_temperature")?;
@@ -1428,15 +1415,8 @@ fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Result<(), IoEr
     snap.lm_background_enabled = read_bool_attr(&solver, "lm_background_enabled").ok();
     snap.baseline_enabled = read_bool_attr(&solver, "baseline_enabled").ok();
     snap.kl_background_enabled = read_bool_attr(&solver, "kl_background_enabled").ok();
-    snap.kl_c_ratio = read_f64_attr(&solver, "kl_c_ratio").ok();
-    snap.kl_enable_polish_override =
-        read_str_attr(&solver, "kl_polish_override")
-            .ok()
-            .map(|s| match s.as_str() {
-                "on" => Some(true),
-                "off" => Some(false),
-                _ => None,
-            });
+    snap.counts_charge_ratio_override = read_f64_attr_opt(&solver, "counts_charge_ratio_override")
+        .or_else(|| read_f64_attr_opt(&solver, "kl_c_ratio").filter(|&c| c != 1.0));
 
     // Resolution
     let res = config
@@ -2095,6 +2075,58 @@ mod tests {
     use hdf5::types::VarLenUnicode;
     use ndarray::{Array2, Array3};
 
+    #[test]
+    fn input_choice_from_project_method() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project.h5");
+        for (method, expected) in [
+            ("lm", "normalized_transmission"),
+            ("poisson_kl", "raw_counts"),
+        ] {
+            let snapshot = minimal_snapshot();
+            save_project(&path, &snapshot).unwrap();
+            {
+                let file = hdf5::File::open_rw(&path).unwrap();
+                let config = file.group("config").unwrap();
+                config.unlink("solver").unwrap();
+                let solver = config.create_group("solver").unwrap();
+                write_str_attr(&solver, "method", method).unwrap();
+                write_u32_attr(&solver, "max_iter", snapshot.max_iter).unwrap();
+                write_f64_attr(&solver, "temperature_k", snapshot.temperature_k).unwrap();
+                write_bool_attr(&solver, "fit_temperature", snapshot.fit_temperature).unwrap();
+            }
+            let migrated = load_project(&path).unwrap();
+            assert_eq!(migrated.fit_input, expected);
+            save_project(&path, &migrated).unwrap();
+            assert_eq!(load_project(&path).unwrap().fit_input, expected);
+        }
+    }
+
+    #[test]
+    fn charge_ratio_override_survives_project_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("charge.h5");
+        let mut snapshot = minimal_snapshot();
+        for (old_ratio, expected) in [(1.0, None), (2.0, Some(2.0))] {
+            save_project(&path, &snapshot).unwrap();
+            {
+                let file = hdf5::File::open_rw(&path).unwrap();
+                let group = file.group("config/solver").unwrap();
+                write_f64_attr(&group, "kl_c_ratio", old_ratio).unwrap();
+            }
+            assert_eq!(
+                load_project(&path).unwrap().counts_charge_ratio_override,
+                expected
+            );
+        }
+        snapshot.counts_charge_ratio_override = Some(1.0);
+        save_project(&path, &snapshot).unwrap();
+        assert_eq!(
+            load_project(&path).unwrap().counts_charge_ratio_override,
+            Some(1.0)
+        );
+    }
+
     fn minimal_snapshot() -> ProjectSnapshot {
         ProjectSnapshot {
             schema_version: PROJECT_SCHEMA_VERSION.to_string(),
@@ -2124,7 +2156,7 @@ mod tests {
             event_tof_max_us: 0.0,
             event_height: 0,
             event_width: 0,
-            solver_method: "lm".into(),
+            fit_input: "raw_counts".into(),
             max_iter: 20,
             temperature_k: 300.0,
             fit_temperature: false,
@@ -2187,8 +2219,7 @@ mod tests {
             lm_background_enabled: None,
             kl_background_enabled: None,
             baseline_enabled: None,
-            kl_c_ratio: None,
-            kl_enable_polish_override: None,
+            counts_charge_ratio_override: None,
             endf_cache: vec![],
             provenance: vec![],
         }
@@ -2489,7 +2520,6 @@ mod tests {
         assert!((loaded.delay_us - snap.delay_us).abs() < 1e-10);
         assert!((loaded.proton_charge_sample - snap.proton_charge_sample).abs() < 1e-10);
         assert!((loaded.proton_charge_ob - snap.proton_charge_ob).abs() < 1e-10);
-        assert_eq!(loaded.solver_method, snap.solver_method);
         assert_eq!(loaded.max_iter, snap.max_iter);
         assert!((loaded.temperature_k - snap.temperature_k).abs() < 1e-10);
         assert_eq!(loaded.fit_temperature, snap.fit_temperature);

@@ -7,7 +7,7 @@
 //! remaining central viewport.
 
 use crate::state::{
-    AppState, EndfStatus, InputMode, IsotopeEntry, RoiSelection, SolverMethod, SpectrumAxis,
+    AppState, EndfStatus, FitInput, InputMode, IsotopeEntry, RoiSelection, SpectrumAxis,
 };
 use crate::widgets::design::{self, NavAction};
 use crate::widgets::image_view::{
@@ -18,7 +18,7 @@ use egui_plot::{Corner, Line, Plot, PlotPoints, PlotTransform, Points, VLine};
 use ndarray::{Axis, s};
 use nereids_physics::resolution::ResolutionFunction;
 use nereids_pipeline::pipeline::{
-    BackgroundConfig, InputData, SolverConfig, SpectrumFitResult, UnifiedFitConfig,
+    BackgroundConfig, InputData, SpectrumFitResult, UnifiedFitConfig,
 };
 use std::ops::Range;
 use std::sync::Arc;
@@ -174,44 +174,44 @@ fn ensure_selected_pixel(state: &mut AppState) {
 
 // ---- Fit Controls ----
 
-fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: f32) {
-    // -- Solver configuration --
-    let method_text = match state.solver_method {
-        SolverMethod::LevenbergMarquardt => "Levenberg-Marquardt",
-        SolverMethod::PoissonKL => "Poisson KL",
+pub(crate) fn fit_input_picker(ui: &mut egui::Ui, state: &mut AppState) {
+    let has_counts = counts_available(state);
+    let selected = if has_counts {
+        state.fit_input
+    } else {
+        FitInput::NormalizedTransmission
     };
-    let draw_method = |ui: &mut egui::Ui, state: &mut AppState| {
-        ui.label("Method:");
-        egui::ComboBox::from_id_salt("solver_method")
-            .selected_text(method_text)
+    let mut choice = selected;
+    ui.horizontal(|ui| {
+        ui.label("Fit input:");
+        egui::ComboBox::from_id_salt("fit_input")
+            .selected_text(match selected {
+                FitInput::NormalizedTransmission => "Normalized transmission",
+                FitInput::RawCounts => "Raw counts",
+            })
             .show_ui(ui, |ui| {
                 ui.selectable_value(
-                    &mut state.solver_method,
-                    SolverMethod::LevenbergMarquardt,
-                    "Levenberg-Marquardt",
+                    &mut choice,
+                    FitInput::NormalizedTransmission,
+                    "Normalized transmission",
                 );
-                ui.selectable_value(
-                    &mut state.solver_method,
-                    SolverMethod::PoissonKL,
-                    "Poisson KL",
-                );
+                ui.add_enabled_ui(has_counts, |ui| {
+                    ui.selectable_value(&mut choice, FitInput::RawCounts, "Raw counts")
+                        .on_hover_text("Spatial counts fits use a shared mean open beam. Use normalized transmission for pixel-wise open-beam correction.");
+                });
             });
-    };
-    let draw_max_iter = |ui: &mut egui::Ui, state: &mut AppState| {
+    });
+    if choice != selected {
+        state.set_fit_input(choice);
+    }
+}
+
+fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: f32) {
+    fit_input_picker(ui, state);
+    ui.horizontal(|ui| {
         ui.label("Max iter:");
         ui.add(egui::DragValue::new(&mut state.lm_config.max_iter).range(1..=10000));
-    };
-
-    if ui.available_width() >= 330.0 {
-        ui.horizontal(|ui| {
-            draw_method(ui, state);
-            ui.separator();
-            draw_max_iter(ui, state);
-        });
-    } else {
-        ui.horizontal(|ui| draw_method(ui, state));
-        ui.horizontal(|ui| draw_max_iter(ui, state));
-    }
+    });
 
     // Advanced solver controls (collapsible)
     let auto_show_advanced = available_height_hint > 300.0;
@@ -235,8 +235,6 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
         // callback, so the previous-value-capture pattern (per MEMORY.md
         // "GUI state management lesson") is the cleanest way.
         let prev_kl_background_enabled = state.kl_background_enabled;
-        let prev_kl_c_ratio = state.kl_c_ratio;
-        let prev_kl_polish = state.kl_enable_polish_override;
         let prev_fit_temperature = state.fit_temperature;
         let prev_fit_energy_scale = state.fit_energy_scale;
         let prev_fit_energy_range = state.fit_energy_range;
@@ -322,62 +320,39 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                     });
                     state.fit_energy_range = Some((min_ev, max_ev));
                 }
-                if matches!(state.solver_method, SolverMethod::LevenbergMarquardt) {
+                if !display_as_counts(state) {
                     ui.checkbox(
                         &mut state.lm_background_enabled,
-                        "LM background (SAMMY: Anorm + BackA/B/C)",
+                        "Transmission background (SAMMY: Anorm + BackA/B/C)",
                     );
                 }
-                if matches!(state.solver_method, SolverMethod::PoissonKL) {
+                if display_as_counts(state) {
                     ui.checkbox(
                         &mut state.kl_background_enabled,
-                        "KL background (SAMMY: A\u{2099} + B_A + B_B/\u{221A}E + B_C\u{221A}E)",
+                        "Counts background (SAMMY: A\u{2099} + B_A + B_B/\u{221A}E + B_C\u{221A}E)",
                     );
                     ui.horizontal(|ui| {
                         ui.label("c = Q_s / Q_ob:");
-                        ui.add(
-                            egui::DragValue::new(&mut state.kl_c_ratio)
-                                .speed(0.01)
-                                .range(1e-4..=100.0),
-                        )
-                        .on_hover_text(
-                            "Proton-charge ratio for the counts-KL solver.  \
-                         Leave at 1.0 when the caller has already \
-                         PC-normalized the flux.",
-                        );
-                    });
-                    // Polish override.  For spatial maps the
-                    // default (None = auto-disable when n_pixels > 1) is the
-                    // right choice.  Exposing an explicit toggle is
-                    // research-oriented; wire as a tri-state via ComboBox
-                    // so the distinction between "auto" and "forced off" is
-                    // visible.
-                    ui.horizontal(|ui| {
-                        ui.label("Polish:");
-                        let selected = match state.kl_enable_polish_override {
-                            None => "Auto (on for single / off for spatial)",
-                            Some(true) => "On (forced)",
-                            Some(false) => "Off (forced)",
-                        };
-                        egui::ComboBox::from_id_salt("kl_polish_override")
-                            .selected_text(selected)
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut state.kl_enable_polish_override,
-                                    None,
-                                    "Auto",
-                                );
-                                ui.selectable_value(
-                                    &mut state.kl_enable_polish_override,
-                                    Some(true),
-                                    "On (forced)",
-                                );
-                                ui.selectable_value(
-                                    &mut state.kl_enable_polish_override,
-                                    Some(false),
-                                    "Off (forced)",
-                                );
-                            });
+                        let mut ratio = state.counts_charge_ratio();
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut ratio)
+                                    .speed(0.01)
+                                    .range(f64::MIN_POSITIVE..=f64::MAX),
+                            )
+                            .changed()
+                        {
+                            state.set_counts_charge_ratio_override(Some(ratio));
+                        }
+                        if ui
+                            .add_enabled(
+                                state.counts_charge_ratio_override.is_some(),
+                                egui::Button::new("Use default"),
+                            )
+                            .clicked()
+                        {
+                            state.set_counts_charge_ratio_override(None);
+                        }
                     });
                 }
                 ui.checkbox(
@@ -406,7 +381,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
                             .range(1e-12..=1.0),
                     );
                 });
-                if state.solver_method == SolverMethod::LevenbergMarquardt {
+                if !display_as_counts(state) {
                     ui.horizontal(|ui| {
                         ui.label("Lambda init:");
                         ui.add(
@@ -435,8 +410,6 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
         // Compare bit-pattern for the f64 to avoid the +0.0 == -0.0
         // edge case, then exact compare for the bool / Option<bool>.
         let solver_changed = state.kl_background_enabled != prev_kl_background_enabled
-            || state.kl_c_ratio.to_bits() != prev_kl_c_ratio.to_bits()
-            || state.kl_enable_polish_override != prev_kl_polish
             || state.fit_temperature != prev_fit_temperature
             || state.fit_energy_scale != prev_fit_energy_scale
             || state.fit_energy_range != prev_fit_energy_range
@@ -446,7 +419,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState, available_height_hint: 
             || state.lm_config.tol_param.to_bits() != prev_tol_param.to_bits()
             || state.lm_config.lambda_init.to_bits() != prev_lambda_init.to_bits();
         if solver_changed {
-            clear_analyze_downstream(state);
+            state.clear_analyze_downstream();
         }
     }
 
@@ -523,7 +496,7 @@ fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolSt
                 Some(s) if s > idx => Some(s - 1),
                 other => other,
             };
-            clear_analyze_downstream(state);
+            state.clear_analyze_downstream();
         }
 
         if ui
@@ -538,7 +511,7 @@ fn image_tool_strip(ui: &mut egui::Ui, state: &mut AppState, center: ImageToolSt
             );
             state.rois.clear();
             state.selected_roi = None;
-            clear_analyze_downstream(state);
+            state.clear_analyze_downstream();
         }
 
         ui.separator();
@@ -883,10 +856,6 @@ fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 state.analyze_tof_slice_index = n_tof - 1;
             }
 
-            // Display source follows the input data: counts when both
-            // sample + OB are loaded (TiffPair, Hdf5* with OB), else
-            // the normalised transmission ratio.  TransmissionTiff is
-            // always transmission (the input itself is a ratio).
             let show_counts = display_as_counts(state);
             let (label, slice) = if show_counts {
                 let s = state
@@ -1026,7 +995,7 @@ fn apply_roi_editor_result(state: &mut AppState, result: RoiEditorResult) {
         RoiEditorResult::DrawnNew(roi) => {
             state.rois.push(roi);
             state.selected_roi = Some(state.rois.len() - 1);
-            clear_analyze_downstream(state);
+            state.clear_analyze_downstream();
             state.log_provenance(
                 crate::state::ProvenanceEventKind::ConfigChanged,
                 format!(
@@ -1042,7 +1011,7 @@ fn apply_roi_editor_result(state: &mut AppState, result: RoiEditorResult) {
         RoiEditorResult::Moved { index, new_roi } => {
             if index < state.rois.len() {
                 state.rois[index] = new_roi;
-                clear_analyze_downstream(state);
+                state.clear_analyze_downstream();
                 state.selected_roi = Some(index);
                 state.log_provenance(
                     crate::state::ProvenanceEventKind::ConfigChanged,
@@ -1088,26 +1057,13 @@ fn apply_roi_editor_result(state: &mut AppState, result: RoiEditorResult) {
     }
 }
 
-/// Clear downstream fit results when ROI changes.
-fn clear_analyze_downstream(state: &mut AppState) {
-    state.pixel_fit_result = None;
-    state.spatial_result = None;
-    state.last_fit_feedback = None;
-    state.fitting_rois.clear();
-    state.show_analyze_fit_info = false;
-}
-
 // ---- Spectrum Panel (Column 3) ----
 
-/// Whether the Analyze panels should display raw sample counts +
-/// open-beam reference rather than the normalised transmission ratio.
-///
-/// The rule is **input-data-driven**, not solver-driven: KL works with
-/// either domain.  Counts mode requires both sample + OB to be loaded
-/// (so the c·OB reference line and counts-scale fit overlay are
-/// computable), and the input mode must not be `TransmissionTiff` (a
-/// pre-normalised transmission stack — its raw input *is* a ratio).
 fn display_as_counts(state: &AppState) -> bool {
+    state.fit_input == FitInput::RawCounts && counts_available(state)
+}
+
+fn counts_available(state: &AppState) -> bool {
     state.sample_data.is_some()
         && state.open_beam_data.is_some()
         && !matches!(state.input_mode, InputMode::TransmissionTiff)
@@ -1396,10 +1352,6 @@ fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
-    // Display source follows the input data type, not the solver
-    // (KL works with both transmission and counts).  Counts mode is
-    // active iff the user has both sample + OB loaded for a non-
-    // TransmissionTiff mode.
     let show_counts = display_as_counts(state);
 
     // Per-bin multiplier `c · OB[i, y, x]` — used to scale both the
@@ -1407,7 +1359,7 @@ fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     // reference line.  Empty when not in counts mode.
     let counts_scale: Vec<f64> = if show_counts {
         let ob = state.open_beam_data.as_ref().unwrap();
-        let c = state.kl_c_ratio;
+        let c = state.counts_charge_ratio();
         (0..n_plot)
             .map(|i| match selection {
                 SpectrumSelection::Pixel { y, x } => c * ob[[i, y, x]],
@@ -2252,15 +2204,8 @@ fn build_fit_config(state: &AppState) -> Result<(UnifiedFitConfig, Range<usize>)
 
     config = config.with_compute_covariance(state.lm_config.compute_covariance);
 
-    let solver = if state.solver_method == SolverMethod::PoissonKL {
-        SolverConfig::PoissonKL(nereids_fitting::poisson::PoissonConfig {
-            max_iter: state.lm_config.max_iter,
-            ..Default::default()
-        })
-    } else {
-        SolverConfig::LevenbergMarquardt(state.lm_config.clone())
-    };
-    config = config.with_solver(solver);
+    config.counts_max_iter = state.lm_config.max_iter;
+    config.lm_config = state.lm_config.clone();
 
     if state.fit_temperature {
         config = config.with_fit_temperature(true);
@@ -2286,12 +2231,10 @@ fn build_fit_config(state: &AppState) -> Result<(UnifiedFitConfig, Range<usize>)
         config = config.with_energy_scale(0.0, 1.0, state.beamline.flight_path_m);
     }
 
-    // Background: solver-aware.  Both LM and counts-KL use the SAMMY
-    // 4-term wrapper (Anorm + BackA + BackB/√E + BackC·√E).  Post P2.2,
-    // the KL path routes through joint-Poisson with this wrapper too.
-    let bg_enabled = match state.solver_method {
-        SolverMethod::LevenbergMarquardt => state.lm_background_enabled,
-        SolverMethod::PoissonKL => state.kl_background_enabled,
+    let bg_enabled = if display_as_counts(state) {
+        state.kl_background_enabled
+    } else {
+        state.lm_background_enabled
     };
     if bg_enabled {
         config = config.with_transmission_background(BackgroundConfig {
@@ -2310,19 +2253,11 @@ fn build_fit_config(state: &AppState) -> Result<(UnifiedFitConfig, Range<usize>)
         );
     }
 
-    // Counts-KL options: proton-charge ratio + polish override.  Both
-    // are no-ops for the LM dispatch.
-    if matches!(state.solver_method, SolverMethod::PoissonKL) {
-        if (state.kl_c_ratio - 1.0).abs() > 1e-12 {
-            config =
-                config.with_counts_background(nereids_pipeline::pipeline::CountsBackgroundConfig {
-                    c: state.kl_c_ratio,
-                    ..Default::default()
-                });
-        }
-        if state.kl_enable_polish_override.is_some() {
-            config = config.with_counts_enable_polish(state.kl_enable_polish_override);
-        }
+    if display_as_counts(state) {
+        config =
+            config.with_counts_background(nereids_pipeline::pipeline::CountsBackgroundConfig {
+                c: state.counts_charge_ratio(),
+            });
     }
 
     // Attach the user-specified fit-energy range (provenance + solver
@@ -2419,9 +2354,7 @@ fn fit_pixel(state: &mut AppState) {
         }
     }
 
-    // Use counts-domain input only when the solver is Poisson KL AND both
-    // sample and open beam are available. LM always uses Transmission.
-    let use_counts = matches!(state.solver_method, SolverMethod::PoissonKL);
+    let use_counts = display_as_counts(state);
     let input = if use_counts
         && let (Some(sample), Some(open_beam)) = (&state.sample_data, &state.open_beam_data)
     {
@@ -2597,9 +2530,7 @@ fn fit_roi(state: &mut AppState) {
         }
     }
 
-    // Use counts-domain only when the solver is Poisson KL AND both
-    // sample and open beam are available. LM always uses Transmission.
-    let use_counts = matches!(state.solver_method, SolverMethod::PoissonKL);
+    let use_counts = display_as_counts(state);
     let roi_input = if use_counts
         && let (Some(sample), Some(open_beam)) = (&state.sample_data, &state.open_beam_data)
     {
@@ -2729,7 +2660,6 @@ pub fn run_spatial_map(state: &mut AppState) {
     state.pending_spatial = Some(rx);
     state.is_fitting = true;
     state.status_message = "Running spatial mapping...".into();
-    let cancel = Arc::clone(&state.cancel_token);
 
     // Progress: single FittingProgress struct holds the Arc<AtomicUsize> counter
     // and the pixel total.  Display code reads the atomic directly each frame.
@@ -2738,8 +2668,10 @@ pub fn run_spatial_map(state: &mut AppState) {
         None => height * width,
     };
     let (fp, progress) = crate::state::FittingProgress::new(n_live);
+    let cancel = Arc::clone(&fp.cancel);
     state.fitting_progress = Some(fp);
     let sample_data = state.sample_data.clone();
+    let use_counts = display_as_counts(state);
     let open_beam_data = state.open_beam_data.clone();
 
     // Clone the egui context so the background thread can poke the GUI
@@ -2803,8 +2735,6 @@ pub fn run_spatial_map(state: &mut AppState) {
 
         // Run spatial_map_typed on the dedicated pool so its par_iter doesn't
         // share the global pool with inner physics par_iter calls.
-        // Use counts-domain only when the solver is Poisson KL AND both
-        // sample and open beam are available. LM always uses Transmission.
         //
         // SAMMY EMIN/EMAX-equivalent fit-energy-range restriction (#514):
         // when `state.fit_energy_range` is set, `build_fit_config` slices
@@ -2812,7 +2742,6 @@ pub fn run_spatial_map(state: &mut AppState) {
         // here we slice the per-pixel data views to the same axis-0 range
         // so the pipeline's shape-validation passes and per-pixel fits see
         // a grid consistent with the configured `energies`.
-        let use_counts = matches!(config.solver(), SolverConfig::PoissonKL(_));
         let input = if use_counts
             && let (Some(sample), Some(open_beam)) = (&sample_data, &open_beam_data)
         {
@@ -2852,4 +2781,102 @@ pub fn run_spatial_map(state: &mut AppState) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod fit_input_tests {
+    use super::*;
+
+    #[test]
+    fn saved_input_choice_selects_pair_or_normalized_data() {
+        use crate::state::{DataType, FittingType, SessionCache};
+
+        let mut state = AppState {
+            fitting_type: Some(FittingType::Spatial),
+            data_type: Some(DataType::Transmission),
+            sample_data: Some(Arc::new(ndarray::arr3(&[[[50., 100.]]]))),
+            open_beam_data: Some(Arc::new(ndarray::arr3(&[[[100., 200.]]]))),
+            ..AppState::default()
+        };
+        assert!(display_as_counts(&state));
+        state.rebuild_pipeline();
+        let mut saved = serde_json::to_value(SessionCache::from_state(&state).unwrap()).unwrap();
+        saved.as_object_mut().unwrap().remove("fit_input");
+        for (method, counts) in [("LevenbergMarquardt", false), ("PoissonKL", true)] {
+            saved["solver_method"] = method.into();
+            let cache: SessionCache = serde_json::from_value(saved.clone()).unwrap();
+            cache.apply_to(&mut state);
+            assert_eq!(display_as_counts(&state), counts);
+        }
+        state.input_mode = InputMode::TransmissionTiff;
+        assert!(!display_as_counts(&state));
+    }
+
+    #[test]
+    fn counts_fit_uses_sample_to_open_beam_charge() {
+        let mut state = AppState {
+            proton_charge_sample: 12.0,
+            proton_charge_ob: 2.0,
+            sample_data: Some(Arc::new(ndarray::Array3::ones((2, 1, 1)))),
+            open_beam_data: Some(Arc::new(ndarray::Array3::ones((2, 1, 1)))),
+            energies: Some(vec![1.0, 2.0]),
+            isotope_entries: vec![IsotopeEntry {
+                z: 73,
+                a: 181,
+                symbol: "Ta-181".into(),
+                enabled: true,
+                initial_density: 0.001,
+                endf_status: EndfStatus::Loaded,
+                resonance_data: Some(nereids_endf::resonance::ResonanceData {
+                    isotope: nereids_core::types::Isotope::new(73, 181).unwrap(),
+                    za: 73181,
+                    awr: 179.4,
+                    ranges: vec![],
+                }),
+            }],
+            ..AppState::default()
+        };
+        let (config, _) = build_fit_config(&state).unwrap();
+        assert_eq!(config.counts_background().unwrap().c, 6.0);
+        state.counts_charge_ratio_override = Some(1.0);
+        state.proton_charge_sample = 20.0;
+        let (config, _) = build_fit_config(&state).unwrap();
+        assert_eq!(config.counts_background().unwrap().c, 1.0);
+        state.counts_charge_ratio_override = None;
+        assert_eq!(state.counts_charge_ratio(), 10.0);
+        state.input_mode = InputMode::Hdf5Histogram;
+        assert_eq!(state.counts_charge_ratio(), 1.0);
+    }
+
+    #[test]
+    fn invalidated_fit_discards_pending_spatial_map() {
+        let edits: [fn(&mut AppState); 2] = [
+            |state| state.set_fit_input(FitInput::NormalizedTransmission),
+            |state| state.set_counts_charge_ratio_override(Some(2.0)),
+        ];
+        for edit in edits {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut state = AppState {
+                pending_spatial: Some(rx),
+                is_fitting: true,
+                fitting_progress: Some(crate::state::FittingProgress::new(2).0),
+                ..AppState::default()
+            };
+            let cancel = Arc::clone(&state.fitting_progress.as_ref().unwrap().cancel);
+            state.set_fit_input(FitInput::RawCounts);
+            state.set_counts_charge_ratio_override(Some(1.0));
+            assert!(state.pending_spatial.is_some());
+            edit(&mut state);
+            assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+            assert!(
+                !state
+                    .cancel_token
+                    .load(std::sync::atomic::Ordering::Relaxed)
+            );
+            assert!(state.pending_spatial.is_none());
+            assert!(!state.is_fitting);
+            assert!(state.fitting_progress.is_none());
+            assert!(tx.send(Err("discarded".into())).is_err());
+        }
+    }
 }

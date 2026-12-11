@@ -491,27 +491,6 @@ pub(crate) fn invert_matrix(a: &FlatMatrix) -> Option<FlatMatrix> {
     Some(inv)
 }
 
-/// Run the Levenberg-Marquardt optimizer.
-///
-/// # Arguments
-/// * `model` — Forward model implementing `FitModel`.
-/// * `y_obs` — Observed data values.
-/// * `sigma` — Uncertainties on observed data (standard deviations).
-/// * `params` — Initial parameter set (modified in place on convergence).
-/// * `config` — LM configuration.
-///
-/// # Returns
-/// Fit result including final parameters, chi-squared, and uncertainties.
-pub fn levenberg_marquardt(
-    model: &dyn FitModel,
-    y_obs: &[f64],
-    sigma: &[f64],
-    params: &mut ParameterSet,
-    config: &LmConfig,
-) -> Result<LmResult, FittingError> {
-    levenberg_marquardt_with_mask(model, y_obs, sigma, params, config, None)
-}
-
 /// Run the Levenberg-Marquardt optimizer with an optional per-bin
 /// active mask (SAMMY EMIN/EMAX-equivalent fit-energy-range restriction).
 ///
@@ -524,8 +503,7 @@ pub fn levenberg_marquardt(
 /// - `dof = n_active − n_free` where `n_active` is the count of
 ///   active bins.
 ///
-/// When `active_mask` is `None`, behaviour is identical to
-/// [`levenberg_marquardt`] (all bins active).
+/// All bins are active when the mask is absent.
 pub fn levenberg_marquardt_with_mask(
     model: &dyn FitModel,
     y_obs: &[f64],
@@ -967,6 +945,16 @@ mod tests {
     use super::*;
     use crate::parameters::{FitParameter, ParameterSet};
 
+    fn parameter(name: &'static str, value: f64) -> FitParameter {
+        FitParameter {
+            name: name.into(),
+            value,
+            lower: f64::NEG_INFINITY,
+            upper: f64::INFINITY,
+            fixed: false,
+        }
+    }
+
     /// Simple linear model: y = a*x + b
     struct LinearModel {
         x: Vec<f64>,
@@ -989,12 +977,19 @@ mod tests {
 
         let model = LinearModel { x };
         let mut params = ParameterSet::new(vec![
-            FitParameter::unbounded("a", 1.0), // initial guess
-            FitParameter::unbounded("b", 1.0),
+            parameter("a", 1.0), // initial guess
+            parameter("b", 1.0),
         ]);
 
-        let result =
-            levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &LmConfig::default()).unwrap();
+        let result = levenberg_marquardt_with_mask(
+            &model,
+            &y_obs,
+            &sigma,
+            &mut params,
+            &LmConfig::default(),
+            None,
+        )
+        .unwrap();
 
         assert!(result.converged, "Fit did not converge");
         assert!(
@@ -1021,16 +1016,15 @@ mod tests {
         let sigma = vec![1.0; 10];
 
         let model = LinearModel { x };
-        let mut params = ParameterSet::new(vec![
-            FitParameter::unbounded("a", 0.0),
-            FitParameter::unbounded("b", 0.0),
-        ]);
+        let mut params = ParameterSet::new(vec![parameter("a", 0.0), parameter("b", 0.0)]);
         let config = LmConfig {
             lambda_init: 0.0,
             ..LmConfig::default()
         };
 
-        let result = levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &config).unwrap();
+        let result =
+            levenberg_marquardt_with_mask(&model, &y_obs, &sigma, &mut params, &config, None)
+                .unwrap();
 
         assert!(
             result.converged,
@@ -1065,10 +1059,7 @@ mod tests {
         };
         let y_obs = vec![0.1, 0.9, 2.2, 2.8, 4.1];
         let sigma = vec![1.0; y_obs.len()];
-        let mut params = ParameterSet::new(vec![
-            FitParameter::unbounded("a", 0.0),
-            FitParameter::unbounded("b", 0.0),
-        ]);
+        let mut params = ParameterSet::new(vec![parameter("a", 0.0), parameter("b", 0.0)]);
         let config = LmConfig {
             max_iter: 200,
             tol_chi2: 1e-16,
@@ -1076,7 +1067,9 @@ mod tests {
             ..LmConfig::default()
         };
 
-        let result = levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &config).unwrap();
+        let result =
+            levenberg_marquardt_with_mask(&model, &y_obs, &sigma, &mut params, &config, None)
+                .unwrap();
 
         assert!(
             result.converged,
@@ -1097,13 +1090,18 @@ mod tests {
         let sigma = vec![1.0; 10];
 
         let model = LinearModel { x };
-        let mut params = ParameterSet::new(vec![
-            FitParameter::unbounded("a", 1.0),
-            FitParameter::fixed("b", 3.0),
-        ]);
+        let mut params =
+            ParameterSet::new(vec![parameter("a", 1.0), FitParameter::fixed("b", 3.0)]);
 
-        let result =
-            levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &LmConfig::default()).unwrap();
+        let result = levenberg_marquardt_with_mask(
+            &model,
+            &y_obs,
+            &sigma,
+            &mut params,
+            &LmConfig::default(),
+            None,
+        )
+        .unwrap();
 
         assert!(result.converged);
         assert!(
@@ -1133,13 +1131,20 @@ mod tests {
 
         let model = QuadModel { x };
         let mut params = ParameterSet::new(vec![
-            FitParameter::unbounded("a", 1.0),
-            FitParameter::unbounded("b", 0.0),
-            FitParameter::unbounded("c", 0.0),
+            parameter("a", 1.0),
+            parameter("b", 0.0),
+            parameter("c", 0.0),
         ]);
 
-        let result =
-            levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &LmConfig::default()).unwrap();
+        let result = levenberg_marquardt_with_mask(
+            &model,
+            &y_obs,
+            &sigma,
+            &mut params,
+            &LmConfig::default(),
+            None,
+        )
+        .unwrap();
 
         assert!(result.converged);
         assert!(
@@ -1181,8 +1186,15 @@ mod tests {
         let model = SlopeModel { x };
         let mut params = ParameterSet::new(vec![FitParameter::non_negative("a", 1.0)]);
 
-        let result =
-            levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &LmConfig::default()).unwrap();
+        let result = levenberg_marquardt_with_mask(
+            &model,
+            &y_obs,
+            &sigma,
+            &mut params,
+            &LmConfig::default(),
+            None,
+        )
+        .unwrap();
 
         // Should be clamped at 0
         assert!(
@@ -1200,13 +1212,17 @@ mod tests {
         let sigma = vec![0.1; 100]; // Small uncertainty
 
         let model = LinearModel { x };
-        let mut params = ParameterSet::new(vec![
-            FitParameter::unbounded("a", 1.0),
-            FitParameter::unbounded("b", 1.0),
-        ]);
+        let mut params = ParameterSet::new(vec![parameter("a", 1.0), parameter("b", 1.0)]);
 
-        let result =
-            levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &LmConfig::default()).unwrap();
+        let result = levenberg_marquardt_with_mask(
+            &model,
+            &y_obs,
+            &sigma,
+            &mut params,
+            &LmConfig::default(),
+            None,
+        )
+        .unwrap();
 
         assert!(result.converged);
         assert!(result.uncertainties.is_some());
@@ -1263,9 +1279,15 @@ mod tests {
         let sigma = vec![1.0; 5];
         let mut params = ParameterSet::new(vec![FitParameter::fixed("a", 1.0)]);
 
-        let result =
-            levenberg_marquardt(&NanModel, &y_obs, &sigma, &mut params, &LmConfig::default())
-                .unwrap();
+        let result = levenberg_marquardt_with_mask(
+            &NanModel,
+            &y_obs,
+            &sigma,
+            &mut params,
+            &LmConfig::default(),
+            None,
+        )
+        .unwrap();
 
         assert!(!result.converged, "All-fixed NaN model should not converge");
         assert!(result.chi_squared.is_nan(), "chi2 should be NaN");
@@ -1289,17 +1311,18 @@ mod tests {
         }
 
         let mut params = ParameterSet::new(vec![
-            FitParameter::unbounded("a", 1.0),
-            FitParameter::unbounded("b", 1.0),
-            FitParameter::unbounded("c", 1.0),
+            parameter("a", 1.0),
+            parameter("b", 1.0),
+            parameter("c", 1.0),
         ]);
 
-        let result = levenberg_marquardt(
+        let result = levenberg_marquardt_with_mask(
             &ThreeParamModel,
             &y_obs,
             &sigma,
             &mut params,
             &LmConfig::default(),
+            None,
         )
         .unwrap();
 
@@ -1319,13 +1342,17 @@ mod tests {
         let sigma = vec![1.0, 1.0];
 
         let model = LinearModel { x: vec![1.0, 4.0] };
-        let mut params = ParameterSet::new(vec![
-            FitParameter::unbounded("a", 1.0),
-            FitParameter::unbounded("b", 1.0),
-        ]);
+        let mut params = ParameterSet::new(vec![parameter("a", 1.0), parameter("b", 1.0)]);
 
-        let result =
-            levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &LmConfig::default()).unwrap();
+        let result = levenberg_marquardt_with_mask(
+            &model,
+            &y_obs,
+            &sigma,
+            &mut params,
+            &LmConfig::default(),
+            None,
+        )
+        .unwrap();
 
         assert!(
             result.converged,
@@ -1361,15 +1388,22 @@ mod tests {
 
         let y_obs = vec![1.0, 2.0, 3.0, 4.0, 5.0];
         let sigma = vec![1.0; 5];
-        let mut params = ParameterSet::new(vec![FitParameter::unbounded("a", 1.0)]);
+        let mut params = ParameterSet::new(vec![parameter("a", 1.0)]);
 
         let config = LmConfig {
             max_iter: 1000,
             ..LmConfig::default()
         };
 
-        let result =
-            levenberg_marquardt(&ConstantModel, &y_obs, &sigma, &mut params, &config).unwrap();
+        let result = levenberg_marquardt_with_mask(
+            &ConstantModel,
+            &y_obs,
+            &sigma,
+            &mut params,
+            &config,
+            None,
+        )
+        .unwrap();
 
         assert!(
             !result.converged,
@@ -1408,10 +1442,17 @@ mod tests {
         let sigma = vec![1.0; 10];
 
         let model = NanAtLargeModel { x };
-        let mut params = ParameterSet::new(vec![FitParameter::unbounded("a", 3.0)]);
+        let mut params = ParameterSet::new(vec![parameter("a", 3.0)]);
 
-        let result =
-            levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &LmConfig::default()).unwrap();
+        let result = levenberg_marquardt_with_mask(
+            &model,
+            &y_obs,
+            &sigma,
+            &mut params,
+            &LmConfig::default(),
+            None,
+        )
+        .unwrap();
 
         // Should converge to a≈2 while avoiding the NaN region a>5.
         assert!(result.converged, "Should converge avoiding NaN region");
@@ -1447,10 +1488,17 @@ mod tests {
         let sigma = vec![1.0; 10];
 
         let model = ErrAtLargeModel { x };
-        let mut params = ParameterSet::new(vec![FitParameter::unbounded("a", 3.0)]);
+        let mut params = ParameterSet::new(vec![parameter("a", 3.0)]);
 
-        let result =
-            levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &LmConfig::default()).unwrap();
+        let result = levenberg_marquardt_with_mask(
+            &model,
+            &y_obs,
+            &sigma,
+            &mut params,
+            &LmConfig::default(),
+            None,
+        )
+        .unwrap();
 
         // Should converge to a≈2 while avoiding the Err region a>5.
         assert!(result.converged, "Should converge avoiding Err region");
@@ -1470,17 +1518,16 @@ mod tests {
         let sigma = vec![1.0; 10];
 
         let model = LinearModel { x };
-        let mut params = ParameterSet::new(vec![
-            FitParameter::unbounded("a", 1.0),
-            FitParameter::unbounded("b", 1.0),
-        ]);
+        let mut params = ParameterSet::new(vec![parameter("a", 1.0), parameter("b", 1.0)]);
 
         let config = LmConfig {
             compute_covariance: false,
             ..LmConfig::default()
         };
 
-        let result = levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &config).unwrap();
+        let result =
+            levenberg_marquardt_with_mask(&model, &y_obs, &sigma, &mut params, &config, None)
+                .unwrap();
 
         assert!(result.converged, "Fit did not converge");
         assert!(
@@ -1514,14 +1561,18 @@ mod tests {
         let model = LinearModel {
             x: vec![0.0, 1.0, 2.0, 3.0, 4.0],
         };
-        let mut params = ParameterSet::new(vec![
-            FitParameter::unbounded("a", 1.0),
-            FitParameter::unbounded("b", 0.0),
-        ]);
+        let mut params = ParameterSet::new(vec![parameter("a", 1.0), parameter("b", 0.0)]);
 
         // Should not panic and should produce a finite result.
-        let result =
-            levenberg_marquardt(&model, &y_obs, &sigma, &mut params, &LmConfig::default()).unwrap();
+        let result = levenberg_marquardt_with_mask(
+            &model,
+            &y_obs,
+            &sigma,
+            &mut params,
+            &LmConfig::default(),
+            None,
+        )
+        .unwrap();
 
         assert!(
             result.chi_squared.is_finite(),
@@ -1563,10 +1614,7 @@ mod tests {
         ];
 
         let model = LinearModel { x: x_full.clone() };
-        let mut params = ParameterSet::new(vec![
-            FitParameter::unbounded("a", 1.0),
-            FitParameter::unbounded("b", 1.0),
-        ]);
+        let mut params = ParameterSet::new(vec![parameter("a", 1.0), parameter("b", 1.0)]);
         let result_masked = levenberg_marquardt_with_mask(
             &model,
             &y_full,
@@ -1585,16 +1633,14 @@ mod tests {
         let y_sub = y_full[..5].to_vec();
         let sigma_sub = vec![1.0; 5];
         let model_sub = LinearModel { x: x_sub };
-        let mut params_sub = ParameterSet::new(vec![
-            FitParameter::unbounded("a", 1.0),
-            FitParameter::unbounded("b", 1.0),
-        ]);
-        let result_sub = levenberg_marquardt(
+        let mut params_sub = ParameterSet::new(vec![parameter("a", 1.0), parameter("b", 1.0)]);
+        let result_sub = levenberg_marquardt_with_mask(
             &model_sub,
             &y_sub,
             &sigma_sub,
             &mut params_sub,
             &LmConfig::default(),
+            None,
         )
         .unwrap();
 
@@ -1634,10 +1680,7 @@ mod tests {
             .collect::<Vec<bool>>();
 
         let model = LinearModel { x };
-        let mut params = ParameterSet::new(vec![
-            FitParameter::unbounded("a", 1.0),
-            FitParameter::unbounded("b", 1.0),
-        ]);
+        let mut params = ParameterSet::new(vec![parameter("a", 1.0), parameter("b", 1.0)]);
         let result = levenberg_marquardt_with_mask(
             &model,
             &y,
@@ -1681,10 +1724,7 @@ mod tests {
             .collect::<Vec<bool>>();
 
         let model = LinearModel { x };
-        let mut params = ParameterSet::new(vec![
-            FitParameter::unbounded("a", 1.0),
-            FitParameter::unbounded("b", 1.0),
-        ]);
+        let mut params = ParameterSet::new(vec![parameter("a", 1.0), parameter("b", 1.0)]);
         let result = levenberg_marquardt_with_mask(
             &model,
             &y,
@@ -1753,10 +1793,7 @@ mod tests {
             x: x.clone(),
             mask: mask.clone(),
         };
-        let mut params = ParameterSet::new(vec![
-            FitParameter::unbounded("a", 1.0),
-            FitParameter::unbounded("b", 1.0),
-        ]);
+        let mut params = ParameterSet::new(vec![parameter("a", 1.0), parameter("b", 1.0)]);
         let result = levenberg_marquardt_with_mask(
             &model,
             &y,
@@ -1790,10 +1827,7 @@ mod tests {
         let model = LinearModel { x: x.clone() };
 
         // (a) All parameters free.
-        let mut params_free = ParameterSet::new(vec![
-            FitParameter::unbounded("a", 1.0),
-            FitParameter::unbounded("b", 1.0),
-        ]);
+        let mut params_free = ParameterSet::new(vec![parameter("a", 1.0), parameter("b", 1.0)]);
         let r_free = levenberg_marquardt_with_mask(
             &model,
             &y,
@@ -1859,7 +1893,6 @@ mod tests {
     /// for the masked-NaN contract.
     #[test]
     fn test_compute_jacobian_skips_nan_perturbed_column() {
-        use crate::parameters::FitParameter;
         // Two-parameter model.  Param 0 is well-behaved (returns
         // `θ_0` constant).  Param 1 produces a NaN row at the +FD
         // probe — exactly the "NaN-in-Jacobian during FD probes"
@@ -1879,10 +1912,7 @@ mod tests {
             // No analytical_jacobian -> FD fallback drives compute_jacobian.
         }
         let model = NanInColumn1 { p1_base: 0.3 };
-        let mut params = ParameterSet::new(vec![
-            FitParameter::unbounded("p0", 0.5),
-            FitParameter::unbounded("p1", 0.3),
-        ]);
+        let mut params = ParameterSet::new(vec![parameter("p0", 0.5), parameter("p1", 0.3)]);
         let y_current = vec![0.5; 4];
         let mut all_vals_buf: Vec<f64> = Vec::new();
         let mut free_idx_buf: Vec<usize> = Vec::new();

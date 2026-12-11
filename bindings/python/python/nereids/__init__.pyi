@@ -174,15 +174,9 @@ class FitResult:
     def temperature_k_unc(self) -> float | None:
         """1-sigma uncertainty on fitted temperature (None when fit_temperature=False).
 
-        For the raw-covariance solver paths (Poisson-KL, joint-Poisson) this is a
-        covariance-only lower bound (sqrt of the temperature diagonal of the
-        inverse Fisher matrix); it omits baseline/model noise and on real data can
-        underestimate the observed per-superpixel scatter by ~3-4x. Pass
-        ``scale_by_chi2=True`` for a sqrt(chi2/dof)-inflated estimate: sigma is
-        scaled by sqrt of the goodness-of-fit this result reports (Gaussian
-        reduced-chi2 on the transmission paths, deviance-per-dof on the counts
-        joint-Poisson path). No-op on the already-chi2-scaled LM transmission
-        path.
+        Counts fits use the inverse Fisher matrix and omit baseline and model uncertainty. Set
+        ``scale_by_chi2=True`` to scale counts uncertainties by the square root of deviance per
+        degree of freedom.
         """
         ...
 
@@ -236,12 +230,7 @@ class FitResult:
         """Conditional binomial deviance / (n - k) from the counts-KL
         dispatch (joint-Poisson profile-deviance fitter).
 
-        Primary goodness-of-fit for ``solver='kl'`` (or the
-        ``'poisson'`` / ``'joint_poisson'`` aliases) on counts data —
-        replaces the fixed-flux Pearson chi-squared
-        that scaled with ``c``.  ``None`` for LM fits and for
-        transmission + PoissonKL (those populate
-        ``reduced_chi_squared`` with Pearson chi-squared / (n - k)).
+        Conditional binomial deviance per degree of freedom for counts fits.
         """
         ...
 
@@ -500,8 +489,7 @@ class SpatialResult:
     @property
     def deviance_per_dof_map(self) -> NDArray[np.float64] | None:
         """Counts-KL conditional binomial deviance / (n − k) per pixel.
-        ``None`` for LM-only runs and for transmission +
-        PoissonKL (those populate ``chi_squared_map`` with Pearson χ²/dof)."""
+        Transmission fits report reduced chi-squared in ``chi_squared_map``."""
         ...
 
     @property
@@ -539,15 +527,10 @@ class SpatialResult:
         """Per-pixel temperature uncertainty map (None when fit_temperature=False).
         Entries are NaN where uncertainty was unavailable for that pixel.
 
-        For the raw-covariance solver paths (Poisson-KL, joint-Poisson) each sigma_T
-        is a covariance-only lower bound (sqrt of the temperature diagonal of the
-        inverse Fisher matrix); it omits baseline/model noise and on real data can
-        underestimate the observed per-superpixel scatter by ~3-4x. Pass
-        ``scale_by_chi2=True`` to ``spatial_map*`` for a sqrt(chi2/dof)-inflated
-        estimate: sigma is scaled by sqrt of the goodness-of-fit each pixel's
-        result reports (Gaussian reduced-chi2 on the transmission paths,
-        deviance-per-dof on the counts joint-Poisson path). No-op on the
-        already-chi2-scaled LM transmission path."""
+        Counts fits use the inverse Fisher matrix and omit baseline and model uncertainty. Set
+        ``scale_by_chi2=True`` to scale counts uncertainties by the square root of deviance per
+        degree of freedom.
+        """
         ...
 
     @property
@@ -1484,42 +1467,13 @@ def from_counts(
     ...
 
 
-def from_counts_with_nuisance(
-    sample_counts: NDArray[np.float64],
-    flux: NDArray[np.float64],
-    background: NDArray[np.float64],
-) -> InputData:
-    """Create InputData from raw detector counts plus explicit nuisance spectra.
-
-    Use this when the detector/counts background spectrum has been
-    estimated outside NEREIDS and should be supplied explicitly
-    alongside the open-beam flux.  Routes through the counts-KL
-    (joint-Poisson) dispatch when passed to ``spatial_map_typed``
-    with ``solver="auto"`` / ``"kl"``.  (Per-spectrum counts fitting
-    uses ``fit_counts_spectrum_typed``, which takes the raw 1D
-    ``sample_counts`` / ``open_beam_counts`` / ``detector_background``
-    arrays directly rather than an ``InputData`` wrapper.)
-
-    Args:
-        sample_counts: 3D float64 array (n_energies, height, width).
-        flux: 3D float64 array (n_energies, height, width) of open-beam flux.
-        background: 3D float64 array (n_energies, height, width) of
-            detector/counts background.
-
-    Returns:
-        InputData object to pass to ``spatial_map_typed()``.
-    """
-    ...
-
-
 def from_transmission(
     transmission: NDArray[np.float64],
     uncertainty: NDArray[np.float64],
 ) -> InputData:
     """Create InputData from normalized transmission and uncertainty.
 
-    The fitting engine uses LM by default. Pass solver="kl" to
-    spatial_map_typed() for low-count transmission data.
+    The fit uses Levenberg-Marquardt.
     """
     ...
 
@@ -1536,16 +1490,11 @@ def spatial_map_typed(
     density_free: list[bool] | None = None,
     dead_pixels: NDArray[np.bool_] | None = None,
     max_iter: int = 200,
-    solver: str = "auto",
     background: bool = False,
     fit_back_d: bool = False,
     fit_back_f: bool = False,
     back_d_init: float = 0.01,
     back_f_init: float = 1.0,
-    fit_alpha_1: bool = False,
-    fit_alpha_2: bool = False,
-    alpha_1_init: float = 1.0,
-    alpha_2_init: float = 1.0,
     c: float = 1.0,
     enable_polish: bool | None = None,
     fit_energy_scale: bool = False,
@@ -1578,19 +1527,10 @@ def spatial_map_typed(
     Either ``isotopes`` or ``groups`` must be provided, but not both.
     When ``groups`` is provided, each group maps to one fitted density parameter.
 
-    Dispatches per-pixel fitting based on InputData type:
-      - from_counts / from_counts_with_nuisance + solver="kl" / "auto"
-        -> counts-KL (joint-Poisson deviance) — the counts-path solver,
-        validated against synthetic counts benchmarks and locked by a
-        real-VENUS counts regression test on the committed aggregated-Hf
-        fixture.
-      - from_transmission + solver="lm" (default for transmission) -> LM.
-      - from_transmission + solver="kl" -> Poisson NLL on transmission values
-        (legacy niche).
+    The fit uses joint-Poisson for counts and Levenberg-Marquardt for transmission.
 
     Args:
-        data: InputData from `from_counts()`, `from_counts_with_nuisance()`,
-            or `from_transmission()`.
+        data: InputData from from_counts() or from_transmission().
         fix_densities: Freeze all densities at their initial values across
             every pixel (per-pixel temperature-only fits with a known
             calibration-foil density — the fastest thermometry path).
@@ -1611,7 +1551,7 @@ def spatial_map_typed(
             BackF ≈ 0).
         c: Proton-charge ratio ``Q_s / Q_ob`` for the counts-KL dispatch.
             Default 1.0 (assumes caller PC-normalized
-            the flux already).  Ignored for LM / transmission-KL paths.
+            the flux already).  Applies only to counts.
         enable_polish: Override the Nelder-Mead polish flag.  ``None``
             (default) = the dispatcher auto-disables polish when
             ``n_pixels > 1`` (polish costs ~1000 s per pixel
@@ -1624,15 +1564,9 @@ def spatial_map_typed(
         l_scale_init: Initial flight-path scale factor (default 1.0).
         energy_scale_flight_path_m: Nominal flight path (m) for the
             energy-scale model (default 25.0).
-        scale_by_chi2: When ``True``, inflate the covariance-only
-            uncertainties (incl. ``temperature_uncertainty_map``) by
-            ``sqrt(chi2/dof)`` at the converged point, turning the inverse-Fisher
-            lower bound into a goodness-of-fit-scaled estimate. Sigma is scaled
-            by sqrt of the goodness-of-fit each pixel's result reports (Gaussian
-            reduced-chi2 on the transmission paths incl. Poisson-KL,
-            deviance-per-dof on the counts joint-Poisson path). No-op on the
-            already-chi2-scaled LM transmission path. Default ``False``
-            (issue #638).
+        scale_by_chi2: For counts fits, scale inverse-Fisher uncertainties by the square root of
+            deviance per degree of freedom. The default is false. Transmission fits always scale
+            uncertainties by the square root of reduced chi-squared.
 
     Always returns SpatialResult.  For counts-KL runs,
     ``SpatialResult.deviance_per_dof_map`` is populated as the primary GOF.
@@ -1653,7 +1587,6 @@ def fit_spectrum_typed(
     temperature_k: float = 293.6,
     fit_temperature: bool = False,
     max_iter: int = 200,
-    solver: str = "lm",
     background: bool = False,
     fit_back_d: bool = False,
     fit_back_f: bool = False,
@@ -1702,7 +1635,6 @@ def fit_spectrum_typed(
         temperature_k: Sample temperature in Kelvin (default 293.6).
         fit_temperature: Whether to fit temperature (default False).
         max_iter: Maximum iterations (default 200).
-        solver: 'lm' (default), 'kl', or 'auto'.
         background: Enable SAMMY transmission background.
         resolution: Optional resolution function.
         groups: List of IsotopeGroup objects (mutually exclusive with isotopes).
@@ -1714,12 +1646,7 @@ def fit_spectrum_typed(
         density_free: Per-density free/fixed mask (``free[i] == False`` freezes
             density ``i``); length must equal the number of density parameters.
             Mutually exclusive with ``fix_densities``.
-        scale_by_chi2: Inflate covariance-only uncertainties by
-            ``sqrt(chi2/dof)`` (issue #638), scaling sigma by sqrt of the
-            Gaussian ``reduced_chi_squared`` this result reports. No-op on this
-            function's default LM transmission path (already chi2-scaled); with
-            an explicit ``solver='kl'`` it opts the raw inverse-Fisher sigma into
-            the same Gaussian reduced-chi2 scaling. Default ``False``.
+        scale_by_chi2: LM already scales uncertainties by reduced chi-squared.
     """
     ...
 
@@ -1733,7 +1660,6 @@ def fit_counts_spectrum_typed(
     temperature_k: float = 293.6,
     fit_temperature: bool = False,
     max_iter: int = 200,
-    solver: str = "auto",
     background: bool = False,
     fit_back_d: bool = False,
     fit_back_f: bool = False,
@@ -1743,11 +1669,6 @@ def fit_counts_spectrum_typed(
     t0_init_us: float = 0.0,
     l_scale_init: float = 1.0,
     energy_scale_flight_path_m: float = 25.0,
-    detector_background: NDArray[np.float64] | None = None,
-    fit_alpha_1: bool = False,
-    fit_alpha_2: bool = False,
-    alpha_1_init: float = 1.0,
-    alpha_2_init: float = 1.0,
     c: float = 1.0,
     resolution: TabulatedResolution | None = None,
     flight_path_m: float | None = None,
@@ -1775,18 +1696,7 @@ def fit_counts_spectrum_typed(
 ) -> FitResult:
     """Fit a single raw-count spectrum (sample + open-beam counts).
 
-    Dispatches to a counts-domain solver based on ``solver``:
-
-    - ``'auto'`` (default), ``'kl'``, ``'poisson'``, and ``'joint_poisson'``
-      all route to the **counts-KL dispatch**: the joint-Poisson profile
-      binomial-deviance fitter.  Uses the explicit proton-charge ratio
-      ``c = Q_s / Q_ob`` from the ``c`` kwarg and populates
-      ``FitResult.deviance_per_dof`` as the primary GOF.
-      ``'joint_poisson'`` is kept as a compatibility alias; prefer ``'kl'``
-      for new code.
-    - ``'lm'`` converts counts to transmission internally and runs
-      Levenberg-Marquardt on the resulting ratio (information-lossy
-      fallback).
+    The joint-Poisson fit uses the exposure ratio c = Q_sample / Q_open_beam.
 
     For pre-normalized transmission data, use ``fit_spectrum_typed(...)``.
 
@@ -1801,20 +1711,8 @@ def fit_counts_spectrum_typed(
         temperature_k: Sample temperature in Kelvin (default 293.6).
         fit_temperature: Whether to fit temperature (default False).
         max_iter: Maximum iterations (default 200).
-        solver: ``'auto'`` (default), ``'kl'`` / ``'poisson'`` /
-            ``'joint_poisson'`` (all equivalent — counts-KL dispatch),
-            or ``'lm'``.
         background: Enable the SAMMY-style transmission-background
             wrapper inside the counts-KL fit (A_n + B_A + B_B/√E + B_C√E).
-        detector_background: Optional detector/counts background reference
-            (for LM-converted path only; counts-KL rejects non-zero values).
-        fit_alpha_1: Research-only; rejected by the counts-KL dispatch
-            because the profile λ̂ absorbs the global flux scale.
-        fit_alpha_2: Research-only; rejected by the counts-KL dispatch
-            (non-zero detector background not currently wired).
-        alpha_1_init: Initial value for alpha_1 (default 1.0); only
-            consumed by the research Fisher helper.
-        alpha_2_init: Initial value for alpha_2 (default 1.0); same.
         c: Proton-charge ratio ``Q_s / Q_ob``.  Default
             1.0 assumes the caller has already PC-normalized the flux.
             For raw VENUS-style counts, set this to the actual ratio
@@ -1845,59 +1743,5 @@ def fit_counts_spectrum_typed(
             a goodness-of-fit-scaled estimate. Scales sigma by sqrt of the
             counts joint-Poisson ``deviance_per_dof`` this result reports.
             Default ``False`` (issue #638).
-    """
-    ...
-
-class ModelJacobianResult:
-    """Result of exact Jacobian/Fisher evaluation from the Rust engine."""
-
-    @property
-    def jacobian(self) -> NDArray[np.float64]:
-        """Analytical Jacobian (n_energy × n_free_params), row-major."""
-        ...
-
-    @property
-    def fisher(self) -> NDArray[np.float64]:
-        """Expected Poisson Fisher F = J^T diag(1/μ) J (n_free × n_free)."""
-        ...
-
-    @property
-    def model_prediction(self) -> NDArray[np.float64]:
-        """Model prediction μ(E) at the evaluation point."""
-        ...
-
-    @property
-    def param_names(self) -> list[str]:
-        """Names of free parameters in Jacobian column order."""
-        ...
-
-def compute_model_jacobian(
-    open_beam_counts: NDArray[np.float64],
-    energies: NDArray[np.float64],
-    isotopes: list[tuple[ResonanceData, float]] | None = None,
-    *,
-    temperature_k: float = 293.6,
-    fit_temperature: bool = False,
-    flight_path_m: float | None = None,
-    delta_t_us: float | None = None,
-    delta_l_m: float | None = None,
-    resolution: TabulatedResolution | None = None,
-    detector_background: NDArray[np.float64] | None = None,
-    fit_alpha_1: bool = False,
-    fit_alpha_2: bool = False,
-    alpha_1: float = 1.0,
-    alpha_2: float = 1.0,
-    groups: list[IsotopeGroup] | None = None,
-    initial_densities: list[float] | None = None,
-) -> ModelJacobianResult:
-    """Compute exact resolved analytical Jacobian and expected Fisher.
-
-    Uses the same model construction as ``fit_counts_spectrum_typed()`` but
-    evaluates at the given parameter values without optimising.
-
-    Either ``isotopes`` or ``groups`` must be provided, but not both.
-    When ``groups`` is provided, each group maps to one density parameter.
-
-    Research-oriented function for Fisher-based regularisation studies.
     """
     ...

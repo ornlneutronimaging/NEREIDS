@@ -40,17 +40,6 @@ impl FitParameter {
         }
     }
 
-    /// Create a new free parameter with no bounds.
-    pub fn unbounded(name: impl Into<Cow<'static, str>>, value: f64) -> Self {
-        Self {
-            name: name.into(),
-            value,
-            lower: f64::NEG_INFINITY,
-            upper: f64::INFINITY,
-            fixed: false,
-        }
-    }
-
     /// Create a fixed parameter.
     pub fn fixed(name: impl Into<Cow<'static, str>>, value: f64) -> Self {
         Self {
@@ -83,15 +72,6 @@ impl ParameterSet {
     /// Number of free (non-fixed) parameters.
     pub fn n_free(&self) -> usize {
         self.params.iter().filter(|p| !p.fixed).count()
-    }
-
-    /// Get the values of all free parameters as a vector.
-    pub fn free_values(&self) -> Vec<f64> {
-        self.params
-            .iter()
-            .filter(|p| !p.fixed)
-            .map(|p| p.value)
-            .collect()
     }
 
     /// Set the values of free parameters from a vector.
@@ -134,7 +114,6 @@ impl ParameterSet {
 
     /// Write free parameter values into the provided buffer, resizing if needed.
     ///
-    /// This is the buffer-reuse counterpart of [`free_values`](Self::free_values).
     /// Callers that fit many pixels in a loop can allocate one `Vec<f64>` and
     /// reuse it across iterations to avoid per-pixel allocation churn.
     pub fn free_values_into(&self, buf: &mut Vec<f64>) {
@@ -182,7 +161,9 @@ mod tests {
         ]);
 
         assert_eq!(params.n_free(), 2);
-        assert_eq!(params.free_values(), vec![1.0, 3.0]);
+        let mut free = Vec::new();
+        params.free_values_into(&mut free);
+        assert_eq!(free, vec![1.0, 3.0]);
         assert_eq!(params.all_values(), vec![1.0, 2.0, 3.0]);
     }
 

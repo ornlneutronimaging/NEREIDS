@@ -25,6 +25,8 @@ pub struct SessionCache {
     pub data_type: Option<DataType>,
     pub input_mode: InputMode,
     pub analysis_mode: AnalysisMode,
+    #[serde(default, alias = "solver_method")]
+    pub fit_input: FitInput,
     /// Beamline flight path (m).
     pub flight_path_m: f64,
     /// Beamline delay (μs).
@@ -39,8 +41,6 @@ pub struct SessionCache {
     pub isotopes: Vec<CachedIsotope>,
     /// ENDF library name (e.g. "ENDF/B-VIII.0").
     pub endf_library_name: String,
-    /// Solver method.
-    pub solver_method: CachedSolverMethod,
     /// Resolution broadening: "gaussian" or "tabulated".
     pub resolution_kind: String,
     /// Gaussian Δt (μs), only used when resolution_kind == "gaussian".
@@ -67,15 +67,10 @@ pub struct SessionCache {
     /// Bounded multiplicative baseline enabled (issue #635).
     #[serde(default)]
     pub baseline_enabled: bool,
-    /// Counts-KL proton-charge ratio `c = Q_s / Q_ob`.
-    /// Defaults to 1.0 (caller PC-normalized the flux upstream).
-    #[serde(default = "default_kl_c_ratio")]
-    pub kl_c_ratio: f64,
-    /// Counts-KL Nelder-Mead polish override.  `None` = dispatcher
-    /// auto-disables polish for multi-pixel spatial fits.
-    /// `Some(true/false)` forces polish on/off.
     #[serde(default)]
-    pub kl_enable_polish_override: Option<bool>,
+    pub counts_charge_ratio_override: Option<f64>,
+    #[serde(default, skip_serializing)]
+    kl_c_ratio: Option<f64>,
     /// Fit energy-scale calibration (TZERO `t₀` + flight-path `L_scale`)
     /// as free parameters.  Composes with `fit_temperature` (issue #634).
     #[serde(default)]
@@ -92,18 +87,6 @@ pub struct SessionCache {
 
 fn default_rebin_factor() -> usize {
     1
-}
-
-/// Serializable solver method for session cache.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub enum CachedSolverMethod {
-    LevenbergMarquardt,
-    PoissonKL,
-}
-
-/// Default for SessionCache::kl_c_ratio when a saved session predates the field.
-fn default_kl_c_ratio() -> f64 {
-    1.0
 }
 
 /// A cached isotope entry (serializable).
@@ -146,6 +129,7 @@ impl SessionCache {
             data_type: state.data_type,
             input_mode: state.input_mode,
             analysis_mode: state.analysis_mode,
+            fit_input: state.fit_input,
             flight_path_m: state.beamline.flight_path_m,
             delay_us: state.beamline.delay_us,
             temperature_k: state.temperature_k,
@@ -163,10 +147,6 @@ impl SessionCache {
                 })
                 .collect(),
             endf_library_name: crate::widgets::design::library_name(state.endf_library).to_string(),
-            solver_method: match state.solver_method {
-                SolverMethod::LevenbergMarquardt => CachedSolverMethod::LevenbergMarquardt,
-                SolverMethod::PoissonKL => CachedSolverMethod::PoissonKL,
-            },
             resolution_kind: match &state.resolution_mode {
                 ResolutionMode::Gaussian { .. } => "gaussian".to_string(),
                 ResolutionMode::Tabulated { .. } => "tabulated".to_string(),
@@ -189,8 +169,8 @@ impl SessionCache {
             lm_background_enabled: state.lm_background_enabled,
             kl_background_enabled: state.kl_background_enabled,
             baseline_enabled: state.baseline_enabled,
-            kl_c_ratio: state.kl_c_ratio,
-            kl_enable_polish_override: state.kl_enable_polish_override,
+            counts_charge_ratio_override: state.counts_charge_ratio_override,
+            kl_c_ratio: None,
             fit_energy_scale: state.fit_energy_scale,
             fit_energy_range: state.fit_energy_range,
             isotope_groups: state
@@ -275,11 +255,7 @@ impl SessionCache {
             _ => nereids_endf::retrieval::EndfLibrary::EndfB8_0,
         };
 
-        // Restore solver method
-        state.solver_method = match self.solver_method {
-            CachedSolverMethod::LevenbergMarquardt => SolverMethod::LevenbergMarquardt,
-            CachedSolverMethod::PoissonKL => SolverMethod::PoissonKL,
-        };
+        state.fit_input = self.fit_input;
 
         // Restore resolution mode
         state.resolution_mode = if self.resolution_kind == "tabulated" {
@@ -313,8 +289,9 @@ impl SessionCache {
         state.lm_background_enabled = self.lm_background_enabled;
         state.kl_background_enabled = self.kl_background_enabled;
         state.baseline_enabled = self.baseline_enabled;
-        state.kl_c_ratio = self.kl_c_ratio;
-        state.kl_enable_polish_override = self.kl_enable_polish_override;
+        state.counts_charge_ratio_override = self
+            .counts_charge_ratio_override
+            .or_else(|| self.kl_c_ratio.filter(|&c| c != 1.0));
         state.fit_energy_scale = self.fit_energy_scale;
         state.fit_energy_range = self.fit_energy_range;
 
@@ -385,6 +362,15 @@ pub enum InputMode {
     Hdf5Event,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum FitInput {
+    #[serde(alias = "LevenbergMarquardt")]
+    NormalizedTransmission,
+    #[default]
+    #[serde(alias = "PoissonKL")]
+    RawCounts,
+}
+
 /// Analysis mode — determines how fitting operates in the Analyze step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AnalysisMode {
@@ -394,13 +380,6 @@ pub enum AnalysisMode {
     RoiSingleSpectrum,
     /// Bin NxN pixels, fit the binned map.
     SpatialBinning(u8),
-}
-
-/// Solver method for fitting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SolverMethod {
-    LevenbergMarquardt,
-    PoissonKL,
 }
 
 /// Data source for the normalize-preview spectrum plot.
@@ -651,6 +630,7 @@ pub struct DetectTraceEntry {
 /// pixel total.  Display code reads the atomic directly each frame — no
 /// intermediate polling step, no sync issues.
 pub struct FittingProgress {
+    pub(crate) cancel: Arc<AtomicBool>,
     counter: Arc<AtomicUsize>,
     total: usize,
 }
@@ -659,7 +639,14 @@ impl FittingProgress {
     pub fn new(total: usize) -> (Self, Arc<AtomicUsize>) {
         let counter = Arc::new(AtomicUsize::new(0));
         let handle = Arc::clone(&counter);
-        (Self { counter, total }, handle)
+        (
+            Self {
+                counter,
+                total,
+                cancel: Arc::new(AtomicBool::new(false)),
+            },
+            handle,
+        )
     }
 
     /// Current number of completed pixels (reads atomic).
@@ -769,7 +756,6 @@ pub struct AppState {
     // -- Fitting --
     pub temperature_k: f64,
     pub lm_config: LmConfig,
-    pub solver_method: SolverMethod,
     pub fit_temperature: bool,
     /// Fit residual energy-scale calibration (TZERO `t₀` μs + flight-path
     /// `L_scale`) as free parameters per SAMMY equivalent.  Composes with
@@ -805,17 +791,8 @@ pub struct AppState {
     /// KL background: SAMMY 4-term wrapper (joint-Poisson compatible).
     /// Model: Anorm * T_inner(E) + BackA + BackB/sqrt(E) + BackC*sqrt(E)
     pub kl_background_enabled: bool,
-    /// Proton-charge ratio c = Q_s / Q_ob for the counts-KL solver.
-    /// Default 1.0 = caller PC-normalized the flux
-    /// upstream.  For raw-count VENUS data, set to the actual
-    /// Q_sample/Q_open_beam ratio (typically ~5–6).
-    pub kl_c_ratio: f64,
-    /// Override for Nelder-Mead polish on the counts-KL path.  `None`
-    /// lets `spatial_map_typed` auto-disable polish when n_pixels > 1
-    /// (measured ~17 min/pixel polish cost).  `Some(true)` forces
-    /// polish on even at spatial scale (research use only);
-    /// `Some(false)` forces off.
-    pub kl_enable_polish_override: Option<bool>,
+    /// Explicit sample-to-open-beam charge ratio for counts fits.
+    pub counts_charge_ratio_override: Option<f64>,
     /// Bounded multiplicative baseline (issue #635):
     /// B(E) = b0 + b1·ln(E/E_ref) + b2·ln²(E/E_ref), applied OUTERMOST.
     /// When combined with a background, Anorm is held fixed (b0/Anorm are
@@ -905,6 +882,7 @@ pub struct AppState {
 
     // -- Normalize preview --
     pub analysis_mode: AnalysisMode,
+    pub fit_input: FitInput,
     pub normalize_spectrum_source: SpectrumDataSource,
     pub normalize_spectrum_axis: SpectrumAxis,
     pub tof_slice_index: usize,
@@ -1286,6 +1264,59 @@ pub enum ThemePreference {
 }
 
 impl AppState {
+    pub(crate) fn counts_charge_ratio(&self) -> f64 {
+        self.counts_charge_ratio_override.unwrap_or_else(|| {
+            let ratio = self.proton_charge_sample / self.proton_charge_ob;
+            if self.input_mode == InputMode::TiffPair
+                && self.proton_charge_sample > 0.0
+                && self.proton_charge_ob > 0.0
+                && ratio.is_finite()
+                && ratio > 0.0
+            {
+                ratio
+            } else {
+                1.0
+            }
+        })
+    }
+
+    pub(crate) fn set_fit_input(&mut self, input: FitInput) {
+        if self.fit_input != input {
+            self.fit_input = input;
+            self.mark_dirty(GuidedStep::Analyze);
+            self.clear_analyze_downstream();
+        }
+    }
+
+    pub(crate) fn set_counts_charge_ratio_override(&mut self, ratio: Option<f64>) {
+        let previous = self.counts_charge_ratio();
+        self.counts_charge_ratio_override = ratio;
+        if self.fit_input == FitInput::RawCounts && self.counts_charge_ratio() != previous {
+            self.clear_analyze_downstream();
+        }
+    }
+
+    fn cancel_spatial_map(&mut self) {
+        if let Some(progress) = self.fitting_progress.take() {
+            progress.cancel.store(true, Ordering::Relaxed);
+        }
+        self.pending_spatial = None;
+        self.is_fitting = false;
+    }
+
+    pub(crate) fn clear_analyze_downstream(&mut self) {
+        if self.pending_spatial.is_some() {
+            self.cancel_spatial_map();
+            self.status_message = "Spatial mapping cancelled.".into();
+        }
+        self.pixel_fit_result = None;
+        self.spatial_result = None;
+        self.residuals_cache = None;
+        self.last_fit_feedback = None;
+        self.fitting_rois.clear();
+        self.show_analyze_fit_info = false;
+    }
+
     /// Cancel any in-flight background tasks.
     /// Signals the cancellation token so threads exit early, drops receivers,
     /// and issues a fresh token for future tasks.
@@ -1294,12 +1325,10 @@ impl AppState {
         self.cancel_token.store(true, Ordering::Relaxed);
         // Replace with a fresh token for future tasks
         self.cancel_token = Arc::new(AtomicBool::new(false));
-        self.pending_spatial = None;
+        self.cancel_spatial_map();
         self.pending_endf = None;
         self.pending_fm_endf = None;
         self.pending_detect_endf = None;
-        self.is_fitting = false;
-        self.fitting_progress = None;
         self.is_fetching_endf = false;
         self.is_fetching_fm_endf = false;
         self.is_fetching_detect_endf = false;
@@ -1612,7 +1641,6 @@ impl Default for AppState {
 
             temperature_k: 296.0,
             lm_config: LmConfig::default(),
-            solver_method: SolverMethod::PoissonKL,
             fit_temperature: false,
             fit_energy_scale: false,
             fit_energy_range: None,
@@ -1621,8 +1649,7 @@ impl Default for AppState {
             lm_background_enabled: false,
             kl_background_enabled: false,
             baseline_enabled: false,
-            kl_c_ratio: 1.0,
-            kl_enable_polish_override: None,
+            counts_charge_ratio_override: None,
 
             selected_pixel: None,
             rois: Vec::new(),
@@ -1668,6 +1695,7 @@ impl Default for AppState {
             event_width: 512,
 
             analysis_mode: AnalysisMode::FullSpatialMap,
+            fit_input: FitInput::default(),
             normalize_spectrum_source: SpectrumDataSource::FullImage,
             normalize_spectrum_axis: SpectrumAxis::EnergyEv,
             tof_slice_index: 0,

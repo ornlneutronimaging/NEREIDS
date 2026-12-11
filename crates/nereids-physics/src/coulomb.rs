@@ -13,7 +13,7 @@
 //! When η = 0, F_0 = sin ρ, G_0 = cos ρ, reproducing hard-sphere
 //! (Blatt-Weisskopf) penetrabilities from `penetrability.rs`.
 
-use nereids_core::constants::{self, NEAR_ZERO_FLOOR};
+use nereids_core::constants;
 
 /// Sommerfeld parameter η for a Coulomb channel.
 ///
@@ -343,38 +343,9 @@ pub fn coulomb_wave_functions(l: u32, eta: f64, rho: f64) -> Option<(f64, f64, f
     Some((fc[lll], gcl, fcp[lll], gpl))
 }
 
-/// Coulomb penetrability P_L = ρ / (F_L² + G_L²).
-///
-/// Returns 0 if the wave functions cannot be computed (ρ too small, or the
-/// Coulomb fractions fail to converge — only occurs far outside the
-/// nuclear-physics domain).
-///
-/// ## SAMMY Reference
-/// `coulomb/mrml08.f90` Coulfg output: `Pcoul = Xx / (Fc(L)^2 + Gc(L)^2)`
-pub fn coulomb_penetrability(l: u32, eta: f64, rho: f64) -> f64 {
-    match coulomb_wave_functions(l, eta, rho) {
-        Some((fl, gl, _, _)) => rho / (fl * fl + gl * gl),
-        None => {
-            // Coulomb wave functions failed (ρ too small).
-            if eta.abs() < NEAR_ZERO_FLOOR {
-                // Neutral channel (η ≈ 0): fall back to the non-Coulomb
-                // (hard-sphere) penetrability, which is exact when η = 0.
-                crate::penetrability::penetrability(l, rho)
-            } else {
-                // Charged-particle channel (η > 0): the Coulomb barrier
-                // completely suppresses penetrability at very small ρ.
-                // Using the neutron fallback here would overestimate P_L
-                // by many orders of magnitude.
-                0.0
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::penetrability;
 
     /// η = 0, L = 0: F_0 → sin ρ, G_0 → cos ρ (hard-sphere limit).
     ///
@@ -399,34 +370,6 @@ mod tests {
             assert!(
                 (gl - g_exact).abs() < 1e-7,
                 "G_0(η=0, ρ={rho}): got {gl}, expected {g_exact}"
-            );
-        }
-    }
-
-    /// η = 0, P_0 = ρ (matches hard-sphere penetrability).
-    ///
-    /// P_0 = ρ / (F_0² + G_0²) = ρ / (sin²ρ + cos²ρ) = ρ.
-    #[test]
-    fn coulomb_penetrability_zero_eta_l0() {
-        for &rho in &[0.1f64, 0.5, 1.0, 3.0] {
-            let p_coulomb = coulomb_penetrability(0, 0.0, rho);
-            let p_hard = penetrability::penetrability(0, rho); // = ρ
-            assert!(
-                (p_coulomb - p_hard).abs() < 1e-8,
-                "P_0(η=0, ρ={rho}): Coulomb={p_coulomb}, hard-sphere={p_hard}"
-            );
-        }
-    }
-
-    /// η = 0, P_1 = ρ³/(1+ρ²) (matches hard-sphere L=1 penetrability).
-    #[test]
-    fn coulomb_penetrability_zero_eta_l1() {
-        for &rho in &[0.1f64, 0.5, 1.0, 3.0] {
-            let p_coulomb = coulomb_penetrability(1, 0.0, rho);
-            let p_hard = penetrability::penetrability(1, rho);
-            assert!(
-                (p_coulomb - p_hard).abs() / (p_hard + 1e-30) < 1e-6,
-                "P_1(η=0, ρ={rho}): Coulomb={p_coulomb}, hard-sphere={p_hard}"
             );
         }
     }
@@ -486,41 +429,6 @@ mod tests {
                     }
                 }
             }
-        }
-    }
-
-    /// Coulomb penetrability fallback at η = 0: when ρ is too small for
-    /// the CF1+CF2 algorithm (ρ ≤ acch ≈ 1e-8), the code falls back to
-    /// hard-sphere penetrability for η = 0 (neutral channels).
-    /// Verify the fallback produces the correct hard-sphere result.
-    #[test]
-    fn coulomb_penetrability_fallback_eta_zero() {
-        // ρ = 1e-10 is below acch (≈ 1e-8), so coulomb_wave_functions
-        // returns None.  The fallback for η ≈ 0 should use hard-sphere.
-        let rho_tiny = 1e-10;
-        for &l in &[0u32, 1, 2] {
-            let p_coulomb = coulomb_penetrability(l, 0.0, rho_tiny);
-            let p_hard = penetrability::penetrability(l, rho_tiny);
-            assert!(
-                (p_coulomb - p_hard).abs() < 1e-30 + 1e-6 * p_hard,
-                "Fallback mismatch at L={l}, ρ={rho_tiny}: Coulomb={p_coulomb}, hard-sphere={p_hard}"
-            );
-        }
-    }
-
-    /// Coulomb penetrability for charged particles at tiny ρ (below acch):
-    /// should return 0.0 (Coulomb barrier suppresses penetrability), NOT
-    /// the hard-sphere fallback.
-    #[test]
-    fn coulomb_penetrability_charged_tiny_rho_returns_zero() {
-        let rho_tiny = 1e-10;
-        let eta = 5.0; // charged channel
-        for &l in &[0u32, 1, 2] {
-            let p = coulomb_penetrability(l, eta, rho_tiny);
-            assert_eq!(
-                p, 0.0,
-                "Charged channel at tiny ρ should have P=0, got {p} at L={l}"
-            );
         }
     }
 }

@@ -60,8 +60,6 @@ IsotopeGroup
 # Research-only Jacobian/Fisher evaluator (research follow-up work); no
 # narrative section yet — pdoc reference covers the signature.
 # ---------------------------------------------------------------------------
-compute_model_jacobian
-ModelJacobianResult
 
 # ---------------------------------------------------------------------------
 # Typed-API counts+nuisance constructor (issue #555 M5).  ``from_counts``
@@ -72,7 +70,6 @@ ModelJacobianResult
 # ``docs/guide/src/python-api.md`` gains an explicit "Counts with
 # explicit background" subsection.
 # ---------------------------------------------------------------------------
-from_counts_with_nuisance
 
 # ---------------------------------------------------------------------------
 # Ikeda-Carpenter analytical resolution model + its EnergyLaw parameter

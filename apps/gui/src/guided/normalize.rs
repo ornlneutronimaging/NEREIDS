@@ -103,7 +103,7 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
                 }
             }
             InputMode::TiffPair => {
-                // Editable proton charge parameters
+                let previous_ratio = state.counts_charge_ratio();
                 egui::Grid::new("norm_params")
                     .num_columns(4)
                     .spacing([8.0, 6.0])
@@ -122,6 +122,11 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
                         );
                         ui.end_row();
                     });
+                if state.fit_input == crate::state::FitInput::RawCounts
+                    && state.counts_charge_ratio() != previous_ratio
+                {
+                    state.clear_analyze_downstream();
+                }
                 ui.add_space(6.0);
 
                 let can_normalize = state.sample_data.is_some()

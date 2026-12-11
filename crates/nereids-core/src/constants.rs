@@ -6,9 +6,6 @@
 /// Neutron mass in kg.
 pub const NEUTRON_MASS_KG: f64 = 1.674_927_498_04e-27;
 
-/// Neutron mass in atomic mass units (u).
-pub const NEUTRON_MASS_AMU: f64 = 1.008_664_915_95;
-
 /// Neutron mass in MeV/c².
 pub const NEUTRON_MASS_MEV: f64 = 939.565_420_52;
 
@@ -27,17 +24,6 @@ pub const SPEED_OF_LIGHT: f64 = 2.997_924_58e8;
 
 /// 1 eV in joules.
 pub const EV_TO_JOULES: f64 = 1.602_176_634e-19;
-
-/// Avogadro's number in mol⁻¹.
-pub const AVOGADRO: f64 = 6.022_140_76e23;
-
-/// Convert neutron energy (eV) to wavelength (Å).
-///
-/// λ = h / √(2·m·E), result in angstroms.
-pub fn energy_to_wavelength_angstrom(energy_ev: f64) -> f64 {
-    // λ(Å) = 0.2860 / √(E in eV)  (standard neutron relation)
-    0.286_014_3 / energy_ev.sqrt()
-}
 
 /// Convert neutron time-of-flight (μs) and flight path (m) to energy (eV).
 ///
@@ -137,13 +123,6 @@ mod tests {
         let tof = energy_to_tof(energy, flight_path);
         let energy_back = tof_to_energy(tof, flight_path);
         assert!((energy - energy_back).abs() < 1e-10);
-    }
-
-    #[test]
-    fn test_wavelength_thermal() {
-        // Thermal neutrons at 0.0253 eV should have λ ≈ 1.8 Å
-        let lambda = energy_to_wavelength_angstrom(0.0253);
-        assert!((lambda - 1.8).abs() < 0.1);
     }
 
     #[test]

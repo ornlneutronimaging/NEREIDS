@@ -98,7 +98,7 @@ pub fn parse_endf_file2(endf_text: &str) -> Result<ResonanceData, EndfParseError
             "MF=2 NIS={nis} > 1 multi-isotope materials are not supported. \
              Each NEREIDS ResonanceData represents a single isotope. \
              For multi-isotope ENDF evaluations, split the material into per-isotope \
-             files or use sammy_to_resonance_data_multi from nereids_endf::sammy."
+             files."
         )));
     }
 
@@ -740,11 +740,8 @@ fn parse_rmatrix_limited_range(
         if kbk != 0 {
             let nch_plus_one_raw = sg_cont.n2;
             return Err(EndfParseError::UnsupportedFormat(format!(
-                "LRF=7 KBK={kbk} != 0 (R-external background) for spin group with \
-                 NCH+1={nch_plus_one_raw}: \
-                 the ENDF-6 manual vs. OpenScale layout dispute is unresolved and NEREIDS \
-                 does not yet parse nonzero KBK. Use the SAMMY .par/.inp converter \
-                 (sammy_to_resonance_data_multi) if R-external is required."
+                "Unsupported LRF=7 R-external background with KBK={kbk} \
+                 for spin group with NCH+1={nch_plus_one_raw}."
             )));
         }
 

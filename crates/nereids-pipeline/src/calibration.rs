@@ -23,22 +23,7 @@ use nereids_physics::resolution::TOF_FACTOR;
 use nereids_physics::transmission::{self, InstrumentParams, SampleParams};
 
 use crate::error::PipelineError;
-use crate::pipeline::{
-    InputData, SolverConfig, SpectrumFitResult, UnifiedFitConfig, fit_spectrum_typed,
-};
-
-/// Neutron mass constant: C = m_n / (2 · eV) ≈ 5.2276e-9 eV·s²/m².
-///
-/// E [eV] = C · (L [m] / t [s])²
-///
-/// Uses the CODATA 2018 values from `nereids_core::constants` so that
-/// this calibration path, `EnergyScaleTransmissionModel`, and
-/// `core::tof_to_energy` all agree to machine precision.  Production
-/// code now routes the TOF↔energy transform through
-/// `resolution_calib::corrected_energy_grid` (issue #634); this const
-/// remains for the test fixtures that synthesize ground-truth grids.
-#[cfg(test)]
-const NEUTRON_MASS_CONSTANT: f64 = 0.5 * NEUTRON_MASS_KG / EV_TO_JOULES;
+use crate::pipeline::{InputData, SpectrumFitResult, UnifiedFitConfig, fit_spectrum_typed};
 
 /// Lower / upper bounds (log10) on the `n_total` (areal density,
 /// atoms/barn) search interval for `calibrate_energy`.  The search
@@ -558,7 +543,7 @@ pub fn calibrate_energy(
         .map_err(|e| PipelineError::InvalidParameter(format!("calibrate_energy: {e}")))?
         .with_groups(&group_pairs, vec![d_init])
         .map_err(|e| PipelineError::InvalidParameter(format!("calibrate_energy: {e}")))?
-        .with_solver(SolverConfig::LevenbergMarquardt(LmConfig {
+        .with_lm_config(LmConfig {
             // Small first steps (issue #634): at saturated sharp dips the
             // true (t0, L_scale) pit is sub-0.3 µs narrow while the
             // along-valley Jacobian is near-singular — the default
@@ -569,7 +554,7 @@ pub fn calibrate_energy(
             // back down once inside the basin.
             lambda_init: 1.0e2,
             ..LmConfig::default()
-        }))
+        })
         .with_energy_scale(0.0, 1.0, assumed_flight_path_m)
         // The anchor stages already seed (t0, L_scale); the fitters' internal
         // peak-match seed mislocates saturated flat-bottom dips and would
@@ -1544,14 +1529,15 @@ mod tests {
         let abundances = vec![0.5, 0.5];
 
         let e_nominal: Vec<f64> = (0..150).map(|i| 5.0 + i as f64 * 0.2).collect();
+        let mass_factor = 0.5 * NEUTRON_MASS_KG / EV_TO_JOULES;
         let tof_s: Vec<f64> = e_nominal
             .iter()
-            .map(|&e| assumed_l * (NEUTRON_MASS_CONSTANT / e).sqrt())
+            .map(|&e| assumed_l * (mass_factor / e).sqrt())
             .collect();
         let true_t0_s = true_t0_us * 1e-6;
         let e_true: Vec<f64> = tof_s
             .iter()
-            .map(|&t| NEUTRON_MASS_CONSTANT * (true_l / (t - true_t0_s)).powi(2))
+            .map(|&t| mass_factor * (true_l / (t - true_t0_s)).powi(2))
             .collect();
 
         let pairs: Vec<_> = isotopes

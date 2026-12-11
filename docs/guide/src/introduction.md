@@ -51,5 +51,5 @@ Key formalisms from SAMMY:
 ## Next Steps
 
 - [Install NEREIDS](./installation.md) for your platform
-- Try the [Rust quickstart](./quickstart-rust.md) or [Python quickstart](./quickstart-python.md)
+- Try the [Python quickstart](./quickstart-python.md)
 - Explore the [GUI walkthrough](./gui-walkthrough.md) for interactive analysis

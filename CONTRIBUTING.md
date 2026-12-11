@@ -3,6 +3,42 @@
 Thank you for your interest in contributing to NEREIDS! This document covers
 the development setup, coding standards, and pull request process.
 
+## Rebuild milestones
+
+Branch each milestone from `v0.4.0rc1` and target that branch for review.
+Use Python 3.11 or later and cargo-nextest. Install pytest and pytest-timeout
+in the Python environment used for new tests. On the full-suite server, install
+the Python MCP extra in the pixi environment.
+
+```sh
+scripts/check.sh
+python3 scripts/branch_tests.py lean
+scripts/test_all.sh
+```
+
+Run the first command before each commit and at milestone review. Remove a path
+from `ci/legacy.txt` when replacing that source. Keep source files at 800 lines
+or fewer. List data-table exceptions in `DATA_TABLES` in the source check.
+Use at most three comment lines per 100 code lines and two per comment. State
+only units, invariants, reasons, or publication equations. Use one summary
+sentence, one optional paragraph of up to 40 words, and standard doc sections.
+
+Keep counts and transmission independent. Both may use endf-mat, core, endf
+and physics. Keep IO, network and UI out of the core. Pass plain values,
+arrays and simple callbacks across boundaries. Use dot decimals and ISO dates.
+Each public library item needs a production caller in another crate or a
+`## item` entry with a runnable Rust example in the crate's `PUBLIC_API`.
+Keep test-only modules private and omit test-support features.
+
+Give every new test an independent source in `tests/references.toml`. The
+lean run allows 400 cases and two seconds per case. Mark large Rust tests
+ignored. Run the full suite on the server before merging each milestone and
+before tagging the release candidate. Implement and test the readable version
+first. Retain it as the oracle for any later optimization. Use a model from
+a different family to review each change written by another model. Include
+comments and docs in the review. If review takes eight to ten rounds, preserve
+the worktree and redesign the step.
+
 ## Reporting Bugs
 
 Open an issue on [GitHub Issues](https://github.com/ornlneutronimaging/NEREIDS/issues)

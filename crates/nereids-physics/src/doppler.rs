@@ -250,14 +250,6 @@ impl DopplerParams {
     pub fn u(&self) -> f64 {
         (constants::BOLTZMANN_EV_PER_K * self.temperature_k / self.awr).sqrt()
     }
-
-    /// Energy-dependent Doppler width Δ_D(E) = √(4·k_B·T·E / AWR).
-    ///
-    /// This is the width that SAMMY reports in the .lpt file.
-    #[must_use]
-    pub fn doppler_width(&self, energy_ev: f64) -> f64 {
-        (4.0 * constants::BOLTZMANN_EV_PER_K * self.temperature_k * energy_ev / self.awr).sqrt()
-    }
 }
 
 /// √π constant for erfc computation.
@@ -988,37 +980,6 @@ mod tests {
     // --- End validation tests ---
 
     #[test]
-    fn test_doppler_width_u238() {
-        // SAMMY reports: Doppler width at 6.075 eV = 0.05159437 eV for U-238 at 300K
-        // AWR = 238.050972, T = 300 K
-        let params = DopplerParams::new(300.0, 238.050972).unwrap();
-        let dw = params.doppler_width(6.075);
-        // SAMMY uses kB = 0.000086173420 eV/K (slightly different from CODATA 2018)
-        // Our kB = 8.617333262e-5. The difference is ~0.003%.
-        // So we expect close but not exact match.
-        assert!(
-            (dw - 0.05159437).abs() < 5e-4,
-            "Doppler width = {}, expected ~0.05159",
-            dw
-        );
-    }
-
-    #[test]
-    fn test_doppler_width_fictitious() {
-        // ex001: A=10, T=300K. Δ_D at 10 eV = √(4kBTE/AWR).
-        // SAMMY reports Δ_D = 0.3216 eV, FWHM = 2√(ln2) × Δ_D = 0.5355 eV.
-        // (SAMMY lpt uses slightly different kB, giving FWHM = 0.5378 eV.)
-        let params = DopplerParams::new(300.0, 10.0).unwrap();
-        let dw = params.doppler_width(10.0);
-        // Δ_D = √(4 × 8.617e-5 × 300 × 10 / 10) = √(0.10341) ≈ 0.3216 eV
-        assert!(
-            (dw - 0.3216).abs() < 0.01,
-            "Doppler width = {}, expected ~0.32",
-            dw
-        );
-    }
-
-    #[test]
     fn test_zero_temperature() {
         // At T=0, broadening should return the original cross-sections.
         let energies = vec![1.0, 2.0, 3.0, 4.0, 5.0];
@@ -1239,7 +1200,7 @@ mod tests {
         energies.dedup();
         let unbroadened: Vec<f64> = energies
             .iter()
-            .map(|&e| crate::slbw::slbw_cross_sections(&data, e).capture)
+            .map(|&e| crate::reich_moore::cross_sections_at_energy(&data, e).capture)
             .collect();
 
         // Apply FGM Doppler broadening.
@@ -1761,7 +1722,8 @@ mod tests {
             let x = (e - e_r) / (gamma / 2.0);
             1.0 / (1.0 + x * x)
         };
-        let delta_d = params.doppler_width(e_r);
+        let delta_d =
+            (4.0 * constants::BOLTZMANN_EV_PER_K * params.temperature_k * e_r / params.awr).sqrt();
         let dev_at = |e: f64| -> f64 {
             let apx = broadened_ref(&lorentzian, e, false);
             let full = broadened_ref(&lorentzian, e, true);

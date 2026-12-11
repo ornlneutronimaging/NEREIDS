@@ -82,7 +82,7 @@ Returned by `spatial_map_typed(...)`.
 | `converged_map` | `NDArray[bool_]` | Per-pixel convergence flags. |
 | `n_converged`, `n_failed`, `n_total` | `int` | Pixel fit counts. |
 | `temperature_map` | `NDArray[float64] or None` | Fitted temperature map when enabled. |
-| `temperature_uncertainty_map` | `NDArray[float64] or None` | Per-pixel 1σ temperature uncertainty (K) when `fit_temperature=True`. **Covariance-only lower bound** on the Poisson-KL / joint-Poisson paths: it captures only statistical curvature (inverse Fisher matrix), omits baseline/model noise, and on real data can underestimate the observed per-superpixel scatter by ~3–4×. Pass `scale_by_chi2=True` for a goodness-of-fit-scaled estimate: σ is multiplied by `sqrt` of the reduced χ² each pixel's result reports (Gaussian `reduced_chi_squared` on the transmission paths, `deviance_per_dof` on the counts joint-Poisson path). This inflates σ for an under-fit pixel (χ²/dof > 1) and, less commonly, shrinks it for an over-fit one (χ²/dof < 1). The flag is a no-op on the already-χ²-scaled LM transmission path. |
+| `temperature_uncertainty_map` | `NDArray[float64] or None` | Per-pixel 1σ temperature uncertainty (K) when `fit_temperature=True`. Counts fits use the inverse Fisher matrix and omit baseline and model uncertainty. Set `scale_by_chi2=True` to scale counts uncertainties by the square root of deviance per degree of freedom. |
 | `anorm_map`, `background_maps` | `NDArray[float64] / list[...] or None` | SAMMY `Anorm` and the polynomial background `[BackA, BackB, BackC]` per pixel when `background=True`. |
 | `back_d_map`, `back_f_map` | `NDArray[float64] or None` | SAMMY exponential background `BackD` / `BackF` per pixel when `background=True` and `fit_back_d=True` / `fit_back_f=True`. Counts-KL spatial runs always return `None` for both (the joint-Poisson dispatch never fits the exponential tail). |
 | `t0_us_map`, `l_scale_map` | `NDArray[float64] or None` | Energy-scale maps when enabled. |
@@ -149,7 +149,6 @@ result = nereids.fit_spectrum_typed(
     energies,
     [(u238, 0.0005)],
     temperature_k=300.0,
-    solver="lm",
 )
 ```
 
@@ -167,7 +166,6 @@ Keyword arguments:
 | `temperature_k=293.6` | Sample temperature in kelvin. |
 | `fit_temperature=False` | Fit sample temperature in addition to densities. |
 | `max_iter=200` | Maximum optimizer iterations. |
-| `solver="lm"` | `"lm"`, `"kl"`, `"auto"`, `"poisson"`, or `"joint_poisson"`. `"poisson"` and `"joint_poisson"` are aliases used by the counts dispatch and accepted here for symmetry. |
 | `background=False` | Enable SAMMY-style transmission background parameters. |
 | `fit_back_d=False`, `fit_back_f=False` | Fit optional exponential background terms. |
 | `back_d_init=0.01`, `back_f_init=1.0` | Initial exponential background values. |
@@ -189,13 +187,11 @@ result = nereids.fit_counts_spectrum_typed(
     open_beam_counts,
     energies,
     [(u238, 0.0005)],
-    solver="auto",
     c=1.0,
 )
 ```
 
-`solver="auto"`, `"kl"`, `"poisson"`, and `"joint_poisson"` all route counts
-data to the counts-KL dispatch. Use `c=Q_s / Q_ob` when sample and open-beam
+Counts fits use the joint-Poisson objective. Use `c=Q_s / Q_ob` when sample and open-beam
 counts have different proton charge or dwell-time normalization. The primary
 GOF for this path is `FitResult.deviance_per_dof`.
 
@@ -205,9 +201,6 @@ specific options are:
 
 | Option | Meaning |
 |--------|---------|
-| `detector_background=...` | Optional 1D detector background spectrum; required when `fit_alpha_2=True`. |
-| `fit_alpha_1=False`, `fit_alpha_2=False` | Fit counts-domain nuisance/background terms. |
-| `alpha_1_init=1.0`, `alpha_2_init=1.0` | Initial nuisance/background values. |
 | `c=1.0` | Proton-charge ratio `Q_s / Q_ob`. |
 | `enable_polish=True/False/None` | Override counts-KL polish behavior; `None` uses the dispatcher default. |
 
@@ -222,15 +215,10 @@ result = nereids.spatial_map_typed(
     energies,
     [u238],
     initial_densities=[0.0005],
-    solver="auto",
 )
 ```
 
-For `from_transmission(...)` inputs the default `solver="lm"` and `solver="auto"`
-both route to LM (this is the dispatcher contract in `__init__.pyi`:
-"`from_transmission + solver="lm"` (default for transmission) → LM"). The
-explicit `solver="kl"` opt-in for `from_transmission` runs the legacy
-Poisson-NLL-on-transmission path. `density_maps[0]` is the fitted U-238 map.
+Transmission fits use Levenberg-Marquardt. `density_maps[0]` is the fitted U-238 map.
 
 ### Raw Count Cubes
 
@@ -241,12 +229,11 @@ result = nereids.spatial_map_typed(
     energies,
     [u238],
     initial_densities=[0.0005],
-    solver="auto",
     c=1.0,
 )
 ```
 
-`solver="auto"` uses counts-KL for `from_counts(...)` data and populates
+Counts fits populate
 `deviance_per_dof_map`.
 
 Shape contract:
@@ -265,12 +252,9 @@ Keyword arguments:
 | `initial_densities=[...]` | Initial density guesses. |
 | `dead_pixels=...` | `(height, width)` skip mask. |
 | `max_iter=200` | Maximum per-pixel optimizer iterations. |
-| `solver="auto"` | Dispatch from input type unless explicitly set. |
 | `background=False` | Enable SAMMY-style background for LM/transmission paths. |
 | `fit_back_d=False`, `fit_back_f=False` | Fit the SAMMY exponential background tail (`BackD * exp(-BackF / √E)`).  Requires `background=True`.  Per-pixel `back_d_map` / `back_f_map` are populated on the returned `SpatialResult` (issue #538). |
 | `back_d_init=0.01`, `back_f_init=1.0` | Initial values for the exponential tail. |
-| `fit_alpha_1=False`, `fit_alpha_2=False` | Fit counts-domain nuisance/background terms. |
-| `alpha_1_init=1.0`, `alpha_2_init=1.0` | Initial nuisance/background values. |
 | `c=1.0` | Proton-charge ratio for counts-KL spatial fitting. |
 | `enable_polish=True/False/None` | Override counts-KL polish behavior; `None` auto-disables polish for multi-pixel maps. |
 | `fit_energy_scale=False` | Fit per-pixel `t0_us` and `l_scale` maps. |
@@ -483,6 +467,4 @@ after `pixi run build` has produced an importable wheel. Whenever
 reference and any affected sections of this curated page should be reviewed
 in the same PR.
 
-This page does not execute notebooks or compile-test Python snippets. The
-Rust quickstart on this site IS compile-tested by `cargo check --workspace
---examples` (see `crates/nereids-fitting/examples/quickstart.rs`).
+This page does not execute notebooks or compile-test Python snippets.
