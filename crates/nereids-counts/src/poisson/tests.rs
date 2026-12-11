@@ -10,12 +10,12 @@ fn close(actual: f64, expected: f64, tolerance: f64) {
 struct Rate(Vec<f64>);
 
 impl PoissonModel for Rate {
-    fn expected(&self, p: &[f64]) -> Vec<f64> {
-        self.0.iter().map(|x| x * p[0]).collect()
+    fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+        Ok(self.0.iter().map(|x| x * p[0]).collect())
     }
 
-    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> {
-        self.0.iter().map(|&x| vec![x]).collect()
+    fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+        Ok(self.0.iter().map(|&x| vec![x]).collect())
     }
 }
 
@@ -33,11 +33,11 @@ fn rate_and_included_bins() {
 struct Arms;
 
 impl PoissonModel for Arms {
-    fn expected(&self, p: &[f64]) -> Vec<f64> {
-        vec![p[0], 2.0 * p[0] * p[1]]
+    fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+        Ok(vec![p[0], 2.0 * p[0] * p[1]])
     }
-    fn jacobian(&self, p: &[f64]) -> Vec<Vec<f64>> {
-        vec![vec![1.0, 0.0], vec![2.0 * p[1], 2.0 * p[0]]]
+    fn jacobian(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+        Ok(vec![vec![1.0, 0.0], vec![2.0 * p[1], 2.0 * p[0]]])
     }
 }
 
@@ -97,11 +97,11 @@ fn deviance_values() {
 struct Given(Vec<f64>, Vec<Vec<f64>>);
 
 impl PoissonModel for Given {
-    fn expected(&self, _: &[f64]) -> Vec<f64> {
-        self.0.clone()
+    fn expected(&self, _: &[f64]) -> Result<Vec<f64>, PoissonError> {
+        Ok(self.0.clone())
     }
-    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> {
-        self.1.clone()
+    fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+        Ok(self.1.clone())
     }
 }
 
@@ -187,11 +187,11 @@ fn insufficient_or_singular_information() {
 struct ZeroBin;
 
 impl PoissonModel for ZeroBin {
-    fn expected(&self, p: &[f64]) -> Vec<f64> {
-        vec![1.0, p[0].exp()]
+    fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+        Ok(vec![1.0, p[0].exp()])
     }
-    fn jacobian(&self, p: &[f64]) -> Vec<Vec<f64>> {
-        vec![vec![0.0], vec![p[0].exp()]]
+    fn jacobian(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+        Ok(vec![vec![0.0], vec![p[0].exp()]])
     }
 }
 
@@ -212,11 +212,11 @@ fn limit_returns_last_state() {
 struct IsolatedPoint;
 
 impl PoissonModel for IsolatedPoint {
-    fn expected(&self, p: &[f64]) -> Vec<f64> {
-        vec![if p[0] == 1.0 { 2.0 } else { 10.0 }]
+    fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+        Ok(vec![if p[0] == 1.0 { 2.0 } else { 10.0 }])
     }
-    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> {
-        vec![vec![1.0]]
+    fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+        Ok(vec![vec![1.0]])
     }
 }
 
@@ -243,26 +243,30 @@ impl Curve {
 }
 
 impl PoissonModel for Curve {
-    fn expected(&self, p: &[f64]) -> Vec<f64> {
-        self.x
-            .iter()
-            .map(|&x| match p {
-                &[a, b] => (a + b * x).exp(),
-                _ => Self::peaks(x).iter().zip(p).map(|(w, a)| w * a).sum(),
-            })
-            .collect()
+    fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+        Ok({
+            self.x
+                .iter()
+                .map(|&x| match p {
+                    &[a, b] => (a + b * x).exp(),
+                    _ => Self::peaks(x).iter().zip(p).map(|(w, a)| w * a).sum(),
+                })
+                .collect()
+        })
     }
-    fn jacobian(&self, p: &[f64]) -> Vec<Vec<f64>> {
-        self.x
-            .iter()
-            .map(|&x| match p {
-                &[a, b] => {
-                    let mu = (a + b * x).exp();
-                    vec![mu, x * mu]
-                }
-                _ => Self::peaks(x).to_vec(),
-            })
-            .collect()
+    fn jacobian(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+        Ok({
+            self.x
+                .iter()
+                .map(|&x| match p {
+                    &[a, b] => {
+                        let mu = (a + b * x).exp();
+                        vec![mu, x * mu]
+                    }
+                    _ => Self::peaks(x).to_vec(),
+                })
+                .collect()
+        })
     }
 }
 
@@ -340,11 +344,11 @@ fn bounded_peaks() {
 struct Offset;
 
 impl PoissonModel for Offset {
-    fn expected(&self, p: &[f64]) -> Vec<f64> {
-        vec![p[0], p[0] + p[1]]
+    fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+        Ok(vec![p[0], p[0] + p[1]])
     }
-    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> {
-        vec![vec![1.0, 0.0], vec![1.0, 1.0]]
+    fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+        Ok(vec![vec![1.0, 0.0], vec![1.0, 1.0]])
     }
 }
 
@@ -368,13 +372,17 @@ fn leave_zero_mean_boundary() {
 struct EvenMean;
 
 impl PoissonModel for EvenMean {
-    fn expected(&self, p: &[f64]) -> Vec<f64> {
-        let t = p[0];
-        vec![0.25 + t * t * (1.75 - 0.203125 * t * t)]
+    fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+        Ok({
+            let t = p[0];
+            vec![0.25 + t * t * (1.75 - 0.203125 * t * t)]
+        })
     }
-    fn jacobian(&self, p: &[f64]) -> Vec<Vec<f64>> {
-        let t = p[0];
-        vec![vec![t * (3.5 - 0.8125 * t * t)]]
+    fn jacobian(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+        Ok({
+            let t = p[0];
+            vec![vec![t * (3.5 - 0.8125 * t * t)]]
+        })
     }
 }
 
@@ -390,12 +398,14 @@ fn equal_deviance_overshoot() {
 struct Correlated;
 
 impl PoissonModel for Correlated {
-    fn expected(&self, p: &[f64]) -> Vec<f64> {
-        let base = 10000.5 + (p[0] + p[1]);
-        vec![base, base + 1e-5 * p[1]]
+    fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+        Ok({
+            let base = 10000.5 + (p[0] + p[1]);
+            vec![base, base + 1e-5 * p[1]]
+        })
     }
-    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> {
-        vec![vec![1.0, 1.0], vec![1.0, 1.00001]]
+    fn jacobian(&self, _: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+        Ok(vec![vec![1.0, 1.0], vec![1.0, 1.00001]])
     }
 }
 

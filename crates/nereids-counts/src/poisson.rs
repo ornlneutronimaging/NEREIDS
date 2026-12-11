@@ -2,10 +2,10 @@ mod linear;
 
 use linear::Cholesky;
 
-pub trait PoissonModel {
-    fn expected(&self, parameters: &[f64]) -> Vec<f64>;
+pub(crate) trait PoissonModel {
+    fn expected(&self, parameters: &[f64]) -> Result<Vec<f64>, PoissonError>;
     /// Returns one row of partial derivatives per bin, in parameter order.
-    fn jacobian(&self, parameters: &[f64]) -> Vec<Vec<f64>>;
+    fn jacobian(&self, parameters: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,18 +16,19 @@ pub enum ActiveBound {
 }
 
 #[derive(Debug, PartialEq)]
-pub struct PoissonFit {
-    pub parameters: Vec<f64>,
-    pub half_deviance: f64,
-    pub degrees_of_freedom: usize,
+pub(crate) struct PoissonFit {
+    pub(crate) parameters: Vec<f64>,
+    pub(crate) half_deviance: f64,
+    pub(crate) degrees_of_freedom: usize,
     /// Entries involving a held parameter are absent.
-    pub covariance: Vec<Vec<Option<f64>>>,
-    pub iterations: usize,
-    pub active_bounds: Vec<Option<ActiveBound>>,
+    pub(crate) covariance: Vec<Vec<Option<f64>>>,
+    pub(crate) iterations: usize,
+    pub(crate) active_bounds: Vec<Option<ActiveBound>>,
 }
 
 #[derive(Debug, PartialEq)]
-pub enum PoissonError {
+pub(crate) enum PoissonError {
+    Model(crate::CountsError),
     InvalidDimensions,
     InvalidParameter(usize),
     InvalidExpected(usize),
@@ -43,6 +44,7 @@ pub enum PoissonError {
 impl std::fmt::Display for PoissonError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Model(e) => e.fmt(f),
             Self::InvalidDimensions => f.write_str("incompatible model or parameter dimensions"),
             Self::InvalidParameter(i) => write!(f, "invalid start or bounds for parameter {i}"),
             Self::InvalidExpected(i) => write!(f, "invalid expected count in bin {i}"),
@@ -83,7 +85,10 @@ fn bin_deviance(y: f64, mu: f64) -> f64 {
 /// Sums the Poisson half deviance over the included bins.
 ///
 /// Each absent observation excludes its bin. Zero counts contribute the expected count.
-pub fn half_deviance(observed: &[Option<u64>], expected: &[f64]) -> Result<f64, PoissonError> {
+pub(crate) fn half_deviance(
+    observed: &[Option<u64>],
+    expected: &[f64],
+) -> Result<f64, PoissonError> {
     if expected.len() != observed.len() {
         return Err(PoissonError::InvalidDimensions);
     }
@@ -256,12 +261,19 @@ impl Scoring {
                     break;
                 }
                 if trial.iter().all(|x| x.is_finite()) {
-                    match half_deviance(counts, &model.expected(&trial)) {
+                    match model
+                        .expected(&trial)
+                        .and_then(|mu| half_deviance(counts, &mu))
+                    {
                         Ok(value) if value < deviance || (stationary && value == deviance) => {
                             return Ok(Some((trial, value)));
                         }
                         Ok(_)
-                        | Err(PoissonError::InvalidExpected(_) | PoissonError::NumericalRange) => {}
+                        | Err(
+                            PoissonError::InvalidExpected(_)
+                            | PoissonError::NumericalRange
+                            | PoissonError::Model(crate::CountsError::InvalidPrediction),
+                        ) => {}
                         Err(e) => return Err(e),
                     }
                 }
@@ -307,7 +319,7 @@ impl Scoring {
 /// Fits expected counts on a box by projected Fisher scoring.
 ///
 /// Supply one observation per model bin and one inclusive bound pair per parameter. Absent observations are excluded. Finite starting values are projected into the box.
-pub fn fit_poisson(
+pub(crate) fn fit_poisson(
     model: &impl PoissonModel,
     counts: &[Option<u64>],
     start: &[f64],
@@ -336,7 +348,7 @@ pub fn fit_poisson(
     }
     let mut relative_change = 0.0;
     for iterations in 0..=MAX_ITERATIONS {
-        let expected = model.expected(&parameters);
+        let expected = model.expected(&parameters)?;
         let deviance = half_deviance(counts, &expected)?;
         let active = parameters
             .iter()
@@ -346,7 +358,7 @@ pub fn fit_poisson(
         let scoring = Scoring::evaluate(
             counts,
             &expected,
-            &model.jacobian(&parameters),
+            &model.jacobian(&parameters)?,
             &active,
             included,
         )?;

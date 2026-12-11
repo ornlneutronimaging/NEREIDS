@@ -8,6 +8,9 @@ pub struct GaussianParams {
     delta_e_us: f64,
 }
 
+const GAUSSIAN_SPAN: f64 = 7.0;
+const EXPONENTIAL_SPAN: f64 = 38.0;
+
 impl GaussianParams {
     /// Construct a Gaussian from its timing and path exp(−x²/W²) widths and exponential decay time.
     pub fn new(
@@ -66,6 +69,17 @@ impl GaussianParams {
     }
     pub fn delta_l_m(&self) -> f64 {
         self.delta_l_m
+    }
+    pub(super) fn detector_flight_bounds(&self, early: f64, late: f64) -> (f64, f64) {
+        let slope = GAUSSIAN_SPAN * self.delta_l_m / self.flight_path_m;
+        let low = (early - GAUSSIAN_SPAN * self.delta_t_us - EXPONENTIAL_SPAN * self.delta_e_us)
+            / (1.0 + slope);
+        let high = if slope < 1.0 {
+            (late + GAUSSIAN_SPAN * self.delta_t_us + self.delta_e_us) / (1.0 - slope)
+        } else {
+            f64::INFINITY
+        };
+        (low, high)
     }
     pub(super) fn time_width(&self, flight: f64) -> f64 {
         self.delta_t_us
@@ -210,8 +224,8 @@ impl Gaussian {
 
     pub(super) fn support(&self) -> (f64, f64) {
         (
-            -7.0 * self.width - self.mode,
-            7.0 * self.width + 38.0 * self.decay - self.mode,
+            -GAUSSIAN_SPAN * self.width - self.mode,
+            GAUSSIAN_SPAN * self.width + EXPONENTIAL_SPAN * self.decay - self.mode,
         )
     }
     pub(super) fn probability(&self, lo: f64, hi: f64) -> f64 {

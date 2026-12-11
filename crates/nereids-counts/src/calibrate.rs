@@ -1,0 +1,173 @@
+use crate::model::CountsModel;
+use crate::poisson::{PoissonError, PoissonModel, fit_poisson};
+use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsGroup, Parameter};
+use nereids_core::units::EnergyScale;
+use nereids_physics::resolution::ikeda_carpenter::{IkedaCarpenterParams, SynthesisGrid};
+use nereids_physics::resolution::{
+    GaussianParams, IkedaCarpenter, Resolution, TabulatedResolution,
+};
+use std::sync::Arc;
+
+#[derive(Clone, Debug)]
+pub enum CalibrationKernel {
+    /// Timing width in microseconds, path width in metres, and exponential decay in microseconds.
+    Gaussian([Parameter; 3]),
+    /// Global width scale and log-energy exponent around the reference energy in eV.
+    Tabulated {
+        table: Arc<TabulatedResolution>,
+        reference_ev: f64,
+        widths: [Parameter; 2],
+    },
+    /// Constant prompt rate, storage rate, and storage fraction.
+    Moderator {
+        grid: SynthesisGrid,
+        pulse: [Parameter; 3],
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct Reference {
+    pub composition: Vec<CountsGroup>,
+    pub temperature_k: f64,
+    pub t0_us: Parameter,
+    pub flight_path_m: Parameter,
+    pub kernel: CalibrationKernel,
+}
+
+impl Reference {
+    fn geometry(&self) -> Vec<Parameter> {
+        let mut p = vec![self.t0_us, self.flight_path_m];
+        p.extend_from_slice(match &self.kernel {
+            CalibrationKernel::Gaussian(v) => &v[..],
+            CalibrationKernel::Tabulated { widths, .. } => &widths[..],
+            CalibrationKernel::Moderator { pulse, .. } => &pulse[..],
+        });
+        p
+    }
+    fn calibration(&self, p: &[f64]) -> Result<Calibration, CountsError> {
+        let path = p[1];
+        let resolution = match &self.kernel {
+            CalibrationKernel::Gaussian(_) => {
+                Resolution::Gaussian(GaussianParams::new(path, p[2], p[3], p[4])?)
+            }
+            CalibrationKernel::Tabulated {
+                table,
+                reference_ev,
+                ..
+            } => Resolution::Tabulated(Arc::new(table.width_corrected(
+                p[2],
+                p[3],
+                *reference_ev,
+            )?)),
+            CalibrationKernel::Moderator { grid, .. } => Resolution::IkedaCarpenter(Arc::new(
+                IkedaCarpenter::new(IkedaCarpenterParams::constant(p[2], p[3], p[4]), path, grid)?,
+            )),
+        }
+        .with_flight_path(path)?;
+        Ok(Calibration {
+            energy_scale: EnergyScale {
+                t0_us: p[0],
+                flight_path_m: path,
+            },
+            resolution,
+            covariance: vec![],
+        })
+    }
+}
+
+struct CalibrationModel<'a> {
+    data: &'a CountsData,
+    config: CountsConfig,
+    reference: &'a Reference,
+    geometry: Vec<Parameter>,
+}
+
+impl CalibrationModel<'_> {
+    fn predict(&self, p: &[f64]) -> Result<Vec<f64>, CountsError> {
+        let c = self.reference.calibration(p)?;
+        let model = CountsModel::new(self.data, &c, &self.config)?;
+        let (mut open, sample) = model.predict(&p[self.geometry.len()..])?;
+        open.extend(sample);
+        Ok(open)
+    }
+    fn derivatives(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, CountsError> {
+        let c = self.reference.calibration(p)?;
+        let model = CountsModel::new(self.data, &c, &self.config)?;
+        let n = self.geometry.len();
+        let mut rows = model
+            .jacobian(&p[n..])?
+            .into_iter()
+            .map(|row| {
+                let mut r = vec![0.0; n];
+                r.extend(row);
+                r
+            })
+            .collect::<Vec<_>>();
+        for (i, bound) in self.geometry.iter().enumerate().filter(|(_, b)| b.free()) {
+            let h = f64::EPSILON.cbrt() * p[i].abs().max(1.0);
+            let mut left = p.to_vec();
+            let mut right = p.to_vec();
+            left[i] = (p[i] - h).max(bound.lower);
+            right[i] = (p[i] + h).min(bound.upper);
+            let width = right[i] - left[i];
+            if width <= 0.0 {
+                return Err(CountsError::Unidentifiable("calibration displacement"));
+            }
+            let l = self.predict(&left)?;
+            let r = self.predict(&right)?;
+            for (row, (a, b)) in rows.iter_mut().zip(l.into_iter().zip(r)) {
+                row[i] = (b - a) / width;
+            }
+        }
+        Ok(rows)
+    }
+}
+impl PoissonModel for CalibrationModel<'_> {
+    fn expected(&self, p: &[f64]) -> Result<Vec<f64>, PoissonError> {
+        self.predict(p).map_err(PoissonError::Model)
+    }
+    fn jacobian(&self, p: &[f64]) -> Result<Vec<Vec<f64>>, PoissonError> {
+        self.derivatives(p).map_err(PoissonError::Model)
+    }
+}
+
+pub fn calibrate_counts(
+    data: &CountsData,
+    reference: &Reference,
+    config: &CountsConfig,
+) -> Result<Calibration, CountsError> {
+    let mut config = config.clone();
+    config.groups = reference.composition.clone();
+    config.temperature = Parameter::fixed(reference.temperature_k);
+    let geometry = reference.geometry();
+    for p in &geometry {
+        p.validate()?;
+    }
+    let n = geometry.len();
+    let model = CalibrationModel {
+        data,
+        config,
+        reference,
+        geometry,
+    };
+    let mut start: Vec<_> = model.geometry.iter().map(|p| p.initial).collect();
+    let mut bounds: Vec<_> = model.geometry.iter().map(|p| (p.lower, p.upper)).collect();
+    let initial = reference.calibration(&start)?;
+    let counts_model = CountsModel::new(data, &initial, &model.config)?;
+    for p in &counts_model.parameters {
+        start.push(p.initial);
+        bounds.push((p.lower, p.upper));
+    }
+    if bounds.iter().filter(|(lo, hi)| lo < hi).count() > data.observed().iter().flatten().count() {
+        return Err(CountsError::Unidentifiable(
+            "calibration has more unknowns than observations",
+        ));
+    }
+    let fit = fit_poisson(&model, &data.observed(), &start, &bounds)?;
+    let mut result = reference.calibration(&fit.parameters)?;
+    result.covariance = fit.covariance[..n]
+        .iter()
+        .map(|r| r[..n].to_vec())
+        .collect();
+    Ok(result)
+}

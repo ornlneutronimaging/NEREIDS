@@ -138,6 +138,21 @@ impl Resolution {
         ))
     }
 
+    /// Bounds true flight times contributing to a detector-time interval in microseconds relative to t0.
+    pub fn detector_flight_bounds(
+        &self,
+        early: f64,
+        late: f64,
+    ) -> Result<(f64, f64), ResolutionError> {
+        if !(early.is_finite() && late.is_finite() && early > 0.0 && late > early) {
+            return Err(ResolutionError::InvalidTime);
+        }
+        match self {
+            Self::Gaussian(g) => Ok(g.detector_flight_bounds(early, late)),
+            _ => self.flight_bounds(early, late),
+        }
+    }
+
     /// Integrate the detection-time distribution over consecutive half-open bins.
     pub fn detector_bin_probabilities(
         &self,

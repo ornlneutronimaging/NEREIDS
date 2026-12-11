@@ -7,3 +7,9 @@ license.workspace = true
 repository.workspace = true
 keywords = ["neutron", "resonance", "imaging", "nereids", "physics"]
 categories = ["science"]
+
+[dependencies]
+nereids-core.workspace = true
+nereids-endf.workspace = true
+nereids-physics.workspace = true
+thiserror.workspace = true

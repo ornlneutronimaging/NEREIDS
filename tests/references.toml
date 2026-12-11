@@ -1015,3 +1015,19 @@ source = "For a transparent sample and B=sqrt(E), the derivative with respect to
 ["nereids-transmission::model::tests::moderator_rates_and_physical_path"]
 kind = "closed-form"
 source = "For alpha(E)=0.5 sqrt(E)+1, alpha(4)=2. A normalized moderator kernel preserves a constant exp(-1) transmission. Positive neutron flight length is required independently of free shape parameters."
+
+["nereids-counts::model_tests::density_gain_and_log_transmission_variance"]
+kind = "closed-form"
+source = "n=-ln(S/(c O))/sigma; Var(ln T)=1/S+1/O. A constant log flux fits each equal-width bin at O/width."
+
+["nereids-counts::model_tests::sample_normalization_and_group_density"]
+kind = "closed-form"
+source = "Grouped sigma=0.25(2)+0.75(6)=5 barns. With known T=1/2 and c=2, Anorm=S/(c O T)=0.8."
+
+["nereids-counts::model_tests::delta_bins_and_analytic_jacobian"]
+kind = "consistency"
+source = "Analytic columns compared with symmetric parameter displacements of 1e-5. The identity kernel integrates constant phi and phi T over the 1 us bins."
+
+["nereids-counts::model_tests::map_and_invalid_acquisitions"]
+kind = "closed-form"
+source = "Poisson log likelihood with zero total has no identifiable finite beam gain. Invalid masks and edges violate one entry per bin, and constant cross sections have no resolved temperature signature."

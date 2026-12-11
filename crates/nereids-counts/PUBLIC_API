@@ -1,142 +1,3 @@
-## PoissonModel
-
-```rust
-use nereids_counts::PoissonModel;
-struct Rate;
-impl PoissonModel for Rate {
-    fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
-    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
-}
-assert_eq!(Rate.jacobian(&[2.0]), [[1.0]]);
-```
-
-## fit_poisson
-
-```rust
-use nereids_counts::{fit_poisson, PoissonModel};
-struct Rate;
-impl PoissonModel for Rate {
-    fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
-    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
-}
-let fit = fit_poisson(&Rate, &[Some(2)], &[1.0], &[(0.5, 4.0)]).unwrap();
-assert!(fit.half_deviance < 1e-20);
-assert!((fit.parameters[0] - 2.0).abs() < 1e-10);
-```
-
-## half_deviance
-
-```rust
-use nereids_counts::half_deviance;
-assert_eq!(half_deviance(&[Some(0), None], &[2.5, 9.0]), Ok(2.5));
-```
-
-## ActiveBound
-
-```rust
-use nereids_counts::{fit_poisson, PoissonModel};
-struct Rate;
-impl PoissonModel for Rate {
-    fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
-    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
-}
-use nereids_counts::ActiveBound;
-let fit = fit_poisson(&Rate, &[Some(5)], &[1.0], &[(1.0, 2.0)]).unwrap();
-assert_eq!(fit.active_bounds, [Some(ActiveBound::Upper)]);
-```
-
-## PoissonError
-
-```rust
-use nereids_counts::{fit_poisson, PoissonModel};
-struct Rate;
-impl PoissonModel for Rate {
-    fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
-    fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
-}
-use nereids_counts::PoissonError;
-assert_eq!(fit_poisson(&Rate, &[Some(0)], &[1.0], &[(0.5, 4.0)]), Err(PoissonError::NoCounts));
-```
-
-## PoissonFit
-
-```rust
-# use nereids_counts::{fit_poisson, PoissonModel};
-# struct Rate;
-# impl PoissonModel for Rate {
-#     fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
-#     fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
-# }
-let fit = fit_poisson(&Rate, &[Some(5)], &[1.0], &[(1.0, 2.0)]).unwrap();
-let nereids_counts::PoissonFit { parameters, .. } = fit;
-assert_eq!(parameters, [2.0]);
-```
-
-## parameters
-
-```rust
-# use nereids_counts::{fit_poisson, PoissonModel};
-# struct Rate;
-# impl PoissonModel for Rate {
-#     fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
-#     fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
-# }
-let fit = fit_poisson(&Rate, &[Some(5)], &[1.0], &[(1.0, 2.0)]).unwrap();
-assert_eq!(fit.parameters, [2.0]);
-```
-
-## degrees_of_freedom
-
-```rust
-# use nereids_counts::{fit_poisson, PoissonModel};
-# struct Rate;
-# impl PoissonModel for Rate {
-#     fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
-#     fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
-# }
-let fit = fit_poisson(&Rate, &[Some(5)], &[1.0], &[(1.0, 2.0)]).unwrap();
-assert_eq!(fit.degrees_of_freedom, 1);
-```
-
-## covariance
-
-```rust
-# use nereids_counts::{fit_poisson, PoissonModel};
-# struct Rate;
-# impl PoissonModel for Rate {
-#     fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
-#     fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
-# }
-let fit = fit_poisson(&Rate, &[Some(5)], &[1.0], &[(1.0, 2.0)]).unwrap();
-assert_eq!(fit.covariance, [[None]]);
-```
-
-## iterations
-
-```rust
-# use nereids_counts::{fit_poisson, PoissonModel};
-# struct Rate;
-# impl PoissonModel for Rate {
-#     fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
-#     fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
-# }
-let fit = fit_poisson(&Rate, &[Some(5)], &[1.0], &[(1.0, 2.0)]).unwrap();
-assert!(fit.iterations > 0);
-```
-
-## active_bounds
-
-```rust
-# use nereids_counts::{fit_poisson, PoissonModel};
-# struct Rate;
-# impl PoissonModel for Rate {
-#     fn expected(&self, p: &[f64]) -> Vec<f64> { vec![p[0]] }
-#     fn jacobian(&self, _: &[f64]) -> Vec<Vec<f64>> { vec![vec![1.0]] }
-# }
-let fit = fit_poisson(&Rate, &[Some(5)], &[1.0], &[(1.0, 2.0)]).unwrap();
-assert_eq!(fit.active_bounds, [Some(nereids_counts::ActiveBound::Upper)]);
-```
-
 ## FlightTimeGrid
 
 ```rust
@@ -236,4 +97,506 @@ assert_eq!(spline.phi(&[0.0; 4], &[1.0, 1.5, 2.0]).unwrap(), [1.0; 3]);
 ```rust
 let spline = nereids_counts::BeamSpline::new(&[1.0, 2.0]).unwrap();
 assert_eq!(spline.design(&[2.0]).unwrap(), [[0.0, 0.0, 0.0, 1.0]]);
+```
+
+## fit_counts
+
+```rust
+use nereids_counts::*;
+let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+    resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let fit = fit_counts(&data, &cal, &config).unwrap();
+assert!(fit.half_deviance < 1e-12);
+```
+
+## map_counts
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let map = map_counts(&CountsCube { regions: vec![data] }, &cal, &config, &|_, _| {}).unwrap();
+assert!(map.fits[0].is_ok());
+```
+
+## calibrate_counts
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let reference = Reference { composition: vec![], temperature_k: 293.6, t0_us: Parameter::fixed(0.0), flight_path_m: Parameter::fixed(10.0), kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.0);3]) };
+let result = calibrate_counts(&data, &reference, &config).unwrap();
+assert_eq!(result.energy_scale.flight_path_m, 10.0);
+```
+
+## Parameter
+
+```rust
+use nereids_counts::*;
+assert_eq!(Parameter::fixed(3.0).initial, 3.0);
+```
+
+## fixed
+
+```rust
+use nereids_counts::*;
+assert_eq!(Parameter::fixed(1.0).lower, 1.0);
+```
+
+## initial
+
+```rust
+use nereids_counts::*;
+assert_eq!(Parameter::fixed(4.0).initial, 4.0);
+```
+
+## lower
+
+```rust
+use nereids_counts::*;
+assert_eq!(Parameter::fixed(2.0).lower, 2.0);
+```
+
+## upper
+
+```rust
+use nereids_counts::*;
+assert_eq!(Parameter::fixed(5.0).upper, 5.0);
+```
+
+## CountsGroup
+
+```rust
+use nereids_counts::*;
+let g = CountsGroup::new(vec![], 0.1);
+assert_eq!(g.density.lower, 0.0);
+```
+
+## members
+
+```rust
+use nereids_counts::*;
+assert!(CountsGroup::new(vec![], 0.1).members.is_empty());
+```
+
+## density
+
+```rust
+use nereids_counts::*;
+assert_eq!(CountsGroup::new(vec![], 0.2).density.initial, 0.2);
+```
+
+## Beam
+
+```rust
+use nereids_counts::*;
+assert!(matches!(CountsConfig::default().beam, Beam::Free));
+```
+
+## CountsConfig
+
+```rust
+use nereids_counts::*;
+assert_eq!(CountsConfig::default().interior_knots, 0);
+```
+
+## groups
+
+```rust
+use nereids_counts::*;
+assert!(CountsConfig::default().groups.is_empty());
+```
+
+## temperature
+
+```rust
+use nereids_counts::*;
+assert_eq!(CountsConfig::default().temperature.initial, 293.6);
+```
+
+## beam
+
+```rust
+use nereids_counts::*;
+assert!(matches!(CountsConfig::default().beam, Beam::Free));
+```
+
+## interior_knots
+
+```rust
+use nereids_counts::*;
+assert_eq!(CountsConfig::default().interior_knots, 0);
+```
+
+## nodes_per_bin
+
+```rust
+use nereids_counts::*;
+assert_eq!(CountsConfig::default().nodes_per_bin, 4);
+```
+
+## normalization
+
+```rust
+use nereids_counts::*;
+assert_eq!(CountsConfig::default().normalization[0].initial, 1.0);
+```
+
+## background_scales
+
+```rust
+use nereids_counts::*;
+assert_eq!(CountsConfig::default().background_scales[0].initial, 1.0);
+```
+
+## shared_beam_shape
+
+```rust
+use nereids_counts::*;
+assert!(!CountsConfig::default().shared_beam_shape);
+```
+
+## CountsData
+
+```rust
+use nereids_counts::*;
+let d = CountsData::default();
+assert!(d.open.is_empty());
+```
+
+## bin_edges_us
+
+```rust
+use nereids_counts::*;
+assert!(CountsData::default().bin_edges_us.is_empty());
+```
+
+## open
+
+```rust
+use nereids_counts::*;
+assert!(CountsData::default().open.is_empty());
+```
+
+## sample
+
+```rust
+use nereids_counts::*;
+assert!(CountsData::default().sample.is_empty());
+```
+
+## exposure_ratio
+
+```rust
+use nereids_counts::*;
+let d = CountsData { exposure_ratio: 2.0, ..Default::default() };
+assert_eq!(d.exposure_ratio, 2.0);
+```
+
+## background
+
+```rust
+use nereids_counts::*;
+assert!(CountsData::default().background[0].is_none());
+```
+
+## excluded
+
+```rust
+use nereids_counts::*;
+assert!(CountsData::default().excluded.is_none());
+```
+
+## CountsError
+
+```rust
+use nereids_counts::*;
+assert_eq!(CountsError::EdgesRequired.to_string(), "measured detector time-bin edges in microseconds are required");
+```
+
+## CountsCube
+
+```rust
+use nereids_counts::*;
+assert!(CountsCube { regions: vec![] }.regions.is_empty());
+```
+
+## regions
+
+```rust
+use nereids_counts::*;
+assert_eq!(CountsCube { regions: vec![] }.regions.len(), 0);
+```
+
+## CountsMap
+
+```rust
+use nereids_counts::*;
+assert!(CountsMap { fits: vec![Err(CountsError::NoCounts)] }.fits[0].is_err());
+```
+
+## fits
+
+```rust
+use nereids_counts::*;
+assert!(CountsMap { fits: vec![Err(CountsError::NoCounts)] }.fits[0].is_err());
+```
+
+## Progress
+
+```rust
+use nereids_counts::*;
+let f: &Progress = &|i,n| assert!(i <= n);
+f(1, 1);
+```
+
+## ActiveBound
+
+```rust
+use nereids_counts::*;
+assert_ne!(ActiveBound::Lower, ActiveBound::Upper);
+```
+
+## Calibration
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let _: &Calibration = &cal;
+```
+
+## energy_scale
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+assert_eq!(cal.energy_scale.t0_us, 0.0);
+```
+
+## resolution
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+assert_eq!(cal.resolution.flight_path_m(), 10.0);
+```
+
+## CountsFit
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let fit = fit_counts(&data, &cal, &config).unwrap();
+let _: &CountsFit = &fit;
+```
+
+## densities
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let fit = fit_counts(&data, &cal, &config).unwrap();
+assert!(fit.densities.is_empty());
+```
+
+## density_errors
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let fit = fit_counts(&data, &cal, &config).unwrap();
+assert!(fit.density_errors.is_empty());
+```
+
+## temperature_k
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let fit = fit_counts(&data, &cal, &config).unwrap();
+assert_eq!(fit.temperature_k, 293.6);
+```
+
+## temperature_error
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let fit = fit_counts(&data, &cal, &config).unwrap();
+assert!(fit.temperature_error.is_none());
+```
+
+## beam_coefficients
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let fit = fit_counts(&data, &cal, &config).unwrap();
+assert_eq!(fit.beam_coefficients.len(),4);
+```
+
+## reference_energy_ev
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let fit = fit_counts(&data, &cal, &config).unwrap();
+assert!(fit.reference_energy_ev > 0.0);
+```
+
+## fitted_background
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let fit = fit_counts(&data, &cal, &config).unwrap();
+assert_eq!(fit.fitted_background,[None;2]);
+```
+
+## covariance
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let fit = fit_counts(&data, &cal, &config).unwrap();
+assert!(fit.covariance[0][0].is_none());
+```
+
+## half_deviance
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let fit = fit_counts(&data, &cal, &config).unwrap();
+assert!(fit.half_deviance < 1e-12);
+```
+
+## degrees_of_freedom
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let fit = fit_counts(&data, &cal, &config).unwrap();
+assert_eq!(fit.degrees_of_freedom,1);
+```
+
+## active_bounds
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let fit = fit_counts(&data, &cal, &config).unwrap();
+assert_eq!(fit.active_bounds[0], Some(ActiveBound::Both));
+```
+
+## iterations
+
+```rust
+# use nereids_counts::*;
+# let cal = Calibration { energy_scale: EnergyScale::nominal(10.0),
+#     resolution: Resolution::Gaussian(GaussianParams::new(10.0, 0.0, 0.0, 0.0).unwrap()), covariance: vec![] };
+# let data = CountsData { bin_edges_us: vec![100.0,101.0], open: vec![8], sample: vec![8], exposure_ratio: 1.0, ..Default::default() };
+# let config = CountsConfig { beam: Beam::FixedShape(vec![0.0;4]), ..Default::default() };
+let fit = fit_counts(&data, &cal, &config).unwrap();
+assert!(fit.iterations > 0);
+```
+
+## Reference
+
+```rust
+use nereids_counts::*;
+let reference = Reference { composition: vec![], temperature_k: 293.6, t0_us: Parameter::fixed(0.0), flight_path_m: Parameter::fixed(10.0), kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.0);3]) };
+let _: &Reference = &reference;
+```
+
+## composition
+
+```rust
+use nereids_counts::*;
+let reference = Reference { composition: vec![], temperature_k: 293.6, t0_us: Parameter::fixed(0.0), flight_path_m: Parameter::fixed(10.0), kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.0);3]) };
+assert!(reference.composition.is_empty());
+```
+
+## t0_us
+
+```rust
+use nereids_counts::*;
+let reference = Reference { composition: vec![], temperature_k: 293.6, t0_us: Parameter::fixed(0.0), flight_path_m: Parameter::fixed(10.0), kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.0);3]) };
+assert_eq!(reference.t0_us.initial,0.0);
+```
+
+## flight_path_m
+
+```rust
+use nereids_counts::*;
+let reference = Reference { composition: vec![], temperature_k: 293.6, t0_us: Parameter::fixed(0.0), flight_path_m: Parameter::fixed(10.0), kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.0);3]) };
+assert_eq!(reference.flight_path_m.initial,10.0);
+```
+
+## kernel
+
+```rust
+use nereids_counts::*;
+let reference = Reference { composition: vec![], temperature_k: 293.6, t0_us: Parameter::fixed(0.0), flight_path_m: Parameter::fixed(10.0), kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.0);3]) };
+assert!(matches!(reference.kernel,CalibrationKernel::Gaussian(_)));
+```
+
+## CalibrationKernel
+
+```rust
+use nereids_counts::*;
+let reference = Reference { composition: vec![], temperature_k: 293.6, t0_us: Parameter::fixed(0.0), flight_path_m: Parameter::fixed(10.0), kernel: CalibrationKernel::Gaussian([Parameter::fixed(0.0);3]) };
+assert!(matches!(reference.kernel,CalibrationKernel::Gaussian(_)));
 ```

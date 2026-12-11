@@ -2734,6 +2734,12 @@ dependencies = [
 [[package]]
 name = "nereids-counts"
 version = "0.3.0"
+dependencies = [
+ "nereids-core",
+ "nereids-endf",
+ "nereids-physics",
+ "thiserror 2.0.18",
+]
 
 [[package]]
 name = "nereids-endf"
