@@ -1493,10 +1493,10 @@ fn invert_3x3(m: [[Complex64; 3]; 3]) -> Option<[[Complex64; 3]; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nereids_endf::resonance::test_support::{
+    use nereids_endf::resonance::{LGroup, Resonance, ResonanceRange};
+    use nereids_testref::fixtures::{
         SingleResonanceParams, single_resonance, u238_single_resonance, u238_with_formalism,
     };
-    use nereids_endf::resonance::{LGroup, Resonance, ResonanceRange};
 
     #[test]
     fn test_capture_peak_single_resonance() {
@@ -2067,7 +2067,7 @@ mod tests {
     /// (`hf177_mlbw_two_resonances_high_j`).
     #[test]
     fn test_batch_matches_per_point_mlbw_synthetic() {
-        let data = nereids_endf::resonance::test_support::hf177_mlbw_two_resonances_high_j();
+        let data = nereids_testref::fixtures::hf177_mlbw_two_resonances_high_j();
         // Sample densely across the 2.386 eV and 5.89 eV resonances and
         // their interference region; also cover tail behaviour.
         let energies: Vec<f64> = (0..101).map(|i| 0.5 + (i as f64) * 0.1).collect();

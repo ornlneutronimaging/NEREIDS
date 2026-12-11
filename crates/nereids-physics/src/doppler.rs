@@ -1174,7 +1174,7 @@ mod tests {
         // Build the ex001 resonance data: single SLBW resonance at 10 eV,
         // ZA=1010, AWR=10.0, AP=2.908 fm (SAMMY par-file widths in meV are
         // pre-converted to eV inside `ex001_hydrogen_single_resonance`).
-        let data = nereids_endf::resonance::test_support::ex001_hydrogen_single_resonance();
+        let data = nereids_testref::fixtures::ex001_hydrogen_single_resonance();
 
         // Generate unbroadened cross-sections on a non-uniform grid.
         // The resonance is very narrow (Γ ≈ 1.5 meV) — we need fine spacing

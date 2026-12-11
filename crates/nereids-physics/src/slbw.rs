@@ -380,8 +380,7 @@ mod tests {
     fn test_slbw_capture_peak() {
         // Single resonance at 6.674 eV (U-238).
         // SLBW and RM should agree well for an isolated resonance.
-        let data =
-            nereids_endf::resonance::test_support::u238_with_formalism(ResonanceFormalism::SLBW);
+        let data = nereids_testref::fixtures::u238_with_formalism(ResonanceFormalism::SLBW);
 
         let xs = crate::reich_moore::cross_sections_at_energy(&data, 6.674);
 
@@ -397,7 +396,7 @@ mod tests {
     fn test_slbw_vs_rm_single_resonance() {
         // For a single isolated resonance, SLBW and RM should be very close.
         use crate::reich_moore;
-        use nereids_endf::resonance::test_support::u238_with_formalism;
+        use nereids_testref::fixtures::u238_with_formalism;
 
         let rm_data = u238_with_formalism(ResonanceFormalism::ReichMoore);
         let slbw_data = u238_with_formalism(ResonanceFormalism::SLBW);
@@ -587,7 +586,7 @@ mod tests {
     #[test]
     fn test_mlbw_multi_resonance_positive() {
         use crate::reich_moore::cross_sections_at_energy;
-        let data = nereids_endf::resonance::test_support::hf178_mlbw_two_resonances();
+        let data = nereids_testref::fixtures::hf178_mlbw_two_resonances();
         for &e in &[1.0, 5.0, 7.0, 7.8, 8.0, 10.0, 12.0, 16.9, 17.0, 20.0, 50.0] {
             let xs = cross_sections_at_energy(&data, e);
             assert!(xs.total >= 0.0, "MLBW total < 0 at E={e}: {:.4}", xs.total);
@@ -604,7 +603,7 @@ mod tests {
     #[test]
     fn test_mlbw_total_equals_components() {
         use crate::reich_moore::cross_sections_at_energy;
-        let data = nereids_endf::resonance::test_support::hf178_mlbw_two_resonances();
+        let data = nereids_testref::fixtures::hf178_mlbw_two_resonances();
         for &e in &[1.0, 5.0, 7.8, 10.0, 50.0] {
             let xs = cross_sections_at_energy(&data, e);
             let sum = xs.elastic + xs.capture + xs.fission;

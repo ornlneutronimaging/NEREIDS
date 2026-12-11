@@ -2736,9 +2736,7 @@ name = "nereids-endf"
 version = "0.3.0"
 dependencies = [
  "nereids-core",
- "nereids-endf",
  "serde",
- "tempfile",
  "thiserror 2.0.18",
 ]
 
@@ -2749,6 +2747,7 @@ dependencies = [
  "nereids-core",
  "nereids-endf",
  "nereids-physics",
+ "nereids-testref",
  "rand 0.10.2",
  "rand_chacha 0.10.0",
  "rand_distr",
@@ -2812,6 +2811,7 @@ version = "0.3.0"
 dependencies = [
  "nereids-core",
  "nereids-endf",
+ "nereids-testref",
  "num-complex",
  "rayon",
 ]
@@ -2826,6 +2826,7 @@ dependencies = [
  "nereids-endf",
  "nereids-fitting",
  "nereids-physics",
+ "nereids-testref",
  "rand 0.10.2",
  "rand_distr",
  "rayon",
@@ -2846,6 +2847,14 @@ dependencies = [
  "nereids-pipeline",
  "numpy",
  "pyo3",
+]
+
+[[package]]
+name = "nereids-testref"
+version = "0.3.0"
+dependencies = [
+ "nereids-core",
+ "nereids-endf",
 ]
 
 [[package]]

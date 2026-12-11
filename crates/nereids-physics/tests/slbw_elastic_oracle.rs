@@ -22,10 +22,10 @@
 //!   σ_el = (π/k²) · g_J · |1 − U_nn|²
 
 use nereids_endf::resonance::ResonanceData;
-use nereids_endf::resonance::test_support::synthetic_swave_slbw;
 use nereids_physics::channel::{pi_over_k_squared_barns, rho};
 use nereids_physics::penetrability::{penetrability, phase_shift};
 use nereids_physics::reich_moore::cross_sections_at_energy;
+use nereids_testref::fixtures::synthetic_swave_slbw;
 
 /// Direct `|1 − U_nn|²` oracle for the elastic cross-section.
 ///

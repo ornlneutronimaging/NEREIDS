@@ -4,6 +4,7 @@ members = [
     "crates/endf-mat",
     "crates/nereids-core",
     "crates/nereids-endf",
+    "crates/nereids-testref",
     "crates/nereids-physics",
     "crates/nereids-io",
     "crates/nereids-fitting",
@@ -19,6 +20,7 @@ license = "MIT"
 repository = "https://github.com/ornlneutronimaging/NEREIDS"
 
 [workspace.dependencies]
+nereids-testref = { path = "crates/nereids-testref" }
 # Internal crates (version required for crates.io; path used locally)
 endf-mat = { version = "0.3.0", path = "crates/endf-mat" }
 nereids-core = { version = "0.3.0", path = "crates/nereids-core" }

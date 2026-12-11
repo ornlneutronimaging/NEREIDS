@@ -21,9 +21,9 @@
 //! existence.
 
 use nereids_endf::resonance::ResonanceFormalism;
-use nereids_endf::resonance::test_support::u238_with_formalism_wide_range;
 use nereids_physics::reich_moore;
 use nereids_physics::reich_moore::cross_sections_at_energy;
+use nereids_testref::fixtures::u238_with_formalism_wide_range;
 
 /// At E = E_r the penetrability ratio is 1 by construction, so Γ_n(E_r) = GN.
 /// Below the resonance, in the 1/v regime, capture must scale as 1/√E for an

@@ -1192,7 +1192,7 @@ pub fn calibrate_resolution(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nereids_endf::resonance::test_support::synthetic_isotope;
+    use nereids_testref::fixtures::synthetic_isotope;
 
     /// Decode the calibrated IC parameters `(a0, a1, β, R, psr_fwhm_us)` off
     /// the result's resolution — the single source of truth (raw `theta` is
@@ -1271,8 +1271,8 @@ mod tests {
         // (a single resonance leaves a width↔position ridge). Position is pinned by
         // default. Calibrant generated with a UDR truth scaled by s0=1.5; udr_corr
         // must recover s0≈1.5 at χ²≈0.
-        let iso_lo = synthetic_isotope(72, 178, 15.0, 0.05, 0.06);
-        let iso_hi = synthetic_isotope(72, 179, 45.0, 0.05, 0.06);
+        let iso_lo = synthetic_isotope(72, 178, 177.943_705, 15.0, 0.05, 0.06);
+        let iso_hi = synthetic_isotope(72, 179, 178.945_823, 45.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
@@ -1314,8 +1314,8 @@ mod tests {
         // identifiable — a single resonance constrains only s(E) at one energy (a
         // ridge in (s0, p)). Truth: s0=1.3, p=-0.5; the calibrator must recover
         // both (the s0-only test never exercised the p knob).
-        let iso_lo = synthetic_isotope(72, 178, 15.0, 0.05, 0.06);
-        let iso_hi = synthetic_isotope(72, 179, 45.0, 0.05, 0.06);
+        let iso_lo = synthetic_isotope(72, 178, 177.943_705, 15.0, 0.05, 0.06);
+        let iso_hi = synthetic_isotope(72, 179, 178.945_823, 45.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
@@ -1366,8 +1366,8 @@ mod tests {
         // fit. Fitting udr_corr against that base must recover the identity width
         // (s0≈1) at χ²≈0. (The broadening OPERATOR itself is independently
         // validated by this crate's bit-exact `broaden_presorted_reference` tests.)
-        let iso_lo = synthetic_isotope(72, 178, 15.0, 0.05, 0.06);
-        let iso_hi = synthetic_isotope(72, 179, 45.0, 0.05, 0.06);
+        let iso_lo = synthetic_isotope(72, 178, 177.943_705, 15.0, 0.05, 0.06);
+        let iso_hi = synthetic_isotope(72, 179, 178.945_823, 45.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
@@ -1406,8 +1406,8 @@ mod tests {
         // family (the smoke test only checked finiteness+convergence). Two
         // resonances break the Δt/ΔL degeneracy (Δt is flat in TOF; ΔL scales with
         // TOF ∝ 1/√E).
-        let iso_lo = synthetic_isotope(72, 178, 15.0, 0.05, 0.06);
-        let iso_hi = synthetic_isotope(72, 179, 45.0, 0.05, 0.06);
+        let iso_lo = synthetic_isotope(72, 178, 177.943_705, 15.0, 0.05, 0.06);
+        let iso_hi = synthetic_isotope(72, 179, 178.945_823, 45.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let (dt_true, dl_true) = (1.5, 1.0e-3);
@@ -1453,8 +1453,8 @@ mod tests {
         // recovered — position is a fitted energy-scale parameter (−t0 convention),
         // not folded into the resolution. (Default config pins position; this test
         // opts in.) L_scale stays pinned at 1.
-        let iso_lo = synthetic_isotope(72, 178, 15.0, 0.05, 0.06);
-        let iso_hi = synthetic_isotope(72, 179, 45.0, 0.05, 0.06);
+        let iso_lo = synthetic_isotope(72, 178, 177.943_705, 15.0, 0.05, 0.06);
+        let iso_hi = synthetic_isotope(72, 179, 178.945_823, 45.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
@@ -1513,8 +1513,8 @@ mod tests {
         // could NOT construct for the UDR family in Python (the width-correction was
         // Rust-internal). Self-fit must recover s0≈1 with position reported at its
         // pinned center and zero prior penalty.
-        let iso_lo = synthetic_isotope(72, 178, 15.0, 0.05, 0.06);
-        let iso_hi = synthetic_isotope(72, 179, 45.0, 0.05, 0.06);
+        let iso_lo = synthetic_isotope(72, 178, 177.943_705, 15.0, 0.05, 0.06);
+        let iso_hi = synthetic_isotope(72, 179, 178.945_823, 45.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
@@ -1555,8 +1555,8 @@ mod tests {
         // position lets the wrong (symmetric) family buy back the position evidence.
         // This is exactly why fitting position with a flat prior is unsafe for
         // family discrimination (and why the default pins it).
-        let iso_lo = synthetic_isotope(72, 178, 15.0, 0.05, 0.06);
-        let iso_hi = synthetic_isotope(72, 179, 45.0, 0.05, 0.06);
+        let iso_lo = synthetic_isotope(72, 178, 177.943_705, 15.0, 0.05, 0.06);
+        let iso_hi = synthetic_isotope(72, 179, 178.945_823, 45.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let ic = IkedaCarpenter::new(
@@ -1623,8 +1623,8 @@ mod tests {
         // prior penalty and leaves residual data χ². A loose prior recovers the
         // displacement with ~zero penalty. (Demonstrates the prior is the real
         // constraint on position, per the metrology-prior design.)
-        let iso_lo = synthetic_isotope(72, 178, 15.0, 0.05, 0.06);
-        let iso_hi = synthetic_isotope(72, 179, 45.0, 0.05, 0.06);
+        let iso_lo = synthetic_isotope(72, 178, 177.943_705, 15.0, 0.05, 0.06);
+        let iso_hi = synthetic_isotope(72, 179, 178.945_823, 45.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
@@ -1696,8 +1696,8 @@ mod tests {
         // position_l_scale while pinning t0 at its center — locks the
         // `unpack_position` indexing when only the SECOND position coordinate is
         // active (the single-coordinate path the round-2 review flagged).
-        let iso_lo = synthetic_isotope(72, 178, 15.0, 0.05, 0.06);
-        let iso_hi = synthetic_isotope(72, 179, 45.0, 0.05, 0.06);
+        let iso_lo = synthetic_isotope(72, 178, 177.943_705, 15.0, 0.05, 0.06);
+        let iso_hi = synthetic_isotope(72, 179, 178.945_823, 45.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
@@ -1749,8 +1749,8 @@ mod tests {
         // see `free_l_scale_absorbs_asymmetric_lag_and_erodes_discrimination`.)
         // Truth has NO width-correction/Gaussian generator, so the Gaussian arm is a
         // genuinely different shape (not loop-closure).
-        let iso_lo = synthetic_isotope(72, 178, 15.0, 0.05, 0.06);
-        let iso_hi = synthetic_isotope(72, 179, 45.0, 0.05, 0.06);
+        let iso_lo = synthetic_isotope(72, 178, 177.943_705, 15.0, 0.05, 0.06);
+        let iso_hi = synthetic_isotope(72, 179, 178.945_823, 45.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..700).map(|i| 8.0 + i as f64 * 0.06).collect();
         let ic = IkedaCarpenter::new(
@@ -1804,7 +1804,7 @@ mod tests {
 
     #[test]
     fn gaussian_and_ic_families_run_and_converge() {
-        let iso = synthetic_isotope(72, 178, 20.0, 0.05, 0.06);
+        let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..300).map(|i| 12.0 + i as f64 * 0.05).collect();
         let base = synthetic_base_udr();
@@ -1876,7 +1876,7 @@ mod tests {
 
     #[test]
     fn rejects_empty_mismatched_and_non_finite_inputs() {
-        let iso = synthetic_isotope(72, 178, 20.0, 0.05, 0.06);
+        let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let cfg = CalibrationConfig::default();
         assert!(matches!(
@@ -1921,7 +1921,7 @@ mod tests {
         // Sibling-path parity with the Python `validate_energy_grid`: descending,
         // duplicate, zero, and negative energy grids must be rejected up front
         // rather than panicking deep in the cross-section assert or erroring late.
-        let iso = synthetic_isotope(72, 178, 20.0, 0.05, 0.06);
+        let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let cfg = CalibrationConfig::default();
         for grid in [
@@ -1953,7 +1953,7 @@ mod tests {
         // A calibrant with no isotopes, or only zero/negative densities, yields a
         // flat (resolution-independent) forward model; the optimizer would return
         // a finite but meaningless result. Reject up front (Python-sibling parity).
-        let iso = synthetic_isotope(72, 178, 20.0, 0.05, 0.06);
+        let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let energies: Vec<f64> = (0..64).map(|i| 5.0 + i as f64 * 0.4).collect();
         let data = vec![0.8; energies.len()];
         let unc = vec![0.01; energies.len()];
@@ -1984,7 +1984,7 @@ mod tests {
     fn invalid_flight_path_propagates_build_error() {
         // flight_path <= 0 makes ResolutionParams::new fail on every eval, so the
         // calibration cannot build a resolution and returns an error.
-        let iso = synthetic_isotope(72, 178, 20.0, 0.05, 0.06);
+        let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let e: Vec<f64> = (0..60).map(|i| 15.0 + i as f64 * 0.2).collect();
         let d = vec![0.9; 60];
@@ -2012,7 +2012,7 @@ mod tests {
 
     #[test]
     fn calibrate_with_background_runs() {
-        let iso = synthetic_isotope(72, 178, 20.0, 0.05, 0.06);
+        let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..200).map(|i| 14.0 + i as f64 * 0.06).collect();
         let base = synthetic_base_udr();
@@ -2052,7 +2052,7 @@ mod tests {
         // independently covered by the ic_pulse tests in nereids-physics.
         // Truth, all interior to the new boxes: a0=0.35, a1=0.05, β=0.1, R=0.1,
         // PSR triangle 0.35 µs (= the calibrator's default 350 ns pin).
-        let iso = synthetic_isotope(72, 178, 20.0, 0.05, 0.06);
+        let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..400).map(|i| 12.0 + i as f64 * 0.04).collect();
         let cfg = CalibrationConfig {
@@ -2132,8 +2132,8 @@ mod tests {
         // Full-density run (420 pts, 64×500 grid, restarts 2) recovers
         // psr = 0.5984 µs at χ²/dof ≈ 1e-6; this slimmed grid keeps the same
         // loop-closure semantics at a debug-friendly runtime.
-        let iso_lo = synthetic_isotope(72, 178, 15.0, 0.05, 0.06);
-        let iso_hi = synthetic_isotope(72, 179, 45.0, 0.05, 0.06);
+        let iso_lo = synthetic_isotope(72, 178, 177.943_705, 15.0, 0.05, 0.06);
+        let iso_hi = synthetic_isotope(72, 179, 178.945_823, 45.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso_lo, 2.0e-3), (iso_hi, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..280).map(|i| 8.0 + i as f64 * 0.15).collect();
         let cfg = CalibrationConfig {
@@ -2191,7 +2191,7 @@ mod tests {
     fn psr_disabled_at_zero_width() {
         // psr_fwhm_ns = 0.0 disables the triangle fold entirely: an UNFOLDED
         // truth is reproduced and the calibrated kernel carries no channel.
-        let iso = synthetic_isotope(72, 178, 20.0, 0.05, 0.06);
+        let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..250).map(|i| 14.0 + i as f64 * 0.05).collect();
         let cfg = CalibrationConfig {
@@ -2254,7 +2254,7 @@ mod tests {
         // A truth WITHOUT a storage tail (R = 0) drives the fitted R onto its
         // lower box bound; the result must say so ("r:lower") — the β↔R-ridge
         // degeneracy flag (with no tail, β is unconstrained).
-        let iso = synthetic_isotope(72, 178, 20.0, 0.05, 0.06);
+        let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let energies: Vec<f64> = (0..250).map(|i| 14.0 + i as f64 * 0.05).collect();
         let cfg = CalibrationConfig {
@@ -2310,7 +2310,7 @@ mod tests {
         // NaN / negative / infinite PSR widths are config errors caught up
         // front (NaN would silently disable the `> 0.0` fold gate; a negative
         // width would fail deep in IkedaCarpenter::new on every evaluation).
-        let iso = synthetic_isotope(72, 178, 20.0, 0.05, 0.06);
+        let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let e: Vec<f64> = (0..60).map(|i| 15.0 + i as f64 * 0.2).collect();
         let d = vec![0.9; 60];
@@ -2345,7 +2345,7 @@ mod tests {
         // the finite/sign check and pinned a fictitious 350 µs fold: a
         // multi-hour silent hang. Widths above PSR_FWHM_PIN_CEILING_US
         // (10 µs = 10_000 ns) must be a loud up-front config error.
-        let iso = synthetic_isotope(72, 178, 20.0, 0.05, 0.06);
+        let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let e: Vec<f64> = (0..60).map(|i| 15.0 + i as f64 * 0.2).collect();
         let d = vec![0.9; 60];
@@ -2418,7 +2418,7 @@ mod tests {
         // PSR_FWHM_US_MIN = 0.05 µs (50 ns), which is itself infeasible at
         // the default start — proof that a `>= PSR_FWHM_US_MIN` value check
         // would not be sufficient.
-        let iso = synthetic_isotope(72, 178, 20.0, 0.05, 0.06);
+        let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let e: Vec<f64> = (0..60).map(|i| 15.0 + i as f64 * 0.2).collect();
         let d = vec![0.9; 60];
@@ -2456,7 +2456,7 @@ mod tests {
         // psr_fwhm_ns = 0 means "no PSR fold"; fit_psr = true would silently
         // clamp that 0 start into the [0.05, 1] µs fit box, contradicting the
         // documented "0 disables". The contradiction is a config error.
-        let iso = synthetic_isotope(72, 178, 20.0, 0.05, 0.06);
+        let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let e: Vec<f64> = (0..60).map(|i| 15.0 + i as f64 * 0.2).collect();
         let d = vec![0.9; 60];
@@ -2509,7 +2509,7 @@ mod tests {
         // IkedaCarpenter::new evaluation failed). They must be precise
         // up-front InvalidConfig errors for the IC family — sibling parity
         // with the Python binding's validation.
-        let iso = synthetic_isotope(72, 178, 20.0, 0.05, 0.06);
+        let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let e: Vec<f64> = (0..60).map(|i| 15.0 + i as f64 * 0.2).collect();
         let d = vec![0.9; 60];
@@ -2629,7 +2629,7 @@ mod tests {
         // floor. The optimizer must treat such vertices as infeasible points
         // and finish: Ok, finite χ², decoded resolution inside the box. Tiny
         // grid/iteration budget — this asserts non-abortion, not fit quality.
-        let iso = synthetic_isotope(72, 178, 20.0, 0.05, 0.06);
+        let iso = synthetic_isotope(72, 178, 177.943_705, 20.0, 0.05, 0.06);
         let sample = SampleParams::new(300.0, vec![(iso, 2.0e-3)]).unwrap();
         let e: Vec<f64> = (0..60).map(|i| 15.0 + i as f64 * 0.2).collect();
         let d = vec![0.9; 60];

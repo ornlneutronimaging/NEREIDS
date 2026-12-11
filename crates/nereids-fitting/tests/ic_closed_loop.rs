@@ -19,7 +19,6 @@
 
 use std::sync::Arc;
 
-use nereids_endf::resonance::test_support::synthetic_isotope_multi;
 use nereids_fitting::lm::{self, LmConfig};
 use nereids_fitting::parameters::{FitParameter, ParameterSet};
 use nereids_fitting::resolution_calib::{
@@ -31,6 +30,7 @@ use nereids_physics::ikeda_carpenter::{
 };
 use nereids_physics::resolution::ResolutionFunction;
 use nereids_physics::transmission::{InstrumentParams, SampleParams, forward_model};
+use nereids_testref::fixtures::synthetic_isotope_multi;
 use rand::SeedableRng;
 use rand_chacha::ChaCha12Rng;
 use rand_distr::{Distribution, Normal};
@@ -64,6 +64,7 @@ fn closed_loop(t_true_k: f64) {
     let ta181 = synthetic_isotope_multi(
         73,
         181,
+        180.947_996,
         &[
             (10.36, 0.003, 0.058),
             (24.0, 0.009, 0.060),

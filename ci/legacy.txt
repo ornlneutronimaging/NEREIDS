@@ -42,7 +42,6 @@ crates/endf-mat/src/za.rs
 crates/nereids-core/src/constants.rs
 crates/nereids-core/src/stats.rs
 crates/nereids-core/src/validation.rs
-crates/nereids-endf/src/lib.rs
 crates/nereids-endf/src/parser.rs
 crates/nereids-endf/src/resonance.rs
 crates/nereids-endf/src/sammy.rs

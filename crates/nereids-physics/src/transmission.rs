@@ -926,8 +926,8 @@ pub fn broadened_cross_sections_with_analytical_derivative_from_base_on_working_
 mod tests {
     use super::*;
     use nereids_core::types::Isotope;
-    use nereids_endf::resonance::test_support::u238_single_resonance;
     use nereids_endf::resonance::{LGroup, Resonance, ResonanceFormalism, ResonanceRange};
+    use nereids_testref::fixtures::u238_single_resonance;
 
     /// Issue #608 R2: the spatial pipeline builds the working-grid σ
     /// (`broadened_cross_sections_on_working_grid`) and the shared layout

@@ -1492,9 +1492,7 @@ mod tests {
     use nereids_fitting::transmission_model::PrecomputedTransmissionModel;
 
     use crate::pipeline::UnifiedFitConfig;
-    use nereids_endf::resonance::test_support::{
-        synthetic_single_resonance, u238_single_resonance,
-    };
+    use nereids_testref::fixtures::{synthetic_single_resonance, u238_single_resonance};
 
     /// Build a synthetic transmission stack of shape `(n_e, height, width)`
     /// where every pixel holds the same spectrum for a known density.

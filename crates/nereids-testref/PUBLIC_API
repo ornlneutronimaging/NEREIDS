@@ -1,0 +1,163 @@
+## fixtures
+
+```rust
+use nereids_testref::fixtures;
+assert_eq!(fixtures::u238_single_resonance().za, 92238);
+```
+
+## u238_single_resonance
+
+```rust
+use nereids_testref::fixtures::u238_single_resonance;
+assert!(u238_single_resonance().total_resonance_count() > 0);
+```
+
+## u238_three_resonances
+
+```rust
+use nereids_testref::fixtures::u238_three_resonances;
+assert!(u238_three_resonances().total_resonance_count() > 0);
+```
+
+## hf177_mlbw_two_resonances_high_j
+
+```rust
+use nereids_testref::fixtures::hf177_mlbw_two_resonances_high_j;
+assert!(hf177_mlbw_two_resonances_high_j().total_resonance_count() > 0);
+```
+
+## hf178_mlbw_two_resonances
+
+```rust
+use nereids_testref::fixtures::hf178_mlbw_two_resonances;
+assert!(hf178_mlbw_two_resonances().total_resonance_count() > 0);
+```
+
+## ex001_hydrogen_single_resonance
+
+```rust
+use nereids_testref::fixtures::ex001_hydrogen_single_resonance;
+assert!(ex001_hydrogen_single_resonance().total_resonance_count() > 0);
+```
+
+## u238_with_formalism
+
+```rust
+use nereids_testref::fixtures::u238_with_formalism;
+assert!(u238_with_formalism(nereids_testref::fixtures::u238_single_resonance().ranges[0].formalism).total_resonance_count() > 0);
+```
+
+## u238_with_formalism_wide_range
+
+```rust
+use nereids_testref::fixtures::u238_with_formalism_wide_range;
+assert!(u238_with_formalism_wide_range(nereids_testref::fixtures::hf178_mlbw_two_resonances().ranges[0].formalism).total_resonance_count() > 0);
+```
+
+## synthetic_isotope
+
+```rust
+use nereids_testref::fixtures::synthetic_isotope;
+assert!(synthetic_isotope(26, 56, 55.935, 10.0, 0.01, 0.1).total_resonance_count() > 0);
+```
+
+## synthetic_isotope_multi
+
+```rust
+use nereids_testref::fixtures::synthetic_isotope_multi;
+assert!(synthetic_isotope_multi(26, 56, 55.935, &[(10.0, 0.01, 0.1)]).total_resonance_count() > 0);
+```
+
+## synthetic_swave_slbw
+
+```rust
+use nereids_testref::fixtures::synthetic_swave_slbw;
+assert!(synthetic_swave_slbw(55.45, 10.0, 0.01, 0.1, 5.0).total_resonance_count() > 0);
+```
+
+## synthetic_single_resonance
+
+```rust
+use nereids_testref::fixtures::synthetic_single_resonance;
+assert!(synthetic_single_resonance(26, 56, 55.45, 10.0).total_resonance_count() > 0);
+```
+
+## SingleResonanceParams
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## single_resonance
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## energy
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## gamma_n
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## gamma_g
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## j
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## l
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## awr
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## target_spin
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```
+
+## scattering_radius
+
+```rust
+use nereids_testref::fixtures::{single_resonance, SingleResonanceParams};
+let parameters = SingleResonanceParams { energy: 6.0, gamma_n: 0.1, gamma_g: 0.01, j: 0.5, l: 0, awr: 55.45, target_spin: 0.0, scattering_radius: 5.0 };
+assert_eq!(single_resonance(parameters).awr, 55.45);
+```

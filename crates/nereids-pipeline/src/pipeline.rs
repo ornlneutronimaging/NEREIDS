@@ -2834,15 +2834,15 @@ impl SpectrumFitResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nereids_endf::resonance::test_support::{
-        hf178_mlbw_two_resonances, synthetic_single_resonance, u238_single_resonance,
-        u238_three_resonances,
-    };
     use nereids_fitting::lm::FitModel;
     use nereids_fitting::transmission_model::{
         EnergyScaleJacobianMethod, EnergyScaleTransmissionModel,
     };
     use nereids_physics::transmission as phys_transmission;
+    use nereids_testref::fixtures::{
+        hf178_mlbw_two_resonances, synthetic_single_resonance, u238_single_resonance,
+        u238_three_resonances,
+    };
 
     /// Gauss–Jordan inverse of a small dense matrix (test-only; the crate's
     /// `invert_matrix` is `pub(crate)` in nereids-fitting and unreachable here).

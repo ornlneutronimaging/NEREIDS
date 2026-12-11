@@ -2211,8 +2211,8 @@ mod tests {
     use crate::lm::{self, FitModel, LmConfig};
     use crate::parameters::{FitParameter, ParameterSet};
     use nereids_core::types::Isotope;
-    use nereids_endf::resonance::test_support::u238_single_resonance;
     use nereids_endf::resonance::{LGroup, Resonance, ResonanceFormalism, ResonanceRange};
+    use nereids_testref::fixtures::u238_single_resonance;
 
     /// ∞-norm of the residual between two equal-length spectra.
     /// (Issue #608 aux-grid regression-test helper.)
@@ -4099,8 +4099,8 @@ mod tests {
     /// density column.
     #[test]
     fn issue_608_energy_scale_grouped_density_matches_forward_model() {
-        use nereids_endf::resonance::test_support::synthetic_single_resonance;
         use nereids_physics::resolution::ResolutionFunction;
+        use nereids_testref::fixtures::synthetic_single_resonance;
 
         let iso0 = u238_single_resonance(); // resonance @ ~6.674 eV
         let iso1 = synthetic_single_resonance(72, 178, 176.0, 7.5); // distinct @ 7.5 eV
