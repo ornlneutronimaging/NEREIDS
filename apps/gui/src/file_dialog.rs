@@ -36,7 +36,7 @@ pub(crate) enum DialogIntent {
     ResolutionFile(ResolutionTarget),
 }
 
-/// Which of the three resolution cards asked for a tabulated file.
+/// Destination panel for a tabulated resolution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ResolutionTarget {
     Configure,

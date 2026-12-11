@@ -330,7 +330,7 @@ pub(crate) fn load_project_dialog(state: &mut AppState) {
     );
 }
 
-/// Load a project file from `path` and apply the snapshot to `state`.
+/// Restore a saved desktop project.
 pub(crate) fn load_project_from_path(state: &mut AppState, path: &Path) {
     tracing::info!(path = %path.display(), "loading project");
     match nereids_io::project::load_project(path)

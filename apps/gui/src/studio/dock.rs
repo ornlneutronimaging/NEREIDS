@@ -291,7 +291,7 @@ fn dock_residuals(ui: &mut egui::Ui, state: &mut AppState) {
         });
 }
 
-/// Extract per-pixel fit info from `pixel_fit_result` or `spatial_result`.
+/// Return fit diagnostics for the selected pixel.
 ///
 /// Returns `(densities, effective_temperature, chi2_r, converged)`.
 fn extract_pixel_fit_info(

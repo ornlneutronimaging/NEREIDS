@@ -1,7 +1,6 @@
 //! Design system widgets: cards, underline tabs, badges, buttons, drop zones.
 //!
-//! Theme-aware widgets resolve colors from the egui context (`ThemeColors`)
-//! or from `semantic` constants.
+//! Widget colors use the active theme and shared semantic palette.
 
 use crate::state::{
     AppState, EndfFetchResult, EndfStatus, FetchTarget, GuidedStep, ResolutionMode, SpectrumAxis,
