@@ -106,7 +106,7 @@ fn resonant_tail_moment() {
 }
 
 fn negligible_pre_origin_tail() {
-    let res = Resolution::Gaussian(GaussianParams::new(25., 1., 0., 3.).unwrap());
+    let res = Resolution::Gaussian(GaussianParams::new(25., 1., 0.1, 3.).unwrap());
     let edges = [83., 84., 85.];
     let q = res.detector_quadrature(&edges, &[], &[], 0, 4).unwrap();
     let mut mass = [0.; 2];
@@ -114,8 +114,26 @@ fn negligible_pre_origin_tail() {
         mass[i] += w;
     }
     assert!(q.grid.nodes().iter().all(|&t| t > 0.));
-    assert!(mass.iter().all(|m| (m - 1.).abs() < 1e-12));
-    assert!(res.detector_quadrature(&[2., 3.], &[], &[], 0, 4).is_err());
+    for (observed, expected) in mass.iter().zip(&reference()[10..]) {
+        assert!(
+            (observed - expected).abs() < 3e-10,
+            "{observed} vs {expected}"
+        );
+    }
+    assert!(matches!(
+        res.detector_quadrature(&[2., 3.], &[], &[], 0, 4),
+        Err(ResolutionError::GridRange)
+    ));
+    let decay = Resolution::Gaussian(GaussianParams::new(25., 0., 0., 3.).unwrap());
+    assert!(decay.detector_flight_bounds(54., 60.).is_ok());
+    assert!(matches!(
+        decay.detector_flight_bounds(54., 55.),
+        Err(ResolutionError::GridRange)
+    ));
+    assert!(matches!(
+        decay.detector_quadrature(&[54., 55., 60.], &[], &[], 0, 4),
+        Err(ResolutionError::GridRange)
+    ));
     assert!(matches!(
         refine_energy_grid(&[1., 2.], &[], 20, 4),
         Err(ResolutionError::GridNotConverged { level: 20 })

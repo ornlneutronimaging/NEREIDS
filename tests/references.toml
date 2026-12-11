@@ -1335,7 +1335,7 @@ version = "SciPy 1.18.1 Voigt profile of a Lorentzian with 0.08 eV half-width an
 kind = "other-implementation"
 fixture = "crates/nereids-physics/tests/data/voigt_reference.csv"
 generator = "crates/nereids-physics/tests/data/voigt_reference.py"
-version = "SciPy 1.18.1 quadrature of the Voigt profile over four detector-time bins."
+version = "SciPy 1.18.1 quadrature of the Voigt profile over four detector-time bins and the flat-flux mass over positive flight times for a path-dependent exponentially modified Gaussian."
 
 ["nereids-physics::resolution::tests::refinement::resonant_tail_moment"]
 kind = "other-implementation"

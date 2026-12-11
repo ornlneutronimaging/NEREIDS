@@ -57,6 +57,11 @@ impl Resolution {
         }
         let last = edges[edges.len() - 1];
         let (low, high) = self.detector_flight_bounds(edges[0], last)?;
+        if low == edges[0] * f64::EPSILON && edges.len() > 2 {
+            for bin in edges.windows(2) {
+                self.detector_flight_bounds(bin[0], bin[1])?;
+            }
+        }
         if low <= 0. || !high.is_finite() {
             return Err(ResolutionError::GridRange);
         }
@@ -163,7 +168,7 @@ impl DetectorQuadrature {
         source: Option<FlightTimeGrid>,
     ) -> Self {
         let scale = EnergyScale::nominal(resolution.flight_path_m());
-        let mut response: Vec<Vec<(usize, f64)>> = grid
+        let response: Vec<Vec<(usize, f64)>> = grid
             .nodes()
             .iter()
             .zip(grid.weights())
@@ -173,16 +178,6 @@ impl DetectorQuadrature {
                 row
             })
             .collect();
-        if matches!(resolution.detector_support(edges[0], edges[edges.len()-1]), Ok((lo,_)) if lo <= 0.)
-        {
-            let mut masses = vec![0.; edges.len() - 1];
-            for &(k, w) in response.iter().flatten() {
-                masses[k] += w;
-            }
-            for (k, w) in response.iter_mut().flatten() {
-                *w *= (edges[*k + 1] - edges[*k]) / masses[*k];
-            }
-        }
         let mut interpolation = Vec::new();
         if let Some(source) = &source {
             let mut cell = 0;
