@@ -35,7 +35,7 @@ application, and Python bindings.
 | [`nereids-endf`](api/nereids_endf/) | ENDF file retrieval from IAEA, local caching, File 2 resonance parameter parsing |
 | [`nereids-physics`](api/nereids_physics/) | Cross-section calculation (Reich-Moore, SLBW, RML, URR), Doppler/resolution broadening, Beer-Lambert transmission |
 | [`nereids-io`](api/nereids_io/) | TIFF stack and NeXus/HDF5 loading, TOF-to-energy conversion, normalization, export |
-| [`nereids-fitting`](api/nereids_fitting/) | Levenberg-Marquardt and Poisson KL divergence optimizers, transmission fit model |
+| [`nereids-fitting`](api/nereids_fitting/) | Levenberg-Marquardt transmission fits and joint-Poisson counts fits |
 | [`nereids-pipeline`](api/nereids_pipeline/) | Single-spectrum fitting, per-pixel spatial mapping (rayon), trace detectability |
 | `nereids-python` | PyO3 Python bindings (not published to crates.io) |
 | `nereids-gui` | egui desktop application (not published to crates.io) |

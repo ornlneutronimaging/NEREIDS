@@ -68,15 +68,13 @@ fetched automatically from IAEA servers and cached locally. Each isotope shows
 a status badge (Pending, Fetching, Loaded, Failed).
 
 Configure beamline parameters (flight path, timing resolution) and toggle
-instrument-resolution broadening. (The solver choice — Levenberg-Marquardt or
-Poisson KL divergence — is set on the Analyze step.)
+instrument-resolution broadening.
 
 ![Configure step](images/configure-step.png)
 
 ### Analyze
 
-Choose the solver (Levenberg-Marquardt or Poisson KL divergence), then run the
-fit. For spatial maps, a progress bar tracks per-pixel fitting with rayon
+Run the fit. Transmission uses Levenberg-Marquardt. Counts use joint Poisson. For spatial maps, a progress bar tracks per-pixel fitting with rayon
 parallelism. Click any pixel to inspect its individual fit. Fit feedback shows
 green (good fit) or red (failed) status.
 

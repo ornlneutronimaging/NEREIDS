@@ -813,10 +813,6 @@ fn image_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 state.analyze_tof_slice_index = n_tof - 1;
             }
 
-            // Display source follows the input data: counts when both
-            // sample + OB are loaded (TiffPair, Hdf5* with OB), else
-            // the normalised transmission ratio.  TransmissionTiff is
-            // always transmission (the input itself is a ratio).
             let show_counts = display_as_counts(state);
             let (label, slice) = if show_counts {
                 let s = state
@@ -1029,14 +1025,6 @@ fn clear_analyze_downstream(state: &mut AppState) {
 
 // ---- Spectrum Panel (Column 3) ----
 
-/// Whether the Analyze panels should display raw sample counts +
-/// open-beam reference rather than the normalised transmission ratio.
-///
-/// The rule is **input-data-driven**, not solver-driven: KL works with
-/// either domain.  Counts mode requires both sample + OB to be loaded
-/// (so the c·OB reference line and counts-scale fit overlay are
-/// computable), and the input mode must not be `TransmissionTiff` (a
-/// pre-normalised transmission stack — its raw input *is* a ratio).
 fn display_as_counts(state: &AppState) -> bool {
     state.sample_data.is_some()
         && state.open_beam_data.is_some()
@@ -1326,10 +1314,6 @@ fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
-    // Display source follows the input data type, not the solver
-    // (KL works with both transmission and counts).  Counts mode is
-    // active iff the user has both sample + OB loaded for a non-
-    // TransmissionTiff mode.
     let show_counts = display_as_counts(state);
 
     // Per-bin multiplier `c · OB[i, y, x]` — used to scale both the
@@ -2209,9 +2193,6 @@ fn build_fit_config(state: &AppState) -> Result<(UnifiedFitConfig, Range<usize>)
         config = config.with_energy_scale(0.0, 1.0, state.beamline.flight_path_m);
     }
 
-    // Background: solver-aware.  Both LM and counts-KL use the SAMMY
-    // 4-term wrapper (Anorm + BackA + BackB/√E + BackC·√E).  Post P2.2,
-    // the KL path routes through joint-Poisson with this wrapper too.
     let bg_enabled = if display_as_counts(state) {
         state.kl_background_enabled
     } else {
@@ -2335,8 +2316,6 @@ fn fit_pixel(state: &mut AppState) {
         }
     }
 
-    // Use counts-domain input only when the solver is Poisson KL AND both
-    // sample and open beam are available. LM always uses Transmission.
     let use_counts = display_as_counts(state);
     let input = if use_counts
         && let (Some(sample), Some(open_beam)) = (&state.sample_data, &state.open_beam_data)
@@ -2513,8 +2492,6 @@ fn fit_roi(state: &mut AppState) {
         }
     }
 
-    // Use counts-domain only when the solver is Poisson KL AND both
-    // sample and open beam are available. LM always uses Transmission.
     let use_counts = display_as_counts(state);
     let roi_input = if use_counts
         && let (Some(sample), Some(open_beam)) = (&state.sample_data, &state.open_beam_data)
@@ -2720,8 +2697,6 @@ pub fn run_spatial_map(state: &mut AppState) {
 
         // Run spatial_map_typed on the dedicated pool so its par_iter doesn't
         // share the global pool with inner physics par_iter calls.
-        // Use counts-domain only when the solver is Poisson KL AND both
-        // sample and open beam are available. LM always uses Transmission.
         //
         // SAMMY EMIN/EMAX-equivalent fit-energy-range restriction (#514):
         // when `state.fit_energy_range` is set, `build_fit_config` slices

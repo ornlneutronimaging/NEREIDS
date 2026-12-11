@@ -503,14 +503,9 @@ impl PyFitResult {
     /// 1-sigma uncertainty on fitted temperature in Kelvin (``None`` when
     /// ``fit_temperature=False``).
     ///
-    /// For the raw-covariance solver paths (Poisson-KL, joint-Poisson) this is a
-    /// **covariance-only lower bound**: it is `sqrt` of the temperature diagonal
-    /// of the inverse Fisher matrix and omits baseline/model noise, so on real
-    /// data it can underestimate the observed per-superpixel scatter by ~3–4×.
-    /// Pass ``scale_by_chi2=True`` for a `sqrt(χ²/dof)`-inflated estimate: σ is
-    /// scaled by `sqrt` of the goodness-of-fit this result reports (Gaussian
-    /// reduced-χ² on the transmission paths, deviance-per-dof on the counts
-    /// joint-Poisson path). No-op on the already-χ²-scaled LM transmission path.
+    /// Counts fits use the inverse Fisher matrix and omit baseline and model uncertainty. Set
+    /// ``scale_by_chi2=True`` to scale counts uncertainties by the square root of deviance per
+    /// degree of freedom.
     #[getter]
     fn temperature_k_unc(&self) -> Option<f64> {
         self.temperature_k_unc
@@ -1000,15 +995,9 @@ impl PySpatialResult {
     /// Per-pixel temperature uncertainty map (None when fit_temperature=False).
     /// Entries are NaN where uncertainty was unavailable for that pixel.
     ///
-    /// For the raw-covariance solver paths (Poisson-KL, joint-Poisson) each σ_T
-    /// is a **covariance-only lower bound** (`sqrt` of the temperature diagonal
-    /// of the inverse Fisher matrix): it omits baseline/model noise and on real
-    /// data can underestimate the observed per-superpixel scatter by ~3–4×.
-    /// Pass ``scale_by_chi2=True`` to ``spatial_map*`` for a `sqrt(χ²/dof)`-
-    /// inflated estimate: σ is scaled by `sqrt` of the goodness-of-fit each
-    /// pixel's result reports (Gaussian reduced-χ² on the transmission paths,
-    /// deviance-per-dof on the counts joint-Poisson path). No-op on the
-    /// already-χ²-scaled LM transmission path.
+    /// Counts fits use the inverse Fisher matrix and omit baseline and model uncertainty. Set
+    /// ``scale_by_chi2=True`` to scale counts uncertainties by the square root of deviance per
+    /// degree of freedom.
     #[getter]
     fn temperature_uncertainty_map<'py>(
         &self,
@@ -4610,14 +4599,9 @@ fn spatial_result_to_py(
 ///         baseline ONCE on the aggregated mean spectrum and freezes it for
 ///         every pixel (stage-1 non-convergence is a hard error); False
 ///         fits a baseline per pixel and populates ``baseline_maps``.
-///     scale_by_chi2: When True, inflate the covariance-only uncertainties
-///         (incl. ``temperature_uncertainty_map``) by ``sqrt(chi2/dof)`` at
-///         convergence — the inverse-Fisher lower bound becomes a
-///         goodness-of-fit-scaled estimate, scaled by the goodness-of-fit each
-///         pixel's result reports (Gaussian reduced-chi2 on the transmission
-///         paths incl. Poisson-KL, deviance-per-dof on the counts joint-Poisson
-///         path). No-op on the already-chi2-scaled LM transmission path.
-///         Default False (issue #638).
+///     scale_by_chi2: For counts fits, scale inverse-Fisher uncertainties by the square root of
+///         deviance per degree of freedom. The default is false. Transmission fits always scale
+///         uncertainties by the square root of reduced chi-squared.
 ///
 /// Returns:
 ///     SpatialResult with density_maps, chi_squared_map, converged_map, etc.

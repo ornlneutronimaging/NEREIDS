@@ -126,7 +126,6 @@ Minimal single-spectrum manifest:
       }
     ],
     "fit": {
-      "solver": "lm",
       "max_iter": 100
     },
     "resolution": {
@@ -208,7 +207,6 @@ Example NeXus density-map manifest:
       {"isotope": "U-238", "initial_density": 0.001}
     ],
     "fit": {
-      "solver": "lm",
       "max_iter": 100
     },
     "resolution": {
