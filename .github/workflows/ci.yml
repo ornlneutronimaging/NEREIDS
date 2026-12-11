@@ -31,7 +31,7 @@ jobs:
       - id: python-tests
         run: echo "needed=$(python3 scripts/branch_tests.py needs-python)" >> "$GITHUB_OUTPUT"
       - if: steps.python-tests.outputs.needed == 'true'
-        run: python3 -m pip install --config-settings='maturin.build-args=--profile dev' '.[mcp]' pytest pytest-timeout
+        run: python3 -m pip install --config-settings='maturin.build-args=--profile dev' '.[mcp]' pytest pytest-timeout h5py
       - run: python3 scripts/branch_tests.py lean
 
   build:
