@@ -55,6 +55,7 @@ fn spectrum<'a>(times: &'a [f64], y: &'a [f64], s: &'a [f64]) -> TransmissionDat
 
 #[test]
 fn density_variance_and_weighted_normalization() {
+    observations::unidentified_exponent_keeps_initial_value();
     let m = flat(2.5);
     let mut cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],
@@ -98,6 +99,8 @@ fn density_variance_and_weighted_normalization() {
 
 #[test]
 fn mapped_spectra_and_cancellation() {
+    observations::infinite_sigma_per_pixel();
+    observations::region_weighted_normalization();
     let m = flat(1.);
     let cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],
@@ -164,6 +167,7 @@ fn mapped_spectra_and_cancellation() {
 
 #[test]
 fn configuration_and_observation_errors() {
+    observations::excluded_times_and_bin_edges();
     let m = flat(1.);
     let mut cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],
@@ -328,6 +332,7 @@ fn gaussian_calibration() {
 
 #[test]
 fn poisson_trace_contrast_and_survey() {
+    observations::zero_trace_and_pinned_grid_shift();
     let matrix = flat(1.);
     let mut trace = flat(4.);
     trace.isotope = Isotope::new(28, 58).unwrap();
@@ -481,6 +486,7 @@ fn sample_thermometry(draws: usize, mut check: impl FnMut(TransmissionFit, [f64;
 
 #[test]
 fn noisy_thermometry_termination() {
+    observations::resolved_bin_jacobian();
     sample_thermometry(1, |fit, _| {
         assert_eq!(fit.termination, Termination::Statistical);
     });
@@ -509,6 +515,7 @@ fn density_temperature_coverage() {
 
 #[test]
 fn errors_identify_physical_inputs() {
+    observations::difference_failure_keeps_its_role();
     let m = flat(1.);
     let mut cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],

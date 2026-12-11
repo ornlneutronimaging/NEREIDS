@@ -1,7 +1,6 @@
 use super::*;
 
-#[test]
-fn excluded_times_and_bin_edges() {
+pub(super) fn excluded_times_and_bin_edges() {
     let m = flat(1.);
     let cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],
@@ -22,8 +21,7 @@ fn excluded_times_and_bin_edges() {
     }
 }
 
-#[test]
-fn infinite_sigma_per_pixel() {
+pub(super) fn infinite_sigma_per_pixel() {
     let m = flat(1.);
     let cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],
@@ -59,8 +57,7 @@ fn infinite_sigma_per_pixel() {
     ));
 }
 
-#[test]
-fn difference_failure_keeps_its_role() {
+pub(super) fn difference_failure_keeps_its_role() {
     let m = flat(1.);
     let mut cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],
@@ -80,8 +77,7 @@ fn difference_failure_keeps_its_role() {
     ));
 }
 
-#[test]
-fn unidentified_exponent_keeps_initial_value() {
+pub(super) fn unidentified_exponent_keeps_initial_value() {
     let m = flat(1.);
     let mut cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],
@@ -108,8 +104,7 @@ fn unidentified_exponent_keeps_initial_value() {
     assert_eq!(fit.covariance.len(), 1);
 }
 
-#[test]
-fn zero_trace_and_pinned_grid_shift() {
+pub(super) fn zero_trace_and_pinned_grid_shift() {
     let matrix = resonance();
     let mut trace = resonance();
     trace.ranges[0].l_groups[0].resonances[0].energy = 9.7;
@@ -140,8 +135,7 @@ fn zero_trace_and_pinned_grid_shift() {
     assert_eq!(fit.max_grid_shift, None);
 }
 
-#[test]
-fn resolved_bin_jacobian() {
+pub(super) fn resolved_bin_jacobian() {
     let m = resonance();
     let mut l = thermometry();
     let free = |x| Free {
@@ -193,8 +187,7 @@ fn resolved_bin_jacobian() {
     }
 }
 
-#[test]
-fn region_weighted_normalization() {
+pub(super) fn region_weighted_normalization() {
     let m = flat(1.);
     let mut cfg = TransmissionConfig {
         groups: &[vec![(&m, 1.)]],

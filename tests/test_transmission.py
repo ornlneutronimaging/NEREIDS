@@ -38,6 +38,11 @@ def test_weighted_normalization_and_fit_window():
     assert fit.covariance[0][0] == pytest.approx(1e-6 / (.25 + 1/16 + 1))
     assert fit.reference_energy_ev == pytest.approx(0.5 * 1.67492749804e-27 * 1e14 / (1.602176634e-19 * times[0] * times[2]))
 
+    isotope, times, values, sigma = _reference()
+    fit = nereids.fit_transmission(np.r_[0., times], np.r_[0., values], np.r_[1., sigma], isotope,
+                                  temperature_k=0., flight_path_m=10., fit_energy_range=(1., 100.))
+    assert fit.densities[0] == pytest.approx(.00015, rel=1e-5)
+
 
 def test_density_map_and_cancellation():
     isotope, times, values, sigma = _reference()
@@ -152,10 +157,3 @@ def test_common_bin_integrals():
             np.testing.assert_allclose(fit.densities, [.00025, .00045], rtol=1e-5, atol=0)
             assert abs(fit.temperature_k-296.) < .05
             assert fit.max_grid_shift <= .1
-
-
-def test_energy_window_before_origin():
-    isotope, times, values, sigma = _reference()
-    fit = nereids.fit_transmission(np.r_[0., times], np.r_[0., values], np.r_[1., sigma], isotope,
-                                  temperature_k=0., flight_path_m=10., fit_energy_range=(1., 100.))
-    assert fit.densities[0] == pytest.approx(.00015, rel=1e-5)
