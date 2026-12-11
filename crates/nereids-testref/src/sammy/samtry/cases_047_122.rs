@@ -279,7 +279,7 @@ fn test_tr067_ni60_parse() {
 }
 
 #[test]
-#[ignore = "Ni transmission exceeds listing precision"]
+#[ignore = "open: Ni transmission exceeds listing precision"]
 fn test_tr067_ni60_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr067_ni60_total_xs_new_spingroup",
@@ -319,7 +319,7 @@ fn test_tr117_ni58_parse() {
 }
 
 #[test]
-#[ignore = "requires the ORELA resolution function"]
+#[ignore = "open: requires the ORELA resolution function"]
 fn test_tr117_ni58_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr117_ni58_transmission_orr_pup",

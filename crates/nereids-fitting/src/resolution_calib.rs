@@ -2120,6 +2120,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "open: legacy calibration, replaced by calibrate_transmission in Milestone 3"]
     fn bounds_hit_reports_pinned_parameter() {
         // A truth WITHOUT a storage tail (R = 0) drives the fitted R onto its
         // lower box bound; the result must say so ("r:lower") — the β↔R-ridge

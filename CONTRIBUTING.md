@@ -31,9 +31,11 @@ Each public library item needs a production caller in another crate or a
 Keep test-only modules private and omit test-support features.
 
 Give every new test an independent source in `tests/references.toml`. The
-lean run allows 400 cases and two seconds per case. Mark large Rust tests
-ignored. Run the full suite on the server before merging each milestone and
-before tagging the release candidate. Implement and test the readable version
+lean run allows 400 cases and two seconds per case. Mark a required server test with a reason starting with `slow` and an unresolved
+comparison with `open:` followed by its specific limitation. Record its tier in
+`tests/references.toml` so the server can gate ordinary and slow tests.
+Before each milestone merge and release candidate, attach the open-comparison table
+printed by `scripts/test_all.sh` to the milestone pull request. Implement and test the readable version
 first. Retain it as the oracle for any later optimization. Use a model from
 a different family to review each change written by another model. Include
 comments and docs in the review. If review takes eight to ten rounds, preserve

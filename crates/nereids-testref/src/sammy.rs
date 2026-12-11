@@ -532,7 +532,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs the SAMMY listing"]
+    #[ignore = "open: needs the SAMMY listing"]
     fn tr168c_printed_conditions() {
         assert_printed_conditions(
             "tr168c",
@@ -544,7 +544,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs the SAMMY listing"]
+    #[ignore = "open: needs the SAMMY listing"]
     fn tr157a_printed_conditions() {
         assert_printed_conditions(
             "tr157a",

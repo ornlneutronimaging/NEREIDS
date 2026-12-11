@@ -16,7 +16,7 @@ fn test_tr029_ni58_parse() {
 }
 
 #[test]
-#[ignore = "18 u water component cannot be represented as a nuclide"]
+#[ignore = "open: 18 u water component cannot be represented as a nuclide"]
 fn test_tr029_ni58_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr029_ni58_transmission_abundance_var",
@@ -43,7 +43,7 @@ fn test_tr030_ni58_parse() {
 }
 
 #[test]
-#[ignore = "transmission exceeds the exponential-tail budget"]
+#[ignore = "open: transmission exceeds the exponential-tail budget"]
 fn test_tr030_ni58_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr030_ni58_transmission_spin_removal",
@@ -70,7 +70,7 @@ fn test_tr028_pu241_parse() {
 }
 
 #[test]
-#[ignore = "above-cutoff broadened curve exceeds listing precision"]
+#[ignore = "open: above-cutoff broadened curve exceeds listing precision"]
 fn test_tr028_pu241_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr028_pu241_total_xs_no_broadening",
@@ -211,7 +211,7 @@ fn test_tr024_natfe_parse() {
 }
 
 #[test]
-#[ignore = "natural Fe transmission exceeds listing precision"]
+#[ignore = "open: natural Fe transmission exceeds listing precision"]
 fn test_tr024_natfe_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr024_natfe_transmission_multi_isotope",
@@ -334,7 +334,7 @@ fn test_tr040_fe54_parse() {
 }
 
 #[test]
-#[ignore = "Fe-group mixture differs beyond listing precision"]
+#[ignore = "open: Fe-group mixture differs beyond listing precision"]
 fn test_tr040_fe54_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr040_fe54_transmission_gaussian",
@@ -362,7 +362,7 @@ fn test_tr041_ni58_parse() {
 }
 
 #[test]
-#[ignore = "broadened transmission exceeds listing precision"]
+#[ignore = "open: broadened transmission exceeds listing precision"]
 fn test_tr041_ni58_broadened() {
     let (inp, par, plt) = load_samtry_case(
         "tr041_ni58_transmission_ipq",
